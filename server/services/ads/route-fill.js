@@ -26,7 +26,10 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const featureGates = require('../../config/feature-gates');
-const { etDateString } = require('../../utils/datetime-et');
+const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
+const { isInternalTestContact } = require('../internal-test-customers');
+const { raiseAdminAlert } = require('../admin-alert-compose');
 const routeAreas = require('./route-areas');
 
 // Lazy, like budget-manager: requiring this module must not load the google-ads-api client.
@@ -42,6 +45,13 @@ const LAST_PUSH_DATE_KEY = 'ads.route_fill.last_push_date';
 const HISTORY_MAX = 120;
 // The lines of the route-areas record a campaign can follow ('pest', 'lawn').
 const ROUTE_LINES = Object.keys(routeAreas.LINES);
+// Nov 29 two-phase Route Fill thresholds and spend/CPC safety guards.
+const PHASE2_MIN_WEEKLY_STOPS = 38;
+const FLOOR_WEEKLY_STOPS = 44;
+const MAX_CLICK_CPC_CAP_DOLLARS = 15;
+const CPA_GUARD_MIN_SPEND_DOLLARS = 800;
+const CPA_GUARD_MAX_COST_PER_WON_DOLLAR = 400;
+const CPA_GUARD_WINDOW_DAYS = 90;
 
 function isLivePushEnabled() {
   return typeof featureGates.adsRouteFillLive === 'function'
@@ -72,12 +82,79 @@ function routeLineOf(campaign) {
 
 /**
  * Pure: what one line of a route-areas record means for its campaign.
- * ZIPs -> { budget_mode: 'base', zips }. None -> { budget_mode: 'stop', zips: [] } (the list is left as it is).
+ * For `pest` when `pest_route_fill_window` is present (Nov 29 two-phase ruling):
+ *   - >= 44 weekly stops across next 4 scheduled workdays -> 1% stop floor (reserves 1 callback slot/day).
+ *   - < 38 weekly stops -> Phase 1 static 32-ZIP Core Corridor list, base budget.
+ *   - 38..43 weekly stops -> Phase 2 dynamic open-day ZIPs across next 4 workdays.
+ * Otherwise preserves the 2-day route-areas decision.
  */
+function decidePestTwoPhase(record, window) {
+  const daysCount = (window.workdays || []).length;
+  const stops = Number(window.weekly_stops || 0);
+  if (stops >= FLOOR_WEEKLY_STOPS) {
+    return {
+      line: 'pest',
+      budget_mode: 'stop',
+      phase: 'floor',
+      weekly_stops: stops,
+      zips: [],
+      areas: [],
+      reason: `Route rule: pest at ${stops} stops across next ${daysCount} workdays (>= ${FLOOR_WEEKLY_STOPS} floor)`,
+    };
+  }
+  if (stops < PHASE2_MIN_WEEKLY_STOPS) {
+    const coreZips = Array.isArray(record.core_corridor_zips) ? record.core_corridor_zips : [];
+    if (!coreZips.length) {
+      return {
+        line: 'pest',
+        budget_mode: 'stop',
+        phase: 'core_corridor',
+        weekly_stops: stops,
+        zips: [],
+        areas: [],
+        reason: `Route rule: Phase 1 Core Corridor has no configured ZIPs (${stops} weekly stops)`,
+      };
+    }
+    return {
+      line: 'pest',
+      budget_mode: 'base',
+      phase: 'core_corridor',
+      weekly_stops: stops,
+      zips: coreZips,
+      areas: [...(routeAreas.CORE_CORRIDOR_AREAS || [])],
+      reason: `Route rule: Phase 1 Core Corridor (${stops} < ${PHASE2_MIN_WEEKLY_STOPS} weekly stops, ${coreZips.length} ZIPs)`,
+    };
+  }
+  const openZips = Array.isArray(window.open_day_zips) ? window.open_day_zips : [];
+  if (!openZips.length) {
+    return {
+      line: 'pest',
+      budget_mode: 'stop',
+      phase: 'dynamic_zips',
+      weekly_stops: stops,
+      zips: [],
+      areas: [],
+      reason: `Route rule: Phase 2 no open pest workday ZIPs across next ${daysCount} workdays (${stops} weekly stops)`,
+    };
+  }
+  return {
+    line: 'pest',
+    budget_mode: 'base',
+    phase: 'dynamic_zips',
+    weekly_stops: stops,
+    zips: openZips,
+    areas: window.open_day_areas || [],
+    reason: `Route rule: Phase 2 dynamic ZIPs across next ${daysCount} workdays (${stops} weekly stops, ${openZips.length} ZIPs)`,
+  };
+}
+
 function decideLine(record, line) {
   const rec = record?.lines?.[line];
   const dates = (record?.dates || []).join(' and ');
   if (!rec || !Array.isArray(rec.zips)) throw new Error(`the route record has no ${line} line`);
+  if (line === 'pest' && record?.pest_route_fill_window) {
+    return decidePestTwoPhase(record, record.pest_route_fill_window);
+  }
   if (!rec.zips.length) {
     return { line, budget_mode: 'stop', zips: [], areas: [], reason: `Route rule: no ${line} technician with room on ${dates}` };
   }
@@ -127,6 +204,16 @@ async function geoTargets(zips) {
  * list is a place with room, so a shorter list is still a right list. The ZIPs come from the territory table, not from
  * customer addresses.
  */
+function isMaximizeClicksStrategy(biddingStrategyType) {
+  return biddingStrategyType === 'TARGET_SPEND' || biddingStrategyType === 9;
+}
+
+function hasInvalidMaximizeClicksCap(geoRead) {
+  if (!isMaximizeClicksStrategy(geoRead?.biddingStrategyType)) return false;
+  const cap = geoRead?.cpcBidCeilingDollars;
+  return cap == null || !Number.isFinite(Number(cap)) || Number(cap) > MAX_CLICK_CPC_CAP_DOLLARS;
+}
+
 async function countTargets(campaign, zips, geo) {
   const unmapped = zips.filter((z) => !geo[z]);
   const wanted = zips.filter((z) => geo[z]).map((z) => geo[z]);
@@ -143,6 +230,12 @@ async function countTargets(campaign, zips, geo) {
     // Checked on every run, also when the list is already right: with "Presence or interest" the ad shows outside it.
     if (!geoRead.presenceOnly) {
       return { targets: { ...base, error: 'the campaign location option is not "Presence": set it in Google Ads' }, diff: emptyDiff };
+    }
+    if (hasInvalidMaximizeClicksCap(geoRead)) {
+      return {
+        targets: { ...base, error: 'the campaign Maximize Clicks CPC cap is missing or above $15: set it in Google Ads' },
+        diff: emptyDiff,
+      };
     }
     // No ZIPs: only the campaign was checked. The list would be left as it is (an empty list shows everywhere).
     if (!wanted.length) return { targets: { ...base, ok: true, current: geoRead.targets.length }, diff: emptyDiff };
@@ -191,10 +284,101 @@ const compactCampaign = (c) => {
     areas: c.areas,
     targets: { ok: c.targets.ok, add: c.targets.add, remove: c.targets.remove, unmapped: c.targets.unmapped.length },
   };
+  if (c.phase) out.phase = c.phase;
+  if (c.weekly_stops != null) out.weekly_stops = c.weekly_stops;
+  if (c.cpa_guard) out.cpa_guard = c.cpa_guard;
   if (c.push) out.push = c.push;
   if (c.push_skipped) out.push_skipped = c.push_skipped;
   return out;
 };
+
+async function loadLeadCustomerMap(conn, attrRows) {
+  const leadIds = [...new Set(attrRows.filter((r) => !r.customer_id && r.lead_id).map((r) => r.lead_id))];
+  if (!leadIds.length) return new Map();
+  const leads = await conn('leads').whereIn('id', leadIds).select('id', 'customer_id');
+  return new Map(leads.map((l) => [String(l.id), l.customer_id ? String(l.customer_id) : null]));
+}
+
+function firstLeadDayByCustomer(attrRows, leadCustomerById) {
+  const earliestByCustomer = new Map();
+  for (const row of attrRows) {
+    const custId = row.customer_id || (row.lead_id ? leadCustomerById.get(String(row.lead_id)) : null);
+    if (!custId) continue;
+    const key = String(custId);
+    const day = dateOnlyString(row.lead_date);
+    if (!earliestByCustomer.has(key) || day < earliestByCustomer.get(key)) {
+      earliestByCustomer.set(key, day);
+    }
+  }
+  return earliestByCustomer;
+}
+
+async function countWonCustomers(conn, campaignId, sinceDay) {
+  const attrRows = await conn('ad_service_attribution')
+    .where('campaign_id', campaignId)
+    .where('lead_date', '>=', sinceDay)
+    .select('customer_id', 'lead_id', 'lead_date');
+  if (!attrRows.length) return 0;
+  const leadCustMap = await loadLeadCustomerMap(conn, attrRows);
+  const earliestByCustomer = firstLeadDayByCustomer(attrRows, leadCustMap);
+  const customerIds = [...earliestByCustomer.keys()];
+  if (!customerIds.length) return 0;
+  const customers = await conn('customers')
+    .whereIn('id', customerIds)
+    .select('id', 'first_name', 'last_name', 'phone', 'email');
+  const realIds = customers.filter((c) => !isInternalTestContact(c)).map((c) => String(c.id));
+  if (!realIds.length) return 0;
+  const paidInvoices = await conn('invoices')
+    .whereIn('customer_id', realIds)
+    .where('status', 'paid')
+    .select('customer_id', 'paid_at', 'created_at');
+  const won = new Set();
+  for (const inv of paidInvoices) {
+    const cid = String(inv.customer_id);
+    const stamp = inv.paid_at || inv.created_at;
+    if (!stamp) continue;
+    if (etDateString(new Date(stamp)) >= earliestByCustomer.get(cid)) won.add(cid);
+  }
+  return won.size;
+}
+
+/**
+ * Evaluates the Nov 29 spend guard ($800+ spent in 90d with >$400 cost per won customer).
+ * Purely read-only; trips decision to 'stop' and raises one monthly-deduped owner alert.
+ */
+async function evaluateCpaGuard(conn, campaign, { now = new Date() } = {}) {
+  const sinceDay = etDateString(addETDays(now, -CPA_GUARD_WINDOW_DAYS));
+  const spendRows = await conn('ad_performance_daily')
+    .where('campaign_id', campaign.id)
+    .where('date', '>=', sinceDay)
+    .select('cost');
+  const spend = Math.round(spendRows.reduce((acc, r) => acc + (Number(r.cost) || 0), 0) * 100) / 100;
+  if (spend < CPA_GUARD_MIN_SPEND_DOLLARS) {
+    return { tripped: false, spend, wonCustomers: null, costPerWon: null };
+  }
+  const wonCustomers = await countWonCustomers(conn, campaign.id, sinceDay);
+  const costPerWon = wonCustomers > 0 ? Math.round((spend / wonCustomers) * 100) / 100 : null;
+  const tripped = wonCustomers === 0 || costPerWon > CPA_GUARD_MAX_COST_PER_WON_DOLLAR;
+  return { tripped, spend, wonCustomers, costPerWon };
+}
+
+async function notifyCpaGuardTripped(campaign, now) {
+  const monthKey = etDateString(now).slice(0, 7);
+  try {
+    await raiseAdminAlert('Leads', {
+      area: 'Leads',
+      severity: 'needs-you',
+      action: 'Pause Route Fill search ad',
+      why: 'Route Fill search spent over $800 with cost per won customer above $400 and was dropped to floor.',
+      subject: { type: 'check', id: campaign.id },
+      doneWhen: 'pause_campaign',
+      who: 'person',
+      link: '/admin/ads',
+    }, { dedupeKey: `ads-route-fill:cpa-guard:${campaign.id}:${monthKey}` });
+  } catch (err) {
+    logger.warn(`[ads-route-fill] CPA guard alert failed for ${campaign.campaign_name}: ${err.message}`);
+  }
+}
 
 /** Loads { [campaignId]: 'YYYY-MM-DD' } from system_settings. Returns null on read failure (fail closed). */
 async function loadLastPushDates(conn) {
@@ -388,6 +572,57 @@ async function saveRun(conn, run, now) {
  * With no marked campaign it reads nothing more and returns tick null.
  * Throws when the route record cannot be built; nothing is recorded then.
  */
+async function applyCpaGuards(conn, picked, problems, now) {
+  for (const { campaign, decision } of picked) {
+    try {
+      const cpaGuard = await evaluateCpaGuard(conn, campaign, { now });
+      if (!cpaGuard.tripped) continue;
+      decision.budget_mode = 'stop';
+      decision.zips = [];
+      decision.areas = [];
+      decision.cpa_guard = cpaGuard;
+      decision.reason = `CPA guard: $${cpaGuard.spend} spent with ${cpaGuard.wonCustomers} won customer(s) (> $${CPA_GUARD_MAX_COST_PER_WON_DOLLAR}/won)`;
+      await notifyCpaGuardTripped(campaign, now);
+    } catch (err) {
+      decision.budget_mode = null;
+      decision.zips = [];
+      problems.push(`${campaign.campaign_name}: CPA guard check failed (${err.message})`);
+    }
+  }
+}
+
+async function attachPestRouteFillWindow(conn, now, record, campaigns) {
+  if (typeof routeAreas.loadPestRouteFillWindow !== 'function'
+    || record.pest_route_fill_window
+    || !campaigns.some((c) => routeLineOf(c) === 'pest')) return;
+  record.pest_route_fill_window = await routeAreas.loadPestRouteFillWindow(conn, now, record);
+}
+
+async function lookupRunGeoTargets(picked) {
+  const allZips = [...new Set(picked.flatMap((p) => p.decision.zips))].sort();
+  if (!allZips.length) return { geo: {}, geoError: null };
+  try {
+    return { geo: await geoTargets(allZips), geoError: null };
+  } catch (err) {
+    return { geo: {}, geoError: err.message };
+  }
+}
+
+async function applyLivePushes(conn, evaluated, run, problems, now) {
+  if (!isLivePushEnabled()) return;
+  const todayEt = etDateString(now);
+  const lastPushDates = await loadLastPushDates(conn);
+  const hasProblems = problems.length > 0;
+  for (const item of evaluated) {
+    const pushResult = await pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, conn, now });
+    item.entry.push = pushResult;
+    if (pushResult.skipped) item.entry.push_skipped = pushResult.skipped;
+    if (pushResult.attempted && pushResult.ok === false) {
+      problems.push(`${item.campaign.campaign_name}: live push failed (${pushResult.error || 'unknown error'})`);
+    }
+  }
+}
+
 async function recordRun({ now = new Date(), conn = db } = {}) {
   const problems = [];
   // One plain read; the table holds a handful of rows.
@@ -396,16 +631,12 @@ async function recordRun({ now = new Date(), conn = db } = {}) {
   if (!campaigns.length) return { tick: null, campaigns: [], problems };
 
   const record = routeAreas.buildRouteAreas(await routeAreas.loadRouteAreasInput(conn, now));
+  await attachPestRouteFillWindow(conn, now, record, campaigns);
   const picked = campaigns.map((c) => ({ campaign: c, decision: decideLine(record, routeLineOf(c)) }));
-  const allZips = [...new Set(picked.flatMap((p) => p.decision.zips))].sort();
-  let geo = {};
-  let geoError = null;
-  if (allZips.length) {
-    try { geo = await geoTargets(allZips); } catch (err) { geoError = err.message; }
-  }
+  await applyCpaGuards(conn, picked, problems, now);
+  const { geo, geoError } = await lookupRunGeoTargets(picked);
 
-  const live = isLivePushEnabled();
-  const run = { at: now.toISOString(), tick: record.tick, mode: live ? 'live' : 'shadow', dates: record.dates, campaigns: [] };
+  const run = { at: now.toISOString(), tick: record.tick, mode: isLivePushEnabled() ? 'live' : 'shadow', dates: record.dates, campaigns: [] };
   const evaluated = [];
   for (const { campaign, decision } of picked) {
     const { targets, diff } = await campaignTargets(campaign, decision, { geo, geoError });
@@ -425,19 +656,7 @@ async function recordRun({ now = new Date(), conn = db } = {}) {
       + `${decision.zips.length} ZIPs${targetsNote(targets)}`);
   }
 
-  if (live) {
-    const todayEt = etDateString(now);
-    const lastPushDates = await loadLastPushDates(conn);
-    const hasProblems = problems.length > 0;
-    for (const item of evaluated) {
-      const pushResult = await pushCampaignLive(item, { todayEt, lastPushDates, hasProblems, conn, now });
-      item.entry.push = pushResult;
-      if (pushResult.skipped) item.entry.push_skipped = pushResult.skipped;
-      if (pushResult.attempted && pushResult.ok === false) {
-        problems.push(`${item.campaign.campaign_name}: live push failed (${pushResult.error || 'unknown error'})`);
-      }
-    }
-  }
+  await applyLivePushes(conn, evaluated, run, problems, now);
 
   try {
     await saveRun(conn, run, now);
@@ -466,9 +685,15 @@ module.exports = {
   LAST_PUSH_DATE_KEY,
   HISTORY_MAX,
   ROUTE_LINES,
+  PHASE2_MIN_WEEKLY_STOPS,
+  FLOOR_WEEKLY_STOPS,
+  MAX_CLICK_CPC_CAP_DOLLARS,
+  CPA_GUARD_MIN_SPEND_DOLLARS,
+  CPA_GUARD_MAX_COST_PER_WON_DOLLAR,
   routeLineOf,
   decideLine,
   diffLocations,
+  evaluateCpaGuard,
   recordRun,
   recordRouteFill,
 };

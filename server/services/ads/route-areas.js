@@ -67,9 +67,17 @@ const JOB_MIN = 60;
 const ROUTE_CHECK_MAX_AGE_MIN = 150;
 // The two lines the ads follow: the record's name -> the service-line card's category.
 const LINES = Object.freeze({ pest: 'general', lawn: 'lawn' });
+// Core Corridor 32-ZIP service areas for Tech #2 pest route fill (owner 2026-11-29).
+const CORE_CORRIDOR_AREAS = Object.freeze(['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university']);
+const DEFAULT_ROUTE_FILL_WORKDAYS = Object.freeze([1, 2, 3, 4]);
 
 // Weekday of an ET calendar-date string (0 = Sunday). Noon UTC keeps the date's own weekday whatever the zone or DST.
 const weekdayOf = (date) => new Date(`${date}T12:00:00Z`).getUTCDay();
+const addYmdDays = (ymd, days) => {
+  const dt = new Date(`${ymd}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+};
 const sum = (list, pick) => list.reduce((total, item) => total + pick(item), 0);
 const uniqSorted = (list) => [...new Set(list)].sort();
 const idOf = (value) => (value === null || value === undefined ? null : String(value));
@@ -289,6 +297,112 @@ function areasOfZips(zips, maps) {
  * Pure: the record of one run from its inputs (no db, no clock). See the module header and the plan page for the
  * rules. Every technician in techIds gets an entry for both dates, in techIds order; an id is compared as a string.
  */
+function coreCorridorZips(territory) {
+  return uniqSorted((territory || [])
+    .filter((row) => row && row.zip && CORE_CORRIDOR_AREAS.includes(row.area))
+    .map((row) => String(row.zip)));
+}
+
+/** Next `count` scheduled ET workdays from `todayEt` matching `workDays` (defaults to Mon–Thu). */
+function nextLineWorkdays(todayEt, workDays = null, count = 4) {
+  const valid = Array.isArray(workDays)
+    ? workDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    : [];
+  const allowed = new Set(valid.length ? valid : DEFAULT_ROUTE_FILL_WORKDAYS);
+  const dates = [];
+  for (let offset = 0; offset < 28 && dates.length < count; offset += 1) {
+    const ymd = addYmdDays(todayEt, offset);
+    if (allowed.has(weekdayOf(ymd))) dates.push(ymd);
+  }
+  return dates;
+}
+
+function stopsForLineDay(stops, date, home) {
+  return stops.filter((s) => s.date === date
+    && (home == null || idOf(s.technicianId) === home || idOf(s.technicianId) === null));
+}
+
+function addDayOpenAreas(dayStops, maps, openAreas, openZips) {
+  for (const entry of areasOfStops(dayStops, maps.areaOfZip).areas) {
+    openAreas.add(entry.area);
+    for (const zip of maps.zipsOfArea.get(entry.area) || []) openZips.add(zip);
+  }
+}
+
+function fallbackCoreCorridor(territory, maps, openAreas, openZips) {
+  for (const zip of coreCorridorZips(territory)) openZips.add(zip);
+  for (const area of CORE_CORRIDOR_AREAS) {
+    if ((maps.zipsOfArea.get(area) || []).length) openAreas.add(area);
+  }
+}
+
+/** Pure: 4-workday pest route-fill stop count and open-day ZIPs (reserving 1 callback slot/day). */
+function evaluatePestRouteFillWindow({
+  workdays = [],
+  stops = [],
+  territory = [],
+  homeTechId = null,
+  weekdayLimit = 12,
+  absent = new Set(),
+  blackout = new Set(),
+} = {}) {
+  const maps = territoryMaps(territory);
+  const home = idOf(homeTechId);
+  const dailyFillCap = Math.max(0, Number(weekdayLimit || 0) - 1);
+  let weeklyStops = 0;
+  let hasStaffedOpenDay = false;
+  const openZips = new Set();
+  const openAreas = new Set();
+  for (const date of workdays) {
+    const dayStops = stopsForLineDay(stops, date, home);
+    weeklyStops += dayStops.length;
+    const staffed = !blackout.has(date) && (!home || !absent.has(`${home}:${date}`));
+    if (!staffed || dayStops.length >= dailyFillCap) continue;
+    hasStaffedOpenDay = true;
+    addDayOpenAreas(dayStops, maps, openAreas, openZips);
+  }
+  if (!openZips.size && hasStaffedOpenDay) {
+    fallbackCoreCorridor(territory, maps, openAreas, openZips);
+  }
+  return {
+    workdays,
+    weekly_stops: weeklyStops,
+    open_day_zips: [...openZips].sort(),
+    open_day_areas: [...openAreas].sort(),
+  };
+}
+
+/** Reads the 4-workday pest route-fill window used by two-phase Route Fill (route-fill.js). */
+async function loadPestRouteFillWindow(conn, now, record) {
+  const { getBlackoutDates } = require('../scheduling/blackout-dates');
+  const { absentTechDays } = require('../technician-eligibility');
+  const homeId = idOf(record?.rule?.line_card?.general?.homeId);
+  let workDays = null;
+  if (homeId) {
+    const row = await conn('technicians').where({ id: homeId }).first('work_days');
+    workDays = Array.isArray(row?.work_days) && row.work_days.length ? row.work_days : null;
+  }
+  const todayEt = record?.dates?.[0] || etDateString(now);
+  const workdays = nextLineWorkdays(todayEt, workDays, 4);
+  const from = workdays[0];
+  const to = workdays[workdays.length - 1];
+  const blackout = await getBlackoutDates(from, to, conn, { strict: true });
+  const absent = homeId ? await absentTechDays(conn, { dateFrom: from, dateTo: to, technicianIds: [homeId] }) : new Set();
+  const stops = await readStops(conn, [from, to]);
+  const territory = (await conn('territory_zips').select('zip', 'area', 'technician_id'))
+    .map((r) => ({ zip: r.zip, area: r.area, technicianId: idOf(r.technician_id) }));
+  const weekdayLimit = record?.rule?.limits?.weekday_limit ?? 12;
+  return evaluatePestRouteFillWindow({
+    workdays,
+    stops,
+    territory,
+    homeTechId: homeId,
+    weekdayLimit,
+    absent,
+    blackout,
+  });
+}
+
 function buildRouteAreas(input) {
   const techIds = (input.techIds || []).map(String);
   const ctx = {
@@ -330,6 +444,7 @@ function buildRouteAreas(input) {
     technicians,
     lines,
     zips,
+    core_corridor_zips: coreCorridorZips(input.territory),
     areas: areasOfZips(zips, ctx.maps),
   };
 }
@@ -615,6 +730,12 @@ module.exports = {
   HISTORY_KEY,
   HISTORY_MAX,
   LINES,
+  CORE_CORRIDOR_AREAS,
+  DEFAULT_ROUTE_FILL_WORKDAYS,
+  coreCorridorZips,
+  nextLineWorkdays,
+  evaluatePestRouteFillWindow,
+  loadPestRouteFillWindow,
   buildRouteAreas,
   loadRouteAreasInput,
   recordRouteAreas,

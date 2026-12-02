@@ -5,11 +5,14 @@
 // count a change that would empty a campaign's location list.
 
 jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+const mockRaiseAdminAlert = jest.fn(async () => ({ id: 'alert-1' }));
+jest.mock('../services/admin-alert-compose', () => ({ raiseAdminAlert: mockRaiseAdminAlert }));
 
 const mockBuild = jest.fn();
 const mockLoadInput = jest.fn();
 jest.mock('../services/ads/route-areas', () => ({
   LINES: { pest: 'general', lawn: 'lawn' },
+  CORE_CORRIDOR_AREAS: ['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university'],
   buildRouteAreas: mockBuild,
   loadRouteAreasInput: mockLoadInput,
 }));
@@ -53,7 +56,17 @@ const group = (id) => ({ resourceName: `customers/1/campaignCriteria/9~${id}`, t
 const shows = (targets, over = {}) => ({ search: true, presenceOnly: true, targets, ...over });
 
 /** A knex stand-in: ad_campaigns rows, a system_settings store, and a transaction that rolls back on a throw. */
-function fakeConn({ campaigns = [campaign()], settings = {}, failKey = null } = {}) {
+function fakeConn({
+  campaigns = [campaign()],
+  settings = {},
+  failKey = null,
+  spendRows = [],
+  attrRows = [],
+  leadRows = [],
+  customerRows = [],
+  invoiceRows = [],
+  failSpend = false,
+} = {}) {
   const store = { ...settings };
   const state = { tables: [], filters: [] };
   const table = (target) => (name) => {
@@ -63,6 +76,29 @@ function fakeConn({ campaigns = [campaign()], settings = {}, failKey = null } = 
         where: (col, v) => { state.filters.push([col, v]); return b; },
         then: (resolve, reject) => Promise.resolve(campaigns).then(resolve, reject),
       };
+      return b;
+    }
+    if (name === 'ad_performance_daily') {
+      const b = {
+        where: () => b,
+        select: () => (failSpend ? Promise.reject(new Error('spend read failed')) : Promise.resolve(spendRows)),
+      };
+      return b;
+    }
+    if (name === 'ad_service_attribution') {
+      const b = { where: () => b, select: () => Promise.resolve(attrRows) };
+      return b;
+    }
+    if (name === 'leads') {
+      const b = { whereIn: () => b, select: () => Promise.resolve(leadRows) };
+      return b;
+    }
+    if (name === 'customers') {
+      const b = { whereIn: () => b, select: () => Promise.resolve(customerRows) };
+      return b;
+    }
+    if (name === 'invoices') {
+      const b = { whereIn: () => b, where: () => b, select: () => Promise.resolve(invoiceRows) };
       return b;
     }
     if (name === 'system_settings') {
@@ -416,5 +452,88 @@ describe('recordRouteFill (the cron step)', () => {
     expect(logger.error).toHaveBeenCalledWith('[ads-route-fill] tick 2026-11-23T10: Waves Fill - Pest (route): Google did not answer the location read');
     expect(logger.error).toHaveBeenCalledWith('[ads-route-fill] tick 2026-11-23T10: the run was not saved: write refused');
     expect(store).toEqual({});
+  });
+});
+
+describe('two-phase Route Fill 38/44 ruling and guards', () => {
+  test('Phase 1 (<38 weekly stops) holds static Core Corridor ZIPs', () => {
+    const rec = {
+      ...record(),
+      core_corridor_zips: ['34201', '34202', '34211'],
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 24,
+        open_day_zips: ['34202'],
+        open_day_areas: ['ranch'],
+      },
+    };
+    expect(routeFill.decideLine(rec, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'base',
+      phase: 'core_corridor',
+      weekly_stops: 24,
+      zips: ['34201', '34202', '34211'],
+    });
+  });
+
+  test('Phase 2 (38..43 weekly stops) uses 4-workday open_day_zips', () => {
+    const rec = {
+      ...record(),
+      core_corridor_zips: ['34201', '34202', '34211'],
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 39,
+        open_day_zips: ['34202', '34211'],
+        open_day_areas: ['ranch'],
+      },
+    };
+    expect(routeFill.decideLine(rec, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'base',
+      phase: 'dynamic_zips',
+      weekly_stops: 39,
+      zips: ['34202', '34211'],
+      areas: ['ranch'],
+    });
+  });
+
+  test('Floor (>=44 weekly stops) drops to stop mode', () => {
+    const rec = {
+      ...record(),
+      core_corridor_zips: ['34201', '34202', '34211'],
+      pest_route_fill_window: {
+        workdays: ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'],
+        weekly_stops: 44,
+        open_day_zips: [],
+        open_day_areas: [],
+      },
+    };
+    expect(routeFill.decideLine(rec, 'pest')).toMatchObject({
+      line: 'pest',
+      budget_mode: 'stop',
+      phase: 'floor',
+      weekly_stops: 44,
+      zips: [],
+    });
+  });
+
+  test('Maximize Clicks CPC cap missing or above $15 fails pre-flight; <= $15 passes', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(shows([], { biddingStrategyType: 'TARGET_SPEND', cpcBidCeilingDollars: 18 }));
+    const over = await routeFill.recordRun({ now: NOW, conn: fakeConn().conn });
+    expect(entryOf(over, 'c-pest')).toMatchObject({
+      budget_mode: null,
+      targets: { ok: false, error: 'the campaign Maximize Clicks CPC cap is missing or above $15: set it in Google Ads' },
+    });
+
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(shows([], { biddingStrategyType: 'TARGET_SPEND', cpcBidCeilingDollars: null }));
+    const missing = await routeFill.recordRun({ now: NOW, conn: fakeConn().conn });
+    expect(entryOf(missing, 'c-pest')).toMatchObject({
+      budget_mode: null,
+      targets: { ok: false, error: 'the campaign Maximize Clicks CPC cap is missing or above $15: set it in Google Ads' },
+    });
+
+    mockGoogle.readCampaignGeoTargets.mockResolvedValueOnce(shows([], { biddingStrategyType: 'TARGET_SPEND', cpcBidCeilingDollars: 15 }));
+    const ok = await routeFill.recordRun({ now: NOW, conn: fakeConn().conn });
+    expect(entryOf(ok, 'c-pest')).toMatchObject({ budget_mode: 'base', targets: { ok: true } });
   });
 });

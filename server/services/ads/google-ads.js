@@ -801,7 +801,8 @@ async function readCampaignGeoTargets(platformCampaignId) {
 
   try {
     const [campaignRow] = await customer.query(`
-      SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type
+      SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type,
+        campaign.bidding_strategy_type, campaign.target_spend.cpc_bid_ceiling_micros
       FROM campaign
       WHERE campaign.id = ${platformCampaignId}
     `);
@@ -811,6 +812,14 @@ async function readCampaignGeoTargets(platformCampaignId) {
     }
     const channel = campaignRow.campaign.advertising_channel_type;
     const option = campaignRow.campaign.geo_target_type_setting?.positive_geo_target_type;
+    const rawBidding = campaignRow.campaign.bidding_strategy_type;
+    const biddingStrategyType = rawBidding == null
+      ? null
+      : (typeof rawBidding === 'number' ? (enums.BiddingStrategyType?.[rawBidding] || String(rawBidding)) : rawBidding);
+    const rawCpcMicros = campaignRow.campaign.target_spend?.cpc_bid_ceiling_micros;
+    const cpcBidCeilingDollars = rawCpcMicros != null && Number.isFinite(Number(rawCpcMicros))
+      ? Number(rawCpcMicros) / 1000000
+      : null;
     const rows = await customer.query(`
       SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.location.geo_target_constant
       FROM campaign_criterion
@@ -835,6 +844,7 @@ async function readCampaignGeoTargets(platformCampaignId) {
       search: channel === enums.AdvertisingChannelType.SEARCH || channel === 'SEARCH',
       presenceOnly: option === enums.PositiveGeoTargetType.PRESENCE || option === 'PRESENCE',
       targets,
+      ...(biddingStrategyType != null ? { biddingStrategyType, cpcBidCeilingDollars } : {}),
     };
   } catch (err) {
     logger.error(`[google-ads] readCampaignGeoTargets failed: ${err.message}`);

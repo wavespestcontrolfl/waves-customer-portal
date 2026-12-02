@@ -14,6 +14,10 @@ const { getBlackoutDates } = require('../services/scheduling/blackout-dates');
 const { absentTechDays, loadTechShifts } = require('../services/technician-eligibility');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../services/stops-ahead');
 const {
+  CORE_CORRIDOR_AREAS,
+  coreCorridorZips,
+  nextLineWorkdays,
+  evaluatePestRouteFillWindow,
   buildRouteAreas, recordRouteAreas, LAST_KEY, HISTORY_KEY, HISTORY_MAX,
 } = require('../services/ads/route-areas');
 
@@ -758,5 +762,55 @@ describe('recordRouteAreas', () => {
     getBlackoutDates.mockRejectedValue(new Error('blackout read failed'));
     await expect(recordRouteAreas({ now: NOW, conn })).rejects.toThrow('blackout read failed');
     expect(upserts).toHaveLength(0);
+  });
+});
+
+describe('two-phase pest Route Fill helpers', () => {
+  test('coreCorridorZips selects only the 5 Core Corridor areas', () => {
+    const territory = [
+      { zip: '34203', area: 'bradenton_west', technicianId: null },
+      { zip: '34219', area: 'north_river', technicianId: null },
+      { zip: '34202', area: 'ranch', technicianId: null },
+      { zip: '34231', area: 'sarasota', technicianId: null },
+      { zip: '34201', area: 'university', technicianId: null },
+      { zip: '34285', area: 'venice', technicianId: null },
+      { zip: '33950', area: 'charlotte', technicianId: null },
+    ];
+    expect(CORE_CORRIDOR_AREAS).toEqual(['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university']);
+    expect(coreCorridorZips(territory)).toEqual(['34201', '34202', '34203', '34219', '34231']);
+  });
+
+  test('nextLineWorkdays defaults to Mon-Thu and skips Fri-Sun', () => {
+    // 2026-11-26 is Thursday
+    expect(nextLineWorkdays('2026-11-26', null, 4)).toEqual([
+      '2026-11-26', '2026-11-30', '2026-12-01', '2026-12-02',
+    ]);
+    // Custom Wed-Sun schedule skips Mon-Tue
+    expect(nextLineWorkdays('2026-11-29', [0, 3, 4, 5, 6], 4)).toEqual([
+      '2026-11-29', '2026-12-02', '2026-12-03', '2026-12-04',
+    ]);
+  });
+
+  test('evaluatePestRouteFillWindow reserves 1 callback slot/day (11/day cap at 12 limit) across 4 workdays', () => {
+    const territory = [
+      { zip: '34202', area: 'ranch', technicianId: null },
+      { zip: '34211', area: 'ranch', technicianId: null },
+      { zip: '34231', area: 'sarasota', technicianId: null },
+    ];
+    const workdays = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26'];
+    // Day 1 has 11 stops (full under 12-1=11 callback reserve -> its area sarasota excluded)
+    // Day 2 has 10 stops in ranch (still has room -> ranch ZIPs included)
+    const stops = [
+      ...Array.from({ length: 11 }, () => ({ technicianId: T1, date: '2026-11-23', zip: '34231' })),
+      ...Array.from({ length: 10 }, () => ({ technicianId: T1, date: '2026-11-24', zip: '34202' })),
+      ...Array.from({ length: 9 }, () => ({ technicianId: T1, date: '2026-11-25', zip: '34202' })),
+      ...Array.from({ length: 10 }, () => ({ technicianId: T1, date: '2026-11-26', zip: '34211' })),
+    ];
+    const win = evaluatePestRouteFillWindow({
+      workdays, stops, territory, homeTechId: T1, weekdayLimit: 12,
+    });
+    expect(win.weekly_stops).toBe(40);
+    expect(win.open_day_areas).toEqual(['ranch']);
+    expect(win.open_day_zips).toEqual(['34202', '34211']);
   });
 });

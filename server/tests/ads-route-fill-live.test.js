@@ -1,11 +1,14 @@
 // Once-daily safe live push for Google Ads Route Fill (GATE_ADS_ROUTE_FILL_LIVE + GATE_ADS_BUDGET_LIVE_PUSH).
 
 jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+const mockRaiseAdminAlert = jest.fn(async () => ({ id: 'alert-1' }));
+jest.mock('../services/admin-alert-compose', () => ({ raiseAdminAlert: mockRaiseAdminAlert }));
 
 const mockBuild = jest.fn();
 const mockLoadInput = jest.fn();
 jest.mock('../services/ads/route-areas', () => ({
   LINES: { pest: 'general', lawn: 'lawn' },
+  CORE_CORRIDOR_AREAS: ['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university'],
   buildRouteAreas: mockBuild,
   loadRouteAreasInput: mockLoadInput,
 }));
@@ -77,7 +80,18 @@ const location = (geoId) => ({
 });
 const shows = (targets, over = {}) => ({ search: true, presenceOnly: true, targets, ...over });
 
-function fakeConn({ campaigns = [campaign()], lockedCampaigns = null, settings = {}, failReadKey = null } = {}) {
+function fakeConn({
+  campaigns = [campaign()],
+  lockedCampaigns = null,
+  settings = {},
+  failReadKey = null,
+  spendRows = [],
+  attrRows = [],
+  leadRows = [],
+  customerRows = [],
+  invoiceRows = [],
+  failSpend = false,
+} = {}) {
   const store = { ...settings };
   const table = (target) => (name) => {
     if (name === 'ad_campaigns') {
@@ -96,6 +110,29 @@ function fakeConn({ campaigns = [campaign()], lockedCampaigns = null, settings =
         },
         then: (resolve, reject) => Promise.resolve(campaigns).then(resolve, reject),
       };
+      return b;
+    }
+    if (name === 'ad_performance_daily') {
+      const b = {
+        where: () => b,
+        select: () => (failSpend ? Promise.reject(new Error('spend read failed')) : Promise.resolve(spendRows)),
+      };
+      return b;
+    }
+    if (name === 'ad_service_attribution') {
+      const b = { where: () => b, select: () => Promise.resolve(attrRows) };
+      return b;
+    }
+    if (name === 'leads') {
+      const b = { whereIn: () => b, select: () => Promise.resolve(leadRows) };
+      return b;
+    }
+    if (name === 'customers') {
+      const b = { whereIn: () => b, select: () => Promise.resolve(customerRows) };
+      return b;
+    }
+    if (name === 'invoices') {
+      const b = { whereIn: () => b, where: () => b, select: () => Promise.resolve(invoiceRows) };
       return b;
     }
     if (name === 'system_settings') {
@@ -514,5 +551,45 @@ describe('route-fill live push guards and flows', () => {
     expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: false, step: 'geo_targets' });
     expect(out.campaigns[1].push).toMatchObject({ attempted: true, ok: true, date_et: '2026-11-23' });
     expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-lawn': '2026-11-23' });
+  });
+
+  test('CPA guard (>= $800 spent and > $400/won customer) forces stop budget and alerts owner', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    const { conn } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+      spendRows: [{ cost: '850.00' }],
+      attrRows: [{ customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10' }],
+      customerRows: [{ id: 'cust-1', first_name: 'Jane', last_name: 'Buyer', phone: '+19415550199', email: 'jane@example.com' }],
+      invoiceRows: [{ customer_id: 'cust-1', paid_at: '2026-11-12T15:00:00Z', created_at: '2026-11-12T15:00:00Z' }],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.campaigns[0]).toMatchObject({
+      budget_mode: 'stop',
+      zips: [],
+      cpa_guard: { tripped: true, spend: 850, wonCustomers: 1, costPerWon: 850 },
+    });
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+      'c-pest',
+      'stop',
+      expect.stringContaining('CPA guard: $850 spent with 1 won customer(s)'),
+      expect.objectContaining({ requireLivePush: true }),
+    );
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'Leads',
+      expect.objectContaining({ action: 'Pause Route Fill search ad', severity: 'needs-you' }),
+      { dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-11' },
+    );
+  });
+
+  test('CPA guard DB error fails closed with zero live writes', async () => {
+    const { conn } = fakeConn({ failSpend: true });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+
+    expect(out.problems).toContain('Waves Fill - Pest (route): CPA guard check failed (spend read failed)');
+    expect(out.campaigns[0].push_skipped).toBe('preflight_failed');
+    expect(mockGoogle.syncCampaignZipTargets).not.toHaveBeenCalled();
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
 });
