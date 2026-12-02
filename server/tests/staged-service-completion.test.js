@@ -564,6 +564,131 @@ describe('stage -> cancel -> flush -> sweep unit lifecycle', () => {
     expect(dbState.rows[0].status).toBe('committing');
   });
 
+  test('reconciles thrown commits before marking failed and replays committed stage results on completed services', async () => {
+    const startAt = new Date('2026-12-02T10:00:00.000Z');
+    const svc = { id: VALID_SVC_ID, status: 'confirmed', technician_id: 'tech-1', service_type: 'Pest' };
+    const { knex, dbState } = buildMemoryKnex({
+      service: svc,
+      rows: [{
+        id: 'stg-throw',
+        scheduled_service_id: VALID_SVC_ID,
+        service_line: 'pest',
+        status: 'pending',
+        send_after: startAt,
+        idempotency_key: 'k-throw',
+        payload_json: JSON.stringify({ body: { technicianNotes: 'Done' } }),
+        created_at: startAt,
+      }],
+    });
+    const raiseAlert = jest.fn(async () => ({ id: 'alert-throw' }));
+
+    const sweepRes = await stagedService.sweepDueStagedCompletions({
+      knex,
+      commitFn: async () => { throw new Error('SMS provider timeout after commit'); },
+      statusChecker: async () => ({ state: 'resumable' }),
+      raiseAlert,
+      now: new Date('2026-12-02T10:01:10.000Z'),
+    });
+    expect(sweepRes).toEqual({ recovered: 0, claimed: 1, committed: 0, failed: 0 });
+    expect(dbState.rows[0].status).toBe('committing');
+    expect(raiseAlert).not.toHaveBeenCalled();
+
+    // Mark committed & service completed, then verify same-key POST replay returns full stored result
+    dbState.rows[0].status = 'committed';
+    dbState.rows[0].lease_token = null;
+    dbState.rows[0].service_record_id = 'rec-replay';
+    dbState.rows[0].result_status = 200;
+    dbState.rows[0].result_json = JSON.stringify({ success: true, serviceRecordId: 'rec-replay', invoiceId: 'inv-replay' });
+    svc.status = 'completed';
+
+    const replayRes = await stagedService.stageServiceCompletion({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Done' },
+      idempotencyKey: 'k-throw',
+    });
+    expect(replayRes.status).toBe(200);
+    expect(replayRes.body.replayed).toBe(true);
+    expect(replayRes.body.staged.result).toEqual({ success: true, serviceRecordId: 'rec-replay', invoiceId: 'inv-replay' });
+  });
+
+  test('keeps returned 503 resumable billing failures recoverable, normalizes keys to 120 chars, and strips photo bytes on settle', async () => {
+    const t0 = new Date('2026-12-02T10:00:00.000Z');
+    const longKey = `  ${'x'.repeat(140)}  `;
+    const expectedKey = 'x'.repeat(120);
+    const { knex, dbState } = buildMemoryKnex({
+      service: { id: VALID_SVC_ID, status: 'confirmed', technician_id: 'tech-1', service_type: 'Pest' },
+    });
+
+    const stageRes = await stagedService.stageServiceCompletion({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'With photo', photos: [{ key: 'p1.jpg', base64: 'AAAA'.repeat(20) }] },
+      idempotencyKey: longKey,
+      now: t0,
+    });
+    expect(stageRes.status).toBe(201);
+    expect(dbState.rows[0].idempotency_key).toBe(expectedKey);
+
+    // 503 returned while attempt is resumable keeps status='committing' so sweep finishes billing
+    const raiseAlert = jest.fn(async () => ({ id: 'alert-503' }));
+    const commitFn = jest.fn()
+      .mockResolvedValueOnce({ status: 503, body: { code: 'completion_side_effects_running', error: 'Billing retry' } })
+      .mockResolvedValueOnce({ status: 200, body: { success: true, serviceRecordId: 'rec-inv', invoiceId: 'inv-after-503' } });
+
+    const firstSweep = await stagedService.sweepDueStagedCompletions({
+      knex,
+      commitFn,
+      statusChecker: async () => ({ state: 'resumable' }),
+      raiseAlert,
+      now: new Date('2026-12-02T10:01:05.000Z'),
+    });
+    expect(firstSweep).toEqual({ recovered: 0, claimed: 1, committed: 0, failed: 0 });
+    expect(dbState.rows[0].status).toBe('committing');
+    expect(raiseAlert).not.toHaveBeenCalled();
+
+    // After stale window, recovery resumes commitFn -> creates invoice & strips photo bytes while keeping digest replay
+    const recoverySweep = await stagedService.sweepDueStagedCompletions({
+      knex,
+      commitFn,
+      statusChecker: async () => ({ state: 'resumable' }),
+      raiseAlert,
+      now: new Date('2026-12-02T10:03:10.000Z'),
+    });
+    expect(recoverySweep.recovered).toBe(1);
+    expect(dbState.rows[0].status).toBe('committed');
+    const savedPayload = JSON.parse(dbState.rows[0].payload_json);
+    expect(savedPayload.body).toBeUndefined();
+    expect(savedPayload.settled).toBe(true);
+    expect(typeof savedPayload.bodyDigest).toBe('string');
+
+    const replaySame = await stagedService.stageServiceCompletion({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { photos: [{ base64: 'AAAA'.repeat(20), key: 'p1.jpg' }], technicianNotes: 'With photo' },
+      idempotencyKey: expectedKey,
+    });
+    expect(replaySame.status).toBe(200);
+    expect(replaySame.body.staged.result.invoiceId).toBe('inv-after-503');
+
+    const replayDiff = await stagedService.stageServiceCompletion({
+      knex,
+      scheduledServiceId: VALID_SVC_ID,
+      actor: { techRole: 'technician', technicianId: 'tech-1' },
+      serviceLine: 'pest',
+      body: { technicianNotes: 'Tampered note' },
+      idempotencyKey: expectedKey,
+    });
+    expect(replayDiff.status).toBe(409);
+    expect(replayDiff.body.code).toBe('idempotency_payload_mismatch');
+  });
+
   test('sweepDueStagedCompletions fails soft when staged_service_completions table does not exist (42P01)', async () => {
     const missingTableKnex = () => ({
       where: () => ({

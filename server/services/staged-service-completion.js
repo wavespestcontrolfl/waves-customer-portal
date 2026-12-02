@@ -9,7 +9,7 @@
 //   or Send now (pending -> committing, bound by stageId).
 // - Once 60s elapses, the 5s sweep claims due rows with FOR UPDATE SKIP LOCKED and calls
 //   completeScheduledService passing top-level capturedCompletedAt so exact closeout timestamps hold.
-const { randomUUID } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { raiseAdminAlert, breaksAlertRules, cutAtWord } = require('./admin-alert-compose');
@@ -67,6 +67,27 @@ function canonicalJsonValue(value) {
 function canonicalJsonString(value) {
   const normalized = value === undefined ? {} : JSON.parse(JSON.stringify(value));
   return JSON.stringify(canonicalJsonValue(normalized));
+}
+
+function payloadDigest(body) {
+  return createHash('sha256').update(canonicalJsonString(body || {})).digest('hex');
+}
+
+function extractPayloadDigest(payloadJson) {
+  const parsed = parseJsonOrNull(payloadJson);
+  if (typeof parsed?.bodyDigest === 'string' && parsed.bodyDigest) return parsed.bodyDigest;
+  return payloadDigest(parsed?.body || {});
+}
+
+function normalizeStageIdempotencyKey(idempotencyKey, body) {
+  const fromArg = idempotencyKey != null ? String(idempotencyKey).trim() : '';
+  const fromBody = body?.idempotencyKey != null ? String(body.idempotencyKey).trim() : '';
+  const raw = fromArg || fromBody;
+  const generated = `staged_${Date.now()}_${randomBytes(8).toString('hex')}`;
+  return {
+    explicit: Boolean(raw),
+    key: String(raw || generated).trim().slice(0, 120),
+  };
 }
 
 function serializeStagedRow(row) {
@@ -196,7 +217,7 @@ function isUniqueViolation(err) {
   return err?.code === '23505' || String(err?.message || '').includes('staged_service_completions_active_uniq');
 }
 
-async function handleStageConflict({ knex, scheduledServiceId, idempotencyKey, body = {} }) {
+async function handleStageConflict({ knex, scheduledServiceId, idempotencyKey, explicitKey = false, body = {} }) {
   const existing = await knex(TABLE)
     .where({ scheduled_service_id: scheduledServiceId })
     .whereIn('status', ['pending', 'committing'])
@@ -204,9 +225,8 @@ async function handleStageConflict({ knex, scheduledServiceId, idempotencyKey, b
   if (!existing) {
     return { status: 409, body: { error: 'Another completion attempt just finished. Reload this job.', code: 'completion_already_staged' } };
   }
-  if (idempotencyKey && existing.idempotency_key === idempotencyKey) {
-    const existingBody = parseJsonOrNull(existing.payload_json)?.body || {};
-    if (canonicalJsonString(existingBody) !== canonicalJsonString(body || {})) {
+  if (explicitKey && idempotencyKey && existing.idempotency_key === idempotencyKey) {
+    if (extractPayloadDigest(existing.payload_json) !== payloadDigest(body || {})) {
       return {
         status: 409,
         body: {
@@ -232,8 +252,10 @@ function buildStagedInsertRow({ scheduledServiceId, svc, actor, serviceLine, bod
   const line = serviceLine || detectServiceLine(svc.service_type || '') || 'pest';
   const capturedAt = now instanceof Date ? now : new Date(now);
   const sendAfter = new Date(capturedAt.getTime() + UNDO_HOLD_SECONDS * 1000);
+  const cleanBody = body && typeof body === 'object' ? body : {};
   const storedPayload = {
-    body: body && typeof body === 'object' ? body : {},
+    body: cleanBody,
+    bodyDigest: payloadDigest(cleanBody),
     actor: {
       techRole: actor?.techRole || 'technician',
       technicianId: actor?.technicianId || null,
@@ -263,6 +285,28 @@ async function insertStagedSafe({ knex, insertRow }) {
   return Array.isArray(rows) ? rows[0] || null : null;
 }
 
+async function replayExistingByKey({ knex, scheduledServiceId, idempotencyKey, body }) {
+  if (!idempotencyKey) return null;
+  const existing = await knex(TABLE)
+    .where({ scheduled_service_id: scheduledServiceId, idempotency_key: idempotencyKey })
+    .whereIn('status', ['pending', 'committing', 'committed'])
+    .orderBy('created_at', 'desc')
+    .first()
+    .catch(() => null);
+  if (!existing) return null;
+  if (extractPayloadDigest(existing.payload_json) !== payloadDigest(body || {})) {
+    return {
+      status: 409,
+      body: {
+        error: 'This completion key was already submitted with different report details.',
+        code: 'idempotency_payload_mismatch',
+        staged: serializeStagedRow(existing),
+      },
+    };
+  }
+  return { status: 200, body: { ok: true, staged: serializeStagedRow(existing), replayed: true } };
+}
+
 async function stageServiceCompletion({
   knex = db,
   scheduledServiceId,
@@ -278,25 +322,47 @@ async function stageServiceCompletion({
   if (!svc) {
     return { status: 404, body: { error: 'Service not found', code: 'not_found' } };
   }
+  const keyInfo = normalizeStageIdempotencyKey(idempotencyKey, body);
+  const replay = keyInfo.explicit
+    ? await replayExistingByKey({
+      knex,
+      scheduledServiceId,
+      idempotencyKey: keyInfo.key,
+      body,
+    })
+    : null;
+  if (replay) return replay;
+
   if (COMPLETED_OR_CANCELLED.has(String(svc.status || '').toLowerCase())) {
     const code = svc.status === 'cancelled' ? 'service_cancelled' : 'service_already_completed';
     return { status: 409, body: { error: `This service is already ${svc.status}.`, code } };
   }
 
-  const effectiveIdemKey = idempotencyKey || body?.idempotencyKey || null;
   const insertRow = buildStagedInsertRow({
-    scheduledServiceId, svc, actor, serviceLine, body, effectiveIdemKey, now,
+    scheduledServiceId, svc, actor, serviceLine, body, effectiveIdemKey: keyInfo.key, now,
   });
 
   try {
     const inserted = await insertStagedSafe({ knex, insertRow });
     if (!inserted) {
-      return handleStageConflict({ knex, scheduledServiceId, idempotencyKey: effectiveIdemKey, body });
+      return handleStageConflict({
+        knex,
+        scheduledServiceId,
+        idempotencyKey: keyInfo.key,
+        explicitKey: keyInfo.explicit,
+        body,
+      });
     }
     return { status: 201, body: { ok: true, staged: serializeStagedRow(inserted) } };
   } catch (err) {
     if (isUniqueViolation(err)) {
-      return handleStageConflict({ knex, scheduledServiceId, idempotencyKey: effectiveIdemKey, body });
+      return handleStageConflict({
+        knex,
+        scheduledServiceId,
+        idempotencyKey: keyInfo.key,
+        explicitKey: keyInfo.explicit,
+        body,
+      });
     }
     throw err;
   }
@@ -321,15 +387,29 @@ async function cancelStagedCompletion({ knex = db, scheduledServiceId, stageId =
   if (!stageId) {
     return { status: 400, body: { ok: false, cancelled: false, code: 'stage_id_required', error: 'Reload the job before undoing.' } };
   }
+  const existing = await knex(TABLE).where({ id: stageId, scheduled_service_id: scheduledServiceId }).first();
+  if (!existing) {
+    return { status: 404, body: { ok: false, cancelled: false, code: 'staged_not_found', error: 'No matching staged closeout found.' } };
+  }
+  const submittedBody = parseJsonOrNull(existing.payload_json)?.body || null;
+  const bodyDigest = extractPayloadDigest(existing.payload_json);
   const nowDate = now instanceof Date ? now : new Date(now);
   const updated = await knex(TABLE)
     .where({ id: stageId, scheduled_service_id: scheduledServiceId })
     .whereIn('status', ['pending', 'failed'])
-    .update({ status: 'cancelled', lease_token: null, cancelled_at: nowDate, updated_at: nowDate })
+    .update({
+      status: 'cancelled',
+      lease_token: null,
+      cancelled_at: nowDate,
+      updated_at: nowDate,
+      payload_json: JSON.stringify({ bodyDigest, settled: true }),
+    })
     .returning('*');
 
   if (Array.isArray(updated) && updated.length > 0) {
-    return { status: 200, body: { ok: true, cancelled: true, staged: serializeStagedRow(updated[0]) } };
+    const serialized = serializeStagedRow(updated[0]);
+    if (submittedBody) serialized.submittedBody = submittedBody;
+    return { status: 200, body: { ok: true, cancelled: true, staged: serialized } };
   }
   return describeUncancelledStage({ knex, scheduledServiceId, stageId });
 }
@@ -394,6 +474,7 @@ async function markRowCommitted({
   knex,
   rowId,
   expectedLeaseToken,
+  bodyDigest = null,
   serviceRecordId,
   resultStatus = 200,
   resultBody = null,
@@ -401,18 +482,20 @@ async function markRowCommitted({
 }) {
   let query = knex(TABLE).where({ id: rowId, status: 'committing' });
   query = withLeaseWhere(query, expectedLeaseToken);
-  const savedRows = await query
-    .update({
-      status: 'committed',
-      lease_token: null,
-      committed_at: nowDate,
-      service_record_id: serviceRecordId || null,
-      result_status: resultStatus,
-      result_json: resultBody ? JSON.stringify(resultBody) : null,
-      last_error: null,
-      updated_at: nowDate,
-    })
-    .returning('*');
+  const patch = {
+    status: 'committed',
+    lease_token: null,
+    committed_at: nowDate,
+    service_record_id: serviceRecordId || null,
+    result_status: resultStatus,
+    result_json: resultBody ? JSON.stringify(resultBody) : null,
+    last_error: null,
+    updated_at: nowDate,
+  };
+  if (bodyDigest) {
+    patch.payload_json = JSON.stringify({ bodyDigest, settled: true });
+  }
+  const savedRows = await query.update(patch).returning('*');
   return Array.isArray(savedRows) ? savedRows[0] || null : null;
 }
 
@@ -464,7 +547,85 @@ function lostLeaseOutcome() {
   };
 }
 
-async function settleCommitOutcome({ knex, row, result, nowDate, raiseAlert }) {
+async function settleSucceededReconcile({ knex, row, attemptStatus, nowDate }) {
+  const resultBody = attemptStatus.response || { success: true, serviceRecordId: attemptStatus.serviceRecordId || null };
+  const saved = await markRowCommitted({
+    knex,
+    rowId: row.id,
+    expectedLeaseToken: row.lease_token || null,
+    bodyDigest: extractPayloadDigest(row.payload_json),
+    serviceRecordId: attemptStatus.serviceRecordId || null,
+    resultStatus: 200,
+    resultBody,
+    nowDate,
+  });
+  if (!saved) return lostLeaseOutcome();
+  return { committed: true, status: 200, body: resultBody, staged: serializeStagedRow(saved) };
+}
+
+async function reconcileNonSuccessCommit({
+  knex,
+  row,
+  fallbackStatus,
+  fallbackBody,
+  fallbackError,
+  statusChecker,
+  nowDate,
+  raiseAlert,
+}) {
+  let attemptStatus = null;
+  try {
+    attemptStatus = await statusChecker(
+      { serviceId: row.scheduled_service_id, idempotencyKey: row.idempotency_key || null },
+      knex,
+    );
+  } catch (statusErr) {
+    logger.warn(`[staged-complete] status reconcile deferred for ${row.id}: ${statusErr?.message || statusErr}`);
+    return {
+      committed: false,
+      pendingResume: true,
+      status: fallbackStatus || 503,
+      body: fallbackBody || { error: 'Completion saved or still running; finishing checks.', code: 'completion_side_effects_running' },
+      staged: serializeStagedRow(row),
+    };
+  }
+  const state = attemptStatus?.state;
+  if (state === 'succeeded') {
+    return settleSucceededReconcile({ knex, row, attemptStatus, nowDate });
+  }
+  if (state === 'succeeded_other_key' || state === 'completed_no_attempt') {
+    const failed = await settleOtherSubmissionConflict({ knex, row, nowDate, raiseAlert });
+    if (!failed) return lostLeaseOutcome();
+    return {
+      committed: false,
+      status: 409,
+      body: { error: 'Another completion was already saved for this visit.', code: 'already_completed_other_submission' },
+      staged: serializeStagedRow(failed),
+    };
+  }
+  if (state === 'resumable' || state === 'running') {
+    return {
+      committed: false,
+      pendingResume: true,
+      status: fallbackStatus || 503,
+      body: fallbackBody || { error: 'Visit completion saved; finishing delivery and billing.', code: 'completion_side_effects_running' },
+      staged: serializeStagedRow(row),
+    };
+  }
+  const failed = await markRowFailed({
+    knex,
+    row,
+    expectedLeaseToken: row.lease_token || null,
+    errorMessage: fallbackError,
+    resultStatus: fallbackStatus,
+    resultBody: fallbackBody,
+    nowDate,
+    raiseAlert,
+  });
+  return failed ? { committed: false, status: fallbackStatus, body: fallbackBody, staged: serializeStagedRow(failed) } : lostLeaseOutcome();
+}
+
+async function settleCommitOutcome({ knex, row, result, statusChecker, nowDate, raiseAlert }) {
   const expectedLeaseToken = row.lease_token || null;
   if (result && result.status >= 200 && result.status < 300) {
     const body = result.body || { success: true };
@@ -472,6 +633,7 @@ async function settleCommitOutcome({ knex, row, result, nowDate, raiseAlert }) {
       knex,
       rowId: row.id,
       expectedLeaseToken,
+      bodyDigest: extractPayloadDigest(row.payload_json),
       serviceRecordId: body.serviceRecordId || null,
       resultStatus: result.status,
       resultBody: body,
@@ -481,21 +643,26 @@ async function settleCommitOutcome({ knex, row, result, nowDate, raiseAlert }) {
     return { committed: true, status: result.status, body, staged: serializeStagedRow(saved) };
   }
   const { status, errMsg, body } = extractCommitFailure(result);
-  const failed = await markRowFailed({
+  return reconcileNonSuccessCommit({
     knex,
     row,
-    expectedLeaseToken,
-    errorMessage: errMsg,
-    resultStatus: status,
-    resultBody: body,
+    fallbackStatus: status,
+    fallbackBody: body,
+    fallbackError: errMsg,
+    statusChecker,
     nowDate,
     raiseAlert,
   });
-  if (!failed) return lostLeaseOutcome();
-  return { committed: false, status, body, staged: serializeStagedRow(failed) };
 }
 
-async function commitClaimedRow({ knex = db, row, commitFn = defaultCommitFn, raiseAlert = raiseAdminAlert, now = new Date() }) {
+async function commitClaimedRow({
+  knex = db,
+  row,
+  commitFn = defaultCommitFn,
+  statusChecker = completionStatusForService,
+  raiseAlert = raiseAdminAlert,
+  now = new Date(),
+}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const payload = parseJsonObject(row.payload_json);
   try {
@@ -507,21 +674,19 @@ async function commitClaimedRow({ knex = db, row, commitFn = defaultCommitFn, ra
       idempotencyKey: payload.idempotencyKey || row.idempotency_key || null,
       capturedCompletedAt: row.captured_completed_at,
     });
-    return await settleCommitOutcome({ knex, row, result, nowDate, raiseAlert });
+    return await settleCommitOutcome({ knex, row, result, statusChecker, nowDate, raiseAlert });
   } catch (err) {
     const errMsg = err?.message || 'Completion threw unexpectedly';
-    const failed = await markRowFailed({
+    return reconcileNonSuccessCommit({
       knex,
       row,
-      expectedLeaseToken: row.lease_token || null,
-      errorMessage: errMsg,
-      resultStatus: 500,
-      resultBody: { error: errMsg },
+      fallbackStatus: 500,
+      fallbackBody: { error: errMsg },
+      fallbackError: errMsg,
+      statusChecker,
       nowDate,
       raiseAlert,
     });
-    if (!failed) return lostLeaseOutcome();
-    return { committed: false, status: 500, body: { error: errMsg }, staged: serializeStagedRow(failed) };
   }
 }
 
@@ -552,6 +717,7 @@ async function flushStagedCompletion({
   scheduledServiceId,
   stageId = null,
   commitFn = defaultCommitFn,
+  statusChecker = completionStatusForService,
   raiseAlert = raiseAdminAlert,
   now = new Date(),
 } = {}) {
@@ -566,7 +732,14 @@ async function flushStagedCompletion({
     .returning('*');
 
   if (Array.isArray(claimed) && claimed.length > 0) {
-    const outcome = await commitClaimedRow({ knex, row: claimed[0], commitFn, raiseAlert, now: nowDate });
+    const outcome = await commitClaimedRow({
+      knex,
+      row: claimed[0],
+      commitFn,
+      statusChecker,
+      raiseAlert,
+      now: nowDate,
+    });
     return { status: outcome.status, body: { ...outcome.body, ...(outcome.staged ? { staged: outcome.staged } : {}) } };
   }
   return describeUnflushedStage({ knex, scheduledServiceId, stageId });
@@ -594,7 +767,7 @@ async function rotateStaleLease({ knex, row, nowDate }) {
 
 async function settleOtherSubmissionConflict({ knex, row, nowDate, raiseAlert }) {
   const errMsg = 'Another completion was already saved for this visit.';
-  await markRowFailed({
+  return markRowFailed({
     knex,
     row,
     expectedLeaseToken: row.lease_token || null,
@@ -618,6 +791,7 @@ async function recoverOneStaleRow({ knex, row, commitFn, statusChecker, nowDate,
       knex,
       rowId: row.id,
       expectedLeaseToken: row.lease_token || null,
+      bodyDigest: extractPayloadDigest(row.payload_json),
       serviceRecordId: attemptStatus.serviceRecordId || null,
       resultStatus: 200,
       resultBody: attemptStatus.response || { success: true, serviceRecordId: attemptStatus.serviceRecordId || null },
@@ -632,7 +806,7 @@ async function recoverOneStaleRow({ knex, row, commitFn, statusChecker, nowDate,
   if (state === 'running') return;
   if (state === 'resumable') {
     const leasedRow = await rotateStaleLease({ knex, row, nowDate });
-    if (leasedRow) await commitClaimedRow({ knex, row: leasedRow, commitFn, raiseAlert, now: nowDate });
+    if (leasedRow) await commitClaimedRow({ knex, row: leasedRow, commitFn, statusChecker, raiseAlert, now: nowDate });
     return;
   }
   await markRowFailed({
@@ -712,9 +886,9 @@ async function sweepDueStagedCompletions({
       const row = await claimSinglePendingRow({ knex, rowId, nowDate: claimTime });
       if (!row) continue;
       claimedCount += 1;
-      const res = await commitClaimedRow({ knex, row, commitFn, raiseAlert, now: claimTime });
+      const res = await commitClaimedRow({ knex, row, commitFn, statusChecker, raiseAlert, now: claimTime });
       if (res.committed) committed += 1;
-      else failed += 1;
+      else if (!res.pendingResume) failed += 1;
     }
     return { recovered, claimed: claimedCount, committed, failed };
   } catch (err) {

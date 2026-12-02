@@ -271,6 +271,10 @@ export default function useFastCompleteSubmit({
       setFailure('retry');
       setError('Your held closeout was cancelled before sending. Tap Retry completion to send it again, or Discard saved retry to start over.');
     },
+    onFailed: ({ code, message }) => {
+      setErrorCode(code || '');
+      if (message) setError(message);
+    },
     onConfirmPrompt: ({ code, message, body, summary }) => {
       pendingBodyRef.current = body;
       pendingSummaryRef.current = summary || '';

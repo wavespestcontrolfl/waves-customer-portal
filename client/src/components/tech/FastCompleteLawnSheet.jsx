@@ -221,16 +221,31 @@ export function plainRefusalMessage(err) {
 // A completion refused because the property's areas changed under the sheet
 // (`property_service_area_changed`) also reads the areas again, once, through
 // `onAreaChanged`, so the next tap sends the current version.
+function runPlainRefusalCallbacks(err, onAreaChanged, onPlaceRefused) {
+  if (err?.code === 'property_service_area_changed') onAreaChanged?.current?.();
+  // GATE_LAWN_TROUBLE_AREAS: a place the limits close, or a take-all place that is no longer mapped, refreshes the place maps, so the chip closes without a reload.
+  if (err?.code === 'lawn_place_limit' || err?.code === 'lawn_place_not_mapped') onPlaceRefused?.current?.(err);
+}
+
+function handleStagedPollFailure(res, onAreaChanged, onPlaceRefused) {
+  const failedStaged = res?.staged?.status === 'failed' ? res.staged : null;
+  if (!failedStaged?.result?.code) return res;
+  const stagedErr = { ...failedStaged.result, status: failedStaged.resultStatus };
+  const message = plainRefusalMessage(stagedErr);
+  if (message) failedStaged.lastError = message;
+  runPlainRefusalCallbacks(stagedErr, onAreaChanged, onPlaceRefused);
+  return res;
+}
+
 function plainErrors(request, onAreaChanged, onPlaceRefused) {
   return async (path, options) => {
     try {
-      return await request(path, options);
+      const res = await request(path, options);
+      return handleStagedPollFailure(res, onAreaChanged, onPlaceRefused);
     } catch (err) {
       const message = plainRefusalMessage(err);
       if (message && err) err.message = message;
-      if (err?.code === 'property_service_area_changed') onAreaChanged?.current?.();
-      // GATE_LAWN_TROUBLE_AREAS: a place the limits close, or a take-all place that is no longer mapped, refreshes the place maps, so the chip closes without a reload.
-      if (err?.code === 'lawn_place_limit' || err?.code === 'lawn_place_not_mapped') onPlaceRefused?.current?.(err);
+      runPlainRefusalCallbacks(err, onAreaChanged, onPlaceRefused);
       throw err;
     }
   };

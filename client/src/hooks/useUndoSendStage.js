@@ -13,11 +13,13 @@ export function computeSecondsLeft(sendAfter, nowMs = Date.now()) {
   return Math.max(0, Math.min(120, Math.ceil((targetMs - nowMs) / 1000)));
 }
 
-function isSamePollScope(scopeRef, target) {
+function isSameVisitScope(scopeRef, target) {
   const cur = scopeRef.current;
-  return cur.serviceId === target.serviceId
-    && cur.operatorId === target.operatorId
-    && cur.stagedId === target.stagedId;
+  return cur.serviceId === target.serviceId && cur.operatorId === target.operatorId;
+}
+
+function isSamePollScope(scopeRef, target) {
+  return isSameVisitScope(scopeRef, target) && scopeRef.current.stagedId === target.stagedId;
 }
 
 function pollStageMatchesTarget(next, target) {
@@ -39,6 +41,7 @@ async function applyPolledStage({
   confirmable,
   handOffConfirmPrompt,
   finishCommitted,
+  onFailed,
   setStaged,
   setStageError,
 }) {
@@ -62,7 +65,9 @@ async function applyPolledStage({
   }
   setStaged(next);
   if (next.status === 'failed') {
-    setStageError(next.lastError || 'Held closeout failed to commit.');
+    const msg = next.lastError || readPollErrorMessage(next) || 'Held closeout failed to commit.';
+    setStageError(msg);
+    onFailed?.({ staged: next, code: next.result?.code || '', message: msg });
   }
 }
 
@@ -91,6 +96,7 @@ export default function useUndoSendStage({
   beforeCancel = null,
   onCommitted,
   onCancelled,
+  onFailed,
   onConfirmPrompt,
 }) {
   const { undoEnabled, acceptNew, pendingStage, contextLine } = readUndoFlags(undoSend);
@@ -112,6 +118,8 @@ export default function useUndoSendStage({
   onCommittedRef.current = onCommitted;
   const onCancelledRef = useRef(onCancelled);
   onCancelledRef.current = onCancelled;
+  const onFailedRef = useRef(onFailed);
+  onFailedRef.current = onFailed;
   const onConfirmPromptRef = useRef(onConfirmPrompt);
   onConfirmPromptRef.current = onConfirmPrompt;
 
@@ -131,12 +139,14 @@ export default function useUndoSendStage({
     if (!confirmable || !CONFIRMABLE_CODES.has(code)) return false;
     const recoveredBody = body || stagedBodyRef.current;
     if (!recoveredBody) return false;
+    const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
     if (stageId) {
       dismissedIdsRef.current.add(stageId);
       await request(`${base}/stage-complete/cancel`, {
         method: 'POST',
         body: JSON.stringify({ stageId }),
       }).catch(() => null);
+      if (!isSameVisitScope(scopeRef, target)) return false;
     }
     setStaged(null);
     setStageBusy(false);
@@ -168,7 +178,11 @@ export default function useUndoSendStage({
       return;
     }
     setStaged((prev) => (prev && prev.id === pendingStage.id ? prev : pendingStage));
-    if (pendingStage.status === 'failed' && pendingStage.lastError) setStageError(pendingStage.lastError);
+    if (pendingStage.status === 'failed') {
+      const msg = pendingStage.lastError || readPollErrorMessage(pendingStage) || 'Held closeout failed to commit.';
+      setStageError(msg);
+      onFailedRef.current?.({ staged: pendingStage, code: pendingStage.result?.code || '', message: msg });
+    }
   }, [undoEnabled, pendingStage, handOffConfirmPrompt]);
 
   const finishCommitted = useCallback((row, response = null) => {
@@ -198,6 +212,7 @@ export default function useUndoSendStage({
         confirmable,
         handOffConfirmPrompt,
         finishCommitted,
+        onFailed: (detail) => onFailedRef.current?.(detail),
         setStaged,
         setStageError,
       });
@@ -232,78 +247,93 @@ export default function useUndoSendStage({
   }, [undoEnabled, stagedId, isActiveHold, stagedSendAfter, pollStatus]);
 
   const stageSubmit = useCallback(async ({ body, summary }) => {
+    const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
     const effectiveLine = serviceLine || contextLine;
     const payload = effectiveLine ? { ...body, serviceLine: effectiveLine } : body;
     const result = await request(`${base}/stage-complete`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    if (!isSameVisitScope(scopeRef, target)) return result;
     summaryRef.current = String(summary || '');
     stagedBodyRef.current = body;
     stagedInSessionRef.current = true;
     setStageError('');
+    if (result?.staged?.status === 'committed') {
+      finishCommitted(result.staged, result.staged.result || null);
+      return result;
+    }
     if (result?.staged) {
       dismissedIdsRef.current.delete(result.staged.id);
       setStaged(result.staged);
     }
     return result;
-  }, [base, request, serviceLine, contextLine]);
+  }, [base, request, serviceLine, contextLine, finishCommitted]);
+
+  const runBeforeCancel = useCallback(async ({ cancelTarget, reopened, target }) => {
+    if (typeof beforeCancelRef.current !== 'function') return true;
+    const prep = await beforeCancelRef.current({ staged: cancelTarget, reopened });
+    if (!isSamePollScope(scopeRef, target)) return false;
+    if (prep && prep.ok === false) {
+      setStageError(prep.error || 'Could not restore your staged report before undoing.');
+      return false;
+    }
+    return true;
+  }, []);
 
   const cancelStaged = useCallback(async () => {
     if (stageBusy || !staged?.id) return;
+    const target = { ...scopeRef.current };
     const reopened = !stagedInSessionRef.current;
     const cancelTarget = staged;
     setStageBusy(true);
     setStageError('');
     try {
-      if (typeof beforeCancelRef.current === 'function') {
-        const prep = await beforeCancelRef.current({ staged: cancelTarget, reopened });
-        if (prep && prep.ok === false) {
-          setStageError(prep.error || 'Could not restore your staged report before undoing.');
-          return;
-        }
-      }
+      if (!(await runBeforeCancel({ cancelTarget, reopened, target }))) return;
       const res = await request(`${base}/stage-complete/cancel`, {
         method: 'POST',
         body: JSON.stringify({ stageId: cancelTarget.id }),
       });
+      if (!isSamePollScope(scopeRef, target)) return;
       dismissedIdsRef.current.add(cancelTarget.id);
       if (res?.staged?.id) dismissedIdsRef.current.add(res.staged.id);
       setStaged(null);
       stagedInSessionRef.current = false;
       onCancelledRef.current?.({ staged: res?.staged || cancelTarget, reopened });
     } catch (err) {
-      if (err?.code === 'already_committed') {
-        await pollStatus();
-      } else {
-        setStageError(err?.message || 'Could not cancel staged closeout.');
-      }
+      if (!isSamePollScope(scopeRef, target)) return;
+      if (err?.code === 'already_committed') await pollStatus();
+      else setStageError(err?.message || 'Could not cancel staged closeout.');
     } finally {
-      setStageBusy(false);
+      if (isSameVisitScope(scopeRef, target)) setStageBusy(false);
     }
-  }, [base, request, staged, stageBusy, pollStatus]);
+  }, [base, request, staged, stageBusy, pollStatus, runBeforeCancel]);
 
   const flushStaged = useCallback(async () => {
     if (stageBusy || !staged?.id) return;
+    const target = { ...scopeRef.current };
+    const flushTarget = staged;
     setStageBusy(true);
     setStageError('');
     try {
       const res = await request(`${base}/stage-complete/flush`, {
         method: 'POST',
-        body: JSON.stringify({ stageId: staged.id }),
+        body: JSON.stringify({ stageId: flushTarget.id }),
       });
-      finishCommitted(res?.staged || staged, res);
+      if (!isSamePollScope(scopeRef, target)) return;
+      finishCommitted(res?.staged || flushTarget, res);
     } catch (err) {
+      if (!isSamePollScope(scopeRef, target)) return;
       const handedOff = await handOffConfirmPrompt({
-        stageId: staged.id,
+        stageId: flushTarget.id,
         code: err?.code,
         message: err?.message,
         body: err?.staged?.submittedBody,
       });
-      if (handedOff) return;
+      if (handedOff || !isSamePollScope(scopeRef, target)) return;
       setStageError(err?.message || 'Could not send held closeout right now.');
       await pollStatus();
-      setStageBusy(false);
+      if (isSameVisitScope(scopeRef, target)) setStageBusy(false);
     }
   }, [base, request, staged, stageBusy, finishCommitted, pollStatus, handOffConfirmPrompt]);
 

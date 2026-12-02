@@ -247,6 +247,101 @@ describe('useUndoSendStage', () => {
     });
     expect(onCommitted).not.toHaveBeenCalled();
   });
+
+  test('fires onFailed for polled structured failures and finishes immediately on committed replay', async () => {
+    const request = vi.fn(async (url) => {
+      if (url.includes('/stage-complete/status')) {
+        return {
+          ok: true,
+          staged: {
+            id: 'stg-f1',
+            status: 'failed',
+            resultStatus: 409,
+            result: { code: 'property_service_area_changed', error: 'Area changed' },
+          },
+        };
+      }
+      if (url.endsWith('/stage-complete')) {
+        return {
+          ok: true,
+          replayed: true,
+          staged: {
+            id: 'stg-c1',
+            status: 'committed',
+            result: { success: true, serviceRecordId: 'rec-c1', invoiceId: 'inv-c1' },
+          },
+        };
+      }
+      return {};
+    });
+    const onFailed = vi.fn();
+    const onCommitted = vi.fn();
+    const { result } = renderHook(() => useUndoSendStage({
+      base: '/admin/dispatch/svc-f1',
+      request,
+      serviceId: 'svc-f1',
+      undoSend: {
+        enabled: true,
+        holdSeconds: 60,
+        pending: { id: 'stg-f1', status: 'committing', sendAfter: '2026-12-02T10:00:00.000Z' },
+      },
+      onFailed,
+      onCommitted,
+    }));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(onFailed).toHaveBeenCalledWith(expect.objectContaining({ code: 'property_service_area_changed' }));
+
+    await act(async () => {
+      await result.current.stageSubmit({ body: { technicianNotes: 'Retry' }, summary: 'Done' });
+    });
+    expect(onCommitted).toHaveBeenCalledWith(expect.objectContaining({
+      response: expect.objectContaining({ serviceRecordId: 'rec-c1', invoiceId: 'inv-c1' }),
+    }));
+  });
+
+  test('ignores late flush and cancel mutation responses after switching visits', async () => {
+    let resolveFlush;
+    const request = vi.fn((url) => {
+      if (url.endsWith('/stage-complete/flush')) {
+        return new Promise((resolve) => { resolveFlush = resolve; });
+      }
+      return Promise.resolve({ ok: true, staged: null });
+    });
+    const onCommitted = vi.fn();
+
+    const { result, rerender } = renderHook(
+      ({ serviceId }) => useUndoSendStage({
+        base: `/admin/dispatch/${serviceId}`,
+        request,
+        serviceId,
+        operatorId: 'op-1',
+        undoSend: {
+          enabled: true,
+          holdSeconds: 60,
+          pending: { id: `stg-${serviceId}`, status: 'pending', sendAfter: '2026-12-02T10:01:00.000Z' },
+        },
+        onCommitted,
+      }),
+      { initialProps: { serviceId: 'svc-1' } },
+    );
+
+    let flushPromise;
+    await act(async () => {
+      flushPromise = result.current.flushStaged();
+    });
+
+    rerender({ serviceId: 'svc-2' });
+    await act(async () => {
+      resolveFlush({ success: true, serviceRecordId: 'rec-1', invoiceId: 'inv-1' });
+      await flushPromise;
+    });
+    expect(onCommitted).not.toHaveBeenCalled();
+    expect(result.current.stageBusy).toBe(false);
+    expect(result.current.staged?.id).toBe('stg-svc-2');
+  });
 });
 
 describe('useFastCompleteSubmit staged reopen draft preservation', () => {
