@@ -9,7 +9,7 @@ const NOW = new Date('2026-11-10T09:00:00Z');
 const SLOT = Date.parse('2026-11-12T14:00:00Z');
 
 /** A knex-shaped fake: messaging rows, email interaction rows and scheduled_services members; every other read is empty. */
-function fakeConn({ messages = [], emails = [], members = [], failOn = null } = {}) {
+function fakeConn({ messages = [], emails = [], directEmails = [], groupedEmails = [], members = [], failOn = null } = {}) {
   const wheres = [];
   const conn = (table) => {
     const filters = [];
@@ -22,6 +22,8 @@ function fakeConn({ messages = [], emails = [], members = [], failOn = null } = 
       if (failOn === table) throw new Error(`read failed: ${table}`);
       if (table === 'messaging_audit_log as a') return messages;
       if (table === 'customer_interactions as ci') return emails;
+      if (table === 'email_messages') return directEmails;
+      if (table === 'email_messages as em') return groupedEmails;
       if (table === 'scheduled_services') return members.filter((r) => filters.every(([col, vals]) => r[col] != null && vals.includes(String(r[col]))));
       return [];
     };
@@ -385,6 +387,40 @@ describe('loadPromiseFacts', () => {
       });
       expect([...await loadToldVisitIds(fakeConn({ messages: [legacy], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
       expect([...await loadToldVisitIds(fakeConn({ messages: [legacy], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: true })]).toEqual(['s1']);
+    });
+
+    test('grouped stop keeps 72h lock when another member later receives an individual day-only confirmation', async () => {
+      const members = [
+        { id: 's1', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+        { id: 's2', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+      ];
+      const rem72 = dayMsg('s1', {
+        id: 20,
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { promised_date: '2026-12-03' },
+      });
+      const laterConf = dayMsg('s2', {
+        id: 21,
+        row: { purpose: 'appointment_confirmation', sent_at: '2026-12-01T14:00:00Z' },
+      });
+      const told = await loadToldVisitIds(fakeConn({ messages: [rem72, laterConf], members }), ['s1', 's2'], decNow, { anyPromise: false });
+      expect([...told].sort()).toEqual(['s1', 's2']);
+    });
+
+    test('direct and grouped email fallbacks (missing interaction row) preserve 72h tier and promised_date', async () => {
+      const directRow = { id: 'em1', sent_at: '2026-11-30T13:45:00Z', visit_id: 's1', slot_ms: 'day-2026-12-03', tier: 'appointment_reminder_72h', stop_wide: false };
+      expect([...await loadToldVisitIds(fakeConn({ directEmails: [directRow], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ directEmails: [directRow], members: [row('2026-12-04')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
+
+      const groupedMembers = [
+        { id: 's1', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+        { id: 's2', visit_id: 'v1', status: 'pending', scheduled_date: '2026-12-03' },
+      ];
+      const groupedRow = { id: 'em2', sent_at: '2026-11-30T13:45:00Z', visit_id: 's1', stop_id: 'v1', tier: 'appointment.reminder_72h', occurrence: '2026-12-03', day_only: true };
+      const told = await loadToldVisitIds(fakeConn({ groupedEmails: [groupedRow], members: groupedMembers }), ['s1', 's2'], decNow, { anyPromise: false });
+      expect([...told].sort()).toEqual(['s1', 's2']);
+      const rebooked = groupedMembers.map((m) => ({ ...m, scheduled_date: '2026-12-04' }));
+      expect([...await loadToldVisitIds(fakeConn({ groupedEmails: [groupedRow], members: rebooked }), ['s1', 's2'], decNow, { anyPromise: false })]).toEqual([]);
     });
   });
 });

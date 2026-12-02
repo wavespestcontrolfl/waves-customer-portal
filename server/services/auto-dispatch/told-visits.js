@@ -137,12 +137,26 @@ async function readSnapshot(conn, fn) {
   return opensSnapshot(conn) ? conn.transaction((trx) => fn(trx), SNAPSHOT) : fn(conn);
 }
 
+function resolveVisitEntry(stop, id, eventsByVisit, latest, now, keep, candidatesOut) {
+  const detector = require('../no-show-detector');
+  const stopOpts = {
+    ...(keep ? { keep } : {}),
+    ...(candidatesOut ? { onCandidates: (own) => candidatesOut.set(id, own) } : {}),
+  };
+  const promise = stop.length > 1
+    ? detector.stopPromise(stop, eventsByVisit, now, stopOpts)
+    : latest.get(String(id));
+  if (promise && keep && !keep(promise)) return null;
+  if (stop.length <= 1 && candidatesOut) candidatesOut.set(id, promise ? [promise] : []);
+  return promise || null;
+}
+
 async function resolvePromises(conn, ids, now, options = {}) {
   // Its own reads on one snapshot too (readSnapshot); it re-enters itself ONCE on the snapshot's transaction (onSnapshot).
   if (!options.onSnapshot && opensSnapshot(conn)) {
     return conn.transaction((trx) => resolvePromises(trx, ids, now, { ...options, onSnapshot: true }), SNAPSHOT);
   }
-  const { sameDateOnly = false, membersOut = null, firstOut = null } = options;
+  const { sameDateOnly = false, membersOut = null, firstOut = null, candidatesOut = null } = options;
   const detector = require('../no-show-detector');
   const wanted = ids.map(String);
   const { stopOf, memberIds, dateOf, rowOf } = await loadStopMembers(conn, wanted);
@@ -171,11 +185,7 @@ async function resolvePromises(conn, ids, now, options = {}) {
       const first = earliestToldOnDate(judged.flatMap((m) => eventsByVisit.get(String(m.id)) || []), visitDate, now);
       if (first) firstOut.set(id, first);
     }
-    const promise = stop.length > 1
-      ? detector.stopPromise(stop, eventsByVisit, now, keep ? { keep } : undefined)
-      : latest.get(String(id));
-    if (promise && keep && !keep(promise)) return [id, null];
-    return [id, promise || null];
+    return [id, resolveVisitEntry(stop, id, eventsByVisit, latest, now, keep, candidatesOut)];
   }));
 }
 
@@ -210,12 +220,12 @@ function earliestToldOnDate(events, visitDate, now) {
  *  `anyPromise` (GATE_DAY_ONLY_PROMISE) ANY resolved promise counts. A withdrawn promise never counts (header). */
 async function loadToldVisitIds(conn, ids, now = new Date(), { anyPromise = false, sameDateOnly = true } = {}) {
   if (!ids || ids.length === 0) return new Set();
-  const promises = await resolvePromises(conn, ids, now, { sameDateOnly });
-  return new Set(ids.filter((id) => {
-    const promise = promises.get(id);
-    return !!promise && promise.withdrawn !== true
-      && (anyPromise || promise.start_at != null || (promise.tier === 'reminder72h' && promise.level === 'day'));
-  }));
+  const candidatesOut = new Map();
+  await resolvePromises(conn, ids, now, { sameDateOnly, candidatesOut });
+  return new Set(ids.filter((id) => (candidatesOut.get(id) || []).some((promise) => (
+    !!promise && promise.withdrawn !== true
+    && (anyPromise || promise.start_at != null || (promise.tier === 'reminder72h' && promise.level === 'day'))
+  ))));
 }
 
 /** The level of ONE resolved promise (resolvePromises): 'none' = no promise at all. 'day' = a day-only promise (explicit
