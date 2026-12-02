@@ -623,8 +623,10 @@ async function proposePatches({ dbi = db, anthropicClient, minEvidence = PROPOSA
           await NotificationService.notifyAdmin(
             'agents',
             `Patch proposal: ${cell.surface} / ${cell.failure_mode}`,
-            `${cell.fresh} recent failures share this pathology. A concrete harness patch is parked for terminal review (Agents → Runs). Nothing changes until you act on it.`,
-            { link: '/admin/agents?tab=activity' }
+            `${cell.fresh} recent failures share this pathology. A concrete harness patch is parked for review in Agents → Shadow Drafts. Nothing changes until you act on it.`,
+            // ?tab=shadow: the bell must land the operator ON the proposal —
+            // bare /admin/agents defaults to the Overview tab.
+            { link: '/admin/agents?tab=shadow' }
           );
         } catch (err) {
           logger.warn(`[pathology] bell notification failed: ${err.message}`);

@@ -100,7 +100,7 @@ const AI_REPLY_SOURCES = ['ai_approved', 'ai_revised', 'ai_autosent'];
 
 const PATCHES = 'sms_prompt_patches';
 const EVENTS = 'sms_prompt_patch_events';
-const ALERT_LINK = '/admin/agents?tab=activity';
+const ALERT_LINK = '/admin/agents?tab=shadow';
 
 const rate = (n, d) => (d > 0 ? n / d : null);
 // A rise compared with its rollback threshold: rates are float quotients, so 3/100 - 1/100 is 0.0199999…; a rise
