@@ -657,12 +657,24 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
   // day promise like an unknown window: no no-show alert until the 24-hour text records the real window. An
   // unmarked row gets no `level` key at all, so every existing event keeps its exact shape.
   const levelOf = (metadata) => (metadata?.promise_level === 'day' ? { level: 'day' } : {});
+  const promisedDateOf = (metadata) => {
+    if (metadata?.promise_level !== 'day') return {};
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(metadata.promised_date || ''))) {
+      return { promised_date: metadata.promised_date };
+    }
+    const guard = Number(metadata.guard_slot_ms);
+    if (metadata.guard_slot_ms != null && Number.isFinite(guard)) {
+      const day = etDateString(new Date(guard));
+      if (day) return { promised_date: day };
+    }
+    return {};
+  };
   // The pick hand-off text (PICK_HANDOFF_MESSAGE_TYPE_PREFIX): `withdrawn: true`. Every other event keeps its exact shape.
   const withdrawnOf = (metadata) => (String(metadata?.original_message_type || '').startsWith(PICK_HANDOFF_MESSAGE_TYPE_PREFIX)
     ? { withdrawn: true } : {});
   const noticeEvents = [
     ...messages.map((r) => ({ visit_id: r.appointment_id || r.metadata?.scheduled_service_id,
-      start_at: slotOf(r.metadata), ...levelOf(r.metadata), ...withdrawnOf(r.metadata),
+      start_at: slotOf(r.metadata), ...levelOf(r.metadata), ...promisedDateOf(r.metadata), ...withdrawnOf(r.metadata),
       tier: reminderTier(r.purpose || r.metadata?.original_message_type),
       // notificationEventKey is the visit-effect claim the GROUPED send was
       // made under (appointment-reminders.js): it marks copy that speaks for
@@ -670,7 +682,7 @@ async function loadPromiseEvents(conn, visitIds, { now = new Date() } = {}) {
       grouped: !!r.metadata?.notificationEventKey,
       communicated_at: r.sent_at, source: 'message', source_id: r.id })),
     ...emails.map((r) => ({ visit_id: r.metadata?.scheduled_service_id, start_at: slotOf(r.metadata),
-      ...levelOf(r.metadata), tier: reminderTier(r.metadata?.event_type),
+      ...levelOf(r.metadata), ...promisedDateOf(r.metadata), tier: reminderTier(r.metadata?.event_type),
       grouped: String(r.em_key || '').includes(':visit:') || !!r.metadata?.notificationEventKey,
       // The retry's send time when there is one (see the select above), then
       // the interaction row's own snapshot, then its insert time. A promise

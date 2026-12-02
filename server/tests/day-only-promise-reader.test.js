@@ -359,6 +359,33 @@ describe('loadPromiseFacts', () => {
       const told = await loadToldVisitIds(fakeConn({ messages: [stale, current72h], members }), ['s1', 's2'], decNow, { anyPromise: false });
       expect([...told].sort()).toEqual(['s1', 's2']);
     });
+
+    test('72h day-only reminder with promised_date freezes exact date and does not freeze a 1-day rebook', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { promised_date: '2026-12-03' },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+    });
+
+    test('72h day-only reminder with guard_slot_ms only freezes exact ET date and does not freeze a 1-day rebook', async () => {
+      const m = dayMsg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { guard_slot_ms: Date.parse('2026-12-03T14:00:00Z') },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-03')] }), ['s1'], decNow)]).toEqual(['s1']);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [m], members: [row('2026-12-04')] }), ['s1'], decNow)]).toEqual([]);
+    });
+
+    test('unmarked legacy slotless 72h reminder (no promise_level day) stays governed by anyPromise', async () => {
+      const legacy = msg('s1', {
+        row: { purpose: 'appointment_reminder_72h', sent_at: '2026-11-30T13:45:00Z' },
+        metadata: { rendered_slot_ms: undefined },
+      });
+      expect([...await loadToldVisitIds(fakeConn({ messages: [legacy], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: false })]).toEqual([]);
+      expect([...await loadToldVisitIds(fakeConn({ messages: [legacy], members: [row('2026-12-03')] }), ['s1'], decNow, { anyPromise: true })]).toEqual(['s1']);
+    });
   });
 });
 

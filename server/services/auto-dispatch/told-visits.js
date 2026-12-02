@@ -91,10 +91,15 @@ function calendarDayDiff(fromYmd, toYmd) {
   return Math.round((toUtc - fromUtc) / 86400000);
 }
 
-/** A 72-hour day-only reminder belongs to `visitDate` when sent 0–4 ET calendar days before it (older ones came
- *  from a prior date before a no-show or rebook). Missing/unparseable dates fail closed (true). */
+/** A 72-hour day-only reminder belongs to `visitDate` when its recorded `promised_date` matches `visitDate`
+ *  exactly, or (when no `promised_date` is recorded) when sent 0–4 ET calendar days before it. Missing/unparseable
+ *  dates fail closed (true). */
 function isReminder72hOnVisitDate(promise, visitDate) {
-  if (!visitDate || !promise?.communicated_at) return true;
+  if (!visitDate) return true;
+  if (YMD_RE.test(String(promise?.promised_date || ''))) {
+    return promise.promised_date === visitDate;
+  }
+  if (!promise?.communicated_at) return true;
   const sentAt = new Date(promise.communicated_at);
   const sentDay = Number.isNaN(sentAt.getTime()) ? null : slotDateOf(sentAt);
   if (!sentDay) return true;
@@ -103,12 +108,14 @@ function isReminder72hOnVisitDate(promise, visitDate) {
 }
 
 /** Is this promise about `visitDate` (the REQUESTED visit's own date)? A known slot on another ET date is not (owner
- *  2026-11-24, "fix"), and a 72-hour day-only reminder only counts within 0–4 days of `visitDate`. Pre-72h day-only
- *  confirmations, unknown windows, unknown visit dates and unreadable slots keep the promise (fail closed). */
+ *  2026-11-24, "fix"), and a 72-hour day-only reminder matches `promised_date` (or 0–4 days when absent). Pre-72h
+ *  day-only confirmations, unknown windows, unknown visit dates and unreadable slots keep the promise (fail closed). */
 function onVisitDate(promise, visitDate) {
   if (!promise || !visitDate) return true;
   if (promise.start_at == null) {
-    return promise.tier === 'reminder72h' ? isReminder72hOnVisitDate(promise, visitDate) : true;
+    return promise.tier === 'reminder72h' && promise.level === 'day'
+      ? isReminder72hOnVisitDate(promise, visitDate)
+      : true;
   }
   const at = new Date(promise.start_at);
   const slotDate = Number.isNaN(at.getTime()) ? null : slotDateOf(at);
@@ -207,7 +214,7 @@ async function loadToldVisitIds(conn, ids, now = new Date(), { anyPromise = fals
   return new Set(ids.filter((id) => {
     const promise = promises.get(id);
     return !!promise && promise.withdrawn !== true
-      && (anyPromise || promise.start_at != null || promise.tier === 'reminder72h');
+      && (anyPromise || promise.start_at != null || (promise.tier === 'reminder72h' && promise.level === 'day'));
   }));
 }
 
