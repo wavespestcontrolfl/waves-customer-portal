@@ -533,8 +533,8 @@
         "ALL /ingest/*",
         "USE /ingest (express-rate-limit({ handler#8c637dbe }))",
         "USE /ingest (inline function#2cc18b4d)",
-        "USE /ingest (inline function#3e44b7bf)",
-        "USE /ingest (inline function#3e8e0800)"
+        "USE /ingest (inline function#3fa1ac84)",
+        "USE /ingest (inline function#e8fc5894)"
       ]
     },
     {
