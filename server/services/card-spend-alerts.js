@@ -22,6 +22,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { _private: { parseOkLabels, accountWords } } = require('./invoice-not-on-spark');
+const { transferSuggestion } = require('./bank-import');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 const DEFAULT_LARGE_THRESHOLD = 250;
@@ -85,17 +86,44 @@ function calendarDayDiff(dateA, dateB) {
   return Math.abs(Math.round((a - b) / 86400000));
 }
 
+function parseSuggestion(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// Excludes ignored rows, internal transfers/card payments, and personal-ruled
+// debits while respecting explicit operator/rule overrides (matched/created
+// expenses, non-transfer Inbox decisions, or owner ledger rules that cleared
+// the matcher's ignore flag — matching bank-import.transferFlagWanted).
+function isBusinessSpendRow(row) {
+  if (!row || row.status === 'ignored') return false;
+  if (row.status === 'matched_expense' || row.status === 'created_expense') return true;
+  const sug = parseSuggestion(row.suggestion);
+  if (sug) {
+    if (sug.ignore === true || sug.personal === true) return false;
+    if (sug.decision === 'transfer' || sug.decision === 'personal') return false;
+    if (sug.decision || sug.examined) return true;
+  }
+  return !(transferSuggestion(row.description || '') || transferSuggestion(row.original_description || ''));
+}
+
 function findLargeCharges(rows, { threshold = DEFAULT_LARGE_THRESHOLD } = {}) {
   const minCents = Math.round(threshold * 100);
   return (Array.isArray(rows) ? rows : []).filter(
-    (row) => row && row.id && row.status !== 'ignored' && amountCents(row) >= minCents,
+    (row) => row && row.id && isBusinessSpendRow(row) && amountCents(row) >= minCents,
   );
 }
 
 function findDuplicateCharges(rows, { minAmount = DUPLICATE_MIN_AMOUNT } = {}) {
   const minCents = Math.round(minAmount * 100);
   const eligible = (Array.isArray(rows) ? rows : [])
-    .filter((row) => row && row.id && row.status !== 'ignored' && amountCents(row) >= minCents)
+    .filter((row) => row && row.id && isBusinessSpendRow(row) && amountCents(row) >= minCents)
     .map((row) => ({
       row,
       cents: amountCents(row),
@@ -134,7 +162,7 @@ function findDuplicateCharges(rows, { minAmount = DUPLICATE_MIN_AMOUNT } = {}) {
 
 function buildDailyDigestContent(rows, todayET) {
   const list = (Array.isArray(rows) ? rows : []).filter(
-    (row) => row && row.status !== 'ignored' && amountCents(row) > 0,
+    (row) => isBusinessSpendRow(row) && amountCents(row) > 0,
   );
   if (!list.length) return null;
   const sorted = [...list].sort((a, b) => amountCents(b) - amountCents(a));
@@ -216,7 +244,7 @@ async function runCardSpendSpikeAlerts({
     .where({ direction: 'debit' })
     .where('txn_date', '>=', sinceDate)
     .orderBy('txn_date', 'desc')
-    .select('id', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status');
+    .select('id', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status', 'suggestion');
 
   const fire = trigger || require('./notification-triggers').triggerNotification;
   const large = findLargeCharges(rows, { threshold });
@@ -254,7 +282,7 @@ async function runCardSpendDailyDigest({
     .where('txn_date', '>=', minTxnDate)
     .where('created_at', '>=', sinceCreated)
     .orderBy('txn_date', 'desc')
-    .select('id', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status');
+    .select('id', 'account_label', 'txn_date', 'description', 'original_description', 'amount', 'status', 'suggestion');
 
   const digest = buildDailyDigestContent(rows, todayET);
   if (!digest) {
@@ -282,6 +310,7 @@ module.exports = {
   DUPLICATE_MIN_AMOUNT,
   parseLargeThreshold,
   normalizeMerchantKey,
+  isBusinessSpendRow,
   findLargeCharges,
   findDuplicateCharges,
   buildDailyDigestContent,

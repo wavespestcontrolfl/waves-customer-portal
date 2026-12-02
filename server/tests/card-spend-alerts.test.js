@@ -4,6 +4,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const {
+  isBusinessSpendRow,
   findLargeCharges,
   findDuplicateCharges,
   buildDailyDigestContent,
@@ -60,6 +61,55 @@ describe('card-spend-alerts pure detectors', () => {
     expect(out.title).toContain('2 business charges');
     expect(out.body).toContain('SUPPLY CO ($405)');
     expect(out.detail).toContain('••6646');
+  });
+
+  test('excludes internal transfers and card payments while respecting operator and ledger-rule overrides', () => {
+    // Matcher ignore suggestion (unmatched card payment from checking) -> excluded
+    expect(isBusinessSpendRow({
+      id: 'xfer-1', status: 'unmatched', description: 'CAPITAL ONE AUTOPAY PYMT',
+      suggestion: { ignore: true, reason: 'looks like an internal transfer/card payment' },
+    })).toBe(false);
+    // Fresh Plaid row before matcher runs (suggestion null) -> excluded via transferSuggestion
+    expect(isBusinessSpendRow({
+      id: 'xfer-2', status: 'unmatched', description: 'ONLINE PYMT CRCARDPMT', suggestion: null,
+    })).toBe(false);
+    // Explicit personal or transfer ruling -> excluded
+    expect(isBusinessSpendRow({
+      id: 'xfer-3', status: 'unmatched', description: 'GENERIC VENDOR', suggestion: { decision: 'transfer' },
+    })).toBe(false);
+    expect(isBusinessSpendRow({
+      id: 'xfer-4', status: 'unmatched', description: 'GENERIC VENDOR', suggestion: { personal: true },
+    })).toBe(false);
+    // Operator confirmed as real business expense -> included even with AUTOPAY in description
+    expect(isBusinessSpendRow({
+      id: 'ovr-1', status: 'matched_expense', description: 'VERIZON WIRELESS AUTOPAY',
+      suggestion: { ignore: true },
+    })).toBe(true);
+    expect(isBusinessSpendRow({
+      id: 'ovr-2', status: 'created_expense', description: 'INSURANCE ONLINE PYMT', suggestion: null,
+    })).toBe(true);
+    // Owner ledger rule cleared matcher ignore flag (examined: true, no ignore/personal) -> included
+    expect(isBusinessSpendRow({
+      id: 'ovr-3', status: 'unmatched', description: 'STATE FARM AUTOPAY',
+      suggestion: { examined: true, rule: 'rule-1', categoryName: 'Insurance' },
+    })).toBe(true);
+    // Non-transfer Inbox decision -> included
+    expect(isBusinessSpendRow({
+      id: 'ovr-4', status: 'unmatched', description: 'HOSTING AUTOPAY',
+      suggestion: { decision: 'later' },
+    })).toBe(true);
+
+    // End-to-end across large, duplicate, and daily digest
+    const mixed = [
+      { id: 'pay-1', account_label: 'capital-one-checking-3965', txn_date: '2026-12-01', description: 'CAPITAL ONE CRCARDPMT', amount: 1850, status: 'unmatched', suggestion: { ignore: true } },
+      { id: 'pay-2', account_label: 'capital-one-checking-3965', txn_date: '2026-12-01', description: 'CAPITAL ONE CRCARDPMT', amount: 1850, status: 'unmatched', suggestion: null },
+      { id: 'real-1', account_label: 'capital-one-card-6646', txn_date: '2026-12-01', description: 'VERIZON WIRELESS AUTOPAY', amount: 280, status: 'matched_expense', suggestion: null },
+    ];
+    expect(findLargeCharges(mixed, { threshold: 250 }).map((r) => r.id)).toEqual(['real-1']);
+    expect(findDuplicateCharges(mixed)).toEqual([]);
+    const digest = buildDailyDigestContent(mixed, '2026-12-01');
+    expect(digest.count).toBe(1);
+    expect(digest.total).toBe(280);
   });
 });
 
