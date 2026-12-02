@@ -1936,7 +1936,10 @@ export function SmsTab({
             setAgentDraft(null);
             setSelectedAgentDraft((current) => current?.translationTrialId ? current : null);
             setTranslationAssist(null);
-            setThreadAssist(EMPTY_THREAD_ASSIST);
+            // Keep the last loaded threadAssist for the same recipient so a
+            // transient background refresh error does not unmount inline draft
+            // cards and wipe an in-progress revision. Recipient switches and
+            // cleared recipients already reset threadAssist above.
           }
         })
         .finally(() => {
@@ -3773,6 +3776,7 @@ export function SmsTab({
         <SmsInlinePendingDrafts
           drafts={threadAssist.drafts}
           loadedMessageDraft={loadedMessageDraft}
+          fromNumber={fromNumber}
           recipientKey={[selectedCustomerId, phoneKey(toNumber)].join("|")}
           onActioned={(draftId, outcome) => applyInlineDraftOutcome(draftId, outcome, {
             setThreadAssist,

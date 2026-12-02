@@ -68,6 +68,7 @@ describe('SmsInlinePendingDrafts', () => {
             flags: { gauge_version: 'v1', assessment_type: 'lawn', assessment_id: 'a-9' },
           },
         ]}
+        fromNumber="+19412973334"
         onActioned={onActioned}
       />,
     );
@@ -84,7 +85,10 @@ describe('SmsInlinePendingDrafts', () => {
     expect(dismissBtn.className).not.toContain('#C8312F');
 
     fireEvent.click(approveBtn);
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-photo/approve', { method: 'PUT' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-photo/approve', {
+      method: 'PUT',
+      body: JSON.stringify({ fromNumber: '+19412973334' }),
+    }));
     expect(onActioned).toHaveBeenCalledWith('d-photo', 'sent');
   });
 
@@ -101,6 +105,7 @@ describe('SmsInlinePendingDrafts', () => {
             flags: {},
           },
         ]}
+        fromNumber="+19412973334"
         onActioned={onActioned}
       />,
     );
@@ -113,7 +118,10 @@ describe('SmsInlinePendingDrafts', () => {
 
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-clarify/revise', {
       method: 'PUT',
-      body: JSON.stringify({ revisedResponse: 'Quick check: is there a screen cage on the lanai?' }),
+      body: JSON.stringify({
+        revisedResponse: 'Quick check: is there a screen cage on the lanai?',
+        fromNumber: '+19412973334',
+      }),
     }));
     expect(onActioned).toHaveBeenCalledWith('d-clarify', 'sent');
   });

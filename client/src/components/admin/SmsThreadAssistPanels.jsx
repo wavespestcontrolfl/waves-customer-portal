@@ -237,7 +237,13 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
   );
 }
 
-export function SmsInlinePendingDrafts({ drafts, loadedMessageDraft = null, recipientKey = '', onActioned }) {
+export function SmsInlinePendingDrafts({
+  drafts,
+  loadedMessageDraft = null,
+  fromNumber = '',
+  recipientKey = '',
+  onActioned,
+}) {
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
 
@@ -275,17 +281,20 @@ export function SmsInlinePendingDrafts({ drafts, loadedMessageDraft = null, reci
       ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
       : `Send this draft to ${to} as-is?`;
     if (!window.confirm(prompt)) return;
+    const payload = fromNumber ? { fromNumber } : {};
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/approve`, {
       method: 'PUT',
+      body: JSON.stringify(payload),
     }));
   };
 
   const handleRevise = (draft, revisedResponse) => {
     const to = draft.recipientPhone || 'the customer';
     if (!window.confirm(`Send the revised text to ${to}?`)) return;
+    const payload = fromNumber ? { revisedResponse, fromNumber } : { revisedResponse };
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/revise`, {
       method: 'PUT',
-      body: JSON.stringify({ revisedResponse }),
+      body: JSON.stringify(payload),
     }));
   };
 

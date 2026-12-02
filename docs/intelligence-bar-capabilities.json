@@ -7724,7 +7724,7 @@
       "module": "SmsThreadAssistPanels.jsx",
       "ui": {
         "file": "client/src/components/admin/SmsThreadAssistPanels.jsx",
-        "line": 247,
+        "line": 295,
         "handler": "handleRevise"
       },
       "operation": {
@@ -7733,7 +7733,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "atnfEmGF2NvP-jytXhX8TUA6X14nj5Rg3ua2UTF-cvg",
+      "reviewedFingerprint": "CcmlNaSvGPNlgQ6YxOY-tkLmtnClOjr-4I9mxBF5HKw",
       "exception": {
         "review": "Inline Messages draft review surface reusing existing owner-only /admin/drafts/:id/{approve,revise,reject} endpoints (same human-confirmed SMS send/dismiss boundary as PendingDraftsTab.jsx).",
         "reason": "Customer SMS draft approval and dismissal require explicit human review and confirmation; no Intelligence Bar tool is added or claimed."
@@ -25214,7 +25214,7 @@
       "module": "SmsThreadAssistPanels.jsx",
       "ui": {
         "file": "client/src/components/admin/SmsThreadAssistPanels.jsx",
-        "line": 239,
+        "line": 285,
         "handler": "handleApprove"
       },
       "operation": {
@@ -25223,7 +25223,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "v2LKHbAoxjX1gOp1RDi1Rnx95wiwOJSF59Wg9TtZJV0",
+      "reviewedFingerprint": "G0pRRKpMVVkIyCi0n31WBMcPrbf_GbXrZl4ZbJiOP6o",
       "exception": {
         "review": "Inline Messages draft review surface reusing existing owner-only /admin/drafts/:id/{approve,revise,reject} endpoints (same human-confirmed SMS send/dismiss boundary as PendingDraftsTab.jsx).",
         "reason": "Customer SMS draft approval and dismissal require explicit human review and confirmation; no Intelligence Bar tool is added or claimed."
@@ -31181,7 +31181,7 @@
       "module": "SmsThreadAssistPanels.jsx",
       "ui": {
         "file": "client/src/components/admin/SmsThreadAssistPanels.jsx",
-        "line": 255,
+        "line": 303,
         "handler": "handleDismiss"
       },
       "operation": {
