@@ -9,6 +9,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 
 function formatTime12(hhmm) {
   if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return "";
@@ -283,6 +284,7 @@ function AddReminderForm({
           <input
             type="text"
             required
+            maxLength={160}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={kind === "drive_by" ? "Drive-by address check or yard look" : "Call or supply reminder"}
@@ -332,6 +334,7 @@ function AddReminderForm({
           Address {kind === "drive_by" ? "(recommended for Maps)" : "(optional)"}
           <input
             type="text"
+            maxLength={240}
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             placeholder="Street address for Maps link"
@@ -343,6 +346,7 @@ function AddReminderForm({
           Notes (optional)
           <input
             type="text"
+            maxLength={500}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Helpful context — never texted to customers"
@@ -384,12 +388,73 @@ function AddReminderForm({
   );
 }
 
+function ReminderSectionList({
+  pending,
+  active,
+  completed,
+  showCompleted,
+  onToggleCompleted,
+  selectedDate,
+  isAdmin,
+  busyId,
+  onApprove,
+  onStatusChange,
+}) {
+  const openItems = [...pending, ...active];
+  return (
+    <>
+      {openItems.length > 0 && (
+        <div className="mt-2.5 space-y-2">
+          {openItems.map((item) => (
+            <ReminderCard
+              key={item.id}
+              item={item}
+              selectedDate={selectedDate}
+              isAdmin={isAdmin}
+              busyId={busyId}
+              onApprove={onApprove}
+              onStatusChange={onStatusChange}
+            />
+          ))}
+        </div>
+      )}
+      {completed.length > 0 && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={onToggleCompleted}
+            className="min-h-[44px] text-[14px] font-medium text-zinc-600 underline underline-offset-2"
+          >
+            {showCompleted ? `Hide completed (${completed.length})` : `Show completed (${completed.length})`}
+          </button>
+          {showCompleted && (
+            <div className="mt-1.5 space-y-2">
+              {completed.map((item) => (
+                <ReminderCard
+                  key={item.id}
+                  item={item}
+                  selectedDate={selectedDate}
+                  isAdmin={isAdmin}
+                  busyId={busyId}
+                  onApprove={onApprove}
+                  onStatusChange={onStatusChange}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function CalendarRemindersStrip({
   date,
   isAdmin = false,
   role = null,
   currentUserId = null,
   staff = null,
+  refreshKey = 0,
   request,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
@@ -401,23 +466,42 @@ export default function CalendarRemindersStrip({
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const reqSeqRef = useRef(0);
+  const activeDateRef = useRef(date);
+  activeDateRef.current = date;
+  const lastDateRef = useRef(null);
 
-  const loadReminders = useCallback(async () => {
-    if (!request || !date) return;
+  const loadReminders = useCallback(async ({ targetDate = activeDateRef.current } = {}) => {
+    if (!request || !targetDate) return;
     const seq = ++reqSeqRef.current;
     try {
-      const data = await request(`/admin/schedule/reminders?date=${encodeURIComponent(date)}`);
-      if (seq !== reqSeqRef.current) return;
+      const data = await request(`/admin/schedule/reminders?date=${encodeURIComponent(targetDate)}`);
+      if (seq !== reqSeqRef.current || targetDate !== activeDateRef.current) return;
       setReminders(Array.isArray(data?.reminders) ? data.reminders : []);
+      setLoadError(null);
     } catch {
-      if (seq === reqSeqRef.current) setReminders([]);
+      if (seq === reqSeqRef.current && targetDate === activeDateRef.current) {
+        setLoadError("Could not load reminders.");
+      }
     }
-  }, [request, date]);
+  }, [request]);
 
   useEffect(() => {
-    void loadReminders();
-  }, [loadReminders]);
+    const switchedDate = lastDateRef.current !== date;
+    lastDateRef.current = date;
+    if (switchedDate) {
+      setReminders([]);
+      setLoadError(null);
+    }
+    void loadReminders({ targetDate: date });
+  }, [loadReminders, date, refreshKey]);
+
+  const backgroundRefresh = useCallback(
+    () => loadReminders({ targetDate: activeDateRef.current }),
+    [loadReminders]
+  );
+  useVisiblePageRefresh(backgroundRefresh, { intervalMs: 60_000, enabled: Boolean(request && date) });
 
   const openForm = useCallback(async () => {
     setError(null);
@@ -442,7 +526,7 @@ export default function CalendarRemindersStrip({
         body: JSON.stringify(payload),
       });
       setShowForm(false);
-      await loadReminders();
+      await loadReminders({ targetDate: activeDateRef.current });
     } catch (err) {
       setError(err?.message || "Could not save reminder.");
     } finally {
@@ -459,7 +543,7 @@ export default function CalendarRemindersStrip({
         method: "POST",
         body: JSON.stringify({ decision }),
       });
-      await loadReminders();
+      await loadReminders({ targetDate: activeDateRef.current });
     } catch (err) {
       setError(err?.message || "Could not update reminder approval.");
     } finally {
@@ -476,7 +560,7 @@ export default function CalendarRemindersStrip({
         method: "PATCH",
         body: JSON.stringify({ status }),
       });
-      await loadReminders();
+      await loadReminders({ targetDate: activeDateRef.current });
     } catch (err) {
       setError(err?.message || "Could not update reminder.");
     } finally {
@@ -525,6 +609,19 @@ export default function CalendarRemindersStrip({
         </div>
       )}
 
+      {loadError && (
+        <div role="alert" className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-amber-950">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void loadReminders({ targetDate: activeDateRef.current })}
+            className="min-h-[44px] rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[14px] font-medium text-amber-950 hover:bg-amber-100"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {showForm && (
         <AddReminderForm
           date={date}
@@ -538,59 +635,18 @@ export default function CalendarRemindersStrip({
         />
       )}
 
-      {(pending.length > 0 || active.length > 0) && (
-        <div className="mt-2.5 space-y-2">
-          {pending.map((item) => (
-            <ReminderCard
-              key={item.id}
-              item={item}
-              selectedDate={date}
-              isAdmin={effectiveAdmin}
-              busyId={busyId}
-              onApprove={handleApprove}
-              onStatusChange={handleStatusChange}
-            />
-          ))}
-          {active.map((item) => (
-            <ReminderCard
-              key={item.id}
-              item={item}
-              selectedDate={date}
-              isAdmin={effectiveAdmin}
-              busyId={busyId}
-              onApprove={handleApprove}
-              onStatusChange={handleStatusChange}
-            />
-          ))}
-        </div>
-      )}
-
-      {completed.length > 0 && (
-        <div className="mt-2">
-          <button
-            type="button"
-            onClick={() => setShowCompleted((prev) => !prev)}
-            className="min-h-[44px] text-[14px] font-medium text-zinc-600 underline underline-offset-2"
-          >
-            {showCompleted ? `Hide completed (${completed.length})` : `Show completed (${completed.length})`}
-          </button>
-          {showCompleted && (
-            <div className="mt-1.5 space-y-2">
-              {completed.map((item) => (
-                <ReminderCard
-                  key={item.id}
-                  item={item}
-                  selectedDate={date}
-                  isAdmin={effectiveAdmin}
-                  busyId={busyId}
-                  onApprove={handleApprove}
-                  onStatusChange={handleStatusChange}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      <ReminderSectionList
+        pending={pending}
+        active={active}
+        completed={completed}
+        showCompleted={showCompleted}
+        onToggleCompleted={() => setShowCompleted((prev) => !prev)}
+        selectedDate={date}
+        isAdmin={effectiveAdmin}
+        busyId={busyId}
+        onApprove={handleApprove}
+        onStatusChange={handleStatusChange}
+      />
     </section>
   );
 }

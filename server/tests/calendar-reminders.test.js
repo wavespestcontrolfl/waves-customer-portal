@@ -98,15 +98,21 @@ const mockDb = jest.fn((tableRaw) => {
         }
         if (state.updated) {
           const cond = Object.assign({}, ...state.whereCalls.filter((a) => typeof a[0] === 'object').map((a) => a[0]));
-          const target = dbState.reminders.find((r) => Object.entries(cond).every(([k, v]) => r[k] === v));
+          const target = dbState.reminders.find((r) => {
+            const match = Object.entries(cond).every(([k, v]) => (
+              k === 'id' ? String(r[k]).toLowerCase() === String(v).toLowerCase() : r[k] === v
+            ));
+            if (!match) return false;
+            return state.whereInCalls.every(([col, vals]) => vals.includes(r[col]));
+          });
           if (!target) return [];
           Object.assign(target, state.updated);
           return [target];
         }
         const idEq = state.whereCalls.find((a) => a[0] === 'cr.id' || (typeof a[0] === 'object' && a[0].id));
         if (idEq) {
-          const idVal = typeof idEq[0] === 'object' ? idEq[0].id : idEq[1];
-          const found = dbState.reminders.find((r) => r.id === idVal) || null;
+          const idVal = String(typeof idEq[0] === 'object' ? idEq[0].id : idEq[1]).toLowerCase();
+          const found = dbState.reminders.find((r) => String(r.id).toLowerCase() === idVal) || null;
           if (!found) return state.firstOnly ? null : [];
           const enriched = enrichRow(found);
           return state.firstOnly ? enriched : [enriched];
@@ -117,6 +123,16 @@ const mockDb = jest.fn((tableRaw) => {
       return [];
     },
   });
+});
+
+mockDb.transaction = jest.fn(async (fn) => {
+  const snapshot = structuredClone(dbState.reminders);
+  try {
+    return await fn(mockDb);
+  } catch (err) {
+    dbState.reminders = snapshot;
+    throw err;
+  }
 });
 
 function enrichRow(row) {
@@ -213,6 +229,7 @@ describe('calendar-reminders service', () => {
     expect(mockRaises[0].category).toBe('schedule');
     expect(mockRaises[0].opts.dedupeKey).toBe(`calendar-reminder:approval:${REM_1}`);
     expect(mockRaises[0].composed.headline).toBe('Schedule — Approve Dylan reminder for Sam');
+    expect(mockRaises[0].composed.link).toBe('/admin/dispatch?tab=schedule&date=2026-12-04');
     expect(mockRaises[0].composed.why).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 
@@ -318,6 +335,64 @@ describe('calendar-reminders service', () => {
     expect(mockCloses).toHaveLength(1);
   });
 
+  test('rolls back pending reminder when approval bell fails or returns suppressed', async () => {
+    const { raiseAdminAlert } = require('../services/admin-alert-compose');
+    raiseAdminAlert.mockResolvedValueOnce({ id: null, suppressed: true });
+
+    await expect(
+      service.createReminder({
+        input: {
+          kind: 'reminder',
+          title: 'Drop off ant bait',
+          reminderDate: '2026-12-04',
+          assignedToId: UUID_3,
+        },
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 503, code: 'ALERT_UNAVAILABLE' });
+
+    expect(dbState.reminders).toHaveLength(0);
+  });
+
+  test('withdrawal fails cleanly with 409 if an admin approved concurrently before update', async () => {
+    dbState.reminders.push({
+      id: REM_1,
+      kind: 'reminder',
+      title: 'Concurrent request',
+      reminder_date: '2026-12-03',
+      assigned_to_id: UUID_3,
+      created_by_id: UUID_2,
+      status: 'pending_approval',
+      created_at: new Date(),
+    });
+
+    const origFirst = dbState;
+    const realImpl = mockDb.getMockImplementation();
+    let flipOnUpdate = true;
+    mockDb.mockImplementation((tableRaw) => {
+      const chain = realImpl(tableRaw);
+      const origUpdate = chain.update.bind(chain);
+      chain.update = (payload) => {
+        if (flipOnUpdate && String(tableRaw).includes('calendar_reminders')) {
+          flipOnUpdate = false;
+          origFirst.reminders[0].status = 'active';
+        }
+        return origUpdate(payload);
+      };
+      return chain;
+    });
+
+    await expect(
+      service.updateReminderStatus({
+        reminderId: REM_1,
+        status: 'dismissed',
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 409, code: 'CONCURRENT_UPDATE' });
+
+    mockDb.mockImplementation(realImpl);
+  });
+
   test('listReminders scopes tech visibility to own date items plus own pending requests', async () => {
     await service.listReminders({
       date: '2026-12-03',
@@ -367,6 +442,50 @@ describe('calendar-reminders service', () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  test('normalizes uppercase UUIDs when closing bells, keeps date filter for admin active reads, and blocks admin PATCH on pending rows', async () => {
+    dbState.reminders.push({
+      id: REM_1,
+      kind: 'reminder',
+      title: 'Pending item',
+      reminder_date: '2026-12-03',
+      assigned_to_id: UUID_3,
+      created_by_id: UUID_2,
+      status: 'pending_approval',
+      created_at: new Date(),
+    });
+
+    await expect(
+      service.updateReminderStatus({
+        reminderId: REM_1,
+        status: 'active',
+        actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+      })
+    ).rejects.toMatchObject({ status: 409, code: 'USE_APPROVE_ENDPOINT' });
+
+    await service.approveReminder({
+      reminderId: REM_1.toUpperCase(),
+      decision: 'approve',
+      actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+    });
+    expect(mockCloses[0].keys).toEqual([`calendar-reminder:approval:${REM_1}`]);
+
+    await service.listReminders({
+      date: '2026-12-03',
+      status: 'active',
+      actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+    });
+    expect(dbState.lastQuery.whereCalls).toContainEqual(['cr.reminder_date', '2026-12-03']);
+    expect(dbState.lastQuery.whereCalls).toContainEqual(['cr.status', 'active']);
+
+    await service.listReminders({
+      date: '2026-12-03',
+      status: 'pending_approval',
+      actor: { id: UUID_1, role: 'admin', name: 'Chris Owner' },
+    });
+    expect(dbState.lastQuery.whereCalls).not.toContainEqual(['cr.reminder_date', '2026-12-03']);
+    expect(dbState.lastQuery.whereCalls).toContainEqual(['cr.status', 'pending_approval']);
+  });
+
   test('validates input fields strictly', async () => {
     await expect(
       service.createReminder({
@@ -381,6 +500,25 @@ describe('calendar-reminders service', () => {
         actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
       })
     ).rejects.toMatchObject({ status: 400 });
+
+    await expect(
+      service.createReminder({
+        input: { kind: 'reminder', title: 'A'.repeat(161), reminderDate: '2026-12-03', assignedToId: UUID_2 },
+        actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+      })
+    ).rejects.toMatchObject({ status: 400, message: 'Title must be 160 characters or less.' });
+
+    const selfUpper = await service.createReminder({
+      input: {
+        kind: 'reminder',
+        title: 'Self uppercase UUID check',
+        reminderDate: '2026-12-03',
+        assignedToId: UUID_2.toUpperCase(),
+      },
+      actor: { id: UUID_2, role: 'technician', name: 'Dylan Tech' },
+    });
+    expect(selfUpper.status).toBe('active');
+    expect(mockRaises).toHaveLength(0);
   });
 
   test('router enforces requireAdmin on /:id/approve', () => {

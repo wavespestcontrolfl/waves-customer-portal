@@ -11,7 +11,6 @@
  */
 
 const db = require('../models/db');
-const logger = require('./logger');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const alertEpisodes = require('./admin-alert-episodes');
 const { etDateString, dateOnlyString, parseETDateTime, formatETDayDate } = require('../utils/datetime-et');
@@ -38,7 +37,7 @@ function makeError(message, status = 400, code = 'INVALID_INPUT') {
 }
 
 function alertDedupeKey(reminderId) {
-  return `calendar-reminder:approval:${reminderId}`;
+  return `calendar-reminder:approval:${String(reminderId || '').trim().toLowerCase()}`;
 }
 
 function firstNameOnly(fullName) {
@@ -54,22 +53,27 @@ function formatTeammateName(row, isAdmin) {
   return firstNameOnly(row.name);
 }
 
-function trimOptionalText(value, maxLen) {
+function sameUuid(a, b) {
+  return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+}
+
+function parseTextField(value, { label, maxLen }) {
   if (value == null) return null;
   const text = String(value).replace(/\s+/g, ' ').trim();
   if (!text) return null;
-  return text.slice(0, maxLen);
+  if (text.length > maxLen) throw makeError(`${label} must be ${maxLen} characters or less.`);
+  return text;
 }
 
 function validateCreateInput(input, actor) {
   const kind = input?.kind ? String(input.kind).trim() : 'reminder';
   if (!VALID_KINDS.has(kind)) throw makeError('Reminder kind must be reminder or drive_by.');
 
-  const title = trimOptionalText(input?.title, 160);
+  const title = parseTextField(input?.title, { label: 'Title', maxLen: 160 });
   if (!title) throw makeError('Title is required.');
 
-  const notes = trimOptionalText(input?.notes, 500);
-  const address = trimOptionalText(input?.address, 240);
+  const notes = parseTextField(input?.notes, { label: 'Notes', maxLen: 500 });
+  const address = parseTextField(input?.address, { label: 'Address', maxLen: 240 });
 
   const reminderDate = input?.reminderDate ? String(input.reminderDate).trim() : etDateString();
   if (!isValidIsoDate(reminderDate)) throw makeError('Reminder date must be YYYY-MM-DD.');
@@ -121,7 +125,7 @@ function buildReminderApprovalSpec({ reminder, actor, assignee }) {
       action,
       why,
       severity: 'needs-you',
-      link: `/admin/dispatch?tab=board&date=${reminder.reminderDate}`,
+      link: `/admin/dispatch?tab=schedule&date=${reminder.reminderDate}`,
       subject: { type: 'check', id: String(reminder.id) },
       doneWhen: 'calendar_reminder_reviewed',
       who: 'person',
@@ -172,6 +176,9 @@ async function listReminders({ date, assignedToId = null, status = null, actor }
 
   if (isAdmin) {
     if (status) {
+      if (String(status) !== 'pending_approval') {
+        query.where('cr.reminder_date', targetDate);
+      }
       query.where('cr.status', String(status));
     } else {
       query.where((qb) => {
@@ -207,56 +214,49 @@ async function createReminder({ input, actor }) {
     .first();
   if (!assignee) throw makeError('Selected teammate was not found.', 404, 'TEAMMATE_NOT_FOUND');
 
-  const needsApproval = !isAdmin && String(clean.assignedToId) !== String(actor.id);
+  const needsApproval = !isAdmin && !sameUuid(assignee.id, actor.id);
   const now = new Date();
   const initialStatus = needsApproval ? 'pending_approval' : 'active';
 
-  const [inserted] = await db('calendar_reminders')
-    .insert({
-      kind: clean.kind,
-      title: clean.title,
-      notes: clean.notes,
-      reminder_date: clean.reminderDate,
-      reminder_time: clean.reminderTime,
-      address: clean.address,
-      assigned_to_id: clean.assignedToId,
-      created_by_id: actor.id,
-      status: initialStatus,
-      approved_by_id: isAdmin ? actor.id : null,
-      approved_at: isAdmin ? now : null,
-      created_at: now,
-      updated_at: now,
-    })
-    .returning('*');
+  return db.transaction(async (trx) => {
+    const [inserted] = await trx('calendar_reminders')
+      .insert({
+        kind: clean.kind,
+        title: clean.title,
+        notes: clean.notes,
+        reminder_date: clean.reminderDate,
+        reminder_time: clean.reminderTime,
+        address: clean.address,
+        assigned_to_id: assignee.id,
+        created_by_id: actor.id,
+        status: initialStatus,
+        approved_by_id: isAdmin ? actor.id : null,
+        approved_at: isAdmin ? now : null,
+        created_at: now,
+        updated_at: now,
+      })
+      .returning('*');
 
-  const serialized = serializeReminder({
-    ...inserted,
-    assigned_to_name: assignee.name,
-    created_by_name: actor.name,
-  }, isAdmin);
+    const serialized = serializeReminder({
+      ...inserted,
+      assigned_to_name: assignee.name,
+      created_by_name: actor.name,
+    }, isAdmin);
 
-  if (needsApproval) {
-    try {
+    if (needsApproval) {
       const { spec, opts } = buildReminderApprovalSpec({
         reminder: serialized,
         actor,
         assignee,
       });
-      await raiseAdminAlert('schedule', spec, opts);
-    } catch (err) {
-      logger.warn(`[calendar-reminders] failed to raise approval bell for ${serialized.id}: ${err.message}`);
+      const alert = await raiseAdminAlert('schedule', spec, { ...opts, trx });
+      if (!alert?.id || alert?.suppressed) {
+        throw makeError('Could not ring the office bell for approval.', 503, 'ALERT_UNAVAILABLE');
+      }
     }
-  }
 
-  return serialized;
-}
-
-async function closeApprovalBellSafe(reminderId, resolution) {
-  try {
-    await alertEpisodes.closeAdminAlertKeys(db, [alertDedupeKey(reminderId)], 'reminder_reviewed', { resolution });
-  } catch (err) {
-    logger.warn(`[calendar-reminders] failed to close approval bell for ${reminderId}: ${err.message}`);
-  }
+    return serialized;
+  });
 }
 
 async function approveReminder({ reminderId, decision, actor }) {
@@ -268,28 +268,33 @@ async function approveReminder({ reminderId, decision, actor }) {
 
   const nextStatus = decision === 'approve' ? 'active' : 'dismissed';
   const now = new Date();
-  const [updated] = await db('calendar_reminders')
-    .where({ id: reminderId, status: 'pending_approval' })
-    .update({
-      status: nextStatus,
-      approved_by_id: actor.id,
-      approved_at: now,
-      updated_at: now,
-    })
-    .returning('*');
 
-  if (!updated) {
-    const existing = await db('calendar_reminders').where({ id: reminderId }).first();
-    if (!existing) throw makeError('Reminder not found.', 404, 'NOT_FOUND');
-    throw makeError('Reminder request was already reviewed.', 409, 'ALREADY_REVIEWED');
-  }
+  await db.transaction(async (trx) => {
+    const [updated] = await trx('calendar_reminders')
+      .where({ id: reminderId, status: 'pending_approval' })
+      .update({
+        status: nextStatus,
+        approved_by_id: actor.id,
+        approved_at: now,
+        updated_at: now,
+      })
+      .returning('*');
 
-  await closeApprovalBellSafe(
-    reminderId,
-    decision === 'approve' ? 'Cleared: reminder request approved' : 'Cleared: reminder request declined'
-  );
+    if (!updated) {
+      const existing = await trx('calendar_reminders').where({ id: reminderId }).first();
+      if (!existing) throw makeError('Reminder not found.', 404, 'NOT_FOUND');
+      throw makeError('Reminder request was already reviewed.', 409, 'ALREADY_REVIEWED');
+    }
 
-  return loadSerializedById(updated.id, true);
+    await alertEpisodes.closeAdminAlertKeys(
+      trx,
+      [alertDedupeKey(updated.id)],
+      'reminder_reviewed',
+      { resolution: decision === 'approve' ? 'Cleared: reminder request approved' : 'Cleared: reminder request declined' }
+    );
+  });
+
+  return loadSerializedById(reminderId, true);
 }
 
 async function updateReminderStatus({ reminderId, status, actor }) {
@@ -298,32 +303,57 @@ async function updateReminderStatus({ reminderId, status, actor }) {
     throw makeError('Status must be active, completed, or dismissed.');
   }
 
-  const existing = await db('calendar_reminders').where({ id: reminderId }).first();
-  if (!existing) throw makeError('Reminder not found.', 404, 'NOT_FOUND');
-
   const isAdmin = actor?.role === 'admin';
-  const isOwnerAssignee = String(existing.assigned_to_id) === String(actor.id)
-    && (existing.status === 'active' || existing.status === 'completed');
-  const isCreatorWithdrawingPending = String(existing.created_by_id) === String(actor.id)
-    && existing.status === 'pending_approval'
-    && status === 'dismissed';
 
-  if (!isAdmin && !isOwnerAssignee && !isCreatorWithdrawingPending) {
-    throw makeError('Cannot update another teammate reminder.', 403, 'FORBIDDEN');
-  }
+  await db.transaction(async (trx) => {
+    const existing = await trx('calendar_reminders').where({ id: reminderId }).first();
+    if (!existing) throw makeError('Reminder not found.', 404, 'NOT_FOUND');
 
-  const now = new Date();
-  await db('calendar_reminders')
-    .where({ id: reminderId })
-    .update({
-      status,
-      completed_at: status === 'completed' ? now : null,
-      updated_at: now,
-    });
+    if (isAdmin && existing.status === 'pending_approval') {
+      throw makeError('Use approve or decline to review pending reminder requests.', 409, 'USE_APPROVE_ENDPOINT');
+    }
 
-  if (existing.status === 'pending_approval') {
-    await closeApprovalBellSafe(reminderId, 'Cleared: pending reminder request closed');
-  }
+    const isOwnerAssignee = String(existing.assigned_to_id) === String(actor.id)
+      && (existing.status === 'active' || existing.status === 'completed');
+    const isCreatorWithdrawingPending = String(existing.created_by_id) === String(actor.id)
+      && existing.status === 'pending_approval'
+      && status === 'dismissed';
+
+    if (!isAdmin && !isOwnerAssignee && !isCreatorWithdrawingPending) {
+      throw makeError('Cannot update another teammate reminder.', 403, 'FORBIDDEN');
+    }
+
+    const scoped = trx('calendar_reminders');
+    if (isAdmin) {
+      scoped.where({ id: reminderId, status: existing.status });
+    } else if (isOwnerAssignee) {
+      scoped.where({ id: reminderId, assigned_to_id: actor.id }).whereIn('status', ['active', 'completed']);
+    } else {
+      scoped.where({ id: reminderId, created_by_id: actor.id, status: 'pending_approval' });
+    }
+
+    const now = new Date();
+    const [updated] = await scoped
+      .update({
+        status,
+        completed_at: status === 'completed' ? now : null,
+        updated_at: now,
+      })
+      .returning('*');
+
+    if (!updated) {
+      throw makeError('Reminder status changed concurrently.', 409, 'CONCURRENT_UPDATE');
+    }
+
+    if (existing.status === 'pending_approval') {
+      await alertEpisodes.closeAdminAlertKeys(
+        trx,
+        [alertDedupeKey(updated.id)],
+        'reminder_reviewed',
+        { resolution: 'Cleared: pending reminder request closed' }
+      );
+    }
+  });
 
   return loadSerializedById(reminderId, isAdmin);
 }

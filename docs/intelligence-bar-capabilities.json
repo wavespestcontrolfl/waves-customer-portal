@@ -280,7 +280,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 410,
+        "line": 476,
         "handler": "CalendarRemindersStrip"
       },
       "operation": {
@@ -289,14 +289,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "C3WOgGM0lo0wRhyS63KihIJCdjjwxmIHObnDWfLI0Nk",
+      "reviewedFingerprint": "jBe9vGm_6fd8O3FQdS6eYk5CMf8t0gP67PJ1_C0VY98",
       "evidence": [
         "server/tests/calendar-reminders.test.js",
         "client/src/components/schedule/CalendarRemindersStrip.test.jsx"
       ],
       "exception": {
         "review": "Non-blocking Calendar Reminders & Drive-Bys V1 (bell-first): tested in server/tests/calendar-reminders.test.js and client/src/components/schedule/CalendarRemindersStrip.test.jsx",
-        "reason": "Calendar Reminders V1 strip action scoped to Schedule/Today board with server-side RBAC and bell gating."
+        "reason": "Reads GET /admin/schedule/reminders for Schedule Day view and Tech Today without blocking booking slots."
       }
     },
     {
@@ -10237,7 +10237,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 440,
+        "line": 521,
         "handler": "handleCreate"
       },
       "operation": {
@@ -33628,7 +33628,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 475,
+        "line": 556,
         "handler": "handleStatusChange"
       },
       "operation": {
@@ -40475,7 +40475,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 427,
+        "line": 508,
         "handler": "CalendarRemindersStrip"
       },
       "operation": {
@@ -40491,7 +40491,7 @@
       ],
       "exception": {
         "review": "Non-blocking Calendar Reminders & Drive-Bys V1 (bell-first): tested in server/tests/calendar-reminders.test.js and client/src/components/schedule/CalendarRemindersStrip.test.jsx",
-        "reason": "Calendar Reminders V1 strip action scoped to Schedule/Today board with server-side RBAC and bell gating."
+        "reason": "Loads active teammate first-name options from GET /admin/schedule/reminders/teammates inside the strip form."
       }
     },
     {
@@ -40644,7 +40644,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
-        "line": 458,
+        "line": 539,
         "handler": "handleApprove"
       },
       "operation": {

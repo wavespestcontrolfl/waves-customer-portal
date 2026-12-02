@@ -140,4 +140,154 @@ describe('CalendarRemindersStrip', () => {
       );
     });
   });
+
+  it('refreshes mounted reminders on refreshKey bump or resume without dropping items on background error', async () => {
+    let calls = 0;
+    const request = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          reminders: [
+            {
+              id: 'r1',
+              kind: 'reminder',
+              title: 'Morning check',
+              reminderDate: '2026-12-03',
+              assignedToId: 't1',
+              assignedToName: 'Dylan',
+              createdById: 't1',
+              createdByName: 'Dylan',
+              status: 'active',
+            },
+          ],
+        };
+      }
+      if (calls === 2) {
+        throw new Error('temporary network blip');
+      }
+      return {
+        reminders: [
+          {
+            id: 'r1',
+            kind: 'reminder',
+            title: 'Morning check',
+            reminderDate: '2026-12-03',
+            assignedToId: 't1',
+            assignedToName: 'Dylan',
+            createdById: 't1',
+            createdByName: 'Dylan',
+            status: 'active',
+          },
+          {
+            id: 'r4',
+            kind: 'drive_by',
+            title: 'Approved afternoon drive-by',
+            reminderDate: '2026-12-03',
+            assignedToId: 't1',
+            assignedToName: 'Dylan',
+            createdById: 'admin-1',
+            createdByName: 'Chris',
+            status: 'active',
+          },
+        ],
+      };
+    });
+
+    const { rerender } = render(
+      <CalendarRemindersStrip
+        date="2026-12-03"
+        role="technician"
+        staff={{ id: 't1' }}
+        refreshKey={0}
+        request={request}
+      />
+    );
+
+    expect(await screen.findByText('Morning check')).toBeTruthy();
+
+    rerender(
+      <CalendarRemindersStrip
+        date="2026-12-03"
+        role="technician"
+        staff={{ id: 't1' }}
+        refreshKey={1}
+        request={request}
+      />
+    );
+
+    await waitFor(() => expect(calls).toBe(2));
+    expect(screen.getByText('Morning check')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Could not load reminders.');
+
+    fireEvent(window, new Event('focus'));
+    expect(await screen.findByText('Approved afternoon drive-by')).toBeTruthy();
+  });
+
+  it('refreshes the newly selected date if date changes while a save is in flight', async () => {
+    let resolveCreate;
+    const request = vi.fn((path, opts) => {
+      if (path === '/admin/schedule/reminders' && opts?.method === 'POST') {
+        return new Promise((resolve) => {
+          resolveCreate = resolve;
+        });
+      }
+      if (path === '/admin/schedule/reminders/teammates') {
+        return Promise.resolve({ teammates: [{ id: 't1', name: 'Dylan', role: 'technician' }] });
+      }
+      if (path.includes('date=2026-12-03')) {
+        return Promise.resolve({
+          reminders: [
+            {
+              id: 'day1',
+              kind: 'reminder',
+              title: 'Day 1 reminder',
+              reminderDate: '2026-12-03',
+              assignedToId: 't1',
+              assignedToName: 'Dylan',
+              createdById: 't1',
+              createdByName: 'Dylan',
+              status: 'active',
+            },
+          ],
+        });
+      }
+      return Promise.resolve({
+        reminders: [
+          {
+            id: 'day2',
+            kind: 'reminder',
+            title: 'Day 2 reminder',
+            reminderDate: '2026-12-04',
+            assignedToId: 't1',
+            assignedToName: 'Dylan',
+            createdById: 't1',
+            createdByName: 'Dylan',
+            status: 'active',
+          },
+        ],
+      });
+    });
+
+    const { rerender } = render(
+      <CalendarRemindersStrip date="2026-12-03" role="technician" staff={{ id: 't1' }} request={request} />
+    );
+
+    expect(await screen.findByText('Day 1 reminder')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Add Reminder/i }));
+    fireEvent.change(await screen.findByLabelText(/What is the reminder/i), { target: { value: 'New item' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reminder/i }));
+
+    rerender(
+      <CalendarRemindersStrip date="2026-12-04" role="technician" staff={{ id: 't1' }} request={request} />
+    );
+    expect(await screen.findByText('Day 2 reminder')).toBeTruthy();
+
+    resolveCreate({ reminder: { id: 'new-1', status: 'active' } });
+    await waitFor(() => {
+      const dec4Reads = request.mock.calls.filter(([p]) => p === '/admin/schedule/reminders?date=2026-12-04');
+      expect(dec4Reads.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(screen.queryByText('Day 1 reminder')).toBeNull();
+    expect(screen.getByText('Day 2 reminder')).toBeTruthy();
+  });
 });
