@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockToDataURL = vi.fn();
+vi.mock('qrcode', () => ({
+  default: { toDataURL: (...args) => mockToDataURL(...args) },
+}));
+
+import TechWalkupQrDrawer, { WALKUP_PAGE_URL, buildWalkupQrUrl } from './TechWalkupQrDrawer';
+
+const VALID_UUID = '11111111-2222-3333-4444-555555555555';
+
+beforeEach(() => {
+  mockToDataURL.mockReset();
+  mockToDataURL.mockResolvedValue('data:image/png;base64,MOCKQR');
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('buildWalkupQrUrl', () => {
+  it('appends lowercased tech UUID when valid', () => {
+    const url = new URL(buildWalkupQrUrl(VALID_UUID.toUpperCase()));
+    expect(`${url.origin}${url.pathname}`).toBe(WALKUP_PAGE_URL);
+    expect(url.searchParams.get('utm_source')).toBe('tech_walkup');
+    expect(url.searchParams.get('utm_medium')).toBe('qr');
+    expect(url.searchParams.get('utm_campaign')).toBe('onsite');
+    expect(url.searchParams.get('t')).toBe(VALID_UUID);
+  });
+
+  it('omits t when techId is missing or invalid', () => {
+    for (const bad of [null, undefined, '', 'not-a-uuid', '12345']) {
+      const url = new URL(buildWalkupQrUrl(bad));
+      expect(`${url.origin}${url.pathname}`).toBe(WALKUP_PAGE_URL);
+      expect(url.searchParams.get('utm_source')).toBe('tech_walkup');
+      expect(url.searchParams.has('t')).toBe(false);
+    }
+  });
+});
+
+describe('TechWalkupQrDrawer', () => {
+  it('renders nothing when closed', () => {
+    render(<TechWalkupQrDrawer open={false} onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+    expect(screen.queryByRole('dialog', { name: 'Walk-up Quote QR' })).not.toBeInTheDocument();
+  });
+
+  it('renders QR code, first-name-only credit label, and zero raw UUID in visible text', async () => {
+    render(
+      <TechWalkupQrDrawer
+        open
+        onClose={() => {}}
+        staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Walk-up Quote QR' });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText('Credited to Jordan')).toBeInTheDocument();
+    expect(screen.queryByText(/Jordan Lee/)).not.toBeInTheDocument();
+    expect(dialog.textContent).not.toContain(VALID_UUID);
+
+    await waitFor(() => {
+      const img = screen.getByRole('img', { name: 'QR code for walk-up quote form' });
+      expect(img).toHaveAttribute('src', 'data:image/png;base64,MOCKQR');
+    });
+    expect(mockToDataURL).toHaveBeenCalledWith(
+      buildWalkupQrUrl(VALID_UUID),
+      expect.objectContaining({ errorCorrectionLevel: 'M', width: 260 }),
+    );
+  });
+
+  it('closes on Close button, backdrop click, and Escape key', () => {
+    const onClose = vi.fn();
+    render(<TechWalkupQrDrawer open onClose={onClose} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('dialog', { name: 'Walk-up Quote QR' }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it('copies the tracked URL and restores button text', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+    });
+    expect(writeText).toHaveBeenCalledWith(buildWalkupQrUrl(VALID_UUID));
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+});

@@ -376,6 +376,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       heardAbout,
       heardAboutPrompt,
       signHost,
+      walkupTechId,
       sourceEvidence,
     } = intake;
     // The visitor's declared timeline sets urgency directly; null when the
@@ -400,6 +401,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     // of the prose the AI triage or the Lead Response Agent read.
     const signHostNote = signHost
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
+      : '';
+    const walkupTech = await resolveWalkupTech(walkupTechId);
+    const walkupTechNote = walkupTech
+      ? `Walk-up QR scanned on site with ${walkupTech.name}`
       : '';
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
@@ -440,7 +445,13 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const phoneFormatted = '+1' + phone.slice(-10);
     let estimateAutomationReadiness = null;
 
-    const leadSourceId = await resolveLeadSourceId(leadSource, utmContent);
+    const baseLeadSourceId = await resolveLeadSourceId(leadSource, utmContent);
+    const leadSourceId = await resolveWalkupLeadSourceId({
+      walkupTech,
+      utmSource,
+      leadSource,
+      fallbackId: baseLeadSourceId,
+    });
 
     // Check for existing customer. Archived (soft-deleted) rows keep their
     // phone, so they must not match: an archived customer's submission has to
@@ -498,6 +509,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
         body: `Submitted contact (not applied to profile): email ${email || '—'}; address ${fullAddress || '—'}`
           + (additionalPropertiesNote ? `\n${additionalPropertiesNote}` : '')
           + (signHostNote ? `\n${signHostNote}` : '')
+          + (walkupTechNote ? `\n${walkupTechNote}` : '')
           + (quizNote ? `\n${quizNote}` : '')
           + `\nSubmitted form from ${leadSource.detail || leadSource.source}. Page: ${pageUrl || 'unknown'}`,
         metadata: JSON.stringify({
@@ -565,7 +577,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       await db('customer_interactions').insert({
         customer_id: customer.id, interaction_type: 'note',
         subject: `New lead from ${leadSource.detail || leadSource.source}`,
-        body: `${signHostNote ? `${signHostNote}. ` : ''}${quizNote ? `${quizNote}. ` : ''}Form: ${formName || formId || 'unknown'}. Page: ${pageUrl || 'unknown'}. Address: ${fullAddress || 'not provided'}.${additionalPropertiesNote ? ` ${additionalPropertiesNote}.` : ''}`,
+        body: `${signHostNote ? `${signHostNote}. ` : ''}${quizNote ? `${quizNote}. ` : ''}Form: ${formName || formId || 'unknown'}. Page: ${pageUrl || 'unknown'}. Address: ${fullAddress || 'not provided'}.${additionalPropertiesNote ? ` ${additionalPropertiesNote}.` : ''}${walkupTechNote ? ` ${walkupTechNote}.` : ''}`,
         metadata: JSON.stringify({ leadSource, formId, address: normalizedAddress }),
       });
 
@@ -613,6 +625,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       address: normalizedAddress,
       ...(additionalProperties.length ? { additional_properties: additionalProperties } : {}),
       ...(signHost ? { sign_host: signHost } : {}),
+      ...(walkupTech ? { walkup_tech: { id: walkupTech.id, name: walkupTech.name } } : {}),
       ...(quiz ? { quiz } : {}),
       ...(sourceEvidence ? { source_evidence: sourceEvidence } : {}),
     };
@@ -984,6 +997,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           heard_about: heardAbout || null,
           heard_about_prompt: heardAboutPrompt || null,
           is_residential: true,
+          ...(walkupTech ? { assigned_to: walkupTech.id } : {}),
           ...commercialLeadFields(estimateAutomationReadiness),
         }).returning('*');
         leadRecord = newLead;
@@ -1100,6 +1114,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
         // (quizNamesRequest); a "Not sure" or partly answered quiz keeps the
         // service beside them.
         source: quizName(quiz) || leadSource.detail || leadSource.source,
+        ...(walkupTech && !quizName(quiz) ? { source: walkupBellSource({ walkupTech, quiz, leadSource }) } : {}),
         zip: customer.zip,
         service: serviceInterest || null,
         ...(quizAnswers ? { quizAnswers, quizNamesRequest: quizNamesRequest(quiz, timeline) } : {}),
@@ -1779,6 +1794,55 @@ function normalizeSignHost(value) {
   return Array.from(cleaned).slice(0, SIGN_HOST_MAX_LENGTH).join('').trim();
 }
 
+const WALKUP_TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WALKUP_PRESERVE_SOURCE_TYPES = new Set([
+  'google_ads', 'facebook', 'google_business',
+  'business_card', 'yard_sign', 'new_home_postcard', 'print_other',
+]);
+
+function normalizeWalkupTechId(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return WALKUP_TECH_UUID_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+async function resolveWalkupTech(techId) {
+  if (!techId) return null;
+  try {
+    const row = await db('technicians')
+      .where({ id: techId, active: true })
+      .first('id', 'name');
+    return row ? { id: row.id, name: row.name } : null;
+  } catch (err) {
+    logger.warn(`[lead-webhook] walkup tech lookup failed: ${err.message}`);
+    return null;
+  }
+}
+
+async function resolveWalkupLeadSourceId({ walkupTech, utmSource, leadSource, fallbackId }) {
+  const isWalkup = Boolean(walkupTech) || String(utmSource || '').trim().toLowerCase() === 'tech_walkup';
+  if (!isWalkup || WALKUP_PRESERVE_SOURCE_TYPES.has(leadSource?.source)) return fallbackId;
+  try {
+    const row = await db('lead_sources')
+      .where({ channel: 'field_observation', is_active: true })
+      .first('id');
+    return row?.id || fallbackId;
+  } catch (err) {
+    logger.warn(`[lead-webhook] walkup lead source lookup failed: ${err.message}`);
+    return fallbackId;
+  }
+}
+
+function walkupBellSource({ walkupTech, quiz, leadSource }) {
+  const qName = quizName(quiz);
+  if (qName) return qName;
+  if (walkupTech) {
+    const first = String(walkupTech.name || '').trim().split(/\s+/)[0] || 'tech';
+    return `Walk-up QR (${first})`;
+  }
+  return leadSource.detail || leadSource.source;
+}
+
 // Keys of a lead's extracted_data that the intake owns. The AI triage may
 // describe the lead, but its output never replaces or supplies them:
 // source_evidence is the server's own source proof, and quiz + timeline are
@@ -1788,7 +1852,7 @@ function normalizeSignHost(value) {
 // Applied before BOTH triage writes (the replace below and the call-lead merge).
 function triageExtractedForWrite(extractedData) {
   const {
-    source_evidence: _ignoredSourceEvidence, quiz: _ignoredQuiz, timeline: _ignoredTimeline, ...safeTriageExtracted
+    source_evidence: _ignoredSourceEvidence, quiz: _ignoredQuiz, timeline: _ignoredTimeline, walkup_tech: _ignoredWalkupTech, ...safeTriageExtracted
   } = extractedData;
   return safeTriageExtracted;
 }
@@ -1809,6 +1873,7 @@ const TRIAGE_REPLACE_EXTRACTED_SQL = "jsonb_strip_nulls(jsonb_build_object("
   + "'additional_properties', COALESCE(extracted_data, '{}'::jsonb)->'additional_properties', "
   + "'timeline', COALESCE(extracted_data, '{}'::jsonb)->'timeline', "
   + "'sign_host', COALESCE(extracted_data, '{}'::jsonb)->'sign_host', "
+  + "'walkup_tech', COALESCE(extracted_data, '{}'::jsonb)->'walkup_tech', "
   + "'quiz', COALESCE(extracted_data, '{}'::jsonb)->'quiz', "
   + "'source_evidence', COALESCE(extracted_data, '{}'::jsonb)->'source_evidence'"
   + ")) || ((?::jsonb - 'attribution') - 'source_evidence') || jsonb_strip_nulls(jsonb_build_object("
@@ -1911,6 +1976,7 @@ function buildLeadWebhookIntake(body = {}) {
     heardAboutPrompt: sanitizeHeardAboutPrompt(body.heard_about_prompt, heardAbout),
     // Exact key only, like `message` below — and kept OUT of `message`.
     signHost: normalizeSignHost(body.sign_host),
+    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id),
     // Free-prose message body — the readiness gate's commercial-signal scan
     // reads it (a residential form whose own words describe a commercial
     // premises must park, not auto-price).
@@ -2424,6 +2490,10 @@ module.exports._test = {
   submitsServiceKey,
   normalizeSignHost,
   SIGN_HOST_MAX_LENGTH,
+  normalizeWalkupTechId,
+  resolveWalkupTech,
+  resolveWalkupLeadSourceId,
+  walkupBellSource,
   TRIAGE_REPLACE_EXTRACTED_SQL,
   triageExtractedForWrite,
   CALL_ATTACH_EXTRACTED_SQL,
