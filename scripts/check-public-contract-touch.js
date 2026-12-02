@@ -114,28 +114,35 @@ function collectObjectKeys(objNode, out) {
   }
 }
 
+function recordCallContract(node, snap) {
+  const callee = node.callee;
+  if (!callee || callee.type !== 'MemberExpression') return;
+  const method = propertyKeyString(callee.property);
+  const arg0 = node.arguments && node.arguments[0];
+  if (!arg0) return;
+  if (method === 'status' && arg0.type === 'Literal' && typeof arg0.value === 'number' && arg0.value >= 400 && arg0.value < 600) {
+    snap.statuses.add(String(arg0.value));
+  } else if (method === 'json' && arg0.type === 'ObjectExpression') {
+    collectObjectKeys(arg0, snap.jsonKeys);
+  }
+}
+
+function recordNodeContract(node, snap) {
+  if (node.type === 'Identifier' && GATE_RE.test(node.name)) snap.gates.add(node.name);
+  else if (node.type === 'Literal' && typeof node.value === 'string' && GATE_RE.test(node.value)) snap.gates.add(node.value);
+  else if (node.type === 'Property' && propertyKeyString(node.key) === 'code'
+      && node.value && node.value.type === 'Literal' && typeof node.value.value === 'string') {
+    snap.codes.add(node.value.value);
+  } else if (node.type === 'CallExpression') {
+    recordCallContract(node, snap);
+  }
+}
+
 function extractContractSnapshot(sourceText) {
   const snap = { gates: new Set(), statuses: new Set(), codes: new Set(), jsonKeys: new Set() };
   if (!sourceText) return snap;
   const ast = parseScriptAst(sourceText);
-  walkAst(ast, (node) => {
-    if (node.type === 'Identifier' && GATE_RE.test(node.name)) snap.gates.add(node.name);
-    if (node.type === 'Literal' && typeof node.value === 'string' && GATE_RE.test(node.value)) snap.gates.add(node.value);
-    if (node.type === 'Property' && propertyKeyString(node.key) === 'code'
-        && node.value && node.value.type === 'Literal' && typeof node.value.value === 'string') {
-      snap.codes.add(node.value.value);
-    }
-    if (node.type === 'CallExpression' && node.callee && node.callee.type === 'MemberExpression') {
-      const method = propertyKeyString(node.callee.property);
-      const arg0 = node.arguments[0];
-      if (method === 'status' && arg0 && arg0.type === 'Literal' && typeof arg0.value === 'number' && arg0.value >= 400 && arg0.value < 600) {
-        snap.statuses.add(String(arg0.value));
-      }
-      if (method === 'json' && arg0 && arg0.type === 'ObjectExpression') {
-        collectObjectKeys(arg0, snap.jsonKeys);
-      }
-    }
-  });
+  walkAst(ast, (node) => recordNodeContract(node, snap));
   return snap;
 }
 
