@@ -9,10 +9,10 @@
  * opens inside the installed app instead of the browser, with zero template
  * changes. Customers without the app are untouched (links stay web).
  *
- * Dark by default: both files 404 until GATE_UNIVERSAL_LINKS=true, and each
- * additionally 404s while its identity inputs are missing. Killing the gate
- * un-verifies the association on the next OS re-validation; installed apps
- * simply fall back to opening links in the browser — no client update needed.
+ * Always on; each file 404s while its identity inputs are missing. Removing
+ * those inputs un-verifies the association on the next OS re-validation;
+ * installed apps simply fall back to opening links in the browser — no client
+ * update needed.
  *
  *   AASA      — team ID from APPLE_TEAM_ID (falls back to APNS_TEAM_ID, the
  *               same Apple Developer team that signs push).
@@ -35,7 +35,6 @@
  * /newsletter's in-page redirect leaves the app on a blank page.
  */
 const express = require('express');
-const { isEnabled } = require('../config/feature-gates');
 const { BROWSER_ONLY_PATH_ROOTS } = require('../services/messaging/email-link-policy');
 const { ESTIMATE_MARKETING_REDIRECTS } = require('../config/estimate-marketing-redirects');
 
@@ -90,12 +89,9 @@ router.get('/security.txt', (req, res) => {
 });
 
 router.get('/apple-app-site-association', (req, res) => {
-  if (!isEnabled('universalLinks')) return res.status(404).json({ error: 'Not found' });
   const appID = appleAppId();
   if (!appID) return res.status(404).json({ error: 'Not found' });
 
-  // Apple's CDN re-fetches on its own cadence; keep the edge TTL short so a
-  // gate flip (either direction) propagates quickly.
   res.set('Cache-Control', 'public, max-age=300');
   return res.json({
     applinks: {
@@ -126,7 +122,6 @@ router.get('/apple-app-site-association', (req, res) => {
 });
 
 router.get('/assetlinks.json', (req, res) => {
-  if (!isEnabled('universalLinks')) return res.status(404).json({ error: 'Not found' });
   const fingerprints = androidFingerprints();
   if (!fingerprints.length) return res.status(404).json({ error: 'Not found' });
 

@@ -66,7 +66,7 @@ function parseFiniteCoordinate(value) {
   return finiteNumber(value);
 }
 
-// ── Rain chip (GATE_CUSTOMER_RAIN_CHIP) ─────────────────────────────────
+// ── Rain chip ───────────────────────────────────────────────────────────
 // Office fallback point for the rain outlook (Lakewood Ranch HQ area,
 // matches feed.js / forecast-analyzer.js).
 const RAIN_OFFICE_LAT = 27.4217;
@@ -82,8 +82,7 @@ function scheduledDateKey(value) {
 }
 
 // Attach `rainChance` (0-100) for the visit's scheduled date to the formatted
-// tracker. Gated: with GATE_CUSTOMER_RAIN_CHIP off the field is never
-// included and the payload is byte-identical to today's. Coordinate
+// tracker (always on). Coordinate
 // precedence: the canonical scheduled_services row's own lat/lng → the
 // customer's geocode (ONLY when the visit's stamped address does not
 // diverge from the primary — a stamped rental must not show the primary
@@ -94,8 +93,6 @@ function scheduledDateKey(value) {
 // simply omits the field, never breaks the tracker read.
 async function attachRainChance(tracker, service, customer) {
   if (!tracker) return tracker;
-  const featureGates = require('../config/feature-gates');
-  if (!featureGates.isEnabled('customerRainChip')) return tracker;
   try {
     const dateKey = scheduledDateKey(service?.scheduled_date);
     if (!dateKey) return tracker;

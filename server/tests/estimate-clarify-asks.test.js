@@ -1482,9 +1482,9 @@ describe('unit_number ask (call pipeline lane)', () => {
   });
 });
 
-describe('unit write-back (GATE_CLARIFY_UNIT_WRITEBACK)', () => {
+describe('unit write-back', () => {
   const BUILDING = { street_line_1: '1048 Example Lakes Cir', city: 'Sarasota', postal_code: '34232' };
-  const gateOn = () => mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks' || key === 'clarifyUnitWriteback');
+  const gateOn = () => mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks');
   const AWAITING = (flags = {}, overrides = {}) => ({
     id: 'sent-1', customer_id: 'cust-1', status: 'approved', sent_at: '2026-09-03T12:00:00Z',
     flags: JSON.stringify({
@@ -1931,9 +1931,9 @@ describe('unit write-back (GATE_CLARIFY_UNIT_WRITEBACK)', () => {
   });
 });
 
-describe('unit hold (GATE_CLARIFY_UNIT_WRITEBACK — PR C2a: call-row fence + every-live-draft hold + one operator bell, no re-run)', () => {
+describe('unit hold (PR C2a: call-row fence + every-live-draft hold + one operator bell, no re-run)', () => {
   const BUILDING = { street_line_1: '1048 Example Lakes Cir', city: 'Sarasota', postal_code: '34232' };
-  const gateOn = () => mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks' || key === 'clarifyUnitWriteback');
+  const gateOn = () => mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks');
   const AWAITING = (flags = {}) => ({
     id: 'sent-1', customer_id: 'cust-1', status: 'approved', sent_at: '2026-09-03T12:00:00Z',
     flags: JSON.stringify({
@@ -2117,9 +2117,9 @@ describe('unit hold (GATE_CLARIFY_UNIT_WRITEBACK — PR C2a: call-row fence + ev
     uuid.mockRestore();
   });});
 
-describe('clarifyPreDispatchCheck — write-back evidence (gate ON)', () => {
+describe('clarifyPreDispatchCheck — write-back evidence', () => {
   test('a unit recorded at the building while validators ran aborts the send', async () => {
-    mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks' || key === 'clarifyUnitWriteback');
+    mockIsEnabled.mockImplementation((key) => key === 'estimateClarifyAsks');
     const BUILDING = { street_line_1: '1048 Example Lakes Cir', city: 'Sarasota', postal_code: '34232' };
     const row = { id: 'draft-1', status: 'approved', sent_at: null, customer_id: 'cust-1',
       flags: JSON.stringify({ missing: ['unit_number'], unit_call_log_id: 'call-1', unit_ask_building: BUILDING, unit_lead_id: 'lead-1', unit_customer_id: 'cust-1' }) };

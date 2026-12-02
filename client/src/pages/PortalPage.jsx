@@ -14637,10 +14637,8 @@ function ServiceTracker({ currentEntry = null, savedScope = false, selectedPrope
         {(weather || (tracker.rainChance != null && tracker.rainChance >= 40)) && (
           <div style={{ fontSize: 14, color: B.textBody, fontFamily: FONTS.ui, textAlign: 'right' }}>
             {weather && <>{weather.temp}°F</>}
-            {/* Gated rain chip (tracker.rainChance rides the payload only when
-                GATE_CUSTOMER_RAIN_CHIP is on): at ≥40% show the specific
-                chance; otherwise fall back to today's forecast-string caption
-                so the gate-off behavior is unchanged. */}
+            {/* Rain chip (tracker.rainChance): at ≥40% show the specific
+                chance; otherwise fall back to the forecast-string caption. */}
             {tracker.rainChance != null && tracker.rainChance >= 40 ? (
               <div style={{ fontSize: 14, color: B.textCaption, marginTop: 2 }}>
                 {tracker.rainChance}% chance of rain — your tech may adjust timing if needed

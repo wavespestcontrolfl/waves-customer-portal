@@ -679,7 +679,7 @@ async function buildServiceReportV1ResponseData(service, token, {
   // included) GATE_REPORT_UPCOMING_VISITS guards. report-assistant.js
   // (the Q&A endpoint) never reads the field.
   upcomingVisitsCard = false,
-  // OPT-IN likewise for the lawn "Near you" line (GATE_REPORT_NEAR_YOU):
+  // OPT-IN likewise for the lawn "Near you" line:
   // only the /data render shows it, so only it pays for the city-wide
   // lawn-findings read.
   nearYou = false,

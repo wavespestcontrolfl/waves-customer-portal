@@ -711,8 +711,7 @@ deletes it from every non-live render (PDF, static, sms_preview), the same
 staleness rule as `nextAppointment`. No new route and no write; auth, headers
 and rate limits are unchanged.
 
-Report near-you line (owner ask 2026-09-28, "lawn only"):
-`GATE_REPORT_NEAR_YOU` (off unless exactly `true`, read at startup). On, the
+Report near-you line (owner ask 2026-09-28, "lawn only", always on): the
 LIVE service-report payload (`/api/reports/:token/data` only — the one caller
 that opts in with `nearYou: true`; the `/ask` Q&A build and every other build
 neither read nor carry it) may carry `nearYou: { city, pest }` on a LAWN report
@@ -4486,13 +4485,11 @@ visit's assessment carries the marker, so a legacy visit keeps its stored PDF.
 With the gate off, or on a visit without the marker, the payload and the
 signature are byte-identical to before.
 
-`GATE_LAWN_REPORT_PHOTO_FINDINGS` (dark; effective only while
-`GATE_LAWN_REPORT_PHOTO_SET` is also live and a `photoSet` exists), "What the
+Whenever `GATE_LAWN_REPORT_PHOTO_SET` is live and a `photoSet` exists, "What the
 photos showed" (`reportV2.photoFindings`): `[{ label, photos: [{ url, label }],
 confirm? }]`, at most 4 findings. The key exists only where a block was built
 and is an empty list when every finding is hidden by its card; it is never on
-`lawnAssessment`. Off, the payload and the PDF cache key are byte-identical to
-`GATE_LAWN_REPORT_PHOTO_SET` alone, and the run is never read. On, it is built
+`lawnAssessment`. It is built
 only from the visit's CURRENT confirmed assessment's reviewed run
 (`lawn_assessment_runs.reviewed_at` set), from `reviewed_findings` the technician
 kept (the same keep rule as the tip ranking, `keptRunRows` in `tip-library.js`).
@@ -6780,10 +6777,8 @@ The check is the intake-local topic chokepoint in `ask-waves-intake.js`
 `reentrySafetyClaimFinding` is deliberately NOT called on this per-turn path
 (its worst case blocks the event loop, #4905). Safety wording is judged by
 topic, not grammatical subject, so it over-blocks by design.
-With `GATE_ASK_WAVES_TOPIC_ROUTING` on (dark; read at call time through
-`askWavesTopicRoutingLive()`), the model also returns a `topic`
-(`medical_emergency` / `product_safety` / `reentry_timing` / `none`; the field
-and its rules are sent only while the gate is on), and routing on that topic
+The model also returns a `topic`
+(`medical_emergency` / `product_safety` / `reentry_timing` / `none`), and routing on that topic
 runs before the claim chokepoint:
 - `medical_emergency` → the emergency script (no quote CTA). Poison Control /
   veterinary lines follow the visitor's words as in `emergencyGuidance`, and
@@ -8193,9 +8188,9 @@ link `PUT /api/admin/timetracking/technicians/:id/google-signin` is not public
 (staff bearer + `requireAdmin`; 404 while dark).
 `/.well-known/apple-app-site-association` + `/.well-known/assetlinks.json`
 (static universal-link association JSON for the native app shell — no auth,
-no PII, no request-derived content. **Both 404 behind GATE_UNIVERSAL_LINKS**;
-AASA also requires a team ID (`APPLE_TEAM_ID`/`APNS_TEAM_ID`), assetlinks
-also requires `ANDROID_ASSETLINKS_SHA256`. The AASA path list MUST keep
+no PII, no request-derived content):
+AASA requires a team ID (`APPLE_TEAM_ID`/`APNS_TEAM_ID`), assetlinks
+requires `ANDROID_ASSETLINKS_SHA256` (each 404s when its identity env is missing). The AASA path list MUST keep
 `/admin/*`, `/tech/*`, `/api/*` excluded — the shell is customer-only and
 API/PDF responses must never be claimed by the app. It also excludes the
 browser-only pages (`/card`, `/careers`, `/h`, `/nh`, `/help`, `/newsletter`, `/rv`, the roots

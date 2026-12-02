@@ -8,8 +8,7 @@ links therefore stay portal URLs forever; the app claims them at the OS level.
 
 ## How it works
 
-1. The server serves two association files (routes/well-known.js, dark behind
-   `GATE_UNIVERSAL_LINKS`):
+1. The server serves two association files (`routes/well-known.js`):
    - `/.well-known/apple-app-site-association` — team ID from `APPLE_TEAM_ID`
      (falls back to `APNS_TEAM_ID`, the same team that signs push). Excludes
      `/admin/*`, `/tech/*`, `/api/*`, the browser-only pages (`/card`,
@@ -60,13 +59,12 @@ links therefore stay portal URLs forever; the app claims them at the OS level.
      app-signing cert is the one that matters on customer phones.)
    - `APPLE_TEAM_ID` only if it should differ from `APNS_TEAM_ID` (it
      shouldn't — same developer account).
-4. Flip `GATE_UNIVERSAL_LINKS=true` (Adam).
-5. Ship the rebuilt binaries through the stores (Apple new-version submission,
+4. Ship the rebuilt binaries through the stores (Apple new-version submission,
    Play update; Samsung/Microsoft ride the same binaries).
 
-Kill switch: unset `GATE_UNIVERSAL_LINKS`. Both files 404; iOS (Apple's CDN
-re-fetches periodically) and Android (re-verification) fall back to opening
-links in the browser. No client update needed.
+Both files 404 while their required team ID / Android SHA-256 identity inputs are unset;
+when missing, iOS (Apple's CDN re-fetches periodically) and Android (re-verification)
+fall back to opening links in the browser. No client update needed.
 
 ## Verification
 
