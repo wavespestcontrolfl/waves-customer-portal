@@ -227,7 +227,7 @@ describe('handleLeadInquiry — lead-creation guards', () => {
       first_name: 'Jane',
       last_name: 'Prospect',
       email: 'jane.prospect@example.com',
-      phone: '(941) 555-1234',
+      phone: '+19415551234',
       lead_type: 'email_inquiry',
       status: 'new',
     });
@@ -428,7 +428,7 @@ describe('handleLeadInquiry — lead-creation guards', () => {
     expect(result.action).toBe('lead_created');
     const [leadInsert] = insertsFor(state, 'leads');
     expect(leadInsert.row.email).toBe('sam.homeowner@gmail.com');
-    expect(leadInsert.row.phone).toBe('941-555-9876');
+    expect(leadInsert.row.phone).toBe('+19415559876');
     // The from_address dedup fallback must be skipped for automated senders
     // (one leads lookup for the extracted contact, not two).
     expect(state.firstTables.filter((t) => t === 'leads')).toHaveLength(1);
@@ -447,7 +447,7 @@ describe('handleLeadInquiry — lead-creation guards', () => {
     expect(result.action).toBe('lead_created');
     const [leadInsert] = insertsFor(state, 'leads');
     expect(leadInsert.row.email).toBeNull();
-    expect(leadInsert.row.phone).toBe('941-555-2222');
+    expect(leadInsert.row.phone).toBe('+19415552222');
   });
 
   test('Google Local Services receipt emails (localservices-noreply@google.com) skip silently with no lead, bell, or draft (owner ruling 2026-11-27)', async () => {
