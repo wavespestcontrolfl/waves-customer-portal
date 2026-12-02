@@ -126,4 +126,26 @@ describe('TrackPage changed-visit recovery', () => {
     expect(screen.getByText(/Your next regular visit is Wednesday, December 16/i)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /reschedule/i })).not.toBeInTheDocument();
   });
+
+  it('shows a calm first-visit handoff line when isNewTechForCustomer is true on scheduled and en_route cards', async () => {
+    renderTrack(payload('en_route', {
+      tech: { firstName: 'Jordan', photoUrl: null, isNewTechForCustomer: true },
+    }));
+    expect(await screen.findByText('Jordan')).toBeInTheDocument();
+    expect(screen.getByText('First visit with Jordan. Your home notes are on file.')).toBeInTheDocument();
+
+    cleanup();
+    renderTrack(payload('scheduled', {
+      tech: { firstName: 'Jordan', photoUrl: null, isNewTechForCustomer: true },
+    }));
+    expect(await screen.findByText(/as soon as Jordan is on the way/i)).toBeInTheDocument();
+    expect(screen.getByText('First visit with Jordan. Your home notes are on file.')).toBeInTheDocument();
+
+    cleanup();
+    renderTrack(payload('en_route', {
+      tech: { firstName: 'Jordan', photoUrl: null, isNewTechForCustomer: false },
+    }));
+    expect(await screen.findByText('Jordan')).toBeInTheDocument();
+    expect(screen.queryByText(/First visit with Jordan/)).not.toBeInTheDocument();
+  });
 });

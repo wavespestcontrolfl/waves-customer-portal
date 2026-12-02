@@ -1203,10 +1203,12 @@ function customerTableMode(searchParams, { view, workspaceMode }) {
   const tableControlsRequested = searchParams.get("tableControls") !== "0";
   const workspaceTableControls = tableControlsRequested && workspaceMode;
   const healthRisk = searchParams.get("healthRisk");
+  const homeNotes = searchParams.get("homeNotes");
   return {
     tableControlsEnabled: workspaceTableControls && view === "directory",
     savedViewsEnabled: searchParams.get("savedViews") === "1" && workspaceTableControls,
     explicitHealthRisk: CUSTOMER_HEALTH_RISKS.has(healthRisk) ? healthRisk : null,
+    explicitHomeNotes: homeNotes === "missing" || homeNotes === "has" ? homeNotes : null,
   };
 }
 
@@ -1752,6 +1754,8 @@ function CustomerFiltersDialog({
   setFilterLastVisited,
   filterCards,
   setFilterCards,
+  filterHomeNotes,
+  setFilterHomeNotes,
   filterStage,
   setFilterStage,
   filterHasBalance,
@@ -1849,6 +1853,27 @@ function CustomerFiltersDialog({
             >
               Has Balance
             </FilterPill>{" "}
+          </div>{" "}
+        </div>{" "}
+        <div className="mb-4">
+          {" "}
+          <div className="text-14 font-medium text-ink-secondary mb-1.5">
+            House notes
+          </div>{" "}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[
+              { v: "all", l: "Any" },
+              { v: "missing", l: "Missing note" },
+              { v: "has", l: "Has note" },
+            ].map((o) => (
+              <FilterPill
+                key={o.v}
+                active={filterHomeNotes === o.v}
+                onClick={() => setFilterHomeNotes(o.v)}
+              >
+                {o.l}
+              </FilterPill>
+            ))}
           </div>{" "}
         </div>{" "}
           </>
@@ -2117,6 +2142,7 @@ export default function CustomersPageV2() {
     tableControlsEnabled,
     savedViewsEnabled,
     explicitHealthRisk,
+    explicitHomeNotes,
   } = customerTableMode(searchParams, customerRoute);
   const customerProfileRoute = customerRoute.comms
     ? { initialTab: "comms", tabKey: location.key }
@@ -2127,14 +2153,26 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      if (!explicitHealthRisk) return loaded;
-      const changed = loaded.healthFilters.healthRisk !== explicitHealthRisk;
-      return {
-        ...loaded,
-        healthFilters: { ...loaded.healthFilters, healthRisk: explicitHealthRisk },
-        page: changed ? 1 : loaded.page,
-        scrollTop: changed ? 0 : loaded.scrollTop,
-      };
+      let next = loaded;
+      if (explicitHealthRisk) {
+        const changed = next.healthFilters.healthRisk !== explicitHealthRisk;
+        next = {
+          ...next,
+          healthFilters: { ...next.healthFilters, healthRisk: explicitHealthRisk },
+          page: changed ? 1 : next.page,
+          scrollTop: changed ? 0 : next.scrollTop,
+        };
+      }
+      if (isAdmin && explicitHomeNotes) {
+        const changed = next.filterHomeNotes !== explicitHomeNotes;
+        next = {
+          ...next,
+          filterHomeNotes: explicitHomeNotes,
+          page: changed ? 1 : next.page,
+          scrollTop: changed ? 0 : next.scrollTop,
+        };
+      }
+      return next;
     },
   });
   const { state: tableState, setState: setTableState } = savedViewController;
@@ -2148,6 +2186,7 @@ export default function CustomersPageV2() {
     filterHasBalance,
     filterLastVisited,
     filterCards,
+    filterHomeNotes,
     page,
     pageSize: selectedPageSize,
     visibleColumns,
@@ -2166,6 +2205,7 @@ export default function CustomersPageV2() {
   const setFilterHasBalance = (value) => setTableField("filterHasBalance", value);
   const setFilterLastVisited = (value) => setTableField("filterLastVisited", value);
   const setFilterCards = (value) => setTableField("filterCards", value);
+  const setFilterHomeNotes = (value) => setTableField("filterHomeNotes", value);
   const setVisibleColumns = (value) => setTableField("visibleColumns", value, { resetPage: false });
   const setPage = (value) => setTableState((current) => ({
     ...current,
@@ -2450,6 +2490,8 @@ export default function CustomersPageV2() {
     if (filterHasBalance) params.set("hasBalance", "true");
     if (filterLastVisited !== "all")
       params.set("lastVisited", filterLastVisited);
+    if (isAdmin && filterHomeNotes !== "all")
+      params.set("homeNotes", filterHomeNotes);
     if (isAdmin) {
       for (const [key, value] of Object.entries(healthFilters)) {
         if (value !== "") params.set(key, value);
@@ -2553,6 +2595,7 @@ export default function CustomersPageV2() {
     filterCards,
     filterHasBalance,
     filterLastVisited,
+    filterHomeNotes,
     healthFilters.healthGrade,
     healthFilters.healthRisk,
     healthFilters.minHealthScore,
@@ -2682,7 +2725,7 @@ export default function CustomersPageV2() {
   const activeFilterCount =
     [filterTier, filterLastVisited].filter((value) => value !== "all").length +
     (isAdmin
-      ? [filterStage, filterCards].filter((value) => value !== "all").length +
+      ? [filterStage, filterCards, filterHomeNotes].filter((value) => value !== "all").length +
         Number(filterHasBalance) +
         Object.values(healthFilters).filter((value) => value !== "").length
       : 0);
@@ -2696,6 +2739,7 @@ export default function CustomersPageV2() {
       filterStage: "all",
       filterLastVisited: "all",
       filterCards: "all",
+      filterHomeNotes: "all",
       filterHasBalance: false,
       page: 1,
       scrollTop: 0,
@@ -2704,6 +2748,7 @@ export default function CustomersPageV2() {
       (current) => {
         const next = new URLSearchParams(current);
         next.delete("healthRisk");
+        next.delete("homeNotes");
         return next;
       },
       { replace: true },
@@ -2759,6 +2804,8 @@ export default function CustomersPageV2() {
             setFilterLastVisited={setFilterLastVisited}
             filterCards={filterCards}
             setFilterCards={setFilterCards}
+            filterHomeNotes={filterHomeNotes}
+            setFilterHomeNotes={setFilterHomeNotes}
             filterStage={filterStage}
             setFilterStage={setFilterStage}
             filterHasBalance={filterHasBalance}

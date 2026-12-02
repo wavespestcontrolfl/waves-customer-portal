@@ -157,6 +157,30 @@ describe('AppointmentPage upcoming visit', () => {
     expect(screen.getByText(/live tracking link/)).toBeInTheDocument();
   });
 
+  it('shows the calm first-visit handoff line with first name only when assigned to a new tech', async () => {
+    stubFetch({
+      get: jsonResponse(upcomingPayload({
+        tech: { firstName: 'Jordan', photoUrl: null, sameAsLastVisit: false, isNewTechForCustomer: true },
+      })),
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Jordan is your technician')).toBeInTheDocument();
+    expect(screen.getByText('First visit with Jordan. Your home notes and preferences are on file.')).toBeInTheDocument();
+    expect(screen.queryByText('The same technician as your last visit.')).not.toBeInTheDocument();
+
+    cleanup();
+    stubFetch({
+      get: jsonResponse(upcomingPayload({
+        tech: { firstName: 'Jordan', photoUrl: 'https://img.test/jordan.jpg', sameAsLastVisit: false, isNewTechForCustomer: false },
+      })),
+    });
+    renderPage();
+    expect(await screen.findByText('Jordan is your technician')).toBeInTheDocument();
+    expect(screen.queryByText(/First visit with Jordan/)).not.toBeInTheDocument();
+  });
+
   it('shows the plan note for a recurring visit and a neutral note for a one-time', async () => {
     stubFetch();
     renderPage();

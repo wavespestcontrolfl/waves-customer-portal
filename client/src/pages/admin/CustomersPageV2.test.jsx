@@ -186,6 +186,24 @@ describe('CustomersPageV2 workflow state', () => {
     expect(dialog.getByText('Cards on file')).toBeInTheDocument();
     expect(dialog.getByText('Status')).toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Has Balance' })).toBeInTheDocument();
+    expect(dialog.getByText('House notes')).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Missing note' }));
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('homeNotes=missing'))).toBe(true);
+    });
+  });
+
+  it('hides House notes filter from technicians and ignores ?homeNotes= URL params for technicians', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><CustomersPageV2 /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    expect(dialog.queryByText('House notes')).not.toBeInTheDocument();
+    const urls = fetch.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes('homeNotes='))).toBe(false);
   });
 
   // A search can match one of a customer's other homes; the server then sends it as matchedHomeAddress.
