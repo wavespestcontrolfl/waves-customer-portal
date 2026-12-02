@@ -3554,7 +3554,7 @@ async function refuseIfActiveStagedHold(lockTrx, serviceId, completionInput) {
   const activeHold = await stagedSvc.findActiveHoldForService({ knex: lockTrx, scheduledServiceId: serviceId });
   if (!activeHold) {
     const rawKey = completionInput?.idempotencyKey ?? completionInput?.body?.idempotencyKey;
-    const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+    const key = typeof rawKey === 'string' ? rawKey.trim().slice(0, 120) : '';
     if (!key || typeof stagedSvc.findCancelledStageByKey !== 'function') return null;
     const cancelledStage = await stagedSvc.findCancelledStageByKey({
       knex: lockTrx,

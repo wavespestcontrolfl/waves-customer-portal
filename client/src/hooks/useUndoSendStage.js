@@ -36,10 +36,25 @@ function shouldPollContinue(next) {
   return !next || next.status === 'cancelled';
 }
 
+function pickStagedRestoreRow(next, stagedSnapshot, targetId) {
+  if (next?.submittedBody) return next;
+  return stagedSnapshot || next || { id: targetId };
+}
+
+function notifyPolledFailure(next, { setStaged, setStageError, onFailed }) {
+  setStaged(next);
+  if (next.status !== 'failed') return;
+  const msg = next.lastError || readPollErrorMessage(next) || 'Held closeout failed to commit.';
+  setStageError(msg);
+  onFailed?.({ staged: next, code: next.result?.code || '', message: msg });
+}
+
 async function applyPolledStage({
   targetId,
   next,
   confirmable,
+  reopened = false,
+  stagedSnapshot = null,
   dismissedIdsRef,
   handOffConfirmPrompt,
   finishCommitted,
@@ -52,7 +67,7 @@ async function applyPolledStage({
     if (targetId) dismissedIdsRef.current.add(targetId);
     setStaged(null);
     setStageError('');
-    onCancelled?.({ staged: next || { id: targetId }, reopened: false, remoteCancelled: true });
+    onCancelled?.({ staged: pickStagedRestoreRow(next, stagedSnapshot, targetId), reopened, remoteCancelled: true });
     return;
   }
   if (next.status === 'committed') {
@@ -68,12 +83,7 @@ async function applyPolledStage({
     });
     if (handedOff) return;
   }
-  setStaged(next);
-  if (next.status === 'failed') {
-    const msg = next.lastError || readPollErrorMessage(next) || 'Held closeout failed to commit.';
-    setStageError(msg);
-    onFailed?.({ staged: next, code: next.result?.code || '', message: msg });
-  }
+  notifyPolledFailure(next, { setStaged, setStageError, onFailed });
 }
 
 function readUndoFlags(undoSend) {
@@ -109,6 +119,8 @@ export default function useUndoSendStage({
   const [stageBusy, setStageBusy] = useState(false);
   const [stageError, setStageError] = useState('');
   const summaryRef = useRef('');
+  const stagedRowRef = useRef(null);
+  stagedRowRef.current = staged;
   const stagedBodyRef = useRef(null);
   const stagedInSessionRef = useRef(false);
   const dismissedIdsRef = useRef(new Set());
@@ -144,6 +156,7 @@ export default function useUndoSendStage({
     if (!confirmable || !CONFIRMABLE_CODES.has(code)) return false;
     const recoveredBody = body || stagedBodyRef.current;
     if (!recoveredBody) return false;
+    const reopened = !stagedInSessionRef.current;
     const target = { serviceId: scopeRef.current.serviceId, operatorId: scopeRef.current.operatorId };
     if (stageId) {
       dismissedIdsRef.current.add(stageId);
@@ -156,11 +169,13 @@ export default function useUndoSendStage({
     setStaged(null);
     setStageBusy(false);
     setStageError('');
+    stagedInSessionRef.current = false;
     onConfirmPromptRef.current?.({
       code,
       message: message || '',
       body: recoveredBody,
       summary: summaryRef.current,
+      reopened,
     });
     return true;
   }, [base, request, confirmable]);
@@ -203,6 +218,8 @@ export default function useUndoSendStage({
     const target = { ...scopeRef.current };
     if (!base || typeof request !== 'function' || !target.stagedId || pollInFlightRef.current) return;
     pollInFlightRef.current = true;
+    const reopened = !stagedInSessionRef.current;
+    const stagedSnapshot = stagedRowRef.current;
     try {
       const res = await request(`${base}/stage-complete/status?stageId=${encodeURIComponent(target.stagedId)}`);
       if (!isSamePollScope(scopeRef, target)) return;
@@ -212,10 +229,15 @@ export default function useUndoSendStage({
         targetId: target.stagedId,
         next,
         confirmable,
+        reopened,
+        stagedSnapshot,
         dismissedIdsRef,
         handOffConfirmPrompt,
         finishCommitted,
-        onCancelled: (detail) => onCancelledRef.current?.(detail),
+        onCancelled: (detail) => {
+          stagedInSessionRef.current = false;
+          onCancelledRef.current?.(detail);
+        },
         onFailed: (detail) => onFailedRef.current?.(detail),
         setStaged,
         setStageError,

@@ -209,6 +209,7 @@ describe('useUndoSendStage', () => {
       message: 'Check report wording',
       body: { idempotencyKey: 'k3', technicianNotes: 'Edited report' },
       summary: '',
+      reopened: true,
     });
     expect(request).toHaveBeenCalledWith(
       '/admin/dispatch/svc-3/stage-complete/cancel',
@@ -344,15 +345,17 @@ describe('useUndoSendStage', () => {
     expect(result.current.staged?.id).toBe('stg-svc-2');
   });
 
-  test('fires remote cancellation callback cleanly so originating device clears stale attempt', async () => {
+  test('fires remote cancellation with reopened:false for in-session submits and reopened:true for hydrated holds', async () => {
     const request = vi.fn(async (url) => {
+      if (url.endsWith('/stage-complete')) {
+        return { ok: true, staged: { id: 'stg-in-session', status: 'pending', sendAfter: '2026-12-02T10:00:05.000Z' } };
+      }
       if (url.includes('/stage-complete/status')) {
-        return { ok: true, staged: { id: 'stg-remote', status: 'cancelled' } };
+        return { ok: true, staged: { id: url.includes('stg-in-session') ? 'stg-in-session' : 'stg-remote', status: 'cancelled' } };
       }
       return {};
     });
-    const onCancelled = vi.fn();
-
+    const onHydratedCancelled = vi.fn();
     renderHook(() => useUndoSendStage({
       base: '/admin/dispatch/svc-remote',
       request,
@@ -362,13 +365,32 @@ describe('useUndoSendStage', () => {
         holdSeconds: 60,
         pending: { id: 'stg-remote', status: 'pending', sendAfter: '2026-12-02T10:00:05.000Z' },
       },
-      onCancelled,
+      onCancelled: onHydratedCancelled,
     }));
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5300);
     });
-    expect(onCancelled).toHaveBeenCalledWith(expect.objectContaining({
+    expect(onHydratedCancelled).toHaveBeenCalledWith(expect.objectContaining({
+      reopened: true,
+      remoteCancelled: true,
+    }));
+
+    const onInSessionCancelled = vi.fn();
+    const { result } = renderHook(() => useUndoSendStage({
+      base: '/admin/dispatch/svc-session',
+      request,
+      serviceId: 'svc-session',
+      undoSend: { enabled: true, holdSeconds: 60 },
+      onCancelled: onInSessionCancelled,
+    }));
+    await act(async () => {
+      await result.current.stageSubmit({ body: { idempotencyKey: 'k-s1', technicianNotes: 'In form' }, summary: 'Visit' });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5300);
+    });
+    expect(onInSessionCancelled).toHaveBeenCalledWith(expect.objectContaining({
       reopened: false,
       remoteCancelled: true,
     }));
@@ -577,5 +599,91 @@ describe('useFastCompleteSubmit staged reopen draft preservation', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('restores and persists submittedBody when a reloaded hold is cancelled remotely during status polling', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    try {
+      const stagedPayload = {
+        idempotencyKey: 'k-remote',
+        technicianNotes: 'Reloaded draft notes',
+        chemicals: [{ productId: 'chem-2', amount: '4 oz' }],
+        photos: [{ key: 'reload.jpg' }],
+      };
+      attemptStore.set('op-1:svc-remote-cancel', { body: stagedPayload, summary: 'Remote cancel visit' });
+      const request = vi.fn(async (url) => {
+        if (url.includes('/stage-complete/status')) {
+          return { ok: true, staged: { id: 'stg-remote', status: 'cancelled', idempotencyKey: 'k-remote' } };
+        }
+        return {};
+      });
+
+      const { result } = renderHook(() => useFastCompleteSubmit({
+        base: '/admin/dispatch/svc-remote-cancel',
+        request,
+        serviceId: 'svc-remote-cancel',
+        operatorId: 'op-1',
+        undoSend: {
+          enabled: true,
+          acceptNew: true,
+          holdSeconds: 60,
+          pending: {
+            id: 'stg-remote',
+            status: 'pending',
+            idempotencyKey: 'k-remote',
+            sendAfter: '2026-12-02T10:00:05.000Z',
+            submittedBody: stagedPayload,
+          },
+        },
+      }));
+
+      await act(async () => {});
+      expect(result.current.staged?.id).toBe('stg-remote');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5300);
+      });
+      expect(result.current.staged).toBeNull();
+      expect(result.current.restored).toBe(true);
+      expect(result.current.retryPending).toBe(true);
+      const saved = attemptStore.get('op-1:svc-remote-cancel')?.body;
+      expect(saved).toEqual({
+        ...stagedPayload,
+        idempotencyKey: expect.any(String),
+      });
+      expect(saved.idempotencyKey).not.toBe('k-remote');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('activates restored confirmation view when a hydrated report-flow hold without local IDB fails with report_rules_review', async () => {
+    const request = vi.fn(async () => ({ ok: true }));
+    const { result } = renderHook(() => useFastCompleteSubmit({
+      base: '/admin/dispatch/svc-confirm',
+      request,
+      serviceId: 'svc-confirm',
+      operatorId: 'op-1',
+      confirmable: true,
+      undoSend: {
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        pending: {
+          id: 'stg-confirm',
+          status: 'failed',
+          idempotencyKey: 'k-confirm-old',
+          resultStatus: 409,
+          result: { code: 'report_rules_review', error: 'Review report wording' },
+          submittedBody: { idempotencyKey: 'k-confirm-old', technicianNotes: 'Report notes' },
+        },
+      },
+    }));
+
+    await act(async () => {});
+    expect(result.current.prompt).toEqual({ code: 'report_rules_review', message: 'Review report wording' });
+    expect(result.current.restored).toBe(true);
+    expect(result.current.hasPendingBody()).toBe(true);
   });
 });

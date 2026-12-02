@@ -242,28 +242,31 @@ export default function useFastCompleteSubmit({
       }
     },
     onCancelled: async ({ staged, reopened } = {}) => {
-      if (!reopened) {
-        const scope = scopeRef.current;
-        const ownsDraft = stagedOwnsDraftRef.current;
-        stagedOwnsDraftRef.current = true;
-        if (!ownsDraft) {
-          stagedStoredBodyRef.current = null;
-          const preserved = persistedBodyRef.current;
-          if (preserved) {
-            pendingBodyRef.current = preserved;
-            keyRef.current = preserved.idempotencyKey || genIdempotencyKey();
-            setRestored(true);
-            setFailure('retry');
-            setError('The held closeout on another device was cancelled. Your saved completion is still ready to retry or discard.');
-          }
-          return;
+      const scope = scopeRef.current;
+      const ownsDraft = stagedOwnsDraftRef.current;
+      stagedOwnsDraftRef.current = true;
+      if (!ownsDraft) {
+        stagedStoredBodyRef.current = null;
+        const preserved = persistedBodyRef.current;
+        if (preserved) {
+          pendingBodyRef.current = preserved;
+          keyRef.current = preserved.idempotencyKey || genIdempotencyKey();
+          setRestored(true);
+          setFailure('retry');
+          setError('The held closeout on another device was cancelled. Your saved completion is still ready to retry or discard.');
         }
+        return;
+      }
+      if (!reopened) {
         const storedToClear = stagedStoredBodyRef.current || persistedBodyRef.current;
         stagedStoredBodyRef.current = null;
         pendingBodyRef.current = null;
         pendingSummaryRef.current = '';
         keyRef.current = genIdempotencyKey();
         setRestored(false);
+        setFailure(null);
+        setError('');
+        setErrorCode('');
         if (storedToClear && clearSettledRef.current) {
           void clearSettledRef.current(scope, storedToClear).then(() => {
             if (sameScope(scopeRef.current, scope)) persistedBodyRef.current = null;
@@ -273,7 +276,6 @@ export default function useFastCompleteSubmit({
         }
         return;
       }
-      stagedOwnsDraftRef.current = true;
       const rawDraft = normalizeStagedDraft(
         staged?.submittedBody || persistedBodyRef.current || pendingBodyRef.current,
         staged,
@@ -284,7 +286,6 @@ export default function useFastCompleteSubmit({
         return;
       }
       const restoredDraft = { ...rawDraft, idempotencyKey: genIdempotencyKey() };
-      const scope = scopeRef.current;
       const expectedBody = persistedBodyRef.current;
       const summary = pendingSummaryRef.current || staged?.serviceLine || '';
       let nextPersisted = expectedBody;
@@ -312,12 +313,13 @@ export default function useFastCompleteSubmit({
       setErrorCode(code || '');
       if (message) setError(message);
     },
-    onConfirmPrompt: ({ code, message, body, summary }) => {
+    onConfirmPrompt: ({ code, message, body, summary, reopened }) => {
       const freshKey = genIdempotencyKey();
       const nextBody = body ? { ...body, idempotencyKey: freshKey } : body;
       pendingBodyRef.current = nextBody;
       pendingSummaryRef.current = summary || '';
       keyRef.current = freshKey;
+      if (reopened) setRestored(true);
       setFailure(null);
       setError('');
       setErrorCode('');
