@@ -314,22 +314,14 @@ describe('every side-effect boundary is gated on still owning the claim', () => 
 describe('claim ceiling is derived from the provider budgets', () => {
   const { alertCeilingMinutes, providerBudgetMs } = require('../utils/claim-ceiling');
   const { PROVIDER_FETCH_TIMEOUTS_MS } = jest.requireActual('../services/call-recording-processor')._test;
-  // providerBudgetMs() reads GATE_CALL_EXTRACTION_V1_FALLBACK, so every test
-  // here starts gate-off, whatever the process environment holds.
-  const savedV1Fallback = process.env.GATE_CALL_EXTRACTION_V1_FALLBACK;
-  beforeEach(() => { delete process.env.GATE_CALL_EXTRACTION_V1_FALLBACK; });
-  afterAll(() => {
-    if (savedV1Fallback === undefined) delete process.env.GATE_CALL_EXTRACTION_V1_FALLBACK;
-    else process.env.GATE_CALL_EXTRACTION_V1_FALLBACK = savedV1Fallback;
-  });
 
   test('the mirrored budget counts every sequential leg at the processor timeouts', () => {
     // Primary + provider fallback + contact dictation transcriptions, two
     // labeling attempts, two V1 extraction attempts PLUS the CSR scoring,
     // lead-synopsis, contact-decoder and address-recovery legs (recovery is
     // one aggregate deadline, plus the one validation it may have in flight),
-    // the download and the V2 fallback chain — the worst case a HEALTHY pass
-    // can reach while holding its claim.
+    // the download and the V2 + V1 fallback chains — the worst case a HEALTHY
+    // pass can reach while holding its claim.
     // The commitments model pass is NOT counted: it runs after finalization
     // cleared the claim, so it cannot extend a held one.
     const expected = PROVIDER_FETCH_TIMEOUTS_MS.recording_download
@@ -337,19 +329,11 @@ describe('claim ceiling is derived from the provider budgets', () => {
       + (2 * PROVIDER_FETCH_TIMEOUTS_MS.transcript_label)
       + (6 * PROVIDER_FETCH_TIMEOUTS_MS.extraction)
       + 30000
-      + require('../services/llm/call').DEFAULT_FALLBACK_BUDGET_MS;
+      + (2 * require('../services/llm/call').DEFAULT_FALLBACK_BUDGET_MS);
     expect(providerBudgetMs()).toBe(expected);
     // The commitments leg reads the same env-tunable timeout the processor
     // does, so the two cannot drift apart silently.
     expect(require('../services/call-commitments').MODEL_TIMEOUT_MS).toBe(PROVIDER_FETCH_TIMEOUTS_MS.extraction);
-  });
-
-  test('GATE_CALL_EXTRACTION_V1_FALLBACK adds one dispatcher chain for the V1 backup; off adds nothing', () => {
-    const off = providerBudgetMs();
-    process.env.GATE_CALL_EXTRACTION_V1_FALLBACK = 'true';
-    const on = providerBudgetMs();
-    expect(on - off).toBe(require('../services/llm/call').DEFAULT_FALLBACK_BUDGET_MS);
-    expect(alertCeilingMinutes() * 60000).toBeGreaterThan(on);
   });
 
   test('the bell sits above every budgeted provider path', () => {

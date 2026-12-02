@@ -689,13 +689,13 @@ const CALL_EXTRACTION_ROUTE = Object.freeze({
 // 2026-07-09: the old gemini-2.5-flash default 404'd (model retired by
 // Google) and six calls died unprocessed — keep this on a live model.
 const GEMINI_EXTRACTION_V1_MODEL = process.env.GEMINI_EXTRACTION_V1_MODEL || 'gemini-3.5-flash';
-// GATE_CALL_EXTRACTION_V1_FALLBACK backup route for the V1 extractor: when its
-// Gemini leg fails for a PROVIDER reason (2026-10-21: Gemini 402 "prepayment
-// credits are depleted" failed 19 of 19 recorded calls three times each), the
-// same prompt goes through the house dispatcher — Claude first (the house
-// automatic-fallback-to-Claude rule), then OpenAI. Models are the SAME pinned
-// per-provider values V2 uses (CALL_EXTRACTION_MODEL_FOR), never a tier alias.
-// Gemini is not in this route: it is the leg that just failed.
+// Backup route for the V1 extractor: when its Gemini leg fails for a PROVIDER
+// reason (2026-10-21: Gemini 402 "prepayment credits are depleted" failed 19 of
+// 19 recorded calls three times each), the same prompt goes through the house
+// dispatcher — Claude first (the house automatic-fallback-to-Claude rule), then
+// OpenAI. Models are the SAME pinned per-provider values V2 uses
+// (CALL_EXTRACTION_MODEL_FOR), never a tier alias. Gemini is not in this route:
+// it is the leg that just failed.
 const CALL_EXTRACTION_V1_BACKUP_ROUTE = Object.freeze({
   name: 'callExtractionV1Backup',
   primary: Object.freeze({ provider: 'anthropic', model: CALL_EXTRACTION_MODEL_FOR.anthropic }),
@@ -10430,10 +10430,10 @@ function buildCallDirectionBlock(callDirection) {
   return '';
 }
 
-// GATE_CALL_EXTRACTION_V1_FALLBACK: the same V1 prompt on Claude, then OpenAI,
-// through the house dispatcher (CALL_EXTRACTION_V1_BACKUP_ROUTE, attributed to
-// the existing call_extraction_v1 switchboard lane). Returns the normalized
-// extraction, or null when every backup leg failed so the caller keeps today's
+// V1 backup extraction: the same V1 prompt on Claude, then OpenAI, through the
+// house dispatcher (CALL_EXTRACTION_V1_BACKUP_ROUTE, attributed to the existing
+// call_extraction_v1 switchboard lane). Returns the normalized extraction, or
+// null when every backup leg failed so the caller keeps the prior error/stub
 // outcome. `why` is a reason code only: provider response bodies and model
 // output carry caller detail and are never logged.
 async function v1BackupExtraction({ prompt, callerPhone, why, providerMeta }) {
@@ -10485,11 +10485,10 @@ async function v1BackupExtraction({ prompt, callerPhone, why, providerMeta }) {
   return normalizeCallExtraction(res.json, { callerPhone });
 }
 
-// GATE_CALL_EXTRACTION_V1_FALLBACK: the two paths that finalize a call before
-// the common write (spam / non-workable voicemail, V2 hard veto) keep the
-// backup provider record in metadata.processing_timings, in the common write's
-// shape. Null when no backup served the call, so those writes stay unchanged
-// with the gate off.
+// The two paths that finalize a call before the common write (spam /
+// non-workable voicemail, V2 hard veto) keep the backup provider record in
+// metadata.processing_timings, in the common write's shape. Null when no
+// backup served the call, so those writes stay unchanged.
 function v1BackupTimingsJson(stageTimings, { processingStartedAt, procGeneration }) {
   if (!stageTimings.extraction_v1_provider) return null;
   return JSON.stringify({
@@ -10742,12 +10741,10 @@ Return ONLY valid JSON.`;
 
   const gemini = await runGemini();
   if (gemini.extracted) return gemini.extracted;
-  // The one place that decides backup-or-rethrow. GATE_CALL_EXTRACTION_V1_FALLBACK
-  // off (read here, once per call) = Gemini only, exactly as before.
-  if (require('../config/feature-gates').callExtractionV1FallbackLive()) {
-    const backedUp = await v1BackupExtraction({ prompt, callerPhone, why: gemini.why, providerMeta: opts.providerMeta });
-    if (backedUp) return backedUp;
-  }
+  // Provider failure or unparseable JSON on Gemini falls back through the
+  // house dispatcher (Claude, then OpenAI) before throwing or returning stub.
+  const backedUp = await v1BackupExtraction({ prompt, callerPhone, why: gemini.why, providerMeta: opts.providerMeta });
+  if (backedUp) return backedUp;
   if (gemini.error) throw gemini.error;
   return normalizeCallExtraction({
     first_name: null,
@@ -13229,7 +13226,7 @@ const CallRecordingProcessor = {
       if (extracted && typeof extracted === 'object') {
         extracted = { ...extracted, known_caller: knownCallerAuditStamp(knownCaller, { lookupFailed: knownCallerLookupFailed }) };
       }
-      // Only set when GATE_CALL_EXTRACTION_V1_FALLBACK served the call from a backup provider.
+      // Only set when V1 extraction was served from a backup provider.
       if (v1ProviderMeta.extraction_v1_provider) Object.assign(stageTimings, v1ProviderMeta);
     } catch (err) {
       logger.error(`[call-proc] AI extraction failed: ${err.message}`);
