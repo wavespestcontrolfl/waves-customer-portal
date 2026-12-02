@@ -2792,6 +2792,7 @@ export default function EstimateToolViewV2({
   const formRef = useRef(form);
   formRef.current = form;
   const dirty = JSON.stringify(form) !== savedFormRef.current;
+  const skipNextEstimateConfirmRef = useRef(false);
   const { restoredAt, clearSavedDraft, discardSavedDraft } = useQuoteDraftAutosave({
     editEstimateId,
     editMode,
@@ -2813,7 +2814,8 @@ export default function EstimateToolViewV2({
     pendingAutoLookupRef,
     resetBlankForm: () => {
       const blank = buildDefaultEstimateForm();
-      nextEstimate({ skipConfirm: true });
+      skipNextEstimateConfirmRef.current = true;
+      nextEstimate();
       setForm(blank);
       savedFormRef.current = JSON.stringify(blank);
     },
@@ -5861,7 +5863,9 @@ export default function EstimateToolViewV2({
     if (saved?.id) navigate(`/admin/estimates/${saved.id}/proposal`);
   }
 
-  function nextEstimate({ skipConfirm = false } = {}) {
+  function nextEstimate() {
+    const skipConfirm = skipNextEstimateConfirmRef.current;
+    skipNextEstimateConfirmRef.current = false;
     if (!skipConfirm && dirty && !window.confirm("Start another estimate with unsaved changes?")) return;
     onStartNew?.();
     // A fresh estimate is OUTSIDE any group build: a stale anchor would make
