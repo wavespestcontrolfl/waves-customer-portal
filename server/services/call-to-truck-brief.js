@@ -7,7 +7,7 @@
  * for phone-booked visits strictly from allowlisted, structured catalog/pest fields:
  *   - Canonical `pest_type` tokens from V2 `service_request.pests_observed`.
  *   - Optional standard property zones from `ALLOWED_PROPERTY_LOCATIONS` (exact normalized match
- *     only, omitted when `GATE_CALL_ENRICH_CODES_REQUIRE_ANI` is on and caller ANI is unverified).
+ *     only, omitted when caller ANI does not match the customer's primary phone).
  *   - When final booked service is neither Assessment nor Re-Service and no structured pests
  *     exist: the server-resolved `catalogServiceName`.
  *
@@ -25,7 +25,6 @@
 const { scrubPans } = require('../utils/pan-scrub');
 const { redactAccessCodes } = require('./context-aggregator');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
-const { callEnrichCodesRequireAniLive } = require('../config/feature-gates');
 
 const MAX_BRIEF_CHARS = 400;
 const JOIN_SEP = ' | ';
@@ -147,12 +146,11 @@ function buildCallToTruckBrief(input) {
   return customerCopyViolations(finalText).length === 0 ? finalText : null;
 }
 
-// Pure synchronous wrapper enforcing GATE_CALL_ENRICH_CODES_REQUIRE_ANI using the
+// Pure synchronous wrapper enforcing caller-ANI primary-phone verification using the
 // caller's already-loaded customer primary phone (never queries inside a PG transaction).
 function resolveCallToTruckBriefForBooking(input) {
   const opts = Object(input);
-  const aniVerified = !callEnrichCodesRequireAniLive()
-    || callerAniMatchesPrimaryPhone(opts.callerAni, opts.customerPrimaryPhone);
+  const aniVerified = callerAniMatchesPrimaryPhone(opts.callerAni, opts.customerPrimaryPhone);
   return buildCallToTruckBrief({ ...opts, includeLocation: aniVerified });
 }
 

@@ -7109,14 +7109,13 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       photoUrl: technicianPhotoUrl,
       initials: initialsForCustomerTechnicianName(technicianName),
     },
-    // Dark-ship gate for the photo tech card on the report page. The
-    // technician identity above is already per-visit
+    // Photo tech card on the live report page (always on; switch retired).
+    // The technician identity above is already per-visit
     // (service_records.technician_id, frozen at completion), so past
     // reports keep the tech who actually performed that visit. Records
     // with no technician attached keep the legacy plain-text cell —
     // the card would otherwise show a placeholder identity.
-    techVisitCard: process.env.GATE_REPORT_TECH_PHOTO === 'true'
-      && !!(service.technician_name || service.technician_first_name),
+    techVisitCard: !!(service.technician_name || service.technician_first_name),
     // R4 REVERSED (owner 2026-08-31, "lets put the review request back
     // in"): callback reports ask for a review again — a resolved complaint
     // visit is a fine moment for the ask. The offer cards (cross-sell /
@@ -7516,14 +7515,13 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   };
 }
 
-// Pure — the termite bait-station pin-animation payload flag
-// (GATE_TERMITE_BAIT_PINS, owner ask 2026-08-15). Live views only; gate dark
-// (or any non-termite / unavailable map) = undefined, keeping today's static
-// pins bit-for-bit. Exported for the contract test.
-function termiteStationPinsFlag({ stationMap, mode, gateValue = process.env.GATE_TERMITE_BAIT_PINS }) {
+// Pure — the termite bait-station pin-animation payload flag (owner ask
+// 2026-08-15; always on for live termite views). Non-live views (or any
+// non-termite / unavailable map) = undefined, keeping static pins.
+// Exported for the contract test.
+function termiteStationPinsFlag({ stationMap, mode }) {
   return (stationMap?.available === true
     && stationMap?.program === 'termite'
-    && gateValue === 'true'
     && mode === 'live') || undefined;
 }
 

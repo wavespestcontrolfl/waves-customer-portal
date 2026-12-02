@@ -1,5 +1,5 @@
 /**
- * Owner-side "reading it now" bell (GATE_ESTIMATE_HOT_VIEW_ALERT).
+ * Owner-side "reading it now" bell.
  *
  * The engagement engine already computes multi_view_high_intent on every
  * page open (>= minSessions sittings inside windowHours, both DB-tunable in
@@ -25,7 +25,7 @@
 
 const logger = require('./logger');
 const db = require('../models/db');
-const { isEnabled, alertEpisodesLive } = require('../config/feature-gates');
+const { alertEpisodesLive } = require('../config/feature-gates');
 const { TERMINAL_ESTIMATE_STATUSES } = require('../utils/estimate-claim-sql');
 const NotificationService = require('./notification-service');
 const alertEpisodes = require('./admin-alert-episodes');
@@ -88,11 +88,9 @@ async function maybeRaiseHotViewAlert({
   notify = (...args) => NotificationService.notifyAdmin(...args),
   raise = (...args) => alertEpisodes.raiseAdminAlertWithReopen(...args),
   episodesLive = () => alertEpisodesLive(),
-  gateOn = () => isEnabled('estimateHotViewAlert'),
   categoryAllowed = () => bellPolicy.bellAllowed({ category: HOT_VIEW_CATEGORY }),
 } = {}) {
   try {
-    if (!gateOn()) return { raised: false, reason: 'gate_off' };
     if (!estimate || !estimate.id) return { raised: false, reason: 'no_estimate' };
     // "Silent until the owner enables the category" must hold REGARDLESS of
     // GATE_ADMIN_BELL_POLICY (pre-push codex P1): notifyAdmin only consults
@@ -167,8 +165,7 @@ function settledReason(row) {
  * — so it stops standing unread, and a later hot streak (an estimate
  * unarchived and viewed again) rings a fresh episode through
  * raiseAdminAlertWithReopen. An open estimate's bell is never touched. Runs
- * only while ALERT_EPISODES is live AND the hot-view gate is on (gate off =
- * nothing at all, as before). Read-only against `estimates`; the only write
+ * only while ALERT_EPISODES is live. Read-only against `estimates`; the only write
  * is the notification close. Never throws (the scheduler tick calls it
  * best-effort after the engine's own work).
  *
@@ -177,12 +174,11 @@ function settledReason(row) {
 async function closeSettledHotViewAlerts({
   now = new Date(),
   conn = db,
-  gateOn = () => isEnabled('estimateHotViewAlert'),
   episodesLive = () => alertEpisodesLive(),
 } = {}) {
   const result = { ran: false, open: 0, closed: 0, reasons: {} };
   try {
-    if (!episodesLive() || !gateOn()) return result;
+    if (!episodesLive()) return result;
     result.ran = true;
     const keys = await alertEpisodes.openAdminAlertKeys(conn, HOT_VIEW_KEY_PREFIX);
     result.open = keys.length;

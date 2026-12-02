@@ -67,7 +67,6 @@
  *   GATE_YARD_WRAPPED=true (owner 2026-10-31 perks round 4, build ask 2026-11-01: "Yard Wrapped", a year-in-review card for WaveGuard members on the Home tab of the customer app. From Dec 1 to Jan 31 (Eastern time) an active member with at least 3 performed visits in the year (the December year, so January still shows the year just ended) sees counts only: visits and the split by service line, the first and last tech-confirmed lawn score when there are two or more, up to 5 pests or weeds the year's products were logged for (each screened by customerCopyViolations), the technician who did the most visits, one lawn photo the app already serves, and the registered company name. A Share button hands the stats to the phone's share sheet. One read-only endpoint, GET /api/yard-wrapped. Read at call time via yardWrappedLive(), strict 'true', dark by default; off = the endpoint answers {enabled:false} with no database read and the card renders nothing, byte-identical to before. Sends nothing to anyone.)
  *   GATE_REVIEW_SENDER_EVERY_5_MIN=true (owner 2026-10-22: the review cadence sender runs every 5 minutes on its own offset (:04 ... :59) instead of :14/:44, so a due review text goes within 5 minutes. Same job and lock. Read at boot; off unless exactly 'true'; off = :14/:44 exactly as before.)
  *   GATE_SHORT_CALL_RECORDING_SWEEP=true (owner 2026-11-19 "FIX": the 5-minute recording sweep, the restart-safe backstop for the in-memory processing timers that a deploy wipes, also takes a recording of 10 seconds or less on its first pass (a call never processed, or a pass that died) while its call is under 24 hours old. Before, the sweep took only recordings over 10 seconds, so a short call (often a cancel) that ended during a deploy never got a transcript (an 8-second cancel call on 2026-11-18). A short call that ended in no_transcription or extraction_failed is still not retried, and a finished one is not run again. The call-processing stall watchdog, the ops queue, the call-processing stats and the agent-control run list read the same length rule (config/call-extraction-retry.js). A short call older than 24 hours is never swept. It has a gate because each swept call is a paid transcription and extraction (estimate under $1 a month) and a processed call can text the caller (for example the voicemail text), so the owner flips it. Read at call time via shortCallRecordingSweepLive(), strict 'true', dark by default; off = every rule is byte-identical to before (over 10 seconds only). Kill: unset.)
- *   GATE_CALL_ENRICH_CODES_REQUIRE_ANI=true (a call writes gate / garage / lockbox codes and access notes to a customer's profile only when the call's caller ID is that customer's primary phone; a spoken callback number alone no longer does. Pets and internal notes are unchanged. Read at call time via callEnrichCodesRequireAniLive(), strict === 'true', dark by default; off = unchanged; sends nothing to a customer)
  *   GATE_BACKLINK_SIGNUP_URL_GUARD=true (security audit run 2, 2026-10-22: the backlink signup worker's Chromium opens only an http(s) URL whose host resolves to public IPv4, the model's signup_url must stay on the queued site, and a route guard aborts requests to blocked hostnames or literal non-public IPs. Read at call time via backlinkSignupUrlGuardLive(), strict 'true', dark by default; off = navigation exactly as before. Sends nothing to a customer.)
  *   GATE_EMAIL_AUTH_STRICT=true (inbound email trust: hasAlignedAuth parses only real Authentication-Results method results, and a vendor invoice books an expense only when the sender authenticated as its From domain; strict `=== 'true'`, read at call time by emailAuthStrictLive(); dark by default; sends nothing to a customer)
  *   GATE_DEDUPE_NO_UNVERIFIED_BACKFILL=true (the nightly duplicate auto-merge does not merge an untouched anonymous web-intake row whose typed email is not the kept customer's email; the pair stays on the Duplicates page for a manual merge; manual merges unchanged; strict opt-in read at call time by customer-dedupe.js; dark by default; sends nothing to a customer)
@@ -359,9 +358,7 @@
  *   GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS=true (live Google Ads ConversionAdjustmentUploadService uploads for offline conversion RETRACTION on cancelled/refunded jobs and RESTATEMENT on one-time to recurring WaveGuard LTV upgrades; named instant kill switch for mutating Google Ads conversion data; strict 'true', read at call time via isGoogleAdsConversionAdjustmentsLive(), dark by default; off = dry-run preview returns the exact adjustment payload without calling Google Ads. Kill = unset.)
  *   GATE_ADS_HEALTH_ALERTS=shadow|true (owner 2026-11-05, "ALERT", after the Ad health card: every 2 hours one standing Leads bell for a person while an enabled Google Ads campaign cannot serve (Google's primary status Not eligible or Misconfigured, for a reason nobody chose: a pause or a date never counts) or an enabled ad in an enabled ad group of an enabled campaign is disapproved; it rings when a campaign or ad joins the set and closes itself at zero; plus one engineering row in Claude's queue while a live Google or Meta conversion upload failed on a try in the last 48 hours or Google's upload check reads Needs attention, retired at the first clean check. `shadow` = the same reads and one audit_log row (ads_health_alert.shadow) when the problems change, no alert; `true` = raise and close. Anything else = off: no query. Reads Google only; changes no ad or budget; sends nothing to a customer. Read at call time via adsHealthAlertsMode(). See services/ads/ads-health-alerts.js.)
  *   GATE_ESTIMATE_APPROVE_PREFERRED_TIME=true (owner 2026-11-23 "do all": under the time picker on a standard recurring estimate, a customer who cannot use any offered time can send a first-visit request: preferred days (Mon to Sat), morning, afternoon or either, and an optional note. It is a request, NOT an acceptance, and it is stateless: the estimate row is not written at all, no visit, invoice, card step, price change or customer text or email is made, and the only effect is ONE office bell (Schedule - book the first visit, with the days, the masked note and the estimate's expiry date), deduped open-only per estimate; the office books it with the existing accept-on-book from the estimate. Adds POST /api/estimates/:token/first-visit-request and estimate.acceptance.preferredTime ({ offered: true }) on GET /:token/data. The settle pass closes the bell once the estimate is no longer open. Read at call time via estimateApprovePreferredTimeLive(), strict `true`, dark by default; off = byte-identical estimate page and routes. Named risk: a request the office misses leaves the customer waiting; kill = unset.)
- *   GATE_ESTIMATE_HOT_VIEW_ALERT=true (owner-side admin bell when the multi_view_high_intent rule matches on a page open; one per estimate per 24h, silent until the owner enables the category; not a customer message — STRICT opt-in in dev too)
  *   GATE_ESTIMATE_SOFT_EXIT=true (customer soft exit on a sent estimate: reason-tagged decline, still-deciding signal, change request → service_requests row + admin bell; no customer comms; dev-open, prod dark)
- *   GATE_PAY_PAGE_FAQ=true      (public /pay page: short FAQ accordion under the Pay button — card fee, bank timing, Zelle, saved card; copy-only, no money moves; dark in dev AND prod)
  *   GATE_PREPAY_CARD_AND_CHARGE=true (annual-prepay accepts require the card-on-file capture like per-application AND auto-charge the prepay invoice at accept — read directly in server/services/recurring-card-on-file.js, same style as RECURRING_CARD_ON_FILE.
  *     ⚠ PREREQUISITES: this gate is INERT unless RECURRING_CARD_ON_FILE=true
  *     AND GATE_AUTO_APPLY_ACCOUNT_CREDIT=true are BOTH also set — the prod
@@ -825,16 +822,6 @@ const gates = {
   // identical to today. Kill switch: unset or any non-'true' value.
   payIncludeBalance: process.env.GATE_PAY_INCLUDE_BALANCE === 'true',
 
-  // Pay-page FAQ (2026-09-03): a short accordion under the Pay button that
-  // restates facts the page already carries — the credit-card surcharge and
-  // how to avoid it, how long a bank (ACH) payment takes, Zelle, and whether
-  // the card is saved. Display-only; no money moves and no new data rides
-  // the public /pay payload beyond a boolean. Customer-facing copy, so
-  // fail-closed ==='true' in EVERY environment. Gate off: the GET payload
-  // and the page are byte-identical to today. Kill switch: unset or any
-  // non-'true' value.
-  payPageFaq: process.env.GATE_PAY_PAGE_FAQ === 'true',
-
   // Creation only. Saved packets and issued summary links survive the kill
   // switch. Read at call time.
   get visitCloseout() { return process.env.GATE_VISIT_CLOSEOUT === 'true'; },
@@ -842,17 +829,6 @@ const gates = {
   // Creation only: stamped reservations retain their full service capacity
   // through acceptance even after this gate is disabled. Strict opt-in.
   visitCombinedCapacity: process.env.GATE_VISIT_COMBINED_CAPACITY === 'true',
-
-  // Booking stamping contract (Tier 2 consolidation): the shared
-  // field-stamping authority in services/booking/create-scheduled-service.js
-  // that scheduled_services insert sites converge on. Gate OFF = no
-  // behavioral enrichment: the contract only validates and stamps
-  // provenance attribution (source_action/booking_source, caller values
-  // always win), so adopting a call site changes nothing at rest. Gate ON
-  // = enrichment stamps apply (catalog-identity snapshot completion for
-  // rows the caller left snapshot-less).
-  // Fail-closed ==='true' in EVERY environment; kill switch: unset.
-  bookingStampingContract: process.env.GATE_BOOKING_STAMPING_CONTRACT === 'true',
 
   // Two-program combined visits retired (owner 2026-08-31, follow-through
   // on the 08-28 combo ruling "I want to remove all of these"): with visit
@@ -2110,9 +2086,6 @@ const gates = {
   callSpamClassifier: process.env.GATE_CALL_SPAM_CLASSIFIER === 'true',
   // Shadow records evidence; true also silences confident unknown-sender pitches.
   smsSpamClassifier: ['shadow', 'true'].includes(String(process.env.GATE_SMS_SPAM_CLASSIFIER || '').trim().toLowerCase()),
-  // Profile-enrichment writer: gate codes/pets/notes from extraction into
-  // property_preferences + customers.internal_notes (admin-edit-preserving).
-  callProfileEnrichment: process.env.GATE_CALL_PROFILE_ENRICHMENT === 'true',
   // Admin bell for service-request voicemails that do NOT take the workable
   // lead path (existing-customer or content-veto'd voicemails with concrete
   // service intent + callback number). Bell only — no customer comms.
@@ -2986,17 +2959,6 @@ const gates = {
   // every environment.
   // Enable with GATE_REFERRAL_FRIEND_PAGE=true.
   referralFriendPage: process.env.GATE_REFERRAL_FRIEND_PAGE === 'true',
-  // Owner-side "reading it now" bell: when the engagement engine's
-  // multi_view_high_intent rule matches on a page open (>= minSessions
-  // sittings inside windowHours — the DB-tunable rule params), raise ONE
-  // admin notification per estimate per 24h so the owner can call while the
-  // estimate is open in front of the customer. NOT a customer message — the
-  // customer email job path is untouched. Category estimate_hot_view is
-  // silent by default under the admin bell policy (owner ruling 2026-08-28)
-  // and the owner enables it under push settings.
-  // STRICT opt-in in EVERY environment (a local run must never ring the
-  // office). Enable with GATE_ESTIMATE_HOT_VIEW_ALERT=true.
-  estimateHotViewAlert: process.env.GATE_ESTIMATE_HOT_VIEW_ALERT === 'true',
   // GATE_ESTIMATE_UPDATED_WORDING: read at CALL time via estimateUpdatedWordingLive(); this entry is for logGateStatus,
   // so the boot log shows the flip.
   estimateUpdatedWording: process.env.GATE_ESTIMATE_UPDATED_WORDING === 'true',
@@ -5485,14 +5447,6 @@ function shortCallRecordingSweepLive() {
   return process.env.GATE_SHORT_CALL_RECORDING_SWEEP === 'true';
 }
 
-// GATE_CALL_ENRICH_CODES_REQUIRE_ANI read at CALL time, strict `=== 'true'`, dark in every environment.
-// services/call-profile-enrichment.js: a call writes gate / garage / lockbox codes and access notes to the
-// customer's profile only when the call's caller ID is that customer's primary phone (a callback number the
-// caller spoke can resolve the customer, but proves nothing about who is on the line). Sends nothing.
-// Off = today's behavior, byte for byte.
-function callEnrichCodesRequireAniLive() {
-  return process.env.GATE_CALL_ENRICH_CODES_REQUIRE_ANI === 'true';
-}
 // GATE_BACKLINK_SIGNUP_URL_GUARD read at CALL time — strict `=== 'true'`, dark by
 // default. URL and egress guard for the backlink signup worker's browser.
 function backlinkSignupUrlGuardLive() {
@@ -8429,8 +8383,6 @@ module.exports.bugIdExtensionLive = bugIdExtensionLive;
 
 // Retired gate names, for the admin gate list (services/gate-list.js), on its own line.
 module.exports.RETIRED_GATES = RETIRED;
-// GATE_CALL_ENRICH_CODES_REQUIRE_ANI reader, on its own line so gate PRs never conflict.
-module.exports.callEnrichCodesRequireAniLive = callEnrichCodesRequireAniLive;
 // GATE_SHORT_CALL_RECORDING_SWEEP reader, on its own line so gate PRs never conflict.
 module.exports.shortCallRecordingSweepLive = shortCallRecordingSweepLive;
 module.exports.backlinkSignupUrlGuardLive = backlinkSignupUrlGuardLive;
