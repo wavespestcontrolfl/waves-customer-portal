@@ -158,6 +158,15 @@ const LEAD_WRITERS = [
     note: 'inline exact email-or-phone match on open leads; no name corroboration, no normalization',
   },
   {
+    file: 'services/field-spot-flag.js',
+    anchor: "const [inserted] = await k('leads')",
+    context: 'writeSpotFlagLead — technician closeout Spot & Flag cross-sell lead creation (inside completion savepoint)',
+    // Scoped to the completed visit's verified customer_id; checks `existing`
+    // open/contacted `tech_spot_flag` rows for that customer + service within 14d.
+    identityResolver: 'existing',
+    note: 'customer_id + lead_type + service_interest 14-day dedup inside completion savepoint',
+  },
+  {
     file: 'services/lead-unverified-hold.js',
     anchor: "const [lead] = await trx('leads').insert({",
     context: 'holdUnverifiedLead — website form posted with no Turnstile token (customer-less hold for the office)',
