@@ -9553,6 +9553,22 @@ function throwIfBookingConflict(approvedBooking, rejectOnConflict) {
   }
 }
 
+async function assertNoDuplicateAttemptMarker(trx, customerId, marker) {
+  if (!marker) return;
+  const existing = await trx('scheduled_services')
+    .where({ customer_id: customerId })
+    .whereNot('status', 'cancelled')
+    .whereRaw("POSITION(? IN COALESCE(internal_notes, '')) > 0", [marker])
+    .orderBy('created_at', 'desc')
+    .first('id');
+  if (!existing) return;
+  const err = new Error('Booking attempt already committed.');
+  err.isOperational = true;
+  err.status = 409;
+  err.code = 'DUPLICATE_BOOKING_ATTEMPT';
+  throw err;
+}
+
 async function scheduleCreateHandler(req, res, next) {
   try {
     const {
@@ -10522,6 +10538,7 @@ async function scheduleCreateHandler(req, res, next) {
       // the same lock in the same position, so the #3011 customer-row →
       // series-advisory order below is unchanged relative to it.
       await lockCustomerComms(trx, customerId);
+      await assertNoDuplicateAttemptMarker(trx, customerId, req.attemptIdempotencyMarker);
       // An approved booking carries no inspection credit: the credit lock is taken here (comms -> credit -> customer row, as
       // create_appointment takes it), and an open offer, paused ones included, is a change since the card.
       if (approvedBooking) {
@@ -11868,7 +11885,7 @@ async function scheduleCreateHandler(req, res, next) {
 // prime (as router.use above does, failures ignored), then the handler with
 // the only request fields it reads, and resolves the reply it would send:
 // { status, json }. An error the handler passes to next() rejects.
-async function createScheduleBooking({ body, actor, approvedBooking = null, rejectOnConflict = false }) {
+async function createScheduleBooking({ body, actor, approvedBooking = null, rejectOnConflict = false, attemptIdempotencyMarker = null }) {
   await primePercentDiscountExclusions().catch(() => {});
   const req = {
     body,
@@ -11876,6 +11893,7 @@ async function createScheduleBooking({ body, actor, approvedBooking = null, reje
     technician: { name: actor.technicianName },
     ...(approvedBooking ? { approvedBooking } : {}),
     ...(rejectOnConflict ? { rejectOnConflict: true } : {}),
+    attemptIdempotencyMarker,
   };
   return new Promise((resolve, reject) => {
     const res = {

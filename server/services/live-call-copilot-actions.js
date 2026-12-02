@@ -13,9 +13,10 @@
 const defaultDb = require('../models/db');
 const { callLiveCopilotActionsLive } = require('../config/feature-gates');
 const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../utils/date-only');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { findOnlyKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
+const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { normalizePropertyType } = require('./pricing-engine/commercial-helpers');
 const { selectAutoDispatchSlotForFlexCall, timeOfDayBounds, buildFlexTimeNote } = require('./call-flex-time-booking');
 const { loadBookableCallServices } = require('./call-booking-catalog');
@@ -81,7 +82,9 @@ function isCallActiveLiveWindow(call, now) {
   if (!call) return false;
   const meta = parseCallMeta(call.metadata);
   const lt = meta.live_transcription || {};
-  if (!lt.live_at || lt.stopped_at || lt.quarantined) return false;
+  const tm = parseCallMeta(call.transcription_metadata);
+  const panDetected = tm.pan_detected === true || String(tm.pan_detected || '').toLowerCase() === 'true';
+  if (!lt.live_at || lt.stopped_at || lt.quarantined || lt.quarantined_at || panDetected) return false;
   const status = String(call.status || '').toLowerCase();
   if (status && TERMINAL_STATUS_SET.has(status)) return false;
   if (call.created_at != null) {
@@ -102,7 +105,8 @@ async function resolveLiveCallCustomerContext(callId, conn, deps) {
   const now = deps?.now ? new Date(deps.now) : new Date();
   const call = await conn('call_log')
     .where({ id: callId })
-    .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at');
+    .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
+    .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'transcription_metadata', 'created_at');
   if (!call) return { error: { status: 404, json: { error: 'Live call not found.' } } };
   if (!isCallActiveLiveWindow(call, now)) {
     return { error: { status: 409, json: { error: 'Call is no longer live; finish booking or sending in Dispatch/Estimates.' } } };
@@ -159,11 +163,12 @@ function isAssessmentCatalogRow(row) {
 }
 
 function resolveFlexCoords(customer, singleProperty) {
-  const src = singleProperty && singleProperty.latitude != null && singleProperty.longitude != null ? singleProperty : customer;
-  const lat = Number(src?.latitude);
-  const lng = Number(src?.longitude);
+  const src = singleProperty || customer;
+  if (src?.latitude == null || src?.longitude == null) return null;
+  const lat = Number(src.latitude);
+  const lng = Number(src.longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return null;
-  return { lat, lng, zip: src?.zip || customer?.zip || null };
+  return { lat, lng, zip: src.zip || customer?.zip || null };
 }
 
 async function resolveFlexSlot({ body, ctx, catalogRow, durationMinutes, todayET, now, conn, deps }) {
@@ -229,6 +234,10 @@ async function resolveBookingSlot({ body, ctx, catalogRow, conn, deps }) {
   if (!WHOLE_HOUR_RE.test(windowStart)) {
     return { error: { status: 400, json: { error: 'Whole-hour HH:00 windowStart is required.' } } };
   }
+  const slotStart = parseETDateTime(`${scheduledDate}T${windowStart}`);
+  if (!slotStart || !Number.isFinite(slotStart.getTime()) || slotStart.getTime() <= now.getTime()) {
+    return { error: { status: 400, json: { error: 'That time slot has already passed; choose a later time.' } } };
+  }
   const rawTechId = body.technicianId ? String(body.technicianId).trim() : null;
   if (rawTechId && !UUID_RE.test(rawTechId)) {
     return { error: { status: 400, json: { error: 'technicianId must be a valid UUID.' } } };
@@ -257,9 +266,35 @@ function validateBookingCustomerEligibility(ctx) {
   return null;
 }
 
+function validateExpectedBookingTarget(body, ctx) {
+  const expCust = String(body.expectedCustomerId || '').trim();
+  if (!UUID_RE.test(expCust)) {
+    return { status: 400, json: { error: 'expectedCustomerId must be a valid UUID.' } };
+  }
+  if (body.expectedPropertyId === undefined) {
+    return { status: 400, json: { error: 'expectedPropertyId is required (UUID or null).' } };
+  }
+  const expProp = body.expectedPropertyId == null || body.expectedPropertyId === ''
+    ? null
+    : String(body.expectedPropertyId).trim();
+  if (expProp && !UUID_RE.test(expProp)) {
+    return { status: 400, json: { error: 'expectedPropertyId must be a valid UUID or null.' } };
+  }
+  if (expCust !== String(ctx.customer.id)) {
+    return { status: 409, json: { error: 'Call customer changed; reload the Live Call panel before booking.' } };
+  }
+  const actualProp = ctx.singleProperty?.id ? String(ctx.singleProperty.id) : null;
+  if (expProp !== actualProp) {
+    return { status: 409, json: { error: 'Customer property changed; reload the Live Call panel before booking.' } };
+  }
+  return null;
+}
+
 function resolveBookingAttemptKey(rawKey) {
-  if (rawKey == null || String(rawKey).trim() === '') return { key: null };
-  const key = String(rawKey).trim();
+  const key = String(rawKey || '').trim();
+  if (!key) {
+    return { error: { status: 400, json: { error: 'Booking idempotencyKey is required.' } } };
+  }
   if (!IDEMPOTENCY_KEY_RE.test(key)) {
     return { error: { status: 400, json: { error: 'Invalid booking idempotencyKey.' } } };
   }
@@ -343,6 +378,14 @@ function withBookedSlotResponse(result, slot) {
   };
 }
 
+async function handleBookingCreateResult(result, conn, customerId, attemptKey, slot) {
+  if (result?.status === 409 && result?.json?.code === 'DUPLICATE_BOOKING_ATTEMPT') {
+    const existing = await findExistingBookingByAttemptKey(conn, customerId, attemptKey);
+    if (existing) return existing;
+  }
+  return withBookedSlotResponse(result, slot);
+}
+
 /**
  * Book an exact route slot or best flex-window auto-dispatch slot directly from Live Call Co-Pilot.
  * Returns `{ status, json }`.
@@ -359,6 +402,8 @@ async function bookLiveCallSlot({ callId, body = {}, actor = {}, conn = defaultD
   const ctx = await resolveLiveCallCustomerContext(callId, conn, deps);
   const eligibilityErr = validateBookingCustomerEligibility(ctx);
   if (eligibilityErr) return eligibilityErr;
+  const targetErr = validateExpectedBookingTarget(body, ctx);
+  if (targetErr) return targetErr;
 
   const { catalogRow, error: catalogErr } = await resolveEligibleCatalogRow(ctx.customer, body, conn, deps);
   if (catalogErr) return catalogErr;
@@ -369,7 +414,7 @@ async function bookLiveCallSlot({ callId, body = {}, actor = {}, conn = defaultD
   if (slot.error) return slot.error;
 
   const createBooking = deps.createScheduleBookingFn || require('../routes/admin-schedule').createScheduleBooking;
-  const attemptMarker = attemptKey.key ? `[live-call-ref:${attemptKey.key}]` : null;
+  const attemptMarker = `[live-call-ref:${attemptKey.key}]`;
   const result = await createBooking({
     actor: {
       technicianId: actor.technicianId || null,
@@ -377,8 +422,9 @@ async function bookLiveCallSlot({ callId, body = {}, actor = {}, conn = defaultD
     },
     body: buildScheduleBookingPayload({ ctx, catalogRow, slot, body, attemptMarker }),
     rejectOnConflict: true,
+    attemptIdempotencyMarker: attemptMarker,
   });
-  return withBookedSlotResponse(result, slot);
+  return handleBookingCreateResult(result, conn, ctx.customer.id, attemptKey.key, slot);
 }
 
 function estimateMatchesLiveCall(estimate, ctx) {

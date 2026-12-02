@@ -101,6 +101,9 @@ describe('bookLiveCallSlot', () => {
         date: '2026-12-03',
         windowStart: '10:00',
         serviceType: 'One-Time Pest Control Service',
+        expectedCustomerId: CUST_ID,
+        expectedPropertyId: PROP_ID,
+        idempotencyKey: 'livecall-11111111-exact-1',
         sendConfirmation: true,
         sendConfirmationSms: true,
       },
@@ -115,6 +118,7 @@ describe('bookLiveCallSlot', () => {
     expect(createScheduleBookingFn).toHaveBeenCalledWith({
       actor: { technicianId: 'tech-admin', technicianName: 'Office Admin' },
       rejectOnConflict: true,
+      attemptIdempotencyMarker: '[live-call-ref:livecall-11111111-exact-1]',
       body: {
         customerId: CUST_ID,
         propertyId: PROP_ID,
@@ -126,6 +130,7 @@ describe('bookLiveCallSlot', () => {
         customerAskedTime: true,
         sendConfirmation: true,
         sendConfirmationSms: true,
+        internalNotes: '[live-call-ref:livecall-11111111-exact-1]',
       },
     });
   });
@@ -155,6 +160,9 @@ describe('bookLiveCallSlot', () => {
         dateTo: '2026-12-03',
         preferredTimeOfDay: 'afternoon',
         serviceType: 'One-Time Pest Control Service',
+        expectedCustomerId: CUST_ID,
+        expectedPropertyId: PROP_ID,
+        idempotencyKey: 'livecall-11111111-flex-1',
       },
       deps: {
         actionsEnabledFn: () => true,
@@ -166,6 +174,7 @@ describe('bookLiveCallSlot', () => {
     });
     expect(routineRes.status).toBe(201);
     expect(createScheduleBookingFn).toHaveBeenLastCalledWith(expect.objectContaining({
+      attemptIdempotencyMarker: '[live-call-ref:livecall-11111111-flex-1]',
       body: expect.objectContaining({
         scheduledDate: '2026-12-03',
         windowStart: '14:00',
@@ -185,6 +194,9 @@ describe('bookLiveCallSlot', () => {
         dateTo: '2026-12-03',
         preferredTimeOfDay: 'any',
         serviceType: 'Waves Assessment',
+        expectedCustomerId: CUST_ID,
+        expectedPropertyId: PROP_ID,
+        idempotencyKey: 'livecall-11111111-flex-2',
       },
       deps: {
         actionsEnabledFn: () => true,
@@ -215,10 +227,27 @@ describe('bookLiveCallSlot', () => {
       conn: makeFakeConn({
         call: { id: CALL_ID, status: 'completed', created_at: '2026-12-02T13:30:00.000Z', metadata: { live_transcription: { live_at: '2026-12-02T13:30:00.000Z', stopped_at: '2026-12-02T13:35:00.000Z' } } },
       }),
-      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-ended' },
       deps: baseDeps,
     });
     expect(endedRes.status).toBe(409);
+
+    const panQuarantinedRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn({
+        call: {
+          id: CALL_ID,
+          customer_id: CUST_ID,
+          status: 'in-progress',
+          created_at: '2026-12-02T13:30:00.000Z',
+          metadata: { live_transcription: { live_at: '2026-12-02T13:30:05.000Z' } },
+          transcription_metadata: { pan_detected: true },
+        },
+      }),
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-pan' },
+      deps: baseDeps,
+    });
+    expect(panQuarantinedRes.status).toBe(409);
 
     const connUnknown = makeFakeConn({
       call: {
@@ -234,7 +263,7 @@ describe('bookLiveCallSlot', () => {
     const unknownRes = await bookLiveCallSlot({
       callId: CALL_ID,
       conn: connUnknown,
-      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-unk' },
       deps: baseDeps,
     });
     expect(unknownRes.status).toBe(400);
@@ -245,7 +274,7 @@ describe('bookLiveCallSlot', () => {
       conn: makeFakeConn({
         customer: { id: CUST_ID, property_type: 'commercial', address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: 27.49, longitude: -82.57 },
       }),
-      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-comm' },
       deps: baseDeps,
     });
     expect(commercialRes.status).toBe(400);
@@ -255,7 +284,7 @@ describe('bookLiveCallSlot', () => {
       conn: makeFakeConn({
         properties: [{ id: 'p1', zip: '34202' }, { id: 'p2', zip: '34205' }],
       }),
-      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-multi' },
       deps: baseDeps,
     });
     expect(multiPropRes.status).toBe(409);
@@ -265,15 +294,59 @@ describe('bookLiveCallSlot', () => {
       conn: makeFakeConn({
         utterances: [{ text: 'Can you spray my rental property in Sarasota 34232?' }],
       }),
-      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service' },
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-spoken' },
       deps: baseDeps,
     });
     expect(otherSpokenRes.status).toBe(409);
 
+    const custDriftRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn(),
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: '99999999-9999-4999-8999-999999999999', expectedPropertyId: PROP_ID, idempotencyKey: 'k-drift-c' },
+      deps: baseDeps,
+    });
+    expect(custDriftRes.status).toBe(409);
+
+    const propDriftRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn(),
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: '88888888-8888-4888-8888-888888888888', idempotencyKey: 'k-drift-p' },
+      deps: baseDeps,
+    });
+    expect(propDriftRes.status).toBe(409);
+
+    const missingKeyRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn(),
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID },
+      deps: baseDeps,
+    });
+    expect(missingKeyRes.status).toBe(400);
+
+    // Same-day exact slot whose ET start time (09:00 AM ET = 14:00Z, equal to now) has already arrived/passed -> 400
+    const pastSlotRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn(),
+      body: { date: '2026-12-02', windowStart: '09:00', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-past' },
+      deps: baseDeps,
+    });
+    expect(pastSlotRes.status).toBe(400);
+
+    // Property missing lat/lng must fail 409 rather than falling back to customer lat/lng
+    const noPropCoordsRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      conn: makeFakeConn({
+        properties: [{ id: PROP_ID, address_line1: '123 Maplewood Rd', city: 'Bradenton', zip: '34202', latitude: null, longitude: null }],
+      }),
+      body: { flexMode: true, dateFrom: '2026-12-02', dateTo: '2026-12-03', preferredTimeOfDay: 'any', serviceType: 'One-Time Pest Control Service', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-nocoord' },
+      deps: baseDeps,
+    });
+    expect(noPropCoordsRes.status).toBe(409);
+
     const badSvcRes = await bookLiveCallSlot({
       callId: CALL_ID,
       conn: makeFakeConn(),
-      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'Custom Made Up Work' },
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'Custom Made Up Work', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-badsvc' },
       deps: baseDeps,
     });
     expect(badSvcRes.status).toBe(400);
@@ -281,13 +354,13 @@ describe('bookLiveCallSlot', () => {
     const recurringRes = await bookLiveCallSlot({
       callId: CALL_ID,
       conn: makeFakeConn(),
-      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'Quarterly Pest Control' },
+      body: { date: '2026-12-03', windowStart: '09:00', serviceType: 'Quarterly Pest Control', expectedCustomerId: CUST_ID, expectedPropertyId: PROP_ID, idempotencyKey: 'k-rec' },
       deps: baseDeps,
     });
     expect(recurringRes.status).toBe(400);
   });
 
-  test('ignores spoofed windowEnd on exact slot, stamps internalNotes idempotency ref, returns booked_slot, and replays flex retry without double-booking', async () => {
+  test('ignores spoofed windowEnd on exact slot, stamps internalNotes idempotency ref, returns booked_slot, replays flex retry and DUPLICATE_BOOKING_ATTEMPT race without double-booking', async () => {
     const createScheduleBookingFn = jest.fn(async () => ({
       status: 201,
       json: { id: 'svc-created-2', appointments: [{ id: 'svc-created-2', date: '2026-12-03', confirmation: true }] },
@@ -300,6 +373,8 @@ describe('bookLiveCallSlot', () => {
         date: '2026-12-03',
         windowStart: '10:00',
         windowEnd: '17:00',
+        expectedCustomerId: CUST_ID,
+        expectedPropertyId: PROP_ID,
         idempotencyKey: 'livecall-11111111-slot-abc',
         serviceType: 'Waves Assessment',
       },
@@ -313,6 +388,7 @@ describe('bookLiveCallSlot', () => {
       technician_id: null,
     });
     expect(createScheduleBookingFn).toHaveBeenCalledWith(expect.objectContaining({
+      attemptIdempotencyMarker: '[live-call-ref:livecall-11111111-slot-abc]',
       body: expect.objectContaining({
         windowEnd: '10:45',
         internalNotes: '[live-call-ref:livecall-11111111-slot-abc]',
@@ -338,6 +414,8 @@ describe('bookLiveCallSlot', () => {
         dateFrom: '2026-12-02',
         dateTo: '2026-12-04',
         preferredTimeOfDay: 'any',
+        expectedCustomerId: CUST_ID,
+        expectedPropertyId: PROP_ID,
         idempotencyKey: 'livecall-11111111-flex-xyz',
         serviceType: 'One-Time Pest Control Service',
       },
@@ -363,6 +441,60 @@ describe('bookLiveCallSlot', () => {
     });
     expect(selectFlexSlotFn).not.toHaveBeenCalled();
     expect(createOnRetryFn).not.toHaveBeenCalled();
+
+    // Concurrent race where first request commits after second's pre-check misses -> trx returns DUPLICATE_BOOKING_ATTEMPT -> replays winner
+    let seqCalls = 0;
+    const raceConn = makeFakeConn();
+    const baseImpl = raceConn.getMockImplementation();
+    raceConn.mockImplementation((table) => {
+      const chain = baseImpl(table);
+      if (table === 'scheduled_services') {
+        chain.first = () => {
+          seqCalls += 1;
+          return seqCalls === 1
+            ? Promise.resolve(null)
+            : Promise.resolve({
+              id: 'svc-winner-7',
+              scheduled_date: '2026-12-03',
+              window_start: '15:00',
+              window_end: '16:00',
+              technician_id: 'tech-1',
+            });
+        };
+      }
+      return chain;
+    });
+    const raceCreateFn = jest.fn(async () => ({ status: 409, json: { error: 'Booking attempt already committed.', code: 'DUPLICATE_BOOKING_ATTEMPT' } }));
+    const raceSelectFlexFn = jest.fn(async () => ({
+      reason: 'selected',
+      slot: { date: '2026-12-03', windowStart: '16:00', windowEnd: '17:00', technicianId: 'tech-2', dateFrom: '2026-12-02', dateTo: '2026-12-03', preferredTimeOfDay: 'any' },
+    }));
+    const raceRes = await bookLiveCallSlot({
+      callId: CALL_ID,
+      actor,
+      conn: raceConn,
+      body: {
+        flexMode: true,
+        dateFrom: '2026-12-02',
+        dateTo: '2026-12-03',
+        preferredTimeOfDay: 'any',
+        expectedCustomerId: CUST_ID,
+        expectedPropertyId: PROP_ID,
+        idempotencyKey: 'livecall-11111111-race-1',
+        serviceType: 'One-Time Pest Control Service',
+      },
+      deps: {
+        actionsEnabledFn: () => true,
+        loadCatalogFn: async () => CATALOG,
+        selectFlexSlotFn: raceSelectFlexFn,
+        createScheduleBookingFn: raceCreateFn,
+        now,
+      },
+    });
+    expect(raceRes.status).toBe(200);
+    expect(raceRes.json.replayed).toBe(true);
+    expect(raceRes.json.id).toBe('svc-winner-7');
+    expect(raceRes.json.booked_slot.window_start).toBe('15:00');
   });
 });
 

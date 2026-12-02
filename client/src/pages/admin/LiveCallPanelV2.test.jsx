@@ -409,8 +409,17 @@ describe("LiveCallPanelV2", () => {
     await flush();
     const bookCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/book"));
     expect(bookCalls).toHaveLength(2);
+    expect(JSON.parse(bookCalls[0][1].body)).toMatchObject({
+      expectedCustomerId: "cust-1",
+      expectedPropertyId: "prop-1",
+    });
     expect(JSON.parse(bookCalls[0][1].body).idempotencyKey).toMatch(/^livecall-/);
-    expect(JSON.parse(bookCalls[1][1].body)).toMatchObject({ flexMode: true, serviceType: "One-Time Pest Control Service" });
+    expect(JSON.parse(bookCalls[1][1].body)).toMatchObject({
+      flexMode: true,
+      serviceType: "One-Time Pest Control Service",
+      expectedCustomerId: "cust-1",
+      expectedPropertyId: "prop-1",
+    });
     expect(JSON.parse(bookCalls[1][1].body).idempotencyKey).toMatch(/^livecall-/);
     expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Booked 2026-12-03 at 14:00");
     expect(screen.getByTestId("live-call-book-success")).toHaveTextContent("Confirm card on file");
@@ -431,6 +440,45 @@ describe("LiveCallPanelV2", () => {
     const sendCall = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/send"));
     expect(JSON.parse(sendCall[1].body).idempotencyKey).toMatch(/^livecall-/);
     expect(screen.getByTestId("live-call-quote-partial")).toHaveTextContent("failed: sms");
+  });
+
+  it("blocks inline quote send when uncertainAttempt is true", async () => {
+    const callWithDraft = {
+      ...call(lines(2)),
+      copilot: {
+        actions_enabled: true,
+        action_context: { customer_id: "cust-1", open_estimate_id: "est-draft-9", open_estimate_status: "draft" },
+        route_slot_options: [],
+        checklist: [],
+      },
+    };
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith("/live")) return answer([callWithDraft]);
+      if (String(url).includes("/send-preview")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: "est-draft-9",
+            customerName: "Casey Sample",
+            uncertainAttempt: true,
+            editVersion: "v1",
+            messageVersion: "mv1",
+            messages: { sms: "Waves Pest Control", email: { subject: "Quote" } },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<LiveCallPanelV2 />);
+    await flush();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("live-call-inline-quote-preview"));
+    });
+    await flush();
+    expect(screen.getByTestId("live-call-quote-preview-panel")).toHaveTextContent("prior send may already have been delivered");
+    expect(screen.queryByRole("button", { name: "Send Quote Now" })).not.toBeInTheDocument();
   });
 
   it("formats the running time as m:ss", () => {

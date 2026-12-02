@@ -475,6 +475,8 @@ function InlineBookPanel({ callId, ctx, slot, onClose, onBooked }) {
         technicianId: slot.technician_id || null,
         serviceId: ctx.service_id || null,
         serviceType: serviceLabel,
+        expectedCustomerId: ctx.customer_id || null,
+        expectedPropertyId: ctx.property_id || null,
         idempotencyKey: attemptKeyRef.current,
         sendConfirmation: sendConfirm,
         sendConfirmationSms: sendConfirm,
@@ -536,6 +538,8 @@ function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
         preferredTimeOfDay: daypart,
         serviceId: ctx.service_id || null,
         serviceType: serviceLabel,
+        expectedCustomerId: ctx.customer_id || null,
+        expectedPropertyId: ctx.property_id || null,
         idempotencyKey: attemptKeyRef.current,
         sendConfirmation: sendConfirm,
         sendConfirmationSms: sendConfirm,
@@ -596,6 +600,9 @@ function FlexBookPanel({ callId, ctx, onClose, onBooked }) {
 
 function quoteSendBlockReason(preview) {
   if (preview?.blockReason) return preview.blockReason;
+  if (preview?.uncertainAttempt) {
+    return "A prior send may already have been delivered; open Draft Quote to check delivery records before sending again.";
+  }
   return preview?.satellitePalmCount != null ? "Open Draft Quote to confirm palm count before sending." : null;
 }
 
