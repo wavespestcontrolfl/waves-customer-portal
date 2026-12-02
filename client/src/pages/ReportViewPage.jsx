@@ -2764,8 +2764,7 @@ function planNextVisitDateLabel(nextAppointment, todayEt = etDateString()) {
   return date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
-// "Near you" line on a lawn report (owner ask 2026-09-28, "lawn only",
-// GATE_REPORT_NEAR_YOU): the lawn pest most often found around the
+// "Near you" line on a lawn report (owner ask 2026-09-28, "lawn only"):
 // customer's city this past month. The server sends it only for a live lawn
 // report once enough other customers there had that pest, and strips it from
 // pdf/static/sms_preview renders; `mode` is the same belt-and-braces check

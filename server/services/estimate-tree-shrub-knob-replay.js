@@ -359,6 +359,22 @@ function preSlabTermiticideKnobSignalForReplay(estData = {}) {
   return null;
 }
 
+// Pre-slab large-slab rules era (GATE_PRESLAB_LARGE_RULES, owner 2026-12-02):
+// tri-state contract — true/false when the estimate holds a stored pre-slab row
+// (or a frozen snapshot stamp), null when it never priced pre-slab so a later
+// added pre-slab line takes the live gate.
+function preSlabLargeRulesSignalForReplay(estData = {}) {
+  const { storedPreSlabTermiticideRows } = require('./estimate-result-container');
+  const rows = storedPreSlabTermiticideRows(estData);
+  if (rows.length > 0) {
+    return rows.some((row) => row.preSlabLargeRules === true);
+  }
+  if (typeof estData?.sendSnapshot?.preSlabLargeRules === 'boolean') {
+    return estData.sendSnapshot.preSlabLargeRules;
+  }
+  return null;
+}
+
 // Trench product surcharge (the same bottle swap). Trenching prices per linear foot with the included chemistry (Taurus) in the
 // install price and charges a product only for its cost above that: the surcharge. A bottle that costs more per finished gallon
 // than the included one (a lower configured Taurus cost, the high rate) carries one, so the swap can move it, and every replay
@@ -507,10 +523,12 @@ function boraCareKnobSignalForReplay(estData = {}) {
 // Termiticide and wood-treatment pins as engine-input overrides: only the ones the stored rows carry, so Object.assign adds nothing else.
 function termiticideReplayOverrides(estData = {}) {
   const preSlab = preSlabTermiticideKnobSignalForReplay(estData);
+  const preSlabLargeRules = preSlabLargeRulesSignalForReplay(estData);
   const trenching = trenchingKnobSignalForReplay(estData);
   const boraCare = boraCareKnobSignalForReplay(estData);
   return {
     ...(preSlab ? { preSlabTermiticidePricingKnobs: preSlab } : {}),
+    ...(typeof preSlabLargeRules === 'boolean' ? { preSlabLargeRulesReplay: preSlabLargeRules } : {}),
     ...(trenching ? { trenchingTermiticidePricingKnobs: trenching } : {}),
     ...(boraCare ? { boraCarePricingKnobs: boraCare } : {}),
   };
@@ -708,6 +726,64 @@ function storedRowTrustedForRevisionReuse(storedRow) {
   return String(storedRow.pricing_authority || '').toUpperCase() === 'SERVER';
 }
 
+function firstDefinedProp(obj, keys, fallback) {
+  for (const key of keys) {
+    if (obj[key] !== undefined && obj[key] !== null && obj[key] !== '') return obj[key];
+  }
+  return fallback;
+}
+
+function preSlabSignature(raw, isRow, property) {
+  const {
+    resolvePreSlabSqFt,
+    normalizePreSlabTermiticideProduct,
+    normalizePreSlabVolumeDiscount,
+    normalizePreSlabWarranty,
+    normalizePreSlabJobContext,
+  } = require('./pricing-engine/service-pricing');
+  const sqFt = isRow ? Number(raw.slabSqFt) : resolvePreSlabSqFt(property, raw).value;
+  const prod = normalizePreSlabTermiticideProduct(
+    isRow ? (raw.productKey || 'termidor_sc') : firstDefinedProp(raw, ['productKey', 'preslabProductKey']),
+    isRow ? { legacyPayload: true } : { allowIngredientAliases: true },
+  ).productKey;
+  const warrInput = (raw.includeWarrantyExtended || raw.warrantyExtended || (isRow && raw.warrantyExtendedSelected))
+    ? 'extended'
+    : firstDefinedProp(raw, ['warranty', 'warrantyTier', 'preslabWarranty'], 'basic');
+  const warranty = normalizePreSlabWarranty(warrInput).warrantyTier;
+  const volume = normalizePreSlabVolumeDiscount(firstDefinedProp(raw, ['volumeDiscount', 'preslabVolume'], 'none')).volumeDiscount;
+  const jobContext = normalizePreSlabJobContext(firstDefinedProp(raw, ['jobContext', 'preSlabJobContext']), volume).jobContext;
+  return { sqFt, prod, warranty, volume, jobContext };
+}
+
+function preSlabRowMatchesInput(row, v1Input, preSlabInput) {
+  const inputObj = typeof preSlabInput === 'object' && preSlabInput !== null ? preSlabInput : {};
+  const prop = {
+    ...v1Input,
+    ...(v1Input.property && typeof v1Input.property === 'object' ? v1Input.property : {}),
+  };
+  const next = preSlabSignature(inputObj, false, prop);
+  const prior = preSlabSignature(row, true);
+  return Number.isFinite(prior.sqFt) &&
+    next.sqFt === prior.sqFt &&
+    next.prod === prior.prod &&
+    next.warranty === prior.warranty &&
+    next.volume === prior.volume &&
+    next.jobContext === prior.jobContext;
+}
+
+function applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows) {
+  const preSlabInput = firstDefinedProp(services, ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor']);
+  if (!preSlabInput || typeof v1Input.preSlabLargeRulesReplay === 'boolean') return;
+  const psLarge = preSlabLargeRulesSignalForReplay(storedEstimateData);
+  if (typeof psLarge !== 'boolean') return;
+  if (!storedPreSlabTermiticideRows(storedEstimateData).some((row) => preSlabRowMatchesInput(row, v1Input, preSlabInput))) return;
+  v1Input.preSlabLargeRulesReplay = psLarge;
+  if (!v1Input.preSlabTermiticidePricingKnobs) {
+    const psKnobs = preSlabTermiticideKnobSignalForReplay(storedEstimateData);
+    if (psKnobs) v1Input.preSlabTermiticidePricingKnobs = psKnobs;
+  }
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, and termite trenching lines from the
 // trusted stored estimate on both revision preview and save.
@@ -715,17 +791,16 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
   const services = v1Input.services || {};
-  const { storedMistingRows, storedBoraCareRows } = require('./estimate-result-container');
-  const mistingInput = services.mosquitoMisting || services.mosquito_misting;
+  const { storedMistingRows, storedBoraCareRows, storedPreSlabTermiticideRows } = require('./estimate-result-container');
+  const mistingInput = firstDefinedProp(services, ['mosquitoMisting', 'mosquito_misting']);
   if (mistingInput && !v1Input.mistingPricingKnobs) {
-    // Compare layout ONLY against misting plan rows carrying structured nozzles/risers.
     const mRows = storedMistingRows(storedEstimateData).filter((r) => r.service === 'mosquito_misting');
     const mKnobs = mistingKnobSignalForReplay(storedEstimateData);
     if (mKnobs && mRows.some((row) => mistingRowMatchesInput(row, mistingInput))) {
       v1Input.mistingPricingKnobs = mKnobs;
     }
   }
-  const boraCareInput = services.boraCare || services.bora_care;
+  const boraCareInput = firstDefinedProp(services, ['boraCare', 'bora_care']);
   if (boraCareInput && !v1Input.boraCarePricingKnobs) {
     const bcRows = storedBoraCareRows(storedEstimateData);
     const bcKnobs = boraCareKnobSignalForReplay(storedEstimateData);
@@ -734,10 +809,10 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
     }
   }
   if (services.trenching && !v1Input.trenchingTermiticidePricingKnobs) {
-    // Engine already gates trenching surcharge replay on exact (productKey, applicationRate, productOz) match.
     const trKnobs = trenchingKnobSignalForReplay(storedEstimateData);
     if (trKnobs) v1Input.trenchingTermiticidePricingKnobs = trKnobs;
   }
+  applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
   return v1Input;
 }
 
@@ -745,6 +820,7 @@ module.exports = {
   termiteKnobSignalForReplay,
   mistingKnobSignalForReplay,
   preSlabTermiticideKnobSignalForReplay,
+  preSlabLargeRulesSignalForReplay,
   trenchingKnobSignalForReplay,
   boraCareKnobSignalForReplay,
   termiticideReplayOverrides,

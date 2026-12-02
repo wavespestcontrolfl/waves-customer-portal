@@ -6605,14 +6605,8 @@ router.post('/calculate-estimate', async (req, res) => {
         if (verdict.eligible) mapped.offerTiersAvailable = true;
       }
     } catch (_) { /* a convenience flag; the save decides */ }
-    // GATE_CAGE_TWO_SIZES: tell the tool its Pool Cage Size box offers two sizes
-    // even with no property lookup on this estimate. Present only while the gate
-    // is on, so gate-off shapes are unchanged. Never a price field.
-    if (cageTwoSizesLive()) mapped.poolCageTwoSizes = true;
-    // GATE_BORACARE_ATTIC_V2: separate live gate flag so the estimator knows the
-    // server gate state independently of whether a reopened quote replayed legacy.
-    if (require('../config/feature-gates').boraCareAtticV2Live?.() === true) mapped.boraCareAtticV2 = true;
-    if (require('../config/feature-gates').estimatorNewServicesV1Live?.() === true) mapped.estimatorNewServicesV1 = true;
+    // Shared gate flags exposed to Admin EstimateToolViewV2 independently of replayed line stamps.
+    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags());
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.

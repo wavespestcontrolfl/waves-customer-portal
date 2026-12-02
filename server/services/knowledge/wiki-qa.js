@@ -3,7 +3,7 @@ const logger = require('../logger');
 const MODELS = require('../../config/models');
 const { etDateString } = require('../../utils/datetime-et');
 const { dispatchWithFallback } = require('../llm/call');
-const { isEnabled, kbSpeciesQaLive, kbCustomerAudienceLive } = require('../../config/feature-gates');
+const { isEnabled, kbSpeciesQaLive } = require('../../config/feature-gates');
 const { KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES } = require('./customer-safe-categories');
 const {
   applyTechnicianKbScope, isTechnicianAudience, technicianKnowledgeRow, technicianKnowledgeRows, technicianText,
@@ -156,7 +156,7 @@ function qaLaneFor(source) {
 // wiki content offline; this path just reads it back fast.
 
 // Limits a knowledge_base read to the audience the caller may see: the
-// customer-safe allowlist for a customer-facing caller (GATE_KB_CUSTOMER_AUDIENCE),
+// customer-safe allowlist for a customer-facing caller,
 // or explicit visible_to_techs=true active rows for a technician. Staff admin reads are unchanged.
 function limitToAudience(builder, { customerOnly, technicianOnly }) {
   if (customerOnly) builder.whereIn('category', KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES);
@@ -171,13 +171,12 @@ const allowsEmptyIndex = ({ customerOnly, technicianOnly }) => customerOnly || t
 class WikiQA {
 
   /**
-   * True when GATE_KB_CUSTOMER_AUDIENCE is on and the caller is customer-
-   * facing (any source outside STAFF_SOURCES; a missing source counts), so
-   * every knowledge_base read is limited to the customer-safe categories.
-   * Gate off, or a staff caller: false, reads are unchanged.
+   * True when the caller is customer-facing (any source outside STAFF_SOURCES;
+   * a missing source counts), so every knowledge_base read is limited to the
+   * customer-safe categories. Staff callers: false.
    */
   customerAudienceOnly(source) {
-    return kbCustomerAudienceLive() && !STAFF_SOURCES.has(source);
+    return !STAFF_SOURCES.has(source);
   }
 
   /**
@@ -188,8 +187,8 @@ class WikiQA {
   // accepted by the authenticated knowledge route.
   async query(question, context = {}, execution = {}) {
     assertActive(execution, 'knowledge query');
-    // GATE_KB_CUSTOMER_AUDIENCE: a customer-facing caller reads only the
-    // customer-safe categories, on every knowledge_base read below.
+    // A customer-facing caller reads only the customer-safe categories on every
+    // knowledge_base read below.
     const customerOnly = this.customerAudienceOnly(context.source);
     // A technician's answer draws only on field categories, with vendor prices
     // removed from every article the model reads (owner ruling 2026-11-04).
@@ -554,7 +553,7 @@ ${liveIndex}`,
       });
     // Callers that pass no context object (admin lists, dispatch) are
     // unchanged; a context object with a customer-facing or missing source
-    // is filtered when GATE_KB_CUSTOMER_AUDIENCE is on.
+    // is filtered.
     if (context && this.customerAudienceOnly(context.source)) {
       searchQuery.whereIn('category', KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES);
     }
