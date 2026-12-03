@@ -124,6 +124,18 @@ function isCoVisitPairingEnabled() {
   }
 }
 
+// GATE_AUTO_DISPATCH_NEARBY_MULTI_PROPERTY: strict 'true', dark by default.
+// Gates below-bar nearby multi-property pairing moves (which widen paid Google
+// Route Matrix checks and proofreader calls); tiebreaker + pair protection stay live.
+function isNearbyMultiPropertyPairingEnabled() {
+  const { autoDispatchNearbyMultiPropertyLive } = require('../../config/feature-gates');
+  try {
+    return typeof autoDispatchNearbyMultiPropertyLive === 'function' && autoDispatchNearbyMultiPropertyLive();
+  } catch (_) {
+    return false;
+  }
+}
+
 // GATE_AUTO_DISPATCH_ARRIVAL_SEARCH: 'shadow', 'true' or 'off', same
 // call-time, fail-closed convention. Off unless the shared model is on: an
 // arrival-search slot may sit in an hour the writer's one-stop-per-hour probe
@@ -229,6 +241,7 @@ function moveRuleConfig(overrides, flexTierEnabled) {
     // make; past it a move waits for the next run.
     proofreaderEnabled: overrides.proofreaderEnabled ?? isProofreaderEnabled(),
     coVisitPairingEnabled: overrides.coVisitPairingEnabled ?? isCoVisitPairingEnabled(),
+    nearbyMultiPropertyPairingEnabled: overrides.nearbyMultiPropertyPairingEnabled ?? isNearbyMultiPropertyPairingEnabled(),
     proofreaderMaxCalls: overrides.proofreaderMaxCalls
       ?? intEnv('AUTO_DISPATCH_PROOFREADER_MAX_CALLS', 60, { min: 0, max: 1000 }),
     // No proofreader call starts later than this many seconds into the run.
@@ -345,5 +358,5 @@ function flexPolicyFacts(flexTierEnabled) {
 }
 
 module.exports = {
-  getAutoDispatchConfig, isApplyAllowed, isRouteTiersEnabled, isFlexTierEnabled, isConflictMovesEnabled, isRoadCheckEnabled, isProofreaderEnabled, isCoVisitPairingEnabled, isCustomerRecurringDispatchEnabled, VALID_MODES,
+  getAutoDispatchConfig, isApplyAllowed, isRouteTiersEnabled, isFlexTierEnabled, isConflictMovesEnabled, isRoadCheckEnabled, isProofreaderEnabled, isCoVisitPairingEnabled, isNearbyMultiPropertyPairingEnabled, isCustomerRecurringDispatchEnabled, VALID_MODES,
 };

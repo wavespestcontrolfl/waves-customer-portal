@@ -102,9 +102,10 @@ function isZeroDriveAdjacentStop(place) {
 }
 
 // Real-road detour of one placement, or null when Google did not answer
-// every leg. Short-circuits to 0 (no API call) when adjacent to same coords.
-async function roadDetour(place, travel) {
-  if (isZeroDriveAdjacentStop(place)) return 0;
+// every leg. Short-circuits to 0 (no API call) when adjacent to same coords
+// unless `forceLookup` is true (nearby distinct units that happen to share a geocode).
+async function roadDetour(place, travel, { forceLookup = false } = {}) {
+  if (!forceLookup && isZeroDriveAdjacentStop(place)) return 0;
   const legs = legsFor(place);
   if (!legs) return null;
   await travel.preload(legs);
@@ -115,10 +116,10 @@ async function roadDetour(place, travel) {
 
 // { saving_minutes, current_detour_minutes, candidate_detour_minutes, source }
 // or null when either side has no road answer.
-async function roadSaving(current, cand, travel) {
-  const now = await roadDetour(current, travel);
+async function roadSaving(current, cand, travel, opts = {}) {
+  const now = await roadDetour(current, travel, opts);
   if (now == null) return null;
-  const then = await roadDetour(cand, travel);
+  const then = await roadDetour(cand, travel, opts);
   if (then == null) return null;
   return {
     saving_minutes: round2(now - then), current_detour_minutes: now, candidate_detour_minutes: then, source: 'google',
@@ -248,7 +249,8 @@ async function withProjectionChecked(ranked, ctx) {
     for (let i = 0; i < top.length; i += 1) {
       const row = nextSlotToCheck(top, i, allUnavailable, fallback);
       const zeroSpend = zeroSpendPairingResult(ctx.current, row);
-      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
+      const forceLookup = Boolean(row.byNearbyMultiProperty || row.nearbyPairingEligible);
+      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel, { forceLookup });
       if (road) allUnavailable = false;
       const requireRoad = needsConfirmedRoad(row);
       const baseFloor = projectionFloor(row, floor, ranked, ctx);
@@ -336,8 +338,8 @@ function unmeasurableResult(ranked, ctx, moveRules) {
   }
   if (!ranked || !ranked.qualifies) return ranked;
   const rows = ranked.rankedRows || [];
-  const remaining = rows.filter((row) => !row.byNearbyMultiProperty);
-  if (remaining.length === rows.length) return ranked;
+  if (!rows.some((row) => row.byNearbyMultiProperty)) return ranked;
+  const remaining = rows.filter((row) => !needsConfirmedRoad(row));
   if (remaining.length > 0) return promoteNextAlternative(ranked, remaining);
   const first = rows[0] || null;
   return first ? settled(ranked, { ...withRoad(first, null), floor: 0, unavailable: true }, false) : ranked;
@@ -357,7 +359,8 @@ async function confirmOnRoads(ranked, ctx) {
     for (let i = 0; i < top.length; i += 1) {
       const row = nextSlotToCheck(top, i, allUnavailable, fallback);
       const zeroSpend = zeroSpendPairingResult(ctx.current, row);
-      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
+      const forceLookup = Boolean(row.byNearbyMultiProperty || row.nearbyPairingEligible);
+      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel, { forceLookup });
       if (road) allUnavailable = false;
       const requireRoad = needsConfirmedRoad(row);
       if (!road && !failed.length && !requireRoad) {
@@ -385,9 +388,9 @@ async function confirmOnRoads(ranked, ctx) {
 
 // A lookup that throws is no answer for THAT slot only (the model's number
 // stands for it, as when Google has none); slots already refused stay refused.
-async function roadSavingOrNull(current, cand, travel) {
+async function roadSavingOrNull(current, cand, travel, opts = {}) {
   try {
-    return await roadSaving(current, cand, travel);
+    return await roadSaving(current, cand, travel, opts);
   } catch (err) {
     logger.warn(`[auto-dispatch] road check failed for one slot (model kept): ${err.message}`);
     return null;
