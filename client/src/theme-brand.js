@@ -84,7 +84,7 @@ COLORS.orangeBright = '#FB923C';
 //   long-form / prose → Source Serif 4
 //   mono              → JetBrains Mono
 export const FONTS = {
-  display: "'Anton', 'Burbank Big Condensed', 'Luckiest Guy', cursive",  // H1/H2 only
+  display: "'Anton', 'Anton Fallback Impact', 'Anton Fallback Sans', Impact, 'Arial Narrow', sans-serif",  // H1/H2 only
   heading: "'Montserrat', 'Inter', system-ui, sans-serif",               // H3/H4, card titles
   body: "'Inter', system-ui, sans-serif",                                // default body, H5/H6
   ui: "'Inter', system-ui, sans-serif",                                  // buttons, labels, forms

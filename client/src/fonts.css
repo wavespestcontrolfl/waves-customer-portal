@@ -9,3 +9,28 @@
 @import "@fontsource/roboto/latin-500.css";
 @import "@fontsource/roboto/latin-700.css";
 @import "/fonts/fonts.css";
+
+/* Metric-matched local fallbacks for Anton so customer display headings never
+   flash cursive (Apple Chancery / Comic Sans) or jump vertically before Anton
+   loads from /fonts/fonts.css. Kept here so Vite bundles them into the initial
+   stylesheet rather than waiting for the runtime /fonts/fonts.css request. */
+@font-face {
+  font-family: "Anton Fallback Impact";
+  src: local("Impact");
+  font-weight: 100 900;
+  font-style: normal;
+  size-adjust: 96%;
+  ascent-override: 122.9%;
+  descent-override: 34.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Anton Fallback Sans";
+  src: local("Arial Bold"), local("Helvetica Neue Bold"), local("Helvetica Neue"), local("Arial"), local("Liberation Sans"), local("Roboto");
+  font-weight: 100 900;
+  font-style: normal;
+  size-adjust: 78%;
+  ascent-override: 151.3%;
+  descent-override: 42.3%;
+  line-gap-override: 0%;
+}
