@@ -773,6 +773,7 @@ async function postMorningCeoBrief({ database = db, now = new Date() } = {}) {
     who: 'person',
   }, {
     fyiRow: true,
+    bellDefault: true,
     detail: brief.detailText,
     dedupeKey: `ceo-brief:${brief.briefDate}`,
     dedupeOpenOnly: false,

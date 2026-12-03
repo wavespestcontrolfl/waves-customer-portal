@@ -281,7 +281,11 @@ describe('parkClarifyAsk', () => {
       'lead',
       expect.stringContaining('Clarifying question drafted'),
       expect.any(String),
-      expect.objectContaining({ link: '/admin/communications' }),
+      expect.objectContaining({
+        link: '/admin/communications',
+        bellDefault: true,
+        dedupeKey: 'estimate-clarify:draft-1',
+      }),
     );
     const insert = mockState.inserts[0];
     expect(insert.intent).toBe('estimate_clarify');
