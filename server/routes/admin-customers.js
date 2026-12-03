@@ -1429,8 +1429,8 @@ function mapCustomerListRow(c) {
     isPrimaryProfile: !!c.is_primary_profile,
     contactRole: c.contact_role || null,
     email: c.email, phone: c.phone, city: c.city,
-    secondaryPhone: c.secondary_phone || null,
-    secondaryContactName: c.secondary_contact_name || null,
+    secondaryPhone: c.secondary_phone,
+    secondaryContactName: c.secondary_contact_name,
     serviceContactName: c.service_contact_name,
     serviceContactPhone: c.service_contact_phone,
     serviceContactEmail: c.service_contact_email,
@@ -1620,7 +1620,7 @@ function applyCustomerListFilters(query, filters, healthColumns) {
       secondaryContacts: searchContacts === true,
     });
   }
-  if (hasEmail === '1' || hasEmail === 'true' || hasEmail === true) {
+  if (['1', 'true', true].includes(hasEmail)) {
     query = query.whereRaw("NULLIF(BTRIM(COALESCE(customers.email, '')), '') IS NOT NULL");
   }
   if (stage) query = query.where('pipeline_stage', stage);

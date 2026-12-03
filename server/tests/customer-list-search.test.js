@@ -182,5 +182,16 @@ describe('customer list search', () => {
       name: 'Maria',
     });
     expect(resolveMatchedContact(row, 'Robert')).toBeNull();
+    // Street numbers in an address query never falsely label a phone contact as matched
+    const rowWith123 = {
+      ...row,
+      address_line1: '123 Main St',
+      secondary_phone: '+19415551234',
+    };
+    expect(resolveMatchedContact(rowWith123, '123 Main')).toBeNull();
+    expect(resolveMatchedContact(rowWith123, 'Robert 941-555-1234')).toMatchObject({
+      kind: 'secondary',
+      phone: '+19415551234',
+    });
   });
 });

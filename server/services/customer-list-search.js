@@ -99,7 +99,7 @@ function extractCustomerMixedUnits(search) {
     const digits = span.replace(/\D/g, '');
     const norm = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
     if (norm.length >= 6) {
-      units.push({ text: span.trim(), phoneDigits: norm });
+      units.push({ text: span.trim(), phoneDigits: norm, formattedPhone: true });
       return ' ';
     }
     return span;
@@ -108,7 +108,7 @@ function extractCustomerMixedUnits(search) {
     const digits = /^\d{3,}$/.test(term)
       ? (term.length === 11 && term.startsWith('1') ? term.slice(1) : term)
       : '';
-    units.push({ text: term, phoneDigits: digits });
+    units.push({ text: term, phoneDigits: digits, formattedPhone: false });
   }
   return units;
 }
@@ -345,9 +345,11 @@ function resolveMatchedContact(row, query) {
   if (!cleaned) return null;
 
   const mixedUnits = extractCustomerMixedUnits(cleaned);
-  const phoneDigits = extractPhoneSearchDigits(cleaned)
-    || mixedUnits.find((u) => u.phoneDigits && u.phoneDigits.length >= 3)?.phoneDigits
-    || '';
+  const phoneOnly = extractPhoneSearchDigits(cleaned);
+  const explicitPhoneUnit = mixedUnits.find(
+    (u) => u.phoneDigits && (u.formattedPhone || u.phoneDigits.length >= 7),
+  );
+  const phoneDigits = phoneOnly.length >= 3 ? phoneOnly : (explicitPhoneUnit?.phoneDigits || '');
 
   return phoneDigits ? matchContactByPhone(row, phoneDigits) : matchContactByName(row, cleaned);
 }
