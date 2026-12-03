@@ -12621,6 +12621,10 @@ export function CompletionPanel({
   // (blank = unknown, not "use timer").
   const liveAdjustEligible = panelIsAdmin && !backfillQuietCloseout;
   const [visitOutcome, setVisitOutcome] = useState("completed");
+  const [noPesticideApplied, setNoPesticideApplied] = useState(false);
+  useEffect(() => {
+    if (selectedProducts.length > 0 && noPesticideApplied) setNoPesticideApplied(false);
+  }, [selectedProducts.length, noPesticideApplied]);
   const [customerRecap, setCustomerRecap] = useState("");
   const [recapSource, setRecapSource] = useState("template");
   const [recapStaleAfterEdit, setRecapStaleAfterEdit] = useState(false);
@@ -15515,7 +15519,8 @@ export function CompletionPanel({
         reentryExteriorDirty: reentryExtDirty,
         reentryInteriorDirty: reentryIntDirty,
       }) ||
-      visitOutcome !== "completed";
+      visitOutcome !== "completed" ||
+      noPesticideApplied;
     if (!hasDraftContent) {
       // A field can return to its default after an earlier debounced write.
       // Remove both copies so a billing 409 cannot flush stale preferences.
@@ -15596,6 +15601,7 @@ export function CompletionPanel({
         ...(reentryExtDirty ? { reentryExteriorMinutes: reentryExtMinutes } : {}),
         ...(reentryIntDirty ? { reentryInteriorMinutes: reentryIntMinutes } : {}),
         visitOutcome,
+        noPesticideApplied,
         customerRecap,
         recapSource,
         areasServiced,
@@ -15737,6 +15743,7 @@ export function CompletionPanel({
     reentryExtDirty,
     reentryIntDirty,
     visitOutcome,
+    noPesticideApplied,
     customerRecap,
     recapSource,
     areasServiced,
@@ -15932,6 +15939,7 @@ export function CompletionPanel({
     }
     setTurfHeight({ heightIn: Number.isFinite(savedDraft.turfHeightIn) ? savedDraft.turfHeightIn : null });
     setVisitOutcome(savedDraft.visitOutcome || "completed");
+    setNoPesticideApplied(savedDraft.noPesticideApplied === true);
     setCustomerRecap(savedDraft.customerRecap || "");
     setRecapSource(savedDraft.recapSource || "draft");
     setRecapDraftStatus(
@@ -18719,6 +18727,7 @@ export function CompletionPanel({
         // Sending a hidden/restored stale draft would bypass that and become
         // unreviewed customer-facing copy (Codex P1).
         visitOutcome,
+        ...(noPesticideApplied && selectedProducts.length === 0 && visitOutcome !== "incomplete" ? { noPesticideApplied: true } : {}),
         reviewSuppression: reviewSuppressionReason,
         // Equipment/calibration, tank cleanout, and the office/N/manager
         // approval ceremonies are gone from the closeout (owner directive
@@ -20518,6 +20527,16 @@ export function CompletionPanel({
                   </option>
                 ))}
               </select>{" "}
+              {selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
+                <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 14, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={noPesticideApplied}
+                    onChange={(e) => setNoPesticideApplied(e.target.checked)}
+                  />
+                  <span>No pesticide applied (physical removal or heat-only visit)</span>
+                </label>
+              )}
             </Field>{" "}
             <details open={!(completionImprovements && isLawn) || undefined}>{completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Add a note{notes.trim() ? " · recorded" : ""}</summary>}<Field label={noteBoxPhotos ? "Notes and photos" : "Technician notes"}>
               {" "}
@@ -23049,6 +23068,16 @@ export function CompletionPanel({
               </option>
             ))}
           </select>
+          {selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8, fontSize: 14, cursor: "pointer", color: D.text }}>
+              <input
+                type="checkbox"
+                checked={noPesticideApplied}
+                onChange={(e) => setNoPesticideApplied(e.target.checked)}
+              />
+              <span>No pesticide applied (physical removal or heat-only visit)</span>
+            </label>
+          )}
           {/* Technician Notes */}
           <details open={!(completionImprovements && isLawn) || undefined}>{completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Add a note{notes.trim() ? " · recorded" : ""}</summary>}
           <label style={labelStyle}>{noteBoxPhotos ? "Notes and photos" : "Technician Notes"}</label>{" "}

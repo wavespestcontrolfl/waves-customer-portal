@@ -853,6 +853,7 @@ function deriveCloseoutFacts(inputs) {
     }
   }
   else if (inputs.activeApplicationCount == null) application = fact('unknown', 'application_history_lookup_failed');
+  else if (noPesticideApplied && inputs.activeApplicationCount > 0) application = noPesticideApplicationFact(inputs, visitOutcome, contradictions);
   else if (noPesticideApplied && !(requirements.areaAddOnApplicationKeys?.length > 0)) application = noPesticideApplicationFact(inputs, visitOutcome, contradictions);
   else if (inputs.activeApplicationCount > 0) application = fact('done', 'active_application_rows', { activeCount: inputs.activeApplicationCount, retractedCount: inputs.retractedApplicationCount ?? 0 });
   else if (underlyingRequirementsSource === 'fallback_inference' && inputs.retractedApplicationCount === 0) application = fact('pending', 'no_application_rows', { activeCount: 0, retractedCount: 0, lowConfidence: true, requirementsSource: underlyingRequirementsSource });

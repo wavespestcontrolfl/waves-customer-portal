@@ -540,10 +540,13 @@ function snapshotHasBedBug(estData) {
 function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
   const estData = normalizeStored(rawEstData);
   const { container, flag, from } = readRuleStamp(estData, 'legacyBedBugSubcontractFloor');
+  const nestedOneTime = container.results?.oneTime;
   const bbLines = [].concat(
     container.lineItems || [],
     container.specItems || [],
+    container.oneTime?.items || [],
     container.oneTime?.specItems || [],
+    Array.isArray(nestedOneTime) ? nestedOneTime : [].concat(nestedOneTime?.items || [], nestedOneTime?.specItems || []),
   ).filter((line) => line && line.service === 'bed_bug');
   if (bbLines.some((line) => line.legacyBedBugSubcontractFloor === false)) {
     return { legacyBedBugSubcontractFloor: false };

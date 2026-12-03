@@ -147,6 +147,10 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
     expect(legacyEst.pricingMetadata.legacyBedBugSubcontractFloor).toBe(true);
     expect(legacyEst.lineItems.find((i) => i.service === 'bed_bug').price).toBe(1425);
     expect(savedFloorReplaySignals({ engineInputs: subInput, result: { oneTime: { specItems: [{ service: 'bed_bug', price: 1425 }] } } }).legacyBedBugSubcontractFloor).toBe(true);
+    // Saved quote whose ONLY bed bug evidence lives in result.oneTime.items replays legacy $1,425
+    const oneTimeItemsOnly = { result: { oneTime: { items: [{ service: 'bed_bug', price: 1425 }] } } };
+    expect(savedFloorReplaySignals(oneTimeItemsOnly).legacyBedBugSubcontractFloor).toBe(true);
+    expect(generateEstimate({ ...subInput, ...savedFloorReplaySignals(oneTimeItemsOnly) }).lineItems.find((i) => i.service === 'bed_bug').price).toBe(1425);
     expect(sanitizeClientIdentityFields({ legacyBedBugSubcontractFloor: true, homeSqFt: 900 }).legacyBedBugSubcontractFloor).toBeUndefined();
 
     // Request-only legacy draft (EstimateToolViewV2 writes 'BEDBUG') replays legacy $1,425 instead of new $1,500 floor
@@ -560,5 +564,31 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       reason: 'applications_despite_no_pesticide_flag',
     });
     expect(contradictory.contradictions.map((c) => c.code)).toContain('applications_on_no_pesticide_visit');
+
+    // Contradiction still fires even when chemical area add-ons are present, and missing add-ons stay pending
+    const addonReq = { ...baseReq, areaAddOnApplicationKeys: ['fire_ant_yard'], hostApplicationLog: true };
+    const addonContradictory = deriveCloseoutFacts({
+      visit: baseVisit,
+      record: { id: 'rec-4', status: 'completed', structured_notes: { visitOutcome: 'completed', noPesticideApplied: true } },
+      requirements: addonReq,
+      activeApplicationCount: 1,
+      retractedApplicationCount: 0,
+      addOnApplications: { fire_ant_yard: { active: 1, recorded: 1, retracted: 0 } },
+    });
+    expect(addonContradictory.contradictions.map((c) => c.code)).toContain('applications_on_no_pesticide_visit');
+
+    const addonMissing = deriveCloseoutFacts({
+      visit: baseVisit,
+      record: { id: 'rec-5', status: 'completed', structured_notes: { visitOutcome: 'completed', noPesticideApplied: true } },
+      requirements: addonReq,
+      activeApplicationCount: 0,
+      retractedApplicationCount: 0,
+      addOnApplications: {},
+    });
+    expect(addonMissing.facts.application).toMatchObject({
+      state: 'pending',
+      reason: 'no_application_rows',
+      missingAddOns: ['fire_ant_yard'],
+    });
   });
 });
