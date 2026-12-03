@@ -2713,7 +2713,7 @@ export default function CreateProjectModal({
                 <TermiteInspectionHint
                   query={serviceSearch}
                   loading={serviceLoading}
-                  style={{ borderColor: P.border, background: theme === 'light' ? P.card : P.bg, color: P.muted, fontSize: 13 }}
+                  style={{ borderColor: P.border, background: P.card, color: P.muted, fontSize: 13 }}
                 />
               </div>
 

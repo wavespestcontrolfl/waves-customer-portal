@@ -86,18 +86,74 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankDiscounts(discounts, '').map((d) => d.id)).toEqual(['d1', 'd2', 'd3']);
   });
 
+  it('preserves explicit $ currency and % percentage units on equal-valued discount presets', () => {
+    const formatAmount = (d) => (
+      d.discount_type === 'percentage'
+        ? `${Number(d.amount).toFixed(0)}%`
+        : `−$${Number(d.amount).toFixed(2)}`
+    );
+    const presets = [
+      { id: 'pct-15', name: 'Spring 15% Off', discount_type: 'percentage', amount: 15 },
+      { id: 'pct-15-unnamed', name: 'Loyalty Tier', discount_type: 'percentage', amount: 15 },
+      { id: 'fix-150', name: 'Commercial $150 Off', discount_type: 'fixed_amount', amount: 150 },
+      { id: 'fix-15', name: 'Neighbor $15 Off', discount_type: 'fixed_amount', amount: 15 },
+      { id: 'fix-15-unnamed', name: 'Service Credit', discount_type: 'fixed_amount', amount: 15 },
+    ];
+
+    expect(rankDiscounts(presets, '$15', formatAmount).map((d) => d.id)).toEqual([
+      'fix-15',
+      'fix-150',
+      'fix-15-unnamed',
+    ]);
+    expect(rankDiscounts(presets, '$15.00', formatAmount).map((d) => d.id)).toEqual([
+      'fix-15',
+      'fix-15-unnamed',
+    ]);
+    expect(rankDiscounts(presets, '15%', formatAmount).map((d) => d.id)).toEqual([
+      'pct-15',
+      'pct-15-unnamed',
+    ]);
+    // Without formatLabel, fallback synthesizes unit from discount_type + amount
+    expect(rankDiscounts(presets, '$15').map((d) => d.id)).toEqual([
+      'fix-15',
+      'fix-150',
+      'fix-15-unnamed',
+    ]);
+    expect(rankDiscounts(presets, '15%').map((d) => d.id)).toEqual([
+      'pct-15',
+      'pct-15-unnamed',
+    ]);
+    // Plain number without unit matches both fixed and percentage presets
+    expect(rankDiscounts(presets, '15', formatAmount).map((d) => d.id)).toEqual([
+      'pct-15',
+      'fix-15',
+      'fix-150',
+      'pct-15-unnamed',
+      'fix-15-unnamed',
+    ]);
+  });
+
   it('ranks products with multi-word token-AND across name, display_name, ingredient, and category', () => {
     const products = [
       { id: 'p1', name: 'Arena 50 WDG', display_name: 'Arena WDG', active_ingredient: 'Clothianidin 50%', category: 'insecticide' },
       { id: 'p2', name: 'Arena 0.25 Granules', display_name: 'Arena Granular', active_ingredient: 'Clothianidin 0.25%', category: 'insecticide' },
       { id: 'p3', name: 'Termidor SC', display_name: 'Termidor', active_ingredient: 'Fipronil 9.1%', category: 'termiticide' },
       { id: 'p4', name: 'Bifen I/T', display_name: 'Bifenthrin 7.9%', active_ingredient: 'Bifenthrin', category: 'insecticide' },
+      { id: 'p5', name: 'Concentrate 25.0% EC', display_name: 'High Strength 25.0%', active_ingredient: 'Clothianidin 25.0%', category: 'insecticide' },
+      { id: 'p6', name: 'Blend 10.25% SC', display_name: 'Blend SC', active_ingredient: 'Active 10.25%', category: 'insecticide' },
     ];
 
     expect(rankProducts(products, 'arena wdg').map((p) => p.id)).toEqual(['p1']);
     expect(rankProducts(products, 'fipronil termiticide').map((p) => p.id)).toEqual(['p3']);
     expect(rankProducts(products, 'bifen 7.9').map((p) => p.id)).toEqual(['p4']);
     expect(rankProducts(products, 'arena').map((p) => p.id)).toEqual(['p2', 'p1']);
+    // Decimal concentrations stay intact: 0.25% does not match 25.0% or 10.25%
+    expect(rankProducts(products, '0.25%').map((p) => p.id)).toEqual(['p2']);
+    expect(rankProducts(products, '.25%').map((p) => p.id)).toEqual(['p2']);
+    expect(rankProducts(products, '0.25').map((p) => p.id)).toEqual(['p2']);
+    expect(rankProducts(products, '25.0%').map((p) => p.id)).toEqual(['p5']);
+    expect(rankProducts(products, '25%').map((p) => p.id)).toEqual(['p5']);
+    expect(rankProducts(products, '10.25%').map((p) => p.id)).toEqual(['p6']);
   });
 });
 

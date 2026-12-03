@@ -15,14 +15,12 @@
 import { formatMeasuredAmount } from "./mix-amount";
 import { TSP_PER_FL_OZ, submittedAmount } from "./measure-units";
 import { isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
+import { cleanSearchInput } from "@search-query";
 import {
-  cleanSearchInput,
-  joinHyphenApostropheText,
-  matchesAllTokensInText,
-  matchesWordStartInOrder,
-  normalizeSearchText,
-  tokenizeSearch,
-} from "@search-query";
+  matchesAllCatalogTokens,
+  matchesCatalogInOrder,
+  tokenizeCatalogText,
+} from "./catalog-search";
 
 // A gel bait's usual weight reads in grams, the unit it is recorded in.
 const GRAMS_PER_UNIT = { g: 1, oz: 28.3495, lb: 453.592 };
@@ -290,20 +288,22 @@ export function stockHolds(product, amountUnit) {
 export const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""));
 
 function matchesTextTokens(raw, tokens) {
-  return matchesAllTokensInText(normalizeSearchText(raw), tokens)
-    || matchesAllTokensInText(joinHyphenApostropheText(raw), tokens);
+  return matchesAllCatalogTokens(tokenizeCatalogText(raw), tokens)
+    || matchesAllCatalogTokens(tokenizeCatalogText(raw, { joinHyphenApostrophe: true }), tokens);
 }
 
 // Name prefix, name word-starts in order, all words in name, then display_name,
 // active_ingredient, and category.
-function matchScore(product, queryNorm, queryJoined, tokens) {
+function matchScore(product, queryText, queryJoinedText, tokens) {
   const name = product?.name || "";
-  const nameNorm = normalizeSearchText(name);
-  const nameJoined = joinHyphenApostropheText(name);
-  const nameWords = nameNorm ? nameNorm.split(" ") : [];
-  const nameJoinedWords = nameJoined ? nameJoined.split(" ") : [];
-  if (nameNorm.startsWith(queryNorm) || nameJoined.startsWith(queryJoined)) return 6;
-  if (matchesWordStartInOrder(nameWords, tokens) || matchesWordStartInOrder(nameJoinedWords, tokens)) return 5;
+  const nameTokens = tokenizeCatalogText(name);
+  const nameJoinedTokens = tokenizeCatalogText(name, { joinHyphenApostrophe: true });
+  const nameMatchesAll = matchesAllCatalogTokens(nameTokens, tokens)
+    || matchesAllCatalogTokens(nameJoinedTokens, tokens);
+  if (nameMatchesAll && (nameTokens.join(" ").startsWith(queryText) || nameJoinedTokens.join(" ").startsWith(queryJoinedText))) {
+    return 6;
+  }
+  if (matchesCatalogInOrder(nameTokens, tokens) || matchesCatalogInOrder(nameJoinedTokens, tokens)) return 5;
 
   const displayRaw = `${name} ${product?.display_name || ""}`;
   const ingredientRaw = `${displayRaw} ${product?.active_ingredient || ""}`;
@@ -324,12 +324,12 @@ export function rankProducts(products, q) {
   const list = Array.isArray(products) ? products : [];
   const cleaned = cleanSearchInput(q);
   if (!cleaned) return [...list].sort(byName);
-  const queryNorm = normalizeSearchText(cleaned);
-  const queryJoined = joinHyphenApostropheText(cleaned);
-  const tokens = tokenizeSearch(cleaned);
+  const tokens = tokenizeCatalogText(cleaned);
   if (!tokens.length) return [];
+  const queryText = tokens.join(" ");
+  const queryJoinedText = tokenizeCatalogText(cleaned, { joinHyphenApostrophe: true }).join(" ");
   return list
-    .map((product) => ({ product, score: matchScore(product, queryNorm, queryJoined, tokens) }))
+    .map((product) => ({ product, score: matchScore(product, queryText, queryJoinedText, tokens) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || byName(a.product, b.product))
     .map((entry) => entry.product);

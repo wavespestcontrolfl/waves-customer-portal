@@ -8832,7 +8832,7 @@ function CreateInvoice({
                         ))
                       )}
                       <TermiteInspectionHint
-                        query={lineItems[i]?.description || ""}
+                        query={item.description}
                         loading={serviceSearchLoading}
                         error={serviceSearchError}
                         style={{
