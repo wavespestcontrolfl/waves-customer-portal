@@ -25421,26 +25421,6 @@
       "status": "unmapped"
     },
     {
-      "id": "9903cb966a5b676f74ab313d",
-      "module": "CallScreenPop.jsx",
-      "ui": {
-        "file": "client/src/components/admin/CallScreenPop.jsx",
-        "line": 122,
-        "handler": "PriorityOneSection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "iwO0gOeWwMAp3U9_Ggsg7oqRjaNPUeAMwxFUBPL_aYE",
-      "exception": {
-        "review": "Global admin inbound call screen-pop (PR #9176 server + PR #9177 UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
-        "reason": "Client-side router navigation from the inbound call screen-pop to an existing admin booking/estimate view; zero API writes and not an Intelligence Bar action."
-      }
-    },
-    {
       "id": "991e076af8007c6f641f82a9",
       "module": "SchedulePage.jsx",
       "ui": {

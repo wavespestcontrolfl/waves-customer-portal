@@ -119,7 +119,7 @@ function PriorityOneSection({ detail, isMobile, onNavigate }) {
           ))}
         </div>
       ) : (
-        <button type="button" onClick={() => onNavigate('/admin/dispatch?tab=schedule&book=1')} style={{ ...S.btnSec, width: '100%', minHeight: minH, borderColor: '#065A8C', color: '#065A8C', textAlign: 'left' }}>
+        <button type="button" onClick={() => onNavigate(buildSlotUrl({}, customerId, propertyId))} style={{ ...S.btnSec, width: '100%', minHeight: minH, borderColor: '#065A8C', color: '#065A8C', textAlign: 'left' }}>
           Enter address to see 5 best slots
         </button>
       )}

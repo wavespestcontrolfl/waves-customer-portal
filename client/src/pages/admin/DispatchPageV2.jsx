@@ -864,14 +864,22 @@ export default function DispatchPageV2({
   // Inspecting a move must never enter the completion or new-booking flows.
   useEffect(() => {
     const id = searchParams.get("appointment");
-    if (!id || loading || !data) return;
+    if (!id) return;
+    const rawDate = searchParams.get("date");
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : null;
+    if (targetDate && (date !== targetDate || viewMode !== "day")) {
+      setViewMode("day");
+      setDate(targetDate);
+      return;
+    }
+    if (loading || !data || (targetDate && data.date && data.date !== targetDate)) return;
     const next = new URLSearchParams(searchParams);
     next.delete("appointment");
     setSearchParams(next, { replace: true });
     const visit = (data.services || []).find((service) => String(service.id) === id);
     if (visit) setDetailService(visit);
     else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
-  }, [searchParams, setSearchParams, loading, data]);
+  }, [searchParams, setSearchParams, loading, data, date, viewMode]);
 
   // C4 (universal one-time services, ratified Q9): /tech deep-links typed
   // jobs here as ?completeService=<scheduledServiceId> instead of alert-

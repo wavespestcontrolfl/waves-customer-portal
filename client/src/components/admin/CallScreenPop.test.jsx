@@ -236,6 +236,18 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     expect(await screen.findByRole('heading', { name: 'Missed Caller' })).toBeInTheDocument();
   });
 
+  it('preserves customer and selected property in the no-slots booking fallback button', async () => {
+    const noSlotsExisting = { ...EXISTING_DETAIL, best_slots: [] };
+    global.fetch = vi.fn(async (url) => {
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) };
+      return { ok: true, json: async () => ({ ok: true, enabled: true, call: noSlotsExisting }) };
+    });
+    renderPop();
+    const fallbackBtn = await screen.findByRole('button', { name: 'Enter address to see 5 best slots' });
+    fireEvent.click(fallbackBtn);
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch?tab=schedule&book=1&customer=cust-1&propertyId=prop-1');
+  });
+
   it('opens immediately on Socket.IO dispatch:call_screen_pop, stays open on ended calls, and supports ?callPop deep link on mobile', async () => {
     const newCallerDetail = {
       call_id: '22222222-2222-4222-8222-222222222222',
