@@ -8716,7 +8716,7 @@ function CreateInvoice({
                   />
                 </Field>
                 {serviceSearchIdx === i &&
-                  (lineItems[i]?.description || "").length >= 2 && (
+                  cleanSearchInput(item.description).length >= 2 && (
                     <div
                       style={{
                         position: "absolute",

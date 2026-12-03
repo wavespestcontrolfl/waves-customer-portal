@@ -99,10 +99,11 @@ function scoreDiscountMatch(discount, queryText, queryJoinedText, queryTokens, f
     queryTokens.filter((t) => nameJoinedTokens.some((h) => catalogTokenMatches(h, t, { wordStart: true }))).length,
   );
 
+  const storedAmount = fallbackDiscountAmountText(discount);
   const extraRaw = [
     discount?.description,
     discount?.promo_code,
-    typeof formatLabel === 'function' ? formatLabel(discount) : fallbackDiscountAmountText(discount),
+    storedAmount || (typeof formatLabel === 'function' ? formatLabel(discount) : ''),
   ].filter(Boolean).join(' ');
   const fullTokens = [...nameTokens, ...tokenizeCatalogText(extraRaw, { allowCurrency: true })];
   const fullJoinedTokens = [

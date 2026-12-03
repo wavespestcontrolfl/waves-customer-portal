@@ -121,6 +121,18 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankDiscounts(presets, '12.50').map((d) => d.id)).toEqual([
       'fix-1250-unnamed',
     ]);
+    // Stored fractional percentage wins over a mobile formatter that rounds to whole numbers
+    const fractionalPresets = [
+      { id: 'pct-125', name: 'Loyalty', discount_type: 'percentage', amount: 12.5 },
+      { id: 'pct-13', name: 'Holiday', discount_type: 'percentage', amount: 13 },
+      { id: 'custom-pct', name: 'Custom Tier', discount_type: 'variable_percentage', amount: 0 },
+    ];
+    const mobileRoundedFormatter = (d) => (
+      d.discount_type === 'variable_percentage' && !d.amount ? 'custom %' : `${Number(d.amount || 0).toFixed(0)}%`
+    );
+    expect(rankDiscounts(fractionalPresets, '12.5%', mobileRoundedFormatter).map((d) => d.id)).toEqual(['pct-125']);
+    expect(rankDiscounts(fractionalPresets, '13%', mobileRoundedFormatter).map((d) => d.id)).toEqual(['pct-13']);
+    expect(rankDiscounts(fractionalPresets, 'custom %', mobileRoundedFormatter).map((d) => d.id)).toEqual(['custom-pct']);
     expect(rankDiscounts(presets, '15%', formatAmount).map((d) => d.id)).toEqual([
       'pct-15',
       'pct-15-unnamed',
