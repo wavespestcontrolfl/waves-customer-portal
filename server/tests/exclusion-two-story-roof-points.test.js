@@ -206,7 +206,7 @@ describe('replay: the estimate-level rule stamp decides the factor', () => {
     // Every rule stamp is frozen from its own evidence: a priced, unstamped snapshot predates the one-time pest rule, the WDO size
     // rule, the pest rule above 5,500 sq ft, the specialty prices (2026-11-26 evening), whole-home sizing, the one lawn price lane,
     // the termite_bait % discount exclusion, and the lawn $55/application minimum display too.
-    expect(invalidated(before).sendSnapshot).toEqual({ legacyPricingRules: true, legacyTwoStoryRoof: true, legacyWdoFlat: true, legacyOneTimePestBuffer: true, legacyPestAboveTable: true, legacyWholeHomeSizing: true, legacyLawnOneLane: true, legacySpecialty1126: true, legacyTermiteBaitPercentDiscount: true, legacyLawnMinRaiseList: true, legacyMosquitoWaterFlat: true });
+    expect(invalidated(before).sendSnapshot).toEqual({ legacyPricingRules: true, legacyTwoStoryRoof: true, legacyRodentAudit1202: true, legacyWdoFlat: true, legacyOneTimePestBuffer: true, legacyPestAboveTable: true, legacyWholeHomeSizing: true, legacyLawnOneLane: true, legacySpecialty1126: true, legacyTermiteBaitPercentDiscount: true, legacyLawnMinRaiseList: true, legacyMosquitoWaterFlat: true });
     expect(publicReplayTotal(invalidated(before))).toBe(600);
     expect(await recomputeTotal(invalidated(before))).toBe(600);
     // Sold under the rule: the snapshot builder froze the stamp (buildEstimateSendSnapshot), so the bundle can go.
@@ -257,7 +257,7 @@ describe('replay: the estimate-level rule stamp decides the factor', () => {
     };
     for (const row of [{}, { sent_at: '2026-11-20T15:00:00Z', status: 'sent' }]) {
       const built = await build(data, row);
-      expect(built.handed.sendSnapshot).toEqual({ legacyTwoStoryRoof: true });
+      expect(built.handed.sendSnapshot).toEqual({ legacyTwoStoryRoof: true, legacyRodentAudit1202: true });
       expect(publicReplayTotal(built.handed)).toBe(600);
       expect(built.snapshot.legacyTwoStoryRoof).toBe(true);
     }
