@@ -7,7 +7,9 @@ const NPK_GRADE_RE = /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}$/;
 
 export function tokenizeCatalogText(value, { joinHyphenApostrophe = false, allowCurrency = false } = {}) {
   let text = stripAccents(value).toLowerCase();
-  if (joinHyphenApostrophe) text = text.replace(/'+/g, '').replace(/(?<!\d)-+|-(?!\d)/g, '');
+  if (joinHyphenApostrophe) {
+    text = text.replace(/'+/g, '').replace(/([^\d])-+|-+([^\d])/g, '$1$2');
+  }
   if (allowCurrency) {
     text = text
       .replace(/(?:[−-]\s*)?\$\s*\.(\d+)/g, ' $0.$1 ')
@@ -101,11 +103,12 @@ function scoreDiscountMatch(discount, queryText, queryJoinedText, queryTokens, f
     queryTokens.filter((t) => nameJoinedTokens.some((h) => catalogTokenMatches(h, t, { wordStart: true }))).length,
   );
 
-  const storedAmount = fallbackDiscountAmountText(discount);
+  const labelText = typeof formatLabel === 'function' ? formatLabel(discount) : '';
+  const storedAmount = /\bcustom\b/i.test(labelText) ? '' : fallbackDiscountAmountText(discount);
   const extraFields = [
     discount?.description,
     discount?.promo_code,
-    storedAmount || (typeof formatLabel === 'function' ? formatLabel(discount) : ''),
+    storedAmount || labelText,
   ].filter(Boolean);
   const fullTokens = [
     ...nameTokens,
