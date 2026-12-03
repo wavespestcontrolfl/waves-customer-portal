@@ -250,6 +250,22 @@ function isMistingInstallRow(row = {}) {
 
 // A row predicate: true for a misting install row the prepay converter bills as its own line (see isMistingInstallRow). The resolution
 // of frozenMistingInstall is lazy and shared across rows.
+function isPalmLabTestRow(row = {}) {
+  return String(row?.service || '').toLowerCase() === 'palm_lethal_bronzing_lab_test'
+    || String(row?.kind || '').toLowerCase() === 'palm_lethal_bronzing_lab_test';
+}
+
+function palmLabTestExemption(data) {
+  let invoiced;
+  return (row) => {
+    if (!isPalmLabTestRow(row) || row.quoteRequired === true) return false;
+    if (invoiced === undefined) {
+      invoiced = !!EstimateConverter.frozenPalmLabTestFee(data);
+    }
+    return invoiced;
+  };
+}
+
 function mistingInstallExemption(data) {
   let invoiced;
   return (row) => {
@@ -289,10 +305,11 @@ function manualPrepayBlockingOneTimeCharge(estimate = {}) {
       }
       return termiteAnnualSetupInvoiced;
     };
-    // The misting install is invoiced on the prepay invoice the same way (resolved lazily, only for a misting row).
+    // The misting install and UF palm lab test are invoiced on the prepay invoice the same way (resolved lazily).
     const mistingInstallExempt = mistingInstallExemption(data);
+    const palmLabTestExempt = palmLabTestExemption(data);
     const blocksPrepay = (row) => !isNonBillableOneTimeRow(row) && !isRodentBaitSetupRow(row)
-      && !termiteAnnualSetupExempt(row) && !mistingInstallExempt(row);
+      && !termiteAnnualSetupExempt(row) && !mistingInstallExempt(row) && !palmLabTestExempt(row);
     const oneTimeRows = acceptanceServiceLists(data).oneTimeList || [];
     if (oneTimeRows.some(blocksPrepay)) return true;
     // The raw-rows list masks the residual: when ANY raw one-time row exists,

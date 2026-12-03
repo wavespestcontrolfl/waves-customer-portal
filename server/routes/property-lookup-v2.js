@@ -5834,6 +5834,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       diagnosisConfirmed: !!(palmRequest.diagnosisConfirmed ?? o.palmDiagnosisConfirmed),
       selectedProduct: palmRequest.selectedProduct || o.palmSelectedProduct,
       palmStatus: palmRequest.palmStatus || o.palmStatus,
+      labTestMode: measurementValue(palmRequest.labTestMode, o.palmLabTestMode),
       dbhInches: measurementValue(palmRequest.dbhInches, o.palmDbhInches),
       product: palmRequest.product || o.palmProduct,
       licensedApplicator: !!(palmRequest.licensedApplicator ?? o.palmLicensedApplicator),

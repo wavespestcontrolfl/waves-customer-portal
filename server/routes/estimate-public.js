@@ -2574,6 +2574,9 @@ function buildEstimateInvoiceModeDraft({
   // EstimateConverter.frozenMistingInstall, null when none): the invoice-mode draft bills it beside the first application as a
   // MARKED line (misting_installation) so every per-visit divider excludes it. Never on a one-time acceptance.
   mistingInstall = null,
+  // Frozen UF Lethal Bronzing lab test pass-through ({ amount, description } from
+  // EstimateConverter.frozenPalmLabTestFee, null when none): billed beside the first application on recurring invoice-mode drafts.
+  palmLabTest = null,
 } = {}) {
   if (treatAsOneTime) {
     const amount = roundInvoiceAmount(effectiveOneTimeTotal);
@@ -2688,13 +2691,22 @@ function buildEstimateInvoiceModeDraft({
     recurringLineItems.push(...require('../utils/mosquito-misting-system').mistingInstallInvoiceLines(mistingInstall));
   }
 
+  const labTestAmount = palmLabTest && Number(palmLabTest.amount) > 0 ? roundInvoiceAmount(palmLabTest.amount) : 0;
+  if (labTestAmount > 0) {
+    recurringLineItems.push(...require('../services/estimate-converter').palmLabTestInvoiceLines(palmLabTest));
+  }
+
   return {
     invoiceKind: 'recurring_first_visit',
     serviceLabel: svcType,
-    amount: Math.round((amount + setupAmount + installAmount) * 100) / 100,
+    amount: Math.round((amount + setupAmount + installAmount + labTestAmount) * 100) / 100,
     title: installAmount > 0
       ? `${svcType} — first ${visitNoun} + misting system installation`
-      : (setupAmount > 0 ? `${svcType} — first ${visitNoun} + bait station setup` : `${svcType} — first ${visitNoun}`),
+      : setupAmount > 0
+        ? `${svcType} — first ${visitNoun} + bait station setup`
+        : labTestAmount > 0
+          ? `${svcType} — first ${visitNoun} + UF lab test`
+          : `${svcType} — first ${visitNoun}`,
     lineItems: recurringLineItems,
     notes: `Auto-generated from accepted estimate #${estimate.id || 'unknown'} (invoice-mode recurring). Monthly equivalent: $${monthly.toFixed(2)}/mo.`,
   };
@@ -6348,11 +6360,14 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // through the same frozen-lines helper the accept and the prepay quote use.
   const dueTodayOneTimeLines = !locked
     ? require('../services/estimate-converter').frozenPrepayOneTimeLines(estData)
-    : { rodentSetup: 0, mistingInstall: 0, mistingInstallDescription: null, total: 0 };
+    : { rodentSetup: 0, mistingInstall: 0, mistingInstallDescription: null, palmLabTest: 0, palmLabTestDescription: null, total: 0 };
   const rodentSetupDueToday = dueTodayOneTimeLines.rodentSetup;
   const mistingInstallDueToday = dueTodayOneTimeLines.mistingInstall || 0;
   const mistingInstallDueLabel = dueTodayOneTimeLines.mistingInstallDescription || 'Mosquito Misting System Installation';
+  const palmLabTestDueToday = dueTodayOneTimeLines.palmLabTest || 0;
+  const palmLabTestDueLabel = dueTodayOneTimeLines.palmLabTestDescription || 'UF Lethal Bronzing Lab Test';
   const standardSetupDue = Math.round((setupDueToday + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const standardDueWithPalmLab = Math.round((standardSetupDue + palmLabTestDueToday) * 100) / 100;
   const standardBaseSetupLabel = setupDueToday > 0 && rodentSetupDueToday > 0
     ? 'WaveGuard + bait station setup'
     : (rodentSetupDueToday > 0 ? 'bait station setup' : 'WaveGuard setup');
@@ -6378,10 +6393,11 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     && setupDueToday > 0
     && rodentSetupDueToday <= 0
     && !(mistingInstallDueToday > 0)
+    && !(palmLabTestDueToday > 0)
     && !(standardInvoiceFirstApplicationAmount > 0)
     && monthlyTierVisitCountsResolvable(pricingFrequenciesForView);
   const standardInvoiceCopy = buildStandardPayPerApplicationInvoiceCopy({
-    setupAmount: standardSetupDue,
+    setupAmount: standardDueWithPalmLab,
     setupLabel: standardSetupLabel,
     firstApplicationAmount: standardInvoiceFirstApplicationAmount,
     fallbackNoPaymentCopy: pageCopy.noPaymentCopy,
@@ -6398,8 +6414,8 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   );
   const standardInvoiceTotal = Math.max(0, Math.round((standardInvoiceSubtotal - standardFirstVisitDiscountApplied) * 100) / 100);
   const standardFvdAttr = ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : '';
-  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</span>`;
-  const standardSetupNetLabel = standardFirstVisitDiscountApplied > 0 ? fmtMoney(standardInvoiceTotal) : fmtMoney(standardSetupDue);
+  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardDueWithPalmLab || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</span>`;
+  const standardSetupNetLabel = standardFirstVisitDiscountApplied > 0 ? fmtMoney(standardInvoiceTotal) : fmtMoney(standardDueWithPalmLab);
   const standardInvoiceBillingSmallHtml = standardInvoiceCopy.hasSetup && standardInvoiceCopy.hasFirstApplication
     ? (payAfterFirstVisitCopy
       ? `No payment is charged on this page. The setup plus first application, totaling ${standardInvoiceDynamicTotalHtml}, is billed at your first visit.`
@@ -6444,7 +6460,12 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const prepayRefreshRate = annualPrepayWaivesMembership ? 0 : prepayComponents.discountRate;
   // The setup attr is emitted only when a setup is due, so the attribute
   // shape of every non-rodent page stays byte-identical.
-  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${(rodentSetupDueToday + mistingInstallDueToday) > 0 ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"` : ''}${ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : ''}`;
+  const prepaySetupDueAttr = palmLabTestDueToday > 0
+    ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday) + Number(palmLabTestDueToday)) * 100) / 100}"`
+    : ((rodentSetupDueToday + mistingInstallDueToday) > 0
+      ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"`
+      : '');
+  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${prepaySetupDueAttr}${ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : ''}`;
   // Effective rate can drop below 1% when the lawn program minimum (or the
   // non-discountable margin floor) protects most of the base — show one
   // decimal there so the copy never reads "save 0%".
@@ -6467,9 +6488,10 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // total includes it (codex #3591 r9 P1); on a taxable commercial prepay
   // the setup line is taxed with the rest (converter r7), so it joins the
   // subtotal BEFORE tax.
-  const prepayGrossBase = annualPrepayWaivesMembership
+  const prepayGrossBaseWithoutLab = annualPrepayWaivesMembership
     ? Math.round((annualTotal + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100
     : Math.round((Math.max(0, prepayResolved.amount) + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const prepayGrossBase = Math.round((prepayGrossBaseWithoutLab + palmLabTestDueToday) * 100) / 100;
   const prepayFirstVisitDiscountApplied = FirstVisitDiscount.appliedFirstVisitDiscountAmount(
     ssrFirstVisitDiscount,
     prepayGrossBase,
@@ -6551,9 +6573,10 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${membershipSetupWaivedForExistingCustomer && !locked ? `<div class="payment-summary-row discount"><span>WaveGuard Membership Setup</span><strong><s>${fmtMoney(membershipFee)}</s> $0.00</strong></div>` : ''}
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong data-rodent-setup-due="${Number(rodentSetupDueToday)}">${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong data-misting-install-due="${Number(mistingInstallDueToday)}">${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
+          ${palmLabTestDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(palmLabTestDueLabel)}</span><strong data-palm-lab-test-due="${Number(palmLabTestDueToday)}">${fmtMoney(palmLabTestDueToday)}</strong></div>` : ''}
           <div class="payment-summary-row"><span>First service visit</span>${firstServiceVisitTotal != null ? `<strong data-first-visit-total data-first-visit-amount="${Number(firstServiceVisitTotal || 0)}">${fmtMoney(firstServiceVisitTotal)}</strong>` : '<strong>After completion</strong>'}</div>
           ${standardFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)}</span><strong>−${fmtMoney(standardFirstVisitDiscountApplied)}</strong></div>` : ''}
-          ${(standardInvoiceTotal > 0 || standardFirstVisitDiscountApplied > 0) && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
+          ${(standardInvoiceTotal > 0 || standardFirstVisitDiscountApplied > 0) && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardDueWithPalmLab || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
         </div>
         ${standardFirstVisitDiscountApplied > 0 ? `<p class="billing-small">Applies to your first bill only; ongoing visits are at the regular rate.</p>` : ''}
         ${membershipSetupWaivedForExistingCustomer && !locked ? `<p class="billing-small">Setup waived &mdash; you're already a Waves customer.</p>` : ''}
@@ -6575,6 +6598,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${prepayMembershipSummaryHtml}
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong>${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong>${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
+          ${palmLabTestDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(palmLabTestDueLabel)}</span><strong>${fmtMoney(palmLabTestDueToday)}</strong></div>` : ''}
           ${prepayFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)} (Year 1)</span><strong>−${fmtMoney(prepayFirstVisitDiscountApplied)}</strong></div>` : ''}
           <div class="payment-summary-row payment-summary-total"><span>Prepay invoice total</span><strong data-prepay-invoice-total ${prepayRefreshAttrs}>${fmtMoney(prepayInvoiceTotal)}</strong></div>
         </div>
@@ -6694,7 +6718,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     return it.quoteRequired !== true && oneTimeItemAmount(it) > 0;
   });
   const ssrAvgOneTime = ssrMonthlyAverage
-    && ((showMembershipFee && membershipFee > 0 && !membershipSetupWaivedForExistingCustomer) || rodentSetupDueToday > 0 || mistingInstallDueToday > 0 || ssrAvgAdditiveOneTime);
+    && ((showMembershipFee && membershipFee > 0 && !membershipSetupWaivedForExistingCustomer) || rodentSetupDueToday > 0 || mistingInstallDueToday > 0 || palmLabTestDueToday > 0 || ssrAvgAdditiveOneTime);
   const ssrAvgContext = `${monthlyAverageShared.CONTEXT_LINE}${ssrAvgOneTime ? ' One-time charges are not in the average.' : ''}`;
   const ssrAvgSummaryHtml = !ssrMonthlyAverage ? '' : (ssrMonthlyAverage.showPlan ? `
       <div ${ssrAvgAttrs} data-mode-only="recurring" style="margin-top:16px;padding:14px 16px;border:1px solid #D9D3C4;border-radius:12px;background:#F2EEE0;font-size:16px;color:#1B2C5B;max-width:900px">
@@ -13738,6 +13762,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           mistingInstall: treatAsOneTime
             ? null
             : require('../services/estimate-converter').frozenMistingInstall(acceptedEstDataForPricing),
+          palmLabTest: treatAsOneTime
+            ? null
+            : require('../services/estimate-converter').frozenPalmLabTestFee(acceptedEstDataForPricing),
         });
         // Acceptance deposit credits this first invoice through create()'s
         // depositCredit param — create() caps the request against its own
@@ -14315,6 +14342,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // selection schedules no misting plan, so the recurring conversion path is the only one that owes it.
           const acceptedMistingInstall = treatAsOneTime ? null : EstimateConverter.frozenMistingInstall(conversionEstData);
           const acceptedMistingInstallAmount = acceptedMistingInstall ? acceptedMistingInstall.amount : 0;
+          const acceptedPalmLabTest = treatAsOneTime ? null : EstimateConverter.frozenPalmLabTestFee(conversionEstData);
+          const acceptedPalmLabTestAmount = acceptedPalmLabTest ? acceptedPalmLabTest.amount : 0;
           // Pay after the first visit — monthly-tier (setup-only) shape. On the
           // card rail with GATE_PAF_SETUP_FEE live, a pure WaveGuard setup fee
           // (no first-application line, no rodent bait-station setup) is not
@@ -14331,6 +14360,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           let deferSetupFeeStamp = null;
           const deferShapeEligible = !!(shouldCreateStandardDraftInvoice && setupFeeApplies && !includesFirstApplicationLine
             && !(acceptedRodentSetupAmount > 0)
+            && !(acceptedPalmLabTestAmount > 0)
             && !(acceptedMistingInstallAmount > 0)
             && require('../config/feature-gates').pafSetupFeeLive()
             && RecurringCards.payAfterFirstVisitSetupFeeRail(recurringCardPolicy)
@@ -14470,7 +14500,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           if (deferSetupFeeStamp) {
             setupFeeDeferredToFirstVisit = true;
             logger.info(`[estimate-accept] setup fee $${deferSetupFeeStamp.amount.toFixed(2)} for estimate ${estimate.id} stamped on series ${deferSetupFeeStamp.parentId} — billed with the first performed visit, no accept-time invoice`);
-          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0)) {
+          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedPalmLabTestAmount > 0 || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0)) {
             const InvoiceService = require('../services/invoice');
             const lineItems = [];
             // Frozen-disclosure resolver — bill (and narrate) exactly what
@@ -14500,6 +14530,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             }
             if (acceptedMistingInstallAmount > 0) {
               lineItems.push(...require('../utils/mosquito-misting-system').mistingInstallInvoiceLines(acceptedMistingInstall));
+            }
+            if (acceptedPalmLabTestAmount > 0) {
+              lineItems.push(...EstimateConverter.palmLabTestInvoiceLines(acceptedPalmLabTest));
             }
             if (includesFirstApplicationLine) {
               // With a resolvable manual discount, the line grosses up by the
@@ -14544,10 +14577,12 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 lines: applicationLines,
               }, trx));
             }
-            const anySetupLine = setupFeeApplies || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0;
+            const anySetupLine = setupFeeApplies || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0 || acceptedPalmLabTestAmount > 0;
             const setupTitleWord = acceptedMistingInstallAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0)
               ? 'Mosquito Misting System Installation'
-              : (setupFeeApplies ? 'WaveGuard Membership Setup' : 'Bait Station Setup');
+              : acceptedPalmLabTestAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0) && !(acceptedMistingInstallAmount > 0)
+                ? (acceptedPalmLabTest?.description || 'UF Lethal Bronzing Lab Test')
+                : (setupFeeApplies ? 'WaveGuard Membership Setup' : 'Bait Station Setup');
             const invoiceTitle = anySetupLine && includesFirstApplicationLine
               ? `${setupTitleWord} + First Application`
               : (anySetupLine ? setupTitleWord : 'First Service Application');
@@ -14555,6 +14590,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               setupFeeApplies ? `$${acceptSetupFeeAmount.toFixed(2)} setup fee` : null,
               acceptedRodentSetupAmount > 0 ? `$${acceptedRodentSetupAmount.toFixed(2)} bait-station setup` : null,
               acceptedMistingInstallAmount > 0 ? `$${acceptedMistingInstallAmount.toFixed(2)} system installation` : null,
+              acceptedPalmLabTestAmount > 0 ? `$${acceptedPalmLabTestAmount.toFixed(2)} UF lab test` : null,
             ].filter(Boolean);
             const invoiceNotes = anySetupLine && includesFirstApplicationLine
               ? `Auto-generated from accepted estimate #${estimate.id}. Customer selected pay per application — ${setupNotesParts.join(' plus ')} plus first application.`
@@ -25021,7 +25057,7 @@ function servedPriceIsAllListed(pricingBundle = {}) {
   const oneTimeRows = [
     ...read.rows(pricingBundle?.oneTimeBreakdown?.items), ...read.rows(pricingBundle?.oneTimeBreakdown?.quoteRequiredItems),
     ...read.rows(pricingBundle?.quoteRequiredItems), ...read.rows(pricingBundle?.firstVisitFees),
-    ...read.row(pricingBundle?.setupFee), ...read.row(pricingBundle?.rodentBaitSetupFee), ...read.row(pricingBundle?.mistingInstallFee),
+    ...read.row(pricingBundle?.setupFee), ...read.row(pricingBundle?.rodentBaitSetupFee), ...read.row(pricingBundle?.mistingInstallFee), ...read.row(pricingBundle?.palmLabTestFee),
     ...sections.flatMap((section) => [...read.rows(section.oneTimeContribution?.items), ...read.row(section.setupFee)]),
   ];
   return read.allReadable()
@@ -31021,6 +31057,16 @@ async function buildPricingBundleInner(estimate) {
       },
     }
     : {};
+  const palmLabTestFeeField = previewOneTimeLines.palmLabTest > 0
+    ? {
+      palmLabTestFee: {
+        service: 'palm_lethal_bronzing_lab_test',
+        amount: previewOneTimeLines.palmLabTest,
+        label: previewOneTimeLines.palmLabTestDescription || 'UF Lethal Bronzing Lab Test',
+        waivedWithPrepay: false,
+      },
+    }
+    : {};
   const withManualDiscount = (payload = {}) => {
     const manual = normalizeManualDiscountSummary(estData);
     if (!manual) return payload;
@@ -31091,6 +31137,7 @@ async function buildPricingBundleInner(estimate) {
       // bills the install: attach it from the same frozen lines the fresh path uses. No misting: {} (the snapshot is untouched).
       ...mistingInstallFeeField,
       source: snapshotBundle.source || 'send_snapshot',
+      ...palmLabTestFeeField,
       snapshotHit: true,
     })), estimate, estData), treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(snapshotBundle));
   }
@@ -31321,6 +31368,7 @@ async function buildPricingBundleInner(estimate) {
       firstVisitFees,
       ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
       oneTimeBreakdown: storedOneTimeBreakdown,
       ...(serviceCadenceCombos && serviceCadenceCombos.length ? { serviceCadenceCombos } : {}),
       source: 'v1_engine_shape',
@@ -31384,6 +31432,7 @@ async function buildPricingBundleInner(estimate) {
       firstVisitFees: fallbackFirstVisitFees,
       ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
       oneTimeBreakdown: storedOneTimeBreakdown,
       fallback: 'no_engine_inputs',
     }), estimate, estData), treeShrubPalmCountForEstData(estData));
@@ -31589,6 +31638,7 @@ async function buildPricingBundleInner(estimate) {
     firstVisitFees: engineFirstVisitFees,
     ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
     source: 'engine_invocation',
   }), estimate, estData, { anchorEngineResult }), treeShrubPalmCountForEstData(estData, anchorEngineResult));
   setEstimatePricingCache(estimate, payload);
@@ -32519,7 +32569,7 @@ function whatYouPayFirstBillIsPlain({ estimate, estData, pricingBundle, frequenc
   if (rowAmounts.some((entry) => centsOfWyp(entry.amount) !== centsOfWyp(entry.baseAmount))) return false;
   if (services.length > 1 && planCreditFirstVisitSlice(frequency, { preferences: prefs, services })) return false;
   const EstimateConverter = require('../services/estimate-converter');
-  if (EstimateConverter.frozenRodentBaitSetupAmount(estData) > 0 || EstimateConverter.frozenMistingInstall(estData)) return false;
+  if (EstimateConverter.frozenRodentBaitSetupAmount(estData) > 0 || EstimateConverter.frozenMistingInstall(estData) || EstimateConverter.frozenPalmLabTestFee(estData)) return false;
   const fees = Array.isArray(pricingBundle?.firstVisitFees) ? pricingBundle.firstVisitFees : [];
   if (fees.some((fee) => fee?.service !== 'waveguard_setup' && Number(fee?.amount) > 0)) return false;
   // Only the setup row (read through the setup fee path) and, with a one-time option, the ALTERNATE one-time

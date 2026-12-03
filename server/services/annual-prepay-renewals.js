@@ -1364,10 +1364,10 @@ async function seededVisitPriceForTerm(term, conn, coverageVisitCount) {
     setupTotal = legacySetupTotal(lines);
   }
   if (setupTotal > 0 && setupTotal < base) base = Math.round((base - setupTotal) * 100) / 100;
-  // The misting installation (misting PR 2a) is one-time money on the acceptance invoice, not coverage money: subtract the lines that
-  // carry the install marker (a durable identity in line_items, never the description). Subtracted exactly once, independent of the
-  // setup subtraction above.
-  const markedOneTime = mistingInstallLinesTotal(lines);
+  // The misting installation (misting PR 2a) and Lethal Bronzing UF lab test pass-through are one-time money on the
+  // acceptance invoice, not coverage money: subtract the lines that carry those markers (a durable identity in line_items,
+  // never the description). Subtracted exactly once, independent of the setup subtraction above.
+  const markedOneTime = mistingInstallLinesTotal(lines) + palmLabTestLinesTotal(lines);
   if (markedOneTime > 0) base = Math.round((base - markedOneTime) * 100) / 100;
   return perVisitPrice(base, coverageVisitCount);
 }
@@ -1382,6 +1382,12 @@ function parsePrepayInvoiceLines(inv) {
 
 const prepayLineAmount = (li) => (Number(li?.unit_price) || 0) * (Number(li?.quantity) || 1);
 
+const isPalmLabTestLine = (li) => String(li?.kind || '').toLowerCase() === 'palm_lethal_bronzing_lab_test';
+
+const palmLabTestLinesTotal = (lines) => (lines || [])
+  .filter(isPalmLabTestLine)
+  .reduce((sum, li) => sum + Math.max(0, prepayLineAmount(li)), 0);
+
 // The sum of the invoice's coverage-kinded lines (the converter's annual_prepay_coverage line), or null when it has none (a legacy invoice).
 function coverageBasisFromKindedLines(lines) {
   const coverageLines = (lines || []).filter(isAnnualPrepayCoverageLine);
@@ -1393,7 +1399,7 @@ function coverageBasisFromKindedLines(lines) {
 // ("WaveGuard Membership — 12 months prepaid (setup fee waived)" contains the word) and never a marked one-time line.
 function legacySetupTotal(lines) {
   return (lines || [])
-    .filter((li) => !isMistingInstallLine(li) && !looksLikeLegacyCoverageDescription(li) && /\bsetup\b/i.test(String(li?.description || '')))
+    .filter((li) => !isMistingInstallLine(li) && !looksLikeLegacyCoverageDescription(li) && !isPalmLabTestLine(li) && /\bsetup\b/i.test(String(li?.description || '')))
     .reduce((sum, li) => sum + prepayLineAmount(li), 0);
 }
 

@@ -310,7 +310,7 @@ async function loadPublicServicesMenu(conn = db) {
 // HIDE_KEYS by public-quote-menu-tier-c-hide.test.js. Drop entries once the
 // snapshot has shipped without them for a release.
 const FORMERLY_PUBLIC_KEYS = new Set([
-  'pest_general_semiannual', 'palm_injection_semiannual', 'lawn_care_quarterly',
+  'pest_general_semiannual', 'palm_injection_semiannual', 'palm_injection', 'lawn_care_quarterly',
   'german_roach_initial', 'tick_control', 'mud_dauber_removal',
   'termite_bond_10yr', 'termite_bond_5yr', 'termite_bond_1yr', 'termite_monitoring', 'foam_recurring',
   'foam_drill', 'termite_pretreatment', 'termite_spot_treatment',
