@@ -1836,7 +1836,11 @@
       "These cards are the service SOPs. Product quantities come from Inventory service-product usage.",
       "Callback with live activity after the control window: rotate the active ingredient class.",
       "Do not spray repellents on active ant or German roach trails when baiting.",
-      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC), LESCO 90/10 Nonionic Surfactant (or Surf-AC 910), Atticus Antapex WSG (formerly Alpine WSG)."
+      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC), LESCO 90/10 Nonionic Surfactant (or Surf-AC 910), Atticus Antapex WSG (formerly Alpine WSG).",
+      "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai, apply Taurus SC 1 ft up x 1 ft out foundation band with FlowZone backpack, then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between). B&G 1-gal sprayer is for interior crack-and-crevice and mud daubers only; never use Antapex WSG outside except on mud daubers, and never apply granules on a normal recurring stop.",
+      "Access judgment: inside vs outside order follows the customer's preference. If nobody is home, complete the exterior and log it (no automatic return trip). On a locked gate or loose dog, treat accessible areas, note it on the stop, and move on.",
+      "Taurus SC yearly cap: 0.03% (1.6 fl oz per 4-gal FlowZone), max 4 applications per home per calendar year (watch the app counter; after 4, skip Taurus on the band and apply Crosscheck perimeter band only).",
+      "Escalation boundary: hand off Aggressive Colony stinging insects, first rodent visits/inspections, rodent exclusion/sealing, lawn care, tree & shrub, and palm injections to Adam/office. For honey bee wall colonies, do not treat or quote an inspection; tell the office to refer to a bee removal and relocation specialist."
     ],
     "visits": [
       {
@@ -2497,7 +2501,8 @@
       "Demand CS and Cyzmic CS go on shrubs only, never on a lawn (\"DO NOT apply directly to residential lawns and turf\"). Scion, In2Care stations and Tekko Trio are not part of this card.",
       "Visit 1 or heavy pressure: PolyZone up to 1.5 fl oz per 1,000 sq ft (label high rate). Mix by hand; the app shows the standard rate.",
       "Monthly plan: all year; barrier December to February only when adults are present. Seasonal: 9 visits, March to November. Success: fewer bites reported, fewer containers with larvae. No landing counts.",
-      "Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia."
+      "Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia.",
+      "Customer expectations: never claim disease prevention and never promise a fixed 21-day visit schedule (Waves runs 9x seasonal Mar-Nov or 12x monthly; 21 days is only the PolyZone label minimum before re-spraying a callback). On automatic misting systems, customers use the misting system's app (not the Waves app), and cold-weather pause runs automatically below 50 F (do not promise a weather sensor unless installed)."
     ],
     "safety_rules": [
       "No spraying in rain, or when the wind is over 15 mph (PolyZone label). In the wet season, do mosquito stops before about 1 PM.",
@@ -4134,7 +4139,10 @@
       "Compliance-sensitive. The card sets workflow and product; the application follows the label, the graph and state documentation rules.",
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity.",
-      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs)."
+      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
+      "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
+      "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
+      "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day EPA-label rechecks). Liquid trenching is for active subterranean infestations."
     ],
     "safety_rules": [
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
