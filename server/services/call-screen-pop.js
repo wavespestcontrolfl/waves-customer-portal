@@ -28,6 +28,7 @@ const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 
 const ADMIN_ROOM = 'admins:only';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
@@ -37,7 +38,6 @@ const SLOT_LOOKAHEAD_DAYS = 14;
 const MAX_SCREEN_POP_SLOTS = 5;
 const LIVE_VISIT_STATUSES = Object.freeze(['pending', 'confirmed', 'en_route', 'on_site']);
 const OPEN_ESTIMATE_STATUSES = Object.freeze(['draft', 'sent', 'viewed', 'pending']);
-const OPEN_LEAD_STATUSES = Object.freeze(['new', 'contacted', 'quoted', 'follow_up', 'qualified']);
 const TERMINAL_SET = new Set(TERMINAL_CALL_STATUSES);
 
 const parseMeta = (raw) => (raw && typeof raw === 'object' ? raw : (() => { try { return JSON.parse(String(raw || '')) || {}; } catch { return {}; } })());
@@ -107,6 +107,7 @@ async function resolveCallerIdentity(call, conn) {
     const lead = await safeRead('lead', () => conn('leads')
       .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
       .whereNull('leads.deleted_at')
+      .whereNull('leads.converted_at')
       .whereIn('leads.status', OPEN_LEAD_STATUSES)
       .whereRaw("right(regexp_replace(COALESCE(leads.phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10])
       .orderBy('leads.created_at', 'desc')
@@ -166,7 +167,10 @@ function formatEstimateSummary(est) {
 function pickFiveBestSlots(rawSlots) {
   const valid = (Array.isArray(rawSlots) ? rawSlots : []).filter((s) => s && s.date && s.start_time);
   if (!valid.length) return [];
-  // Best 1 slot per date+tech, sorted by lowest detour, pinning soonest open slot in top 5.
+  // Capture true chronological earliest slot BEFORE lowest-detour grouping per date+tech.
+  const soonest = [...valid].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time) || (a.detour_minutes ?? Infinity) - (b.detour_minutes ?? Infinity),
+  )[0];
   const bestByKey = new Map();
   for (const s of valid) {
     const key = `${s.date}:${s.technician?.id || 'any'}`;
@@ -175,13 +179,12 @@ function pickFiveBestSlots(rawSlots) {
     const prevDetour = prev && Number.isFinite(prev.detour_minutes) ? prev.detour_minutes : Infinity;
     if (!prev || curDetour < prevDetour) bestByKey.set(key, s);
   }
-  const candidates = [...bestByKey.values()];
-  const byDrive = [...candidates].sort(
+  const byDrive = [...bestByKey.values()].sort(
     (a, b) => (a.detour_minutes ?? Infinity) - (b.detour_minutes ?? Infinity) || a.date.localeCompare(b.date),
   );
-  const soonest = [...candidates].sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time))[0];
+  const sameSlot = (a, b) => a.date === b.date && a.start_time === b.start_time && (a.technician?.id || null) === (b.technician?.id || null);
   let picked = byDrive.slice(0, MAX_SCREEN_POP_SLOTS);
-  if (soonest && !picked.some((p) => p.date === soonest.date && (p.technician?.id || null) === (soonest.technician?.id || null))) {
+  if (soonest && !picked.some((p) => sameSlot(p, soonest))) {
     picked = [...picked.slice(0, MAX_SCREEN_POP_SLOTS - 1), { ...soonest, soonest_pinned: true }];
   }
   return picked.map((s, idx) => ({
@@ -439,8 +442,8 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
     const state = callStateOf(row, now.getTime());
     const isKnown = Boolean(id.customer || id.lead);
     const meta = parseMeta(row.metadata);
-    const wasAnswered = Boolean(meta.forward_acceptance?.accepted_at || meta.live_transcription?.live_at || Number(row.duration_seconds) > 0 || state === 'live');
-    if (!isKnown && !wasAnswered) continue;
+    const staffAccepted = Boolean(meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at);
+    if (!isKnown && !staffAccepted) continue;
     calls.push({
       ...buildScreenPopEvent(row, id, state === 'live' ? 'answered' : 'ring'),
       state,

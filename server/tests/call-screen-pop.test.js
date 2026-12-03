@@ -161,9 +161,10 @@ describe('GATE_CALL_SCREEN_POP dark-by-default and admin-only isolation', () => 
 });
 
 describe('Priority 1 & Priority 2 pure logic and builder', () => {
-  test('pickFiveBestSlots picks 5 lowest-drive days and pins soonest open date if outside top 5', () => {
+  test('pickFiveBestSlots picks 5 lowest-drive slots and preserves the true earliest morning slot even when a later hour has lower drive', () => {
     const slots = [
-      { date: '2035-01-02', start_time: '16:00', end_time: '17:00', detour_minutes: 28, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-02', start_time: '09:00', end_time: '10:00', detour_minutes: 28, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-02', start_time: '16:00', end_time: '17:00', detour_minutes: 15, technician: { id: 't1', name: 'Adam' } },
       { date: '2035-01-03', start_time: '09:00', end_time: '10:00', detour_minutes: 4, technician: { id: 't1', name: 'Adam' } },
       { date: '2035-01-04', start_time: '10:00', end_time: '11:00', detour_minutes: 6, technician: { id: 't1', name: 'Adam' } },
       { date: '2035-01-05', start_time: '11:00', end_time: '12:00', detour_minutes: 8, technician: { id: 't1', name: 'Adam' } },
@@ -173,7 +174,7 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     const picked = pickFiveBestSlots(slots);
     expect(picked).toHaveLength(5);
     expect(picked[0]).toMatchObject({ date: '2035-01-03', detour_minutes: 4, is_best: true, drive_source: 'estimate' });
-    expect(picked[4]).toMatchObject({ date: '2035-01-02', soonest_pinned: true });
+    expect(picked[4]).toMatchObject({ date: '2035-01-02', window_start: '09:00', soonest_pinned: true });
   });
 
   test('deriveUnansweredTexts stops at the latest outbound reply and redacts access codes', () => {
@@ -241,14 +242,16 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     const fakeDb = jest.fn((table) => {
       if (table === 'call_log') {
         return makeChain([
-          // Long 35-minute live call stays visible
+          // Long 35-minute staff-accepted live call stays visible
           { id: '33333333-3333-4333-8333-333333333333', customer_id: null, from_phone: '+19415550100', status: 'in-progress', created_at: '2035-01-02T14:35:00Z', metadata: { live_transcription: { live_at: '2035-01-02T14:35:10Z' } } },
           // Unanswered unknown ringing call is suppressed (anti-spam)
           { id: '44444444-4444-4444-8444-444444444444', customer_id: null, from_phone: '+19415550199', status: 'ringing', created_at: '2035-01-02T15:09:30Z', metadata: {} },
-          // Ended 6 minutes ago via metadata.ended_at -> kept
-          { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 240, metadata: { ended_at: '2035-01-02T15:04:00Z' } },
+          // AI-agent / voicemail completed unknown call (positive duration, NO staff acceptance) is suppressed
+          { id: '55555555-5555-4555-8555-555555555555', customer_id: null, from_phone: '+19415550188', status: 'completed', created_at: '2035-01-02T15:02:00Z', duration_seconds: 120, metadata: { ended_at: '2035-01-02T15:04:00Z' } },
+          // Staff-accepted call ended 6 minutes ago via metadata.ended_at -> kept
+          { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 240, metadata: { forward_acceptance: { accepted_at: '2035-01-02T15:00:08Z' }, ended_at: '2035-01-02T15:04:00Z' } },
           // Ended 25 minutes ago -> dropped
-          { id: '22222222-2222-4222-8222-222222222222', customer_id: null, from_phone: '+19415550102', status: 'completed', created_at: '2035-01-02T14:42:00Z', duration_seconds: 180, metadata: { ended_at: '2035-01-02T14:45:00Z' } },
+          { id: '22222222-2222-4222-8222-222222222222', customer_id: null, from_phone: '+19415550102', status: 'completed', created_at: '2035-01-02T14:42:00Z', duration_seconds: 180, metadata: { forward_acceptance: { accepted_at: '2035-01-02T14:42:08Z' }, ended_at: '2035-01-02T14:45:00Z' } },
         ]);
       }
       return makeChain([]);
