@@ -882,3 +882,136 @@ describe('getFinancials — the company_financials row in effect on a date', () 
     expect(db.queries[0].wheres).toEqual([]);
   });
 });
+
+describe('scheduled_service_id invoice fallback & customer_plan_rates multi-service isolation', () => {
+  function fakeCostingDb(tables = {}) {
+    const stores = {
+      scheduled_services: [],
+      service_records: [],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [],
+      company_financials: [{ loaded_labor_rate: 35, drive_cost_per_stop: 6, effective_date: '2026-01-01' }],
+      annual_prepay_terms: [],
+      invoices: [],
+      time_entries: [],
+      visit_billing_dispositions: [],
+      expenses: [],
+      ...tables,
+    };
+    const writes = { jobCosts: [] };
+    const db = (table) => {
+      const preds = [];
+      let counting = false;
+      const rows = () => (stores[table] || []).filter((r) => preds.every((p) => p(r)));
+      const chain = {
+        where: (a, op, val) => {
+          if (a && typeof a === 'object') preds.push((r) => Object.entries(a).every(([k, v]) => r[k] === v));
+          else if (op === '<=') preds.push((r) => r[a] <= val);
+          else if (val === undefined && op !== undefined) preds.push((r) => r[a] === op);
+          return chain;
+        },
+        whereIn: (col, list) => { preds.push((r) => Array.isArray(list) && list.includes(r[col])); return chain; },
+        whereNot: () => chain,
+        whereNotIn: (col, list) => { preds.push((r) => !list.includes(r[col])); return chain; },
+        whereNotNull: () => chain,
+        whereNull: (col) => { preds.push((r) => r[col] == null); return chain; },
+        whereBetween: () => chain,
+        orderBy: () => chain,
+        forUpdate: () => chain,
+        limit: () => Promise.resolve(rows()),
+        columnInfo: () => Promise.resolve({
+          revenue: {}, total_job_cost: {}, gross_profit: {}, gross_margin_pct: {},
+          revenue_per_man_hour: {}, labor_hours: {}, material_cost: {},
+        }),
+        select: () => Promise.resolve(rows()),
+        pluck: (col) => Promise.resolve(rows().map((r) => r[col])),
+        count: () => { counting = true; return chain; },
+        first: () => (counting ? Promise.resolve({ c: rows().length }) : Promise.resolve(rows()[0] || null)),
+        insert: (row) => { if (table === 'job_costs') writes.jobCosts.push(row); return Promise.resolve([1]); },
+        update: () => Promise.resolve(1),
+      };
+      return chain;
+    };
+    db.schema = { hasTable: async () => false };
+    db.transaction = async (fn) => fn(db);
+    db.writes = writes;
+    return db;
+  }
+
+  const baseSvc = (patch = {}) => ({
+    id: 'svc-1',
+    customer_id: 'cust-1',
+    service_type: 'Lawn Care',
+    service_key_snapshot: 'lawn_care_6week',
+    recurring_pattern: 'lawn_rounds_9',
+    status: 'completed',
+    scheduled_date: '2026-11-15',
+    estimated_price: null,
+    ...patch,
+  });
+
+  const baseRec = (patch = {}) => ({
+    id: 'rec-1',
+    scheduled_service_id: 'svc-1',
+    revenue: 0,
+    actual_duration_minutes: 25,
+    ...patch,
+  });
+
+  test('falls back to scheduled_service_id invoice when service_record_id is absent or unmatched', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      invoices: [{
+        id: 'inv-svc',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [{ description: 'Lawn Care Treatment', amount: 145 }],
+      }],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(145);
+  });
+
+  test('uses per-service customer_plan_rates per-visit share instead of leaking bundled customers.monthly_rate', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(111.99);
+  });
+
+  test('suppresses customers.monthly_rate fallback when account holds other-family customer_plan_rates without the visit family', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 101.67 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(0);
+  });
+
+  test('keepRecordedRevenue never falls back to today’s customer_plan_rates when recorded revenue is $0', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec({ revenue: 0 })],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { keepRecordedRevenue: true });
+    expect(res.revenue).toBe(0);
+  });
+});

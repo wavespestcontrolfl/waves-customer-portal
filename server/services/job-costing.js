@@ -545,7 +545,10 @@ function deriveRevenueFromOwnSources({
 
   if (ownRevenue.invoiceTotal != null) return ownRevenue.invoiceTotal;
   if (isStampedZeroVisit(svc)) return 0;
-  return (keepRecordedRevenue ? null : positiveMoney(customer?.monthly_rate)) ?? 0;
+  if (keepRecordedRevenue) return 0;
+  if (ownRevenue.planVisitRevenue != null) return ownRevenue.planVisitRevenue;
+  if (ownRevenue.suppressAggregateMonthlyFallback) return 0;
+  return positiveMoney(customer?.monthly_rate) ?? 0;
 }
 
 // The visit's share of its paid annual-prepay term. "Paid" is the canonical paid-coverage query
@@ -612,9 +615,103 @@ function invoiceServiceRevenue(invoice) {
 // The newest non-void invoice written for this visit's service record: its service money (null = none). A
 // prepay invoice bills the whole term, not this visit (its share comes from loadPrepayVisitShare), so it is
 // skipped whether the invoice names the term (annual_prepay_term_id) or only the term names the invoice
+const COSTING_FAMILY_PATTERNS = [
+  ['lawn_care', /\blawn\b|\bturf\b/],
+  ['tree_shrub', /tree[\s_&-]*shrub|\bpalm\b|\bornamental/],
+  ['pest_control', /\bpest\b|\broach\b|\bant\b|\bspiders?\b|\bflea\b|\btick\b|\bbed[\s_]*bug\b|\bwasp|\bbee\b/],
+  ['mosquito', /\bmosquito/],
+  ['termite_bait', /\btermite\b|\bwdo\b|\bfoam\b/],
+  ['rodent_bait', /\brodent\b|\brat\b|\bmouse\b|\bexclusion\b/],
+];
+
+function serviceFamilyForCosting(svc) {
+  const pattern = String(svc?.recurring_pattern || '').trim();
+  const key = String(svc?.service_key || svc?.service_key_snapshot || '').toLowerCase();
+  const cat = String(svc?.category || '').toLowerCase();
+  const label = String(svc?.service_type || '').toLowerCase();
+  const hay = `${key} ${cat} ${label}`.replace(/_/g, ' ');
+  if (!pattern && /\bone[\s_-]*time\b|\bsingle\b|\bknockdown\b|\bfire[\s_]*ant\b/.test(hay)) return null;
+  for (const [family, re] of COSTING_FAMILY_PATTERNS) {
+    if (re.test(hay)) return family;
+  }
+  return null;
+}
+
+const PATTERN_VISITS_PER_YEAR = {
+  monthly: 12,
+  every_6_weeks: 9,
+  lawn_rounds_9: 9,
+  bimonthly: 6,
+  bi_monthly: 6,
+  quarterly: 4,
+  semiannual: 2,
+  annual: 1,
+};
+
+const KEY_VISITS_PER_YEAR = {
+  lawn_care_monthly: 12,
+  lawn_care_6week: 9,
+  lawn_care_recurring: 6,
+  lawn_care_quarterly: 4,
+  tree_shrub_6week: 9,
+  tree_shrub_program: 6,
+  tree_shrub_quarterly: 4,
+  pest_general_monthly: 12,
+  pest_general_bimonthly: 6,
+  pest_general_quarterly: 4,
+  pest_general_semiannual: 2,
+  mosquito_monthly: 12,
+  mosquito_seasonal: 9,
+  rodent_monitoring: 12,
+  rodent_bait_quarterly: 4,
+};
+
+function visitsPerYearForCosting(svc) {
+  const pattern = String(svc?.recurring_pattern || '').trim().toLowerCase();
+  if (PATTERN_VISITS_PER_YEAR[pattern]) return PATTERN_VISITS_PER_YEAR[pattern];
+  const intervalDays = Number(svc?.recurring_interval_days);
+  if (pattern === 'custom' && Number.isFinite(intervalDays) && intervalDays > 0) {
+    return Math.max(1, Math.round(365 / intervalDays));
+  }
+  const key = String(svc?.service_key || svc?.service_key_snapshot || '').trim().toLowerCase();
+  return KEY_VISITS_PER_YEAR[key] || 12;
+}
+
+async function loadPlanVisitRevenue(db, svc) {
+  if (!svc?.customer_id) return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+  try {
+    const rows = await db('customer_plan_rates')
+      .where({ customer_id: svc.customer_id })
+      .select('family_key', 'monthly_rate');
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+    }
+    const familyKey = serviceFamilyForCosting(svc);
+    const match = familyKey ? rows.find((r) => r.family_key === familyKey) : null;
+    const rate = match ? positiveMoney(match.monthly_rate) : null;
+    if (rate != null) {
+      return {
+        planVisitRevenue: round2((rate * 12) / visitsPerYearForCosting(svc)),
+        suppressAggregateMonthlyFallback: false,
+      };
+    }
+    // Never let another service family's rate or a bundled customers.monthly_rate bleed into an unmatched visit.
+    const hasOtherFamily = rows.length > 1
+      || rows.some((r) => r.family_key && r.family_key !== 'unattributed' && r.family_key !== familyKey);
+    return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
+  } catch (err) {
+    logger.debug(`[job-costing] plan rate lookup skipped: ${err.message}`);
+    return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+  }
+}
+
+// The visit's linked non-prepay invoice total (null = none; $0 = real zero-revenue invoice).
+// Covers service_record_id first, then falls back to scheduled_service_id when an invoice was
+// linked to the appointment without a service_record_id. Annual-prepay invoices are excluded both
+// by invoices.annual_prepay_term_id and by any annual_prepay_terms row pointing at the invoice
 // (prepay_invoice_id, the legacy shape 20260808040000_backfill_self_referential_prepay_credits.js documents).
 async function loadLinkedInvoiceTotal(db, svc, record) {
-  if (!record?.id) return null;
+  if (!record?.id && !svc?.id) return null;
   try {
     const termInvoiceIds = (await db('annual_prepay_terms')
       .where({ customer_id: svc.customer_id })
@@ -622,13 +719,15 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
       .select('prepay_invoice_id'))
       .map((term) => term.prepay_invoice_id)
       .filter(Boolean);
-    const invoice = await db('invoices')
-      .where({ service_record_id: record.id })
+    const findByLink = (filter) => db('invoices')
+      .where(filter)
       .whereNotIn('status', INVOICE_NO_REVENUE_STATUSES)
       .whereNull('annual_prepay_term_id')
       .whereNotIn('id', termInvoiceIds)
       .orderBy('created_at', 'desc')
       .first('line_items', 'subtotal', 'discount_amount');
+    let invoice = record?.id ? await findByLink({ service_record_id: record.id }) : null;
+    if (!invoice && svc?.id) invoice = await findByLink({ scheduled_service_id: svc.id });
     return invoice ? invoiceServiceRevenue(invoice) : null;
   } catch (err) {
     logger.debug(`[job-costing] linked invoice error: ${err.message}`);
@@ -644,7 +743,11 @@ async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue = fa
   const recordedWins = Number(record?.revenue) > 0 && (keepRecordedRevenue || !recomputeRevenue);
   const readInvoice = !(prepayShare > 0) && !recordedWins && !(Number(svc.estimated_price) > 0);
   const invoiceTotal = readInvoice ? await loadLinkedInvoiceTotal(db, svc, record) : null;
-  return { prepayShare, invoiceTotal };
+  const readPlanRate = !keepRecordedRevenue && readInvoice && invoiceTotal == null && !isStampedZeroVisit(svc);
+  const { planVisitRevenue, suppressAggregateMonthlyFallback } = readPlanRate
+    ? await loadPlanVisitRevenue(db, svc)
+    : { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+  return { prepayShare, invoiceTotal, planVisitRevenue, suppressAggregateMonthlyFallback };
 }
 
 /**

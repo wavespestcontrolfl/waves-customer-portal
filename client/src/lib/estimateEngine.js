@@ -425,6 +425,8 @@ const LAWN_PRICING_V2 = {
   // designed disable value; every reader below guards on > 0. Server is
   // authoritative on save.
   programMinimumMonthly: 0,
+  // Mirrors server constants.LAWN_PRICING_V2.minimumPerVisitAfterDiscount.
+  minimumPerVisitAfterDiscount: 55,
   // Mirrors server constants.LAWN_PRICING_V2.useLawnCostFloor (cost-floor
   // enforcement arm switch, in-code false). A live DB re-arm reaches this
   // fallback engine via applyServerLawnPricingConfig, so the preview's
@@ -481,9 +483,35 @@ let lawnStandardHidden = true;
 // would preview/save below-minimum rows the public route then refuses to
 // accept (codex P1 on #2827). EstimatePage fetches the row on mount and
 // applies it here; on any fetch failure the disarmed default (0) stands.
+function lawnMinVisitAnnualFor(rowOrVisits) {
+  const perVisit = Number(LAWN_PRICING_V2.minimumPerVisitAfterDiscount);
+  const v = Number(rowOrVisits && typeof rowOrVisits === 'object' ? rowOrVisits.v : rowOrVisits);
+  return Number.isFinite(perVisit) && perVisit > 0 && Number.isFinite(v) && v > 0
+    ? Math.round(perVisit * v * 100) / 100
+    : 0;
+}
+
+function applyLawnListNetMinimum(row) {
+  const minAnnual = lawnMinVisitAnnualFor(row.f.v);
+  if (row.ann > 0 && minAnnual > row.ann) {
+    row.ann = minAnnual;
+    row.minimumAfterDiscountApplied = true;
+    row.minimumAfterDiscountPerVisit = Number(LAWN_PRICING_V2.minimumPerVisitAfterDiscount);
+  }
+}
+
 export function applyServerLawnPricingConfig(config) {
   const n = Number(config?.programMinimumMonthly);
   LAWN_PRICING_V2.programMinimumMonthly = Number.isFinite(n) && n > 0 ? n : 0;
+  const rawMinPerVisit = config?.minimumPerVisitAfterDiscount;
+  const minPerVisit = Number(rawMinPerVisit);
+  LAWN_PRICING_V2.minimumPerVisitAfterDiscount = rawMinPerVisit != null
+    && rawMinPerVisit !== ''
+    && typeof rawMinPerVisit !== 'boolean'
+    && Number.isFinite(minPerVisit)
+    && minPerVisit >= 0
+    ? minPerVisit
+    : 55;
   // Cost-floor enforcement arm switch rides the same row — absent/non-true
   // resolves to the disarmed default, exactly like db-bridge on the server.
   LAWN_PRICING_V2.useLawnCostFloor = config?.useLawnCostFloor === true;
@@ -2855,12 +2883,15 @@ export function calculateEstimate(inputs) {
       if (byFreq[6] && byFreq[9]) liftLeg(byFreq[6], byFreq[9].ann / LAWN_ENH_MONTHLY_CAP_RATIO);
       if (byFreq[6] && byFreq[12]) liftLeg(byFreq[6], byFreq[12].ann / LAWN_PREM_MONTHLY_CAP_RATIO);
     }
-    lawnCalcs.forEach(({ f, marketPrice, floorPrice, marketAnnual, floorApplied, programMinimumApplied, ann, cadenceLadderLiftApplied }) => {
+    lawnCalcs.forEach(applyLawnListNetMinimum);
+    lawnCalcs.forEach(({ f, marketPrice, floorPrice, marketAnnual, floorApplied, programMinimumApplied, ann, cadenceLadderLiftApplied, minimumAfterDiscountApplied, minimumAfterDiscountPerVisit }) => {
       const mo = Math.round(ann / 12 * 100) / 100;
       const pa = Math.round(ann / f.v * 100) / 100;
       const rec = f.v === selectedFreq, dim = !rec;
       R.lawn.push({
         cadenceLadderLiftApplied: cadenceLadderLiftApplied || undefined,
+        minimumAfterDiscountApplied,
+        minimumAfterDiscountPerVisit,
         pa,
         v: f.v,
         ann,
@@ -4100,7 +4131,8 @@ export function calculateEstimate(inputs) {
     && Number.isFinite(Number(selectedRecurringLawn?.costFloorAnnual))
     ? Math.round(Number(selectedRecurringLawn.costFloorAnnual) * 100) / 100
     : 0;
-  const lawnFloorAnnualGuard = Math.max(lawnProgramMinAnnualGuard, lawnCostFloorAnnualGuard);
+  const lawnPerVisitMinAnnualGuard = lawnMinVisitAnnualFor(selectedRecurringLawn);
+  const lawnFloorAnnualGuard = Math.max(lawnProgramMinAnnualGuard, lawnCostFloorAnnualGuard, lawnPerVisitMinAnnualGuard);
   let lawnFloorProtectedAfterWg = 0;
   if (lawnFloorAnnualGuard > 0) {
     let wgGiveBack = 0;

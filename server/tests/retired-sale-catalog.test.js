@@ -14,12 +14,16 @@ const {
 } = require('../services/pricing-engine/retired-sale-catalog');
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
-  test('contains exactly tree_shrub_quarterly today', () => {
-    expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual(['tree_shrub_quarterly']);
+  test('contains tree_shrub_quarterly, lawn_care_quarterly, and lawn_care_recurring', () => {
+    expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual([
+      'tree_shrub_quarterly',
+      'lawn_care_quarterly',
+      'lawn_care_recurring',
+    ]);
   });
 
   test('does not contain FORMERLY_PUBLIC_KEYS members that are still fully sold (codex P1 round 2)', () => {
-    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_trapping_exclusion', 'lawn_care_recurring']) {
+    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_trapping_exclusion']) {
       expect(RETIRED_SALE_SERVICE_KEYS.has(key)).toBe(false);
     }
   });
@@ -98,21 +102,47 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
   });
 
   test('a current-cadence label or another family is not the retired row', () => {
-    for (const label of ['Bi-Monthly Trees & Shrubs', 'Every 6 Weeks Tree & Shrub Care', 'Quarterly Pest Control', 'Trees & Shrubs']) {
+    for (const label of [
+      'Bi-Monthly Trees & Shrubs',
+      'Every 6 Weeks Tree & Shrub Care',
+      'Quarterly Pest Control',
+      'Trees & Shrubs',
+      'Enhanced Lawn Care (9x)',
+      'Every 6 Weeks Lawn Care',
+      'Premium Lawn Care (12x)',
+      'One-Time Lawn Treatment',
+    ]) {
       expect(retiredSaleKeyForLabel(label)).toBeNull();
+    }
+  });
+
+  test('retired 4x and 6x lawn labels resolve cleanly to lawn_care_quarterly and lawn_care_recurring', () => {
+    for (const label of ['Quarterly Lawn Care Service', '4x Lawn Care', 'Lawn Care every 90 days']) {
+      expect(retiredSaleKeyForLabel(label)).toBe('lawn_care_quarterly');
+      expect(labelMayNameRetiredSale(label)).toBe(true);
+    }
+    for (const label of ['Bi-Monthly Lawn Care Service', 'Lawn Care (6x)', 'Lawn Care every 60 days']) {
+      expect(retiredSaleKeyForLabel(label)).toBe('lawn_care_recurring');
+      expect(labelMayNameRetiredSale(label)).toBe(true);
     }
   });
 });
 
 describe('client mirror of the label matcher (codex r30)', () => {
-  test('client/src/constants/retiredSaleLabels.js carries the same three regexes', () => {
+  test('client/src/constants/retiredSaleLabels.js carries the same five regexes', () => {
     const fs = require('fs');
     const path = require('path');
     const read = (file) => fs.readFileSync(path.join(__dirname, '..', '..', file), 'utf8');
     const literal = (source, name) => source.match(new RegExp(`const ${name} = (/.*/i);`))?.[1];
     const server = read('server/services/pricing-engine/retired-sale-catalog.js');
     const client = read('client/src/constants/retiredSaleLabels.js');
-    for (const name of ['TREE_SHRUB_LABEL_RE', 'QUARTERLY_CADENCE_RE', 'LIGHT_TIER_RE']) {
+    for (const name of [
+      'TREE_SHRUB_LABEL_RE',
+      'QUARTERLY_CADENCE_RE',
+      'LIGHT_TIER_RE',
+      'LAWN_CARE_LABEL_RE',
+      'BIMONTHLY_CADENCE_RE',
+    ]) {
       expect(literal(server, name)).toBeTruthy();
       expect(literal(client, name)).toBe(literal(server, name));
     }

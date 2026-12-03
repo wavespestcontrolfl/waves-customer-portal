@@ -58,7 +58,7 @@
 
 const { TREE_SHRUB } = require('./constants');
 
-const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly']);
+const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'lawn_care_recurring']);
 
 // 'premium' (12x T&S) was fully removed from TREE_SHRUB.tiers well before
 // the 2026-09-24 Light retirement — it never carried (and can never carry)
@@ -121,8 +121,12 @@ const QUARTERLY_CADENCE_RE = /\bquarterly\b|\b(?:4|four)[\s-]*(?:x|visits?|appli
 // The retired tier's own name: the catalog row is short-named
 // "Tree & Shrub (Light)" (20260718300000_tree_shrub_quarterly_catalog.js).
 const LIGHT_TIER_RE = /\blight\b/i;
+const LAWN_CARE_LABEL_RE = /\blawn(?:\s*(?:care|treatment|program|service|spray))?\b|\bturf\b/i;
+const BIMONTHLY_CADENCE_RE = /\bbi[-\s]?monthly\b|\b(?:6|six)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:2|two)\s+months?\b|\bevery\s+(?:5[5-9]|6[0-5])\s+days?\b/i;
 const RETIRED_SALE_LABEL_MATCHERS = {
   tree_shrub_quarterly: (text) => TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)),
+  lawn_care_quarterly: (text) => LAWN_CARE_LABEL_RE.test(text) && QUARTERLY_CADENCE_RE.test(text),
+  lawn_care_recurring: (text) => LAWN_CARE_LABEL_RE.test(text) && BIMONTHLY_CADENCE_RE.test(text),
 };
 
 function retiredSaleKeyForLabel(text) {

@@ -243,7 +243,11 @@ describe('catalog tools', () => {
     expect(toolResult(body).services).toHaveLength(1);
     const b = builders.find((x) => x.table === 'services');
     expect(b.whereNotIn).toHaveBeenCalledWith('service_key', expect.arrayContaining(['tree_shrub_quarterly']));
-    expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual(['tree_shrub_quarterly']);
+    expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual([
+      'tree_shrub_quarterly',
+      'lawn_care_quarterly',
+      'lawn_care_recurring',
+    ]);
   });
 
   test('get_service short-circuits a RETIRED_SALE_SERVICE_KEYS key to not-found without querying the DB', async () => {
