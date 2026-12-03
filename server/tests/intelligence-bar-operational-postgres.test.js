@@ -177,6 +177,27 @@ postgres('Intelligence Bar operational flows on PostgreSQL', () => {
     const callFallback = await executeCommsTool('get_call_log', { customer_id: ids.customer, search: 'the and is', days_back: 7 });
     expect(callFallback.search_mode).toBe('substring');
     expect(callFallback.calls.map(c => c.id)).toEqual([callStopword]);
+
+    // Hidden admin SMS with "lantern" must not suppress substring fallback for a visible customer SMS with "lanternfly".
+    const adminSms = randomUUID();
+    const customerLanternfly = randomUUID();
+    await mockDb('sms_log').insert([
+      {
+        id: adminSms, customer_id: ids.customer, direction: 'outbound', message_type: 'manual',
+        from_phone: '+19415993489', to_phone: '+15555550102',
+        message_body: 'Internal test about lantern',
+        created_at: now,
+      },
+      {
+        id: customerLanternfly, customer_id: ids.customer, direction: 'inbound', message_type: 'manual',
+        from_phone: '+15555550101', to_phone: '+15555550102',
+        message_body: 'Check the lanternfly trap near the patio.',
+        created_at: now,
+      },
+    ]);
+    const lanternSearch = await executeCommsTool('search_messages', { customer_id: ids.customer, search: 'lantern', days_back: 7 });
+    expect(lanternSearch.search_mode).toBe('substring');
+    expect(lanternSearch.messages.map(m => m.id)).toEqual([customerLanternfly]);
   });
 
   test('auto-dispatch rejects a destination changed after scoring', async () => {

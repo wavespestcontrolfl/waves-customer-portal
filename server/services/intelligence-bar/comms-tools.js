@@ -43,11 +43,29 @@ const ADMIN_PHONES = new Set([
   `+1${ADMIN_PHONE_RAW}`, `1${ADMIN_PHONE_RAW}`, ADMIN_PHONE_RAW,
   process.env.ADAM_PHONE,
 ].filter(Boolean));
+const ADMIN_PHONE_LIST = [...ADMIN_PHONES];
+const ADMIN_PHONE_DIGITS = [...new Set(
+  ADMIN_PHONE_LIST.map((p) => String(p).replace(/\D/g, '').slice(-10)).filter((d) => d.length === 10),
+)];
 
 function isAdminPhone(phone) {
   if (!phone) return false;
   const digits = phone.replace(/\D/g, '').slice(-10);
-  return ADMIN_PHONES.has(phone) || digits === ADMIN_PHONE_RAW;
+  return ADMIN_PHONES.has(phone) || digits === ADMIN_PHONE_RAW || (digits.length === 10 && ADMIN_PHONE_DIGITS.includes(digits));
+}
+
+function excludeAdminSmsSql(query) {
+  return query.whereRaw(
+    "NOT (COALESCE(sms_log.from_phone, '') = ANY(?::text[]) OR COALESCE(sms_log.to_phone, '') = ANY(?::text[]) OR RIGHT(REGEXP_REPLACE(COALESCE(sms_log.from_phone, ''), '[^0-9]', '', 'g'), 10) = ANY(?::text[]) OR RIGHT(REGEXP_REPLACE(COALESCE(sms_log.to_phone, ''), '[^0-9]', '', 'g'), 10) = ANY(?::text[]))",
+    [ADMIN_PHONE_LIST, ADMIN_PHONE_LIST, ADMIN_PHONE_DIGITS, ADMIN_PHONE_DIGITS],
+  );
+}
+
+function excludeInternalAdminCallsSql(query) {
+  return query.whereRaw(
+    "NOT ((COALESCE(call_log.from_phone, '') = ANY(?::text[]) OR RIGHT(REGEXP_REPLACE(COALESCE(call_log.from_phone, ''), '[^0-9]', '', 'g'), 10) = ANY(?::text[])) AND (COALESCE(call_log.to_phone, '') = ANY(?::text[]) OR RIGHT(REGEXP_REPLACE(COALESCE(call_log.to_phone, ''), '[^0-9]', '', 'g'), 10) = ANY(?::text[])))",
+    [ADMIN_PHONE_LIST, ADMIN_PHONE_DIGITS, ADMIN_PHONE_LIST, ADMIN_PHONE_DIGITS],
+  );
 }
 
 const COMMS_TOOLS = [
@@ -99,7 +117,7 @@ Use for: "find messages about rescheduling", "who texted us about lawn care?", "
       type: 'object',
       properties: {
         offset: { type: 'integer', minimum: 0, description: 'Continue from next_offset' },
-        search: { type: 'string', description: 'Full-text search in message body (word stems, phrases in quotes, -exclusions)' },
+        search: { type: 'string', maxLength: 200, description: 'Full-text search in message body (word stems, phrases in quotes, -exclusions; max 200 chars)' },
         customer_name: { type: 'string' },
         phone: { type: 'string' },
         customer_id: { type: 'string', format: 'uuid' },
@@ -137,7 +155,7 @@ customer_id and customer_name only find calls linked to that customer. A caller 
         has_recording: { type: 'boolean', description: 'Only calls with recordings' },
         has_transcript: { type: 'boolean', description: 'Only calls with transcripts' },
         customer_name: { type: 'string' },
-        search: { type: 'string', description: 'Full-text search in the transcript (word stems, phrases in quotes, -exclusions), at least 3 characters. Finds calls not linked to any customer.' },
+        search: { type: 'string', maxLength: 200, description: 'Full-text search in the transcript (word stems, phrases in quotes, -exclusions), 3-200 characters. Finds calls not linked to any customer.' },
         phone: { type: 'string', description: 'Caller or called number; matches the last 10 digits of from or to' },
         days_back: { type: 'number', description: 'Default 7' },
         limit: { type: 'number' },
@@ -1097,6 +1115,10 @@ function applySmsSearchFilters(query, { customerId, digits, atPhone, direction, 
 
 async function searchMessages(input) {
   const { search, customer_name, phone: requestedPhone, direction, message_type, days_back = 7, limit: rawLimit } = input;
+  const searchTerm = typeof search === 'string' ? search.trim() : '';
+  if (searchTerm.length > MAX_COMMS_SEARCH_CHARS) {
+    return { error: `search must be ${MAX_COMMS_SEARCH_CHARS} characters or fewer.` };
+  }
   let phone = requestedPhone;
   if (input.customer_id) {
     const customer = await db('customers').where('id', input.customer_id).whereNull('deleted_at').first('phone');
@@ -1109,17 +1131,17 @@ async function searchMessages(input) {
   const limit = Math.min(rawLimit || 20, 100);
   const offset = Math.max(0, Math.trunc(input.offset || 0));
   const since = new Date(Date.now() - days_back * 86400000).toISOString();
-  const searchTerm = typeof search === 'string' ? search.trim().slice(0, MAX_COMMS_SEARCH_CHARS) : '';
 
   const digits = String(phone || '').replace(/\D/g, '').slice(-10);
   const atPhone = scope => scope.whereRaw("RIGHT(REPLACE(sms_log.from_phone, '+', ''), 10) = ?", [digits])
     .orWhereRaw("RIGHT(REPLACE(sms_log.to_phone, '+', ''), 10) = ?", [digits]);
 
-  // Unresolved review-ask reservations excluded BEFORE the limit (Codex
-  // #4331 P2): a still in-flight placeholder must not surface here as a
-  // real sent message — a resolved row still shows.
+  // Unresolved review-ask reservations and hidden admin-phone traffic are
+  // excluded in SQL BEFORE ranking, pagination, and FTS-vs-substring fallback.
   const buildBaseQuery = () => applySmsSearchFilters(
-    excludeRecruitingSmsLog(excludeUnresolvedSendReservations(db('sms_log'), 'sms_log', { keepNeverSent: true }))
+    excludeAdminSmsSql(
+      excludeRecruitingSmsLog(excludeUnresolvedSendReservations(db('sms_log'), 'sms_log', { keepNeverSent: true })),
+    )
       .where('sms_log.created_at', '>=', since)
       .leftJoin('customers', 'sms_log.customer_id', 'customers.id')
       .select(
@@ -1315,8 +1337,11 @@ async function getCallLog(input) {
   const { direction, has_recording, has_transcript, customer_name, days_back = 7, limit: rawLimit } = input;
   let searchTerm = null;
   if (input.search !== undefined) {
-    searchTerm = String(input.search || '').trim().slice(0, MAX_COMMS_SEARCH_CHARS);
+    searchTerm = String(input.search || '').trim();
     if (searchTerm.length < 3) return { error: 'search needs at least 3 characters.' };
+    if (searchTerm.length > MAX_COMMS_SEARCH_CHARS) {
+      return { error: `search must be ${MAX_COMMS_SEARCH_CHARS} characters or fewer.` };
+    }
   }
   let phoneDigits = null;
   if (input.phone !== undefined) {
@@ -1329,7 +1354,7 @@ async function getCallLog(input) {
   const since = new Date(Date.now() - days_back * 86400000).toISOString();
 
   const buildBaseQuery = () => applyCallLogFilters(
-    db('call_log')
+    excludeInternalAdminCallsSql(db('call_log'))
       .modify(qb => input.call_id ? qb.where('call_log.id', input.call_id) : qb.where('call_log.created_at', '>=', since))
       .modify((qb) => require('../voice-agent/relay-protocol').whereNotSandboxCall(qb, 'call_log.source')) // bake-off calls are not customer calls
       .leftJoin('customers', 'call_log.customer_id', 'customers.id')

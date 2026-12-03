@@ -375,9 +375,20 @@ describe('call log finds calls not linked to a customer', () => {
     expect(query.bindings.filter((value) => value === '5555550101')).toHaveLength(2);
   });
 
-  test('short search and incomplete phone are refused before any query', async () => {
+  test('short search, oversized search, and incomplete phone are refused before any query', async () => {
     expect((await executeCommsTool('get_call_log', { search: 'ab' })).error).toMatch(/3 characters/);
+    expect((await executeCommsTool('get_call_log', { search: 'x'.repeat(201) })).error).toMatch(/200 characters/);
+    expect((await executeCommsTool('search_messages', { search: 'x'.repeat(201) })).error).toMatch(/200 characters/);
     expect((await executeCommsTool('get_call_log', { phone: '555-0101' })).error).toMatch(/10-digit/);
     expect(db.__queries).toHaveLength(0);
+  });
+
+  test('admin phones are excluded in SQL before ranking, pagination, and FTS fallback', async () => {
+    db.__rows = () => [];
+    await executeCommsTool('search_messages', { search: 'gate', days_back: 7 });
+    expect(db.__queries[0].sql).toMatch(/NOT \(COALESCE\(sms_log\.from_phone/);
+    db.__queries = [];
+    await executeCommsTool('get_call_log', { search: 'gate', days_back: 7 });
+    expect(db.__queries[0].sql).toMatch(/NOT \(\(COALESCE\(call_log\.from_phone/);
   });
 });
