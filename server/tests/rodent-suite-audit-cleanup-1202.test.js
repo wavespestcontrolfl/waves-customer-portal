@@ -13,6 +13,7 @@ const path = require('path');
 
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+const { normalizeOneTimeBreakdown } = require('../routes/estimate-public');
 const { priceRodentExclusionV2, priceExclusion, priceRodentInspection } = require('../services/pricing-engine/service-pricing');
 const replay = require('../services/estimate-floor-signal-replay');
 const { CLIENT_IDENTITY_FIELDS, sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
@@ -163,6 +164,28 @@ describe('Rodent full-suite audit cleanup (Dec 2 2026)', () => {
     const mapped = mapV1ToLegacyShape(memberEst);
     expect(mapped.oneTime.specItems.find((i) => i.service === 'rodent_inspection')).toMatchObject({ price: 0, waived: true });
     expect(mapped.oneTime.total).toBe(0);
+
+    // Public estimate normalization must retain the waived $0 member assessment so customers see it and its scope
+    const publicFromMapped = normalizeOneTimeBreakdown({ result: mapped });
+    expect(publicFromMapped.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        service: 'rodent_inspection',
+        amount: 0,
+        kind: 'included',
+        waived: true,
+        detail: expect.stringContaining('FREE Rodent Assessment'),
+      }),
+    ]));
+    const publicFromEngine = normalizeOneTimeBreakdown({ engineResult: memberEst });
+    expect(publicFromEngine.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        service: 'rodent_inspection',
+        label: 'Rodent Inspection',
+        amount: 0,
+        kind: 'included',
+        waived: true,
+      }),
+    ]));
 
     // Bundled WaveGuard Pest + standalone small Exclusion (<$995) waives $75 inspect fee
     const bundledMemberExcl = generateEstimate(baseHome({
