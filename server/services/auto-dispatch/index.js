@@ -1380,10 +1380,11 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
-  const pairOk = twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const pairKept = Boolean(noChange && (noChange.reason_code === 'CO_VISIT_PAIR_KEPT' || noChange.reason_code === 'NEARBY_MULTI_PROPERTY_PAIR_KEPT'));
+  const pairOk = !pairKept && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
-  const swapOk = twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
-  const repackOk = fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
+  const swapOk = !pairKept && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  const repackOk = !pairKept && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
   if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
   if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
   if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });

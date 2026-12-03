@@ -22,6 +22,7 @@ const {
   assertDoesNotBreakSourceCoVisit,
 } = require('../services/auto-dispatch/apply');
 const { _internals: { minutesRuleNote, noMoveReason } } = require('../services/auto-dispatch');
+const fullDayRepack = require('../services/auto-dispatch/full-day-repack');
 
 const {
   NEARBY_MULTI_PROPERTY_MAX_MILES,
@@ -135,6 +136,20 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
       { ...SERVICE_HOME_A, property_id: null, service_address_line1: null },
       'tech-adam',
       { ...PARTNER_HOME_B, property_id: null, service_address_line1: null },
+    )).toBe(false);
+
+    // When property_id is missing on either side and one visit lacks a stamped service address,
+    // never substitute customer_address_line1 to make two visits at the same secondary home look distinct
+    expect(isNearbyMultiPropertyPartner(
+      {
+        ...PARTNER_HOME_B,
+        id: 'svc-sec-unstamped',
+        property_id: null,
+        service_address_line1: null,
+        customer_address_line1: '100 Oak Lane',
+      },
+      'tech-adam',
+      { ...PARTNER_HOME_B, property_id: null },
     )).toBe(false);
 
     // Different address strings without property_id DO qualify
@@ -702,12 +717,18 @@ describe('apply.js transaction guards and index.js audit note', () => {
     )).resolves.toBeUndefined();
   });
 
-  test('minutesRuleNote records nearby_multi_property_pairing metadata cleanly', () => {
+  test('minutesRuleNote records nearby_multi_property_pairing metadata cleanly and full-day repack skips pair-protected entries', () => {
     const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 4 });
     const cand = makePlacement({ date: '2027-01-28', detour_minutes: 2, nearby_multi_property: true, adjacent_nearby_multi_property: true, nearby_multi_property_pairing_applied: true });
     expect(minutesRuleNote({
       service: SERVICE_HOME_A, current, currentScore: scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }),
       cand, candScore: scoreAppointmentPlacement(cand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }), threshold: 15, config: CONFIG,
     })).toEqual({ nearby_multi_property_pairing: { saving_floor_minutes: 0, max_miles: 2 } });
+
+    const repackCtx = { tierWindow: { dateFrom: '2027-01-25', dateTo: '2027-02-05' }, tierMeta: { mode: 'flex' } };
+    expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, { kind: 'no_change', conflict: null }, repackCtx)).toBe(true);
+    expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, { kind: 'no_change', conflict: null, current: { nearby_multi_property: true } }, repackCtx)).toBe(false);
+    expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, { kind: 'no_change', conflict: null, current: { same_tech_co_visit: true } }, repackCtx)).toBe(false);
+    expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, { kind: 'no_change', conflict: null, pairProtected: true }, repackCtx)).toBe(false);
   });
 });

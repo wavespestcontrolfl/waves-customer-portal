@@ -853,12 +853,9 @@ function nearbyMultiPropertyMiles(a, b) {
 
 function haveDistinctPremises(a, b) {
   if (a.property_id && b.property_id) return String(a.property_id) !== String(b.property_id);
-  const { effectivePremise } = require('../route-reorder-window-fit');
+  if (!String(a?.service_address_line1 || '').trim() || !String(b?.service_address_line1 || '').trim()) return false;
   const { premiseStampConflicts } = require('../stamped-address');
-  const pa = effectivePremise(a);
-  const pb = effectivePremise(b);
-  if (!pa.service_address_line1 || !pb.service_address_line1) return false;
-  return premiseStampConflicts(pa, pb);
+  return premiseStampConflicts(a, b);
 }
 
 function parseFiniteCoords(lat, lng) {
