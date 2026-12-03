@@ -2615,7 +2615,9 @@ function generateEstimate(input) {
       'DUPLICATE_FIRE_ANT_SELECTION',
     );
   }
-  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
+  let fireAntCarriesDrive = false;
+  let fireAntCarriesAdmin = false;
+  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'lawn_care')) {
     const faOpts = serviceOptions(services.fireAnt);
     const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
     const result = priceFireAntYardStandalone(property, {
@@ -2631,6 +2633,10 @@ function generateEstimate(input) {
       result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
       result.requiresCustomQuote = true;
       if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
+    }
+    if (!result.quoteRequired && !result.requiresCustomQuote && Number(result.price) > 0) {
+      fireAntCarriesDrive = result.carriesVisitDrive === true;
+      fireAntCarriesAdmin = result.carriesJobAdmin === true;
     }
     lineItems.push(result);
   }
@@ -2834,6 +2840,8 @@ function generateEstimate(input) {
     history: services.areaAddOnHistory,
     // A stored estimate replays the price knobs it was priced with (server-derived, estimate-area-addon-knob-replay).
     pricingKnobs: input.areaAddOnPricingKnobs,
+    driveAlreadyCarried: fireAntCarriesDrive,
+    adminAlreadyCarried: fireAntCarriesAdmin,
   });
   areaAddOns.lines.forEach((line) => {
     line.manualReviewReasons.forEach(addManualReviewReason);
@@ -3543,8 +3551,8 @@ function generateEstimate(input) {
   // staff credits, so it is priced on what each component actually costs.
   applyRodentPackage(lineItems, { commercial: propertyIsCommercial });
   const recurringItems = lineItems.filter(i => i.annual);
-  const oneTimeItems = lineItems.filter(i => i.price && !i.annual && !i.total);
-  const specialtyItems = lineItems.filter(i => i.total && !i.annual);
+  const oneTimeItems = lineItems.filter(i => i.price && !i.annual && !i.total && !i.quoteRequired && !i.requiresCustomQuote);
+  const specialtyItems = lineItems.filter(i => i.total && !i.annual && !i.quoteRequired && !i.requiresCustomQuote);
 
   let recurringAnnualBefore = recurringItems.reduce((sum, i) => sum + (i.annualBeforeDiscount || 0), 0);
   let recurringAnnualAfterWG = recurringItems.reduce((sum, i) => sum + (i.annualAfterDiscount || i.annual || 0), 0);

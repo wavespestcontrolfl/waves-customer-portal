@@ -317,8 +317,11 @@ function rodentKeysForText(cleaned) {
   return { keys: ['rodent_inspection', 'rodent_control', 'rodent_exclusion', 'rodent_trapping'], line: 'exclusion' };
 }
 
+const FIRE_ANT_RE = /\b(?:fire\s*ants?|ant\s*mounds?)\b/gi;
+
 const GENERAL_PEST_CUE = Object.freeze({
   term: 'one[- ]?time\\s+(?:pest(?:\\s+control)?|bug|spray)|ghost\\s*ants?|sugar\\s*ants?|ants?|spiders?|palmetto\\s+bugs?|silverfish|earwigs?|general\\s+pest|pest\\s+control',
+  stripFireAnts: true,
   keys: ['one_time_pest', 'pest_control', 'quarterly_pest'],
   nameRe: /\b(?:one[- ]time\s+pest|pest\s+control)\b/i,
   funnelKey: 'pest_control',
@@ -335,7 +338,7 @@ const CATALOG_CUES = Object.freeze([
   { term: 'bora[\\s-]?care', keys: ['bora_care'], nameRe: /\bbora[\s-]?care\b/i, funnelKey: 'bora_care', serviceLine: 'termite' },
   { term: 'termites?|sentricon|swarmers?|mud\\s*tubes?|frass', keys: ['termite_bait', 'sentricon', 'lawn_inspection'], nameRe: /\b(?:termite|sentricon|assessment)\b/i, funnelKey: 'termite', serviceLine: 'termite' },
   { term: 'mosquito(?:es)?|no[- ]?see[- ]?ums?|misting', keys: ['mosquito_control', 'mosquito'], nameRe: /\bmosquito/i, funnelKey: 'mosquito', serviceLine: 'mosquito' },
-  { term: 'fire\\s*ants?|ant\\s*mounds?', keys: ['fire_ant_treatment', 'fire_ant'], nameRe: /\bfire\s*ant/i, funnelKey: 'pest_control', serviceLine: 'general' },
+  { term: 'fire\\s*ants?|ant\\s*mounds?', keys: ['fire_ant_treatment', 'fire_ant'], nameRe: /\bfire\s*ant/i, funnelKey: 'lawn_care', serviceLine: 'lawn' },
   { term: 'lawn|turf|weeds?|fertiliz\\w*|chinch\\s*bugs?|mole\\s*crickets?|st\\.?\\s*augustine|zoysia|sod|fungus', keys: ['lawn_care', 'lawn_fertilization', 'lawn_pest_knockdown'], nameRe: /\blawn\b/i, funnelKey: 'lawn_care', serviceLine: 'lawn' },
   { term: 'trees?|shrubs?|palms?|ornamentals?|whitefl(?:y|ies)|spiraling', keys: ['tree_shrub', 'palm_injection'], nameRe: /\b(?:tree|shrub|palm)\b/i, funnelKey: 'tree_shrub', serviceLine: 'lawn' },
   GENERAL_PEST_CUE,
@@ -390,7 +393,9 @@ function matchCatalogCues(text) {
   const noPalmetto = raw.replace(PALMETTO_RE, ' ');
   const matched = [];
   for (const cue of CATALOG_CUES) {
-    const cleaned = stripNegatedAndHistorical(cue.stripPalmetto ? noPalmetto : raw, cue.term);
+    let sourceText = cue.stripPalmetto ? noPalmetto : raw;
+    if (cue.stripFireAnts) sourceText = sourceText.replace(FIRE_ANT_RE, ' ');
+    const cleaned = stripNegatedAndHistorical(sourceText, cue.term);
     if (!new RegExp(`\\b(?:${cue.term})\\b`, 'i').test(cleaned)) continue;
     if (cue.resolveRodent) {
       const resolved = rodentKeysForText(cleaned);
@@ -962,5 +967,6 @@ module.exports = {
     buildActionContext,
     stripNegatedAndHistorical,
     CATALOG_CUES,
+    matchCatalogMatches,
   },
 };
