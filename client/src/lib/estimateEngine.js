@@ -968,28 +968,26 @@ const BORACARE_V2_KNOBS = [
   ['maxLaborHrsMultiDay', ['max_labor_hrs_multiday', 'maxLaborHrsMultiDay'], strictPos],
 ];
 
-export function applyServerBoraCarePricingConfig(config, effective = config?.effective, atticV2Available = null) {
-  const bc = config && typeof config === 'object' && !Array.isArray(config) ? config : null;
-  const eff = effective && typeof effective === 'object' && !Array.isArray(effective) ? effective : null;
-  const next = { ...BORACARE_PRICING_DEFAULTS };
-  if (bc) {
-    for (const [key, aliases, parse] of BORACARE_TOP_KNOBS) {
-      const parsed = firstParsed(parse, bc, aliases);
-      if (parsed != null) next[key] = parsed;
-    }
-    const v2Src = (bc.attic_v2 && typeof bc.attic_v2 === 'object' ? bc.attic_v2 : null)
-      || (bc.atticV2 && typeof bc.atticV2 === 'object' ? bc.atticV2 : null)
-      || bc;
-    for (const [key, aliases, parse] of BORACARE_V2_KNOBS) {
-      const parsed = firstParsed(parse, v2Src, aliases) ?? firstParsed(parse, bc, aliases);
-      if (parsed != null) next[key] = parsed;
-    }
+const plainRecordOrNull = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
+function applyBoraCareKnobGroup(next, knobs, primary, fallback = null) {
+  if (!primary) return;
+  for (const [key, aliases, parse] of knobs) {
+    const parsed = firstParsed(parse, primary, aliases) ?? firstParsed(parse, fallback, aliases);
+    if (parsed != null) next[key] = parsed;
   }
+}
+
+export function applyServerBoraCarePricingConfig(config, effective = config?.effective, atticV2Available = null) {
+  const bc = plainRecordOrNull(config);
+  const eff = plainRecordOrNull(effective);
+  const next = { ...BORACARE_PRICING_DEFAULTS };
+  applyBoraCareKnobGroup(next, BORACARE_TOP_KNOBS, bc);
+  applyBoraCareKnobGroup(next, BORACARE_V2_KNOBS, plainRecordOrNull(bc?.attic_v2) || plainRecordOrNull(bc?.atticV2) || bc, bc);
   const effGal = firstParsed(strictPos, eff, ['bc_gal', 'galCost', 'gal_cost']);
   if (effGal != null) next.galCost = effGal;
-  if (typeof atticV2Available === 'boolean') next.atticV2Available = atticV2Available;
-  else if (typeof eff?.attic_v2_available === 'boolean') next.atticV2Available = eff.attic_v2_available;
-  else if (typeof bc?.boraCareAtticV2 === 'boolean') next.atticV2Available = bc.boraCareAtticV2;
+  const gateFlag = [atticV2Available, eff?.attic_v2_available, bc?.boraCareAtticV2].find((v) => typeof v === 'boolean');
+  if (gateFlag !== undefined) next.atticV2Available = gateFlag;
   BORACARE_PRICING = next;
   return { ...BORACARE_PRICING };
 }
