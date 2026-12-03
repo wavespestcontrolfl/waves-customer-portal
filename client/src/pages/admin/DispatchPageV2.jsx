@@ -702,6 +702,7 @@ export default function DispatchPageV2({
   const [showNewAppt, setShowNewAppt] = useState(false);
   const [showBatchRainOut, setShowBatchRainOut] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
+  const bookLinkSeqRef = useRef(0);
   const [heldVisits, setHeldVisits] = useState([]);
   // Only the newest Book it click opens the form, and only while its day is still on
   // screen: a slower customer lookup from an earlier click, or from a day the operator
@@ -934,6 +935,7 @@ export default function DispatchPageV2({
       }
       if (cancelled) return;
       setNewApptDefaults({
+        openKey: ++bookLinkSeqRef.current,
         ...(linkedDate ? { date: linkedDate } : {}),
         ...(linkedWindow ? { windowStart: linkedWindow } : {}),
         ...(linkedPropertyId ? { propertyId: linkedPropertyId } : {}),
@@ -1702,6 +1704,7 @@ export default function DispatchPageV2({
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal
+            key={newApptDefaults?.openKey || "default"}
             defaultDate={newApptDefaults?.date || date}
             defaultWindowStart={newApptDefaults?.windowStart}
             defaultPropertyId={newApptDefaults?.propertyId}
