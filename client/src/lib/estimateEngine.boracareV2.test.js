@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { createRequire } from "module";
+import { calculateEstimate } from "./estimateEngine";
+
+const require = createRequire(import.meta.url);
+const { priceBoraCare } = require("../../../server/services/pricing-engine/service-pricing");
+
+function boraCareInput(overrides = {}) {
+  return {
+    homeSqFt: 2000,
+    lotSqFt: 10000,
+    propertyType: "Single Family",
+    urgency: "NONE",
+    isAfterHours: false,
+    isRecurringCustomer: false,
+    svcBoracare: true,
+    boracareSqft: 1521,
+    ...overrides,
+  };
+}
+
+describe("client estimate engine Bora-Care Attic V2 parity", () => {
+  it("preserves V1 flat 275 sq ft/gal pricing when boraCareAtticV2 is off", () => {
+    const est = calculateEstimate(boraCareInput({
+      boraCareAtticV2: false,
+      boracareTreatmentType: "preventative",
+      boracareAtticHeight: "tall",
+      boracareAtticDifficulty: "difficult",
+    }));
+    const item = est.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    expect(item.gal).toBe(6);
+    expect(item.price).toBe(1500);
+    expect(item.woodSurfaceSqFt).toBeUndefined();
+  });
+
+  it.each([
+    { boracareSqft: 1521, boracareTreatmentType: "curative", boracareAtticHeight: "standard", boracareAtticDifficulty: "standard" },
+    { boracareSqft: 1521, boracareTreatmentType: "curative", boracareAtticHeight: "tall", boracareAtticDifficulty: "standard" },
+    { boracareSqft: 1521, boracareTreatmentType: "curative", boracareAtticHeight: "tall", boracareAtticDifficulty: "difficult" },
+    { boracareSqft: 1521, boracareTreatmentType: "preventative", boracareAtticHeight: "standard", boracareAtticDifficulty: "standard" },
+    { boracareSqft: 1521, boracareTreatmentType: "preventative", boracareAtticHeight: "tall", boracareAtticDifficulty: "difficult" },
+    { boracareSqft: 5200, boracareTreatmentType: "curative", boracareAtticHeight: "tall", boracareAtticDifficulty: "difficult" },
+  ])("matches server priceBoraCare V2 for %o", (opts) => {
+    const est = calculateEstimate(boraCareInput({ boraCareAtticV2: true, ...opts }));
+    const clientItem = est.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    const serverItem = priceBoraCare(
+      { atticSqFt: opts.boracareSqft },
+      {
+        atticV2: true,
+        treatmentType: opts.boracareTreatmentType,
+        atticHeight: opts.boracareAtticHeight,
+        atticDifficulty: opts.boracareAtticDifficulty,
+      },
+    );
+    expect(clientItem.gal).toBe(serverItem.gallons);
+    expect(clientItem.woodSurfaceSqFt).toBe(serverItem.woodSurfaceSqFt);
+    expect(clientItem.finishedGallons).toBe(serverItem.finishedGallons);
+    expect(clientItem.price).toBe(serverItem.price);
+    expect(clientItem.isMultiDay).toBe(serverItem.isMultiDay);
+  });
+
+  it("matches server V2 on direct rawWoodSqFt and surface-only linear ft jobs", () => {
+    const rawEst = calculateEstimate(boraCareInput({
+      boraCareAtticV2: true,
+      boracareSqft: 0,
+      boracareRawWoodSqFt: 2400,
+      boracareTreatmentType: "curative",
+      boracareAtticHeight: "tall",
+    }));
+    const rawItem = rawEst.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    const rawServer = priceBoraCare(
+      { rawWoodSqFt: 2400 },
+      { atticV2: true, treatmentType: "curative", atticHeight: "tall" },
+    );
+    expect(rawItem.woodSurfaceSqFt).toBe(2400);
+    expect(rawItem.gal).toBe(rawServer.gallons);
+    expect(rawItem.price).toBe(rawServer.price);
+
+    const wallEst = calculateEstimate(boraCareInput({
+      boraCareAtticV2: true,
+      boracareSqft: 0,
+      boracareSurfaceLinearFt: 100,
+      boracareSurfaceHeightFt: 8,
+      boracareTreatmentType: "curative",
+    }));
+    const wallItem = wallEst.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    const wallServer = priceBoraCare(
+      {},
+      { atticV2: true, surfaceLinearFt: 100, surfaceHeightFt: 8, treatmentType: "curative" },
+    );
+    expect(wallItem.gal).toBe(wallServer.gallons);
+    expect(wallItem.price).toBe(wallServer.price);
+  });
+});

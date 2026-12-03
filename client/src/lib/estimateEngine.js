@@ -2209,6 +2209,73 @@ function buildPreSlabOneTimeItem(inputs, psSqft, isCommercial, { LABOR = 35, DRI
   };
 }
 
+function normalizeBoraCareV2Mode(token, allowed, fallback) {
+  const clean = String(token || '').trim().toLowerCase();
+  return allowed.includes(clean) ? allowed[0] : fallback;
+}
+
+function computeBoraCareV2GalAndHours({ bcEffectiveAtticSqft, bcDirectWoodSqft, bcSurfaceSqft, bcTotalSqft, bcSurfaceOnly, isMultiDay, opts }) {
+  const treatmentType = normalizeBoraCareV2Mode(opts.boracareTreatmentType, ['preventative', 'preventive', 'pretreat', 'pre_treat', 'pre-treat', 'prevention'], 'curative');
+  const atticHeight = normalizeBoraCareV2Mode(opts.boracareAtticHeight, ['tall', 'high', 'steep', 'over_6', '>6'], 'standard');
+  const atticDifficulty = normalizeBoraCareV2Mode(opts.boracareAtticDifficulty, ['difficult', 'tight', 'hard', 'restricted', 'obstructed'], 'standard');
+  const woodMultiplier = bcDirectWoodSqft > 0 ? 1 : (atticHeight === 'tall' ? 4.5 : 3.5);
+  const solutionParts = treatmentType === 'preventative' ? 6 : 2;
+  const rawWoodSurfaceSqFt = (bcEffectiveAtticSqft > 0 ? bcEffectiveAtticSqft * woodMultiplier : 0) + bcSurfaceSqft;
+  const rawFinishedGallons = rawWoodSurfaceSqFt / 400;
+  const gal = Math.max(bcSurfaceOnly ? 1 : 3, Math.ceil(rawFinishedGallons / solutionParts));
+  const baseAtticHrs = isMultiDay ? Math.max(6, 1.5 + bcTotalSqft / 800) : Math.max(2, 1.5 + bcTotalSqft / 1000);
+  const extraTankRefills = Math.max(0, Math.ceil(rawFinishedGallons / 4) - 3);
+  const v2AtticHrs = (baseAtticHrs + extraTankRefills * 0.25) * (atticDifficulty === 'difficult' ? 1.4 : 1);
+  const lhr = bcSurfaceOnly ? Math.min(6, bcTotalSqft / 640) : Math.min(isMultiDay ? 12 : 8, v2AtticHrs);
+  return {
+    gal,
+    lhr,
+    v2Meta: { woodSurfaceSqFt: Math.round(rawWoodSurfaceSqFt), finishedGallons: Math.round(rawFinishedGallons * 100) / 100, treatmentType, atticHeight, atticDifficulty },
+  };
+}
+
+function resolveBoraCareClientArea(opts) {
+  const posNum = (v) => (Number(v) > 0 ? Number(v) : 0);
+  const bcAtticSqft = posNum(opts.bcSqft);
+  const bcRawWoodVal = posNum(opts.bcRawWoodSqft ?? opts.bcRawWoodSqFtAlias);
+  const bcDirectWoodSqft = bcAtticSqft === 0 ? bcRawWoodVal : 0;
+  const bcEffectiveAtticSqft = bcAtticSqft > 0 ? bcAtticSqft : bcDirectWoodSqft;
+  const bcSurfaceLinear = posNum(opts.bcSurfaceLF ?? opts.bcWallLF);
+  const bcSurfaceHeightVal = posNum(opts.bcSurfaceHeight ?? opts.bcWallHeight) || 8;
+  const bcSurfaceSqft = bcSurfaceLinear * bcSurfaceHeightVal;
+  return {
+    bcEffectiveAtticSqft,
+    bcDirectWoodSqft,
+    bcSurfaceSqft,
+    bcTotalSqft: bcEffectiveAtticSqft + bcSurfaceSqft,
+  };
+}
+
+function computeBoraCareV1GalAndHours({ bcTotalSqft, bcSurfaceOnly, isMultiDay }) {
+  const lhr = isMultiDay
+    ? Math.min(10, Math.max(6, 1.5 + bcTotalSqft / 800))
+    : (bcSurfaceOnly ? Math.min(6, bcTotalSqft / 640) : Math.min(6, Math.max(2, 1.5 + bcTotalSqft / 1000)));
+  return { gal: Math.max(bcSurfaceOnly ? 1 : 3, Math.ceil(bcTotalSqft / 275)), lhr, v2Meta: null };
+}
+
+function buildBoraCareClientItem(opts) {
+  const area = resolveBoraCareClientArea(opts);
+  if (!(area.bcTotalSqft > 0)) {
+    return { name: 'Bora-Care Wood Treatment Service', price: null, detail: 'Attic/raw wood sqft or surface linear ft required', quoteRequired: true };
+  }
+  const bcSurfaceOnly = area.bcEffectiveAtticSqft <= 0;
+  const isMultiDay = area.bcTotalSqft > 4500;
+  const metrics = opts.boraCareAtticV2Flag === true
+    ? computeBoraCareV2GalAndHours({ ...area, bcSurfaceOnly, isMultiDay, opts })
+    : computeBoraCareV1GalAndHours({ bcTotalSqft: area.bcTotalSqft, bcSurfaceOnly, isMultiDay });
+  const materialCost = Math.round(metrics.gal * 91.98 * 100) / 100;
+  const rawPrice = Math.round((materialCost + metrics.lhr * opts.LABOR + 17.50) / 0.45);
+  const fp = opts.otP(bcSurfaceOnly ? Math.max(150, rawPrice) : rawPrice);
+  const surfaceNote = area.bcSurfaceSqft > 0 ? ' (incl. ' + area.bcSurfaceSqft.toLocaleString() + ' sf surface)' : '';
+  const detail = '~' + area.bcTotalSqft.toLocaleString() + ' sf' + surfaceNote + ' | ' + metrics.gal + ' gal | ' + metrics.lhr.toFixed(1) + ' hrs' + (isMultiDay ? ' (multi-day)' : '');
+  return { name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated: opts.atticIsEstimated, bcSqft: area.bcTotalSqft, gal: metrics.gal, lhr: metrics.lhr, isMultiDay, ...(metrics.v2Meta || {}) };
+}
+
 export function calculateEstimate(inputs) {
   assertNoAreaAddOns(inputs);
   const {
@@ -2277,10 +2344,16 @@ export function calculateEstimate(inputs) {
     trenchingWarrantyTier,
     trenchingLabelConfirmed,
     boracareSqft: bcSqft,
+    boracareRawWoodSqFt: bcRawWoodSqft,
+    rawWoodSqFt: bcRawWoodSqFtAlias,
     boracareSurfaceLinearFt: bcSurfaceLF,
     boracareSurfaceHeightFt: bcSurfaceHeight,
     boracareWallLinearFt: bcWallLF,
     boracareWallHeightFt: bcWallHeight,
+    boracareTreatmentType,
+    boracareAtticHeight,
+    boracareAtticDifficulty,
+    boraCareAtticV2: boraCareAtticV2Flag,
     preslabSqft: psSqft,
     foamPoints: _foamPoints,
     foamRecurringPoints: _foamRecurringPoints,
@@ -3553,43 +3626,25 @@ export function calculateEstimate(inputs) {
   }
 
   /* ── Bora-Care ───────────────────────────────────────────── */
-  // Surface treatment: linear ft of an accessible run (wall, foundation,
-  // framing, block) × height → treatable area, folded into the BoraCare area.
-  // Default 8 ft when height omitted. Legacy wall* inputs still accepted.
-  // Coerce both components to numbers first — callers (e.g. the legacy
-  // EstimatePage path) may spread raw string form values, and string + number
-  // would concatenate ("1200" + 0 → "12000") and grossly over-price the job.
-  const bcAtticSqft = Number(bcSqft) > 0 ? Number(bcSqft) : 0;
-  const bcSurfaceLFRaw = bcSurfaceLF ?? bcWallLF;
-  const bcSurfaceHeightRaw = bcSurfaceHeight ?? bcWallHeight;
-  const bcSurfaceLinear = Number(bcSurfaceLFRaw) > 0 ? Number(bcSurfaceLFRaw) : 0;
-  const bcSurfaceSqft = bcSurfaceLinear > 0
-    ? bcSurfaceLinear * (Number(bcSurfaceHeightRaw) > 0 ? Number(bcSurfaceHeightRaw) : 8)
-    : 0;
-  const bcTotalSqft = bcAtticSqft + bcSurfaceSqft;
-  if (svcBoracare && !isCommercial && bcTotalSqft > 0) {
-    hasOT = true;
-    const BC_GAL = 91.98, BC_COV = 275, BC_EQUIP = 17.50;
-    // Surface-only jobs (no attic/raw-wood input) skip the attic 3-gal / 2-hr
-    // floors and price on actual gallons + actual labor, floored at $150.
-    const BC_MIN_JOB = 150, BC_SURFACE_LABOR_SQFT_PER_HR = 640;
-    const bcSurfaceOnly = bcAtticSqft <= 0;
-    const gal = Math.max(bcSurfaceOnly ? 1 : 3, Math.ceil(bcTotalSqft / BC_COV));
-    // v1.5: raised labor cap from 6 to 10 hrs — 4,500+ sf attics are multi-day in SWFL heat
-    const isMultiDay = bcTotalSqft > 4500;
-    const lhr = isMultiDay
-      ? Math.min(10, Math.max(6, 1.5 + bcTotalSqft / 800))  // more aggressive rate for large attics
-      : bcSurfaceOnly
-        ? Math.min(6, bcTotalSqft / BC_SURFACE_LABOR_SQFT_PER_HR)
-        : Math.min(6, Math.max(2, 1.5 + bcTotalSqft / 1000));
-    const cost = gal * BC_GAL + lhr * LABOR + BC_EQUIP;
-    const rawPrice = Math.round(cost / 0.45);
-    const fp = otP(bcSurfaceOnly ? Math.max(BC_MIN_JOB, rawPrice) : rawPrice);
-    const surfaceNote = bcSurfaceSqft > 0 ? ' (incl. ' + bcSurfaceSqft.toLocaleString() + ' sf surface)' : '';
-    const detail = '~' + bcTotalSqft.toLocaleString() + ' sf' + surfaceNote + ' | ' + gal + ' gal | ' + lhr.toFixed(1) + ' hrs' + (isMultiDay ? ' (multi-day)' : '');
-    otItems.push({ name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated, bcSqft: bcTotalSqft, gal, lhr, isMultiDay });
-  } else if (svcBoracare && !isCommercial) {
-    otItems.push({ name: 'Bora-Care Wood Treatment Service', price: null, detail: 'Attic/raw wood sqft or surface linear ft required', quoteRequired: true });
+  if (svcBoracare && !isCommercial) {
+    const bcItem = buildBoraCareClientItem({
+      bcSqft,
+      bcRawWoodSqft,
+      bcRawWoodSqFtAlias,
+      bcSurfaceLF,
+      bcWallLF,
+      bcSurfaceHeight,
+      bcWallHeight,
+      boraCareAtticV2Flag,
+      boracareTreatmentType,
+      boracareAtticHeight,
+      boracareAtticDifficulty,
+      LABOR,
+      otP,
+      atticIsEstimated,
+    });
+    if (!bcItem.quoteRequired) hasOT = true;
+    otItems.push(bcItem);
   }
 
   /* ── Pre-Slab Termiticide ────────────────────────────────── */

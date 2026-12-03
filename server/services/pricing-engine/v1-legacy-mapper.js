@@ -488,12 +488,38 @@ function termiticideMetadataFields(li = {}) {
   return fields;
 }
 
+function foamRecurringMappedExtras(foamRecLI) {
+  return {
+    service: 'foam_recurring',
+    cadence: foamRecLI.cadence || null,
+    annual: foamRecLI.quoteRequired ? null : (Number(foamRecLI.annual) || null),
+    detail: foamRecLI.detail || null,
+    estimatedDurationMinutes: foamRecLI.estimatedDurationMinutes || null,
+    ...(foamRecLI.quoteRequired ? {
+      quoteRequired: true,
+      requiresManualReview: !!foamRecLI.requiresManualReview,
+      manualReviewReasons: foamRecLI.manualReviewReasons || [],
+    } : {}),
+    ...(foamRecLI.pricingKnobs && typeof foamRecLI.pricingKnobs === 'object' ? { pricingKnobs: foamRecLI.pricingKnobs } : {}),
+    discountable: false,
+    discountEligible: false,
+    waveGuardDiscountEligible: false,
+    countsTowardWaveGuardTier: false,
+  };
+}
+
 function boraCarePushFields(li = {}) {
   return {
     ...(li.atticSqFt !== undefined ? { atticSqFt: Number(li.atticSqFt) > 0 ? Number(li.atticSqFt) : null } : {}),
     ...(li.surfaceSqFt !== undefined ? { surfaceSqFt: Number(li.surfaceSqFt) > 0 ? Number(li.surfaceSqFt) : null } : {}),
     ...(li.pricingKnobs && typeof li.pricingKnobs === 'object' ? { pricingKnobs: li.pricingKnobs } : {}),
   };
+}
+
+function foamDrillPushFields(li = {}) {
+  return li.service === 'foam_drill' && li.pricingKnobs && typeof li.pricingKnobs === 'object'
+    ? { pricingKnobs: li.pricingKnobs }
+    : {};
 }
 
 function boraCareRowFields(s = {}) {
@@ -1127,22 +1153,7 @@ function mapV1ToLegacyShape(v1Result) {
   // summary.recurringAnnual* (so it's part of monthlyTotal/year totals) but does
   // NOT count toward the WaveGuard tier and is not bundle-discountable.
   if (foamRecLI) {
-    svcAdd(foamRecLI.name || 'Recurring Foam', foamRecLI, {
-      service: 'foam_recurring',
-      cadence: foamRecLI.cadence || null,
-      // Carry the engine's authoritative annual so the frequency helper locks the
-      // sold total (e.g. 1108) on accept/prepay instead of recomputing the rounded
-      // monthly × 12 (92.33 × 12 = 1107.96, a few cents under the engine price).
-      annual: Number(foamRecLI.annual) || null,
-      detail: foamRecLI.detail || null,
-      // Carry the tier labor duration so slot-availability sizes the booking
-      // window from the foam tier instead of the generic 45-min fallback.
-      estimatedDurationMinutes: foamRecLI.estimatedDurationMinutes || null,
-      discountable: false,
-      discountEligible: false,
-      waveGuardDiscountEligible: false,
-      countsTowardWaveGuardTier: false,
-    });
+    svcAdd(foamRecLI.name || 'Recurring Foam', foamRecLI, foamRecurringMappedExtras(foamRecLI));
   }
   // Commercial auto-priced programs — standalone recurring lines. Counted in
   // summary.recurringAnnual* (so they're in the monthly/year totals) but flat
@@ -1367,6 +1378,7 @@ function mapV1ToLegacyShape(v1Result) {
         // Dead Rodent Removal & Odor Treatment: the access tier and the engine's on-site minutes
         // travel with the sold row so the booking sizes its slot by the tier (45 or 90 minutes),
         // not only by the catalog default.
+        ...foamDrillPushFields(li),
         ...(li.service === 'rodent_dead_animal_removal'
           ? { deadAnimalTier: li.tier || null, ...(Number(li.durationMin) > 0 ? { onSiteMinutes: Number(li.durationMin) } : {}) }
           : {}),
