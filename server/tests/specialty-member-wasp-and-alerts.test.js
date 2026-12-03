@@ -369,10 +369,33 @@ describe('PR 2: GATE_MEMBER_FREE_TIER1_WASP & Specialty Quote Action Inbox alert
     })).toBe(true);
     const grossBase = memberFreeWaspGrossPrice(freeEstData);
     expect(grossBase).toBe(150);
-    // commitReservation price helper stamps both estimated_price=0 and primary_line_price=150 for free wasp quotes, while leaving null/0 non-wasp rows untouched
+    // commitReservation price helper stamps estimated_price=0, primary_line_price=150, and offsetting fixed_amount line_discount_* so adding a $25 add-on prices the visit at $25 (not $175)
     const commitUpdates = {};
     stampCommittedVisitPrice(commitUpdates, 0, { estimate_data: freeEstData });
-    expect(commitUpdates).toEqual({ estimated_price: 0, primary_line_price: 150 });
+    expect(commitUpdates).toEqual({
+      estimated_price: 0,
+      primary_line_price: 150,
+      line_discount_id: null,
+      line_discount_name: 'Recurring Pest Member — Free Tier-1 Wasp (2/yr)',
+      line_discount_type: 'fixed_amount',
+      line_discount_amount: 150,
+      line_discount_dollars: 150,
+    });
+    const { resolveUpdateDetailsAddonFinancials } = require('../routes/admin-schedule')._test;
+    const withAddon = await resolveUpdateDetailsAddonFinancials({
+      db: makeMockDb(),
+      existing: { ...commitUpdates, service_key_snapshot: 'bee_wasp_removal', service_category_snapshot: 'specialty' },
+      updates: {},
+      primaryGross: commitUpdates.primary_line_price,
+      normalizedAddons: [{ base: 25, price: 25, serviceKey: 'fire_ant_spot', serviceCategory: 'specialty' }],
+      effDiscountType: null,
+      effDiscountAmount: null,
+      effMaxDiscountDollars: null,
+      effServiceKeyFilter: null,
+      effServiceCategoryFilter: null,
+      appointmentDiscountId: null,
+    });
+    expect(withAddon.financials.price).toBe(25);
     const nonWaspZero = {};
     stampCommittedVisitPrice(nonWaspZero, 0, { estimate_data: { result: { lineItems: [{ service: 'lawn_care', price: 95 }] } } });
     expect(nonWaspZero).toEqual({});

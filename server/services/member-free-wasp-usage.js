@@ -190,7 +190,13 @@ function stampCommittedVisitPrice(updates, estimatedPrice, estimate) {
   if (price > 0) { updates.estimated_price = Math.round(price * 100) / 100; return; }
   if (price === 0 && estimate) {
     const gross = memberFreeWaspGrossPrice(estimate.estimate_data);
-    if (gross != null) { updates.estimated_price = 0; updates.primary_line_price = gross; }
+    if (gross != null) {
+      Object.assign(updates, {
+        estimated_price: 0, primary_line_price: gross, line_discount_id: null,
+        line_discount_name: 'Recurring Pest Member — Free Tier-1 Wasp (2/yr)',
+        line_discount_type: 'fixed_amount', line_discount_amount: gross, line_discount_dollars: gross,
+      });
+    }
   }
 }
 module.exports = {
