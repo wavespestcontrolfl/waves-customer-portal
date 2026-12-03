@@ -882,3 +882,363 @@ describe('getFinancials — the company_financials row in effect on a date', () 
     expect(db.queries[0].wheres).toEqual([]);
   });
 });
+
+describe('scheduled_service_id invoice fallback & customer_plan_rates multi-service isolation', () => {
+  function fakeCostingDb(tables = {}) {
+    const stores = {
+      scheduled_services: [],
+      service_records: [],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [],
+      company_financials: [{ loaded_labor_rate: 35, drive_cost_per_stop: 6, effective_date: '2026-01-01' }],
+      annual_prepay_terms: [],
+      invoices: [],
+      time_entries: [],
+      visit_billing_dispositions: [],
+      expenses: [],
+      ...tables,
+    };
+    const writes = { jobCosts: [] };
+    const db = (table) => {
+      const preds = [];
+      let counting = false;
+      const rows = () => (stores[table] || []).filter((r) => preds.every((p) => p(r)));
+      const chain = {
+        where: (a, op, val) => {
+          if (a && typeof a === 'object') preds.push((r) => Object.entries(a).every(([k, v]) => r[k] === v));
+          else if (op === '<=') preds.push((r) => r[a] <= val);
+          else if (val === undefined && op !== undefined) preds.push((r) => r[a] === op);
+          return chain;
+        },
+        whereIn: (col, list) => { preds.push((r) => Array.isArray(list) && list.includes(r[col])); return chain; },
+        whereNot: () => chain,
+        whereNotIn: (col, list) => { preds.push((r) => !list.includes(r[col])); return chain; },
+        whereNotNull: () => chain,
+        whereNull: (col) => { preds.push((r) => r[col] == null); return chain; },
+        whereBetween: () => chain,
+        orderBy: () => chain,
+        forUpdate: () => chain,
+        limit: () => Promise.resolve(rows()),
+        columnInfo: () => Promise.resolve({
+          revenue: {}, total_job_cost: {}, gross_profit: {}, gross_margin_pct: {},
+          revenue_per_man_hour: {}, labor_hours: {}, material_cost: {},
+        }),
+        select: () => Promise.resolve(rows()),
+        pluck: (col) => Promise.resolve(rows().map((r) => r[col])),
+        count: () => { counting = true; return chain; },
+        first: () => (counting ? Promise.resolve({ c: rows().length }) : Promise.resolve(rows()[0] || null)),
+        insert: (row) => { if (table === 'job_costs') writes.jobCosts.push(row); return Promise.resolve([1]); },
+        update: () => Promise.resolve(1),
+      };
+      return chain;
+    };
+    db.schema = { hasTable: async () => false };
+    db.transaction = async (fn) => fn(db);
+    db.writes = writes;
+    return db;
+  }
+
+  const baseSvc = (patch = {}) => ({
+    id: 'svc-1',
+    customer_id: 'cust-1',
+    service_type: 'Lawn Care',
+    service_key_snapshot: 'lawn_care_6week',
+    recurring_pattern: 'lawn_rounds_9',
+    status: 'completed',
+    scheduled_date: '2026-11-15',
+    estimated_price: null,
+    ...patch,
+  });
+
+  const baseRec = (patch = {}) => ({
+    id: 'rec-1',
+    scheduled_service_id: 'svc-1',
+    revenue: 0,
+    actual_duration_minutes: 25,
+    ...patch,
+  });
+
+  test('falls back to scheduled_service_id invoice when service_record_id is absent or unmatched', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      invoices: [{
+        id: 'inv-svc',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [{ description: 'Lawn Care Treatment', amount: 145 }],
+      }],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(145);
+
+    // A combined multi-visit first-application invoice stamped via first_application_invoice_id
+    // must NOT credit the full bundle total to the anchor visit alone.
+    const comboDb = fakeCostingDb({
+      scheduled_services: [
+        baseSvc({ first_application_invoice_id: 'inv-combo' }),
+        baseSvc({ id: 'svc-2', service_type: 'Pest Control', first_application_invoice_id: 'inv-combo' }),
+      ],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+      invoices: [{
+        id: 'inv-combo',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [{ description: 'Lawn + Pest First App Bundle', amount: 299 }],
+      }],
+    });
+    expect((await calculateJobCost('svc-1', comboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+
+    // Unstamped legacy combined invoice identified by scheduled_<sibling>_primary line items is also excluded.
+    const unstampedComboDb = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+      invoices: [{
+        id: 'inv-unstamped-combo',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [
+          { client_id: 'scheduled_svc-1_primary', description: 'Lawn Care', amount: 112 },
+          { client_id: 'scheduled_svc-2_primary', description: 'Pest Control', amount: 187 },
+        ],
+      }],
+    });
+    expect((await calculateJobCost('svc-1', unstampedComboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+
+    // Explicit standalone (is_recurring: false, no parent/pattern) never inherits recurring plan revenue.
+    const standaloneDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ is_recurring: false, recurring_pattern: null, recurring_parent_id: null, service_key_snapshot: 'lawn_care' })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 83.99 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    expect((await calculateJobCost('svc-1', standaloneDb, { recomputeRevenue: true })).revenue).toBe(0);
+  });
+
+  test('uses per-service customer_plan_rates per-visit share instead of leaking bundled customers.monthly_rate', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(111.99);
+  });
+
+  test('suppresses customers.monthly_rate fallback when account holds other-family customer_plan_rates without the visit family', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 101.67 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(0);
+  });
+
+  test('keepRecordedRevenue never falls back to today’s customer_plan_rates when recorded revenue is $0', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec({ revenue: 0 })],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { keepRecordedRevenue: true });
+    expect(res.revenue).toBe(0);
+  });
+
+  test('routes palm injection visits to the palm_injection ledger family rather than tree_shrub', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Palm Injection Semiannual',
+        service_key_snapshot: 'palm_injection_semiannual',
+        recurring_pattern: 'semiannual',
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 120 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'tree_shrub', monthly_rate: 75 },
+        { customer_id: 'cust-1', family_key: 'palm_injection', monthly_rate: 45 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(270);
+  });
+
+  test('divides biweekly and triannual patterns by 26 and 3 visits per year, and falls back to services.visits_per_year', async () => {
+    const biweeklyDb = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Pest Control',
+        service_key_snapshot: 'pest_biweekly',
+        recurring_pattern: 'biweekly',
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 130 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 130 }],
+    });
+    expect((await calculateJobCost('svc-1', biweeklyDb, { recomputeRevenue: true })).revenue).toBe(60);
+
+    const triannualDb = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Lawn Care',
+        service_key_snapshot: 'lawn_triannual',
+        recurring_pattern: 'triannual',
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 75 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 75 }],
+    });
+    expect((await calculateJobCost('svc-1', triannualDb, { recomputeRevenue: true })).revenue).toBe(300);
+
+    const catalogVisitsDb = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Lawn Care',
+        service_key_snapshot: 'lawn_10x',
+        recurring_pattern: null,
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      services: [{ service_key: 'lawn_10x', visits_per_year: 10 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', catalogVisitsDb, { recomputeRevenue: true })).revenue).toBe(120);
+  });
+
+  test('ignores mismatched advisory customer_plan_rates when GATE_PLAN_RATE_LEDGER is off, but honors authoritative ledger when enabled', async () => {
+    const { gates } = require('../config/feature-gates');
+    const prevGate = gates.planRateLedger;
+    const disagreedDb = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    try {
+      gates.planRateLedger = false;
+      expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(185.66);
+      gates.planRateLedger = true;
+      expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+    } finally {
+      gates.planRateLedger = prevGate;
+    }
+  });
+
+  test('propagates transient customer_plan_rates lookup failures instead of falling back to customers.monthly_rate', async () => {
+    const base = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+    });
+    const transientErrDb = Object.assign((table) => {
+      if (table === 'customer_plan_rates') {
+        const failChain = {
+          where: () => failChain,
+          select: () => Promise.reject(Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })),
+        };
+        return failChain;
+      }
+      return base(table);
+    }, { schema: base.schema, transaction: async (fn) => fn(transientErrDb) });
+    await expect(calculateJobCost('svc-1', transientErrDb, { recomputeRevenue: true })).rejects.toThrow('connection reset');
+
+    const missingTableDb = Object.assign((table) => {
+      if (table === 'customer_plan_rates') {
+        const errChain = {
+          where: () => errChain,
+          select: () => Promise.reject(Object.assign(new Error('relation "customer_plan_rates" does not exist'), { code: '42P01' })),
+        };
+        return errChain;
+      }
+      return base(table);
+    }, { schema: base.schema, transaction: async (fn) => fn(missingTableDb) });
+    expect((await calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).revenue).toBe(185.66);
+
+    const { gates } = require('../config/feature-gates');
+    const prevGate = gates.planRateLedger;
+    try {
+      gates.planRateLedger = true;
+      await expect(calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).rejects.toThrow('customer_plan_rates');
+    } finally {
+      gates.planRateLedger = prevGate;
+    }
+
+    const missingColumnDb = Object.assign((table) => {
+      if (table === 'customer_plan_rates') {
+        const errChain = {
+          where: () => errChain,
+          select: () => Promise.reject(Object.assign(new Error('column "family_key" does not exist'), { code: '42703' })),
+        };
+        return errChain;
+      }
+      return base(table);
+    }, { schema: base.schema, transaction: async (fn) => fn(missingColumnDb) });
+    await expect(calculateJobCost('svc-1', missingColumnDb, { recomputeRevenue: true })).rejects.toThrow('column "family_key" does not exist');
+
+    const editedCatalogVisitsDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_care_6week', recurring_pattern: null })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      services: [{ service_key: 'lawn_care_6week', visits_per_year: 10 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', editedCatalogVisitsDb, { recomputeRevenue: true })).revenue).toBe(120);
+
+    const dailyDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Pest Control', recurring_pattern: 'daily', service_key_snapshot: 'pest_daily' })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', dailyDb, { recomputeRevenue: true })).revenue).toBe(3.29);
+
+    const catalogErrBase = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_10x', recurring_pattern: null })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    const catalogErrDb = Object.assign((table) => {
+      if (table === 'services') {
+        const failChain = {
+          where: () => failChain,
+          first: () => Promise.reject(Object.assign(new Error('statement timeout'), { code: '57014' })),
+        };
+        return failChain;
+      }
+      return catalogErrBase(table);
+    }, { schema: catalogErrBase.schema, transaction: async (fn) => fn(catalogErrDb) });
+    await expect(calculateJobCost('svc-1', catalogErrDb, { recomputeRevenue: true })).rejects.toThrow('statement timeout');
+
+    const oneTimePatternDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_care', recurring_pattern: 'one_time' })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 83.99 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    expect((await calculateJobCost('svc-1', oneTimePatternDb, { recomputeRevenue: true })).revenue).toBe(0);
+  });
+});

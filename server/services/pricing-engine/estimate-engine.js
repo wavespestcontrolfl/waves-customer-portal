@@ -1023,6 +1023,24 @@ function stripBedBugInternalPricing(result) {
 // A stored estimate re-priced as sold also restores its quote-time minimum and renewal price (input
 // .wholeHomeSealReplay, read from the saved priced rows by estimate-whole-home-replay.js and honored only on a
 // replay): a Settings change never moves a quoted price. A NEW quote reads the live Settings table.
+function twoStoryWholeHomeFootprint(exclusion, property, input, stories, rawLivingSqFt) {
+  if (legacyRodentAudit1202(input, 'rodent_exclusion') || stories < 2) return rawLivingSqFt;
+  if (Number(exclusion.footprint) > 0) return Number(exclusion.footprint);
+  const explicitPropFp = Number(input?.footprintSqFt ?? input?.footprint ?? 0);
+  if (explicitPropFp > 0 && property.footprintUnknown !== true && input.footprintUnknown !== true) {
+    return explicitPropFp;
+  }
+  const basisLiving = Number(exclusion.homeSqFt) > 0 ? Number(exclusion.homeSqFt) : Number(rawLivingSqFt || 0);
+  return basisLiving > 0 ? Math.max(1, Math.round(basisLiving / stories)) : rawLivingSqFt;
+}
+
+function twoStoryWholeHomeGuaranteeArea(exclusion, property, input, stories, rawLivingSqFt, selectedFootprint) {
+  if (legacyRodentAudit1202(input, 'rodent_exclusion') || stories < 2) return rawLivingSqFt;
+  if (Number(exclusion.homeSqFt) > 0 || Number(property.homeSqFt) > 0) return rawLivingSqFt;
+  const fp = Number(selectedFootprint) > 0 ? Number(selectedFootprint) : Number(property.footprint || 0);
+  return fp > 0 ? Math.round(fp * stories) : rawLivingSqFt;
+}
+
 function wholeHomeSealInputs(exclusion, property, input) {
   if (exclusion.sealScope !== 'whole_home') return null;
   const replay = input.savedEstimateReplay === true;
@@ -1033,10 +1051,14 @@ function wholeHomeSealInputs(exclusion, property, input) {
     throw wholeHomeInputError('A whole-home seal needs the per-point exclusion (pricingVersion v2). Choose Spot seal or reprice from the estimate tool.', 'EXCLUSION_WHOLE_HOME_INCOMPATIBLE');
   }
   const frozen = replay ? input.wholeHomeSealReplay : null;
+  const stories = Number(exclusion.stories || property.stories || 1) || 1;
+  const rawLivingSqFt = exclusion.homeSqFt || property.homeSqFt || property.footprint || 0;
+  const selectedFootprint = twoStoryWholeHomeFootprint(exclusion, property, input, stories, rawLivingSqFt);
   return {
     sealScope: 'whole_home',
-    homeSqFt: exclusion.homeSqFt || property.homeSqFt || property.footprint || 0,
-    stories: exclusion.stories || property.stories || 1,
+    homeSqFt: selectedFootprint,
+    guaranteeHomeSqFt: twoStoryWholeHomeGuaranteeArea(exclusion, property, input, stories, rawLivingSqFt, selectedFootprint),
+    stories,
     roofType: exclusion.roofType || property.roofType || 'shingle',
     ...(frozen ? { frozenMinimum: frozen.minimum, frozenRenewal: frozen.renewal } : {}),
   };
@@ -1173,6 +1195,47 @@ const TWO_STORY_ROOF_SERVICES = new Set(['rodent_exclusion']);
 function legacyTwoStoryRoof(input, serviceKey = null) {
   return input?.legacyTwoStoryRoof === true
     && !(serviceKey && [input.addedServiceKeys, input.currentRulesServices].some((list) => Array.isArray(list) && list.includes(serviceKey)));
+}
+
+// Rodent full-suite audit cleanup (owner 2026-12-02, new quotes only):
+// two-story whole-home exclusion footprint sizing, $995 standalone inspection waiver,
+// and free WaveGuard member rodent assessment ($0 inspection / exclusion inspect fee).
+const RODENT_AUDIT_1202_SERVICES = new Set(['rodent_exclusion', 'exclusion', 'rodent_inspection', 'rodent_bait_setup']);
+function legacyRodentAudit1202(input, serviceKey = null) {
+  const keysToCheck = serviceKey === 'rodent_bait_setup'
+    ? ['rodent_bait_setup', 'rodent_bait', 'commercial_rodent_bait']
+    : (serviceKey ? [serviceKey] : []);
+  return input?.legacyRodentAudit1202 === true
+    && !(keysToCheck.length && [input.addedServiceKeys, input.rodentAudit1202CurrentServices].some((list) => Array.isArray(list) && keysToCheck.some((k) => list.includes(k))));
+}
+
+function rodentAudit1202MetadataFields(input) {
+  const legacy = legacyRodentAudit1202(input);
+  return {
+    legacyRodentAudit1202: legacy,
+    ...(legacy ? { rodentAudit1202CurrentServices: [...new Set([...(input.rodentAudit1202CurrentServices || []), ...(input.addedServiceKeys || [])])] } : {}),
+  };
+}
+
+function stampRodentAudit1202OnLine(line, input) {
+  if (line && RODENT_AUDIT_1202_SERVICES.has(line.service)) {
+    line.legacyRodentAudit1202 = legacyRodentAudit1202(input, line.service);
+  }
+}
+
+function isNonBaitWaveGuardMember(activeServiceKeys, priorQualifyingServices, setupWaiverPriorQualifyingServices, propertyIsCommercial) {
+  if (propertyIsCommercial) return false;
+  const otherQualifiers = [...new Set([...activeServiceKeys, ...priorQualifyingServices, ...setupWaiverPriorQualifyingServices])]
+    .filter((key) => key !== 'rodent_bait');
+  return determineWaveGuardTier(otherQualifiers).qualifyingCount > 0;
+}
+
+function pushBaitSetupIfOwed(lineItems, rodentPriced, isWaveGuardMember, propertyIsCommercial, property, commercialSubtype, input) {
+  if (!rodentPriced || isWaveGuardMember) return;
+  const setup = priceBaitSetup({ waived: false });
+  if (setup.price <= 0) return;
+  const markCommercialTaxable = propertyIsCommercial && !legacyRodentAudit1202(input, 'rodent_bait_setup');
+  lineItems.push(markCommercialTaxable ? markCommercialOneTimeLine(setup, property, { commercialSubtype }) : setup);
 }
 
 // WDO inspection by home size and construction (owner 2026-11-26: $150 to $275, new quotes only). It rides the same replay
@@ -1359,6 +1422,11 @@ function legacySpecialty1126(input, serviceKey = null) {
 function legacyMosquitoWaterFlat(input, serviceKey = null) {
   return input?.legacyMosquitoWaterFlat === true
     && !(serviceKey === 'mosquito' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('mosquito'));
+}
+
+function legacyBedBugSubcontractFloor(input, serviceKey = null) {
+  return input?.legacyBedBugSubcontractFloor === true
+    && !(serviceKey === 'bed_bug' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('bed_bug'));
 }
 
 function stampMosquitoWaterFlatOnLine(line, input) {
@@ -1682,6 +1750,7 @@ function generateEstimate(input) {
     legacyPricingRules: legacyPricingRules(input),
     // Two-story roof-point stamp (see legacyTwoStoryRoof above): true = priced before the rule, no factor.
     legacyTwoStoryRoof: legacyTwoStoryRoof(input),
+    ...rodentAudit1202MetadataFields(input),
     // Standalone Fire Ant + Area Add-On shared visit-charge stamp: true = priced with shared drive/admin.
     shareFireAntVisitCharges: shouldShareFireAntVisitCharges(input),
     // WDO size + construction stamp (see legacyWdoFlat above): true = priced before the rule, the $250 flat price.
@@ -1703,6 +1772,8 @@ function generateEstimate(input) {
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
+    // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
+    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
     // revision), so the next revision and replay keep them there while the older lines keep theirs.
@@ -2749,7 +2820,9 @@ function generateEstimate(input) {
       isInternal: includeInternalPricing,
       // A quote priced before the specialty prices keeps the per-room cost curve it was sold with.
       legacySpecialty1126: legacySpecialty1126(input, 'bed_bug'),
+      legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input, 'bed_bug'),
     });
+    result.legacyBedBugSubcontractFloor = legacyBedBugSubcontractFloor(input, 'bed_bug');
     lineItems.push(includeInternalPricing ? result : stripBedBugInternalPricing(result));
   }
   // WDO stays commercial-manual: priceWDO brackets off resolvePestFootprint
@@ -2996,6 +3069,15 @@ function generateEstimate(input) {
   // The technician's confirmed roof style beats the lookup's roof type for the rodent guarantee tier (whole-home renewal and
   // the separate guarantee line only). The legacy exclusion pricers and the guarantee combo keep reading the lookup, as before.
   const exclusionRoofType = (lookupRoofType) => effectiveExclusionRoofType(lookupRoofType, roofStyle?.roofStyle);
+  // Only verified property-scoped active WaveGuard coverage qualifies for the $0 member assessment /
+  // small exclusion inspection waiver — never unpurchased services on the current quote and never
+  // cross-property/unenrolled setupWaiverPriorQualifyingServices.
+  const hasRodentWaveGuardMember = isNonBaitWaveGuardMember(
+    [],
+    priorQualifyingServices,
+    [],
+    propertyIsCommercial,
+  );
   if (services.exclusion && !useCommercialManualQuote(services.exclusion, 'pest_control', {
     // Only the V2 shape is unit-scoped (per point + per LF, no home-sqft
     // floors) — this is the LIVE producer shape (property-lookup-v2 sends
@@ -3030,6 +3112,7 @@ function generateEstimate(input) {
         meshConcreteLF: services.exclusion.meshConcreteLF || 0,
         waiveInspection: services.exclusion.waiveInspection || false,
         hasServiceOptIn: hasRodentServiceOptIn,
+        waveGuardMember: hasRodentWaveGuardMember,
         approvedTotalForWaiver: services.exclusion.approvedTotal || 0,
         urgency: services.exclusion.urgency || 'ROUTINE',
         afterHours: services.exclusion.afterHours || false,
@@ -3037,6 +3120,7 @@ function generateEstimate(input) {
         // priced before the rule (input.legacyTwoStoryRoof, derived from the estimate's own stamp).
         stories: services.exclusion.stories || property.stories || 1,
         legacyTwoStory: legacyTwoStoryRoof(input, 'rodent_exclusion'),
+        legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_exclusion'),
         ...wholeHomeSeal,
         ...(wholeHomeSeal ? { roofType: exclusionRoofType(wholeHomeSeal.roofType) } : {}),
         ...roofStyle,
@@ -3066,10 +3150,12 @@ function generateEstimate(input) {
           || property.constructionMaterial || 'block',
         waiveInspection: services.exclusion.waiveInspection || false,
         hasServiceOptIn: hasRodentServiceOptIn,
+        waveGuardMember: hasRodentWaveGuardMember,
         approvedTotalForWaiver: services.exclusion.approvedTotal || 0,
         urgency: services.exclusion.urgency || 'ROUTINE',
         afterHours: services.exclusion.afterHours || false,
         legacyUrgency: legacyPricingRules(input),
+        legacyRodentAudit1202: legacyRodentAudit1202(input, 'exclusion'),
       });
       // The legacy-shaped exclusion takes a barrel pick too: the same hold when no eave footage was entered.
       const barrelUnmeasured = roofStyle?.roofStyle === 'barrel_tile' && !(roofStyle.barrelEaveFt > 0)
@@ -3147,9 +3233,12 @@ function generateEstimate(input) {
     if (result) lineItems.push(result);
   }
 
-  // Standalone rodent inspection (paid diagnostic, creditable)
+  // Standalone rodent inspection (paid diagnostic, creditable; free for active WaveGuard members)
   if (services.rodentInspection && !useCommercialManualQuote(services.rodentInspection, 'pest_control', { scopedOneTime: true })) {
-    lineItems.push(priceRodentInspection());
+    lineItems.push(priceRodentInspection({
+      waveGuardMember: hasRodentWaveGuardMember,
+      legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_inspection'),
+    }));
   }
 
   if (services.trapOnlyRetainer && !useCommercialManualQuote(services.trapOnlyRetainer, 'pest_control')) {
@@ -3167,19 +3256,13 @@ function generateEstimate(input) {
   if (services.rodentBait && !rodentLegacyPin) {
     const rodentLine = lineItems.find((i) => i.service === 'rodent_bait' || i.service === 'commercial_rodent_bait');
     const rodentPriced = !!rodentLine && !rodentLine.quoteRequired;
-    const otherQualifiers = [...new Set([...activeServiceKeys, ...priorQualifyingServices, ...setupWaiverPriorQualifyingServices])]
-      .filter((key) => key !== 'rodent_bait');
-    // COMMERCIAL bait is ALWAYS setup-bearing (codex #3591 r56 local P0):
-    // commercial coverage is never a WaveGuard member, so an account's
-    // residential families must not waive the commercial program's setup —
-    // the shared resolver and the coverage helpers already refuse this
-    // waiver, and the estimate must price the same money.
-    const isWaveGuardMember = !propertyIsCommercial
-      && determineWaveGuardTier(otherQualifiers).qualifyingCount > 0;
-    if (rodentPriced && !isWaveGuardMember) {
-      const setup = priceBaitSetup({ waived: false });
-      if (setup.price > 0) lineItems.push(setup);
-    }
+    const isWaveGuardMember = isNonBaitWaveGuardMember(
+      activeServiceKeys,
+      priorQualifyingServices,
+      setupWaiverPriorQualifyingServices,
+      propertyIsCommercial,
+    );
+    pushBaitSetupIfOwed(lineItems, rodentPriced, isWaveGuardMember, propertyIsCommercial, property, commercialSubtype, input);
   }
 
   // Rodent guarantee — gated. Caller must pass eligibility flags explicitly;
@@ -3416,7 +3499,7 @@ function generateEstimate(input) {
         item.monthlyAfterDiscount = Number(item.monthly) > 0
           ? Math.round(Number(item.monthly) * 100) / 100
           : Math.round(item.annual / 12 * 100) / 100;
-      } else if (item.price) {
+      } else if (item.price !== undefined && item.price !== null) {
         item.priceBeforeDiscount = item.price;
         item.priceAfterDiscount = item.price;
       } else if (item.total) {
@@ -4039,6 +4122,7 @@ function generateEstimate(input) {
   // the rules that priced them.
   for (const line of lineItems) {
     if (line && TWO_STORY_ROOF_SERVICES.has(line.service)) line.legacyTwoStoryRoof = legacyTwoStoryRoof(input, line.service);
+    stampRodentAudit1202OnLine(line, input);
     if (line && WDO_FLAT_SERVICES.has(line.service)) line.legacyWdoFlat = legacyWdoFlat(input, line.service);
     if (line && SPECIALTY_1126_SERVICES.has(line.service)) line.legacySpecialty1126 = legacySpecialty1126(input, line.service);
     if (line && ONE_TIME_PEST_RULE_SERVICES.has(line.service)) line.legacyOneTimePestBuffer = legacyOneTimePestBuffer(input, line.service);

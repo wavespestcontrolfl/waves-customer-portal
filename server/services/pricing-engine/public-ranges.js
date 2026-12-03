@@ -87,6 +87,7 @@ const PURCHASE_GATED_ROWS = Object.freeze({
   // audit P1), and the cache signature reads the gate values.
   mosquito_misting_install: 'GATE_MOSQUITO_MISTING',
   mosquito_misting_plan: 'GATE_MOSQUITO_MISTING',
+  rodent_dead_animal_removal: 'GATE_DEAD_ANIMAL_REMOVAL',
 });
 function purchaseGateOn(key) {
   return ['1', 'true', 'on'].includes(String(process.env[PURCHASE_GATED_ROWS[key]] || '').toLowerCase());
@@ -235,7 +236,7 @@ function buildRows() {
       TYPICAL_LOTS.flatMap((lotSqFt) => MOSQUITO_PROFILES.map((features) => ({ lotSqFt, features }))),
       ({ lotSqFt, features }) => sp.priceMosquito({ footprint: MEDIAN_FOOTPRINT, lotSqFt, features }),
       (r) => (r.tiers || []).map((t) => t.perVisit)),
-    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%. Optional add-ons bill annually per unit: mosquito stations $${Math.round(constants.MOSQUITO.addOns.in2CareStation.price)} each, Bti dunks $${Math.round(constants.MOSQUITO.addOns.dunkTablet.price)} each.`,
+    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
   }));
 
   add('wasp_hornet_removal', () => rangeRow({
@@ -348,8 +349,23 @@ function buildRows() {
       .concat(sweepValues(TYPICAL_HOMES,
         (homeSqFt) => sp.priceExclusion({ homeSqFt, stories: 1 }),
         (r) => (r.customRecommended || r.requiresCustomQuote ? NaN : r.price))),
-    notes: `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100)}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; the rodent inspection fee is included. ${rodentBundleTerms}`,
+    notes: `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100)}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${Math.round(constants.RODENT.inspection.fee)} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or when bundled with rodent service. ${rodentBundleTerms}`,
   }));
+
+  if (purchaseGateOn('rodent_dead_animal_removal')) {
+    const reachPrice = sp.priceDeadAnimalRemoval({ tier: 'reachable' }).price;
+    const atticPrice = sp.priceDeadAnimalRemoval({ tier: 'attic' }).price;
+    add('rodent_dead_animal_removal', () => rangeRow({
+      key: 'rodent_dead_animal_removal',
+      name: 'Dead Rodent Removal & Odor Treatment',
+      unit: 'per job',
+      values: sweepValues(
+        ['reachable', 'attic'],
+        (tier) => sp.priceDeadAnimalRemoval({ tier }),
+        (r) => (r && Number.isFinite(r.price) ? r.price : NaN)),
+      notes: `Fixed tier pricing for reachable ($${Math.round(reachPrice)}) or attic search ($${Math.round(atticPrice)}) removal and odor treatment; inside-wall removals require a custom quote.`,
+    }));
+  }
 
   // Bare and complex-perimeter/structural profiles — a typical home's
   // structural complexity range.
@@ -680,7 +696,7 @@ function buildRows() {
     name: 'Rodent Inspection',
     unit: 'per inspection',
     values: [sp.priceRodentInspection({}).price].filter((v) => Number.isFinite(v) && v > 0),
-    notes: `Creditable toward remediation work within ${sp.priceRodentInspection({}).creditableWithinDays} days.`,
+    notes: `FREE standalone assessment for active WaveGuard members; $${sp.priceRodentInspection({}).price} for non-members (creditable toward remediation work within ${sp.priceRodentInspection({}).creditableWithinDays} days).`,
   }));
 
   add('rodent_guarantee', () => rangeRow({

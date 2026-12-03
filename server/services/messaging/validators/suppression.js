@@ -44,7 +44,7 @@ function requiresVerifiedSuppression(channel) {
 // 'opt_out' the Twilio callback and 21610 paths write), a wrong-number flag
 // and a landline fact do not. The collections contact policy reads the same
 // rule.
-const PHONE_FACT_REASONS = new Set(['opt_out', 'opt_out_keyword', 'opt_out_natural_language', 'wrong_number', 'non_mobile']);
+const PHONE_FACT_REASONS = new Set(['opt_out', 'opt_out_keyword', 'opt_out_natural_language', 'wrong_number', 'non_mobile', 'dead_number']);
 
 function suppressionBlocksPaymentEmail(reason) {
   return !PHONE_FACT_REASONS.has(reason);
@@ -116,6 +116,14 @@ async function checkSuppression(input, policy, contactState) {
       ok: false,
       code: 'SUPPRESSED_NON_MOBILE',
       reason: `Recipient's number is a landline / non-SMS-capable line (learned from a carrier delivery failure, since ${suppression.created_at})`,
+    };
+  }
+  if (suppression.reason === 'dead_number') {
+    if (input.channel === 'email' || input.channel === 'push') return { ok: true };
+    return {
+      ok: false,
+      code: 'SUPPRESSED_DEAD_NUMBER',
+      reason: `Recipient's number failed 3 consecutive texts with carrier unknown-handset 30005 (since ${suppression.created_at})`,
     };
   }
 
@@ -201,13 +209,13 @@ async function loadSuppressionState(input, contactState, dbh = db) {
  * the moment STOP / wrong-number is detected, before any outbound queue
  * fires. Idempotent — repeated calls just re-stamp the row.
  */
-async function recordSuppression({ phone, reason, source, capturedBody, dbh = db }) {
+async function recordSuppression({ phone, reason, source, capturedBody, dbh = db, _inTrx = false }) {
   if (!phone) throw new Error('recordSuppression: phone is required');
   if (!reason) throw new Error('recordSuppression: reason is required');
   try {
     phone = toE164(phone);
-    if (!dbh.isTransaction) {
-      return await dbh.transaction(trx => recordSuppression({ phone, reason, source, capturedBody, dbh: trx }));
+    if (!dbh.isTransaction && !_inTrx) {
+      return await dbh.transaction(trx => recordSuppression({ phone, reason, source, capturedBody, dbh: trx, _inTrx: true }));
     }
     await lockSmsPhone(dbh, phone);
     await dbh('messaging_suppression')
@@ -252,18 +260,18 @@ async function recordSuppression({ phone, reason, source, capturedBody, dbh = db
  *
  * Returns { ok, recorded } — recorded=true only when a brand-new row was written.
  */
-async function recordNonMobileSuppression({ phone, source, supersedeClearedBefore = null, dbh = db }) {
-  if (!phone) throw new Error('recordNonMobileSuppression: phone is required');
+async function recordDeliverabilitySuppression({ phone, reason, source, supersedeClearedBefore = null, dbh = db, label = 'recordDeliverabilitySuppression', _inTrx = false }) {
+  if (!phone) throw new Error(`${label}: phone is required`);
   try {
     phone = toE164(phone);
-    if (!dbh.isTransaction) {
-      return await dbh.transaction(trx => recordNonMobileSuppression({ phone, source, supersedeClearedBefore, dbh: trx }));
+    if (!dbh.isTransaction && !_inTrx) {
+      return await dbh.transaction(trx => recordDeliverabilitySuppression({ phone, reason, source, supersedeClearedBefore, dbh: trx, label, _inTrx: true }));
     }
     await lockSmsPhone(dbh, phone);
     const q = dbh('messaging_suppression')
       .insert({
         phone,
-        reason: 'non_mobile',
+        reason,
         source: source || 'twilio_status_callback',
         active: true,
         created_at: dbh.fn.now(),
@@ -272,70 +280,66 @@ async function recordNonMobileSuppression({ phone, source, supersedeClearedBefor
       // insert-if-absent, with ONE carve-out: a pure clearance TOMBSTONE
       // (reason='cleared' — written by clearSuppression when a START
       // arrived for a phone with no standing row) is supersedable by a
-      // genuine landline verdict, or generic SMS keeps burning sends at a
-      // known non-mobile number forever (codex #3495). Every other
-      // existing row — active anything, or an inactive row that kept its
-      // original reason (admin-cleared opt_out etc.) — stays untouched,
-      // preserving the never-clobber contract above.
+      // genuine deliverability verdict, or generic SMS keeps burning sends
+      // forever (codex #3495). Every other existing row — active anything,
+      // or an inactive row that kept its original reason (admin-cleared
+      // opt_out etc.) — stays untouched, preserving the never-clobber contract.
       .merge({
-        reason: 'non_mobile',
+        reason,
         source: source || 'twilio_status_callback',
         active: true,
         cleared_at: null,
       })
-      // Supersedable rows (codex r7 P1): the pure clearance TOMBSTONE
-      // (reason='cleared') AND a previously-suppressed non_mobile row a
-      // START cleared — clearSuppression keeps the original reason, so
-      // without the second arm a known landline that once STARTed could
-      // never be re-suppressed by a genuinely newer bounce (every later
-      // send burns forever). A RECIPIENT-cleared opt_out is supersedable
-      // too (hook #3495 r17): after opt_out → explicit START, a genuinely
-      // NEWER 30006 is fresh carrier evidence the line cannot take SMS,
-      // and without this arm every later send burns forever — the
-      // recipient clear is identified by its cleared_by:twilio_* source
-      // (webhook START / late-callback undo / sync undo are the only
-      // writers of it). ADMIN-cleared opt_out (any other source) and
-      // wrong_number/manual_dnc stay untouchable.
       .where('messaging_suppression.active', false)
       .where(function supersedableReason() {
-        this.whereIn('messaging_suppression.reason', ['cleared', 'non_mobile'])
+        this.whereIn('messaging_suppression.reason', ['cleared', 'non_mobile', 'dead_number'])
           .orWhere(function recipientClearedOptOut() {
             this.where('messaging_suppression.reason', 'opt_out')
               .whereRaw("messaging_suppression.source LIKE 'cleared_by:twilio\\_%' ESCAPE '\\'");
           });
       });
-    // A tombstone is only superseded when its clearance PREDATES the send
-    // that bounced (codex #3495): a START received after that send proves
-    // the number takes SMS — a delayed 30006 for an older message is stale
-    // evidence and must not resurrect suppression. Callers that cannot
-    // date the send never supersede (whereRaw false ⇒ insert-if-absent).
     if (supersedeClearedBefore) q.where('messaging_suppression.cleared_at', '<', supersedeClearedBefore);
     else q.whereRaw('false');
-    // RETURNING makes recorded trustworthy on Postgres (codex r6 P2): without
-    // it the resolved value doesn't reliably distinguish an applied
-    // insert/merge from a conflict the WHERE guards rejected — and callers
-    // now gate the customers.line_type cache write on this flag, so a false
-    // negative would starve the cache while the store suppresses.
     const inserted = await q.returning('phone');
-    // Non-empty = the insert landed or the guarded merge ran; [] = the
-    // conflict was rejected by the tombstone guards (stale/standing row).
     const recorded = Array.isArray(inserted) ? inserted.length > 0 : !!inserted;
     return { ok: true, recorded };
   } catch (err) {
-    logger.warn(`[messaging:suppression] recordNonMobileSuppression failed: ${err.message}`);
+    logger.warn(`[messaging:suppression] ${label} failed: ${err.message}`);
     return { ok: false, recorded: false, error: err.message };
   }
+}
+
+async function recordNonMobileSuppression({ phone, source, supersedeClearedBefore = null, dbh = db }) {
+  return recordDeliverabilitySuppression({
+    phone,
+    reason: 'non_mobile',
+    source: source || 'twilio_status_callback',
+    supersedeClearedBefore,
+    dbh,
+    label: 'recordNonMobileSuppression',
+  });
+}
+
+async function recordDeadNumberSuppression({ phone, source, supersedeClearedBefore = null, dbh = db }) {
+  return recordDeliverabilitySuppression({
+    phone,
+    reason: 'dead_number',
+    source: source || 'twilio_status_30005_3x',
+    supersedeClearedBefore,
+    dbh,
+    label: 'recordDeadNumberSuppression',
+  });
 }
 
 /**
  * Clear a suppression record (e.g. on inbound START keyword).
  */
-async function clearSuppression({ phone, source, dbh = db }) {
+async function clearSuppression({ phone, source, dbh = db, _inTrx = false }) {
   if (!phone) throw new Error('clearSuppression: phone is required');
   try {
     phone = toE164(phone);
-    if (!dbh.isTransaction) {
-      return await dbh.transaction(trx => clearSuppression({ phone, source, dbh: trx }));
+    if (!dbh.isTransaction && !_inTrx) {
+      return await dbh.transaction(trx => clearSuppression({ phone, source, dbh: trx, _inTrx: true }));
     }
     await lockSmsPhone(dbh, phone);
     // UPSERT, not update: a clearance against a phone with NO standing row
@@ -441,6 +445,7 @@ module.exports = {
   loadSuppressionState,
   recordSuppression,
   recordNonMobileSuppression,
+  recordDeadNumberSuppression,
   clearSuppression,
   requiresVerifiedSuppression,
   suppressionBlocksPaymentEmail,

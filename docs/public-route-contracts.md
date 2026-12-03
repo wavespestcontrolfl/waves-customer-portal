@@ -7004,6 +7004,17 @@ admit keyed instant quotes for `area_addon_fire_ant_yard` (`$129` standalone min
 up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone) as non-self-book
 quotes, and `estimate-public` strips `pricingKnobs` on `plugging` rows while
 replaying saved pre-V2 and V2 plugging quotes verbatim via `pluggingReplayOverrides`.
+Dead rodent removal row & rodent inspection copy (2026-12-02, owner "skip 1050., do your picks"):
+with `GATE_DEAD_ANIMAL_REMOVAL` set (`1`/`true`/`on`, read at call time through
+`PURCHASE_GATED_ROWS` in `server/services/pricing-engine/public-ranges.js`), the
+payload gains `rodent_dead_animal_removal` (`per job`, swept from
+`priceDeadAnimalRemoval` over `reachable` and `attic` tiers, $199–$299 on live
+config; inside-wall removals remain custom quote). The gate feeds the payload's
+cache signature like the other gated rows. `rodent_inspection` notes state FREE
+standalone assessment for active WaveGuard members and $75 for non-members
+(creditable within 14 days), and `rodent_exclusion` notes reflect the $75
+inspection fee waiver at $995+ standalone work, for active WaveGuard members, or
+when bundled with rodent service.
 `/api/public/credentials` (+ `/api/public/credentials/:slug`) (read-only
 canonical FDACS / license / insurance numbers — no auth, no token, public
 `Cache-Control`. Consumed by the Astro content build; intentionally public

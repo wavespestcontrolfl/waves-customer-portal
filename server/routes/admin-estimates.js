@@ -977,6 +977,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   // resend alike, so the email total, the link and a failed-build readback all show the price staff saved.
   const priorTwoStory = require('../services/estimate-floor-signal-replay').savedLegacyTwoStoryRoofSignal(estimateData).legacyTwoStoryRoof;
   if (typeof priorTwoStory === 'boolean') estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), legacyTwoStoryRoof: priorTwoStory };
+  require('../services/estimate-floor-signal-replay').attachRodentAudit1202Snapshot(estimateDataForBundle, estimateData);
   // The same for the specialty prices (bed bug added rooms, mosquito above 2 acres, wasp level 2; 2026-11-26): ONE stamp, read before the
   // snapshot is dropped. An unstamped estimate that kept only its inputs and asks for one of the three is a quote saved before them.
   const priorSpecialty = require('../services/estimate-floor-signal-replay').savedLegacySpecialty1126Signal(estimateData).legacySpecialty1126;
@@ -1008,6 +1009,8 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyLawnMinRaiseList', priorLawnMinRaise);
   const priorMosquitoWaterFlat = require('../services/estimate-floor-signal-replay').savedLegacyMosquitoWaterFlatSignal(estimateData).legacyMosquitoWaterFlat;
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyMosquitoWaterFlat', priorMosquitoWaterFlat);
+  const priorBedBugSubcontractFloor = require('../services/estimate-floor-signal-replay').savedLegacyBedBugSubcontractFloorSignal(estimateData).legacyBedBugSubcontractFloor;
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyBedBugSubcontractFloor', priorBedBugSubcontractFloor);
   // The one-time pest evidence a prior send froze (the resolved choice, the band verdict, the per-service rule): a snapshot-only quote
   // has no rows to recompute it from, so it rides the rebuild and is never replaced by an absent value. When rows exist the rebuild
   // recomputes them from those rows and its own answer stands.
@@ -1064,6 +1067,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     // live only in the snapshot and replays them under these rules. No evidence on the estimate = current rules (false).
     sendSnapshot.legacyPricingRules = priorRules === true;
     sendSnapshot.legacyTwoStoryRoof = priorTwoStory === true;
+    Object.assign(sendSnapshot, require('../services/estimate-floor-signal-replay').freezeRodentAudit1202Snapshot(estimateData, { forceBoolean: true }));
     sendSnapshot.legacyWdoFlat = priorWdoFlat === true;
     sendSnapshot.legacySpecialty1126 = priorSpecialty === true;
     if (priorSpecialtyCurrent.length) sendSnapshot.specialty1126CurrentServices = priorSpecialtyCurrent;
@@ -1075,6 +1079,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     sendSnapshot.legacyTermiteBaitPercentDiscount = priorTermiteBaitPct === true;
     sendSnapshot.legacyLawnMinRaiseList = priorLawnMinRaise === true;
     sendSnapshot.legacyMosquitoWaterFlat = priorMosquitoWaterFlat === true;
+    sendSnapshot.legacyBedBugSubcontractFloor = priorBedBugSubcontractFloor === true;
     // Carry the frozen one-time pest evidence onto the new bundle when there were no rows to recompute it from (never frozen -> absent).
     if (!rebuildHasPestRows) {
       for (const [key, value] of Object.entries(priorMarkers)) {

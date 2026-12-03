@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const logger = require('./logger');
-const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
+const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
 const { isMistingSystemService } = require('../utils/mosquito-misting-system');
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -587,7 +587,7 @@ async function searchServiceLibrary(db, terms) {
       .where({ customer_visible: true })
       // Retired-for-sale rows stay active only for grandfathered plans; a
       // general sales-support lookup must never present them as offered.
-      .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+      .whereNotIn('service_key', [...retiredSaleServiceKeys()])
       .where(function relevantServices() {
         for (const term of terms) {
           const like = `%${term}%`;
