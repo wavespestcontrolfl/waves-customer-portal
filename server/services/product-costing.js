@@ -296,6 +296,20 @@ function usageInCostUnits(usageAmount, usageUnit, costUnit) {
   return measured ? usageOz / costUnitOz : null;
 }
 
+function costLineFromMultipack(row, usageAmount, usageUnit, bestPrice) {
+  if (!Number.isFinite(bestPrice) || bestPrice < 0 || !row.container_size) return null;
+  const parsedUsage = parsePackCount(`1 ${String(usageUnit || '').trim().toLowerCase()}`);
+  if (!parsedUsage) return null;
+  const packLabel = packLabelText(row.container_size);
+  const packCount = parseMultipackItemCount(packLabel) || parsePackCount(packLabel);
+  if (!packCount || !countUnitsCompatible(parsedUsage.unit, packCount.unit)) return null;
+  return {
+    cost: (usageAmount / packCount.count) * bestPrice,
+    source: 'best_price_multipack_count',
+    usageAmount,
+  };
+}
+
 function costLineFromUsage(row, areaSqFt = 0) {
   const usageAmount = usageAmountForArea(row, areaSqFt);
   if (!Number.isFinite(usageAmount) || usageAmount <= 0) {
@@ -336,6 +350,11 @@ function costLineFromUsage(row, areaSqFt = 0) {
     };
   }
 
+  if (usageOz == null) {
+    const multipack = costLineFromMultipack(row, usageAmount, usageUnit, bestPrice);
+    if (multipack) return multipack;
+  }
+
   return {
     cost: 0,
     usageAmount,
@@ -356,8 +375,39 @@ function costLineFromUsage(row, areaSqFt = 0) {
 // persist one-twelfth of a case price as the catalog figure.
 const COUNT_GENERIC = /^(?:count|ct|pcs?|pieces?|each|ea|units?)$/;
 const COUNT_CONTAINER = /^(?:cases?|packs?|boxes|box|bags?|pails?|kits?)$/;
-const COUNT_ITEM = /^(?:stations?|cartridges?|traps?|tubes?|blocks?|blox|briquets?|briquettes?|dunks?|tablets?|signs?|stakes?|cards?|stickers?|placements?|refills?|sachets?)$/;
-const singularCount = (w) => ({ boxes: 'box', blox: 'block', briquettes: 'briquet' }[w] || w.replace(/s$/, ''));
+const COUNT_ITEM = /^(?:stations?|cartridges?|traps?|tubes?|syringes?|packets?|pouches?|bottles?|cans?|vials?|boards?|blocks?|blox|briquets?|briquettes?|dunks?|tablets?|signs?|stakes?|cards?|stickers?|placements?|refills?|sachets?)$/;
+const singularCount = (w) => ({ boxes: 'box', blox: 'block', briquettes: 'briquet', pouches: 'pouch' }[w] || w.replace(/s$/, ''));
+
+// Item count inside a measured multipack ("4 x 30 g" -> 4 each, "4 x 30g tubes" -> 4 tube,
+// "4 tubes / 30 g" -> 4 tube). Used when a service logs item-count usage (e.g. "1 tube" of
+// Advion gel) against a catalog row priced per multipack box without cost_per_unit.
+function parseMultipackItemCount(quantity) {
+  const raw = String(quantity || '').toLowerCase().trim();
+  if (!raw) return null;
+  const containerMatch = raw.match(/^(\d+)\s+([a-z]+)\s*\/\s*[\d./]+\s*([a-z].*)$/);
+  if (containerMatch) {
+    const count = Number(containerMatch[1]);
+    const noun = containerMatch[2];
+    if (Number.isInteger(count) && count > 0 && COUNT_ITEM.test(noun) && resolveUnitToken(containerMatch[3])) {
+      return { count, unit: singularCount(noun) };
+    }
+    return null;
+  }
+  const multiMatch = raw.match(/^(\d+)\s*x\s*[\d./]+\s*([a-z].*)$/);
+  if (!multiMatch) return null;
+  const count = Number(multiMatch[1]);
+  if (!Number.isInteger(count) || count <= 0) return null;
+  const words = multiMatch[2].trim().split(/\s+/);
+  const unitLen = isWeightOrVolumeUnit(normalizeUnit(words[0]))
+    ? 1
+    : (words[1] && isWeightOrVolumeUnit(normalizeUnit(`${words[0]} ${words[1]}`)) ? 2 : 0);
+  if (!unitLen) return null;
+  const tail = words[unitLen] || '';
+  if (!tail) return { count, unit: 'each' };
+  if (COUNT_ITEM.test(tail)) return { count, unit: singularCount(tail) };
+  if (COUNT_GENERIC.test(tail)) return { count, unit: 'each' };
+  return null;
+}
 function parsePackCount(quantity) {
   const raw = String(quantity || '').toLowerCase().trim();
   const m = raw.match(/^(\d+)\s*(?:x\s*)?([a-z]*)\.?$/);
@@ -392,6 +442,7 @@ module.exports = {
   numberOrNull,
   packageMeasure,
   packageMeasureClash,
+  parseMultipackItemCount,
   parsePackCount,
   parsePackSize,
   unitPriceBreakdown,

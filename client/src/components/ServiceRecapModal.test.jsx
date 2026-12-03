@@ -311,4 +311,27 @@ describe('ServiceRecapModal default pest tank mix', () => {
     expect(screen.getByRole('button', { name: 'Taurus SC' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Taurus SC', pressed: true })).toBeNull();
   });
+
+  test('One-Time Pest & Cockroach closeout with 0 products shows non-blocking prompt and 1-tap bypass completes', async () => {
+    const request = makeRequest({ products: CATALOG });
+    const onCompleted = vi.fn();
+    render(
+      <ServiceRecapModal
+        service={{ id: 'svc-1', serviceType: 'Cockroach Treatment', serviceKey: 'cockroach_control' }}
+        request={request}
+        onClose={() => {}}
+        onCompleted={onCompleted}
+      />,
+    );
+
+    const completeBtn = await screen.findByRole('button', { name: 'Complete Service' });
+    fireEvent.click(completeBtn);
+
+    expect(await screen.findByText('No chemicals logged for this visit. Add products applied above, or confirm none were used.')).toBeTruthy();
+    expect(request.calls.filter((c) => c.options?.method === 'POST')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'None used — complete anyway' }));
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+    expect(request.calls.filter((c) => c.options?.method === 'POST')).toHaveLength(1);
+  });
 });
