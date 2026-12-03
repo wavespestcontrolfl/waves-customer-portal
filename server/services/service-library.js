@@ -335,8 +335,8 @@ function assertOperationalConsistency(merged) {
 // dropped unless the customer already holds the plan — `heldKeys` from
 // retiredSaleKeysHeldBy, the same holder test the write gate reads (codex r34).
 function applySellableFilter(query, heldKeys = new Set()) {
-  const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
-  const retiredKeys = [...RETIRED_SALE_SERVICE_KEYS];
+  const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
+  const retiredKeys = [...retiredSaleServiceKeys()];
   const held = retiredKeys.filter((key) => heldKeys.has(key));
   return query.where(function () {
     // NULL-key rows are not retired; NOT IN alone would drop them.
@@ -399,8 +399,9 @@ async function getServices({ category, billingType, isActive, isArchived, includ
   if (sellable === true || sellable === 'true') {
     // Flag the grandfathered exception rows so the picker can drop them when
     // the operator switches to a customer who is not on the plan.
-    const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
-    services = services.map((s) => (RETIRED_SALE_SERVICE_KEYS.has(s.service_key) ? { ...s, retired_for_sale: true } : s));
+    const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
+    const activeRetired = retiredSaleServiceKeys();
+    services = services.map((s) => (activeRetired.has(s.service_key) ? { ...s, retired_for_sale: true } : s));
   }
   return { services, total: parseInt(countResult.total, 10), limit: safeLimit, offset: safeOffset };
 }
@@ -487,9 +488,9 @@ function recurrenceWords(recurrence) {
 // grandfathers its customer. Rows are per customer, so matching runs in JS.
 async function retiredSaleKeysHeldBy(customerId, retiredRows = null) {
   if (!customerId || !UUID_RE.test(String(customerId))) return new Set();
-  const { RETIRED_SALE_SERVICE_KEYS, retiredSaleKeyForLabel, labelMayNameRetiredSale } = require('./pricing-engine/retired-sale-catalog');
+  const { retiredSaleServiceKeys, retiredSaleKeyForLabel, labelMayNameRetiredSale } = require('./pricing-engine/retired-sale-catalog');
   const retired = retiredRows || await db('services')
-    .whereIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+    .whereIn('service_key', [...retiredSaleServiceKeys()])
     .select('id', 'service_key', 'name', 'short_name');
   if (!Array.isArray(retired) || !retired.length) return new Set();
   const cid = String(customerId);
@@ -555,7 +556,7 @@ async function retiredServicesNotHeldBy({ customerId, serviceIds, serviceTypes, 
   // Free-text bookings (Intelligence Bar, lead booking without a catalog
   // pick): exact key / name / short_name only, the first tier of
   // resolveServiceType — a partial match would refuse unrelated services.
-  const { RETIRED_SALE_SERVICE_KEYS, retiredSaleKeyForLabel, labelMayNameRetiredSale } = require('./pricing-engine/retired-sale-catalog');
+  const { retiredSaleServiceKeys, retiredSaleKeyForLabel, labelMayNameRetiredSale } = require('./pricing-engine/retired-sale-catalog');
   const bookingCadence = recurrenceWords(recurrence);
   const labelled = (serviceTypes || [])
     // A line with no pattern of its own rides the booking's recurrence,
@@ -572,7 +573,7 @@ async function retiredServicesNotHeldBy({ customerId, serviceIds, serviceTypes, 
   // Loose variants ("Quarterly Tree & Shrub", "T&S 4x") name the row too.
   const labelKeys = new Set([...names].map(retiredSaleKeyForLabel).filter(Boolean));
   const retiredRows = await db('services')
-    .whereIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+    .whereIn('service_key', [...retiredSaleServiceKeys()])
     .select('id', 'service_key', 'name', 'short_name');
   const lower = (v) => String(v || '').trim().toLowerCase();
   const retired = (Array.isArray(retiredRows) ? retiredRows : []).filter((r) => ids.has(String(r.id))
@@ -889,8 +890,9 @@ async function getDropdown({ sellable = false, sellableCustomerId = null } = {})
   if (!filtered) return rows;
   // Flag the grandfathered exception rows, as getServices does, so a selector
   // can tell "this customer holds the retired plan" from "it is not offered".
-  const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
-  return rows.map((s) => (RETIRED_SALE_SERVICE_KEYS.has(s.service_key) ? { ...s, retired_for_sale: true } : s));
+  const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
+  const activeRetired = retiredSaleServiceKeys();
+  return rows.map((s) => (activeRetired.has(s.service_key) ? { ...s, retired_for_sale: true } : s));
 }
 
 /**

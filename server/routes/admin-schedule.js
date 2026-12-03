@@ -122,7 +122,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('../servi
 const SeriesPriceGuards = require('../services/series-price-guards');
 const DiscountEngine = require('../services/discount-engine');
 const { serviceExcludedFromPercentDiscount } = require('../services/pricing-engine/discount-engine');
-const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retired-sale-catalog');
+const { retiredSaleServiceKeys } = require('../services/pricing-engine/retired-sale-catalog');
 const { isReService } = require('../services/re-service');
 const { recentTrappingVisits } = require('../services/rodent-trap-visits');
 const { validDateOnly } = require('../utils/date-only');
@@ -15323,12 +15323,12 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   // legacy 12x Premium quote (retired too, but never sold as
   // tree_shrub_quarterly) vouches for nothing.
   const { acceptanceServiceLists, recurringServiceKey } = require('./estimate-public');
-  const { RETIRED_SALE_SERVICE_KEYS, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const vouched = new Set();
   for (const svc of acceptanceServiceLists(data).recurringSvcList || []) {
     if (recurringServiceKey(svc) !== 'tree_shrub') continue;
     for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
-      if (RETIRED_SALE_SERVICE_KEYS.has(key)) vouched.add(key);
+      if (retiredSaleServiceKeys().has(key)) vouched.add(key);
     }
     const visits = [svc?.visitsPerYear, svc?.visits_per_year, svc?.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
     const text = [svc?.name, svc?.label, svc?.displayName, svc?.serviceType, svc?.frequency, svc?.tier, visits ? `${visits}x` : '']
@@ -30249,7 +30249,7 @@ router.get('/services-dropdown', async (req, res, next) => {
             excludedFromPercentDiscount: lineExcludedFromPercentDiscount(s.service_key),
             // Pickers hide it (the edit dialog keeps it only as the visit's
             // current service); the write routes refuse it for non-holders.
-            ...(RETIRED_SALE_SERVICE_KEYS.has(s.service_key) ? { retiredForSale: true, shortName: s.short_name || null } : {}),
+            ...(retiredSaleServiceKeys().has(s.service_key) ? { retiredForSale: true, shortName: s.short_name || null } : {}),
           });
         }
         groups = Object.values(byCategory);

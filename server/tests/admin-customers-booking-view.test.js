@@ -71,6 +71,18 @@ test('lineServiceCatalogMatch routes 12x/monthly lawn lines to lawn_care_monthly
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', frequency: 'monthly' }, index)?.service_key).toBe('lawn_care_monthly');
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 9 }, index)?.service_key).toBe('lawn_care_6week');
 
+  const legacyIndex = {
+    byKey: new Map([
+      ['lawn_care_6week', { id: 'svc-9x', service_key: 'lawn_care_6week' }],
+      ['lawn_care_recurring', { id: 'svc-6x', service_key: 'lawn_care_recurring' }],
+      ['lawn_care_quarterly', { id: 'svc-4x', service_key: 'lawn_care_quarterly' }],
+    ]),
+    byName: new Map(),
+  };
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 6 }, legacyIndex)?.service_key).toBe('lawn_care_recurring');
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 4 }, legacyIndex)?.service_key).toBe('lawn_care_quarterly');
+
   const only6w = { byKey: new Map([['lawn_care_6week', { id: 'svc-9x', service_key: 'lawn_care_6week' }]]), byName: new Map() };
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 12 }, only6w)).toBeUndefined();
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 6 }, only6w)).toBeUndefined();
 });

@@ -259,6 +259,20 @@ describe('catalog tools', () => {
     expect(builders.slice(before).some((x) => x.table === 'services')).toBe(false);
   });
 
+  test('get_service resolves lawn_care_recurring when LAWN_TIERS.standard.hidden is reactivated', async () => {
+    const constants = require('../services/pricing-engine/constants');
+    const prev = constants.LAWN_TIERS.standard.hidden;
+    constants.LAWN_TIERS.standard.hidden = false;
+    try {
+      mockFirstRow = { service_key: 'lawn_care_recurring', name: 'Bi-Monthly Lawn Care Service' };
+      const { body } = await callTool('get_service', { service_key: 'lawn_care_recurring' });
+      expect(body.result.isError).toBeFalsy();
+      expect(toolResult(body).service_key).toBe('lawn_care_recurring');
+    } finally {
+      constants.LAWN_TIERS.standard.hidden = prev;
+    }
+  });
+
   test('list_services does NOT exclude foam_drill/termite_pretreatment/rodent one-time keys — they are FORMERLY_PUBLIC_KEYS (quote-menu-only), never RETIRED_SALE_SERVICE_KEYS (codex P1 round 2)', async () => {
     const { FORMERLY_PUBLIC_KEYS } = require('../services/public-services-menu');
     const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retired-sale-catalog');

@@ -1041,6 +1041,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
         recurring_pattern: 'biweekly',
       })],
       service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 130 }],
       customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 130 }],
     });
     expect((await calculateJobCost('svc-1', biweeklyDb, { recomputeRevenue: true })).revenue).toBe(60);
@@ -1052,6 +1053,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
         recurring_pattern: 'triannual',
       })],
       service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 75 }],
       customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 75 }],
     });
     expect((await calculateJobCost('svc-1', triannualDb, { recomputeRevenue: true })).revenue).toBe(300);
@@ -1063,10 +1065,30 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
         recurring_pattern: null,
       })],
       service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
       services: [{ service_key: 'lawn_10x', visits_per_year: 10 }],
       customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
     });
     expect((await calculateJobCost('svc-1', catalogVisitsDb, { recomputeRevenue: true })).revenue).toBe(120);
+  });
+
+  test('ignores mismatched advisory customer_plan_rates when GATE_PLAN_RATE_LEDGER is off, but honors authoritative ledger when enabled', async () => {
+    const prevGate = process.env.GATE_PLAN_RATE_LEDGER;
+    const disagreedDb = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    try {
+      delete process.env.GATE_PLAN_RATE_LEDGER;
+      expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(185.66);
+      process.env.GATE_PLAN_RATE_LEDGER = 'true';
+      expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_PLAN_RATE_LEDGER;
+      else process.env.GATE_PLAN_RATE_LEDGER = prevGate;
+    }
   });
 
   test('propagates transient customer_plan_rates lookup failures instead of falling back to customers.monthly_rate', async () => {
@@ -1102,6 +1124,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
     const dailyDb = fakeCostingDb({
       scheduled_services: [baseSvc({ service_type: 'Pest Control', recurring_pattern: 'daily', service_key_snapshot: 'pest_daily' })],
       service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
       customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 100 }],
     });
     expect((await calculateJobCost('svc-1', dailyDb, { recomputeRevenue: true })).revenue).toBe(3.29);
@@ -1109,6 +1132,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
     const catalogErrBase = fakeCostingDb({
       scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_10x', recurring_pattern: null })],
       service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
       customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
     });
     const catalogErrDb = Object.assign((table) => {
@@ -1126,6 +1150,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
     const oneTimePatternDb = fakeCostingDb({
       scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_care', recurring_pattern: 'one_time' })],
       service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 83.99 }],
       customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
     });
     expect((await calculateJobCost('svc-1', oneTimePatternDb, { recomputeRevenue: true })).revenue).toBe(0);

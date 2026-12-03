@@ -659,10 +659,10 @@ async function loadBookableCallServices(conn, { strict = false } = {}) {
     // never offered to the call pipelines, even if booking_enabled is
     // re-selected later (codex r22 on #4786) — the same authority the public
     // menu reads.
-    const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
+    const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
     const rows = await conn('services')
       .where({ is_active: true, booking_enabled: true })
-      .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+      .whereNotIn('service_key', [...retiredSaleServiceKeys()])
       .orderBy('name', 'asc')
       .orderBy('id', 'asc')
       .select(BOOKABLE_SERVICE_COLUMNS);

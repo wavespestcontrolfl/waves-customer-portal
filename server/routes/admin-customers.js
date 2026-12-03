@@ -548,6 +548,9 @@ function orderedLawnKeysForLine(line) {
   const cadence = cadenceFromEstimateLine(line, null);
   if (cadence === 'monthly') return ['lawn_care_monthly'];
   if (cadence === 'every_6_weeks') return ['lawn_care_6week'];
+  if (cadence === 'bimonthly') return ['lawn_care_recurring'];
+  if (cadence === 'quarterly') return ['lawn_care_quarterly'];
+  if (cadence === 'one_time') return ['lawn_care_one_time', 'one_time_lawn'];
   return ['lawn_care_6week', 'lawn_care_monthly'];
 }
 

@@ -20,7 +20,7 @@ const { runExclusive } = require('../utils/cron-lock');
 const logger = require('./logger');
 const { deliverOpsDigest } = require('./ops-digest');
 const { etParts } = require('../utils/datetime-et');
-const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
+const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
 
 const FASTEST_RISER_PROFILES = [
   {
@@ -1013,7 +1013,7 @@ async function getCampaignContext({ topic, city, service }) {
         // advertise the retired quarterly program. Exclude the shared
         // retired-sale-catalog.js set explicitly — the same chokepoint
         // every other new-sale/advertising boundary reads.
-        .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+        .whereNotIn('service_key', [...retiredSaleServiceKeys()])
         .limit(8);
       query = applySearch(query, ['name', 'short_name', 'description', 'category', 'subcategory'], [topic, service]);
       context.services = await query;

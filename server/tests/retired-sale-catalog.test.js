@@ -9,9 +9,11 @@
  */
 const {
   RETIRED_SALE_SERVICE_KEYS,
+  retiredSaleServiceKeys,
   isRetiredTreeShrubTier,
   isSellableTreeShrubTier,
 } = require('../services/pricing-engine/retired-sale-catalog');
+const constants = require('../services/pricing-engine/constants');
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
   test('contains tree_shrub_quarterly, lawn_care_quarterly, and lawn_care_recurring', () => {
@@ -20,6 +22,22 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
       'lawn_care_quarterly',
       'lawn_care_recurring',
     ]);
+  });
+
+  test('honors LAWN_TIERS.standard.hidden reactivation for lawn_care_recurring while keeping 4x retired', () => {
+    const prev = constants.LAWN_TIERS.standard.hidden;
+    try {
+      constants.LAWN_TIERS.standard.hidden = false;
+      const keys = retiredSaleServiceKeys();
+      expect(keys.has('lawn_care_recurring')).toBe(false);
+      expect(keys.has('lawn_care_quarterly')).toBe(true);
+      expect(keys.has('tree_shrub_quarterly')).toBe(true);
+      const { retiredSaleKeyForLabel: keyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+      expect(keyForLabel('Bi-Monthly Lawn Care Service')).toBeNull();
+      expect(keyForLabel('Quarterly Lawn Care Service')).toBe('lawn_care_quarterly');
+    } finally {
+      constants.LAWN_TIERS.standard.hidden = prev;
+    }
   });
 
   test('does not contain FORMERLY_PUBLIC_KEYS members that are still fully sold (codex P1 round 2)', () => {

@@ -711,7 +711,22 @@ async function visitsPerYearForCosting(db, svc) {
   return (await lookupCatalogVisitsPerYear(db, svc)) || 12;
 }
 
-async function loadPlanVisitRevenue(db, svc) {
+async function ledgerAppliesToCosting(db, svc, customer, rows) {
+  const { planRateLedgerEnabled } = require('./plan-rate-ledger');
+  if (process.env.GATE_PLAN_RATE_LEDGER === 'true' || (typeof planRateLedgerEnabled === 'function' && planRateLedgerEnabled())) {
+    return true;
+  }
+  let resolved = customer;
+  if (!resolved && svc?.customer_id) {
+    resolved = await db('customers').where({ id: svc.customer_id }).first('monthly_rate');
+  }
+  const billed = positiveMoney(resolved?.monthly_rate);
+  if (billed == null) return false;
+  const sum = round2(rows.reduce((acc, r) => acc + (Number(r.monthly_rate) || 0), 0));
+  return Math.abs(sum - billed) <= 0.02;
+}
+
+async function loadPlanVisitRevenue(db, svc, customer) {
   if (!svc?.customer_id) return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
   let rows;
   try {
@@ -726,6 +741,9 @@ async function loadPlanVisitRevenue(db, svc) {
     throw err;
   }
   if (!Array.isArray(rows) || rows.length === 0) {
+    return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+  }
+  if (!(await ledgerAppliesToCosting(db, svc, customer, rows))) {
     return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
   }
   const familyKey = serviceFamilyForCosting(svc);
@@ -777,14 +795,14 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
 // The visit's own revenue sources. The prepay share is always read: it wins
 // over a recorded amount, and a visit with no term returns at once. The invoice is read only when no share, no
 // recorded revenue that wins (kept, or not recomputed) and no visit price comes first.
-async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue = false, recomputeRevenue = false } = {}) {
+async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue = false, recomputeRevenue = false, customer = null } = {}) {
   const prepayShare = await loadPrepayVisitShare(db, svc);
   const recordedWins = Number(record?.revenue) > 0 && (keepRecordedRevenue || !recomputeRevenue);
   const readInvoice = !(prepayShare > 0) && !recordedWins && !(Number(svc.estimated_price) > 0);
   const invoiceTotal = readInvoice ? await loadLinkedInvoiceTotal(db, svc, record) : null;
   const readPlanRate = !keepRecordedRevenue && readInvoice && invoiceTotal == null && !isStampedZeroVisit(svc);
   const { planVisitRevenue, suppressAggregateMonthlyFallback } = readPlanRate
-    ? await loadPlanVisitRevenue(db, svc)
+    ? await loadPlanVisitRevenue(db, svc, customer)
     : { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
   return { prepayShare, invoiceTotal, planVisitRevenue, suppressAggregateMonthlyFallback };
 }
@@ -1273,7 +1291,7 @@ async function calculateJobCost(scheduledServiceId, db, {
   // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit books $0 and reads none.
   const ownRevenue = intentionallyFree
     ? null
-    : await loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue });
+    : await loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
   const revenue = intentionallyFree ? 0 : deriveRevenueFromOwnSources({
     serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: recomputeRevenue, keepRecordedRevenue, ownRevenue,
   });

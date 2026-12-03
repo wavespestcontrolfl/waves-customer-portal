@@ -56,9 +56,19 @@
 // unrelated, still-fully-sold service that merely isn't on the public quote
 // menu for its own reasons.
 
-const { TREE_SHRUB } = require('./constants');
+const { TREE_SHRUB, LAWN_TIERS } = require('./constants');
 
-const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'lawn_care_recurring']);
+function isRetiredLawnStandard() {
+  return LAWN_TIERS?.standard?.hidden !== false;
+}
+
+function retiredSaleServiceKeys() {
+  const keys = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly']);
+  if (isRetiredLawnStandard()) keys.add('lawn_care_recurring');
+  return keys;
+}
+
+const RETIRED_SALE_SERVICE_KEYS = retiredSaleServiceKeys();
 
 // 'premium' (12x T&S) was fully removed from TREE_SHRUB.tiers well before
 // the 2026-09-24 Light retirement — it never carried (and can never carry)
@@ -131,8 +141,9 @@ const RETIRED_SALE_LABEL_MATCHERS = {
 
 function retiredSaleKeyForLabel(text) {
   if (typeof text !== 'string' || !text.trim()) return null;
+  const activeRetired = retiredSaleServiceKeys();
   for (const [key, matches] of Object.entries(RETIRED_SALE_LABEL_MATCHERS)) {
-    if (RETIRED_SALE_SERVICE_KEYS.has(key) && matches(text)) return key;
+    if (activeRetired.has(key) && matches(text)) return key;
   }
   return null;
 }
@@ -143,15 +154,18 @@ function retiredSaleKeyForLabel(text) {
 // anything).
 function labelMayNameRetiredSale(text) {
   if (typeof text !== 'string' || !text.trim()) return false;
-  if ([...RETIRED_SALE_SERVICE_KEYS].some((key) => !RETIRED_SALE_LABEL_MATCHERS[key])) return true;
+  const activeRetired = retiredSaleServiceKeys();
+  if ([...activeRetired].some((key) => !RETIRED_SALE_LABEL_MATCHERS[key])) return true;
   return !!retiredSaleKeyForLabel(text)
-    || RETIRED_SALE_SERVICE_KEYS.has(text.trim().toLowerCase().replace(/\s+/g, '_'));
+    || activeRetired.has(text.trim().toLowerCase().replace(/\s+/g, '_'));
 }
 
 module.exports = {
   labelMayNameRetiredSale,
   retiredSaleKeyForLabel,
   RETIRED_SALE_SERVICE_KEYS,
+  retiredSaleServiceKeys,
+  isRetiredLawnStandard,
   isRetiredTreeShrubTier,
   isSellableTreeShrubTier,
 };
