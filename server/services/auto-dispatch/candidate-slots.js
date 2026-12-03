@@ -875,10 +875,12 @@ function parseFiniteCoords(lat, lng) {
 function attributablePropertyGeo(row) {
   if (!row) return null;
   const hasAliasedSvc = row.svc_lat !== undefined || row.svc_lng !== undefined;
-  const own = hasAliasedSvc
-    ? parseFiniteCoords(row.svc_lat, row.svc_lng)
-    : parseFiniteCoords(row.lat, row.lng);
-  if (own) return own;
+  const svcLat = hasAliasedSvc ? row.svc_lat : row.lat;
+  const svcLng = hasAliasedSvc ? row.svc_lng : row.lng;
+  // Never fall back to customer coords (or let resolveGeo mix halves) on partial service coords.
+  if ((svcLat != null && svcLat !== '') || (svcLng != null && svcLng !== '')) {
+    return parseFiniteCoords(svcLat, svcLng);
+  }
   const stampedStreet = String(row.service_address_line1 || '').trim();
   const customerStreet = String(row.customer_address_line1 || '').trim();
   if (!stampedStreet || !customerStreet) return null;

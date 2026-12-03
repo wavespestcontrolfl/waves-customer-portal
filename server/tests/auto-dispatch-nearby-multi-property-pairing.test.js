@@ -230,6 +230,27 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(attributablePropertyGeo(inlineUnit2)).toBeNull();
     expect(isNearbyMultiPropertyPartner(inlineUnit1, 'tech-adam', inlineUnit2)).toBe(false);
 
+    // Partial service pin (only lat without lng, or vice versa) must NOT fall back to customer primary coords
+    const partialSvcLat = {
+      ...stampedPrimary,
+      id: 'svc-partial-lat',
+      svc_lat: FAR_GEO.lat,
+      svc_lng: null,
+    };
+    const partialRawLng = {
+      ...SERVICE_HOME_A,
+      id: 'svc-partial-lng',
+      lat: null,
+      lng: FAR_GEO.lng,
+      customer_address_line1: '100 Oak Lane',
+      customer_latitude: HOME_A_GEO.lat,
+      customer_longitude: HOME_A_GEO.lng,
+    };
+    expect(attributablePropertyGeo(partialSvcLat)).toBeNull();
+    expect(attributablePropertyGeo(partialRawLng)).toBeNull();
+    expect(isNearbyMultiPropertyPartner(partialSvcLat, 'tech-adam', PARTNER_HOME_B)).toBe(false);
+    expect(isNearbyMultiPropertyPartner(partialRawLng, 'tech-adam', PARTNER_HOME_B)).toBe(false);
+
     // Adjacent-pair scoring and apply.js guards also reject un-geocoded/unstamped property visits sharing primary coords
     const unattribCand = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: [unstampedPropB.id, '__candidate__'] };
     const unattribScored = scoreOnSharedModel(unstampedPropA, HOME_A_GEO, unattribCand, [{ ...unstampedPropB, technician_id: 'tech-adam' }], [], { targets: [] });
@@ -618,23 +639,33 @@ describe('apply.js transaction guards and index.js audit note', () => {
       unattribMoving, { date: '2027-01-29', technician_id: 'tech-adam' }, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
     )).resolves.toBeUndefined();
 
-    // Dual-partner ordinary preservation accepts either remaining partner, rejects only when BOTH vanish, and avoids source-nearby false lock
+    // Dual-partner ordinary preservation accepts either remaining partner, rejects only when BOTH vanish, and passes verified destination types to source check
     const anyBest = { date: '2027-01-29', start_time: '15:00', any_pairing_partner_required: true };
-    await expect(assertAnyDestinationPartnerActive(
+    const verifiedNearbyOnly = await assertAnyDestinationPartnerActive(
       fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
       SERVICE_HOME_A, anyBest, 'tech-adam', refuse,
-    )).resolves.toBeUndefined();
-    await expect(assertAnyDestinationPartnerActive(
+    );
+    expect(verifiedNearbyOnly).toEqual({ samePremise: false, nearby: true });
+    const verifiedSamePremiseOnly = await assertAnyDestinationPartnerActive(
       fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [sourceSamePremise] }),
       SERVICE_HOME_A, anyBest, 'tech-adam', refuse,
-    )).resolves.toBeUndefined();
+    );
+    expect(verifiedSamePremiseOnly).toEqual({ samePremise: true, nearby: false });
     await expect(assertAnyDestinationPartnerActive(
       fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [] }),
       SERVICE_HOME_A, anyBest, 'tech-adam', refuse,
     )).rejects.toThrow(/active pairing partner/);
     await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [sourceSamePremise] }),
+      SERVICE_HOME_A, anyBest, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' }, verifiedSamePremiseOnly,
+    )).resolves.toBeUndefined();
+    await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [sourceSamePremise] }),
+      SERVICE_HOME_A, anyBest, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' }, verifiedNearbyOnly,
+    )).rejects.toThrow(/same-tech co-visit/);
+    await expect(assertDoesNotBreakSourceCoVisit(
       fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
-      SERVICE_HOME_A, anyBest, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
+      SERVICE_HOME_A, anyBest, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' }, verifiedNearbyOnly,
     )).resolves.toBeUndefined();
 
     // Below-threshold nearby pairing (nearby_multi_property_pairing_applied: true) STILL rejects if source gained a nearby partner

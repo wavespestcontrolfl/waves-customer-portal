@@ -582,13 +582,13 @@ async function assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving,
 }
 
 async function assertAnyDestinationPartnerActive(trx, row, best, receiving, refuse) {
-  if (!best || best.any_pairing_partner_required !== true) return;
+  if (!best || best.any_pairing_partner_required !== true) return null;
   const fullRow = await loadRowForCoVisitGuard(trx, row);
   if (!receiving || !fullRow || !fullRow.customer_id) {
     throw refuse(row && row.id, 'no longer has an active pairing partner stop at the destination');
   }
   const { _internals: { isSameTechCoVisitPartner, isNearbyMultiPropertyPartner } } = require('./candidate-slots');
-  const { matching } = await loadMatchingPartners(
+  const { moving, matching } = await loadMatchingPartners(
     trx,
     fullRow,
     best,
@@ -598,6 +598,11 @@ async function assertAnyDestinationPartnerActive(trx, row, best, receiving, refu
   if (!matching.length) {
     throw refuse(fullRow.id, 'no longer has an active pairing partner stop at the destination');
   }
+  const samePremise = matching.some((p) => isSameTechCoVisitPartner(moving, receiving, p));
+  return {
+    samePremise,
+    nearby: matching.some((p) => isNearbyMultiPropertyPartner(moving, receiving, p)),
+  };
 }
 
 function sourceMoveTarget(row, best, receiving) {
@@ -610,11 +615,16 @@ function sourceMoveTarget(row, best, receiving) {
 // Protect pairs formed AFTER scoring (e.g. staff added a matching same-tech
 // visit on the source day while proofreading ran): an ordinary date/tech move
 // to an unpaired destination must not silently split the newly formed pair.
-async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination) {
+async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination, destVerified = null) {
   if (!config || config.sourceCoVisitCheck !== true || !destination) return;
   if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
-  const verifiedSamePremise = Boolean(best && best.co_visit_pairing_required === true);
-  const verifiedNearby = Boolean(best && (best.nearby_multi_property_pairing_required === true || best.any_pairing_partner_required === true));
+  const verifiedSamePremise = Boolean(best && (best.co_visit_pairing_required === true || destVerified?.samePremise === true));
+  const verifiedNearby = Boolean(best && (
+    best.nearby_multi_property_pairing_required === true
+    || destVerified?.samePremise === true
+    || destVerified?.nearby === true
+    || (!destVerified && best.any_pairing_partner_required === true)
+  ));
   if (verifiedSamePremise) return;
   const fullRow = await loadRowForCoVisitGuard(trx, row);
   const sourceDate = sourceMoveTarget(fullRow, best, receiving);
@@ -669,8 +679,8 @@ function makeMoveGuard({ service, best, config = {} }) {
     const receiving = best.technician_id || technicianId || row.technician_id || null;
     await assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config);
     await assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving, refuse, config);
-    await assertAnyDestinationPartnerActive(trx, row, best, receiving, refuse);
-    await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination);
+    const destVerified = await assertAnyDestinationPartnerActive(trx, row, best, receiving, refuse);
+    await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination, destVerified);
     // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
     // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
     // unassigned one. That is the receiving technician and the one this transaction writes (`technicianId`, the
