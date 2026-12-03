@@ -249,7 +249,7 @@ function requiresDestinationPartnerCheck({
 }) {
   if (forced) return false;
   if (byCoVisitPairing || cand?.co_visit_same_hour === true) return true;
-  if (byNearbyMultiProperty) return false;
+  if (byNearbyMultiProperty && current?.same_tech_co_visit !== true) return false;
   if (preservesAsEitherPartner({ current, cand, byCoVisitPairing, byNearbyMultiProperty, forced })) return false;
   if (!current || !cand || (current.same_tech_co_visit !== true && current.nearby_multi_property !== true)) return false;
   return cand.same_tech_co_visit === true && changesDayOrTech(current, cand);
@@ -262,6 +262,7 @@ function requiresDestinationNearbyPartnerCheck({
   if (byNearbyMultiProperty) return true;
   if (byCoVisitPairing || cand?.co_visit_same_hour === true) return false;
   if (preservesAsEitherPartner({ current, cand, byCoVisitPairing, byNearbyMultiProperty, forced })) return false;
+  if (current?.same_tech_co_visit === true && cand?.same_tech_co_visit === true) return false;
   if (!current || !cand || current.nearby_multi_property !== true || cand.nearby_multi_property !== true) return false;
   return changesDayOrTech(current, cand);
 }

@@ -210,6 +210,26 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(attributablePropertyGeo(unit2)).toBeNull();
     expect(isNearbyMultiPropertyPartner(unit1, 'tech-adam', unit2)).toBe(false);
 
+    // Embedded inline units in street line1 with empty line2 fields (e.g. "100 Oak Lane Apt 1" vs "Apt 2")
+    const inlineUnit1 = {
+      ...unstampedPropA,
+      id: 'svc-inline-1',
+      property_id: 'prop-inline-1',
+      service_address_line1: '100 Oak Lane Apt 1',
+      service_address_line2: null,
+      customer_address_line1: '100 Oak Lane Apt 1',
+      customer_address_line2: null,
+    };
+    const inlineUnit2 = rowToDayStop({
+      ...inlineUnit1,
+      id: 'svc-inline-2',
+      property_id: 'prop-inline-2',
+      service_address_line1: '100 Oak Lane Apt 2',
+    });
+    expect(attributablePropertyGeo(inlineUnit1)).toEqual(HOME_A_GEO);
+    expect(attributablePropertyGeo(inlineUnit2)).toBeNull();
+    expect(isNearbyMultiPropertyPartner(inlineUnit1, 'tech-adam', inlineUnit2)).toBe(false);
+
     // Adjacent-pair scoring and apply.js guards also reject un-geocoded/unstamped property visits sharing primary coords
     const unattribCand = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: [unstampedPropB.id, '__candidate__'] };
     const unattribScored = scoreOnSharedModel(unstampedPropA, HOME_A_GEO, unattribCand, [{ ...unstampedPropB, technician_id: 'tech-adam' }], [], { targets: [] });
@@ -338,6 +358,14 @@ describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscilla
     expect(dualOk.best.any_pairing_partner_required).toBe(true);
     expect(dualOk.best.co_visit_pairing_required).toBeUndefined();
     expect(dualOk.best.nearby_multi_property_pairing_required).toBeUndefined();
+
+    // Moving a visit that has BOTH current partner types onto an ordinary day with BOTH partner types only requires the same-premise guard
+    const bothCur = makePlacement({ is_current: true, date: '2027-01-28', detour_minutes: 20, same_tech_co_visit: true, nearby_multi_property: true });
+    const bothDualOk = rankCandidates({ service: SERVICE_HOME_A, current: bothCur, currentScore: scoreAppointmentPlacement(bothCur, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }), scored: [{ cand: dualDest, sc: scoreAppointmentPlacement(dualDest, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG });
+    expect(bothDualOk.qualifies).toBe(true);
+    expect(bothDualOk.best.co_visit_pairing_required).toBe(true);
+    expect(bothDualOk.best.nearby_multi_property_pairing_required).toBeUndefined();
+    expect(bothDualOk.best.any_pairing_partner_required).toBeUndefined();
 
     // Below-bar move relying on adjacent nearby pairing keeps the specific nearby adjacency requirement even if a non-adjacent same-tech stop exists
     const lowCur = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 2 });

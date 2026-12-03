@@ -869,12 +869,9 @@ function parseFiniteCoords(lat, lng) {
   return { lat: la, lng: ln };
 }
 
-const normUnit = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
-
 // Property-attributable coordinates only: a service's own stored lat/lng, or
 // customer primary coords ONLY when service_address_line1, customer_address_line1,
-// and unit/line2 are all consistent (never copying customer primary coords onto
-// an unstamped distinct property_id or different unit on the same street).
+// and unit (explicit line2 or unit embedded in line1) are all consistent.
 function attributablePropertyGeo(row) {
   if (!row) return null;
   const hasAliasedSvc = row.svc_lat !== undefined || row.svc_lng !== undefined;
@@ -887,7 +884,10 @@ function attributablePropertyGeo(row) {
   if (!stampedStreet || !customerStreet) return null;
   const { stampedAddressDiverges } = require('../stamped-address');
   if (stampedAddressDiverges(row)) return null;
-  if (normUnit(row.service_address_line2) !== normUnit(row.customer_address_line2)) return null;
+  const { unitKey, streetEmbeddedUnitKey } = require('../customer-properties');
+  const svcUnit = unitKey(row.service_address_line2) || streetEmbeddedUnitKey(row.service_address_line1);
+  const custUnit = unitKey(row.customer_address_line2) || streetEmbeddedUnitKey(row.customer_address_line1);
+  if (svcUnit !== custUnit) return null;
   return parseFiniteCoords(
     row.customer_latitude ?? row.cust_lat,
     row.customer_longitude ?? row.cust_lng,
