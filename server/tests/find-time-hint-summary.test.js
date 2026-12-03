@@ -306,6 +306,46 @@ describe('Sundays under GATE_AUTO_DISPATCH_DAY_RULES (owner 2026-10-24: a last r
       ['2026-09-05', false, false], ['2026-09-06', true, false], ['2026-09-07', false, true],
     ]);
   });
+
+  test('GATE_TECH_WORK_DAYS on: Sunday is a normal working day when a searched tech works Sundays (Wed–Sun), and stays last_resort for a Mon–Thu tech', async () => {
+    const savedWorkDays = process.env.GATE_TECH_WORK_DAYS;
+    process.env[DAY_RULES] = 'true';
+    process.env.GATE_TECH_WORK_DAYS = 'true';
+    const db = require('../models/db');
+    const mockTechRows = (rows) => {
+      const chain = {
+        where: jest.fn(() => chain),
+        whereNotNull: jest.fn(() => chain),
+        select: jest.fn(async () => rows),
+      };
+      db.mockImplementationOnce(() => chain);
+      return chain;
+    };
+    try {
+      // Adam (Wed-Sun: [0,3,4,5,6]) on all-tech search -> Sunday is a normal open day.
+      mockTechRows([{ work_days: [0, 3, 4, 5, 6] }, { work_days: [1, 2, 3, 4] }]);
+      const allTech = await loadSummaryDayFacts(plan, null);
+      expect([...allTech.lastResortDates]).toEqual([]);
+      expect([...allTech.closedDates]).toEqual([]);
+
+      // Mon-Thu tech scoped search -> Sunday stays last_resort.
+      mockTechRows([{ work_days: [1, 2, 3, 4] }]);
+      const monThu = await loadSummaryDayFacts(plan, 'tech-mon-thu');
+      expect([...monThu.lastResortDates]).toEqual(['2026-09-06']);
+      expect([...monThu.closedDates]).toEqual([]);
+
+      // Blackout Sunday still stays closed even when a tech works Sunday.
+      mockTechRows([{ work_days: [0, 3, 4, 5, 6] }]);
+      const { getBlackoutDates } = require('../services/scheduling/blackout-dates');
+      getBlackoutDates.mockResolvedValueOnce(new Set(['2026-09-06']));
+      const blackout = await loadSummaryDayFacts(plan, null);
+      expect([...blackout.closedDates]).toEqual(['2026-09-06']);
+      expect([...blackout.lastResortDates]).toEqual([]);
+    } finally {
+      if (savedWorkDays === undefined) delete process.env.GATE_TECH_WORK_DAYS;
+      else process.env.GATE_TECH_WORK_DAYS = savedWorkDays;
+    }
+  });
 });
 
 test('summary is a hint-mode construct: ignored without the hint flag', async () => {

@@ -29,15 +29,17 @@ function laneForJob(jobName) {
   return workflowLane.get(jobName) || null;
 }
 
-// One state per job: running | errored | ok.
+// One state per job: running | interrupted | errored | ok.
 const STATE = Object.freeze({
   running: { lifecycle: 'running', result: null, failureClass: null, step: 'running' },
+  interrupted: { lifecycle: 'terminal', result: 'canceled', failureClass: null, step: 'skipped' },
   errored: { lifecycle: 'terminal', result: 'errored', failureClass: 'infrastructure', step: 'failed' },
   ok: { lifecycle: 'terminal', result: 'succeeded', failureClass: null, step: 'done' },
 });
 
 function stateOf(job) {
   if (job.last_status === 'running') return STATE.running;
+  if (job.last_status === 'deploy_interrupted') return STATE.interrupted;
   if (job.last_status === 'failed' || Number(job.consecutive_failures || 0) > 0) return STATE.errored;
   return STATE.ok;
 }
@@ -49,7 +51,7 @@ function fromRow(job) {
   // recordJobStart rewrites only last_started_at / last_status: while a job
   // runs, the finish, error and duration columns belong to its previous run
   const finishedAt = running ? null : job.last_finished_at;
-  const error = state === STATE.errored ? job.last_error : null;
+  const error = state === STATE.errored || state === STATE.interrupted ? job.last_error : null;
   const durationMs = running || job.last_duration_ms == null ? null : Number(job.last_duration_ms);
   return canonicalRun({
     source: SOURCE,
@@ -57,7 +59,7 @@ function fromRow(job) {
     laneId: laneForJob(job.job_name),
     workflowId: job.job_name,
     title: humanize(job.job_name),
-    subtitle: failures > 1 ? `${failures} consecutive failures` : 'scheduled job',
+    subtitle: state === STATE.interrupted ? 'interrupted by deploy' : (failures > 1 ? `${failures} consecutive failures` : 'scheduled job'),
     lifecycle: state.lifecycle,
     result: state.result,
     failureClass: state.failureClass,

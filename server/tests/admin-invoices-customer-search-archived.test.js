@@ -33,7 +33,7 @@ async function withServer(fn) {
 describe('GET /customers/search excludes archived customers', () => {
   test('builder receives both active=true and whereNull(deleted_at)', async () => {
     const q = {};
-    ['where', 'whereNull', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+    ['where', 'whereNull', 'select', 'orderByRaw', 'orderBy'].forEach((m) => { q[m] = jest.fn(() => q); });
     q.limit = jest.fn(async () => [{ id: 1, first_name: 'Live' }]);
     db.mockImplementation((table) => {
       if (table !== 'customers') throw new Error(`Unexpected table ${table}`);

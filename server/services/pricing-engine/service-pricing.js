@@ -5029,6 +5029,18 @@ function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modi
   };
 }
 
+function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
+  const laborPerVisitCost = laborCost(minutes);
+  const annualCostRaw = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
+  const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
+  return {
+    laborPerVisitCost,
+    annualCost: Math.round(annualCostRaw),
+    margin: Math.round(margin * 1000) / 1000,
+    marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
+  };
+}
+
 function priceMosquito(property, options = {}) {
   const {
     tier = null,
@@ -5040,7 +5052,7 @@ function priceMosquito(property, options = {}) {
   property = property || {};
   const areaResolution = resolveMosquitoTreatableArea(property);
   const categoryResolution = resolveMosquitoLotCategory(property, areaResolution);
-  const lotCategory = categoryResolution.lotCategory;
+  const lotCategory = categoryResolution.lotCategory || (property.mosquitoLotCategory ? null : 'SMALL');
   const basePrices = MOSQUITO.basePrices[lotCategory];
   if (!basePrices) throw new Error(`Unknown lot category: ${lotCategory}`);
   // Interpolate on treatable sf, floored at the resolved category's lower
@@ -5100,7 +5112,7 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let perVisitForProgram = null;
+  let resolveTierPerVisit = (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
@@ -5113,14 +5125,14 @@ function priceMosquito(property, options = {}) {
     const twoAcrePv = Object.fromEntries(atTwoAcres.tiers.map((t) => [t.tier, t.perVisit]));
     const seasonalName = MOSQUITO.programs[seasonalIndex];
     const seasonalAbove = twoAcrePv[seasonalName] + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
-    perVisitForProgram = (programIndex) => {
+    resolveTierPerVisit = (programIndex) => {
       const name = MOSQUITO.programs[programIndex];
       if (programIndex === seasonalIndex || !(twoAcrePv[seasonalName] > 0)) return Math.round(seasonalAbove);
       return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv[seasonalName]));
     };
   }
 
-  const perVisit = perVisitForProgram ? perVisitForProgram(tierIndex) : Math.round(basePrice * pressure);
+  const perVisit = resolveTierPerVisit(tierIndex);
   const visits = MOSQUITO.tierVisits[selectedProgram];
   const stationMeta = normalizeMosquitoAddOnCount(stationCount, 'station');
   const dunkMeta = normalizeMosquitoAddOnCount(dunkCount, 'dunk');
@@ -5141,13 +5153,21 @@ function priceMosquito(property, options = {}) {
   const igrCost = usage.tekkoProOz * costs.tekkoProOz;
   const materialPerVisit = Math.round((adulticideCost + igrCost) * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const laborPerVisitCost = laborCost(30);
-  const annualCost = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
-  const margin = annual > 0 ? (annual - annualCost) / annual : 0;
-  const marginFloorOk = margin >= GLOBAL.MARGIN_FLOOR;
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: 30, visits, addOnCost, annual });
+  const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
+    { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
+    property,
+  );
+  const diagCosting = computeMosquitoAnnualAndMargin({
+    materialPerVisit,
+    minutes: estimatedOnSiteMinutes,
+    visits,
+    addOnCost,
+    annual,
+  });
 
   const tiers = MOSQUITO.programs.map((name, idx) => {
-    const pv = perVisitForProgram ? perVisitForProgram(idx) : Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+    const pv = resolveTierPerVisit(idx);
     const v = MOSQUITO.tierVisits[name];
     const ann = pv * v + annualAddOns;
     return {
@@ -5178,7 +5198,7 @@ function priceMosquito(property, options = {}) {
     // priceOneTimeMosquito; owner ruling 2026-09-03).
     options.lotSizeMeasured === false ? 'mosquito_treatable_area_unverified' : null,
     pressureBeforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
-    marginFloorOk ? null : 'margin_below_floor',
+    prodCosting.marginFloorOk ? null : 'margin_below_floor',
     stationQty >= 6 ? 'high_station_count' : null,
     dunkQty >= 10 ? 'high_dunk_count' : null,
     lotCategory === 'ACRE' ? 'acre_or_larger_property' : null,
@@ -5235,16 +5255,18 @@ function priceMosquito(property, options = {}) {
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
-      laborPerVisit: Math.round(laborPerVisitCost * 100) / 100,
-      annualCost: Math.round(annualCost),
+      laborPerVisit: Math.round(prodCosting.laborPerVisitCost * 100) / 100,
+      annualCost: prodCosting.annualCost,
     },
-    margin: Math.round(margin * 1000) / 1000,
-    marginFloorOk,
-    // Read-only calibrated duration (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
-    estimatedOnSiteMinutes: require('./service-duration')._internals.mosquitoOnSiteMinutes(
-      { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
-      property,
-    ),
+    margin: prodCosting.margin,
+    marginFloorOk: prodCosting.marginFloorOk,
+    // Read-only calibrated duration & shadow diagnostic margin (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
+    estimatedOnSiteMinutes,
+    diagnosticEstimatedMinutes: estimatedOnSiteMinutes,
+    diagnosticLaborPerVisit: Math.round(diagCosting.laborPerVisitCost * 100) / 100,
+    diagnosticAnnualCost: diagCosting.annualCost,
+    diagnosticMargin: diagCosting.margin,
+    diagnosticMarginFloorOk: diagCosting.marginFloorOk,
     requiresManualReview: manualReviewReasons.length > 0,
     manualReviewReasons,
     warnings,
@@ -11252,6 +11274,13 @@ function priceStingingInsect(options = {}) {
 //   hasServiceOptIn:           legacy auto-waive (any rodent service)
 //   approvedTotalForWaiver:    waive if total approved work exceeds $995
 //   urgency / afterHours:      passed to applyUrgency
+function isExclusionInspectionWaived(options, workSubtotal, ins) {
+  if (options.waiveInspection || options.hasServiceOptIn) return true;
+  if (Number(options.approvedTotalForWaiver || 0) >= ins.waiveIfApprovedTotalOver) return true;
+  if (options.legacyRodentAudit1202 === true) return false;
+  return options.waveGuardMember === true || workSubtotal >= ins.waiveIfApprovedTotalOver;
+}
+
 function priceExclusion(options = {}) {
   const {
     simple = 0,
@@ -11263,9 +11292,6 @@ function priceExclusion(options = {}) {
     stories = 1,
     roofType = 'shingle',
     constructionType = 'block',
-    waiveInspection = false,
-    hasServiceOptIn = false,
-    approvedTotalForWaiver = 0,
     urgency = 'ROUTINE', afterHours = false,
   } = options;
 
@@ -11298,11 +11324,8 @@ function priceExclusion(options = {}) {
   const subtotalWithUrgency = applyUrgency(epSubtotal, urgency, afterHours, options.legacyUrgency === true);
 
   // Inspection waiver: explicit waive, OR any-rodent-service opt-in (legacy),
-  // OR approved-total over the waiver threshold.
-  const inspectionWaived =
-    waiveInspection ||
-    hasServiceOptIn ||
-    (approvedTotalForWaiver >= ins.waiveIfApprovedTotalOver);
+  // OR active WaveGuard member, OR approved total / standalone install >= $995.
+  const inspectionWaived = isExclusionInspectionWaived(options, subtotalWithUrgency, ins);
   const insp = inspectionWaived ? 0 : ins.fee;
 
   const total = subtotalWithUrgency + insp;
@@ -11348,7 +11371,13 @@ function wholeHomeSealTerms(options = {}) {
   const frozen = Number(options.frozenMinimum) > 0 ? Number(options.frozenMinimum) : null;
   const minimum = frozen ?? _bracketLookup(sqFt, SPECIALTY.exclusion.minimumsByHomeSqFt, 'maxSqFt').minimum;
   return {
-    minimum, homeSqFt: sqFt, sized, stories: options.stories, roofType: options.roofType, frozenRenewal: options.frozenRenewal,
+    minimum,
+    homeSqFt: sqFt,
+    guaranteeHomeSqFt: Number(options.guaranteeHomeSqFt) > 0 ? Number(options.guaranteeHomeSqFt) : sqFt,
+    sized,
+    stories: options.stories,
+    roofType: options.roofType,
+    frozenRenewal: options.frozenRenewal,
   };
 }
 
@@ -11371,7 +11400,7 @@ function wholeHomeGuaranteeFields(wholeHome, equivalentExclusionPoints, totalLin
     reentryGuaranteeMonths: RODENT.exclusionV2.wholeHomeReentryGuaranteeMonths,
     // The renewal price the quote carried (frozenRenewal) beats the live tier price.
     guaranteeRenewalPrice: Number(wholeHome.frozenRenewal) > 0 ? Number(wholeHome.frozenRenewal) : priceRodentGuarantee({
-      homeSqFt: wholeHome.homeSqFt,
+      homeSqFt: wholeHome.guaranteeHomeSqFt || wholeHome.homeSqFt,
       stories: wholeHome.stories,
       roofType: wholeHome.roofType,
       equivalentExclusionPoints,
@@ -11459,9 +11488,6 @@ function priceRodentExclusionV2(options = {}) {
     customBirdBoxes = 0,
     meshSoftLF = 0,
     meshConcreteLF = 0,
-    waiveInspection = false,
-    hasServiceOptIn = false,
-    approvedTotalForWaiver = 0,
     urgency = 'ROUTINE',
     afterHours = false,
   } = options;
@@ -11519,10 +11545,7 @@ function priceRodentExclusionV2(options = {}) {
   const installPrice = Math.max(floor, Math.round(rawInstall));
   const installWithUrgency = applyUrgency(installPrice, urgency, afterHours, options.legacyUrgency === true);
 
-  const inspectionWaived =
-    waiveInspection ||
-    hasServiceOptIn ||
-    (approvedTotalForWaiver >= ins.waiveIfApprovedTotalOver);
+  const inspectionWaived = isExclusionInspectionWaived(options, installWithUrgency, ins);
   const inspectionFee = inspectionWaived ? 0 : ins.fee;
 
   const total = installWithUrgency + inspectionFee;
@@ -11751,8 +11774,22 @@ function priceRodentExclusionV2(options = {}) {
 // Creditable toward exclusion or full remediation when approved within 14
 // days. Used when a customer wants a paid inspection without committing to
 // remediation work upfront.
-function priceRodentInspection() {
+function priceRodentInspection(options = {}) {
   const ins = RODENT.inspection;
+  const legacy = options && options.legacyRodentAudit1202 === true;
+  if (!legacy && options && options.waveGuardMember === true) {
+    return {
+      service: 'rodent_inspection',
+      name: 'Rodent Inspection',
+      price: 0,
+      waived: true,
+      waiveReason: 'waveguard_member_free_assessment',
+      discountable: false,
+      excludeFromPctDiscount: true,
+      creditableWithinDays: ins.creditableWithinDays,
+      detail: 'FREE Rodent Assessment — included for active WaveGuard members',
+    };
+  }
   return {
     service: 'rodent_inspection',
     name: 'Rodent Inspection',

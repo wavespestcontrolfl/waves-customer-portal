@@ -508,6 +508,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
       ...(newVisitRoute ? { arrivalWindow: { prospective: { lat: target.lat, lng: target.lng, estimated_duration_minutes: spanMin } } } : {}),
       ...(pickerRoadCheck && (useArrivalWindows || newVisitRoute)
         ? { pickerRoadCheck: true, roadSpender: req.technicianId, pickerBudget } : {}),
+      waterCrossingCalibration: plan.summary,
       slotStepMinutes: plan.step,
       // Staff tool: blackout days stay visible — admin manual scheduling is
       // deliberately unblocked (Settings blackouts gate CUSTOMER surfaces).
@@ -536,7 +537,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
       ? await scorePickedHour({
         rawSlots, from: plan.verdictDate, today, sameDayFloorMin, useArrivalWindows, pickedStart, pickedEnd, spanMin,
         serviceId, technicianId: technicianId || undefined, excludeServiceIds, excluded, changes: hintChanges,
-        withReason: plan.summary, moveAlone, paidRoads,
+        withReason: plan.summary, moveAlone, paidRoads, waterCrossingCalibration: plan.summary,
         ...(pickerBudget ? { roadSpender: req.technicianId, pickerBudget } : {}),
       })
       : undefined;

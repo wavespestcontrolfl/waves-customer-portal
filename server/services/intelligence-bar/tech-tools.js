@@ -639,6 +639,153 @@ function withoutMlLabelRate(content) {
 // termite, renders about 2,000 characters).
 const PROTOCOL_SNIPPET_CHARS = 2500;
 
+const PROTOCOL_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'what', 'how', 'when', 'can', 'are', 'our',
+  'does', 'from', 'that', 'this', 'about', 'into', 'have', 'your', 'should',
+]);
+
+function extractQueryTokens(query) {
+  const rawTokens = String(query || '').toLowerCase().match(/[a-z0-9]+/g) || [];
+  const filtered = [...new Set(rawTokens.filter((t) => t.length >= 3 && !PROTOCOL_STOP_WORDS.has(t)))];
+  if (filtered.length > 0) return filtered;
+  return [...new Set(rawTokens.filter((t) => t.length >= 2))];
+}
+
+function tokenVariants(token) {
+  const variants = [token];
+  if (token.length >= 5 && token.endsWith('s')) variants.push(token.slice(0, -1));
+  if (token.length >= 6 && token.endsWith('ing')) variants.push(token.slice(0, -3));
+  return variants;
+}
+
+function findTokenIndex(lowerText, token) {
+  let best = -1;
+  for (const v of tokenVariants(token)) {
+    const idx = lowerText.indexOf(v);
+    if (idx !== -1 && (best === -1 || idx < best)) best = idx;
+  }
+  return best;
+}
+
+function countTokenMatches(lowerText, token) {
+  let best = 0;
+  for (const v of tokenVariants(token)) {
+    const parts = lowerText.split(v).length - 1;
+    if (parts > best) best = parts;
+  }
+  return best;
+}
+
+function scoreSection(section, tokens) {
+  const lower = section.toLowerCase();
+  let score = 0;
+  for (const token of tokens) {
+    const hits = countTokenMatches(lower, token);
+    if (hits > 0) score += 10 + Math.min(hits, 5);
+  }
+  return score;
+}
+
+function windowAroundMatch(text, tokens, maxChars) {
+  const str = String(text);
+  const lower = str.toLowerCase();
+  let earliest = -1;
+  for (const token of tokens) {
+    const idx = findTokenIndex(lower, token);
+    if (idx !== -1 && (earliest === -1 || idx < earliest)) earliest = idx;
+  }
+  if (earliest === -1) return Array.from(str).slice(0, maxChars).join('');
+  const minStart = Math.max(0, earliest - Math.floor(maxChars / 3));
+  const nlStart = minStart > 0 ? str.lastIndexOf('\n', minStart) : -1;
+  const start = nlStart !== -1 && (earliest - nlStart) <= Math.floor(maxChars / 2) ? nlStart + 1 : minStart;
+  return Array.from(str.slice(start)).slice(0, maxChars).join('');
+}
+
+function fitsWithinChars(sections, chosenSet, maxChars) {
+  const text = sections.filter((_, i) => chosenSet.has(i)).join('\n');
+  return Array.from(text).length <= maxChars;
+}
+
+function extractProtocolSnippet(text, query, maxChars = PROTOCOL_SNIPPET_CHARS) {
+  if (text == null) return null;
+  const str = String(text);
+  if (Array.from(str).length <= maxChars) return str;
+
+  const tokens = extractQueryTokens(query);
+  const sections = str.split(/\n(?=#{2,3}\s+)/);
+  if (sections.length <= 1 || tokens.length === 0) {
+    return windowAroundMatch(str, tokens, maxChars);
+  }
+
+  const scored = sections
+    .map((section, idx) => ({ idx, score: scoreSection(section, tokens) }))
+    .sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  if (scored[0].score === 0) return Array.from(str).slice(0, maxChars).join('');
+  if (Array.from(sections[scored[0].idx]).length > maxChars) {
+    return windowAroundMatch(sections[scored[0].idx], tokens, maxChars);
+  }
+
+  const chosen = new Set();
+  for (const entry of scored) {
+    if (entry.score <= 0) break;
+    chosen.add(entry.idx);
+    if (!fitsWithinChars(sections, chosen, maxChars)) chosen.delete(entry.idx);
+  }
+  for (let i = 0; i < sections.length; i += 1) {
+    if (chosen.has(i)) continue;
+    chosen.add(i);
+    if (!fitsWithinChars(sections, chosen, maxChars)) chosen.delete(i);
+  }
+
+  const joined = sections.filter((_, i) => chosen.has(i)).join('\n');
+  return Array.from(joined).slice(0, maxChars).join('');
+}
+
+function selectLinesWithinBudget(lines, tokens, maxChars) {
+  if (!lines.length || maxChars <= 0) return '';
+  const all = lines.join('\n');
+  if (Array.from(all).length <= maxChars) return all;
+  const scored = lines
+    .map((line, idx) => ({ idx, score: scoreSection(line, tokens) }))
+    .sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+  const chosen = new Set();
+  for (const entry of scored) {
+    if (entry.score <= 0) break;
+    chosen.add(entry.idx);
+    if (!fitsWithinChars(lines, chosen, maxChars)) chosen.delete(entry.idx);
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    if (chosen.has(i)) continue;
+    chosen.add(i);
+    if (!fitsWithinChars(lines, chosen, maxChars)) chosen.delete(i);
+  }
+  if (chosen.size === 0) return windowAroundMatch(lines[scored[0].idx], tokens, maxChars);
+  return lines.filter((_, i) => chosen.has(i)).join('\n');
+}
+
+function formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars = PROTOCOL_SNIPPET_CHARS }) {
+  const clean = (s) => (forTech ? withoutMlLabelRate(s) : s);
+  const header = clean(`**${safe.name || fullKey}**`);
+  const notes = (Array.isArray(safe.notes) ? safe.notes : []).map(clean).filter(Boolean);
+  const visits = safe.visits
+    .map((v) => clean(`Visit ${v.visit}${v.month ? ` (${v.month})` : ''}: ${v.primary || ''}`))
+    .filter(Boolean);
+  const full = [header, ...notes, ...visits].join('\n');
+  if (Array.from(full).length <= maxChars) return full;
+
+  const tokens = extractQueryTokens(query);
+  const remainingAfterHeader = Math.max(0, maxChars - Array.from(header).length - 1);
+  const visitBudget = notes.length ? Math.floor(remainingAfterHeader * 0.45) : remainingAfterHeader;
+  const chosenVisits = selectLinesWithinBudget(visits, tokens, visitBudget);
+  const noteBudget = Math.max(
+    0,
+    remainingAfterHeader - (chosenVisits ? Array.from(chosenVisits).length + 1 : 0),
+  );
+  const chosenNotes = selectLinesWithinBudget(notes, tokens, noteBudget);
+  const joined = [header, chosenVisits, chosenNotes].filter(Boolean).join('\n');
+  return Array.from(joined).slice(0, maxChars).join('');
+}
+
 function formatLiveProductSnippet(product, { forTech, technician }) {
   const withheldRate = forTech && (isMlUnit(product.default_unit) || !product.label_verified_at);
   const lines = [
@@ -700,16 +847,10 @@ function searchLiveProtocols(query, { forTech, technician }) {
         const label = String(value.name || fullKey);
         if (!label.toLowerCase().includes(needle) && !fullKey.toLowerCase().includes(needle)) continue;
         const safe = technician ? deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value)) : value;
-        const text = [
-          `**${safe.name || fullKey}**`,
-          ...(Array.isArray(safe.notes) ? safe.notes : []),
-          ...safe.visits.map((v) => `Visit ${v.visit}${v.month ? ` (${v.month})` : ''}: ${v.primary || ''}`),
-        ].filter(Boolean).join('\n');
-        const body = forTech ? withoutMlLabelRate(text) : text;
         hits.push({
           title: technician ? technicianText(label) : label,
           category: 'protocols',
-          snippet: Array.from(body).slice(0, PROTOCOL_SNIPPET_CHARS).join(''),
+          snippet: formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars: PROTOCOL_SNIPPET_CHARS }),
         });
       }
     };
@@ -739,11 +880,14 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
     const allowedKbIds = technician
       ? new Set(kbRows.filter((r) => Boolean(technicianKnowledgeRow(r))).map((r) => r.id))
       : null;
-    const kbSnippetById = Object.fromEntries(kbRows.map((r) => [
-      r.id,
-      r.content == null ? null : Array.from(clean(forTech ? withoutMlLabelRate(r.content) : r.content))
-        .slice(0, kbCategoryById[r.id] === 'protocols' ? PROTOCOL_SNIPPET_CHARS : 300).join(''),
-    ]));
+    const kbSnippetById = Object.fromEntries(kbRows.map((r) => {
+      if (r.content == null) return [r.id, null];
+      const cleaned = clean(forTech ? withoutMlLabelRate(r.content) : r.content);
+      const snippet = kbCategoryById[r.id] === 'protocols'
+        ? extractProtocolSnippet(cleaned, query, PROTOCOL_SNIPPET_CHARS)
+        : Array.from(cleaned).slice(0, 300).join('');
+      return [r.id, snippet];
+    }));
 
     const kbResults = (claudeopedia || [])
       .filter((r) => !allowedKbIds || allowedKbIds.has(r.id))
@@ -878,4 +1022,9 @@ async function getWeatherConditions(techId) {
 }
 
 
-module.exports = { TECH_TOOLS, executeTechTool };
+module.exports = {
+  TECH_TOOLS,
+  executeTechTool,
+  extractProtocolSnippet,
+  searchLiveProtocols,
+};
