@@ -34,6 +34,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'palmAnnualRounding',
   'commercialFloorsArmedServices',
   'commercialFloorsArmed',
+  'legacyCommercialAutoPrice',
+  'legacyCommercialAutoPriceServices',
   'rodentBaitLegacyReplay',
   'rodentWaveguardPostureReplay',
   'wholeHomeSealReplay',
