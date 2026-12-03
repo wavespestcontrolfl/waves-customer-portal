@@ -6286,6 +6286,7 @@ This route stores a home lot above 200,000 sq ft as exactly 200,000 (the residen
 means "4.59 acres or more": it is never priced as 4.59 acres. It still answers `202`, `quote_required: true`,
 `reason: "mosquito_lot_above_2_acres"` with no price fields, and the office bell reads "Lot is 4.59 acres or more
 (property records stop there): enter the real lot size to price mosquito, or set the price by hand".
+Commercial manual-only gate (`GATE_COMMERCIAL_MANUAL_ONLY`, `commercialManualOnlyLive()` in `server/config/feature-gates.js`, default OFF): when enabled, new commercial recurring estimates (`commercial_pest`, `commercial_lawn`, `commercial_tree_shrub`, `commercial_mosquito`, `commercial_termite_bait`, `commercial_rodent_bait`) emit `manual_quote` (`quoteRequired: true`, `price: null`) with no auto-pricing or `$99` rodent setup line, while saved auto-priced commercial estimates preserve their stored pricing for those already-priced commercial services on `/api/estimates/:token/*` replay via server-derived `legacyCommercialAutoPriceServices` (`applyCommercialReplayPins` in `server/services/commercial-floor-replay.js`, set even when empty and stripped from client inputs alongside `legacyCommercialAutoPrice` in `sanitizeClientIdentityFields`). No auth, rate-limit, header, or residential payload change.
 A `leadId` that names a web-form lead (`lead_type` `form_submission`; its
 id reaches a visitor only through the quiz hand-off) is written only while
 that lead passes the hand-off's rule: open, not deleted, not commercial
@@ -6995,6 +6996,17 @@ Service (3-Visit)"). German roach work publishes only as
 `german_roach_cleanout`; the engine still prices the legacy series so stored
 estimates replay as sent. The Astro JSON-LD offer map and its fallback
 snapshot drop the key in the paired astro PR.
+Dead rodent removal row & rodent inspection copy (2026-12-02, owner "skip 1050., do your picks"):
+with `GATE_DEAD_ANIMAL_REMOVAL` set (`1`/`true`/`on`, read at call time through
+`PURCHASE_GATED_ROWS` in `server/services/pricing-engine/public-ranges.js`), the
+payload gains `rodent_dead_animal_removal` (`per job`, swept from
+`priceDeadAnimalRemoval` over `reachable` and `attic` tiers, $199–$299 on live
+config; inside-wall removals remain custom quote). The gate feeds the payload's
+cache signature like the other gated rows. `rodent_inspection` notes state FREE
+standalone assessment for active WaveGuard members and $75 for non-members
+(creditable within 14 days), and `rodent_exclusion` notes reflect the $75
+inspection fee waiver at $995+ standalone work, for active WaveGuard members, or
+when bundled with rodent service.
 `/api/public/credentials` (+ `/api/public/credentials/:slug`) (read-only
 canonical FDACS / license / insurance numbers — no auth, no token, public
 `Cache-Control`. Consumed by the Astro content build; intentionally public

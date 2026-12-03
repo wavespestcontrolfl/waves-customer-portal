@@ -66,17 +66,60 @@ describe("mosquito +5% reprice — client mirror pins", () => {
     expect(line(7000).price).toBe(199);
   });
 
-  it("a lot above 2 acres keeps its price and is marked for a hand price (server mirror, owner 2026-11-26)", () => {
+  it("adds $85/added acre above 2 acres except at the 200,000 sq ft record cap (server parity)", () => {
     const review = (lotSqFt) => calculateEstimate(mosquitoInput({ lotSqFt })).pricingMetadata;
-    for (const lotSqFt of [43560, 87120]) {
+    const perVisit = (lotSqFt) => mosquitoTiers(calculateEstimate(mosquitoInput({ lotSqFt })))[9].pv;
+    for (const lotSqFt of [43560, 87120, 108900, 217800]) {
       expect(review(lotSqFt).manualReviewReasons).not.toContain("mosquito_lot_above_2_acres");
     }
-    for (const lotSqFt of [87121, 108900, 217800]) {
-      expect(review(lotSqFt).manualReviewReasons).toContain("mosquito_lot_above_2_acres");
-      expect(review(lotSqFt).warnings).toContain("Lot above 2 acres: set the mosquito price by hand");
-    }
-    // The price curve is flat past 64,500 sq ft, so 3 and 5 acres show the 2-acre price.
-    const perVisit = (lotSqFt) => mosquitoTiers(calculateEstimate(mosquitoInput({ lotSqFt })))[9].pv;
-    expect(perVisit(217800)).toBe(perVisit(87120));
+    const at2Acres = perVisit(87120);
+    // 3 acres adds 1 full acre -> +$85 seasonal per-visit.
+    expect(perVisit(130680)).toBe(at2Acres + 85);
+    // 5 acres adds 3 full acres -> +$255 seasonal per-visit.
+    expect(perVisit(217800)).toBe(at2Acres + 255);
+    // Property record cap at 200,000 sq ft stays held for hand pricing.
+    expect(perVisit(200000)).toBe(at2Acres);
+    expect(review(200000).manualReviewReasons).toContain("mosquito_lot_above_2_acres");
+    expect(review(200000).warnings).toContain("Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand");
+  });
+
+  it("ignores irrigation, adds +10% only for yard-touching water, and does not force monthly12 for water alone", () => {
+    const clean = calculateEstimate(mosquitoInput({
+      lotSqFt: 10000,
+      treeDensity: "LIGHT",
+      shrubDensity: "LIGHT",
+      landscapeComplexity: "SIMPLE",
+    }));
+    const withIrr = calculateEstimate(mosquitoInput({
+      lotSqFt: 10000,
+      treeDensity: "LIGHT",
+      shrubDensity: "LIGHT",
+      landscapeComplexity: "SIMPLE",
+      hasIrrigation: true,
+    }));
+    expect(mosquitoTiers(withIrr)[9].pv).toBe(mosquitoTiers(clean)[9].pv);
+
+    const distantWater = calculateEstimate(mosquitoInput({
+      lotSqFt: 10000,
+      treeDensity: "LIGHT",
+      shrubDensity: "LIGHT",
+      landscapeComplexity: "SIMPLE",
+      nearWater: true,
+      waterDistance: "WITHIN_200FT",
+    }));
+    expect(mosquitoTiers(distantWater)[9].pv).toBe(mosquitoTiers(clean)[9].pv);
+    expect(distantWater.results.mqMeta.ri).toBe(0);
+
+    const touchingWater = calculateEstimate(mosquitoInput({
+      lotSqFt: 10000,
+      treeDensity: "LIGHT",
+      shrubDensity: "LIGHT",
+      landscapeComplexity: "SIMPLE",
+      waterDistance: "ADJACENT",
+      waterProximity: "POND_ON_PROPERTY",
+    }));
+    expect(touchingWater.results.mqMeta.pr).toBe(1.1);
+    expect(touchingWater.results.mqMeta.ri).toBe(0);
+    expect(mosquitoTiers(touchingWater)[9].pv).toBe(Math.round(mosquitoTiers(clean)[9].pv * 1.1));
   });
 });

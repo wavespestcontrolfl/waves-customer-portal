@@ -1,4 +1,11 @@
-const { applyCustomerNameOrder, applyCustomerSearchFilter, applyStableCustomerOrder, customerSearchTerms, matchedHomeAddressSql } = require('../services/customer-list-search');
+const {
+  applyCustomerNameOrder,
+  applyCustomerSearchFilter,
+  applyStableCustomerOrder,
+  customerSearchTerms,
+  matchedHomeAddressSql,
+  resolveMatchedContact,
+} = require('../services/customer-list-search');
 const express = require('express');
 const Joi = require('joi');
 const { normalizeContactRole } = require('../constants/contact-roles');
@@ -102,6 +109,8 @@ const TECH_LIST_STRIPPED_FIELDS = [
   'lat', 'lng',
   // Sibling property count reveals multi-property portfolio size (office-only).
   'propertyCount',
+  // Secondary & matched contact lookup metadata is admin-only (never exposed to technician tokens).
+  'secondaryPhone', 'secondaryContactName', 'matchedContact',
 ];
 
 function techSafeListRow(mapped) {
@@ -1437,6 +1446,8 @@ function mapCustomerListRow(c) {
     isPrimaryProfile: !!c.is_primary_profile,
     contactRole: c.contact_role || null,
     email: c.email, phone: c.phone, city: c.city,
+    secondaryPhone: c.secondary_phone,
+    secondaryContactName: c.secondary_contact_name,
     serviceContactName: c.service_contact_name,
     serviceContactPhone: c.service_contact_phone,
     serviceContactEmail: c.service_contact_email,
@@ -1619,8 +1630,16 @@ function applyLockedServiceContactCompaction(updates, contactPatch, ibRoles, loc
 }
 
 function applyCustomerListFilters(query, filters, healthColumns) {
-  const { search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, homeNotes, searchHomes } = filters;
-  if (search) query = applyCustomerSearchFilter(query, search, { homes: searchHomes === true });
+  const { search, stage, tier, tag, source, area, city, cards, hasBalance, hasEmail, lastVisited, homeNotes, searchHomes, searchContacts } = filters;
+  if (search) {
+    query = applyCustomerSearchFilter(query, search, {
+      homes: searchHomes === true,
+      secondaryContacts: searchContacts === true,
+    });
+  }
+  if (['1', 'true', true].includes(hasEmail)) {
+    query = query.whereRaw("NULLIF(BTRIM(COALESCE(customers.email, '')), '') IS NOT NULL");
+  }
   if (stage) query = query.where('pipeline_stage', stage);
   if (tier === 'none') query = query.whereNull('waveguard_tier');
   else if (tier) query = query.where('waveguard_tier', tier);
@@ -2862,7 +2881,7 @@ router.get('/', async (req, res, next) => {
     // working large customer bases.
     const {
       search, stage, tier, tag, source, area, city,
-      cards, hasBalance, lastVisited, homeNotes,
+      cards, hasBalance, hasEmail, lastVisited, homeNotes,
       sort = 'name', order = 'asc',
     } = req.query;
     const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -2891,9 +2910,10 @@ router.get('/', async (req, res, next) => {
       .filter((key) => req.query[key] !== undefined).map((key) => [key, req.query[key]]));
     const healthValidation = customerHealthFilterSchema.validate(isTechRequest ? {} : healthInput);
     if (healthValidation.error) return res.status(400).json({ error: 'Invalid health or retention filter' });
-    // searchHomes: an office search also matches a customer's other homes;
-    // techSafeListFilters drops it (a tech must not see sibling homes).
-    const allFilters = { searchHomes: true, search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, homeNotes, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
+    // searchHomes + searchContacts: an office search also matches a customer's
+    // other homes and secondary/service-contact numbers; techSafeListFilters
+    // drops both (a tech must never see sibling homes or secondary contacts).
+    const allFilters = { searchHomes: true, searchContacts: true, search, stage, tier, tag, source, area, city, cards, hasBalance, hasEmail, lastVisited, homeNotes, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
     const filters = isTechRequest ? techSafeListFilters(allFilters) : allFilters;
     const effectiveSort = isTechRequest ? techSafeSort(sort) : sort;
     const healthColumns = await getHealthScoreColumns();
@@ -2945,7 +2965,7 @@ router.get('/', async (req, res, next) => {
     ]).get(effectiveSort);
     query = sortSql
       ? applyStableCustomerOrder(query.orderByRaw(sortSql))
-      : applyCustomerNameOrder(query, filters.search, dir);
+      : applyCustomerNameOrder(query, filters.search, dir, { secondaryContacts: filters.searchContacts === true });
 
     const total = await scopeTechAssigned(applyCustomerListFilters(
       db('customers').whereNull('customers.deleted_at'),
@@ -2971,7 +2991,14 @@ router.get('/', async (req, res, next) => {
     // Technician tokens get trimmed rows (no financial/CRM fields) and no
     // pipeline/marketing aggregates — same response shape so the shared
     // search UIs keep working.
-    const mappedRows = customers.map(mapCustomerListRow);
+    const mappedRows = customers.map((row) => {
+      const mapped = mapCustomerListRow(row);
+      if (!isTechRequest && filters.search) {
+        const matchedContact = resolveMatchedContact(row, filters.search);
+        if (matchedContact) mapped.matchedContact = matchedContact;
+      }
+      return mapped;
+    });
 
     // Sound-alike rows after the exact ones (see appendApproximateCustomers).
     const fuzzy = await appendApproximateCustomers({

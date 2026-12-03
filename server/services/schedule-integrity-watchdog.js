@@ -799,7 +799,7 @@ async function runInner({ now = new Date() } = {}) {
       // gap). The findingKey rides as dedupeVersion below: a version change
       // re-surfaces this ONE row unread instead of adding a second.
       `accepted-schedule:${gap.estimateId}:${gap.serviceFamily}`,
-      'Accepted recurring plan needs schedule review',
+      gap.customerName ? `Accepted recurring plan needs schedule review — ${gap.customerName}` : 'Accepted recurring plan needs schedule review',
       `The accepted ${gap.serviceFamily.replace(/_/g, ' ')} plan calls for ${gap.pattern.replace(/_/g, ' ')} service (${gap.expectedVisits} applications). ` +
         `The linked schedule has ${gap.recordedVisits} working/completed applications. Review: ${gap.issues.map((issue) => issue.replace(/_/g, ' ')).join('; ')}. ` +
         'Check any later amendment or cancellation before changing appointments or prices.',

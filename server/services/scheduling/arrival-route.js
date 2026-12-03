@@ -1847,7 +1847,7 @@ async function pickedShiftEnd(context, { conn = db, date, windowStart, windowEnd
 }
 
 async function checkArrivalPlacement({
-  windowStart, windowEnd, durationMinutes, roads = false, roadSpender = null, pickerBudget = null, detail = false, lateDays = false, ...options
+  windowStart, windowEnd, durationMinutes, roads = false, roadSpender = null, pickerBudget = null, detail = false, lateDays = false, waterCrossingCalibration = false, ...options
 }) {
   const live = pickerRoadCheckLive();
   const loadContext = options.conn?.isTransaction && roads !== true ? loadSavedRouteContext : loadArrivalRouteContext;
@@ -1873,6 +1873,7 @@ async function checkArrivalPlacement({
       await context.travel.preload(legs);
     }
   }
+  require('./water-crossing').attachOffRoadWaterCalibration(context, waterCrossingCalibration);
   // A staff save's own check words its failure; every other caller keeps the sentence.
   return evaluateArrivalPlacement(context, detail === true ? { ...placement, detail: true } : placement);
 }

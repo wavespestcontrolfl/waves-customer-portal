@@ -6,7 +6,9 @@ const {
   compactNameSearch,
   customerSearchTerms,
   escapeLikePattern,
+  matchedHomeAddressSql,
   normalizedNameSearch,
+  resolveMatchedContact,
 } = require('../services/customer-list-search');
 
 const pg = knex({ client: 'pg' });
@@ -103,5 +105,93 @@ describe('customer list search', () => {
     expect(sql).toContain('order by "lead_score" desc');
     expect(sql).toContain("lower(nullif(btrim(customers.first_name), '')) asc nulls last");
     expect(sql).toContain('"customers"."id" asc');
+  });
+
+  test('gates secondary and service-contact columns to admin-only secondaryContacts option', () => {
+    const techSql = applyCustomerSearchFilter(pg('customers'), '941-555-0199', {
+      homes: false,
+      secondaryContacts: false,
+    }).toSQL().sql.toLowerCase();
+    expect(techSql).not.toContain('secondary_phone');
+    expect(techSql).not.toContain('secondary_contact_name');
+    expect(techSql).not.toContain('service_contact_phone');
+    expect(techSql).not.toContain('service_contact2_phone');
+    expect(techSql).not.toContain('service_contact3_phone');
+
+    const adminSql = applyCustomerSearchFilter(pg('customers'), '941-555-0199', {
+      homes: true,
+      secondaryContacts: true,
+    }).toSQL().sql.toLowerCase();
+    expect(adminSql).toContain('secondary_phone');
+    expect(adminSql).toContain('secondary_contact_name');
+    expect(adminSql).toContain('service_contact_phone');
+    expect(adminSql).toContain('service_contact2_phone');
+    expect(adminSql).toContain('service_contact3_phone');
+  });
+
+  test('supports mixed name+phone search, 2-word partial ranking, phone ranking, and prefix homeMatch', () => {
+    const mixed = applyCustomerSearchFilter(pg('customers'), 'smith (941) 555-0199', {
+      secondaryContacts: true,
+    }).toSQL();
+    expect(mixed.bindings).toContain('%smith%');
+    expect(mixed.bindings).toContain('%9415550199%');
+
+    const twoWordOrder = applyCustomerNameOrder(pg('customers'), 'ja sm').toSQL();
+    expect(twoWordOrder.sql.toLowerCase()).toContain('then 7');
+    expect(twoWordOrder.bindings).toContain('ja%');
+    expect(twoWordOrder.bindings).toContain('sm%');
+
+    const phoneOrder = applyCustomerNameOrder(pg('customers'), '+1 (941) 555-0199', 'asc', {
+      secondaryContacts: true,
+    }).toSQL();
+    expect(phoneOrder.sql.toLowerCase()).toContain('right(regexp_replace');
+    expect(phoneOrder.sql.toLowerCase()).toContain('secondary_phone');
+    expect(phoneOrder.bindings).toContain('9415550199');
+
+    const home = matchedHomeAddressSql(pg, '100 Sun Apt 5', { homes: true }).toSQL();
+    expect(home.bindings).toEqual(['\\m100\\M', '\\mSun', '\\mApt', '\\m5\\M']);
+  });
+
+  test('resolveMatchedContact labels secondary and service contact phone/name hits', () => {
+    const row = {
+      first_name: 'Robert',
+      last_name: 'Example',
+      phone: '+19415550100',
+      secondary_phone: '+19415550199',
+      secondary_contact_name: 'Linda',
+      service_contact_name: 'Maria',
+      service_contact_phone: '+19415550222',
+    };
+    expect(resolveMatchedContact(row, '941-555-0100')).toMatchObject({ kind: 'primary', phone: '+19415550100' });
+    expect(resolveMatchedContact(row, '(941) 555-0199')).toEqual({
+      kind: 'secondary',
+      label: 'Secondary phone (Linda)',
+      phone: '+19415550199',
+      name: 'Linda',
+    });
+    expect(resolveMatchedContact(row, '555-0222')).toEqual({
+      kind: 'service_contact',
+      label: 'Service contact (Maria)',
+      phone: '+19415550222',
+      name: 'Maria',
+    });
+    expect(resolveMatchedContact(row, 'Maria')).toEqual({
+      kind: 'service_contact',
+      label: 'Service contact (Maria)',
+      phone: '+19415550222',
+      name: 'Maria',
+    });
+    expect(resolveMatchedContact(row, 'Robert')).toBeNull();
+    // Street numbers in an address query never falsely label a phone contact as matched
+    const rowWith123 = {
+      ...row,
+      address_line1: '123 Main St',
+      secondary_phone: '+19415551234',
+    };
+    expect(resolveMatchedContact(rowWith123, '123 Main')).toBeNull();
+    expect(resolveMatchedContact(rowWith123, 'Robert 941-555-1234')).toMatchObject({
+      kind: 'secondary',
+      phone: '+19415551234',
+    });
   });
 });

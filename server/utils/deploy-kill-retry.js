@@ -37,7 +37,7 @@
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { runAsScheduledTick } = require('./scheduled-cron');
-const { runExclusive, DEAD_RUN_ERROR } = require('./cron-lock');
+const { runExclusive, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS = 'deploy_interrupted', interruptCountFromError } = require('./cron-lock');
 
 const RETRY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const RETRY_MAX_CONSECUTIVE_FAILURES = 4;
@@ -55,18 +55,19 @@ function registerDeployKillRetry(jobName, run, { shouldRetry } = {}) {
 }
 
 async function readKilledRows() {
-  // Every dead-run row, filtered to the registry by the caller: the set is a
-  // handful of rows, and the query keeps the settle sweep's own shape.
-  return db('job_health')
-    .where({ last_status: 'failed', last_error: DEAD_RUN_ERROR })
-    .select('job_name', 'last_started_at', 'consecutive_failures');
+  // Every dead-run row (both newly settled deploy_interrupted rows and legacy
+  // failed rows with DEAD_RUN_ERROR), filtered to the opt-in registry by caller.
+  const base = db('job_health').where('last_error', 'like', `${DEAD_RUN_ERROR}%`);
+  const query = typeof base.whereIn === 'function' ? base.whereIn('last_status', [DEPLOY_INTERRUPTED_STATUS, 'failed']) : base;
+  return query.select('job_name', 'last_started_at', 'consecutive_failures', 'last_error');
 }
 
 function withinBounds(row, now) {
   const startedAtMs = row.last_started_at ? new Date(row.last_started_at).getTime() : NaN;
   if (!Number.isFinite(startedAtMs) || now - startedAtMs > RETRY_MAX_AGE_MS) return false;
   const failures = Number(row.consecutive_failures);
-  return Number.isFinite(failures) && failures <= RETRY_MAX_CONSECUTIVE_FAILURES;
+  const interrupts = typeof interruptCountFromError === 'function' ? interruptCountFromError(row.last_error) : 0;
+  return Number.isFinite(failures) && failures <= RETRY_MAX_CONSECUTIVE_FAILURES && interrupts <= RETRY_MAX_CONSECUTIVE_FAILURES;
 }
 
 // Runs under the retry lock. Reads the row again: the first read was only a

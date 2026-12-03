@@ -243,27 +243,45 @@ function contextColumns(ctx) {
  * hot path: never throws, never blocks, logs at debug on insert failure so a
  * DB blip can't cascade into the LLM call it was only supposed to observe.
  */
+function isNonOutageAllDropped(result, failures) {
+  return !result?.ok
+    && failures.length > 0
+    && failures.every((f) => f?.validator === true && f?.reason === 'all_dropped');
+}
+
+function rowErrorClass(effectiveOk, result, failures) {
+  if (effectiveOk) return null;
+  const primaryFailure = failures.find((f) => f?.reason !== 'circuit_open') || failures[0];
+  return classifyFailure(primaryFailure?.reason || result?.reason || 'error', { validator: primaryFailure?.validator === true });
+}
+
+function rowServedIdentity(result, failures, nonOutageDiscard) {
+  if (result?.ok) return { provider: result.provider || null, model: result.model || null };
+  if (nonOutageDiscard) return { provider: failures[0]?.provider || null, model: failures[0]?.model || null };
+  return { provider: null, model: null };
+}
+
 function buildRow(policy, result, rowKind = 'chain') {
   const failures = Array.isArray(result?.failures) ? result.failures : [];
   const ctx = agentContext.current();
+  const nonOutageDiscard = isNonOutageAllDropped(result, failures);
+  const effectiveOk = Boolean(result?.ok || nonOutageDiscard);
+  const { provider, model } = rowServedIdentity(result, failures, nonOutageDiscard);
   return {
     ...contextColumns(ctx),
     row_kind: rowKind,
     policy: recordedPolicyLabel(policy).slice(0, 120),
-    ok: !!result?.ok,
+    ok: effectiveOk,
     // WHY the chain failed, from the first attempted leg's code (skipping
     // circuit_open short-circuits so an attempted backup's timeout or quality
     // failure is never masked by the skipped primary) — the class the alert
     // rules and eval selection key on; null on success. A rejection from the
     // caller's validate hook keeps that provenance (its codes are the
     // lane's own vocabulary — model-quality, not plumbing).
-    error_class: result?.ok ? null : (() => {
-      const primaryFailure = failures.find((f) => f?.reason !== 'circuit_open') || failures[0];
-      return classifyFailure(primaryFailure?.reason || result?.reason || 'error', { validator: primaryFailure?.validator === true });
-    })(),
-    provider: result?.ok ? result.provider || null : null,
-    model: result?.ok ? result.model || null : null,
-    fallback_used: !!result?.fallbackUsed,
+    error_class: rowErrorClass(effectiveOk, result, failures),
+    provider,
+    model,
+    fallback_used: nonOutageDiscard ? false : !!result?.fallbackUsed,
     failure_reasons: failures.length
       ? JSON.stringify(failures.map((f) => ({
         provider: f.provider,

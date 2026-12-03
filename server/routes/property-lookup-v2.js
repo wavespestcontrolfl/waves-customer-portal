@@ -5457,6 +5457,10 @@ function buildTermiteServiceInput(o, measurements) {
   };
 }
 
+function pickDefinedCount(primary, fallback) {
+  return primary !== undefined ? primary : fallback;
+}
+
 function translateV2CallToV1Input(profile, selectedServices, options) {
   const p = profile || {};
   const o = options || {};
@@ -5860,8 +5864,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   }
   if (sel.has('OT_MOSQUITO')) {
     services.oneTimeMosquito = {
-      stationCount: o.mosquitoStationCount,
-      dunkCount: o.mosquitoDunkCount,
+      stationCount: pickDefinedCount(o.oneTimeMosquitoStationCount, o.mosquitoStationCount),
+      dunkCount: pickDefinedCount(o.oneTimeMosquitoDunkCount, o.mosquitoDunkCount),
     };
   }
 
@@ -6557,6 +6561,7 @@ router.post('/calculate-estimate', async (req, res) => {
           fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
           v1Input.year1PrepayNoPercent = require('../services/estimate-converter').estimateHasNoYear1PrepayPercent(storedBlob);
           require('../services/estimate-tree-shrub-knob-replay').applyUnchangedRevisionPricingKnobs(v1Input, storedBlob, storedRow);
+          require('../services/commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, storedBlob);
         }
       }
     }
