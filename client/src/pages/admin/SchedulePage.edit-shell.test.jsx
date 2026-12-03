@@ -587,11 +587,14 @@ const openTimesAnswer = (hours) => ({
   days: [{ date: '2035-01-03', status: 'open', hours }],
 });
 
-it('open times: the form asks for the box on every route, and a move keeps the plain Save', () => {
+it('open times: collapsed behind Find open times on open ($0 until tapped), and a move keeps plain Save', () => {
   bestTimesState.availability = openTimesAnswer([openTimesRow('2035-01-03', '10:00', 3, 't1', 'Fixture Tech')]);
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
-  expect(bestTimesState.args).toMatchObject({ openTimes: true, techPick: true });
+  expect(bestTimesState.args).toMatchObject({ enabled: false, openTimes: true, techPick: true });
+  expect(screen.queryByTestId('open-times-box')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId('find-open-times-btn'));
+  expect(bestTimesState.args).toMatchObject({ enabled: true, openTimes: true, techPick: true });
   expect(screen.getByTestId('open-times-box')).toBeInTheDocument();
   fireEvent.change(screen.getByRole('dialog', { name: 'Edit appointment' }).querySelector('input[type="date"]'), { target: { value: '2035-01-03' } });
   expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
@@ -606,10 +609,17 @@ it('open times: a row on another technician\'s route books that technician (tech
   const assigned = { ...service, technicianId: 't1' };
   render(<EditServiceModal service={assigned} technicians={[{ id: 't1', name: 'Fixture Tech' }, { id: 't2', name: 'Second Fixture' }]} onClose={vi.fn()} onSaved={vi.fn()} />);
   expect(screen.getByDisplayValue('Fixture Tech')).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId('find-open-times-btn'));
   fireEvent.click(screen.getAllByTestId('open-time-row').find((row) => row.textContent.includes('Second Fixture')));
   expect(screen.getByDisplayValue('Second Fixture')).toBeInTheDocument();
   expect(screen.getByRole('dialog', { name: 'Edit appointment' }).querySelector('input[type="date"]')).toHaveValue('2035-01-03');
   expect(writes()).toHaveLength(0);
+});
+
+it('formats raw database statuses like on_site as human labels in the Edit header', () => {
+  render(<EditServiceModal service={{ ...service, status: 'on_site' }} technicians={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
+  expect(screen.getByTestId('edit-appointment-status')).toHaveTextContent('On site');
+  expect(screen.queryByText('on_site')).not.toBeInTheDocument();
 });
 
 const repeatsSelectOf = (dialog) => [...dialog.querySelectorAll('select')].find((el) => [...el.options].some((o) => o.value === 'quarterly'));

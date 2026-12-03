@@ -105,10 +105,13 @@ describe('pricing engine one-time treatment rules', () => {
       services: { oneTimePest: { urgency: 'NONE' } },
     });
     const item = estimate.lineItems.find(i => i.service === 'one_time_pest');
+    const expectedEffectiveRate = Math.round(
+      (direct.recurringCustomerDiscountAmount / direct.subtotalBeforeRecurringCustomerDiscount) * 10000,
+    ) / 10000;
     expect(item.priceAfterDiscount).toBe(expected);
     expect(estimate.summary.oneTimeTotal).toBe(expected);
     expect(item.discount.appliedDiscounts).toEqual([
-      expect.objectContaining({ type: 'recurring_customer_one_time_perk', amount: 0.15 }),
+      expect.objectContaining({ type: 'recurring_customer_one_time_perk', amount: expectedEffectiveRate }),
     ]);
     expect(item.discount.appliedDiscounts).not.toContainEqual(expect.objectContaining({ type: 'waveguard' }));
   });
@@ -247,6 +250,7 @@ describe('pricing engine one-time treatment rules', () => {
 
   test('palm injection alone does not trigger the one-time recurring-customer perk; rodent bait DOES (WaveGuard member since 2026-08-29)', () => {
     const palmOnly = generateEstimate(estimateInput({
+      lotSqFt: 30000,
       services: {
         palm: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' },
         oneTimeMosquito: { stationCount: 0, dunkCount: 0 },
@@ -261,6 +265,7 @@ describe('pricing engine one-time treatment rules', () => {
     // Rodent bait is a full recurring program now, so it makes the customer
     // a recurring customer for the one-time perk like any other qualifier.
     const withRodent = generateEstimate(estimateInput({
+      lotSqFt: 30000,
       services: {
         palm: { palmCount: 3, treatmentType: 'insecticide', palmSize: 'medium' },
         rodentBait: {},
@@ -270,6 +275,7 @@ describe('pricing engine one-time treatment rules', () => {
     const mosquito = withRodent.lineItems.find(i => i.service === 'one_time_mosquito');
     expect(withRodent.waveGuard.qualifyingCount).toBe(1);
     expect(withRodent.waveGuard.activeServices).toEqual(['rodent_bait']);
+    expect(mosquito.price).toBeLessThan(mosquito.subtotalBeforeRecurringCustomerDiscount);
     expect(mosquito.discount.appliedDiscounts).toEqual([
       expect.objectContaining({ type: 'recurring_customer_one_time_perk', amount: 0.15 }),
     ]);

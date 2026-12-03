@@ -258,7 +258,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
   // The saved price-rule signals: the rules the estimate was priced with, the services an earlier revision added under
   // the current rules, and the palm minimum a sold palm line carries (a Settings edit never moves an existing line).
   const savedRules = require('./estimate-floor-signal-replay').savedFloorReplaySignals(estData);
-  for (const key of ['legacyPricingRules', 'legacyTwoStoryRoof', 'legacyWdoFlat', 'legacyOneTimePestBuffer', 'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'specialty1126CurrentServices', 'oneTimePestCurrentServices', 'currentRulesServices', 'palmMinPerVisitReplay', 'palmAppsPerYearReplay', 'palmLegacyComboReplay', 'palmLegacyComboPricePerPalmReplay']) {
+  for (const key of ['legacyPricingRules', 'legacyTwoStoryRoof', 'legacyRodentAudit1202', 'rodentAudit1202CurrentServices', 'legacyWdoFlat', 'legacyOneTimePestBuffer', 'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'specialty1126CurrentServices', 'oneTimePestCurrentServices', 'currentRulesServices', 'palmMinPerVisitReplay', 'palmAppsPerYearReplay', 'palmLegacyComboReplay', 'palmLegacyComboPricePerPalmReplay']) {
     if (savedRules[key] !== undefined) updatedInputs[key] = savedRules[key];
   }
   Object.assign(
@@ -287,7 +287,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
     const draftEstimateData = removeSendSnapshotPricingBundle({
       ...estData,
       // The replay-only price-rule keys ride the saved result's stamp, never the stored inputs.
-      inputs: (({ addedServiceKeys: _a, legacyPricingRules: _l, legacyTwoStoryRoof: _t, legacyWdoFlat: _wf, legacyOneTimePestBuffer: _w, legacyPestAboveTable: _pa, legacyWholeHomeSizing: _wh, legacyLawnOneLane: _ll, legacySpecialty1126: _s, legacyTermiteBaitPercentDiscount: _tb, legacyLawnMinRaiseList: _lm, legacyMosquitoWaterFlat: _mw, legacyBedBugSubcontractFloor: _bb, memberFreeTier1Wasp: _mw2, legacyMemberFreeTier1Wasp: _lmw, specialty1126CurrentServices: _y, oneTimePestCurrentServices: _o, currentRulesServices: _c, palmMinPerVisitReplay: _p, palmAppsPerYearReplay: _pa2, palmLegacyComboReplay: _pc, palmLegacyComboPricePerPalmReplay: _pcp, year1PrepayNoPercent: _yp, ...rest }) => rest)(updatedInputs),
+      inputs: (({ addedServiceKeys: _a, legacyPricingRules: _l, legacyTwoStoryRoof: _t, legacyRodentAudit1202: _ra, rodentAudit1202CurrentServices: _rac, legacyWdoFlat: _wf, legacyOneTimePestBuffer: _w, legacyPestAboveTable: _pa, legacyWholeHomeSizing: _wh, legacyLawnOneLane: _ll, legacySpecialty1126: _s, legacyTermiteBaitPercentDiscount: _tb, legacyLawnMinRaiseList: _lm, legacyMosquitoWaterFlat: _mw, legacyBedBugSubcontractFloor: _bb, memberFreeTier1Wasp: _mw2, legacyMemberFreeTier1Wasp: _lmw, specialty1126CurrentServices: _y, oneTimePestCurrentServices: _o, currentRulesServices: _c, palmMinPerVisitReplay: _p, palmAppsPerYearReplay: _pa2, palmLegacyComboReplay: _pc, palmLegacyComboPricePerPalmReplay: _pcp, year1PrepayNoPercent: _yp, ...rest }) => rest)(updatedInputs),
       result: legacyResult,
       baseMonthly: newBaseMonthly > 0 ? newBaseMonthly : (estData?.baseMonthly || 0),
       onetimeTotalBase: newOneTime,

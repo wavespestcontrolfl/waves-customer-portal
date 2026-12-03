@@ -199,12 +199,18 @@ describe('estimate engine with a whole-home exclusion', () => {
     });
   });
 
-  test('gate on: a two-story home sized only at estimate level tiers on its TOTAL area, not its footprint', () => {
+  test('gate on: a two-story home tiers whole-home exclusion on its ground-floor footprint while renewal stays on total living area', () => {
     gateOn(() => {
       const estimate = generateEstimate(baseInput({ homeSqFt: 4500, stories: 2, services: { exclusion: exclusion({ sealScope: 'whole_home' }) } }));
       const rows = estimate.lineItems.filter((li) => li.service === 'rodent_exclusion');
-      expect(rows.reduce((sum, li) => sum + li.price, 0)).toBe(1295);
+      expect(rows.reduce((sum, li) => sum + li.price, 0)).toBe(595);
       expect(rows.every((li) => li.guaranteeRenewalPrice === 299)).toBe(true);
+      expect(estimate.pricingMetadata.legacyRodentAudit1202).toBe(false);
+
+      // Legacy replay (pre-Dec-2 quote) preserves total-area minimum sizing.
+      const legacy = generateEstimate(baseInput({ homeSqFt: 4500, stories: 2, legacyRodentAudit1202: true, services: { exclusion: exclusion({ sealScope: 'whole_home' }) } }));
+      expect(legacy.lineItems.filter((li) => li.service === 'rodent_exclusion').reduce((sum, li) => sum + li.price, 0)).toBe(1295);
+      expect(legacy.lineItems.filter((li) => li.service === 'rodent_exclusion').every((li) => li.guaranteeRenewalPrice === 299)).toBe(true);
     });
   });
 

@@ -697,10 +697,12 @@ describe('invoice mint in-lock ownership recheck', () => {
 describe('tech directory filter/sort sanitization', () => {
   test('techSafeListFilters drops CRM/financial filters — membership under ?hasBalance=true IS the stripped field', () => {
     const sanitized = techSafeListFilters({
-      search: 'lee', stage: 'won', tier: 'gold', tag: 'vip', source: 'ads',
+      search: 'lee', searchHomes: true, searchContacts: true, stage: 'won', tier: 'gold', tag: 'vip', source: 'ads',
       area: 'sarasota', city: 'Venice', cards: 'true', hasBalance: 'true', lastVisited: '30',
     });
     expect(sanitized).toEqual({ search: 'lee', tier: 'gold', area: 'sarasota', city: 'Venice', lastVisited: '30' });
+    expect(sanitized).not.toHaveProperty('searchContacts');
+    expect(sanitized).not.toHaveProperty('searchHomes');
   });
 
   test('techSafeSort clamps sorts over stripped fields to name', () => {
@@ -721,6 +723,8 @@ describe('techSafeListRow', () => {
       pipelineStage: 'active_customer', churnReasonCode: 'price', leadScore: 90, leadSource: 'ads',
       leadSourceDetail: 'ppc', landingPageUrl: 'https://x', lastContactDate: 'd',
       lastContactType: 'sms', nextFollowUp: 'd', lastRating: 9, tags: ['vip'],
+      secondaryPhone: '+19415550199', secondaryContactName: 'Linda',
+      matchedContact: { kind: 'secondary', label: 'Secondary phone', phone: '+19415550199' },
     };
     const safe = techSafeListRow(mapped);
     for (const field of TECH_LIST_STRIPPED_FIELDS) {

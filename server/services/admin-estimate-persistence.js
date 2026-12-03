@@ -1278,6 +1278,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // legitimately earns the perk while a one-time-only lead cannot forge it.
   v1Input = sanitizeClientIdentityFields({ ...v1Input });
   applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
+  require('./commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, deps.storedEstimateData);
   // The replay exemption of the lawn pricer's v13 bahia review and saved new-services V1 keys is
   // server-declared (the replay branch below): a browser-posted copy is never honored.
   delete v1Input.savedEstimateReplay;
@@ -1416,8 +1417,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     // reconciliation writes the result back over the stored totals). Same
     // PER-SERVICE row evidence the public replay uses
     // (savedFloorReplayOverrides; codex r3 P0 — never a global re-arm).
-    const commercialArmed = require('./commercial-floor-replay').commercialFloorBoundServices(estimateData);
-    if (commercialArmed.length) v1Input.commercialFloorsArmedServices = commercialArmed;
+    require('./commercial-floor-replay').applyCommercialReplayPins(v1Input, deps.storedEstimateData || estimateData);
     // Legacy rodent-bait price pin (codex #3591 r2 P0): same stored-row
     // evidence the public replay uses — a pre-realignment rodent line must
     // keep its disclosed price through this authoritative recompute too.
@@ -1535,6 +1535,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   if (quoteRequired) {
     stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
     stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
+    guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview, quoteRequired: true });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
 
@@ -1639,6 +1640,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   guardTermiteBaitPctExclusionOnClientFallbackSave(estimateData, { storedEstimateData });
   // Annual termite monitoring requires authoritative server pricing (sole dollar authority).
   guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData);
+  guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview });
   // No server price, so the client's totals are stored: the returning-customer rule only confirms what those
   // totals already say (returningWaiverForUnpricedSave). A result priced without the fee by the rule (a fresh
   // preview, or a reopened estimate's stored result), for a customer the rule no longer waives, would store
@@ -2595,6 +2597,36 @@ function saveHoldsAnnualMonitoringTermite(estimateData) {
 function guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData) {
   if (!saveHoldsAnnualMonitoringTermite(estimateData)) return;
   throw errorWithStatus('This estimate has a termite annual monitoring price the browser cannot set — reload the page and regenerate the estimate so the server prices it.', 409);
+}
+
+// Sole dollar authority + GATE_COMMERCIAL_MANUAL_ONLY: a fallback save
+// (CLIENT_FALLBACK or quoteRequired mixed save without authoritative recompute)
+// must never persist a browser-priced commercial recurring row unless that exact
+// service was already auto-priced on storedEstimateData.
+function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData = null, clientPreview = null, quoteRequired = false } = {}) {
+  if (!require('../config/feature-gates').commercialManualOnlyLive?.()) return;
+  const { hasUnapprovedCommercialFallbackPrices, collectGovernedCommercialRows } = require('./commercial-floor-replay');
+  if (hasUnapprovedCommercialFallbackPrices(estimateData, storedEstimateData)) {
+    throw errorWithStatus('Commercial recurring services require a manual proposal — regenerate the estimate before saving.', 409);
+  }
+  if (collectGovernedCommercialRows(estimateData).length === 0) return;
+  const storedTotals = storedEstimateData
+    ? deriveTotalsFromEstimateData(storedEstimateData)
+    : { monthlyTotal: 0, annualTotal: 0 };
+  const postedTotals = deriveTotalsFromEstimateData(estimateData);
+  const pairs = [
+    [postedTotals.monthlyTotal, storedTotals.monthlyTotal || 0],
+    [postedTotals.annualTotal, storedTotals.annualTotal || 0],
+  ];
+  if (!quoteRequired) {
+    pairs.push(
+      [clientPreview?.monthlyTotal, storedTotals.monthlyTotal || 0],
+      [clientPreview?.annualTotal, storedTotals.annualTotal || 0],
+    );
+  }
+  if (pairs.some(([val, expected]) => val != null && Math.round(Number(val) * 100) !== Math.round(Number(expected) * 100))) {
+    throw errorWithStatus('Commercial fallback save cannot change recurring totals without server recomputation.', 409);
+  }
 }
 
 // Client-priced saves can't server-recompute (the legacy builder ships no
@@ -4841,4 +4873,5 @@ module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFa
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;
 module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBaitPctExclusionOnClientFallbackSave;
+module.exports.resolveEstimateWritePayload = resolveEstimateWritePayload;
 module.exports.deriveTotalsFromEstimateData = deriveTotalsFromEstimateData;

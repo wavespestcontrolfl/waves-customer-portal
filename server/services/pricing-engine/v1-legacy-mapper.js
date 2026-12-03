@@ -633,6 +633,103 @@ function memberFreeWaspMappedFields(item) {
   };
 }
 
+function waivedLineFields(row) {
+  if (!row || row.waived !== true) return {};
+  return { waived: true, ...(row.waiveReason ? { waiveReason: row.waiveReason } : {}) };
+}
+
+function isDisplayableSpecItem(s) {
+  return !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.memberFreeTier1WaspApplied || s.waived === true);
+}
+
+function specItemFlags(s) {
+  return {
+    ...(s.warrantyEligible !== undefined ? { warrantyEligible: s.warrantyEligible === true } : {}),
+    ...(s.nestRemovalSelected !== undefined ? { nestRemovalSelected: s.nestRemovalSelected === true } : {}),
+    ...(s.debrisRemovalIncluded !== undefined ? { debrisRemovalIncluded: s.debrisRemovalIncluded === true } : {}),
+    ...(Number(s.creditableWithinDays) > 0 ? { creditableWithinDays: Number(s.creditableWithinDays) } : {}),
+    ...waivedLineFields(s),
+    ...(s.includesScreening !== undefined ? { includesScreening: s.includesScreening === true } : {}),
+    ...includedReentryGuaranteeFields(s),
+    ...(hasIncludedReentryGuarantee(s) && Number(s.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(s.wholeHomeMinimum) } : {}),
+    ...roofStyleRowFields(s),
+    ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
+    ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
+    ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
+    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacyBedBugSubcontractFloor']),
+    ...(s.retainerBilling ? { retainerBilling: s.retainerBilling } : {}),
+  };
+}
+
+function specItemPriceFields(s) {
+  return {
+    ...(!s.quoteRequired && Number.isFinite(Number(s.manualFinalOneTime))
+      ? { manualFinalOneTime: Number(s.manualFinalOneTime) } : {}),
+    ...(Number.isFinite(Number(s.priceBeforeDiscount))
+      ? { priceBeforeDiscount: Number(s.priceBeforeDiscount) } : {}),
+    ...(Number(s.recurringCustomerDiscountRate) > 0
+      ? { recurringCustomerDiscountRate: Number(s.recurringCustomerDiscountRate) } : {}),
+    ...(s.priceAfterDiscount !== undefined && Number.isFinite(Number(s.priceAfterDiscount))
+      ? { priceAfterDiscount: Number(s.priceAfterDiscount) } : {}),
+  };
+}
+
+function mapSpecItemForLegacyOneTime(s) {
+  return {
+    service: s.service,
+    name: s.name,
+    price: s.quoteRequired ? null : s.price,
+    detail: s.det,
+    exteriorDetail: s.exteriorDetail,
+    warning: s.warning,
+    warnings: s.warnings,
+    quoteRequired: !!s.quoteRequired,
+    reason: s.reason,
+    commercialPricingMode: s.commercialPricingMode,
+    isCommercial: !!s.isCommercial,
+    commercialSubtype: s.commercialSubtype || null,
+    originalRequestedService: s.originalRequestedService || null,
+    requiresManualReview: !!s.requiresManualReview,
+    autoQuoteRequiresAdminApproval: !!s.autoQuoteRequiresAdminApproval,
+    manualReviewReasons: Array.isArray(s.manualReviewReasons) ? s.manualReviewReasons : [],
+    taxable: s.taxable,
+    taxCategory: s.taxCategory || null,
+    pricingConfidence: s.pricingConfidence || null,
+    requiresCustomQuote: !!s.requiresCustomQuote,
+    customQuoteReason: s.customQuoteReason,
+    fleaExteriorZones: s.fleaExteriorZones,
+    ...specItemFlags(s),
+    ...boraCareRowFields(s),
+    source: s.source,
+    pricingModel: s.pricingModel,
+    legacyPricingModel: s.legacyPricingModel,
+    visits: s.visits,
+    setupCharge: s.setupCharge,
+    total: s.total,
+    noRecurringDiscount: s.noRecurringDiscount,
+    standalone: s.standalone,
+    autoFiredFromRecurringPest: s.autoFiredFromRecurringPest,
+    requestedRoachType: s.requestedRoachType,
+    roachType: s.roachType,
+    severity: s.severity,
+    measurements: s.measurements,
+    measurementWarnings: s.measurementWarnings,
+    requiresMeasurement: !!s.requiresMeasurement,
+    inputSourceSummary: s.inputSourceSummary,
+    addOns: s.addOns,
+    serviceSpecificDiscountApplied: !!s.serviceSpecificDiscountApplied,
+    ...memberFreeWaspMappedFields(s),
+    serviceSpecificDiscounts: s.serviceSpecificDiscounts || [],
+    ...specItemPriceFields(s),
+    warrantyExtendedSelected: s.warrantyExtendedSelected,
+    warrantyExtendedPrice: s.warrantyExtendedPrice,
+    ...areaAddOnFields(s),
+    ...measurementMetadataFields(s),
+    ...termiticideMetadataFields(s),
+    ...require('./service-duration').mappedBigJobDurationFields(s),
+  };
+}
+
 function mapV1ToLegacyShape(v1Result) {
   const R = {};
   const lineItems = v1Result.lineItems || [];
@@ -1343,6 +1440,7 @@ function mapV1ToLegacyShape(v1Result) {
         ...(li.serviceSpecificDiscountApplied !== undefined
           ? { serviceSpecificDiscountApplied: !!li.serviceSpecificDiscountApplied } : {}),
         ...memberFreeWaspMappedFields(li),
+        ...waivedLineFields(li),
         ...(li.serviceSpecificDiscounts !== undefined
           ? { serviceSpecificDiscounts: li.serviceSpecificDiscounts } : {}),
         ...(li.priceAfterDiscount !== undefined && Number.isFinite(Number(li.priceAfterDiscount))
@@ -1643,84 +1741,8 @@ function mapV1ToLegacyShape(v1Result) {
     oneTime: {
       items: v1OtItems,
       specItems: v1SpecItems
-        .filter(s => !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.memberFreeTier1WaspApplied))
-        .map(s => ({
-          service: s.service,
-          name: s.name,
-          price: s.quoteRequired ? null : s.price,
-          // Accepted NET rides with the gross price (never for a
-          // quote-required row, which has no accepted amount yet).
-          ...(!s.quoteRequired && Number.isFinite(Number(s.manualFinalOneTime))
-            ? { manualFinalOneTime: Number(s.manualFinalOneTime) } : {}),
-          detail: s.det,
-          exteriorDetail: s.exteriorDetail,
-          warning: s.warning,
-          warnings: s.warnings,
-          quoteRequired: !!s.quoteRequired,
-          reason: s.reason,
-          commercialPricingMode: s.commercialPricingMode,
-          isCommercial: !!s.isCommercial,
-          commercialSubtype: s.commercialSubtype || null,
-          originalRequestedService: s.originalRequestedService || null,
-          requiresManualReview: !!s.requiresManualReview,
-          autoQuoteRequiresAdminApproval: !!s.autoQuoteRequiresAdminApproval,
-          manualReviewReasons: Array.isArray(s.manualReviewReasons) ? s.manualReviewReasons : [],
-          taxable: s.taxable,
-          taxCategory: s.taxCategory || null,
-          pricingConfidence: s.pricingConfidence || null,
-          requiresCustomQuote: !!s.requiresCustomQuote,
-          customQuoteReason: s.customQuoteReason,
-          fleaExteriorZones: s.fleaExteriorZones,
-          ...(s.warrantyEligible !== undefined ? { warrantyEligible: s.warrantyEligible === true } : {}),
-          ...(s.nestRemovalSelected !== undefined ? { nestRemovalSelected: s.nestRemovalSelected === true } : {}),
-          ...(s.debrisRemovalIncluded !== undefined ? { debrisRemovalIncluded: s.debrisRemovalIncluded === true } : {}),
-          ...(Number(s.creditableWithinDays) > 0 ? { creditableWithinDays: Number(s.creditableWithinDays) } : {}),
-          ...(s.includesScreening !== undefined ? { includesScreening: s.includesScreening === true } : {}),
-          ...includedReentryGuaranteeFields(s),
-          ...(hasIncludedReentryGuarantee(s) && Number(s.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(s.wholeHomeMinimum) } : {}),
-          ...roofStyleRowFields(s),
-          ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
-          ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
-          ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
-          ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacyBedBugSubcontractFloor']),
-          ...(s.retainerBilling ? { retainerBilling: s.retainerBilling } : {}),
-          ...boraCareRowFields(s),
-          source: s.source,
-          pricingModel: s.pricingModel,
-          legacyPricingModel: s.legacyPricingModel,
-          visits: s.visits,
-          setupCharge: s.setupCharge,
-          total: s.total,
-          noRecurringDiscount: s.noRecurringDiscount,
-          standalone: s.standalone,
-          autoFiredFromRecurringPest: s.autoFiredFromRecurringPest,
-          requestedRoachType: s.requestedRoachType,
-          roachType: s.roachType,
-          severity: s.severity,
-          measurements: s.measurements,
-          measurementWarnings: s.measurementWarnings,
-          requiresMeasurement: !!s.requiresMeasurement,
-          inputSourceSummary: s.inputSourceSummary,
-          addOns: s.addOns,
-          serviceSpecificDiscountApplied: !!s.serviceSpecificDiscountApplied,
-          ...memberFreeWaspMappedFields(s),
-          serviceSpecificDiscounts: s.serviceSpecificDiscounts || [],
-          // Gross/perk fields survive the FINAL projection too (codex #3521
-          // r16 P1): a member inspection's persisted row must carry its
-          // face and rate so closeout never depends on audit reconstruction.
-          ...(Number.isFinite(Number(s.priceBeforeDiscount))
-            ? { priceBeforeDiscount: Number(s.priceBeforeDiscount) } : {}),
-          ...(Number(s.recurringCustomerDiscountRate) > 0
-            ? { recurringCustomerDiscountRate: Number(s.recurringCustomerDiscountRate) } : {}),
-          ...(s.priceAfterDiscount !== undefined && Number.isFinite(Number(s.priceAfterDiscount))
-            ? { priceAfterDiscount: Number(s.priceAfterDiscount) } : {}),
-          warrantyExtendedSelected: s.warrantyExtendedSelected,
-          warrantyExtendedPrice: s.warrantyExtendedPrice,
-          ...areaAddOnFields(s),
-          ...measurementMetadataFields(s),
-          ...termiticideMetadataFields(s),
-          ...require('./service-duration').mappedBigJobDurationFields(s),
-        })),
+        .filter(isDisplayableSpecItem)
+        .map(mapSpecItemForLegacyOneTime),
       total: oneTimeTotal,
       tmInstall,
       // Kept out of items[] by legacy v2 convention, but surfaced

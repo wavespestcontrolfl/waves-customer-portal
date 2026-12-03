@@ -1,6 +1,7 @@
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
+import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 // client/src/pages/admin/SchedulePage.jsx
@@ -1860,6 +1861,23 @@ function parseFinitePrice(value) {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+const EDIT_STATUS_LABELS = {
+  pending: "Pending",
+  confirmed: "Confirmed",
+  en_route: "En route",
+  on_site: "On site",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  canceled: "Cancelled",
+  no_show: "No show",
+};
+function formatEditStatusLabel(raw) {
+  const key = String(raw || "").trim().toLowerCase();
+  if (!key) return "Accepted";
+  if (EDIT_STATUS_LABELS[key]) return EDIT_STATUS_LABELS[key];
+  return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
@@ -2158,12 +2176,28 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // How a shared stop moves (the choice box near the date and time). Declared
   // here because the availability search below answers for that move.
   const [comboMove, setComboMove] = useState("together");
+  const [openTimesRequested, setOpenTimesRequested] = useState(false);
+  // The form as it opened: a save that leaves the visit's slot alone (a
+  // price or notes edit) is not overriding anything, and does not auto-buy
+  // Google road lookups until the operator taps "Find open times" or edits
+  // the slot.
+  const slotKey = [
+    form.scheduledDate,
+    String(form.windowStart || "").slice(0, 5),
+    String(form.windowEnd || "").slice(0, 5),
+    form.technicianId || "",
+    slotCheckDuration,
+    selectedPropertyId || "",
+  ].join("|");
+  const openedSlotKey = useRef(slotKey).current;
+  const slotEdited = slotKey !== openedSlotKey;
+  const showOpenTimes = !isTerminalVisit && (openTimesRequested || slotEdited);
   const editServices = [
     { name: form.serviceType, key: form.serviceKey },
     ...serviceLines.map((line) => ({ name: line.serviceType, key: line.serviceKey })),
   ].filter((item) => typeof item.name === "string" && item.name.trim());
   const { availability } = useBestTimes({
-    enabled: !isTerminalVisit,
+    enabled: showOpenTimes,
     moveScope: comboMove,
     // Availability strip: one search over the days around the picked date.
     arrivalWindows: true,
@@ -2199,22 +2233,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     techPick: true,
   });
   const stripCurrent = { currentDate: form.scheduledDate, currentStart: form.windowStart };
-  // The form as it opened: a save that leaves the visit's slot alone (a
-  // price or notes edit) is not overriding anything, even on a day the
-  // strip calls over-booked.
-  // Everything the route check reads: date, the window (HH:MM — stored
-  // values arrive as HH:MM:SS), technician, the summed duration the hint
-  // searches with (add-ons included) and a re-picked Service address.
-  const slotKey = [
-    form.scheduledDate,
-    String(form.windowStart || "").slice(0, 5),
-    String(form.windowEnd || "").slice(0, 5),
-    form.technicianId || "",
-    slotCheckDuration,
-    selectedPropertyId || "",
-  ].join("|");
-  const openedSlotKey = useRef(slotKey).current;
-  const slotEdited = slotKey !== openedSlotKey;
   // A stop shared by two or more services (lawn + pest). update-details
   // writes ONE row, so a date, time or technician change on it would leave
   // the other services behind. The operator chooses here (owner rulings
@@ -4938,54 +4956,75 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       >
         {" "}
         <div
-          className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4"
+          className={isMobile ? "flex flex-col gap-1" : "flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4"}
           style={{
             position: "sticky",
             top: 0,
             zIndex: 3,
             background: "#fff",
             borderBottom: `1px solid ${D.border}`,
-            padding: "14px 20px",
+            padding: isMobile ? "12px 16px" : "14px 20px",
             // Standalone/home-screen mode: keep the title/buttons below the
             // iOS status bar (viewport-fit=cover lets content run under it).
-            paddingTop: "calc(14px + env(safe-area-inset-top, 0px))",
+            paddingTop: isMobile ? "calc(12px + env(safe-area-inset-top, 0px))" : "calc(14px + env(safe-area-inset-top, 0px))",
           }}
         >
           {" "}
           <div className="min-w-0 flex-1">
             {" "}
-            <h2 id="edit-appointment-title" style={{ fontSize: 22, fontWeight: 500, color: "#111827", margin: 0 }}>
-              Edit appointment
-            </h2>{" "}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <h2 id="edit-appointment-title" style={{ fontSize: isMobile ? 20 : 22, fontWeight: 700, color: "#111827", margin: 0 }}>
+                Edit appointment
+              </h2>
+              {isMobile && (
+                <button
+                  type="button"
+                  onClick={closeEditor}
+                  disabled={saving || cancelling || newPayerSaving}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 4,
+                    background: "#fff",
+                    color: "#18181B",
+                    border: `1px solid ${D.inputBorder}`,
+                    fontSize: 20,
+                    lineHeight: 1,
+                    cursor: "pointer",
+                    flex: "0 0 auto",
+                  }}
+                  aria-label="Close"
+                >
+                  ×
+                </button>
+              )}
+            </div>{" "}
             <div
               style={{
                 display: "flex",
                 alignItems: "center",
                 flexWrap: "wrap",
-                gap: 8,
-                marginTop: 5,
+                gap: 6,
+                marginTop: 4,
+                fontSize: 14,
               }}
             >
               {" "}
               <span
+                data-testid="edit-appointment-status"
                 style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  height: 22,
-                  padding: "0 8px",
-                  borderRadius: 999,
-                  background: "#ECFDF3",
-                  color: "#027A48",
-                  fontSize: 12,
-                  fontWeight: 500,
+                  color: (service.status === "cancelled" || service.status === "canceled" || service.status === "no_show") ? "#C8312F" : "#065A8C",
+                  fontSize: 14,
+                  fontWeight: 700,
                 }}
               >
-                {service.status || "Accepted"}
+                {formatEditStatusLabel(service.status)}
               </span>{" "}
+              <span style={{ color: D.muted }} aria-hidden="true">·</span>
               <span
                 style={{
-                  color: D.muted,
-                  fontSize: 13,
+                  color: "#52525B",
+                  fontSize: 14,
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
@@ -4997,97 +5036,99 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <ToldBadgeLegacy told={service.told} currentDate={service.scheduledDate} colors={D} />{" "}
             </div>{" "}
           </div>{" "}
-          <div
-            className="w-full md:w-auto"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              flexWrap: "wrap",
-              justifyContent: "flex-end",
-            }}
-          >
-            {" "}
-            {canCancelAppointment && (
+          {!isMobile && (
+            <div
+              className="w-full md:w-auto"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+                justifyContent: "flex-end",
+              }}
+            >
+              {" "}
+              {canCancelAppointment && (
+                <button
+                  onClick={(event) => {
+                    event.currentTarget.focus({ preventScroll: true });
+                    setCancelError("");
+                    setCancelOpen(true);
+                  }}
+                  disabled={saving || cancelling}
+                  className="font-medium flex-1 md:flex-initial"
+                  style={{
+                    padding: "11px 14px",
+                    borderRadius: 4,
+                    background: "#fff",
+                    color: "#C8312F",
+                    border: "1px solid #C8312F",
+                    fontSize: 14,
+                    cursor: saving || cancelling ? "wait" : "pointer",
+                    opacity: saving || cancelling ? 0.6 : 1,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Cancel appointment
+                </button>
+              )}{" "}
               <button
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  setCancelError("");
-                  setCancelOpen(true);
+                onClick={() => handleSave({ takePayment: true })}
+                disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
+                className="font-medium flex-1 md:flex-initial"
+                style={{
+                  padding: "11px 14px",
+                  borderRadius: 4,
+                  background: "#111827",
+                  color: "#fff",
+                  border: "none",
+                  fontSize: 14,
+                  cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
+                  opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
+                  whiteSpace: "nowrap",
                 }}
-                disabled={saving || cancelling}
+              >
+                {saving ? "Saving..." : (routeMissVerdict ? "Save & take payment anyway" : "Save & take payment")}
+              </button>{" "}
+              <button
+                onClick={() => handleSave()}
+                disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
                   padding: "11px 14px",
                   borderRadius: 4,
                   background: "#fff",
-                  color: "#C8312F",
-                  border: "1px solid #C8312F",
-                  fontSize: 13,
-                  cursor: saving || cancelling ? "wait" : "pointer",
-                  opacity: saving || cancelling ? 0.6 : 1,
+                  color: "#111827",
+                  border: `1px solid ${D.inputBorder}`,
+                  fontSize: 14,
+                  cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
+                  opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
                   whiteSpace: "nowrap",
                 }}
               >
-                Cancel appointment
-              </button>
-            )}{" "}
-            <button
-              onClick={() => handleSave({ takePayment: true })}
-              disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
-              className="font-medium flex-1 md:flex-initial"
-              style={{
-                padding: "11px 14px",
-                borderRadius: 4,
-                background: "#111827",
-                color: "#fff",
-                border: "none",
-                fontSize: 13,
-                cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
-                opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {saving ? "Saving..." : (routeMissVerdict ? "Save & take payment anyway" : "Save & take payment")}
-            </button>{" "}
-            <button
-              onClick={() => handleSave()}
-              disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
-              className="font-medium flex-1 md:flex-initial"
-              style={{
-                padding: "11px 14px",
-                borderRadius: 4,
-                background: "#fff",
-                color: "#111827",
-                border: `1px solid ${D.inputBorder}`,
-                fontSize: 13,
-                cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
-                opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {saving ? "Saving..." : (routeMissVerdict ? "Save anyway" : "Save")}
-            </button>{" "}
-            <button
-              onClick={closeEditor}
-              disabled={saving || cancelling || newPayerSaving}
-              className="font-medium"
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 4,
-                background: "#fff",
-                color: D.muted,
-                border: `1px solid ${D.inputBorder}`,
-                fontSize: 22,
-                lineHeight: 1,
-                cursor: "pointer",
-              }}
-              aria-label="Close"
-            >
-              ×
-            </button>{" "}
-          </div>{" "}
+                {saving ? "Saving..." : (routeMissVerdict ? "Save anyway" : "Save")}
+              </button>{" "}
+              <button
+                onClick={closeEditor}
+                disabled={saving || cancelling || newPayerSaving}
+                className="font-medium"
+                style={{
+                  width: 44,
+                  height: 44,
+                  borderRadius: 4,
+                  background: "#fff",
+                  color: D.muted,
+                  border: `1px solid ${D.inputBorder}`,
+                  fontSize: 22,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                }}
+                aria-label="Close"
+              >
+                ×
+              </button>{" "}
+            </div>
+          )}{" "}
         </div>{" "}
         {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: "#C8312F", background: "#fff", fontSize: 14 }}>{saveError}</div>}
         <div
@@ -6096,31 +6137,82 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 shiftWarning={slotShiftWarning}
                 style={{ marginTop: -2, marginBottom: 14 }}
               />{" "}
-              <AvailabilityStrip
-                bestRows
-                techPick
-                availability={availability}
-                currentDate={form.scheduledDate}
-                currentStart={form.windowStart}
-                currentTechnicianId={form.technicianId}
-                onPick={(slot) =>
-                  // Same adoption rule as the create modal's chips: an
-                  // unassigned visit takes the technician the hour was
-                  // scored for; an assigned visit's technician never changes.
-                  // The open-times box's row names its technician (tech
-                  // pick, owner 2026-10-25): taking it books that person.
-                  setForm((f) => ({
-                    ...f,
-                    scheduledDate: slot.date,
-                    windowStart: slot.start,
-                    windowEnd: slot.end,
-                    technicianId: (slot.pickTech || !f.technicianId) && slot.technicianId
-                      ? slot.technicianId
-                      : f.technicianId,
-                  }))
-                }
-                style={{ marginTop: -2, marginBottom: 14 }}
-              />{" "}
+              {!isTerminalVisit && !showOpenTimes ? (
+                <div style={{ marginTop: -2, marginBottom: 14 }}>
+                  <button
+                    type="button"
+                    data-testid="find-open-times-btn"
+                    onClick={() => setOpenTimesRequested(true)}
+                    style={{
+                      width: "100%",
+                      minHeight: 44,
+                      padding: "0 14px",
+                      borderRadius: 4,
+                      border: "1px solid #D4D4D8",
+                      background: "#FFFFFF",
+                      color: "#18181B",
+                      fontSize: 14,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Find open times
+                  </button>
+                  <div style={{ fontSize: 14, color: "#52525B", marginTop: 6 }}>
+                    Runs route check only when moving this visit ($0 spent until tapped).
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {!isTerminalVisit && openTimesRequested && !slotEdited && (
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
+                      <strong style={{ fontSize: 16, fontWeight: 700, color: "#18181B" }}>Open times</strong>
+                      <button
+                        type="button"
+                        onClick={() => setOpenTimesRequested(false)}
+                        style={{
+                          minHeight: 36,
+                          padding: "0 12px",
+                          borderRadius: 4,
+                          border: "1px solid #D4D4D8",
+                          background: "#F4F4F5",
+                          color: "#18181B",
+                          fontSize: 14,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Hide
+                      </button>
+                    </div>
+                  )}
+                  <AvailabilityStrip
+                    bestRows
+                    techPick
+                    availability={availability}
+                    currentDate={form.scheduledDate}
+                    currentStart={form.windowStart}
+                    currentTechnicianId={form.technicianId}
+                    onPick={(slot) =>
+                      // Same adoption rule as the create modal's chips: an
+                      // unassigned visit takes the technician the hour was
+                      // scored for; an assigned visit's technician never changes.
+                      // The open-times box's row names its technician (tech
+                      // pick, owner 2026-10-25): taking it books that person.
+                      setForm((f) => ({
+                        ...f,
+                        scheduledDate: slot.date,
+                        windowStart: slot.start,
+                        windowEnd: slot.end,
+                        technicianId: (slot.pickTech || !f.technicianId) && slot.technicianId
+                          ? slot.technicianId
+                          : f.technicianId,
+                      }))
+                    }
+                    style={{ marginTop: -2, marginBottom: 14 }}
+                  />
+                </>
+              )}{" "}
               {isCompletedVisit && isAdminUser && (
                 <div style={{ marginBottom: 14 }}>
                   {" "}
@@ -6759,13 +6851,97 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 })()}
               </div>
               {service.createdAt && (
-                <div style={{ fontSize: 12, color: D.muted, marginTop: 14 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginTop: 14 }}>
                   Booked on {new Date(service.createdAt).toLocaleString()}
+                </div>
+              )}
+              {isMobile && canCancelAppointment && (
+                <div style={{ marginTop: 20 }}>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setCancelError("");
+                      setCancelOpen(true);
+                    }}
+                    disabled={saving || cancelling}
+                    style={{
+                      width: "100%",
+                      minHeight: 44,
+                      padding: "0 14px",
+                      borderRadius: 4,
+                      background: "#fff",
+                      color: "#C8312F",
+                      border: "1px solid #C8312F",
+                      fontSize: 14,
+                      fontWeight: 700,
+                      cursor: saving || cancelling ? "wait" : "pointer",
+                      opacity: saving || cancelling ? 0.6 : 1,
+                    }}
+                  >
+                    Cancel appointment
+                  </button>
                 </div>
               )}
             </section>{" "}
           </div>{" "}
         </div>{" "}
+        {isMobile && (
+          <div
+            data-testid="edit-mobile-bottom-bar"
+            style={{
+              position: "sticky",
+              bottom: 0,
+              zIndex: 3,
+              background: "#FFFFFF",
+              borderTop: `1px solid ${D.border}`,
+              padding: "12px 16px",
+              paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
+              gap: 10,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => handleSave({ takePayment: true })}
+              disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
+              style={{
+                minHeight: 44,
+                padding: "0 12px",
+                borderRadius: 4,
+                background: "#FFFFFF",
+                color: "#18181B",
+                border: `1px solid ${D.inputBorder}`,
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
+                opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
+              }}
+            >
+              {saving ? "Saving..." : (routeMissVerdict ? "Save & take payment anyway" : "Save & take payment")}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSave()}
+              disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
+              style={{
+                minHeight: 44,
+                padding: "0 12px",
+                borderRadius: 4,
+                background: "#065A8C",
+                color: "#FFFFFF",
+                border: "none",
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
+                opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
+              }}
+            >
+              {saving ? "Saving..." : (routeMissVerdict ? "Save anyway" : "Save")}
+            </button>
+          </div>
+        )}
       </div>{" "}
       {cancelOpen && (
         <div
@@ -24719,6 +24895,7 @@ export function CompletionPanel({
               )}
             </div>
           )}
+          <Visit1TrappingExclusionPrompt service={service} />
         </div>
         {/* Footer */}
         <div

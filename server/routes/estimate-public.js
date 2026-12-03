@@ -6842,7 +6842,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     return price ? Math.round((sum + price) * 100) / 100 : sum;
   }, 0);
   const billableOneTimeItems = displayableOneTimeItems.filter((it) => (
-    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true
+    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true || (it.waived === true && oneTimeItemAmount(it) === 0)
   ));
   const hasRealOneTime = billableOneTimeItems.length > 0;
   // #2969 SSR parity (owner 2026-07-23): the React OneTimeBreakdownCard
@@ -6894,7 +6894,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     : [];
   const realOneTimeRows = billableOneTimeItems.map((it, rowIndex) => {
     const price = oneTimeItemAmount(it);
-    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true;
+    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true || (it.waived === true && price === 0);
     const rawDetail = isTermiteInstallItem(it) ? formatTermiteBaitDetail(R.tmBait, it.detail) : it.detail;
     // Plan-terms parts go and the scope stays; a pre-slab job keeps its
     // selected extended warranty (owner ruling 2026-09-27).
@@ -21045,9 +21045,7 @@ function savedFloorReplayOverrides(estData) {
   // overrides spread neutralizes any value persisted inside the stored
   // inputs themselves — this flag is server-derived on every replay, never
   // trusted from a stored blob (mirrors the sanitizer on the save path).
-  const { commercialFloorBoundServices } = require('../services/commercial-floor-replay');
-  const commercialArmed = commercialFloorBoundServices(estData);
-  overrides.commercialFloorsArmedServices = commercialArmed.length ? commercialArmed : undefined;
+  require('../services/commercial-floor-replay').applyCommercialReplayPins(overrides, estData, { clearEmpty: true });
   // Saved rodent-bait pricing pin (codex #3591 r2 P0) — shared with the
   // authoritative recompute (admin-estimate-persistence), see the module.
   const { rodentBaitLegacyReplaySignal } = require('../services/rodent-bait-legacy-replay');
@@ -21275,6 +21273,7 @@ function oneTimeItemsForRender(estResult, estData) {
     reason: row.reason || null,
     customQuoteReason: row.customQuoteReason || null,
     ...(row.kind === 'included' ? { serviceSpecificDiscountApplied: true } : {}),
+    ...(row.waived === true ? { waived: true } : {}),
     // Sold-scope metadata the one-time copy pack reads (codex #3823 pre-push
     // P1): without it an engine-backed estimate's SSR page under-describes
     // purchased scope (exterior flea, wasp removal, guarantees).
@@ -21870,7 +21869,8 @@ function normalizeOneTimeBreakdown(estData) {
         ? (Number.isFinite(discounted) && discounted !== 0 ? discounted : rawPrice)
         : (Number.isFinite(discounted) ? discounted : rawPrice);
       const includedByServiceCredit = isIncludedOneTimeRow(item);
-      if (!quoteRequired && (!Number.isFinite(amount) || (amount === 0 && !includedByServiceCredit))) continue;
+      const explicitlyWaived = item.waived === true && amount === 0;
+      if (!quoteRequired && (!Number.isFinite(amount) || (amount === 0 && !includedByServiceCredit && !explicitlyWaived))) continue;
 
       const label = String(item.label || item.displayName || item.name || item.service || 'One-time service').trim();
       const service = item.service || (ROACH_NAME_RX.test(label) ? 'pest_initial_roach' : null);
@@ -21887,7 +21887,8 @@ function normalizeOneTimeBreakdown(estData) {
         label,
         amount: quoteRequired ? null : Math.round(amount * 100) / 100,
         detail,
-        kind: quoteRequired ? 'quote_required' : (includedByServiceCredit ? 'included' : (amount < 0 ? 'discount' : 'charge')),
+        kind: quoteRequired ? 'quote_required' : ((includedByServiceCredit || explicitlyWaived) ? 'included' : (amount < 0 ? 'discount' : 'charge')),
+        ...(explicitlyWaived ? { waived: true } : {}),
         quoteRequired,
         reason: rawQuoteRequiredReason(item),
         customQuoteReason: item.customQuoteReason || null,
@@ -22636,11 +22637,12 @@ function isStructuralOneTimeOnlyEstimate(estData, estimate = {}) {
     estimate.annualTotal,
   ].some((value) => Number(value || 0) > 0) || recurringRowsHaveDollarAmount;
   const oneTimeBreakdown = normalizeOneTimeBreakdown(estData);
+  const hasExplicitlyWaivedOneTime = oneTimeBreakdown.items.some((item) => item?.waived === true);
 
   return !recurringRowsRequireQuote
     && !hasRecurringAmount
     && oneTimeBreakdown.items.length > 0
-    && Number(oneTimeBreakdown.total || 0) > 0;
+    && (Number(oneTimeBreakdown.total || 0) > 0 || hasExplicitlyWaivedOneTime);
 }
 
 // The annual rodent guarantee ($199/$249/$299, 12-month re-entry warranty) is

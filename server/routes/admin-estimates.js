@@ -977,6 +977,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   // resend alike, so the email total, the link and a failed-build readback all show the price staff saved.
   const priorTwoStory = require('../services/estimate-floor-signal-replay').savedLegacyTwoStoryRoofSignal(estimateData).legacyTwoStoryRoof;
   if (typeof priorTwoStory === 'boolean') estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), legacyTwoStoryRoof: priorTwoStory };
+  require('../services/estimate-floor-signal-replay').attachRodentAudit1202Snapshot(estimateDataForBundle, estimateData);
   // The same for the specialty prices (bed bug added rooms, mosquito above 2 acres, wasp level 2; 2026-11-26): ONE stamp, read before the
   // snapshot is dropped. An unstamped estimate that kept only its inputs and asks for one of the three is a quote saved before them.
   const priorSpecialty = require('../services/estimate-floor-signal-replay').savedLegacySpecialty1126Signal(estimateData).legacySpecialty1126;
@@ -1069,6 +1070,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     // live only in the snapshot and replays them under these rules. No evidence on the estimate = current rules (false).
     sendSnapshot.legacyPricingRules = priorRules === true;
     sendSnapshot.legacyTwoStoryRoof = priorTwoStory === true;
+    Object.assign(sendSnapshot, require('../services/estimate-floor-signal-replay').freezeRodentAudit1202Snapshot(estimateData, { forceBoolean: true }));
     sendSnapshot.legacyWdoFlat = priorWdoFlat === true;
     sendSnapshot.legacySpecialty1126 = priorSpecialty === true;
     if (priorSpecialtyCurrent.length) sendSnapshot.specialty1126CurrentServices = priorSpecialtyCurrent;
