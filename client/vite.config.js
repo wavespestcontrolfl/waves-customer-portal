@@ -10,6 +10,15 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:3001';
+// Cap local Vitest worker count on the 24 GB Mac so parallel worktrees do not
+// spawn 10-worker Vitest pools on top of Jest runs. CI keeps full runner cores.
+const isCiEnv = /^(1|true)$/i.test(String(process.env.CI || '').trim());
+const rawVitestWorkers = String(process.env.VITEST_MAX_WORKERS || '2').trim();
+const localVitestMaxWorkers = isCiEnv
+  ? undefined
+  : (/^\d+$/.test(rawVitestWorkers) && Number.parseInt(rawVitestWorkers, 10) >= 1
+    ? Number.parseInt(rawVitestWorkers, 10)
+    : 2);
 
 // Opt-in DEV-ONLY shim (CAP_SHIM=1): alias the native Capacitor plugins to tiny
 // web stubs so the full app boots in a checkout that lacks the native deps. Never
@@ -80,6 +89,7 @@ export default defineConfig({
   test: {
     setupFiles: ['./src/test-setup.js'],
     execArgv: ['--no-webstorage'],
+    ...(localVitestMaxWorkers ? { maxWorkers: localVitestMaxWorkers } : {}),
     server: {
       deps: {
         inline: ['@testing-library/jest-dom'],
