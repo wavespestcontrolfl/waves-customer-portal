@@ -17,7 +17,7 @@
 @font-face {
   font-family: "Anton Fallback Impact";
   src: local("Impact");
-  font-weight: 100 900;
+  font-weight: 400 700;
   font-style: normal;
   size-adjust: 96%;
   ascent-override: 122.9%;
@@ -27,7 +27,7 @@
 @font-face {
   font-family: "Anton Fallback Sans";
   src: local("Arial Bold"), local("Helvetica Neue Bold"), local("Helvetica Neue"), local("Arial"), local("Liberation Sans"), local("Roboto");
-  font-weight: 100 900;
+  font-weight: 400 700;
   font-style: normal;
   size-adjust: 78%;
   ascent-override: 151.3%;
