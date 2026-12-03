@@ -6,7 +6,10 @@ const AMOUNT_TOKEN_RE = /^(\$)?(\d+(?:\.\d+)?)?(%)?$/;
 const NPK_GRADE_RE = /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}$/;
 
 export function tokenizeCatalogText(value, { joinHyphenApostrophe = false, allowCurrency = false } = {}) {
-  let text = stripAccents(value).toLowerCase();
+  let text = stripAccents(value).toLowerCase().replace(/[\u2010-\u2015\u2212]/g, '-');
+  if (!allowCurrency) {
+    text = text.replace(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/g, '$1-$2-$3');
+  }
   if (joinHyphenApostrophe) {
     text = text.replace(/'+/g, '').replace(/([^\d])-+|-+([^\d])/g, '$1$2');
   }

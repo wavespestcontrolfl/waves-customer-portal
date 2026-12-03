@@ -200,8 +200,10 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankProducts(products, '25.0%').map((p) => p.id)).toEqual(['p5']);
     expect(rankProducts(products, '25%').map((p) => p.id)).toEqual(['p5']);
     expect(rankProducts(products, '10.25%').map((p) => p.id)).toEqual(['p6']);
-    // N-P-K fertilizer grades stay intact in exact nutrient order
+    // N-P-K fertilizer grades stay intact in exact nutrient order (including en-dash / spaced paste)
     expect(rankProducts(products, '0-0-5').map((p) => p.id)).toEqual(['p7']);
+    expect(rankProducts(products, '0\u20130\u20135').map((p) => p.id)).toEqual(['p7']);
+    expect(rankProducts(products, '0 - 0 - 5').map((p) => p.id)).toEqual(['p7']);
     expect(rankProducts(products, '5-0-0').map((p) => p.id)).toEqual(['p8']);
     expect(rankProducts(products, '10-0-5').map((p) => p.id)).toEqual(['p9']);
   });
