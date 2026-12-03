@@ -1,6 +1,6 @@
 const db = require('../models/db');
 const logger = require('./logger');
-const { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS, LEE_ZIPS, COLLIER_ZIPS, DESOTO_ZIPS } = require('../config/county-zips');
+const { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS, LEE_ZIPS, COLLIER_ZIPS, DESOTO_ZIPS, HILLSBOROUGH_ZIPS } = require('../config/county-zips');
 const { slabHomeNoTaxLive, buildingUseTaxLive, taxServiceCountyLive, slabBusinessSiteTaxLive } = require('../config/feature-gates');
 
 // Waves operates in ET. Use ET calendar date regardless of server TZ (Railway=UTC).
@@ -9,7 +9,7 @@ function todayET() {
 }
 
 const CANONICAL_COUNTY_KEYS = new Map(
-  ['Manatee', 'Sarasota', 'Charlotte', 'Lee', 'Collier', 'DeSoto'].map((county) => [county.toLowerCase(), county]),
+  ['Manatee', 'Sarasota', 'Charlotte', 'Lee', 'Collier', 'DeSoto', 'Hillsborough'].map((county) => [county.toLowerCase(), county]),
 );
 
 // isGroundsTreatment's vocabulary: lawn and landscape work, and the building
@@ -28,6 +28,7 @@ const NEIGHBOR_COUNTY_RATES_2026 = Object.freeze({
   Lee: Object.freeze({ state: 0.06, surtax: 0.005, combined: 0.065 }),
   Collier: Object.freeze({ state: 0.06, surtax: 0, combined: 0.06 }),
   DeSoto: Object.freeze({ state: 0.06, surtax: 0.015, combined: 0.075 }),
+  Hillsborough: Object.freeze({ state: 0.06, surtax: 0.015, combined: 0.075 }),
 });
 
 // A rate as a percent for the reason text: 0.005 -> "0.5", 0.01 -> "1".
@@ -324,6 +325,7 @@ const TaxCalculator = {
     if (LEE_ZIPS.includes(z)) return 'Lee';
     if (COLLIER_ZIPS.includes(z)) return 'Collier';
     if (DESOTO_ZIPS.includes(z) && taxServiceCountyLive()) return 'DeSoto';
+    if (HILLSBOROUGH_ZIPS.includes(z) && taxServiceCountyLive()) return 'Hillsborough';
     return null;
   },
 };
