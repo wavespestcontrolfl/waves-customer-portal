@@ -1924,30 +1924,28 @@ router.post('/:token/referral-link', reportEventLimiter, crossSellActionLimiter,
   }
 });
 
-async function customerOwnsCommercialReport(viewer, service, dbConn = db) {
+async function customerOwnsCommercialReport(viewer, service, dbConn, throwOnTransient) {
   if (!viewer?.customer || !service?.customer_id) return false;
   const directMatch = String(viewer.customer.id) === String(service.customer_id);
   if (viewer.isContact) {
     if (!directMatch) return false;
     try {
-      const scope = await contactRecordScope({ customerId: viewer.customer.id, contactSession: viewer.contactSession }, dbConn);
+      const scope = await contactRecordScope({ customerId: viewer.customer.id, contactSession: viewer.contactSession }, dbConn || db);
       if (!scope?.scoped) return true;
       if (scope.closed || !scope.property) return false;
       return service.scheduled_property_id
         ? String(service.scheduled_property_id) === String(scope.property.id)
         : scope.property.is_primary === true;
-    } catch { return false; }
+    } catch (err) { if (throwOnTransient) throw err; return false; }
   }
   if (directMatch) return true;
-  const viewerAcct = viewer.customer.account_id || viewer.customer.id;
-  const serviceAcct = service.customer_account_id || service.customer_id;
-  return Boolean(viewerAcct && serviceAcct && String(viewerAcct) === String(serviceAcct));
+  return String(viewer.customer.account_id || viewer.customer.id) === String(service.customer_account_id || service.customer_id);
 }
 
 async function layerCommercialCapaViewer(v1Data, service, req, { mode, suppressedOrHeld }) {
   if (mode !== 'live' || suppressedOrHeld || v1Data?.internalOnly || !v1Data?.commercialPartner?.enabled) return v1Data;
   const viewer = await resolveBearerCustomerSession(req);
-  const owns = viewer ? await customerOwnsCommercialReport(viewer, service) : false;
+  const owns = viewer ? await customerOwnsCommercialReport(viewer, service, db, false) : false;
   const capa = applyCapaViewerPermissions(v1Data.commercialPartner.capa, {
     canManage: owns, viewerDefaults: owns ? buildCapaViewerDefaults(viewer) : null,
   });
@@ -1968,7 +1966,7 @@ router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (r
     const viewer = await resolveBearerCustomerSession(req, { throwOnTransient: true });
     if (!viewer) return res.status(401).json(req.bearerTokenExpired ? { error: 'Token expired', code: 'TOKEN_EXPIRED' } : { error: 'Authentication required' });
     const service = await loadServiceRecordForData({ report_view_token: req.params.token });
-    if (!service || service.report_template_version !== 'service_report_v1' || await serviceReportSuppressedOrHeld(service) || !(await customerOwnsCommercialReport(viewer, service))) {
+    if (!service || service.report_template_version !== 'service_report_v1' || await serviceReportSuppressedOrHeld(service) || !(await customerOwnsCommercialReport(viewer, service, db, true))) {
       return res.status(404).json({ error: 'Report not found' });
     }
     const property = await resolvePropertyForCommercialCheck(service);
@@ -1989,7 +1987,7 @@ router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (r
       const lockedVisit = locked.scheduled_service_id ? await trx('scheduled_services').where({ id: locked.scheduled_service_id }).forShare().first('id', 'property_id') : null;
       if (freshViewer.isContact) await trx('customer_properties').where({ customer_id: locked.customer_id }).forShare().select('id');
       const lockedSvc = { ...locked, customer_account_id: lockedOwner.account_id, scheduled_property_id: lockedVisit?.property_id ?? null };
-      if (!(await customerOwnsCommercialReport(freshViewer, lockedSvc, trx))) return { ok: false, status: 404 };
+      if (!(await customerOwnsCommercialReport(freshViewer, lockedSvc, trx, true))) return { ok: false, status: 404 };
       const lockedProp = lockedVisit?.property_id ? await trx('customer_properties').where({ id: lockedVisit.property_id }).forShare().first('id', 'property_type', 'label') : null;
       if (!isCommercialServiceReport({ service: lockedSvc, customer: lockedOwner, property: lockedProp })) return { ok: false, status: 404 };
       if ((await capaSourceFingerprint(locked, trx)) !== preflightSig) return { ok: false, status: 409, error: 'This report was updated while saving. Please refresh and try again.' };

@@ -939,7 +939,7 @@ async function resolveContactViewer(customer, decoded, { dbConn, throwOnTransien
     return null;
   }
   const { contactSessionReportsWithheld } = require('../services/contact-session-projection');
-  if (await contactSessionReportsWithheld({ customer, contactSession: contact }, { db: dbConn, forShare: lockShare })) return null;
+  if (await contactSessionReportsWithheld({ customer, contactSession: contact }, { db: dbConn, forShare: lockShare, strict: throwOnTransient })) return null;
   return { customer, contactSession: contact, isContact: true };
 }
 

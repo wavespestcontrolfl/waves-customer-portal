@@ -26,8 +26,8 @@ const db = require('../models/db');
 // the login matched.
 async function contactSessionReportsWithheld(req, opts = {}) {
   if (!req.contactSession) return false;
-  const { withAccountPrimaryContact, slotWithheldFromReports, getServiceContactSlots, phoneKeyOf } = require('./customer-contact');
-  const row = await withAccountPrimaryContact(req.customer, opts);
+  const { withAccountPrimaryContact, withAccountPrimaryContactStrict, slotWithheldFromReports, getServiceContactSlots, phoneKeyOf } = require('./customer-contact');
+  const row = await (opts.strict ? withAccountPrimaryContactStrict : withAccountPrimaryContact)(req.customer, opts);
   const key = req.contactSession.phoneKey;
   const matching = getServiceContactSlots(row).filter((slot) => slot.phone && phoneKeyOf(slot.phone) === key);
   if (!matching.length) return slotWithheldFromReports(row, req.contactSession);

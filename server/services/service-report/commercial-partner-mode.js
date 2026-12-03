@@ -561,7 +561,7 @@ function buildCommercialPartnerPayload({
   };
 }
 
-async function resolveOrMaterializeCapaTarget(trx, { service, itemId, derivedItems }) {
+async function resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems }) {
   let rows = await trx('commercial_capa_items').where({ service_record_id: service.id }).orderBy('created_at', 'asc');
   const direct = rows.find((r) => String(r.id) === itemId);
   if (direct) return { target: direct, rows };
@@ -569,20 +569,18 @@ async function resolveOrMaterializeCapaTarget(trx, { service, itemId, derivedIte
   if (!derivedMatch) return { target: null, rows };
   const targetKey = normalizeCapaTitleKey(derivedMatch.title);
   const existingByTitle = rows.find((r) => normalizeCapaTitleKey(r.title) === targetKey);
+  if (existingByTitle) return { target: existingByTitle, rows };
   const visibleRows = rows.map(normalizePersistedCapaRow).filter(Boolean);
   const visibleMissing = selectVisibleMissingDerived(visibleRows.length, visibleRows.map((r) => normalizeCapaTitleKey(r.title)), derivedItems);
-  if (!existingByTitle && !visibleMissing.some((d) => normalizeCapaTitleKey(d.title) === targetKey)) return { target: null, rows };
-  if (existingByTitle?.status === 'verified_cleared' || (!existingByTitle && derivedMatch.status === 'verified_cleared')) {
-    return { target: existingByTitle || { ...derivedMatch, status: 'verified_cleared' }, rows };
-  }
-  if (visibleMissing.length) {
-    await trx('commercial_capa_items').insert(visibleMissing.map((d) => ({
-      service_record_id: service.id, customer_id: service.customer_id || null, category: d.category,
-      title: String(d.title || '').slice(0, MAX_CAPA_TITLE_LENGTH), detail: d.detail || null,
-      status: d.status === 'verified_cleared' ? 'verified_cleared' : 'open', source: 'derived',
-    })));
-    rows = await trx('commercial_capa_items').where({ service_record_id: service.id }).orderBy('created_at', 'asc');
-  }
+  if (!visibleMissing.some((d) => normalizeCapaTitleKey(d.title) === targetKey)) return { target: null, rows };
+  if (derivedMatch.status === 'verified_cleared') return { target: { ...derivedMatch, status: 'verified_cleared' }, rows };
+  if (action === 'undo') return { target: { ...derivedMatch, status: 'open' }, rows };
+  await trx('commercial_capa_items').insert({
+    service_record_id: service.id, customer_id: service.customer_id || null, category: derivedMatch.category,
+    title: String(derivedMatch.title || '').slice(0, MAX_CAPA_TITLE_LENGTH), detail: derivedMatch.detail || null,
+    status: 'open', source: 'derived',
+  });
+  rows = await trx('commercial_capa_items').where({ service_record_id: service.id }).orderBy('created_at', 'asc');
   return { target: rows.find((r) => normalizeCapaTitleKey(r.title) === targetKey) || null, rows };
 }
 
@@ -618,7 +616,7 @@ async function mutateCommercialCapaItem(knex, { service, itemId, action, manager
     if (!locked || locked.report_template_version !== 'service_report_v1' || String(locked.customer_id) !== String(service.customer_id)) return { status: 404, error: 'Report not found' };
     const lockVerdict = typeof verifyLocked === 'function' ? await verifyLocked(trx, locked) : { ok: true };
     if (lockVerdict && lockVerdict.ok === false) return { status: lockVerdict.status || 404, error: lockVerdict.error || 'Report not found' };
-    const { target, rows: currentRows } = await resolveOrMaterializeCapaTarget(trx, { service, itemId, derivedItems });
+    const { target, rows: currentRows } = await resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems });
     return applyCapaStatusMutation(trx, { serviceId: service.id, target, currentRows, action, managerName, managerRole, expectedMarkedAt });
   });
 }
