@@ -11993,8 +11993,7 @@ router.get('/list', async (req, res, next) => {
           'COALESCE(scheduled_services.service_address_line1, customers.address_line1)',
           'COALESCE(scheduled_services.service_address_city, customers.city)',
           'COALESCE(scheduled_services.service_address_zip, customers.zip)',
-          'scheduled_services.service_address_line2',
-          'customers.address_line2',
+          stampedLine2Sql('scheduled_services', 'customers'),
         ],
         phoneExprs: ['customers.phone'],
         unitExistsSqls: [

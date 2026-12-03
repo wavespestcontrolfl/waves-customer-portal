@@ -11,6 +11,7 @@ const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../midd
 const WavesAssistant = require('../services/ai-assistant/assistant');
 const { portalConversationIdentifier, runPortalTurn } = require('../services/ai-assistant/portal-turn');
 const { applyListSearch } = require('../services/list-search-sql');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const logger = require('../services/logger');
 const { resolveSessionScope, isSecondarySelection } = require('../services/account-properties');
 const assistantTools = require('../services/ai-assistant/tools');
@@ -477,7 +478,7 @@ router.post('/admin/conversations/:id/reply', adminAuthenticate, requireAdmin, a
 router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, next) => {
   try {
     const { days = 30, limit = 50, search, id } = req.query;
-    const searchTerm = typeof search === 'string' ? search.trim() : '';
+    const searchTerm = typeof search === 'string' ? cleanSearchInput(search) : '';
     const sort = req.query.sort === 'source' ? 'source' : 'received';
     const order = String(req.query.order || '').toLowerCase() === 'asc' ? 'asc' : 'desc';
     // Exact-id read (the Owed queue deep link pins a call that is outside the

@@ -95,4 +95,18 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     expect(after.toSQL().sql).toBe(base.toSQL().sql);
     expect(after.toSQL().bindings).toEqual(base.toSQL().bindings);
   });
+
+  test('preserves punctuation-only queries as literal filters and normalizes stored curly apostrophes', () => {
+    const punct = applyListSearch(pg('call_log'), ',', {
+      textExprs: ['call_log.transcription'],
+    }).toSQL();
+    expect(punct.sql).toContain('ILIKE ?');
+    expect(punct.bindings).toEqual(['%,%']);
+
+    const curly = applyListSearch(pg('customers'), 'O\u2019Neill', {
+      textExprs: ['customers.last_name'],
+    }).toSQL();
+    expect(curly.sql).toContain('translate(COALESCE(customers.last_name::text');
+    expect(curly.bindings).toEqual(["%O'Neill%"]);
+  });
 });

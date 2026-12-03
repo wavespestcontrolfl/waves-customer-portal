@@ -41,8 +41,15 @@ function extractListSearchUnits(rawSearch) {
       : '';
     units.push({ text, phoneDigits });
   }
+  if (!units.length) {
+    units.push({ text: cleaned, phoneDigits: '' });
+  }
   return { cleaned, phoneOnlyDigits: '', units };
 }
+
+// Normalize curly apostrophes/quotes on the stored column to match cleanSearchInput().
+const SQL_CURLY_FROM = '\u2018\u2019\u201B\u2032\u201C\u201D';
+const SQL_CURLY_TO = "''''''''\"\"";
 
 function addPhoneDigitsOrClauses(builder, phoneExprs, digits, startWithWhere = false) {
   const pattern = `%${escapeLikePattern(digits)}%`;
@@ -55,7 +62,7 @@ function addPhoneDigitsOrClauses(builder, phoneExprs, digits, startWithWhere = f
 function addTextOrClauses(builder, textExprs, pattern) {
   textExprs.forEach((expr, idx) => {
     const fn = idx === 0 ? 'whereRaw' : 'orWhereRaw';
-    builder[fn](`COALESCE(${expr}::text, '') ILIKE ? ESCAPE '\\'`, [pattern]);
+    builder[fn](`translate(COALESCE(${expr}::text, ''), '${SQL_CURLY_FROM}', '${SQL_CURLY_TO}') ILIKE ? ESCAPE '\\'`, [pattern]);
   });
 }
 
