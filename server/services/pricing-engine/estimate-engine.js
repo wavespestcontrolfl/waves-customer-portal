@@ -1382,6 +1382,18 @@ function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
   };
 }
 
+function resolvePestGateFlags(input = {}) {
+  const fg = require('../../config/feature-gates');
+  return {
+    usePestLargeHomeBrackets: typeof input.pestLargeHomeBracketsReplay === 'boolean'
+      ? input.pestLargeHomeBracketsReplay
+      : Boolean(fg.pestLargeHomeBracketsLive?.()),
+    unclampOneTimePestMemberPerk: typeof input.oneTimePestMemberPerkUnclampedReplay === 'boolean'
+      ? input.oneTimePestMemberPerkUnclampedReplay
+      : Boolean(fg.oneTimePestMemberPerkUnclampLive?.()),
+  };
+}
+
 function generateEstimate(input) {
   const services = input.services || {};
   // Lawn cost-floor ENFORCEMENT arm state (owner ruling 2026-07-17: floors
@@ -1695,6 +1707,7 @@ function generateEstimate(input) {
       pricingMetadata.skippedReason = skipped.skippedReason;
     }
   };
+  const { usePestLargeHomeBrackets, unclampOneTimePestMemberPerk } = resolvePestGateFlags(input);
   let recurringPestRoachType = 'none';
   if (profileIsCommercial) property.isCommercial = true;
   else if (hasExplicitCommercialFlag) property.isCommercial = inputIsCommercial;
@@ -1830,6 +1843,7 @@ function generateEstimate(input) {
         // A quote priced before the one-time pest rule keeps the home-age step it was sold with.
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'pest_control'),
         legacyPestAboveTable: legacyPestAboveTable(input),
+        pestLargeHomeBrackets: usePestLargeHomeBrackets,
         pestProgramFloorArmed,
         pestProgramFloorPerVisit: pestProgramFloorPerVisitResolved,
       });
@@ -2382,7 +2396,10 @@ function generateEstimate(input) {
   // recurringCustomer:false (e.g. a one-time-only estimate for an existing
   // member still earns the recurring-customer one-time perk). With no prior
   // services, the explicit flag / auto-derivation behave exactly as before.
-  const isRecurringCustomer = priorQualifyingServices.length > 0
+  const isExistingRecurringMember = priorQualifyingServices.length > 0
+    || input.recurringCustomer === true
+    || input.isRecurringCustomer === true;
+  const isRecurringCustomer = isExistingRecurringMember
     ? true
     : input.recurringCustomer !== undefined
       ? !!input.recurringCustomer
@@ -2414,6 +2431,7 @@ function generateEstimate(input) {
         urgency: services.oneTimePest.urgency || 'NONE',
         afterHours: services.oneTimePest.afterHours || false,
         isRecurringCustomer,
+        isExistingRecurringMember,
         // Anchor on the QUARTERLY rate (basePrice), never the selected-frequency
         // perApp — a monthly/bimonthly perApp is discounted and would understate
         // the one-time price.
@@ -2430,6 +2448,8 @@ function generateEstimate(input) {
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'one_time_pest') || planPestLine?.pricingBasis === 'caller_stated_bedroom_count',
         // Only read when the visit prices its own quarterly baseline (no plan on the quote); with a plan it anchors on the plan line.
         legacyPestAboveTable: legacyPestAboveTable(input),
+        pestLargeHomeBrackets: usePestLargeHomeBrackets,
+        oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk,
       });
       lineItems.push(result);
     }

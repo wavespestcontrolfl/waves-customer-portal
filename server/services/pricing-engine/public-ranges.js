@@ -766,7 +766,14 @@ function lastComputeUnstable() {
 }
 
 function gateSignature() {
-  return [getLastSyncAt(), ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''), String(require('../../config/feature-gates').lawnV13Live?.() === true)].join('|');
+  const fg = require('../../config/feature-gates');
+  return [
+    getLastSyncAt(),
+    ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''),
+    String(fg.lawnV13Live?.() === true),
+    String(fg.pestLargeHomeBracketsLive?.() === true),
+    String(fg.oneTimePestMemberPerkUnclampLive?.() === true),
+  ].join('|');
 }
 
 function computePublicPricingRanges({ refresh = false } = {}) {

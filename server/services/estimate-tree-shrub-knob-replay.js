@@ -853,6 +853,53 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
   v1Input.foamRecurringPricingKnobs = frMatch ? foamRecurringKnobSignalForReplay(storedEstimateData) : undefined;
 }
 
+function storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint) {
+  const storedProp = { ...storedInputs, ...(storedInputs.property || {}) };
+  if (Number(storedProp.footprint || storedProp.homeSqFt || storedProp.buildingSqFt) > 0) {
+    return resolvePestFootprint(storedProp).footprint;
+  }
+  const storedRow = storedResultOf(storedEstimateData).results?.pest
+    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control' || r?.service === 'one_time_pest');
+  const rowFp = Number(storedRow?.footprintUsed);
+  return Number.isFinite(rowFp) && rowFp > 0 ? rowFp : null;
+}
+
+function pestLineUnchanged(pestInput, storedInputs, storedEstimateData, normalizePestFrequency) {
+  if (!pestInput) return false;
+  const storedPest = storedResultOf(storedEstimateData).results?.pest;
+  if (!storedInputs.services?.pest && !storedPest) return false;
+  const priorFreq = storedInputs.services?.pest?.frequency || storedPest?.frequency;
+  if (!priorFreq) return true;
+  return normalizePestFrequency(priorFreq).frequency === normalizePestFrequency(pestInput.frequency).frequency;
+}
+
+function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData) {
+  if (!oneTimeInput) return false;
+  if (storedInputs.services?.oneTimePest) return true;
+  return storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'one_time_pest');
+}
+
+function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
+  if (!services || typeof services !== 'object') return;
+  const { resolvePestFootprint, normalizePestFrequency } = require('./pricing-engine/service-pricing');
+  const replay = require('./estimate-floor-signal-replay');
+  const storedInputs = replay.rawEngineInputs(storedEstimateData) || {};
+  const priorFootprint = storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint);
+  const nextProp = { ...v1Input, ...(v1Input.property || {}) };
+  if (priorFootprint == null || resolvePestFootprint(nextProp).footprint !== priorFootprint) return;
+
+  const pestUnchanged = pestLineUnchanged(firstDefinedProp(services, ['pest']), storedInputs, storedEstimateData, normalizePestFrequency);
+  const oneTimeUnchanged = oneTimePestLineUnchanged(firstDefinedProp(services, ['oneTimePest', 'one_time_pest']), storedInputs, storedEstimateData);
+  const priorLarge = replay.pestLargeHomeBracketsSignal(storedEstimateData);
+  if ((pestUnchanged || oneTimeUnchanged) && typeof priorLarge === 'boolean' && typeof v1Input.pestLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.pestLargeHomeBracketsReplay = priorLarge;
+  }
+  const priorPerk = replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData);
+  if (oneTimeUnchanged && typeof priorPerk === 'boolean' && typeof v1Input.oneTimePestMemberPerkUnclampedReplay !== 'boolean') {
+    v1Input.oneTimePestMemberPerkUnclampedReplay = priorPerk;
+  }
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, and termite trenching lines from the
 // trusted stored estimate on both revision preview and save.
@@ -887,6 +934,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   }
   applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
+  applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData);
   return v1Input;
 }
 

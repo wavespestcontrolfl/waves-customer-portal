@@ -486,8 +486,9 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(source).toContain('const ONE_TIME_PEST_NEW_RULE = Object.freeze({ floor: 199, multiplier: 1.8, firstVisitBufferPct: 0.1 });');
     expect(source).toContain('const bufferPrice = Math.round(Math.round((quarterlyBase + 99) * (1 + live.firstVisitBufferPct) * 100) / 100);');
     expect(source).toContain('Math.max(live.floor, Math.round(quarterlyBase * live.multiplier), bufferPrice)');
-    expect(source).toContain('let fp = Math.max(ONE_TIME_PEST_NEW_RULE.floor, otP(oneTimePestNewRuleList(quarterlyBase)));');
-    expect(source).toContain('if (fp <= quarterlyBase + 99) fp = quarterlyBase + 100;');
+    expect(source).toContain('const fp = clientOneTimePestWithClamp(otP(oneTimePestNewRuleList(quarterlyBase)), quarterlyBase, inputs, isRC);');
+    expect(source).toContain('const unclamp = isRC && inputs.oneTimePestMemberPerkUnclamped === true;');
+    expect(source).toContain('return !unclamp && fp <= quarterlyBase + 99 ? quarterlyBase + 100 : fp;');
     expect(source).toContain("service: 'one_time_pest'");
     // The legacy 1.75× and the setup+premium forms must both be gone.
     expect(source).not.toContain('Math.round(bpp * 1.75)');
