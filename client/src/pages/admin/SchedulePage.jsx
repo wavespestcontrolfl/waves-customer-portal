@@ -1,6 +1,7 @@
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
+import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 // client/src/pages/admin/SchedulePage.jsx
@@ -24894,6 +24895,7 @@ export function CompletionPanel({
               )}
             </div>
           )}
+          <Visit1TrappingExclusionPrompt service={service} />
         </div>
         {/* Footer */}
         <div
