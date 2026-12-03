@@ -434,6 +434,24 @@ async function settleConflicts(run) {
   }
 }
 
+function emptySlotNoChange({
+  service, prefs, current, dryShadowCandidates, scoreCtx, threshold, config,
+  drops, skipped, search, lockBoundary, ctx, mowing, prefsSnapshot,
+}) {
+  const emptyShadow = current && dryShadowCandidates.length
+    ? dryTimeShadowBest({ service, prefs, current, candidates: dryShadowCandidates, scoreCtx, threshold, config })
+    : null;
+  const reason = staleAnchorReason(noSlotReason(drops, skipped), ctx.tierMeta);
+  return {
+    kind: 'no_change',
+    reason_code: reason.code,
+    reason_description: reason.description,
+    conflict: (current && current.conflict) || null,
+    current: current || null,
+    audit: { prefsSnapshot, constraints: { blackout: prefs.blackout, lock_boundary: lockBoundary, preferred_day_indexes: prefs.preferred_day_indexes, preferred_time_window: prefs.preferred_time_window, drops, ...(search ? { search } : {}), model: modelLabelFor(current), ...(ctx.tierMeta ? { route_tiers: ctx.tierMeta } : {}), ...conflictOf(current), ...dryTimeConstraint(prefs, { service, current, candidates: dryShadowCandidates, shadow: emptyShadow }), ...mowingDays.auditNote(mowing, { current }) } },
+  };
+}
+
 async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
   const {
     current, candidates, drops, skipped, search, shadow_candidates: dryShadowCandidates = [], mowing,
@@ -450,17 +468,10 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
     // 'shadow': the dry-window starts can exist when today's search found none
     // (the flex freeze can keep the morning and admit the afternoon), so the
     // shadow pick is still recorded (Codex pre-push #7371 P1).
-    const emptyShadow = current && dryShadowCandidates.length
-      ? dryTimeShadowBest({ service, prefs, current, candidates: dryShadowCandidates, scoreCtx, threshold, config })
-      : null;
-    const reason = staleAnchorReason(noSlotReason(drops, skipped), ctx.tierMeta);
-    return {
-      kind: 'no_change',
-      reason_code: reason.code,
-      reason_description: reason.description,
-      conflict: (current && current.conflict) || null,
-      audit: { prefsSnapshot, constraints: { blackout: prefs.blackout, lock_boundary: lockBoundary, preferred_day_indexes: prefs.preferred_day_indexes, preferred_time_window: prefs.preferred_time_window, drops, ...(search ? { search } : {}), model: modelLabelFor(current), ...(ctx.tierMeta ? { route_tiers: ctx.tierMeta } : {}), ...conflictOf(current), ...dryTimeConstraint(prefs, { service, current, candidates: dryShadowCandidates, shadow: emptyShadow }), ...mowingDays.auditNote(mowing, { current }) } },
-    };
+    return emptySlotNoChange({
+      service, prefs, current, dryShadowCandidates, scoreCtx, threshold, config,
+      drops, skipped, search, lockBoundary, ctx, mowing, prefsSnapshot,
+    });
   }
 
   const currentScore = scoreAppointmentPlacement(current, prefs, scoreCtx);
@@ -479,7 +490,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
   // ordinary move only): it can drop a slot, never add one.
   const ranked = await roadCheck.confirmOnRoads(moveRules.rankCandidates({
     service, current, currentScore, scored, threshold, config, recentLeftDates: ctx.recentLeftDates,
-  }), { service, current, config, travel: ctx.roadTravel });
+  }), { service, current, config, travel: ctx.roadTravel, deferred: ctx.roadDeferred === true });
   const { best } = ranked;
 
   const {
@@ -508,7 +519,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
 
   if (!ranked.qualifies) {
     return {
-      kind: 'no_change', ...withSouthNote(noMoveReason(ranked, improvement, threshold, routeMetrics, config), drops), conflict: current.conflict || null, audit: auditCtx,
+      kind: 'no_change', ...withSouthNote(noMoveReason(ranked, improvement, threshold, routeMetrics, config), drops), conflict: current.conflict || null, current, pairProtected: ranked.pairProtected === true, audit: auditCtx,
     };
   }
   return {
@@ -526,6 +537,9 @@ function minutesRuleNote({ service, current, currentScore, cand, candScore, thre
   if (!config || !cand || !current || !candScore || moveRules.mustMove(service, current)) return {};
   if (cand.co_visit_pairing_applied === true) {
     return { co_visit_pairing: { saving_floor_minutes: 0, ...(cand.same_hour_co_visit === true ? { same_hour: true } : {}) } };
+  }
+  if (cand.nearby_multi_property_pairing_applied === true) {
+    return { nearby_multi_property_pairing: { saving_floor_minutes: 0, max_miles: 2 } };
   }
   const gain = moveRules.moveGain({ service, current, currentScore, cand, candScore });
   if (gain >= threshold || !moveRules.minutesRuleOk({ service, current, cand, currentScore, candScore, gain, config })) return {};
@@ -626,6 +640,7 @@ function ordinaryMoveOf(ranked, { current, prefsSnapshot, ...rest }) {
   } = buildPlacementAudit({ ...rest, current: clear, candidate: ranked.normalBest, candidateScore: ranked.normalBestScore });
   // The projected slot may qualify on minutes alone (move-rules.js normalBestOf): the row says so.
   if (ranked.normalBestByCoVisitPairing) constraints.co_visit_pairing = { saving_floor_minutes: 0 };
+  else if (ranked.normalBestByNearbyMultiProperty) constraints.nearby_multi_property_pairing = { saving_floor_minutes: 0, max_miles: 2 };
   else if (ranked.normalBestMinutesFloor) constraints.minutes_rule = { saving_floor_minutes: ranked.normalBestMinutesFloor };
   return { improvement, best: ranked.normalBest, current: clear, audit: { newPlacement, scores, prefsSnapshot, routeMetrics, constraints } };
 }
@@ -732,6 +747,12 @@ function noMoveReason(ranked, improvement, threshold, routeMetrics, config) {
     };
   }
   if (ranked.pairProtected) {
+    if (ranked.pairProtectedReason === 'nearby_multi_property') {
+      return {
+        reason_code: 'NEARBY_MULTI_PROPERTY_PAIR_KEPT',
+        reason_description: 'Kept on the same route day as another nearby property for the same customer and technician',
+      };
+    }
     return {
       reason_code: 'SAME_TECH_CO_VISIT_KEPT',
       reason_description: 'Kept on the same route day as another visit at this property for the same technician',
@@ -813,7 +834,9 @@ function withMinutesRule(built, { service, evaluation, cand, candScore }) {
     service, current: evaluation.current, currentScore: evaluation.currentScore, cand, candScore,
     threshold: evaluation.threshold, config: evaluation.minutesRuleConfig,
   });
-  return note.minutes_rule || note.co_visit_pairing ? { ...built, constraints: { ...built.constraints, ...note } } : built;
+  return note.minutes_rule || note.co_visit_pairing || note.nearby_multi_property_pairing
+    ? { ...built, constraints: { ...built.constraints, ...note } }
+    : built;
 }
 
 // The `scheduled_date` floor loadEligibleServices() queries with. ROUTE-TIERS
@@ -1368,10 +1391,11 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
-  const pairOk = twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const pairKept = Boolean(noChange && (noChange.reason_code === 'SAME_TECH_CO_VISIT_KEPT' || noChange.reason_code === 'NEARBY_MULTI_PROPERTY_PAIR_KEPT'));
+  const pairOk = !pairKept && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
-  const swapOk = twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
-  const repackOk = fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
+  const swapOk = !pairKept && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  const repackOk = !pairKept && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
   if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
   if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
   if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });
@@ -1436,6 +1460,7 @@ async function evaluateServiceForRun(service, run) {
     // GATE_AUTO_DISPATCH_ROAD_CHECK: the run's one road-time reader (null = off).
     // Null here in apply mode; pass 2 sets it (holdBeforeRoadCheck).
     roadTravel: roadCheck.pass1Travel(config, run.roadTravel),
+    roadDeferred: roadCheck.deferredToApply(config),
     // GATE_AUTO_DISPATCH_ARRIVAL_SEARCH='true': the candidate search uses
     // find-time's arrival-window engine (candidate-slots.js); pass 2 reuses
     // this ctx, so the re-check before a move searches the same way.
@@ -1617,6 +1642,7 @@ async function holdBeforeRoadCheck(pm, run) {
   if (!roadCheck.deferredToApply(config)) return false;
   if (totals.changed < config.maxChangesPerRun) {
     pm.ctx.roadTravel = run.roadTravel;
+    pm.ctx.roadDeferred = false;
     return false;
   }
   const unitSize = await unitMoveSize(pm.service, pm.result.best);
@@ -2528,4 +2554,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, recordPassOneNoChange, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason } };

@@ -184,7 +184,7 @@ const FAMILY_PATTERNS = [
   ['mosquito', /\b(mosquito\w*|misting)\b/],
   ['tree_shrub', /\b(trees?|shrubs?|ornamentals?|landscape\s+beds?|bed\s+pre[- ]?emergent)\b/],
   ['palm', /\b(palms?|lethal\s+bronzing)\b/],
-  ['lawn', /\b(lawn|turf|fertili[sz]\w*|weed\s+control|weeds?|top\s?dress\w*|dethatch\w*|overseed\w*|bermuda|chinch|hardscape\s+weed)\b/],
+  ['lawn', /\b(lawn|turf|fertili[sz]\w*|weed\s+control|weeds?|top\s?dress\w*|dethatch\w*|overseed\w*|bermuda|chinch|hardscape\s+weed|fire\s?ants?)\b/],
   ['termite', /\b(termites?|wdo|bora\s?care|boracare|borate|termidor|taurus|trelona|trench\w*|pre[- ]?slab|preslab|slab\s+pre[- ]?treat|foam\s+drill)\b/],
   ['rodent', /\b(rodents?|rats?|mouse|mice|exclusion|trapping|trap\s+only|bait\s+stations?|dead\s+animal|dead\s+rodent|attic\s+sanitation|wire\s+mesh|bird\s+box)\b/],
 ];
@@ -208,7 +208,7 @@ const RESIDENTIAL_SERVICE_KEY_FAMILY = new Map([
   ['plugging', 'lawn'],
   ['dethatching', 'lawn'],
   ['top_dressing', 'lawn'],
-  ['area_addon_fire_ant_yard', 'pest'],
+  ['area_addon_fire_ant_yard', 'lawn'],
   ['area_addon_lawn_insect_spot', 'lawn'],
   ['area_addon_lawn_insect_preventive', 'lawn'],
   ['area_addon_hardscape_weed', 'lawn'],
@@ -263,9 +263,10 @@ function familiesForRow(row) {
     matched.add(RESIDENTIAL_SERVICE_KEY_FAMILY.get(rawService));
   }
   const text = rowTextForFamily(row);
+  const patternText = text.replace(/\bfire\s?ants?\b/g, 'fireant');
   if (/\blawn\s+plugging\b|\bsod\s+plugs?\b/.test(text)) matched.add('lawn');
   for (const [family, pattern] of FAMILY_PATTERNS) {
-    if (pattern.test(text)) matched.add(family);
+    if (pattern.test(family === 'pest' ? patternText : text)) matched.add(family);
   }
   if (FAMILY_PATTERNS.some(([family]) => family === rawService)) matched.add(rawService);
   return matched;

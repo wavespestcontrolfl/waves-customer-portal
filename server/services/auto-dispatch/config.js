@@ -124,6 +124,18 @@ function isCoVisitPairingEnabled() {
   }
 }
 
+// GATE_AUTO_DISPATCH_NEARBY_MULTI_PROPERTY: strict 'true', dark by default.
+// Gates below-bar nearby multi-property pairing moves (which widen paid Google
+// Route Matrix checks and proofreader calls); tiebreaker + pair protection stay live.
+function isNearbyMultiPropertyPairingEnabled() {
+  const { autoDispatchNearbyMultiPropertyLive } = require('../../config/feature-gates');
+  try {
+    return typeof autoDispatchNearbyMultiPropertyLive === 'function' && autoDispatchNearbyMultiPropertyLive();
+  } catch (_) {
+    return false;
+  }
+}
+
 // GATE_AUTO_DISPATCH_ARRIVAL_SEARCH: 'shadow', 'true' or 'off', same
 // call-time, fail-closed convention. Off unless the shared model is on: an
 // arrival-search slot may sit in an hour the writer's one-stop-per-hour probe
@@ -157,6 +169,18 @@ function keepTechEnabled() {
   } catch {
     return false;
   }
+}
+
+function pairingRuleConfig(overrides) {
+  const specs = [
+    ['coVisitPairingEnabled', isCoVisitPairingEnabled],
+    ['nearbyMultiPropertyPairingEnabled', isNearbyMultiPropertyPairingEnabled],
+  ];
+  const out = {};
+  for (const [key, fallback] of specs) {
+    out[key] = overrides[key] ?? fallback();
+  }
+  return out;
 }
 
 // The 2026-10-09 move rules (move-rules.js), resolved apart from
@@ -228,7 +252,6 @@ function moveRuleConfig(overrides, flexTierEnabled) {
     // unknown tells a person. The cap is the most model calls one run may
     // make; past it a move waits for the next run.
     proofreaderEnabled: overrides.proofreaderEnabled ?? isProofreaderEnabled(),
-    coVisitPairingEnabled: overrides.coVisitPairingEnabled ?? isCoVisitPairingEnabled(),
     proofreaderMaxCalls: overrides.proofreaderMaxCalls
       ?? intEnv('AUTO_DISPATCH_PROOFREADER_MAX_CALLS', 60, { min: 0, max: 1000 }),
     // No proofreader call starts later than this many seconds into the run.
@@ -296,6 +319,7 @@ function getAutoDispatchConfig(overrides = {}) {
     minScoreImprovement: overrides.minScoreImprovement
       ?? intEnv('AUTO_DISPATCH_MIN_SCORE_IMPROVEMENT', 15, { min: 0, max: 100 }),
     ...moveRuleConfig(overrides, flexTierEnabled),
+    ...pairingRuleConfig(overrides),
     maxChangesPerRun: overrides.maxChangesPerRun
       ?? intEnv('AUTO_DISPATCH_MAX_CHANGES_PER_RUN', 100, { min: 0, max: 100000 }),
     // Self-heal: per-run cap on geocoding MISSING_GEO customers (each is a Google
@@ -345,5 +369,5 @@ function flexPolicyFacts(flexTierEnabled) {
 }
 
 module.exports = {
-  getAutoDispatchConfig, isApplyAllowed, isRouteTiersEnabled, isFlexTierEnabled, isConflictMovesEnabled, isRoadCheckEnabled, isProofreaderEnabled, isCoVisitPairingEnabled, isCustomerRecurringDispatchEnabled, VALID_MODES,
+  getAutoDispatchConfig, isApplyAllowed, isRouteTiersEnabled, isFlexTierEnabled, isConflictMovesEnabled, isRoadCheckEnabled, isProofreaderEnabled, isCoVisitPairingEnabled, isNearbyMultiPropertyPairingEnabled, isCustomerRecurringDispatchEnabled, VALID_MODES,
 };

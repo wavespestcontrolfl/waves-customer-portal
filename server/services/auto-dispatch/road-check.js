@@ -102,9 +102,10 @@ function isZeroDriveAdjacentStop(place) {
 }
 
 // Real-road detour of one placement, or null when Google did not answer
-// every leg. Short-circuits to 0 (no API call) when adjacent to same coords.
-async function roadDetour(place, travel) {
-  if (isZeroDriveAdjacentStop(place)) return 0;
+// every leg. Short-circuits to 0 (no API call) when adjacent to same coords
+// unless `forceLookup` is true (nearby distinct units that happen to share a geocode).
+async function roadDetour(place, travel, { forceLookup = false } = {}) {
+  if (!forceLookup && isZeroDriveAdjacentStop(place)) return 0;
   const legs = legsFor(place);
   if (!legs) return null;
   await travel.preload(legs);
@@ -115,10 +116,10 @@ async function roadDetour(place, travel) {
 
 // { saving_minutes, current_detour_minutes, candidate_detour_minutes, source }
 // or null when either side has no road answer.
-async function roadSaving(current, cand, travel) {
-  const now = await roadDetour(current, travel);
+async function roadSaving(current, cand, travel, opts = {}) {
+  const now = await roadDetour(current, travel, opts);
   if (now == null) return null;
-  const then = await roadDetour(cand, travel);
+  const then = await roadDetour(cand, travel, opts);
   if (then == null) return null;
   return {
     saving_minutes: round2(now - then), current_detour_minutes: now, candidate_detour_minutes: then, source: 'google',
@@ -160,7 +161,25 @@ function measurable({ current, config, travel }) {
 // Google road confirmation; never commit either on an unconfirmed straight-line
 // estimate alone.
 function needsConfirmedRoad(row) {
-  return Boolean(row && ((row.byMinutes && !(row.gain > 0)) || row.byCoVisitPairing));
+  return Boolean(row && ((row.byMinutes && !(row.gain > 0)) || row.byCoVisitPairing || row.byNearbyMultiProperty));
+}
+
+function resolveRoadPairingFlags(row, road, baseFloor) {
+  const belowFloor = Boolean(road && road.saving_minutes < baseFloor);
+  const reliedOnCoVisit = Boolean(row.byCoVisitPairing || (row.pairingEligible && belowFloor));
+  const reliedOnNearby = Boolean(!reliedOnCoVisit && (row.byNearbyMultiProperty || (row.nearbyPairingEligible && belowFloor)));
+  const effectiveFloor = row.pairingEligible || row.nearbyPairingEligible ? 0 : baseFloor;
+  return { reliedOnCoVisit, reliedOnNearby, effectiveFloor };
+}
+
+function applyRoadPairingCand(cand, { reliedOnCoVisit, reliedOnNearby }) {
+  if (reliedOnCoVisit) {
+    return { ...cand, co_visit_pairing_required: true, co_visit_adjacency_required: true, co_visit_pairing_applied: true };
+  }
+  if (reliedOnNearby) {
+    return { ...cand, nearby_multi_property_pairing_required: true, nearby_multi_property_adjacency_required: true, nearby_multi_property_pairing_applied: true };
+  }
+  return cand;
 }
 
 function dropNormalBest(ranked) {
@@ -171,25 +190,28 @@ function dropNormalBest(ranked) {
     normalBestNeedsRoad: _needs,
     normalBestByCoVisitPairing: _pair,
     normalBestPairingEligible: _pairElig,
+    normalBestByNearbyMultiProperty: _nearbyPair,
+    normalBestNearbyPairingEligible: _nearbyElig,
     ...rest
   } = ranked;
   return rest;
 }
 
 function settledProjection(ranked, row, road, rowFloor) {
-  const reliedOnPairing = Boolean(row.byCoVisitPairing || (row.pairingEligible && road && road.saving_minutes < rowFloor));
+  const { reliedOnCoVisit, reliedOnNearby } = resolveRoadPairingFlags(row, road, rowFloor);
   return {
     ...dropNormalBest(ranked),
     normalBest: {
-      ...row.cand,
-      ...(reliedOnPairing ? { co_visit_pairing_required: true, co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
+      ...applyRoadPairingCand(row.cand, { reliedOnCoVisit, reliedOnNearby }),
       [ROAD_RESULT]: road || { source: 'estimate' },
     },
     normalBestScore: row.sc,
-    ...(row.byMinutes && !reliedOnPairing ? { normalBestMinutesFloor: rowFloor } : {}),
+    ...(row.byMinutes && !reliedOnCoVisit && !reliedOnNearby ? { normalBestMinutesFloor: rowFloor } : {}),
     ...(needsConfirmedRoad(row) ? { normalBestNeedsRoad: true } : {}),
-    ...(reliedOnPairing ? { normalBestByCoVisitPairing: true } : {}),
+    ...(reliedOnCoVisit ? { normalBestByCoVisitPairing: true } : {}),
     ...(row.pairingEligible ? { normalBestPairingEligible: true } : {}),
+    ...(reliedOnNearby ? { normalBestByNearbyMultiProperty: true } : {}),
+    ...(row.nearbyPairingEligible ? { normalBestNearbyPairingEligible: true } : {}),
   };
 }
 
@@ -202,11 +224,13 @@ function projectionRows(ranked) {
     byMinutes: Boolean(ranked.normalBestMinutesFloor || ranked.normalBestNeedsRoad),
     byCoVisitPairing: Boolean(ranked.normalBestByCoVisitPairing),
     pairingEligible: Boolean(ranked.normalBestPairingEligible || ranked.normalBestByCoVisitPairing),
+    byNearbyMultiProperty: Boolean(ranked.normalBestByNearbyMultiProperty),
+    nearbyPairingEligible: Boolean(ranked.normalBestNearbyPairingEligible || ranked.normalBestByNearbyMultiProperty),
   }];
 }
 
 function projectionFloor(row, floor, ranked, ctx) {
-  if (row.byCoVisitPairing) return 0;
+  if (row.byCoVisitPairing || row.byNearbyMultiProperty) return 0;
   if (!row.byMinutes) return floor;
   const moveRules = require('./move-rules');
   return Math.max(floor, ranked.normalBestMinutesFloor || 0, moveRules.minutesRuleFloor(ctx.service, ctx.config));
@@ -225,11 +249,12 @@ async function withProjectionChecked(ranked, ctx) {
     for (let i = 0; i < top.length; i += 1) {
       const row = nextSlotToCheck(top, i, allUnavailable, fallback);
       const zeroSpend = zeroSpendPairingResult(ctx.current, row);
-      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
+      const forceLookup = Boolean(row.byNearbyMultiProperty || row.nearbyPairingEligible);
+      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel, { forceLookup });
       if (road) allUnavailable = false;
       const requireRoad = needsConfirmedRoad(row);
       const baseFloor = projectionFloor(row, floor, ranked, ctx);
-      const effectiveFloor = row.pairingEligible ? 0 : baseFloor;
+      const { effectiveFloor } = resolveRoadPairingFlags(row, road, baseFloor);
       if ((!road && !requireRoad) || (road && road.saving_minutes >= effectiveFloor)) {
         return settledProjection(ranked, row, road, baseFloor);
       }
@@ -237,7 +262,9 @@ async function withProjectionChecked(ranked, ctx) {
     return dropNormalBest(ranked);
   } catch (err) {
     logger.warn(`[auto-dispatch] road check failed (model kept): ${err.message}`);
-    return (ranked.normalBestNeedsRoad || ranked.normalBestByCoVisitPairing) ? dropNormalBest(ranked) : ranked;
+    return (ranked.normalBestNeedsRoad || ranked.normalBestByCoVisitPairing || ranked.normalBestByNearbyMultiProperty)
+      ? dropNormalBest(ranked)
+      : ranked;
   }
 }
 
@@ -270,14 +297,14 @@ function fallbackSlotAfter(rankedRows, isSundayDate) {
 }
 
 function evaluatedRoadSlot(row, road, baseFloor) {
-  const effectiveFloor = row.pairingEligible ? 0 : baseFloor;
-  const reliedOnPairing = Boolean(row.byCoVisitPairing || (row.pairingEligible && road && road.saving_minutes < baseFloor));
-  const withFlag = reliedOnPairing
+  const { reliedOnCoVisit, reliedOnNearby, effectiveFloor } = resolveRoadPairingFlags(row, road, baseFloor);
+  const withFlag = (reliedOnCoVisit || reliedOnNearby)
     ? {
       ...row,
       byMinutes: false,
-      byCoVisitPairing: true,
-      cand: { ...row.cand, co_visit_pairing_required: true, co_visit_adjacency_required: true, co_visit_pairing_applied: true },
+      byCoVisitPairing: reliedOnCoVisit,
+      byNearbyMultiProperty: reliedOnNearby,
+      cand: applyRoadPairingCand(row.cand, { reliedOnCoVisit, reliedOnNearby }),
     }
     : row;
   const checked = { ...withRoad(withFlag, road), floor: effectiveFloor, unavailable: !road };
@@ -289,9 +316,54 @@ function nextSlotToCheck(top, idx, allUnavailable, fallback) {
   return idx === ROAD_CHECK_SLOTS - 1 && allUnavailable && fallback ? fallback : top[idx];
 }
 
+function rowEligibleWithoutTravel(current, row) {
+  return !needsConfirmedRoad(row) || zeroSpendPairingResult(current, row) != null;
+}
+
+function unmeasurableProjectionResult(ranked, ctx) {
+  if (!ranked || !ranked.normalBestByNearbyMultiProperty) return ranked;
+  const alt = (ranked.normalRankedRows || []).find((row) => rowEligibleWithoutTravel(ctx.current, row));
+  if (!alt) return dropNormalBest(ranked);
+  const zeroSpend = zeroSpendPairingResult(ctx.current, alt);
+  const floor = (ctx.config && ctx.config.minDayMoveDriveSavingMinutes) || 0;
+  return settledProjection(ranked, alt, zeroSpend, projectionFloor(alt, floor, ranked, ctx));
+}
+
+function promoteNextAlternative(ranked, current, remaining) {
+  const next = remaining[0];
+  const zeroSpend = zeroSpendPairingResult(current, next);
+  const nextCand = zeroSpend ? { ...next.cand, [ROAD_RESULT]: zeroSpend } : next.cand;
+  const promotedRows = [{ ...next, cand: nextCand }, ...remaining.slice(1)];
+  return {
+    ...ranked,
+    best: nextCand,
+    bestScore: next.sc,
+    gain: next.gain,
+    byMinutes: Boolean(next.byMinutes),
+    byCoVisitPairing: Boolean(next.byCoVisitPairing),
+    byNearbyMultiProperty: false,
+    ranked: promotedRows.map((r) => r.cand),
+    rankedRows: promotedRows,
+  };
+}
+
+function unmeasurableResult(ranked, ctx, moveRules) {
+  if (ctx && ctx.deferred === true && deferredToApply(ctx.config)) return ranked;
+  if (moveRules.mustMove(ctx.service, ctx.current)) {
+    return unmeasurableProjectionResult(ranked, ctx);
+  }
+  if (!ranked || !ranked.qualifies) return ranked;
+  const rows = ranked.rankedRows || [];
+  if (!rows.some((row) => row.byNearbyMultiProperty)) return ranked;
+  const remaining = rows.filter((row) => rowEligibleWithoutTravel(ctx.current, row));
+  if (remaining.length > 0) return promoteNextAlternative(ranked, ctx.current, remaining);
+  const first = rows[0] || null;
+  return first ? settled(ranked, { ...withRoad(first, null), floor: 0, unavailable: true }, false) : ranked;
+}
+
 async function confirmOnRoads(ranked, ctx) {
   const moveRules = require('./move-rules');
-  if (!measurable(ctx)) return ranked;
+  if (!measurable(ctx)) return unmeasurableResult(ranked, ctx, moveRules);
   if (moveRules.mustMove(ctx.service, ctx.current)) return withProjectionChecked(ranked, ctx);
   if (!ranked.qualifies) return ranked;
   const floor = ctx.config.minDayMoveDriveSavingMinutes;
@@ -303,7 +375,8 @@ async function confirmOnRoads(ranked, ctx) {
     for (let i = 0; i < top.length; i += 1) {
       const row = nextSlotToCheck(top, i, allUnavailable, fallback);
       const zeroSpend = zeroSpendPairingResult(ctx.current, row);
-      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel);
+      const forceLookup = Boolean(row.byNearbyMultiProperty || row.nearbyPairingEligible);
+      const road = zeroSpend || await roadSavingOrNull(ctx.current, row.cand, ctx.travel, { forceLookup });
       if (road) allUnavailable = false;
       const requireRoad = needsConfirmedRoad(row);
       if (!road && !failed.length && !requireRoad) {
@@ -331,9 +404,9 @@ async function confirmOnRoads(ranked, ctx) {
 
 // A lookup that throws is no answer for THAT slot only (the model's number
 // stands for it, as when Google has none); slots already refused stay refused.
-async function roadSavingOrNull(current, cand, travel) {
+async function roadSavingOrNull(current, cand, travel, opts = {}) {
   try {
-    return await roadSaving(current, cand, travel);
+    return await roadSaving(current, cand, travel, opts);
   } catch (err) {
     logger.warn(`[auto-dispatch] road check failed for one slot (model kept): ${err.message}`);
     return null;
@@ -343,15 +416,16 @@ async function roadSavingOrNull(current, cand, travel) {
 // The fallback list after an unanswered best slot: the best slot, then only
 // score-bar slots (minutes-rule and pairing-only slots need their own road answer).
 function withoutUncheckedMinutes(ranked) {
-  const rows = (ranked.rankedRows || []).filter((row, i) => i === 0 || (!row.byMinutes && !row.byCoVisitPairing));
+  const rows = (ranked.rankedRows || []).filter((row, i) => i === 0 || (!row.byMinutes && !row.byCoVisitPairing && !row.byNearbyMultiProperty));
   return { ...ranked, rankedRows: rows, ranked: rows.map((row) => row.cand) };
 }
 
-// The road floor of one slot: 0 for same-tech co-visit pairing (real roads
-// must not add drive time), else the ordinary drive floor, or for a
-// minutes-rule slot (move-rules.js minutesRuleOk) its own minutes, whichever is higher.
+// The road floor of one slot: 0 for same-tech co-visit or nearby multi-property
+// pairing (real roads must not add drive time), else the ordinary drive floor,
+// or for a minutes-rule slot (move-rules.js minutesRuleOk) its own minutes,
+// whichever is higher.
 function floorOfRow(row, floor, ctx) {
-  if (row.byCoVisitPairing) return 0;
+  if (row.byCoVisitPairing || row.byNearbyMultiProperty) return 0;
   const moveRules = require('./move-rules');
   return row.byMinutes ? Math.max(floor, moveRules.minutesRuleFloor(ctx.service, ctx.config)) : floor;
 }
@@ -365,12 +439,13 @@ function settled(ranked, row, passed) {
     qualifies: passed,
     byMinutes: passed && !!row.byMinutes,
     byCoVisitPairing: passed && !!row.byCoVisitPairing,
+    byNearbyMultiProperty: passed && !!row.byNearbyMultiProperty,
     roadFailed: !passed,
     roadUnavailable: !passed && Boolean(row.unavailable),
     // The floor the road check held this slot to (index.js noMoveReason).
     roadFloor: row.floor,
     ranked: passed ? [row.cand] : [],
-    rankedRows: passed ? [{ cand: row.cand, sc: row.sc, gain: row.gain, byMinutes: row.byMinutes, byCoVisitPairing: row.byCoVisitPairing }] : [],
+    rankedRows: passed ? [{ cand: row.cand, sc: row.sc, gain: row.gain, byMinutes: row.byMinutes, byCoVisitPairing: row.byCoVisitPairing, byNearbyMultiProperty: row.byNearbyMultiProperty }] : [],
   };
 }
 
