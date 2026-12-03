@@ -98,6 +98,8 @@ describe('PR 1b catalog search helpers', () => {
       { id: 'fix-150', name: 'Commercial $150 Off', discount_type: 'fixed_amount', amount: 150 },
       { id: 'fix-15', name: 'Neighbor $15 Off', discount_type: 'fixed_amount', amount: 15 },
       { id: 'fix-15-unnamed', name: 'Service Credit', discount_type: 'fixed_amount', amount: 15 },
+      { id: 'fix-1250-unnamed', name: 'Adjustment Credit', discount_type: 'fixed_amount', amount: 12.5 },
+      { id: 'fix-50', name: 'Promo $50 Off', discount_type: 'fixed_amount', amount: 50 },
     ];
 
     expect(rankDiscounts(presets, '$15', formatAmount).map((d) => d.id)).toEqual([
@@ -108,6 +110,16 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankDiscounts(presets, '$15.00', formatAmount).map((d) => d.id)).toEqual([
       'fix-15',
       'fix-15-unnamed',
+    ]);
+    // Bare decimal query without $ or % still matches an unnamed formatted fixed discount
+    expect(rankDiscounts(presets, '12.50', formatAmount).map((d) => d.id)).toEqual([
+      'fix-1250-unnamed',
+    ]);
+    expect(rankDiscounts(presets, '12.5', formatAmount).map((d) => d.id)).toEqual([
+      'fix-1250-unnamed',
+    ]);
+    expect(rankDiscounts(presets, '12.50').map((d) => d.id)).toEqual([
+      'fix-1250-unnamed',
     ]);
     expect(rankDiscounts(presets, '15%', formatAmount).map((d) => d.id)).toEqual([
       'pct-15',

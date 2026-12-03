@@ -1,6 +1,6 @@
 import { cleanSearchInput, stripAccents } from '@search-query';
 
-const DISCOUNT_TOKEN_RE = /\$\d+(?:\.\d+)?|\d+(?:\.\d+)?%|\$|%|[\p{L}\p{N}]+/gu;
+const DISCOUNT_TOKEN_RE = /\$\d+(?:\.\d+)?|\d+\.\d+%?|\d+%|\$|%|[\p{L}\p{N}]+/gu;
 const PRODUCT_TOKEN_RE = /\d+\.\d+%?|\d+%|[\p{L}\p{N}]+/gu;
 const AMOUNT_TOKEN_RE = /^(\$)?(\d+(?:\.\d+)?)?(%)?$/;
 

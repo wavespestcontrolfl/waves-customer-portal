@@ -550,6 +550,7 @@ export default function CreateProjectModal({
   const [serviceSearch, setServiceSearch] = useState('');
   const [serviceResults, setServiceResults] = useState([]);
   const [serviceLoading, setServiceLoading] = useState(false);
+  const [serviceSearchError, setServiceSearchError] = useState(false);
   const [findings, setFindings] = useState({});
   const [recommendations, setRecommendations] = useState('');
   const [saving, setSaving] = useState(false);
@@ -854,8 +855,9 @@ export default function CreateProjectModal({
   useEffect(() => {
     let active = true;
     const q = cleanSearchInput(serviceSearch);
-    if (q.length < 2) { setServiceResults([]); setServiceLoading(false); return undefined; }
+    if (q.length < 2) { setServiceResults([]); setServiceLoading(false); setServiceSearchError(false); return undefined; }
     setServiceLoading(true);
+    setServiceSearchError(false);
     const t = setTimeout(async () => {
       try {
         const params = new URLSearchParams();
@@ -863,12 +865,13 @@ export default function CreateProjectModal({
         params.set('is_active', 'true');
         params.set('limit', '10');
         const r = await adminFetch(`/admin/projects/service-search?${params}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const d = await r.json();
         if (!active) return;
         const list = (d.services || []).slice(0, 10);
         setServiceResults(list);
       } catch {
-        if (active) setServiceResults([]);
+        if (active) { setServiceResults([]); setServiceSearchError(true); }
       } finally {
         if (active) setServiceLoading(false);
       }
@@ -2713,6 +2716,7 @@ export default function CreateProjectModal({
                 <TermiteInspectionHint
                   query={serviceSearch}
                   loading={serviceLoading}
+                  error={serviceSearchError}
                   style={{ borderColor: P.border, background: P.card, color: P.muted, fontSize: 13 }}
                 />
               </div>
