@@ -1,7 +1,7 @@
 import { cleanSearchInput, stripAccents } from '@search-query';
 
 const DISCOUNT_TOKEN_RE = /\$\d+(?:\.\d+)?|\d+\.\d+%?|\d+%|\$|%|[\p{L}\p{N}]+/gu;
-const PRODUCT_TOKEN_RE = /\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}|\d+\.\d+%?|\d+%|[\p{L}\p{N}]+/gu;
+const PRODUCT_TOKEN_RE = /\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}|\d+\.\d+%?|\d+%|[\p{L}\p{N}]+(?:\/[\p{L}\p{N}]+)+|[\p{L}\p{N}]+/gu;
 const AMOUNT_TOKEN_RE = /^(\$)?(\d+(?:\.\d+)?)?(%)?$/;
 const NPK_GRADE_RE = /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}$/;
 

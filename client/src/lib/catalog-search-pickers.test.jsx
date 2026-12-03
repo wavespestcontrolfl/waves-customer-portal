@@ -182,6 +182,7 @@ describe('PR 1b catalog search helpers', () => {
       { id: 'p2', name: 'Arena 0.25 Granules', display_name: 'Arena Granular', active_ingredient: 'Clothianidin 0.25%', category: 'insecticide' },
       { id: 'p3', name: 'Termidor SC', display_name: 'Termidor', active_ingredient: 'Fipronil 9.1%', category: 'termiticide' },
       { id: 'p4', name: 'Bifen I/T', display_name: 'Bifenthrin 7.9%', active_ingredient: 'Bifenthrin', category: 'insecticide' },
+      { id: 'p4b', name: 'Bifen XTS', display_name: 'Bifenthrin 25.1%', active_ingredient: 'Bifenthrin', category: 'insecticide' },
       { id: 'p5', name: 'Concentrate 25.0% EC', display_name: 'High Strength 25.0%', active_ingredient: 'Clothianidin 25.0%', category: 'insecticide' },
       { id: 'p6', name: 'Blend 10.25% SC', display_name: 'Blend SC', active_ingredient: 'Active 10.25%', category: 'insecticide' },
       { id: 'p7', name: 'Potash 0-0-5 Fertilizer', display_name: '0-0-5 Potash', active_ingredient: 'Potassium 0-0-5', category: 'fertilizer' },
@@ -194,6 +195,7 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankProducts(products, 'arena wdg').map((p) => p.id)).toEqual(['p1']);
     expect(rankProducts(products, 'fipronil termiticide').map((p) => p.id)).toEqual(['p3']);
     expect(rankProducts(products, 'bifen 7.9').map((p) => p.id)).toEqual(['p4']);
+    expect(rankProducts(products, 'Bifen I/T').map((p) => p.id)).toEqual(['p4']);
     expect(rankProducts(products, 'arena').map((p) => p.id)).toEqual(['p2', 'p1']);
     // Decimal concentrations stay intact: 0.25% does not match 25.0% or 10.25%
     expect(rankProducts(products, '0.25%').map((p) => p.id)).toEqual(['p2']);
