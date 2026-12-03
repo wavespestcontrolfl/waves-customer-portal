@@ -219,8 +219,7 @@ const {
   resolveInspectorLink,
   buildInspectorReadOnlyPayload,
 } = require('../services/service-report/commercial-partner-mode');
-const { resolveBearerCustomerSession } = require('../middleware/auth');
-const { contactRecordScope } = require('../services/contact-session-projection');
+const { resolveBearerAccountHolder } = require('../middleware/auth');
 const {
   buildSpecialtyVisualV2,
   resolveMistingCalibrationForReport,
@@ -1924,30 +1923,18 @@ router.post('/:token/referral-link', reportEventLimiter, crossSellActionLimiter,
   }
 });
 
-async function customerOwnsCommercialReport(viewer, service, dbConn, throwOnTransient) {
-  if (!viewer?.customer || !service?.customer_id) return false;
-  const directMatch = String(viewer.customer.id) === String(service.customer_id);
-  if (viewer.isContact) {
-    if (!directMatch) return false;
-    try {
-      const scope = await contactRecordScope({ customerId: viewer.customer.id, contactSession: viewer.contactSession }, dbConn || db);
-      if (!scope?.scoped) return true;
-      if (scope.closed || !scope.property) return false;
-      return service.scheduled_property_id
-        ? String(service.scheduled_property_id) === String(scope.property.id)
-        : scope.property.is_primary === true;
-    } catch (err) { if (throwOnTransient) throw err; return false; }
-  }
-  if (directMatch) return true;
-  return String(viewer.customer.account_id || viewer.customer.id) === String(service.customer_account_id || service.customer_id);
+function customerOwnsCommercialReport(holder, service) {
+  if (!holder?.id || !service?.customer_id) return false;
+  return String(holder.id) === String(service.customer_id)
+    || String(holder.account_id || holder.id) === String(service.customer_account_id || service.customer_id);
 }
 
 async function layerCommercialCapaViewer(v1Data, service, req, { mode, suppressedOrHeld }) {
   if (mode !== 'live' || suppressedOrHeld || v1Data?.internalOnly || !v1Data?.commercialPartner?.enabled) return v1Data;
-  const viewer = await resolveBearerCustomerSession(req);
-  const owns = viewer ? await customerOwnsCommercialReport(viewer, service, db, false) : false;
+  const session = await resolveBearerAccountHolder(req, db, false);
+  const owns = Boolean(session?.customer && customerOwnsCommercialReport(session.customer, service));
   const capa = applyCapaViewerPermissions(v1Data.commercialPartner.capa, {
-    canManage: owns, viewerDefaults: owns ? buildCapaViewerDefaults(viewer) : null,
+    canManage: owns, viewerDefaults: owns ? buildCapaViewerDefaults(session.customer) : null,
   });
   return { ...v1Data, commercialPartner: { ...v1Data.commercialPartner, capa } };
 }
@@ -1958,15 +1945,17 @@ async function capaSourceFingerprint(record, dbConn = db) {
   return crypto.createHash('sha256').update(JSON.stringify([record.updated_at || null, record.structured_notes || null, record.service_data || null, record.technician_notes || null, findings])).digest('hex');
 }
 
-// POST /api/reports/:token/capa — signed-in commercial manager CAPA sign-off (`mark_fixed` | `undo`).
+// POST /api/reports/:token/capa — signed-in commercial account holder CAPA sign-off (`mark_fixed` | `undo`).
 router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!commercialReportModeGateOn() || !FULL_TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Report not found' });
   try {
-    const viewer = await resolveBearerCustomerSession(req, { throwOnTransient: true });
-    if (!viewer) return res.status(401).json(req.bearerTokenExpired ? { error: 'Token expired', code: 'TOKEN_EXPIRED' } : { error: 'Authentication required' });
+    const session = await resolveBearerAccountHolder(req, db, true);
+    if (!session) return res.status(401).json(req.bearerTokenExpired ? { error: 'Token expired', code: 'TOKEN_EXPIRED' } : { error: 'Authentication required' });
+    if (session.contactOnly) return res.status(403).json({ error: 'Account holder sign-in required', code: 'ACCOUNT_HOLDER_ONLY' });
+    const holder = session.customer;
     const service = await loadServiceRecordForData({ report_view_token: req.params.token });
-    if (!service || service.report_template_version !== 'service_report_v1' || await serviceReportSuppressedOrHeld(service) || !(await customerOwnsCommercialReport(viewer, service, db, true))) {
+    if (!service || service.report_template_version !== 'service_report_v1' || await serviceReportSuppressedOrHeld(service) || !customerOwnsCommercialReport(holder, service)) {
       return res.status(404).json({ error: 'Report not found' });
     }
     const property = await resolvePropertyForCommercialCheck(service);
@@ -1980,22 +1969,21 @@ router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (r
     ]);
     const verifyLocked = async (trx, locked) => {
       if (await serviceReportSuppressedOrHeld(locked, trx)) return { ok: false, status: 404 };
-      const freshViewer = await resolveBearerCustomerSession(req, { dbConn: trx, throwOnTransient: true, lockShare: true });
-      if (!freshViewer) return { ok: false, status: 404 };
-      const lockedOwner = String(locked.customer_id) === String(freshViewer.customer.id) ? freshViewer.customer : await trx('customers').where({ id: locked.customer_id }).whereNull('deleted_at').first('id', 'account_id', 'property_type', 'company_name');
+      const fresh = await resolveBearerAccountHolder(req, trx, true);
+      if (!fresh?.customer) return { ok: false, status: 404 };
+      const lockedOwner = String(locked.customer_id) === String(fresh.customer.id) ? fresh.customer : await trx('customers').where({ id: locked.customer_id }).whereNull('deleted_at').first('id', 'account_id', 'property_type', 'company_name');
       if (!lockedOwner) return { ok: false, status: 404 };
       const lockedVisit = locked.scheduled_service_id ? await trx('scheduled_services').where({ id: locked.scheduled_service_id }).forShare().first('id', 'property_id') : null;
-      if (freshViewer.isContact) await trx('customer_properties').where({ customer_id: locked.customer_id }).forShare().select('id');
       const lockedSvc = { ...locked, customer_account_id: lockedOwner.account_id, scheduled_property_id: lockedVisit?.property_id ?? null };
-      if (!(await customerOwnsCommercialReport(freshViewer, lockedSvc, trx, true))) return { ok: false, status: 404 };
+      if (!customerOwnsCommercialReport(fresh.customer, lockedSvc)) return { ok: false, status: 404 };
       const lockedProp = lockedVisit?.property_id ? await trx('customer_properties').where({ id: lockedVisit.property_id }).forShare().first('id', 'property_type', 'label') : null;
       if (!isCommercialServiceReport({ service: lockedSvc, customer: lockedOwner, property: lockedProp })) return { ok: false, status: 404 };
       if ((await capaSourceFingerprint(locked, trx)) !== preflightSig) return { ok: false, status: 409, error: 'This report was updated while saving. Please refresh and try again.' };
       return { ok: true };
     };
-    const result = await mutateCommercialCapaItem(db, { service, ...validated, viewerCustomer: viewer.customer, derivedItems: deriveCapaFromVisit({ data: reportData }), verifyLocked });
+    const result = await mutateCommercialCapaItem(db, { service, ...validated, viewerCustomerId: holder.id, derivedItems: deriveCapaFromVisit({ data: reportData }), verifyLocked });
     if (result.status !== 200) return res.status(result.status).json({ error: result.error });
-    const capa = applyCapaViewerPermissions(buildCommercialCapaItems({ persistedRows: result.rows, data: reportData }), { canManage: true, viewerDefaults: buildCapaViewerDefaults(viewer) });
+    const capa = applyCapaViewerPermissions(buildCommercialCapaItems({ persistedRows: result.rows, data: reportData }), { canManage: true, viewerDefaults: buildCapaViewerDefaults(holder) });
     return res.json({ capa });
   } catch (err) {
     logger.warn(`[reports-public] capa update failed (code=${err?.code || 'none'}, token=${req.params.token.slice(0, 8)}…)`);

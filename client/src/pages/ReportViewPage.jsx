@@ -5395,19 +5395,25 @@ const PREVIEW_SIGN_IN_CODES = new Set(['PASSWORD_CHANGE_REQUIRED', 'MFA_ENROLLME
 // `previewServiceId` (admin route /admin/report-preview/:serviceId) renders the
 // report for a visit that is NOT completed from the admin preview endpoint
 // instead of a report token. Read-only: the page makes no token-keyed call.
+function isJwtExpired(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')));
+    return typeof p?.exp === 'number' && p.exp * 1000 <= Date.now() + 5000;
+  } catch { return false; }
+}
+
 async function resolveReportAuthToken(preview) {
   let staffToken = null; let customerToken = null; let refreshToken = null;
   try {
     staffToken = localStorage.getItem('waves_admin_token');
-    if (!staffToken && !preview) { customerToken = localStorage.getItem('waves_token'); refreshToken = localStorage.getItem('waves_refresh_token'); }
+    if (!preview) { customerToken = localStorage.getItem('waves_token'); refreshToken = localStorage.getItem('waves_refresh_token'); }
   } catch { return null; }
-  if (staffToken || !customerToken) return staffToken || null;
-  const parts = String(customerToken).split('.');
-  let expired = false;
-  if (parts.length === 3) {
-    try { const p = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))); expired = typeof p?.exp === 'number' && p.exp * 1000 <= Date.now() + 5000; } catch { /* ignore */ }
-  }
-  if (!expired || !refreshToken) return customerToken;
+  if (staffToken && (preview || !isJwtExpired(staffToken))) return staffToken;
+  if (!customerToken) return staffToken || null;
+  if (!isJwtExpired(customerToken) || !refreshToken) return customerToken;
   try {
     const { default: api } = await import('../utils/api');
     api.adoptTokens(customerToken, refreshToken);

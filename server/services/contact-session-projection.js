@@ -24,10 +24,10 @@ const db = require('../models/db');
 // delivery resolvers withhold (codex #6363 r4 P2), so the verdict is taken
 // over all matching slots on the account-resolved row, not the first one
 // the login matched.
-async function contactSessionReportsWithheld(req, opts = {}) {
+async function contactSessionReportsWithheld(req) {
   if (!req.contactSession) return false;
-  const { withAccountPrimaryContact, withAccountPrimaryContactStrict, slotWithheldFromReports, getServiceContactSlots, phoneKeyOf } = require('./customer-contact');
-  const row = await (opts.strict ? withAccountPrimaryContactStrict : withAccountPrimaryContact)(req.customer, opts);
+  const { withAccountPrimaryContact, slotWithheldFromReports, getServiceContactSlots, phoneKeyOf } = require('./customer-contact');
+  const row = await withAccountPrimaryContact(req.customer);
   const key = req.contactSession.phoneKey;
   const matching = getServiceContactSlots(row).filter((slot) => slot.phone && phoneKeyOf(slot.phone) === key);
   if (!matching.length) return slotWithheldFromReports(row, req.contactSession);

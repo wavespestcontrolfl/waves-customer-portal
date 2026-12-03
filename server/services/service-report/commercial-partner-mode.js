@@ -191,15 +191,13 @@ function validateCapaMutationInput(body) {
   return { ok: true, itemId, action, managerName: name.val, managerRole: role.val, expectedMarkedAt: null };
 }
 
-function buildCapaViewerDefaults(viewer) {
-  if (!viewer?.customer) return null;
-  const contact = viewer.isContact ? viewer.contactSession : null;
-  const rawName = contact ? (contact.name || '') : `${viewer.customer.first_name || ''} ${viewer.customer.last_name || ''}`;
-  const roleKey = String((contact ? (contact.contactRole || contact.role) : viewer.customer.contact_role) || '').trim().toLowerCase();
+function buildCapaViewerDefaults(customer) {
+  if (!customer) return null;
+  const roleKey = String(customer.contact_role || '').trim().toLowerCase();
   const managerRole = ROLE_LABELS[roleKey]
     || sanitizeManagerText(roleKey.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), MAX_MANAGER_ROLE_LENGTH)
     || 'Facility Manager';
-  return { managerName: sanitizeManagerText(rawName, MAX_MANAGER_NAME_LENGTH) || '', managerRole };
+  return { managerName: sanitizeManagerText(`${customer.first_name || ''} ${customer.last_name || ''}`, MAX_MANAGER_NAME_LENGTH) || '', managerRole };
 }
 
 function normalizePersistedCapaRow(row) {
@@ -379,10 +377,16 @@ function selectVisibleMissingDerived(existingCount, existingTitleKeys, derivedIt
   return added;
 }
 
-/** Build CAPA summary + items, merging persisted rows with unpersisted derived items by normalized title. */
+/** Build CAPA summary + items, merging persisted rows with unpersisted derived items by normalized title (technician clear wins over stale persisted status). */
 function buildCommercialCapaItems({ persistedRows = [], data = {} } = {}) {
-  const fromDb = (Array.isArray(persistedRows) ? persistedRows : []).map(normalizePersistedCapaRow).filter(Boolean);
-  const items = [...fromDb, ...selectVisibleMissingDerived(fromDb.length, fromDb.map((i) => normalizeCapaTitleKey(i.title)), deriveCapaFromVisit({ data }))];
+  const derived = deriveCapaFromVisit({ data });
+  const clearedDerived = new Set(derived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
+  const fromDb = (Array.isArray(persistedRows) ? persistedRows : []).map(normalizePersistedCapaRow).filter(Boolean).map((row) => (
+    row.status !== 'verified_cleared' && clearedDerived.has(normalizeCapaTitleKey(row.title))
+      ? { ...row, status: 'verified_cleared', statusLabel: CAPA_STATUS_LABELS.verified_cleared, readOnly: true, managerName: null, managerRole: null, managerMarkedAt: null }
+      : row
+  ));
+  const items = [...fromDb, ...selectVisibleMissingDerived(fromDb.length, fromDb.map((i) => normalizeCapaTitleKey(i.title)), derived)];
   const total = items.length;
   const cleared = items.filter((i) => i.status === 'verified_cleared').length;
   const managerMarkedFixed = items.filter((i) => i.status === 'manager_marked_fixed').length;
@@ -562,16 +566,19 @@ function buildCommercialPartnerPayload({
 }
 
 async function resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems }) {
+  const derived = Array.isArray(derivedItems) ? derivedItems : [];
+  const clearedKeys = new Set(derived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
+  const reconcile = (row) => (row && row.status !== 'verified_cleared' && clearedKeys.has(normalizeCapaTitleKey(row.title)) ? { ...row, status: 'verified_cleared' } : row);
   let rows = await trx('commercial_capa_items').where({ service_record_id: service.id }).orderBy('created_at', 'asc');
   const direct = rows.find((r) => String(r.id) === itemId);
-  if (direct) return { target: direct, rows };
-  const derivedMatch = (Array.isArray(derivedItems) ? derivedItems : []).find((d) => d.id === itemId);
+  if (direct) return { target: reconcile(direct), rows };
+  const derivedMatch = derived.find((d) => d.id === itemId);
   if (!derivedMatch) return { target: null, rows };
   const targetKey = normalizeCapaTitleKey(derivedMatch.title);
   const existingByTitle = rows.find((r) => normalizeCapaTitleKey(r.title) === targetKey);
-  if (existingByTitle) return { target: existingByTitle, rows };
+  if (existingByTitle) return { target: reconcile(existingByTitle), rows };
   const visibleRows = rows.map(normalizePersistedCapaRow).filter(Boolean);
-  const visibleMissing = selectVisibleMissingDerived(visibleRows.length, visibleRows.map((r) => normalizeCapaTitleKey(r.title)), derivedItems);
+  const visibleMissing = selectVisibleMissingDerived(visibleRows.length, visibleRows.map((r) => normalizeCapaTitleKey(r.title)), derived);
   if (!visibleMissing.some((d) => normalizeCapaTitleKey(d.title) === targetKey)) return { target: null, rows };
   if (derivedMatch.status === 'verified_cleared') return { target: { ...derivedMatch, status: 'verified_cleared' }, rows };
   if (action === 'undo') return { target: { ...derivedMatch, status: 'open' }, rows };
@@ -607,10 +614,9 @@ async function applyCapaStatusMutation(trx, { serviceId, target, currentRows, ac
   if (!(await trx('commercial_capa_items').where(where).update(patch))) return { status: 409, error: 'This item status changed. Refresh to view the latest status.' };
   return { status: 200, rows: await trx('commercial_capa_items').where({ service_record_id: serviceId }).orderBy('created_at', 'asc') };
 }
-async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomer = null, derivedItems = [], verifyLocked = null }) {
+async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomerId = null, derivedItems = [], verifyLocked = null }) {
   return knex.transaction(async (trx) => {
-    const primary = viewerCustomer && viewerCustomer.is_primary_profile !== true && viewerCustomer.account_id ? await trx('customers').where({ account_id: viewerCustomer.account_id, is_primary_profile: true }).whereNull('deleted_at').first('id') : null;
-    for (const cid of [...new Set([primary?.id, viewerCustomer?.id, service.customer_id].filter(Boolean))].sort()) await trx('customers').where({ id: cid }).forShare().first('id');
+    for (const cid of [...new Set([viewerCustomerId, service.customer_id].filter(Boolean))].sort()) await trx('customers').where({ id: cid }).forShare().first('id');
     if (service.scheduled_service_id) await trx('scheduled_services').where({ id: service.scheduled_service_id }).forShare().first('id');
     const locked = await trx('service_records').where({ id: service.id }).forUpdate().first('id', 'customer_id', 'scheduled_service_id', 'service_type', 'report_template_version', 'structured_notes', 'service_data', 'technician_notes', 'updated_at');
     if (!locked || locked.report_template_version !== 'service_report_v1' || String(locked.customer_id) !== String(service.customer_id)) return { status: 404, error: 'Report not found' };

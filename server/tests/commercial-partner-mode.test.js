@@ -977,13 +977,14 @@ describe('Phase 3 Commercial Partner Mode', () => {
         })).json();
         expect(sib.commercialPartner.capa.canManage).toBe(true);
 
-        // 5. Authorized contact session -> interactive
+        // 5. Contact sessions (GATE_CONTACT_LOGIN, owner 2026-10-20 view-only) -> strictly read-only on GET
         const contactJwt = generateToken(ownerCustomer.id, ownerCustomer.account_id, 'fam-live', { contactKey: '9415550200' });
         const contactRes = await (await fetch(`${baseUrl}/reports/${reportToken}/data`, {
           headers: { ...ipHdr, Authorization: `Bearer ${contactJwt}` },
         })).json();
-        expect(contactRes.commercialPartner.capa.canManage).toBe(true);
-        expect(contactRes.commercialPartner.capa.viewerDefaults).toEqual({ managerName: 'Carlos Vega', managerRole: 'Facility Manager' });
+        expect(contactRes.commercialPartner.capa.canManage).toBe(false);
+        expect(contactRes.commercialPartner.capa.readOnly).toBe(true);
+        expect(contactRes.commercialPartner.capa.viewerDefaults).toBeUndefined();
 
         // 6. Withheld tenant contact -> read-only
         const tenantJwt = generateToken(ownerCustomer.id, ownerCustomer.account_id, 'fam-live', { contactKey: '9415550300' });
@@ -1334,7 +1335,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
     });
   });
 
-  test('contact sessions obey applyPropertyPredicate for retired-primary unstamped reports and locked scheduled_services property reassignments', async () => {
+  test('CAPA enforces view-only contact 403 ACCOUNT_HOLDER_ONLY, technician-clear reconciliation, source drift 409, 12-item visible cap, and sorted lock order', async () => {
     const prevContactGate = process.env.GATE_CONTACT_LOGIN;
     process.env.GATE_COMMERCIAL_REPORT_MODE = 'true';
     process.env.GATE_CONTACT_LOGIN = 'true';
@@ -1352,6 +1353,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
         service_contact_phone: '+19415550222',
         service_contact_role: 'facility_manager',
       };
+      const holderJwt = generateToken(holder.id, holder.account_id);
       const contactJwt = generateToken(holder.id, holder.account_id, 'fam-scope', { contactKey: '9415550222' });
       const dockId = deriveCapaFromVisit({
         data: { findings: [{ title: 'Door sweep gap', severity: 'moderate' }] },
@@ -1363,110 +1365,44 @@ describe('Phase 3 Commercial Partner Mode', () => {
         findings: [{ title: 'Door sweep gap', severity: 'moderate' }],
       });
 
-      // Case 1: primary retired, fallback active property is non-primary -> unstamped visit MUST be denied (canManage: false, POST 404)
-      db.mockImplementation((table) => {
-        if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(holder) });
-        if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockResolvedValue({ family_id: 'fam-scope' }) });
-        if (table === 'customer_properties') {
-          return makeChain({
-            then(resolve) {
-              return Promise.resolve([
-                { id: 'prop-old-primary', customer_id: holder.id, active: false, is_primary: true },
-                { id: 'prop-secondary', customer_id: holder.id, active: true, is_primary: false },
-              ]).then(resolve);
-            },
-          });
-        }
-        if (table === 'service_records') {
-          return makeChain({
-            first: jest.fn().mockResolvedValue({
-              id: 'sr-unstamped',
-              customer_id: holder.id,
-              customer_account_id: holder.account_id,
-              scheduled_service_id: null,
-              scheduled_property_id: null,
-              service_type: 'Commercial Pest Control',
-              report_template_version: 'service_report_v1',
-              customer_property_type: 'commercial',
-            }),
-          });
-        }
-        return makeChain();
-      });
-
       await withServer(async (baseUrl) => {
-        const tok1 = '9900112233445566778899aabbccddee';
-        const getRes = await (await fetch(`${baseUrl}/reports/${tok1}/data`, {
-          headers: { 'x-forwarded-for': '198.51.100.31', Authorization: `Bearer ${contactJwt}` },
-        })).json();
-        expect(getRes.commercialPartner.capa.canManage).toBe(false);
-
-        const postRes = await fetch(`${baseUrl}/reports/${tok1}/capa`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.31', Authorization: `Bearer ${contactJwt}` },
-          body: JSON.stringify({ itemId: dockId, action: 'mark_fixed', managerName: 'Carlos Vega', managerRole: 'Facility Manager' }),
-        });
-        expect(postRes.status).toBe(404);
-
-        // Case 2: preflight visit is on primary prop-1, then reassigned to prop-2 under write lock -> 404, zero writes
-        let visitReads = 0;
-        let capaWrites = 0;
+        // Case 1: GATE_CONTACT_LOGIN sessions are view-only (owner 2026-10-20) -> GET canManage:false, POST 403 ACCOUNT_HOLDER_ONLY before service_records lookup
+        let srTouched = false;
+        let activeFamily = { family_id: 'fam-scope' };
         db.mockImplementation((table) => {
           if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(holder) });
-          if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockResolvedValue({ family_id: 'fam-scope' }) });
-          if (table === 'customer_properties') {
-            return makeChain({
-              first: jest.fn().mockResolvedValue({ id: 'prop-1', property_type: 'commercial', label: 'Main' }),
-              then(resolve) {
-                return Promise.resolve([
-                  { id: 'prop-1', customer_id: holder.id, active: true, is_primary: true },
-                  { id: 'prop-2', customer_id: holder.id, active: true, is_primary: false },
-                ]).then(resolve);
-              },
-            });
-          }
-          if (table === 'scheduled_services') {
-            return makeChain({
-              first: jest.fn(async () => {
-                visitReads += 1;
-                // Read 1 (preflight commercial check) & Read 2 (lock step): prop-1; Read 3 (verifyLocked): moved to prop-2!
-                return { id: 'ss-1', property_id: visitReads >= 3 ? 'prop-2' : 'prop-1' };
-              }),
-            });
-          }
+          if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn(async () => activeFamily) });
           if (table === 'service_records') {
+            srTouched = true;
             return makeChain({
               first: jest.fn().mockResolvedValue({
-                id: 'sr-reassigned-prop',
-                customer_id: holder.id,
-                customer_account_id: holder.account_id,
-                scheduled_service_id: 'ss-1',
-                scheduled_property_id: 'prop-1',
-                service_type: 'Commercial Pest Control',
-                report_template_version: 'service_report_v1',
-                customer_property_type: 'commercial',
+                id: 'sr-contact-ro', customer_id: holder.id, customer_account_id: holder.account_id,
+                service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial',
               }),
-            });
-          }
-          if (table === 'commercial_capa_items') {
-            return makeChain({
-              insert: jest.fn(async () => { capaWrites += 1; return 1; }),
-              update: jest.fn(async () => { capaWrites += 1; return 1; }),
             });
           }
           return makeChain();
         });
-
-        const tok2 = 'aabbccddeeff00112233445566778899';
-        const movedRes = await fetch(`${baseUrl}/reports/${tok2}/capa`, {
+        const tok1 = '9900112233445566778899aabbccddee';
+        const postContact = await fetch(`${baseUrl}/reports/${tok1}/capa`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.32', Authorization: `Bearer ${contactJwt}` },
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.31', Authorization: `Bearer ${contactJwt}` },
           body: JSON.stringify({ itemId: dockId, action: 'mark_fixed', managerName: 'Carlos Vega', managerRole: 'Facility Manager' }),
         });
-        expect(movedRes.status).toBe(404);
-        expect(capaWrites).toBe(0);
+        expect(postContact.status).toBe(403);
+        expect(await postContact.json()).toEqual({ error: 'Account holder sign-in required', code: 'ACCOUNT_HOLDER_ONLY' });
+        expect(srTouched).toBe(false);
 
-        // Case 3: transient DB failure during contactFamilyRevocation -> 503 on POST (never fake 401), degrades to canManage:false on GET
+        // Revoked contact session receives 401 (not 403)
+        activeFamily = null;
+        const postRevoked = await fetch(`${baseUrl}/reports/${tok1}/capa`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.31', Authorization: `Bearer ${contactJwt}` },
+          body: JSON.stringify({ itemId: dockId, action: 'mark_fixed', managerName: 'Carlos Vega', managerRole: 'Facility Manager' }),
+        });
+        expect(postRevoked.status).toBe(401);
+
+        // Transient DB failure during contactFamilyRevocation -> 503 on POST, degrades to canManage:false on GET
         db.mockImplementation((table) => {
           if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(holder) });
           if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockRejectedValue(new Error('pg timeout')) });
@@ -1492,8 +1428,60 @@ describe('Phase 3 Commercial Partner Mode', () => {
         });
         expect(postTransient.status).toBe(503);
 
-        // Case 4: source revision drift between preflight and write lock -> 409, zero writes; and 12-item cap on materialization
-        const holderJwt = generateToken(holder.id, holder.account_id);
+        // Case 2: persisted manager_marked_fixed row is reconciled to verified_cleared when technician later clears the matching finding (projection + POST 409 lock)
+        const clearedData = { findings: [{ title: 'Door sweep gap', severity: 'none' }] };
+        const staleMarkedRow = {
+          id: '00000000-0000-4000-8000-000000000abc',
+          service_record_id: 'sr-reconcile',
+          category: 'structural',
+          title: 'Door sweep gap',
+          status: 'manager_marked_fixed',
+          manager_name: 'Owner One',
+          manager_role: 'Owner',
+          manager_marked_at: '2026-12-03T12:00:00.000Z',
+        };
+        const reconciled = buildCommercialCapaItems({ persistedRows: [staleMarkedRow], data: clearedData });
+        expect(reconciled.summary).toMatchObject({ total: 1, cleared: 1, managerMarkedFixed: 0, open: 0, scorePct: 100 });
+        expect(reconciled.items[0]).toMatchObject({
+          id: staleMarkedRow.id, status: 'verified_cleared', readOnly: true, managerName: null, managerRole: null, managerMarkedAt: null,
+        });
+
+        let reconcileUpdates = 0;
+        buildReportV1Data.mockResolvedValue({
+          reportVersion: 'service_report_v1', customerName: 'Bayside Bistro LLC', applications: [], ...clearedData,
+        });
+        db.mockImplementation((table) => {
+          if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(holder) });
+          if (table === 'service_records') {
+            return makeChain({
+              first: jest.fn().mockResolvedValue({
+                id: 'sr-reconcile', customer_id: holder.id, customer_account_id: holder.account_id,
+                service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial',
+              }),
+            });
+          }
+          if (table === 'commercial_capa_items') {
+            return makeChain({
+              update: jest.fn(async () => { reconcileUpdates += 1; return 1; }),
+              then(resolve) { return Promise.resolve([staleMarkedRow]).then(resolve); },
+            });
+          }
+          return makeChain();
+        });
+        const tok2 = 'aabbccddeeff00112233445566778899';
+        const undoClearedRes = await fetch(`${baseUrl}/reports/${tok2}/capa`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.32', Authorization: `Bearer ${holderJwt}` },
+          body: JSON.stringify({ itemId: staleMarkedRow.id, action: 'undo', expectedMarkedAt: staleMarkedRow.manager_marked_at }),
+        });
+        expect(undoClearedRes.status).toBe(409);
+        expect(reconcileUpdates).toBe(0);
+
+        // Case 3: source revision drift between preflight and write lock -> 409, zero writes
+        buildReportV1Data.mockResolvedValue({
+          reportVersion: 'service_report_v1', customerName: 'Bayside Bistro LLC', applications: [],
+          findings: [{ title: 'Door sweep gap', severity: 'moderate' }],
+        });
         let findingsRead = 0;
         let driftWrites = 0;
         db.mockImplementation((table) => {
@@ -1530,7 +1518,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
         expect(driftRes.status).toBe(409);
         expect(driftWrites).toBe(0);
 
-        // Case 5: 11 visible + 1 filtered persisted row + 3 derived findings -> materialization uses visible count (inserts 1 visible item to reach 12 displayed) and rejects overflow with 404
+        // Case 4: 11 visible + 1 filtered persisted row + 3 derived findings -> materialization uses visible count (inserts 1 visible item to reach 12 displayed) and rejects overflow with 404
         const elevenRows = [
           {
             id: '00000000-0000-4000-8000-000000000099',
@@ -1553,23 +1541,37 @@ describe('Phase 3 Commercial Partner Mode', () => {
           { title: 'Drain sweep overflow item 14', severity: 'moderate' },
         ];
         buildReportV1Data.mockResolvedValue({
-          reportVersion: 'service_report_v1',
-          customerName: 'Bayside Bistro LLC',
-          applications: [],
-          findings: threeDerived,
+          reportVersion: 'service_report_v1', customerName: 'Bayside Bistro LLC', applications: [], findings: threeDerived,
         });
         const derivedThree = deriveCapaFromVisit({ data: { findings: threeDerived } });
         const capStore = [...elevenRows];
         const insertedBatches = [];
+        const lockOrder = [];
         db.mockImplementation((table) => {
-          if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(holder) });
+          if (table === 'customers') {
+            const chain = makeChain({
+              forShare: jest.fn(() => { lockOrder.push('customers:forShare'); return chain; }),
+              first: jest.fn().mockResolvedValue(holder),
+            });
+            return chain;
+          }
+          if (table === 'scheduled_services') {
+            const chain = makeChain({
+              forShare: jest.fn(() => { lockOrder.push('scheduled_services:forShare'); return chain; }),
+              first: jest.fn().mockResolvedValue({ id: 'ss-cap12', property_id: null }),
+            });
+            return chain;
+          }
           if (table === 'service_records') {
-            return makeChain({
+            const chain = makeChain({
+              forUpdate: jest.fn(() => { lockOrder.push('service_records:forUpdate'); return chain; }),
               first: jest.fn().mockResolvedValue({
                 id: 'sr-cap12', customer_id: holder.id, customer_account_id: holder.account_id,
+                scheduled_service_id: 'ss-cap12',
                 service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial',
               }),
             });
+            return chain;
           }
           if (table === 'commercial_capa_items') {
             let whereArg = {};
@@ -1601,148 +1603,18 @@ describe('Phase 3 Commercial Partner Mode', () => {
         expect(overflowRes.status).toBe(404);
         expect(insertedBatches).toHaveLength(0);
 
+        lockOrder.length = 0;
         const cap12Res = await fetch(`${baseUrl}/reports/${tok5}/capa`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.35', Authorization: `Bearer ${holderJwt}` },
           body: JSON.stringify({ itemId: derivedThree[0].id, action: 'mark_fixed', managerName: 'Owner One', managerRole: 'Owner' }),
         });
         expect(cap12Res.status).toBe(200);
+        expect(lockOrder.slice(0, 3)).toEqual(['customers:forShare', 'scheduled_services:forShare', 'service_records:forUpdate']);
         expect(insertedBatches).toHaveLength(1);
         expect(insertedBatches[0]).toHaveLength(1);
         expect(capStore).toHaveLength(13);
         expect((await cap12Res.json()).capa.items).toHaveLength(12);
-
-        // Case 6: secondary-profile contact locks secondary + account primary in sorted UUID order FOR SHARE on trx before service_records FOR UPDATE, and withholds (404) if primary becomes property_manager under lock
-        const secContactCustomer = {
-          id: 'cust-a-sec', account_id: 'acct-sec-1', is_primary_profile: false, active: true,
-          phone: '9415550111', service_contact_name: 'Chef Mia', service_contact_phone: '9415550222',
-          service_contact_role: 'general_manager', service_contacts_consent_at: '2026-06-01T00:00:00Z',
-        };
-        const linkedPrimary = {
-          id: 'cust-z-pri', account_id: 'acct-sec-1', is_primary_profile: true, active: true,
-          phone: '9415550111', contact_role: null,
-        };
-        const secContactJwt = generateToken(secContactCustomer.id, secContactCustomer.account_id, 'fam-sec-1', { contactKey: '9415550222' });
-        const secLocks = [];
-        let primaryReads = 0;
-        db.mockImplementation((table) => {
-          if (table === 'customers') {
-            let whereArg = {};
-            let lockedForShare = false;
-            const chain = makeChain({
-              where: jest.fn((arg) => { whereArg = { ...whereArg, ...(arg || {}) }; return chain; }),
-              forShare: jest.fn(() => { lockedForShare = true; return chain; }),
-              first: jest.fn(async () => {
-                if (lockedForShare) secLocks.push(`customers:forShare:${whereArg.id || `primary:${whereArg.account_id}`}`);
-                if (whereArg.is_primary_profile === true) {
-                  primaryReads += 1;
-                  // Preflight sees open commercial primary; locked trx read sees primary switched to property_manager
-                  return primaryReads >= 3 ? { ...linkedPrimary, contact_role: 'property_manager' } : linkedPrimary;
-                }
-                return whereArg.id === secContactCustomer.id ? secContactCustomer : null;
-              }),
-            });
-            return chain;
-          }
-          if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockResolvedValue({ family_id: 'fam-sec-1' }) });
-          if (table === 'customer_properties') return makeChain({ then(resolve) { return Promise.resolve([]).then(resolve); } });
-          if (table === 'service_records') {
-            const chain = makeChain({
-              forUpdate: jest.fn(() => { secLocks.push('service_records:forUpdate'); return chain; }),
-              first: jest.fn().mockResolvedValue({
-                id: 'sr-sec-1', customer_id: secContactCustomer.id, customer_account_id: secContactCustomer.account_id,
-                service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial',
-              }),
-            });
-            return chain;
-          }
-          return makeChain();
-        });
-        const tok6 = 'eeff00112233445566778899aabbccdd';
-        const secRes = await fetch(`${baseUrl}/reports/${tok6}/capa`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.36', Authorization: `Bearer ${secContactJwt}` },
-          body: JSON.stringify({ itemId: derivedThree[0].id, action: 'mark_fixed', managerName: 'Chef Mia', managerRole: 'General Manager' }),
-        });
-        expect(secRes.status).toBe(404);
-        // Sorted customer locks ('cust-a-sec' < 'cust-z-pri') precede service_records FOR UPDATE, followed by locked primary check on trx
-        expect(secLocks).toEqual([
-          'customers:forShare:cust-a-sec',
-          'customers:forShare:cust-z-pri',
-          'service_records:forUpdate',
-          'customers:forShare:primary:acct-sec-1',
-        ]);
-
-        // Case 7: linked secondary-profile contact whose account primary is missing/archived -> POST refuses strictly with 503 even if contact slot is property_manager; GET stays read-only
-        const pmSecContact = {
-          ...secContactCustomer,
-          id: 'cust-sec-missing-pri',
-          service_contact_role: 'property_manager',
-        };
-        const pmSecJwt = generateToken(pmSecContact.id, pmSecContact.account_id, 'fam-sec-missing', { contactKey: '9415550222' });
-        let missingPriWrites = 0;
-        db.mockImplementation((table) => {
-          if (table === 'customers') {
-            let whereArg = {};
-            const chain = makeChain({
-              where: jest.fn((arg) => { whereArg = { ...whereArg, ...(arg || {}) }; return chain; }),
-              first: jest.fn(async () => (whereArg.is_primary_profile === true ? null : (whereArg.id === pmSecContact.id ? pmSecContact : null))),
-            });
-            return chain;
-          }
-          if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockResolvedValue({ family_id: 'fam-sec-missing' }) });
-          if (table === 'customer_properties') return makeChain({ then(resolve) { return Promise.resolve([]).then(resolve); } });
-          if (table === 'service_records') {
-            return makeChain({
-              first: jest.fn().mockResolvedValue({
-                id: 'sr-sec-missing', customer_id: pmSecContact.id, customer_account_id: pmSecContact.account_id,
-                service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial',
-              }),
-            });
-          }
-          if (table === 'commercial_capa_items') return makeChain({ insert: jest.fn(async () => { missingPriWrites += 1; return 1; }) });
-          return makeChain();
-        });
-        const tok7 = 'ff00112233445566778899aabbccddee';
-        const missPostRes = await fetch(`${baseUrl}/reports/${tok7}/capa`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.37', Authorization: `Bearer ${pmSecJwt}` },
-          body: JSON.stringify({ itemId: derivedThree[0].id, action: 'mark_fixed', managerName: 'Chef Mia', managerRole: 'Property Manager' }),
-        });
-        expect(missPostRes.status).toBe(503);
-        expect(missingPriWrites).toBe(0);
-
-        // Case 8: DB error in contactRecordScope -> POST returns 503 (never false 404), GET keeps read-only fallback
-        db.mockImplementation((table) => {
-          if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(holder) });
-          if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockResolvedValue({ family_id: 'fam-scope' }) });
-          if (table === 'customer_properties') {
-            return makeChain({
-              then(_resolve, reject) { return Promise.reject(Object.assign(new Error('conn reset'), { code: '57P01' })).then(_resolve, reject); },
-            });
-          }
-          if (table === 'service_records') {
-            return makeChain({
-              first: jest.fn().mockResolvedValue({
-                id: 'sr-prop-err', customer_id: holder.id, customer_account_id: holder.account_id,
-                service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial',
-              }),
-            });
-          }
-          return makeChain();
-        });
-        const tok8 = '00112233445566778899aabbccddeeff';
-        const errGetRes = await fetch(`${baseUrl}/reports/${tok8}/data`, {
-          headers: { 'x-forwarded-for': '198.51.100.38', Authorization: `Bearer ${contactJwt}` },
-        });
-        expect(errGetRes.status).toBe(200);
-        expect((await errGetRes.json()).commercialPartner.capa.canManage).toBe(false);
-        const errPostRes = await fetch(`${baseUrl}/reports/${tok8}/capa`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.38', Authorization: `Bearer ${contactJwt}` },
-          body: JSON.stringify({ itemId: derivedThree[0].id, action: 'mark_fixed', managerName: 'Carlos Vega', managerRole: 'Facility Manager' }),
-        });
-        expect(errPostRes.status).toBe(503);
       });
     } finally {
       if (prevContactGate === undefined) delete process.env.GATE_CONTACT_LOGIN;
