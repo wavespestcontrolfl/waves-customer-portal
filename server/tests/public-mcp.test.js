@@ -242,10 +242,11 @@ describe('catalog tools', () => {
     const { body } = await callTool('list_services', {});
     expect(toolResult(body).services).toHaveLength(1);
     const b = builders.find((x) => x.table === 'services');
-    expect(b.whereNotIn).toHaveBeenCalledWith('service_key', expect.arrayContaining(['tree_shrub_quarterly']));
+    expect(b.whereNotIn).toHaveBeenCalledWith('service_key', expect.arrayContaining(['tree_shrub_quarterly', 'german_roach_initial']));
     expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual([
       'tree_shrub_quarterly',
       'lawn_care_quarterly',
+      'german_roach_initial',
       'lawn_care_recurring',
     ]);
   });
