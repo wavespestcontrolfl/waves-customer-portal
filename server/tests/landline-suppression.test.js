@@ -10,8 +10,8 @@ jest.mock('../services/logger', () => ({
 }));
 
 const db = require('../models/db');
-const { suppressNonMobileOnBounce } = require('../services/messaging/landline-suppression');
-const { checkSuppression, recordNonMobileSuppression } = require('../services/messaging/validators/suppression');
+const { suppressNonMobileOnBounce, suppressDeadNumberOnBounce } = require('../services/messaging/landline-suppression');
+const { checkSuppression, recordNonMobileSuppression, recordDeadNumberSuppression } = require('../services/messaging/validators/suppression');
 
 let lastSuppressionChain = null;
 let lastCustomersChain = null;
@@ -110,7 +110,7 @@ describe('landline suppression on delivery bounce', () => {
       expect.objectContaining({ reason: 'non_mobile', active: true, cleared_at: null }),
     );
     expect(lastSuppressionChain._wheres).toEqual(expect.arrayContaining([
-      ['in', 'messaging_suppression.reason', ['cleared', 'non_mobile']],
+      ['in', 'messaging_suppression.reason', ['cleared', 'non_mobile', 'dead_number']],
       ['messaging_suppression.active', false],
     ]));
   });
@@ -240,5 +240,113 @@ describe('checkSuppression payment-email carve-out', () => {
     ['a non-billing email', { channel: 'email', audience: 'customer', purpose: 'appointment' }, 'SUPPRESSED_OPT_OUT'],
   ])('%s keeps STOP as a hard stop', async (_label, input, code) => {
     expect(await checkSuppression(input, {}, loaded('opt_out_keyword'))).toMatchObject({ ok: false, code });
+  });
+});
+
+describe('dead-number (30005) 3-consecutive-bounce suppression (owner 2026-12-02)', () => {
+  let smsLogRows = [];
+  function makeSmsLogChain() {
+    const c = {};
+    c.where = jest.fn((arg) => {
+      if (typeof arg === 'function') arg.call(c);
+      return c;
+    });
+    c.whereNotNull = jest.fn(() => c);
+    c.whereRaw = jest.fn(() => c);
+    c.whereIn = jest.fn(() => c);
+    c.orWhere = jest.fn(() => c);
+    c.orderBy = jest.fn(() => c);
+    c.select = jest.fn(async () => smsLogRows);
+    return c;
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    smsLogRows = [];
+    insertResult = ['+19415550199'];
+    lastSuppressionChain = null;
+    lastCustomersChain = null;
+    db.mockImplementation((table) => {
+      if (table === 'sms_log') return makeSmsLogChain();
+      if (table === 'messaging_suppression') return makeSuppressionChain();
+      if (table === 'customers') return makeCustomersChain();
+      throw new Error(`Unexpected db table ${table}`);
+    });
+    db.isTransaction = true;
+    db.raw = jest.fn(async () => ({}));
+    db.transaction = jest.fn(async (fn) => fn(db));
+  });
+
+  const bounce = (sid, minsAgo, code = '30005', status = 'undelivered') => ({
+    twilio_sid: sid,
+    status,
+    created_at: new Date(Date.now() - minsAgo * 60 * 1000).toISOString(),
+    metadata: code ? { twilio_error_code: code } : {},
+  });
+
+  test('does NOT suppress on 1 or 2 consecutive 30005 bounces, or on 30003, or when a delivery or other code breaks the streak', async () => {
+    // 1 bounce
+    smsLogRows = [bounce('SM1', 10)];
+    expect(await suppressDeadNumberOnBounce({ errorCode: '30005', status: 'undelivered', to: '+19415550199', sid: 'SM1' }))
+      .toMatchObject({ acted: false, reason: 'below_threshold', consecutive: 1 });
+    expect(lastSuppressionChain).toBeNull();
+
+    // 2 bounces
+    smsLogRows = [bounce('SM1', 20), bounce('SM2', 10)];
+    expect(await suppressDeadNumberOnBounce({ errorCode: '30005', status: 'undelivered', to: '+19415550199', sid: 'SM2' }))
+      .toMatchObject({ acted: false, reason: 'below_threshold', consecutive: 2 });
+    expect(lastSuppressionChain).toBeNull();
+
+    // Delivery breaks the streak -> only 2 consecutive after delivery
+    smsLogRows = [bounce('SM1', 40), bounce('SM2', 30), bounce('SM-ok', 20, null, 'delivered'), bounce('SM3', 10), bounce('SM4', 5)];
+    expect(await suppressDeadNumberOnBounce({ errorCode: '30005', status: 'undelivered', to: '+19415550199', sid: 'SM4' }))
+      .toMatchObject({ acted: false, reason: 'below_threshold', consecutive: 2 });
+    expect(lastSuppressionChain).toBeNull();
+
+    // 30003 in the middle breaks the 30005 streak
+    smsLogRows = [bounce('SM1', 30, '30005'), bounce('SM2', 20, '30003'), bounce('SM3', 10, '30005')];
+    expect(await suppressDeadNumberOnBounce({ errorCode: '30005', status: 'undelivered', to: '+19415550199', sid: 'SM3' }))
+      .toMatchObject({ acted: false, reason: 'below_threshold', consecutive: 1 });
+    expect(lastSuppressionChain).toBeNull();
+
+    // 30003 never triggers dead-number suppression even on 3 in a row
+    smsLogRows = [bounce('SM1', 30, '30003'), bounce('SM2', 20, '30003'), bounce('SM3', 10, '30003')];
+    expect(await suppressDeadNumberOnBounce({ errorCode: '30003', status: 'undelivered', to: '+19415550199', sid: 'SM3' }))
+      .toMatchObject({ acted: false, reason: 'not_a_dead_number_code' });
+    expect(lastSuppressionChain).toBeNull();
+  });
+
+  test('suppresses SMS with reason dead_number on 3rd consecutive 30005 bounce with zero deliveries between, without touching customers.line_type', async () => {
+    smsLogRows = [bounce('SM1', 30, '30005'), bounce('SM2', 20, '30005'), bounce('SM3', 10, '30005')];
+    const res = await suppressDeadNumberOnBounce({ errorCode: '30005', status: 'undelivered', to: '(941) 555-0199', sid: 'SM3' });
+    expect(res).toMatchObject({ acted: true, recorded: true, consecutive: 3, phone: '+19415550199' });
+    expect(lastSuppressionChain._rows[0]).toMatchObject({
+      phone: '+19415550199',
+      reason: 'dead_number',
+      source: 'twilio_status_30005_3x',
+      active: true,
+    });
+    expect(lastCustomersChain).toBeNull();
+  });
+
+  test('checkSuppression blocks SMS for dead_number while keeping verified email, push, and billing emails allowed', async () => {
+    expect(await checkSuppression(
+      { to: '+19415550199', channel: 'sms' },
+      {},
+      { suppressionLoaded: true, suppression: { reason: 'dead_number', created_at: '2026-12-02T10:00:00Z' } },
+    )).toMatchObject({ ok: false, code: 'SUPPRESSED_DEAD_NUMBER' });
+
+    for (const input of [
+      { channel: 'email', audience: 'customer', purpose: 'appointment' },
+      { channel: 'push', audience: 'customer', purpose: 'appointment' },
+      { channel: 'email', audience: 'customer', purpose: 'billing', metadata: { billingDeliveryLeg: true } },
+    ]) {
+      expect(await checkSuppression(
+        input,
+        {},
+        { suppressionLoaded: true, suppression: { reason: 'dead_number', created_at: '2026-12-02T10:00:00Z' } },
+      )).toEqual({ ok: true });
+    }
+    expect(typeof recordDeadNumberSuppression).toBe('function');
   });
 });

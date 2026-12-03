@@ -392,26 +392,61 @@ function noteStillDeciding(req, estimateId, reason) {
 
 const SILENCED = 'silenced in Push Settings';
 const idOf = (key) => String(key).slice(KEY_PREFIX.length);
-const ESTIMATE_STATE = ['id', 'status', 'archived_at'];
+const ESTIMATE_STATE = ['id', 'status', 'archived_at', 'expires_at'];
 
-// The keys whose estimate settled, from one read of every open key's estimate. A key with no estimate row is gone.
-async function settledKeys(conn, keys) {
+function expiredExtendedReason(row, stuckReason, now) {
+  if (stuckReason !== 'expired' || !row) return null;
+  if (String(row.status || '').toLowerCase() === 'expired') return null;
+  const expiresMs = row.expires_at ? new Date(row.expires_at).getTime() : NaN;
+  return Number.isFinite(expiresMs) && expiresMs > now.getTime() ? 'estimate extended' : null;
+}
+
+async function openStuckReasons(conn, keys) {
+  const reasons = new Map();
+  if (!keys.length) return reasons;
+  const query = conn('notifications');
+  if (!query || typeof query.where !== 'function' || typeof query.whereNull !== 'function' || typeof query.whereRaw !== 'function') {
+    return reasons;
+  }
+  const rows = await query
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ANY(?)", [keys])
+    .select(conn.raw("metadata->>'dedupeKey' as dedupe_key"), conn.raw("metadata->>'stuckReason' as stuck_reason"));
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.dedupe_key) reasons.set(String(row.dedupe_key), row.stuck_reason || null);
+  }
+  return reasons;
+}
+
+// The keys whose estimate settled (or whose expired-return alert was extended), from one read of open keys' estimates.
+async function settledKeys(conn, keys, now) {
   const ids = [...new Set(keys.map(idOf).filter((id) => UUID_RE.test(id)))];
-  const rows = ids.length ? await conn('estimates').whereIn('id', ids).select(...ESTIMATE_STATE) : [];
+  const [rows, stuckReasons] = await Promise.all([
+    ids.length ? conn('estimates').whereIn('id', ids).select(...ESTIMATE_STATE) : [],
+    openStuckReasons(conn, keys),
+  ]);
   const byId = new Map(rows.map((row) => [String(row.id).toLowerCase(), row]));
-  return new Set(keys.filter((key) => settledReason(byId.get(idOf(key).toLowerCase()))));
+  return new Set(keys.filter((key) => {
+    const row = byId.get(idOf(key).toLowerCase());
+    return Boolean(settledReason(row) || expiredExtendedReason(row, stuckReasons.get(key), now));
+  }));
 }
 
 // Why the key's bell is done, read again under its lock, or null when it stands.
-async function closeReason(trx, key, silenced) {
+async function closeReason(trx, key, silenced, now) {
   if (silenced) return SILENCED;
   const id = idOf(key);
-  return settledReason(UUID_RE.test(id) ? await trx('estimates').where({ id }).first(...ESTIMATE_STATE) : null);
+  const row = UUID_RE.test(id) ? await trx('estimates').where({ id }).first(...ESTIMATE_STATE) : null;
+  const settled = settledReason(row);
+  if (settled) return settled;
+  const stuckReasons = await openStuckReasons(trx, [key]);
+  return expiredExtendedReason(row, stuckReasons.get(key), now);
 }
 
 /**
- * Close every open stuck bell whose estimate settled (accepted, declined, archived or gone), so a booked customer's
- * alert does not stand, and every open one while the owner has the category silenced. Each close runs under the
+ * Close every open stuck bell whose estimate settled (accepted, declined, archived or gone), whose expired-return
+ * estimate was extended back into the future, or while the owner has the category silenced. Each close runs under the
  * per-key lock raiseAdminAlertWithReopen takes, after reading the estimate again: a raise that wins the lock first is
  * seen open here, and one after the close rings a fresh episode. Runs only while alert episodes are live
  * (closeAdminAlertKeys stamps autoCleared, which only the reopen wrapper reads). Called from the scheduler's 5-minute
@@ -425,11 +460,11 @@ async function closeSettledStuckAlerts({ now = new Date(), conn = db } = {}) {
     const keys = await episodes.openAdminAlertKeys(conn, KEY_PREFIX);
     result.open = keys.length;
     const silenced = await categorySilenced();
-    const settled = silenced ? null : await settledKeys(conn, keys);
+    const settled = silenced ? null : await settledKeys(conn, keys, now);
     for (const key of keys.filter((k) => silenced || settled.has(k))) {
       const closed = await conn.transaction(async (trx) => {
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${key}`]);
-        const why = await closeReason(trx, key, silenced);
+        const why = await closeReason(trx, key, silenced, now);
         if (!why) return 0;
         const resolution = `${why.charAt(0).toUpperCase()}${why.slice(1)}`;
         return Number(await episodes.closeAdminAlertKeys(trx, [key], why, { now, resolution })) || 0;

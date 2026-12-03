@@ -49,11 +49,12 @@ import {
   percentageDiscountDollars,
 } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
-import { labelNamesRetiredSale, RETIRED_SALE_SERVICE_KEYS } from '../../constants/retiredSaleLabels';
+import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskNotice } from '../../lib/addressAsks';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { cleanSearchInput } from '@search-query';
+import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
@@ -1714,7 +1715,7 @@ export function appointmentDiscountSpansLine(group, svc) {
 export function lineIsRetiredSale(line) {
   if (!line) return false;
   if (line.retiredForSale) return true;
-  if (RETIRED_SALE_SERVICE_KEYS.has(line.serviceKey || line.service_key)) return true;
+  if (retiredSaleServiceKeys().has(line.serviceKey || line.service_key)) return true;
   const name = String(line.name || '');
   const cadence = line.cadence === 'custom' && Number(line.intervalDays) > 0
     ? `every ${Number(line.intervalDays)} days`
@@ -2014,7 +2015,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         params.set('limit', '50');
         const r = await adminFetch(`/admin/services?${params}`);
         if (superseded) return;
-        setServiceResults((r.services || []).map((s) => ({
+        const rawServices = r.services || [];
+        const stdLawnRow = rawServices.find((s) => s.service_key === 'lawn_care_recurring');
+        if (stdLawnRow) setLawnStandardRetired(stdLawnRow.retired_for_sale === true);
+        setServiceResults(rawServices.map((s) => ({
           id: s.id,
           service_key: s.service_key,
           name: s.name,
@@ -3007,12 +3011,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const matchingLineDiscounts = (idx) => {
     const svc = services[idx];
     const key = svc?.lineId || idx;
-    const q = (lineDiscountQueries[key] || '').trim().toLowerCase();
-    const offered = offeredLineDiscounts(idx);
-    if (!q) return offered.slice(0, 10);
-    return offered
-      .filter((d) => `${d.name || ''} ${d.description || ''} ${formatDiscountLabel(d)}`.toLowerCase().includes(q))
-      .slice(0, 10);
+    return rankDiscounts(
+      offeredLineDiscounts(idx),
+      lineDiscountQueries[key] || '',
+      formatDiscountLabel,
+    ).slice(0, 10);
   };
   // A custom preset takes the operator's amount, like a line pick.
   const pickAppointmentDiscount = (presetId) => {

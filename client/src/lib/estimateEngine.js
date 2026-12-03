@@ -51,6 +51,7 @@ import {
   computeLawnCostFloor,
 } from '@waves/lawn-cost-floor';
 import { assertNoAreaAddOns } from './areaAddOns';
+import { setLawnStandardRetired } from '../constants/retiredSaleLabels';
 
 // Current catalog/wholesale bottle & lawn V13 cost basis (2026-11-28 audit) for
 // margin reporting parity. Customer-facing quote list prices keep their frozen
@@ -66,6 +67,159 @@ export const CATALOG_BOTTLE_COST_BASIS = Object.freeze({
 });
 
 /* ── helpers ────────────────────────────────────────────────── */
+
+const MOSQUITO_TOUCHING_WATER_DISTANCES = new Set(['ON_PROPERTY', 'ADJACENT']);
+const MOSQUITO_NON_TOUCHING_WATER_DISTANCES = new Set(['WITHIN_200FT', 'WITHIN_500FT']);
+const MOSQUITO_TOUCHING_WATER_TYPES = new Set([
+  'POND_ON_PROPERTY', 'CANAL_ADJACENT', 'LAKE_ADJACENT', 'WETLAND_ADJACENT', 'ADJACENT',
+]);
+
+function clientMosquitoYardTouchingWater({
+  nearWater,
+  nearWaterManualOverride,
+  hasDock,
+  waterDistance,
+  waterProximity,
+}) {
+  if (nearWaterManualOverride === true) return Boolean(nearWater);
+  if (hasDock === true) return true;
+  const dist = String(waterDistance || '').trim().toUpperCase();
+  const prox = String(waterProximity || nearWater || '').trim().toUpperCase();
+  if (MOSQUITO_TOUCHING_WATER_DISTANCES.has(dist)) return prox !== 'NONE' && prox !== 'NO';
+  if (MOSQUITO_NON_TOUCHING_WATER_DISTANCES.has(dist)) return false;
+  if (MOSQUITO_TOUCHING_WATER_TYPES.has(prox)) return true;
+  if (prox === 'RETENTION_NEARBY' || prox === 'NONE' || prox === 'NO') return false;
+  return Boolean(nearWater);
+}
+
+const MQ_ANCHORS = {
+  seasonal9: [[8000, 77], [12000, 80], [18000, 83], [35000, 90], [64500, 102]],
+  monthly12: [[8000, 69], [12000, 72], [18000, 77], [35000, 81], [73500, 90]],
+};
+
+function mqInterp(anchors, sqft) {
+  const stepped = Math.ceil(Math.max(0, sqft) / 500) * 500;
+  if (stepped <= anchors[0][0]) return anchors[0][1];
+  for (let i = 1; i < anchors.length; i++) {
+    if (stepped <= anchors[i][0]) {
+      const [as, ap] = anchors[i - 1];
+      const [bs, bpr] = anchors[i];
+      return Math.round(ap + ((stepped - as) / (bs - as)) * (bpr - ap));
+    }
+  }
+  return anchors[anchors.length - 1][1];
+}
+
+function priceClientMosquitoAtArea({ lot, treatable, treeDensity, landscapeComplexity, hasPool, touchingWater }) {
+  const categoryOrder = ['SMALL', 'QUARTER', 'THIRD', 'HALF', 'ACRE'];
+  const grossLotCategory = lot >= 43560 ? 'ACRE'
+    : lot >= 21780 ? 'HALF'
+      : lot >= 14520 ? 'THIRD'
+        : lot >= 10890 ? 'QUARTER'
+          : 'SMALL';
+  const treatableCategory = treatable >= 35000 ? 'ACRE'
+    : treatable >= 18000 ? 'HALF'
+      : treatable >= 12000 ? 'THIRD'
+        : treatable >= 8000 ? 'QUARTER'
+          : 'SMALL';
+  const sz = categoryOrder[Math.max(
+    categoryOrder.indexOf(treatableCategory),
+    categoryOrder.indexOf(grossLotCategory) - 1
+  )];
+  const mqCategoryFloor = { SMALL: 0, QUARTER: 8000, THIRD: 12000, HALF: 18000, ACRE: 35000 };
+  const mqPricingSqFt = Math.max(treatable, mqCategoryFloor[sz] || 0);
+  let pr = 1.0;
+  if (treeDensity === 'HEAVY') pr += 0.15;
+  else if (treeDensity === 'MODERATE') pr += 0.05;
+  if (landscapeComplexity === 'COMPLEX') pr += 0.10;
+  else if (landscapeComplexity === 'MODERATE') pr += 0.05;
+  if (hasPool) pr += 0.05;
+  if (touchingWater) pr += 0.10;
+  if (mqPricingSqFt >= 35000) pr += 0.15;
+  else if (mqPricingSqFt >= 18000) pr += 0.05 + ((mqPricingSqFt - 18000) / 17000) * 0.10;
+  else if (mqPricingSqFt >= 12000) pr += ((mqPricingSqFt - 12000) / 6000) * 0.05;
+  pr = Math.min(2.0, pr);
+  const mqSeasonalBase = mqInterp(MQ_ANCHORS.seasonal9, mqPricingSqFt);
+  const mqMonthlyBase = Math.min(mqInterp(MQ_ANCHORS.monthly12, mqPricingSqFt), mqSeasonalBase);
+  return {
+    pr,
+    sz,
+    grossLotCategory,
+    seasonalPv: Math.round(mqSeasonalBase * pr),
+    monthlyPv: Math.round(mqMonthlyBase * pr),
+  };
+}
+
+function estimateClientHardscape({ lotSqFt, propertyType, hasPool, hasPoolCage }) {
+  const pt = (propertyType || '').toLowerCase();
+  let hardscape = 0;
+  if (pt.includes('commercial')) {
+    hardscape = Math.round(lotSqFt * 0.15);
+  } else {
+    const base = 800;
+    if (pt.includes('town') || pt.includes('duplex')) {
+      hardscape = 400 + Math.max(0, Math.round((lotSqFt - 7500) * 0.02));
+    } else if (pt.includes('condo')) {
+      hardscape = 200 + Math.max(0, Math.round((lotSqFt - 7500) * 0.05));
+    } else {
+      const tier1 = Math.max(0, Math.min(lotSqFt, 15000) - 7500) * 0.03;
+      const tier2 = Math.max(0, lotSqFt - 15000) * 0.05;
+      hardscape = base + Math.round(tier1 + tier2);
+    }
+  }
+  if (hasPoolCage) hardscape += 600;
+  else if (hasPool) hardscape += 450;
+  return hardscape;
+}
+
+export function recommendClientMosquitoProgram(inputs = {}) {
+  const lotSqFt = Math.max(0, Number(inputs.lotSqFt) || 0);
+  const homeSqFt = Math.max(0, Number(inputs.homeSqFt) || 0);
+  const stories = Math.max(1, Number(inputs.stories) || 1);
+  const explicitFootprint = Number(inputs.footprint);
+  const footprint = Number.isFinite(explicitFootprint) && explicitFootprint > 0
+    ? Math.round(explicitFootprint)
+    : (homeSqFt > 0 ? Math.round(homeSqFt / stories) : 0);
+  const hasPool = Boolean(inputs.hasPool);
+  const hasPoolCage = Boolean(inputs.hasPoolCage);
+  const hardscape = estimateClientHardscape({
+    lotSqFt,
+    propertyType: inputs.propertyType,
+    hasPool,
+    hasPoolCage,
+  });
+  const explicitTreatable = Number(inputs.mosquitoTreatableSqFt);
+  const treatableSqFt = Number.isFinite(explicitTreatable) && explicitTreatable > 0
+    ? Math.round(explicitTreatable)
+    : Math.max(0, Math.round(lotSqFt - footprint - hardscape));
+  const touchingWater = clientMosquitoYardTouchingWater({
+    nearWater: inputs.nearWater,
+    nearWaterManualOverride: inputs.nearWaterManualOverride,
+    hasDock: inputs.hasDock,
+    waterDistance: inputs.waterDistance,
+    waterProximity: inputs.waterProximity,
+  });
+  const baseMq = priceClientMosquitoAtArea({
+    lot: lotSqFt,
+    treatable: treatableSqFt,
+    treeDensity: inputs.treeDensity,
+    landscapeComplexity: inputs.landscapeComplexity,
+    hasPool: hasPool || hasPoolCage,
+    touchingWater,
+  });
+  const reasons = [];
+  if (baseMq.pr >= 1.30) reasons.push('pressure_at_or_above_1_30');
+  if (inputs.treeDensity === 'HEAVY') reasons.push('heavy_trees');
+  const recommendedProgram = reasons.length > 0 ? 'monthly12' : 'seasonal9';
+  if (recommendedProgram === 'seasonal9') reasons.push('seasonal_default_low_pressure');
+  return {
+    recommendedProgram,
+    pressure: Math.round(baseMq.pr * 100) / 100,
+    reasons,
+    touchingWater,
+    treatableSqFt,
+  };
+}
 
 // One-time mosquito list minimum after the recurring-customer perk; mirrors
 // server ONE_TIME.mosquito.floor (owner 2026-10-25).
@@ -425,6 +579,8 @@ const LAWN_PRICING_V2 = {
   // designed disable value; every reader below guards on > 0. Server is
   // authoritative on save.
   programMinimumMonthly: 0,
+  // Mirrors server constants.LAWN_PRICING_V2.minimumPerVisitAfterDiscount.
+  minimumPerVisitAfterDiscount: 55,
   // Mirrors server constants.LAWN_PRICING_V2.useLawnCostFloor (cost-floor
   // enforcement arm switch, in-code false). A live DB re-arm reaches this
   // fallback engine via applyServerLawnPricingConfig, so the preview's
@@ -481,9 +637,35 @@ let lawnStandardHidden = true;
 // would preview/save below-minimum rows the public route then refuses to
 // accept (codex P1 on #2827). EstimatePage fetches the row on mount and
 // applies it here; on any fetch failure the disarmed default (0) stands.
+function lawnMinVisitAnnualFor(rowOrVisits) {
+  const perVisit = Number(LAWN_PRICING_V2.minimumPerVisitAfterDiscount);
+  const v = Number(rowOrVisits && typeof rowOrVisits === 'object' ? rowOrVisits.v : rowOrVisits);
+  return Number.isFinite(perVisit) && perVisit > 0 && Number.isFinite(v) && v > 0
+    ? Math.round(perVisit * v * 100) / 100
+    : 0;
+}
+
+function applyLawnListNetMinimum(row) {
+  const minAnnual = lawnMinVisitAnnualFor(row.f.v);
+  if (row.ann > 0 && minAnnual > row.ann) {
+    row.ann = minAnnual;
+    row.minimumAfterDiscountApplied = true;
+    row.minimumAfterDiscountPerVisit = Number(LAWN_PRICING_V2.minimumPerVisitAfterDiscount);
+  }
+}
+
 export function applyServerLawnPricingConfig(config) {
   const n = Number(config?.programMinimumMonthly);
   LAWN_PRICING_V2.programMinimumMonthly = Number.isFinite(n) && n > 0 ? n : 0;
+  const rawMinPerVisit = config?.minimumPerVisitAfterDiscount;
+  const minPerVisit = Number(rawMinPerVisit);
+  LAWN_PRICING_V2.minimumPerVisitAfterDiscount = rawMinPerVisit != null
+    && rawMinPerVisit !== ''
+    && typeof rawMinPerVisit !== 'boolean'
+    && Number.isFinite(minPerVisit)
+    && minPerVisit >= 0
+    ? minPerVisit
+    : 55;
   // Cost-floor enforcement arm switch rides the same row — absent/non-true
   // resolves to the disarmed default, exactly like db-bridge on the server.
   LAWN_PRICING_V2.useLawnCostFloor = config?.useLawnCostFloor === true;
@@ -514,6 +696,7 @@ export function applyServerLawnTierConfig(config) {
   if (typeof standardMeta?.hidden === 'boolean') lawnStandardHidden = standardMeta.hidden;
   else if (typeof standardMeta?.customerFacing === 'boolean') lawnStandardHidden = !standardMeta.customerFacing;
   else lawnStandardHidden = true;
+  setLawnStandardRetired(lawnStandardHidden);
   return !lawnStandardHidden;
 }
 
@@ -2423,6 +2606,10 @@ export function calculateEstimate(inputs) {
     treeDensity,
     landscapeComplexity,
     nearWater,
+    waterDistance,
+    waterProximity,
+    hasDock,
+    nearWaterManualOverride,
     urgency,
     isAfterHours,
     isRecurringCustomer: isRC,
@@ -2573,27 +2760,12 @@ export function calculateEstimate(inputs) {
   // the ground-floor footprint (owner 2026-11-27).
   const wholeHomeSqFt = homeSqFt > 0 ? Math.round(homeSqFt) : 0;
   const treeNum = treeDensity === 'HEAVY' ? 2 : treeDensity === 'MODERATE' ? 1 : 0;
-  const estimateHardscape = () => {
-    const pt = (propertyType || '').toLowerCase();
-    let hardscape = 0;
-    if (pt.includes('commercial')) {
-      hardscape = Math.round(lotSqFt * 0.15);
-    } else {
-      let base = 800;
-      if (pt.includes('town') || pt.includes('duplex')) {
-        hardscape = 400 + Math.max(0, Math.round((lotSqFt - 7500) * 0.02));
-      } else if (pt.includes('condo')) {
-        hardscape = 200 + Math.max(0, Math.round((lotSqFt - 7500) * 0.05));
-      } else {
-        const tier1 = Math.max(0, Math.min(lotSqFt, 15000) - 7500) * 0.03;
-        const tier2 = Math.max(0, lotSqFt - 15000) * 0.05;
-        hardscape = base + Math.round(tier1 + tier2);
-      }
-    }
-    if (hasPoolCage) hardscape += 600;
-    else if (hasPool) hardscape += 450;
-    return hardscape;
-  };
+  const estimateHardscape = (targetLotSqFt = lotSqFt) => estimateClientHardscape({
+    lotSqFt: targetLotSqFt,
+    propertyType,
+    hasPool,
+    hasPoolCage,
+  });
 
   const selectedServiceFlags = [
     svcLawn,
@@ -3059,12 +3231,15 @@ export function calculateEstimate(inputs) {
       if (byFreq[6] && byFreq[9]) liftLeg(byFreq[6], byFreq[9].ann / LAWN_ENH_MONTHLY_CAP_RATIO);
       if (byFreq[6] && byFreq[12]) liftLeg(byFreq[6], byFreq[12].ann / LAWN_PREM_MONTHLY_CAP_RATIO);
     }
-    lawnCalcs.forEach(({ f, marketPrice, floorPrice, marketAnnual, floorApplied, programMinimumApplied, ann, cadenceLadderLiftApplied }) => {
+    lawnCalcs.forEach(applyLawnListNetMinimum);
+    lawnCalcs.forEach(({ f, marketPrice, floorPrice, marketAnnual, floorApplied, programMinimumApplied, ann, cadenceLadderLiftApplied, minimumAfterDiscountApplied, minimumAfterDiscountPerVisit }) => {
       const mo = Math.round(ann / 12 * 100) / 100;
       const pa = Math.round(ann / f.v * 100) / 100;
       const rec = f.v === selectedFreq, dim = !rec;
       R.lawn.push({
         cadenceLadderLiftApplied: cadenceLadderLiftApplied || undefined,
+        minimumAfterDiscountApplied,
+        minimumAfterDiscountPerVisit,
         pa,
         v: f.v,
         ann,
@@ -3319,93 +3494,59 @@ export function calculateEstimate(inputs) {
   /* ── MOSQUITO ────────────────────────────────────────────── */
   if (svcMosquito && !isCommercial && lotSqFt > 0) {
     hasRec = true;
-    const categoryOrder = ['SMALL', 'QUARTER', 'THIRD', 'HALF', 'ACRE'];
-    const grossLotCategory = lotSqFt >= 43560 ? 'ACRE'
-      : lotSqFt >= 21780 ? 'HALF'
-        : lotSqFt >= 14520 ? 'THIRD'
-          : lotSqFt >= 10890 ? 'QUARTER'
-            : 'SMALL';
     const treatableSqFt = Math.max(0, Math.round(lotSqFt - footprint - estimateHardscape()));
-    const treatableCategory = treatableSqFt >= 35000 ? 'ACRE'
-      : treatableSqFt >= 18000 ? 'HALF'
-        : treatableSqFt >= 12000 ? 'THIRD'
-          : treatableSqFt >= 8000 ? 'QUARTER'
-            : 'SMALL';
-    const sz = categoryOrder[Math.max(
-      categoryOrder.indexOf(treatableCategory),
-      categoryOrder.indexOf(grossLotCategory) - 1
-    )];
-    const mqCategoryFloor = { SMALL: 0, QUARTER: 8000, THIRD: 12000, HALF: 18000, ACRE: 35000 };
-    const mqPricingSqFt = Math.max(treatableSqFt, mqCategoryFloor[sz] || 0);
-    let pr = 1.0;
-    if (treeDensity === 'HEAVY') pr += 0.15;
-    else if (treeDensity === 'MODERATE') pr += 0.05;
-    if (landscapeComplexity === 'COMPLEX') pr += 0.10;
-    else if (landscapeComplexity === 'MODERATE') pr += 0.05;
-    if (hasPool) pr += 0.05;
-    if (nearWater) pr += 0.10;
-    // v1.5: irrigation creates standing water in valve boxes, low spots, overflow areas
-    if (hasIrrigation) pr += 0.08;
-    // Continuous lot-size pressure — mirrors mosquitoLotSizePressure in
-    // server/services/pricing-engine/service-pricing.js (ramps to +0.05 by
-    // 18k and +0.15 by 35k, no boundary jumps).
-    if (mqPricingSqFt >= 35000) pr += 0.15;
-    else if (mqPricingSqFt >= 18000) pr += 0.05 + ((mqPricingSqFt - 18000) / 17000) * 0.10;
-    else if (mqPricingSqFt >= 12000) pr += ((mqPricingSqFt - 12000) / 6000) * 0.05;
-    // Full precision through the per-visit math (server parity — priceMosquito
-    // never rounds the multiplier); round only the display copy in mqMeta.
-    pr = Math.min(2.0, pr);
+    const touchingWater = clientMosquitoYardTouchingWater({
+      nearWater,
+      nearWaterManualOverride,
+      hasDock,
+      waterDistance,
+      waterProximity,
+    });
+    const baseMq = priceClientMosquitoAtArea({
+      lot: lotSqFt,
+      treatable: treatableSqFt,
+      treeDensity,
+      landscapeComplexity,
+      hasPool: Boolean(hasPool || hasPoolCage),
+      touchingWater,
+    });
+    const pr = baseMq.pr;
     const prDisplay = Math.round(pr * 100) / 100;
-    // Mirrors server/services/pricing-engine/constants.js MOSQUITO.basePrices
-    // (repriced 2026-07 to the 60%-margin band) and the server's 500-sf-step
-    // interpolation between bucket anchors (interpolateMosquitoPrice in
-    // service-pricing.js). Must stay in sync with the server so the previewed
-    // price matches what the server actually charges.
-    // Terminal (ACRE) anchors extend past one acre at the previous segment's
-    // slope so the per-500-sf increment keeps declining into the widest lots
-    // (mirrors mosquitoRecurringAnchors: 35000 + ceil((102-90)/((90-83)/17000)/500)*500
-    // = 64500 seasonal; 35000 + ceil((90-81)/((81-77)/17000)/500)*500 = 73500 monthly).
-    // Values repriced 2026-08-08 (owner +5% across the board, rounded
-    // half-up) — must stay in sync with MOSQUITO.basePrices and the live
-    // mosquito_base_prices row (migration 20260808010000).
-    const mqAnchors = {
-      seasonal9: [[8000, 77], [12000, 80], [18000, 83], [35000, 90], [64500, 102]],
-      monthly12: [[8000, 69], [12000, 72], [18000, 77], [35000, 81], [73500, 90]],
-    };
-    const mqInterp = (anchors, sqft) => {
-      const stepped = Math.ceil(Math.max(0, sqft) / 500) * 500;
-      if (stepped <= anchors[0][0]) return anchors[0][1];
-      for (let i = 1; i < anchors.length; i++) {
-        if (stepped <= anchors[i][0]) {
-          const [as, ap] = anchors[i - 1];
-          const [bs, bpr] = anchors[i];
-          return Math.round(ap + ((stepped - as) / (bs - as)) * (bpr - ap));
-        }
-      }
-      return anchors[anchors.length - 1][1];
-    };
-    const ri = (pr >= 1.30 || nearWater || treeDensity === 'HEAVY') ? 1 : 0;
-    // Cadence bound (server mosquitoBoundedBasePrice mirror, owner GO
-    // 2026-08-08): Monthly-12 per-visit never above Seasonal-9 at the same
-    // size — an admin table edit that inverted the relation must not sell
-    // the denser program at a per-visit premium. Pressure multiplies both
-    // identically, so bounding the interpolated base bounds the price.
-    const mqSeasonalBase = mqInterp(mqAnchors.seasonal9, mqPricingSqFt);
-    const mqMonthlyBase = Math.min(mqInterp(mqAnchors.monthly12, mqPricingSqFt), mqSeasonalBase);
+    const ri = (pr >= 1.30 || treeDensity === 'HEAVY') ? 1 : 0;
+
+    let seasonalPv = baseMq.seasonalPv;
+    let monthlyPv = baseMq.monthlyPv;
+    const lotSqFtUsed = Math.max(lotSqFt, treatableSqFt);
+    const lotAbove2Acres = lotSqFtUsed > 87120;
+    const lotAtRecordCap = lotAbove2Acres && (Number(lotSqFt) === 200000 || lotSqFtUsed === 200000);
+    if (lotAtRecordCap) {
+      addManualReviewReason('mosquito_lot_above_2_acres');
+      addRoutingWarning('Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand');
+    } else if (lotAbove2Acres) {
+      const cappedLot = 87120;
+      const cappedTreatable = Math.max(0, Math.round(cappedLot - footprint - estimateHardscape(cappedLot)));
+      const at2 = priceClientMosquitoAtArea({
+        lot: cappedLot,
+        treatable: cappedTreatable,
+        treeDensity,
+        landscapeComplexity,
+        hasPool: Boolean(hasPool || hasPoolCage),
+        touchingWater,
+      });
+      const addedAcres = (lotSqFtUsed - 87120) / 43560;
+      const seasonalAbove = at2.seasonalPv + 85 * addedAcres;
+      seasonalPv = Math.round(seasonalAbove);
+      monthlyPv = at2.seasonalPv > 0
+        ? Math.round(seasonalAbove * (at2.monthlyPv / at2.seasonalPv))
+        : Math.round(seasonalAbove);
+    }
+
     const mt = [
-      { n: 'Seasonal Mosquito Program (9 visits)', pv: Math.round(mqSeasonalBase * pr), v: 9, tier: 'seasonal9' },
-      { n: 'Monthly Mosquito Program (12 visits)', pv: Math.round(mqMonthlyBase * pr), v: 12, tier: 'monthly12' },
+      { n: 'Seasonal Mosquito Program (9 visits)', pv: seasonalPv, v: 9, tier: 'seasonal9' },
+      { n: 'Monthly Mosquito Program (12 visits)', pv: monthlyPv, v: 12, tier: 'monthly12' },
     ];
     R.mq = [];
-    R.mqMeta = { pr: prDisplay, sz, ri, treatableSqFt, grossLotCategory };
-    // Server mirror (priceMosquito, owner 2026-11-26): the curve holds flat
-    // past ~64,500 sq ft, so a lot above 2 acres (87,120 sq ft) is priced by
-    // hand. The price shown here is unchanged; the review reason and the
-    // staff warning say so.
-    if (Math.max(lotSqFt, treatableSqFt) > 87120) {
-      addManualReviewReason('mosquito_lot_above_2_acres');
-      addRoutingWarning('Lot above 2 acres: set the mosquito price by hand');
-    }
+    R.mqMeta = { pr: prDisplay, sz: baseMq.sz, ri, treatableSqFt, grossLotCategory: baseMq.grossLotCategory };
     mt.forEach((t, i) => {
       const ann = t.pv * t.v;
       const mo = Math.round(ann / 12 * 100) / 100;
@@ -4291,7 +4432,8 @@ export function calculateEstimate(inputs) {
     && Number.isFinite(Number(selectedRecurringLawn?.costFloorAnnual))
     ? Math.round(Number(selectedRecurringLawn.costFloorAnnual) * 100) / 100
     : 0;
-  const lawnFloorAnnualGuard = Math.max(lawnProgramMinAnnualGuard, lawnCostFloorAnnualGuard);
+  const lawnPerVisitMinAnnualGuard = lawnMinVisitAnnualFor(selectedRecurringLawn);
+  const lawnFloorAnnualGuard = Math.max(lawnProgramMinAnnualGuard, lawnCostFloorAnnualGuard, lawnPerVisitMinAnnualGuard);
   let lawnFloorProtectedAfterWg = 0;
   if (lawnFloorAnnualGuard > 0) {
     let wgGiveBack = 0;

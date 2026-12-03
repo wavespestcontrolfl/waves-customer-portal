@@ -27,6 +27,6 @@ test('the standing row rings again when the quiet policy closed it and the list 
   });
   expect(result.sent).toBe(true);
   expect(deliverOpsDigest).toHaveBeenCalledWith(expect.objectContaining({
-    dedupeKey: 'ops-digest:promised-estimate', refreshOnDedupe: true, ringAfterQuietClose: true,
+    audience: 'fyi', dedupeKey: 'ops-digest:promised-estimate', refreshOnDedupe: true, ringAfterQuietClose: true,
   }));
 });

@@ -261,10 +261,10 @@ async function loadPublicServicesMenu(conn = db) {
   // it in the Service Library (codex r19 P1): RETIRED_SALE_SERVICE_KEYS is
   // the authority for "never offered as a new sale"; FORMERLY_PUBLIC_KEYS
   // below is only cached-form compatibility for keys already posted.
-  const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
+  const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
   const rows = await conn('services')
     .where({ is_active: true, is_archived: false, public_quote_selectable: true })
-    .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+    .whereNotIn('service_key', [...retiredSaleServiceKeys()])
     .orderBy([{ column: 'category' }, { column: 'sort_order' }, { column: 'name' }])
     .select('service_key', 'name', 'category', 'billing_type', 'frequency', 'visits_per_year');
   // One targeted read of the persisted count per menu build (only when the

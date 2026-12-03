@@ -882,3 +882,991 @@ describe('getFinancials — the company_financials row in effect on a date', () 
     expect(db.queries[0].wheres).toEqual([]);
   });
 });
+
+describe('bundled same-day invoice fallback and default rodent material costing', () => {
+  function fakeCostingDb({
+    svc,
+    record = null,
+    customer = { id: 'cust-1', monthly_rate: 49 },
+    invoices = [],
+    sameDayServices = [],
+    movements = [],
+    history = [],
+    usageRows = [],
+  }) {
+    return (table) => {
+      const state = {
+        where: {},
+        whereNull: [],
+        whereNotIn: [],
+      };
+      const api = {
+        where(objOrKey, val) {
+          if (typeof objOrKey === 'object') Object.assign(state.where, objOrKey);
+          else state.where[objOrKey] = val;
+          return api;
+        },
+        whereNotNull() { return api; },
+        whereNull(col) { state.whereNull.push(col); return api; },
+        whereNotIn(col, vals) { state.whereNotIn.push([col, vals]); return api; },
+        whereBetween() { return api; },
+        join() { return api; },
+        leftJoin() { return api; },
+        orderBy() { return api; },
+        limit() { return api; },
+        columnInfo: async () => ({ scheduled_service_id: true }),
+        first: async () => {
+          if (table === 'scheduled_services') return svc;
+          if (table === 'service_records') return record;
+          if (table === 'customers') return customer;
+          if (table === 'invoices') {
+            if (state.where.service_record_id) {
+              return invoices.find((i) => i.service_record_id === state.where.service_record_id) || null;
+            }
+            return null;
+          }
+          return null;
+        },
+        select: async (...cols) => {
+          if (table === 'annual_prepay_terms') return [];
+          if (table === 'scheduled_services') {
+            if (cols.includes('service_key')) throw new Error('column "service_key" does not exist');
+            return sameDayServices;
+          }
+          if (table === 'invoices') {
+            if (state.where.scheduled_service_id) {
+              return invoices.filter((i) => i.scheduled_service_id === state.where.scheduled_service_id);
+            }
+            return invoices;
+          }
+          if (table === 'product_inventory_movements as pim') return movements;
+          if (table === 'property_application_history') return history;
+          if (table === 'service_product_usage as spu') {
+            return usageRows.map((row) => (cols.includes('pc.cost_unit') ? row : { ...row, cost_unit: undefined }));
+          }
+          return [];
+        },
+        update: async () => 1,
+        insert: async () => 1,
+        del: async () => 0,
+      };
+      return api;
+    };
+  }
+
+  test('derives revenue from bundled same-day invoice by scheduled client_id or same-day identity match with pro-rata discount, and rejects stale cross-date name match', async () => {
+    const svc = {
+      id: 'svc-rod-1',
+      customer_id: 'cust-1',
+      scheduled_date: '2026-12-02',
+      service_type: 'Rodent Trapping Service',
+      service_key_snapshot: 'rodent_trapping',
+      status: 'completed',
+    };
+    const record = { id: 'rec-rod-1', service_type: 'Rodent Trapping Service', revenue: 0 };
+
+    // 1. Direct record has no invoice; unlinked bundled same-day invoice has $350 trapping + $199 removal with $54.90 discount (10% off)
+    const dbBundled = fakeCostingDb({
+      svc,
+      record,
+      invoices: [{
+        id: 'inv-1',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '549.00',
+        discount_amount: '54.90',
+        line_items: [
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350, client_id: 'scheduled_svc-rod-1_primary' },
+          { service_key: 'rodent_dead_animal_removal', description: 'Dead Rodent Removal', amount: 199, client_id: 'scheduled_other-svc_primary' },
+        ],
+      }],
+    });
+    const jobCosting = require('../services/job-costing');
+    const revBundled = await jobCosting.deriveRevenueFromOwnSources({
+      serviceRecord: record,
+      scheduledService: svc,
+      customer: { id: 'cust-1', monthly_rate: 49 },
+      ignoreExistingRevenue: false,
+      keepRecordedRevenue: false,
+      ownRevenue: {
+        prepayShare: 0,
+        invoiceTotal: await jobCosting._internals.loadLinkedInvoiceTotal(dbBundled, svc, record),
+      },
+    });
+    expect(revBundled).toBe(315);
+
+    // 2. Unlinked invoice from a DIFFERENT date must NEVER match by service name alone
+    const dbCrossDate = fakeCostingDb({
+      svc,
+      record,
+      invoices: [{
+        id: 'inv-old',
+        service_record_id: null,
+        service_date: '2026-11-10T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 },
+        ],
+      }],
+    });
+    expect(await require('../services/job-costing')._internals.loadLinkedInvoiceTotal(dbCrossDate, svc, record)).toBeNull();
+
+    // 3. Combined-closeout invoice linked to owner record allocates owner and sibling shares cleanly with no double-counting
+    const siblingSvc = {
+      id: 'svc-rem-2',
+      customer_id: 'cust-1',
+      scheduled_date: '2026-12-02',
+      service_type: 'Dead Rodent Removal',
+      service_key: 'rodent_dead_animal_removal',
+      status: 'completed',
+    };
+    const siblingRecord = { id: 'rec-rem-2', service_type: 'Dead Rodent Removal', revenue: 0 };
+    const combinedInvoice = {
+      id: 'inv-combined',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '549.00',
+      discount_amount: '54.90',
+      line_items: [
+        { service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350, scheduled_service_id: svc.id },
+        { service_key: 'rodent_dead_animal_removal', description: 'Dead Rodent Removal', amount: 199, scheduled_service_id: siblingSvc.id },
+      ],
+    };
+    const ownerShare = await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [combinedInvoice] }),
+      svc,
+      record,
+    );
+    const siblingShare = await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [combinedInvoice] }),
+      siblingSvc,
+      siblingRecord,
+    );
+    expect(ownerShare).toBe(315);
+    expect(siblingShare).toBe(179.1);
+    expect(Number((ownerShare + siblingShare).toFixed(2))).toBe(494.1);
+
+    // 4. Waived fee ($100 service + $50 setup fee - $50 fee waiver = $100 net service revenue) allocates full $100 to the service line
+    const dbWaivedFee = fakeCostingDb({
+      svc,
+      record,
+      invoices: [{
+        id: 'inv-waived',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '100.00',
+        discount_amount: '0.00',
+        line_items: [
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 100, scheduled_service_id: svc.id },
+          { category: 'setup_fee', description: 'Setup Fee', amount: 50 },
+          { category: 'fee_waiver', description: 'Setup Fee Waiver', amount: -50 },
+        ],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbWaivedFee, svc, record)).toBe(100);
+
+    // 5. Name fallback rejects conflicting scheduled_service_id/service_record_id and refuses ambiguous duplicate same-day visits
+    const dbConflictingId = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-conflict',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350, scheduled_service_id: 'svc-other' },
+        ],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbConflictingId, svc, record)).toBeNull();
+
+    const dbAmbiguousSameDay = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc, { ...svc, id: 'svc-rod-dup' }],
+      invoices: [{
+        id: 'inv-untagged',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 },
+        ],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbAmbiguousSameDay, svc, record)).toBeNull();
+
+    // 6. Owner gets $0 when every usable line on an owner-linked invoice belongs to siblings (incl. scheduled_price_topup_<id>)
+    const allSiblingInvoice = {
+      id: 'inv-all-sib',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '115.00',
+      discount_amount: '0.00',
+      line_items: [
+        { description: 'Dead Rodent Removal', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
+        { description: 'Scheduled price adjustment', amount: 15, client_id: `scheduled_price_topup_${siblingSvc.id}` },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [allSiblingInvoice] }),
+      svc,
+      record,
+    )).toBe(0);
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [allSiblingInvoice] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBe(115);
+
+    // 7. Penny-exact remainder allocation: two $50 visits sharing a $0.01 discount sum to $99.99 (never $100.00)
+    const pennyInvoice = {
+      id: 'inv-penny',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '100.00',
+      discount_amount: '0.01',
+      line_items: [
+        { description: 'Visit A', amount: 50, scheduled_service_id: svc.id },
+        { description: 'Visit B', amount: 50, scheduled_service_id: siblingSvc.id },
+      ],
+    };
+    const shareA = await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [pennyInvoice] }),
+      svc,
+      record,
+    );
+    const shareB = await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [pennyInvoice] }),
+      siblingSvc,
+      siblingRecord,
+    );
+    expect(shareA).toBe(50);
+    expect(shareB).toBe(49.99);
+    expect(Number((shareA + shareB).toFixed(2))).toBe(99.99);
+
+    // 8. Unique same-day untagged invoice matches cleanly using service_key_snapshot
+    const dbUniqueSameDay = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-unique',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 },
+        ],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbUniqueSameDay, svc, record)).toBe(350);
+
+    // 9. Visit-specific discount_scheduled_price_<visit> applies to its own visit before proration ($60 / $100, not $80 / $80)
+    const visitDiscountInv = {
+      id: 'inv-vdisc',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '160.00',
+      discount_amount: '0.00',
+      line_items: [
+        { description: 'Visit A', amount: 100, client_id: `scheduled_${svc.id}_primary` },
+        { description: 'Scheduled discount', amount: -40, client_id: `discount_scheduled_price_${svc.id}` },
+        { description: 'Visit B', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [visitDiscountInv] }),
+      svc,
+      record,
+    )).toBe(60);
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [visitDiscountInv] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBe(100);
+
+    // 10. Explicit visit link on an older invoice beats a newer unlinked same-day name match
+    const dbExplicitBeatsName = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc],
+      invoices: [
+        {
+          id: 'inv-newer-untagged',
+          service_record_id: null,
+          service_date: '2026-12-02T05:00:00.000Z',
+          subtotal: '999.00',
+          discount_amount: '0.00',
+          line_items: [{ service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 999 }],
+        },
+        {
+          id: 'inv-older-tagged',
+          service_record_id: null,
+          service_date: '2026-12-02T05:00:00.000Z',
+          subtotal: '350.00',
+          discount_amount: '0.00',
+          line_items: [{ description: 'Rodent Trapping Service', amount: 350, client_id: `scheduled_${svc.id}_primary` }],
+        },
+      ],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbExplicitBeatsName, svc, record)).toBe(350);
+
+    // 11. Conflicting service_key blocks description match, and ambiguous text-only line matching two same-day visits is rejected
+    const followupSvc = {
+      id: 'svc-follow-1',
+      customer_id: 'cust-1',
+      scheduled_date: '2026-12-02',
+      service_type: 'Rodent Trapping Service Follow-Up',
+      service_key_snapshot: 'rodent_trapping_followup',
+      status: 'completed',
+    };
+    const dbKeyConflict = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc, followupSvc],
+      invoices: [{
+        id: 'inv-key-diff',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '125.00',
+        discount_amount: '0.00',
+        line_items: [{ service_key: 'rodent_trapping_followup', description: 'Rodent Trapping Service Follow-Up', amount: 125 }],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbKeyConflict, svc, record)).toBeNull();
+    const dbTextAmbiguous = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc, followupSvc],
+      invoices: [{
+        id: 'inv-text-ambig',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '125.00',
+        discount_amount: '0.00',
+        line_items: [{ description: 'Rodent Trapping Service Follow-Up', amount: 125 }],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbTextAmbiguous, svc, record)).toBeNull();
+
+    // 12. Targeted discount_for pointing to parent line's client_id applies to visit A ($60 / $100, not $80 / $80)
+    const discountForInv = {
+      id: 'inv-dfor',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '160.00',
+      discount_amount: '0.00',
+      line_items: [
+        { description: 'Visit A', amount: 100, client_id: `scheduled_${svc.id}_primary` },
+        { description: 'Promo discount', amount: -40, discount_for: `scheduled_${svc.id}_primary` },
+        { description: 'Visit B', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [discountForInv] }),
+      svc,
+      record,
+    )).toBe(60);
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [discountForInv] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBe(100);
+
+    // 13. Conflicting scheduled_service_id vs client_id on a single line is rejected for BOTH visits
+    const conflictedLineInv = {
+      id: 'inv-self-conflict',
+      service_record_id: null,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '200.00',
+      discount_amount: '0.00',
+      line_items: [
+        { description: 'Conflicted line', amount: 200, scheduled_service_id: svc.id, client_id: `scheduled_${siblingSvc.id}_primary` },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [conflictedLineInv] }),
+      svc,
+      record,
+    )).toBeNull();
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [conflictedLineInv] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBeNull();
+
+    // 14. Invoice linked directly to another visit via invoices.scheduled_service_id rejects name match
+    const dbOtherInvScheduled = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-other-sched',
+        service_record_id: null,
+        scheduled_service_id: 'svc-someone-else',
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [{ service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 }],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbOtherInvScheduled, svc, record)).toBeNull();
+
+    // 15. Partially tagged same-day invoice combines explicit visit line ($100) + uniquely matched untagged line ($50) = $150
+    const dbPartiallyTagged = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-partial',
+        service_record_id: null,
+        scheduled_service_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '150.00',
+        discount_amount: '0.00',
+        line_items: [
+          { description: 'Rodent Trapping Service', amount: 100, client_id: `scheduled_${svc.id}_primary` },
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service Add-On', amount: 50 },
+        ],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbPartiallyTagged, svc, record)).toBe(150);
+
+    // 16. Cancelled visit cannot claim replacement visit's invoice even when active candidate list has length 1
+    const cancelledSvc = { ...svc, id: 'svc-cancelled', status: 'cancelled' };
+    const dbCancelledVsReplacement = fakeCostingDb({
+      svc: cancelledSvc,
+      record: null,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-replacement',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [{ service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 }],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbCancelledVsReplacement, cancelledSvc, null)).toBeNull();
+
+    // 17. Document-scoped discount (document_scope_service_key) reduces only the eligible visit bucket ($60 / $100, not $80 / $80)
+    const scopedDocDiscInv = {
+      id: 'inv-scoped-doc',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '160.00',
+      discount_amount: '0.00',
+      line_items: [
+        { service_key: 'rodent_trapping', service_category: 'rodent', description: 'Rodent Trapping Service', amount: 100, client_id: `scheduled_${svc.id}_primary` },
+        { service_key: 'rodent_dead_animal_removal', service_category: 'rodent', description: 'Dead Rodent Removal', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
+        { description: 'Trapping Promo', amount: -40, document_scope_service_key: 'rodent_trapping' },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [scopedDocDiscInv] }),
+      svc,
+      record,
+    )).toBe(60);
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [scopedDocDiscInv] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBe(100);
+  });
+
+  test('falls back to service_product_usage default cost for rodent trapping (6 traps) and rodent bait (448g Contrac) when $0 logged, but skips follow-ups or logged usage', async () => {
+    const trappingUsage = [{
+      product_id: 'prod-trap',
+      usage_amount: '6.0000',
+      usage_unit: 'traps',
+      name: 'Victor Expanded Trigger Rat Snap Trap',
+      inventory_unit: 'each',
+      unit_size_oz: null,
+      cost_per_unit: '2.6042',
+      best_price: '31.25',
+    }];
+    const dbTrap = fakeCostingDb({ svc: null, usageRows: trappingUsage });
+    const trapRes = await calcProductsCost(dbTrap, 'rec-trap', null, {
+      serviceKey: 'rodent_trapping',
+      serviceType: 'Rodent Trapping Service',
+    });
+    expect(trapRes.productsCost).toBe(15.63);
+    expect(trapRes.breakdown[0].source).toBe('service_product_usage_default');
+
+    // Rodent bait: 448g out of 288 oz ($107.09 bucket)
+    const baitUsage = [{
+      product_id: 'prod-blox',
+      usage_amount: '448.0000',
+      usage_unit: 'g',
+      name: 'Contrac Blox',
+      inventory_unit: 'lb',
+      unit_size_oz: '288.00',
+      cost_per_unit: null,
+      best_price: '107.09',
+    }];
+    const dbBait = fakeCostingDb({ svc: null, usageRows: baitUsage });
+    const baitRes = await calcProductsCost(dbBait, null, null, {
+      serviceKey: 'rodent_bait_quarterly',
+      serviceType: 'Quarterly Rodent Bait Station Service',
+    });
+    expect(baitRes.productsCost).toBe(5.88);
+
+    // Follow-up trap checks (by name OR followup_included / followup_source_service_id) never invent snap trap setup cost
+    const followupRes = await calcProductsCost(dbTrap, 'rec-check', null, {
+      serviceKey: 'rodent_trap_check_additional',
+      serviceType: 'Rodent Trap Check - Additional',
+    });
+    expect(followupRes.productsCost).toBe(0);
+
+    const includedChildRes = await calcProductsCost(dbTrap, 'rec-child', null, {
+      serviceKey: 'rodent_trapping',
+      serviceType: 'Rodent Trapping Service',
+      followupIncluded: true,
+      followupSourceServiceId: 'svc-visit-1',
+    });
+    expect(includedChildRes.productsCost).toBe(0);
+
+    // Existing movement cost skips fallback so costs never double
+    const dbLogged = fakeCostingDb({
+      svc: null,
+      movements: [{ product_id: 'prod-logged', quantity: 2, unit: 'each', unit_cost: 2.6, cost_used: 5.2, stock_after: 10, product_name: 'Trap' }],
+      usageRows: trappingUsage,
+    });
+    const loggedRes = await calcProductsCost(dbLogged, 'rec-logged', null, {
+      serviceKey: 'rodent_trapping',
+      serviceType: 'Rodent Trapping Service',
+    });
+    expect(loggedRes.productsCost).toBe(5.2);
+    expect(loggedRes.breakdown).toHaveLength(1);
+
+    // Recorded $0-cost material entry on a non-rodent visit is preserved in breakdown
+    const dbZeroLogged = fakeCostingDb({
+      svc: null,
+      movements: [{ product_id: 'prod-free', quantity: 1, unit: 'each', unit_cost: 0, cost_used: 0, stock_after: 5, product_name: 'Sample Glue Board' }],
+      usageRows: trappingUsage,
+    });
+    const zeroLoggedRes = await calcProductsCost(dbZeroLogged, 'rec-zero', null, {
+      serviceKey: 'pest_control',
+      serviceType: 'Quarterly Pest Control',
+    });
+    expect(zeroLoggedRes.productsCost).toBe(0);
+    expect(zeroLoggedRes.breakdown).toHaveLength(1);
+    expect(zeroLoggedRes.breakdown[0].product_name).toBe('Sample Glue Board');
+
+    // cost_unit differing from inventory_unit (448g bait stocked in lb, priced $1/oz -> $15.80, not $0.99)
+    const baitOzCostUsage = [{
+      product_id: 'prod-blox-oz',
+      usage_amount: '448.0000',
+      usage_unit: 'g',
+      name: 'Contrac Blox Oz-Cost',
+      inventory_unit: 'lb',
+      unit_size_oz: null,
+      cost_unit: 'oz',
+      cost_per_unit: '1.00',
+      best_price: null,
+    }];
+    const ozCostRes = await calcProductsCost(fakeCostingDb({ svc: null, usageRows: baitOzCostUsage }), null, null, {
+      serviceKey: 'rodent_bait_quarterly',
+      serviceType: 'Quarterly Rodent Bait Station Service',
+    });
+    expect(ozCostRes.productsCost).toBe(15.8);
+
+    // Non-performed outcomes (customer_declined / inspection_only) skip default trapping fallback while keeping recorded usage
+    const jobCosting = require('../services/job-costing');
+    const trappingSvc = {
+      id: 'svc-declined',
+      status: 'completed',
+      service_key_snapshot: 'rodent_trapping',
+      service_type: 'Rodent Trapping Service',
+    };
+    const declinedNoUsage = await jobCosting._internals.loadVisitProductsCost(
+      fakeCostingDb({ svc: trappingSvc, usageRows: trappingUsage }),
+      trappingSvc,
+      { id: 'rec-declined', structured_notes: { visitOutcome: 'customer_declined' } },
+    );
+    expect(declinedNoUsage.productsCost).toBe(0);
+    const inspectionOnlyNoUsage = await jobCosting._internals.loadVisitProductsCost(
+      fakeCostingDb({ svc: trappingSvc, usageRows: trappingUsage }),
+      trappingSvc,
+      { id: 'rec-insp-only', structured_notes: JSON.stringify({ visitOutcome: 'inspection_only' }) },
+    );
+    expect(inspectionOnlyNoUsage.productsCost).toBe(0);
+    const declinedWithActual = await jobCosting._internals.loadVisitProductsCost(
+      fakeCostingDb({
+        svc: trappingSvc,
+        movements: [{ product_id: 'prod-trap', quantity: 1, unit: 'each', unit_cost: 2.6, cost_used: 2.6, stock_after: 9, product_name: 'Trap' }],
+        usageRows: trappingUsage,
+      }),
+      trappingSvc,
+      { id: 'rec-declined-actual', structured_notes: { visitOutcome: 'customer_declined' } },
+    );
+    expect(declinedWithActual.productsCost).toBe(2.6);
+  });
+});
+
+describe('scheduled_service_id invoice fallback & customer_plan_rates multi-service isolation', () => {
+  function fakeCostingDb(tables = {}) {
+    const stores = {
+      scheduled_services: [],
+      service_records: [],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [],
+      company_financials: [{ loaded_labor_rate: 35, drive_cost_per_stop: 6, effective_date: '2026-01-01' }],
+      annual_prepay_terms: [],
+      invoices: [],
+      time_entries: [],
+      visit_billing_dispositions: [],
+      expenses: [],
+      ...tables,
+    };
+    const writes = { jobCosts: [] };
+    const db = (table) => {
+      const preds = [];
+      let counting = false;
+      const rows = () => (stores[table] || []).filter((r) => preds.every((p) => p(r)));
+      const chain = {
+        where: (a, op, val) => {
+          if (a && typeof a === 'object') preds.push((r) => Object.entries(a).every(([k, v]) => r[k] === v));
+          else if (op === '<=') preds.push((r) => r[a] <= val);
+          else if (val === undefined && op !== undefined) preds.push((r) => r[a] === op);
+          return chain;
+        },
+        whereIn: (col, list) => { preds.push((r) => Array.isArray(list) && list.includes(r[col])); return chain; },
+        whereNot: () => chain,
+        whereNotIn: (col, list) => { preds.push((r) => !list.includes(r[col])); return chain; },
+        whereNotNull: () => chain,
+        whereNull: (col) => { preds.push((r) => r[col] == null); return chain; },
+        whereBetween: () => chain,
+        orderBy: () => chain,
+        forUpdate: () => chain,
+        limit: () => Promise.resolve(rows()),
+        columnInfo: () => Promise.resolve({
+          revenue: {}, total_job_cost: {}, gross_profit: {}, gross_margin_pct: {},
+          revenue_per_man_hour: {}, labor_hours: {}, material_cost: {},
+        }),
+        select: () => Promise.resolve(rows()),
+        pluck: (col) => Promise.resolve(rows().map((r) => r[col])),
+        count: () => { counting = true; return chain; },
+        first: () => (counting ? Promise.resolve({ c: rows().length }) : Promise.resolve(rows()[0] || null)),
+        insert: (row) => { if (table === 'job_costs') writes.jobCosts.push(row); return Promise.resolve([1]); },
+        update: () => Promise.resolve(1),
+      };
+      return chain;
+    };
+    db.schema = { hasTable: async () => false };
+    db.transaction = async (fn) => fn(db);
+    db.writes = writes;
+    return db;
+  }
+
+  const baseSvc = (patch = {}) => ({
+    id: 'svc-1',
+    customer_id: 'cust-1',
+    service_type: 'Lawn Care',
+    service_key_snapshot: 'lawn_care_6week',
+    recurring_pattern: 'lawn_rounds_9',
+    status: 'completed',
+    scheduled_date: '2026-11-15',
+    estimated_price: null,
+    ...patch,
+  });
+
+  const baseRec = (patch = {}) => ({
+    id: 'rec-1',
+    scheduled_service_id: 'svc-1',
+    revenue: 0,
+    actual_duration_minutes: 25,
+    ...patch,
+  });
+
+  test('falls back to scheduled_service_id invoice when service_record_id is absent or unmatched', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      invoices: [{
+        id: 'inv-svc',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [{ description: 'Lawn Care Treatment', amount: 145 }],
+      }],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(145);
+
+    // A combined multi-visit first-application invoice stamped via first_application_invoice_id
+    // must NOT credit the full bundle total to the anchor visit alone.
+    const comboDb = fakeCostingDb({
+      scheduled_services: [
+        baseSvc({ first_application_invoice_id: 'inv-combo' }),
+        baseSvc({ id: 'svc-2', service_type: 'Pest Control', first_application_invoice_id: 'inv-combo' }),
+      ],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+      invoices: [{
+        id: 'inv-combo',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [{ description: 'Lawn + Pest First App Bundle', amount: 299 }],
+      }],
+    });
+    expect((await calculateJobCost('svc-1', comboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+
+    // Unstamped legacy combined invoice identified by scheduled_<sibling>_primary line items is also excluded.
+    const unstampedComboDb = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+      invoices: [{
+        id: 'inv-unstamped-combo',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [
+          { client_id: 'scheduled_svc-1_primary', description: 'Lawn Care', amount: 112 },
+          { client_id: 'scheduled_svc-2_primary', description: 'Pest Control', amount: 187 },
+        ],
+      }],
+    });
+    expect((await calculateJobCost('svc-1', unstampedComboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+
+    // Explicit standalone (is_recurring: false, no parent/pattern) never inherits recurring plan revenue.
+    const standaloneDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ is_recurring: false, recurring_pattern: null, recurring_parent_id: null, service_key_snapshot: 'lawn_care' })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 83.99 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    expect((await calculateJobCost('svc-1', standaloneDb, { recomputeRevenue: true })).revenue).toBe(0);
+  });
+
+  test('uses per-service customer_plan_rates per-visit share instead of leaking bundled customers.monthly_rate', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(111.99);
+  });
+
+  test('suppresses customers.monthly_rate fallback when account holds other-family customer_plan_rates without the visit family', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 101.67 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(0);
+  });
+
+  test('keepRecordedRevenue never falls back to today’s customer_plan_rates when recorded revenue is $0', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec({ revenue: 0 })],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { keepRecordedRevenue: true });
+    expect(res.revenue).toBe(0);
+  });
+
+  test('routes palm injection visits to the palm_injection ledger family rather than tree_shrub', async () => {
+    const db = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Palm Injection Semiannual',
+        service_key_snapshot: 'palm_injection_semiannual',
+        recurring_pattern: 'semiannual',
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 120 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'tree_shrub', monthly_rate: 75 },
+        { customer_id: 'cust-1', family_key: 'palm_injection', monthly_rate: 45 },
+      ],
+    });
+    const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
+    expect(res.revenue).toBe(270);
+  });
+
+  test('divides biweekly and triannual patterns by 26 and 3 visits per year, and falls back to services.visits_per_year', async () => {
+    const biweeklyDb = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Pest Control',
+        service_key_snapshot: 'pest_biweekly',
+        recurring_pattern: 'biweekly',
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 130 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 130 }],
+    });
+    expect((await calculateJobCost('svc-1', biweeklyDb, { recomputeRevenue: true })).revenue).toBe(60);
+
+    const triannualDb = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Lawn Care',
+        service_key_snapshot: 'lawn_triannual',
+        recurring_pattern: 'triannual',
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 75 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 75 }],
+    });
+    expect((await calculateJobCost('svc-1', triannualDb, { recomputeRevenue: true })).revenue).toBe(300);
+
+    const catalogVisitsDb = fakeCostingDb({
+      scheduled_services: [baseSvc({
+        service_type: 'Lawn Care',
+        service_key_snapshot: 'lawn_10x',
+        recurring_pattern: null,
+      })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      services: [{ service_key: 'lawn_10x', visits_per_year: 10 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', catalogVisitsDb, { recomputeRevenue: true })).revenue).toBe(120);
+  });
+
+  test('ignores mismatched advisory customer_plan_rates when GATE_PLAN_RATE_LEDGER is off, but honors authoritative ledger when enabled', async () => {
+    const { gates } = require('../config/feature-gates');
+    const prevGate = gates.planRateLedger;
+    const disagreedDb = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    try {
+      gates.planRateLedger = false;
+      expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(185.66);
+      gates.planRateLedger = true;
+      expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+    } finally {
+      gates.planRateLedger = prevGate;
+    }
+  });
+
+  test('propagates transient customer_plan_rates lookup failures instead of falling back to customers.monthly_rate', async () => {
+    const base = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+    });
+    const transientErrDb = Object.assign((table) => {
+      if (table === 'customer_plan_rates') {
+        const failChain = {
+          where: () => failChain,
+          select: () => Promise.reject(Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })),
+        };
+        return failChain;
+      }
+      return base(table);
+    }, { schema: base.schema, transaction: async (fn) => fn(transientErrDb) });
+    await expect(calculateJobCost('svc-1', transientErrDb, { recomputeRevenue: true })).rejects.toThrow('connection reset');
+
+    const missingTableDb = Object.assign((table) => {
+      if (table === 'customer_plan_rates') {
+        const errChain = {
+          where: () => errChain,
+          select: () => Promise.reject(Object.assign(new Error('relation "customer_plan_rates" does not exist'), { code: '42P01' })),
+        };
+        return errChain;
+      }
+      return base(table);
+    }, { schema: base.schema, transaction: async (fn) => fn(missingTableDb) });
+    expect((await calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).revenue).toBe(185.66);
+
+    const { gates } = require('../config/feature-gates');
+    const prevGate = gates.planRateLedger;
+    try {
+      gates.planRateLedger = true;
+      await expect(calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).rejects.toThrow('customer_plan_rates');
+    } finally {
+      gates.planRateLedger = prevGate;
+    }
+
+    const missingColumnDb = Object.assign((table) => {
+      if (table === 'customer_plan_rates') {
+        const errChain = {
+          where: () => errChain,
+          select: () => Promise.reject(Object.assign(new Error('column "family_key" does not exist'), { code: '42703' })),
+        };
+        return errChain;
+      }
+      return base(table);
+    }, { schema: base.schema, transaction: async (fn) => fn(missingColumnDb) });
+    await expect(calculateJobCost('svc-1', missingColumnDb, { recomputeRevenue: true })).rejects.toThrow('column "family_key" does not exist');
+
+    const editedCatalogVisitsDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_care_6week', recurring_pattern: null })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      services: [{ service_key: 'lawn_care_6week', visits_per_year: 10 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', editedCatalogVisitsDb, { recomputeRevenue: true })).revenue).toBe(120);
+
+    const dailyDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Pest Control', recurring_pattern: 'daily', service_key_snapshot: 'pest_daily' })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', dailyDb, { recomputeRevenue: true })).revenue).toBe(3.29);
+
+    const catalogErrBase = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_10x', recurring_pattern: null })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    const catalogErrDb = Object.assign((table) => {
+      if (table === 'services') {
+        const failChain = {
+          where: () => failChain,
+          first: () => Promise.reject(Object.assign(new Error('statement timeout'), { code: '57014' })),
+        };
+        return failChain;
+      }
+      return catalogErrBase(table);
+    }, { schema: catalogErrBase.schema, transaction: async (fn) => fn(catalogErrDb) });
+    await expect(calculateJobCost('svc-1', catalogErrDb, { recomputeRevenue: true })).rejects.toThrow('statement timeout');
+
+    const oneTimePatternDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_care', recurring_pattern: 'one_time' })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 83.99 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    expect((await calculateJobCost('svc-1', oneTimePatternDb, { recomputeRevenue: true })).revenue).toBe(0);
+  });
+});
