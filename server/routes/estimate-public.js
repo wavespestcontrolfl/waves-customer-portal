@@ -21700,6 +21700,7 @@ function preservedOneTimeAddOnRowsFromBreakdown(breakdown = {}, manualDiscount =
       price: Math.round(amount * 100) / 100,
       detail: item.detail || null,
       ...areaAddOnRowFields(item),
+      ...optInTermiteRenewalFields(item),
     };
   }).filter(Boolean);
   return applyManualOneTimeDiscountToChoiceRows(rows, manualDiscount);
@@ -21767,6 +21768,7 @@ function oneTimeChoiceBreakdownForEstimate(estimate = {}, estData = {}, pricingB
     detail: item.detail || 'Single treatment',
     kind: 'charge',
     ...areaAddOnRowFields(item),
+    ...optInTermiteRenewalFields(item),
   }));
   const total = items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
   return {
@@ -29136,7 +29138,7 @@ function attachPublicPricingContract(payload = {}, estimate = {}, estData = {}) 
           const copies = resolveOneTimeRowCopies(copyInputs, { guaranteeScope: contractGuaranteeScope });
           return labeled.map((row, i) => {
             if (!copies[i]) return row;
-            const returned = { ...row, copy: copies[i] };
+            const returned = { ...row, ...optInTermiteRenewalFields(copyInputs[i]), copy: copies[i] };
             if (trenchingServiceIdentity(row) === 'termite_trenching') {
               delete returned.warrantyTier;
               delete returned.warrantyAdder;

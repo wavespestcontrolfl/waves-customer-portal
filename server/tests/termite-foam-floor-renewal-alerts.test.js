@@ -8,6 +8,7 @@ const { priceFoamDrill, priceRecurringFoam, priceTrenching } = require('../servi
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { termiticideReplayOverrides, applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
 const { resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
+const { preservedOneTimeAddOnRowsFromBreakdown } = require('../routes/estimate-public');
 const {
   isTermiteTreatmentEstimate,
   isWdoInspectionEstimate,
@@ -210,6 +211,18 @@ describe('Termite PR B dark gates: Spot Foam $225 floor & $249/yr opt-in renewal
     expect(bcCopyOn.terms).toContain("not included in today's total");
     expect(bcCopyOff.terms).not.toContain('$249/yr');
     expect(trenchCopyOn.terms).toContain('Optional annual retreatment-only warranty renewal available at $249/yr');
+
+    // Aligned one-time choice add-on rows (e.g. Pest one-time option + Bora-Care) preserve annualRenewalOffer
+    const preserved = preservedOneTimeAddOnRowsFromBreakdown({
+      items: [{
+        service: 'bora_care',
+        label: 'Bora-Care Wood Treatment Service',
+        amount: onBc.price,
+        annualRenewalOffer: onBc.annualRenewalOffer,
+      }],
+    });
+    expect(preserved).toHaveLength(1);
+    expect(preserved[0].annualRenewalOffer).toMatchObject({ optIn: true, includedInTotal: false, annualPrice: 249 });
   });
 
   test('trenching ignores untrusted client renewal options and suppresses renewal when warranty approval is required', () => {
