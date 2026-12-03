@@ -3,6 +3,7 @@
 const protocols = require('../config/protocols.json');
 const migration = require('../models/migrations/20261203033000_tech_field_judgment_kb_articles');
 const preserveMigration = require('../models/migrations/20261203033500_tech_field_judgment_kb_preserve_edits');
+const alignMigration = require('../models/migrations/20261203034000_tech_field_judgment_pest_rule_alignment');
 const { extractProtocolSnippet } = require('../services/intelligence-bar/tech-tools');
 const { technicianKnowledgeRow } = require('../services/knowledge/technician-categories');
 
@@ -219,13 +220,50 @@ describe('Tech field judgment rules — KB seed migration & protocols.json', () 
     expect(extractProtocolSnippet('Short protocol guidance', 'anything')).toBe('Short protocol guidance');
   });
 
+  test('alignment migration updates pest KB rules idempotently, preserves copy compliance, and leaves human edits intact', async () => {
+    expect(alignMigration._AUDIT_ACTION.length).toBeLessThanOrEqual(96);
+
+    const { trx, rows } = buildMockKnex([]);
+    await migration.up(trx);
+    await preserveMigration.up(trx);
+    await alignMigration.up(trx);
+
+    const pestRow = rows.find((r) => r.slug === alignMigration._SLUG);
+    expect(pestRow.content).toMatch(/after one 0\.06% treatment/);
+    expect(pestRow.content).toMatch(/Bee & Wasp Control Protocol/);
+    expect(pestRow.content).toMatch(/FDACS-registered beekeeper/);
+    expect(pestRow.content).not.toMatch(/bee removal and relocation specialist/i);
+    expect(pestRow.content).not.toMatch(ML_AMOUNT_RE);
+    expect(pestRow.content).not.toMatch(TECH_PRICE_LEAK_RE);
+    expect(pestRow.content).not.toMatch(TECH_BANNED_SAFETY_RE);
+    expect(pestRow.content).not.toMatch(FIXED_DRY_MIN_RE);
+    expect(pestRow.content).not.toMatch(PLACEHOLDER_TECH_RE);
+
+    const beeSnippet = extractProtocolSnippet(pestRow.content, 'honey bee wall colony');
+    expect(Array.from(beeSnippet).length).toBeLessThanOrEqual(2500);
+    expect(beeSnippet).toMatch(/FDACS-registered beekeeper/);
+    expect(beeSnippet).toMatch(/48 h\+ comb removal/);
+
+    // Second up() and down() are no-ops.
+    const snapshot = pestRow.content;
+    await alignMigration.up(trx);
+    await alignMigration.down(trx);
+    expect(pestRow.content).toBe(snapshot);
+
+    // Pre-existing human-edited row without old lines stays untouched.
+    const human = buildMockKnex([{ id: 'kb-h', slug: alignMigration._SLUG, content: 'Custom SOP' }]);
+    await alignMigration.up(human.trx);
+    expect(human.rows[0].content).toBe('Custom SOP');
+  });
+
   test('protocols.json carries recurring pest, termite, and mosquito field judgment rules', () => {
     const pestNotes = protocols.pest.notes.join('\n');
     expect(pestNotes).toMatch(/FlowZone/i);
     expect(pestNotes).toMatch(/B&G/i);
-    expect(pestNotes).toMatch(/4 applications per home per calendar year/i);
+    expect(pestNotes).toMatch(/after one 0\.06% treatment/i);
     expect(pestNotes).toMatch(/locked gate/i);
-    expect(pestNotes).toMatch(/bee removal and relocation specialist/i);
+    expect(pestNotes).toMatch(/FDACS-registered beekeeper/i);
+    expect(pestNotes).toMatch(/Bee & Wasp/i);
 
     const termiteNotes = protocols.termite.notes.join('\n');
     expect(termiteNotes).toMatch(/FDACS-13645/);
