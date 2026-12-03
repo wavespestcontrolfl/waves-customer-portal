@@ -823,21 +823,17 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   // Cross-signal ROOT CAUSE: connect water + coverage + mowing + stress into one
   // explanation instead of leaving the customer to reconcile separate cards.
   const rootCause = aftercareWaterAction ? null : buildRootCause({ effectiveWaterStatus, coverageWatch, overwatering, mowing, diagnosis, rainCard: !!(water && water.rainCard === true), weekPlan: water ? water.weekPlan : null });
-  // GATE_LAWN_EXPECTATIONS (P9): while live, snapshot.seasonalNote is the
+  // Lawn program v13 monthly line (P9, always on): snapshot.seasonalNote is the
   // month's lawn program v13 line, anchored on the same noon-UTC visit month
   // the dormancy guard uses (host-timezone safe, stable for a permanent token).
   // A null line (no honest line for this visit, including every visit whose
   // plan did not resolve v13) keeps the old season note. `seasonalNoteSource`
-  // marks the program line so the lead layout renders it and only it; gate off
-  // adds no key (byte-identical payload). The gate is read defensively: a
-  // partial feature-gates mock (or a missing export) means off, never a crash
-  // in a report build. Only recurring lawn plan visits (`programVisit`,
-  // resolved by the caller) get the line. `round` (1-9) is set by the caller only
-  // for a 'lawn_rounds_9' visit and picks the round's sentence; the month still
-  // drives the Jun-Sep nitrogen rule.
-  const programLine = typeof featureGates.lawnExpectationsLive === 'function' && featureGates.lawnExpectationsLive()
-    ? buildProgramLine({ month: assessMonth, round, applications, nitrogenApplied, programVisit, protocolVersion })
-    : null;
+  // marks the program line so the lead layout renders it and only it. Only
+  // recurring lawn plan visits (`programVisit`, resolved by the caller) get the
+  // line. `round` (1-9) is set by the caller only for a 'lawn_rounds_9' visit
+  // and picks the round's sentence; the month still drives the Jun-Sep
+  // nitrogen rule.
+  const programLine = buildProgramLine({ month: assessMonth, round, applications, nitrogenApplied, programVisit, protocolVersion });
   const seasonalNote = programLine || buildSeasonalNote(lawnAssessment, grassLabel);
   // GATE_LAWN_PROGRAM_DETAIL: undefined unless live beside a program line, so
   // the key serializes away and the gate-off payload is byte-identical.

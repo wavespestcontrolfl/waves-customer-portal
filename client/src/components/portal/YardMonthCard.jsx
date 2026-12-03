@@ -7,9 +7,9 @@ import { formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 // =========================================================================
 // "Your yard this month" — the Learn tab's Local Conditions card, rebuilt on
-// the SWFL yard pressure calendar (dark behind GATE_PORTAL_YARD_CALENDAR).
+// the SWFL yard pressure calendar.
 //
-//   useYardMonth()   — one GET /api/feed/yard. {available:false} (gate off),
+//   useYardMonth()   — one GET /api/feed/yard. {available:false},
 //                      any failure, or no answer within YARD_PROBE_TIMEOUT_MS
 //                      means "not live": the caller keeps rendering the
 //                      existing WeatherPestWidget untouched.

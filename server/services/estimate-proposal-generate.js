@@ -228,16 +228,12 @@ function num(value) {
 // reviews the per-row Tax switch before anything saves.
 const TAX_EXEMPT_FAMILIES = new Set(['lawn', 'tree_shrub']);
 
-// Standalone inspections are NOT taxable (canonical service_taxability
-// rows wdo_inspection / termite_inspection, FL §212.08(6)) — the termite
-// family fallback must not tax them (codex 1A-ii r3d).
-// Only the CANONICAL standalone-inspection keys are exempt (FL §212.08(6),
-// service_taxability seed rows) — a broad "inspection"-named match would
-// exempt keys the table treats as taxable (rodent_inspection,
-// pest_inspection → TaxCalculator's unmatched-commercial default is
-// TAXABLE), omitting sales tax from the document and invoice (codex
-// 1A-ii r11).
-const EXEMPT_INSPECTION_KEYS = new Set(['wdo_inspection', 'termite_inspection']);
+// Under FL Rule 12A-1.009, pest/WDO inspections on NONRESIDENTIAL commercial
+// buildings are taxable (exempt only at residential buildings / common areas,
+// which commercialTaxableDefault handles via category / residential overrides).
+// Keep the exempt set empty so commercial WDO / termite inspections follow the
+// canonical service_taxability table (taxable for nonresidential commercial).
+const EXEMPT_INSPECTION_KEYS = new Set([]);
 
 // service family → canonical service_taxability keys (recurring, one-time).
 // lawn/tree_shrub are DELIBERATELY absent: the service_taxability rows mark

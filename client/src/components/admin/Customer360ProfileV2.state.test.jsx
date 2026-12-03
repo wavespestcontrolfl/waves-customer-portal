@@ -335,8 +335,9 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
     const field = await screen.findByRole('textbox', { name: 'Text message' }, { timeout: 5000 });
     fireEvent.change(field, { target: { value: 'Service update' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeEnabled(), { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
-    expect(screen.getByText('Choose a sending number before sending this message.')).toBeInTheDocument();
+    expect(await screen.findByText('Choose a sending number before sending this message.', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/communications/sms'))).toHaveLength(0);
     const sender = screen.getByRole('combobox', { name: 'Send from' });
     const chosenLine = [...sender.options].find(option => option.value).value;

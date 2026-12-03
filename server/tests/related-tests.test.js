@@ -2,12 +2,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {
+  DEFAULT_VITEST_MAX_WORKERS,
+  parseNonNegativeInt,
+  parsePositiveInt,
   splitChangedFiles,
   extractSearchBasenames,
   findBasenameMatches,
   normalizeServerTests,
   normalizeClientTests,
+  selectLocalServerSuites,
   buildVitestRelatedArgs,
+  buildVitestRunArgs,
   checkWorktreeMatchesHead,
 } = require('../../scripts/run-related-tests');
 
@@ -65,10 +70,96 @@ describe('run-related-tests', () => {
       .toEqual(['src/pages/admin/CustomersPageV2.test.jsx']);
   });
 
-  test('buildVitestRelatedArgs includes --passWithNoTests and checkWorktreeMatchesHead enforces clean matching HEAD', () => {
-    expect(buildVitestRelatedArgs(['src/App.jsx'])).toEqual(['related', '--run', '--passWithNoTests', 'src/App.jsx']);
+  test('buildVitestRelatedArgs and buildVitestRunArgs cap workers and checkWorktreeMatchesHead enforces clean HEAD', () => {
+    expect(buildVitestRelatedArgs(['src/App.jsx'])).toEqual([
+      'related', '--run', '--passWithNoTests', `--maxWorkers=${DEFAULT_VITEST_MAX_WORKERS}`, 'src/App.jsx',
+    ]);
+    expect(buildVitestRunArgs(['src/App.test.jsx'], 3)).toEqual(['run', '--maxWorkers=3', 'src/App.test.jsx']);
+    expect(parseNonNegativeInt('0', 40)).toBe(0);
+    expect(parseNonNegativeInt('', 40)).toBe(40);
+    expect(parseNonNegativeInt('bad', 40)).toBe(40);
+    expect(parsePositiveInt('0', 2)).toBe(2);
+    expect(parsePositiveInt('4', 2)).toBe(4);
     expect(checkWorktreeMatchesHead('abc123', 'abc123', '')).toEqual({ ok: true, reason: '' });
     expect(checkWorktreeMatchesHead('abc123', 'def456', '').ok).toBe(false);
     expect(checkWorktreeMatchesHead('abc123', 'abc123', ' M server/a.js\n').ok).toBe(false);
+  });
+
+  test('selectLocalServerSuites keeps full set under cap and prioritizes changed + basename matches on fan-out', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rel-cap-'));
+    try {
+      const testsDir = path.join(tmp, 'server', 'tests');
+      fs.mkdirSync(testsDir, { recursive: true });
+      const files = [];
+      for (let i = 0; i < 6; i += 1) {
+        const rel = `server/tests/suite-${i}.test.js`;
+        fs.writeFileSync(path.join(tmp, rel), 'test("ok", () => {});');
+        files.push(path.join(tmp, rel));
+      }
+
+      // Under cap: returns every matched suite without truncating
+      const under = selectLocalServerSuites({
+        serverSide: ['server/services/core.js'],
+        byJest: files.slice(0, 3),
+        byGrep: [files[3]],
+        maxSuites: 5,
+        repoRoot: tmp,
+        hasDatabaseUrl: false,
+      });
+      expect(under.truncated).toBe(false);
+      expect(under.totalMatched).toBe(4);
+      expect(under.suites).toHaveLength(4);
+
+      // Over cap: runs directly changed test + basename match instead of full transitive blast
+      const over = selectLocalServerSuites({
+        serverSide: ['server/services/core.js', 'server/tests/suite-5.test.js'],
+        byJest: files,
+        byGrep: [files[2], files[4]],
+        maxSuites: 2,
+        repoRoot: tmp,
+        hasDatabaseUrl: false,
+      });
+      expect(over.truncated).toBe(true);
+      expect(over.totalMatched).toBe(6);
+      expect(over.suites).toEqual(['tests/suite-5.test.js', 'tests/suite-2.test.js']);
+
+      // Over cap with no changed/grep tests falls back to first maxSuites of transitive set
+      const fallback = selectLocalServerSuites({
+        serverSide: ['server/services/core.js'],
+        byJest: files,
+        byGrep: [],
+        maxSuites: 2,
+        repoRoot: tmp,
+        hasDatabaseUrl: false,
+      });
+      expect(fallback.truncated).toBe(true);
+      expect(fallback.suites).toEqual(['tests/suite-0.test.js', 'tests/suite-1.test.js']);
+
+      // Directly changed test files still run even if Jest discovery returns empty
+      const changedOnly = selectLocalServerSuites({
+        serverSide: ['server/tests/suite-5.test.js'],
+        byJest: [],
+        byGrep: [],
+        maxSuites: 2,
+        repoRoot: tmp,
+        hasDatabaseUrl: false,
+      });
+      expect(changedOnly.truncated).toBe(false);
+      expect(changedOnly.suites).toEqual(['tests/suite-5.test.js']);
+
+      // maxSuites=0 disables truncation
+      const unlimited = selectLocalServerSuites({
+        serverSide: ['server/services/core.js'],
+        byJest: files,
+        byGrep: [],
+        maxSuites: 0,
+        repoRoot: tmp,
+        hasDatabaseUrl: false,
+      });
+      expect(unlimited.truncated).toBe(false);
+      expect(unlimited.suites).toHaveLength(6);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

@@ -16,6 +16,7 @@ import {
   applyServerRodentBaitBracketsPricingConfig,
   applyServerRodentSetupFeePricingConfig,
   applyServerPalmPricingConfig,
+  applyServerBoraCarePricingConfig,
   applyServerTermiteAnnualPlanPricingConfig,
   oneTimePestNewRuleChoice,
   applyServerRodentWaveguardPricingConfig,
@@ -2176,7 +2177,13 @@ function PreSlabLargeAdvisory({ preslabSqft }) {
 }
 
 const applyConfigRowIfActive = (active, row, applyFn) => {
-  if (active && row?.ok) applyFn(row.data);
+  if (active && row?.ok) applyFn(row.data, row.effective, row.boraCareAtticV2);
+};
+
+const applyBoraCareRowIfActive = (active, row) => {
+  if (!active) return;
+  if (row?.ok) applyServerBoraCarePricingConfig(row.data, row.effective, row.boraCareAtticV2);
+  else applyServerBoraCarePricingConfig(null, null, false);
 };
 
 export default function EstimateToolViewV2({
@@ -4294,7 +4301,7 @@ export default function EstimateToolViewV2({
           // The same row carries the pest cage gate (GATE_CAGE_TWO_SIZES): only ever sets true here;
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
-          if (row?.boraCareAtticV2 === true) setBoraCareAtticV2Available(true);
+          setBoraCareAtticV2Available(row?.boraCareAtticV2 === true);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
@@ -4389,7 +4396,7 @@ export default function EstimateToolViewV2({
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
         const body = await r.json();
-        return { ok: true, data: body?.data ?? null, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true };
+        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true };
       } catch {
         return { ok: false, data: null };
       }
@@ -4403,6 +4410,7 @@ export default function EstimateToolViewV2({
       if (!active) return;
       // The palm minimum is independent of the rodent rows: a failed load keeps the $75 default.
       fetchRow("palm_pricing").then((palmRow) => applyConfigRowIfActive(active, palmRow, applyServerPalmPricingConfig));
+      fetchRow("onetime_boracare").then((bcRow) => applyBoraCareRowIfActive(active, bcRow));
       fetchRow("termite_annual_plan").then((annualRow) => applyConfigRowIfActive(active, annualRow, applyServerTermiteAnnualPlanPricingConfig));
       setExclusionWholeHomeAvailable(waveguardRow.wholeHome === true);
       setRoofReadAvailable(waveguardRow.roofRead === true);
@@ -5352,6 +5360,7 @@ export default function EstimateToolViewV2({
         boracareSqft: boracareSqftRaw,
         boracareSurfaceLinearFt,
         boracareSurfaceHeightFt,
+        boraCareAtticV2: !!boraCareAtticV2Available,
         ...(boraCareAtticV2Available ? {
           boracareTreatmentType: form.boracareTreatmentType || "curative",
           boracareAtticHeight: form.boracareAtticHeight || "standard",

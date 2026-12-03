@@ -231,19 +231,13 @@ describe('v13 program line follows the protocol version the visit\'s plan resolv
       waterContext: { rainfallInches7d: 0.9, irrigationInchesPerWeek: 0.7, effectiveInches7d: 1.6, targetInchesPerWeek: 1.25, irrigationAdvice: { status: 'balanced', rainKnown: true, profileMissing: false, recommendedInchesPerWeek: 1.25 } },
       trend: [{ date: '2026-10-14', overallScore: 68, turfDensity: 73, weedSuppression: 81, colorHealth: 77, stressDamage: 35, season: 'shoulder' }],
     };
-    const saved = process.env.GATE_LAWN_EXPECTATIONS;
-    process.env.GATE_LAWN_EXPECTATIONS = 'true';
-    try {
-      const snapshot = (protocolVersion) => withGate('true', () => buildLawnReportV2({ lawnAssessment: assessment, programVisit: true, ...(protocolVersion ? { protocolVersion } : {}) }).snapshot);
-      expect(snapshot(LAWN_V13_VERSION).seasonalNote).toBe(PROGRAM_LINES_V13[10].line);
-      expect(snapshot(LAWN_V13_VERSION).seasonalNoteSource).toBe('program');
-      // No recorded version or an older one: the old season note, unmarked.
-      for (const protocolVersion of [null, '2026.06']) {
-        expect(snapshot(protocolVersion).seasonalNote).toMatch(/transitional stretch/);
-        expect(snapshot(protocolVersion)).not.toHaveProperty('seasonalNoteSource');
-      }
-    } finally {
-      if (saved === undefined) delete process.env.GATE_LAWN_EXPECTATIONS; else process.env.GATE_LAWN_EXPECTATIONS = saved;
+    const snapshot = (protocolVersion) => withGate('true', () => buildLawnReportV2({ lawnAssessment: assessment, programVisit: true, ...(protocolVersion ? { protocolVersion } : {}) }).snapshot);
+    expect(snapshot(LAWN_V13_VERSION).seasonalNote).toBe(PROGRAM_LINES_V13[10].line);
+    expect(snapshot(LAWN_V13_VERSION).seasonalNoteSource).toBe('program');
+    // No recorded version or an older one: the old season note, unmarked.
+    for (const protocolVersion of [null, '2026.06']) {
+      expect(snapshot(protocolVersion).seasonalNote).toMatch(/transitional stretch/);
+      expect(snapshot(protocolVersion)).not.toHaveProperty('seasonalNoteSource');
     }
   });
 });

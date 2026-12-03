@@ -1494,6 +1494,7 @@ router.get('/service-search', async (req, res, next) => {
     const result = await serviceLibrary.getServices({
       search,
       isActive: 'true',
+      picker: true,
       limit: Math.min(Number(limit) || 10, 25),
     });
     // The title picker reads a name and the line under it (category, billing

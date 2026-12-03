@@ -123,10 +123,14 @@ function storedMistingRows(estimateData, options = {}) {
 const PRE_SLAB_ROWS = { services: new Set(['pre_slab_termiticide', 'pre_slab_termidor']), clientNames: new Set(['Pre-Slab']) };
 const TRENCHING_ROWS = { services: new Set(['trenching']), clientNames: new Set(['Trenching']) };
 const BORA_CARE_ROWS = { services: new Set(['bora_care']), clientNames: new Set(['Bora-Care', 'Bora-Care Wood Treatment Service']) };
+const FOAM_DRILL_ROWS = { services: new Set(['foam_drill']), clientNames: new Set(['Termite Foam Service']) };
+const FOAM_RECURRING_ROWS = { services: new Set(['foam_recurring']), clientNames: new Set(['Recurring Termite Foam Service', 'Recurring Foam', 'Recurring Foam Treatment (Quarterly)', 'Recurring Foam Treatment (Bimonthly)', 'Recurring Foam Treatment (Monthly)']) };
 const isLineRow = (row, line) => isRecord(row) && (line.services.has(row.service) || (!row.service && line.clientNames.has(row.name)));
 function termiticideRowsIn(container, line) {
   const nested = container.results && container.results.oneTime;
+  const recurring = [container.recurring && container.recurring.services, container.results && container.results.recurring && container.results.recurring.services];
   return [
+    ...recurring,
     container.oneTime && container.oneTime.items, container.oneTime && container.oneTime.specItems,
     nested && nested.items, nested && nested.specItems,
     container.specItems, container.quoteRequiredItems, container.lineItems,
@@ -142,6 +146,8 @@ function storedTermiticideRows(estimateData, options, line) {
 const storedPreSlabTermiticideRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, PRE_SLAB_ROWS);
 const storedTrenchingRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, TRENCHING_ROWS);
 const storedBoraCareRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, BORA_CARE_ROWS);
+const storedFoamDrillRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, FOAM_DRILL_ROWS);
+const storedFoamRecurringRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, FOAM_RECURRING_ROWS);
 
 // The stored rows of the rodent exclusion (whole-home terms replay, GATE_EXCLUSION_WHOLE_HOME), from the same
 // authoritative container and under every shape a row rides in, like the area add-on rows above.
@@ -275,5 +281,5 @@ function resolveEstimateLines(data, { pricingAuthority = null, collectors, setup
 const proposalIsAuthoritative = (data) => data?.proposal?.enabled === true;
 
 module.exports = {
-  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedStandaloneFireAntRows, storedPreSlabTermiticideRows, storedTrenchingRows, storedBoraCareRows, storedMistingRows, storedRodentExclusionRows, exclusionRowsIn,
+  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedStandaloneFireAntRows, storedPreSlabTermiticideRows, storedTrenchingRows, storedBoraCareRows, storedFoamDrillRows, storedFoamRecurringRows, storedMistingRows, storedRodentExclusionRows, exclusionRowsIn,
 };
