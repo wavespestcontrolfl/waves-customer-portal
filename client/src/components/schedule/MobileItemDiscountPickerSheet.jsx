@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from 'react';
 import { stackablePresets } from '../../lib/discountStack';
+import { rankDiscounts } from '../../lib/catalog-search';
 import { useStaffRole } from '../../hooks/useStaffRole';
 import { X, Tag, Gift, Star, DollarSign } from 'lucide-react';
 
@@ -79,18 +80,21 @@ export default function MobileItemDiscountPickerSheet({
     });
   };
 
-  const q = query.trim().toLowerCase();
   // One WaveGuard tier per checkout: a tier already on the sheet hides the
   // other tiers here (the mint endpoint refuses the combination regardless).
   const chosenRows = chosenDiscounts
     .map((c) => discounts.find((d) => String(d.id) === String(c.discount_id)) || c)
     .filter(Boolean);
-  const activeDiscounts = stackablePresets(
-    discounts
-      .filter((d) => d.is_active !== false)
-      .filter((d) => d.show_in_invoices !== false),
-    chosenRows,
-  ).filter((d) => !q || (d.name || '').toLowerCase().includes(q));
+  const activeDiscounts = rankDiscounts(
+    stackablePresets(
+      discounts
+        .filter((d) => d.is_active !== false)
+        .filter((d) => d.show_in_invoices !== false),
+      chosenRows,
+    ),
+    query,
+    formatAmount,
+  );
 
   const QuickRow = ({ icon, label, onClick, disabled }) => (
     <button

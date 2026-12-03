@@ -41,6 +41,7 @@ import { useVisitPrepPhotoState } from "../../hooks/useVisitPrepPhotoUrls";
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
+import { filterRankedProducts } from "../../lib/fast-complete-products";
 import {
   STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, parseApplicationAreas,
   termiteRecordFromVisit, trapSetupConflicts, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow,
@@ -19185,11 +19186,7 @@ export function CompletionPanel({
     setSubmitting(false);
   }
 
-  const filteredProducts = (products || []).filter((p) =>
-    `${p.name} ${p.display_name || ""}`
-      .toLowerCase()
-      .includes(productSearch.toLowerCase()),
-  );
+  const filteredProducts = filterRankedProducts(products, productSearch);
   function isProtocolActionSelected(action) {
     const noteText = action?.note || action?.label || action?.raw || "";
     // After an AI draft the notes are clean prose (no tagged lines), so check

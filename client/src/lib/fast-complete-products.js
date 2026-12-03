@@ -15,6 +15,14 @@
 import { formatMeasuredAmount } from "./mix-amount";
 import { TSP_PER_FL_OZ, submittedAmount } from "./measure-units";
 import { isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
+import {
+  cleanSearchInput,
+  joinHyphenApostropheText,
+  matchesAllTokensInText,
+  matchesWordStartInOrder,
+  normalizeSearchText,
+  tokenizeSearch,
+} from "@search-query";
 
 // A gel bait's usual weight reads in grams, the unit it is recorded in.
 const GRAMS_PER_UNIT = { g: 1, oz: 28.3495, lb: 453.592 };
@@ -279,24 +287,56 @@ export function stockHolds(product, amountUnit) {
   return stock === amount;
 }
 
-const lower = (value) => String(value || "").toLowerCase();
 export const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""));
 
-// Name prefix, then name, short name, active ingredient, category.
-function matchScore(product, q) {
-  const name = lower(product.name);
-  if (name.startsWith(q)) return 5;
-  if (name.includes(q)) return 4;
-  if (lower(product.display_name).includes(q)) return 3;
-  if (lower(product.active_ingredient).includes(q)) return 2;
-  return lower(product.category).includes(q) ? 1 : 0;
+function matchesTextTokens(raw, tokens) {
+  return matchesAllTokensInText(normalizeSearchText(raw), tokens)
+    || matchesAllTokensInText(joinHyphenApostropheText(raw), tokens);
 }
 
-/** Search results, best match first; ties alphabetical. `q` is lower-case. */
+// Name prefix, name word-starts in order, all words in name, then display_name,
+// active_ingredient, and category.
+function matchScore(product, queryNorm, queryJoined, tokens) {
+  const name = product?.name || "";
+  const nameNorm = normalizeSearchText(name);
+  const nameJoined = joinHyphenApostropheText(name);
+  const nameWords = nameNorm ? nameNorm.split(" ") : [];
+  const nameJoinedWords = nameJoined ? nameJoined.split(" ") : [];
+  if (nameNorm.startsWith(queryNorm) || nameJoined.startsWith(queryJoined)) return 6;
+  if (matchesWordStartInOrder(nameWords, tokens) || matchesWordStartInOrder(nameJoinedWords, tokens)) return 5;
+
+  const displayRaw = `${name} ${product?.display_name || ""}`;
+  const ingredientRaw = `${displayRaw} ${product?.active_ingredient || ""}`;
+  const tiers = [
+    [4, name],
+    [3, displayRaw],
+    [2, ingredientRaw],
+    [1, `${ingredientRaw} ${product?.category || ""}`],
+  ];
+  for (const [score, raw] of tiers) {
+    if (matchesTextTokens(raw, tokens)) return score;
+  }
+  return 0;
+}
+
+/** Search results, best match first; ties alphabetical. Multi-word token-AND. */
 export function rankProducts(products, q) {
-  return products
-    .map((product) => ({ product, score: matchScore(product, q) }))
+  const list = Array.isArray(products) ? products : [];
+  const cleaned = cleanSearchInput(q);
+  if (!cleaned) return [...list].sort(byName);
+  const queryNorm = normalizeSearchText(cleaned);
+  const queryJoined = joinHyphenApostropheText(cleaned);
+  const tokens = tokenizeSearch(cleaned);
+  if (!tokens.length) return [];
+  return list
+    .map((product) => ({ product, score: matchScore(product, queryNorm, queryJoined, tokens) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || byName(a.product, b.product))
     .map((entry) => entry.product);
+}
+
+/** Filters and ranks products when query is non-empty; preserves list order when blank. */
+export function filterRankedProducts(products, q) {
+  const list = Array.isArray(products) ? products : [];
+  return cleanSearchInput(q) ? rankProducts(list, q) : list;
 }

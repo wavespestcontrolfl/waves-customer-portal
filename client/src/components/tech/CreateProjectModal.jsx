@@ -1,6 +1,8 @@
 import { renderWithDidYouMean } from '../admin/DidYouMean';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { wdoFeeIsExplicitZero } from '@waves/report-redaction';
+import { cleanSearchInput } from '@search-query';
+import { ServicePickerSubtitle, TermiteInspectionHint } from '../schedule/ServiceSearchResults';
 import { useFieldPortalClass } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -850,8 +852,9 @@ export default function CreateProjectModal({
   // Debounced Service Library search for the report title. This mirrors the
   // appointment booking service picker so report names can match real services.
   useEffect(() => {
-    const q = serviceSearch.trim();
-    if (q.length < 2) { setServiceResults([]); setServiceLoading(false); return; }
+    let active = true;
+    const q = cleanSearchInput(serviceSearch);
+    if (q.length < 2) { setServiceResults([]); setServiceLoading(false); return undefined; }
     setServiceLoading(true);
     const t = setTimeout(async () => {
       try {
@@ -861,15 +864,16 @@ export default function CreateProjectModal({
         params.set('limit', '10');
         const r = await adminFetch(`/admin/projects/service-search?${params}`);
         const d = await r.json();
+        if (!active) return;
         const list = (d.services || []).slice(0, 10);
         setServiceResults(list);
       } catch {
-        setServiceResults([]);
+        if (active) setServiceResults([]);
       } finally {
-        setServiceLoading(false);
+        if (active) setServiceLoading(false);
       }
     }, 200);
-    return () => clearTimeout(t);
+    return () => { active = false; clearTimeout(t); };
   }, [serviceSearch]);
 
   const typeCfg = typesRegistry && projectType ? typesRegistry[projectType] : null;
@@ -2698,6 +2702,7 @@ export default function CreateProjectModal({
                         }}
                       >
                         <div style={{ fontSize: 13, fontWeight: wStrong }}>{s.name}</div>
+                        <ServicePickerSubtitle service={s} style={{ fontSize: 13, color: P.muted, marginTop: 2 }} />
                         <div style={{ fontSize: 11, color: P.muted }}>
                           {[s.category, s.billing_type, s.default_duration_minutes ? `${s.default_duration_minutes} min` : ''].filter(Boolean).join(' · ')}
                         </div>
@@ -2705,6 +2710,11 @@ export default function CreateProjectModal({
                     ))}
                   </div>
                 )}
+                <TermiteInspectionHint
+                  query={serviceSearch}
+                  loading={serviceLoading}
+                  style={{ borderColor: P.border, background: theme === 'light' ? P.card : P.bg, color: P.muted, fontSize: 13 }}
+                />
               </div>
 
               <div>

@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { rankDiscounts } from './catalog-search';
+import { rankProducts } from './fast-complete-products';
+import MobileServicePickerSheet from '../components/schedule/MobileServicePickerSheet';
+import MobileItemDiscountPickerSheet from '../components/schedule/MobileItemDiscountPickerSheet';
+import MobileServiceLibrary from '../components/admin/MobileServiceLibrary';
+import { ServicePickerSubtitle, TermiteInspectionHint } from '../components/schedule/ServiceSearchResults';
+
+vi.mock('../hooks/useStaffRole', () => ({
+  useStaffRole: () => 'admin',
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const SAMPLE_SERVICES = [
+  {
+    id: 'svc-bond',
+    service_key: 'termite_bond_10yr',
+    name: 'Termite Bond Service (10-Year Term)',
+    short_name: '10-Yr Bond',
+    category: 'termite',
+    description: 'Includes annual termite inspection and retreatment coverage.',
+    base_price: '299.00',
+    pricing_type: 'fixed',
+    sort_order: 1,
+    is_active: true,
+  },
+  {
+    id: 'svc-wdo',
+    service_key: 'wdo_inspection',
+    name: 'WDO Inspection',
+    short_name: 'WDO',
+    category: 'termite',
+    description: 'FDACS Form 13645 wood-destroying organism inspection report.',
+    base_price: '125.00',
+    pricing_type: 'fixed',
+    sort_order: 5,
+    is_active: true,
+  },
+  {
+    id: 'svc-lawn-bi',
+    service_key: 'lawn_care_bimonthly',
+    name: 'Bi-Monthly Lawn Care',
+    short_name: 'Lawn Bi-Mo',
+    category: 'lawn_care',
+    subcategory: 'Recurring Turf',
+    description: 'Regular fertilization and weed control.',
+    base_price: '99.00',
+    pricing_type: 'fixed',
+    sort_order: 2,
+    is_active: true,
+  },
+  {
+    id: 'svc-pest',
+    service_key: 'general_pest_bi_monthly',
+    name: 'Bi-Monthly Pest Control',
+    short_name: 'Pest Bi-Mo',
+    category: 'pest_control',
+    subcategory: 'Recurring Pest',
+    description: 'Exterior perimeter treatment for ants, spiders, and roaches.',
+    base_price: '89.00',
+    pricing_type: 'fixed',
+    sort_order: 3,
+    is_active: true,
+  },
+];
+
+describe('PR 1b catalog search helpers', () => {
+  it('ranks discounts with multi-word token-AND and title priority', () => {
+    const discounts = [
+      { id: 'd1', name: 'Annual Prepay', description: 'WaveGuard member 10% prepay', promo_code: 'PREPAY10', discount_type: 'percentage', amount: 10 },
+      { id: 'd2', name: 'WaveGuard Gold 15% Off', description: 'Member tier discount', promo_code: 'WGGOLD', discount_type: 'percentage', amount: 15 },
+      { id: 'd3', name: 'Senior Citizen 5%', description: 'General discount', discount_type: 'percentage', amount: 5 },
+    ];
+
+    expect(rankDiscounts(discounts, 'wave gold').map((d) => d.id)).toEqual(['d2']);
+    expect(rankDiscounts(discounts, 'wave\u200B member').map((d) => d.id)).toEqual(['d2', 'd1']);
+    expect(rankDiscounts(discounts, 'wggold').map((d) => d.id)).toEqual(['d2']);
+    expect(rankDiscounts(discounts, '').map((d) => d.id)).toEqual(['d1', 'd2', 'd3']);
+  });
+
+  it('ranks products with multi-word token-AND across name, display_name, ingredient, and category', () => {
+    const products = [
+      { id: 'p1', name: 'Arena 50 WDG', display_name: 'Arena WDG', active_ingredient: 'Clothianidin 50%', category: 'insecticide' },
+      { id: 'p2', name: 'Arena 0.25 Granules', display_name: 'Arena Granular', active_ingredient: 'Clothianidin 0.25%', category: 'insecticide' },
+      { id: 'p3', name: 'Termidor SC', display_name: 'Termidor', active_ingredient: 'Fipronil 9.1%', category: 'termiticide' },
+      { id: 'p4', name: 'Bifen I/T', display_name: 'Bifenthrin 7.9%', active_ingredient: 'Bifenthrin', category: 'insecticide' },
+    ];
+
+    expect(rankProducts(products, 'arena wdg').map((p) => p.id)).toEqual(['p1']);
+    expect(rankProducts(products, 'fipronil termiticide').map((p) => p.id)).toEqual(['p3']);
+    expect(rankProducts(products, 'bifen 7.9').map((p) => p.id)).toEqual(['p4']);
+    expect(rankProducts(products, 'arena').map((p) => p.id)).toEqual(['p2', 'p1']);
+  });
+});
+
+describe('MobileServicePickerSheet multi-word & WDO alias search', () => {
+  it('shows WDO Inspection with Paid Form 13645 subtitle + member hint and hides description-only bond noise', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ services: SAMPLE_SERVICES }) })),
+    );
+    render(<MobileServicePickerSheet desktopVisible onClose={() => {}} onSelect={() => {}} />);
+    await screen.findByText('WDO Inspection');
+
+    const input = screen.getByPlaceholderText('Search All Services');
+    fireEvent.change(input, { target: { value: 'termite insp' } });
+
+    expect(screen.getByText('WDO Inspection')).toBeInTheDocument();
+    expect(screen.getByText('Paid · Real Estate Form 13645')).toBeInTheDocument();
+    expect(screen.getByTestId('member-termite-inspection-hint')).toHaveTextContent(
+      /WaveGuard member free annual termite inspection/i,
+    );
+    expect(screen.queryByText('Termite Bond Service (10-Year Term)')).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'lawn bimonthly' } });
+    expect(screen.getByText('Bi-Monthly Lawn Care')).toBeInTheDocument();
+    expect(screen.queryByText('WDO Inspection')).not.toBeInTheDocument();
+  });
+});
+
+describe('MobileItemDiscountPickerSheet multi-word search', () => {
+  it('matches non-adjacent words in discount names', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ([
+          { id: 'disc-1', name: 'WaveGuard Gold 15% Off', discount_type: 'percentage', amount: 15, is_active: true, show_in_invoices: true },
+          { id: 'disc-2', name: 'New Neighbor $25 Off', discount_type: 'fixed_amount', amount: 25, is_active: true, show_in_invoices: true },
+        ]),
+      })),
+    );
+    render(<MobileItemDiscountPickerSheet desktopVisible onClose={() => {}} onSelect={() => {}} />);
+    await screen.findByText('WaveGuard Gold 15% Off');
+
+    fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'wave 15' } });
+    expect(screen.getByText('WaveGuard Gold 15% Off')).toBeInTheDocument();
+    expect(screen.queryByText('New Neighbor $25 Off')).not.toBeInTheDocument();
+  });
+});
+
+describe('MobileServiceLibrary multi-word search across views', () => {
+  it('matches multi-word queries and aliases in All Services and Categories', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ services: SAMPLE_SERVICES }) })),
+    );
+    render(<MobileServiceLibrary initialView="services" />);
+    await screen.findByText('WDO Inspection');
+
+    const input = screen.getByRole('searchbox', { name: 'Search All Services' });
+    fireEvent.change(input, { target: { value: 'termite letter' } });
+    expect(screen.getByText('WDO Inspection')).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: 'pest bimonthly' } });
+    expect(screen.getByText('Bi-Monthly Pest Control')).toBeInTheDocument();
+    expect(screen.queryByText('Bi-Monthly Lawn Care')).not.toBeInTheDocument();
+
+    cleanup();
+    render(<MobileServiceLibrary initialView="categories" />);
+    await screen.findByRole('heading', { name: 'Categories' });
+    await waitFor(() => expect(screen.getByText(/Recurring Turf|Lawn Care/i)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Categories' }), {
+      target: { value: 'recurring turf' },
+    });
+    expect(screen.getByText(/Lawn Care/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Pest Control/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('ServicePickerSubtitle and TermiteInspectionHint', () => {
+  it('renders Paid Form 13645 subtitle for WDO and WaveGuard member termite inspection note', () => {
+    render(
+      <div>
+        <ServicePickerSubtitle service={SAMPLE_SERVICES[1]} />
+        <ServicePickerSubtitle service={SAMPLE_SERVICES[0]} />
+        <TermiteInspectionHint query="termite insp" />
+      </div>,
+    );
+    expect(screen.getByText('Paid · Real Estate Form 13645')).toBeInTheDocument();
+    expect(screen.getByTestId('member-termite-inspection-hint')).toHaveTextContent(
+      /WaveGuard member free annual termite inspection/i,
+    );
+  });
+
+  it('hides the termite inspection hint while loading or on error', () => {
+    const { rerender } = render(<TermiteInspectionHint query="termite insp" loading />);
+    expect(screen.queryByTestId('member-termite-inspection-hint')).not.toBeInTheDocument();
+    rerender(<TermiteInspectionHint query="termite insp" error="unavailable" />);
+    expect(screen.queryByTestId('member-termite-inspection-hint')).not.toBeInTheDocument();
+  });
+});
