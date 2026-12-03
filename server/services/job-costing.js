@@ -61,7 +61,7 @@
  */
 
 const logger = require('./logger');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, etCalendarDayOf } = require('../utils/datetime-et');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
@@ -609,27 +609,210 @@ function invoiceServiceRevenue(invoice) {
   return Math.max(0, round2(subtotal - (Number(invoice.discount_amount) || 0) - feeNet));
 }
 
-// The newest non-void invoice written for this visit's service record: its service money (null = none). A
-// prepay invoice bills the whole term, not this visit (its share comes from loadPrepayVisitShare), so it is
-// skipped whether the invoice names the term (annual_prepay_term_id) or only the term names the invoice
-// (prepay_invoice_id, the legacy shape 20260808040000_backfill_self_referential_prepay_credits.js documents).
-async function loadLinkedInvoiceTotal(db, svc, record) {
-  if (!record?.id) return null;
+const CLIENT_VISIT_ID_PATTERNS = [
+  /^scheduled_price_topup_(.+)$/i,
+  /^discount_scheduled_price_(.+)$/i,
+  /^scheduled_(.+?)(?:_(?:primary|addon_.*))?$/i,
+];
+
+function extractClientScheduledVisitId(clientId) {
+  const raw = String(clientId || '').trim();
+  if (!raw) return null;
+  for (const re of CLIENT_VISIT_ID_PATTERNS) {
+    const m = raw.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
+function scheduledServiceKey(row) {
+  return row?.service_key_snapshot || row?.service_key || null;
+}
+
+function parseInvoiceLines(invoice) {
+  let items = invoice?.line_items;
+  if (typeof items === 'string') {
+    try { items = JSON.parse(items); } catch { items = []; }
+  }
+  return Array.isArray(items) ? items : [];
+}
+
+function usableServiceLines(items) {
+  return items.filter((li) => (
+    li && li.category !== 'deposit_credit'
+    && !INVOICE_NON_SERVICE_LINE_RE.test(`${li.description || ''} ${li.category || ''}`)
+  ));
+}
+
+function signedLineAmount(li) {
+  const qty = li.quantity != null ? Number(li.quantity) : 1;
+  const amt = li.amount != null ? Number(li.amount) : Number(li.unit_price) * qty;
+  return Number.isFinite(amt) ? amt : 0;
+}
+
+function lineOwnerBucketKey(li, index) {
+  if (li.scheduled_service_id) return `svc:${li.scheduled_service_id}`;
+  const cidVisit = extractClientScheduledVisitId(li.client_id);
+  if (cidVisit) return `svc:${cidVisit}`;
+  if (li.service_record_id) return `rec:${li.service_record_id}`;
+  return `line:${index}`;
+}
+
+function lineMatchesServiceRecordOrJob(line, svc, record) {
+  if (line.scheduled_service_id && line.scheduled_service_id === svc.id) return true;
+  if (record?.id && line.service_record_id && line.service_record_id === record.id) return true;
+  const cidVisit = extractClientScheduledVisitId(line.client_id);
+  return Boolean(svc.id && cidVisit && cidVisit === svc.id);
+}
+
+function lineHasConflictingVisitId(line, svc, record) {
+  if (line.scheduled_service_id && line.scheduled_service_id !== svc.id) return true;
+  if (line.service_record_id && (!record?.id || line.service_record_id !== record.id)) return true;
+  const cidVisit = extractClientScheduledVisitId(line.client_id);
+  return Boolean(cidVisit && cidVisit !== svc.id);
+}
+
+function lineMatchesServiceIdentity(line, svc) {
+  const svcKey = scheduledServiceKey(svc);
+  if (svcKey && line.service_key) return line.service_key === svcKey;
+  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const svcName = norm(svc.service_type);
+  if (!svcName) return false;
+  const lineText = norm(`${line.category || ''} ${line.description || ''}`);
+  return lineText === svcName || (svcName.length >= 6 && lineText.includes(svcName));
+}
+
+function allocateServiceLines(invoice, usable, matched) {
+  if (!matched.length) return null;
+  const matchedSet = new Set(matched);
+  const buckets = [];
+  const byKey = new Map();
+  usable.forEach((li, index) => {
+    const key = lineOwnerBucketKey(li, index);
+    let bucket = byKey.get(key);
+    if (!bucket) {
+      bucket = { index: buckets.length, net: 0, matched: false };
+      byKey.set(key, bucket);
+      buckets.push(bucket);
+    }
+    bucket.net += signedLineAmount(li);
+    if (matchedSet.has(li)) bucket.matched = true;
+  });
+  const weights = buckets.map((b) => Math.max(0, b.net));
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  if (!(totalWeight > 0)) return 0;
+  const totalCents = Math.max(0, Math.round(invoiceServiceRevenue(invoice) * 100));
+  const shares = weights.map((w, index) => {
+    const exact = (w * totalCents) / totalWeight;
+    const floor = Math.floor(exact);
+    return { index, floor, frac: exact - floor };
+  });
+  const remainder = totalCents - shares.reduce((sum, s) => sum + s.floor, 0);
+  const byFrac = [...shares].sort((a, b) => (b.frac - a.frac) || (a.index - b.index));
+  for (let i = 0; i < remainder && i < byFrac.length; i += 1) {
+    byFrac[i].floor += 1;
+  }
+  let cents = 0;
+  buckets.forEach((b, index) => {
+    if (b.matched) cents += shares[index].floor;
+  });
+  return round2(cents / 100);
+}
+
+function sumBundledInvoiceLines(invoice, svc, record, { allowIdentityFallback = false, sameDayVisits = null } = {}) {
+  const usable = usableServiceLines(parseInvoiceLines(invoice));
+  if (!usable.length) return null;
+  let matched = usable.filter((li) => lineMatchesServiceRecordOrJob(li, svc, record));
+  if (!matched.length && allowIdentityFallback) {
+    const candidates = Array.isArray(sameDayVisits) && sameDayVisits.length ? sameDayVisits : [svc];
+    matched = usable.filter((li) => {
+      if (lineHasConflictingVisitId(li, svc, record) || !lineMatchesServiceIdentity(li, svc)) return false;
+      const matchingVisits = candidates.filter((v) => lineMatchesServiceIdentity(li, v));
+      return matchingVisits.length === 1;
+    });
+  }
+  return allocateServiceLines(invoice, usable, matched);
+}
+
+function safeInvoiceDateDay(value) {
+  if (!value) return null;
+  try { return etCalendarDayOf(value); } catch { return visitDateString(value); }
+}
+
+async function loadSameDayVisits(db, svc, svcDate) {
+  if (!svc?.customer_id || !svcDate) return null;
   try {
-    const termInvoiceIds = (await db('annual_prepay_terms')
-      .where({ customer_id: svc.customer_id })
-      .whereNotNull('prepay_invoice_id')
-      .select('prepay_invoice_id'))
-      .map((term) => term.prepay_invoice_id)
-      .filter(Boolean);
-    const invoice = await db('invoices')
-      .where({ service_record_id: record.id })
-      .whereNotIn('status', INVOICE_NO_REVENUE_STATUSES)
-      .whereNull('annual_prepay_term_id')
-      .whereNotIn('id', termInvoiceIds)
-      .orderBy('created_at', 'desc')
-      .first('line_items', 'subtotal', 'discount_amount');
-    return invoice ? invoiceServiceRevenue(invoice) : null;
+    const rows = await db('scheduled_services')
+      .where({ customer_id: svc.customer_id, scheduled_date: svcDate })
+      .whereNotIn('status', ['cancelled', 'no_show'])
+      .select('id', 'service_key_snapshot', 'service_type');
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return null;
+  }
+}
+
+async function loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds) {
+  if (!svc?.customer_id) return null;
+  const rows = await db('invoices')
+    .where({ customer_id: svc.customer_id })
+    .whereNotIn('status', INVOICE_NO_REVENUE_STATUSES)
+    .whereNull('annual_prepay_term_id')
+    .whereNotIn('id', termInvoiceIds)
+    .orderBy('created_at', 'desc')
+    .select('id', 'service_record_id', 'service_date', 'line_items', 'subtotal', 'discount_amount');
+  for (const inv of rows) {
+    const direct = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: false });
+    if (direct != null) return direct;
+  }
+  const svcDate = visitDateString(svc.scheduled_date);
+  let sameDayVisits;
+  for (const inv of rows) {
+    const invDate = safeInvoiceDateDay(inv.service_date);
+    if (!svcDate || !invDate || invDate !== svcDate || inv.service_record_id != null) continue;
+    if (sameDayVisits === undefined) sameDayVisits = await loadSameDayVisits(db, svc, svcDate);
+    if (sameDayVisits === null) return null;
+    const fallback = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: true, sameDayVisits });
+    if (fallback != null) return fallback;
+  }
+  return null;
+}
+
+function linkedInvoiceOwnerRevenue(invoice, svc, record) {
+  const usable = usableServiceLines(parseInvoiceLines(invoice));
+  if (usable.some((li) => lineHasConflictingVisitId(li, svc, record))) {
+    const ownerLines = usable.filter((li) => !lineHasConflictingVisitId(li, svc, record));
+    if (!ownerLines.length) return 0;
+    return allocateServiceLines(invoice, usable, ownerLines) ?? 0;
+  }
+  return invoiceServiceRevenue(invoice);
+}
+
+// The newest non-void invoice written for this visit's service record, else a bundled
+// same-day customer invoice line matching this visit (null = none). A prepay invoice bills
+// the whole term, not this visit (its share comes from loadPrepayVisitShare), so it is skipped.
+async function loadLinkedInvoiceTotal(db, svc, record) {
+  if (!record?.id && !svc?.customer_id) return null;
+  try {
+    const termInvoiceIds = svc?.customer_id
+      ? (await db('annual_prepay_terms')
+        .where({ customer_id: svc.customer_id })
+        .whereNotNull('prepay_invoice_id')
+        .select('prepay_invoice_id'))
+        .map((term) => term.prepay_invoice_id)
+        .filter(Boolean)
+      : [];
+    if (record?.id) {
+      const invoice = await db('invoices')
+        .where({ service_record_id: record.id })
+        .whereNotIn('status', INVOICE_NO_REVENUE_STATUSES)
+        .whereNull('annual_prepay_term_id')
+        .whereNotIn('id', termInvoiceIds)
+        .orderBy('created_at', 'desc')
+        .first('line_items', 'subtotal', 'discount_amount');
+      if (invoice) return linkedInvoiceOwnerRevenue(invoice, svc, record);
+    }
+    return await loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds);
   } catch (err) {
     logger.debug(`[job-costing] linked invoice error: ${err.message}`);
     return null;
@@ -844,8 +1027,71 @@ function applyStandardLabor(measured, {
   return guarded != null ? priced(guarded, guarded > 0) : measured;
 }
 
-// `structuredNotes` is the visit's service record notes as the caller already loaded them (object or JSON text): no second read.
-async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
+const COUNT_UNIT_RE = /^(?:traps?|stations?|blocks?|units?|pieces?)$/i;
+
+function resolveRodentUsageServiceType({ serviceKey, serviceType } = {}) {
+  const token = `${serviceKey || ''} ${serviceType || ''}`.trim();
+  if (!token) return null;
+  if (/rodent.*(?:bait|station|monitor)|^rodent_bait/i.test(token)) return 'Rodent Bait';
+  if (/rodent.*trapping|^rodent_trapping$/i.test(token) && !/follow[-_ ]?up|additional|check/i.test(token)) {
+    return 'Rodent Trapping';
+  }
+  return null;
+}
+
+function normalizeDefaultUsageUnit(usageUnit, inventoryUnit) {
+  const base = baseQuantityUnit(usageUnit);
+  if (String(inventoryUnit || '').trim().toLowerCase() === 'each' && COUNT_UNIT_RE.test(String(base || '').trim())) {
+    return 'each';
+  }
+  return base;
+}
+
+async function calcDefaultRodentUsageCost(db, options = {}) {
+  const usageServiceType = resolveRodentUsageServiceType(options);
+  if (!usageServiceType) return { total: 0, breakdown: [] };
+  try {
+    const rows = await db('service_product_usage as spu')
+      .join('products_catalog as pc', 'pc.id', 'spu.product_id')
+      .where('spu.service_type', usageServiceType)
+      .select('spu.product_id', 'spu.usage_amount', 'spu.usage_unit', 'pc.name', 'pc.inventory_unit', 'pc.unit_size_oz', 'pc.cost_per_unit', 'pc.best_price');
+    let total = 0;
+    const breakdown = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const amount = Number(row.usage_amount) || 0;
+      if (!(amount > 0) || !row.product_id) continue;
+      const inventoryUnit = row.inventory_unit || row.usage_unit;
+      const amountUnit = normalizeDefaultUsageUnit(row.usage_unit, inventoryUnit);
+      const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit);
+      const { unitCost, costUsed } = calculateInventoryCost({
+        product: row,
+        deductedAmount,
+        inventoryUnit,
+        amount,
+        amountUnit,
+      });
+      if (costUsed != null) {
+        const line = round2(costUsed);
+        total += line;
+        breakdown.push({
+          product_id: row.product_id,
+          product_name: row.name,
+          qty: amount,
+          unit: row.usage_unit,
+          unit_cost: unitCost,
+          line,
+          source: 'service_product_usage_default',
+        });
+      }
+    }
+    return { total: round2(total), breakdown };
+  } catch (err) {
+    logger.debug(`[job-costing] default rodent usage cost error: ${err.message}`);
+    return { total: 0, breakdown: [] };
+  }
+}
+
+async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
   let total = 0;
   const breakdown = [];
   const costedInventoryProductIds = new Set();
@@ -929,7 +1175,30 @@ async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
   } catch (err) {
     logger.debug(`[job-costing] products cost error: ${err.message}`);
   }
-  return { productsCost: round2(total), breakdown };
+  return { total, breakdown };
+}
+
+async function loadVisitProductsCost(db, svc, record) {
+  const rodentOpts = svc.status === 'completed'
+    ? { serviceType: svc.service_type, serviceKey: scheduledServiceKey(svc) }
+    : {};
+  if (!record?.id && !rodentOpts.serviceType && !rodentOpts.serviceKey) {
+    return { productsCost: 0, breakdown: [] };
+  }
+  return calcProductsCost(db, record?.id || null, record?.structured_notes, rodentOpts);
+}
+
+// `structuredNotes` is the visit's service record notes as the caller already loaded them (object or JSON text): no second read.
+async function calcProductsCost(db, serviceRecordId, structuredNotes = null, options = {}) {
+  const recorded = serviceRecordId
+    ? await calcRecordedProductsCost(db, serviceRecordId, structuredNotes)
+    : { total: 0, breakdown: [] };
+  if (recorded.total > 0) return { productsCost: round2(recorded.total), breakdown: recorded.breakdown };
+  const fallback = await calcDefaultRodentUsageCost(db, options);
+  return {
+    productsCost: fallback.total,
+    breakdown: fallback.total > 0 ? [...recorded.breakdown, ...fallback.breakdown] : recorded.breakdown,
+  };
 }
 
 async function calcExpenses(db, scheduledServiceId) {
@@ -1162,9 +1431,7 @@ async function calculateJobCost(scheduledServiceId, db, {
     untrustedLifecycleSpan,
     explicitLaborMinutes,
   });
-  const { productsCost, breakdown } = record?.id
-    ? await calcProductsCost(db, record.id, record.structured_notes)
-    : { productsCost: 0, breakdown: [] };
+  const { productsCost, breakdown } = await loadVisitProductsCost(db, svc, record);
   const expensesCost = await calcExpenses(db, scheduledServiceId);
   // A versioned combined-closeout marker freezes one drive-cost owner for the
   // physical stop. The owner carries exactly one configured stop cost and all
@@ -1451,4 +1718,7 @@ module.exports = {
   DEFAULT_DRIVE_MINUTES_PER_STOP,
   DEFAULT_DRIVE_MILES_PER_STOP,
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },
+  _internals: {
+    loadLinkedInvoiceTotal,
+  },
 };

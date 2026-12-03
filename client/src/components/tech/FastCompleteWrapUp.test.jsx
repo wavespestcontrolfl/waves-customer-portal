@@ -484,3 +484,41 @@ describe('spot & flag for office', () => {
     expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
   });
 });
+
+describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
+  const TRAPPING_SVC = {
+    id: 'svc-trap-1',
+    customerId: 'cust-9',
+    customerName: 'Jane Doe',
+    address: '101 Main St',
+    serviceKey: 'rodent_trapping',
+    serviceType: 'Rodent Trapping Service',
+  };
+
+  test('renders non-blocking Quote Exclusion link for admins on Visit-1 trapping without price text', async () => {
+    setRole('admin');
+    await show({ service: TRAPPING_SVC });
+    expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Quote Exclusion' });
+    expect(link.getAttribute('href')).toBe('/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-9');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.getAttribute('href')).not.toContain('Jane');
+    expect(link.getAttribute('href')).not.toContain('Main');
+    expect(document.body.textContent).not.toMatch(/\$/);
+  });
+
+  test('shows field reminder without admin link for non-admin techs', async () => {
+    setRole('technician');
+    await show({ service: TRAPPING_SVC });
+    expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Quote Exclusion' })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\$/);
+  });
+
+  test('hides same-day exclusion prompt for follow-up trap checks or combined trapping+exclusion jobs', async () => {
+    setRole('admin');
+    await show({ service: { ...TRAPPING_SVC, serviceKey: 'rodent_trap_check_additional', serviceType: 'Rodent Trap Check - Additional' } });
+    expect(screen.queryByRole('region', { name: 'Same-day exclusion prompt' })).toBeNull();
+  });
+});

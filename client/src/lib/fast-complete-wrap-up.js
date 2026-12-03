@@ -132,3 +132,26 @@ export function customTimeProblem({ willReview, reviewTiming, reviewCustomAt }) 
 // other timing is read again only while the scheduler's state is unknown, so a submit never
 // silently accepts an ask that may never send.
 export const previewRecheckWanted = ({ willReview, reviewTiming, schedulerStateKnown }) => willReview && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown);
+
+export function isVisit1RodentTrapping(service) {
+  if (!service || typeof service !== 'object') return false;
+  const serviceKey = String(service.serviceKey || service.service_key || '').trim();
+  const serviceType = String(service.serviceType || service.service_type || '').trim();
+  const label = `${serviceKey} ${serviceType}`.trim();
+  if (!/rodent[_ ]*trapping/i.test(label)) return false;
+  if (/exclusion/i.test(label)) return false;
+  if (service.followupIncluded === true || service.followup_included === true) return false;
+  if (Number(service.visitNumber ?? service.visit_number ?? 1) > 1) return false;
+  if (/follow[-_ ]?up|additional|trap\s*check/i.test(label)) return false;
+  return true;
+}
+
+export function exclusionQuoteHref(service) {
+  const params = new URLSearchParams({
+    tab: 'new',
+    serviceInterest: 'rodent_exclusion',
+  });
+  const customerId = service?.customerId || service?.customer_id;
+  if (customerId) params.set('customerId', String(customerId));
+  return `/admin/pipeline?${params.toString()}`;
+}
