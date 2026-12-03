@@ -99,7 +99,7 @@ Use for: "find messages about rescheduling", "who texted us about lawn care?", "
       type: 'object',
       properties: {
         offset: { type: 'integer', minimum: 0, description: 'Continue from next_offset' },
-        search: { type: 'string', description: 'Search in message body text' },
+        search: { type: 'string', description: 'Full-text search in message body (word stems, phrases in quotes, -exclusions)' },
         customer_name: { type: 'string' },
         phone: { type: 'string' },
         customer_id: { type: 'string', format: 'uuid' },
@@ -137,7 +137,7 @@ customer_id and customer_name only find calls linked to that customer. A caller 
         has_recording: { type: 'boolean', description: 'Only calls with recordings' },
         has_transcript: { type: 'boolean', description: 'Only calls with transcripts' },
         customer_name: { type: 'string' },
-        search: { type: 'string', description: 'Words in the transcript (case-insensitive), at least 3 characters. Finds calls not linked to any customer.' },
+        search: { type: 'string', description: 'Full-text search in the transcript (word stems, phrases in quotes, -exclusions), at least 3 characters. Finds calls not linked to any customer.' },
         phone: { type: 'string', description: 'Caller or called number; matches the last 10 digits of from or to' },
         days_back: { type: 'number', description: 'Default 7' },
         limit: { type: 'number' },
@@ -1021,6 +1021,80 @@ async function customerTextStatus(input) {
   return require('../customer-text-status').getCustomerTextStatus(customer);
 }
 
+const FTS_TSQ = "websearch_to_tsquery('english', ?)";
+const FTS_HEADLINE_OPTS = 'StartSel="", StopSel="", MaxWords=45, MinWords=15, MaxFragments=2, FragmentDelimiter= … ';
+const MAX_COMMS_SEARCH_CHARS = 200;
+const ALLOWED_FTS_TARGETS = Object.freeze({
+  sms_body: { table: 'sms_log', column: 'sms_log.message_body' },
+  call_transcript: { table: 'call_log', column: 'call_log.transcription' },
+});
+
+async function runCommsTextSearch({ buildBaseQuery, targetKey, searchTerm, limit, offset }) {
+  const target = ALLOWED_FTS_TARGETS[targetKey];
+  if (!target) throw new Error(`Unsupported comms search target: ${targetKey}`);
+  const { table, column } = target;
+
+  const ftsRows = await buildBaseQuery()
+    .whereNotNull(column)
+    .whereRaw(`to_tsvector('english', ${column}) @@ ${FTS_TSQ}`, [searchTerm])
+    .select(db.raw(`ts_headline('english', ${column}, ${FTS_TSQ}, '${FTS_HEADLINE_OPTS}') as match_snippet`, [searchTerm]))
+    .orderByRaw(`ts_rank(to_tsvector('english', ${column}), ${FTS_TSQ}) DESC`, [searchTerm])
+    .orderBy(`${table}.created_at`, 'desc')
+    .orderBy(`${table}.id`, 'desc')
+    .limit(limit + 1)
+    .offset(offset);
+
+  if (ftsRows.length > 0) {
+    return { fetched: ftsRows, searchMode: 'full_text' };
+  }
+
+  // Only fall back to substring matching when full-text matched zero rows
+  // across the whole scope (e.g. stopword-only or punctuation queries). If
+  // offset moved past the last FTS page, stay in full_text mode.
+  if (offset > 0) {
+    const anyFts = await buildBaseQuery()
+      .clearSelect()
+      .whereNotNull(column)
+      .whereRaw(`to_tsvector('english', ${column}) @@ ${FTS_TSQ}`, [searchTerm])
+      .select(db.raw('1'))
+      .limit(1);
+    if (anyFts.length > 0) {
+      return { fetched: [], searchMode: 'full_text' };
+    }
+  }
+
+  const { escapeLikePattern } = require('../customer-list-search');
+  const subRows = await buildBaseQuery()
+    .whereRaw(`${column} ILIKE ? ESCAPE '\\'`, [`%${escapeLikePattern(searchTerm)}%`])
+    .orderBy(`${table}.created_at`, 'desc')
+    .orderBy(`${table}.id`, 'desc')
+    .limit(limit + 1)
+    .offset(offset);
+
+  return { fetched: subRows, searchMode: subRows.length > 0 ? 'substring' : 'full_text' };
+}
+
+function applySmsSearchFilters(query, { customerId, digits, atPhone, direction, messageType, customerName, requestedPhone }) {
+  let q = query;
+  if (customerId) q = q.where(scope => {
+    scope.where('sms_log.customer_id', customerId);
+    // Linked history stays with its account after a number change. Only
+    // unlinked history needs the current saved phone as ownership evidence.
+    if (digits.length === 10) scope.orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').where(atPhone));
+  });
+  if (direction) q = q.where('sms_log.direction', direction);
+  if (messageType) q = q.where('sms_log.message_type', messageType);
+  if (customerName) {
+    q = q.where(function () {
+      this.whereILike('customers.first_name', `%${customerName}%`)
+        .orWhereILike('customers.last_name', `%${customerName}%`)
+        .orWhereRaw("TRIM(customers.first_name || ' ' || COALESCE(customers.last_name, '')) ILIKE ?", [`%${customerName}%`]);
+    });
+  }
+  if (requestedPhone) q = q.where(atPhone);
+  return q;
+}
+
 async function searchMessages(input) {
   const { search, customer_name, phone: requestedPhone, direction, message_type, days_back = 7, limit: rawLimit } = input;
   let phone = requestedPhone;
@@ -1035,52 +1109,55 @@ async function searchMessages(input) {
   const limit = Math.min(rawLimit || 20, 100);
   const offset = Math.max(0, Math.trunc(input.offset || 0));
   const since = new Date(Date.now() - days_back * 86400000).toISOString();
-
-  // Unresolved review-ask reservations excluded BEFORE the limit (Codex
-  // #4331 P2): a still in-flight placeholder must not surface here as a
-  // real sent message — a resolved row still shows.
-  let query = excludeRecruitingSmsLog(excludeUnresolvedSendReservations(db('sms_log'), 'sms_log', { keepNeverSent: true }))
-    .where('sms_log.created_at', '>=', since)
-    .leftJoin('customers', 'sms_log.customer_id', 'customers.id')
-    .select(
-      'sms_log.*',
-      'customers.first_name', 'customers.last_name', 'customers.waveguard_tier',
-    )
-    .orderBy('sms_log.created_at', 'desc').orderBy('sms_log.id', 'desc');
+  const searchTerm = typeof search === 'string' ? search.trim().slice(0, MAX_COMMS_SEARCH_CHARS) : '';
 
   const digits = String(phone || '').replace(/\D/g, '').slice(-10);
   const atPhone = scope => scope.whereRaw("RIGHT(REPLACE(sms_log.from_phone, '+', ''), 10) = ?", [digits])
     .orWhereRaw("RIGHT(REPLACE(sms_log.to_phone, '+', ''), 10) = ?", [digits]);
-  if (search) query = query.whereILike('sms_log.message_body', `%${search}%`);
-  if (input.customer_id) query = query.where(scope => {
-    scope.where('sms_log.customer_id', input.customer_id);
-    // Linked history stays with its account after a number change. Only
-    // unlinked history needs the current saved phone as ownership evidence.
-    if (digits.length === 10) scope.orWhere(unlinked => unlinked.whereNull('sms_log.customer_id').where(atPhone));
-  });
-  if (direction) query = query.where('sms_log.direction', direction);
-  if (message_type) query = query.where('sms_log.message_type', message_type);
 
-  if (customer_name) {
-    query = query.where(function () {
-      this.whereILike('customers.first_name', `%${customer_name}%`)
-        .orWhereILike('customers.last_name', `%${customer_name}%`)
-        .orWhereRaw("TRIM(customers.first_name || ' ' || COALESCE(customers.last_name, '')) ILIKE ?", [`%${customer_name}%`]);
-    });
+  // Unresolved review-ask reservations excluded BEFORE the limit (Codex
+  // #4331 P2): a still in-flight placeholder must not surface here as a
+  // real sent message — a resolved row still shows.
+  const buildBaseQuery = () => applySmsSearchFilters(
+    excludeRecruitingSmsLog(excludeUnresolvedSendReservations(db('sms_log'), 'sms_log', { keepNeverSent: true }))
+      .where('sms_log.created_at', '>=', since)
+      .leftJoin('customers', 'sms_log.customer_id', 'customers.id')
+      .select(
+        'sms_log.*',
+        'customers.first_name', 'customers.last_name', 'customers.waveguard_tier',
+      ),
+    { customerId: input.customer_id, digits, atPhone, direction, messageType: message_type, customerName: customer_name, requestedPhone },
+  );
+
+  let fetched;
+  let searchMode = null;
+  if (searchTerm) {
+    ({ fetched, searchMode } = await runCommsTextSearch({
+      buildBaseQuery,
+      targetKey: 'sms_body',
+      searchTerm,
+      limit,
+      offset,
+    }));
+  } else {
+    fetched = await buildBaseQuery()
+      .orderBy('sms_log.created_at', 'desc')
+      .orderBy('sms_log.id', 'desc')
+      .limit(limit + 1)
+      .offset(offset);
   }
-  if (requestedPhone) query = query.where(atPhone);
-
-  const fetched = await query.limit(limit + 1).offset(offset);
   const messages = fetched.slice(0, limit);
 
   return {
     has_more: fetched.length > limit,
     next_offset: fetched.length > limit ? offset + limit : null,
     coverage: { days_back: input.call_id ? null : days_back, offset, limit },
+    ...(searchMode ? { search_mode: searchMode } : {}),
     messages: messages.filter(m => !isAdminPhone(m.from_phone) && !isAdminPhone(m.to_phone)).map(m => ({
       id: m.id,
       direction: m.direction,
       body: m.message_body,
+      ...(searchTerm && m.match_snippet ? { match_snippet: m.match_snippet } : {}),
       type: m.message_type,
       customer: m.first_name ? `${m.first_name} ${m.last_name}` : null,
       phone: m.direction === 'inbound' ? m.from_phone : m.to_phone,
@@ -1212,56 +1289,88 @@ function callStructuredFacts(c) {
   };
 }
 
+function applyCallLogFilters(query, { direction, customerId, hasRecording, hasTranscript, customerName, phoneDigits }) {
+  let q = query;
+  if (direction && direction !== 'all') q = q.where('call_log.direction', direction);
+  if (customerId) q = q.where('call_log.customer_id', customerId);
+  if (hasRecording) q = q.whereNotNull('call_log.recording_url').where('call_log.recording_url', '!=', '');
+  if (hasTranscript) q = q.whereNotNull('call_log.transcription');
+  if (customerName) {
+    q = q.where(function () {
+      this.whereILike('customers.first_name', `%${customerName}%`)
+        .orWhereILike('customers.last_name', `%${customerName}%`)
+        .orWhereRaw("TRIM(customers.first_name || ' ' || COALESCE(customers.last_name, '')) ILIKE ?", [`%${customerName}%`]);
+    });
+  }
+  if (phoneDigits) {
+    q = q.where(function () {
+      this.whereRaw("RIGHT(REGEXP_REPLACE(call_log.from_phone, '[^0-9]', '', 'g'), 10) = ?", [phoneDigits])
+        .orWhereRaw("RIGHT(REGEXP_REPLACE(call_log.to_phone, '[^0-9]', '', 'g'), 10) = ?", [phoneDigits]);
+    });
+  }
+  return q;
+}
+
 async function getCallLog(input) {
   const { direction, has_recording, has_transcript, customer_name, days_back = 7, limit: rawLimit } = input;
+  let searchTerm = null;
+  if (input.search !== undefined) {
+    searchTerm = String(input.search || '').trim().slice(0, MAX_COMMS_SEARCH_CHARS);
+    if (searchTerm.length < 3) return { error: 'search needs at least 3 characters.' };
+  }
+  let phoneDigits = null;
+  if (input.phone !== undefined) {
+    phoneDigits = String(input.phone || '').replace(/\D/g, '').slice(-10);
+    if (phoneDigits.length !== 10) return { error: 'phone needs a 10-digit number.' };
+  }
+
   const limit = Math.min(rawLimit || 20, 50);
   const offset = Math.max(0, Math.trunc(input.offset || 0));
   const since = new Date(Date.now() - days_back * 86400000).toISOString();
 
-  let query = db('call_log')
-    .modify(qb => input.call_id ? qb.where('call_log.id', input.call_id) : qb.where('call_log.created_at', '>=', since))
-    .modify((qb) => require('../voice-agent/relay-protocol').whereNotSandboxCall(qb, 'call_log.source')) // bake-off calls are not customer calls
-    .leftJoin('customers', 'call_log.customer_id', 'customers.id')
-    .select(
-      'call_log.*',
-      'customers.first_name', 'customers.last_name', 'customers.waveguard_tier',
-    )
-    .orderBy('call_log.created_at', 'desc').orderBy('call_log.id', 'desc');
+  const buildBaseQuery = () => applyCallLogFilters(
+    db('call_log')
+      .modify(qb => input.call_id ? qb.where('call_log.id', input.call_id) : qb.where('call_log.created_at', '>=', since))
+      .modify((qb) => require('../voice-agent/relay-protocol').whereNotSandboxCall(qb, 'call_log.source')) // bake-off calls are not customer calls
+      .leftJoin('customers', 'call_log.customer_id', 'customers.id')
+      .select(
+        'call_log.*',
+        'customers.first_name', 'customers.last_name', 'customers.waveguard_tier',
+      ),
+    {
+      direction,
+      customerId: input.customer_id,
+      hasRecording: has_recording,
+      hasTranscript: has_transcript,
+      customerName: customer_name,
+      phoneDigits,
+    },
+  );
 
-  if (direction && direction !== 'all') query = query.where('call_log.direction', direction);
-  if (input.customer_id) query = query.where('call_log.customer_id', input.customer_id);
-  if (has_recording) query = query.whereNotNull('call_log.recording_url').where('call_log.recording_url', '!=', '');
-  if (has_transcript) query = query.whereNotNull('call_log.transcription');
-  if (customer_name) {
-    query = query.where(function () {
-      this.whereILike('customers.first_name', `%${customer_name}%`)
-        .orWhereILike('customers.last_name', `%${customer_name}%`)
-        .orWhereRaw("TRIM(customers.first_name || ' ' || COALESCE(customers.last_name, '')) ILIKE ?", [`%${customer_name}%`]);
-    });
+  let fetched;
+  let searchMode = null;
+  if (searchTerm) {
+    ({ fetched, searchMode } = await runCommsTextSearch({
+      buildBaseQuery,
+      targetKey: 'call_transcript',
+      searchTerm,
+      limit,
+      offset,
+    }));
+  } else {
+    fetched = await buildBaseQuery()
+      .orderBy('call_log.created_at', 'desc')
+      .orderBy('call_log.id', 'desc')
+      .limit(limit + 1)
+      .offset(offset);
   }
-
-  if (input.search !== undefined) {
-    const search = String(input.search || '').trim();
-    if (search.length < 3) return { error: 'search needs at least 3 characters.' };
-    const { escapeLikePattern } = require('../customer-list-search');
-    query = query.whereRaw("call_log.transcription ILIKE ? ESCAPE '\\'", [`%${escapeLikePattern(search)}%`]);
-  }
-  if (input.phone !== undefined) {
-    const digits = String(input.phone || '').replace(/\D/g, '').slice(-10);
-    if (digits.length !== 10) return { error: 'phone needs a 10-digit number.' };
-    query = query.where(function () {
-      this.whereRaw("RIGHT(REGEXP_REPLACE(call_log.from_phone, '[^0-9]', '', 'g'), 10) = ?", [digits])
-        .orWhereRaw("RIGHT(REGEXP_REPLACE(call_log.to_phone, '[^0-9]', '', 'g'), 10) = ?", [digits]);
-    });
-  }
-
-  const fetched = await query.limit(limit + 1).offset(offset);
   const calls = fetched.slice(0, limit).filter(c => !isAdminPhone(c.from_phone) || !isAdminPhone(c.to_phone));
 
   return {
     has_more: fetched.length > limit,
     next_offset: fetched.length > limit ? offset + limit : null,
     coverage: { days_back: input.call_id ? null : days_back, offset, limit },
+    ...(searchMode ? { search_mode: searchMode } : {}),
     calls: calls.map(c => ({
       id: c.id,
       direction: c.direction,
@@ -1275,7 +1384,7 @@ async function getCallLog(input) {
       has_transcript: !!(c.transcription),
       ...callStructuredFacts(c),
       transcript_excerpt: c.transcription ? c.transcription.substring(0, 200) : null,
-      ...(input.search && c.transcription ? { match_excerpt: searchExcerpt(c.transcription, input.search) } : {}),
+      ...(searchTerm && c.transcription ? { match_excerpt: c.match_snippet || searchExcerpt(c.transcription, searchTerm) } : {}),
       ...(input.call_id ? {
         transcript: c.transcription ? c.transcription.slice(Math.max(0, input.transcript_offset || 0), Math.max(0, input.transcript_offset || 0) + 12000) : null,
         transcript_next_offset: c.transcription?.length > Math.max(0, input.transcript_offset || 0) + 12000 ? Math.max(0, input.transcript_offset || 0) + 12000 : null,
