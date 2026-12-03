@@ -19,6 +19,12 @@ jest.mock('../services/llm/call', () => {
       : actual.dispatchWithFallback(policy, payload, options)),
   };
 });
+const ORIG_OPENAI_KEY = process.env.OPENAI_API_KEY;
+beforeEach(() => { delete process.env.OPENAI_API_KEY; });
+afterAll(() => {
+  if (ORIG_OPENAI_KEY === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = ORIG_OPENAI_KEY;
+});
 const mockFetchLabelFacts = jest.fn();
 jest.mock('../services/sms-label-facts', () => ({
   ...jest.requireActual('../services/sms-label-facts'),

@@ -617,8 +617,9 @@ export function customerPropertyCountLabel(propertyCount) {
   return `${n} properties`;
 }
 
-export function defaultBookingPropertyId(properties = []) {
-  const primary = properties.find((p) => p && p.is_primary) || properties[0];
+export function defaultBookingPropertyId(properties = [], preferredId = null) {
+  const preferred = preferredId ? properties.find((p) => p && String(p.id) === String(preferredId)) : null;
+  const primary = preferred || properties.find((p) => p && p.is_primary) || properties[0];
   return primary ? String(primary.id) : '';
 }
 
@@ -1781,7 +1782,7 @@ function defaultAppointmentClockET() {
   }
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, onClose, onCreated, onChange }) {
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, onClose, onCreated, onChange }) {
   const closeBlockedRef = useRef(false);
   const requestClose = useCallback(() => {
     if (closeBlockedRef.current) return;
@@ -2197,7 +2198,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           // before this list arrived was scored at the primary, and the
           // default here may be a complete SECONDARY.
           resetAddressDerivedState();
-          setSelectedPropertyId(defaultBookingPropertyId(complete));
+          const preferredProp = defaultPropertyId && String(selectedCustomer?.id) === String(defaultCustomer?.id) ? defaultPropertyId : null;
+          setSelectedPropertyId(defaultBookingPropertyId(complete, preferredProp));
           setBookingPropertyState('ready');
         } else {
           setBookingPropertyState('hidden');

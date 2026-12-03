@@ -194,10 +194,10 @@ Rewrite the reply now. State ONLY facts present in the context above. For anythi
 }
 
 module.exports = {
-  // DEEP (fable-5): the verify loop is the safety net behind a mini drafting
-  // model, so it gets the deepest reasoner. Callers go through
-  // services/llm/deep.js (thinking-strip + refusal fallback to FLAGSHIP).
-  VERIFIER_MODEL: MODELS.DEEP,
+  // Cross-family verifier (Path 1 rebalance): OpenAI verifies Claude drafts,
+  // with Claude DEEP as automatic fallback via TEXT_POLICIES.smsVerifier.
+  VERIFIER_POLICY: MODELS.TEXT_POLICIES.smsVerifier,
+  VERIFIER_MODEL: MODELS.TEXT_POLICIES.smsVerifier.primary.model,
   buildVerifierSystemPrompt,
   buildVerifierUserPrompt,
   parseVerifierResponse,

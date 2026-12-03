@@ -19,6 +19,17 @@ jest.mock('../services/llm/call', () => {
 });
 const { generateGroundedDraft } = require('../services/sms-shadow-drafter');
 
+const ORIG_OPENAI_KEY = process.env.OPENAI_API_KEY;
+beforeEach(() => { delete process.env.OPENAI_API_KEY; });
+afterAll(() => {
+  if (ORIG_OPENAI_KEY === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = ORIG_OPENAI_KEY;
+});
+
+function messageText(content) {
+  return Array.isArray(content) ? content.map((b) => b.text || '').join('') : String(content || '');
+}
+
 function makeClient(scripted) {
   const queue = [...scripted];
   const calls = [];
@@ -429,7 +440,7 @@ describe('generateGroundedDraft — the verifier receives the draft\'s offered_t
       schedulingIntent: true, city: 'Venice',
     });
     const verifierCall = client.calls[1];
-    const userContent = verifierCall.messages[0].content;
+    const userContent = messageText(verifierCall.messages[0].content);
     expect(userContent).toContain('DECLARED OFFERS');
     expect(userContent).toContain('- Tuesday, September 29: 9:00 AM - 11:00 AM');
 
@@ -443,7 +454,7 @@ describe('generateGroundedDraft — the verifier receives the draft\'s offered_t
     });
     // OPEN TIMES was still in play (the slot was fetched), so the verifier is
     // told the draft declares NO offers — an undeclared one is then a violation.
-    expect(client2.calls[1].messages[0].content).toContain('(none — the drafter declares that this draft offers NO new appointment times)');
+    expect(messageText(client2.calls[1].messages[0].content)).toContain('(none — the drafter declares that this draft offers NO new appointment times)');
   });
 });
 
@@ -895,5 +906,70 @@ describe('generateGroundedDraft — a live ETA that expired during generation is
   test('status-only copy carries no minutes to age: an expired fix does not withhold it', async () => {
     const r = await run('Your tech is on the way.', Date.now() - 1000);
     expect(r.converged).toBe(true);
+  });
+});
+
+describe('generateGroundedDraft — cross-family smsVerifier (OpenAI primary, Claude DEEP fallback)', () => {
+  test('uses OpenAI primary when OPENAI_API_KEY is set, records verifierModels, and falls back to Anthropic on unparseable/error', async () => {
+    const MODELS = require('../config/models');
+    const prevFetch = global.fetch;
+    process.env.OPENAI_API_KEY = 'test-openai-verifier';
+    try {
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_v1', model: MODELS.OPENAI_SMS_VERIFIER, status: 'completed', output_text: '{"supported":true,"violations":[]}' }),
+      });
+      const client = makeClient([
+        { reply: 'Hello Dana! I will confirm your exact time and get right back to you.', intended_actions: [], missing_info: null },
+      ]);
+      const r = await generateGroundedDraft(ARGS(client));
+      expect(r.converged).toBe(true);
+      expect(r.passes).toBe(1);
+      expect(client.calls).toHaveLength(1); // Anthropic drafted; OpenAI verified
+      expect(r.verifierModels).toEqual([MODELS.OPENAI_SMS_VERIFIER]);
+
+      // OpenAI response reporting a substituted served model records servedModel (not requested model).
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_v_sub', model: 'gpt-substituted-alias', status: 'completed', output_text: '{"supported":true,"violations":[]}' }),
+      });
+      const rSub = await generateGroundedDraft(ARGS(makeClient([
+        { reply: 'Hello Dana! I will confirm your exact time and get right back to you.', intended_actions: [], missing_info: null },
+      ])));
+      expect(rSub.verifierModels).toEqual(['gpt-substituted-alias']);
+
+      // OpenAI verifier returns 503 → automatic Claude DEEP fallback with effort:'medium'.
+      // Provider-omitted model records null (never credits the requested model); explicit model is recorded.
+      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 503 });
+      const client2 = makeClient([
+        { reply: 'Hello Dana! I will confirm your exact time and get right back to you.', intended_actions: [], missing_info: null },
+        { supported: true, violations: [] },
+      ]);
+      const r2 = await generateGroundedDraft(ARGS(client2));
+      expect(r2.converged).toBe(true);
+      expect(client2.calls).toHaveLength(2);
+      expect(client2.calls[1].model).toBe(MODELS.DEEP);
+      expect(client2.calls[1].output_config).toEqual({ effort: 'medium' });
+      expect(r2.verifierModels).toEqual([null]);
+
+      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 503 });
+      const client3Calls = [];
+      const client3 = {
+        messages: {
+          create: (args) => {
+            client3Calls.push(args);
+            const payload = client3Calls.length === 1
+              ? { reply: 'Hello Dana! I will confirm your exact time and get right back to you.', intended_actions: [], missing_info: null }
+              : { supported: true, violations: [] };
+            return Promise.resolve({ model: args.model, content: [{ text: JSON.stringify(payload) }] });
+          },
+        },
+      };
+      const r3 = await generateGroundedDraft(ARGS(client3));
+      expect(r3.verifierModels).toEqual([MODELS.DEEP]);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      global.fetch = prevFetch;
+    }
   });
 });

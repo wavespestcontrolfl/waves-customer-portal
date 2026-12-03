@@ -10,8 +10,15 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockCreate = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockCreate } })));
-const mockLedger = jest.fn((provider, model, fn) => fn());
-jest.mock('../services/llm-dispatch-metrics', () => ({ ledgerCall: (...args) => mockLedger(...args) }));
+const mockRecordCall = jest.fn(() => 'call-1');
+const mockFailCall = jest.fn();
+jest.mock('../services/llm-dispatch-metrics', () => ({
+  recordCall: (...args) => mockRecordCall(...args),
+  failCall: (...args) => mockFailCall(...args),
+  recordDispatch: jest.fn(),
+  recordedPolicyLabel: jest.fn((p) => p?.name || null),
+  extractUsage: jest.fn(() => null),
+}));
 
 const db = require('../models/db');
 const MODELS = require('../config/models');
@@ -385,23 +392,144 @@ describe('daily cap', () => {
     await agent.runAlertClearAgent({ now: NOW, deps });
     expect(deps.judge).toHaveBeenCalledTimes(40);
   });
+
+  test('fallback reserves a second daily budget slot and skips Anthropic when budget runs out', async () => {
+    const prevFetch = global.fetch;
+    const prevOpenAI = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    try {
+      // Only 1 slot remaining: OpenAI unusable reply consumes it → Anthropic fallback is skipped.
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '1';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_1', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      const deps1 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: deps1 });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(deps1.reserve).toHaveBeenCalledTimes(1);
+      expect(saved(deps1)[0]).toMatchObject({ source: 'ai', rule: 'ai_error', model: MODELS.OPENAI_ALERT_CLEAR });
+
+      // Anthropic-only failure attributes ai_error to Anthropic ALERT_CLEAR, not OpenAI.
+      jest.clearAllMocks();
+      delete process.env.OPENAI_API_KEY;
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '5';
+      mockCreate.mockRejectedValueOnce(new Error('Anthropic 503'));
+      const depsAnth = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: depsAnth });
+      expect(saved(depsAnth)[0]).toMatchObject({ source: 'ai', rule: 'ai_error', model: MODELS.ALERT_CLEAR });
+      process.env.OPENAI_API_KEY = 'test-openai-key';
+
+      // 2 slots remaining: OpenAI unusable reply → 2nd durable reservation written before Anthropic runs.
+      jest.clearAllMocks();
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '2';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_2', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      mockCreate.mockResolvedValueOnce({
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }],
+      });
+      const deps2 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: deps2 });
+      expect(deps2.reserve).toHaveBeenCalledTimes(2);
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(saved(deps2).at(-1)).toMatchObject({ source: 'ai', outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
+
+      // OpenAI-only (no ANTHROPIC_API_KEY): malformed OpenAI reply never burns a 2nd reservation slot.
+      jest.clearAllMocks();
+      delete process.env.ANTHROPIC_API_KEY;
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '5';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_3', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      const deps3 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: deps3 });
+      expect(deps3.reserve).toHaveBeenCalledTimes(1);
+      expect(mockCreate).not.toHaveBeenCalled();
+
+      // Slow fallback reservation that exhausts the 45s budget releases the unused 2nd reservation and skips Anthropic.
+      jest.clearAllMocks();
+      process.env.ANTHROPIC_API_KEY = 'test-key';
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '5';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_4', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      const baseNow = Date.now();
+      let clock = baseNow;
+      const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        const deps4 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+        let reserveCount = 0;
+        const origReserve = deps4.reserve;
+        deps4.reserve = jest.fn(async (row) => {
+          reserveCount += 1;
+          const id = await origReserve(row);
+          if (reserveCount === 2) clock += 50000; // simulate slow DB insert exhausting 45s shared budget
+          return id;
+        });
+        await agent.runAlertClearAgent({ now: NOW, deps: deps4 });
+        expect(deps4.reserve).toHaveBeenCalledTimes(2);
+        expect(deps4.release).toHaveBeenCalledTimes(1);
+        expect(mockCreate).not.toHaveBeenCalled();
+        expect(saved(deps4)[0]).toMatchObject({ source: 'ai', rule: 'ai_error', model: MODELS.OPENAI_ALERT_CLEAR });
+      } finally {
+        nowSpy.mockRestore();
+      }
+    } finally {
+      if (prevOpenAI === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevOpenAI;
+      global.fetch = prevFetch;
+    }
+  });
 });
 
 describe('the model call', () => {
-  test('goes through ledgerCall with the lane id and the registry model, and reads text past a thinking block', async () => {
+  const OLD_OPENAI = process.env.OPENAI_API_KEY;
+  beforeEach(() => { delete process.env.OPENAI_API_KEY; });
+  afterAll(() => { if (OLD_OPENAI === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = OLD_OPENAI; });
+
+  test('dispatches through alertClear with OpenAI primary when OPENAI_API_KEY is set, and falls back to Anthropic ALERT_CLEAR past thinking blocks', async () => {
+    const prevFetch = global.fetch;
+    process.env.OPENAI_API_KEY = 'test-openai-key';
     process.env.ANTHROPIC_API_KEY = 'test-key';
-    mockCreate.mockResolvedValue({
-      stop_reason: 'end_turn',
-      content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }],
-    });
-    const out = await agent.callModel('ALERT');
-    expect(out).toMatchObject({ outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
-    expect(mockLedger).toHaveBeenCalledWith('anthropic', MODELS.ALERT_CLEAR, expect.any(Function), { laneId: 'alert_clear_agent' });
-    expect(mockCreate.mock.calls[0][0]).toMatchObject({
-      model: MODELS.ALERT_CLEAR,
-      system: agent.SYSTEM_PROMPT,
-    });
-    expect(mockCreate.mock.calls[0][0].max_tokens).toBeGreaterThanOrEqual(1024);
+    try {
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_ac_1', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }),
+      });
+      const primaryOut = await agent.callModel('ALERT');
+      expect(primaryOut).toMatchObject({ outcome: 'still_owed', model: MODELS.OPENAI_ALERT_CLEAR });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockRecordCall).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'openai', requestedModel: MODELS.OPENAI_ALERT_CLEAR, laneId: 'alert_clear_agent', ok: true,
+      }));
+
+      // OpenAI miss → automatic fallback to Anthropic ALERT_CLEAR (reads past thinking block).
+      jest.clearAllMocks();
+      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 503 });
+      mockCreate.mockResolvedValueOnce({
+        stop_reason: 'end_turn',
+        content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }],
+      });
+      const fallbackOut = await agent.callModel('ALERT');
+      expect(fallbackOut).toMatchObject({ outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
+      expect(mockRecordCall).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'anthropic', requestedModel: MODELS.ALERT_CLEAR, laneId: 'alert_clear_agent', ok: true,
+      }));
+      expect(mockCreate.mock.calls[0][0]).toMatchObject({
+        model: MODELS.ALERT_CLEAR,
+        system: agent.SYSTEM_PROMPT,
+      });
+      expect(mockCreate.mock.calls[0][0].max_tokens).toBeGreaterThanOrEqual(1024);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      global.fetch = prevFetch;
+    }
   });
 
   test.each([
@@ -416,6 +544,7 @@ describe('the model call', () => {
   });
 
   test('no key: nothing is called and the sweep writes no row for it', async () => {
+    delete process.env.OPENAI_API_KEY;
     delete process.env.ANTHROPIC_API_KEY;
     const deps = makeDeps({ judge: agent.callModel });
     await agent.runAlertClearAgent({ now: NOW, deps });

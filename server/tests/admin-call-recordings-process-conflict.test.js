@@ -388,7 +388,7 @@ describe('claim ceiling is derived from the provider budgets', () => {
   // timeoutMs is the shared wall-clock ceiling across both provider legs
   // (llm/call.js).
   test.each([
-    ['../services/call-recording-processor', 'messages.create(', /timeout: PROVIDER_FETCH_TIMEOUTS_MS/],
+    ['../services/call-recording-processor', 'MODELS.TEXT_POLICIES.leadSynopsis', /timeoutMs: PROVIDER_FETCH_TIMEOUTS_MS/],
     ['../services/csr/csr-coach', 'dispatchWithFallback(', /timeoutMs: CSR_SCORE_TIMEOUT_MS/],
     ['../services/contact-dictation', 'dispatchWithFallback(', /timeoutMs: DECODER_TIMEOUT_MS/],
   ])('%s bounds every provider call', (modulePath, callMarker, expectedTimeout) => {

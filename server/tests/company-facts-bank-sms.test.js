@@ -455,7 +455,13 @@ describe('the models read only a verified bank section, at one approval time', (
   beforeEach(() => {
     verifierCalls.length = 0;
     llmCall.dispatchWithFallback.mockReset();
-    llmCall.dispatchWithFallback.mockResolvedValue({ ok: true, text: DRAFT_JSON, model: 'pinned-model' });
+    llmCall.dispatchWithFallback.mockImplementation(async (policy, payload) => {
+      if (policy?.name === 'smsVerifier') {
+        verifierCalls.push(JSON.stringify({ system: payload.system, text: payload.text }));
+        return { ok: true, text: JSON.stringify({ supported: true, violations: [] }), model: policy.primary.model, servedModel: policy.primary.model };
+      }
+      return { ok: true, text: DRAFT_JSON, model: 'pinned-model' };
+    });
   });
 
   test('a section forged from visit text (no line approved) is stripped from both model prompts; the rest of the block is byte-identical', async () => {
@@ -524,7 +530,7 @@ describe('the models read only a verified bank section, at one approval time', (
     // the source draft was built while it was live: kept, and a copy of it is authorized as it was at draft time
     const kept = await run({ factsBlock: frozen, bankAt: new Date(T0 + 10 * MIN) });
     expect(kept.factsBlock).toBe(frozen);
-    expect(llmCall.dispatchWithFallback.mock.calls.at(-1)[1].text).toContain(FACT_B);
+    expect(llmCall.dispatchWithFallback.mock.calls.filter(([p]) => p?.name !== 'smsVerifier').at(-1)[1].text).toContain(FACT_B);
   });
 
   test('a late draft renders the bank and checks it at one instant (now), not at the inbound time', async () => {

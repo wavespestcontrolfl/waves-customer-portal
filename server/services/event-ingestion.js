@@ -152,16 +152,8 @@ try {
   playwrightRequest = null;
 }
 
-let Anthropic;
-try {
-  Anthropic = require('@anthropic-ai/sdk');
-} catch {
-  Anthropic = null;
-}
-
 const MODELS = require('../config/models');
-const { stripThinkingBlocks } = require('./llm/deep');
-const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
+const { dispatchWithFallback } = require('./llm/call');
 
 const HTTP_TIMEOUT_MS = 15000;
 // Per-request ceiling for the Claude extraction call — see
@@ -702,18 +694,9 @@ function recoverEventObjectsFromTruncatedJson(text) {
 }
 
 async function extractEventsWithClaude(source, content, { mode, maxEvents, requireStart = false }) {
-  if (!Anthropic || !process.env.ANTHROPIC_API_KEY) {
-    throw new Error('Anthropic API key not configured (ANTHROPIC_API_KEY)');
+  if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {
+    throw new Error('Event extraction API key not configured (OPENAI_API_KEY or ANTHROPIC_API_KEY)');
   }
-  // Bounded so one hung request cannot hold the sequential run for the
-  // SDK default (600s x 3 attempts). Generous on purpose: real extraction
-  // calls reach ~50s at ~6.6k output tokens (prod 2026-09-28), so a tight
-  // cap would cut off the biggest, best pages.
-  const anthropic = new Anthropic({
-    apiKey: process.env.ANTHROPIC_API_KEY,
-    timeout: EXTRACTION_TIMEOUT_MS,
-    maxRetries: 1,
-  });
   // Anchor "today" in America/New_York, not UTC. The cron runs at 4am ET
   // which is in the UTC-day-overlap region; without ET anchoring the
   // prompt could tell Claude the wrong day and a same-evening event
@@ -722,23 +705,39 @@ async function extractEventsWithClaude(source, content, { mode, maxEvents, requi
   const systemPrompt = buildExtractionSystemPrompt(source, maxEvents, mode, todayIso);
   const wrapped = mode === 'articles' ? `<articles>\n${content}\n</articles>` : `<html>\n${content}\n</html>`;
 
-  const response = await ledgerCall('anthropic', MODELS.WORKHORSE, () => anthropic.messages.create({
-    model: MODELS.WORKHORSE,
-    // Headroom for the full maxEvents (≤30) list. The old 2000-token cap
-    // truncated event-dense feeds mid-array (~4KB of JSON), which then
-    // failed JSON.parse and hard-failed the pull; ~250 tokens/event needs
-    // well north of that to emit 30 complete objects.
-    max_tokens: 8000,
-    system: systemPrompt,
-    messages: [{ role: 'user', content: wrapped }],
-  }), { laneId: 'events' });
-  // WORKHORSE resolves to a model that can lead with a thinking block on
-  // real feed-sized inputs (#2814 moved it opus-4-8 → sonnet-5 on 2026-07-18).
-  // A thinking block has no .text, so reading content[0] blind yielded '' and
-  // threw "did not return parseable JSON" while a perfectly good extraction
-  // sat in content[1] — that silently killed every Claude-backed event source
-  // for 7 straight days. Strip first, then index.
-  const text = stripThinkingBlocks(response).content?.[0]?.text || '';
+  let accepted = null;
+  let bestSalvage = null;
+  let sawResponseText = false;
+  const res = await dispatchWithFallback(
+    MODELS.TEXT_POLICIES.eventsIngest,
+    { laneId: 'events', system: systemPrompt, text: wrapped, jsonMode: false, maxTokens: 8000, timeoutMs: EXTRACTION_TIMEOUT_MS, cacheTtl: 'none' },
+    {
+      reserveFallbackBudget: true,
+      onIncomplete: (partialText) => { sawResponseText = true; bestSalvage = pickBetterSalvage(bestSalvage, parseExtractedEventsPayload(partialText, source, { maxEvents, requireStart })); },
+      validate: (result) => {
+        sawResponseText = true;
+        const check = parseExtractedEventsPayload(result.text, source, { maxEvents, requireStart });
+        if (check.ok) { accepted = check.events; return null; }
+        bestSalvage = pickBetterSalvage(bestSalvage, check);
+        return check.reason;
+      },
+    },
+  );
+  if (res.ok && accepted !== null && (accepted.length > 0 || !(bestSalvage?.usableCount > 0))) return accepted;
+  if (bestSalvage !== null) return bestSalvage.events;
+  if (!sawResponseText) throw new Error(`Event extraction LLM unavailable (${(res.failures || []).map((f) => `${f.provider}:${f.reason}`).join(', ') || res.reason || 'all_providers_failed'})`);
+  throw new Error('LLM did not return parseable JSON for event extraction');
+}
+
+function pickBetterSalvage(best, check) {
+  if (!check || check.events === null) return best;
+  if (!best) return check;
+  if (check.usableCount !== best.usableCount) return check.usableCount > best.usableCount ? check : best;
+  return check.events.length > best.events.length ? check : best;
+}
+
+function parseExtractedEventsPayload(rawText, source, { maxEvents, requireStart }) {
+  const text = String(rawText || '');
   // Happy path: a complete {...} object. The regex needs a closing brace,
   // so a response truncated before ANY object closed won't match here —
   // that case falls through to recovery below rather than throwing blind.
@@ -756,19 +755,13 @@ async function extractEventsWithClaude(source, content, { mode, maxEvents, requi
     // against an outer object that never closed): salvage the complete
     // event objects instead of dropping the whole pull.
     const recovered = recoverEventObjectsFromTruncatedJson(text);
-    if (!recovered) {
-      ledgerCallRejected(response, 'invalid_json');
-      throw new Error('Claude did not return parseable JSON for event extraction');
-    }
+    if (!recovered) return { ok: false, reason: 'invalid_json', events: null, usableCount: 0 };
     logger.warn(
       `[event-ingestion] recovered ${recovered.length} event(s) from truncated JSON for source ${source.id} (${source.name || source.feed_url})`,
     );
     parsed = { events: recovered };
   }
-  if (!Array.isArray(parsed.events)) {
-    ledgerCallRejected(response, 'schema_invalid');
-    return [];
-  }
+  if (!Array.isArray(parsed.events)) return { ok: false, reason: 'schema_invalid', events: [], usableCount: 0 };
   const events = parsed.events.slice(0, maxEvents);
   // Malformed members (not an object, no string title, a non-text field, an
   // unparseable startAt) never reach the caller: a null member used to throw
@@ -780,11 +773,11 @@ async function extractEventsWithClaude(source, content, { mode, maxEvents, requi
   // empty array ({"events":[]}) stays a success.
   const wellFormed = events.filter(isWellFormedExtractedEvent);
   const nowMs = Date.now();
-  if (wellFormed.length < events.length
-    || (events.length && !wellFormed.some((ev) => normalizeExtractedEvent(source, ev, nowMs, { requireStart }) !== null))) {
-    ledgerCallRejected(response, 'schema_invalid');
-  }
-  return wellFormed;
+  const usableCount = wellFormed.filter((ev) => normalizeExtractedEvent(source, ev, nowMs, { requireStart }) !== null).length;
+  const invalidBatch = wellFormed.length < events.length || (events.length > 0 && usableCount === 0);
+  return invalidBatch
+    ? { ok: false, reason: 'schema_invalid', events: wellFormed, usableCount }
+    : { ok: true, reason: null, events: wellFormed, usableCount };
 }
 
 // An extracted event in the prompt's shape: an object with a non-blank
@@ -1314,8 +1307,8 @@ async function pullIcalSource(source) {
 // the bookkeeping; revisit if scrape source count grows past ~10.
 async function pullScrapeSource(source) {
   if (!chromium) throw new Error('playwright not installed');
-  if (!Anthropic || !process.env.ANTHROPIC_API_KEY) {
-    throw new Error('Anthropic API key not configured (ANTHROPIC_API_KEY)');
+  if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {
+    throw new Error('Event extraction API key not configured (OPENAI_API_KEY or ANTHROPIC_API_KEY)');
   }
 
   const cfg = source.scrape_config || {};

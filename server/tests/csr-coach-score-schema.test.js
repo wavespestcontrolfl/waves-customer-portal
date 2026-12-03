@@ -28,9 +28,11 @@ beforeEach(() => {
   mockInsert.mockReturnValue({ returning: jest.fn().mockResolvedValue([{ id: 'score-1' }]) });
 });
 
-test('the dispatch requires all 16 points as 0/1 and carries no numeric bounds', async () => {
+test('the dispatch uses csrCoach policy, requires all 16 points as 0/1 and carries no numeric bounds', async () => {
+  const MODELS = require('../config/models');
   dispatchWithFallback.mockResolvedValue(reply(allPoints(1), {}));
   await run();
+  expect(dispatchWithFallback.mock.calls[0][0]).toBe(MODELS.TEXT_POLICIES.csrCoach);
   const schema = dispatchWithFallback.mock.calls[0][1].jsonSchema;
   expect(schema.properties.point_details.required).toEqual(expect.arrayContaining(POINTS));
   expect(schema.properties.point_details.required).toHaveLength(16);
