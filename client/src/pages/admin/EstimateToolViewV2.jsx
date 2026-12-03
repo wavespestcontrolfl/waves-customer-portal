@@ -9092,7 +9092,6 @@ export default function EstimateToolViewV2({
                   <SelectV2 k="stingRemoval" options={[
                   { value: "NONE", label: "No removal" }, { value: "SMALL", label: "Small nest" },
                   { value: "LARGE", label: "Large comb" }, { value: "HONEYCOMB", label: "Honeycomb extraction" },
-                  { value: "RELOCATE", label: "Live bee relocation" },
                 ]} />
                 </Field>
                 <Field label="Aggressiveness" id="estimate-stingAggressive" className="mb-4">

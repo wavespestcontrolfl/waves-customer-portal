@@ -150,7 +150,7 @@ const SERVICE_OPTION_SCHEMAS = {
       // skip with a reason instead (manual-scope, like termite treatment).
       method: { enum: ['CHEMICAL'] },
       rooms: { type: 'integer', minimum: 1, maximum: 12 },
-      severity: { enum: ['light', 'moderate', 'severe'] },
+      severity: { enum: ['light', 'moderate', 'heavy', 'severe'] },
       // Exactly priceBedBugTreatment's vocab — schema-valid values outside
       // it would throw during pricing.
       prepStatus: { enum: ['ready', 'partial', 'poor', 'refused'] },

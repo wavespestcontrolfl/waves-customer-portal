@@ -599,6 +599,53 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
   return { legacyMosquitoWaterFlat: flag };
 }
 
+// Bed bug subcontract 1.25x vendor floor rule (new quotes only, 2026-12-02): saved quotes
+// priced before the floor replay their exact original price through pricingMetadata.legacyBedBugSubcontractFloor.
+function storedRequestsBedBug(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => ['BEDBUG', 'BED_BUG'].includes(String(key || '').toUpperCase()))) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcBedbug === true
+      || carrier.svcBedBug === true
+      || (carrier.services && typeof carrier.services === 'object' && !!(carrier.services.bedBug || carrier.services.bed_bug))));
+}
+
+const isBedBugRow = (line) => !!line && typeof line === 'object' && (
+  line.service === 'bed_bug'
+  || /bed[\s_-]?bug/i.test(String(line.label || line.displayName || line.name || ''))
+);
+
+function snapshotHasBedBug(estData) {
+  const items = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items;
+  return Array.isArray(items) && items.some(isBedBugRow);
+}
+
+function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag, from } = readRuleStamp(estData, 'legacyBedBugSubcontractFloor');
+  const nestedOneTime = container.results?.oneTime;
+  const bbLines = [].concat(
+    container.lineItems || [],
+    container.specItems || [],
+    container.oneTime?.items || [],
+    container.oneTime?.specItems || [],
+    Array.isArray(nestedOneTime) ? nestedOneTime : [].concat(nestedOneTime?.items || [], nestedOneTime?.specItems || []),
+  ).filter(isBedBugRow);
+  if (bbLines.some((line) => line.legacyBedBugSubcontractFloor === false)) {
+    return { legacyBedBugSubcontractFloor: false };
+  }
+  if (from === 'priced') {
+    const hasBedBugEvidence = bbLines.length > 0 || storedRequestsBedBug(estData) || snapshotHasBedBug(estData);
+    return { legacyBedBugSubcontractFloor: hasBedBugEvidence ? true : undefined };
+  }
+  return { legacyBedBugSubcontractFloor: flag };
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -715,6 +762,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
+  ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
 ];
 
@@ -868,6 +916,7 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
+  Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -917,6 +966,7 @@ module.exports = {
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
+  savedLegacyBedBugSubcontractFloorSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,
