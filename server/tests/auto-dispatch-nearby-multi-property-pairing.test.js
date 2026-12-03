@@ -2,7 +2,7 @@
  * Auto-dispatch nearby multi-property pairing (owner 2026-12-02).
  *
  * Pairs two visits belonging to the SAME customer at DIFFERENT properties within
- * 2.0 miles worked by the SAME technician onto adjacent hours of the same day
+ * 2.0 miles worked by the SAME technician onto consecutive hours of the same day
  * while keeping separate stops, separate hours, real Google road confirmation,
  * and anti-oscillation once paired.
  */
@@ -44,25 +44,25 @@ const CONFIG = {
   coVisitPairingEnabled: true,
 };
 
-// Real nearby coordinates (~0.20 mi apart, e.g. Mandalay homes)
-const HOME_A_GEO = { lat: 27.4324366, lng: -82.5036464 };
-const HOME_B_GEO = { lat: 27.4350580, lng: -82.5050122 };
-const VERY_CLOSE_GEO = { lat: 27.43258, lng: -82.50365 }; // ~0.01 mi
-const FAR_GEO = { lat: 27.49, lng: -82.45 }; // > 5 mi away
+// Strictly fictional synthetic coordinates (~0.20 mi and ~0.01 mi test distances)
+const HOME_A_GEO = { lat: 27.3364, lng: -82.5307 };
+const HOME_B_GEO = { lat: 27.3390, lng: -82.5320 }; // ~0.20 mi
+const VERY_CLOSE_GEO = { lat: 27.33655, lng: -82.5307 }; // ~0.01 mi
+const FAR_GEO = { lat: 27.45, lng: -82.40 }; // > 8 mi away
 
 const SERVICE_HOME_A = {
   id: 'svc-home-a',
-  customer_id: 'cust-1',
-  property_id: 'prop-a',
+  customer_id: 'cust-synth-1',
+  property_id: 'prop-synth-a',
   technician_id: 'tech-adam',
   service_type: 'Quarterly Pest Control Service',
   scheduled_date: '2027-01-25',
   window_start: '11:00',
   window_end: '12:00',
   estimated_duration_minutes: 45,
-  service_address_line1: '6176 46th St East',
-  service_address_city: 'Bradenton',
-  service_address_zip: '34203',
+  service_address_line1: '100 Oak Lane',
+  service_address_city: 'Sarasota',
+  service_address_zip: '34236',
   lat: HOME_A_GEO.lat,
   lng: HOME_A_GEO.lng,
   auto_dispatch_change_count: 0,
@@ -70,8 +70,8 @@ const SERVICE_HOME_A = {
 
 const PARTNER_HOME_B = {
   id: 'svc-home-b',
-  customer_id: 'cust-1',
-  property_id: 'prop-b',
+  customer_id: 'cust-synth-1',
+  property_id: 'prop-synth-b',
   technician_id: 'tech-adam',
   service_type: 'Quarterly Pest Control Service',
   window_start: '14:00',
@@ -79,9 +79,9 @@ const PARTNER_HOME_B = {
   startMin: 14 * 60,
   endMin: 15 * 60,
   estimated_duration_minutes: 45,
-  service_address_line1: '6112 46th St E',
-  service_address_city: 'Bradenton',
-  service_address_zip: '34203',
+  service_address_line1: '200 Maple Court',
+  service_address_city: 'Sarasota',
+  service_address_zip: '34236',
   geo: HOME_B_GEO,
   lat: HOME_B_GEO.lat,
   lng: HOME_B_GEO.lng,
@@ -106,13 +106,13 @@ function makePlacement(overrides = {}) {
 }
 
 describe('nearby multi-property detection (<= 2.0 miles)', () => {
-  test('matches different properties of same customer/tech within 2.0 mi (0.20 mi and 0.01 mi) and rejects > 2.0 mi or same property', () => {
+  test('matches distinct properties of same customer/tech within 2.0 mi and rejects > 2.0 mi, same property, or unknown premise', () => {
     expect(NEARBY_MULTI_PROPERTY_MAX_MILES).toBe(2.0);
     expect(haversine(HOME_A_GEO.lat, HOME_A_GEO.lng, HOME_B_GEO.lat, HOME_B_GEO.lng)).toBeLessThan(0.3);
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', PARTNER_HOME_B)).toBe(true);
     expect(hasNearbyMultiProperty(SERVICE_HOME_A, 'tech-adam', [PARTNER_HOME_B])).toBe(true);
 
-    const veryClosePartner = { ...PARTNER_HOME_B, property_id: 'prop-c', geo: VERY_CLOSE_GEO, lat: VERY_CLOSE_GEO.lat, lng: VERY_CLOSE_GEO.lng };
+    const veryClosePartner = { ...PARTNER_HOME_B, property_id: 'prop-synth-c', geo: VERY_CLOSE_GEO, lat: VERY_CLOSE_GEO.lat, lng: VERY_CLOSE_GEO.lng };
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', veryClosePartner)).toBe(true);
 
     // Just over 2.0 miles north of HOME_A_GEO (~2.02 mi)
@@ -125,8 +125,22 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(haversine(HOME_A_GEO.lat, HOME_A_GEO.lng, justInsideGeo.lat, justInsideGeo.lng)).toBeLessThanOrEqual(2.0);
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, geo: justInsideGeo, lat: justInsideGeo.lat, lng: justInsideGeo.lng })).toBe(true);
 
+    // Legacy rows without property_id and without street addresses must NOT qualify as distinct premises
+    expect(isNearbyMultiPropertyPartner(
+      { ...SERVICE_HOME_A, property_id: null, service_address_line1: null },
+      'tech-adam',
+      { ...PARTNER_HOME_B, property_id: null, service_address_line1: null },
+    )).toBe(false);
+
+    // Different address strings without property_id DO qualify
+    expect(isNearbyMultiPropertyPartner(
+      { ...SERVICE_HOME_A, property_id: null },
+      'tech-adam',
+      { ...PARTNER_HOME_B, property_id: null },
+    )).toBe(true);
+
     // Same property is handled by same-premise co-visit, never nearby multi-property
-    expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, property_id: 'prop-a' })).toBe(false);
+    expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, property_id: 'prop-synth-a' })).toBe(false);
     // Diff tech, diff customer, unassigned, or missing geo are rejected
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, technician_id: 'tech-2' })).toBe(false);
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, technician_id: null })).toBe(false);
@@ -134,9 +148,11 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(isNearbyMultiPropertyPartner({ ...SERVICE_HOME_A, lat: null, lng: null }, 'tech-adam', PARTNER_HOME_B)).toBe(false);
   });
 
-  test('hasAdjacentNearbyMultiProperty distinguishes back-to-back stops from non-adjacent stops on the same day', () => {
+  test('requires both adjacent route stop order AND consecutive appointment hours (60m apart, rejects empty-hour gaps)', () => {
     const midStop = { id: 'svc-mid', customer_id: 'cust-mid', technician_id: 'tech-adam', geo: FAR_GEO, startMin: 12 * 60, window_start: '12:00' };
-    const partnerEarly = { ...PARTNER_HOME_B, id: 'svc-home-b-early', window_start: '09:00', startMin: 9 * 60 };
+    const partner09 = { ...PARTNER_HOME_B, id: 'svc-home-b-09', window_start: '09:00', startMin: 9 * 60 };
+
+    // Adjacent in stop order AND 14:00 -> 15:00 (60m apart) => true
     const candAdjacent = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: ['svc-mid', 'svc-home-b', '__candidate__'] };
     const adjacentScored = scoreOnSharedModel(SERVICE_HOME_A, HOME_A_GEO, candAdjacent, [midStop, PARTNER_HOME_B], [], { targets: [] });
     expect(adjacentScored.nearby_multi_property).toBe(true);
@@ -144,8 +160,16 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(adjacentScored.same_tech_co_visit).toBe(false);
     expect(adjacentScored.same_hour_co_visit).toBe(false);
 
-    const candNonAdj = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: ['svc-home-b-early', 'svc-mid', '__candidate__'] };
-    const nonAdjScored = scoreOnSharedModel(SERVICE_HOME_A, HOME_A_GEO, candNonAdj, [partnerEarly, midStop], [], { targets: [] });
+    // Adjacent in stop order, but 09:00 vs 15:00 empty 6-hour gap => false!
+    const candEmptyGap = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: ['svc-home-b-09', '__candidate__'] };
+    const gapScored = scoreOnSharedModel(SERVICE_HOME_A, HOME_A_GEO, candEmptyGap, [partner09], [], { targets: [] });
+    expect(gapScored.nearby_multi_property).toBe(true);
+    expect(gapScored.adjacent_nearby_multi_property).toBe(false);
+
+    // Intervening unrelated stop in route order (even when hours are 14:00 vs 15:00) => false
+    const midAt14 = { ...midStop, id: 'svc-mid-14', window_start: '14:00', startMin: 14 * 60 };
+    const candIntervening = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: ['svc-home-b', 'svc-mid-14', '__candidate__'] };
+    const nonAdjScored = scoreOnSharedModel(SERVICE_HOME_A, HOME_A_GEO, candIntervening, [PARTNER_HOME_B, midAt14], [], { targets: [] });
     expect(nonAdjScored.nearby_multi_property).toBe(true);
     expect(nonAdjScored.adjacent_nearby_multi_property).toBe(false);
 
@@ -154,12 +178,12 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     const curScore = scoreAppointmentPlacement({ ...adjacentScored, is_current: true }, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
     expect(curScore.reason_codes).not.toContain('PAIRED_NEARBY_MULTI_PROPERTY');
 
-    expect(hasAdjacentNearbyMultiProperty(SERVICE_HOME_A, 'tech-adam', [partnerEarly, midStop], { id: SERVICE_HOME_A.id, geo: HOME_A_GEO, startMin: 15 * 60, route_order_ids: ['svc-home-b-early', 'svc-mid', '__candidate__'], insert_by_order: true })).toBe(false);
+    expect(hasAdjacentNearbyMultiProperty(SERVICE_HOME_A, 'tech-adam', [partner09], { id: SERVICE_HOME_A.id, geo: HOME_A_GEO, startMin: 15 * 60 })).toBe(false);
   });
 });
 
 describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscillation', () => {
-  test('pulls an unpaired home onto an adjacent sister-home day below the 6-min floor and 15-pt bar when gate is enabled', () => {
+  test('pulls an unpaired home onto an adjacent sister-home day below the 6-min floor and 15-pt bar when gate & road checks are enabled', () => {
     const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 4 });
     const cand = makePlacement({ date: '2027-01-28', detour_minutes: 2, nearby_multi_property: true, adjacent_nearby_multi_property: true });
     const curScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
@@ -167,6 +191,12 @@ describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscilla
 
     const rankedOff = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand, sc: candScore }], threshold: 15, config: { ...CONFIG, coVisitPairingEnabled: false } });
     expect(rankedOff.qualifies).toBe(false);
+
+    const rankedNoRoad = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand, sc: candScore }], threshold: 15, config: { ...CONFIG, roadCheckEnabled: false } });
+    expect(rankedNoRoad.qualifies).toBe(false);
+
+    const rankedZeroFloor = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand, sc: candScore }], threshold: 15, config: { ...CONFIG, minDayMoveDriveSavingMinutes: 0 } });
+    expect(rankedZeroFloor.qualifies).toBe(false);
 
     const ranked = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand, sc: candScore }], threshold: 15, config: CONFIG });
     expect(ranked.qualifies).toBe(true);
@@ -194,7 +224,7 @@ describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscilla
     expect(nearbyMultiPropertyPairingOk({ service: SERVICE_HOME_A, current: { ...current, grouped: true }, cand, currentScore: curSc, candScore: goodSc, config: CONFIG })).toBe(false);
   });
 
-  test('anti-oscillation protects paired nearby homes unless moving to another paired day or forced conflict', () => {
+  test('anti-oscillation protects paired nearby homes, and marks co_visit_pairing_required when moving a nearby pair onto a same-premise day', () => {
     const current = makePlacement({ is_current: true, date: '2027-01-28', detour_minutes: 20, nearby_multi_property: true });
     const unpaired = makePlacement({ date: '2027-01-29', detour_minutes: 0, same_area_share: 1.0, nearby_multi_property: false });
     const curScore = scoreAppointmentPlacement(current, PREFS_OPEN, { currentTechnicianId: 'tech-adam' });
@@ -209,6 +239,11 @@ describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscilla
     const pairedOk = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand: anotherPaired, sc: scoreAppointmentPlacement(anotherPaired, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG });
     expect(pairedOk.qualifies).toBe(true);
     expect(pairedOk.best.nearby_multi_property_pairing_required).toBe(true);
+
+    const samePremiseDest = makePlacement({ date: '2027-01-29', detour_minutes: 0, same_area_share: 1.0, same_tech_co_visit: true });
+    const crossPairOk = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand: samePremiseDest, sc: scoreAppointmentPlacement(samePremiseDest, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG });
+    expect(crossPairOk.qualifies).toBe(true);
+    expect(crossPairOk.best.co_visit_pairing_required).toBe(true);
 
     const forcedCur = { ...current, conflict: { kind: 'mowing_day', date: '2027-01-28' } };
     const forcedRanked = rankCandidates({ service: SERVICE_HOME_A, current: forcedCur, currentScore: curScore, scored: [{ cand: unpaired, sc: unpScore }], threshold: 15, config: CONFIG });
@@ -231,20 +266,20 @@ describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscilla
 });
 
 describe('road-check real-road verification for nearby multi-property pairing', () => {
-  const mkLegs = (date, stop = HOME_A_GEO) => ({ prev: { lat: 27.40, lng: -82.52 }, stop, next: HOME_B_GEO, date, startMin: 15 * 60 });
+  const mkLegs = (date, stop = HOME_A_GEO) => ({ prev: { lat: 27.31, lng: -82.52 }, stop, next: HOME_B_GEO, date, startMin: 15 * 60 });
   function mockTravel(detourByDate) {
     return {
       preload: jest.fn().mockResolvedValue(undefined),
       lookup: jest.fn((leg) => {
         const d = detourByDate[leg.date];
         if (d == null) return null;
-        if (leg.from.lat === 27.40 && leg.to.lat === HOME_A_GEO.lat) return { source: 'google_traffic', minutes: d };
+        if (leg.from.lat === 27.31 && leg.to.lat === HOME_A_GEO.lat) return { source: 'google_traffic', minutes: d };
         return { source: 'google_traffic', minutes: 10 };
       }),
     };
   }
 
-  test('never bypasses Google even with 0 straight-line detour; confirms >= 0 saving, refuses < 0 or unavailable, and promotes below-floor minutes-rule candidates', async () => {
+  test('never bypasses Google even with 0 straight-line detour; fails closed without travel, on < 0 saving, or on null; promotes below-floor candidates', async () => {
     const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 4, [ROAD_LEGS]: mkLegs('2027-01-25') });
     const cand = makePlacement({ date: '2027-01-28', detour_minutes: 0, nearby_multi_property: true, adjacent_nearby_multi_property: true, [ROAD_LEGS]: mkLegs('2027-01-28') });
     const ranked = rankCandidates({
@@ -252,6 +287,11 @@ describe('road-check real-road verification for nearby multi-property pairing', 
       scored: [{ cand, sc: scoreAppointmentPlacement(cand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG,
     });
     expect(ranked.byNearbyMultiProperty).toBe(true);
+
+    // 0. Fails closed when travel provider is missing
+    const noTravel = await confirmOnRoads(ranked, { service: SERVICE_HOME_A, current, config: CONFIG, travel: null });
+    expect(noTravel.qualifies).toBe(false);
+    expect(noTravel.roadUnavailable).toBe(true);
 
     // 1. Confirms with 0 saving when Google checks both days (and preload WAS called — no $0 bypass)
     const tZero = mockTravel({ '2027-01-25': 3, '2027-01-28': 3 });
@@ -286,7 +326,7 @@ describe('road-check real-road verification for nearby multi-property pairing', 
 });
 
 describe('apply.js transaction guards and index.js audit note', () => {
-  test('assertNearbyMultiPropertyPartnerActive and assertDoesNotBreakSourceCoVisit fail closed properly', async () => {
+  test('assertNearbyMultiPropertyPartnerActive enforces consecutive hours & neighbor order; assertDoesNotBreakSourceCoVisit still guards source same-premise pairs', async () => {
     function fakeTrx({ customersById = {}, partners = [], loadedRow = null }) {
       return (table) => {
         const state = { idEq: null, idsIn: null };
@@ -307,25 +347,39 @@ describe('apply.js transaction guards and index.js audit note', () => {
     }
 
     const refuse = (id, why) => Object.assign(new Error(`${id}: ${why}`), { statusCode: 409 });
-    const cust1 = { id: 'cust-1', address_line1: '6176 46th St East', city: 'Bradenton', state: 'FL', zip: '34203', latitude: HOME_A_GEO.lat, longitude: HOME_A_GEO.lng };
+    const cust1 = { id: 'cust-synth-1', address_line1: '100 Oak Lane', city: 'Sarasota', state: 'FL', zip: '34236', latitude: HOME_A_GEO.lat, longitude: HOME_A_GEO.lng };
     const custMid = { id: 'cust-mid', address_line1: '999 Far Rd', city: 'Sarasota', state: 'FL', zip: '34236', latitude: FAR_GEO.lat, longitude: FAR_GEO.lng };
     const activeNearbyPartner = { ...PARTNER_HOME_B, status: 'pending', reservation_expires_at: null };
     const best = { date: '2027-01-28', start_time: '15:00', nearby_multi_property_pairing_required: true, nearby_multi_property_adjacency_required: true };
 
-    await expect(assertNearbyMultiPropertyPartnerActive(fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [activeNearbyPartner] }), SERVICE_HOME_A, best, 'tech-adam', refuse, {})).resolves.toBeUndefined();
-    await expect(assertNearbyMultiPropertyPartnerActive(fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [] }), SERVICE_HOME_A, best, 'tech-adam', refuse, {})).rejects.toThrow(/nearby multi-property partner/);
+    await expect(assertNearbyMultiPropertyPartnerActive(fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }), SERVICE_HOME_A, best, 'tech-adam', refuse, {})).resolves.toBeUndefined();
+    await expect(assertNearbyMultiPropertyPartnerActive(fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [] }), SERVICE_HOME_A, best, 'tech-adam', refuse, {})).rejects.toThrow(/nearby multi-property partner/);
+
+    // Empty 6-hour gap between 09:00 partner and 15:00 candidate refuses even in expected-neighbor mode
+    const gapPartner = { ...activeNearbyPartner, window_start: '09:00' };
+    await expect(assertNearbyMultiPropertyPartnerActive(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [gapPartner] }),
+      SERVICE_HOME_A, { ...best, route_order_ids: ['svc-home-b', '__candidate__'] }, 'tech-adam', refuse, {},
+    )).rejects.toThrow(/adjacent nearby multi-property partner/);
 
     const interveningMid = { id: 'svc-mid', customer_id: 'cust-mid', technician_id: 'tech-adam', status: 'confirmed', window_start: '12:00', reservation_expires_at: null, lat: FAR_GEO.lat, lng: FAR_GEO.lng, service_address_line1: '999 Far Rd', service_address_city: 'Sarasota', service_address_zip: '34236' };
-    const earlyPartner = { ...activeNearbyPartner, window_start: '09:00' };
     await expect(assertNearbyMultiPropertyPartnerActive(
-      fakeTrx({ customersById: { 'cust-1': cust1, 'cust-mid': custMid }, partners: [earlyPartner, interveningMid] }),
+      fakeTrx({ customersById: { 'cust-synth-1': cust1, 'cust-mid': custMid }, partners: [gapPartner, interveningMid] }),
       SERVICE_HOME_A, best, 'tech-adam', refuse, {},
     )).rejects.toThrow(/adjacent nearby multi-property partner/);
 
+    // Source guard rejects splitting a source nearby pair on an unpaired move
     await expect(assertDoesNotBreakSourceCoVisit(
-      fakeTrx({ customersById: { 'cust-1': cust1 }, partners: [activeNearbyPartner] }),
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
       SERVICE_HOME_A, { date: '2027-01-29', technician_id: 'tech-adam' }, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
     )).rejects.toThrow(/nearby multi-property pair/);
+
+    // Source guard STILL protects a newly added source same-premise pair when destination is only nearby-paired!
+    const sourceSamePremise = { ...activeNearbyPartner, id: 'svc-src-same', property_id: 'prop-synth-a', service_address_line1: '100 Oak Lane', geo: HOME_A_GEO, lat: HOME_A_GEO.lat, lng: HOME_A_GEO.lng };
+    await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [sourceSamePremise] }),
+      SERVICE_HOME_A, { date: '2027-01-29', technician_id: 'tech-adam', nearby_multi_property_pairing_required: true }, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
+    )).rejects.toThrow(/same-tech co-visit/);
   });
 
   test('minutesRuleNote records nearby_multi_property_pairing metadata cleanly', () => {

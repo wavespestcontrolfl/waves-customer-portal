@@ -161,6 +161,14 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
   return driveSavingMinutes(current, cand) >= floor && noScoreRegression(currentScore, candScore);
 }
 
+function basePairingEligible({ service, current, cand, currentScore, candScore, config }) {
+  if (!config?.coVisitPairingEnabled || !current || !cand) return false;
+  if (!isDayMove(current, cand) || current.grouped || current.detour_group_blind || service?.visit_id != null) return false;
+  if (current.same_tech_co_visit === true) return false;
+  if (isSundayDate(cand.date) && config.dayRules !== true) return false;
+  return driveSavingMinutes(current, cand) >= 0 && noCoVisitScoreRegression(currentScore, candScore);
+}
+
 // Owner 2026-11-28 & 2026-12-01 (same-tech co-visit pairing, behind
 // GATE_AUTO_DISPATCH_CO_VISIT_PAIRING / config.coVisitPairingEnabled): an
 // unpaired visit may move onto a day where the SAME technician already has
@@ -174,27 +182,22 @@ function minutesRuleOk({ service, current, cand, currentScore, candScore, config
 // config.dayRules === true (tech work_days / absentTechDays block non-Sunday
 // technicians automatically). Separate visits/invoices stay intact.
 function coVisitPairingOk({ service, current, cand, currentScore, candScore, config }) {
-  if (!config?.coVisitPairingEnabled || !current || !cand) return false;
-  if (!isDayMove(current, cand) || current.grouped || current.detour_group_blind || service?.visit_id != null) return false;
-  if (current.same_tech_co_visit === true || cand.same_tech_co_visit !== true || cand.adjacent_same_tech_co_visit !== true) return false;
-  if (!isExactZeroDetour(cand)) return false;
-  if (isSundayDate(cand.date) && config.dayRules !== true) return false;
-  return driveSavingMinutes(current, cand) >= 0 && noCoVisitScoreRegression(currentScore, candScore);
+  if (!basePairingEligible({ service, current, cand, currentScore, candScore, config })) return false;
+  if (cand.same_tech_co_visit !== true || cand.adjacent_same_tech_co_visit !== true) return false;
+  return isExactZeroDetour(cand);
 }
 
 // Nearby multi-property pairing (owner 2026-12-02): an unpaired visit may move
 // onto a day where the same technician already stops at another active property
-// of the same customer within 2.0 miles ONLY in an adjacent slot (`detour_minutes`
+// of the same customer within 2.0 miles ONLY in an adjacent hour (`detour_minutes`
 // finite and non-increasing) and confirmed on real Google roads (no $0 bypass).
 function nearbyMultiPropertyPairingOk({ service, current, cand, currentScore, candScore, config }) {
-  if (!config?.coVisitPairingEnabled || !current || !cand) return false;
-  if (!isDayMove(current, cand) || current.grouped || current.detour_group_blind || service?.visit_id != null) return false;
-  if (current.same_tech_co_visit === true || current.nearby_multi_property === true) return false;
+  if (config?.roadCheckEnabled !== true || !((config?.minDayMoveDriveSavingMinutes || 0) > 0)) return false;
+  if (!basePairingEligible({ service, current, cand, currentScore, candScore, config })) return false;
+  if (current.nearby_multi_property === true) return false;
   if (cand.nearby_multi_property !== true || cand.adjacent_nearby_multi_property !== true) return false;
   const d = cand.detour_minutes;
-  if (d == null || !Number.isFinite(Number(d))) return false;
-  if (isSundayDate(cand.date) && config.dayRules !== true) return false;
-  return driveSavingMinutes(current, cand) >= 0 && noCoVisitScoreRegression(currentScore, candScore);
+  return d != null && Number.isFinite(Number(d));
 }
 
 // Protect an already-paired visit from ordinary optimization splitting it off
@@ -222,7 +225,8 @@ function breaksNearbyMultiProperty({ current, cand }) {
 function requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forced }) {
   if (forced) return false;
   if (byCoVisitPairing || cand?.co_visit_same_hour === true) return true;
-  if (!current || !cand || current.same_tech_co_visit !== true || cand.same_tech_co_visit !== true) return false;
+  if (!current || !cand || (current.same_tech_co_visit !== true && current.nearby_multi_property !== true)) return false;
+  if (cand.same_tech_co_visit !== true) return false;
   return isDayMove(current, cand) || String(cand.technician_id || '') !== String(current.technician_id || '');
 }
 

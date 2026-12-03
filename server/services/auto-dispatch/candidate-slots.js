@@ -847,6 +847,16 @@ function nearbyMultiPropertyMiles(a, b) {
   return haversine(latA, lngA, latB, lngB);
 }
 
+function haveDistinctPremises(a, b) {
+  if (a.property_id && b.property_id) return String(a.property_id) !== String(b.property_id);
+  const { effectivePremise } = require('../route-reorder-window-fit');
+  const { premiseStampConflicts } = require('../stamped-address');
+  const pa = effectivePremise(a);
+  const pb = effectivePremise(b);
+  if (!pa.service_address_line1 || !pb.service_address_line1) return false;
+  return premiseStampConflicts(pa, pb);
+}
+
 // Same-customer, same-technician stop at a DIFFERENT property within
 // NEARBY_MULTI_PROPERTY_MAX_MILES (owner 2026-12-02: line up close sister
 // homes on the same day back-to-back in adjacent hours, never same-hour).
@@ -854,7 +864,7 @@ function isNearbyMultiPropertyPartner(service, techId, stop, serviceGeo = null) 
   if (!service?.customer_id || !techId || !stop || stop.technician_id == null) return false;
   if (String(stop.technician_id) !== String(techId)) return false;
   if (String(stop.customer_id || '') !== String(service.customer_id)) return false;
-  if (samePlace(stop, service)) return false;
+  if (!haveDistinctPremises(stop, service)) return false;
   const dist = nearbyMultiPropertyMiles(serviceGeo || resolveGeo(service), stop.geo || resolveGeo(stop));
   return dist != null && dist <= NEARBY_MULTI_PROPERTY_MAX_MILES;
 }
@@ -864,17 +874,26 @@ function hasNearbyMultiProperty(service, techId, stops, serviceGeo = null) {
   return stops.some((stop) => isNearbyMultiPropertyPartner(service, techId, stop, serviceGeo));
 }
 
+function isConsecutiveHour(stop, visit) {
+  const stopMin = Number.isFinite(Number(stop?.startMin)) ? Number(stop.startMin) : hhmmToMin(stop?.window_start);
+  const visitMin = Number.isFinite(Number(visit?.startMin)) ? Number(visit.startMin) : hhmmToMin(visit?.window_start);
+  return stopMin != null && visitMin != null && Math.abs(stopMin - visitMin) === 60;
+}
+
 function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
   if (!visit || !visit.geo) return false;
-  const partnerIds = new Set();
+  const adjacentPartnerIds = new Set();
   for (const stop of (stops || [])) {
-    if (stop && stop.id != null && isNearbyMultiPropertyPartner(service, techId, stop, visit.geo)) {
-      partnerIds.add(String(stop.id));
+    if (stop && stop.id != null
+      && isConsecutiveHour(stop, visit)
+      && isNearbyMultiPropertyPartner(service, techId, stop, visit.geo)) {
+      adjacentPartnerIds.add(String(stop.id));
     }
   }
-  if (!partnerIds.size) return false;
+  if (!adjacentPartnerIds.size) return false;
   const { prevIds, nextIds } = adjacentRouteStopIds(stops, visit);
-  return prevIds.some((id) => partnerIds.has(String(id))) || nextIds.some((id) => partnerIds.has(String(id)));
+  return prevIds.some((id) => adjacentPartnerIds.has(String(id)))
+    || nextIds.some((id) => adjacentPartnerIds.has(String(id)));
 }
 
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {

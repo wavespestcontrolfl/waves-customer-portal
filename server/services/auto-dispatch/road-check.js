@@ -314,9 +314,22 @@ function nextSlotToCheck(top, idx, allUnavailable, fallback) {
   return idx === ROAD_CHECK_SLOTS - 1 && allUnavailable && fallback ? fallback : top[idx];
 }
 
+function unmeasurableResult(ranked) {
+  if (!ranked || !ranked.qualifies) return ranked;
+  const first = (ranked.rankedRows && ranked.rankedRows[0]) || null;
+  if (first && first.byNearbyMultiProperty) {
+    return settled(ranked, { ...withRoad(first, null), floor: 0, unavailable: true }, false);
+  }
+  const rows = (ranked.rankedRows || []).filter((row) => !row.byNearbyMultiProperty);
+  if (rows.length !== (ranked.rankedRows || []).length) {
+    return { ...ranked, rankedRows: rows, ranked: rows.map((row) => row.cand) };
+  }
+  return ranked;
+}
+
 async function confirmOnRoads(ranked, ctx) {
   const moveRules = require('./move-rules');
-  if (!measurable(ctx)) return ranked;
+  if (!measurable(ctx)) return unmeasurableResult(ranked);
   if (moveRules.mustMove(ctx.service, ctx.current)) return withProjectionChecked(ranked, ctx);
   if (!ranked.qualifies) return ranked;
   const floor = ctx.config.minDayMoveDriveSavingMinutes;

@@ -549,6 +549,15 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
   }
 }
 
+function hasExpectedAdjacentNearbyNeighbor(matching, expected, targetStart, hhmmToMin) {
+  if (targetStart == null) return false;
+  const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
+  return matching.some((p) => {
+    const pStart = hhmmToMin(p.window_start);
+    return expectedIds.has(String(p.id)) && pStart != null && Math.abs(pStart - targetStart) === 60;
+  });
+}
+
 async function assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving, refuse, config = null) {
   if (!best || best.nearby_multi_property_pairing_required !== true) return;
   const fullRow = await loadRowForCoVisitGuard(trx, row);
@@ -560,16 +569,15 @@ async function assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving,
     await assertAdjacentNearbyPartnerActive(trx, fullRow, best, receiving, refuse);
     return;
   }
-  const { _internals: { isNearbyMultiPropertyPartner } } = require('./candidate-slots');
+  const { _internals: { isNearbyMultiPropertyPartner, hhmmToMin } } = require('./candidate-slots');
   const { matching } = await loadMatchingPartners(trx, fullRow, best, receiving, isNearbyMultiPropertyPartner);
   if (!matching.length) {
     throw refuse(fullRow.id, 'no longer has an active nearby multi-property partner stop at the destination');
   }
-  if (best.nearby_multi_property_adjacency_required === true && expected) {
-    const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
-    if (!matching.some((p) => expectedIds.has(String(p.id)))) {
-      throw refuse(fullRow.id, 'no longer has an adjacent nearby multi-property partner stop at the destination');
-    }
+  const targetStart = hhmmToMin(best.start_time || fullRow.window_start);
+  if (best.nearby_multi_property_adjacency_required === true && expected
+    && !hasExpectedAdjacentNearbyNeighbor(matching, expected, targetStart, hhmmToMin)) {
+    throw refuse(fullRow.id, 'no longer has an adjacent nearby multi-property partner stop at the destination');
   }
 }
 
@@ -586,7 +594,9 @@ function sourceMoveTarget(row, best, receiving) {
 async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination) {
   if (!config || config.sourceCoVisitCheck !== true || !destination) return;
   if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
-  if (best && (best.co_visit_pairing_required === true || best.nearby_multi_property_pairing_required === true)) return;
+  const verifiedSamePremise = Boolean(best && best.co_visit_pairing_required === true);
+  const verifiedNearby = Boolean(best && best.nearby_multi_property_pairing_required === true);
+  if (verifiedSamePremise) return;
   const fullRow = await loadRowForCoVisitGuard(trx, row);
   const sourceDate = sourceMoveTarget(fullRow, best, receiving);
   if (!sourceDate) return;
@@ -601,7 +611,7 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
   if (hasSameTechCoVisit(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
   }
-  if (hasNearbyMultiProperty(moving, fullRow.technician_id, matching, movingGeo)) {
+  if (!verifiedNearby && hasNearbyMultiProperty(moving, fullRow.technician_id, matching, movingGeo)) {
     throw refuse(fullRow.id, 'now shares a nearby multi-property pair on its current day');
   }
 }
