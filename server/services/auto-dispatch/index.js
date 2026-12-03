@@ -434,6 +434,24 @@ async function settleConflicts(run) {
   }
 }
 
+function emptySlotNoChange({
+  service, prefs, current, dryShadowCandidates, scoreCtx, threshold, config,
+  drops, skipped, search, lockBoundary, ctx, mowing, prefsSnapshot,
+}) {
+  const emptyShadow = current && dryShadowCandidates.length
+    ? dryTimeShadowBest({ service, prefs, current, candidates: dryShadowCandidates, scoreCtx, threshold, config })
+    : null;
+  const reason = staleAnchorReason(noSlotReason(drops, skipped), ctx.tierMeta);
+  return {
+    kind: 'no_change',
+    reason_code: reason.code,
+    reason_description: reason.description,
+    conflict: (current && current.conflict) || null,
+    current: current || null,
+    audit: { prefsSnapshot, constraints: { blackout: prefs.blackout, lock_boundary: lockBoundary, preferred_day_indexes: prefs.preferred_day_indexes, preferred_time_window: prefs.preferred_time_window, drops, ...(search ? { search } : {}), model: modelLabelFor(current), ...(ctx.tierMeta ? { route_tiers: ctx.tierMeta } : {}), ...conflictOf(current), ...dryTimeConstraint(prefs, { service, current, candidates: dryShadowCandidates, shadow: emptyShadow }), ...mowingDays.auditNote(mowing, { current }) } },
+  };
+}
+
 async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
   const {
     current, candidates, drops, skipped, search, shadow_candidates: dryShadowCandidates = [], mowing,
@@ -450,18 +468,10 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
     // 'shadow': the dry-window starts can exist when today's search found none
     // (the flex freeze can keep the morning and admit the afternoon), so the
     // shadow pick is still recorded (Codex pre-push #7371 P1).
-    const emptyShadow = current && dryShadowCandidates.length
-      ? dryTimeShadowBest({ service, prefs, current, candidates: dryShadowCandidates, scoreCtx, threshold, config })
-      : null;
-    const reason = staleAnchorReason(noSlotReason(drops, skipped), ctx.tierMeta);
-    return {
-      kind: 'no_change',
-      reason_code: reason.code,
-      reason_description: reason.description,
-      conflict: (current && current.conflict) || null,
-      current: current || null,
-      audit: { prefsSnapshot, constraints: { blackout: prefs.blackout, lock_boundary: lockBoundary, preferred_day_indexes: prefs.preferred_day_indexes, preferred_time_window: prefs.preferred_time_window, drops, ...(search ? { search } : {}), model: modelLabelFor(current), ...(ctx.tierMeta ? { route_tiers: ctx.tierMeta } : {}), ...conflictOf(current), ...dryTimeConstraint(prefs, { service, current, candidates: dryShadowCandidates, shadow: emptyShadow }), ...mowingDays.auditNote(mowing, { current }) } },
-    };
+    return emptySlotNoChange({
+      service, prefs, current, dryShadowCandidates, scoreCtx, threshold, config,
+      drops, skipped, search, lockBoundary, ctx, mowing, prefsSnapshot,
+    });
   }
 
   const currentScore = scoreAppointmentPlacement(current, prefs, scoreCtx);
