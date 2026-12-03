@@ -1524,7 +1524,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   if (quoteRequired) {
     stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
     stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
-    guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview });
+    guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview, quoteRequired: true });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
 
@@ -2573,7 +2573,7 @@ function guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData) {
 // (CLIENT_FALLBACK or quoteRequired mixed save without authoritative recompute)
 // must never persist a browser-priced commercial recurring row unless that exact
 // service was already auto-priced on storedEstimateData.
-function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData = null, clientPreview = null } = {}) {
+function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData = null, clientPreview = null, quoteRequired = false } = {}) {
   if (!require('../config/feature-gates').commercialManualOnlyLive?.()) return;
   const { hasUnapprovedCommercialFallbackPrices, collectGovernedCommercialRows } = require('./commercial-floor-replay');
   if (hasUnapprovedCommercialFallbackPrices(estimateData, storedEstimateData)) {
@@ -2585,11 +2585,15 @@ function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimat
     : { monthlyTotal: 0, annualTotal: 0 };
   const postedTotals = deriveTotalsFromEstimateData(estimateData);
   const pairs = [
-    [clientPreview?.monthlyTotal, storedTotals.monthlyTotal || 0],
-    [clientPreview?.annualTotal, storedTotals.annualTotal || 0],
     [postedTotals.monthlyTotal, storedTotals.monthlyTotal || 0],
     [postedTotals.annualTotal, storedTotals.annualTotal || 0],
   ];
+  if (!quoteRequired) {
+    pairs.push(
+      [clientPreview?.monthlyTotal, storedTotals.monthlyTotal || 0],
+      [clientPreview?.annualTotal, storedTotals.annualTotal || 0],
+    );
+  }
   if (pairs.some(([val, expected]) => val != null && Math.abs(val - expected) > 0.01)) {
     throw errorWithStatus('Commercial fallback save cannot change recurring totals without server recomputation.', 409);
   }
@@ -4833,3 +4837,4 @@ module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFa
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;
 module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBaitPctExclusionOnClientFallbackSave;
+module.exports.resolveEstimateWritePayload = resolveEstimateWritePayload;

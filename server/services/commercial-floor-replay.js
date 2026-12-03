@@ -43,6 +43,18 @@ function collectContainerRows(container) {
   return rows;
 }
 
+function collectSpecCommercialRows(container) {
+  if (!container || typeof container !== 'object') return [];
+  const rows = [];
+  for (const ot of [container.oneTime, container.results?.oneTime]) {
+    if (ot && Array.isArray(ot.items)) rows.push(...ot.items);
+    if (ot && Array.isArray(ot.specItems)) rows.push(...ot.specItems);
+  }
+  if (Array.isArray(container.specItems)) rows.push(...container.specItems);
+  if (Array.isArray(container.results?.specItems)) rows.push(...container.results.specItems);
+  return rows;
+}
+
 // Strict provenance order for replay: authoritative engineResult > result >
 // legacy top-level containers. A server recompute replaces engineResult and
 // result, so stale top-level rows must never re-arm or exempt services after
@@ -56,12 +68,15 @@ function collectStoredCommercialRows(estData = {}) {
 }
 
 // All containers combined (used only by fallback save guards to reject
-// browser-supplied commercial prices hidden in any container).
+// browser-supplied commercial prices hidden in recurring, lineItems, or spec containers).
 function collectAllCommercialRows(estData = {}) {
   return [
     ...collectContainerRows(estData?.engineResult),
+    ...collectSpecCommercialRows(estData?.engineResult),
     ...collectContainerRows(estData?.result),
+    ...collectSpecCommercialRows(estData?.result),
     ...collectContainerRows(estData),
+    ...collectSpecCommercialRows(estData),
   ];
 }
 
@@ -86,8 +101,10 @@ function collectGovernedCommercialRows(estData = {}) {
 function normalizedRowAmounts(row) {
   const amounts = new Map();
   for (const field of COMMERCIAL_BILLABLE_AMOUNT_KEYS) {
-    const val = Number(row[field]);
-    if (!Number.isFinite(val) || val <= 0) continue;
+    const raw = row[field];
+    if (raw === undefined || raw === null || raw === '') continue;
+    const val = Number(raw);
+    if (!Number.isFinite(val)) continue;
     const canonical = AMOUNT_ALIAS[field] || field;
     const cents = Math.round(val * 100);
     if (amounts.has(canonical) && amounts.get(canonical) !== cents) {
@@ -96,6 +113,13 @@ function normalizedRowAmounts(row) {
     amounts.set(canonical, cents);
   }
   return { conflict: false, amounts };
+}
+
+function hasPositiveAmount(amounts) {
+  for (const cents of amounts.values()) {
+    if (cents > 0) return true;
+  }
+  return false;
 }
 
 // Service keys whose stored annual sits exactly at that service's legacy
@@ -136,21 +160,21 @@ function commercialFloorBoundServices(estData = {}) {
 // GATE_COMMERCIAL_MANUAL_ONLY preserves ONLY those already-priced services on
 // replay without exempting newly added commercial services during a revision.
 function commercialAutoPricedServices(estData = {}) {
-  return [...storedAmountsMap(estData).keys()];
+  return [...containerAmountsMap(collectStoredCommercialRows(estData)).keys()];
 }
 
-function storedAmountsMap(storedEstimateData) {
+function containerAmountsMap(rows, approvedKeys = null) {
   const { recurringServiceKey } = require('./estimate-converter');
   const map = new Map();
-  if (!storedEstimateData || typeof storedEstimateData !== 'object') return map;
-  for (const row of collectStoredCommercialRows(storedEstimateData)) {
+  for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const key = recurringServiceKey(row) || row.service;
     if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
+    if (approvedKeys && !approvedKeys.has(key)) continue;
     if (row.quoteRequired === true || row.commercialPricingMode === 'manual_quote') continue;
     const { conflict, amounts } = normalizedRowAmounts(row);
     if (conflict) continue;
-    if (amounts.size === 0 && row.commercialPricingMode !== 'auto_estimate') continue;
+    if (!hasPositiveAmount(amounts) && row.commercialPricingMode !== 'auto_estimate') continue;
     const list = map.get(key) || [];
     list.push(amounts);
     map.set(key, list);
@@ -158,33 +182,64 @@ function storedAmountsMap(storedEstimateData) {
   return map;
 }
 
-function rowMatchesStoredAmounts(rowAmounts, storedList) {
-  if (!Array.isArray(storedList) || storedList.length === 0) return false;
-  if (rowAmounts.size === 0) return true;
-  return storedList.some((storedAmounts) => (
-    [...rowAmounts.entries()].every(([field, cents]) => storedAmounts.get(field) === cents)
-  ));
+function singleRowMatchesStoredAmounts(rowAmounts, storedAmounts) {
+  for (const [field, cents] of rowAmounts.entries()) {
+    if (cents > 0 && storedAmounts.get(field) !== cents) return false;
+  }
+  for (const [field, sCents] of storedAmounts.entries()) {
+    if (sCents > 0 && rowAmounts.get(field) !== sCents) return false;
+  }
+  return true;
 }
 
-// Validates ALL containers in estimateData for fallback saves: rejects any
-// conflicting aliases (ann vs annual, mo vs monthly), any positive billable
-// amounts on a manual row, or any price differing from storedEstimateData's
-// authoritative rows.
-function hasUnapprovedCommercialFallbackPrices(estimateData = {}, storedEstimateData = null) {
+function rowMatchesStoredAmounts(rowAmounts, storedList) {
+  if (!Array.isArray(storedList) || storedList.length === 0) return false;
+  return storedList.some((storedAmounts) => singleRowMatchesStoredAmounts(rowAmounts, storedAmounts));
+}
+
+function validateContainerCommercialRows(rows, allowedByKey) {
   const { recurringServiceKey } = require('./estimate-converter');
-  const allowedByKey = storedAmountsMap(storedEstimateData);
-  for (const row of collectAllCommercialRows(estimateData)) {
+  for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const key = recurringServiceKey(row) || row.service;
     if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
     const { conflict, amounts } = normalizedRowAmounts(row);
     if (conflict) return true;
+    const hasPositive = hasPositiveAmount(amounts);
     const isManual = row.quoteRequired === true || row.commercialPricingMode === 'manual_quote';
-    if (amounts.size === 0 && (isManual || row.commercialPricingMode !== 'auto_estimate')) continue;
-    if (isManual && amounts.size > 0) return true;
+    if (!hasPositive && (isManual || row.commercialPricingMode !== 'auto_estimate')) continue;
+    if (isManual && hasPositive) return true;
     if (!rowMatchesStoredAmounts(amounts, allowedByKey.get(key))) return true;
   }
   return false;
+}
+
+// Validates ALL containers in estimateData for fallback saves: rejects any
+// conflicting aliases (ann vs annual, mo vs monthly, pa vs perApp), positive
+// billable amounts on manual rows (including specItems/oneTime.specItems), or
+// cleared/altered stored prices (including perVisit/perApp).
+function hasUnapprovedCommercialFallbackPrices(estimateData = {}, storedEstimateData = null) {
+  const approvedKeys = new Set(storedEstimateData ? commercialAutoPricedServices(storedEstimateData) : []);
+  const defaultAllowed = containerAmountsMap(
+    storedEstimateData ? collectStoredCommercialRows(storedEstimateData) : [],
+    approvedKeys,
+  );
+  const engineAllowed = storedEstimateData?.engineResult
+    ? containerAmountsMap(collectContainerRows(storedEstimateData.engineResult), approvedKeys)
+    : defaultAllowed;
+  const resultAllowed = storedEstimateData?.result
+    ? containerAmountsMap(collectContainerRows(storedEstimateData.result), approvedKeys)
+    : defaultAllowed;
+
+  if (validateContainerCommercialRows(collectContainerRows(estimateData?.engineResult), engineAllowed)) return true;
+  const effectiveResultAllowed = resultAllowed.size > 0 ? resultAllowed : defaultAllowed;
+  if (validateContainerCommercialRows(collectContainerRows(estimateData?.result), effectiveResultAllowed)) return true;
+  if (validateContainerCommercialRows(collectContainerRows(estimateData), defaultAllowed)) return true;
+  return validateContainerCommercialRows([
+    ...collectSpecCommercialRows(estimateData?.engineResult),
+    ...collectSpecCommercialRows(estimateData?.result),
+    ...collectSpecCommercialRows(estimateData),
+  ], defaultAllowed);
 }
 
 function hasCommercialAutoPricedRow(estData = {}) {

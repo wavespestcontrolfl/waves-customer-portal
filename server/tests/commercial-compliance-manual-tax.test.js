@@ -8,6 +8,7 @@ jest.mock('../services/logger', () => ({
 
 const { generateEstimate } = require('../services/pricing-engine');
 const {
+  resolveEstimateWritePayload,
   resolveServerAuthoritativePricing,
 } = require('../services/admin-estimate-persistence');
 const {
@@ -688,6 +689,149 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
         recurringCustomer: false,
       });
       expect(residentialFallback.audit.pricing_authority).toBe('CLIENT_FALLBACK');
+
+      // Commercial manual line tucked into specItems / oneTime.specItems CANNOT smuggle a positive price
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            oneTime: {
+              specItems: [{
+                service: 'commercial_lawn',
+                quoteRequired: true,
+                price: 250,
+              }],
+            },
+            specItems: [{
+              service: 'commercial_lawn',
+              quoteRequired: true,
+              price: 250,
+            }],
+          },
+        },
+        clientPreview: { annualTotal: 0, monthlyTotal: 0, onetimeTotal: 250 },
+        quoteRequired: true,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Clearing or zeroing a stored perVisit price while preserving monthly/annual totals is rejected (409)
+      const storedWithPerVisit = {
+        result: {
+          recurring: {
+            services: [{
+              service: 'commercial_pest',
+              commercialPricingMode: 'auto_estimate',
+              annual: 1800,
+              monthly: 150,
+              perVisit: 150,
+            }],
+          },
+        },
+      };
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'commercial_pest',
+                commercialPricingMode: 'auto_estimate',
+                annual: 1800,
+                monthly: 150,
+              }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(storedWithPerVisit)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'commercial_pest',
+                commercialPricingMode: 'auto_estimate',
+                annual: 1800,
+                monthly: 150,
+                perVisit: 0,
+              }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(storedWithPerVisit)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Mixed quote-required revision through the normal resolveEstimateWritePayload save entry point:
+      // retains unchanged stored commercial_pest price + adds manual commercial_lawn without failing on zeroed preview totals
+      const fakeDbChain = {
+        where: () => fakeDbChain,
+        whereIn: () => fakeDbChain,
+        whereNull: () => fakeDbChain,
+        whereNotNull: () => fakeDbChain,
+        andWhere: () => fakeDbChain,
+        orWhere: () => fakeDbChain,
+        orderBy: () => fakeDbChain,
+        select: () => fakeDbChain,
+        first: async () => null,
+        then: (res, rej) => Promise.resolve([]).then(res, rej),
+      };
+      const mixedPayload = await resolveEstimateWritePayload({
+        database: () => fakeDbChain,
+        body: {
+          monthlyTotal: 150,
+          annualTotal: 1800,
+          onetimeTotal: 0,
+          estimateData: {
+            result: {
+              recurring: {
+                services: [{
+                  service: 'commercial_pest',
+                  commercialPricingMode: 'auto_estimate',
+                  annual: 1800,
+                  monthly: 150,
+                  perVisit: 150,
+                }],
+              },
+              oneTime: {
+                specItems: [{
+                  service: 'commercial_lawn',
+                  commercialPricingMode: 'manual_quote',
+                  quoteRequired: true,
+                  price: null,
+                }],
+              },
+              specItems: [{
+                service: 'commercial_lawn',
+                commercialPricingMode: 'manual_quote',
+                quoteRequired: true,
+                price: null,
+              }],
+              quoteRequired: true,
+            },
+          },
+        },
+        technicianId: 'tech-1',
+        technician: { id: 'tech-1', role: 'admin' },
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        storedEstimateData: JSON.parse(JSON.stringify(storedWithPerVisit)),
+      });
+      const savedMixedData = JSON.parse(mixedPayload.estimate_data);
+      expect(mixedPayload.pricing_authority).toBeNull();
+      expect(savedMixedData.result.quoteRequired).toBe(true);
+      expect(savedMixedData.result.recurring.services[0].annual).toBe(1800);
 
       // Fallback revision keeping EXACT stored commercial amounts succeeds without error
       const matchingFallback = await resolveServerAuthoritativePricing({
