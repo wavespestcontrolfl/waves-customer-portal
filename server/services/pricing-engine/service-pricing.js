@@ -6915,7 +6915,13 @@ function pricePestControlUnitBand(property, options = {}) {
   const perApp = Math.round(perVisit * 100) / 100;
   const annual = Math.round(perApp * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
-  const costs = pestVisitCostModel({ roachType: 'none', frequency, visitsPerYear, annual });
+  const costs = pestVisitCostModel({
+    roachType: 'none',
+    frequency,
+    visitsPerYear,
+    annual,
+    indoor: /^interior_/i.test(String(band.includedScope || '')),
+  });
   const tiers = UNIT_BAND_TIER_FREQUENCIES.map((freqKey) => {
     const v = PEST.frequencies[freqKey];
     const ann = Math.round(perApp * v * 100) / 100;

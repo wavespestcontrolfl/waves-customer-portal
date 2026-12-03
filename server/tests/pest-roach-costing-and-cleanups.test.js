@@ -67,6 +67,16 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     expect(containerUsage.warning).toBeTruthy();
 
     // Unrecognized count units like "application" must NOT divide a multipack price
+    const blankUsage = costLineFromUsage({
+      product_name: 'Advion Evolution Cockroach Gel Bait',
+      usage_amount: 1,
+      usage_unit: '',
+      best_price: 29.85,
+      container_size: '4 x 30 g',
+    });
+    expect(blankUsage.cost).toBe(0);
+    expect(blankUsage.warning).toBeTruthy();
+
     const unknownUsage = costLineFromUsage({
       product_name: 'Advion Evolution Cockroach Gel Bait',
       usage_amount: 1,
@@ -107,6 +117,18 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     expect(monthly.costs.materialPerVisit).toBe(4.80);
     expect(bimonthly.margin).toBeGreaterThan(0.5);
     expect(monthly.margin).toBeGreaterThan(0.5);
+
+    // Interior-only unit-band plans include indoor material & labor in cost/margin
+    const { pricePestControlUnitBand } = require('../services/pricing-engine/service-pricing');
+    const unitInterior = pricePestControlUnitBand({}, {
+      band: { recurringPrice: 85, includedScope: 'interior_unit_general_pest' },
+      frequency: 'quarterly',
+      bedroomCount: 1,
+    });
+    expect(unitInterior.costs.materialPerVisit).toBe(10.75);
+    expect(unitInterior.costs.onSiteLaborCost).toBeGreaterThan(ext.costs.onSiteLaborCost);
+    expect(unitInterior.margin).toBeGreaterThan(0);
+    expect(unitInterior.margin).toBeLessThan(1);
   });
 
   test('pricePestInitialRoach standalone 2-visit costing includes full 2-visit labor, drive, and materials with zero price change', () => {

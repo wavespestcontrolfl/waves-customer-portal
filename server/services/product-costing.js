@@ -298,7 +298,9 @@ function usageInCostUnits(usageAmount, usageUnit, costUnit) {
 
 function costLineFromMultipack(row, usageAmount, usageUnit, bestPrice) {
   if (!Number.isFinite(bestPrice) || bestPrice < 0 || !row.container_size) return null;
-  const parsedUsage = parsePackCount(`1 ${String(usageUnit || '').trim().toLowerCase()}`);
+  const normalizedUsageUnit = String(usageUnit || '').trim().toLowerCase();
+  if (!normalizedUsageUnit) return null;
+  const parsedUsage = parsePackCount(`1 ${normalizedUsageUnit}`);
   if (!parsedUsage) return null;
   const packLabel = packLabelText(row.container_size);
   const packCount = parseMultipackItemCount(packLabel) || parsePackCount(packLabel);
