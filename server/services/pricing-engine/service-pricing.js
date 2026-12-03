@@ -1567,21 +1567,33 @@ function normalizeMosquitoAddOnCount(value, key) {
 // PEST CONTROL
 // ============================================================
 // Per-visit cost model shared by the footprint pricer and the bedroom-band
-// pricer — fully allocated (on-site + drive time + chemicals).
-function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0 } = {}) {
+// pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
+// Keeps LESCO 90/10 Nonionic Surfactant 0.25 fl oz per 2026-11-19 ruling; adds 7.8% callback reserve
+// and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
+function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
-  const chemCost = { bifenthrin: 0.97, taurus: 4.87, surfactant: 0.50 }; // per service; bifenthrin = 4 fl oz of LESCO Crosscheck Plus @ $30.90/gal (owner 2026-11-18)
-  const materialPerVisit = (roachType === 'german' ? 15 : roachType === 'regular' ? 10 : chemCost.bifenthrin + chemCost.taurus + chemCost.surfactant);
-  const onSiteMin = frequency === 'monthly'
+  // Real house chemical costs: Taurus SC ($1.95 @ 1.6 fl oz) is assigned only on quarterly visits (SPU recipe + 4x/yr label cap);
+  // bi-monthly & monthly visits use Crosscheck + Surfactant + Antapex + sign kit ($4.80).
+  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 2.81, signKit: 1.32 };
+  const taurusPerVisit = frequency === 'quarterly' ? chemCost.taurus : 0;
+  const baseMaterial = roachType === 'german'
+    ? 15
+    : roachType === 'regular'
+      ? 10
+      : roundMoney(chemCost.bifenthrin + taurusPerVisit + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
+  const materialPerVisit = roundMoney(baseMaterial + (indoor ? 4.00 : 0));
+  const onSiteMin = (frequency === 'monthly'
     ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
-    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes;
+    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes) + (indoor ? 12 : 0);
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
-  const fullyAllocatedCost = directServiceCost + driveLaborCost; // includes drive
+  const baseFullyAllocated = directServiceCost + driveLaborCost;
+  const callbackReservePerVisit = baseFullyAllocated * 0.078; // 7.8% callback reserve
+  const fullyAllocatedCost = baseFullyAllocated + callbackReservePerVisit;
   const annualCost = fullyAllocatedCost * visitsPerYear + GLOBAL.ADMIN_ANNUAL;
   const margin = annual > 0 ? (annual - annualCost) / annual : 0;
-  return { materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost, fullyAllocatedCost, annualCost, margin };
+  return { materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost, callbackReservePerVisit, fullyAllocatedCost, annualCost, margin };
 }
 
 function pricePestControl(property, options = {}) {
@@ -1685,11 +1697,11 @@ function pricePestControl(property, options = {}) {
   const annual = Math.round(perApp * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
 
-  // Cost estimate — fully allocated (on-site + drive time + chemicals)
+  // Cost estimate — fully allocated (on-site + drive time + real house chemicals + 7.8% callback reserve)
   const {
     materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost,
-    fullyAllocatedCost, annualCost, margin,
-  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual });
+    callbackReservePerVisit, fullyAllocatedCost, annualCost, margin,
+  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor) });
 
   // ── Tier array: quarterly / bimonthly / monthly pre-priced ──
   // Consumed by property-lookup-v2 /calculate-estimate and future tier UIs.
@@ -1782,6 +1794,7 @@ function pricePestControl(property, options = {}) {
       onSiteLaborCost: Math.round(onSiteLaborCost * 100) / 100,
       driveLaborCost: Math.round(driveLaborCost * 100) / 100,
       directServiceCost: Math.round(directServiceCost * 100) / 100,
+      callbackReservePerVisit: Math.round(callbackReservePerVisit * 100) / 100,
       fullyAllocatedCost: Math.round(fullyAllocatedCost * 100) / 100,
       annualCost: Math.round(annualCost),
     },
@@ -1820,6 +1833,75 @@ function pricePestControl(property, options = {}) {
 // The dedicated `priceGermanRoach` ($450+ multi-visit cleanout) is
 // still available for severe colonies; this is the auto-fire for the
 // everyday "I saw one or two" case.
+// Real house roach COGS helper (owner 2026-12-02 "all rec"):
+// Advion 1 tube ($7.46) + Antapex 10g ($2.81) + 4 glue boards ($1.00) = $11.27/visit + Tekko Pro IGR ($5.50 once per package).
+function roachInitialCostModel({ roachType, standalone, treatments, price }) {
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+  const isGerman = roachType === 'german';
+  const visits = Math.max(1, Number(treatments) || 1);
+  const followUps = Math.max(0, visits - 1);
+  const followUpMin = isGerman ? SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes : SERVICE_TIME_STANDARDS.cockroachFollowUp.workMinutes;
+  const driveMinPerVisit = reportingDriveMinutes();
+  const perVisitChem = isGerman ? 11.27 : 13.89; // native standalone includes $2.62 exterior perimeter
+  const igrOnce = 5.50;
+  if (standalone) {
+    const firstMin = isGerman ? SERVICE_TIME_STANDARDS.germanRoach.workMinutes : SERVICE_TIME_STANDARDS.cockroach.workMinutes;
+    const totalOnSiteMin = firstMin + followUps * followUpMin;
+    const totalDriveMin = visits * driveMinPerVisit;
+    const materialCost = roundMoney(visits * perVisitChem + igrOnce);
+    const onSiteLaborCost = GLOBAL.LABOR_RATE * totalOnSiteMin / 60;
+    const driveLaborCost = GLOBAL.LABOR_RATE * totalDriveMin / 60;
+    const totalCost = roundMoney(materialCost + onSiteLaborCost + driveLaborCost);
+    const margin = price > 0 ? (price - totalCost) / price : 0;
+    return {
+      costs: {
+        extraMaterial: materialCost,
+        extraLaborMin: totalOnSiteMin,
+        driveLaborMin: totalDriveMin,
+        onSiteLaborCost: roundMoney(onSiteLaborCost),
+        driveLaborCost: roundMoney(driveLaborCost),
+        treatments: visits,
+        incrementalCost: totalCost,
+        totalCost,
+      },
+      margin,
+    };
+  }
+  const extraOnSiteMin = (isGerman ? 25 : 15) + followUps * followUpMin;
+  const followUpDriveMin = followUps * driveMinPerVisit;
+  const extraMaterial = roundMoney(visits * 11.27 + igrOnce);
+  const extraLabor = GLOBAL.LABOR_RATE * (extraOnSiteMin + followUpDriveMin) / 60;
+  const incrementalCost = roundMoney(extraMaterial + extraLabor);
+  const margin = price > 0 ? (price - incrementalCost) / price : 0;
+  return {
+    costs: {
+      extraMaterial,
+      extraLaborMin: extraOnSiteMin,
+      ...(followUpDriveMin > 0 ? { driveLaborMin: followUpDriveMin } : {}),
+      treatments: visits,
+      incrementalCost,
+    },
+    margin,
+  };
+}
+
+function germanRoachCleanoutCostModel(visits, price) {
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+  const count = Math.max(1, Number(visits) || 1);
+  const totalOnSiteMin = SERVICE_TIME_STANDARDS.germanRoach.workMinutes
+    + Math.max(0, count - 1) * SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes;
+  const totalDriveMin = count * reportingDriveMinutes();
+  const materialCost = roundMoney(count * 11.27 + 5.50); // Advion $7.46 + Antapex $2.81 + boards $1.00 per visit + Tekko Pro $5.50 once
+  const onSiteLaborCost = roundMoney(GLOBAL.LABOR_RATE * totalOnSiteMin / 60);
+  const driveLaborCost = roundMoney(GLOBAL.LABOR_RATE * totalDriveMin / 60);
+  const totalCost = roundMoney(materialCost + onSiteLaborCost + driveLaborCost);
+  const margin = price > 0 ? roundRatio((price - totalCost) / price) : 0;
+  return {
+    costs: { materialCost, onSiteLaborCost, driveLaborCost, totalCost, totalOnSiteMin, totalDriveMin, visits: count },
+    margin,
+  };
+}
+
 function pricePestInitialRoach(property, options = {}) {
   const {
     roachType: requestedRoachTypeInput = 'none',
@@ -1874,15 +1956,6 @@ function pricePestInitialRoach(property, options = {}) {
   const overrideValid = Number.isFinite(overrideValue) && overrideValue > 0 && overrideRounded >= 0.01;
   const price = overrideValid ? overrideRounded : bracketPrice;
 
-  // Cost detail mirrors pricePestControl's costing block so the margin
-  // panel can reason about the fee. Visit-1 burden estimate: heavier
-  // chemical rotation + extra on-site labor at GLOBAL.LABOR_RATE.
-  const extraMaterial = roachType === 'german' ? 25 : 20;
-  const extraOnSiteMin = roachType === 'german' ? 25 : 15;
-  const extraLabor = GLOBAL.LABOR_RATE * extraOnSiteMin / 60;
-  const incrementalCost = extraMaterial + extraLabor;
-  const margin = price > 0 ? (price - incrementalCost) / price : 0;
-
   const isGerman = roachType === 'german';
   const unmeasuredFootprint = buildingSizeMeasured === false;
   const manualReviewReasons = uniqueList([
@@ -1921,6 +1994,7 @@ function pricePestInitialRoach(property, options = {}) {
   const baseDetail = isGerman
     ? 'Heavier treatment for German roaches (the small indoor / kitchen kind) — interior spray, gel bait at hot spots, and a growth regulator to break the breeding cycle.'
     : 'Heavier treatment for SWFL native roaches (American / palmetto, smoky brown, Australian, Florida woods) — interior spray, bait at hot spots, and perimeter granular.';
+  const roachCosting = roachInitialCostModel({ roachType, standalone, treatments, price });
   return {
     service: 'pest_initial_roach',
     label,
@@ -1953,12 +2027,8 @@ function pricePestInitialRoach(property, options = {}) {
     requiresManualReview: footprintResolution.requiresManualReview || manualReviewReasons.length > 0,
     manualReviewReasons,
     warnings,
-    costs: {
-      extraMaterial,
-      extraLaborMin: extraOnSiteMin,
-      incrementalCost: Math.round(incrementalCost * 100) / 100,
-    },
-    margin: Math.round(margin * 1000) / 1000,
+    costs: roachCosting.costs,
+    margin: Math.round(roachCosting.margin * 1000) / 1000,
   };
 }
 
@@ -6939,7 +7009,13 @@ function pricePestControlUnitBand(property, options = {}) {
   const perApp = Math.round(perVisit * 100) / 100;
   const annual = Math.round(perApp * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
-  const costs = pestVisitCostModel({ roachType: 'none', frequency, visitsPerYear, annual });
+  const costs = pestVisitCostModel({
+    roachType: 'none',
+    frequency,
+    visitsPerYear,
+    annual,
+    indoor: /^interior_/i.test(String(band.includedScope || '')),
+  });
   const tiers = UNIT_BAND_TIER_FREQUENCIES.map((freqKey) => {
     const v = PEST.frequencies[freqKey];
     const ann = Math.round(perApp * v * 100) / 100;
@@ -8876,6 +8952,7 @@ function priceGermanRoach(property, options = {}) {
   const tier = cfg.tiers[tierKey];
   const price = tier.price;
   const visits = tier.visits;
+  const { costs, margin } = germanRoachCleanoutCostModel(visits, price);
 
   return {
     service: 'german_roach',
@@ -8891,6 +8968,9 @@ function priceGermanRoach(property, options = {}) {
     setupCharge: 0,
     total: price,
     visits,
+    costs,
+    margin,
+    marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
     warnings: uniqueList([...severityMeta.warnings]),
   };
 }
