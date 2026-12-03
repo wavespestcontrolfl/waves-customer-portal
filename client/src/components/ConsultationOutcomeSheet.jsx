@@ -340,6 +340,10 @@ export default function ConsultationOutcomeSheet({
       style={{
         position: 'fixed', inset: 0, zIndex: 1000, background: c.overlay,
         display: 'flex', justifyContent: 'center', alignItems: 'flex-end',
+        boxSizing: 'border-box',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
       }}
     >
       <div style={{

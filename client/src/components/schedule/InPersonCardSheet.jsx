@@ -264,7 +264,13 @@ function SheetBody({
 
   return (
     <div
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, fontFamily: ROBOTO_STACK }}
+      style={{
+        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1100,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        boxSizing: 'border-box',
+        padding: 'calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px))',
+        fontFamily: ROBOTO_STACK,
+      }}
     >
       <div
         ref={dialogRef}
@@ -272,7 +278,7 @@ function SheetBody({
         role="dialog"
         aria-modal="true"
         aria-labelledby="in-person-card-title"
-        style={{ background: D.bg, color: D.text, borderRadius: 12, width: '100%', maxWidth: 440, maxHeight: '90vh', overflowY: 'auto', padding: 20, boxSizing: 'border-box' }}
+        style={{ background: D.bg, color: D.text, borderRadius: 12, width: '100%', maxWidth: 440, maxHeight: '100%', overflowY: 'auto', padding: 20, boxSizing: 'border-box' }}
       >
         <h2 id="in-person-card-title" style={{ fontSize: 20, fontWeight: 500, margin: '0 0 8px' }}>Booked</h2>
         <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, padding: '8px 12px', marginBottom: 12 }}>
