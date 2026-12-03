@@ -364,6 +364,33 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         customer_phone: '+19415550222',
       },
       {
+        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        customer_id: custId,
+        status: 'scheduled',
+        // Scheduled for tomorrow -> NOT stale
+        created_at: new Date('2026-11-30T09:00:00Z'),
+        scheduled_at: new Date('2026-12-03T14:00:00Z'),
+        sent_at: null,
+        estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1100 }] } } },
+        first_name: 'Jane',
+        last_name: 'Doe',
+        phone: '+19415550111',
+      },
+      {
+        id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        customer_id: null,
+        status: 'viewed',
+        // Unlinked prospect emailed after latest view -> suppressed by prospect email follow-up check
+        created_at: new Date('2026-11-28T09:00:00Z'),
+        sent_at: new Date('2026-11-28T10:00:00Z'),
+        last_viewed_at: new Date('2026-12-02T09:00:00Z'),
+        expires_at: new Date('2026-12-10T00:00:00Z'),
+        view_count: 3,
+        estimate_data: { result: { oneTime: { items: [{ service: 'bora_care', price: 1100 }] } } },
+        customer_name: 'Pat Emailed',
+        customer_email: 'pat.emailed@example.com',
+      },
+      {
         id: hotId,
         customer_id: custId,
         status: 'viewed',
@@ -473,6 +500,11 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
               return Promise.resolve(byIdRows.filter((r) => whereInVals.includes(r.id))).then(res, rej);
             }
             return Promise.resolve(candidateRows).then(res, rej);
+          }
+          if (table.startsWith('emails')) {
+            return Promise.resolve([
+              { to_address: 'pat.emailed@example.com', cc_address: null, bcc_address: null, received_at: new Date('2026-12-02T11:00:00Z') },
+            ]).then(res, rej);
           }
           if (table.startsWith('notifications')) {
             const isDraftPrefix = rawArgs.some((a) => JSON.stringify(a.bindings || []).includes(STALE_DRAFT_PREFIX));

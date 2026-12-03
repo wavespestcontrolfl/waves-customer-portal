@@ -2145,6 +2145,16 @@ const applyBoraCareRowIfActive = (active, row) => {
   else applyServerBoraCarePricingConfig(null, null, false);
 };
 
+function trenchingRenewalTierDisplay(item) {
+  if (item?.annualRenewalOffer?.annualPrice) {
+    return {
+      detail: "Optional annual retreatment warranty (not in total)",
+      price: `$${item.annualRenewalOffer.annualPrice}/yr`,
+    };
+  }
+  return { detail: "Annual warranty", price: `$${item?.renewal || 325}/yr` };
+}
+
 export default function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -10373,8 +10383,7 @@ export default function EstimateToolViewV2({
                                   )}
                                   <TierRowV2
                                     name="Renewal"
-                                    detail="Annual warranty"
-                                    price="$325/yr"
+                                    {...trenchingRenewalTierDisplay(item)}
                                     dimmed
                                   />{" "}
                                 </TierGridV2>{" "}
