@@ -11,6 +11,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const { isTechnicianRequest, technicianServicesCustomer, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { resolveLocation } = require('../config/locations');
+const { applyListSearch } = require('../services/list-search-sql');
 const logger = require('../services/logger');
 const { respellRecordName } = require('../utils/name-spelling');
 const MODELS = require('../config/models');
@@ -2517,16 +2518,23 @@ router.get('/log', async (req, res, next) => {
 
     const searchTerm = typeof search === 'string' ? search.trim() : '';
     if (searchTerm) {
-      const like = `%${searchTerm}%`;
-      const matchingMessages = (needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query).where(b => b
-        .where('customers.first_name', 'ilike', like)
-        .orWhere('customers.last_name', 'ilike', like)
-        .orWhereRaw("(customers.first_name || ' ' || customers.last_name) ILIKE ?", [like])
-        .orWhereRaw(`${addressProjection.contactPhoneSql} ILIKE ?`, [like])
-        .orWhereRaw(`${addressProjection.endpointSql} ILIKE ?`, [like])
-        .orWhere('customers.phone', 'ilike', like)
-        .orWhere('messages.body', 'ilike', like)
-      );
+      const targetQuery = needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query;
+      const matchingMessages = applyListSearch(targetQuery, searchTerm, {
+        textExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          "CONCAT_WS(' ', customers.first_name, customers.last_name)",
+          addressProjection.contactPhoneSql,
+          addressProjection.endpointSql,
+          'customers.phone',
+          'messages.body',
+        ],
+        phoneExprs: [
+          addressProjection.contactPhoneSql,
+          addressProjection.endpointSql,
+          'customers.phone',
+        ],
+      });
       if (needsResponse === 'true') {
         // Reuse every visibility/filter constraint when selecting peers. Return
         // their history, including pending rows whose body did not match search.
