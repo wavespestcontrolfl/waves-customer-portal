@@ -100,6 +100,7 @@ describe('connection room joins', () => {
     const socket = connect('technician', T1);
     expect([...socket.rooms]).toEqual([techRoom(T1)]);
     expect(socket.rooms.has('dispatch:admins')).toBe(false);
+    expect(socket.rooms.has('admins:only')).toBe(false);
     expect(emitRetiredAlertResolutions).not.toHaveBeenCalled();
   });
 
@@ -110,18 +111,19 @@ describe('connection room joins', () => {
     clearInterval(socket.staffRecheckTimer);
   });
 
-  test('gate on: an admin socket still joins dispatch:admins only', () => {
+  test('gate on: an admin socket joins dispatch:admins and admins:only', () => {
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     const socket = connect('admin', ADMIN_ID);
-    expect([...socket.rooms]).toEqual(['dispatch:admins']);
+    expect([...socket.rooms]).toEqual(['dispatch:admins', 'admins:only']);
     expect(emitRetiredAlertResolutions).toHaveBeenCalledWith(socket);
     clearInterval(socket.staffRecheckTimer);
   });
 
-  test('gate off: a technician socket joins dispatch:admins as today', () => {
+  test('gate off: a technician socket joins dispatch:admins as today and never joins admins:only', () => {
     delete process.env.GATE_TECH_LOGIN_PRIVACY;
     const socket = connect('technician', T1);
     expect([...socket.rooms]).toEqual(['dispatch:admins']);
+    expect(socket.rooms.has('admins:only')).toBe(false);
     expect(emitRetiredAlertResolutions).toHaveBeenCalledWith(socket);
     clearInterval(socket.staffRecheckTimer);
   });
