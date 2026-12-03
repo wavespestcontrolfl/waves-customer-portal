@@ -283,7 +283,7 @@ function rejectLedgerCall(result, reason, validator) {
   try {
     const callId = ledgerIdOf.get(result);
     if (callId !== undefined) metrics.failCall(callId, reason, { validator });
-    else if (result?.response && typeof metrics.ledgerCallRejected === 'function') metrics.ledgerCallRejected(result.response, reason);
+    else if (result?.response) metrics.ledgerCallRejected(result.response, reason);
   } catch (err) {
     logger.debug(`[llm] call ledger rejection skipped: ${err.message}`);
   }
@@ -866,7 +866,7 @@ function settleDeepResponse(resp, { model, maxTokens, jsonMode }) {
   const json = jsonMode ? parseLooseJson(out) : null;
   const emptyCode = jsonMode ? (!json && 'empty_json') : (!String(out || '').trim() && 'empty_text');
   if (emptyCode) {
-    if (typeof metrics.ledgerCallRejected === 'function') metrics.ledgerCallRejected(resp, emptyCode);
+    rejectLedgerCall({ response: resp }, emptyCode);
     return { ok: false, reason: emptyCode, ...usageField };
   }
   return { ok: true, json, text: out, model, usage, response: resp, ...(typeof resp.model === 'string' && resp.model.trim() ? { servedModel: resp.model } : {}) };
