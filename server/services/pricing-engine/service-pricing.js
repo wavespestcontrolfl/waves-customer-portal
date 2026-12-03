@@ -1515,12 +1515,15 @@ function normalizeMosquitoAddOnCount(value, key) {
 // and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
 function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
-  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 2.81, signKit: 1.32 }; // $6.75 real house mix
+  // Real house chemical costs: Taurus SC ($1.95 @ 1.6 fl oz) is assigned only on quarterly visits (SPU recipe + 4x/yr label cap);
+  // bi-monthly & monthly visits use Crosscheck + Surfactant + Antapex + sign kit ($4.80).
+  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 2.81, signKit: 1.32 };
+  const taurusPerVisit = frequency === 'quarterly' ? chemCost.taurus : 0;
   const baseMaterial = roachType === 'german'
     ? 15
     : roachType === 'regular'
       ? 10
-      : roundMoney(chemCost.bifenthrin + chemCost.taurus + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
+      : roundMoney(chemCost.bifenthrin + taurusPerVisit + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
   const materialPerVisit = roundMoney(baseMaterial + (indoor ? 4.00 : 0));
   const onSiteMin = (frequency === 'monthly'
     ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes

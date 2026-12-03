@@ -11,6 +11,7 @@ export const ZERO_CHEM_BYPASS_LABEL = "None used — complete anyway";
 const ONE_TIME_PEST_OR_COCKROACH_KEYS = new Set([
   "one_time_pest",
   "one_time_pest_control",
+  "pest_initial_cleanout",
   "cockroach_control",
   "pest_initial_roach",
   "german_roach",
@@ -20,7 +21,7 @@ const ONE_TIME_PEST_OR_COCKROACH_KEYS = new Set([
 ]);
 
 const ONE_TIME_PEST_OR_COCKROACH_RE =
-  /\bone[-\s]?time\s+pest\b|\bcockroach\b|\bgerman\s*(?:cock)?roach\b|\broach\b/i;
+  /\bone[-\s]?time\s+pest\b|\binitial\s+pest\s+cleanout\b|\bpest\s+initial\s+cleanout\b|\bcockroach\b|\bgerman\s*(?:cock)?roach\b|\broach\b/i;
 
 const EXCLUDED_INSPECTION_RE = /\binspection\b|\bestimate\b|\bassessment\b/i;
 

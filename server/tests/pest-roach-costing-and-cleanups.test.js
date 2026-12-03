@@ -99,6 +99,14 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     expect(withIndoor.costs.materialPerVisit).toBe(10.75); // $6.75 + $4.00 indoor
     expect(withIndoor.costs.onSiteLaborCost).toBeGreaterThan(ext.costs.onSiteLaborCost);
     expect(withIndoor.costs.callbackReservePerVisit).toBeGreaterThan(ext.costs.callbackReservePerVisit);
+
+    // Monthly & Bi-Monthly visits omit Taurus SC ($1.95) per inventory recipes & 4x/yr Taurus cap
+    const bimonthly = pricePestControl({ homeSqFt: 2500, lotSqFt: 9000 }, { frequency: 'bimonthly' });
+    const monthly = pricePestControl({ homeSqFt: 2500, lotSqFt: 9000 }, { frequency: 'monthly' });
+    expect(bimonthly.costs.materialPerVisit).toBe(4.80);
+    expect(monthly.costs.materialPerVisit).toBe(4.80);
+    expect(bimonthly.margin).toBeGreaterThan(0.5);
+    expect(monthly.margin).toBeGreaterThan(0.5);
   });
 
   test('pricePestInitialRoach standalone 2-visit costing includes full 2-visit labor, drive, and materials with zero price change', () => {

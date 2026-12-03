@@ -10,6 +10,8 @@ describe("closeout-zero-chem-prompt", () => {
   it("matches One-Time Pest and Cockroach services by key or name and ignores quarterly/inspections", () => {
     expect(isOneTimePestOrCockroachVisit({ serviceKey: "one_time_pest" })).toBe(true);
     expect(isOneTimePestOrCockroachVisit({ serviceKey: "one_time_pest_control" })).toBe(true);
+    expect(isOneTimePestOrCockroachVisit({ serviceKey: "pest_initial_cleanout" })).toBe(true);
+    expect(isOneTimePestOrCockroachVisit({ serviceType: "Initial Pest Cleanout" })).toBe(true);
     expect(isOneTimePestOrCockroachVisit({ serviceType: "One-Time Pest Control Service" })).toBe(true);
     expect(isOneTimePestOrCockroachVisit({ serviceType: "Cockroach Treatment" })).toBe(true);
     expect(isOneTimePestOrCockroachVisit({ serviceType: "German Roach Cleanout" })).toBe(true);
