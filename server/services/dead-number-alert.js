@@ -96,6 +96,10 @@ async function outboundCustomerText(sid, { status, errorCode = null, attempt = 0
       ]);
     }
     await db('sms_log').where({ twilio_sid: sid }).whereIn('status', UNSETTLED_STATUSES).update(patch);
+    if (String(errorCode || '').trim() === '30005' && row.to_phone) {
+      const { suppressDeadNumberOnBounce } = require('./messaging/landline-suppression');
+      void suppressDeadNumberOnBounce({ sid, status, errorCode, to: row.to_phone }).catch(() => {});
+    }
   }
   return row.customer_id && row.direction === 'outbound' ? row : null;
 }
