@@ -747,11 +747,10 @@ function Line({ label, value }) {
   );
 }
 
-// ── Expectations: spiders / what-to-expect (GATE_PEST_REPORT_EXPECTATIONS) ─
+// ── Expectations: spiders / what-to-expect ─────────────────────────────────
 // Two small, honest, deterministic cards driven by `pestReportV2.expectations`
 // (server/services/service-report/pest-report-expectations.js). Each renders
-// nothing when its own payload key is absent — the gate being off, or that
-// visit simply having no relevant data, look identical to the client.
+// nothing when its own payload key is absent.
 // Body copy in these expectation cards is 16px — the customer-surface
 // body floor (docs/design/waves-customer-facing-design-brief.md); 14px is
 // reserved for the eyebrow labels (codex P2 #5137 round 4).

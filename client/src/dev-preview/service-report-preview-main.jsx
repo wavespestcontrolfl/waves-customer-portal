@@ -72,7 +72,7 @@ const SCENARIOS = {
   'lawn-story': lawnLayoutReport,
   'mosquito-v2': mosquitoReportV2,
   'pest-v2': pestReportV2,
-  // Rain / spiders / what-to-expect (GATE_PEST_REPORT_EXPECTATIONS, dark) —
+  // Spiders / what-to-expect —
   // same pest-v2 fixture plus pestReportV2.expectations so the owner can
   // eyeball the three new cards without flipping the gate in a real env.
   'pest-v2-expectations': pestReportV2Expectations,

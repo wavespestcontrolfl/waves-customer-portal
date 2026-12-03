@@ -28,7 +28,7 @@ const { redactAccessCodes } = require('../context-aggregator');
 const { buildWriterRecords } = require('./report-writer-records');
 const { pestsNamedToday } = require('./label-pest-facts');
 const {
-  pestReportExpectationsGateOn, buildWhatToExpect, toExpectationProduct,
+  buildWhatToExpect, toExpectationProduct,
 } = require('./pest-report-expectations');
 
 function cleanText(value) {
@@ -453,8 +453,8 @@ async function loadProductSafety(products, knex) {
       // Tri-state: true = label requires watering-in, false = label says no
       // irrigation needed, null = unknown (omitted from the prompt).
       irrigationRequired: r.irrigation_required == null ? null : Boolean(r.irrigation_required),
-      // Pest Report V2 "expectations" classification (GATE_PEST_REPORT_EXPECTATIONS)
-      // — feeds the EXPECTATIONS grounding section below, same classifier the
+      // Pest Report V2 "expectations" classification —
+      // feeds the EXPECTATIONS grounding section below, same classifier the
       // customer-facing report uses (pest-report-expectations.js).
       category: cleanText(r.category) || null,
       moaGroup: cleanText(r.moa_group) || null,
@@ -861,7 +861,7 @@ async function buildReportCopyContext({
     writerAllowedPhrases = records.allowedPhrases;
     writerAllowedDates = records.allowedDates;
     writerPromiseCount = records.promiseCount || 0;
-  } else if (line === 'pest' && pestReportExpectationsGateOn()) {
+  } else if (line === 'pest') {
     const expectationProducts = productSafety.map(toExpectationProduct);
     const whatToExpect = buildWhatToExpect({ products: expectationProducts });
     const expectationLines = whatToExpect?.lines || [];

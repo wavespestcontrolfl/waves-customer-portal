@@ -52,8 +52,7 @@ export function useGlassCopyActive() {
 }
 
 // Commercial glass release — server-driven exactly like glassDefault above
-// (GATE_ESTIMATE_COMMERCIAL_GLASS → cta.commercialGlass on /data). While off,
-// commercial rows keep today's behavior: glassServiceSlug falls through to
+// (cta.commercialGlass on /data). When false, commercial rows fall through to
 // the residential slugs and the residential copy renders. Same module-global
 // + subscriber shape as glassDefault so a token-B payload can't paint torn
 // commercial/residential copy after a token-A load.
@@ -759,7 +758,7 @@ export function glassRowInclusions(rowServiceKey, visitsPerYear, includeSetupBul
 // exterior-only selection, ANY interior-claiming bullet must give way to the
 // office-reprice line — applied by PriceCard AFTER stack selection so it
 // covers every gate combination (commercial glass stack, the residential
-// pest stack the slug falls to while GATE_ESTIMATE_COMMERCIAL_GLASS is off,
+// pest stack when cta.commercialGlass is false,
 // and the baseline non-glass list). Only interiorSelected === false on a
 // commercial pest row transforms; anything else returns the stack untouched.
 export function applyCommercialExteriorScope(items, isCommercialPestRow, interiorSelected) {

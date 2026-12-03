@@ -8,7 +8,7 @@ import { W } from './tokens';
 /**
  * On-page render of an authored commercial proposal — the same buildings /
  * line items / totals the emailed PDF carries (server-projected via
- * /:token/data's `proposal` block, GATE_ESTIMATE_COMMERCIAL_GLASS).
+ * /:token/data's `proposal` block).
  *
  * Born from a real lost-trust moment (2026-08-07): a commercial prospect
  * opened their proposal link and found only "your formal proposal is ready —
@@ -59,9 +59,8 @@ export default function ProposalDetailCard({ proposal, pdfEmailed = false }) {
   // items with no inclusions block at all. Authored `terms` also suppress
   // the stack — the operator's own terms (a commitment period, written
   // cancellation, per-visit interior billing) must never sit beside canned
-  // bullets claiming the opposite (codex #3281 r1). The gate lives
-  // server-side: /data only ships a `proposal` block under
-  // GATE_ESTIMATE_COMMERCIAL_GLASS.
+  // bullets claiming the opposite (codex #3281 r1). /data ships a `proposal`
+  // block whenever an authored commercial proposal exists.
   // Structured commercialTerms are authored terms in the same sense as the
   // free-text block, so they suppress the canned stack the same way — and
   // programs carry their OWN authored inclusions (slice 1A-ii), so the

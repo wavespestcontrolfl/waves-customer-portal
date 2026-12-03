@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Portal "Your yard this month" card (GATE_PORTAL_YARD_CALENDAR, PR 3 of the
+ * Portal "Your yard this month" card (PR 3 of the
  * SWFL yard pressure calendar). One read model for GET /api/feed/yard:
  *
  *   - the month's yard calendar (landscape-calendar.js) cut to the customer's
