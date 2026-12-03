@@ -842,7 +842,7 @@ async function loadSubjects(rows, conn = db) {
   const estimateIds = [...new Set(resolved.flatMap((r) => [r.refs.estimateId, r.lead?.estimate_id && String(r.lead.estimate_id)]).filter(Boolean))];
   const leadCustomerIds = [...new Set([...[...data.leads.values()].map((l) => l.customer_id && String(l.customer_id)), ...contactCustomerIds].filter(Boolean))];
   if (estimateIds.length) {
-    data.estimates = byId(await conn('estimates').whereIn('id', estimateIds).select('id', 'sent_at', 'status', 'accepted_at', 'archived_at', 'expires_at'));
+    data.estimates = byId(await conn('estimates').whereIn('id', estimateIds).select('id', 'sent_at', 'status', 'accepted_at', 'archived_at', 'expires_at', 'last_viewed_at', 'viewed_at'));
   }
   if (leadCustomerIds.length) {
     data.leadVisits = await bookedVisitsByCustomer(conn, leadCustomerIds);
@@ -1337,6 +1337,18 @@ function techEstimateChecked(s) {
   return e.sent_at || RELEASED_STATUSES.has(status) ? 'Estimate was sent' : null;
 }
 
+function termiteHotAnswered(s) {
+  const c = s.contact;
+  if (!c) return null;
+  const viewRaw = s.estimate?.last_viewed_at || s.estimate?.viewed_at || null;
+  const viewMs = viewRaw ? new Date(viewRaw).getTime() : NaN;
+  const anchorMs = c.anchor ? new Date(c.anchor).getTime() : NaN;
+  const effective = Number.isFinite(viewMs) && (!Number.isFinite(anchorMs) || viewMs > anchorMs)
+    ? { ...c, anchor: new Date(viewMs) }
+    : c;
+  return personContactReason(effective) || null;
+}
+
 function termiteHotClosed(s) {
   if (!s.refs.estimateId) return null;
   const e = s.estimate;
@@ -1431,7 +1443,7 @@ const CLASSES = [
   },
   { // termite-quote-rescue-alerts.js — viewed 2+ times with 0 follow-up; settles on quote close or person contact.
     key: 'termite_hot_unfollowed', categories: ['estimate'], prefix: 'termite-quote-hot-unfollowed:', doneWhen: 'termite_hot_quote_followed_up',
-    rule: termiteHotClosed, contact: 'customer', contactRule: portalItemAnswered, rearm: false,
+    rule: termiteHotClosed, contact: 'customer', contactRule: termiteHotAnswered, rearm: false,
   },
   { // portal-unfinished-bookings.js — a customer opened the card step of an estimate our office sent and left.
     // Closed by a person's contact with that customer after the drop-off (an estimate with no customer on file by the

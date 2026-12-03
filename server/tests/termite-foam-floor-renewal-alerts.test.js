@@ -259,13 +259,13 @@ describe('Termite PR B dark gates: Spot Foam $225 floor & $249/yr opt-in renewal
 
 describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test exclusion & resolution checks', () => {
   test('uses exact test-contact identity, strict post-anchor contact timestamps, and WDO inspection eligibility without weakening positive-WDO treatment rule', () => {
-    process.env.ADAM_PHONE = '+19415993489';
+    process.env.ADAM_PHONE = '+19415550198';
     expect(isExcludedTestCustomer({ first_name: 'Adam', last_name: 'Martinez', phone: '+19415550100' })).toBe(true);
-    expect(isExcludedTestCustomer({ first_name: 'Owner', last_name: 'Cell', phone: '+19415993489' })).toBe(true);
+    expect(isExcludedTestCustomer({ first_name: 'Owner', last_name: 'Cell', phone: '+19415550198' })).toBe(true);
     expect(isExcludedTestCustomer({ first_name: 'Shakedown', last_name: 'Test', phone: '+19415550101' })).toBe(true);
-    // Unrelated customer sharing last-4 digits or "Adam M..." prefix must NOT be excluded
-    expect(isExcludedTestCustomer({ first_name: 'Adam', last_name: 'Miller', phone: '+19415553489' })).toBe(false);
-    expect(isExcludedTestCustomer({ first_name: 'Jane', last_name: 'Doe', phone: '+19415553489' })).toBe(false);
+    // Unrelated customer sharing last-4 digits (0198) or "Adam M..." prefix must NOT be excluded
+    expect(isExcludedTestCustomer({ first_name: 'Adam', last_name: 'Miller', phone: '+18135550198' })).toBe(false);
+    expect(isExcludedTestCustomer({ first_name: 'Jane', last_name: 'Doe', phone: '+18135550198' })).toBe(false);
 
     // Contact strictly after anchor counts; contact before or at anchor does NOT
     const anchor = new Date('2026-12-02T10:00:00Z');
@@ -302,9 +302,17 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
       meta: hotBell.metadata,
       row: hotBell,
       refs: { estimateId: '00000000-0000-4000-8000-000000000002', customerId: '00000000-0000-4000-8000-000000000099' },
-      estimate: { status: 'viewed' },
+      estimate: { status: 'viewed', last_viewed_at: new Date('2026-12-01T11:00:00Z') },
       contact: { anchor: new Date('2026-12-01T12:00:00Z'), textAt: new Date('2026-12-02T12:00:00Z') },
     })).toBe('Answered by text');
+    // Earlier contact before a newer quote view must NOT settle the alert
+    expect(hotCls.contactRule({
+      meta: hotBell.metadata,
+      row: hotBell,
+      refs: { estimateId: '00000000-0000-4000-8000-000000000002', customerId: '00000000-0000-4000-8000-000000000099' },
+      estimate: { status: 'viewed', last_viewed_at: new Date('2026-12-02T15:00:00Z') },
+      contact: { anchor: new Date('2026-12-01T12:00:00Z'), textAt: new Date('2026-12-02T12:00:00Z') },
+    })).toBeNull();
     // Expired quote closes termiteHotClosed even if status column is still 'viewed'
     expect(hotCls.rule({
       meta: hotBell.metadata,
@@ -315,7 +323,7 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
   });
 
   test('rescue sweep alerts WDO inspections, excludes exact test contacts, and keeps unresolved >14d alerts open while closing truly resolved ones', async () => {
-    process.env.ADAM_PHONE = '+19415993489';
+    process.env.ADAM_PHONE = '+19415550198';
     const notifications = [];
     const closedUpdates = [];
     const draftId = '11111111-1111-4111-8111-111111111111';
@@ -428,7 +436,7 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 950 }] } } },
         first_name: 'Adam',
         last_name: 'Martinez',
-        phone: '+19415993489',
+        phone: '+19415550198',
       },
     ];
 

@@ -4261,10 +4261,14 @@ export default function EstimateToolViewV2({
   const [lawnStandardSold, setLawnStandardSold] = useState(() => isLawnStandardSold());
   useEffect(() => {
     let active = true;
+    applyServerTermitePricingGates(null);
     (async () => {
       try {
         const r = await adminFetch("/admin/pricing-config/lawn_pricing_v2");
-        if (!r.ok) return;
+        if (!r.ok) {
+          if (active) applyServerTermitePricingGates(null);
+          return;
+        }
         const row = await r.json();
         if (active) {
           // The same row carries the pest cage gate (GATE_CAGE_TWO_SIZES): only ever sets true here;
@@ -4282,7 +4286,7 @@ export default function EstimateToolViewV2({
           setLawnStandardSold(applyServerLawnTierConfig(row?.data));
         }
       } catch {
-        /* ignore — stays unavailable */
+        if (active) applyServerTermitePricingGates(null);
       }
     })();
     return () => {
