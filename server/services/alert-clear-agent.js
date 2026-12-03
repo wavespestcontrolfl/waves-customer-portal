@@ -983,6 +983,7 @@ async function callModel(input, { beforeFallback } = {}) {
   );
   if (!res.ok || !parsedReply) {
     const tried = [...(res.failures || [])].reverse().find((f) => !['no_key', 'circuit_open', 'fallback_budget_exhausted'].includes(f.reason));
+    if (!tried && res.failures?.length) throw new NoKeyError(res.failures.map((f) => f.reason).join(','));
     throw Object.assign(new Error(res.reason || 'unusable reply'), { model: tried?.model || null });
   }
   return { ...parsedReply, model: res.model };

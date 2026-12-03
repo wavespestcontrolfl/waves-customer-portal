@@ -884,7 +884,7 @@ async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTok
     return settleDeepResponse(resp, { model, maxTokens, jsonMode });
   } catch (err) {
     const reason = providerErrorReason('anthropic', err);
-    logger[reason === 'anthropic_429' || reason === 'anthropic_529' ? 'warn' : 'error'](`[llm] callDeepAnthropic failed (${reason}): ${err.message}`);
+    logger[reason === 'anthropic_429' || reason === 'anthropic_529' ? 'warn' : 'error'](`[llm] callDeepAnthropic failed (${reason})${err?.status ? ` [status ${err.status}]` : ''}`);
     return { ok: false, reason };
   }
 }
