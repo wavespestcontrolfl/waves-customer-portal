@@ -121,7 +121,7 @@ const QUARTERLY_CADENCE_RE = /\bquarterly\b|\b(?:4|four)[\s-]*(?:x|visits?|appli
 // The retired tier's own name: the catalog row is short-named
 // "Tree & Shrub (Light)" (20260718300000_tree_shrub_quarterly_catalog.js).
 const LIGHT_TIER_RE = /\blight\b/i;
-const GERMAN_ROACH_INITIAL_LABEL_RE = /\bgerman\s+(?:cock)?roach\b.*\binitial\b|\binitial\b.*\bgerman\s+(?:cock)?roach\b/i;
+const GERMAN_ROACH_INITIAL_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+initial(?:\s+service)?\b/i;
 const RETIRED_SALE_LABEL_MATCHERS = {
   tree_shrub_quarterly: (text) => TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)),
   german_roach_initial: (text) => GERMAN_ROACH_INITIAL_LABEL_RE.test(text),

@@ -65,6 +65,17 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     });
     expect(containerUsage.cost).toBe(0);
     expect(containerUsage.warning).toBeTruthy();
+
+    // Unrecognized count units like "application" must NOT divide a multipack price
+    const unknownUsage = costLineFromUsage({
+      product_name: 'Advion Evolution Cockroach Gel Bait',
+      usage_amount: 1,
+      usage_unit: 'application',
+      best_price: 29.85,
+      container_size: '4 x 30 g',
+    });
+    expect(unknownUsage.cost).toBe(0);
+    expect(unknownUsage.warning).toBeTruthy();
   });
 
   test('pestVisitCostModel uses real $6.75 house mix + 7.8% callback reserve + indoor time/chem while keeping customer prices & floor untouched', () => {

@@ -298,9 +298,11 @@ function usageInCostUnits(usageAmount, usageUnit, costUnit) {
 
 function costLineFromMultipack(row, usageAmount, usageUnit, bestPrice) {
   if (!Number.isFinite(bestPrice) || bestPrice < 0 || !row.container_size) return null;
+  const parsedUsage = parsePackCount(`1 ${String(usageUnit || '').trim().toLowerCase()}`);
+  if (!parsedUsage) return null;
   const packLabel = packLabelText(row.container_size);
   const packCount = parseMultipackItemCount(packLabel) || parsePackCount(packLabel);
-  if (!packCount || !countUnitsCompatible(countNoun(usageUnit), packCount.unit)) return null;
+  if (!packCount || !countUnitsCompatible(parsedUsage.unit, packCount.unit)) return null;
   return {
     cost: (usageAmount / packCount.count) * bestPrice,
     source: 'best_price_multipack_count',

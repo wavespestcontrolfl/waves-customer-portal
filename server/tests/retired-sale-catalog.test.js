@@ -98,7 +98,7 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
   });
 
   test('a current-cadence label or another family is not the retired row', () => {
-    for (const label of ['Bi-Monthly Trees & Shrubs', 'Every 6 Weeks Tree & Shrub Care', 'Quarterly Pest Control', 'Trees & Shrubs', 'German Roach Cleanout', 'German Cockroach Treatment']) {
+    for (const label of ['Bi-Monthly Trees & Shrubs', 'Every 6 Weeks Tree & Shrub Care', 'Quarterly Pest Control', 'Trees & Shrubs', 'German Roach Cleanout', 'German Cockroach Treatment', 'Initial German Roach Knockdown']) {
       expect(retiredSaleKeyForLabel(label)).toBeNull();
     }
     expect(retiredSaleKeyForLabel('German Roach Initial Service (3-Visit)')).toBe('german_roach_initial');
