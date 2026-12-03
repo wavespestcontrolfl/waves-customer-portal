@@ -26,6 +26,7 @@ import { useZeroChemPrompt } from '../lib/closeout-zero-chem-prompt';
 import ZeroChemPromptBanner from './ZeroChemPromptBanner';
 import useServiceRecapDraft, { recapSubmitError, recapVisitIdentity } from '../hooks/useServiceRecapDraft';
 import { RecapDraftPanel, RecapMissingSelections } from './ServiceRecapDraftPanel';
+import { Visit1TrappingExclusionPrompt } from './tech/FastCompleteWrapUp';
 import { UiSurface, Button, Field, Input, Textarea, Checkbox, ActionFeedback, cn } from './ui';
 import '../styles/tech-workflow.css';
 
@@ -532,6 +533,7 @@ export default function ServiceRecapModal({
                   includeComms={includeComms} setIncludeComms={setIncludeComms} sendText={sendText} setSendText={setSendText}
                   hasPhone={!!ctx?.service?.hasPhone}
                 />
+                <Visit1TrappingExclusionPrompt service={service} />
                 {submitting && <ActionFeedback className="tech-visit-feedback">Saving completion… Keep this visit open.</ActionFeedback>}
               </fieldset>
             </div>
