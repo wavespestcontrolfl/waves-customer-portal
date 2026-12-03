@@ -612,10 +612,10 @@ class CSRCoach {
    * immediately before the insert, which is the only moment that matters.
    */
   async scoreCall({ csrName, customerId, callDirection, callSource, transcript, metadata, stillOwnsClaim, v2Extraction = null, contactPhone = null }) {
-    // FLAGSHIP first, Sol on a miss. The explicit timeoutMs is the shared
-    // wall-clock ceiling across BOTH legs (llm/call.js), so the bound
-    // reasoned about below covers the whole scoring pass, not one provider.
-    const res = await dispatchWithFallback(MODELS.TEXT_POLICIES.highStakes, {
+    // OpenAI primary (Path 1 rebalance), Claude FLAGSHIP on a miss. The explicit
+    // timeoutMs is the shared wall-clock ceiling across BOTH legs (llm/call.js),
+    // so the bound reasoned about below covers the whole scoring pass, not one provider.
+    const res = await dispatchWithFallback(MODELS.TEXT_POLICIES.csrCoach, {
       laneId: 'csr_coach',
       maxTokens: 3000,
       jsonMode: true,

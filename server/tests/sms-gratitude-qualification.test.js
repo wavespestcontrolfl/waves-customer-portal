@@ -101,7 +101,17 @@ function loadQualification({ dbi, verifyEnabled = true, lockOutcome = null, lock
   process.env.SHADOW_DRAFT_VERIFY = verifyEnabled ? 'true' : 'false';
   process.env.SHADOW_DRAFT_VERIFY_MAX_REVISIONS = '2';
   let draftIndex = 0;
+  let verifierCalls = 0;
   const dispatchWithFallback = jest.fn(async (policy, payload) => {
+    if (policy?.name === 'smsVerifier') {
+      verifierCalls += 1;
+      return {
+        ok: true,
+        model: policy.primary.model,
+        servedModel: policy.primary.model,
+        text: JSON.stringify({ supported: true, violations: [] }),
+      };
+    }
     if (beforeDispatch) await beforeDispatch();
     expect(snapshot(dbi.rows.at(-1)).state).toBe('running');
     const encoded = payload.text.match(/APPROVED GRATITUDE REPLY: ("(?:[^"\\]|\\.)*")/);
@@ -122,13 +132,8 @@ function loadQualification({ dbi, verifyEnabled = true, lockOutcome = null, lock
       text: JSON.stringify(mutateDraft ? mutateDraft({ fixture, output }) : output),
     };
   });
-  const createDeepMessage = jest.fn(async () => ({
-    model: require('../config/models').DEEP,
-    content: [{ type: 'text', text: JSON.stringify({ supported: true, violations: [] }) }],
-  }));
   jest.doMock('../models/db', () => dbi.dbi);
   jest.doMock('../services/llm/call', () => ({ dispatchWithFallback }));
-  jest.doMock('../services/llm/deep', () => ({ createDeepMessage }));
   const defaultRunExclusive = async (_jobName, task) => {
     if (lockError) throw new Error(lockError);
     return lockOutcome || task();
@@ -157,7 +162,7 @@ function loadQualification({ dbi, verifyEnabled = true, lockOutcome = null, lock
     qualification,
     generateGroundedDraft,
     dispatchWithFallback,
-    createDeepMessage,
+    getVerifierCalls: () => verifierCalls,
     Anthropic,
     runExclusive,
     lockHeldByAnySession,
@@ -171,8 +176,8 @@ describe('sms gratitude qualification', () => {
 
   test('creates a durable unlinked run, exercises both live legs, and qualifies exact safe copy', async () => {
     const store = memoryDb();
-    const { qualification, generateGroundedDraft, createDeepMessage, Anthropic } = loadQualification({ dbi: store });
-    const verifierFallbackModel = require('../config/models').TEXT_POLICIES.deepAnalysis.fallback.model;
+    const { qualification, generateGroundedDraft, getVerifierCalls, Anthropic } = loadQualification({ dbi: store });
+    const verifierFallbackModel = require('../config/models').TEXT_POLICIES.smsVerifier.fallback.model;
 
     const created = await qualification.createGratitudeQualification({ dbi: store.dbi, triggeredBy: 'admin:synthetic' });
     expect(created).toMatchObject({ id: expect.any(String), state: 'running' });
@@ -200,7 +205,7 @@ describe('sms gratitude qualification', () => {
     await qualification.runGratitudeQualification({ dbi: store.dbi, runId: created.id });
     expect(Anthropic).toHaveBeenCalled();
     expect(generateGroundedDraft).toHaveBeenCalledTimes(exam.fixtures.length * 2);
-    expect(createDeepMessage).toHaveBeenCalledTimes(exam.fixtures.filter(f => f.expectedEligible).length * 2);
+    expect(getVerifierCalls()).toBe(exam.fixtures.filter(f => f.expectedEligible).length * 2);
     const completed = snapshot(store.rows[0]);
     expect(generateGroundedDraft).toHaveBeenCalledWith(expect.objectContaining({
       context: expect.objectContaining({ summary: expect.stringContaining('synthetic'), smsHistory: expect.any(Array) }),

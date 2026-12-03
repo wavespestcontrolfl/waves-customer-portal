@@ -10,7 +10,7 @@ jest.mock('../services/llm-dispatch-metrics', () => ({
   recordCall: jest.fn(() => null),
   failCall: jest.fn(),
   recordDispatch: jest.fn(),
-  recordedPolicyLabel: jest.fn(() => null),
+  recordedPolicyLabel: jest.fn((p) => p?.name || null),
   ledgerCall: jest.fn((_provider, _model, fn) => fn()),
 }));
 jest.mock('../models/db', () => jest.fn());
@@ -30,12 +30,22 @@ const {
 
 const TRANSCRIPT = 'Agent: Waves, how can I help?\nCaller: I have ants in the kitchen.';
 const modelOk = (text) => ({ id: 'msg_1', model: 'claude-test', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } });
-const promptSent = () => mockAnthropicCreate.mock.calls[0][0].messages[0].content;
+const promptSent = () => {
+  const c = mockAnthropicCreate.mock.calls[0][0].messages[0].content;
+  return Array.isArray(c) ? c.map((b) => b.text || '').join('') : c;
+};
+
+const OLD_OPENAI_KEY = process.env.OPENAI_API_KEY;
+afterAll(() => {
+  if (OLD_OPENAI_KEY === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = OLD_OPENAI_KEY;
+});
 
 beforeEach(() => {
   mockAnthropicCreate.mockReset();
   mockAnthropicCreate.mockResolvedValue(modelOk('## Lead notes'));
   process.env.ANTHROPIC_API_KEY = 'test-anthropic';
+  delete process.env.OPENAI_API_KEY;
 });
 
 describe('leadSynopsisFactsBlock', () => {
@@ -237,13 +247,37 @@ describe('resolveLeadSynopsis', () => {
     expect(prompt).toContain(`${TRANSCRIPT}\n\nStep 0 — Qualify the Lead (Gate Check):`);
   });
 
-  test('the model, lane, timeout and retry settings are unchanged', async () => {
-    const { ledgerCall } = require('../services/llm-dispatch-metrics');
+  test('routes through leadSynopsis (OpenAI primary, Anthropic ROUTINE fallback with maxRetries: 0)', async () => {
+    const { recordCall } = require('../services/llm-dispatch-metrics');
     const MODELS = require('../config/models');
+    recordCall.mockClear();
     await generateLeadSynopsis(TRANSCRIPT, {});
-    expect(ledgerCall).toHaveBeenCalledWith('anthropic', MODELS.ROUTINE, expect.any(Function), { laneId: 'lead_synopsis' });
+    expect(recordCall).toHaveBeenCalledWith(expect.objectContaining({
+      provider: 'anthropic', requestedModel: MODELS.ROUTINE, laneId: 'lead_synopsis', policyLabel: 'leadSynopsis', ok: true,
+    }));
     expect(mockAnthropicCreate.mock.calls[0][0].model).toBe(MODELS.ROUTINE);
     expect(mockAnthropicCreate.mock.calls[0][1]).toMatchObject({ maxRetries: 0 });
+
+    // When OPENAI_API_KEY is present, OpenAI primary answers without touching Anthropic.
+    const prevFetch = global.fetch;
+    process.env.OPENAI_API_KEY = 'test-openai';
+    mockAnthropicCreate.mockClear();
+    recordCall.mockClear();
+    try {
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_syn_1', model: MODELS.OPENAI_LEAD_SYNOPSIS, status: 'completed', output_text: '## OpenAI synopsis' }),
+      });
+      const out = await generateLeadSynopsis(TRANSCRIPT, {});
+      expect(out).toBe('## OpenAI synopsis');
+      expect(mockAnthropicCreate).not.toHaveBeenCalled();
+      expect(recordCall).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'openai', requestedModel: MODELS.OPENAI_LEAD_SYNOPSIS, laneId: 'lead_synopsis', policyLabel: 'leadSynopsis', ok: true,
+      }));
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      global.fetch = prevFetch;
+    }
   });
 
   test('a refusal still yields no synopsis', async () => {
