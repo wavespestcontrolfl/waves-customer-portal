@@ -326,7 +326,7 @@ function unmeasurableProjectionResult(ranked, ctx) {
   if (!alt) return dropNormalBest(ranked);
   const zeroSpend = zeroSpendPairingResult(ctx.current, alt);
   const floor = (ctx.config && ctx.config.minDayMoveDriveSavingMinutes) || 0;
-  return settledProjection(ranked, alt, zeroSpend, floor);
+  return settledProjection(ranked, alt, zeroSpend, projectionFloor(alt, floor, ranked, ctx));
 }
 
 function promoteNextAlternative(ranked, current, remaining) {

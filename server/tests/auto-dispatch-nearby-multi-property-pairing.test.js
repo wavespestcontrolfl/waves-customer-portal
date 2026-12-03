@@ -381,11 +381,12 @@ describe('road-check real-road verification for nearby multi-property pairing', 
       ...overlapWithNearbyProj,
       normalRankedRows: [
         { cand: ranked.best, sc: ranked.bestScore, gain: ranked.gain, byMinutes: false, byCoVisitPairing: false, byNearbyMultiProperty: true },
-        { cand: altOrdinary, sc: scoreAppointmentPlacement(altOrdinary, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }), gain: 20, byMinutes: false, byCoVisitPairing: false, byNearbyMultiProperty: false },
+        { cand: altOrdinary, sc: scoreAppointmentPlacement(altOrdinary, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }), gain: 20, byMinutes: true, byCoVisitPairing: false, byNearbyMultiProperty: false },
       ],
-    }, { service: SERVICE_HOME_A, current: overlapCur, config: CONFIG, travel: null });
+    }, { service: { ...SERVICE_HOME_A, auto_dispatch_change_count: 1 }, current: overlapCur, config: CONFIG, travel: null });
     expect(overlapFallbackOrd.qualifies).toBe(true);
     expect(overlapFallbackOrd.normalBest.date).toBe('2027-01-29');
+    expect(overlapFallbackOrd.normalBestMinutesFloor).toBe(15);
 
     // Adjacent shared-coords legs STILL query Google (forceLookup: true) and fail closed when travel returns null, including overlap projections
     const sharedCoordsLegs = (date) => ({ prev: HOME_A_GEO, stop: HOME_A_GEO, next: HOME_B_GEO, date, startMin: 15 * 60 });
