@@ -24,12 +24,13 @@ const SERVICE = {
   estimatedPrice: 90, createInvoiceOnComplete: true,
 };
 const PLANNED = [{ productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: 2, amountUnit: 'fl_oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null }];
-const context = (wrapUp) => ({
+const context = (wrapUp, extra = {}) => ({
   enabled: true, eligible: true, reason: null, visitType: 'recurring', findingsType: null, service: VISIT, visitDate: '2026-10-04', turfHeightCapture: false,
   plannedProducts: { source: 'plan', items: PLANNED }, plannedProductsUnavailable: null,
   methods: [{ value: 'spot_treatment', label: 'Spot treatment', common: true, requiresSqft: false }],
   assessment: { exists: false, id: null, confirmed: false }, photoStatus: null, previousFrontPhoto: null, readFailures: [],
   ...(wrapUp ? { wrapUp: true } : {}),
+  ...extra,
 });
 const SCORES = { turf_density: 80, weed_suppression: 70, color_health: 60, stress_damage: 50 };
 const ASSESSED = { id: 'assessment-1', confirmed_by_tech: false, ...SCORES };
@@ -38,14 +39,14 @@ const PREVIEW = { schedulerEnabled: true, at: '2026-10-12T14:00:00.000Z', bucket
 
 let requests;
 // `holdRereads`: the first preview read answers, every later one waits until request.release().
-function makeRequest({ wrapUp = true, previews = [PREVIEW], seeds = { exteriorMinutes: 30, interiorMinutes: 120 }, nextVisit = null, holdRereads = false } = {}) {
+function makeRequest({ wrapUp = true, contextExtra = {}, previews = [PREVIEW], seeds = { exteriorMinutes: 30, interiorMinutes: 120 }, nextVisit = null, holdRereads = false } = {}) {
   const queue = [...previews];
   const held = [];
   let previewReads = 0;
   const request = vi.fn(async (path, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : null;
     requests.push({ path, options, body });
-    if (path.split('?')[0].endsWith('/lawn-fast/context')) return context(wrapUp);
+    if (path.split('?')[0].endsWith('/lawn-fast/context')) return context(wrapUp, contextExtra);
     if (path.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-1', customerId: 'cust-1', addressKey: 'k', version: 'a'.repeat(64), areas: { beds: null, lawn: { sqft: 5000, source: 'recorded', reviewedAt: null }, mosquito: null } };
     if (/^\/admin\/customers\/[^/]+$/.test(path)) return { customer: { email: '' } };
     if (path.endsWith('/tech-tips')) return { available: false, groups: [] };
@@ -137,11 +138,12 @@ describe('no wrapUp key in the context', () => {
 });
 
 describe('wrapUp key in the context', () => {
-  test('shows the section after the tip, blog & zone map bar; untouched it posts the same four flags', async () => {
+  test('shows the section after the treatment zone map; untouched it posts the same four flags', async () => {
     await openSheet();
-    const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
-    const extras = screen.getByRole('region', { name: 'Tip, blog & zone map' });
-    expect(extras.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const wrap = await screen.findByRole('heading', { name: 'Wrap-up' });
+    const map = screen.getByRole('heading', { name: 'Treatment zone map' });
+    expect(map.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
     await confirmAssessment();
     const body = await complete();
     expect(body).toMatchObject(FOUR_FLAGS);
@@ -151,7 +153,6 @@ describe('wrapUp key in the context', () => {
   test('each change rides the body', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     await openSheet({ request: makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Lawn Care' } }) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit wrap-up' }));
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Decrease Interior re-entry by 15 minutes' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Include payment link in the text/ }));
@@ -168,8 +169,17 @@ describe('wrapUp key in the context', () => {
 
   test('the plan\'s spray row asks for the re-entry seeds with applicationsRecorded=1', async () => {
     await openSheet();
-    await screen.findByRole('region', { name: 'Wrap-up summary' });
+    await screen.findByRole('heading', { name: 'Wrap-up' });
     await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
+  });
+
+  test('Phase 1 on (fastCompletePhase1: true): collapses wrap-up to 1 line and exposes Spot & Flag when expanded', async () => {
+    await openSheet({ request: makeRequest({ contextExtra: { fastCompletePhase1: true } }) });
+    const wrap = await screen.findByRole('region', { name: 'Wrap-up summary' });
+    const extras = screen.getByRole('region', { name: 'Tip, blog & zone map' });
+    expect(extras.compareDocumentPosition(wrap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit wrap-up' }));
+    expect(screen.getByRole('button', { name: 'Spot & flag for office' })).toBeTruthy();
   });
 
   test('the Time on-site clock still shows once, from the shared component', async () => {
@@ -184,7 +194,6 @@ describe('while the review send time is being re-checked', () => {
   async function startHeldComplete(props = {}) {
     const request = makeRequest({ holdRereads: true });
     await openSheet({ request, props });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit wrap-up' }));
     await confirmAssessment();
     await waitFor(() => expect(previewReads()).toBeGreaterThan(0));
     fireEvent.click(completeButton());

@@ -465,7 +465,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
 
 // "How much?" and its unit chips: the amount a row records, in the units its
 // measure allows (lib/fast-complete-products.js: never mL).
-export function AmountEntry({ id, row, locked, inputRef, onChange }) {
+export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false }) {
   return (
     <div>
       <label htmlFor={id} className="tech-product-editor-label">How much?</label>
@@ -488,7 +488,7 @@ export function AmountEntry({ id, row, locked, inputRef, onChange }) {
           ))}
         </div>
       </div>
-      <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />}
     </div>
   );
 }
@@ -496,7 +496,7 @@ export function AmountEntry({ id, row, locked, inputRef, onChange }) {
 // "Edit amounts": every product's amount in its own measure's units, and
 // its rate. A label rate in mL is neither shown nor recorded (owner ruling
 // 2026-09-27): rowRate leaves such a row without a rate unit.
-export function AmountRow({ row, rate, onChange }) {
+export function AmountRow({ row, rate, onChange, quickAmounts = false }) {
   const inputId = useId();
   const rateId = useId();
   const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
@@ -524,7 +524,7 @@ export function AmountRow({ row, rate, onChange }) {
           {UNIT_CHOICES[row.dimension].map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
       </div>
-      <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
       {rate.rateUnit ? (
         <div className="tech-visit-amount-row">
           <label htmlFor={rateId} className="tech-visit-amount-label">{`${row.name} rate`}</label>

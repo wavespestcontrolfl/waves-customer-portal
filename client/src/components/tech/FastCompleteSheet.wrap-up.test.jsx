@@ -123,8 +123,8 @@ async function openSheet(request, service = SERVICE, props = {}) {
 async function generate(note = NOTE) {
   const box = screen.queryByLabelText('Tell me about the visit');
   if (box) fireEvent.change(box, { target: { value: note } });
-  const activityChoice = screen.queryByRole('button', { name: 'No (All clear)' });
-  if (activityChoice) fireEvent.click(activityChoice);
+  const rating = screen.queryByRole('button', { name: '3, moderate' });
+  if (rating) fireEvent.click(rating);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
@@ -167,10 +167,11 @@ describe.each([
   test('wrapUp key, untouched: the section is on the visit step and the report step with the clock, and the body is the same customer text with no reviewTiming', async () => {
     const request = makeRequest({ kind });
     await openSheet(request, service);
-    expect(wrapUpSummary()).toBeTruthy();
+    expect(wrapUpHeading()).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Spot & flag for office' })).toBeNull();
     expect(screen.getByRole('heading', { name: 'Time on-site' })).toBeTruthy();
     await generate();
-    expect(wrapUpSummary()).toBeTruthy();
+    expect(wrapUpHeading()).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Time on-site' })).toBeTruthy();
     expectToday(await send(request));
   });
@@ -275,8 +276,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: { ...RESERVICE_VISIT, estimatedPrice: 95, createInvoiceOnComplete: true } });
     await openSheet(request, { ...RESERVICE_SERVICE, estimatedPrice: 95, createInvoiceOnComplete: true });
     await generate();
-    expect(wrapUpSummary()).toBeTruthy();
-    await expandWrapUp();
+    expect(wrapUpHeading()).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
     expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     const body = await send(request);
@@ -310,7 +310,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: { ...REGULAR, isCallback: true } });
     await openSheet(request);
     await generate();
-    expect(wrapUpSummary()).toBeTruthy();
+    expect(wrapUpHeading()).toBeTruthy();
     expect(await send(request)).toMatchObject({ includePayLink: false, requestReview: true, wrapUpReviewAsk: true });
   });
 });

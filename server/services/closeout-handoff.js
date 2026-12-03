@@ -6,6 +6,7 @@
 // 2. flagShortDwellIfNeeded: posts a quiet owner-only Activity digest row when a
 //    live treatment closeout finishes in under 8 minutes from arrival.
 const db = require('../models/db');
+const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 const { redactAccessCodes } = require('./context-aggregator');
 const { breaksAlertRules, cutAtWord } = require('./admin-alert-compose');
@@ -255,6 +256,9 @@ async function flagShortDwellIfNeeded({
   completionProfile = null,
   sendDigest = deliverOpsDigest,
 } = {}) {
+  if (featureGates.fastCompletePhase1Live?.() !== true) {
+    return { flagged: false, reason: 'gate_off' };
+  }
   try {
     const verdict = evaluateShortDwell({ svc, completionEndedAt, effectiveTimeOnSite, isBackfill, isIncomplete, completionProfile });
     if (!verdict.eligible) return { flagged: false, reason: verdict.reason };
@@ -270,11 +274,21 @@ async function flagShortDwellIfNeeded({
 }
 
 /**
+ * Shared context-endpoint spread helper telling Fast Complete sheets whether
+ * GATE_FAST_COMPLETE_PHASE1 is live. Omitted while dark so off responses match
+ * pre-Phase-1 payloads byte-for-byte.
+ */
+function phase1ContextField() {
+  return featureGates.fastCompletePhase1Live?.() === true ? { fastCompletePhase1: true } : {};
+}
+
+/**
  * Shared context-endpoint spread helper used by pest, lawn, and T&S fast context
- * routes. Returns `{ lastTechHandoff }` when an eligible visit has a prior note,
- * or `{}` when absent/ineligible.
+ * routes. Returns `{ lastTechHandoff }` when GATE_FAST_COMPLETE_PHASE1 is live
+ * and an eligible visit has a prior note, or `{}` when off/absent/ineligible.
  */
 async function handoffContextField(knex, contextOrService, explicitServiceLine = null) {
+  if (featureGates.fastCompletePhase1Live?.() !== true) return {};
   const isContextWrapper = contextOrService && Object.prototype.hasOwnProperty.call(contextOrService, 'eligible');
   if (isContextWrapper && contextOrService.eligible !== true) return {};
   const service = isContextWrapper ? contextOrService.service : contextOrService;
@@ -297,6 +311,7 @@ module.exports = {
   SHORT_DWELL_MINUTES,
   detectServiceLine,
   loadLastTechHandoff,
+  phase1ContextField,
   handoffContextField,
   flagShortDwellIfNeeded,
   computeDwellMinutes,

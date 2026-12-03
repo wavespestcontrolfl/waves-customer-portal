@@ -85,16 +85,17 @@ import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
-  CollapsibleExtras, CollapsibleWrapUp, FastActivitySection, LastTechHandoffStrip, NoteStarterChips, PreviewGuardNotice, StagedSheetBody, StopClockBadge,
-  activityCompletionFields, activityObservationFields, applyActivityChoice, applyFindingChip, handoffFromContext, pestStarterNotes, stageWaitingForContext, undoSendFromContext,
-  usePreviewGuardCheck,
+  ClockHeader, CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, NoteStarterChips, PestActivitySlot, PreviewGuardNotice, StagedSheetBody,
+  applyActivityChoice, applyFindingChip, fastCompletePhase1FromContext, handoffFromContext, initialPestActivityState,
+  pestActivityMissingHold, pestActivityRated, pestCompletionActivityFields, pestStarterNotes, pestWriterActivityFields,
+  stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import {
-  CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
+  ActivitySection, CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, FIRST_VISIT_RATING, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneRecordNeedsAction, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
@@ -433,6 +434,7 @@ function useShortFormWrapUp({ ctx, service, submission, request, rows, form, onC
     omitAutoTiming: true,
     noPayLink: true,
     reviewMarker: true,
+    spotFlagEnabled: ctx.fastCompletePhase1 === true,
     onChecking,
   });
   const customerText = () => {
@@ -499,7 +501,7 @@ function useFastCompleteContext({
   typedType = null,
 }) {
   const [ctx, setCtx] = useState({
-    loading: true, loadError: '', blockedReason: '', rows: [], products: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, taurusYearly: null,
+    loading: true, loadError: '', blockedReason: '', rows: [], products: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, fastCompletePhase1: false, taurusYearly: null,
     rating: { allowed: false, scaleLabels: null },
   });
   useEffect(() => {
@@ -562,6 +564,7 @@ function useFastCompleteContext({
           followupBooking: data?.followupBooking === true,
           wrapUp: wrapUpGateOf(data),
           oneTap: oneTapGateOf(data),
+          fastCompletePhase1: fastCompletePhase1FromContext(data),
           stockAdvisory: stockAdvisoryOf(data),
           lastTechHandoff: handoffFromContext(data),
           undoSend: undoSendFromContext(data),
@@ -941,6 +944,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             other={picker.button}
             popover={picker.popover}
             taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
+            quickAmounts={ctx.fastCompletePhase1 === true}
           />
           <PestsSection form={form} setField={setField} locked={formLocked} />
           <ChoiceSection title="Where" columns={3}>
@@ -1096,7 +1100,7 @@ function recordInputs(mode, record, facts, typedSchema = null) {
   return { heard: facts, writerExtras: {}, completionExtras: {} };
 }
 
-function writerPayload({ service, visit, form, rows, facts, sweptEaves, ratingAllowed, photos, promiseMarks }) {
+function writerPayload({ service, visit, form, rows, facts, sweptEaves, ratingAllowed, photos, promiseMarks, phase1 = false }) {
   const active = rows.filter((row) => row.active);
   const captions = photoCaptionsOf(photos);
   return {
@@ -1113,11 +1117,8 @@ function writerPayload({ service, visit, form, rows, facts, sweptEaves, ratingAl
     // The full form's own writer field, sent as it sends it: the sweep heard in
     // the note (owner 2026-10-08), or an empty list.
     actionsCompleted: pestSweepActions(sweptEaves),
-    ...activityObservationFields({ ratingAllowed, form }),
-    // The first-visit 5 is a scoring default, not something the technician
-    // saw: the writer gets a rating only once they choose one (codex local
-    // r28 on #5538), as the completion recap leaves the default out.
-    pestActivityRating: ratingAllowed && !form.ratingPrefilled && Number.isInteger(form.rating) ? form.rating : null,
+    // Phase 1 sends Activity observations; gate-off sends the 1–5 rating (never the prefilled first-visit 5).
+    ...pestWriterActivityFields({ phase1, ratingAllowed, form }),
     photoCount: photos.length,
     ...(captions.length ? { photoCaptions: captions } : {}),
     // The full form's default: the customer's texts and calls ground the report.
@@ -1147,9 +1148,8 @@ const readAnswered = (read) => read.loaded === true && read.failed !== true && r
 
 function reportCompletionBody({
   form, rows, draft, perimeterFeet, trace, visitIdentity, ratingAllowed, tipsAvailable, customerText, promiseMarks, recordFields = null,
-  traceOnReport = true, visitPhotos,
+  traceOnReport = true, visitPhotos, phase1 = false,
 }) {
-  const ratingSent = ratingAllowed && Number.isInteger(form.rating);
   // A lane or typed visit records its own record, as the report was written
   // from it.
   const { heard, completionExtras } = recordFields || recordInputs(null, null, draft.facts);
@@ -1179,17 +1179,13 @@ function reportCompletionBody({
       };
     }),
     areasServiced: heard?.areas || [],
-    ...activityCompletionFields({ ratingAllowed, form }),
+    ...pestCompletionActivityFields({ phase1, ratingAllowed, form }),
     ...completionExtras,
     customerInteraction: form.customerHome,
     // The sweep heard in the note (owner 2026-10-08): the full form's protocol
     // action and its exterior / no-treatment scope, which the report's spider
     // section reads.
     ...pestSweepCompletionFields(sweptOf(heard)),
-    ...(ratingSent ? { clientPestRating: form.rating } : {}),
-    // The untouched first-visit 5: the server re-checks it is still the
-    // first visit (owner ruling 2026-09-24).
-    ...(ratingSent && form.ratingPrefilled ? { clientPestRatingPrefilled: true } : {}),
     // A note visit (GATE_REPORT_OWN_NOTE): the report shows the tech's own note as the note step tidied it, so the
     // record keeps the note as said and the server screens the tidied text against it again. No writer draft went
     // out, so there is no draft base for the edit heads-up.
@@ -1254,7 +1250,7 @@ export const noProductHold = (mode, noCard = false) => {
 // lists every such product for the sheet to name.
 // `oneTap` (GATE_ONE_TAP_REPORT, owner 2026-10-17): the photo read holds nothing (photos are optional, shown when
 // saved; the body then omits photoCaptionsSeen until the read answers). A photo change still being saved still holds.
-function reportFlowMissing({ form, active, ratingAllowed, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, ...sendInputs }) {
+function reportFlowMissing({ form, active, ratingAllowed, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, phase1 = false, ...sendInputs }) {
   const outOfStock = active.find(isOutOfStockRow);
   const unread = stage === 'generate' && productsFromNote;
   const missingAmount = unread ? null : active.find((row) => !hasAmount(row));
@@ -1273,7 +1269,7 @@ function reportFlowMissing({ form, active, ratingAllowed, dictationPending, phot
     [!active.length && noProduct, noProduct],
     [!stockAdvisory && outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory or remove it.`, outOfStock],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
-    [ratingAllowed && !form.activityFound, 'Pick whether pest activity was found.'],
+    pestActivityMissingHold({ phase1, ratingAllowed, form }),
     ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, ...sendInputs }) : []),
     // Voice fill: a product row it set waits on the tech's ✓, and what it could
     // not settle is still open (the list sits under the report).
@@ -2001,16 +1997,13 @@ function ReportFlowForm({
   const { rows, addProduct } = products;
   const active = rows.filter((row) => row.active);
   const isReservice = isReserviceVisit(ctx.visit);
+  const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => ({
     note: '',
     customerHome: DEFAULT_CUSTOMER_HOME,
-    rating: null,
-    ratingPrefilled: false,
-    activityFound: null,
-    foundPests: [],
-    foundZones: [],
+    ...initialPestActivityState({ phase1, firstVisit: ctx.rating.firstVisit, firstVisitRating: FIRST_VISIT_RATING }),
     tipId: '',
     customTip: '',
     promiseMarks: {},
@@ -2046,7 +2039,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: isReservice, reviewMarker: isReservice, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: isReservice, reviewMarker: isReservice, spotFlagEnabled: phase1, onChecking: onWrapChecking });
   const [step, setStep] = useState('visit');
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
@@ -2100,6 +2093,7 @@ function ReportFlowForm({
     stockAdvisory: ctx.stockAdvisory,
     oneTap,
     noCard: ctx.noCard === true,
+    phase1,
   };
   const noteText = form.note.trim();
   const generateMissing = reportFlowMissing({
@@ -2171,7 +2165,7 @@ function ReportFlowForm({
     report.write({
       buildPayload: (facts, productFill) => {
         const { heard, writerExtras } = recordState.inputs(recordState.settle(facts), facts);
-        const payload = writerPayload({ service, visit: ctx.visit, form, rows: rowsFor(facts, productFill), facts: heard, sweptEaves: sweptOf(heard), ratingAllowed, photos: visitPhotos.photos, promiseMarks });
+        const payload = writerPayload({ service, visit: ctx.visit, form, rows: rowsFor(facts, productFill), facts: heard, sweptEaves: sweptOf(heard), ratingAllowed, photos: visitPhotos.photos, promiseMarks, phase1 });
         return { ...payload, ...writerExtras };
       },
       note: form.note,
@@ -2200,6 +2194,7 @@ function ReportFlowForm({
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport,
     visitPhotos,
+    phase1,
   }), ...asks.field() });
   // Complete also waits for every "They told us" item to be answered (the full-form hold above stays on the original).
   const completeHeld = heldByAsks(completeMissing, asks);
@@ -2265,6 +2260,7 @@ function ReportFlowForm({
       <ReportStep
         wrapUp={wrapUp}
         service={service}
+        phase1={phase1}
         report={report}
         stale={stale}
         action={action}
@@ -2291,7 +2287,7 @@ function ReportFlowForm({
           productCount: active.length,
           photoCount: visitPhotos.photos.length,
           marked: promiseMarks.length > 0,
-          rated: ratingAllowed && Number.isInteger(form.rating),
+          rated: pestActivityRated({ phase1, ratingAllowed, form }),
         })}
         photoCount={visitPhotos.photos.length}
         blogPost={form.blogPost}
@@ -2378,7 +2374,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 // write again), the trace, and the footer that fits: answer a completion
 // prompt, write the report, or complete & send.
 function ReportStep({
-  wrapUp, service, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
+  wrapUp, service, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
   blogPost, pestHeard, productVoice, laneCard, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
   onBackFromPrompt, feetField, stockNotices,
 }) {
@@ -2408,10 +2404,9 @@ function ReportStep({
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body">
-        <div className="tech-visit-section-head">
+        <ClockHeader enabled={phase1} since={service.onSiteAt} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
-          <StopClockBadge since={service.onSiteAt} standardMinutes={25} />
-        </div>
+        </ClockHeader>
         <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || !!tracer} onClick={() => { setEditing(false); onBack(); }}>
           Back to the visit
         </Button>
@@ -2441,7 +2436,7 @@ function ReportStep({
         {laneCard}
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} />}
         <FeetSprayedField field={feetField} locked={locked} />
-        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp wrapUp={wrapUp} /></fieldset>}
+        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} /></fieldset>}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </div>
       {footer}
@@ -2449,14 +2444,28 @@ function ReportStep({
   );
 }
 
-// The visit step: promises, quick starters, talk, products, photos, activity,
-// optional extras (collapsed), and collapsed wrap-up.
+function VisitPromisesSlot({ show, visitPromises, marks, locked, onChange }) {
+  if (!show || !visitPromises.available || !visitPromises.promises.length) return null;
+  return (
+    <PromisesSection
+      promises={visitPromises.promises}
+      total={visitPromises.total}
+      marks={marks}
+      locked={locked}
+      onChange={onChange}
+    />
+  );
+}
+
+// The visit step: talk, products, photos, activity, optional extras, promises,
+// and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
   asks, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, onRate, stockNotices, trace, tracer, onTrace,
 }) {
+  const phase1 = ctx.fastCompletePhase1 === true;
   const [editAmounts, setEditAmounts] = useState(false);
   const [productsOpen, setProductsOpen] = useState(false);
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
@@ -2495,26 +2504,22 @@ function VisitStep({
     setForm((prev) => applyActivityChoice(prev, choice));
     onRate();
   };
+  const selectRating = (rating) => {
+    setForm((prev) => ({ ...prev, rating, ratingPrefilled: false }));
+    onRate();
+  };
   return (
     <div className="tech-visit-form-area">
       <div className="tech-visit-body" {...picker.coverProps}>
-        <div className="tech-visit-section-head">
+        <ClockHeader enabled={phase1} since={service.onSiteAt} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
-          <StopClockBadge since={service.onSiteAt} standardMinutes={25} />
-        </div>
+        </ClockHeader>
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip handoff={ctx.lastTechHandoff} />
+          <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
-          {visitPromises.available && visitPromises.promises.length > 0 && (
-            <PromisesSection
-              promises={visitPromises.promises}
-              total={visitPromises.total}
-              marks={form.promiseMarks}
-              locked={locked}
-              onChange={(next) => setField('promiseMarks', next)}
-            />
-          )}
+          <VisitPromisesSlot show={phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           <NoteStarterChips
+            enabled={phase1}
             chips={pestStarterNotes(service, ctx)}
             note={form.note}
             locked={locked}
@@ -2554,6 +2559,7 @@ function VisitStep({
               popover={picker.popover}
               onCollapse={() => setProductsOpen(false)}
               taurusNote={taurusNoteFor(ctx, active, sprayMethod)}
+              quickAmounts={phase1}
             />
           ) : (
             <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} />
@@ -2564,18 +2570,19 @@ function VisitStep({
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
-          {ctx.rating.allowed && (
-            <FastActivitySection
-              value={form.activityFound}
-              pests={form.foundPests}
-              zones={form.foundZones}
-              locked={locked}
-              onChange={selectActivity}
-              onTogglePest={(pest) => setForm((prev) => applyFindingChip(prev, 'foundPests', pest))}
-              onToggleZone={(zone) => setForm((prev) => applyFindingChip(prev, 'foundZones', zone))}
-            />
-          )}
-          <CollapsibleExtras title="Tip & blog post" summary="Optional tip & blog" activeValues={[form.tipId, form.customTip, form.blogPost]} locked={locked} busy={dictationPending}>
+          <PestActivitySlot
+            phase1={phase1}
+            allowed={ctx.rating.allowed}
+            form={form}
+            scaleLabels={ctx.rating.scaleLabels}
+            locked={locked}
+            onSelectRating={selectRating}
+            onSelectActivity={selectActivity}
+            onTogglePest={(pest) => setForm((prev) => applyFindingChip(prev, 'foundPests', pest))}
+            onToggleZone={(zone) => setForm((prev) => applyFindingChip(prev, 'foundZones', zone))}
+            LegacyActivitySection={ActivitySection}
+          />
+          <CollapsibleExtras enabled={phase1} title="Tip & blog post" summary="Optional tip & blog" activeValues={[form.tipId, form.customTip, form.blogPost]} locked={locked} busy={dictationPending}>
             {tips && (
               <TipSection
                 library={tips}
@@ -2591,8 +2598,9 @@ function VisitStep({
               <BlogPostSection search={blog.search} value={form.blogPost} locked={locked} onChange={(post) => setField('blogPost', post)} />
             )}
           </CollapsibleExtras>
-          {/* The Wrap-up collapsed to 1 tidy line (expandable on Edit; auto-opens on warning). */}
-          <CollapsibleWrapUp wrapUp={wrapUp} />
+          <VisitPromisesSlot show={!phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
+          {/* The Wrap-up: expanded while GATE_FAST_COMPLETE_PHASE1 is off, collapsed to 1 line when on. */}
+          <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
         </fieldset>
       </div>
       <StepFooter reason={footer.reason} warn={warn} label={footer.label} busy={writing} disabled={writing} onAction={footer.onAction} coverProps={picker.coverProps}>
@@ -2637,7 +2645,7 @@ function CustomerTextResult({ outcome }) {
 // stickyPicks (the report flow): a way the tech picks for a product stays that
 // way. The visit's way there is the note's read, which can change when the
 // report is written, so a pick never quietly follows it.
-function ProductsSection({ products, heardLines = null, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse, stickyPicks = false, taurusNote = null }) {
+function ProductsSection({ products, heardLines = null, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse, stickyPicks = false, taurusNote = null, quickAmounts = false }) {
   const { rows, editingId, setEditingId, updateRow, removeRow } = products;
   const editorId = useId();
   const tileRefs = useRef(new Map());
@@ -2698,6 +2706,7 @@ function ProductsSection({ products, heardLines = null, method, editAmounts, loc
           method={method}
           stickyPicks={stickyPicks}
           locked={locked}
+          quickAmounts={quickAmounts}
           onChange={(patch) => updateRow(editing.productId, patch)}
           onRemove={removeEditing}
           onDone={closeEditor}
@@ -2708,6 +2717,7 @@ function ProductsSection({ products, heardLines = null, method, editAmounts, loc
           key={row.productId}
           row={row}
           rate={rowRate(row, method)}
+          quickAmounts={quickAmounts}
           onChange={(patch) => updateRow(row.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(row, method) } : patch)}
         />
       ))}
@@ -2741,7 +2751,7 @@ function ProductTile({ tileRef, row, editorId, locked, onClick }) {
 
 // An added product: how much, in the units its measure allows, and how it
 // went down. Fresh from the picker, the amount is the next thing to enter.
-function AddedProductEditor({ id, row, method, stickyPicks, locked, onChange, onRemove, onDone }) {
+function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts = false, onChange, onRemove, onDone }) {
   const nameId = useId();
   const amountId = useId();
   const amountRef = useRef(null);
@@ -2755,7 +2765,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, onChange, on
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>
-      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} onChange={onChange} />
+      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
         <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

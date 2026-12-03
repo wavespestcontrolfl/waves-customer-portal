@@ -80,7 +80,7 @@ async function openSheet(request, props = {}) {
   await screen.findByText(/Taurus SC 1.6 fl oz/);
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
-const tapRating = () => fireEvent.click(screen.getByRole('button', { name: 'No (All clear)' }));
+const tapRating = () => fireEvent.click(screen.getByRole('button', { name: '3, moderate' }));
 const reportCalls = (request) => request.bodies('/generate-report');
 const completeButton = () => screen.getByRole('button', { name: 'Complete & send' });
 // The footer button waits on the visit's photos and promises; opening the report is its click.

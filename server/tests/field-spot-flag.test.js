@@ -64,7 +64,58 @@ describe('cleanSpotFlag', () => {
 });
 
 describe('recordFieldSpotFlag', () => {
+  let prevPhase1Gate;
+  beforeEach(() => {
+    prevPhase1Gate = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+  });
+  afterEach(() => {
+    if (prevPhase1Gate === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    else process.env.GATE_FAST_COMPLETE_PHASE1 = prevPhase1Gate;
+  });
+
   const completed = { id: 'svc-1', customerId: 'cust-1', date: '2026-12-01' };
+
+  test('recordFieldSpotFlag stays dark with zero DB queries/writes while GATE_FAST_COMPLETE_PHASE1 is off, while findSpotFlagForService still recovers prior committed leads on retry', async () => {
+    delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    const trx = createFakeKnex({
+      customer: { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera' },
+    });
+    const res = await recordFieldSpotFlag(trx, {
+      completed,
+      spotFlag: { serviceKey: 'pest_control', note: 'Ant mounds' },
+      actor: { technicianId: 'tech-2' },
+    });
+    expect(res).toEqual({ status: 'gate_off' });
+    expect(trx).not.toHaveBeenCalled();
+    expect(trx.raw).not.toHaveBeenCalled();
+    expect(trx.inserts).toHaveLength(0);
+
+    const chain = {
+      join: jest.fn(() => chain),
+      where: jest.fn(() => chain),
+      whereNull: jest.fn(() => chain),
+      whereRaw: jest.fn(() => chain),
+      orderBy: jest.fn(() => chain),
+      first: jest.fn().mockResolvedValue({
+        leadId: 'lead-pre-flip-1',
+        customerId: 'cust-1',
+        first_name: 'Alex',
+        last_name: 'Rivera',
+        phone: '+19415550199',
+        city: 'Sarasota',
+        zip: '34231',
+        service: 'Lawn Care',
+        metadata: JSON.stringify({ notes: 'Committed before flip' }),
+      }),
+    };
+    const conn = jest.fn(() => chain);
+    expect(await findSpotFlagForService(conn, 'svc-1')).toMatchObject({
+      status: 'created',
+      leadId: 'lead-pre-flip-1',
+      note: 'Committed before flip',
+    });
+  });
 
   test('creates an internal tech_spot_flag lead and activity without throwing', async () => {
     const trx = createFakeKnex({

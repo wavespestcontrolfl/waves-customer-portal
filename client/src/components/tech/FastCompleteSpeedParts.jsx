@@ -44,8 +44,8 @@ function elapsedMinutesSince(since) {
   return Math.max(0, Math.floor((Date.now() - startedAt) / 60000));
 }
 
-export function StopClockBadge({ since, service, standardMinutes }) {
-  const startedSource = since ?? service?.onSiteAt;
+export function StopClockBadge({ since, service, standardMinutes, enabled = true }) {
+  const startedSource = enabled ? (since ?? service?.onSiteAt) : null;
   const [minutes, setMinutes] = useState(() => elapsedMinutesSince(startedSource));
   useEffect(() => {
     setMinutes(elapsedMinutesSince(startedSource));
@@ -53,7 +53,7 @@ export function StopClockBadge({ since, service, standardMinutes }) {
     const iv = setInterval(() => setMinutes(elapsedMinutesSince(startedSource)), 30000);
     return () => clearInterval(iv);
   }, [startedSource]);
-  if (minutes == null || !standardMinutes) return null;
+  if (!enabled || minutes == null || !standardMinutes) return null;
   const over = minutes > standardMinutes;
   return (
     <span
@@ -63,6 +63,20 @@ export function StopClockBadge({ since, service, standardMinutes }) {
       {`${minutes}m / ${standardMinutes}m`}
     </span>
   );
+}
+
+export function ClockHeader({ enabled = true, since, service, standardMinutes, children }) {
+  if (!enabled) return children;
+  return (
+    <div className="tech-visit-section-head">
+      {children}
+      <StopClockBadge since={since} service={service} standardMinutes={standardMinutes} />
+    </div>
+  );
+}
+
+export function fastCompletePhase1FromContext(data) {
+  return data?.fastCompletePhase1 === true;
 }
 
 export function handoffFromContext(data) {
@@ -177,8 +191,8 @@ export function usePreviewGuardCheck(ctx, locked = false) {
   return { required, checked, holdReason, missingReason, control };
 }
 
-export function LastTechHandoffStrip({ handoff }) {
-  if (!handoff?.summary) return null;
+export function LastTechHandoffStrip({ handoff, enabled = true }) {
+  if (!enabled || !handoff?.summary) return null;
   const meta = [handoff.date, handoff.techName].filter(Boolean).join(' · ');
   const label = meta ? `Last visit (${meta}): ` : 'Last visit: ';
   return (
@@ -250,8 +264,8 @@ export function activityCompletionFields({ ratingAllowed, form }) {
   return {};
 }
 
-export function NoteStarterChips({ chips, note, locked, onChange }) {
-  if (!chips?.length) return null;
+export function NoteStarterChips({ chips, note, locked, onChange, enabled = true }) {
+  if (!enabled || !chips?.length) return null;
   return (
     <div className="tech-speed-chips" role="group" aria-label="Quick visit notes">
       {chips.map((sentence) => (
@@ -344,13 +358,85 @@ export function FastActivitySection({ value, pests = [], zones = [], locked, onC
   );
 }
 
-export function CollapsibleWrapUp({ wrapUp }) {
+export function initialPestActivityState({ phase1, firstVisit, firstVisitRating }) {
+  const prefill = !phase1 && Boolean(firstVisit);
+  return {
+    rating: prefill ? firstVisitRating : null,
+    ratingPrefilled: prefill,
+    activityFound: null,
+    foundPests: [],
+    foundZones: [],
+  };
+}
+
+export function pestActivityMissingHold({ phase1, ratingAllowed, form }) {
+  if (!ratingAllowed) return [false, ''];
+  return phase1
+    ? [!form?.activityFound, 'Pick whether pest activity was found.']
+    : [!Number.isInteger(form?.rating), 'Pick the pest activity, 1 to 5.'];
+}
+
+export function pestActivityRated({ phase1, ratingAllowed, form }) {
+  if (!ratingAllowed) return false;
+  return phase1 ? Boolean(form?.activityFound) : !form?.ratingPrefilled && Number.isInteger(form?.rating);
+}
+
+export function pestWriterActivityFields({ phase1, ratingAllowed, form }) {
+  if (phase1) {
+    return {
+      ...activityObservationFields({ ratingAllowed, form }),
+      pestActivityRating: null,
+    };
+  }
+  return {
+    pestActivityRating: ratingAllowed && !form?.ratingPrefilled && Number.isInteger(form?.rating) ? form.rating : null,
+  };
+}
+
+export function pestCompletionActivityFields({ phase1, ratingAllowed, form }) {
+  if (phase1) return activityCompletionFields({ ratingAllowed, form });
+  const ratingSent = ratingAllowed && Number.isInteger(form?.rating);
+  return {
+    ...(ratingSent ? { clientPestRating: form.rating } : {}),
+    ...(ratingSent && form?.ratingPrefilled ? { clientPestRatingPrefilled: true } : {}),
+  };
+}
+
+export function PestActivitySlot({
+  phase1, allowed, form, scaleLabels, locked, onSelectRating, onSelectActivity, onTogglePest, onToggleZone, LegacyActivitySection,
+}) {
+  if (!allowed) return null;
+  if (phase1) {
+    return (
+      <FastActivitySection
+        value={form.activityFound}
+        pests={form.foundPests}
+        zones={form.foundZones}
+        locked={locked}
+        onChange={onSelectActivity}
+        onTogglePest={onTogglePest}
+        onToggleZone={onToggleZone}
+      />
+    );
+  }
+  return (
+    <LegacyActivitySection
+      value={form.rating}
+      scaleLabels={scaleLabels}
+      locked={locked}
+      onChange={onSelectRating}
+    />
+  );
+}
+
+export function CollapsibleWrapUp({ wrapUp, enabled = true }) {
   const [open, setOpen] = useState(() => Boolean(wrapUp?.view?.payerBanner || wrapUp?.view?.notice));
   const alertOpen = Boolean(wrapUp?.view?.payerBanner || wrapUp?.view?.notice);
   useEffect(() => {
     if (alertOpen) setOpen(true);
   }, [alertOpen]);
   if (!wrapUp?.enabled) return null;
+  if (!enabled) return <FastCompleteWrapUp wrapUp={wrapUp} />;
   const { choice, nextVisit, willReview } = wrapUp.view;
   const nextDate = nextVisit?.date ? formatETDateOnly(nextVisit.date, { month: 'short', day: 'numeric' }) : '';
   const summary = [
@@ -389,7 +475,7 @@ function hasActiveValue(activeValues) {
   return activeValues.some((v) => Boolean(typeof v === 'string' ? v.trim() : v));
 }
 
-export function CollapsibleExtras({ title, summary, hasActive = false, activeValues = [], locked = false, busy = false, children }) {
+export function CollapsibleExtras({ title, summary, hasActive = false, activeValues = [], locked = false, busy = false, enabled = true, children }) {
   const active = Boolean(hasActive) || hasActiveValue(activeValues);
   const [open, setOpen] = useState(active);
   useEffect(() => {
@@ -397,6 +483,7 @@ export function CollapsibleExtras({ title, summary, hasActive = false, activeVal
   }, [active]);
   const items = React.Children.toArray(children).filter(Boolean);
   if (!items.length) return null;
+  if (!enabled) return <>{children}</>;
   if (open) {
     return (
       <div className="tech-speed-extras-open">

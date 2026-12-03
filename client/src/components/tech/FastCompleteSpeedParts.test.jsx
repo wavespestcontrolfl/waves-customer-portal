@@ -18,6 +18,7 @@ import {
   applyActivityChoice,
   applyFindingChip,
   buildFindingSentence,
+  pestActivityRated,
   toggleNoteSentence,
   usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
@@ -201,7 +202,19 @@ describe('CollapsibleWrapUp & CollapsibleExtras', () => {
 });
 
 describe('quickAmountsForUnit & AmountEntry chips', () => {
-  test('returns expected presets per unit and updates totalAmount on tap', () => {
+  test('hides quick amount chips by default when quickAmounts is off', () => {
+    render(
+      <AmountEntry
+        id="amt-off"
+        row={{ dimension: 'liquid', amountUnit: 'gal', totalAmount: '' }}
+        locked={false}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('group', { name: /Quick amounts/ })).toBeNull();
+  });
+
+  test('returns expected presets per unit and updates totalAmount on tap when quickAmounts is enabled', () => {
     expect(quickAmountsForUnit('gal')).toEqual([0.5, 1, 2, 3]);
     expect(quickAmountsForUnit('fl_oz')).toEqual([1, 2, 4, 8]);
     expect(quickAmountsForUnit('lb')).toEqual([1, 2, 5, 10]);
@@ -213,11 +226,40 @@ describe('quickAmountsForUnit & AmountEntry chips', () => {
         id="amt-1"
         row={{ dimension: 'liquid', amountUnit: 'gal', totalAmount: '' }}
         locked={false}
+        quickAmounts
         onChange={onChange}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: '2 gal' }));
     expect(onChange).toHaveBeenCalledWith({ totalAmount: '2' });
+  });
+});
+
+describe('Phase 1 off-switch behavior on shared speed parts', () => {
+  test('enabled=false hides StopClockBadge, NoteStarterChips, LastTechHandoffStrip and renders CollapsibleExtras/WrapUp unwrapped', () => {
+    const start = new Date(Date.now() - 10 * 60000).toISOString();
+    const { container } = render(
+      <div>
+        <StopClockBadge enabled={false} since={start} standardMinutes={25} />
+        <NoteStarterChips enabled={false} chips={['Perimeter barrier completed.']} note="" locked={false} onChange={vi.fn()} />
+        <LastTechHandoffStrip enabled={false} handoff={{ date: 'Nov 18', techName: 'Adam', summary: 'Gate unlocked.' }} />
+        <CollapsibleExtras enabled={false} title="Tip & blog post" summary="Tip">
+          <div>Unwrapped extras body</div>
+        </CollapsibleExtras>
+      </div>,
+    );
+    expect(screen.queryByLabelText(/Stop clock/)).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
+    expect(screen.queryByRole('note', { name: 'Last technician note' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit Tip & blog post' })).toBeNull();
+    expect(screen.getByText('Unwrapped extras body')).toBeTruthy();
+    expect(container.textContent).toContain('Unwrapped extras body');
+  });
+
+  test('pestActivityRated excludes untouched first-visit prefill and includes explicit ratings', () => {
+    expect(pestActivityRated({ phase1: false, ratingAllowed: true, form: { rating: 5, ratingPrefilled: true } })).toBe(false);
+    expect(pestActivityRated({ phase1: false, ratingAllowed: true, form: { rating: 5, ratingPrefilled: false } })).toBe(true);
+    expect(pestActivityRated({ phase1: true, ratingAllowed: true, form: { activityFound: 'no' } })).toBe(true);
   });
 });
 
