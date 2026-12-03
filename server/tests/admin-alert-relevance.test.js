@@ -2410,5 +2410,79 @@ describe('customer-contact classes', () => {
         expect(row.done_at ?? null).toBeNull();
       });
     });
+
+    describe('live_call_next_step, sms_quote_sent, and email_operational_exception closers (owner 2026-12-02)', () => {
+      const SID = 'CA11111111111111111111111111111111';
+      const CALL_START = new Date('2026-09-27T11:50:00Z');
+      const AFTER_CALL = new Date('2026-09-27T11:55:00Z');
+
+      test('live_call_next_step closes ONLY on visit booked or estimate handed off after call start, never on mere contact', async () => {
+        const nextStepRow = note({
+          category: 'live_call_next_step',
+          metadata: { dedupeKey: `live-call-next-step:${SID}`, callSid: SID, customerId: CUST },
+        });
+        expect(classify(nextStepRow)?.key).toBe('live_call_next_step');
+
+        // Mere call answered/texted without booking or estimate handoff stays open
+        mockTables['call_log as cl'] = [{ twilio_call_sid: SID, customer_id: CUST, started_at: CALL_START }];
+        mockTables.scheduled_services = [];
+        mockTables.estimates = [];
+        expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: null });
+
+        // Visit booked after call start -> closes!
+        mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_CALL }];
+        expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: 'A visit was booked' });
+
+        // Estimate handed off after call start -> closes!
+        mockTables.scheduled_services = [];
+        mockTables.estimates = [{ id: EST, customer_id: CUST }];
+        expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: 'Estimate was sent' });
+      });
+
+      test('sms_quote_sent closes on accepted/declined/archived estimate or booked visit and fails closed on shared phones', async () => {
+        const smsQuoteRow = note({
+          category: 'lead',
+          link: `/admin/estimates?estimateId=${EST}`,
+          metadata: { estimator_engine: true, smsThreadKey: 'sms:9415550199', estimateId: EST },
+        });
+        expect(classify(smsQuoteRow)?.key).toBe('sms_quote_sent');
+
+        // Named estimate accepted -> closes!
+        mockTables.estimates = [{ id: EST, status: 'accepted', archived_at: null, customer_id: CUST, created_at: CALL_START }];
+        expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: 'Estimate was accepted' });
+
+        // Shared phone (2 live customers holding 9415550199) with no customer_id on estimate -> stays open (fail-closed)
+        mockTables.estimates = [{ id: EST, status: 'draft', archived_at: null, customer_id: null, created_at: CALL_START }];
+        mockTables.customers = [
+          { id: CUST, phone: '+19415550199', secondary_phone: null },
+          { id: uid(99), phone: '+19415550199', secondary_phone: null },
+        ];
+        mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_CALL }];
+        expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: null });
+
+        // Single customer holding phone who booked after draft creation -> closes!
+        mockTables.customers = [{ id: CUST, phone: '+19415550199', secondary_phone: null }];
+        expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: 'A visit was booked' });
+      });
+
+      test('email_operational_exception classifies email-operations-failed rows and closes when email is answered', async () => {
+        const EMAIL_ID = uid(44);
+        const emailRow = note({
+          category: 'alert',
+          metadata: {
+            dedupeKey: `email-operations-failed:${EMAIL_ID}`,
+            triggerKey: 'email_operational_exception',
+            email_id: EMAIL_ID,
+            customerId: CUST,
+          },
+        });
+        expect(classify(emailRow)?.key).toBe('email_operational_exception');
+        mockBundles = new Map([[String(emailRow.id), bundle({ replyAt: at(25) })]]);
+        const data = await loadSubjects([emailRow]);
+        expect(judge(classify(emailRow), subjectFor(emailRow, data, TODAY))).toEqual({
+          reason: 'Answered by email',
+        });
+      });
+    });
   });
 });

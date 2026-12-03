@@ -35,6 +35,9 @@ const { anthropicText } = require('./llm/call');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { scrubPans } = require('../utils/pan-scrub');
 const { raiseAdminAlert } = require('./admin-alert-compose');
+const { fullName, fitAction } = require('./admin-alert-names');
+const { phoneIdentityKey } = require('../utils/phone');
+const { phoneIdentitySql } = require('./sms-response-policy');
 const { staffAnswered, staffNameOf, transferTakenByOwner } = require('./live-call-upset-alert');
 const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
 
@@ -189,33 +192,97 @@ async function saveSummary(callSid, { summary, ...extras }, now) {
   return saved > 0;
 }
 
-// The alert's why: the staff name, then the model's one-line account of the call (or the summary's first sentence),
-// cut to the 110-character budget. A line the notification rules refuse (a second sentence, a date, a code) is
-// skipped for the next one; the last resort is a fixed line.
+// Safe CRM caller name for the lock-screen headline: uses ONLY the linked customers row when the phone is not shared
+// with another live customer; falls back to "new caller" on unlinked or shared numbers. Never reads spoken call text.
+async function resolveCallerLabel(call) {
+  if (!call?.customer_id) return 'new caller';
+  try {
+    const query = db('customers');
+    if (!query || typeof query.where !== 'function' || typeof query.first !== 'function') return null;
+    const customer = await query.where({ id: call.customer_id }).whereNull('deleted_at').first('id', 'first_name', 'last_name', 'phone');
+    if (!customer) return 'new caller';
+    const peer = phoneIdentityKey(call.from_phone || customer.phone);
+    if (peer) {
+      const samePhone = await db('customers')
+        .whereNull('deleted_at')
+        .whereRaw(`${phoneIdentitySql('phone')} = ?`, [peer])
+        .whereNot({ id: customer.id })
+        .first('id');
+      if (samePhone) return 'new caller';
+    }
+    return fullName(customer) || 'new caller';
+  } catch {
+    return null;
+  }
+}
+
+// Suppress raising a duplicate live_call_next_step bell when an open lead/callback/promise bell already exists for
+// the same call (e.g. promise_chaser, new_lead, estimator_engine, missed_call, voicemail_callback).
+async function hasExistingCallActionBell(callSid, callId) {
+  try {
+    const query = db('notifications');
+    if (!query || typeof query.where !== 'function' || typeof query.whereNull !== 'function' || typeof query.first !== 'function') {
+      return false;
+    }
+    const existing = await query
+      .where({ recipient_type: 'admin' })
+      .whereNull('done_at')
+      .whereIn('category', ['lead', 'new_lead', 'missed_call', 'voicemail_callback'])
+      .where((q) => {
+        q.whereRaw("metadata->>'callSid' = ?", [callSid])
+          .orWhereRaw("metadata->'payload'->>'callLogId' = ?", [String(callId)])
+          .orWhereRaw("metadata->>'callLogId' = ?", [String(callId)])
+          .orWhereRaw("metadata->'subject'->>'id' = ?", [String(callId)]);
+      })
+      .first('id');
+    return Boolean(existing);
+  } catch {
+    return false;
+  }
+}
+
 // ONE admin alert per call a known staff number that is not the owner's answered (an unknown answerer is not proof).
-// Fixed words only (see the header): the staff name, which the CSR map gives (staffNameOf), never call text. A
-// needs-you row when the call left a next step, else an FYI row; no row at all when every admin turned this type's
-// Bell switch off in Push Settings. customerId rides in the metadata so an internal test customer's call rings nobody
-// (notification-service.js). Never throws: the saved summary stands whatever happens here.
+// Fixed words + exact CRM customer name only (never spoken call text): a spoken gate code, card or address never goes
+// on a lock screen. A needs-you row when the call left a next step, else an FYI row; no row at all when every admin
+// turned this type's Bell switch off in Push Settings or when a lead/callback bell already exists for the call.
+// customerId and callSid ride in the metadata so internal test suppression and outcome-only auto-close read them.
+function formatOfficeCallAction(name, caller, hasNextStep) {
+  if (!caller) return hasNextStep ? `next step on ${name}'s call` : `read ${name}'s call summary`;
+  if (hasNextStep) {
+    return fitAction('Comms', caller, [
+      (who) => `next step on ${name}'s call (${who})`,
+      (who) => `${name}'s call — ${who}`,
+      () => `next step on ${name}'s call`,
+    ]);
+  }
+  return fitAction('Comms', caller, [
+    (who) => `read ${name}'s call (${who})`,
+    () => `read ${name}'s call summary`,
+  ]);
+}
+
 async function alertOfficeCall(callSid, reply) {
   try {
-    const call = await db('call_log').where('twilio_call_sid', callSid).whereRaw(notQuarantinedSql()).first('id', 'metadata', 'customer_id');
+    const call = await db('call_log').where('twilio_call_sid', callSid).whereRaw(notQuarantinedSql()).first('id', 'metadata', 'customer_id', 'from_phone');
     let meta = call?.metadata;
     if (typeof meta === 'string') { try { meta = JSON.parse(meta); } catch { meta = null; } }
     if (!call || transferTakenByOwner(meta) || !staffAnswered(meta?.forward_acceptance) || !(await bellSwitchOn())) return;
+    if (await hasExistingCallActionBell(callSid, call.id)) return;
     const name = staffNameOf(meta.forward_acceptance) || 'the office';
+    const caller = await resolveCallerLabel(call);
+    const hasNextStep = Boolean(reply.next_step);
     await raiseAdminAlert('live_call_next_step', {
       area: 'Comms',
-      action: reply.next_step ? `next step on ${name}'s call` : `read ${name}'s call summary`,
-      why: reply.next_step ? 'Open the call to see the next step and what was promised.' : 'Open the call to see its summary.',
-      severity: reply.next_step ? 'needs-you' : 'fyi',
+      action: formatOfficeCallAction(name, caller, hasNextStep),
+      why: hasNextStep ? 'Open the call to see the next step and what was promised.' : 'Open the call to see its summary.',
+      severity: hasNextStep ? 'needs-you' : 'fyi',
       link: `/admin/communications#tab=calls&call=${encodeURIComponent(call.id)}`,
       subject: { type: 'call', id: String(call.id) },
       doneWhen: 'office_followed_up',
       who: 'person',
     }, {
       bell: true, fyiRow: true, dedupeKey: `live-call-next-step:${callSid}`, bannerKind: 'live_call_next_step',
-      ...(call.customer_id ? { metadata: { customerId: call.customer_id } } : {}),
+      metadata: { callSid, ...(call.customer_id ? { customerId: call.customer_id } : {}) },
     });
   } catch (err) {
     logger.warn(`[live-call-early-summary] next-step alert failed: ${err?.code || err?.name || 'error'}`);
