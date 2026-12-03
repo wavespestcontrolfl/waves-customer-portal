@@ -115,7 +115,7 @@ function parseMixedSearch(value) {
   });
 
   for (const tok of tokenizeSearch(remaining)) {
-    const digits = /^\d{3,}$/.test(tok) ? stripLeadingUsOne(tok) : '';
+    const digits = /^\d{4,}$/.test(tok) ? stripLeadingUsOne(tok) : '';
     units.push({ text: tok, phoneDigits: digits, phoneOnly: false });
   }
   return { cleaned, normalized, tokens, phoneOnlyDigits: '', searchUnits: units };

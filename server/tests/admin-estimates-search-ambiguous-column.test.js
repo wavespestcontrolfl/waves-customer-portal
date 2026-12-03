@@ -26,22 +26,25 @@ const listQuery = () => knex('estimates')
 describe('applyEstimateSearchFilter', () => {
   test('qualifies every searched column to the estimates table', () => {
     const { sql } = applyEstimateSearchFilter(listQuery(), 'Testerson').toSQL().toNative();
-    expect(sql).toContain('"estimates"."customer_name"');
-    expect(sql).toContain('"estimates"."customer_phone"');
-    expect(sql).toContain('"estimates"."address"');
+    expect(sql).toContain('estimates.customer_name');
+    expect(sql).toContain('estimates.customer_phone');
+    expect(sql).toContain('estimates.address');
+    expect(sql).toContain('estimates.customer_email');
   });
 
   test('leaves no bare column reference that technicians could also satisfy', () => {
     const { sql } = applyEstimateSearchFilter(listQuery(), 'Nowhere Ln').toSQL().toNative();
-    // A bare `"address"` (not preceded by a table qualifier) is the exact
-    // shape Postgres rejects once technicians.address exists.
+    // A bare `"address"` or unqualified `address` (not preceded by `estimates.`)
+    // is the exact shape Postgres rejects once technicians.address exists.
     expect(sql).not.toMatch(/(?<!\.)"address"/);
     expect(sql).not.toMatch(/(?<!\.)"customer_name"/);
     expect(sql).not.toMatch(/(?<!\.)"customer_phone"/);
+    expect(sql).not.toMatch(/(?<!estimates\.)\b(address|customer_name|customer_phone)\b/);
   });
 
-  test('searches name, phone and address with the same wrapped term', () => {
-    const { bindings } = applyEstimateSearchFilter(listQuery(), '5550100').toSQL().toNative();
-    expect(bindings.filter((b) => b === '%5550100%')).toHaveLength(3);
+  test('searches name, phone, address, email, and digit-normalized phone with the wrapped term', () => {
+    const { sql, bindings } = applyEstimateSearchFilter(listQuery(), '5550100').toSQL().toNative();
+    expect(sql).toContain('regexp_replace(COALESCE(estimates.customer_phone');
+    expect(bindings.filter((b) => b === '%5550100%')).toHaveLength(5);
   });
 });
