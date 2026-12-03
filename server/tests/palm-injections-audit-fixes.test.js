@@ -573,6 +573,33 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
         annualAfterCredits: 75,
       });
 
+      // Changing treatment on a saved 2x/yr nutrition quote to small-palm insecticide must NOT inherit appsPerYear=2 ($270 vs $135).
+      const savedTwoX = withGate(undefined, () => {
+        const est = generateEstimate({
+          ...PROPERTY,
+          services: { palm: { treatmentType: 'nutrition', appsPerYear: 2, palmCount: 3 } },
+        });
+        return { engineResult: est, result: mapV1ToLegacyShape(est), inputs: { services: { palm: { treatmentType: 'nutrition', appsPerYear: 2, palmCount: 3 } } } };
+      });
+      const switchedTreatmentInput = applyUnchangedRevisionPricingKnobs(
+        {
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'insecticide', palmSize: 'small', palmCount: 3 },
+          },
+        },
+        savedTwoX,
+        { status: 'draft', pricing_authority: 'SERVER' },
+      );
+      expect(switchedTreatmentInput.palmAppsPerYearReplay).toBeUndefined();
+      expect(switchedTreatmentInput.palmLegacyNutritionReplay).toBeUndefined();
+      const switchedResult = generateEstimate(switchedTreatmentInput);
+      expect(switchedResult.lineItems.find((l) => l.service === 'palm_injection')).toMatchObject({
+        treatmentType: 'insecticide',
+        appsPerYear: 1,
+        annualAfterCredits: 135,
+      });
+
       // Adding nutrition to a non-palm estimate or revising an untrusted CLIENT_FALLBACK draft must still reject under V2.
       const addedPalmRev = applyUnchangedRevisionPricingKnobs(
         { ...PROPERTY, services: { palm: { treatmentType: 'nutrition', palmCount: 3 } } },

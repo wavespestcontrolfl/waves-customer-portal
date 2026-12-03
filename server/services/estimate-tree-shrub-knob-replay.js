@@ -853,27 +853,57 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
   v1Input.foamRecurringPricingKnobs = frMatch ? foamRecurringKnobSignalForReplay(storedEstimateData) : undefined;
 }
 
-const PALM_REVISION_REPLAY_KEYS = [
+const PALM_ERA_REPLAY_KEYS = [
   'palmAnnualRounding',
+  'palmPricingV2Replay',
+];
+const PALM_TREATMENT_REPLAY_KEYS = [
   'palmMinPerVisitReplay',
   'palmAppsPerYearReplay',
   'palmLegacyComboReplay',
   'palmLegacyComboPricePerPalmReplay',
-  'palmPricingV2Replay',
   'palmLegacyNutritionReplay',
   'palmLabTestFeeReplay',
   'palmLabTestModeReplay',
   'palmLabTestPalmCountReplay',
 ];
+const PALM_REVISION_REPLAY_KEYS = [...PALM_ERA_REPLAY_KEYS, ...PALM_TREATMENT_REPLAY_KEYS];
 
 function clearPalmRevisionReplaySignals(v1Input) {
   for (const key of PALM_REVISION_REPLAY_KEYS) delete v1Input[key];
 }
 
+function savedPalmTreatmentFromInputs(saved) {
+  const reqOpts = saved.engineRequest ? saved.engineRequest.options : null;
+  if (reqOpts && reqOpts.palmInjection && reqOpts.palmInjection.treatmentType) {
+    return reqOpts.palmInjection.treatmentType;
+  }
+  const inp = saved.engineInputs || saved.inputs || {};
+  const svcPalm = inp.services ? (inp.services.palm || inp.services.palmInjection) : null;
+  return (svcPalm && svcPalm.treatmentType) || inp.palmTreatmentType || null;
+}
+
+function savedPalmTreatmentType(storedEstimateData) {
+  const saved = storedEstimateData || {};
+  const result = saved.result || saved;
+  const engineItems = saved.engineResult ? saved.engineResult.lineItems : null;
+  const rows = [result.lineItems, engineItems].filter(Array.isArray).flat();
+  const palmRow = (result.results ? result.results.injection : null)
+    || rows.find((l) => l && l.service === 'palm_injection');
+  if (palmRow && palmRow.treatmentType) return palmRow.treatmentType;
+  return savedPalmTreatmentFromInputs(saved);
+}
+
 function applySavedPalmRevisionSignals(v1Input, services, storedEstimateData) {
-  if (!firstDefinedProp(services, ['palm', 'palmInjection'])) return;
+  const palmInput = firstDefinedProp(services, ['palm', 'palmInjection']);
+  if (!palmInput) return;
   const signals = require('./estimate-floor-signal-replay').savedPalmReplaySignals(storedEstimateData);
-  for (const key of PALM_REVISION_REPLAY_KEYS) {
+  const savedType = savedPalmTreatmentType(storedEstimateData);
+  const submittedType = typeof palmInput === 'object' ? palmInput.treatmentType : null;
+  const keys = savedType && submittedType && savedType === submittedType
+    ? PALM_REVISION_REPLAY_KEYS
+    : PALM_ERA_REPLAY_KEYS;
+  for (const key of keys) {
     if (signals[key] !== undefined) v1Input[key] = signals[key];
   }
 }
