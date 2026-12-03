@@ -1073,7 +1073,8 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
   });
 
   test('ignores mismatched advisory customer_plan_rates when GATE_PLAN_RATE_LEDGER is off, but honors authoritative ledger when enabled', async () => {
-    const prevGate = process.env.GATE_PLAN_RATE_LEDGER;
+    const { gates } = require('../config/feature-gates');
+    const prevGate = gates.planRateLedger;
     const disagreedDb = fakeCostingDb({
       scheduled_services: [baseSvc()],
       service_records: [baseRec()],
@@ -1081,13 +1082,12 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
       customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
     });
     try {
-      delete process.env.GATE_PLAN_RATE_LEDGER;
+      gates.planRateLedger = false;
       expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(185.66);
-      process.env.GATE_PLAN_RATE_LEDGER = 'true';
+      gates.planRateLedger = true;
       expect((await calculateJobCost('svc-1', disagreedDb, { recomputeRevenue: true })).revenue).toBe(111.99);
     } finally {
-      if (prevGate === undefined) delete process.env.GATE_PLAN_RATE_LEDGER;
-      else process.env.GATE_PLAN_RATE_LEDGER = prevGate;
+      gates.planRateLedger = prevGate;
     }
   });
 

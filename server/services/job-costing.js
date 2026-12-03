@@ -713,9 +713,7 @@ async function visitsPerYearForCosting(db, svc) {
 
 async function ledgerAppliesToCosting(db, svc, customer, rows) {
   const { planRateLedgerEnabled } = require('./plan-rate-ledger');
-  if (process.env.GATE_PLAN_RATE_LEDGER === 'true' || (typeof planRateLedgerEnabled === 'function' && planRateLedgerEnabled())) {
-    return true;
-  }
+  if (typeof planRateLedgerEnabled === 'function' && planRateLedgerEnabled()) return true;
   let resolved = customer;
   if (!resolved && svc?.customer_id) {
     resolved = await db('customers').where({ id: svc.customer_id }).first('monthly_rate');
