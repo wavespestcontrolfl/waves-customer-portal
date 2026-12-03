@@ -545,9 +545,10 @@ function serviceCatalogMatch(line, serviceIndex) {
 }
 
 function orderedLawnKeysForLine(line) {
-  return cadenceFromEstimateLine(line) === 'monthly'
-    ? ['lawn_care_monthly', 'lawn_care_6week']
-    : ['lawn_care_6week', 'lawn_care_monthly'];
+  const cadence = cadenceFromEstimateLine(line, null);
+  if (cadence === 'monthly') return ['lawn_care_monthly'];
+  if (cadence === 'every_6_weeks') return ['lawn_care_6week'];
+  return ['lawn_care_6week', 'lawn_care_monthly'];
 }
 
 function aliasCandidatesForKey(key, line) {

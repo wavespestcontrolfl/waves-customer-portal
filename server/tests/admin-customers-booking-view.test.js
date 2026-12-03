@@ -70,4 +70,7 @@ test('lineServiceCatalogMatch routes 12x/monthly lawn lines to lawn_care_monthly
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 12 }, index)?.service_key).toBe('lawn_care_monthly');
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', frequency: 'monthly' }, index)?.service_key).toBe('lawn_care_monthly');
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 9 }, index)?.service_key).toBe('lawn_care_6week');
+
+  const only6w = { byKey: new Map([['lawn_care_6week', { id: 'svc-9x', service_key: 'lawn_care_6week' }]]), byName: new Map() };
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 12 }, only6w)).toBeUndefined();
 });

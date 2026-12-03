@@ -1098,5 +1098,36 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
       return base(table);
     }, { schema: base.schema, transaction: async (fn) => fn(missingTableDb) });
     expect((await calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).revenue).toBe(185.66);
+
+    const dailyDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Pest Control', recurring_pattern: 'daily', service_key_snapshot: 'pest_daily' })],
+      service_records: [baseRec()],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', dailyDb, { recomputeRevenue: true })).revenue).toBe(3.29);
+
+    const catalogErrBase = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_10x', recurring_pattern: null })],
+      service_records: [baseRec()],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    const catalogErrDb = Object.assign((table) => {
+      if (table === 'services') {
+        const failChain = {
+          where: () => failChain,
+          first: () => Promise.reject(Object.assign(new Error('statement timeout'), { code: '57014' })),
+        };
+        return failChain;
+      }
+      return catalogErrBase(table);
+    }, { schema: catalogErrBase.schema, transaction: async (fn) => fn(catalogErrDb) });
+    await expect(calculateJobCost('svc-1', catalogErrDb, { recomputeRevenue: true })).rejects.toThrow('statement timeout');
+
+    const oneTimePatternDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_care', recurring_pattern: 'one_time' })],
+      service_records: [baseRec()],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    expect((await calculateJobCost('svc-1', oneTimePatternDb, { recomputeRevenue: true })).revenue).toBe(0);
   });
 });

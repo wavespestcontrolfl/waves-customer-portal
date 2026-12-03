@@ -617,6 +617,7 @@ function invoiceServiceRevenue(invoice) {
 // skipped whether the invoice names the term (annual_prepay_term_id) or only the term names the invoice
 function serviceFamilyForCosting(svc) {
   const pattern = String(svc?.recurring_pattern || '').trim().toLowerCase();
+  if (['one_time', 'once', 'single'].includes(pattern)) return null;
   const key = String(svc?.service_key || svc?.service_key_snapshot || '').toLowerCase();
   const cat = String(svc?.category || '').toLowerCase();
   const label = String(svc?.service_type || '').toLowerCase();
@@ -633,6 +634,7 @@ function serviceFamilyForCosting(svc) {
 }
 
 const PATTERN_VISITS_PER_YEAR = {
+  daily: 365,
   weekly: 52,
   biweekly: 26,
   bi_weekly: 26,
@@ -673,6 +675,11 @@ const KEY_VISITS_PER_YEAR = {
   palm_injection_semiannual: 2,
 };
 
+function isMissingTableError(err) {
+  const msg = String(err?.message || '');
+  return err?.code === '42P01' || /does not exist|no such table/i.test(msg);
+}
+
 async function lookupCatalogVisitsPerYear(db, svc) {
   const key = String(svc?.service_key || svc?.service_key_snapshot || '').trim().toLowerCase();
   if (!svc?.service_id && !key) return null;
@@ -684,8 +691,11 @@ async function lookupCatalogVisitsPerYear(db, svc) {
     const visits = Number(row?.visits_per_year);
     return Number.isFinite(visits) && visits > 0 ? visits : null;
   } catch (err) {
-    logger.debug(`[job-costing] catalog visits lookup skipped: ${err.message}`);
-    return null;
+    if (isMissingTableError(err)) {
+      logger.debug(`[job-costing] catalog visits table absent, skipping: ${err.message}`);
+      return null;
+    }
+    throw err;
   }
 }
 
@@ -701,11 +711,6 @@ async function visitsPerYearForCosting(db, svc) {
   return (await lookupCatalogVisitsPerYear(db, svc)) || 12;
 }
 
-function isMissingPlanRatesTableError(err) {
-  const msg = String(err?.message || '');
-  return err?.code === '42P01' || /does not exist|no such table/i.test(msg);
-}
-
 async function loadPlanVisitRevenue(db, svc) {
   if (!svc?.customer_id) return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
   let rows;
@@ -714,7 +719,7 @@ async function loadPlanVisitRevenue(db, svc) {
       .where({ customer_id: svc.customer_id })
       .select('family_key', 'monthly_rate');
   } catch (err) {
-    if (isMissingPlanRatesTableError(err)) {
+    if (isMissingTableError(err)) {
       logger.debug(`[job-costing] plan_rates table absent, skipping: ${err.message}`);
       return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
     }
