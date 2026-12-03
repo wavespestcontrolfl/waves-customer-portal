@@ -313,18 +313,20 @@ function collectFindingCapaItems(findings, pushItem) {
   }
 }
 
-function deriveCapaFromVisit({ data = {} } = {}) {
+function deriveCapaFromVisit({ data = {}, limit = 12 } = {}) {
   const items = [];
-  const seen = new Set();
+  const byKey = new Map();
 
-  const pushItem = ({ key, title, detail = null, status = 'open', category = null }) => {
+  const pushItem = ({ title, detail = null, status = 'open', category = null }) => {
     const cleanTitle = sanitizeBusinessCopy(title, { fallback: '' }).slice(0, MAX_CAPA_TITLE_LENGTH).trim();
     if (!cleanTitle) return;
     const normKey = normalizeCapaTitleKey(cleanTitle);
-    if (seen.has(normKey)) return;
-    seen.add(normKey);
+    if (byKey.has(normKey)) {
+      if (status === 'verified_cleared') Object.assign(byKey.get(normKey), { status, statusLabel: CAPA_STATUS_LABELS.verified_cleared });
+      return;
+    }
     const cleanDetail = detail ? sanitizeBusinessCopy(detail, { fallback: '' }) || null : null;
-    items.push({
+    const entry = {
       id: derivedCapaId(cleanTitle),
       category: category || classifyCapaCategory(`${cleanTitle} ${cleanDetail || ''}`),
       title: cleanTitle,
@@ -332,11 +334,11 @@ function deriveCapaFromVisit({ data = {} } = {}) {
       status,
       statusLabel: CAPA_STATUS_LABELS[status] || CAPA_STATUS_LABELS.open,
       readOnly: true,
-      managerName: null,
-      managerRole: null,
-      managerMarkedAt: null,
+      managerName: null, managerRole: null, managerMarkedAt: null,
       verifiedAt: null,
-    });
+    };
+    byKey.set(normKey, entry);
+    items.push(entry);
   };
 
   collectTypedCapaItems(data?.typedReport?.findings, pushItem);
@@ -347,8 +349,9 @@ function deriveCapaFromVisit({ data = {} } = {}) {
   }
   collectRecommendationCapaItems(data?.recommendations, pushItem);
   collectFindingCapaItems(data?.findings, pushItem);
-  return items.slice(0, 12);
+  return Number.isFinite(limit) ? items.slice(0, limit) : items;
 }
+const clearedCapaTitleKeys = (data = {}) => new Set(deriveCapaFromVisit({ data, limit: Infinity }).filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
 
 function capaSummaryStatusLabel({ total, open, managerMarkedFixed }) {
   if (total === 0) return 'No open structural or sanitation items logged';
@@ -379,8 +382,9 @@ function selectVisibleMissingDerived(existingCount, existingTitleKeys, derivedIt
 
 /** Build CAPA summary + items, merging persisted rows with unpersisted derived items by normalized title (technician clear wins over stale persisted status). */
 function buildCommercialCapaItems({ persistedRows = [], data = {} } = {}) {
-  const derived = deriveCapaFromVisit({ data });
-  const clearedDerived = new Set(derived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
+  const allDerived = deriveCapaFromVisit({ data, limit: Infinity });
+  const derived = allDerived.slice(0, 12);
+  const clearedDerived = new Set(allDerived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
   const fromDb = (Array.isArray(persistedRows) ? persistedRows : []).map(normalizePersistedCapaRow).filter(Boolean).map((row) => (
     row.status !== 'verified_cleared' && clearedDerived.has(normalizeCapaTitleKey(row.title))
       ? { ...row, status: 'verified_cleared', statusLabel: CAPA_STATUS_LABELS.verified_cleared, readOnly: true, managerName: null, managerRole: null, managerMarkedAt: null }
@@ -565,9 +569,9 @@ function buildCommercialPartnerPayload({
   };
 }
 
-async function resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems }) {
+async function resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems, clearedTitleKeys = null }) {
   const derived = Array.isArray(derivedItems) ? derivedItems : [];
-  const clearedKeys = new Set(derived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
+  const clearedKeys = new Set([...(clearedTitleKeys || []), ...derived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title))]);
   const reconcile = (row) => (row && row.status !== 'verified_cleared' && clearedKeys.has(normalizeCapaTitleKey(row.title)) ? { ...row, status: 'verified_cleared' } : row);
   let rows = await trx('commercial_capa_items').where({ service_record_id: service.id }).orderBy('created_at', 'asc');
   const direct = rows.find((r) => String(r.id) === itemId);
@@ -614,7 +618,7 @@ async function applyCapaStatusMutation(trx, { serviceId, target, currentRows, ac
   if (!(await trx('commercial_capa_items').where(where).update(patch))) return { status: 409, error: 'This item status changed. Refresh to view the latest status.' };
   return { status: 200, rows: await trx('commercial_capa_items').where({ service_record_id: serviceId }).orderBy('created_at', 'asc') };
 }
-async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomerId = null, derivedItems = [], verifyLocked = null }) {
+async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomerId = null, derivedItems = [], clearedTitleKeys = null, verifyLocked = null }) {
   return knex.transaction(async (trx) => {
     for (const cid of [...new Set([viewerCustomerId, service.customer_id].filter(Boolean))].sort()) await trx('customers').where({ id: cid }).forShare().first('id');
     if (service.scheduled_service_id) await trx('scheduled_services').where({ id: service.scheduled_service_id }).forShare().first('id');
@@ -622,7 +626,7 @@ async function mutateCommercialCapaItem(knex, { service, itemId, action, manager
     if (!locked || locked.report_template_version !== 'service_report_v1' || String(locked.customer_id) !== String(service.customer_id)) return { status: 404, error: 'Report not found' };
     const lockVerdict = typeof verifyLocked === 'function' ? await verifyLocked(trx, locked) : { ok: true };
     if (lockVerdict && lockVerdict.ok === false) return { status: lockVerdict.status || 404, error: lockVerdict.error || 'Report not found' };
-    const { target, rows: currentRows } = await resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems });
+    const { target, rows: currentRows } = await resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems, clearedTitleKeys });
     return applyCapaStatusMutation(trx, { serviceId: service.id, target, currentRows, action, managerName, managerRole, expectedMarkedAt });
   });
 }
@@ -738,6 +742,7 @@ module.exports = {
   safeHttpsUrl,
   buildEpaSdsPacket,
   deriveCapaFromVisit,
+  clearedCapaTitleKeys,
   buildCommercialCapaItems,
   applyCapaViewerPermissions,
   validateCapaMutationInput,

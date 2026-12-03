@@ -209,6 +209,7 @@ const {
   isCommercialServiceReport,
   sanitizeBusinessCopy,
   deriveCapaFromVisit,
+  clearedCapaTitleKeys,
   buildCommercialCapaItems,
   applyCapaViewerPermissions,
   validateCapaMutationInput,
@@ -1963,10 +1964,8 @@ router.post('/:reportToken/capa', reportEventLimiter, crossSellActionLimiter, au
     if (!isCommercialServiceReport({ service, customer, property })) return res.status(404).json({ error: 'Report not found' });
     const validated = validateCapaMutationInput(req.body);
     if (!validated.ok) return res.status(400).json({ error: validated.error });
-    const [preflightSig, reportData] = await Promise.all([
-      capaSourceFingerprint(service, db),
-      buildReportV1Data(service, '', db, { mode: 'live', staffViewer: false, preview: true, skipNarrativeGeneration: true }),
-    ]);
+    const preflightSig = await capaSourceFingerprint(service, db);
+    const reportData = await buildReportV1Data(service, '', db, { mode: 'live', staffViewer: false, preview: true, skipNarrativeGeneration: true });
     const verifyLocked = async (trx, locked) => {
       if (await serviceReportSuppressedOrHeld(locked, trx)) return { ok: false, status: 404 };
       const fresh = await resolveBearerAccountHolder(req, trx, true);
@@ -1981,7 +1980,7 @@ router.post('/:reportToken/capa', reportEventLimiter, crossSellActionLimiter, au
       if ((await capaSourceFingerprint(locked, trx)) !== preflightSig) return { ok: false, status: 409, error: 'This report was updated while saving. Please refresh and try again.' };
       return { ok: true };
     };
-    const result = await mutateCommercialCapaItem(db, { service, ...validated, viewerCustomerId: holder.id, derivedItems: deriveCapaFromVisit({ data: reportData }), verifyLocked });
+    const result = await mutateCommercialCapaItem(db, { service, ...validated, viewerCustomerId: holder.id, derivedItems: deriveCapaFromVisit({ data: reportData }), clearedTitleKeys: clearedCapaTitleKeys(reportData), verifyLocked });
     if (result.status !== 200) return res.status(result.status).json({ error: result.error });
     const capa = applyCapaViewerPermissions(buildCommercialCapaItems({ persistedRows: result.rows, data: reportData }), { canManage: true, viewerDefaults: buildCapaViewerDefaults(holder) });
     return res.json({ capa });

@@ -1451,6 +1451,17 @@ describe('Phase 3 Commercial Partner Mode', () => {
         expect(reconciled.items[0]).toMatchObject({
           id: staleMarkedRow.id, status: 'verified_cleared', readOnly: true, managerName: null, managerRole: null, managerMarkedAt: null,
         });
+        // Clearance beyond item 12 or after an open recommendation with the same title still wins over persisted manager_marked_fixed
+        const lateCleared = buildCommercialCapaItems({
+          persistedRows: [staleMarkedRow],
+          data: {
+            recommendations: ['Door sweep gap', ...Array.from({ length: 13 }, (_, idx) => `Recommendation ${idx + 1}`)],
+            findings: [{ title: 'Door sweep gap', severity: 'none' }],
+          },
+        });
+        expect(lateCleared.items.find((i) => i.id === staleMarkedRow.id)).toMatchObject({
+          status: 'verified_cleared', readOnly: true, managerName: null,
+        });
 
         let reconcileUpdates = 0;
         buildReportV1Data.mockResolvedValue({
