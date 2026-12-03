@@ -459,6 +459,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
       reason_code: reason.code,
       reason_description: reason.description,
       conflict: (current && current.conflict) || null,
+      current: current || null,
       audit: { prefsSnapshot, constraints: { blackout: prefs.blackout, lock_boundary: lockBoundary, preferred_day_indexes: prefs.preferred_day_indexes, preferred_time_window: prefs.preferred_time_window, drops, ...(search ? { search } : {}), model: modelLabelFor(current), ...(ctx.tierMeta ? { route_tiers: ctx.tierMeta } : {}), ...conflictOf(current), ...dryTimeConstraint(prefs, { service, current, candidates: dryShadowCandidates, shadow: emptyShadow }), ...mowingDays.auditNote(mowing, { current }) } },
     };
   }
@@ -508,7 +509,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
 
   if (!ranked.qualifies) {
     return {
-      kind: 'no_change', ...withSouthNote(noMoveReason(ranked, improvement, threshold, routeMetrics, config), drops), conflict: current.conflict || null, audit: auditCtx,
+      kind: 'no_change', ...withSouthNote(noMoveReason(ranked, improvement, threshold, routeMetrics, config), drops), conflict: current.conflict || null, current, pairProtected: ranked.pairProtected === true, audit: auditCtx,
     };
   }
   return {
@@ -1380,7 +1381,7 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
-  const pairKept = Boolean(noChange && (noChange.reason_code === 'CO_VISIT_PAIR_KEPT' || noChange.reason_code === 'NEARBY_MULTI_PROPERTY_PAIR_KEPT'));
+  const pairKept = Boolean(noChange && (noChange.reason_code === 'SAME_TECH_CO_VISIT_KEPT' || noChange.reason_code === 'NEARBY_MULTI_PROPERTY_PAIR_KEPT'));
   const pairOk = !pairKept && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
   const swapOk = !pairKept && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
@@ -2543,4 +2544,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, recordPassOneNoChange, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason } };

@@ -21,7 +21,7 @@ const {
   assertAnyDestinationPartnerActive,
   assertDoesNotBreakSourceCoVisit,
 } = require('../services/auto-dispatch/apply');
-const { _internals: { minutesRuleNote, noMoveReason } } = require('../services/auto-dispatch');
+const { _internals: { minutesRuleNote, noMoveReason, recordPassOneNoChange } } = require('../services/auto-dispatch');
 const fullDayRepack = require('../services/auto-dispatch/full-day-repack');
 
 const {
@@ -717,7 +717,7 @@ describe('apply.js transaction guards and index.js audit note', () => {
     )).resolves.toBeUndefined();
   });
 
-  test('minutesRuleNote records nearby_multi_property_pairing metadata cleanly and full-day repack skips pair-protected entries', () => {
+  test('minutesRuleNote records nearby_multi_property_pairing metadata cleanly and full-day repack skips pair-protected entries', async () => {
     const current = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 4 });
     const cand = makePlacement({ date: '2027-01-28', detour_minutes: 2, nearby_multi_property: true, adjacent_nearby_multi_property: true, nearby_multi_property_pairing_applied: true });
     expect(minutesRuleNote({
@@ -730,5 +730,91 @@ describe('apply.js transaction guards and index.js audit note', () => {
     expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, { kind: 'no_change', conflict: null, current: { nearby_multi_property: true } }, repackCtx)).toBe(false);
     expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, { kind: 'no_change', conflict: null, current: { same_tech_co_visit: true } }, repackCtx)).toBe(false);
     expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, { kind: 'no_change', conflict: null, pairProtected: true }, repackCtx)).toBe(false);
+
+    // Real evaluatePlacement no_change paths (both no-slots AND non-qualifying pairProtected) carry current & exclude repack eligibility
+    const evaluateWithSlots = async (mockResult) => {
+      let isolatedEval;
+      jest.isolateModules(() => {
+        jest.doMock('../services/auto-dispatch/candidate-slots', () => ({
+          findValidCandidateSlots: jest.fn(async () => mockResult),
+          SCORE_CAP: 80,
+          _internals: {},
+        }));
+        isolatedEval = require('../services/auto-dispatch')._internals.evaluatePlacement;
+      });
+      return isolatedEval(SERVICE_HOME_A, PREFS_OPEN, { tierWindow: repackCtx.tierWindow, tierMeta: repackCtx.tierMeta }, { ...CONFIG, minScoreImprovement: 15, removeStabilityFloor: 20 });
+    };
+    const emptyEval = await evaluateWithSlots({
+      current: { ...current, nearby_multi_property: true },
+      candidates: [],
+      drops: {},
+      skipped: {},
+    });
+    expect(emptyEval.kind).toBe('no_change');
+    expect(emptyEval.current.nearby_multi_property).toBe(true);
+    expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, emptyEval, repackCtx)).toBe(false);
+
+    const protectedEval = await evaluateWithSlots({
+      current: { ...current, date: '2027-01-28', detour_minutes: 20, nearby_multi_property: true },
+      candidates: [makePlacement({ date: '2027-01-29', detour_minutes: 0, same_area_share: 1.0, nearby_multi_property: false })],
+      drops: {},
+      skipped: {},
+    });
+    expect(protectedEval.kind).toBe('no_change');
+    expect(protectedEval.reason_code).toBe('NEARBY_MULTI_PROPERTY_PAIR_KEPT');
+    expect(protectedEval.pairProtected).toBe(true);
+    expect(protectedEval.current.nearby_multi_property).toBe(true);
+    expect(fullDayRepack.isEligibleEntry(SERVICE_HOME_A, protectedEval, repackCtx)).toBe(false);
+
+    // recordPassOneNoChange excludes SAME_TECH_CO_VISIT_KEPT and NEARBY_MULTI_PROPERTY_PAIR_KEPT from post-pass queues
+    const origSharedGate = process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+    const origRepackGate = process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+    const auditSpy = jest.spyOn(require('../services/auto-dispatch/audit'), 'logDecision').mockResolvedValue(null);
+    try {
+      process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = 'true';
+      process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = 'shadow';
+      const mkRun = () => ({
+        runId: 'run-test',
+        config: {
+          mode: 'dry_run',
+          guardMode: 'flex',
+          roadCheckEnabled: true,
+          minDayMoveDriveSavingMinutes: 6,
+          minutesRuleSavingMinutes: 10,
+          minutesRuleSecondMoveSavingMinutes: 15,
+        },
+        unmovedReasons: {},
+        conflicts: new Map(),
+        pairEligible: new Map(),
+        rainTermDeferred: new Map(),
+        swapEligible: new Map(),
+        repackEligible: new Map(),
+      });
+      const evalPlain = { kind: 'no_change', conflict: null, current: { nearby_multi_property: false }, audit: {} };
+
+      const runSame = mkRun();
+      await recordPassOneNoChange(runSame, SERVICE_HOME_A, PREFS_OPEN, repackCtx, evalPlain, { reason_code: 'SAME_TECH_CO_VISIT_KEPT', reason_description: 'kept' });
+      expect(runSame.pairEligible.size).toBe(0);
+      expect(runSame.swapEligible.size).toBe(0);
+      expect(runSame.repackEligible.size).toBe(0);
+
+      const runNearby = mkRun();
+      await recordPassOneNoChange(runNearby, SERVICE_HOME_A, PREFS_OPEN, repackCtx, evalPlain, { reason_code: 'NEARBY_MULTI_PROPERTY_PAIR_KEPT', reason_description: 'kept' });
+      expect(runNearby.pairEligible.size).toBe(0);
+      expect(runNearby.swapEligible.size).toBe(0);
+      expect(runNearby.repackEligible.size).toBe(0);
+
+      const runOrdinary = mkRun();
+      await recordPassOneNoChange(runOrdinary, SERVICE_HOME_A, PREFS_OPEN, repackCtx, evalPlain, { reason_code: 'NO_DRIVE_SAVING', reason_description: 'low' });
+      expect(runOrdinary.pairEligible.size).toBe(1);
+      expect(runOrdinary.swapEligible.size).toBe(1);
+      expect(runOrdinary.repackEligible.size).toBe(1);
+    } finally {
+      auditSpy.mockRestore();
+      if (origSharedGate === undefined) delete process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+      else process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = origSharedGate;
+      if (origRepackGate === undefined) delete process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK;
+      else process.env.GATE_AUTO_DISPATCH_FULL_DAY_REPACK = origRepackGate;
+    }
   });
 });
