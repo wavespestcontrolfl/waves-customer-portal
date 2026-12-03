@@ -22,6 +22,16 @@ vi.mock('../../lib/adminAuth', () => ({
   subscribeAdminTokenRefresh: vi.fn(() => vi.fn()),
 }));
 
+const navGuardMock = { allow: true };
+vi.mock('../../lib/navigation-guard', () => ({
+  confirmLeaveIfGuarded: vi.fn(() => navGuardMock.allow),
+}));
+
+const fieldLockMock = { navigationBusy: false };
+vi.mock('../tech/TechNavigationLock', () => ({
+  useTechNavigationLock: vi.fn(() => fieldLockMock),
+}));
+
 function LocationEcho() {
   const loc = useLocation();
   return <div data-testid="current-url">{loc.pathname}{loc.search}</div>;
@@ -76,6 +86,8 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    navGuardMock.allow = true;
+    fieldLockMock.navigationBusy = false;
     sessionStorage.clear();
     Object.keys(socketHandlers).forEach((k) => delete socketHandlers[k]);
   });
@@ -135,10 +147,54 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('propertyId=prop-2'), expect.any(Object)));
     expect(await screen.findByText('No upcoming appointments booked.')).toBeInTheDocument();
 
-    // Click best slot -> navigates to booking modal URL and minimizes drawer
+    // Click best slot -> navigates to booking modal URL preserving propertyId=prop-2 and minimizes drawer
     fireEvent.click(screen.getByTestId('screen-pop-slot'));
-    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch?tab=schedule&book=1&customer=cust-1&date=2035-01-06&windowStart=13%3A00');
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch?tab=schedule&book=1&customer=cust-1&propertyId=prop-2&date=2035-01-06&windowStart=13%3A00');
     expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
+  });
+
+  it('clears previous caller details on call switch, blocks navigation when guarded/busy, and invalidates pending fetches on dismiss', async () => {
+    let resolveSecond;
+    const secondPromise = new Promise((r) => { resolveSecond = r; });
+    global.fetch = vi.fn((url) => {
+      if (url.endsWith('/active')) {
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) });
+      }
+      if (url.includes('call-2')) return secondPromise;
+      return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) });
+    });
+
+    renderPop();
+    await screen.findByText(/Quarterly Pest · Adam · On site/);
+
+    // Unsaved leave guard blocks navigation and keeps drawer open
+    navGuardMock.allow = false;
+    fireEvent.click(screen.getAllByTestId('screen-pop-slot')[0]);
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch');
+    expect(screen.getByTestId('call-screen-pop-drawer')).toBeInTheDocument();
+
+    // Field busy lock also blocks navigation
+    navGuardMock.allow = true;
+    fieldLockMock.navigationBusy = true;
+    fireEvent.click(screen.getAllByTestId('screen-pop-slot')[0]);
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch');
+    fieldLockMock.navigationBusy = false;
+
+    // Switching to call-2 immediately clears Tom Miller's detail and disables footer actions until loaded
+    await act(async () => {
+      socketHandlers['dispatch:call_screen_pop']({ call_id: 'call-2', state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Jane Caller' });
+    });
+    expect(screen.queryByText(/Quarterly Pest · Adam · On site/)).toBeNull();
+    expect(screen.getByText('Loading caller context...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book by Address' })).toBeDisabled();
+
+    // Dismissing while call-2 fetch is still in flight prevents late response from resurrecting call-2
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
+    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+    await act(async () => {
+      resolveSecond({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'call-2', caller_name: 'Jane Caller' } }) });
+    });
+    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
   });
 
   it('opens immediately on Socket.IO dispatch:call_screen_pop, stays open on ended calls, and supports ?callPop deep link on mobile', async () => {

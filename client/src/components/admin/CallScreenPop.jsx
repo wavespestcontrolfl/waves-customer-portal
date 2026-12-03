@@ -1,5 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import useCallScreenPop from '../../hooks/useCallScreenPop';
+import { confirmLeaveIfGuarded } from '../../lib/navigation-guard';
+import { useTechNavigationLock } from '../tech/TechNavigationLock';
 
 const CALLER_LABELS = { existing: 'Existing customer', multi_property: 'Multi-property customer', lead: 'Open lead', new: 'New caller' };
 const VISIT_STATUS_LABELS = { pending: 'Pending', confirmed: 'Confirmed', en_route: 'En route', on_site: 'On site' };
@@ -31,9 +33,10 @@ function formatHour(hhmm) {
 const formatWindow = (start, end) => (start && end ? `${formatHour(start)} - ${formatHour(end)}` : formatHour(start));
 const barStatusText = (state, sec) => (state === 'ended' ? 'Call ended' : (state === 'ringing' ? 'Incoming call' : `Live call ${formatElapsed(sec)}`));
 
-function buildSlotUrl(slot, customerId) {
+function buildSlotUrl(slot, customerId, propertyId = null) {
   const p = new URLSearchParams({ tab: 'schedule', book: '1' });
   if (customerId) p.set('customer', customerId);
+  if (propertyId) p.set('propertyId', propertyId);
   if (slot.date) p.set('date', slot.date);
   if (slot.window_start) p.set('windowStart', slot.window_start);
   return `/admin/dispatch?${p.toString()}`;
@@ -68,6 +71,7 @@ function PriorityOneSection({ detail, isMobile, onNavigate }) {
   const visits = detail?.open_visits || [];
   const slots = detail?.best_slots || [];
   const customerId = detail?.customer?.id || null;
+  const propertyId = detail?.selected_property_id || null;
   const minH = isMobile ? 48 : 44;
 
   return (
@@ -98,7 +102,7 @@ function PriorityOneSection({ detail, isMobile, onNavigate }) {
               key={`${slot.date}-${slot.window_start}-${slot.technician_id || i}`}
               type="button"
               data-testid="screen-pop-slot"
-              onClick={() => onNavigate(buildSlotUrl(slot, customerId))}
+              onClick={() => onNavigate(buildSlotUrl(slot, customerId, propertyId))}
               style={{ width: '100%', textAlign: 'left', minHeight: minH, padding: '8px 12px', borderRadius: 4, border: slot.is_best ? '1px solid #D4D4D8' : '1px solid transparent', borderLeft: slot.is_best ? '4px solid #065A8C' : '4px solid transparent', background: slot.is_best ? '#FFFFFF' : '#F4F4F5', color: '#18181B', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 2 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontVariantNumeric: 'tabular-nums' }}>
@@ -184,15 +188,20 @@ function PropertySwitcher({ properties, selectedId, onSelect }) {
 
 function FooterActions({ detail, isMobile, onNavigate }) {
   const minH = isMobile ? 48 : 44;
+  const disabled = !detail;
   const cid = detail?.customer?.id || null;
+  const pid = detail?.selected_property_id || null;
   const ct = detail?.caller_type || 'new';
   const primaryLabel = ct === 'lead' ? 'Book Lead Now' : (ct === 'new' ? 'Book by Address' : 'New Appointment');
-  const primaryPath = cid ? `/admin/dispatch?tab=schedule&book=1&customer=${encodeURIComponent(cid)}` : '/admin/dispatch?tab=schedule&book=1';
+  const p = new URLSearchParams({ tab: 'schedule', book: '1' });
+  if (cid) p.set('customer', cid);
+  if (pid) p.set('propertyId', pid);
+  const primaryPath = `/admin/dispatch?${p.toString()}`;
   const secondaryPath = cid ? `/admin/customers?customerId=${encodeURIComponent(cid)}` : '/admin/pipeline?tab=new';
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '12px 16px', borderTop: '1px solid #E4E4E7', background: '#FFFFFF', flexShrink: 0 }}>
-      <button type="button" onClick={() => onNavigate(primaryPath)} style={{ ...S.btnPri, minHeight: minH }}>{primaryLabel}</button>
-      <button type="button" onClick={() => onNavigate(secondaryPath)} style={{ ...S.btnSec, minHeight: minH }}>{cid ? 'Open Customer' : 'Create Quote'}</button>
+      <button type="button" disabled={disabled} onClick={() => onNavigate(primaryPath)} style={{ ...S.btnPri, minHeight: minH, opacity: disabled ? 0.5 : 1 }}>{primaryLabel}</button>
+      <button type="button" disabled={disabled} onClick={() => onNavigate(secondaryPath)} style={{ ...S.btnSec, minHeight: minH, opacity: disabled ? 0.5 : 1 }}>{cid ? 'Open Customer' : 'Create Quote'}</button>
     </div>
   );
 }
@@ -217,7 +226,7 @@ function ScreenPopDrawer({ isMobile, activeCall, detail, loadingDetail, callerNa
       </div>
       <PropertySwitcher properties={detail?.properties || []} selectedId={detail?.selected_property_id} onSelect={onSelectProperty} />
       <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {loadingDetail && !detail ? <div style={{ fontSize: 14, color: '#52525B' }}>Loading caller context...</div> : (<>
+        {!detail ? <div style={{ fontSize: 14, color: '#52525B' }}>{loadingDetail ? 'Loading caller context...' : 'Caller context unavailable.'}</div> : (<>
           <PriorityOneSection detail={detail} isMobile={isMobile} onNavigate={onNavigate} />
           <PriorityTwoSection detail={detail} onNavigate={onNavigate} />
         </>)}
@@ -238,11 +247,16 @@ function deriveCallView(activeCall, detail) {
 
 export default function CallScreenPop({ isMobile = false }) {
   const navigate = useNavigate();
+  const fieldLock = useTechNavigationLock();
   const { activeCall, detail, loadingDetail, open, setOpen, elapsedSec, dismiss, selectProperty } = useCallScreenPop(true);
   if (!activeCall) return null;
 
   const { callerName, callerType, address, openCount } = deriveCallView(activeCall, detail);
-  const onNavigate = (path) => { setOpen(false); navigate(path); };
+  const onNavigate = (path) => {
+    if (fieldLock?.navigationBusy || !confirmLeaveIfGuarded()) return;
+    setOpen(false);
+    navigate(path);
+  };
 
   return (
     <div style={{ fontFamily: 'Roboto, sans-serif' }} data-testid="call-screen-pop-root">

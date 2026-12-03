@@ -44,20 +44,26 @@ export default function useCallScreenPop(enabled) {
   const [authEpoch, setAuthEpoch] = useState(0);
   const dismissedRef = useRef(readDismissed());
   const detailSeqRef = useRef(0);
+  const detailAbortRef = useRef(null);
 
   const loadDetail = useCallback(async (callId, propertyId = null) => {
-    if (!enabled || !callId) return;
+    if (!enabled || !callId || dismissedRef.current.has(callId)) return;
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
     const seq = ++detailSeqRef.current;
     setLoadingDetail(true);
     try {
       const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-      const json = await fetchPopJson(`/admin/call-screen-pop/${encodeURIComponent(callId)}${qs}`);
-      if (seq !== detailSeqRef.current || !json?.ok || !json.call) return;
+      const json = await fetchPopJson(`/admin/call-screen-pop/${encodeURIComponent(callId)}${qs}`, controller.signal);
+      if (controller.signal.aborted || seq !== detailSeqRef.current || dismissedRef.current.has(callId) || !json?.ok || !json.call) return;
       const c = json.call;
       setDetail(c);
       setActiveCall((prev) => ({ ...(prev || {}), call_id: c.call_id, state: c.state, started_at: c.started_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line }));
     } catch { /* non-fatal */ } finally { if (seq === detailSeqRef.current) setLoadingDetail(false); }
   }, [enabled]);
+
+  useEffect(() => () => detailAbortRef.current?.abort(), []);
 
   useEffect(() => (enabled ? subscribeAdminTokenRefresh(() => setAuthEpoch((n) => n + 1)) : undefined), [enabled]);
 
@@ -68,6 +74,7 @@ export default function useCallScreenPop(enabled) {
     if (!popId) return;
     dismissedRef.current.delete(popId);
     saveDismissed(dismissedRef.current);
+    setDetail((prev) => (prev?.call_id === popId ? prev : null));
     setOpen(true);
     void loadDetail(popId);
     params.delete('callPop');
@@ -100,6 +107,7 @@ export default function useCallScreenPop(enabled) {
       if (!payload?.call_id) return;
       dismissedRef.current.delete(payload.call_id);
       saveDismissed(dismissedRef.current);
+      setDetail((prev) => (prev?.call_id === payload.call_id ? prev : null));
       setActiveCall(payload);
       setOpen(true);
       void loadDetail(payload.call_id);
@@ -120,13 +128,16 @@ export default function useCallScreenPop(enabled) {
   }, [activeCall?.started_at, activeCall?.state]);
 
   const dismiss = useCallback(() => {
+    detailSeqRef.current += 1;
+    detailAbortRef.current?.abort();
     if (activeCall?.call_id) { dismissedRef.current.add(activeCall.call_id); saveDismissed(dismissedRef.current); }
-    setActiveCall(null); setDetail(null); setOpen(false);
+    setActiveCall(null); setDetail(null); setLoadingDetail(false); setOpen(false);
   }, [activeCall?.call_id]);
 
   const selectProperty = useCallback((propertyId) => {
     if (activeCall?.call_id) void loadDetail(activeCall.call_id, propertyId);
   }, [activeCall?.call_id, loadDetail]);
 
-  return { activeCall, detail, loadingDetail, open, setOpen, elapsedSec, dismiss, selectProperty };
+  const matchedDetail = detail && activeCall && detail.call_id === activeCall.call_id ? detail : null;
+  return { activeCall, detail: matchedDetail, loadingDetail, open, setOpen, elapsedSec, dismiss, selectProperty };
 }

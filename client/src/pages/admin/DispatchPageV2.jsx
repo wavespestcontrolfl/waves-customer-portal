@@ -902,6 +902,7 @@ export default function DispatchPageV2({
     const linkedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : undefined;
     const rawWindow = searchParams.get("windowStart");
     const linkedWindow = /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined;
+    const linkedPropertyId = searchParams.get("propertyId") || undefined;
     let cancelled = false;
     (async () => {
       let customer = null;
@@ -926,6 +927,7 @@ export default function DispatchPageV2({
       setNewApptDefaults({
         ...(linkedDate ? { date: linkedDate } : {}),
         ...(linkedWindow ? { windowStart: linkedWindow } : {}),
+        ...(linkedPropertyId ? { propertyId: linkedPropertyId } : {}),
         ...(customer ? { customer } : {}),
       });
       setShowNewAppt(true);
@@ -933,6 +935,7 @@ export default function DispatchPageV2({
       next.delete("customer");
       next.delete("book");
       next.delete("windowStart");
+      next.delete("propertyId");
       setSearchParams(next, { replace: true });
     })();
     return () => {
@@ -1690,6 +1693,7 @@ export default function DispatchPageV2({
           <CreateAppointmentModal
             defaultDate={newApptDefaults?.date || date}
             defaultWindowStart={newApptDefaults?.windowStart}
+            defaultPropertyId={newApptDefaults?.propertyId}
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer || null}
