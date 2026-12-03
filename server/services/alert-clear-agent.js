@@ -969,22 +969,15 @@ const hasKey = () => Boolean(process.env.OPENAI_API_KEY || (Anthropic && process
 
 // One cross-provider model call for one alert (OpenAI primary, Claude fallback).
 // Throws on any failure; the caller turns that into still_owed.
-async function callModel(input) {
+async function callModel(input, { beforeFallback } = {}) {
   if (!hasKey()) throw new NoKeyError('no api key');
   let parsedReply = null;
   const res = await dispatchWithFallback(
     MODELS.TEXT_POLICIES.alertClear,
-    {
-      laneId: 'alert_clear_agent',
-      system: SYSTEM_PROMPT,
-      text: input,
-      jsonMode: false,
-      maxTokens: 1024,
-      timeoutMs: 45 * 1000,
-      cacheTtl: 'none',
-    },
+    { laneId: 'alert_clear_agent', system: SYSTEM_PROMPT, text: input, jsonMode: false, maxTokens: 1024, timeoutMs: 45 * 1000, cacheTtl: 'none' },
     {
       reserveFallbackBudget: true,
+      beforeFallback,
       validate: (result) => {
         const reply = parseJudgeReply(result.text);
         if (!reply) return 'unusable_reply';
@@ -1107,7 +1100,22 @@ function makeBudget(aiToday, now) {
   };
 }
 
-// The model path for one alert: reserve the budget durably, make the one paid call, finish the row. null = nothing paid, nothing
+function makeFallbackBudgetHook({ alert, fingerprint, deps, budget, setReservation }) {
+  return async (route, failures) => {
+    if (failures.every((f) => f.reason === 'no_key' || f.reason === 'circuit_open')) return true;
+    if (!budget.take()) return false;
+    try {
+      setReservation(await deps.reserve(rowOf(alert, fingerprint, verdict('still_owed', 'ai', 'ai_reserved', 'fallback model read started', { model: route.model }))));
+      return true;
+    } catch (err) {
+      budget.refund();
+      logger.warn(`[alert-clear-agent] fallback budget not reserved, skipping fallback: ${err?.code || err?.name || 'error'}`);
+      return false;
+    }
+  };
+}
+
+// The model path for one alert: reserve the budget durably, make the paid call(s), finish the row. null = nothing paid, nothing
 // written (no key, no budget, or the reservation failed).
 async function aiVerdict(alert, timeline, fingerprint, { deps, budget, now }) {
   if (!timeline.complete || !deps.canCall() || !budget.take()) {
@@ -1124,9 +1132,10 @@ async function aiVerdict(alert, timeline, fingerprint, { deps, budget, now }) {
     return null;
   }
   const facts = computeFacts(timeline);
+  const beforeFallback = makeFallbackBudgetHook({ alert, fingerprint, deps, budget, setReservation: (id) => { reservation = id; } });
   let v;
   try {
-    v = settleAiReply(await deps.judge(judgeInput(alert, timeline, facts)), timeline);
+    v = settleAiReply(await deps.judge(judgeInput(alert, timeline, facts), { beforeFallback }), timeline);
   } catch (err) {
     if (err instanceof NoKeyError) {
       budget.refund();

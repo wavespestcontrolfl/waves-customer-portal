@@ -11209,14 +11209,7 @@ Use markdown headers (##) for sections. Use bullet points. Keep the entire outpu
     // pass cannot wedge its claim. Both legs run with maxRetries: 0.
     const res = await dispatchWithFallback(
       MODELS.TEXT_POLICIES.leadSynopsis,
-      {
-        laneId: 'lead_synopsis',
-        text: prompt,
-        jsonMode: false,
-        maxTokens: 1200,
-        timeoutMs: PROVIDER_FETCH_TIMEOUTS_MS.extraction,
-        cacheTtl: 'none',
-      },
+      { laneId: 'lead_synopsis', text: prompt, jsonMode: false, maxTokens: 1200, timeoutMs: PROVIDER_FETCH_TIMEOUTS_MS.extraction, cacheTtl: 'none' },
       { reserveFallbackBudget: true },
     );
     if (!res.ok) {

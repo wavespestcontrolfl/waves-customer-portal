@@ -392,6 +392,47 @@ describe('daily cap', () => {
     await agent.runAlertClearAgent({ now: NOW, deps });
     expect(deps.judge).toHaveBeenCalledTimes(40);
   });
+
+  test('fallback reserves a second daily budget slot and skips Anthropic when budget runs out', async () => {
+    const prevFetch = global.fetch;
+    const prevOpenAI = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    try {
+      // Only 1 slot remaining: OpenAI unusable reply consumes it → Anthropic fallback is skipped.
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '1';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_1', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      const deps1 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: deps1 });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(deps1.reserve).toHaveBeenCalledTimes(1);
+      expect(saved(deps1)[0]).toMatchObject({ source: 'ai', rule: 'ai_error' });
+
+      // 2 slots remaining: OpenAI unusable reply → 2nd durable reservation written before Anthropic runs.
+      jest.clearAllMocks();
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '2';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_2', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      mockCreate.mockResolvedValueOnce({
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }],
+      });
+      const deps2 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: deps2 });
+      expect(deps2.reserve).toHaveBeenCalledTimes(2);
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+      expect(saved(deps2).at(-1)).toMatchObject({ source: 'ai', outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
+    } finally {
+      if (prevOpenAI === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevOpenAI;
+      global.fetch = prevFetch;
+    }
+  });
 });
 
 describe('the model call', () => {

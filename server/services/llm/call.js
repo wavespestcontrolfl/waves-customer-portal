@@ -1089,7 +1089,17 @@ async function executeFallbackLeg(route, routePayload, legMs, { hardDeadline, ba
   return result;
 }
 
-async function runFallbackChain(policy, payload, { validate, onIncomplete, reserveFallbackBudget = false, maxAttemptMs, hardDeadline = false } = {}) {
+async function checkLegGate({ signal, deadline, index, route, failures, beforeFallback }) {
+  if (signal?.aborted) return { stop: true, failure: null };
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) return { stop: true, failure: legFailure(route, 'timeout_budget_exhausted') };
+  if (index > 0 && typeof beforeFallback === 'function' && (await beforeFallback(route, failures)) === false) {
+    return { stop: true, failure: legFailure(route, 'fallback_budget_exhausted') };
+  }
+  return { stop: false, remainingMs };
+}
+
+async function runFallbackChain(policy, payload, { validate, onIncomplete, beforeFallback, reserveFallbackBudget = false, maxAttemptMs, hardDeadline = false } = {}) {
   // The Mac job's fact-check lanes ride the Max plan, which answers Anthropic only: a fallback to
   // another provider would bill a paid API, so those lanes keep the Anthropic route (max-plan-lanes.js).
   const anthropicOnly = anthropicOnlyLane(payload?.laneId);
@@ -1120,13 +1130,13 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, reser
   const reservationRef = { current: null };
   try {
     for (let index = 0; index < routes.length; index += 1) {
-      if (payload.signal?.aborted) break;
       const route = routes[index];
-      const remainingMs = deadline - Date.now();
-      if (remainingMs <= 0) {
-        failures.push(legFailure(route, 'timeout_budget_exhausted'));
+      const gate = await checkLegGate({ signal: payload.signal, deadline, index, route, failures, beforeFallback });
+      if (gate.stop) {
+        if (gate.failure) failures.push(gate.failure);
         break;
       }
+      const { remainingMs } = gate;
       const shareMs = explicitBudget && !reserveFallbackBudget
         ? remainingMs : Math.ceil(remainingMs / (routes.length - index));
       const legMs = Math.min(shareMs, attemptCapMs);
