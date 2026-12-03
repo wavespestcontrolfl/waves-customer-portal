@@ -76,15 +76,20 @@ function normalizedRowAmounts(row) {
   const amounts = new Map();
   for (const field of COMMERCIAL_BILLABLE_AMOUNT_KEYS) {
     const val = Number(row[field]);
-    if (Number.isFinite(val) && val > 0) {
-      amounts.set(AMOUNT_ALIAS[field] || field, Math.round(val * 100));
+    if (!Number.isFinite(val) || val <= 0) continue;
+    const canonical = AMOUNT_ALIAS[field] || field;
+    const cents = Math.round(val * 100);
+    if (amounts.has(canonical) && amounts.get(canonical) !== cents) {
+      return { conflict: true, amounts };
     }
+    amounts.set(canonical, cents);
   }
-  return amounts;
+  return { conflict: false, amounts };
 }
 
 function rowHasPositiveCommercialAmount(row) {
-  return normalizedRowAmounts(row).size > 0;
+  const { conflict, amounts } = normalizedRowAmounts(row);
+  return conflict || amounts.size > 0;
 }
 
 // Service keys whose stored annual sits exactly at that service's legacy
@@ -137,7 +142,8 @@ function storedAmountsMap(storedEstimateData) {
     const key = recurringServiceKey(row) || row.service;
     if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
     if (row.quoteRequired === true || row.commercialPricingMode === 'manual_quote') continue;
-    const amounts = normalizedRowAmounts(row);
+    const { conflict, amounts } = normalizedRowAmounts(row);
+    if (conflict) continue;
     if (amounts.size === 0 && row.commercialPricingMode !== 'auto_estimate') continue;
     const list = map.get(key) || [];
     list.push(amounts);
@@ -155,8 +161,8 @@ function rowMatchesStoredAmounts(rowAmounts, storedList) {
 }
 
 // Validates ALL containers in estimateData for fallback saves: rejects any
-// commercial recurring row carrying positive billable amounts on a manual row
-// or any commercial price/amount differing from storedEstimateData's
+// conflicting aliases (ann vs annual, mo vs monthly), any positive billable
+// amounts on a manual row, or any price differing from storedEstimateData's
 // authoritative rows.
 function hasUnapprovedCommercialFallbackPrices(estimateData = {}, storedEstimateData = null) {
   const { recurringServiceKey } = require('./estimate-converter');
@@ -165,7 +171,8 @@ function hasUnapprovedCommercialFallbackPrices(estimateData = {}, storedEstimate
     if (!row || typeof row !== 'object') continue;
     const key = recurringServiceKey(row) || row.service;
     if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
-    const amounts = normalizedRowAmounts(row);
+    const { conflict, amounts } = normalizedRowAmounts(row);
+    if (conflict) return true;
     const isManual = row.quoteRequired === true || row.commercialPricingMode === 'manual_quote';
     if (amounts.size === 0 && (isManual || row.commercialPricingMode !== 'auto_estimate')) continue;
     if (isManual && amounts.size > 0) return true;
@@ -211,6 +218,7 @@ module.exports = {
   COMMERCIAL_LEGACY_MIN_ANNUAL,
   commercialFloorBoundServices,
   commercialAutoPricedServices,
+  collectAllCommercialRows,
   hasUnapprovedCommercialFallbackPrices,
   hasCommercialAutoPricedRow,
   applyCommercialReplayPins,

@@ -1524,7 +1524,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   if (quoteRequired) {
     stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
     stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
-    guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData });
+    guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
 
@@ -1628,7 +1628,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   guardTermiteBaitPctExclusionOnClientFallbackSave(estimateData, { storedEstimateData });
   // Annual termite monitoring requires authoritative server pricing (sole dollar authority).
   guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData);
-  guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData });
+  guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview });
   // No server price, so the client's totals are stored: the returning-customer rule only confirms what those
   // totals already say (returningWaiverForUnpricedSave). A result priced without the fee by the rule (a fresh
   // preview, or a reopened estimate's stored result), for a customer the rule no longer waives, would store
@@ -2573,11 +2573,25 @@ function guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData) {
 // (CLIENT_FALLBACK or quoteRequired mixed save without authoritative recompute)
 // must never persist a browser-priced commercial recurring row unless that exact
 // service was already auto-priced on storedEstimateData.
-function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData = null, clientPreview = null } = {}) {
   if (!require('../config/feature-gates').commercialManualOnlyLive?.()) return;
-  const { hasUnapprovedCommercialFallbackPrices } = require('./commercial-floor-replay');
+  const { hasUnapprovedCommercialFallbackPrices, collectAllCommercialRows } = require('./commercial-floor-replay');
   if (hasUnapprovedCommercialFallbackPrices(estimateData, storedEstimateData)) {
     throw errorWithStatus('Commercial recurring services require a manual proposal — regenerate the estimate before saving.', 409);
+  }
+  if (collectAllCommercialRows(estimateData).length === 0) return;
+  const storedTotals = storedEstimateData
+    ? deriveTotalsFromEstimateData(storedEstimateData)
+    : { monthlyTotal: 0, annualTotal: 0 };
+  const postedTotals = deriveTotalsFromEstimateData(estimateData);
+  const pairs = [
+    [clientPreview?.monthlyTotal, storedTotals.monthlyTotal || 0],
+    [clientPreview?.annualTotal, storedTotals.annualTotal || 0],
+    [postedTotals.monthlyTotal, storedTotals.monthlyTotal || 0],
+    [postedTotals.annualTotal, storedTotals.annualTotal || 0],
+  ];
+  if (pairs.some(([val, expected]) => val != null && Math.abs(val - expected) > 0.01)) {
+    throw errorWithStatus('Commercial fallback save cannot change recurring totals without server recomputation.', 409);
   }
 }
 

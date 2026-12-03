@@ -602,6 +602,49 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
         storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
       })).rejects.toMatchObject({ statusCode: 409 });
 
+      // Fallback revision CANNOT smuggle conflicting price aliases (ann=1800 vs annual=1200)
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'commercial_pest',
+                commercialPricingMode: 'auto_estimate',
+                ann: 1800,
+                annual: 1200,
+                monthly: 150,
+              }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Fallback revision CANNOT alter grandTotal/clientPreview totals while leaving approved row untouched
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              grandTotal: 95,
+              services: JSON.parse(JSON.stringify(browserForgedData.result.recurring.services)),
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1140, monthlyTotal: 95, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+
       // Fallback revision keeping EXACT stored commercial amounts succeeds without error
       const matchingFallback = await resolveServerAuthoritativePricing({
         estimateData: JSON.parse(JSON.stringify(browserForgedData)),
