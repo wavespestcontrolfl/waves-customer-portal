@@ -234,15 +234,15 @@
   border-color: rgba(22, 101, 52, 0.24);
 }
 .cp-capa-item--marked { background: #EFF6FF; border-color: rgba(6, 90, 140, 0.28); }
-.cp-capa-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.cp-capa-top, .cp-capa-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.cp-capa-top { justify-content: space-between; align-items: flex-start; gap: 12px; }
 .cp-capa-item .cp-status-pill { white-space: normal; max-width: 100%; line-height: 1.3; }
 .cp-status-pill svg { flex-shrink: 0; }
 .cp-capa-meta { font-size: 14px; font-weight: 600; color: #075985; margin-top: 6px; line-height: 1.45; }
-.cp-capa-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.cp-capa-form, .cp-capa-field { display: grid; gap: 10px; min-width: 0; }
+.cp-capa-form, .cp-capa-field, .cp-capa-form-grid { display: grid; gap: 10px; min-width: 0; }
 .cp-capa-form { padding-top: 10px; border-top: 1px solid rgba(4, 57, 94, 0.12); }
 .cp-capa-field { gap: 4px; }
-.cp-capa-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.cp-capa-form-grid { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 .cp-capa-label { font-size: 14px; font-weight: 700; color: #04395E; }
 .cp-capa-input { width: 100%; box-sizing: border-box; min-height: 44px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(4, 57, 94, 0.28); background: #FFFFFF; color: #1E3346; font-size: 15px; }
 .cp-capa-hint { font-size: 14px; color: #475569; margin: 0; line-height: 1.45; }

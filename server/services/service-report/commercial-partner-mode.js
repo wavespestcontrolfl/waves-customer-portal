@@ -168,19 +168,27 @@ function cleanManagerText(raw) { return typeof raw === 'string' ? raw.replace(CO
 function isUnsafeManagerText(text) { return customerCopyViolations(text).length > 0 || !validateCustomerCopy(text); }
 function sanitizeManagerText(raw, maxLen) { const c = cleanManagerText(raw).slice(0, maxLen).trim(); return c && !isUnsafeManagerText(c) ? c : null; }
 
-function validateCapaMutationInput(body = {}) {
-  const itemId = typeof body?.itemId === 'string' ? body.itemId.replace(CONTROL_CHARS_RE, '').trim() : '';
-  const action = typeof body?.action === 'string' ? body.action.trim() : '';
+function validateManagerField(raw, maxLen, label) {
+  const val = cleanManagerText(raw);
+  if (!val || val.length > maxLen) return { error: `${label} is required (1–${maxLen} characters).` };
+  return isUnsafeManagerText(val) ? { error: `${label} contains disallowed text or codes.` } : { val };
+}
+function validateCapaMutationInput(body) {
+  const src = body && typeof body === 'object' ? body : {};
+  const itemId = typeof src.itemId === 'string' ? src.itemId.replace(CONTROL_CHARS_RE, '').trim() : '';
+  const action = typeof src.action === 'string' ? src.action.trim() : '';
   if (!itemId || itemId.length > 120) return { ok: false, error: 'Valid itemId is required.' };
-  if (action !== 'mark_fixed' && action !== 'undo') return { ok: false, error: "Action must be 'mark_fixed' or 'undo'." };
-  if (action === 'undo') return { ok: true, itemId, action, managerName: null, managerRole: null };
-  const managerName = cleanManagerText(body?.managerName);
-  const managerRole = cleanManagerText(body?.managerRole);
-  if (!managerName || managerName.length > MAX_MANAGER_NAME_LENGTH) return { ok: false, error: `Manager name is required (1–${MAX_MANAGER_NAME_LENGTH} characters).` };
-  if (isUnsafeManagerText(managerName)) return { ok: false, error: 'Manager name contains disallowed text or codes.' };
-  if (!managerRole || managerRole.length > MAX_MANAGER_ROLE_LENGTH) return { ok: false, error: `Manager role is required (1–${MAX_MANAGER_ROLE_LENGTH} characters).` };
-  if (isUnsafeManagerText(managerRole)) return { ok: false, error: 'Manager role contains disallowed text or codes.' };
-  return { ok: true, itemId, action, managerName, managerRole };
+  if (action === 'undo') {
+    const expectedMarkedAt = typeof src.expectedMarkedAt === 'string' ? src.expectedMarkedAt.trim() : '';
+    if (expectedMarkedAt && Number.isNaN(Date.parse(expectedMarkedAt))) return { ok: false, error: 'Valid expectedMarkedAt timestamp is required.' };
+    return { ok: true, itemId, action, managerName: null, managerRole: null, expectedMarkedAt: expectedMarkedAt || null };
+  }
+  if (action !== 'mark_fixed') return { ok: false, error: "Action must be 'mark_fixed' or 'undo'." };
+  const name = validateManagerField(src.managerName, MAX_MANAGER_NAME_LENGTH, 'Manager name');
+  if (name.error) return { ok: false, error: name.error };
+  const role = validateManagerField(src.managerRole, MAX_MANAGER_ROLE_LENGTH, 'Manager role');
+  if (role.error) return { ok: false, error: role.error };
+  return { ok: true, itemId, action, managerName: name.val, managerRole: role.val, expectedMarkedAt: null };
 }
 
 function buildCapaViewerDefaults(viewer) {
@@ -577,35 +585,38 @@ async function resolveOrMaterializeCapaTarget(trx, { service, itemId, derivedIte
   return { target: rows.find((r) => normalizeCapaTitleKey(r.title) === targetKey) || null, rows };
 }
 
-async function applyCapaStatusMutation(trx, { serviceId, target, currentRows, action, managerName, managerRole }) {
+function undoTimestampMatches(target, expectedMarkedAt) {
+  if (!target.manager_marked_at) return true;
+  const exp = expectedMarkedAt ? Date.parse(expectedMarkedAt) : Number.NaN;
+  const act = new Date(target.manager_marked_at).getTime();
+  return !Number.isNaN(exp) && !Number.isNaN(act) && exp === act;
+}
+async function applyCapaStatusMutation(trx, { serviceId, target, currentRows, action, managerName, managerRole, expectedMarkedAt }) {
   if (!target || !normalizePersistedCapaRow(target)) return { status: 404, error: 'CAPA item not found' };
   if (target.status === 'verified_cleared') return { status: 409, error: 'This item has already been verified clear by Waves and cannot be modified.' };
   if (action === 'undo' && target.status === 'open') return { status: 200, rows: currentRows };
+  if (action === 'undo' && !undoTimestampMatches(target, expectedMarkedAt)) return { status: 409, error: 'This sign-off was updated by another manager. Refresh to view the latest sign-off.' };
   if (action === 'mark_fixed' && target.status === 'manager_marked_fixed') {
-    const same = normalizeCapaTitleKey(target.manager_name) === normalizeCapaTitleKey(managerName)
-      && normalizeCapaTitleKey(target.manager_role) === normalizeCapaTitleKey(managerRole);
+    const same = normalizeCapaTitleKey(target.manager_name) === normalizeCapaTitleKey(managerName) && normalizeCapaTitleKey(target.manager_role) === normalizeCapaTitleKey(managerRole);
     return same ? { status: 200, rows: currentRows } : { status: 409, error: 'This item was already marked fixed. Refresh to view the current sign-off.' };
   }
   const patch = action === 'mark_fixed'
     ? { status: 'manager_marked_fixed', manager_name: managerName, manager_role: managerRole, manager_marked_at: trx.fn.now(), updated_at: trx.fn.now() }
     : { status: 'open', manager_name: null, manager_role: null, manager_marked_at: null, updated_at: trx.fn.now() };
-  const updated = await trx('commercial_capa_items').where({ id: target.id, service_record_id: serviceId, status: action === 'mark_fixed' ? 'open' : 'manager_marked_fixed' }).update(patch);
-  if (!updated) return { status: 409, error: 'This item status changed. Refresh to view the latest status.' };
+  const where = action === 'mark_fixed' ? { id: target.id, service_record_id: serviceId, status: 'open' } : { id: target.id, service_record_id: serviceId, status: 'manager_marked_fixed', ...(target.manager_marked_at ? { manager_marked_at: target.manager_marked_at } : {}) };
+  if (!(await trx('commercial_capa_items').where(where).update(patch))) return { status: 409, error: 'This item status changed. Refresh to view the latest status.' };
   return { status: 200, rows: await trx('commercial_capa_items').where({ service_record_id: serviceId }).orderBy('created_at', 'asc') };
 }
-
-async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, viewerCustomerId = null, derivedItems = [], verifyLocked = null }) {
+async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomerId = null, derivedItems = [], verifyLocked = null }) {
   return knex.transaction(async (trx) => {
-    // Lock order (docs/lock-order.md): sorted customers FOR SHARE -> scheduled_services FOR SHARE -> service_records FOR UPDATE.
     for (const cid of [...new Set([viewerCustomerId, service.customer_id].filter(Boolean))].sort()) await trx('customers').where({ id: cid }).forShare().first('id');
     if (service.scheduled_service_id) await trx('scheduled_services').where({ id: service.scheduled_service_id }).forShare().first('id');
-    const locked = await trx('service_records').where({ id: service.id }).forUpdate()
-      .first('id', 'customer_id', 'scheduled_service_id', 'service_type', 'report_template_version', 'structured_notes', 'service_data', 'recommendations', 'updated_at');
+    const locked = await trx('service_records').where({ id: service.id }).forUpdate().first('id', 'customer_id', 'scheduled_service_id', 'service_type', 'report_template_version', 'structured_notes', 'service_data', 'technician_notes', 'updated_at');
     if (!locked || locked.report_template_version !== 'service_report_v1' || String(locked.customer_id) !== String(service.customer_id)) return { status: 404, error: 'Report not found' };
     const lockVerdict = typeof verifyLocked === 'function' ? await verifyLocked(trx, locked) : { ok: true };
     if (lockVerdict && lockVerdict.ok === false) return { status: lockVerdict.status || 404, error: lockVerdict.error || 'Report not found' };
     const { target, rows: currentRows } = await resolveOrMaterializeCapaTarget(trx, { service, itemId, derivedItems });
-    return applyCapaStatusMutation(trx, { serviceId: service.id, target, currentRows, action, managerName, managerRole });
+    return applyCapaStatusMutation(trx, { serviceId: service.id, target, currentRows, action, managerName, managerRole, expectedMarkedAt });
   });
 }
 

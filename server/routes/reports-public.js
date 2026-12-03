@@ -1957,7 +1957,7 @@ async function layerCommercialCapaViewer(v1Data, service, req, { mode, suppresse
 async function capaSourceFingerprint(record, dbConn = db) {
   let findings = [];
   try { findings = await dbConn('service_findings').where({ service_record_id: record.id }).orderBy('id', 'asc').select('id', 'title', 'detail', 'recommendation', 'severity'); } catch { findings = []; }
-  return crypto.createHash('sha256').update(JSON.stringify([record.updated_at || null, record.structured_notes || null, record.service_data || null, record.recommendations || null, findings])).digest('hex');
+  return crypto.createHash('sha256').update(JSON.stringify([record.updated_at || null, record.structured_notes || null, record.service_data || null, record.technician_notes || null, findings])).digest('hex');
 }
 
 // POST /api/reports/:token/capa — signed-in commercial manager CAPA sign-off (`mark_fixed` | `undo`).

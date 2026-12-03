@@ -1201,6 +1201,13 @@ describe('Phase 3 Commercial Partner Mode', () => {
       }, { auth: ownerJwt, ip: '198.51.100.25' });
       expect(markRes.status).toBe(200);
       expect(lockOrder).toEqual(['customers:forShare', 'service_records:forUpdate']);
+      // Verify locked service_records SELECT never references nonexistent `recommendations` column
+      const srCalls = db.mock.results
+        .map((r) => r.value)
+        .filter((v) => v && typeof v.forUpdate === 'function' && v.forUpdate.mock?.calls?.length > 0);
+      const lockedSelectCols = srCalls.flatMap((c) => c.first.mock.calls.flat());
+      expect(lockedSelectCols).not.toContain('recommendations');
+      expect(lockedSelectCols).toContain('technician_notes');
       expect(capaStore).toHaveLength(3);
       expect(insertCount).toBe(1);
       const markBody = await markRes.json();
@@ -1254,6 +1261,15 @@ describe('Phase 3 Commercial Partner Mode', () => {
       expect(updateCount).toBe(updatesBeforeRetry);
       db.mockImplementation(prevImpl);
 
+      // Stale Undo with mismatched or missing expectedMarkedAt -> 409, preserves current sign-off!
+      const staleUndoRes = await postCapa('88889999000011112222333344445555', {
+        itemId: markedRow.id,
+        action: 'undo',
+        expectedMarkedAt: '2026-12-01T00:00:00Z',
+      }, { auth: ownerJwt, ip: '198.51.100.28' });
+      expect(staleUndoRes.status).toBe(409);
+      expect(updateCount).toBe(updatesBeforeRetry);
+
       // Concurrent technician clearance between select and undo UPDATE (0 rows affected) -> 409 conflict!
       const raceImpl = db.getMockImplementation();
       db.mockImplementation((table) => {
@@ -1264,12 +1280,20 @@ describe('Phase 3 Commercial Partner Mode', () => {
         }
         return raceImpl(table);
       });
-      const raceUndoRes = await postCapa('88889999000011112222333344445555', { itemId: markedRow.id, action: 'undo' }, { auth: ownerJwt, ip: '198.51.100.28' });
+      const raceUndoRes = await postCapa('88889999000011112222333344445555', {
+        itemId: markedRow.id,
+        action: 'undo',
+        expectedMarkedAt: '2026-12-03T12:00:00Z',
+      }, { auth: ownerJwt, ip: '198.51.100.28' });
       expect(raceUndoRes.status).toBe(409);
       db.mockImplementation(raceImpl);
 
-      // Undo reverts to open and clears manager fields
-      const undoRes = await postCapa(flowTok, { itemId: markedRow.id, action: 'undo' }, { auth: ownerJwt, ip: '198.51.100.25' });
+      // Undo with matching expectedMarkedAt reverts to open and clears manager fields
+      const undoRes = await postCapa(flowTok, {
+        itemId: markedRow.id,
+        action: 'undo',
+        expectedMarkedAt: '2026-12-03T12:00:00Z',
+      }, { auth: ownerJwt, ip: '198.51.100.25' });
       expect(undoRes.status).toBe(200);
       const undoBody = await undoRes.json();
       expect(undoBody.capa.summary).toMatchObject({ total: 3, cleared: 1, managerMarkedFixed: 0, open: 2, scorePct: 33 });

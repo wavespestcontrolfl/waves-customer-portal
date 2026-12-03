@@ -137,12 +137,8 @@ export default function CommercialCapaList({ capa, token = null, live = true, in
                     <span>{item.statusLabel || ui.label}</span>
                   </span>
                 </div>
-                {canMutate && !isFormOpen && (
-                  <CapaActionBar item={item} busyId={busyId} onMarkFixed={(id) => { setErrorState({ itemId: null, message: null }); setOpenFormId(id); }} onUndo={(id) => runMutation(id, { action: 'undo' })} />
-                )}
-                {isFormOpen && (
-                  <CapaSignoffForm itemId={item.id} defaults={capa?.viewerDefaults} busy={busyId === item.id} error={itemError} onSubmit={(id, fields) => runMutation(id, { action: 'mark_fixed', ...fields })} onCancel={() => { setErrorState({ itemId: null, message: null }); setOpenFormId(null); }} />
-                )}
+                {canMutate && !isFormOpen && <CapaActionBar item={item} busyId={busyId} onMarkFixed={(id) => { setErrorState({ itemId: null, message: null }); setOpenFormId(id); }} onUndo={(id) => runMutation(id, { action: 'undo', expectedMarkedAt: item.managerMarkedAt || undefined })} />}
+                {isFormOpen && <CapaSignoffForm itemId={item.id} defaults={capa?.viewerDefaults} busy={busyId === item.id} error={itemError} onSubmit={(id, fields) => runMutation(id, { action: 'mark_fixed', ...fields })} onCancel={() => { setErrorState({ itemId: null, message: null }); setOpenFormId(null); }} />}
                 {itemError && !isFormOpen && <div className="cp-capa-error" role="alert">{itemError}</div>}
               </div>
             );

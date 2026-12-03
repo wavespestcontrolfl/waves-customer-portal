@@ -368,7 +368,7 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
       '/api/reports/0123456789abcdef0123456789abcdef/capa',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ itemId: 'c2', action: 'undo' }),
+        body: JSON.stringify({ itemId: 'c2', action: 'undo', expectedMarkedAt: '2026-12-03T15:00:00Z' }),
       }),
     );
     localStorage.removeItem('waves_token');
