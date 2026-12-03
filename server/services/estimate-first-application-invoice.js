@@ -964,6 +964,24 @@ function sumVisitChargeCents(rows, visitId) {
   return rows.reduce((sum, r) => sum + sumBaseApplicationCents(r, { alsoCount }), 0);
 }
 
+async function isSharedFirstApplicationInvoice(conn, svc, invoiceId) {
+  if (!invoiceId) return false;
+  if (svc?.first_application_invoice_id && String(svc.first_application_invoice_id) === String(invoiceId)) {
+    return true;
+  }
+  try {
+    const members = await conn('scheduled_services')
+      .where({ first_application_invoice_id: invoiceId })
+      .select('id');
+    return Array.isArray(members) && members.some((m) => String(m.id) !== String(svc?.id || ''));
+  } catch (err) {
+    if (err?.code === '42P01' || err?.code === '42703') return false;
+    const msg = String(err?.message || '');
+    if (!err?.code && /\b(?:relation|table)\b[^.\n]*does not exist|no such table/i.test(msg)) return false;
+    throw err;
+  }
+}
+
 module.exports = {
   itemizeFirstApplication,
   itemizeFirstApplicationDiscounts,
@@ -993,4 +1011,5 @@ module.exports = {
   acceptanceSetupFeeMatchesAuthority,
   sumBaseApplicationCents,
   sumVisitChargeCents,
+  isSharedFirstApplicationInvoice,
 };

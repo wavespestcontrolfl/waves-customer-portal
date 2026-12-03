@@ -767,31 +767,16 @@ async function loadPlanVisitRevenue(db, svc, customer) {
   return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
 }
 
-async function isSharedFirstApplicationInvoice(db, svc, invoiceId) {
-  if (!invoiceId) return false;
-  if (svc?.first_application_invoice_id && String(svc.first_application_invoice_id) === String(invoiceId)) {
-    return true;
-  }
-  try {
-    const members = await db('scheduled_services')
-      .where({ first_application_invoice_id: invoiceId })
-      .select('id');
-    return Array.isArray(members) && members.some((m) => String(m.id) !== String(svc?.id || ''));
-  } catch (err) {
-    if (isMissingTableError(err) || err?.code === '42703') return false;
-    throw err;
-  }
-}
-
 // The visit's linked non-prepay invoice total (null = none; $0 = real zero-revenue invoice).
 // Covers service_record_id first, then falls back to scheduled_service_id when an invoice was
 // linked to the appointment without a service_record_id (excluding combined multi-visit
-// first-application invoices stamped via first_application_invoice_id). Annual-prepay invoices
+// first-application invoices via estimate-first-application-invoice). Annual-prepay invoices
 // are excluded both by invoices.annual_prepay_term_id and by any annual_prepay_terms row
 // pointing at the invoice (prepay_invoice_id).
 async function loadLinkedInvoiceTotal(db, svc, record) {
   if (!record?.id && !svc?.id) return null;
   try {
+    const { isSharedFirstApplicationInvoice } = require('./estimate-first-application-invoice');
     const termInvoiceIds = (await db('annual_prepay_terms')
       .where({ customer_id: svc.customer_id })
       .whereNotNull('prepay_invoice_id')
