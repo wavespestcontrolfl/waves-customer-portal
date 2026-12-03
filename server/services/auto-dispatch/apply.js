@@ -612,19 +612,26 @@ function sourceMoveTarget(row, best, receiving) {
   return changed ? sourceDate : null;
 }
 
+function sourcePairingAllowance(best, destVerified = null) {
+  if (!best) return { verifiedSamePremise: false, allowSourceNearby: false };
+  const verifiedSamePremise = best.co_visit_pairing_required === true
+    || Boolean(destVerified && destVerified.samePremise === true);
+  const verifiedNearby = best.nearby_multi_property_pairing_required === true
+    || Boolean(destVerified && (destVerified.samePremise === true || destVerified.nearby === true))
+    || (!destVerified && best.any_pairing_partner_required === true);
+  return {
+    verifiedSamePremise,
+    allowSourceNearby: verifiedNearby && best.nearby_multi_property_pairing_applied !== true,
+  };
+}
+
 // Protect pairs formed AFTER scoring (e.g. staff added a matching same-tech
 // visit on the source day while proofreading ran): an ordinary date/tech move
 // to an unpaired destination must not silently split the newly formed pair.
 async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination, destVerified = null) {
   if (!config || config.sourceCoVisitCheck !== true || !destination) return;
   if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
-  const verifiedSamePremise = Boolean(best && (best.co_visit_pairing_required === true || destVerified?.samePremise === true));
-  const verifiedNearby = Boolean(best && (
-    best.nearby_multi_property_pairing_required === true
-    || destVerified?.samePremise === true
-    || destVerified?.nearby === true
-    || (!destVerified && best.any_pairing_partner_required === true)
-  ));
+  const { verifiedSamePremise, allowSourceNearby } = sourcePairingAllowance(best, destVerified);
   if (verifiedSamePremise) return;
   const fullRow = await loadRowForCoVisitGuard(trx, row);
   const sourceDate = sourceMoveTarget(fullRow, best, receiving);
@@ -640,8 +647,7 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
   if (hasSameTechCoVisit(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
   }
-  const disallowSourceNearby = Boolean(best && best.nearby_multi_property_pairing_applied === true);
-  if ((!verifiedNearby || disallowSourceNearby) && hasNearbyMultiProperty(moving, fullRow.technician_id, matching)) {
+  if (!allowSourceNearby && hasNearbyMultiProperty(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a nearby multi-property pair on its current day');
   }
 }
