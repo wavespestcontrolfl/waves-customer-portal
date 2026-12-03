@@ -891,8 +891,9 @@ function pestLineUnchanged(pestInput, storedInputs, storedEstimateData, normaliz
 
 function normalizedOneTimePestOptions(raw = {}) {
   const obj = raw && typeof raw === 'object' ? raw : {};
+  const rawUrg = String(obj.urgency || 'NONE').trim().toUpperCase();
   return {
-    urgency: String(obj.urgency || 'NONE').trim().toUpperCase(),
+    urgency: rawUrg === 'ROUTINE' ? 'NONE' : rawUrg,
     afterHours: Boolean(obj.afterHours),
     roachType: String(obj.roachType || 'none').trim().toLowerCase(),
   };
@@ -905,7 +906,11 @@ function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData
     || replay.storedPestServices(storedEstimateData).has('one_time_pest')
     || storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'one_time_pest');
   if (!hadOneTime) return false;
+  const reqOpts = storedEstimateData?.engineRequest?.options;
   const priorRaw = storedInputs.services?.oneTimePest
+    || (reqOpts && typeof reqOpts === 'object'
+      ? { urgency: reqOpts.urgency, afterHours: reqOpts.afterHours, roachType: reqOpts.roachType }
+      : null)
     || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'one_time_pest')
     || {};
   const prior = normalizedOneTimePestOptions(priorRaw);

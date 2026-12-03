@@ -477,7 +477,7 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     const storedV2OneTime = {
       inputs: { homeSqFt: 4000, stories: 1, lotSqFt: 10000 },
       engineRequest: { selectedServices: ['OT_PEST'] },
-      result: { oneTime: { items: [{ service: 'one_time_pest', price: 222, pestLargeHomeBrackets: false, oneTimePestMemberPerkUnclamped: false }] } },
+      result: { oneTime: { items: [{ service: 'one_time_pest', price: 222, legacyOneTimePestBuffer: false, pestLargeHomeBrackets: false, oneTimePestMemberPerkUnclamped: false }] } },
     };
     const v2OneTimeUnchanged = {
       engineInputs: baseInput(4000, { oneTimePest: {}, termiteMonitoring: {} }, { recurringCustomer: true }),
@@ -508,6 +508,41 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
       storedEstimateRow,
     });
     expect(findLine(v2OneTimeAfterHours.engineResult, 'one_time_pest').pestLargeHomeBrackets).toBe(true);
+
+    // Admin V2 quote with urgency/afterHours in engineRequest.options preserves its sold price ($310) on an unrelated revision
+    // after both gates flip ON (does not reprice to $324).
+    const storedV2Urgent = {
+      inputs: { homeSqFt: 4000, stories: 1, lotSqFt: 10000 },
+      engineRequest: { selectedServices: ['OT_PEST'], options: { urgency: 'SOON', afterHours: true } },
+      result: { oneTime: { items: [{ service: 'one_time_pest', price: 310, pestLargeHomeBrackets: false, oneTimePestMemberPerkUnclamped: false }] } },
+    };
+    const v2UrgentRev = {
+      engineInputs: baseInput(4000, { oneTimePest: { urgency: 'SOON', afterHours: true }, termiteMonitoring: {} }, { recurringCustomer: true }),
+      result: {},
+    };
+    await resolveServerAuthoritativePricing({
+      estimateData: v2UrgentRev,
+      clientPreview: { annualTotal: 270, oneTimeTotal: 310 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      recurringCustomer: true,
+      storedEstimateData: storedV2Urgent,
+      storedEstimateRow,
+    });
+    expect(findLine(v2UrgentRev.engineResult, 'one_time_pest').pestLargeHomeBrackets).toBe(false);
+    expect(findLine(v2UrgentRev.engineResult, 'one_time_pest').oneTimePestMemberPerkUnclamped).toBe(false);
+
+    // Adding a new recurring pest plan to a saved pre-gate one-time-only quote prices the NEW plan under live brackets ($132)
+    // while keeping the existing one-time pest line on its saved legacy bracket ($222).
+    const addPlanResult = generateEstimate({
+      ...baseInput(4000, { pest: { frequency: 'quarterly' }, oneTimePest: {} }, { recurringCustomer: true }),
+      ...savedFloorReplaySignals(storedV2OneTime),
+      addedServiceKeys: ['pest_control'],
+    });
+    expect(findLine(addPlanResult, 'pest_control').basePrice).toBe(132);
+    expect(findLine(addPlanResult, 'pest_control').pestLargeHomeBrackets).toBe(true);
+    expect(findLine(addPlanResult, 'one_time_pest').price).toBe(222);
+    expect(findLine(addPlanResult, 'one_time_pest').pestLargeHomeBrackets).toBe(false);
 
     // 2. CLIENT_FALLBACK refuses unverified browser-priced pest rows while gates are ON (stale $122 / 4,000 sf)
     const noInputsFallback = async () => ({ recomputed: false, reason: 'NO_INPUTS' });

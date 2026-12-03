@@ -1409,19 +1409,28 @@ function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
 
 function resolvePestGateFlags(input = {}) {
   const fg = require('../../config/feature-gates');
+  const liveLarge = Boolean(fg.pestLargeHomeBracketsLive?.());
+  const livePerk = Boolean(fg.oneTimePestMemberPerkUnclampLive?.());
+  const added = new Set(Array.isArray(input.addedServiceKeys) ? input.addedServiceKeys : []);
   const sharedLarge = typeof input.pestLargeHomeBracketsReplay === 'boolean'
     ? input.pestLargeHomeBracketsReplay
-    : Boolean(fg.pestLargeHomeBracketsLive?.());
+    : liveLarge;
   return {
-    usePestLargeHomeBracketsForPlan: typeof input.pestPlanLargeHomeBracketsReplay === 'boolean'
-      ? input.pestPlanLargeHomeBracketsReplay
-      : sharedLarge,
-    usePestLargeHomeBracketsForOneTime: typeof input.oneTimePestLargeHomeBracketsReplay === 'boolean'
-      ? input.oneTimePestLargeHomeBracketsReplay
-      : sharedLarge,
-    unclampOneTimePestMemberPerk: typeof input.oneTimePestMemberPerkUnclampedReplay === 'boolean'
-      ? input.oneTimePestMemberPerkUnclampedReplay
-      : Boolean(fg.oneTimePestMemberPerkUnclampLive?.()),
+    usePestLargeHomeBracketsForPlan: added.has('pest_control')
+      ? liveLarge
+      : (typeof input.pestPlanLargeHomeBracketsReplay === 'boolean'
+        ? input.pestPlanLargeHomeBracketsReplay
+        : sharedLarge),
+    usePestLargeHomeBracketsForOneTime: added.has('one_time_pest')
+      ? liveLarge
+      : (typeof input.oneTimePestLargeHomeBracketsReplay === 'boolean'
+        ? input.oneTimePestLargeHomeBracketsReplay
+        : sharedLarge),
+    unclampOneTimePestMemberPerk: added.has('one_time_pest')
+      ? livePerk
+      : (typeof input.oneTimePestMemberPerkUnclampedReplay === 'boolean'
+        ? input.oneTimePestMemberPerkUnclampedReplay
+        : livePerk),
   };
 }
 
