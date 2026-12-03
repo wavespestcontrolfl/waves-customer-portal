@@ -14,8 +14,8 @@ const {
 } = require('../services/pricing-engine/retired-sale-catalog');
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
-  test('contains exactly tree_shrub_quarterly today', () => {
-    expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual(['tree_shrub_quarterly']);
+  test('contains tree_shrub_quarterly and german_roach_initial today', () => {
+    expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual(['tree_shrub_quarterly', 'german_roach_initial']);
   });
 
   test('does not contain FORMERLY_PUBLIC_KEYS members that are still fully sold (codex P1 round 2)', () => {
@@ -98,9 +98,11 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
   });
 
   test('a current-cadence label or another family is not the retired row', () => {
-    for (const label of ['Bi-Monthly Trees & Shrubs', 'Every 6 Weeks Tree & Shrub Care', 'Quarterly Pest Control', 'Trees & Shrubs']) {
+    for (const label of ['Bi-Monthly Trees & Shrubs', 'Every 6 Weeks Tree & Shrub Care', 'Quarterly Pest Control', 'Trees & Shrubs', 'German Roach Cleanout', 'German Cockroach Treatment']) {
       expect(retiredSaleKeyForLabel(label)).toBeNull();
     }
+    expect(retiredSaleKeyForLabel('German Roach Initial Service (3-Visit)')).toBe('german_roach_initial');
+    expect(labelMayNameRetiredSale('German Roach Initial Service (3-Visit)')).toBe(true);
   });
 });
 
@@ -112,7 +114,7 @@ describe('client mirror of the label matcher (codex r30)', () => {
     const literal = (source, name) => source.match(new RegExp(`const ${name} = (/.*/i);`))?.[1];
     const server = read('server/services/pricing-engine/retired-sale-catalog.js');
     const client = read('client/src/constants/retiredSaleLabels.js');
-    for (const name of ['TREE_SHRUB_LABEL_RE', 'QUARTERLY_CADENCE_RE', 'LIGHT_TIER_RE']) {
+    for (const name of ['TREE_SHRUB_LABEL_RE', 'QUARTERLY_CADENCE_RE', 'LIGHT_TIER_RE', 'GERMAN_ROACH_INITIAL_LABEL_RE']) {
       expect(literal(server, name)).toBeTruthy();
       expect(literal(client, name)).toBe(literal(server, name));
     }

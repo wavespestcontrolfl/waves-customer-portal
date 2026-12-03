@@ -169,6 +169,8 @@ import {
 import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, recordedLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
 import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
 import { confirmCardHoldFeeChoice } from "../../lib/cardHoldCancel";
+import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
+import ZeroChemPromptBanner from "../../components/ZeroChemPromptBanner";
 import { useCancelFeeNotice } from "../../components/schedule/CancelFeeNotice";
 import {
   deleteCompletionResumeBody,
@@ -18143,7 +18145,14 @@ export function CompletionPanel({
     }
   }
 
-  async function handleSubmit(reconcileConfirmed = false, { resumingPoll = false, rulesConfirmed = false, promisesConfirmed = false } = {}) {
+  const zeroChem = useZeroChemPrompt({
+    service,
+    productCount: selectedProducts.length,
+    visitOutcome,
+  });
+
+  async function handleSubmit(reconcileConfirmed = false, submitOpts = {}) {
+    const { resumingPoll = false, rulesConfirmed = false, promisesConfirmed = false, zeroChemConfirmed } = submitOpts;
     // The status poll's "resumable" verdict re-enters here while submitting
     // is STILL true (the button stayed in its completing state through the
     // whole chain) — that re-entry is the continuation of the same logical
@@ -18201,51 +18210,38 @@ export function CompletionPanel({
       && !window.confirm(PROMISE_MARKS_CHANGED_PROMPT)) {
       return;
     }
-    const specialtyProductConflict = exclusiveProtocolProductConflict(
-      activeSelectedLabels(selectedProtocolActionLabels),
-      specialtyProtocolActions,
-      selectedProducts.length,
-    );
-    if (specialtyProductConflict) {
-      alert(specialtyProductConflict);
+    const specialtyPrecheckAlert = [
+      exclusiveProtocolProductConflict(
+        activeSelectedLabels(selectedProtocolActionLabels),
+        specialtyProtocolActions,
+        selectedProducts.length,
+      ),
+      exclusiveProtocolSelectionConflict(
+        activeSelectedLabels(selectedProtocolActionLabels),
+        specialtyProtocolActions,
+      ),
+      specialtyFindingActionConflict(
+        specialtyCompletion,
+        activeSelectedLabels(selectedObservationLabels),
+        activeSelectedLabels(selectedProtocolActionLabels),
+      ),
+      specialtyCompletedWorkWithoutAction(
+        specialtyCompletion,
+        activeSelectedLabels(selectedObservationLabels),
+        activeSelectedLabels(selectedProtocolActionLabels),
+      ),
+      noApplicationOutcomeConflict(
+        specialtyCompletion,
+        activeSelectedLabels(selectedProtocolActionLabels),
+        selectedProducts.length,
+        visitOutcome,
+      ),
+    ].find(Boolean);
+    if (specialtyPrecheckAlert) {
+      alert(specialtyPrecheckAlert);
       return;
     }
-    const specialtyActionConflict = exclusiveProtocolSelectionConflict(
-      activeSelectedLabels(selectedProtocolActionLabels),
-      specialtyProtocolActions,
-    );
-    if (specialtyActionConflict) {
-      alert(specialtyActionConflict);
-      return;
-    }
-    const specialtyFindingActionClash = specialtyFindingActionConflict(
-      specialtyCompletion,
-      activeSelectedLabels(selectedObservationLabels),
-      activeSelectedLabels(selectedProtocolActionLabels),
-    );
-    if (specialtyFindingActionClash) {
-      alert(specialtyFindingActionClash);
-      return;
-    }
-    const completedWorkWithoutAction = specialtyCompletedWorkWithoutAction(
-      specialtyCompletion,
-      activeSelectedLabels(selectedObservationLabels),
-      activeSelectedLabels(selectedProtocolActionLabels),
-    );
-    if (completedWorkWithoutAction) {
-      alert(completedWorkWithoutAction);
-      return;
-    }
-    const outcomeConflict = noApplicationOutcomeConflict(
-      specialtyCompletion,
-      activeSelectedLabels(selectedProtocolActionLabels),
-      selectedProducts.length,
-      visitOutcome,
-    );
-    if (outcomeConflict) {
-      alert(outcomeConflict);
-      return;
-    }
+    if (zeroChem.shouldPrompt([zeroChemConfirmed, resumingPoll, reconcileConfirmed, rulesConfirmed, promisesConfirmed].some(Boolean))) return;
     // Don't complete while an AI draft is in flight — the response is about to
     // replace the notes, and submitting now would either lose the generated copy
     // or rebuild the structured fields from soon-to-be-overwritten notes.
@@ -22404,6 +22400,12 @@ export function CompletionPanel({
             }}
           >
             {" "}
+            <ZeroChemPromptBanner
+              open={zeroChem.open}
+              onConfirmNoneUsed={() => handleSubmit(false, { zeroChemConfirmed: true })}
+              disabled={submitting}
+              compact
+            />
             <button
               type="button"
               onClick={() => handleSubmit()}
@@ -24701,6 +24703,12 @@ export function CompletionPanel({
           }}
         >
           {" "}
+          <ZeroChemPromptBanner
+            open={zeroChem.open}
+            onConfirmNoneUsed={() => handleSubmit(false, { zeroChemConfirmed: true })}
+            disabled={submitting}
+            compact
+          />
           <button
             onClick={() => handleSubmit()}
             disabled={
