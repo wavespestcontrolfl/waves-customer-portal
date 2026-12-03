@@ -6,6 +6,7 @@ const { mapV1ToLegacyShape, gatedAddOnStaffRefusal, gatedAddOnCustomerRefusal } 
 const { quoteAreaAddOnHistory, areaAddOnLimitRefusal, HISTORY_CODE } = require('../services/area-addon-limits');
 const { normalizeOneTimeBreakdown } = require('../routes/estimate-public');
 const { areaAddOnsAvailability } = require('../routes/admin-pricing-config');
+const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
 const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
 const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
 const { pluggingReplayOverrides, applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
@@ -455,5 +456,18 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
     expect(replayed9Line).toMatchObject({ service: 'plugging', spacing: 9 });
     expect(replayed9Line.price).toBeGreaterThan(0);
     expect(replayed9Line.quoteRequired).not.toBe(true);
+  });
+
+  test('buildEstimateServiceRevisionDraft preserves pre-gate plugging pricing when customer requests another service under GATE_TURF_PRICING_V2', async () => {
+    const preV2Inputs9 = { ...MEASURED, services: { plugging: { area: 64, spacing: 9 } } };
+    const preV2Est9 = generateEstimate(preV2Inputs9);
+    const saved9 = { engineInputs: preV2Inputs9, result: mapV1ToLegacyShape(preV2Est9), engineResult: preV2Est9 };
+
+    process.env.GATE_TURF_PRICING_V2 = 'true';
+    const draft = await buildEstimateServiceRevisionDraft({ estimate_data: saved9 }, 'pest_control');
+    expect(draft.status).toBe('priced');
+    const plugLine = draft.draftEstimateData.engineResult.lineItems.find((l) => l.service === 'plugging');
+    expect(plugLine).toMatchObject({ service: 'plugging', spacing: 9 });
+    expect(plugLine.price).toBeGreaterThan(0);
   });
 });

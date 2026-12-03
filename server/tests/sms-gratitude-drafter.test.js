@@ -44,11 +44,11 @@ describe('live-webhook gratitude drafter boundary', () => {
       throw new Error('provider client must not be called directly');
     });
     const Anthropic = jest.fn(() => ({ messages: { create: providerCreate } }));
-    const dispatchWithFallback = jest.fn(async () => ({
-      ok: true,
-      text: JSON.stringify(draftPayload),
-      model: 'fixture-model',
-    }));
+    const dispatchWithFallback = jest.fn(async (policy) => (
+      policy?.name === 'smsVerifier'
+        ? { ok: true, text: JSON.stringify({ supported: true, violations: [] }), model: policy.primary.model, servedModel: policy.primary.model }
+        : { ok: true, text: JSON.stringify(draftPayload), model: 'fixture-model' }
+    ));
     const createDeepMessage = jest.fn(async () => ({
       content: [{ type: 'text', text: JSON.stringify({ supported: true, violations: [] }) }],
     }));
@@ -147,8 +147,9 @@ describe('live-webhook gratitude drafter boundary', () => {
       intent: result.GRATITUDE_INTENT,
       reply: 'Our pleasure, Casey!',
     }));
-    expect(result.dispatchWithFallback).toHaveBeenCalledTimes(1);
-    expect(result.createDeepMessage).toHaveBeenCalledTimes(1);
+    expect(result.dispatchWithFallback).toHaveBeenCalledTimes(2);
+    expect(result.dispatchWithFallback.mock.calls.filter(([p]) => p?.name === 'smsVerifier')).toHaveLength(1);
+    expect(result.createDeepMessage).not.toHaveBeenCalled();
     expect(result.insertedRows).toHaveLength(1);
 
     const stored = result.insertedRows[0];

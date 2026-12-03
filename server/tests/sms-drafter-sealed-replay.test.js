@@ -41,7 +41,13 @@ function makeVerifierClient() {
 
 beforeEach(() => {
   llmCall.dispatchWithFallback.mockReset();
-  llmCall.dispatchWithFallback.mockResolvedValue({ ok: true, text: DRAFT_JSON, model: 'pinned-model' });
+  llmCall.dispatchWithFallback.mockImplementation(async (policy, payload) => {
+    if (policy?.name === 'smsVerifier') {
+      const resp = await payload.anthropicClient.messages.create({ system: payload.system, messages: [{ role: 'user', content: payload.text }] });
+      return { ok: true, text: resp.content[0].text, model: policy.primary.model, servedModel: policy.primary.model };
+    }
+    return { ok: true, text: DRAFT_JSON, model: 'pinned-model' };
+  });
 });
 
 describe('factsBlock override — frozen replay', () => {
@@ -118,13 +124,17 @@ describe('routeOverride — pinned single-provider leg', () => {
         create: () => Promise.resolve({ content: [{ text: JSON.stringify(verdicts.shift()) }] }),
       },
     };
-    llmCall.dispatchWithFallback
-      .mockResolvedValueOnce({
-        ok: true, text: DRAFT_JSON, model: 'exam-model', servedModel: 'provider-model-first-pass',
-      })
-      .mockResolvedValueOnce({
-        ok: true, text: DRAFT_JSON, model: 'exam-model', servedModel: 'provider-model-final-pass',
-      });
+    const draftResponses = [
+      { ok: true, text: DRAFT_JSON, model: 'exam-model', servedModel: 'provider-model-first-pass' },
+      { ok: true, text: DRAFT_JSON, model: 'exam-model', servedModel: 'provider-model-final-pass' },
+    ];
+    llmCall.dispatchWithFallback.mockImplementation(async (policy, payload) => {
+      if (policy?.name === 'smsVerifier') {
+        const resp = await payload.anthropicClient.messages.create({ system: payload.system, messages: [{ role: 'user', content: payload.text }] });
+        return { ok: true, text: resp.content[0].text, model: policy.primary.model, servedModel: policy.primary.model };
+      }
+      return draftResponses.shift();
+    });
     const route = { provider: MODELS.PROVIDER.ANTHROPIC, model: 'exam-model' };
     const r = await generateGroundedDraft({
       client,
@@ -135,8 +145,9 @@ describe('routeOverride — pinned single-provider leg', () => {
     });
     expect(r.passes).toBe(2);
     expect(r).toMatchObject({ model: 'exam-model', servedModel: 'provider-model-final-pass' });
-    expect(llmCall.dispatchWithFallback).toHaveBeenCalledTimes(2); // draft + revise
-    for (const call of llmCall.dispatchWithFallback.mock.calls) {
+    const draftCalls = llmCall.dispatchWithFallback.mock.calls.filter(([p]) => p?.name !== 'smsVerifier');
+    expect(draftCalls).toHaveLength(2); // draft + revise
+    for (const call of draftCalls) {
       expect(call[0].primary).toBe(route);
       expect(call[0]).not.toHaveProperty('fallback');
     }

@@ -130,6 +130,13 @@ const SELECTORS = [
   { key: 'OPENAI_FAST', env: 'MODEL_OPENAI_FAST', description: 'Cheap structured classification (Luna)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_FAST_INTERACTIVE', env: 'MODEL_OPENAI_FAST_INTERACTIVE', description: 'Fast Complete fact readers a technician waits on (Luna; does not follow OPENAI_FAST)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_SMS_DRAFT', env: 'MODEL_OPENAI_SMS_DRAFT', description: 'Sealed-eval Luna leg (follows OPENAI_FAST unless set)', derivesFrom: 'OPENAI_FAST', accepts: { providers: ['openai'], cap: 'text' }, lock: { kind: 'measurement', label: 'Measurement probe', detail: 'frozen exam leg; changing it invalidates the sealed-eval ranking' } },
+  { key: 'OPENAI_EVENTS_INGEST', env: 'MODEL_EVENTS_INGEST', description: 'Community events ingestion primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_EVENTS_EDITORIAL', env: 'MODEL_EVENTS_EDITORIAL', description: 'Community events normalizing primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_CSR_COACH', env: 'MODEL_CSR_COACH', description: 'CSR call coaching primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_SMS_VERIFIER', env: 'MODEL_SMS_VERIFIER', description: 'SMS draft cross-family fact-check verifier primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_INTENT_COMPOSER', env: 'MODEL_INTENT_COMPOSER', description: 'Estimator intent composer primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_ALERT_CLEAR', env: 'MODEL_OPENAI_ALERT_CLEAR', description: 'Alert clear-up agent primary (Path 1 rebalance; follows OPENAI_BALANCED unless set; shadow behind GATE_ALERT_CLEAR_AGENT)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_LEAD_SYNOPSIS', env: 'MODEL_LEAD_SYNOPSIS', description: 'Lead synopsis primary (Path 1 rebalance; follows OPENAI_FAST unless set)', derivesFrom: 'OPENAI_FAST', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'GEMINI_VISION_BEST', env: 'MODEL_GEMINI_VISION', description: 'Gemini leg of the photo lanes', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_PHOTO_ID_PEST', env: 'MODEL_GEMINI_PHOTO_ID_PEST', description: 'App Photo ID pest engine (Gemini-only, owner 2026-10-01)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_LAWN_ASSESSMENT', env: 'MODEL_GEMINI_LAWN_ASSESSMENT', description: 'Lawn visit assessment + paired recheck Gemini leg (owner 2026-10-24: Flash, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -203,6 +210,13 @@ const POLICY_SELECTOR = {
   voiceJudge: { primary: 'VOICE_JUDGE', fallback: 'OPENAI_REPORT_WRITER' },
   newsletterWriter: { primary: 'NEWSLETTER', fallback: 'OPENAI_BALANCED' },
   websiteContent: { primary: 'CONTENT', fallback: 'OPENAI_BALANCED' },
+  eventsIngest: { primary: 'OPENAI_EVENTS_INGEST', fallback: 'WORKHORSE' },
+  eventsEditorial: { primary: 'OPENAI_EVENTS_EDITORIAL', fallback: 'WORKHORSE' },
+  csrCoach: { primary: 'OPENAI_CSR_COACH', fallback: 'FLAGSHIP' },
+  smsVerifier: { primary: 'OPENAI_SMS_VERIFIER', fallback: 'DEEP' },
+  intentComposer: { primary: 'OPENAI_INTENT_COMPOSER', fallback: 'DEEP' },
+  alertClear: { primary: 'OPENAI_ALERT_CLEAR', fallback: 'ALERT_CLEAR' },
+  leadSynopsis: { primary: 'OPENAI_LEAD_SYNOPSIS', fallback: 'ROUTINE' },
 };
 
 // ── Lane refs ─────────────────────────────────────────────────────────
@@ -412,15 +426,15 @@ const LANES = [
   L('prospect_score', 'Backlink prospect scoring', 'seo/prospect-scorer.js', 'fastText', T('FAST')),
   L('signup_classifier', 'Backlink signup classifier', 'seo/signup-classifier.js', 'fastText', E('MODEL_SIGNUP_CLASSIFIER', T('FAST'))),
   L('mentions_sentiment', 'LLM-mention sentiment classification', 'seo/llm-mention-prober.js', 'fastText', T('FAST')),
-  L('events', 'Community events ingestion', 'event-ingestion.js', 'fastText', T('WORKHORSE')),
+  L('events', 'Community events ingestion', 'event-ingestion.js', 'fastText', P('eventsIngest', 'primary'), P('eventsIngest', 'fallback')),
   // Split from the old combined 'events_editorial' lane (2026-09-27):
   // curation now runs its own laneId ('events_curation') on the newsletter
   // writer policy (owner ruling — Opus 5.5 max, stop starving the weekly
-  // issue at 0 approved events); normalizing stays on contentDraft. Two
+  // issue at 0 approved events); normalizing moved to eventsEditorial (Path 1). Two
   // laneIds means two lane rows, matching hero_alt/image_screen's precedent
   // for one file's two policies.
   L('events_curation', 'Community events curation (scoring)', 'event-curation.js', 'fastText', P('newsletterWriter', 'primary'), P('newsletterWriter', 'fallback'), { note: "newsletterWriter's model at effort 'high' (owner 2026-10-05; the newsletter writer stays at 'max')" }),
-  L('events_editorial', 'Community events normalizing (venue/type cleanup)', 'event-normalizer.js', 'fastText', P('contentDraft', 'primary'), P('contentDraft', 'fallback')),
+  L('events_editorial', 'Community events normalizing (venue/type cleanup)', 'event-normalizer.js', 'fastText', P('eventsEditorial', 'primary'), P('eventsEditorial', 'fallback')),
   L('expense_categorize', 'Expense categorization', 'expense-categorizer.js', 'fastText', P('highStakes', 'primary'), P('highStakes', 'fallback'), { note: 'flagship: Sonnet 5.5 filed equipment as Depreciation in the 2026-10-04 bake-off (owner kept it on Opus)' }),
 
   // ── Multimodal ──
@@ -573,10 +587,10 @@ const LANES = [
   L('ib_tools', 'IB email / SMS / procurement tools', 'intelligence-bar/email-tools.js, intelligence-bar/comms-tools.js, intelligence-bar/procurement-tools.js', 'reason', T('FLAGSHIP')),
   L('commercial_proposal', 'Commercial proposal brief', 'estimator-engine/commercial-proposal.js', 'reason', P('highStakes', 'primary'), P('highStakes', 'fallback')),
   L('tax_advisor', 'Tax advisor weekly report', 'tax-advisor.js', 'reason', T('FLAGSHIP')),
-  L('csr_coach', 'CSR call coaching', 'csr/csr-coach.js', 'reason', P('highStakes', 'primary'), P('highStakes', 'fallback')),
+  L('csr_coach', 'CSR call coaching', 'csr/csr-coach.js', 'reason', P('csrCoach', 'primary'), P('csrCoach', 'fallback')),
   L('live_call_spoken_notes', 'Live call · spoken notes and reminders', 'live-call-spoken-notes.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('inventory_research', 'Inventory vendor mapping + price research', 'routes/admin-inventory.js', 'reason', T('FLAGSHIP'), null, { note: 'Anthropic web_search tool' }),
-  L('lead_synopsis', 'Lead synopsis from call', 'call-recording-processor.js', 'reason', T('ROUTINE'), null, { inbound: true }),
+  L('lead_synopsis', 'Lead synopsis from call', 'call-recording-processor.js', 'reason', P('leadSynopsis', 'primary'), P('leadSynopsis', 'fallback'), { inbound: true }),
   L('live_call_upset', 'Live call · upset caller check', 'live-call-upset-alert.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('call_commitments', 'Call commitments from transcript', 'call-commitments.js', 'reason', T('FLAGSHIP'), null, { inbound: true }),
   L('codex_remediation', 'Content finding auto-fix', 'content/codex-remediation.js', 'reason', T('CONTENT')),
@@ -585,9 +599,9 @@ const LANES = [
   L('form_filler', 'Backlink browser form filler (vision)', 'seo/browser-form-filler.js', 'reason', E('MODEL_SIGNUP_FILLER', T('FLAGSHIP'))),
 
   // ── Deep audit ──
-  L('sms_verifier', 'SMS draft fact-check verifier', 'sms-draft-verifier.js, sms-shadow-drafter.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
+  L('sms_verifier', 'SMS draft fact-check verifier', 'sms-draft-verifier.js, sms-shadow-drafter.js', 'deep', P('smsVerifier', 'primary'), P('smsVerifier', 'fallback'), { inbound: true }),
   L('shadow_judge', 'SMS shadow judge', 'sms-shadow-judge.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
-  L('intent_composer', 'Estimator intent composer', 'estimator-engine/intent-composer.js', 'deep', E('ESTIMATOR_ENGINE_MODEL', T('DEEP'), { live: true }), P('deepAnalysis', 'fallback'), { inbound: true, note: 'prompt carries the call transcript, SMS thread and customer profile' }),
+  L('intent_composer', 'Estimator intent composer', 'estimator-engine/intent-composer.js', 'deep', E('ESTIMATOR_ENGINE_MODEL', P('intentComposer', 'primary'), { live: true, parse: (v) => String(v || '').trim() }), P('intentComposer', 'fallback'), { inbound: true, oppositeFallback: P('deepAnalysis', 'fallback'), note: 'prompt carries the call transcript, SMS thread and customer profile' }),
   L('editorial_review', 'Editorial evidence review', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('editorial_repair', 'Editorial draft repair', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('editorial_plan_review', 'Editorial answer plan review', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
@@ -597,7 +611,7 @@ const LANES = [
   L('kb_audit', 'Knowledge-base nightly audit', 'knowledge-base.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('wiki_compiler', 'Wiki compiler + agronomic wiki', 'knowledge/wiki-compiler.js, agronomic-wiki.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('quarantine_arbiter', 'Contact quarantine arbiter', 'contact-quarantine-arbiter.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
-  L('alert_clear_agent', 'Alert clear-up agent (shadow)', 'alert-clear-agent.js', 'fastText', T('ALERT_CLEAR'), null, { inbound: true, note: 'GATE_ALERT_CLEAR_AGENT=shadow; the proof the model names is checked in code' }),
+  L('alert_clear_agent', 'Alert clear-up agent (shadow)', 'alert-clear-agent.js', 'fastText', P('alertClear', 'primary'), P('alertClear', 'fallback'), { inbound: true, note: 'GATE_ALERT_CLEAR_AGENT=shadow; the proof the model names is checked in code' }),
   L('live_call_early_summary', 'Live call · summary from the live text', 'live-call-early-summary.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('call_self_audit', 'Call self-audit', 'call-self-audit.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
   L('call_incidents', 'Call self-audit second reader', 'call-incidents.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, note: 'one leg per call: the provider the audit did NOT answer on (usually the OpenAI primary; the Anthropic fallback when the audit fell back to OpenAI); GATE_CALL_INCIDENTS' }),
@@ -1192,13 +1206,21 @@ function resolveSwitch(ref) {
   return { primary: tag(primary), fallback: fallback ? tag(fallback) : null };
 }
 
+function resolveLaneLegs(lane) {
+  if (lane.primary.kind === 'switch') return resolveSwitch(lane.primary);
+  const primary = resolveRef(lane.primary);
+  const baseFallback = resolveRef(lane.fallback);
+  const fallback = lane.oppositeFallback && baseFallback && providerOf(primary?.model) === providerOf(baseFallback.model)
+    ? resolveRef(lane.oppositeFallback)
+    : baseFallback;
+  return { primary, fallback };
+}
+
 function getSwitchboard() {
   const selectors = resolveSelectors();
   const byKey = Object.fromEntries(selectors.map((s) => [s.key, s]));
   const lanes = LANES.map((lane) => {
-    const legs = lane.primary.kind === 'switch'
-      ? resolveSwitch(lane.primary)
-      : { primary: resolveRef(lane.primary), fallback: resolveRef(lane.fallback) };
+    const legs = resolveLaneLegs(lane);
     const primary = withProvider(legs.primary);
     let fallback = withProvider(legs.fallback);
     let retry = withProvider(resolveRef(lane.retry));

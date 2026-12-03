@@ -1,0 +1,284 @@
+'use strict';
+
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+
+const http = require('node:http');
+const express = require('express');
+
+const mockRole = { role: 'admin' };
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: (req, _res, next) => {
+    req.technicianId = 'admin-1';
+    req.techRole = mockRole.role;
+    req.technician = { id: 'admin-1', role: mockRole.role, name: 'Fixture Admin' };
+    next();
+  },
+  requireAdmin: (req, res, next) => {
+    if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+    return next();
+  },
+  requireTechOrAdmin: (_req, _res, next) => next(),
+}));
+
+const mockDb = jest.fn();
+jest.mock('../models/db', () => mockDb);
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../utils/known-caller-phone', () => ({ findOnlyKnownCallerCustomer: jest.fn(async () => null) }));
+
+const router = require('../routes/admin-call-screen-pop');
+const { chemicalAddonHoldStamp } = require('../services/invoice-helpers');
+const {
+  ADMIN_ROOM,
+  SCREEN_POP_EVENT,
+  buildScreenPopForCall,
+  listActiveScreenPopCalls,
+  notifyInboundCallScreenPop,
+  _test: { deriveUnansweredTexts, pickFiveBestSlots },
+} = require('../services/call-screen-pop');
+
+const CALL_ID = '11111111-1111-4111-8111-111111111111';
+const app = express();
+app.use(express.json());
+app.use('/api/admin/call-screen-pop', router);
+
+let server;
+let baseUrl;
+beforeAll(async () => {
+  await new Promise((resolve) => {
+    server = http.createServer(app).listen(0, '127.0.0.1', () => {
+      baseUrl = `http://127.0.0.1:${server.address().port}`;
+      resolve();
+    });
+  });
+});
+afterAll(async () => {
+  await new Promise((resolve) => (server ? server.close(resolve) : resolve()));
+});
+async function getJson(path) {
+  const res = await fetch(`${baseUrl}${path}`);
+  return { status: res.status, body: await res.json() };
+}
+
+function makeChain(result) {
+  const chain = {
+    where: jest.fn(() => chain),
+    whereNull: jest.fn(() => chain),
+    whereNotNull: jest.fn(() => chain),
+    whereIn: jest.fn(() => chain),
+    whereNotIn: jest.fn(() => chain),
+    whereNot: jest.fn(() => chain),
+    whereRaw: jest.fn(() => chain),
+    join: jest.fn(() => chain),
+    leftJoin: jest.fn(() => chain),
+    modify: jest.fn(() => chain),
+    orderBy: jest.fn(() => chain),
+    orderByRaw: jest.fn(() => chain),
+    limit: jest.fn(() => chain),
+    offset: jest.fn(() => chain),
+    sum: jest.fn(() => chain),
+    first: jest.fn(async () => (Array.isArray(result) ? result[0] || null : result)),
+    select: jest.fn(async () => (Array.isArray(result) ? result : (result ? [result] : []))),
+  };
+  return chain;
+}
+
+describe('GATE_CALL_SCREEN_POP dark-by-default and admin-only isolation', () => {
+  const savedGate = process.env.GATE_CALL_SCREEN_POP;
+  beforeEach(() => {
+    delete process.env.GATE_CALL_SCREEN_POP;
+    mockRole.role = 'admin';
+    mockDb.mockReset();
+  });
+  afterAll(() => {
+    if (savedGate === undefined) delete process.env.GATE_CALL_SCREEN_POP;
+    else process.env.GATE_CALL_SCREEN_POP = savedGate;
+  });
+
+  test('dark by default: /active returns enabled:false with zero DB queries and /:callId returns 404', async () => {
+    const active = await getJson('/api/admin/call-screen-pop/active');
+    expect(active.status).toBe(200);
+    expect(active.body).toEqual({ ok: true, enabled: false, calls: [] });
+    const detail = await getJson(`/api/admin/call-screen-pop/${CALL_ID}`);
+    expect(detail.status).toBe(404);
+    expect(detail.body).toEqual({ ok: false, enabled: false });
+    expect(mockDb).not.toHaveBeenCalled();
+  });
+
+  test('technician role is hard-blocked 403 even when GATE_CALL_SCREEN_POP=true', async () => {
+    process.env.GATE_CALL_SCREEN_POP = 'true';
+    mockRole.role = 'technician';
+    const active = await getJson('/api/admin/call-screen-pop/active');
+    expect(active.status).toBe(403);
+    const detail = await getJson(`/api/admin/call-screen-pop/${CALL_ID}`);
+    expect(detail.status).toBe(403);
+    expect(mockDb).not.toHaveBeenCalled();
+  });
+
+  test('notifyInboundCallScreenPop is a complete no-op while dark', async () => {
+    const io = { to: jest.fn(() => ({ emit: jest.fn() })) };
+    const push = { sendToAdmins: jest.fn() };
+    const res = await notifyInboundCallScreenPop({ callSid: 'CA123', stage: 'ring', db: mockDb, io, push });
+    expect(res).toEqual({ skipped: 'gate_off' });
+    expect(mockDb).not.toHaveBeenCalled();
+    expect(io.to).not.toHaveBeenCalled();
+    expect(push.sendToAdmins).not.toHaveBeenCalled();
+  });
+
+  test('spam guard: known customer pushes on ring (adminOnly); unknown caller stays silent on ring and pushes on answered', async () => {
+    process.env.GATE_CALL_SCREEN_POP = 'true';
+    const emit = jest.fn();
+    const io = { to: jest.fn(() => ({ emit })) };
+    const push = { sendToAdmins: jest.fn(async () => ({ sent: 1 })) };
+
+    // Known customer on ring -> socket emit to admins:only + adminOnly push
+    const knownDb = jest.fn((table) => {
+      if (table === 'call_log') return makeChain({ id: CALL_ID, twilio_call_sid: 'CA-KNOWN', customer_id: 'cust-1', from_phone: '+19415550101', status: 'ringing', created_at: new Date().toISOString() });
+      if (table === 'customers') return makeChain({ id: 'cust-1', first_name: 'Tom', last_name: 'Miller', address_line1: '1240 Palm Ct', city: 'Bradenton', zip: '34211' });
+      return makeChain([]);
+    });
+    const r1 = await notifyInboundCallScreenPop({ callSid: 'CA-KNOWN', stage: 'ring', db: knownDb, io, push });
+    expect(r1).toMatchObject({ ok: true, emitted: true, pushed: true, caller_type: 'existing' });
+    expect(io.to).toHaveBeenCalledWith('admins:only');
+    expect(ADMIN_ROOM).toBe('admins:only');
+    expect(emit).toHaveBeenCalledWith(SCREEN_POP_EVENT, expect.objectContaining({ call_id: CALL_ID, caller_name: 'Tom Miller', stage: 'ring' }));
+    expect(push.sendToAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'Incoming call: Tom Miller', priority: 'high', ephemeral: true }), { adminOnly: true });
+
+    // Unknown caller on ring -> completely silent (zero socket popup, zero push — blocks spam!)
+    push.sendToAdmins.mockClear();
+    io.to.mockClear();
+    const unknownDb = jest.fn((table) => {
+      if (table === 'call_log') return makeChain({ id: CALL_ID, twilio_call_sid: 'CA-UNK', customer_id: null, from_phone: '+19415550199', status: 'ringing', created_at: new Date().toISOString() });
+      return makeChain([]);
+    });
+    const r2 = await notifyInboundCallScreenPop({ callSid: 'CA-UNK', stage: 'ring', db: unknownDb, io, push });
+    expect(r2).toMatchObject({ ok: true, emitted: false, pushed: false, caller_type: 'new' });
+    expect(io.to).not.toHaveBeenCalled();
+    expect(push.sendToAdmins).not.toHaveBeenCalled();
+
+    // Unknown caller after Press 1 ('answered') -> adminOnly push fires!
+    const r3 = await notifyInboundCallScreenPop({ callSid: 'CA-UNK', stage: 'answered', db: unknownDb, io, push });
+    expect(r3).toMatchObject({ ok: true, emitted: true, pushed: true, caller_type: 'new' });
+    expect(push.sendToAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'Answered call: +19415550199' }), { adminOnly: true });
+  });
+});
+
+describe('Priority 1 & Priority 2 pure logic and builder', () => {
+  test('pickFiveBestSlots picks 5 lowest-drive slots and preserves the true earliest morning slot even when a later hour has lower drive', () => {
+    const slots = [
+      { date: '2035-01-02', start_time: '09:00', end_time: '10:00', detour_minutes: 28, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-02', start_time: '16:00', end_time: '17:00', detour_minutes: 15, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-03', start_time: '09:00', end_time: '10:00', detour_minutes: 4, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-04', start_time: '10:00', end_time: '11:00', detour_minutes: 6, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-05', start_time: '11:00', end_time: '12:00', detour_minutes: 8, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-06', start_time: '12:00', end_time: '13:00', detour_minutes: 10, technician: { id: 't1', name: 'Adam' } },
+      { date: '2035-01-07', start_time: '13:00', end_time: '14:00', detour_minutes: 12, technician: { id: 't1', name: 'Adam' } },
+    ];
+    const picked = pickFiveBestSlots(slots);
+    expect(picked).toHaveLength(5);
+    expect(picked[0]).toMatchObject({ date: '2035-01-03', detour_minutes: 4, is_best: true, drive_source: 'estimate' });
+    expect(picked[4]).toMatchObject({ date: '2035-01-02', window_start: '09:00', soonest_pinned: true });
+  });
+
+  test('deriveUnansweredTexts respects draft linkage (ai_approved answers linked inbound, ignores click_followup/reminders/failed)', () => {
+    const draftMap = new Map([
+      ['d1111111-1111-4111-8111-111111111111', { id: 'd1111111-1111-4111-8111-111111111111', intent: 'reply', sms_log_id: 'in-answered' }],
+      ['d2222222-2222-4222-8222-222222222222', { id: 'd2222222-2222-4222-8222-222222222222', intent: 'click_followup', sms_log_id: 'in-open' }],
+    ]);
+    const rows = [
+      { id: 'out-1', direction: 'outbound', message_type: 'reminder', status: 'delivered', message_body: 'Reminder: visit tomorrow', created_at: '2035-01-02T14:30:00Z' },
+      { id: 'out-2', direction: 'outbound', message_type: 'manual', status: 'failed', message_body: 'Failed reply', created_at: '2035-01-02T14:20:00Z' },
+      { id: 'out-3', direction: 'outbound', message_type: 'ai_approved', status: 'delivered', metadata: { draft_id: 'd2222222-2222-4222-8222-222222222222' }, message_body: 'Checking in on quote', created_at: '2035-01-02T14:15:00Z' },
+      { id: 'out-4', direction: 'outbound', message_type: 'ai_approved', status: 'delivered', metadata: { draft_id: 'd1111111-1111-4111-8111-111111111111' }, message_body: 'Yes we can', created_at: '2035-01-02T14:10:00Z' },
+      { id: 'in-answered', direction: 'inbound', message_type: 'inbound', message_body: 'Already answered by linked draft', created_at: '2035-01-02T14:05:00Z' },
+      { id: 'in-open', direction: 'inbound', message_type: 'inbound', message_body: 'Gate code 4821 — can you spray the pool cage too?', created_at: '2035-01-02T14:00:00Z' },
+      { id: 'out-5', direction: 'outbound', message_type: 'manual', status: 'delivered', message_body: 'See you Friday!', created_at: '2035-01-02T12:00:00Z' },
+      { id: 'in-old', direction: 'inbound', message_type: 'inbound', message_body: 'Earlier answered message', created_at: '2035-01-02T11:00:00Z' },
+    ];
+    const res = deriveUnansweredTexts(rows, draftMap);
+    expect(res).toHaveLength(1);
+    expect(res[0].text).not.toContain('4821');
+    expect(res[0].text).toContain('pool cage');
+  });
+
+  test('buildScreenPopForCall returns Priority 1 open visits + 5 free slots and Priority 2 open questions + previous context', async () => {
+    const findSlotsFn = jest.fn(async (opts) => {
+      expect(opts.providerTravel).toBe(false);
+      expect(opts.waterCrossingCalibration).toBe(true);
+      expect(opts.includeBlackoutDates).toBe(false);
+      return {
+        slots: [
+          { date: '2035-01-03', start_time: '09:00', end_time: '10:00', latest_start_min: 660, detour_minutes: 6, technician: { id: 't1', name: 'Adam' } },
+        ],
+      };
+    });
+    const guardSlotsFn = jest.fn(async (slots, opts) => {
+      expect(opts.every).toBe(true);
+      expect(opts.perTech).toBe(true);
+      // Simulates gap-walking past an occupied 09:00 unassigned visit to clear 10:00 hour
+      return { every: [{ ...slots[0], start_time: '10:00', end_time: '11:00' }], ranked: [] };
+    });
+    const fakeDb = jest.fn((table) => {
+      if (table === 'customers') return makeChain({ id: 'cust-1', first_name: 'Tom', last_name: 'Miller', address_line1: '1240 Palm Ct', city: 'Bradenton', zip: '34211', latitude: 27.49, longitude: -82.57, waveguard_tier: 'silver', property_sqft: 6200 });
+      if (table === 'customer_properties') return makeChain([]);
+      if (table === 'scheduled_services as ss') return makeChain([{ id: 'visit-1', scheduled_date: '2035-01-11', window_start: '10:00:00', window_end: '12:00:00', service_type: 'Quarterly Pest', status: 'confirmed', technician_name: 'Adam' }]);
+      if (table === 'sms_log') return makeChain([{ direction: 'inbound', message_body: 'Can you spray the pool cage too?', created_at: '2035-01-02T12:00:00Z' }]);
+      if (table === 'call_commitments as cc') return makeChain([{ id: 'cm-1', party: 'waves', kind: 'send_estimate', description: 'Send 9x Lawn Care quote', due_at: null }]);
+      if (table === 'call_log') return makeChain([{ id: 'prev-call', call_summary: 'Asked about chinch bugs in front yard', created_at: '2034-12-28T15:00:00Z' }]);
+      if (table === 'estimates') return makeChain([{ id: 'est-1', status: 'draft', service_interest: 'Lawn Care', annual_total: 492 }]);
+      if (table === 'invoices') return makeChain([
+        { id: 'inv-1', status: 'sent', total: '150.00', credit_applied: '20.00', amount_paid: '30.00', payer_id: null, scheduled_send_error: null, payer_statement_id: null },
+        { id: 'inv-held', status: 'sent', total: '200.00', credit_applied: '0', amount_paid: '0', payer_id: null, scheduled_send_error: chemicalAddonHoldStamp(), payer_statement_id: null },
+        { id: 'inv-stmt', status: 'sent', total: '90.00', credit_applied: '0', amount_paid: '0', payer_id: null, scheduled_send_error: null, payer_statement_id: 'stmt-1' },
+        { id: 'inv-2', status: 'draft', total: '500.00', credit_applied: '0', amount_paid: '0', payer_id: null, scheduled_send_error: null, payer_statement_id: null },
+      ]);
+      if (table === 'scheduled_services') return makeChain({ scheduled_date: '2034-10-14', service_type: 'Quarterly Pest' });
+      if (table === 'property_preferences') return makeChain({ pets_secured_plan: 'Two dogs in backyard' });
+      return makeChain([]);
+    });
+
+    const detail = await buildScreenPopForCall(
+      { id: CALL_ID, customer_id: 'cust-1', from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 300 },
+      { now: new Date('2035-01-02T15:10:00Z'), db: fakeDb, findSlotsFn, guardSlotsFn },
+    );
+    expect(detail.state).toBe('ended');
+    expect(detail.caller_name).toBe('Tom Miller');
+    expect(detail.open_visits).toHaveLength(1);
+    expect(detail.open_visits[0]).toMatchObject({ id: 'visit-1', service_type: 'Quarterly Pest', technician_name: 'Adam' });
+    expect(detail.best_slots).toHaveLength(1);
+    expect(detail.best_slots[0]).toMatchObject({ date: '2035-01-03', window_start: '10:00', is_best: true });
+    expect(detail.open_questions.map((q) => q.kind)).toEqual(['unanswered_text', 'open_commitment']);
+    expect(detail.previous_context.recent_calls[0].summary).toContain('chinch bugs');
+    expect(detail.previous_context.open_estimates[0].price_summary).toBe('$492/yr');
+    expect(detail.previous_context.balance_due).toBe(100);
+    expect(detail.previous_context.property_notes).toEqual(['Pets: Two dogs in backyard']);
+  });
+
+  test('listActiveScreenPopCalls keeps long live calls and measures ended-call 15m grace from hang-up (not updated_at)', async () => {
+    process.env.GATE_CALL_SCREEN_POP = 'true';
+    const now = new Date('2035-01-02T15:10:00Z');
+    const fakeDb = jest.fn((table) => {
+      if (table === 'call_log') {
+        return makeChain([
+          // Long 35-minute staff-accepted live call stays visible even if live transcription stream stopped
+          { id: '33333333-3333-4333-8333-333333333333', customer_id: null, from_phone: '+19415550100', status: 'in-progress', created_at: '2035-01-02T14:35:00Z', metadata: { forward_acceptance: { accepted_at: '2035-01-02T14:35:05Z' }, live_transcription: { live_at: '2035-01-02T14:35:10Z', stopped_at: '2035-01-02T14:40:00Z' } } },
+          // Unanswered unknown ringing call is suppressed (anti-spam)
+          { id: '44444444-4444-4444-8444-444444444444', customer_id: null, from_phone: '+19415550199', status: 'ringing', created_at: '2035-01-02T15:09:30Z', metadata: {} },
+          // AI-agent / voicemail completed unknown call (positive duration, NO staff acceptance) is suppressed
+          { id: '55555555-5555-4555-8555-555555555555', customer_id: null, from_phone: '+19415550188', status: 'completed', created_at: '2035-01-02T15:02:00Z', duration_seconds: 120, metadata: { ended_at: '2035-01-02T15:04:00Z' } },
+          // Staff-accepted call ended 6 minutes ago via metadata.ended_at -> kept
+          { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 240, metadata: { forward_acceptance: { accepted_at: '2035-01-02T15:00:08Z' }, ended_at: '2035-01-02T15:04:00Z' } },
+          // Ended 25 minutes ago -> dropped
+          { id: '22222222-2222-4222-8222-222222222222', customer_id: null, from_phone: '+19415550102', status: 'completed', created_at: '2035-01-02T14:42:00Z', duration_seconds: 180, metadata: { forward_acceptance: { accepted_at: '2035-01-02T14:42:08Z' }, ended_at: '2035-01-02T14:45:00Z' } },
+        ]);
+      }
+      return makeChain([]);
+    });
+    const res = await listActiveScreenPopCalls({ now, db: fakeDb });
+    expect(res.enabled).toBe(true);
+    expect(res.calls.map((c) => [c.call_id, c.state])).toEqual([
+      ['33333333-3333-4333-8333-333333333333', 'live'],
+      [CALL_ID, 'ended'],
+    ]);
+    delete process.env.GATE_CALL_SCREEN_POP;
+  });
+});

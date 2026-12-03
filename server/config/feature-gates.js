@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_CALL_SCREEN_POP=true (owner 2026-12-02 "ok go, put a gate on this, dark to start", $0/mo extra API spend, 0 customer comms: enables the global admin inbound call screen-pop for office manager Virginia [desktop docked drawer + thin top bar] and Adam in the field [iPhone lock-screen push banner + 390px call sheet]. Puts Priority 1 [customer's open booked visits + best 5 free staff-engine slots] first and Priority 2 [unanswered texts, open call commitments, recent call/text summaries, open quotes, balance due, redacted property notes] second; stays open after hang-up; matches customers, multi-property accounts, and open leads. Admin-only [admins:only socket room + adminOnly APNs push]; never shown to technicians while driving. Read at call time via callScreenPopLive(), strict 'true', dark by default. Off = /api/admin/auth/me omits callScreenPopEnabled, /api/admin/call-screen-pop/active returns {enabled:false,calls:[]} with zero DB queries, /:callId returns 404 {enabled:false}, and voice webhooks emit zero socket/push events. Kill = unset.)
  *   GATE_COMMERCIAL_MANUAL_ONLY=true (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo: routes all 6 commercial recurring services [pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait] to Manual Proposal on new quotes instead of auto-pricing below market. Saved auto-priced commercial quotes replay unchanged via hasCommercialAutoPricedRow / legacyCommercialAutoPrice. Read at call time via commercialManualOnlyLive(), strict 'true', dark by default. Off = existing commercial auto-pricers run as before. Kill = unset.)
  *   GATE_FAST_COMPLETE_PHASE1=true (owner 2026-12-02 "gate them all off", $0/mo: enables Fast Complete Phase 1 closeout UI speedups [#9075: Activity No/Yes replacing 1-5 pest rating, stop clock, quick amount/note chips, collapsed wrap-up & extras, T&S mix/gallon presets], Last-Tech Handoff strip & quiet <8m short-dwell owner digest [#9094], and Spot & Flag for office lead button [#9052]. Read at call time via fastCompletePhase1Live(), strict 'true', dark by default. Off = pre-Dec-2 closeout screens with 1-5 pest rating, expanded wrap-up/extras, zero handoff DB reads, zero <8m short-dwell digests, and zero Spot & Flag UI/lead writes. Kill = unset.)
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
@@ -9138,7 +9139,6 @@ function integrityProposalButtonsLive() {
 }
 // GATE_INTEGRITY_PROPOSAL_BUTTONS reader, on its own line so gate PRs never conflict.
 module.exports.integrityProposalButtonsLive = integrityProposalButtonsLive;
-
 // GATE_COMMERCIAL_MANUAL_ONLY read at CALL time (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo): strict 'true',
 // dark by default. Routes new commercial recurring services (pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait) to
 // Manual Proposal instead of auto-pricing; saved auto-priced commercial quotes replay unchanged via legacyCommercialAutoPrice.
@@ -9148,4 +9148,13 @@ function commercialManualOnlyLive() {
 }
 // GATE_COMMERCIAL_MANUAL_ONLY reader, on its own line so gate PRs never conflict.
 module.exports.commercialManualOnlyLive = commercialManualOnlyLive;
+
+// GATE_CALL_SCREEN_POP read at CALL time (owner 2026-12-02 "ok go, put a gate on this, dark to start", $0/mo extra API spend, 0 customer comms):
+// strict 'true', dark by default. Enables the global admin-only inbound call screen-pop (desktop docked drawer, mobile field sheet,
+// Socket.IO admins:only events, and adminOnly APNs call banners). Off = byte-identical (zero DB queries, zero socket/push events). Kill = unset.
+function callScreenPopLive() {
+  return process.env.GATE_CALL_SCREEN_POP === 'true';
+}
+// GATE_CALL_SCREEN_POP reader, on its own line so gate PRs never conflict.
+module.exports.callScreenPopLive = callScreenPopLive;
 module.exports.auditGateEnv = auditGateEnv;
