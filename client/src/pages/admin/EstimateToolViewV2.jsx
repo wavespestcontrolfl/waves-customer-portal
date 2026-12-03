@@ -367,6 +367,15 @@ function savedPalmInjectionType(source, seeded, savedInjection) {
   return (srcInputs && srcInputs.palmTreatmentType) || seeded.palmTreatmentType || null;
 }
 
+function isLegacyPalmV1EditSource(source, seeded) {
+  const result = source && source.result ? source.result : {};
+  const savedInjection = result.results ? result.results.injection : null;
+  if (result.pricingMetadata && result.pricingMetadata.palmPricingV2 === true) return false;
+  if (savedInjection && savedInjection.palmPricingV2 === true) return false;
+  const reqOpts = source && source.engineRequest ? source.engineRequest.options : null;
+  return Boolean(savedInjection || (seeded && seeded.svcInjection) || (reqOpts && reqOpts.palmInjection));
+}
+
 function isLegacyPalmNutritionEditSource(source, seeded) {
   const result = source && source.result ? source.result : {};
   const savedInjection = result.results ? result.results.injection : null;
@@ -394,8 +403,8 @@ const PALM_STATUS_OPTIONS = [
 
 const PALM_LAB_TEST_OPTIONS = [
   { value: "none", label: "None (no UF lab test)" },
-  { value: "pool", label: "Pooled sample ($100 pass-through)" },
-  { value: "individual", label: "Individual palm samples ($60/palm)" },
+  { value: "pool", label: "Pooled sample (UF IFAS pass-through)" },
+  { value: "individual", label: "Individual palm samples (per-palm UF IFAS pass-through)" },
 ];
 
 function hydratedPalmLabTestMode(d) {
@@ -3243,6 +3252,7 @@ export default function EstimateToolViewV2({
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
         setPalmPricingV2Available(d.palmPricingV2 === true);
+        setLoadedLegacyPalmV1(isLegacyPalmV1EditSource(d, seeded));
         setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(d, seeded));
         setEstimate(d.result && !stale
           ? {
@@ -3359,6 +3369,7 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     setForm(buildDefaultEstimateForm());
     setLoadedCageSize("");
+    setLoadedLegacyPalmV1(false);
     setLoadedLegacyPalmNutrition(false);
     setEnrichedProfile(null);
     forgetScopeAnswer();
@@ -4338,7 +4349,9 @@ export default function EstimateToolViewV2({
   // GATE_PALM_PRICING_V2 (owner 2026-12-02): hides retired trunk nutrition on fresh quotes
   // while preserving pre-V2 legacy nutrition estimates when reopened for editing.
   const [palmPricingV2Available, setPalmPricingV2Available] = useState(false);
+  const [loadedLegacyPalmV1, setLoadedLegacyPalmV1] = useState(false);
   const [loadedLegacyPalmNutrition, setLoadedLegacyPalmNutrition] = useState(false);
+  const effectivePalmPricingV2 = palmPricingV2Available && !loadedLegacyPalmV1;
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -4392,10 +4405,10 @@ export default function EstimateToolViewV2({
   // GATE_PALM_PRICING_V2: if the gate becomes active on a fresh quote after the operator
   // picked retired nutrition (before the startup read finished), switch off nutrition so submit never fails.
   useEffect(() => {
-    if (palmPricingV2Available && !loadedLegacyPalmNutrition && form.palmTreatmentType === "nutrition") {
+    if (effectivePalmPricingV2 && !loadedLegacyPalmNutrition && form.palmTreatmentType === "nutrition") {
       setForm((f) => (f.palmTreatmentType === "nutrition" ? { ...f, palmTreatmentType: "insecticide" } : f));
     }
-  }, [palmPricingV2Available, loadedLegacyPalmNutrition, form.palmTreatmentType]);
+  }, [effectivePalmPricingV2, loadedLegacyPalmNutrition, form.palmTreatmentType]);
 
   // GATE_CAGE_TWO_SIZES: once the gate is known, a size that was not loaded from an existing estimate
   // moves to its two-size reading, visibly. A size the lookup filled (not an operator pick) reads from
@@ -4635,6 +4648,7 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     // The previous estimate's saved cage size no longer applies to this new property.
     setLoadedCageSize("");
+    setLoadedLegacyPalmV1(false);
     setLoadedLegacyPalmNutrition(false);
     const multiHome = discountPresets.find((x) => x.discount_key === "multi_home");
     setForm((f) => ({
@@ -5546,7 +5560,7 @@ export default function EstimateToolViewV2({
         });
       }
       if (form.svcInjection) {
-        options.palmInjection = buildPalmInjectionRequestOption(form, explicitPalmTreatmentCount, palmPricingV2Available);
+        options.palmInjection = buildPalmInjectionRequestOption(form, explicitPalmTreatmentCount, effectivePalmPricingV2);
       }
 
       const optionalNumber = (value) => {
@@ -6117,6 +6131,7 @@ export default function EstimateToolViewV2({
     setGroupAnchorId(null);
     // The previous estimate's saved cage size no longer applies to the next estimate.
     setLoadedCageSize("");
+    setLoadedLegacyPalmV1(false);
     setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
     setRoofReadEpoch((n) => n + 1);
@@ -6316,6 +6331,7 @@ export default function EstimateToolViewV2({
       setCageTwoSizes(source.poolCageTwoSizes === true);
       setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
       setPalmPricingV2Available(source.palmPricingV2 === true);
+      setLoadedLegacyPalmV1(isLegacyPalmV1EditSource(source, seeded));
       setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(source, seeded));
       setEstimate(source.result && !stale
         ? { ...source.result, engineRequest: source.engineRequest, ...(source.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
@@ -8036,7 +8052,7 @@ export default function EstimateToolViewV2({
                     <Field label="Treatment Type" id="estimate-palmTreatmentType" className="mb-4">
                       <SelectV2
                         k="palmTreatmentType"
-                        options={palmTreatmentOptions(palmPricingV2Available, loadedLegacyPalmNutrition)}
+                        options={palmTreatmentOptions(effectivePalmPricingV2, loadedLegacyPalmNutrition)}
                       />
                     </Field>
                     <Field label="Palms to treat" id="estimate-palmTreatmentCount" className="mb-4">
@@ -8085,7 +8101,7 @@ export default function EstimateToolViewV2({
                   )}
                   {form.palmTreatmentType === "lethalBronzing" && (
                     <LethalBronzingFields
-                      palmPricingV2Available={palmPricingV2Available}
+                      palmPricingV2Available={effectivePalmPricingV2}
                       palmLabTestMode={form.palmLabTestMode}
                     />
                   )}

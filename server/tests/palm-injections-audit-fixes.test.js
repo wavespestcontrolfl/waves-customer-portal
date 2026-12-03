@@ -795,18 +795,17 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
         });
         expect(replayedZeroPool.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test')).toBeUndefined();
 
-        // /calculate-estimate translator forwards palmInjection.labTestMode to services.palm.
-        const { translateV2EstimateRequest } = require('../routes/property-lookup-v2');
-        if (typeof translateV2EstimateRequest === 'function') {
-          const translated = translateV2EstimateRequest(
-            { homeSqFt: 2200, lotSqFt: 9500, stories: 1, palmCount: 3 },
-            ['PALM_INJECTION'],
-            { palmInjection: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', labTestMode: 'pool' } },
-          );
-          expect(translated.services.palm.labTestMode).toBe('pool');
-          expect(translated.services.palm.palmCount).toBeUndefined();
-          expect(translated.services.palm.measurements).toBeUndefined();
-        }
+        // /calculate-estimate translator forwards palmInjection.labTestMode to services.palm and keeps blank treatment count undefined.
+        const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+        expect(typeof translateV2CallToV1Input).toBe('function');
+        const translated = translateV2CallToV1Input(
+          { homeSqFt: 2200, lotSqFt: 9500, stories: 1, palmCount: 3 },
+          ['PALM_INJECTION'],
+          { palmInjection: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', labTestMode: 'pool' } },
+        );
+        expect(translated.services.palm.labTestMode).toBe('pool');
+        expect(translated.services.palm.palmCount).toBeUndefined();
+        expect(translated.services.palm.measurements).toBeUndefined();
       });
     } finally {
       PALM.labTestPoolFee = priorPool;

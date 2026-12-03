@@ -199,5 +199,36 @@ describe('GATE_PALM_PRICING_V2 treatment selector in EstimateToolViewV2', () => 
     };
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-lb-lab-restore" /></MemoryRouter>);
     await waitFor(() => expect(screen.getByLabelText('UF Lethal Bronzing Lab Test')).toHaveValue('individual'));
+
+    // Reopening a saved pre-V2 Lethal Bronzing quote hides the V2 lab test selector so staff cannot select a fee replay would drop.
+    cleanup();
+    editSource = {
+      id: 'qa-legacy-v1-lb',
+      status: 'draft',
+      editable: true,
+      editVersion: 'qa-v3',
+      customerName: 'QA Legacy',
+      address: ADDRESS,
+      palmPricingV2: true,
+      inputs: {
+        svcInjection: true,
+        palmTreatmentType: 'lethalBronzing',
+        palmTreatmentCount: '2',
+        homeSqFt: '2200',
+        lotSqFt: '9000',
+        stories: '1',
+      },
+      engineProfile: HOUSE,
+      result: {
+        recurring: { tier: 'Bronze', grandTotal: 50, annualAfterDiscount: 600, services: [] },
+        oneTime: { total: 0, items: [] },
+        results: { injection: { treatmentType: 'lethalBronzing', palmCount: 2, palmPricingV2: false } },
+        pricingMetadata: { palmPricingV2: false },
+        totals: { year2mo: 50, year1: 600 },
+      },
+    };
+    render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-legacy-v1-lb" /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByLabelText('Palm status')).toBeInTheDocument());
+    expect(screen.queryByLabelText('UF Lethal Bronzing Lab Test')).not.toBeInTheDocument();
   });
 });
