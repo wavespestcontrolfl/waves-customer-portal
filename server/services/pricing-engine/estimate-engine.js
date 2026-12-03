@@ -338,6 +338,12 @@ const { resolveCommercialCadence, resolveCommercialPestCadenceOverride, resolveC
 // Every top dressing line is quote-only: the office prices it by hand (owner 2026-10-29).
 const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
 
+function isUnpricedQuoteOnlyLine(item) {
+  if (!item) return false;
+  if (item.quoteRequired === true) return true;
+  return item.service === 'top_dressing' && item.requiresCustomQuote === true;
+}
+
 function serviceSelected(value) {
   if (value === true) return true;
   if (!value || typeof value !== 'object') return false;
@@ -2792,6 +2798,7 @@ function generateEstimate(input) {
     // rides the existing custom-quote contract (requiresManualReview +
     // requiresCustomQuote), which every send, accept and public-quote gate
     // already reads. A turf-review reason set above stays the customQuoteReason.
+    result.baseEstimatePrice = result.price;
     result.requiresManualReview = true;
     result.manualReviewReasons = Array.from(new Set([
       ...(result.manualReviewReasons || []),
@@ -3551,7 +3558,7 @@ function generateEstimate(input) {
   // staff credits, so it is priced on what each component actually costs.
   applyRodentPackage(lineItems, { commercial: propertyIsCommercial });
   const recurringItems = lineItems.filter(i => i.annual);
-  const pricedNonRecurringItems = lineItems.filter(i => !i.annual && !i.quoteRequired && !i.requiresCustomQuote);
+  const pricedNonRecurringItems = lineItems.filter(i => !i.annual && !isUnpricedQuoteOnlyLine(i));
   const oneTimeItems = pricedNonRecurringItems.filter(i => i.price && !i.total);
   const specialtyItems = pricedNonRecurringItems.filter(i => i.total);
 

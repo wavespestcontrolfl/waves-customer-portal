@@ -41,11 +41,23 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
     const td = estimate.lineItems.find((line) => line.service === 'top_dressing');
     expect(td.requiresCustomQuote).toBe(true);
     expect(td.customQuoteReason).toBe('top_dressing_quote_only');
+    expect(td.baseEstimatePrice).toBeGreaterThan(0);
     expect(estimate.summary.oneTimeTotal).toBe(0);
     expect(estimate.summary.year1Total).toBe(0);
 
     const mapped = mapV1ToLegacyShape(estimate);
     expect(mapped.oneTime.total).toBe(0);
+
+    // Priced low-confidence turf services (requiresCustomQuote without quoteRequired) still sum into oneTimeTotal.
+    const lowConfidenceLawnPest = generateEstimate({
+      homeSqFt: 2000,
+      lotSqFt: 10000,
+      stories: 1,
+      services: { lawnPestControl: {} },
+    });
+    const lawnPestLine = lowConfidenceLawnPest.lineItems.find((line) => line.service === 'one_time_lawn');
+    expect(lawnPestLine.price).toBeGreaterThanOrEqual(115);
+    expect(lowConfidenceLawnPest.summary.oneTimeTotal).toBeGreaterThanOrEqual(lawnPestLine.price);
   });
 
   test('Dethatching with 0 sq ft fails closed with missing_dethatching_area_sqft measurement hold', () => {
