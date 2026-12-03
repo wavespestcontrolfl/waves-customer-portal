@@ -372,10 +372,10 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     });
     expect(findLine(resizedData.engineResult, 'pest_control').basePrice).toBe(144);
 
-    // Website-generated quote persisted with singular `engineInput` and compact line (no footprintUsed)
+    // Website-generated quote persisted with singular `engineInput` (using footprintSqFt alias) and compact line (no footprintUsed)
     // keeps its $122 legacy bracket on staff revision adding an unrelated service after gate flips ON.
     const storedWebsiteQuote = {
-      engineInput: baseInput(4000, { pest: { frequency: 'quarterly' } }),
+      engineInput: { property: { footprintSqFt: 4000, lotSqFt: 10000 }, services: { pest: { frequency: 'quarterly' } } },
       engineResult: {
         lineItems: [{ service: 'pest_control', annual: 488, pestLargeHomeBrackets: false }],
       },
@@ -471,6 +471,18 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     await expect(resolveServerAuthoritativePricing({
       estimateData: tamperedDualCarrier,
       clientPreview: { annualTotal: 396, oneTimeTotal: 0 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      storedEstimateData: storedDualCarrier,
+      recompute: noInputsFallback,
+    })).rejects.toMatchObject({ statusCode: 409 });
+
+    // Changing footprint input while keeping stale pest rows on CLIENT_FALLBACK revision is refused (409)
+    const resizedFallback = JSON.parse(JSON.stringify(storedDualCarrier));
+    resizedFallback.inputs = { homeSqFt: 5500 };
+    await expect(resolveServerAuthoritativePricing({
+      estimateData: resizedFallback,
+      clientPreview: { annualTotal: 488, oneTimeTotal: 0 },
       quoteRequired: false,
       now: () => new Date('2026-12-02T22:00:00Z'),
       storedEstimateData: storedDualCarrier,

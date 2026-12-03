@@ -855,9 +855,8 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
 
 function storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint) {
   const storedProp = { ...storedInputs, ...(storedInputs.property || {}) };
-  if (Number(storedProp.footprint || storedProp.homeSqFt || storedProp.buildingSqFt) > 0) {
-    return resolvePestFootprint(storedProp).footprint;
-  }
+  const resolved = resolvePestFootprint(storedProp);
+  if (!resolved.wasDefaulted && Number(resolved.footprint) > 0) return resolved.footprint;
   const storedRow = storedResultOf(storedEstimateData).results?.pest
     || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control' || r?.service === 'one_time_pest');
   const rowFp = Number(storedRow?.footprintUsed);

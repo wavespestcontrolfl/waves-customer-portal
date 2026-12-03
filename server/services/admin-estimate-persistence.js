@@ -2245,6 +2245,7 @@ function unstampedPestGateRow(row) {
 function pestGateSignature(estimateData) {
   return [
     collectPestGateTargetRows(estimateData).map(({ svc, row }) => [svc, unstampedPestGateRow(row)]),
+    savedPestFootprints(estimateData),
     estimateData?.result?.results?.pestTiers ?? null,
     estimateData?.engineResult?.results?.pestTiers ?? null,
     estimateData?.results?.pestTiers ?? null,
