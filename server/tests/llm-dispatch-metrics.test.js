@@ -249,6 +249,41 @@ describe('llm-dispatch-metrics', () => {
       expect(row.ok).toBe(false);
       expect(row.provider).toBeNull();
     });
+
+    it('records intentional all_dropped grounding discards as ok=true (non-outage) while keeping mixed real provider failures ok=false', () => {
+      process.env.GATE_LLM_DISPATCH_METRICS = 'true';
+      const { recordDispatch } = load();
+      recordDispatch(MODELS.TEXT_POLICIES.report, {
+        ok: false,
+        reason: 'all_providers_failed',
+        failures: [
+          { provider: 'anthropic', model: 'm1', reason: 'all_dropped', validator: true },
+          { provider: 'openai', model: 'm2', reason: 'all_dropped', validator: true },
+        ],
+      });
+      const discardRow = mockInsert.mock.calls[0][0];
+      expect(discardRow).toMatchObject({
+        ok: true,
+        error_class: null,
+        provider: 'anthropic',
+        model: 'm1',
+        fallback_used: false,
+      });
+      expect(discardRow.failure_reasons).toContain('all_dropped');
+
+      // If EITHER leg hit a real provider/parse/schema failure, keep ok=false so real outages stay loud!
+      recordDispatch(MODELS.TEXT_POLICIES.report, {
+        ok: false,
+        reason: 'all_providers_failed',
+        failures: [
+          { provider: 'anthropic', model: 'm1', reason: 'all_dropped', validator: true },
+          { provider: 'openai', model: 'm2', reason: 'openai_500' },
+        ],
+      });
+      const outageRow = mockInsert.mock.calls[1][0];
+      expect(outageRow.ok).toBe(false);
+      expect(outageRow.provider).toBeNull();
+    });
   });
 
   describe('max_runner workload (Max-plan runner jobs)', () => {

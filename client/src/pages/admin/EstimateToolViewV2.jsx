@@ -35,6 +35,7 @@ import {
   normalizeTrenchingProductKey,
   normalizeTrenchingRate,
   pickedServiceCanReadTreeDensity,
+  recommendClientMosquitoProgram,
 } from "../../lib/estimateEngine";
 import { useNavigate } from "react-router-dom";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -1016,62 +1017,132 @@ const MOSQUITO_PROTOCOL_STEPS = [
   "Document inaccessible water, wind/rain constraints, customer source-reduction notes, and any reinspection trigger on the service record.",
 ];
 
-function buildMosquitoRecommendations(form) {
+function parsePositiveCount(value) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function oneTimeMosquitoAddonCount(form, field) {
+  return form.svcOnetimeMosquito ? parsePositiveCount(form[field]) : 0;
+}
+
+function buildMosquitoGenerateOptions(form, isRevising = false) {
+  const preserveLegacyRecurring = isRevising && !!form.svcMosquito;
+  return {
+    mosquitoProgram: form.mosquitoProgram || "monthly12",
+    mosquitoStationCount: preserveLegacyRecurring ? parsePositiveCount(form._legacyRecurringMosquitoStationCount) : 0,
+    mosquitoDunkCount: preserveLegacyRecurring ? parsePositiveCount(form._legacyRecurringMosquitoDunkCount) : 0,
+    oneTimeMosquitoStationCount: oneTimeMosquitoAddonCount(form, "mosquitoStationCount"),
+    oneTimeMosquitoDunkCount: oneTimeMosquitoAddonCount(form, "mosquitoDunkCount"),
+  };
+}
+
+function normalizeRecommendedMosquitoProgram(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "monthly12" || val === "monthly") return "monthly12";
+  if (val === "seasonal9" || val === "seasonal") return "seasonal9";
+  return null;
+}
+
+function mosquitoMonthlyRecommendationDetail(reasons = []) {
+  const labels = [
+    [reasons.includes("heavy_trees"), "heavy tree cover"],
+    [reasons.includes("pressure_at_or_above_1_30"), "elevated mosquito pressure (1.3x+)"],
+    [reasons.includes("water_multiplier_at_or_above_1_20"), "water adjacency pressure"],
+  ].filter(([on]) => on).map(([, text]) => text);
+  if (labels.length > 0) return `Recommended for ${labels.join(" and ")}.`;
+  return "Recommended by the mosquito pricer for this property.";
+}
+
+function confirmedOutdoorMosquitoArea(profile, form) {
+  if (!profile || profile.turfObservation !== "unobservable") return 0;
+  const raw = form && form.measuredTurfSf !== undefined && String(form.measuredTurfSf).trim() !== ""
+    ? form.measuredTurfSf
+    : profile.measuredTurfSf;
+  const turfRaw = raw !== undefined && raw !== null && String(raw).trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isFinite(turfRaw) || turfRaw < 0) return 0;
+  const bedRaw = Number(profile.estimatedBedAreaSf);
+  return turfRaw + (Number.isFinite(bedRaw) && bedRaw > 0 ? bedRaw : 0);
+}
+
+function resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile) {
+  const serverMeta = estimate?.results?.mqMeta;
+  const serverRecommended = normalizeRecommendedMosquitoProgram(serverMeta?.recommendedProgram);
+  if (serverRecommended) {
+    return {
+      recommendedProgram: serverRecommended,
+      reasons: Array.isArray(serverMeta?.recommendationReasons) ? serverMeta.recommendationReasons : [],
+    };
+  }
+  const reqProfile = buildTurfRequestProfile(enrichedProfile || {}, form);
+  const confirmedArea = confirmedOutdoorMosquitoArea(reqProfile, form);
+  return recommendClientMosquitoProgram({
+    lotSqFt: Number(reqProfile.lotSqFt) || 0,
+    homeSqFt: Number(reqProfile.homeSqFt) || 0,
+    stories: Number(reqProfile.stories) || 1,
+    footprint: Number(reqProfile.footprint) || 0,
+    mosquitoTreatableSqFt: confirmedArea > 0 ? confirmedArea : undefined,
+    propertyType: reqProfile.propertyType,
+    treeDensity: reqProfile.treeDensity || "MODERATE",
+    landscapeComplexity: reqProfile.landscapeComplexity || "MODERATE",
+    hasPool: reqProfile.pool === "YES",
+    hasPoolCage: reqProfile.poolCage === "YES",
+    nearWater: reqProfile.nearWater === "YES",
+    nearWaterManualOverride: reqProfile.nearWaterManualOverride === true,
+    hasDock: reqProfile.hasDock === true,
+    waterDistance: reqProfile.waterDistance,
+    waterProximity: reqProfile.waterProximity,
+  });
+}
+
+function buildMosquitoRecommendations(form, estimate = null, enrichedProfile = null) {
   const isMosquitoSelected = !!form.svcMosquito || !!form.svcOnetimeMosquito;
   if (!isMosquitoSelected) return [];
 
-  const heavyVegetation =
-    form.treeDensity === "HEAVY" ||
-    form.shrubDensity === "HEAVY" ||
-    form.landscapeComplexity === "COMPLEX";
   const waterPressure = form.nearWater === "YES";
   const poolPressure = form.hasPool === "YES" || form.hasPoolCage === "YES";
-  const lotPressure = Number(form.lotSqFt || 0) >= 12000;
   const recommendations = [];
 
   if (
     form.svcMosquito &&
     form.mosquitoProgram !== "monthly12" &&
-    (heavyVegetation || waterPressure || poolPressure || lotPressure)
+    !isCommercialEstimateInput(form)
   ) {
-    const reasons = [
-      heavyVegetation ? "heavy landscape pressure" : null,
-      waterPressure ? "water adjacency" : null,
-      poolPressure ? "pool or cage edges" : null,
-      lotPressure ? "larger treatable area" : null,
-    ].filter(Boolean);
-    recommendations.push({
-      key: "monthly12",
-      label: "Use monthly mosquito program",
-      detail: `Recommended for ${reasons.join(", ")}.`,
-      apply: { mosquitoProgram: "monthly12" },
-    });
+    const pricerRec = resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile);
+    if (pricerRec.recommendedProgram === "monthly12") {
+      recommendations.push({
+        key: "monthly12",
+        label: "Use monthly mosquito program",
+        detail: mosquitoMonthlyRecommendationDetail(pricerRec.reasons),
+        apply: { mosquitoProgram: "monthly12" },
+      });
+    }
   }
 
-  if (
-    (waterPressure || poolPressure) &&
-    Number(form.mosquitoStationCount || 0) < 2
-  ) {
-    recommendations.push({
-      key: "stations",
-      label: "Add 2 mosquito stations",
-      detail: "Use when breeding sources cannot be fully removed or accessed.",
-      apply: { mosquitoStationCount: "2" },
-    });
-  }
-
-  if (waterPressure && Number(form.mosquitoDunkCount || 0) < 4) {
-    recommendations.push({
-      key: "dunks",
-      label: "Add 4 Bti dunk tablets",
-      detail:
-        "Use for drains, planters, or non-potable standing water where labeled.",
-      apply: { mosquitoDunkCount: "4" },
-    });
+  if (form.svcOnetimeMosquito) {
+    if ((waterPressure || poolPressure) && Number(form.mosquitoStationCount || 0) < 2) {
+      recommendations.push({
+        key: "stations",
+        label: "Add 2 mosquito stations",
+        detail: "Use when breeding sources cannot be fully removed or accessed.",
+        apply: { mosquitoStationCount: "2" },
+      });
+    }
+    if (waterPressure && Number(form.mosquitoDunkCount || 0) < 4) {
+      recommendations.push({
+        key: "dunks",
+        label: "Add 4 Bti dunk tablets",
+        detail:
+          "Use for drains, planters, or non-potable standing water where labeled.",
+        apply: { mosquitoDunkCount: "4" },
+      });
+    }
   }
 
   return recommendations;
 }
+
+export { buildMosquitoRecommendations, buildMosquitoGenerateOptions, hydratedRecurringMosquitoAddonFields };
 
 // deferInvoiceTotals: the commercial-proposal handoff saves a manual-quote
 // draft whose totals are zero until the proposal line items are authored —
@@ -2026,6 +2097,51 @@ function hydratedTermitePlanFields(d) {
   return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
 }
 
+function savedRecurringAddonCount(opts, mqAddOns, inputs, field, flatMetaKey, nestedMetaKey) {
+  const fromOpts = opts[field];
+  if (fromOpts !== undefined && fromOpts !== null) return parsePositiveCount(fromOpts);
+  const fromFlatMeta = mqAddOns[flatMetaKey];
+  if (fromFlatMeta !== undefined && fromFlatMeta !== null) return parsePositiveCount(fromFlatMeta);
+  const fromNestedMeta = mqAddOns[nestedMetaKey]?.count;
+  if (fromNestedMeta !== undefined && fromNestedMeta !== null) return parsePositiveCount(fromNestedMeta);
+  return inputs.svcMosquito ? parsePositiveCount(inputs[field]) : 0;
+}
+
+function savedQuoteIncludedRecurringMosquito(d) {
+  const selected = d && d.engineRequest && d.engineRequest.selectedServices;
+  if (Array.isArray(selected)) return selected.includes("MOSQUITO");
+  const results = d && d.result && d.result.results;
+  if (results && (results.mqMeta || Array.isArray(results.mq))) return true;
+  return Boolean(d && d.inputs && d.inputs.svcMosquito);
+}
+
+function savedQuoteIncludedOneTimeMosquito(d) {
+  const selected = d && d.engineRequest && d.engineRequest.selectedServices;
+  if (Array.isArray(selected)) return selected.includes("OT_MOSQUITO");
+  return Boolean(d && d.inputs && d.inputs.svcOnetimeMosquito);
+}
+
+function hydratedRecurringMosquitoAddonFields(d) {
+  const clearOneTime = !savedQuoteIncludedOneTimeMosquito(d)
+    ? { mosquitoStationCount: "0", mosquitoDunkCount: "0" }
+    : {};
+  if (!savedQuoteIncludedRecurringMosquito(d)) {
+    return {
+      ...clearOneTime,
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
+    };
+  }
+  const opts = (d && d.engineRequest && d.engineRequest.options) || {};
+  const mqAddOns = (d && d.result && d.result.results && d.result.results.mqMeta && d.result.results.mqMeta.addOns) || {};
+  const inputs = (d && d.inputs) || {};
+  return {
+    ...clearOneTime,
+    _legacyRecurringMosquitoStationCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoStationCount", "stationCount", "stations"),
+    _legacyRecurringMosquitoDunkCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoDunkCount", "dunkCount", "dunks"),
+  };
+}
+
 function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
   const isComm = isCommercialEstimateInput(form);
   const plan = !isComm ? (form.termitePlan || "annual_monitoring") : undefined;
@@ -2359,6 +2475,8 @@ export default function EstimateToolViewV2({
     mosquitoProgram: "monthly12",
     mosquitoStationCount: "0",
     mosquitoDunkCount: "0",
+    _legacyRecurringMosquitoStationCount: 0,
+    _legacyRecurringMosquitoDunkCount: 0,
     otLawnType: "FERT",
     exclStandardWireMesh: "0",
     exclAdvancedWireMesh: "0",
@@ -2501,6 +2619,8 @@ export default function EstimateToolViewV2({
       ...EMPTY_PROPERTY_MEASUREMENTS,
       ...Object.fromEntries(PROPERTY_FORM_FIELDS.map((field) => [field, defaults[field] ?? ""])),
       propertyId: "", _manualFields: [], _unitCountEdited: false,
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
       // The seal scope and checked points belong to the property they were picked for.
       ...exclusionScopeReset(),
       ...roofStyleReset(),
@@ -2843,6 +2963,8 @@ export default function EstimateToolViewV2({
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
           ...hydratedTermitePlanFields(d),
+          // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
+          ...hydratedRecurringMosquitoAddonFields(d),
           // A saved retired T&S program (4x light) is seeded as 6x so the
           // Program picker shows exactly what will be submitted.
           ...(d.inputs && d.inputs.tsTier !== undefined
@@ -3445,10 +3567,6 @@ export default function EstimateToolViewV2({
     setSavedViewUrl(null);
   }, []);
 
-  const mosquitoRecommendations = useMemo(
-    () => buildMosquitoRecommendations(form),
-    [form],
-  );
   const applyMosquitoRecommendation = useCallback((recommendation) => {
     setForm((f) => ({ ...f, ...(recommendation?.apply || {}) }));
     setEstimate(null);
@@ -3568,6 +3686,10 @@ export default function EstimateToolViewV2({
   }, [customerSearch, token]);
 
   const [enrichedProfile, setEnrichedProfile] = useState(null);
+  const mosquitoRecommendations = useMemo(
+    () => buildMosquitoRecommendations(form, estimate, enrichedProfile),
+    [form, estimate, enrichedProfile],
+  );
   useAutoPropertyLookup({
     editMode,
     address: form.address,
@@ -5272,9 +5394,7 @@ export default function EstimateToolViewV2({
           ? { standaloneRoachPriceOverride: standaloneRoachFeeOverride }
           : {}),
         ...(linePriceOverrides ? { linePriceOverrides } : {}),
-        mosquitoProgram: form.mosquitoProgram || "monthly12",
-        mosquitoStationCount: parseInt(form.mosquitoStationCount, 10) || 0,
-        mosquitoDunkCount: parseInt(form.mosquitoDunkCount, 10) || 0,
+        ...buildMosquitoGenerateOptions(form, Boolean(editMode?.id)),
         urgency: form.urgency || "ROUTINE",
         afterHours: form.isAfterHours === "YES",
         recurringCustomer: form.isRecurringCustomer === "YES",
@@ -6077,6 +6197,10 @@ export default function EstimateToolViewV2({
       tsAccess: "easy",
       measuredTurfSf: "",
       topDressArea: "",
+      mosquitoStationCount: "0",
+      mosquitoDunkCount: "0",
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
       // Per-estimate dollar overrides never carry into the next customer's
       // quote (codex P2 #3223) — services stay selected, custom fees do not.
       roachFeeOverride: "",
@@ -8025,7 +8149,7 @@ export default function EstimateToolViewV2({
                     Mosquito estimate
                   </div>{" "}
                   <div
-                    className={`grid ${form.svcMosquito ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-2"} gap-3`}
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-3"
                   >
                     {form.svcMosquito && (
                       <Field label="Program" id="estimate-mosquitoProgram" className="mb-4">
@@ -8044,22 +8168,26 @@ export default function EstimateToolViewV2({
                         />
                       </Field>
                     )}
-                    <Field label="Mosquito Stations" id="estimate-mosquitoStationCount" className="mb-4">
-                      <InputV2
-                        k="mosquitoStationCount"
-                        type="number"
-                        min="0"
-                        placeholder="0"
-                      />
-                    </Field>{" "}
-                    <Field label="Bti Dunk Tablets" id="estimate-mosquitoDunkCount" className="mb-4">
-                      <InputV2
-                        k="mosquitoDunkCount"
-                        type="number"
-                        min="0"
-                        placeholder="0"
-                      />
-                    </Field>{" "}
+                    {form.svcOnetimeMosquito && (
+                      <>
+                        <Field label="Mosquito Stations" id="estimate-mosquitoStationCount" className="mb-4">
+                          <InputV2
+                            k="mosquitoStationCount"
+                            type="number"
+                            min="0"
+                            placeholder="0"
+                          />
+                        </Field>{" "}
+                        <Field label="Bti Dunk Tablets" id="estimate-mosquitoDunkCount" className="mb-4">
+                          <InputV2
+                            k="mosquitoDunkCount"
+                            type="number"
+                            min="0"
+                            placeholder="0"
+                          />
+                        </Field>{" "}
+                      </>
+                    )}
                   </div>
                   {form.svcMosquito && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-14 text-ink-secondary">
@@ -8069,8 +8197,7 @@ export default function EstimateToolViewV2({
                         <div className="text-14 font-medium text-zinc-900 mb-1">
                           Seasonal Program
                         </div>
-                        9 applications during mosquito season, roughly every 21
-                        days while pressure is active.
+                        9 monthly applications during mosquito season (February–October).
                       </div>{" "}
                       <div className="bg-white border-hairline border-zinc-200 rounded-xs p-3">
                         {" "}

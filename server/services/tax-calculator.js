@@ -17,6 +17,21 @@ const CANONICAL_COUNTY_KEYS = new Map(
 const GROUNDS_TERMS = /\b(?:lawns?|turf|sod|trees?|shrubs?|palms?|weeds?|fertili[sz]\w*|pre-?emergent|fire\s?ants?|dethatch\w*|top-?dress\w*|plugging|aerat\w*)\b/i;
 const BUILDING_PEST_TERMS = /\b(?:pests?|termites?|rodents?|rats?|mice|mouse|(?:cock)?roach(?:es)?|palmetto|bed\s?bugs?|fleas?|ticks?|bees?|wasps?|hornets?|ants?|spiders?|silverfish|scorpions?|crickets?|wdo|mosquito(?:es)?|misting)\b/i;
 
+// Canonical service_taxability keys for mosquito & misting invoice/line names
+// that carry varying wording (e.g. "Monthly Mosquito Control Service",
+// "Standard system (55-gallon) Installation", "Mosquito Misting System Refill - ...").
+function canonicalTaxServiceKey(serviceType) {
+  const raw = String(serviceType || '').trim();
+  if (!raw) return null;
+  const key = raw.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_');
+  if (key === 'mosquito_misting_refill' || /misting.*refill/i.test(raw)) return 'mosquito_misting_refill';
+  if (key === 'mosquito_misting_install' || /misting.*install/i.test(raw) || /^(?:standard|compact)\s+system\b.*\binstallation\b/i.test(raw)) return 'mosquito_misting_install';
+  if (key === 'mosquito_misting_service' || /misting.*(?:service|plan|system)/i.test(raw)) return 'mosquito_misting_service';
+  if (key === 'mosquito_one_time' || key === 'one_time_mosquito' || /one[\s_-]*time.*mosquito/i.test(raw)) return 'mosquito_onetime';
+  if (key === 'mosquito_monthly' || key === 'mosquito_seasonal' || /\bmosquito\b/i.test(raw)) return 'mosquito_recurring';
+  return null;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 2026 rates of the neighbor counties that have no seeded tax_rates row
@@ -200,9 +215,12 @@ const TaxCalculator = {
 
     // Normalize service type to key format
     const serviceKey = serviceType.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_');
+    const canonicalKey = canonicalTaxServiceKey(serviceType);
+    const lookupKey = canonicalKey || serviceKey;
     const taxability = await conn('service_taxability')
       .where(function () {
-        this.where('service_key', serviceKey)
+        this.where('service_key', lookupKey)
+          .orWhere('service_key', serviceKey)
           .orWhere('service_key', 'ilike', `%${serviceKey}%`)
           .orWhere('service_label', 'ilike', `%${serviceType}%`);
       })
