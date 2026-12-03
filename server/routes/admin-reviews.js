@@ -9,6 +9,7 @@ const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../midd
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
 const { WAVES_LOCATIONS, resolveReviewLocationId } = require('../config/locations');
 const logger = require('../services/logger');
+const { applyListSearch } = require('../services/list-search-sql');
 const { etDateString, addETDays, startOfETMonth } = require('../utils/datetime-et');
 const { getServiceContact, getServiceContactSmsRecipient, phoneKeyOf } = require('../services/customer-contact');
 const { runExclusive } = require('../utils/cron-lock');
@@ -281,13 +282,17 @@ router.get('/', async (req, res, next) => {
           this.modify(whereNeedsRealReply).orWhereNotNull('google_reviews.missing_since');
         });
       }
-      if (search) q = q.where(function () {
-        this.whereILike('google_reviews.reviewer_name', `%${search}%`)
-          .orWhereILike('google_reviews.review_text', `%${search}%`)
-          .orWhereILike('customers.first_name', `%${search}%`)
-          .orWhereILike('customers.last_name', `%${search}%`)
-          .orWhereRaw("LOWER(customers.first_name || ' ' || COALESCE(customers.last_name, '')) LIKE LOWER(?)", [`%${search}%`]);
-      });
+      if (search) {
+        q = applyListSearch(q, search, {
+          textExprs: [
+            'google_reviews.reviewer_name',
+            'google_reviews.review_text',
+            'customers.first_name',
+            'customers.last_name',
+            "CONCAT_WS(' ', customers.first_name, customers.last_name)",
+          ],
+        });
+      }
       return q;
     };
     query = withFilters(query);

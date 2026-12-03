@@ -734,6 +734,26 @@ export function oneTimePestNewRuleChoice(quarterlyBase) {
   return floored <= visitOne ? visitOne + 1 : floored;
 }
 
+const CLIENT_PEST_BASE_BRACKETS = [
+  { at: 800, adj: -15 }, { at: 1200, adj: -10 }, { at: 1500, adj: -5 },
+  { at: 1750, adj: -5 }, { at: 2000, adj: 0 }, { at: 2500, adj: 3 },
+  { at: 3000, adj: 6 }, { at: 4000, adj: 10 }, { at: 5500, adj: 16 },
+];
+const CLIENT_PEST_LARGE_OVERRIDES = { 3000: 12, 4000: 20, 5500: 32 };
+
+function clientPestFootprintBrackets(useLargeHomeBrackets) {
+  if (!useLargeHomeBrackets) return CLIENT_PEST_BASE_BRACKETS;
+  return CLIENT_PEST_BASE_BRACKETS.map((b) => (
+    b.at in CLIENT_PEST_LARGE_OVERRIDES ? { at: b.at, adj: CLIENT_PEST_LARGE_OVERRIDES[b.at] } : b
+  ));
+}
+
+function clientOneTimePestWithClamp(discountedOneTimePrice, quarterlyBase, inputs, isRC) {
+  const fp = Math.max(ONE_TIME_PEST_NEW_RULE.floor, discountedOneTimePrice);
+  const unclamp = isRC && inputs.oneTimePestMemberPerkUnclamped === true;
+  return !unclamp && fp <= quarterlyBase + 99 ? quarterlyBase + 100 : fp;
+}
+
 export function applyServerPestPricingConfig(config) {
   PEST_BASE.enforceFloorPostDiscount = (
     config?.enforce_floor_post_discount ?? config?.enforceFloorPostDiscount
@@ -2959,11 +2979,7 @@ export function calculateEstimate(inputs) {
   /* ── pricing modifiers tracking ─────────────────────────── */
   const modifiers = [];
   const addMod = (service, label, impact, type = 'info') => modifiers.push({ service, label, impact, type });
-  const pestFootprintBrackets = [
-    { at: 800, adj: -15 }, { at: 1200, adj: -10 }, { at: 1500, adj: -5 },
-    { at: 1750, adj: -5 }, { at: 2000, adj: 0 }, { at: 2500, adj: 3 },
-    { at: 3000, adj: 6 }, { at: 4000, adj: 10 }, { at: 5500, adj: 16 },
-  ];
+  const pestFootprintBrackets = clientPestFootprintBrackets(inputs.pestLargeHomeBrackets === true);
   const pestInterp = (v, b) => {
     if (v <= b[0].at) return b[0].adj;
     if (v >= b[b.length - 1].at) return b[b.length - 1].adj;
@@ -3307,7 +3323,7 @@ export function calculateEstimate(inputs) {
         : {};
       R.pestTiers.push({ pa: perApp, apps: ft.f, ann, mo, init: 99, rOG: roachAddOn, roachAddOn, label: ft.label, recommended: ft.rec, dimmed: !ft.rec, pricingVersion: 'v2', ...pestFloorMeta });
       if (ft.f === pestFreq) {
-        R.pest = { pa: perApp, apps: ft.f, ann, mo, init: 99, rOG: roachAddOn, roachAddOn, label: ft.label, pricingVersion: 'v2', ...pestFloorMeta };
+        R.pest = { pa: perApp, apps: ft.f, ann, mo, init: 99, rOG: roachAddOn, roachAddOn, label: ft.label, pricingVersion: 'v2', pestLargeHomeBrackets: inputs.pestLargeHomeBrackets === true, ...pestFloorMeta };
       }
     });
     R.pestRoachMod = roachMod;
@@ -3579,14 +3595,15 @@ export function calculateEstimate(inputs) {
     // one-time to/below a recurring customer's visit-1 cost (quarterly + $99 setup) — strictly above (+1, whole-dollar
     // prices), matching the server engine.
     const quarterlyBase = Math.max(PEST_BASE.floorPerVisit, PEST_BASE.basePerVisit + pestBaseAdjustment(fpEff));
-    let fp = Math.max(ONE_TIME_PEST_NEW_RULE.floor, otP(oneTimePestNewRuleList(quarterlyBase)));
-    if (fp <= quarterlyBase + 99) fp = quarterlyBase + 100;
+    const fp = clientOneTimePestWithClamp(otP(oneTimePestNewRuleList(quarterlyBase)), quarterlyBase, inputs, isRC);
     otItems.push({
       service: 'one_time_pest',
       name: 'One-Time Pest Control',
       displayName: 'One-Time Pest Control',
       label: 'One-Time Pest Control',
       price: fp,
+      pestLargeHomeBrackets: inputs.pestLargeHomeBrackets === true,
+      oneTimePestMemberPerkUnclamped: inputs.oneTimePestMemberPerkUnclamped === true,
       detail: indoor ? 'Interior + exterior' : 'Exterior (+ interior add-on)',
     });
   }

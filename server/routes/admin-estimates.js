@@ -16,6 +16,7 @@ const { DELIVERY_CLAIM_NOT_LIVE_SQL, callSideBlockForEstimateData, callSideBlock
 const smsTemplatesRouter = require('./admin-sms-templates');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
+const { applyListSearch } = require('../services/list-search-sql');
 // Real handoffs kept in deliveryState.deliveredAt (oldest dropped first).
 const DELIVERY_HISTORY_MAX = 25;
 const { shortenOrPassthrough } = require('../services/short-url');
@@ -963,6 +964,20 @@ function mergeSnapshotBooleanStamp(target, key, value) {
   target.sendSnapshot = { ...(target.sendSnapshot || {}), [key]: value };
 }
 
+function preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, finalSendSnapshot = null) {
+  const replay = require('../services/estimate-floor-signal-replay');
+  const stamps = {
+    pestLargeHomeBrackets: replay.pestLargeHomeBracketsSignal(estimateData),
+    pestPlanLargeHomeBrackets: replay.pestPlanLargeHomeBracketsSignal(estimateData),
+    oneTimePestLargeHomeBrackets: replay.oneTimePestLargeHomeBracketsSignal(estimateData),
+    oneTimePestMemberPerkUnclamped: replay.oneTimePestMemberPerkUnclampSignal(estimateData),
+  };
+  for (const [key, value] of Object.entries(stamps)) {
+    mergeSnapshotBooleanStamp(estimateDataForBundle, key, value);
+    if (finalSendSnapshot && typeof value === 'boolean') finalSendSnapshot[key] = value;
+  }
+}
+
 async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { delivered = true, deliveredAt = null } = {}) {
   const estimateData = parseEstimateData(estimate.estimate_data) || {};
   const estimateDataForBundle = { ...estimateData };
@@ -1011,6 +1026,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyMosquitoWaterFlat', priorMosquitoWaterFlat);
   const priorBedBugSubcontractFloor = require('../services/estimate-floor-signal-replay').savedLegacyBedBugSubcontractFloorSignal(estimateData).legacyBedBugSubcontractFloor;
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyBedBugSubcontractFloor', priorBedBugSubcontractFloor);
+  preservePestGateSnapshotStamps(estimateData, estimateDataForBundle);
   // The one-time pest evidence a prior send froze (the resolved choice, the band verdict, the per-service rule): a snapshot-only quote
   // has no rows to recompute it from, so it rides the rebuild and is never replaced by an absent value. When rows exist the rebuild
   // recomputes them from those rows and its own answer stands.
@@ -1080,6 +1096,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     sendSnapshot.legacyLawnMinRaiseList = priorLawnMinRaise === true;
     sendSnapshot.legacyMosquitoWaterFlat = priorMosquitoWaterFlat === true;
     sendSnapshot.legacyBedBugSubcontractFloor = priorBedBugSubcontractFloor === true;
+    preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, sendSnapshot);
     // Carry the frozen one-time pest evidence onto the new bundle when there were no rows to recompute it from (never frozen -> absent).
     if (!rebuildHasPestRows) {
       for (const [key, value] of Object.entries(priorMarkers)) {
@@ -4480,11 +4497,14 @@ router.get('/source-performance', async (req, res, next) => {
 // address alike — 500'd instead of returning rows. Qualify anything added
 // here, even when the column is unique on `estimates` today.
 function applyEstimateSearchFilter(query, search) {
-  const s = `%${search}%`;
-  return query.where(function () {
-    this.whereILike('estimates.customer_name', s)
-      .orWhereILike('estimates.customer_phone', s)
-      .orWhereILike('estimates.address', s);
+  return applyListSearch(query, search, {
+    textExprs: [
+      'estimates.customer_name',
+      'estimates.customer_phone',
+      'estimates.customer_email',
+      'estimates.address',
+    ],
+    phoneExprs: ['estimates.customer_phone'],
   });
 }
 

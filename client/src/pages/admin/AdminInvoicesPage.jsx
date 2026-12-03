@@ -6891,7 +6891,8 @@ function CreateInvoice({
     let alive = true;
     setCustomerSearchError("");
     setCustomers([]);
-    if (customerQuery.length < 2) {
+    const cleanedQuery = cleanSearchInput(customerQuery);
+    if (cleanedQuery.length < 2) {
       setCustomerSearchLoading(false);
       return;
     }
@@ -6899,7 +6900,7 @@ function CreateInvoice({
     const timer = setTimeout(() => {
       adminFetch(
         "/admin/invoices/customers/search?q=" +
-          encodeURIComponent(customerQuery),
+          encodeURIComponent(cleanedQuery),
       )
         .then((data) => {
           if (alive) setCustomers(data.customers || []);

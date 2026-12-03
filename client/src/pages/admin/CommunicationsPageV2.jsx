@@ -52,6 +52,14 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import {
+  describeMatchedRecipient,
+  fetchRecipientMatches,
+  isPhoneLikeRecipient,
+  normalizeDirectPhoneInput,
+  recipientSearchQuery,
+  resolveRecipientSelection,
+} from "../../lib/comms-recipient-search";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
 import {
   EMPTY_THREAD_ASSIST,
@@ -1284,7 +1292,11 @@ export function SmsTab({
   const [smsFilter, setSmsFilter] = useState("all");
 
   // Compose
-  const [toNumber, setToNumber] = useState(() => customer ? customer.phone || "" : new URLSearchParams(window.location.search).get("phone") || "");
+  const [toNumber, setToNumber] = useState(() =>
+    customer
+      ? customer.phone || ""
+      : normalizeDirectPhoneInput(new URLSearchParams(window.location.search).get("phone") || ""),
+  );
   const [toSearch, setToSearch] = useState("");
   const [toResults, setToResults] = useState([]);
   const previousSenderRef = useRef(null);
@@ -1433,6 +1445,8 @@ export function SmsTab({
   const smsLoadSeqRef = useRef(0);
   // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
   const toSearchSeqRef = useRef(0);
+  const toSearchAbortRef = useRef(null);
+  useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
@@ -1459,6 +1473,7 @@ export function SmsTab({
 
   const selectSmsRecipient = (contactPhone, ourNumber, customerId, replyTo) => {
     if (sending || uploading || hearing) return;
+    toSearchAbortRef.current?.abort();
     toSearchSeqRef.current += 1;
     const selectedDraft = setDraftForRecipient(contactPhone ? smsThreadKey(contactPhone) : "", (draft) => {
       const hasDraft = draft.msgBody.trim() || draft.attachments.length || draft.loadedMessageDraft;
@@ -2342,6 +2357,9 @@ export function SmsTab({
       notifyUnreadChanged();
       const { cleared, persisted } = clearDraft(draftRevision);
       if (cleared && persisted) {
+        toSearchAbortRef.current?.abort();
+        toSearchSeqRef.current += 1;
+        setToResults([]);
         setToNumber(customer?.phone || "");
         setToSearch("");
         if (customer) setSelectedCustomerId(customer.id);
@@ -3700,32 +3718,36 @@ export function SmsTab({
           value={toSearch || toNumber}
           onChange={async (e) => {
             const val = e.target.value;
+            toSearchAbortRef.current?.abort();
             const searchSeq = ++toSearchSeqRef.current;
-            if (/^[\d\s()\-+]+$/.test(val)) {
-              setToNumber(val);
+            const phoneLike = isPhoneLikeRecipient(val);
+            const wasPhoneLike = Boolean(toNumber && !toSearch);
+            const refiningSameName =
+              !phoneLike &&
+              !wasPhoneLike &&
+              Boolean(toSearch) &&
+              val.toLowerCase().startsWith(toSearch.toLowerCase());
+            if (phoneLike) {
+              setToNumber(normalizeDirectPhoneInput(val));
               setToSearch("");
-              setToResults([]);
             } else {
               setToSearch(val);
               setToNumber("");
-              if (val.length >= 2) {
-                try {
-                  const r = await fetch(
-                    `${API_BASE}/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1`,
-                    {
-                      headers: {
-                        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-                      },
-                    },
-                  );
-                  const d = r.ok ? await r.json() : null;
-                  if (d && searchSeq === toSearchSeqRef.current) setToResults(d.customers || []);
-                } catch {
-                  /* ignore */
-                }
-              } else {
-                setToResults([]);
-              }
+            }
+            const lookup = recipientSearchQuery(val);
+            if (!lookup || !refiningSameName) setToResults([]);
+            if (!lookup) return;
+            const controller = new AbortController();
+            toSearchAbortRef.current = controller;
+            try {
+              const customers = await fetchRecipientMatches({
+                apiBase: API_BASE,
+                query: lookup,
+                signal: controller.signal,
+              });
+              if (searchSeq === toSearchSeqRef.current) setToResults(customers || []);
+            } catch {
+              if (searchSeq === toSearchSeqRef.current) setToResults([]);
             }
           }}
           className={cn(
@@ -3737,27 +3759,46 @@ export function SmsTab({
         </Field>
         {toResults.length > 0 && (
           <div className="bg-white border-hairline border-zinc-300 border-t-0 rounded-b-sm max-h-[180px] overflow-y-auto mb-3">
-            {renderWithDidYouMean(toResults, (c) => (
-              <div
-                key={c.id}
-                onClick={() => {
-                  if (sending || uploading || hearing) return;
-                  const name = getCustomerOptionName(c);
-                  const selectedDraft = selectSmsRecipient(c.phone || "", null, c.id);
-                  if (selectedDraft?.selectedCustomerId === c.id) setToSearch(`${name} — ${c.phone || ""}`);
-                  setToResults([]);
-                }}
-                className="px-3 py-2 cursor-pointer border-b border-hairline border-zinc-200 text-ui-body text-zinc-900 hover:bg-zinc-50"
-              >
-                {" "}
-                <span className="font-medium">
-                  {getCustomerOptionName(c)}
-                </span>{" "}
-                <span className="text-ink-secondary ml-2 font-mono">
-                  {c.phone || "no phone"}
-                </span>{" "}
-              </div>
-            ))}
+            {renderWithDidYouMean(toResults, (c) => {
+              const typedInput = toNumber || toSearch;
+              const matched = describeMatchedRecipient(c, typedInput);
+              const selection = resolveRecipientSelection(c, typedInput);
+              const selectable = Boolean(selection.phone);
+              return (
+                <div
+                  key={c.id}
+                  aria-disabled={!selectable}
+                  onClick={() => {
+                    if (sending || uploading || hearing || !selectable) return;
+                    toSearchAbortRef.current?.abort();
+                    toSearchSeqRef.current += 1;
+                    const name = getCustomerOptionName(c);
+                    const selectedDraft = selectSmsRecipient(selection.phone, null, selection.customerId);
+                    if ((selectedDraft?.selectedCustomerId || null) === (selection.customerId || null)) {
+                      setToSearch(`${name} — ${selection.phone}`);
+                    }
+                    setToResults([]);
+                  }}
+                  className={cn(
+                    "px-3 py-2 border-b border-hairline border-zinc-200 text-ui-body text-zinc-900",
+                    selectable ? "cursor-pointer hover:bg-zinc-50" : "opacity-60 cursor-not-allowed",
+                  )}
+                >
+                  {" "}
+                  <span className="font-medium">
+                    {getCustomerOptionName(c)}
+                  </span>{" "}
+                  <span className="text-ink-secondary ml-2 font-mono">
+                    {matched.phone || "no phone"}
+                  </span>
+                  {matched.label && (
+                    <span className="ml-2 text-12 text-ink-tertiary">
+                      {matched.label}
+                    </span>
+                  )}{" "}
+                </div>
+              );
+            })}
           </div>
         )}
         {activeThread &&

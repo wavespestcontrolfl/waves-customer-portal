@@ -1628,6 +1628,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   assertPestAboveTableClientFallbackSave(estimateData, { storedEstimateData });
   assertSpecialtyClientFallbackSave(estimateData);
   stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateData });
+  guardPestGatesOnClientFallbackSave(estimateData, { storedEstimateData });
   stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData });
   stampMosquitoWaterFlatOnClientFallbackSave(estimateData, { storedEstimateData });
   stampBedBugSubcontractFloorOnClientFallbackSave(estimateData, { storedEstimateData });
@@ -2053,10 +2054,13 @@ function pestRowsSignature(estimateData) {
     ...(Array.isArray(root?.oneTime?.items) ? root.oneTime.items : []),
     ...(Array.isArray(results.oneTime) ? results.oneTime : []),
   ].filter((item) => item && item.service === 'one_time_pest');
+  const rawPest = (Array.isArray(root?.lineItems) ? root.lineItems : [])
+    .filter((item) => item && (item.service === 'pest_control' || item.service === 'one_time_pest'));
   // The rule stamps are not part of the comparison (an older browser sends none); they are copied from the stored row when equal.
   const unstamped = (row) => (row && typeof row === 'object' && !Array.isArray(row)
-    ? Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'legacyOneTimePestBuffer')) : row);
-  return [unstamped(results.pest) ?? null, results.pestTiers ?? null, oneTime.map(unstamped)];
+    ? Object.fromEntries(Object.entries(row).filter(([key]) => !['legacyOneTimePestBuffer', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped'].includes(key)))
+    : row);
+  return [unstamped(results.pest) ?? null, results.pestTiers ?? null, oneTime.map(unstamped), rawPest.map(unstamped)];
 }
 
 // Identical pest rows are the stored estimate's own: they keep the stored rule, never the browser's (an older browser sends no stamp,
@@ -2203,6 +2207,108 @@ function stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateD
   for (const container of containers.length ? containers : [estimateData]) {
     container.pricingMetadata = { ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}), legacyPestAboveTable: legacy };
   }
+}
+
+function collectPestGateTargetRows(estimateData) {
+  if (!isPlainRecord(estimateData)) return [];
+  const rows = [];
+  const add = (row, forcedService) => {
+    if (!isPlainRecord(row)) return;
+    const svc = row.service || forcedService;
+    if (svc === 'pest_control' || svc === 'one_time_pest') rows.push({ row, svc });
+  };
+  const containers = [estimateData.result, estimateData.engineResult, estimateData, estimateData.sendSnapshot].filter(isPlainRecord);
+  for (const c of containers) {
+    add(c, c.service);
+    add(c.results?.pest, 'pest_control');
+    const oneTimeNested = c.results?.oneTime;
+    const lists = [
+      c.lineItems, c.oneTime?.items, c.oneTime?.specItems,
+      Array.isArray(oneTimeNested) ? oneTimeNested : oneTimeNested?.items,
+      Array.isArray(oneTimeNested) ? null : oneTimeNested?.specItems,
+    ];
+    for (const list of lists) {
+      if (Array.isArray(list)) list.forEach((item) => add(item, item?.service));
+    }
+  }
+  return rows;
+}
+
+function stripAndStampPestGateRows(targetRows, { largeBrackets, planLargeBrackets, oneTimeLargeBrackets, memberPerkUnclamped }) {
+  for (const { row, svc } of targetRows) {
+    const svcLarge = svc === 'pest_control' ? (planLargeBrackets ?? largeBrackets) : (oneTimeLargeBrackets ?? largeBrackets);
+    if (typeof svcLarge === 'boolean') row.pestLargeHomeBrackets = svcLarge;
+    else delete row.pestLargeHomeBrackets;
+    if (svc === 'one_time_pest' && typeof memberPerkUnclamped === 'boolean') {
+      row.oneTimePestMemberPerkUnclamped = memberPerkUnclamped;
+    } else {
+      delete row.oneTimePestMemberPerkUnclamped;
+    }
+  }
+}
+
+function unstampedPestGateRow(row) {
+  if (!isPlainRecord(row)) return row;
+  const out = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (key !== 'legacyOneTimePestBuffer' && key !== 'pestLargeHomeBrackets' && key !== 'oneTimePestMemberPerkUnclamped') {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function pestGateSignature(estimateData) {
+  return [
+    collectPestGateTargetRows(estimateData).map(({ svc, row }) => [svc, unstampedPestGateRow(row)]),
+    savedPestFootprints(estimateData),
+    estimateData?.result?.results?.pestTiers ?? null,
+    estimateData?.engineResult?.results?.pestTiers ?? null,
+    estimateData?.results?.pestTiers ?? null,
+  ];
+}
+
+function restorePestGateSnapshotStamps(estimateData, { largeBrackets, planLargeBrackets, oneTimeLargeBrackets, memberPerkUnclamped }) {
+  if (!isPlainRecord(estimateData.sendSnapshot)) return;
+  if (typeof largeBrackets === 'boolean') estimateData.sendSnapshot.pestLargeHomeBrackets = largeBrackets;
+  if (typeof planLargeBrackets === 'boolean') estimateData.sendSnapshot.pestPlanLargeHomeBrackets = planLargeBrackets;
+  if (typeof oneTimeLargeBrackets === 'boolean') estimateData.sendSnapshot.oneTimePestLargeHomeBrackets = oneTimeLargeBrackets;
+  if (typeof memberPerkUnclamped === 'boolean') estimateData.sendSnapshot.oneTimePestMemberPerkUnclamped = memberPerkUnclamped;
+}
+
+function guardPestGatesOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+  if (!isPlainRecord(estimateData)) return;
+  const replay = require('./estimate-floor-signal-replay');
+  const targetRows = collectPestGateTargetRows(estimateData);
+  const root = estimateResultRoot(estimateData);
+  if (isPlainRecord(estimateData.sendSnapshot)) {
+    delete estimateData.sendSnapshot.pestLargeHomeBrackets;
+    delete estimateData.sendSnapshot.pestPlanLargeHomeBrackets;
+    delete estimateData.sendSnapshot.oneTimePestLargeHomeBrackets;
+    delete estimateData.sendSnapshot.oneTimePestMemberPerkUnclamped;
+  }
+  if (storedEstimateData && isDeepStrictEqual(pestGateSignature(estimateData), pestGateSignature(storedEstimateData))) {
+    const restored = {
+      largeBrackets: replay.pestLargeHomeBracketsSignal(storedEstimateData),
+      planLargeBrackets: replay.pestPlanLargeHomeBracketsSignal(storedEstimateData),
+      oneTimeLargeBrackets: replay.oneTimePestLargeHomeBracketsSignal(storedEstimateData),
+      memberPerkUnclamped: replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData),
+    };
+    stripAndStampPestGateRows(targetRows, restored);
+    restorePestGateSnapshotStamps(estimateData, restored);
+    return;
+  }
+  const hasPestRows = targetRows.length > 0 || (Array.isArray(root?.results?.pestTiers) && root.results.pestTiers.length > 0);
+  const hasPest = hasPestRows || replay.storedRequestsPest(estimateData);
+  const hasOneTimeRows = targetRows.some(({ svc }) => svc === 'one_time_pest') || replay.storedRequestsOneTimePest(estimateData);
+  const gates = require('../config/feature-gates');
+  if (gates.pestLargeHomeBracketsLive?.() && hasPest) {
+    throw errorWithStatus('The server could not price this estimate, and a browser price is not accepted while raised general pest brackets are active — reload the page and regenerate the estimate so the server prices it.', 409);
+  }
+  if (gates.oneTimePestMemberPerkUnclampLive?.() && hasOneTimeRows) {
+    throw errorWithStatus('The server could not price this estimate, and a browser price is not accepted for one-time pest while the member-perk rule is active — reload the page and regenerate the estimate so the server prices it.', 409);
+  }
+  stripAndStampPestGateRows(targetRows, { largeBrackets: false, memberPerkUnclamped: false });
 }
 
 // Specialty prices (2026-11-26 evening: bed bug added rooms, mosquito above 2 acres, wasp level; new quotes only), and the WDO
@@ -4868,5 +4974,6 @@ module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFa
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;
 module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBaitPctExclusionOnClientFallbackSave;
+module.exports.guardPestGatesOnClientFallbackSave = guardPestGatesOnClientFallbackSave;
 module.exports.resolveEstimateWritePayload = resolveEstimateWritePayload;
 module.exports.deriveTotalsFromEstimateData = deriveTotalsFromEstimateData;
