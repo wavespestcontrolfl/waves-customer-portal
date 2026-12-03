@@ -1355,6 +1355,30 @@ describe('bundled same-day invoice fallback and default rodent material costing'
       }],
     });
     expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbCancelledVsReplacement, cancelledSvc, null)).toBeNull();
+
+    // 17. Document-scoped discount (document_scope_service_key) reduces only the eligible visit bucket ($60 / $100, not $80 / $80)
+    const scopedDocDiscInv = {
+      id: 'inv-scoped-doc',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '160.00',
+      discount_amount: '0.00',
+      line_items: [
+        { service_key: 'rodent_trapping', service_category: 'rodent', description: 'Rodent Trapping Service', amount: 100, client_id: `scheduled_${svc.id}_primary` },
+        { service_key: 'rodent_dead_animal_removal', service_category: 'rodent', description: 'Dead Rodent Removal', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
+        { description: 'Trapping Promo', amount: -40, document_scope_service_key: 'rodent_trapping' },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [scopedDocDiscInv] }),
+      svc,
+      record,
+    )).toBe(60);
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [scopedDocDiscInv] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBe(100);
   });
 
   test('falls back to service_product_usage default cost for rodent trapping (6 traps) and rodent bait (448g Contrac) when $0 logged, but skips follow-ups or logged usage', async () => {

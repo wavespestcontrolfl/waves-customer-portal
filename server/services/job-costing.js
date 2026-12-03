@@ -694,19 +694,45 @@ function lineMatchesServiceIdentity(line, svc) {
   return lineText === svcName || (svcName.length >= 6 && lineText.includes(svcName));
 }
 
+function bucketMatchesDocumentScope(bucket, disc) {
+  const scopeKey = disc.document_scope_service_key || null;
+  const scopeCat = disc.document_scope_service_category || null;
+  return bucket.lines.some((line) => (
+    (!scopeKey || String(line.service_key || '') === String(scopeKey))
+    && (!scopeCat || String(line.service_category || line.category || '') === String(scopeCat))
+  ));
+}
+
+function applyScopedDocumentDiscounts(buckets, scopedDiscounts) {
+  for (const disc of scopedDiscounts) {
+    const credit = Math.abs(signedLineAmount(disc));
+    const eligible = buckets.filter((b) => b.net > 0 && bucketMatchesDocumentScope(b, disc));
+    const eligTotal = eligible.reduce((sum, b) => sum + b.net, 0);
+    if (!(eligTotal > 0)) continue;
+    for (const b of eligible) b.net = Math.max(0, b.net - (credit * (b.net / eligTotal)));
+  }
+}
+
 function allocateServiceLines(invoice, usable, matched, parentBucketByClientId = null) {
   if (!matched.length) return null;
   const bucketMap = parentBucketByClientId || buildClientIdBucketMap(usable);
   const matchedSet = new Set(matched);
   const buckets = [];
   const byKey = new Map();
+  const scopedDiscounts = [];
   usable.forEach((li, index) => {
+    const amt = signedLineAmount(li);
+    const isScopedDocDisc = amt < 0 && (li.document_scope_service_key || li.document_scope_service_category)
+      && !lineOwnVisitId(li, bucketMap) && !li.service_record_id && !li.discount_for;
+    if (isScopedDocDisc) { scopedDiscounts.push(li); return; }
     const key = lineOwnerBucketKey(li, index, bucketMap);
     let bucket = byKey.get(key);
-    if (!bucket) { bucket = { index: buckets.length, net: 0, matched: false }; byKey.set(key, bucket); buckets.push(bucket); }
-    bucket.net += signedLineAmount(li);
+    if (!bucket) { bucket = { index: buckets.length, net: 0, matched: false, lines: [] }; byKey.set(key, bucket); buckets.push(bucket); }
+    bucket.net += amt;
+    if (amt > 0) bucket.lines.push(li);
     if (matchedSet.has(li)) bucket.matched = true;
   });
+  applyScopedDocumentDiscounts(buckets, scopedDiscounts);
   const weights = buckets.map((b) => Math.max(0, b.net));
   const totalWeight = weights.reduce((sum, w) => sum + w, 0);
   if (!(totalWeight > 0)) return 0;
