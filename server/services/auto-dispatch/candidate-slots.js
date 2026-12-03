@@ -39,7 +39,7 @@
  */
 const { findAvailableSlots } = require('../scheduling/find-time');
 const { etDateString, addETDays, etParts } = require('../../utils/datetime-et');
-const { resolveGeo, driveMin, HQ } = require('./geo');
+const { resolveGeo, driveMin, haversine, HQ } = require('./geo');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
 const { flexCandidateRules } = require('./flex-tier');
@@ -835,6 +835,48 @@ function hasSameHourSameTechCoVisit(service, geo, techId, startTime, stops) {
     && sameCoords(stop.geo, geo));
 }
 
+const NEARBY_MULTI_PROPERTY_MAX_MILES = 2.0;
+
+function nearbyMultiPropertyMiles(a, b) {
+  if (!a || !b) return null;
+  const latA = Number(a.lat);
+  const lngA = Number(a.lng);
+  const latB = Number(b.lat);
+  const lngB = Number(b.lng);
+  if (!Number.isFinite(latA) || !Number.isFinite(lngA) || !Number.isFinite(latB) || !Number.isFinite(lngB)) return null;
+  return haversine(latA, lngA, latB, lngB);
+}
+
+// Same-customer, same-technician stop at a DIFFERENT property within
+// NEARBY_MULTI_PROPERTY_MAX_MILES (owner 2026-12-02: line up close sister
+// homes on the same day back-to-back in adjacent hours, never same-hour).
+function isNearbyMultiPropertyPartner(service, techId, stop, serviceGeo = null) {
+  if (!service?.customer_id || !techId || !stop || stop.technician_id == null) return false;
+  if (String(stop.technician_id) !== String(techId)) return false;
+  if (String(stop.customer_id || '') !== String(service.customer_id)) return false;
+  if (samePlace(stop, service)) return false;
+  const dist = nearbyMultiPropertyMiles(serviceGeo || resolveGeo(service), stop.geo || resolveGeo(stop));
+  return dist != null && dist <= NEARBY_MULTI_PROPERTY_MAX_MILES;
+}
+
+function hasNearbyMultiProperty(service, techId, stops, serviceGeo = null) {
+  if (!service?.customer_id || !techId || !Array.isArray(stops) || !stops.length) return false;
+  return stops.some((stop) => isNearbyMultiPropertyPartner(service, techId, stop, serviceGeo));
+}
+
+function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
+  if (!visit || !visit.geo) return false;
+  const partnerIds = new Set();
+  for (const stop of (stops || [])) {
+    if (stop && stop.id != null && isNearbyMultiPropertyPartner(service, techId, stop, visit.geo)) {
+      partnerIds.add(String(stop.id));
+    }
+  }
+  if (!partnerIds.size) return false;
+  const { prevIds, nextIds } = adjacentRouteStopIds(stops, visit);
+  return prevIds.some((id) => partnerIds.has(String(id))) || nextIds.some((id) => partnerIds.has(String(id)));
+}
+
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
@@ -853,6 +895,9 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
   const sameHourCoVisit = adjacentCoVisit
     && hasSameHourSameTechCoVisit(service, geo, cand.technician_id, cand.start_time, stops);
+  const nearbyMultiProperty = hasNearbyMultiProperty(service, cand.technician_id, stops, geo);
+  const adjacentNearbyMultiProperty = nearbyMultiProperty
+    && hasAdjacentNearbyMultiProperty(service, cand.technician_id, stops, visitStop);
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,
@@ -865,6 +910,8 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     same_tech_co_visit: sameTechCoVisit,
     adjacent_same_tech_co_visit: adjacentCoVisit,
     same_hour_co_visit: sameHourCoVisit,
+    nearby_multi_property: nearbyMultiProperty,
+    adjacent_nearby_multi_property: adjacentNearbyMultiProperty,
     model: 'shared_v1',
     [ROAD_LEGS]: roadLegsOf(cost, cand.date, hhmmToMin(cand.start_time)),
   };
@@ -1221,6 +1268,7 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
       same_area_share: clusterShare(stops, geo),
       // An unassigned visit (technician_id null) is not yet paired with any tech's stop.
       same_tech_co_visit: service.technician_id ? hasSameTechCoVisit(service, service.technician_id, stops) : false,
+      nearby_multi_property: service.technician_id ? hasNearbyMultiProperty(service, service.technician_id, stops, geo) : false,
       model: 'shared_v1',
       [ROAD_LEGS]: roadLegsOf(cost, dateStr, startMin),
       ...(service.technician_id ? {} : { day_technician_id: dayTech }),
@@ -1877,7 +1925,7 @@ module.exports = {
   violatesPreferredTime,
   _internals: {
     candidateFromSlot, unitTerritory, dropCoverWhenOwnerHas, NO_SINGLE_TERRITORY, searchWindow, hhmmToMin, weekdayOf, isSaturday, isWeekendDay, loadDayStops, loadDayStopRows, loadGroupContext,
-    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, evaluateSlotOccupancy, coVisitSameHourFit, coVisitPartnerStartSlots, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, hasSameHourSameTechCoVisit, sameCoords, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
+    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, evaluateSlotOccupancy, coVisitSameHourFit, coVisitPartnerStartSlots, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, hasSameHourSameTechCoVisit, NEARBY_MULTI_PROPERTY_MAX_MILES, isNearbyMultiPropertyPartner, hasNearbyMultiProperty, hasAdjacentNearbyMultiProperty, sameCoords, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
   },
 };
 // Own lines: the day-replan job reads the same open/close bounds the after_hours filter uses.

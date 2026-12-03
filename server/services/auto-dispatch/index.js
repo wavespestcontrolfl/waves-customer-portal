@@ -527,6 +527,9 @@ function minutesRuleNote({ service, current, currentScore, cand, candScore, thre
   if (cand.co_visit_pairing_applied === true) {
     return { co_visit_pairing: { saving_floor_minutes: 0, ...(cand.same_hour_co_visit === true ? { same_hour: true } : {}) } };
   }
+  if (cand.nearby_multi_property_pairing_applied === true) {
+    return { nearby_multi_property_pairing: { saving_floor_minutes: 0, max_miles: 2 } };
+  }
   const gain = moveRules.moveGain({ service, current, currentScore, cand, candScore });
   if (gain >= threshold || !moveRules.minutesRuleOk({ service, current, cand, currentScore, candScore, gain, config })) return {};
   return { minutes_rule: { saving_floor_minutes: moveRules.minutesRuleFloor(service, config) } };
@@ -626,6 +629,7 @@ function ordinaryMoveOf(ranked, { current, prefsSnapshot, ...rest }) {
   } = buildPlacementAudit({ ...rest, current: clear, candidate: ranked.normalBest, candidateScore: ranked.normalBestScore });
   // The projected slot may qualify on minutes alone (move-rules.js normalBestOf): the row says so.
   if (ranked.normalBestByCoVisitPairing) constraints.co_visit_pairing = { saving_floor_minutes: 0 };
+  else if (ranked.normalBestByNearbyMultiProperty) constraints.nearby_multi_property_pairing = { saving_floor_minutes: 0, max_miles: 2 };
   else if (ranked.normalBestMinutesFloor) constraints.minutes_rule = { saving_floor_minutes: ranked.normalBestMinutesFloor };
   return { improvement, best: ranked.normalBest, current: clear, audit: { newPlacement, scores, prefsSnapshot, routeMetrics, constraints } };
 }
@@ -813,7 +817,9 @@ function withMinutesRule(built, { service, evaluation, cand, candScore }) {
     service, current: evaluation.current, currentScore: evaluation.currentScore, cand, candScore,
     threshold: evaluation.threshold, config: evaluation.minutesRuleConfig,
   });
-  return note.minutes_rule || note.co_visit_pairing ? { ...built, constraints: { ...built.constraints, ...note } } : built;
+  return note.minutes_rule || note.co_visit_pairing || note.nearby_multi_property_pairing
+    ? { ...built, constraints: { ...built.constraints, ...note } }
+    : built;
 }
 
 // The `scheduled_date` floor loadEligibleServices() queries with. ROUTE-TIERS
@@ -2528,4 +2534,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote } };

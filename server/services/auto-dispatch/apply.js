@@ -460,28 +460,53 @@ async function loadCustomersById(trx, ids) {
   return new Map((rows || []).map((c) => [String(c.id), c]));
 }
 
-async function assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse) {
-  const {
-    _internals: { rowToDayStop, serviceToRouteStop, candidateRouteOrder, hasAdjacentSameTechCoVisit, hhmmToMin },
-  } = require('./candidate-slots');
-  const { routeCost } = require('./route-model');
+async function loadDestinationRouteAndMoving(trx, fullRow, best, receiving) {
+  const { _internals: { rowToDayStop, serviceToRouteStop, candidateRouteOrder, hhmmToMin } } = require('./candidate-slots');
   const { isActiveRouteStop } = require('./overlap-predicate');
   const stopRows = await queryDestinationRouteStops(trx, fullRow, best, receiving, true);
   const custById = await loadCustomersById(trx, [fullRow.customer_id, ...(stopRows || []).map((r) => r.customer_id)]);
   const moving = withCustomerGeoFields(fullRow, custById.get(String(fullRow.customer_id)));
   const geo = resolveGeo(moving);
   const startMin = hhmmToMin(best.start_time || fullRow.window_start);
-  if (!geo || startMin == null) {
-    throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
-  }
+  if (!geo || startMin == null) return null;
   const dayStops = (stopRows || [])
     .map((r) => ({ ...rowToDayStop(withCustomerGeoFields(r, custById.get(String(r.customer_id)))), technician_id: r.technician_id ?? null }))
     .filter(isActiveRouteStop);
   const visitStop = serviceToRouteStop(moving, geo, startMin, [], candidateRouteOrder(moving, best), false, null);
-  const cost = routeCost(dayStops, visitStop);
-  if (!hasAdjacentSameTechCoVisit(moving, receiving, dayStops, visitStop, cost)) {
+  return { moving, geo, dayStops, visitStop };
+}
+
+async function assertAdjacentCoVisitPartnerActive(trx, fullRow, best, receiving, refuse) {
+  const { _internals: { hasAdjacentSameTechCoVisit } } = require('./candidate-slots');
+  const { routeCost } = require('./route-model');
+  const ctx = await loadDestinationRouteAndMoving(trx, fullRow, best, receiving);
+  if (!ctx) throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
+  const cost = routeCost(ctx.dayStops, ctx.visitStop);
+  if (!hasAdjacentSameTechCoVisit(ctx.moving, receiving, ctx.dayStops, ctx.visitStop, cost)) {
     throw refuse(fullRow.id, 'no longer has an adjacent same-tech partner stop at the destination');
   }
+}
+
+async function assertAdjacentNearbyPartnerActive(trx, fullRow, best, receiving, refuse) {
+  const { _internals: { hasAdjacentNearbyMultiProperty } } = require('./candidate-slots');
+  const ctx = await loadDestinationRouteAndMoving(trx, fullRow, best, receiving);
+  if (!ctx || !hasAdjacentNearbyMultiProperty(ctx.moving, receiving, ctx.dayStops, ctx.visitStop)) {
+    throw refuse(fullRow.id, 'no longer has an adjacent nearby multi-property partner stop at the destination');
+  }
+}
+
+async function loadMatchingPartners(trx, fullRow, best, receiving, predicate) {
+  const { isActiveRouteStop } = require('./overlap-predicate');
+  const partners = await queryDestinationRouteStops(trx, fullRow, best, receiving, false);
+  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
+  const customer = custById.get(String(fullRow.customer_id));
+  const moving = withCustomerGeoFields(fullRow, customer);
+  const movingGeo = resolveGeo(moving);
+  const matching = (partners || [])
+    .filter(isActiveRouteStop)
+    .map((p) => withCustomerGeoFields(p, customer))
+    .filter((p) => predicate(moving, receiving, p, movingGeo));
+  return { moving, movingGeo, matching };
 }
 
 // Owner 2026-11-28 (same-tech co-visit pairing): a move whose legality relies
@@ -501,22 +526,13 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
     return;
   }
   const { _internals: { isSameTechCoVisitPartner, sameCoords } } = require('./candidate-slots');
-  const { isActiveRouteStop } = require('./overlap-predicate');
-  const partners = await queryDestinationRouteStops(trx, fullRow, best, receiving, false);
-  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
-  const customer = custById.get(String(fullRow.customer_id));
-  const moving = withCustomerGeoFields(fullRow, customer);
-  const matching = (partners || [])
-    .filter(isActiveRouteStop)
-    .map((p) => withCustomerGeoFields(p, customer))
-    .filter((p) => isSameTechCoVisitPartner(moving, receiving, p));
+  const { movingGeo, matching } = await loadMatchingPartners(trx, fullRow, best, receiving, isSameTechCoVisitPartner);
   if (!matching.length) {
     throw refuse(fullRow.id, 'no longer has an active same-tech partner stop at the destination');
   }
   const hhmm = (v) => (v ? String(v).slice(0, 5) : null);
   if (best.co_visit_same_hour_required === true) {
     const targetStart = hhmm(best.start_time || fullRow.window_start);
-    const movingGeo = resolveGeo(moving);
     const hasSameHourPartner = matching.some((p) => hhmm(p.window_start) === targetStart
       && sameCoords(movingGeo, resolveGeo(p)));
     if (!hasSameHourPartner) {
@@ -525,7 +541,6 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
   }
   if (best.co_visit_adjacency_required === true && expected) {
     const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
-    const movingGeo = resolveGeo(moving);
     const hasCertifiedZeroDetourNeighbor = matching.some((p) => expectedIds.has(String(p.id))
       && sameCoords(movingGeo, resolveGeo(p)));
     if (!hasCertifiedZeroDetourNeighbor) {
@@ -534,34 +549,60 @@ async function assertCoVisitPartnerActive(trx, row, best, receiving, refuse, con
   }
 }
 
+async function assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving, refuse, config = null) {
+  if (!best || best.nearby_multi_property_pairing_required !== true) return;
+  const fullRow = await loadRowForCoVisitGuard(trx, row);
+  if (!receiving || !fullRow || !fullRow.customer_id) {
+    throw refuse(row && row.id, 'no longer has an active nearby multi-property partner stop at the destination');
+  }
+  const expected = expectedNeighboursFor(fullRow, best, config);
+  if (best.nearby_multi_property_adjacency_required === true && !expected) {
+    await assertAdjacentNearbyPartnerActive(trx, fullRow, best, receiving, refuse);
+    return;
+  }
+  const { _internals: { isNearbyMultiPropertyPartner } } = require('./candidate-slots');
+  const { matching } = await loadMatchingPartners(trx, fullRow, best, receiving, isNearbyMultiPropertyPartner);
+  if (!matching.length) {
+    throw refuse(fullRow.id, 'no longer has an active nearby multi-property partner stop at the destination');
+  }
+  if (best.nearby_multi_property_adjacency_required === true && expected) {
+    const expectedIds = new Set([expected.prevId, expected.nextId].filter(Boolean).map(String));
+    if (!matching.some((p) => expectedIds.has(String(p.id)))) {
+      throw refuse(fullRow.id, 'no longer has an adjacent nearby multi-property partner stop at the destination');
+    }
+  }
+}
+
+function sourceMoveTarget(row, best, receiving) {
+  if (!row || !row.customer_id || !row.technician_id || !row.scheduled_date) return null;
+  const sourceDate = toDateStr(row.scheduled_date);
+  const changed = sourceDate !== best.date || String(row.technician_id) !== String(receiving || '');
+  return changed ? sourceDate : null;
+}
+
 // Protect pairs formed AFTER scoring (e.g. staff added a matching same-tech
 // visit on the source day while proofreading ran): an ordinary date/tech move
 // to an unpaired destination must not silently split the newly formed pair.
 async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination) {
   if (!config || config.sourceCoVisitCheck !== true || !destination) return;
   if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
-  if (best && best.co_visit_pairing_required === true) return;
+  if (best && (best.co_visit_pairing_required === true || best.nearby_multi_property_pairing_required === true)) return;
   const fullRow = await loadRowForCoVisitGuard(trx, row);
-  if (!fullRow || !fullRow.customer_id || !fullRow.technician_id || !fullRow.scheduled_date) return;
-  const sourceDate = toDateStr(fullRow.scheduled_date);
-  const changesDayOrTech = sourceDate !== best.date
-    || String(fullRow.technician_id) !== String(receiving || '');
-  if (!changesDayOrTech) return;
-  const { _internals: { hasSameTechCoVisit } } = require('./candidate-slots');
-  const { isActiveRouteStop } = require('./overlap-predicate');
-  const sourcePartners = await queryDestinationRouteStops(
+  const sourceDate = sourceMoveTarget(fullRow, best, receiving);
+  if (!sourceDate) return;
+  const { _internals: { hasSameTechCoVisit, hasNearbyMultiProperty } } = require('./candidate-slots');
+  const { moving, movingGeo, matching } = await loadMatchingPartners(
     trx,
     fullRow,
     { date: sourceDate },
     fullRow.technician_id,
-    false,
+    () => true,
   );
-  const custById = await loadCustomersById(trx, [fullRow.customer_id]);
-  const customer = custById.get(String(fullRow.customer_id));
-  const moving = withCustomerGeoFields(fullRow, customer);
-  const active = (sourcePartners || []).filter(isActiveRouteStop).map((p) => withCustomerGeoFields(p, customer));
-  if (hasSameTechCoVisit(moving, fullRow.technician_id, active)) {
+  if (hasSameTechCoVisit(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
+  }
+  if (hasNearbyMultiProperty(moving, fullRow.technician_id, matching, movingGeo)) {
+    throw refuse(fullRow.id, 'now shares a nearby multi-property pair on its current day');
   }
 }
 
@@ -597,6 +638,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     await preferences.assertDestinationClear(trx, row, best.date, refuse, [row.service_type]);
     const receiving = best.technician_id || technicianId || row.technician_id || null;
     await assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config);
+    await assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving, refuse, config);
     await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination);
     // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
     // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
@@ -1623,6 +1665,7 @@ module.exports.assertNotToldOnMove = assertNotToldOnMove;
 module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
 module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
+module.exports.assertNearbyMultiPropertyPartnerActive = assertNearbyMultiPropertyPartnerActive;
 module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;
 // Own lines: full-day repack atomic writer reuses the single-move spec and post-commit finalizer.
 module.exports.buildSingleMoveSpec = buildSingleMoveSpec;

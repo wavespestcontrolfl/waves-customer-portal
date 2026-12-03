@@ -182,6 +182,21 @@ function coVisitPairingOk({ service, current, cand, currentScore, candScore, con
   return driveSavingMinutes(current, cand) >= 0 && noCoVisitScoreRegression(currentScore, candScore);
 }
 
+// Nearby multi-property pairing (owner 2026-12-02): an unpaired visit may move
+// onto a day where the same technician already stops at another active property
+// of the same customer within 2.0 miles ONLY in an adjacent slot (`detour_minutes`
+// finite and non-increasing) and confirmed on real Google roads (no $0 bypass).
+function nearbyMultiPropertyPairingOk({ service, current, cand, currentScore, candScore, config }) {
+  if (!config?.coVisitPairingEnabled || !current || !cand) return false;
+  if (!isDayMove(current, cand) || current.grouped || current.detour_group_blind || service?.visit_id != null) return false;
+  if (current.same_tech_co_visit === true || current.nearby_multi_property === true) return false;
+  if (cand.nearby_multi_property !== true || cand.adjacent_nearby_multi_property !== true) return false;
+  const d = cand.detour_minutes;
+  if (d == null || !Number.isFinite(Number(d))) return false;
+  if (isSundayDate(cand.date) && config.dayRules !== true) return false;
+  return driveSavingMinutes(current, cand) >= 0 && noCoVisitScoreRegression(currentScore, candScore);
+}
+
 // Protect an already-paired visit from ordinary optimization splitting it off
 // its pair via either a date change OR a same-day technician change (zero
 // oscillation). Forced conflict moves still bypass.
@@ -190,6 +205,13 @@ function breaksSameTechCoVisit({ current, cand }) {
   const changesDayOrTech = isDayMove(current, cand)
     || String(cand.technician_id || '') !== String(current.technician_id || '');
   return changesDayOrTech && cand.same_tech_co_visit !== true;
+}
+
+function breaksNearbyMultiProperty({ current, cand }) {
+  if (!current || !cand || current.nearby_multi_property !== true) return false;
+  const changesDayOrTech = isDayMove(current, cand)
+    || String(cand.technician_id || '') !== String(current.technician_id || '');
+  return changesDayOrTech && cand.nearby_multi_property !== true && cand.same_tech_co_visit !== true;
 }
 
 // Whether committing this candidate depends on a matching active partner at
@@ -201,6 +223,13 @@ function requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forc
   if (forced) return false;
   if (byCoVisitPairing || cand?.co_visit_same_hour === true) return true;
   if (!current || !cand || current.same_tech_co_visit !== true || cand.same_tech_co_visit !== true) return false;
+  return isDayMove(current, cand) || String(cand.technician_id || '') !== String(current.technician_id || '');
+}
+
+function requiresDestinationNearbyPartnerCheck({ current, cand, byNearbyMultiProperty, forced }) {
+  if (forced) return false;
+  if (byNearbyMultiProperty) return true;
+  if (!current || !cand || current.nearby_multi_property !== true || cand.nearby_multi_property !== true) return false;
   return isDayMove(current, cand) || String(cand.technician_id || '') !== String(current.technician_id || '');
 }
 
@@ -220,6 +249,26 @@ function arrivalMarginTooTight({ cand, forced }) {
   return Number.isFinite(margin) && margin < MIN_OPTIONAL_ARRIVAL_MARGIN_MINUTES;
 }
 
+function evaluatePairingEligibility({ service, current, cand, currentScore, candScore, config, forced, barMet }) {
+  const breaksCoVisit = breaksSameTechCoVisit({ current, cand }) || breaksNearbyMultiProperty({ current, cand });
+  const barOrMinutesOk = !breaksCoVisit && barMet;
+  const samePremisePairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore, config });
+  const nearbyPairingOk = !breaksCoVisit && !samePremisePairingOk
+    && nearbyMultiPropertyPairingOk({ service, current, cand, currentScore, candScore, config });
+  const byCoVisitPairing = !forced && samePremisePairingOk && !barOrMinutesOk;
+  const byNearbyMultiProperty = !forced && nearbyPairingOk && !barOrMinutesOk;
+  return {
+    breaksCoVisit,
+    barOrMinutesOk,
+    samePremisePairingOk,
+    nearbyPairingOk,
+    byCoVisitPairing,
+    byNearbyMultiProperty,
+    needsPartnerCheck: requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forced }),
+    needsNearbyPartnerCheck: requiresDestinationNearbyPartnerCheck({ current, cand, byNearbyMultiProperty, forced }),
+  };
+}
+
 function scoreCandidateRow({ cand, sc }, index, {
   service, current, currentScore, threshold, config, forced, conflict, recentLeftDates,
 }) {
@@ -230,33 +279,31 @@ function scoreCandidateRow({ cand, sc }, index, {
   const dayMove = isDayMove(current, cand);
   const bounceBlocked = dayMove && isBounceBackDate(recentLeftDates, cand.date);
   const tightArrival = arrivalMarginTooTight({ cand });
-  const breaksCoVisit = breaksSameTechCoVisit({ current, cand });
   const rawMinutesOk = normalFloorOk && gain < threshold
     && minutesRuleOk({ service, current, cand, currentScore, candScore: sc, gain, config });
   const barMet = normalFloorOk && (gain >= threshold || rawMinutesOk);
-  const minutesOk = !breaksCoVisit && rawMinutesOk;
-  const pairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore: sc, config });
-  const barOrMinutesOk = !breaksCoVisit && barMet;
-  const pairingOnly = pairingOk && !barOrMinutesOk;
-  const byMinutes = !forced && minutesOk;
-  const byCoVisitPairing = !forced && pairingOnly;
-  const ordinaryQualifies = barOrMinutesOk || pairingOk;
+  const p = evaluatePairingEligibility({ service, current, cand, currentScore, candScore: sc, config, forced, barMet });
+  const minutesOk = !p.breaksCoVisit && rawMinutesOk;
+  const ordinaryQualifies = p.barOrMinutesOk || p.samePremisePairingOk || p.nearbyPairingOk;
   const normalOk = !bounceBlocked && !tightArrival && ordinaryQualifies;
-  const needsPartnerCheck = requiresDestinationPartnerCheck({ current, cand, byCoVisitPairing, forced });
   return {
     cand, sc, gain, index, floorOk, ceilingOk, bounceBlocked, tightArrival, ordinaryQualifies,
     // Would this slot move the visit with no conflict to force it?
     normalOk,
     minutesOk,
-    pairingOk,
-    pairingOnly,
-    breaksCoVisit,
+    pairingOk: p.samePremisePairingOk,
+    pairingOnly: p.samePremisePairingOk && !p.barOrMinutesOk,
+    nearbyPairingEligible: p.nearbyPairingOk,
+    nearbyPairingOnly: p.nearbyPairingOk && !p.barOrMinutesOk,
+    breaksCoVisit: p.breaksCoVisit,
     wouldQualifyWithoutPair: !bounceBlocked && !tightArrival && barMet,
-    needsPartnerCheck,
+    needsPartnerCheck: p.needsPartnerCheck,
+    needsNearbyPartnerCheck: p.needsNearbyPartnerCheck,
     saving: driveSavingMinutes(current, cand),
     qualifies: forced ? ceilingOk : normalOk,
-    byMinutes,
-    byCoVisitPairing,
+    byMinutes: !forced && minutesOk,
+    byCoVisitPairing: p.byCoVisitPairing,
+    byNearbyMultiProperty: p.byNearbyMultiProperty,
     sameDay: !dayMove,
     sunday: isSundayDate(cand.date),
   };
@@ -302,6 +349,24 @@ function noQualifyingFlags({ qualifying, bouncedTop, tightTop, pairProtectedTop,
  * saved too little drive; `bounceBlocked` says every otherwise-qualifying
  * candidate would bounce the visit back onto a recently-left date.
  */
+function candWithPairingFlags(cand, {
+  needsPartnerCheck, needsNearbyPartnerCheck, byCoVisitPairing, byNearbyMultiProperty,
+}) {
+  if (!needsPartnerCheck && !needsNearbyPartnerCheck) return cand;
+  return {
+    ...cand,
+    ...(needsPartnerCheck ? {
+      co_visit_pairing_required: true,
+      ...(cand?.co_visit_same_hour === true ? { co_visit_same_hour_required: true } : {}),
+      ...(byCoVisitPairing ? { co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
+    } : {}),
+    ...(needsNearbyPartnerCheck ? {
+      nearby_multi_property_pairing_required: true,
+      ...(byNearbyMultiProperty ? { nearby_multi_property_adjacency_required: true, nearby_multi_property_pairing_applied: true } : {}),
+    } : {}),
+  };
+}
+
 function rankCandidates({ service, current, currentScore, scored, threshold, config, recentLeftDates = null }) {
   const forced = mustMove(service, current);
   const conflict = (current && current.conflict) || null;
@@ -322,15 +387,7 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
   const pairProtectedTop = pickPairProtectedTop(rows, forced, qualifying, bouncedTop, tightTop, byGain);
   // Nothing qualifies: the audit shows the bounced/tight/pair-protected winner (if any), else the nearest miss.
   const top = qualifying[0] || bouncedTop || tightTop || pairProtectedTop || rows.slice().sort(byGain)[0] || null;
-  const candWithPairingFlag = (r) => {
-    if (!r.needsPartnerCheck) return r.cand;
-    return {
-      ...r.cand,
-      co_visit_pairing_required: true,
-      ...(r.cand?.co_visit_same_hour === true ? { co_visit_same_hour_required: true } : {}),
-      ...(r.byCoVisitPairing ? { co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
-    };
-  };
+  const candWithPairingFlag = (r) => candWithPairingFlags(r.cand, r);
   return {
     best: top && candWithPairingFlag(top),
     bestScore: top && top.sc,
@@ -340,6 +397,8 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     byMinutes: Boolean(qualifying[0] && qualifying[0].byMinutes),
     // The slot taken qualifies via same-tech co-visit pairing (0-detour adjacent stop).
     byCoVisitPairing: Boolean(qualifying[0] && qualifying[0].byCoVisitPairing),
+    // The slot taken qualifies via nearby same-customer multi-property pairing (<= 2 mi adjacent stop).
+    byNearbyMultiProperty: Boolean(qualifying[0] && qualifying[0].byNearbyMultiProperty),
     ...noQualifyingFlags({ qualifying, bouncedTop, tightTop, pairProtectedTop, top, forced, conflict, threshold }),
     // A visit in conflict that an ordinary optimization would move anyway:
     // it still moves after its overlapping partner has left.
@@ -350,7 +409,9 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
     ranked: qualifying.map(candWithPairingFlag),
     // The same list with each slot's score and gain (road-check.js).
     rankedRows: qualifying.map((r) => ({
-      cand: candWithPairingFlag(r), sc: r.sc, gain: r.gain, byMinutes: r.byMinutes, byCoVisitPairing: r.byCoVisitPairing, pairingEligible: r.pairingOk,
+      cand: candWithPairingFlag(r), sc: r.sc, gain: r.gain, byMinutes: r.byMinutes,
+      byCoVisitPairing: r.byCoVisitPairing, pairingEligible: r.pairingOk,
+      byNearbyMultiProperty: r.byNearbyMultiProperty, nearbyPairingEligible: r.nearbyPairingEligible,
     })),
   };
 }
@@ -359,12 +420,15 @@ function rankCandidates({ service, current, currentScore, scored, threshold, con
 // permutation): Sunday last (owner 2026-10-24); then bigger modeled drive
 // saving first; then same-tech co-visit pairing on saving ties; then exact
 // same arrival start hour (owner 2026-12-01, one arrival window & one
-// reminder); then `rest`.
+// reminder); then nearby same-customer multi-property pairing (adjacent first);
+// then `rest`.
 function byBarThenSaving(a, b, _flag, rest) {
   return Number(a.sunday) - Number(b.sunday)
     || b.saving - a.saving
     || Number(Boolean(b.cand && b.cand.same_tech_co_visit)) - Number(Boolean(a.cand && a.cand.same_tech_co_visit))
     || Number(Boolean(b.cand && b.cand.same_hour_co_visit)) - Number(Boolean(a.cand && a.cand.same_hour_co_visit))
+    || Number(Boolean(b.cand && b.cand.nearby_multi_property)) - Number(Boolean(a.cand && a.cand.nearby_multi_property))
+    || Number(Boolean(b.cand && b.cand.adjacent_nearby_multi_property)) - Number(Boolean(a.cand && a.cand.adjacent_nearby_multi_property))
     || rest(a, b);
 }
 
@@ -376,30 +440,32 @@ function normalBestOf(conflict, rows, service, config) {
     .sort((a, b) => byBarThenSaving(a, b, 'minutesOk', (x, y) => y.gain - x.gain || x.index - y.index));
   const top = sorted[0];
   if (!top) return {};
-  const projectedCand = (r) => (r.pairingOnly || r.cand?.co_visit_same_hour === true
-    ? {
-      ...r.cand,
-      co_visit_pairing_required: true,
-      ...(r.cand?.co_visit_same_hour === true ? { co_visit_same_hour_required: true } : {}),
-      ...(r.pairingOnly ? { co_visit_adjacency_required: true, co_visit_pairing_applied: true } : {}),
-    }
-    : r.cand);
+  const projectedCand = (r) => candWithPairingFlags(r.cand, {
+    needsPartnerCheck: Boolean(r.pairingOnly || r.cand?.co_visit_same_hour === true),
+    needsNearbyPartnerCheck: Boolean(r.nearbyPairingOnly),
+    byCoVisitPairing: r.pairingOnly,
+    byNearbyMultiProperty: r.nearbyPairingOnly,
+  });
   // The road floor the projected move must keep (road-check.js withProjectionChecked).
   return {
     normalBest: projectedCand(top),
     normalBestScore: top.sc,
     normalRankedRows: sorted.map((r) => ({
-      cand: projectedCand(r), sc: r.sc, gain: r.gain, byMinutes: r.minutesOk, byCoVisitPairing: r.pairingOnly, pairingEligible: r.pairingOk,
+      cand: projectedCand(r), sc: r.sc, gain: r.gain, byMinutes: r.minutesOk,
+      byCoVisitPairing: r.pairingOnly, pairingEligible: r.pairingOk,
+      byNearbyMultiProperty: r.nearbyPairingOnly, nearbyPairingEligible: r.nearbyPairingEligible,
     })),
     ...(top.minutesOk ? { normalBestMinutesFloor: minutesRuleFloor(service, config) } : {}),
     ...(top.minutesOk && !(top.gain > 0) ? { normalBestNeedsRoad: true } : {}),
     ...(top.pairingOnly ? { normalBestByCoVisitPairing: true } : {}),
     ...(top.pairingOk ? { normalBestPairingEligible: true } : {}),
+    ...(top.nearbyPairingOnly ? { normalBestByNearbyMultiProperty: true } : {}),
+    ...(top.nearbyPairingEligible ? { normalBestNearbyPairingEligible: true } : {}),
   };
 }
 
 module.exports = {
   isUnplacedDueDate, isDayMove, driveSavingMinutes, moveGain, meetsDriveFloor, withinConflictCeiling, mustMove, rankCandidates,
-  isSundayDate, minutesRuleOk, minutesRuleFloor, ownPreferenceScore, coVisitPairingOk, breaksSameTechCoVisit,
-  MIN_OPTIONAL_ARRIVAL_MARGIN_MINUTES, arrivalMarginTooTight,
+  isSundayDate, minutesRuleOk, minutesRuleFloor, ownPreferenceScore, coVisitPairingOk, nearbyMultiPropertyPairingOk,
+  breaksSameTechCoVisit, breaksNearbyMultiProperty, MIN_OPTIONAL_ARRIVAL_MARGIN_MINUTES, arrivalMarginTooTight,
 };
