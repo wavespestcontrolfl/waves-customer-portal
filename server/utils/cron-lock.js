@@ -687,10 +687,17 @@ async function lockHeldByAnySession(jobName, dbi = db) {
 const DEAD_RUN_ERROR = 'process exited mid-run (advisory lock not held at boot)';
 const DEPLOY_INTERRUPTED_STATUS = 'deploy_interrupted';
 
+function interruptCountFromError(err) {
+  const text = String(err || '');
+  if (!text.startsWith(DEAD_RUN_ERROR)) return 0;
+  const match = /\[interrupts=(\d+)\]\s*$/.exec(text);
+  return match ? Number(match[1]) : 1;
+}
+
 async function settleDeadRunningJobs() {
   let rows;
   try {
-    rows = await db('job_health').where({ last_status: 'running' }).select('job_name', 'last_started_at');
+    rows = await db('job_health').where({ last_status: 'running' }).select('job_name', 'last_started_at', 'last_error');
   } catch (err) {
     logger.warn(`[cron-lock] dead-running settle skipped: job_health unreadable (${err.message})`);
     return [];
@@ -701,6 +708,7 @@ async function settleDeadRunningJobs() {
     if (held !== false) continue;
     try {
       const now = new Date();
+      const nextInterrupts = interruptCountFromError(row.last_error) + 1;
       const n = await db('job_health')
         .where({ job_name: row.job_name, last_status: 'running', last_started_at: row.last_started_at })
         .update({
@@ -710,7 +718,7 @@ async function settleDeadRunningJobs() {
           // run must not read as this run's (codex P1 on #4103).
           last_duration_ms: null,
           updated_at: now,
-          last_error: DEAD_RUN_ERROR,
+          last_error: nextInterrupts > 1 ? `${DEAD_RUN_ERROR} [interrupts=${nextInterrupts}]` : DEAD_RUN_ERROR,
         });
       if (n) settled.push(row.job_name);
     } catch (err) {
@@ -721,4 +729,4 @@ async function settleDeadRunningJobs() {
   return settled;
 }
 
-module.exports = { runExclusive, holdLockSlot, isLocked, lockHeldByAnySession, recordJobStart, recordJobEnd, recordLeaseFreeJobEnd, recordMissedTick, settleDeadRunningJobs, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS, wasLockSkipped, sanitizeJobError, getHeldConnection };
+module.exports = { runExclusive, holdLockSlot, isLocked, lockHeldByAnySession, recordJobStart, recordJobEnd, recordLeaseFreeJobEnd, recordMissedTick, settleDeadRunningJobs, interruptCountFromError, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS, wasLockSkipped, sanitizeJobError, getHeldConnection };

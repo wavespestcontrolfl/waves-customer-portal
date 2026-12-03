@@ -44,7 +44,13 @@ Use for: "did the Monday pricing sweep run?", "are the crons healthy?", "is anyt
 
 function classify(row, now) {
   if (row.last_status === 'failed') return 'failing';
-  if (row.last_status === 'deploy_interrupted') return 'interrupted';
+  if (row.last_status === 'deploy_interrupted') {
+    const startedMs = row.last_started_at ? new Date(row.last_started_at).getTime() : 0;
+    const successMs = row.last_success_at ? new Date(row.last_success_at).getTime() : 0;
+    const freshStart = startedMs > 0 && now - startedMs <= 24 * 60 * 60 * 1000;
+    const freshSuccess = !successMs || now - successMs <= STALE_SUCCESS_DAYS * 24 * 60 * 60 * 1000;
+    return freshStart && freshSuccess ? 'interrupted' : 'stale';
+  }
   if (row.last_status === 'running') {
     const startedMs = row.last_started_at ? new Date(row.last_started_at).getTime() : 0;
     if (now - startedMs > STUCK_RUNNING_MINUTES * 60 * 1000) return 'stuck';

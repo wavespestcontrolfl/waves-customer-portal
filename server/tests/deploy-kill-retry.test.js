@@ -7,15 +7,20 @@ let mockHealthRows = [];
 let mockHealthReadFails = false;
 const mockQueries = [];
 jest.mock('../models/db', () => jest.fn(() => {
-  const q = { where: null, whereIn: null };
+  const q = { where: null, whereLike: null, whereIn: null };
   const b = {
-    where(w) { q.where = w; return b; },
+    where(w, op, val) {
+      if (op === 'like' && typeof val === 'string') q.whereLike = { col: w, prefix: val.replace(/%$/, '') };
+      else q.where = w;
+      return b;
+    },
     whereIn(col, vals) { q.whereIn = { col, vals }; return b; },
     async select() {
       mockQueries.push(q);
       if (mockHealthReadFails) throw new Error('db down');
       return mockHealthRows.filter((r) => {
         if (q.where && r.last_error !== q.where.last_error) return false;
+        if (q.whereLike && !String(r[q.whereLike.col] || '').startsWith(q.whereLike.prefix)) return false;
         if (q.whereIn && !q.whereIn.vals.includes(r[q.whereIn.col])) return false;
         return true;
       });
@@ -29,6 +34,7 @@ let mockBeforeBody = null;
 jest.mock('../utils/cron-lock', () => ({
   DEAD_RUN_ERROR: jest.requireActual('../utils/cron-lock').DEAD_RUN_ERROR,
   DEPLOY_INTERRUPTED_STATUS: jest.requireActual('../utils/cron-lock').DEPLOY_INTERRUPTED_STATUS,
+  interruptCountFromError: jest.requireActual('../utils/cron-lock').interruptCountFromError,
   runExclusive: jest.fn(async (_name, fn) => {
     if (mockBeforeBody) mockBeforeBody();
     return fn();
@@ -76,7 +82,7 @@ describe('retryDeployKilledJobs', () => {
     expect(await retryDeployKilledJobs({ now: NOW })).toEqual(['property-enrich-backfill']);
     expect(run).toHaveBeenCalledTimes(1);
     expect(ranAsTick).toBe(true);
-    expect(mockQueries[0].where).toEqual({ last_error: DEAD_RUN_ERROR });
+    expect(mockQueries[0].whereLike).toEqual({ col: 'last_error', prefix: DEAD_RUN_ERROR });
     expect(mockQueries[0].whereIn).toEqual({ col: 'last_status', vals: ['deploy_interrupted', 'failed'] });
     expect(runExclusive).toHaveBeenCalledWith('deploy-kill-retry:property-enrich-backfill', expect.any(Function), { recordHealth: false });
   });
