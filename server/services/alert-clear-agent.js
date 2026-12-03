@@ -1100,13 +1100,18 @@ function makeBudget(aiToday, now) {
   };
 }
 
-function makeFallbackBudgetHook({ alert, fingerprint, deps, budget, setReservation }) {
+function makeFallbackBudgetHook({ alert, fingerprint, deps, budget, getReservation, setReservation }) {
   return async (route, failures) => {
     if (failures.every((f) => f.reason === 'no_key' || f.reason === 'circuit_open')) return true;
     if (!budget.take()) return false;
+    const prevId = getReservation();
     try {
-      setReservation(await deps.reserve(rowOf(alert, fingerprint, verdict('still_owed', 'ai', 'ai_reserved', 'fallback model read started', { model: route.model }))));
-      return true;
+      const nextId = await deps.reserve(rowOf(alert, fingerprint, verdict('still_owed', 'ai', 'ai_reserved', 'fallback model read started', { model: route.model })));
+      setReservation(nextId);
+      return {
+        ok: true,
+        release: async () => { setReservation(prevId); budget.refund(); await deps.release(nextId).catch(() => {}); },
+      };
     } catch (err) {
       budget.refund();
       logger.warn(`[alert-clear-agent] fallback budget not reserved, skipping fallback: ${err?.code || err?.name || 'error'}`);
@@ -1132,7 +1137,7 @@ async function aiVerdict(alert, timeline, fingerprint, { deps, budget, now }) {
     return null;
   }
   const facts = computeFacts(timeline);
-  const beforeFallback = makeFallbackBudgetHook({ alert, fingerprint, deps, budget, setReservation: (id) => { reservation = id; } });
+  const beforeFallback = makeFallbackBudgetHook({ alert, fingerprint, deps, budget, getReservation: () => reservation, setReservation: (id) => { reservation = id; } });
   let v;
   try {
     v = settleAiReply(await deps.judge(judgeInput(alert, timeline, facts), { beforeFallback }), timeline);

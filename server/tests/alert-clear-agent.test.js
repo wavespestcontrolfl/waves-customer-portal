@@ -427,6 +427,49 @@ describe('daily cap', () => {
       expect(deps2.reserve).toHaveBeenCalledTimes(2);
       expect(mockCreate).toHaveBeenCalledTimes(1);
       expect(saved(deps2).at(-1)).toMatchObject({ source: 'ai', outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
+
+      // OpenAI-only (no ANTHROPIC_API_KEY): malformed OpenAI reply never burns a 2nd reservation slot.
+      jest.clearAllMocks();
+      delete process.env.ANTHROPIC_API_KEY;
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '5';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_3', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      const deps3 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: deps3 });
+      expect(deps3.reserve).toHaveBeenCalledTimes(1);
+      expect(mockCreate).not.toHaveBeenCalled();
+
+      // Slow fallback reservation that exhausts the 45s budget releases the unused 2nd reservation and skips Anthropic.
+      jest.clearAllMocks();
+      process.env.ANTHROPIC_API_KEY = 'test-key';
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '5';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_bad_4', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: 'not json' }),
+      });
+      const baseNow = Date.now();
+      let clock = baseNow;
+      const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      try {
+        const deps4 = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+        let reserveCount = 0;
+        const origReserve = deps4.reserve;
+        deps4.reserve = jest.fn(async (row) => {
+          reserveCount += 1;
+          const id = await origReserve(row);
+          if (reserveCount === 2) clock += 50000; // simulate slow DB insert exhausting 45s shared budget
+          return id;
+        });
+        await agent.runAlertClearAgent({ now: NOW, deps: deps4 });
+        expect(deps4.reserve).toHaveBeenCalledTimes(2);
+        expect(deps4.release).toHaveBeenCalledTimes(1);
+        expect(mockCreate).not.toHaveBeenCalled();
+        expect(saved(deps4)[0]).toMatchObject({ source: 'ai', rule: 'ai_error' });
+      } finally {
+        nowSpy.mockRestore();
+      }
     } finally {
       if (prevOpenAI === undefined) delete process.env.OPENAI_API_KEY;
       else process.env.OPENAI_API_KEY = prevOpenAI;

@@ -6240,19 +6240,10 @@ async function generateDraftOnce(client, system, userContent, route = MODELS.ROU
 }
 
 async function verifyDraftOnce(client, { laneId, realAnswersApplied, factsBlock, inboundMessage, reply, offeredTimes }) {
-  const { dispatchWithFallback } = require('./llm/call');
   const verifier = require('./sms-draft-verifier');
-  const res = await dispatchWithFallback(
+  const res = await require('./llm/call').dispatchWithFallback(
     MODELS.TEXT_POLICIES.smsVerifier,
-    {
-      laneId: laneId || 'sms_verifier', // callers metering own traffic pass their lane; live keeps sms_verifier
-      anthropicClient: client,
-      maxTokens: 4096, // headroom for reasoning/thinking tokens ahead of the verdict JSON
-      jsonMode: false,
-      cacheTtl: 'none',
-      system: verifier.buildVerifierSystemPrompt({ realAnswers: realAnswersApplied }),
-      text: verifier.buildVerifierUserPrompt(factsBlock, inboundMessage, reply, offeredTimes),
-    },
+    { laneId: laneId || 'sms_verifier', anthropicClient: client, maxTokens: 4096, jsonMode: false, cacheTtl: 'none', system: verifier.buildVerifierSystemPrompt({ realAnswers: realAnswersApplied }), text: verifier.buildVerifierUserPrompt(factsBlock, inboundMessage, reply, offeredTimes) },
     { validate: (result) => (verifier.parseVerifierResponse(result.text || '') ? null : 'unparseable') },
   );
   if (!res.ok) throw new Error(res.reason || 'verifier_unavailable');

@@ -215,21 +215,14 @@ function resolveIntentPolicy() {
 }
 
 function validateIntentCandidate(text) {
-  let intent = null;
-  try {
-    intent = parseIntentText(text);
-  } catch (parseErr) {
+  let intent;
+  try { intent = parseIntentText(text); } catch (parseErr) {
     return { valid: false, code: 'invalid_json', errors: [`response was not valid JSON: ${parseErr.message}`] };
   }
   const { valid, errors } = validateIntent(intent);
   if (!valid) return { valid: false, code: 'schema_invalid', errors };
-  const { scopeGuardsEnabled } = require('./scope-guards');
-  if (scopeGuardsEnabled() && intent.decision === 'skip' && !intent.skip_category) {
-    return {
-      valid: false,
-      code: 'schema_invalid',
-      errors: ['skip_category is required whenever decision="skip" — set exactly one of: out_of_scope, not_a_quote, existing_job, ambiguous, needs_human_scoping'],
-    };
+  if (require('./scope-guards').scopeGuardsEnabled() && intent.decision === 'skip' && !intent.skip_category) {
+    return { valid: false, code: 'schema_invalid', errors: ['skip_category is required whenever decision="skip" — set exactly one of: out_of_scope, not_a_quote, existing_job, ambiguous, needs_human_scoping'] };
   }
   return { valid: true, intent };
 }
@@ -239,12 +232,9 @@ async function composeIntent(context, propertyFacts) {
   const userContent = buildUserContent(context, propertyFacts);
   let lastText = '';
   let lastErrors = [];
-
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const attemptText = attempt === 0
-      ? userContent
+    const attemptText = attempt === 0 ? userContent
       : `${userContent}\n\n## PREVIOUS RESPONSE FAILED SCHEMA VALIDATION\nYour previous response:\n${lastText}\n\nValidation errors:\n- ${lastErrors.join('\n- ')}\n\nAllowed service keys: ${ALLOWED_SERVICE_KEYS.join(', ')}.\nRespond again with ONLY the corrected JSON object.`;
-
     let validatedIntent = null;
     let attemptTextSeen = null;
     let attemptErrors = null;
@@ -262,25 +252,14 @@ async function composeIntent(context, propertyFacts) {
         },
       },
     );
-
     if (res.ok && validatedIntent) {
-      logger.info('[estimator-engine] intent composed', {
-        model: res.model,
-        decision: validatedIntent.decision,
-        services: Object.keys(validatedIntent.services || {}),
-        confidence: validatedIntent.confidence,
-        attempt: attempt + 1,
-      });
+      logger.info('[estimator-engine] intent composed', { model: res.model, decision: validatedIntent.decision, services: Object.keys(validatedIntent.services || {}), confidence: validatedIntent.confidence, attempt: attempt + 1 });
       return { intent: validatedIntent, model: res.model };
     }
-
-    if (attemptTextSeen === null) {
-      throw new Error(`intent composer LLM unavailable (${res.reason || 'all_providers_failed'})`);
-    }
+    if (attemptTextSeen === null) throw new Error(`intent composer LLM unavailable (${res.reason || 'all_providers_failed'})`);
     lastText = attemptTextSeen;
     lastErrors = attemptErrors || [res.reason || 'validation_failed'];
   }
-
   return { intent: null, errors: lastErrors };
 }
 

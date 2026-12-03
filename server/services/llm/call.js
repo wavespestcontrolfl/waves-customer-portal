@@ -869,8 +869,7 @@ function settleDeepResponse(resp, { model, maxTokens, jsonMode }) {
     if (typeof metrics.ledgerCallRejected === 'function') metrics.ledgerCallRejected(resp, emptyCode);
     return { ok: false, reason: emptyCode, ...usageField };
   }
-  const served = typeof resp.model === 'string' && resp.model.trim() ? { servedModel: resp.model } : {};
-  return { ok: true, json, text: out, model, usage, response: resp, ...served };
+  return { ok: true, json, text: out, model, usage, response: resp, ...(typeof resp.model === 'string' && resp.model.trim() ? { servedModel: resp.model } : {}) };
 }
 
 async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTokens = 4096, timeoutMs, signal, anthropicClient, laneId, promptVersion, policyLabel, effort, cacheTtl } = {}) {
@@ -889,15 +888,10 @@ async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTok
     return { ok: false, reason };
   }
 }
-
-function dispatchAnthropicRoute(route, args) {
-  return route.deep ? callDeepAnthropic({ ...args, effort: route.effort }) : callAnthropic({ ...args, effort: route.effort });
-}
-
+const dispatchAnthropicRoute = (route, args) => (route.deep ? callDeepAnthropic({ ...args, effort: route.effort }) : callAnthropic({ ...args, effort: route.effort }));
 function notifyIncomplete(onIncomplete, result, route) {
   const partial = incompleteTextOf.get(result);
-  if (!partial || typeof onIncomplete !== 'function') return;
-  try { onIncomplete(partial, route, result.reason); } catch { /* recovery hook */ }
+  if (partial && typeof onIncomplete === 'function') { try { onIncomplete(partial, route, result.reason); } catch { /* recovery hook */ } }
 }
 
 /**
@@ -1058,19 +1052,40 @@ function takeReservedGate(reservationRef, provider) {
   return gate;
 }
 
+async function prepareFallbackAttempt({ beforeFallback, route, routePayload, failures, deadline, legMs, signal }) {
+  if (typeof beforeFallback !== 'function') return { ok: true, legMs, routePayload };
+  const check = PROVIDER_CAN_SERVE[route.provider];
+  if (typeof check === 'function' && !check(routePayload)) return { ok: false, reason: 'no_key' };
+  const verdict = await beforeFallback(route, failures);
+  if (verdict === false) return { ok: false, reason: 'fallback_budget_exhausted' };
+  const release = typeof verdict?.release === 'function' ? verdict.release : null;
+  const remainingMs = deadline - Date.now();
+  if (signal?.aborted || remainingMs <= 0) {
+    if (release) await Promise.resolve(release()).catch(() => {});
+    return { ok: false, reason: signal?.aborted ? 'aborted' : 'timeout_budget_exhausted' };
+  }
+  const nextMs = Math.min(legMs, remainingMs);
+  return { ok: true, legMs: nextMs, routePayload: { ...routePayload, timeoutMs: nextMs } };
+}
+
 // Execute one route inside runFallbackChain with optional hardDeadline and
 // sliding-window circuit breaker (GATE_LLM_CIRCUIT_BREAKER, dark by default).
-async function executeFallbackLeg(route, routePayload, legMs, { hardDeadline, backupProviders, reservationRef, signal }) {
+async function executeFallbackLeg(route, routePayload, legMs, { hardDeadline, backupProviders, reservationRef, signal, beforeFallback, failures, deadline }) {
   const reservedGate = reservationRef ? takeReservedGate(reservationRef, route.provider) : null;
   const gate = reservedGate || circuitBreaker.beforeAttempt(route.provider, { backupProviders });
   if (!gate.allow) {
     if (reservationRef && gate.backupReservation) reservationRef.current = gate.backupReservation;
     return { ok: false, reason: gate.reason || 'circuit_open' };
   }
-  const credential = credentialForPayload(route.provider, routePayload);
+  const prep = await prepareFallbackAttempt({ beforeFallback, route, routePayload, failures, deadline, legMs, signal });
+  if (!prep.ok) {
+    circuitBreaker.afterAttempt(route.provider, { ok: false, reason: prep.reason, aborted: true, disabled: Boolean(gate.disabled), probeId: gate.probeId, generation: gate.generation, legMs: 0, model: route.model, credential: credentialForPayload(route.provider, routePayload) });
+    return { ok: false, reason: prep.reason };
+  }
+  const credential = credentialForPayload(route.provider, prep.routePayload);
   let result;
   try {
-    result = hardDeadline ? await dispatchWithHardDeadline(route, routePayload, legMs) : await dispatch(route, routePayload);
+    result = hardDeadline ? await dispatchWithHardDeadline(route, prep.routePayload, prep.legMs) : await dispatch(route, prep.routePayload);
   } catch (err) {
     logger.error(`[llm] ${route.provider} dispatch threw: ${err.message}`);
     result = { ok: false, reason: 'error' };
@@ -1082,21 +1097,19 @@ async function executeFallbackLeg(route, routePayload, legMs, { hardDeadline, ba
     disabled: Boolean(gate.disabled),
     probeId: gate.probeId,
     generation: gate.generation,
-    legMs,
+    legMs: prep.legMs,
     model: route.model,
     credential,
   });
   return result;
 }
 
-async function checkLegGate({ signal, deadline, index, route, failures, beforeFallback }) {
+function checkLegDeadline(signal, deadline, route) {
   if (signal?.aborted) return { stop: true, failure: null };
   const remainingMs = deadline - Date.now();
-  if (remainingMs <= 0) return { stop: true, failure: legFailure(route, 'timeout_budget_exhausted') };
-  if (index > 0 && typeof beforeFallback === 'function' && (await beforeFallback(route, failures)) === false) {
-    return { stop: true, failure: legFailure(route, 'fallback_budget_exhausted') };
-  }
-  return { stop: false, remainingMs };
+  return remainingMs <= 0
+    ? { stop: true, failure: legFailure(route, 'timeout_budget_exhausted') }
+    : { stop: false, remainingMs };
 }
 
 async function runFallbackChain(policy, payload, { validate, onIncomplete, beforeFallback, reserveFallbackBudget = false, maxAttemptMs, hardDeadline = false } = {}) {
@@ -1131,7 +1144,7 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, befor
   try {
     for (let index = 0; index < routes.length; index += 1) {
       const route = routes[index];
-      const gate = await checkLegGate({ signal: payload.signal, deadline, index, route, failures, beforeFallback });
+      const gate = checkLegDeadline(payload.signal, deadline, route);
       if (gate.stop) {
         if (gate.failure) failures.push(gate.failure);
         break;
@@ -1149,6 +1162,9 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, befor
         backupProviders,
         reservationRef,
         signal: payload.signal,
+        beforeFallback: index > 0 ? beforeFallback : null,
+        failures,
+        deadline,
       });
 
       if (!result.ok) {
