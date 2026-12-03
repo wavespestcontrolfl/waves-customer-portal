@@ -123,6 +123,8 @@ describe("buildMosquitoGenerateOptions & hydratedRecurringMosquitoAddonFields", 
       },
     });
     expect(hydrated).toEqual({
+      mosquitoStationCount: "0",
+      mosquitoDunkCount: "0",
       _legacyRecurringMosquitoStationCount: 2,
       _legacyRecurringMosquitoDunkCount: 4,
     });
@@ -134,6 +136,15 @@ describe("buildMosquitoGenerateOptions & hydratedRecurringMosquitoAddonFields", 
     expect(opts.mosquitoDunkCount).toBe(4);
     expect(opts.oneTimeMosquitoStationCount).toBe(0);
     expect(opts.oneTimeMosquitoDunkCount).toBe(0);
+
+    // Adding one-time mosquito during revision of a legacy recurring-only quote starts one-time counts at 0.
+    const withOneTimeAdded = buildMosquitoGenerateOptions({
+      ...baseSeasonalForm({ svcMosquito: true, svcOnetimeMosquito: true }),
+      ...hydrated,
+    }, true);
+    expect(withOneTimeAdded.mosquitoStationCount).toBe(2);
+    expect(withOneTimeAdded.oneTimeMosquitoStationCount).toBe(0);
+    expect(withOneTimeAdded.oneTimeMosquitoDunkCount).toBe(0);
 
     // A new quote (not revising) never forwards stale hidden legacy counts.
     const freshQuote = buildMosquitoGenerateOptions({

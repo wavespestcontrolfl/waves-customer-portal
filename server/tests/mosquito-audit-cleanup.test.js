@@ -262,6 +262,51 @@ describe('mosquito & misting audit cleanup', () => {
     expect(result.breakdown).toHaveLength(2);
   });
 
+  test('calcProductsCost does not let a 0.001 gal movement match a separate 0.3 fl oz application', async () => {
+    const movements = [
+      {
+        product_id: 505,
+        service_product_id: null,
+        quantity: 0.001,
+        unit: 'gal',
+        unit_cost: 128,
+        cost_used: 0.13,
+        stock_after: 5,
+        product_name: 'Tiny Gal Concentrate',
+      },
+    ];
+    const history = [
+      { product_id: 505, service_product_id: 30, quantity_applied: 0.3, quantity_unit: 'fl_oz' },
+    ];
+    const catalog = {
+      505: { id: 505, name: 'Tiny Gal Concentrate', inventory_unit: 'fl_oz', cost_per_unit: 1.0 },
+    };
+
+    const db = (table) => {
+      let whereObj = null;
+      const chain = {
+        leftJoin() { return chain; },
+        where(obj) { whereObj = obj; return chain; },
+        whereNull() { return chain; },
+        select() {
+          if (table.startsWith('product_inventory_movements')) return Promise.resolve(movements);
+          if (table === 'property_application_history') return Promise.resolve(history);
+          return Promise.resolve([]);
+        },
+        async first() {
+          if (table === 'products_catalog' && whereObj?.id) return catalog[whereObj.id] || null;
+          return null;
+        },
+      };
+      return chain;
+    };
+
+    const result = await calcProductsCost(db, 1003);
+    // 0.001 gal ($0.13) does not match 0.3 fl oz (0.002344 gal, $0.30 fallback) -> $0.43.
+    expect(result.productsCost).toBe(0.43);
+    expect(result.breakdown).toHaveLength(2);
+  });
+
   test('public pricing ranges hides losing recurring station/dunk add-ons while keeping one-time add-ons', () => {
     const payload = computePublicPricingRanges({ refresh: true });
     const recurring = payload.services.find((s) => s.key === 'mosquito_program');

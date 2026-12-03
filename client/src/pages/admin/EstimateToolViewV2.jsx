@@ -2100,14 +2100,28 @@ function savedQuoteIncludedRecurringMosquito(d) {
   return Boolean(d && d.inputs && d.inputs.svcMosquito);
 }
 
+function savedQuoteIncludedOneTimeMosquito(d) {
+  const selected = d && d.engineRequest && d.engineRequest.selectedServices;
+  if (Array.isArray(selected)) return selected.includes("OT_MOSQUITO");
+  return Boolean(d && d.inputs && d.inputs.svcOnetimeMosquito);
+}
+
 function hydratedRecurringMosquitoAddonFields(d) {
+  const clearOneTime = !savedQuoteIncludedOneTimeMosquito(d)
+    ? { mosquitoStationCount: "0", mosquitoDunkCount: "0" }
+    : {};
   if (!savedQuoteIncludedRecurringMosquito(d)) {
-    return { _legacyRecurringMosquitoStationCount: 0, _legacyRecurringMosquitoDunkCount: 0 };
+    return {
+      ...clearOneTime,
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
+    };
   }
   const opts = (d && d.engineRequest && d.engineRequest.options) || {};
   const mqAddOns = (d && d.result && d.result.results && d.result.results.mqMeta && d.result.results.mqMeta.addOns) || {};
   const inputs = (d && d.inputs) || {};
   return {
+    ...clearOneTime,
     _legacyRecurringMosquitoStationCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoStationCount", "stations"),
     _legacyRecurringMosquitoDunkCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoDunkCount", "dunks"),
   };

@@ -891,7 +891,12 @@ async function calcMovementProductsCost(db, serviceRecordId) {
   return { total, breakdown, costedMovements };
 }
 
-function quantitiesMatchInEquivalentUnits(movement, row) {
+function storedTenThousandths(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(n * 10000) : null;
+}
+
+function quantitiesMatchAtMovementPrecision(movement, row) {
   const rowQty = Number(row.quantity_applied);
   const movQty = movement.qty;
   if (!Number.isFinite(rowQty) || !Number.isFinite(movQty) || rowQty <= 0 || movQty <= 0) return false;
@@ -905,8 +910,19 @@ function quantitiesMatchInEquivalentUnits(movement, row) {
   if (!rowUnit || !movUnit) return false;
   const converted = convertInventoryQuantity(rowQty, rowUnit, movUnit);
   if (converted == null || !Number.isFinite(converted)) return false;
-  const tolerance = Math.max(0.002, Math.abs(movQty) * 0.005);
-  return Math.abs(converted - movQty) <= tolerance;
+  return storedTenThousandths(converted) === storedTenThousandths(movQty);
+}
+
+function quantitiesMatchAtLedgerPrecision(movement, row) {
+  const rowQty = Number(row.quantity_applied);
+  const movQty = movement.qty;
+  if (!Number.isFinite(rowQty) || !Number.isFinite(movQty) || rowQty <= 0 || movQty <= 0) return false;
+  const rowUnit = baseQuantityUnit(row.quantity_unit) || '';
+  const movUnit = movement.baseUnit || '';
+  if (!rowUnit || !movUnit || rowUnit === movUnit) return false;
+  const converted = convertInventoryQuantity(movQty, movUnit, rowUnit);
+  if (converted == null || !Number.isFinite(converted)) return false;
+  return storedThousandths(converted) === storedThousandths(rowQty);
 }
 
 function hasMissingQuantityEvidence(movement, row) {
@@ -944,7 +960,14 @@ function unmatchedLedgerRows(rows, flagged, costedMovements) {
     if (matched[idx]) return;
     claim(idx, (m) => m.productId === r.product_id
       && (m.serviceProductId == null || r.service_product_id == null)
-      && quantitiesMatchInEquivalentUnits(m, r));
+      && quantitiesMatchAtMovementPrecision(m, r));
+  });
+
+  candidates.forEach((r, idx) => {
+    if (matched[idx]) return;
+    claim(idx, (m) => m.productId === r.product_id
+      && (m.serviceProductId == null || r.service_product_id == null)
+      && quantitiesMatchAtLedgerPrecision(m, r));
   });
 
   // Only fall back to unit-less product matching when quantity evidence is missing
