@@ -128,9 +128,16 @@ function applyOffRoadWaterCalibration(routes, onRoads, enabled, routeOptimizer) 
   }
 }
 
+function attachOffRoadWaterCalibration(context, enabled, routeOptimizer) {
+  if (enabled === true && context && !context.travel) {
+    context.travel = createWaterCalibratedEstimateTravel(routeOptimizer);
+  }
+}
+
 module.exports = {
   coastalZone,
   waterCrossingExtraMinutes,
   createWaterCalibratedEstimateTravel,
   applyOffRoadWaterCalibration,
+  attachOffRoadWaterCalibration,
 };

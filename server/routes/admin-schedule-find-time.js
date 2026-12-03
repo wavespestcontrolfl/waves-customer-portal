@@ -537,7 +537,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
       ? await scorePickedHour({
         rawSlots, from: plan.verdictDate, today, sameDayFloorMin, useArrivalWindows, pickedStart, pickedEnd, spanMin,
         serviceId, technicianId: technicianId || undefined, excludeServiceIds, excluded, changes: hintChanges,
-        withReason: plan.summary, moveAlone, paidRoads,
+        withReason: plan.summary, moveAlone, paidRoads, waterCrossingCalibration: plan.summary,
         ...(pickerBudget ? { roadSpender: req.technicianId, pickerBudget } : {}),
       })
       : undefined;

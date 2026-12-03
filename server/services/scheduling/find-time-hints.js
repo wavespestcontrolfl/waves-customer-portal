@@ -244,7 +244,7 @@ function pickedUnscorable({ from, today, sameDayFloorMin, pickedMin, pickedEndMi
 // derives the work span from THAT window, not the stored one (r7 P2).
 async function pickedByArrivalChecker({
   pickedWindow, spanMin, from, serviceId, technicianId, excludeServiceIds, changes, withReason, moveAlone,
-  paidRoads = true, roadSpender = null, pickerBudget = null,
+  paidRoads = true, roadSpender = null, pickerBudget = null, waterCrossingCalibration = false,
 }) {
   // Summary mode names WHY there is no verdict, so the strip can say
   // "can't check this day" instead of going silent; the three-line hint
@@ -263,6 +263,7 @@ async function pickedByArrivalChecker({
       // Staff only: a technician's own picker spends no Google (Codex #6881),
       // counted against the staff user who asked (picker-road-spend.js).
       roads: paidRoads === true, roadSpender, pickerBudget,
+      waterCrossingCalibration,
       // The list offers hours on an already-late day, so the pick is judged the same way.
       lateDays: true,
     });
@@ -342,7 +343,7 @@ async function pickedByGap({ rawSlots, pickedWindow, pickedMin, pickedEndMin, sp
 async function scorePickedHour({
   rawSlots, from, today, sameDayFloorMin, useArrivalWindows, pickedStart, pickedEnd, spanMin,
   serviceId, technicianId, excludeServiceIds, excluded, changes, withReason = false, moveAlone = false, paidRoads = true,
-  roadSpender = null, pickerBudget = null,
+  roadSpender = null, pickerBudget = null, waterCrossingCalibration = false,
 }) {
   const pickedMin = toMin(pickedStart);
   // `withReason` (summary mode): an hour no verdict can cover still gets a
@@ -354,7 +355,7 @@ async function scorePickedHour({
   const pickedWindow = { start: pickedStart, end: toHHMM(pickedEndMin) };
   return useArrivalWindows
     ? pickedByArrivalChecker({
-      pickedWindow, spanMin, from, serviceId, technicianId, excludeServiceIds, changes, withReason, moveAlone, paidRoads, roadSpender, pickerBudget,
+      pickedWindow, spanMin, from, serviceId, technicianId, excludeServiceIds, changes, withReason, moveAlone, paidRoads, roadSpender, pickerBudget, waterCrossingCalibration,
     })
     : pickedByGap({ rawSlots, pickedWindow, pickedMin, pickedEndMin, spanMin, from, excluded, withReason, technicianId });
 }

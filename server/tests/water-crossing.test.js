@@ -4,6 +4,7 @@ const {
   coastalZone,
   waterCrossingExtraMinutes,
   createWaterCalibratedEstimateTravel,
+  attachOffRoadWaterCalibration,
 } = require('../services/scheduling/water-crossing');
 
 const ANNA_MARIA_NORTH = { lat: 27.530, lng: -82.733 };
@@ -56,5 +57,18 @@ describe('water-crossing geographic calibration (first-party, $0)', () => {
 
     const missing = travel.lookup({ from: null, to: ANNA_MARIA_NORTH });
     expect(missing).toEqual({ minutes: 0, source: 'estimate', reason: 'missing_coords' });
+  });
+
+  test('attachOffRoadWaterCalibration attaches only when enabled and no Google travel is present', () => {
+    const offRoadCtx = { travel: null };
+    attachOffRoadWaterCalibration(offRoadCtx, false);
+    expect(offRoadCtx.travel).toBeNull();
+    attachOffRoadWaterCalibration(offRoadCtx, true);
+    expect(typeof offRoadCtx.travel?.lookup).toBe('function');
+
+    const googleTravel = { lookup: jest.fn() };
+    const roadCtx = { travel: googleTravel };
+    attachOffRoadWaterCalibration(roadCtx, true);
+    expect(roadCtx.travel).toBe(googleTravel);
   });
 });
