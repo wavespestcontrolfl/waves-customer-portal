@@ -3571,7 +3571,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,

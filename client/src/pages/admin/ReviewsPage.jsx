@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
   Award,
   Building2,
@@ -2147,10 +2148,11 @@ function matchesReviewFilters(
     return false;
   if (filterResponded === "removed" && !r.missingSince) return false;
   if (trimmedSearch) {
-    const matches =
-      (r.reviewerName || "").toLowerCase().includes(trimmedSearch) ||
-      (r.reviewText || "").toLowerCase().includes(trimmedSearch) ||
-      (r.matchedCustomer?.name || "").toLowerCase().includes(trimmedSearch);
+    const cleaned = cleanSearchInput(trimmedSearch).toLowerCase();
+    const fields = [r.reviewerName, r.reviewText, r.matchedCustomer?.name];
+    const matches = tokenizeSearch(cleaned).length
+      ? matchesRecordQuery(fields, cleaned)
+      : fields.some((value) => String(value || "").toLowerCase().includes(cleaned));
     if (!matches) return false;
   }
   return true;

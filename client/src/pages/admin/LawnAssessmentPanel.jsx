@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { cleanSearchInput, matchesRecordQuery } from "@search-query";
 import { ArrowLeft, Leaf } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
@@ -170,12 +171,15 @@ export default function LawnAssessmentPanel({ embedded = false }) {
 
   // Server-side search when local results are empty
   useEffect(() => {
-    if (!search.trim() || search.trim().length < 2) return;
+    const cleaned = cleanSearchInput(search);
+    if (cleaned.length < 2) return undefined;
+    let cancelled = false;
     const t = setTimeout(() => {
       adminFetch(
-        `/admin/lawn-assessment/customers?q=${encodeURIComponent(search.trim())}`,
+        `/admin/lawn-assessment/customers?q=${encodeURIComponent(cleaned)}`,
       )
         .then((d) => {
+          if (cancelled) return;
           const serverResults = d.customers || [];
           setCustomers((prev) => {
             const ids = new Set(prev.map((c) => c.id));
@@ -184,18 +188,17 @@ export default function LawnAssessmentPanel({ embedded = false }) {
         })
         .catch(() => {});
     }, 300);
-    return () => clearTimeout(t);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [search]);
 
-  const filteredCustomers = customers.filter((c) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      `${c.firstName} ${c.lastName}`.toLowerCase().includes(q) ||
-      (c.phone || "").includes(q) ||
-      (c.address || "").toLowerCase().includes(q)
-    );
-  });
+  const filteredCustomers = customers.filter((c) => matchesRecordQuery(
+    [c.firstName, c.lastName, c.address, c.email],
+    search,
+    { phones: [c.phone] },
+  ));
 
   const handlePhotoCapture = (e) => {
     const files = Array.from(e.target.files);

@@ -1495,6 +1495,66 @@ function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
   };
 }
 
+function resolvePestGateFlags(input = {}) {
+  const fg = require('../../config/feature-gates');
+  const liveLarge = Boolean(fg.pestLargeHomeBracketsLive?.());
+  const livePerk = Boolean(fg.oneTimePestMemberPerkUnclampLive?.());
+  const added = new Set(Array.isArray(input.addedServiceKeys) ? input.addedServiceKeys : []);
+  const sharedLarge = typeof input.pestLargeHomeBracketsReplay === 'boolean'
+    ? input.pestLargeHomeBracketsReplay
+    : liveLarge;
+  return {
+    usePestLargeHomeBracketsForPlan: added.has('pest_control')
+      ? liveLarge
+      : (typeof input.pestPlanLargeHomeBracketsReplay === 'boolean'
+        ? input.pestPlanLargeHomeBracketsReplay
+        : sharedLarge),
+    usePestLargeHomeBracketsForOneTime: added.has('one_time_pest')
+      ? liveLarge
+      : (typeof input.oneTimePestLargeHomeBracketsReplay === 'boolean'
+        ? input.oneTimePestLargeHomeBracketsReplay
+        : sharedLarge),
+    unclampOneTimePestMemberPerk: added.has('one_time_pest')
+      ? livePerk
+      : (typeof input.oneTimePestMemberPerkUnclampedReplay === 'boolean'
+        ? input.oneTimePestMemberPerkUnclampedReplay
+        : livePerk),
+  };
+}
+
+function oneTimePestRecurringAnchor({
+  services,
+  planPestLine,
+  property,
+  input,
+  modifiers,
+  usePestLargeHomeBracketsForPlan,
+  usePestLargeHomeBracketsForOneTime,
+  pestProgramFloorArmed,
+  pestProgramFloorPerVisitResolved,
+}) {
+  if (!services.pest) return null;
+  const legacyBuf = legacyOneTimePestBuffer(input, 'one_time_pest');
+  const anchorFromLine = (line) => (line?.oneTimeAnchorPerApp ?? (legacyBuf
+    ? line?.basePrice
+    : ageFreeQuarterly(line, pestProgramFloorPerVisitResolved)));
+  if (usePestLargeHomeBracketsForOneTime === usePestLargeHomeBracketsForPlan) {
+    return anchorFromLine(planPestLine);
+  }
+  const anchorLine = pricePestControl(pestPropertyWithPhotoFacts(property, input.pestPhotoFacts), {
+    frequency: 'quarterly',
+    pricingVersion: services.pest.version || undefined,
+    roachType: services.pest.roachType || 'none',
+    modifiers,
+    legacyOneTimePestBuffer: legacyBuf,
+    legacyPestAboveTable: legacyPestAboveTable(input),
+    pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
+    pestProgramFloorArmed,
+    pestProgramFloorPerVisit: pestProgramFloorPerVisitResolved,
+  });
+  return anchorFromLine(anchorLine);
+}
+
 const COMMERCIAL_MANUAL_RECURRING_SPECS = Object.freeze({
   commercial_pest: {
     name: 'Commercial Pest Control',
@@ -1918,6 +1978,11 @@ function generateEstimate(input) {
       pricingMetadata.skippedReason = skipped.skippedReason;
     }
   };
+  const {
+    usePestLargeHomeBracketsForPlan,
+    usePestLargeHomeBracketsForOneTime,
+    unclampOneTimePestMemberPerk,
+  } = resolvePestGateFlags(input);
   let recurringPestRoachType = 'none';
   if (profileIsCommercial) property.isCommercial = true;
   else if (hasExplicitCommercialFlag) property.isCommercial = inputIsCommercial;
@@ -2048,6 +2113,7 @@ function generateEstimate(input) {
         // A quote priced before the one-time pest rule keeps the home-age step it was sold with.
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'pest_control'),
         legacyPestAboveTable: legacyPestAboveTable(input),
+        pestLargeHomeBrackets: usePestLargeHomeBracketsForPlan,
         pestProgramFloorArmed,
         pestProgramFloorPerVisit: pestProgramFloorPerVisitResolved,
       });
@@ -2572,7 +2638,10 @@ function generateEstimate(input) {
   // recurringCustomer:false (e.g. a one-time-only estimate for an existing
   // member still earns the recurring-customer one-time perk). With no prior
   // services, the explicit flag / auto-derivation behave exactly as before.
-  const isRecurringCustomer = priorQualifyingServices.length > 0
+  const isExistingRecurringMember = priorQualifyingServices.length > 0
+    || input.recurringCustomer === true
+    || input.isRecurringCustomer === true;
+  const isRecurringCustomer = isExistingRecurringMember
     ? true
     : input.recurringCustomer !== undefined
       ? !!input.recurringCustomer
@@ -2604,22 +2673,31 @@ function generateEstimate(input) {
         urgency: services.oneTimePest.urgency || 'NONE',
         afterHours: services.oneTimePest.afterHours || false,
         isRecurringCustomer,
+        isExistingRecurringMember,
         // Anchor on the QUARTERLY rate (basePrice), never the selected-frequency
         // perApp — a monthly/bimonthly perApp is discounted and would understate
         // the one-time price.
         // A one-time visit added to a plan saved before the rule anchors on the plan's age-free quarterly (the age step skipped for the
         // anchor only; the retained plan keeps its aged price). A legacy visit, and the gate's saved anchor, are the existing path.
-        recurringPestPerApp: services.pest
-          ? (planPestLine?.oneTimeAnchorPerApp ?? (legacyOneTimePestBuffer(input, 'one_time_pest')
-            ? planPestLine?.basePrice
-            : ageFreeQuarterly(planPestLine, pestProgramFloorPerVisitResolved)))
-          : null,
+        recurringPestPerApp: oneTimePestRecurringAnchor({
+          services,
+          planPestLine,
+          property,
+          input,
+          modifiers,
+          usePestLargeHomeBracketsForPlan,
+          usePestLargeHomeBracketsForOneTime,
+          pestProgramFloorArmed,
+          pestProgramFloorPerVisitResolved,
+        }),
         roachType: services.oneTimePest.roachType || 'none',
         // A quote priced before the rule keeps the 2.2 multiple (the existing path, unchanged). A bedroom-band plan's one-time visit
         // is never on the new rule: it keeps the existing band-anchored path whatever the stamp says (new rule = footprint-priced only).
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'one_time_pest') || planPestLine?.pricingBasis === 'caller_stated_bedroom_count',
         // Only read when the visit prices its own quarterly baseline (no plan on the quote); with a plan it anchors on the plan line.
         legacyPestAboveTable: legacyPestAboveTable(input),
+        pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
+        oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk,
       });
       lineItems.push(result);
     }
