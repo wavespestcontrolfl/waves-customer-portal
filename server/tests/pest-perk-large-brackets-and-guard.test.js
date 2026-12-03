@@ -513,7 +513,7 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     // after both gates flip ON (does not reprice to $324).
     const storedV2Urgent = {
       inputs: { homeSqFt: 4000, stories: 1, lotSqFt: 10000 },
-      engineRequest: { selectedServices: ['OT_PEST'], options: { urgency: 'SOON', afterHours: true } },
+      engineRequest: { selectedServices: ['OT_PEST'], options: { urgency: 'SOON', afterHours: true, roachType: 'REGULAR' } },
       result: { oneTime: { items: [{ service: 'one_time_pest', price: 310, pestLargeHomeBrackets: false, oneTimePestMemberPerkUnclamped: false }] } },
     };
     const v2UrgentRev = {

@@ -909,7 +909,7 @@ function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData
   const reqOpts = storedEstimateData?.engineRequest?.options;
   const priorRaw = storedInputs.services?.oneTimePest
     || (reqOpts && typeof reqOpts === 'object'
-      ? { urgency: reqOpts.urgency, afterHours: reqOpts.afterHours, roachType: reqOpts.roachType }
+      ? { urgency: reqOpts.urgency, afterHours: reqOpts.afterHours }
       : null)
     || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'one_time_pest')
     || {};
