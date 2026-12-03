@@ -28,7 +28,7 @@
  *               needs-a-person notice when no slot fits.
  *   mowing_day  only when
  *               neither of the above applies: a unit with a Lawn Care Service
- *               visit sits on the customer's mowing day or a day next to it
+ *               visit sits on the customer's mowing day or the day before it
  *               (mowing-days.js; the row read here, so the apply-time and
  *               run-end re-reads see what is saved now). It raises no
  *               needs-a-person notice (index.js standingConflict).

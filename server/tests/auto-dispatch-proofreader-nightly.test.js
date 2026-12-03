@@ -52,7 +52,7 @@ const conn = () => (table) => {
 const proofreaderOf = (answer, record = RECORD) => ({
   buildCustomerRecord: jest.fn(async () => record),
   moveFacts,
-  proofreadMove: jest.fn(async () => ({ model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v1', ...answer })),
+  proofreadMove: jest.fn(async () => ({ model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v2', ...answer })),
 });
 const runOf = (overrides = {}) => ({ config: { proofreaderMaxCalls: 60 }, proofreader: nightly.newRunState(), ...overrides });
 const check = (run, proofreader) => nightly.checkMove({ service: SERVICE, best: BEST, run }, { conn: conn(), proofreader });
@@ -125,7 +125,7 @@ describe('checkMove', () => {
     const run = runOf();
     const got = await check(run, proofreaderOf({ verdict: 'allow', why: 'nothing_breaks', reason: 'Nothing limits the day.' }));
     expect(got).toEqual({
-      allowed: true, recordPrint: expect.any(String), audit: { verdict: 'allow', why: 'nothing_breaks', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v1' },
+      allowed: true, recordPrint: expect.any(String), audit: { verdict: 'allow', why: 'nothing_breaks', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v2' },
     });
     expect(run.proofreader).toMatchObject({ calls: 1, allowed: 1, held: 0, unsure: 0 });
   });
@@ -138,7 +138,7 @@ describe('checkMove', () => {
     expect(got).toEqual({
       allowed: true,
       recordPrint: expect.any(String),
-      audit: { verdict: 'allow', why: 'empty_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v1' },
+      audit: { verdict: 'allow', why: 'empty_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v2' },
     });
     expect(proofreader.proofreadMove).not.toHaveBeenCalled();
     // No model call spent and NOT counted as `answered` (so an API outage on other moves still alerts).
@@ -170,7 +170,7 @@ describe('checkMove', () => {
     expect(got).toEqual({
       allowed: true,
       recordPrint: expect.any(String),
-      audit: { verdict: 'allow', why: 'system_only_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v1' },
+      audit: { verdict: 'allow', why: 'system_only_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v2' },
     });
     expect(pr.proofreadMove).not.toHaveBeenCalled();
     expect(run.proofreader).toMatchObject({ calls: 0, allowed: 1, answered: 0, broke: 0 });
@@ -557,7 +557,7 @@ describe('checkMove', () => {
       const got = await check(run, proofreaderOf({ verdict: 'unknown', why: 'record_incomplete' }, unreadRecord(unread)));
       expect(got).toMatchObject({ allowed: false, reason_code: 'PROOFREADER_UNSURE', broke: false });
       expect(got.audit).toEqual({
-        verdict: 'unknown', why: 'record_incomplete', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v1',
+        verdict: 'unknown', why: 'record_incomplete', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v2',
         // The print of the question (kept for the next run): a hash, never a word of the record.
         question: expect.stringMatching(/^[0-9a-f]{64}$/),
         unread: [

@@ -1,5 +1,5 @@
-// The mowing-day rule (owner 2026-11-02, always on since its gate's removal 2026-11-23): Lawn Care Service visits
-// stay off the customer's mowing day and one day on each side. The scope
+// The mowing-day rule (owner 2026-12-03, always on since its gate's removal 2026-11-23): Lawn Care Service visits
+// stay off the customer's mowing day and the day before it (the day after mowing is fine). The scope
 // predicate, the blocked weekdays, the HARD slot filter (candidate-slots.js and
 // the schedule gap tool), the 'mowing_day' conflict and its precedence, no
 // needs-a-person notice for it, and the audit block. No database.
@@ -55,7 +55,8 @@ beforeEach(() => {
 });
 
 const LAWN = 'Monthly Lawn Care Service';
-// 2026-08-04 is a Tuesday. Mowing on Monday blocks Sunday, Monday and Tuesday.
+// 2026-08-03 is Monday, 2026-08-04 is Tuesday. Mowing on Tuesday blocks Monday and Tuesday (Wednesday is fine).
+const MON = '2026-08-03';
 const TUE = '2026-08-04';
 const WED = '2026-08-05';
 const THU = '2026-08-06';
@@ -74,7 +75,7 @@ function tableDb(tables = {}) {
   });
 }
 
-const prefsFor = (row = { mowing_days: ['Mon'] }, serviceType = LAWN) => mowingDays.withMowingRule(normalizePreferences(row, serviceType), row);
+const prefsFor = (row = { mowing_days: ['Tue'] }, serviceType = LAWN) => mowingDays.withMowingRule(normalizePreferences(row, serviceType), row);
 
 describe('scope and blocked weekdays', () => {
   test('Lawn Care Service plans are in; tree & shrub, aeration, dethatching, pest and palm are out', () => {
@@ -86,29 +87,32 @@ describe('scope and blocked weekdays', () => {
     }
   });
 
-  test('each mowing day and the day on each side, wrapping the week', () => {
-    expect(mowingDays.blockedWeekdays(['Mon'])).toEqual([0, 1, 2]);
-    expect(mowingDays.blockedWeekdays(['Sat'])).toEqual([0, 5, 6]);
-    expect(mowingDays.blockedWeekdays(['Sun'])).toEqual([0, 1, 6]);
-    expect(mowingDays.blockedWeekdays(['Mon', 'Thu'])).toEqual([0, 1, 2, 3, 4, 5]);
+  test('each mowing day and the day before it, wrapping the week (day after is fine)', () => {
+    expect(mowingDays.blockedWeekdays(['Mon'])).toEqual([0, 1]);
+    expect(mowingDays.blockedWeekdays(['Tue'])).toEqual([1, 2]);
+    expect(mowingDays.blockedWeekdays(['Sat'])).toEqual([5, 6]);
+    expect(mowingDays.blockedWeekdays(['Sun'])).toEqual([0, 6]);
+    expect(mowingDays.blockedWeekdays(['Mon', 'Thu'])).toEqual([0, 1, 3, 4]);
+    // Sun + Tue mowing: Sat/Sun/Mon/Tue blocked; Wed (day after Tue) is open.
+    expect(mowingDays.blockedWeekdays(['Sun', 'Tue'])).toEqual([0, 1, 2, 6]);
   });
 
   test('the customer\'s preferred day is never blocked', () => {
-    expect(mowingDays.blockedWeekdays(['Mon'], [2])).toEqual([0, 1]);
-    const prefs = prefsFor({ preferred_day: 'tuesday', mowing_days: ['Mon'] });
-    expect(prefs.preferred_day_indexes).toEqual([2]);
-    expect(prefs.mowing.blocked_weekdays).toEqual([0, 1]);
+    expect(mowingDays.blockedWeekdays(['Tue'], [1])).toEqual([2]);
+    const prefs = prefsFor({ preferred_day: 'monday', mowing_days: ['Tue'] });
+    expect(prefs.preferred_day_indexes).toEqual([1]);
+    expect(prefs.mowing.blocked_weekdays).toEqual([2]);
   });
 
   test('a legacy JSON string reads like the array; empty or invalid blocks nothing', () => {
-    expect(mowingDays.blockedWeekdays('["Wed"]')).toEqual([2, 3, 4]);
+    expect(mowingDays.blockedWeekdays('["Wed"]')).toEqual([2, 3]);
     for (const bad of [null, undefined, '', 'not json', '{"a":1}', [], ['Xyz'], 42]) {
       expect(mowingDays.blockedWeekdays(bad)).toEqual([]);
     }
   });
 
   test('the prefs carry the rule as `mowing`', () => {
-    expect(prefsFor().mowing).toEqual({ days: ['Mon'], blocked_weekdays: [0, 1, 2] });
+    expect(prefsFor().mowing).toEqual({ days: ['Tue'], blocked_weekdays: [1, 2] });
   });
 
   test('a unit is in scope when any member is a Lawn Care Service visit', () => {
@@ -134,7 +138,7 @@ describe('preferences read', () => {
     const prefs = await getCustomerSchedulingPreferences('c1', LAWN, conn);
     expect(conn).toHaveBeenCalledTimes(1);
     expect(first.mock.calls[0]).toContain('mowing_days');
-    expect(prefs.mowing).toEqual({ days: ['Mon'], blocked_weekdays: [0, 1, 2] });
+    expect(prefs.mowing).toEqual({ days: ['Mon'], blocked_weekdays: [0, 1] });
   });
 });
 
@@ -159,22 +163,27 @@ const ctx = (extra = {}) => ({
 describe('HARD filter (candidate-slots.js)', () => {
   const SLOTS = [slot(TUE, '10:00'), slot(WED), slot(THU)];
 
-  test('a slot on a blocked weekday is dropped and counted as mowing_day', async () => {
+  test('a slot on a blocked weekday is dropped and counted as mowing_day; the day after mowing is allowed', async () => {
     findAvailableSlots.mockResolvedValue({ slots: SLOTS });
     const out = await findValidCandidateSlots(SERVICE, prefsFor(), ctx());
     expect(out.candidates.map((c) => c.date)).toEqual([WED, THU]);
     expect(out.drops.mowing_day).toBe(1);
-    expect(out.mowing).toMatchObject({ blocked_weekdays: [0, 1, 2] });
+    expect(out.mowing).toMatchObject({ blocked_weekdays: [1, 2] });
+    // Day before mowing (Monday when mowing is Tuesday) is also dropped; day after Monday mowing (Tuesday) is allowed.
+    findAvailableSlots.mockResolvedValue({ slots: [slot(MON, '10:00'), slot(TUE, '10:00'), slot(WED)] });
+    const afterMon = await findValidCandidateSlots(SERVICE, prefsFor({ mowing_days: ['Mon'] }), ctx());
+    expect(afterMon.candidates.map((c) => c.date)).toEqual([TUE, WED]);
+    expect(afterMon.drops.mowing_day).toBe(1);
   });
 
   test('a pest visit is not filtered; the preferred-day filter still comes first', async () => {
     findAvailableSlots.mockResolvedValue({ slots: SLOTS });
     const pest = { ...SERVICE, service_type: 'Quarterly Pest Control Service' };
-    const out = await findValidCandidateSlots(pest, prefsFor({ mowing_days: ['Mon'] }, pest.service_type), ctx());
+    const out = await findValidCandidateSlots(pest, prefsFor({ mowing_days: ['Tue'] }, pest.service_type), ctx());
     expect(out.candidates).toHaveLength(3);
     expect(out).not.toHaveProperty('mowing');
     // Preferred Wednesday: Tuesday and Thursday fail the preferred day before the mowing rule.
-    const wed = await findValidCandidateSlots(SERVICE, prefsFor({ preferred_day: 'wednesday', mowing_days: ['Mon'] }), ctx());
+    const wed = await findValidCandidateSlots(SERVICE, prefsFor({ preferred_day: 'wednesday', mowing_days: ['Tue'] }), ctx());
     expect(wed.candidates.map((c) => c.date)).toEqual([WED]);
     expect(wed.drops).toMatchObject({ preferred_day: 2, mowing_day: 0 });
   });
@@ -202,15 +211,18 @@ describe('schedule gap tool (gap-candidates.js)', () => {
 });
 
 describe('mowing_day conflict (current-conflict.js)', () => {
-  const CTX = (prefRow = { preferred_day: null, mowing_days: ['Mon'] }, extra = {}) => ({
+  const CTX = (prefRow = { preferred_day: null, mowing_days: ['Tue'] }, extra = {}) => ({
     db: tableDb({ property_preferences: { first: prefRow }, ...extra }), conflictMoves: true,
   });
 
-  test('a Lawn Care Service visit on a blocked weekday is in conflict', async () => {
-    expect(await currentConflict(SERVICE, CTX())).toEqual({ kind: 'mowing_day', date: TUE, mowing_days: ['Mon'] });
+  test('a Lawn Care Service visit on a mowing day or the day before is in conflict; the day after is clear', async () => {
+    expect(await currentConflict(SERVICE, CTX())).toEqual({ kind: 'mowing_day', date: TUE, mowing_days: ['Tue'] });
+    expect(await currentConflict({ ...SERVICE, scheduled_date: MON }, CTX())).toEqual({ kind: 'mowing_day', date: MON, mowing_days: ['Tue'] });
+    // Day after mowing (Wednesday after Tuesday mowing, or Tuesday after Monday mowing) is clear.
     expect(await currentConflict({ ...SERVICE, scheduled_date: WED }, CTX())).toBeNull();
+    expect(await currentConflict(SERVICE, CTX({ preferred_day: null, mowing_days: ['Mon'] }))).toBeNull();
     // The preferred day wins.
-    expect(await currentConflict(SERVICE, CTX({ preferred_day: 'tuesday', mowing_days: ['Mon'] }))).toBeNull();
+    expect(await currentConflict(SERVICE, CTX({ preferred_day: 'tuesday', mowing_days: ['Tue'] }))).toBeNull();
   });
 
   test('a pest visit is in conflict only when its unit holds a Lawn Care Service member', async () => {
@@ -256,12 +268,12 @@ describe('no needs-a-person notice (needs-person-notice.js collectUnmoved)', () 
 });
 
 function CTX_FOR_STANDING() {
-  return { db: tableDb({ property_preferences: { first: { preferred_day: null, mowing_days: ['Mon'] } } }), conflictMoves: true };
+  return { db: tableDb({ property_preferences: { first: { preferred_day: null, mowing_days: ['Tue'] } } }), conflictMoves: true };
 }
 
 describe('evaluation and audit (index.js evaluatePlacement)', () => {
   const CONFIG = { minScoreImprovement: 15, removeStabilityFloor: 35, minDayMoveDriveSavingMinutes: 6 };
-  const evalCtx = () => ctx({ conflictMoves: true, db: tableDb({ property_preferences: { first: { preferred_day: null, mowing_days: ['Mon'] } } }) });
+  const evalCtx = () => ctx({ conflictMoves: true, db: tableDb({ property_preferences: { first: { preferred_day: null, mowing_days: ['Tue'] } } }) });
 
   test('the visit is in conflict and moves to the open day without the score bar', async () => {
     findAvailableSlots.mockResolvedValue({ slots: [slot(TUE, '10:00'), slot(WED)] });
@@ -270,9 +282,9 @@ describe('evaluation and audit (index.js evaluatePlacement)', () => {
     // The Tuesday slot never became a candidate (the move row carries no drop tally).
     expect(result.rankedCandidates.map((c) => c.date)).toEqual([WED]);
     expect(result.best).toMatchObject({ date: WED, start_time: '08:00' });
-    expect(result.current.conflict).toEqual({ kind: 'mowing_day', date: TUE, mowing_days: ['Mon'] });
+    expect(result.current.conflict).toEqual({ kind: 'mowing_day', date: TUE, mowing_days: ['Tue'] });
     expect(result.audit.constraints.conflict).toMatchObject({ kind: 'mowing_day' });
-    expect(result.audit.constraints.mowing_days).toEqual({ mowing_days: ['Mon'], blocked_weekdays: [0, 1, 2], current_blocked: true, chosen_blocked: false });
+    expect(result.audit.constraints.mowing_days).toEqual({ mowing_days: ['Tue'], blocked_weekdays: [1, 2], current_blocked: true, chosen_blocked: false });
   });
 
   test('no open day -> the visit stays, and the row says why', async () => {
@@ -288,25 +300,25 @@ describe('apply-time destination check (mowing-days.js assertDestinationClear, a
   const refuse = (id, why) => Object.assign(new Error(`service ${id} ${why}`), { code: 'REFUSED' });
   const trxWith = (row) => tableDb({ property_preferences: { first: row } });
 
-  test('a destination the rule as saved NOW blocks is refused, whatever the run scored on', async () => {
-    // Scored with Monday mowing (Wednesday open); the customer now mows Tuesday, which blocks Wednesday.
-    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: null, mowing_days: ['Tue'] }), SERVICE, WED, refuse, [LAWN]))
+  test('a destination the rule as saved NOW blocks is refused, while the day after mowing is allowed', async () => {
+    // Scored with Tuesday mowing (Wednesday open, day after); the customer now mows Thursday, which blocks Wednesday (day before).
+    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: null, mowing_days: ['Thu'] }), SERVICE, WED, refuse, [LAWN]))
       .rejects.toMatchObject({ code: 'REFUSED' });
-    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: null, mowing_days: ['Mon'] }), SERVICE, WED, refuse, [LAWN]))
+    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: null, mowing_days: ['Tue'] }), SERVICE, WED, refuse, [LAWN]))
       .resolves.toBeUndefined();
   });
 
   test('the customer\'s preferred day is never refused', async () => {
-    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: 'wednesday', mowing_days: ['Tue'] }), SERVICE, WED, refuse, [LAWN]))
+    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: 'wednesday', mowing_days: ['Thu'] }), SERVICE, WED, refuse, [LAWN]))
       .resolves.toBeUndefined();
   });
 
   test('a unit with a Lawn Care Service member is held to the rule; a pest-only unit reads nothing', async () => {
     const PEST = 'Quarterly Pest Control Service';
     const pestService = { ...SERVICE, service_type: PEST };
-    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: null, mowing_days: ['Tue'] }), pestService, WED, refuse, [PEST, LAWN]))
+    await expect(mowingDays.assertDestinationClear(trxWith({ preferred_day: null, mowing_days: ['Thu'] }), pestService, WED, refuse, [PEST, LAWN]))
       .rejects.toMatchObject({ code: 'REFUSED' });
-    const trx = trxWith({ preferred_day: null, mowing_days: ['Tue'] });
+    const trx = trxWith({ preferred_day: null, mowing_days: ['Thu'] });
     await mowingDays.assertDestinationClear(trx, pestService, WED, refuse, [PEST]);
     expect(trx).not.toHaveBeenCalled();
   });
@@ -314,7 +326,7 @@ describe('apply-time destination check (mowing-days.js assertDestinationClear, a
   test('the move guard refuses a destination that turned blocked inside the move transaction', async () => {
     const { makeMoveGuard } = require('../services/auto-dispatch/apply');
     const guard = makeMoveGuard({ service: SERVICE, best: { date: WED, start_time: '08:00', technician_id: 't1' } });
-    await expect(guard({ trx: trxWith({ preferred_day: null, mowing_days: ['Tue'] }), technicianId: 't1' }))
+    await expect(guard({ trx: trxWith({ preferred_day: null, mowing_days: ['Thu'] }), technicianId: 't1' }))
       .rejects.toMatchObject({ code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD', statusCode: 409, message: expect.stringContaining('mowing day') });
   });
 });
@@ -475,7 +487,7 @@ describe('far-south days stay far-south (south-day-kept.js)', () => {
 
   describe('the decision (index.js evaluatePlacement)', () => {
     const CONFIG = { minScoreImprovement: 15, removeStabilityFloor: 35, minDayMoveDriveSavingMinutes: 6 };
-    const mowingCtx = (stops) => ctx({ conflictMoves: true, db: southDb({ stops, prefs: { preferred_day: null, mowing_days: ['Mon'] } }) });
+    const mowingCtx = (stops) => ctx({ conflictMoves: true, db: southDb({ stops, prefs: { preferred_day: null, mowing_days: ['Tue'] } }) });
 
     test('mowing-day move: the only open date holds a far-south stop -> the visit stays, reason SOUTH_DAY_KEPT', async () => {
         findAvailableSlots.mockResolvedValue({ slots: [slot(TUE, '10:00'), slot(WED)] });
