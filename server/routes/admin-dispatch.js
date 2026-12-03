@@ -6115,11 +6115,10 @@ async function renderSeriesDayBody({ state, templateKey, vars, serviceId }) {
 }
 
 function farFutureConflictFeed(dueConflicts, preserved, cardOnly) {
-  const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d));
-  const { etDateString, addETDays } = require('../utils/datetime-et');
+  const { etDateString, addETDays, validCalendarDate } = require('../utils/datetime-et');
   const bellHorizonDate = etDateString(addETDays(new Date(), 30));
   const actionDates = [...dueConflicts.map((c) => c.date), ...(cardOnly ? [] : preserved.map((c) => c.date))];
-  const farFutureOnly = actionDates.length > 0 && actionDates.every((d) => isDate(d) && String(d) > bellHorizonDate);
+  const farFutureOnly = actionDates.length > 0 && actionDates.every((d) => validCalendarDate(String(d)) && String(d) > bellHorizonDate);
   return farFutureOnly ? { feed: 'activity' } : {};
 }
 

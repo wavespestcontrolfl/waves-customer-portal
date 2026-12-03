@@ -29,6 +29,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { recordNonMobileSuppression, recordDeadNumberSuppression } = require('./validators/suppression');
+const { excludeUnresolvedSendReservations } = require('./review-ask-reservation');
 
 // Carrier delivery codes that mean "this number is not SMS-capable" (landline).
 const NON_MOBILE_DELIVERY_CODES = new Set(['30006']);
@@ -244,7 +245,7 @@ async function suppressDeadNumberOnBounce({ errorCode, to, sid = null, status = 
     const SEND_RACE_GRACE_MS = 5 * 1000;
     const outcome = await db.transaction(async (trx) => {
       await trx.raw("SELECT pg_advisory_xact_lock(hashtext('twilio_21610'), hashtext(?::text))", [phone]);
-      const rows = await trx('sms_log')
+      const rows = await excludeUnresolvedSendReservations(trx('sms_log'))
         .where({ direction: 'outbound' })
         .whereNotNull('twilio_sid')
         .where('created_at', '>=', new Date(Date.now() - DEAD_NUMBER_WINDOW_DAYS * DAY_MS))
