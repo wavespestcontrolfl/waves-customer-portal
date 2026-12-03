@@ -291,6 +291,53 @@ describe('intelligence bar GitHub ops tools', () => {
     expect(result.next_offset).toBeNull();
   });
 
+  test('get_recent_merged_prs paginates all 1,000 scanned matches with default limit 15 through final offset', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_x';
+    const baseMs = Date.now() - 60 * 60 * 1000;
+    const mockTenFullPages = () => {
+      for (let page = 0; page < 10; page += 1) {
+        const items = Array.from({ length: 100 }, (_, i) => {
+          const rank = page * 100 + i;
+          const iso = new Date(baseMs - rank * 1000).toISOString();
+          return {
+            number: 9000 - rank,
+            title: `PR ${9000 - rank}`,
+            merged_at: iso,
+            updated_at: iso,
+            merge_commit_sha: `sha${String(rank).padStart(7, '0')}`,
+            user: { login: 'dev' },
+          };
+        });
+        global.fetch.mockResolvedValueOnce(jsonResponse(items));
+      }
+    };
+
+    mockTenFullPages();
+    const at900 = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 15, offset: 900 });
+    expect(at900.offset).toBe(900);
+    expect(at900.total).toBe(15);
+    expect(at900.matched_in_scan).toBe(1000);
+    expect(at900.has_more).toBe(true);
+    expect(at900.next_offset).toBe(915);
+
+    mockTenFullPages();
+    const finalPage = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 15, offset: 990 });
+    expect(finalPage.offset).toBe(990);
+    expect(finalPage.total).toBe(10);
+    expect(finalPage.merged_prs[0].number).toBe(8010);
+    expect(finalPage.merged_prs[9].number).toBe(8001);
+    expect(finalPage.has_more).toBe(false);
+    expect(finalPage.next_offset).toBeNull();
+
+    mockTenFullPages();
+    const lastSingle = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 1, offset: 999 });
+    expect(lastSingle.offset).toBe(999);
+    expect(lastSingle.total).toBe(1);
+    expect(lastSingle.merged_prs[0].number).toBe(8001);
+    expect(lastSingle.has_more).toBe(false);
+    expect(lastSingle.next_offset).toBeNull();
+  });
+
   test('get_commit_info validates the sha before any network call', async () => {
     process.env.GITHUB_TOKEN = 'ghp_x';
     const result = await executeGithubOpsTool('get_commit_info', { sha: 'not-a-sha!' });
