@@ -508,6 +508,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
       ...(newVisitRoute ? { arrivalWindow: { prospective: { lat: target.lat, lng: target.lng, estimated_duration_minutes: spanMin } } } : {}),
       ...(pickerRoadCheck && (useArrivalWindows || newVisitRoute)
         ? { pickerRoadCheck: true, roadSpender: req.technicianId, pickerBudget } : {}),
+      waterCrossingCalibration: plan.summary,
       slotStepMinutes: plan.step,
       // Staff tool: blackout days stay visible — admin manual scheduling is
       // deliberately unblocked (Settings blackouts gate CUSTOMER surfaces).

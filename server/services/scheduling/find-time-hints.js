@@ -709,14 +709,49 @@ async function buildBestRows(days, {
  * closure also covers it. Advisory labels only: any lookup failure leaves
  * the set empty and the summary answers as before.
  */
+function parseWorkDaysArray(raw) {
+  if (Array.isArray(raw)) return raw.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+  if (typeof raw === 'string' && /^\{[\d,\s]*\}$/.test(raw.trim())) {
+    return raw.trim().slice(1, -1).split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+  }
+  return null;
+}
+
+// Under GATE_TECH_WORK_DAYS, if the searched technician (or any active field-
+// dispatchable tech on an all-tech search) explicitly works Sundays (0 in
+// work_days — e.g. Adam's Wed–Sun schedule), Sunday is a normal working day in
+// staff pickers rather than hidden as a last-resort day.
+async function sundayIsScheduledWorkDay(technicianId) {
+  const gates = require('../../config/feature-gates');
+  if (typeof gates.techWorkDaysLive !== 'function' || !gates.techWorkDaysLive()) return false;
+  try {
+    const db = require('../../models/db');
+    let query = db('technicians').where({ active: true }).whereNotNull('work_days');
+    if (technicianId) query = query.where({ id: technicianId });
+    else query = query.where({ field_dispatchable: true });
+    const rows = await query.select('work_days');
+    if (!Array.isArray(rows) || !rows.length) return false;
+    return rows.some((row) => {
+      const days = parseWorkDaysArray(row?.work_days);
+      return Array.isArray(days) && days.includes(0);
+    });
+  } catch (err) {
+    logger.warn(`[find-time] summary work_days lookup failed (keeping default Sunday rule): ${err.message}`);
+    return false;
+  }
+}
+
 async function loadSummaryDayFacts(plan, technicianId) {
   const closedDates = new Set();
   const offDates = new Set();
   const lastResortDates = new Set();
   if (!plan.summary) return { closedDates, offDates, lastResortDates };
-  const sundays = require('../../config/feature-gates').autoDispatchDayRulesLive() ? lastResortDates : closedDates;
-  for (let date = plan.from; date <= plan.to; date = nextYmd(date)) {
-    if (new Date(`${date}T12:00:00Z`).getUTCDay() === 0) sundays.add(date);
+  const sundayWorked = await sundayIsScheduledWorkDay(technicianId);
+  if (!sundayWorked) {
+    const sundays = require('../../config/feature-gates').autoDispatchDayRulesLive() ? lastResortDates : closedDates;
+    for (let date = plan.from; date <= plan.to; date = nextYmd(date)) {
+      if (new Date(`${date}T12:00:00Z`).getUTCDay() === 0) sundays.add(date);
+    }
   }
   try {
     const { getBlackoutDates } = require('./blackout-dates');
