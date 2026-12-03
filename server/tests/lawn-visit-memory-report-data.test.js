@@ -738,13 +738,13 @@ describe('GATE_LAWN_VISIT_MEMORY progress block (P13)', () => {
   });
 });
 
-// ── GATE_LAWN_SINCE_LAST: the customer copy, through the real builder ────────
+// ── sinceLast: the customer copy, through the real builder ───────────────────
 // The sentences are selected in buildReportV1Data (the progress block never
 // leaves the process) and reach the payload only as reportV2.lead.sinceLast,
 // after the reconcile tail derives the lead.
-describe('GATE_LAWN_SINCE_LAST on the report payload', () => {
+describe('sinceLast on the report payload', () => {
   const { applyLawnReportReconciliation } = require('../services/service-report/report-consistency');
-  const ENV = ['GATE_LAWN_VISIT_MEMORY', 'GATE_LAWN_PROPERTY_HISTORY', 'GATE_IRRIGATION_WEEK_PLAN', 'GATE_LAWN_SINCE_LAST'];
+  const ENV = ['GATE_LAWN_VISIT_MEMORY', 'GATE_LAWN_PROPERTY_HISTORY', 'GATE_IRRIGATION_WEEK_PLAN'];
   const saved = {};
   beforeEach(() => { ENV.forEach((k) => { saved[k] = process.env[k]; delete process.env[k]; }); jest.clearAllMocks(); });
   afterEach(() => { ENV.forEach((k) => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }); });
@@ -763,7 +763,7 @@ describe('GATE_LAWN_SINCE_LAST on the report payload', () => {
     process.env.GATE_LAWN_PROPERTY_HISTORY = 'true';
     gates.forEach((gate) => { process.env[gate] = 'true'; });
   };
-  const ALL = ['GATE_LAWN_VISIT_MEMORY', 'GATE_LAWN_SINCE_LAST'];
+  const ALL = ['GATE_LAWN_VISIT_MEMORY'];
   // What the public route does with the built payload before it serializes it.
   const served = async (recs, patch = {}, mode = 'live') => {
     const { knex } = withRecords({ ...fixtures(), ...patch }, recs);
@@ -772,10 +772,8 @@ describe('GATE_LAWN_SINCE_LAST on the report payload', () => {
     return data;
   };
 
-  test('both gates on with a prior: the lead carries the block, and no other key appears', async () => {
+  test('memory gate on with a prior: the lead carries the block, and internal progress stays off the payload', async () => {
     setHistory([PRIOR, CUR]);
-    live('GATE_LAWN_VISIT_MEMORY');
-    const without = JSON.parse(JSON.stringify(await served(records(), PHOTOS)));
     live(...ALL);
     const data = await served(records(), PHOTOS);
     expect(data.reportV2.lead.sinceLast.priorDate).toBe('2026-08-01');
@@ -788,16 +786,11 @@ describe('GATE_LAWN_SINCE_LAST on the report payload', () => {
     ]);
     const json = JSON.parse(JSON.stringify(data));
     expect(JSON.stringify(json)).not.toMatch(/sinceLastCopy|"progress"|engineVersion/);
-    delete json.reportV2.lead.sinceLast;
-    expect(json).toEqual(without);
   });
 
-  test.each([
-    ['the since-last gate off', ['GATE_LAWN_VISIT_MEMORY']],
-    ['the memory gate off', ['GATE_LAWN_SINCE_LAST']],
-  ])('%s: no block is built and nothing names it', async (_label, gates) => {
+  test('the memory gate off: no block is built and nothing names it', async () => {
     setHistory([PRIOR, CUR]);
-    live(...gates);
+    live();
     const data = await served(records(), PHOTOS);
     expect(Object.getOwnPropertyDescriptor(data.reportV2, 'sinceLastCopy')).toBeUndefined();
     expect(JSON.stringify(data)).not.toMatch(/"lines":\["Last visit/);
@@ -1096,7 +1089,7 @@ describe('GATE_LAWN_RAINFAST_WATCH on the report payload (P31)', () => {
   });
 
   test('a visit whose only prior record is a retreat-check: no public sinceLast, no since-last copy, nothing else moves', async () => {
-    live('GATE_LAWN_SINCE_LAST');
+    live();
     setHistory([PRIOR, CUR]);
     const item = { v: 1, kind: 'rainfast_breach', source: 'open_meteo', windowFrom: '2026-08-01T14:00:00.000Z', breaches: [{ minutes: 60, inches: 0.4, windowTo: '2026-08-01T15:00:00.000Z', products: ['Test Growth Regulator'] }], recordedAt: '2026-08-01T20:00:00.000Z' };
     const bare = { ...PRIOR_ENTRY, applied: [], checks: [] };

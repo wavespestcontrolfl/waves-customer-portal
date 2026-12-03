@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Learn tab Local Conditions slot behind GATE_PORTAL_YARD_CALENDAR: gate off
-// (or any failure) renders the existing WeatherPestWidget exactly as it
-// renders on its own; gate on swaps in the yard-month card.
+// Learn tab Local Conditions slot: an unavailable or failed yard response renders
+// the existing WeatherPestWidget cleanly; otherwise swaps in the yard-month card.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';

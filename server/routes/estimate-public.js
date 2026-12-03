@@ -7001,8 +7001,8 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     </div>` : ''}
   </section>` : '';
   const membershipBlockHtml = renderMembershipBlockHtml(membership);
-  // Authored commercial proposal, on-page (GATE_ESTIMATE_COMMERCIAL_GLASS —
-  // SSR parity with the React ProposalDetailCard): the same buildings/line
+  // Authored commercial proposal, on-page (SSR parity with the React
+  // ProposalDetailCard): the same buildings/line
   // items the emailed PDF carries, so the page finally answers "what am I
   // paying for" instead of only pointing at an email. normalizeProposal is a
   // sync read here because an AUTHORED proposal (enabled) always renders its
@@ -7011,7 +7011,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // client's commercial_pest stack in estimate-glass-copy.js — grounded in
   // standing owner terms only, no residential guarantee claims.
   let proposalCardHtml = '';
-  if (commercialProposal && featureGates.isEnabled('estimateCommercialGlass')) {
+  if (commercialProposal) {
     try {
       const { normalizeProposal, computeProposalTotals } = require('../services/estimate-proposal');
       const { formatLineBasis, showsLineBasis } = require('../../shared/proposal-bid.cjs');
@@ -33052,10 +33052,9 @@ async function composeEstimateDataPayload(estimate, {
       }
     }
 
-    // Commercial glass parity (GATE_ESTIMATE_COMMERCIAL_GLASS): the client's
-    // commercial copy pack + the on-page proposal line items ride this flag —
-    // fail-closed, absent flag renders exactly today's page.
-    const commercialGlassEnabled = featureGates.isEnabled('estimateCommercialGlass');
+    // Commercial glass parity (always on): the client's
+    // commercial copy pack + the on-page proposal line items ride this flag.
+    const commercialGlassEnabled = true;
     // "Accept & sign agreement" (GATE_COMMERCIAL_PROPOSAL_SIGN): an authored commercial proposal on an open
     // estimate. Nothing is read or added with the gate off. A staff preview never offers the tap (the route
     // refuses it too); the document render pass does, as a link to this page.
@@ -33333,15 +33332,15 @@ async function composeEstimateDataPayload(estimate, {
       })
       : null;
 
-    // Returning-visitor strip (GATE_ESTIMATE_RETURN_VISIT). Include-when-TRUE
-    // only: gate on, a live accept-active row, never a staff draft preview or
+    // Returning-visitor strip (always on). Included on
+    // live accept-active rows, never a staff draft preview or
     // the headless document pass. The current open's estimate_views row was
     // inserted above (before this composition), so the sessionizer already
     // counts this visit; an internal ?refresh=1 re-fetch inserts nothing and
     // still lands inside the current session. Best-effort: a sessionizer
     // failure never breaks the customer-facing endpoint.
     let returnVisitBlock = {};
-    if (featureGates.isEnabled('estimateReturnVisit') && !adminDraftPreview && !isPdfRenderPass
+    if (!adminDraftPreview && !isPdfRenderPass
       && currentViewRecorded && isEstimateAcceptActive(estimate)) {
       try {
         const { sessionsForEstimate } = require('../services/estimate-engagement-sessions');
@@ -33835,10 +33834,7 @@ async function composeEstimateDataPayload(estimate, {
         // commercial COPY identity only — never the approval-only accept lane
         // (codex #3594 r2 P1).
         commercialOneTimePriced: isCommercialOneTimePricedEstimate(estimate),
-        // Commercial glass release (GATE_ESTIMATE_COMMERCIAL_GLASS): the
-        // client activates the commercial copy pack + on-page proposal
-        // section only when the server affirms — fail-closed like
-        // glassDefault above.
+        // Commercial glass copy/proposal flag (always on).
         commercialGlass: commercialGlassEnabled,
         // The non-commercial monthly identity (codex #3128 r6): a current
         // monthly member's accept preserves membership billing, so their

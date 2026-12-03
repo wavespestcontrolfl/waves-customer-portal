@@ -1,5 +1,5 @@
 /**
- * Lawn report "Since your last visit" copy (GATE_LAWN_SINCE_LAST).
+ * Lawn report "Since your last visit" copy.
  *
  * The customer render of the treatment memory (P12) and the progress engine
  * (P13): what the last visit applied, how the lawn has moved since, and which

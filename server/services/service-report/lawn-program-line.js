@@ -1,12 +1,12 @@
 /**
- * Lawn monthly program line (lawn report rebuild P9, GATE_LAWN_EXPECTATIONS).
+ * Lawn monthly program line (lawn report rebuild P9).
  *
  * One calendar-based, tier-neutral sentence about what the lawn program v13
  * focuses on in this month (one universal program for every grass, owner
  * 2026-09-30 / 2026-10-05). It describes the program, not what one visit
  * applied: a step the v13 recipe makes conditional is only ever stated with a
  * qualifier. It replaces the generic peak/shoulder/dormant season note in
- * snapshot.seasonalNote while the gate is live, and ONLY for a visit whose plan
+ * snapshot.seasonalNote for a visit whose plan
  * resolved the staged v13 version with GATE_LAWN_V13 on. Every other visit
  * (completed before v13, pinned to an older version, or with no recorded
  * version) gets no line and keeps the season note: the old per-grass sentences

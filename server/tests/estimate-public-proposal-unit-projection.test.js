@@ -13,7 +13,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../config/feature-gates', () => ({
   ...jest.requireActual('../config/feature-gates'),
-  isEnabled: jest.fn((gate) => gate === 'estimateCommercialGlass' || gate === 'estimateDocPdf'),
+  isEnabled: jest.fn((gate) => gate === 'estimateDocPdf'),
   gateEnvValue: jest.fn(() => false),
   gates: {},
 }));
@@ -206,7 +206,7 @@ describe('GET /:token/data — proposal line projection', () => {
 
   test('document mode with GATE_ESTIMATE_DOC_PDF off renders no document and records no served evidence (codex local max-effort review on #5434)', async () => {
     const gates = require('../config/feature-gates');
-    gates.isEnabled.mockImplementation((gate) => gate === 'estimateCommercialGlass');
+    gates.isEnabled.mockImplementation(() => false);
     dbRows.estimates = {
       ...estimateRow(),
       id: 'est-rate-review-gate-off',
@@ -236,7 +236,7 @@ describe('GET /:token/data — proposal line projection', () => {
       });
     } finally {
       dbRows.__update = null;
-      gates.isEnabled.mockImplementation((gate) => gate === 'estimateCommercialGlass' || gate === 'estimateDocPdf');
+      gates.isEnabled.mockImplementation((gate) => gate === 'estimateDocPdf');
     }
   });
 

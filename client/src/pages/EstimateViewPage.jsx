@@ -1253,7 +1253,7 @@ const ESTIMATE_ASK_PROMPTS = [
   'Who is Waves?',
 ];
 
-// Returning-visitor strip (GATE_ESTIMATE_RETURN_VISIT). Renders only when the
+// Returning-visitor strip. Renders only when the
 // payload carries `returnVisit` (second or later VISIT, sessionized server-
 // side). Every change line is server-named from a durable stamp; the strip
 // never says "something changed" on its own — and never claims "nothing
@@ -10503,8 +10503,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
-        {/* Authored commercial proposal, on-page (GATE_ESTIMATE_COMMERCIAL_GLASS
-            → /data ships `proposal`): the line items + totals + included-service
+        {/* Authored commercial proposal, on-page (/data ships `proposal`): the line items + totals + included-service
             terms the customer used to get only inside the emailed PDF. Rendered
             BEFORE the AI card — the price-before-AI ordering rule applies to a
             proposal's price content too. Keyed off the payload's own enabled

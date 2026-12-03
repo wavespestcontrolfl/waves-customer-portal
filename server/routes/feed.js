@@ -10,7 +10,6 @@ const localNewsStore = require('../services/local-news-store');
 const { etParts, etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { getForecast } = require('../services/pest-forecast/forecast');
 const { LOCATIONS, BY_SLUG, resolveZip } = require('../services/pest-forecast/locations');
-const { portalYardCalendarLive } = require('../config/feature-gates');
 const { resolveSessionScope, resolvedScopePayload } = require('../services/account-properties');
 const { buildYardCard } = require('../services/portal-yard-card');
 
@@ -586,16 +585,13 @@ router.get('/weather', async (req, res, next) => {
 });
 
 // =========================================================================
-// GET /api/feed/yard — "Your yard this month" card (GATE_PORTAL_YARD_CALENDAR)
+// GET /api/feed/yard — "Your yard this month" card (always on)
 // =========================================================================
-// Dark: gate-off answers 200 {available:false} (the property-score contract)
-// and the portal keeps rendering the existing Local Conditions card. The
-// place is resolved exactly as /weather resolves it, so the card's city, its
-// weather box and its household-pest list always name the same location.
+// The place is resolved exactly as /weather resolves it, so the card's city,
+// its weather box and its household-pest list always name the same location.
 // Not cached here: it is per-customer (plan, grass, last visit).
 router.get('/yard', async (req, res, next) => {
   try {
-    if (!portalYardCalendarLive()) return res.json({ available: false });
     const place = resolveWeatherLocation(req.property, req.customer);
     // A failed scope lookup is an error, never an unscoped read: the client
     // falls back to the Local Conditions card rather than show another

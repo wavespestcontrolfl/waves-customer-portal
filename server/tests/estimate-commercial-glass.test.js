@@ -1,9 +1,8 @@
-// Commercial estimate glass parity (GATE_ESTIMATE_COMMERCIAL_GLASS) + the
+// Commercial estimate glass parity + the
 // estimate-document render pin (GATE_ESTIMATE_DOC_PDF plumbing).
 //
-// Gates resolve ON in the test env (config/feature-gates.js: non-prod
-// defaults), so these tests exercise the gated-on rendering; the gate-off
-// path is the pre-existing suites' unchanged assertions.
+// Commercial glass is always on; GATE_ESTIMATE_DOC_PDF resolves ON in the
+// test env (config/feature-gates.js: non-prod defaults).
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 
 // Deterministic browser stand-in for the concurrency test: the real
@@ -61,7 +60,7 @@ const BASE_ESTIMATE = {
   tier: 'Bronze',
 };
 
-describe('SSR commercial proposal card (GATE_ESTIMATE_COMMERCIAL_GLASS)', () => {
+describe('SSR commercial proposal card', () => {
   test('authored proposal itemizes on-page: line items, totals, commercial inclusions', () => {
     const html = renderPage('proposal-card-token', BASE_ESTIMATE, { proposal: AUTHORED_PROPOSAL });
     expect(html).toContain('Quarterly pest control — recurring service plan');

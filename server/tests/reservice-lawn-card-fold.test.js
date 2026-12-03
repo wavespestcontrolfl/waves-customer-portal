@@ -295,30 +295,19 @@ describe('lawn callback card fold (owner 2026-08-30)', () => {
     expect(data.reviewRequestEligible).toBe(true);
   });
 
-  test('pestTraceOrNothing payload flag: pest line + gate on only', async () => {
+  test('pestTraceOrNothing payload flag: pest line only', async () => {
     process.env.GATE_RESERVICE_REPORT_COPY = 'true';
-    process.env.GATE_PEST_TRACE_OR_NOTHING = 'true';
-    try {
-      const lawn = await buildReportV1Data(lawnCallbackService(), 'tok-ton-1', makeKnex());
-      expect(lawn.pestTraceOrNothing).toBe(false);
-      const pest = await buildReportV1Data(lawnCallbackService({
-        service_line: 'pest',
-        service_type: 'Quarterly Pest Control Service',
-        is_callback: false,
-        service_data: '{}',
-        structured_notes: '{}',
-        technician_notes: '',
-      }), 'tok-ton-2', makeKnex());
-      expect(pest.pestTraceOrNothing).toBe(true);
-      delete process.env.GATE_PEST_TRACE_OR_NOTHING;
-      const dark = await buildReportV1Data(lawnCallbackService({
-        service_line: 'pest', service_type: 'Quarterly Pest Control Service', is_callback: false,
-        service_data: '{}', structured_notes: '{}', technician_notes: '',
-      }), 'tok-ton-3', makeKnex());
-      expect(dark.pestTraceOrNothing).toBe(false);
-    } finally {
-      delete process.env.GATE_PEST_TRACE_OR_NOTHING;
-    }
+    const lawn = await buildReportV1Data(lawnCallbackService(), 'tok-ton-1', makeKnex());
+    expect(lawn.pestTraceOrNothing).toBe(false);
+    const pest = await buildReportV1Data(lawnCallbackService({
+      service_line: 'pest',
+      service_type: 'Quarterly Pest Control Service',
+      is_callback: false,
+      service_data: '{}',
+      structured_notes: '{}',
+      technician_notes: '',
+    }), 'tok-ton-2', makeKnex());
+    expect(pest.pestTraceOrNothing).toBe(true);
   });
 
   test('callback with NO reviewed narrative keeps every card — removal never loses the sole record', async () => {

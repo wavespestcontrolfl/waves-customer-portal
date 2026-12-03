@@ -1,7 +1,7 @@
 // Unit tests for the EXPECTATIONS grounding section buildReportCopyContext
-// feeds to the AI report writer (owner-approved 2026-09-27,
-// GATE_PEST_REPORT_EXPECTATIONS) — same facts, same classifier as the
-// customer-facing Pest Report V2 expectations blocks (pest-report-expectations.js).
+// feeds to the AI report writer (owner-approved 2026-09-27) — same facts,
+// same classifier as the customer-facing Pest Report V2 expectations blocks
+// (pest-report-expectations.js).
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../models/db', () => jest.fn());
@@ -104,16 +104,13 @@ const ROACH_GEL_PRODUCT = {
   moa_group: null, rainfast_minutes: null,
 };
 
-describe('buildReportCopyContext — EXPECTATIONS grounding (gate on)', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
+describe('buildReportCopyContext — EXPECTATIONS grounding', () => {
   beforeEach(() => { mockFetchServiceWeekWeather.mockResolvedValue(EMPTY_WEEK_WEATHER); });
   afterEach(() => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL;
     mockFetchServiceWeekWeather.mockClear();
   });
 
   it('includes an EXPECTATIONS section with the product-class line; no ants line with no rain data (no geocode)', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     const knex = makeKnexStub({ customers: [CUSTOMER], catalogProducts: [NON_REPELLENT_PRODUCT] });
     const { contextText } = await buildReportCopyContext({
       customerId: 'c1',
@@ -134,7 +131,6 @@ describe('buildReportCopyContext — EXPECTATIONS grounding (gate on)', () => {
   });
 
   it('classifies a name-dependent product (roach gel bait) correctly — same as the render path (owner-flagged P1 regression)', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     const knex = makeKnexStub({ customers: [CUSTOMER], catalogProducts: [ROACH_GEL_PRODUCT] });
     const { contextText } = await buildReportCopyContext({
       customerId: 'c1',
@@ -150,7 +146,6 @@ describe('buildReportCopyContext — EXPECTATIONS grounding (gate on)', () => {
   });
 
   it('never grounds rain or ants lines, even with a real rain reading and a geocode (codex P1 round 4: the window is still open at generation time)', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     mockFetchServiceWeekWeather.mockResolvedValue({ rainInches: 0.6, rainConfidence: null, et0Inches: null, dailyRain: null, rainSource: null, windowClosed: false });
     const knex = makeKnexStub({ customers: [GEOCODED_CUSTOMER], catalogProducts: [NON_REPELLENT_PRODUCT] });
     const { contextText } = await buildReportCopyContext({
@@ -171,7 +166,6 @@ describe('buildReportCopyContext — EXPECTATIONS grounding (gate on)', () => {
   });
 
   it('omits the EXPECTATIONS section outside rainy season with no classifiable product and no rain data', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     const knex = makeKnexStub({ customers: [CUSTOMER], catalogProducts: [] });
     const { contextText } = await buildReportCopyContext({
       customerId: 'c1',
@@ -185,7 +179,6 @@ describe('buildReportCopyContext — EXPECTATIONS grounding (gate on)', () => {
   });
 
   it('the pest grounding never calls the week-weather provider for the visit (no serviced-parcel lookup, no pin read) — rain is a render-time card only', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     mockFetchServiceWeekWeather.mockClear();
     const knex = makeKnexStub({
       customers: [GEOCODED_CUSTOMER],
@@ -209,30 +202,9 @@ describe('buildReportCopyContext — EXPECTATIONS grounding (gate on)', () => {
   });
 });
 
-describe('buildReportCopyContext — EXPECTATIONS grounding (gate off)', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
-  afterEach(() => { process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL; });
-
-  it('never adds the EXPECTATIONS section when the gate is off', async () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    const knex = makeKnexStub({ customers: [CUSTOMER], catalogProducts: [NON_REPELLENT_PRODUCT] });
-    const { contextText } = await buildReportCopyContext({
-      customerId: 'c1',
-      serviceType: 'Pest Control Service',
-      serviceLine: 'pest',
-      serviceDate: '2026-07-15',
-      products: [{ productId: 'p1', name: 'Taurus SC' }],
-      knex,
-    });
-    expect(contextText).not.toMatch(/EXPECTATIONS/);
-  });
-});
-
 // GATE_REPORT_WRITER_RULES: the route passes writerRules only for writers in
 // its scope (never lawn or tree/shrub/palm).
 describe('buildReportCopyContext — writer rules', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
-  afterEach(() => { process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL; });
 
   const knexFor = () => makeKnexStub({
     customers: [CUSTOMER],
@@ -271,7 +243,6 @@ describe('buildReportCopyContext — writer rules', () => {
   });
 
   it('drops footage, product safety, household notes and the automatic no-activity finding; gives the approved wording', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     const { contextText, writerAllowedPhrases } = await buildReportCopyContext(args(knexFor(), true));
     expect(contextText).toMatch(/APPLICATION DETAILS/);
     expect(contextText).toContain('selected area: Exterior perimeter');
@@ -290,15 +261,7 @@ describe('buildReportCopyContext — writer rules', () => {
     expect(writerAllowedPhrases.some((phrase) => /days$/.test(phrase))).toBe(true);
   });
 
-  it('gives the writer the approved wording even while the expectations card is off', async () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    const { contextText } = await buildReportCopyContext(args(knexFor(), true));
-    expect(contextText).toContain('EXPECTATIONS (approved wording on what the customer may see');
-    expect(contextText).not.toContain('EXPECTATIONS (honest, deterministic facts');
-  });
-
   it('keeps every block exactly as before without the rules', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     const { contextText } = await buildReportCopyContext(args(knexFor(), false));
     expect(contextText).toContain('treated area entered: 120 linear_ft');
     expect(contextText).toContain('PRODUCT SAFETY / RE-ENTRY');

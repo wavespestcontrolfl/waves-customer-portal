@@ -967,7 +967,7 @@ export class ApiClient {
     return this.request('/feed/weather');
   }
 
-  // "Your yard this month" card (GATE_PORTAL_YARD_CALENDAR; gate-off answers available:false)
+  // "Your yard this month" card
   getYardMonth() {
     return this.request('/feed/yard');
   }
