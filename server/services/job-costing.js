@@ -862,19 +862,20 @@ async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
         'pim.stock_after',
         'pc.name as product_name',
       );
+    const finiteOrNull = (val) => (val != null && Number.isFinite(Number(val)) ? Number(val) : null);
     for (const r of movementRows) {
-      const line = Number(r.cost_used);
-      if (!Number.isFinite(line)) continue;
+      const line = finiteOrNull(r.cost_used);
+      if (line == null || (r.unit_cost == null && line === 0)) continue;
       total += line;
       if (r.product_id) costedInventoryProductIds.add(r.product_id);
       breakdown.push({
         product_id: r.product_id,
         product_name: r.product_name,
-        qty: Number(r.quantity) || 0,
+        qty: finiteOrNull(r.quantity) || 0,
         unit: r.unit,
-        unit_cost: r.unit_cost != null ? Number(r.unit_cost) : null,
+        unit_cost: finiteOrNull(r.unit_cost),
         line,
-        stock_after: r.stock_after != null ? Number(r.stock_after) : null,
+        stock_after: finiteOrNull(r.stock_after),
         source: 'inventory_movement',
       });
     }

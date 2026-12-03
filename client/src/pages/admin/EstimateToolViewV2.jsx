@@ -1015,6 +1015,10 @@ const MOSQUITO_PROTOCOL_STEPS = [
   "Document inaccessible water, wind/rain constraints, customer source-reduction notes, and any reinspection trigger on the service record.",
 ];
 
+function oneTimeMosquitoAddonCount(form, field) {
+  return form.svcOnetimeMosquito ? parseInt(form[field], 10) || 0 : 0;
+}
+
 function buildMosquitoRecommendations(form) {
   const isMosquitoSelected = !!form.svcMosquito || !!form.svcOnetimeMosquito;
   if (!isMosquitoSelected) return [];
@@ -1034,11 +1038,11 @@ function buildMosquitoRecommendations(form) {
     (heavyVegetation || waterPressure || poolPressure || lotPressure)
   ) {
     const reasons = [
-      heavyVegetation ? "heavy landscape pressure" : null,
-      waterPressure ? "water adjacency" : null,
-      poolPressure ? "pool or cage edges" : null,
-      lotPressure ? "larger treatable area" : null,
-    ].filter(Boolean);
+      [heavyVegetation, "heavy landscape pressure"],
+      [waterPressure, "water adjacency"],
+      [poolPressure, "pool or cage edges"],
+      [lotPressure, "larger treatable area"],
+    ].filter(([on]) => on).map(([, text]) => text);
     recommendations.push({
       key: "monthly12",
       label: "Use monthly mosquito program",
@@ -1047,26 +1051,24 @@ function buildMosquitoRecommendations(form) {
     });
   }
 
-  if (
-    (waterPressure || poolPressure) &&
-    Number(form.mosquitoStationCount || 0) < 2
-  ) {
-    recommendations.push({
-      key: "stations",
-      label: "Add 2 mosquito stations",
-      detail: "Use when breeding sources cannot be fully removed or accessed.",
-      apply: { mosquitoStationCount: "2" },
-    });
-  }
-
-  if (waterPressure && Number(form.mosquitoDunkCount || 0) < 4) {
-    recommendations.push({
-      key: "dunks",
-      label: "Add 4 Bti dunk tablets",
-      detail:
-        "Use for drains, planters, or non-potable standing water where labeled.",
-      apply: { mosquitoDunkCount: "4" },
-    });
+  if (form.svcOnetimeMosquito) {
+    if ((waterPressure || poolPressure) && Number(form.mosquitoStationCount || 0) < 2) {
+      recommendations.push({
+        key: "stations",
+        label: "Add 2 mosquito stations",
+        detail: "Use when breeding sources cannot be fully removed or accessed.",
+        apply: { mosquitoStationCount: "2" },
+      });
+    }
+    if (waterPressure && Number(form.mosquitoDunkCount || 0) < 4) {
+      recommendations.push({
+        key: "dunks",
+        label: "Add 4 Bti dunk tablets",
+        detail:
+          "Use for drains, planters, or non-potable standing water where labeled.",
+        apply: { mosquitoDunkCount: "4" },
+      });
+    }
   }
 
   return recommendations;
@@ -5265,8 +5267,10 @@ export default function EstimateToolViewV2({
           : {}),
         ...(linePriceOverrides ? { linePriceOverrides } : {}),
         mosquitoProgram: form.mosquitoProgram || "monthly12",
-        mosquitoStationCount: parseInt(form.mosquitoStationCount, 10) || 0,
-        mosquitoDunkCount: parseInt(form.mosquitoDunkCount, 10) || 0,
+        mosquitoStationCount: 0,
+        mosquitoDunkCount: 0,
+        oneTimeMosquitoStationCount: oneTimeMosquitoAddonCount(form, "mosquitoStationCount"),
+        oneTimeMosquitoDunkCount: oneTimeMosquitoAddonCount(form, "mosquitoDunkCount"),
         urgency: form.urgency || "ROUTINE",
         afterHours: form.isAfterHours === "YES",
         recurringCustomer: form.isRecurringCustomer === "YES",
@@ -8016,7 +8020,7 @@ export default function EstimateToolViewV2({
                     Mosquito estimate
                   </div>{" "}
                   <div
-                    className={`grid ${form.svcMosquito ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-2"} gap-3`}
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-3"
                   >
                     {form.svcMosquito && (
                       <Field label="Program" id="estimate-mosquitoProgram" className="mb-4">
@@ -8035,22 +8039,26 @@ export default function EstimateToolViewV2({
                         />
                       </Field>
                     )}
-                    <Field label="Mosquito Stations" id="estimate-mosquitoStationCount" className="mb-4">
-                      <InputV2
-                        k="mosquitoStationCount"
-                        type="number"
-                        min="0"
-                        placeholder="0"
-                      />
-                    </Field>{" "}
-                    <Field label="Bti Dunk Tablets" id="estimate-mosquitoDunkCount" className="mb-4">
-                      <InputV2
-                        k="mosquitoDunkCount"
-                        type="number"
-                        min="0"
-                        placeholder="0"
-                      />
-                    </Field>{" "}
+                    {form.svcOnetimeMosquito && (
+                      <>
+                        <Field label="Mosquito Stations" id="estimate-mosquitoStationCount" className="mb-4">
+                          <InputV2
+                            k="mosquitoStationCount"
+                            type="number"
+                            min="0"
+                            placeholder="0"
+                          />
+                        </Field>{" "}
+                        <Field label="Bti Dunk Tablets" id="estimate-mosquitoDunkCount" className="mb-4">
+                          <InputV2
+                            k="mosquitoDunkCount"
+                            type="number"
+                            min="0"
+                            placeholder="0"
+                          />
+                        </Field>{" "}
+                      </>
+                    )}
                   </div>
                   {form.svcMosquito && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-14 text-ink-secondary">
@@ -8060,8 +8068,7 @@ export default function EstimateToolViewV2({
                         <div className="text-14 font-medium text-zinc-900 mb-1">
                           Seasonal Program
                         </div>
-                        9 applications during mosquito season, roughly every 21
-                        days while pressure is active.
+                        9 monthly applications during mosquito season (February–October).
                       </div>{" "}
                       <div className="bg-white border-hairline border-zinc-200 rounded-xs p-3">
                         {" "}
