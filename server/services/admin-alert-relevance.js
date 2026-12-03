@@ -842,7 +842,7 @@ async function loadSubjects(rows, conn = db) {
   const estimateIds = [...new Set(resolved.flatMap((r) => [r.refs.estimateId, r.lead?.estimate_id && String(r.lead.estimate_id)]).filter(Boolean))];
   const leadCustomerIds = [...new Set([...[...data.leads.values()].map((l) => l.customer_id && String(l.customer_id)), ...contactCustomerIds].filter(Boolean))];
   if (estimateIds.length) {
-    data.estimates = byId(await conn('estimates').whereIn('id', estimateIds).select('id', 'sent_at', 'status', 'accepted_at', 'archived_at'));
+    data.estimates = byId(await conn('estimates').whereIn('id', estimateIds).select('id', 'sent_at', 'status', 'accepted_at', 'archived_at', 'expires_at'));
   }
   if (leadCustomerIds.length) {
     data.leadVisits = await bookedVisitsByCustomer(conn, leadCustomerIds);
@@ -1337,6 +1337,20 @@ function techEstimateChecked(s) {
   return e.sent_at || RELEASED_STATUSES.has(status) ? 'Estimate was sent' : null;
 }
 
+function termiteHotClosed(s) {
+  if (!s.refs.estimateId) return null;
+  const e = s.estimate;
+  if (!e) return 'Estimate was removed';
+  const status = String(e.status || '').toLowerCase();
+  if (e.archived_at) return 'Estimate was archived';
+  if (e.accepted_at || status === 'accepted') return 'Estimate was accepted';
+  if (status === 'declined') return 'Estimate was declined';
+  if (status === 'expired' || (e.expires_at && Number.isFinite(new Date(e.expires_at).getTime()) && new Date(e.expires_at).getTime() <= Date.now())) {
+    return 'Estimate expired';
+  }
+  return null;
+}
+
 // Alert classes: category (+ dedupeKey prefix, looked up in each emitter) → a
 // rule returning null while the alert is still relevant, else a short reason.
 const CLASSES = [
@@ -1410,6 +1424,14 @@ const CLASSES = [
     // Dedupes permanently on its project key, so retirement is final once a termite estimate is handed off.
     key: 'wdo_positive_finding', categories: ['estimate'], prefix: WDO_POSITIVE_FINDING_PREFIX, doneWhen: 'termite_estimate_sent',
     match: isWdoPositiveFindingBell, rule: wdoPositiveFindingQuoted, rearm: false,
+  },
+  { // termite-quote-rescue-alerts.js — stale unsent termite/WDO draft >= 24h; settles on send/close.
+    key: 'termite_draft_stale', categories: ['estimate'], prefix: 'termite-draft-stale:', doneWhen: 'termite_draft_resolved',
+    rule: techEstimateChecked, rearm: false,
+  },
+  { // termite-quote-rescue-alerts.js — viewed 2+ times with 0 follow-up; settles on quote close or person contact.
+    key: 'termite_hot_unfollowed', categories: ['estimate'], prefix: 'termite-quote-hot-unfollowed:', doneWhen: 'termite_hot_quote_followed_up',
+    rule: termiteHotClosed, contact: 'customer', contactRule: portalItemAnswered, rearm: false,
   },
   { // portal-unfinished-bookings.js — a customer opened the card step of an estimate our office sent and left.
     // Closed by a person's contact with that customer after the drop-off (an estimate with no customer on file by the

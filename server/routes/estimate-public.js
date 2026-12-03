@@ -69,6 +69,7 @@ const {
   collapseMirroredRows,
   hasPurchasedTrenchingWarranty,
   includedReentryGuaranteeFields,
+  optInTermiteRenewalFields,
   isPreSlabTreatmentItem,
   matchingTrenchingWarrantyRow,
   preSlabExtendedWarrantySelected,
@@ -21298,6 +21299,7 @@ function oneTimeItemsForRender(estResult, estData) {
     includesScreening: row.includesScreening === true,
     // Whole-home exclusion's included 1-year re-entry guarantee (GATE_EXCLUSION_WHOLE_HOME); {} unless flagged.
     ...includedReentryGuaranteeFields(row),
+    ...optInTermiteRenewalFields(row),
     // Trapping allowance (owner ruling 2026-09-26): the copy pack renders
     // the saved count; dropping these made every quote read as legacy
     // unlimited callbacks (codex #4932 pre-push P1).
@@ -21943,6 +21945,7 @@ function normalizeOneTimeBreakdown(estData) {
         creditableWithinDays: Number(item.creditableWithinDays) > 0 ? Number(item.creditableWithinDays) : null,
         includesScreening: item.includesScreening === true || /\+screening\b/.test(String(item.detail || item.det || '')),
         ...includedReentryGuaranteeFields(item),
+        ...optInTermiteRenewalFields(item),
         // Trapping allowance the copy pack renders (codex #4932 pre-push P1).
         // Keep every other service's public item shape byte-compatible.
         ...(service === 'rodent_trapping' ? {

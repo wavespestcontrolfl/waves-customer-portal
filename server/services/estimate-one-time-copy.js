@@ -26,7 +26,13 @@
 
 const PACK = require('./estimate-one-time-copy.json');
 const { areaAddOnConfig } = require('./pricing-engine/constants');
-const { hasPurchasedTrenchingWarranty, PURCHASED_TRENCHING_WARRANTY_BULLET, hasIncludedReentryGuarantee, includedReentryTerms } = require('../../shared/estimate-purchased-warranty.cjs');
+const {
+  hasPurchasedTrenchingWarranty,
+  PURCHASED_TRENCHING_WARRANTY_BULLET,
+  hasIncludedReentryGuarantee,
+  includedReentryTerms,
+  optInTermiteRenewalClause,
+} = require('../../shared/estimate-purchased-warranty.cjs');
 const { GUARANTEE_COPY, copyAllowedInScope, serviceGuaranteeScope, withoutClaimsOutsideScope } = require('../../shared/estimate-copy-claims.cjs');
 
 // The copy scope an option set asks for: an explicit guaranteeScope, else the
@@ -297,6 +303,13 @@ function includedReentryCopy(key, item, entry) {
   return { lines: [entry.reentryBullet], terms: includedReentryTerms(item) };
 }
 
+function withOptInTermiteRenewalTerms(key, item, terms) {
+  if (key !== 'bora_care' && key !== 'termite_trenching') return terms;
+  const clause = optInTermiteRenewalClause(item);
+  if (!clause) return terms;
+  return terms ? `${terms} ${clause}` : clause;
+}
+
 function resolveOneTimeServiceCopy(item = {}, options = {}) {
   const scope = copyScope(options);
   const key = oneTimeCopyKeyFor(item);
@@ -454,7 +467,7 @@ function resolveOneTimeServiceCopy(item = {}, options = {}) {
     outcome: fillVisits(outcome, visits),
     includes: lines.map((line) => fillVisits(line, visits)).concat(assurance ? [assurance] : []),
     assurance,
-    terms,
+    terms: withOptInTermiteRenewalTerms(key, item, terms),
   };
 }
 

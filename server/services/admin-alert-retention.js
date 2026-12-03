@@ -190,6 +190,8 @@ const RERING = [
     decision: 'expire, capped: while a customer loyalty tier label still differs from active recurring services, the next daily integrity scan raises one fresh row (capped at 6/day)' },
   { emitter: 'call-booking-crash', files: ['services/call-recording-processor.js'], prefixes: ['call-booking-crash:'], kind: 'event',
     decision: 'expire: only a new unexpected booking crash on a confirmed call raises it again' },
+  { emitter: 'termite-quote-rescue', files: ['services/termite-quote-rescue-alerts.js'], prefixes: ['termite-draft-stale:', 'termite-quote-hot-unfollowed:'], kind: 'periodic',
+    decision: 'expire, capped: while a stale termite draft or unfollowed multi-view termite quote stays open, the daily sweep raises one fresh row (auto-closes on send/follow-up)' },
 ];
 
 const parseMeta = (metadata) => {

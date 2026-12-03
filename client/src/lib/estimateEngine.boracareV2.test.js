@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createRequire } from "module";
-import { applyServerBoraCarePricingConfig, calculateEstimate } from "./estimateEngine";
+import { applyServerBoraCarePricingConfig, applyServerTermitePricingGates, calculateEstimate } from "./estimateEngine";
 
 const require = createRequire(import.meta.url);
 const { priceBoraCare } = require("../../../server/services/pricing-engine/service-pricing");
 
 afterEach(() => {
   applyServerBoraCarePricingConfig(null);
+  applyServerTermitePricingGates(null);
 });
 
 function boraCareInput(overrides = {}) {
@@ -171,5 +172,99 @@ describe("client estimate engine Bora-Care Attic V2 parity", () => {
     applyServerBoraCarePricingConfig(null, null, false);
     const clearedEst = calculateEstimate(boraCareInput({ boracareSqft: 1521 }));
     expect(clearedEst.oneTime.items.find((i) => /Bora-Care/i.test(i.name)).woodSurfaceSqFt).toBeUndefined();
+  });
+
+  it("gates Spot Foam $225 floor and opt-in $249/yr Trenching & Bora-Care renewal off by default without altering totals", () => {
+    const offEst = calculateEstimate({
+      homeSqFt: 2000,
+      propertyType: "Single Family",
+      urgency: "NONE",
+      isAfterHours: false,
+      svcFoam: true,
+      foamPoints: 5,
+      svcFoamRecurring: true,
+      foamRecurringPoints: 5,
+      foamRecurringFreq: "quarterly",
+      svcTrenching: true,
+      trenchingPerimeterLF: 120,
+      trenchingDirtLF: 100,
+      trenchingConcreteLF: 20,
+      trenchingProductKey: "taurus_sc",
+      trenchingLabelConfirmed: true,
+      svcBoracare: true,
+      boracareSqft: 1500,
+    });
+    expect(offEst.oneTime.items.find((i) => i.name === "Termite Foam Service").price).toBe(182);
+    expect(offEst.recurring.services.find((s) => s.service === "foam_recurring").annual).toBe(656);
+    const offTrench = offEst.oneTime.items.find((i) => i.name === "Trenching");
+    const offBc = offEst.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    expect(offTrench.renewal).toBe(325);
+    expect(offTrench.annualRenewalOffer).toBeNull();
+    expect(offBc.annualRenewalOffer).toBeNull();
+
+    const onEst = calculateEstimate({
+      homeSqFt: 2000,
+      propertyType: "Single Family",
+      urgency: "NONE",
+      isAfterHours: false,
+      foamSpotFloor225: true,
+      termiteTreatmentRenewal249: true,
+      svcFoam: true,
+      foamPoints: 5,
+      svcFoamRecurring: true,
+      foamRecurringPoints: 5,
+      foamRecurringFreq: "quarterly",
+      svcTrenching: true,
+      trenchingPerimeterLF: 120,
+      trenchingDirtLF: 100,
+      trenchingConcreteLF: 20,
+      trenchingProductKey: "taurus_sc",
+      trenchingLabelConfirmed: true,
+      svcBoracare: true,
+      boracareSqft: 1500,
+    });
+    expect(onEst.oneTime.items.find((i) => i.name === "Termite Foam Service").price).toBe(225);
+    expect(onEst.recurring.services.find((s) => s.service === "foam_recurring").annual).toBe(656);
+    const onTrench = onEst.oneTime.items.find((i) => i.name === "Trenching");
+    const onBc = onEst.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    expect(onTrench.price).toBe(offTrench.price);
+    expect(onBc.price).toBe(offBc.price);
+    expect(onTrench.renewal).toBe(249);
+    expect(onTrench.annualRenewalOffer.annualPrice).toBe(249);
+    expect(onBc.annualRenewalOffer.annualPrice).toBe(249);
+
+    // Server-resolved gate flags via applyServerTermitePricingGates drive preview without explicit input flags
+    applyServerTermitePricingGates({ foamSpotFloor225: true, termiteTreatmentRenewal249: true });
+    const serverWiredEst = calculateEstimate({
+      homeSqFt: 2000,
+      propertyType: "Single Family",
+      urgency: "NONE",
+      isAfterHours: false,
+      svcFoam: true,
+      foamPoints: 5,
+      svcTrenching: true,
+      trenchingPerimeterLF: 120,
+      trenchingDirtLF: 100,
+      trenchingConcreteLF: 20,
+      trenchingProductKey: "taurus_sc",
+      trenchingLabelConfirmed: true,
+      svcBoracare: true,
+      boracareSqft: 1500,
+    });
+    expect(serverWiredEst.oneTime.items.find((i) => i.name === "Termite Foam Service").price).toBe(225);
+    expect(serverWiredEst.oneTime.items.find((i) => i.name === "Trenching").annualRenewalOffer.annualPrice).toBe(249);
+    expect(serverWiredEst.oneTime.items.find((i) => /Bora-Care/i.test(i.name)).annualRenewalOffer.annualPrice).toBe(249);
+
+    // Reset clears both gates back to dark defaults
+    applyServerTermitePricingGates(null);
+    const resetEst = calculateEstimate({
+      homeSqFt: 2000,
+      propertyType: "Single Family",
+      urgency: "NONE",
+      isAfterHours: false,
+      svcFoam: true,
+      foamPoints: 5,
+    });
+    expect(resetEst.oneTime.items.find((i) => i.name === "Termite Foam Service").price).toBe(182);
   });
 });

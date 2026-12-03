@@ -9,6 +9,8 @@
  *   GATE_FAST_COMPLETE_PHASE1=true (owner 2026-12-02 "gate them all off", $0/mo: enables Fast Complete Phase 1 closeout UI speedups [#9075: Activity No/Yes replacing 1-5 pest rating, stop clock, quick amount/note chips, collapsed wrap-up & extras, T&S mix/gallon presets], Last-Tech Handoff strip & quiet <8m short-dwell owner digest [#9094], and Spot & Flag for office lead button [#9052]. Read at call time via fastCompletePhase1Live(), strict 'true', dark by default. Off = pre-Dec-2 closeout screens with 1-5 pest rating, expanded wrap-up/extras, zero handoff DB reads, zero <8m short-dwell digests, and zero Spot & Flag UI/lead writes. Kill = unset.)
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
  *   GATE_PRESLAB_LARGE_RULES=true (owner 2026-12-02 "do the whole fix, lets get it accuarte": enables large-slab accuracy rules on NEW pre-slab termiticide quotes — rig-paced labor curve above 5,000 sq ft [2,200 sf/hr, 16h cap instead of 5h cap], $0.12/sf treatment floor above 5,000 sq ft [scaled proportionally by 5+/10+ builder volume discounts], and extended 5-yr warranty scaling above 2,500 sq ft [$170 + $50 per 1,000 sq ft rounded up]. Always non-blocking: large slabs never trigger manual-review locks. Read at call time via preSlabLargeRulesLive(), strict 'true', dark by default; [$0 extra spend]. Off = existing flat 5h cap and flat $170 extended warranty. Pre-gate saved/sent quotes replay byte-identically via stamped preSlabLargeRules / sendSnapshot.preSlabLargeRulesReplay. Kill = unset.)
+ *   GATE_FOAM_SPOT_FLOOR_225=true (owner 2026-12-02 Termite audit, DARK by default, $0 spend: enforces a $225 minimum price on one-time Spot Termite Foam [1-5 points = $225 instead of $182] while leaving recurring foam untouched. Saved/sent quotes replay their quote-time floor verbatim. Read at call time via foamSpotFloor225Live(), strict 'true'. Off = $0 floor [$182 Spot Foam]. Kill = unset.)
+ *   GATE_TERMITE_TREATMENT_RENEWAL_249=true (owner 2026-12-02 Termite audit, DARK by default, $0 spend: attaches an opt-in $249/yr retreatment-only annual renewal offer on Trenching and Bora-Care quotes without auto-adding $249 to quote totals; Trenching legacy $325 renewal stays while off. Saved/sent quotes replay their quote-time renewal offer verbatim. Read at call time via termiteTreatmentRenewal249Live(), strict 'true'. Off = null offer on Bora-Care / legacy $325 renewal on Trenching. Kill = unset.)
  *   GATE_CALL_LIVE_COPILOT_ACTIONS=true (owner 2026-12-02 "go moonshot 2": enables inline 1-click route slot booking, flexible-time range booking, and inline draft quote preview/send directly inside the Admin Live Call Co-Pilot panel via canonical schedule & estimate handlers, [$0 extra AI spend]. Has a gate because CSR clicks can create confirmed visits and send booking/estimate confirmations. Read at call time via callLiveCopilotActionsLive(), strict 'true', dark by default. Off = existing new-tab links and endpoints return 409. Kill = unset.)
  *   GATE_CALL_FLEX_TIME_AUTO_BOOK=true (owner 2026-12-01 mouse call ruling: auto-books confirmed/agreed phone appointments that set a day or date range plus a flexible time window like "all day", "morning", or "afternoon" via findAvailableSlots + auto-dispatch capability rules inside the agreed window, stamping customer_asked_time=false for routine visits and true for Waves Assessments, while failing closed to office triage on conditional callbacks or missing slots. Has a gate because it creates scheduled visits and triggers confirmation texts. Read at call time via callFlexTimeAutoBookLive(), strict 'true', dark by default. Off = flex-time calls remain in not_confirmed/confirmed_without_start_time triage byte-identically to before. Kill = unset.)
  *   GATE_INTEGRITY_PROPOSAL_BUTTONS=true (owner 2026-11-29 + 2026-12-02 Option A rescope, $0/mo, zero customer texts: enables Account Integrity Phase 3 across three portal surfaces — [1] Option A unbilled-arrived callout + "Open closeout" link on Dispatch Action Queue "Visit not closed out" cards, [2] Morning Bell 1-tap loyalty tier-badge sync [max 6/day, label only, zero price edits], and [3] Data Hygiene API explicit-dollar visit base-price fix [with 1-click Undo before invoicing; recurring slot booking split to follow-up PR]. Has a gate because it mutates customer tiers and visit prices. Read at call time via integrityProposalButtonsLive(), strict 'true', dark by default. Off = Action Queue cards unchanged, zero bells raised, and Phase 3 Data Hygiene approve/scan paths refuse 409. Kill = unset.)
@@ -9087,6 +9089,8 @@ function lawnV2FeatureFlags() {
     ...(boraCareAtticV2Live() === true ? { boraCareAtticV2: true } : {}),
     ...(preSlabLargeRulesLive() === true ? { preSlabLargeRules: true } : {}),
     ...(estimatorNewServicesV1Live() === true ? { estimatorNewServicesV1: true } : {}),
+    ...(foamSpotFloor225Live() === true ? { foamSpotFloor225: true } : {}),
+    ...(termiteTreatmentRenewal249Live() === true ? { termiteTreatmentRenewal249: true } : {}),
   };
 }
 module.exports.lawnV2FeatureFlags = lawnV2FeatureFlags;
@@ -9101,4 +9105,19 @@ function integrityProposalButtonsLive() {
 }
 // GATE_INTEGRITY_PROPOSAL_BUTTONS reader, on its own line so gate PRs never conflict.
 module.exports.integrityProposalButtonsLive = integrityProposalButtonsLive;
+
+// GATE_FOAM_SPOT_FLOOR_225 read at CALL time (owner 2026-12-02 audit, DARK by default).
+// Strict `=== 'true'`. Enforces a $225 minimum on one-time Spot Termite Foam ONLY (recurring foam untouched; replay-pinned).
+function foamSpotFloor225Live() {
+  return process.env.GATE_FOAM_SPOT_FLOOR_225 === 'true';
+}
+module.exports.foamSpotFloor225Live = foamSpotFloor225Live;
+
+// GATE_TERMITE_TREATMENT_RENEWAL_249 read at CALL time (owner 2026-12-02 audit, DARK by default).
+// Strict `=== 'true'`. Exposes an opt-in $249/yr retreatment-only renewal offer on Trenching & Bora-Care (never auto-added to totals; replay-pinned).
+function termiteTreatmentRenewal249Live() {
+  return process.env.GATE_TERMITE_TREATMENT_RENEWAL_249 === 'true';
+}
+module.exports.termiteTreatmentRenewal249Live = termiteTreatmentRenewal249Live;
+
 module.exports.auditGateEnv = auditGateEnv;

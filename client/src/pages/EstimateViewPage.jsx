@@ -73,7 +73,7 @@ import useIsMobile from '../hooks/useIsMobile';
 import DocumentActionBar from '../components/DocumentActionBar';
 import EstimateGlassTheme, { fireGlassConfetti } from '../components/estimate/glass/EstimateGlassTheme';
 import { useWavesShell } from '../components/brand/WavesShellContext';
-import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, preSlabSelectedWarrantyPart, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
+import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, retainOptInRenewalInTerms, preSlabSelectedWarrantyPart, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
 
 // Payment Element renders inside Stripe's iframe, so the glass theme can't
 // restyle it via CSS — when the theme is mounted the modals pass brand-tuned
@@ -2146,7 +2146,7 @@ function oneTimeCopyWithoutGuarantee(copy, item = {}, scope = 'none') {
       : [],
     assurance: scope !== 'none' && copyAllowedInScope(copy.assurance, scope) ? copy.assurance : null,
     terms: copyAllowedInScope(copy.terms, scope) || (reentryTerms && copy.terms === reentryTerms)
-      ? copy.terms : withoutClaimsOutsideScope(copy.terms, scope),
+      ? copy.terms : retainOptInRenewalInTerms(copy.terms, item, (t) => withoutClaimsOutsideScope(t, scope)),
   };
 }
 

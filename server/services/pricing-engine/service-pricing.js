@@ -7490,6 +7490,38 @@ function trenchingClampWarnings(measurements) {
     : [];
 }
 
+function resolveTermiteTreatmentRenewalOffer(knobs, annualPrice = 249) {
+  const k = knobs && typeof knobs === 'object' && !Array.isArray(knobs) ? knobs : null;
+  const hasStamp = k && Object.prototype.hasOwnProperty.call(k, 'annualRenewalOptIn');
+  const enabled = hasStamp
+    ? k.annualRenewalOptIn === true
+    : require('../../config/feature-gates').termiteTreatmentRenewal249Live?.() === true;
+  if (!enabled) return null;
+  const price = Number.isFinite(Number(k?.annualRenewalPrice)) && Number(k?.annualRenewalPrice) > 0
+    ? Math.round(Number(k.annualRenewalPrice))
+    : Math.round(annualPrice);
+  return {
+    available: true,
+    optIn: true,
+    includedInTotal: false,
+    annualPrice: price,
+    type: 'retreatment_only',
+    label: `Optional Annual Retreatment Warranty Renewal ($${price}/yr)`,
+  };
+}
+
+function trenchingRenewalMeta(cfg, replay, warrantyQuoteRequired) {
+  const offer = warrantyQuoteRequired
+    ? null
+    : resolveTermiteTreatmentRenewalOffer(replay, cfg.optInRenewalGated || 249);
+  return {
+    renewal: offer ? offer.annualPrice : cfg.renewal,
+    renewalFrequency: 'annual',
+    renewalLabel: offer ? offer.label : 'Annual trenching renewal',
+    annualRenewalOffer: offer,
+  };
+}
+
 function priceTrenching(property = {}, options = {}, replay) {
   const measurements = resolveTrenchingMeasurements(property || {}, options || {});
   const cfg = SPECIALTY.trenching;
@@ -7703,6 +7735,7 @@ function priceTrenching(property = {}, options = {}, replay) {
     renewal: cfg.renewal,
     renewalFrequency: 'annual',
     renewalLabel: 'Annual trenching renewal',
+    annualRenewalOffer: null,
   };
 
   if (measurements.requiresMeasurement) {
@@ -7804,6 +7837,7 @@ function priceTrenching(property = {}, options = {}, replay) {
     price,
     quoteRequired: warrantyQuoteRequired,
     manualReviewReasons: finalManualReviewReasons,
+    ...trenchingRenewalMeta(cfg, replay, warrantyQuoteRequired),
   };
 }
 
@@ -7851,6 +7885,10 @@ function normalizeBoraCareAtticV2Options(options = {}) {
   return { treatmentType, atticHeight, atticDifficulty, warnings, manualReviewReasons };
 }
 
+function boraCareRenewalOffer(knobs) {
+  return resolveTermiteTreatmentRenewalOffer(knobs, SPECIALTY.boraCare.optInRenewalGated || 249);
+}
+
 function resolveBoraCareBasis(options) {
   const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
   const pick = (key, live, allowZero = false) => {
@@ -7867,6 +7905,7 @@ function resolveBoraCareBasis(options) {
     : (typeof options?.atticV2 === 'boolean'
       ? options.atticV2
       : require('../../config/feature-gates').boraCareAtticV2Live?.() === true);
+  const renewalOffer = boraCareRenewalOffer(k);
   const base = {
     galCost: pick('galCost', SPECIALTY.boraCare.galCost),
     coverage: pick('coverage', SPECIALTY.boraCare.coverage),
@@ -7875,6 +7914,8 @@ function resolveBoraCareBasis(options) {
     minJobPrice: pick('minJobPrice', SPECIALTY.boraCare.minJobPrice, true),
     surfaceLaborSqFtPerHour: pick('surfaceLaborSqFtPerHour', SPECIALTY.boraCare.surfaceLaborSqFtPerHour),
     laborRate: pick('laborRate', GLOBAL.LABOR_RATE),
+    annualRenewalOptIn: Boolean(renewalOffer),
+    ...(renewalOffer ? { annualRenewalPrice: renewalOffer.annualPrice } : {}),
   };
   if (!atticV2) return base;
   return {
@@ -8084,6 +8125,7 @@ function priceBoraCare(input, options = {}) {
       cost: Math.round(v2.cost),
       price,
       quoteRequired: false,
+      annualRenewalOffer: boraCareRenewalOffer(pricingKnobs),
       pricingKnobs,
     };
   }
@@ -8111,6 +8153,7 @@ function priceBoraCare(input, options = {}) {
     cost: Math.round(cost),
     price,
     quoteRequired: false,
+    annualRenewalOffer: boraCareRenewalOffer(pricingKnobs),
     pricingKnobs,
   };
 }
@@ -10810,6 +10853,15 @@ function resolveFoamCadenceFields(k, cadence, rec) {
   };
 }
 
+function resolveOneTimeFoamFloor(k, cfg, cadence) {
+  if (cadence !== null) return 0;
+  if (k && Object.prototype.hasOwnProperty.call(k, 'floor')) {
+    return foamKnobNum(k, 'floor', 0, true);
+  }
+  const gated = require('../../config/feature-gates').foamSpotFloor225Live?.() === true;
+  return gated ? Math.max(cfg.floor || 0, cfg.spotFloorGated || 225) : foamKnobNum(k, 'floor', cfg.floor, true);
+}
+
 function resolveFoamBasis(options = {}, cadence = null) {
   const cfg = SPECIALTY.foamDrill;
   const rec = SPECIALTY.foamDrillRecurring;
@@ -10818,7 +10870,7 @@ function resolveFoamBasis(options = {}, cadence = null) {
   const basis = {
     canCost: foamKnobNum(k, 'canCost', cfg.canCost),
     bitsCost: foamKnobNum(k, 'bitsCost', cfg.bitsCost, true),
-    floor: foamKnobNum(k, 'floor', cfg.floor, true),
+    floor: resolveOneTimeFoamFloor(k, cfg, cadence),
     marginDivisor: Number.isFinite(marginRaw) && marginRaw > 0 && marginRaw < 1 ? marginRaw : cfg.marginDivisor,
     laborRate: foamKnobNum(k, 'laborRate', GLOBAL.LABOR_RATE),
   };

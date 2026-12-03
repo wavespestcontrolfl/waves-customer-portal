@@ -152,6 +152,34 @@ function reportLinkFor(n) {
   return `/admin/agents?tab=activity&focus=${encodeURIComponent(n.id)}`;
 }
 
+// A positive-WDO finding bell carries metadata.draftQuoteLink (relative /admin/
+// URL to open the estimate builder prefilled for a termite treatment quote).
+function draftQuoteLinkFor(n, type) {
+  if (type !== 'admin' || !n) return null;
+  const meta = parsedMetadata(n);
+  const raw = typeof meta?.draftQuoteLink === 'string' ? meta.draftQuoteLink.trim() : '';
+  return raw.startsWith('/admin/') ? raw : null;
+}
+
+function DraftQuoteLink({ n, type, color, isDark, onOpen, marginTop }) {
+  const url = draftQuoteLinkFor(n, type);
+  if (!url) return null;
+  const linkColor = color || (isDark ? '#18181B' : CUSTOMER_SURFACE.text);
+  return (
+    <button
+      type="button"
+      onClick={(e) => onOpen(e, n, url)}
+      onKeyDown={(e) => e.stopPropagation()}
+      style={{
+        marginTop, marginRight: 10, padding: 0, border: 0, background: 'none', cursor: 'pointer',
+        fontSize: 14, fontWeight: 600, textDecoration: 'underline', color: linkColor,
+      }}
+    >
+      Start termite quote
+    </button>
+  );
+}
+
 // An admin row's body is cut to one sentence (notification-service's brevity
 // guard) and the full original text is stored in `detail`. Every admin row
 // but an ops_digest one (its full report is the Activity feed's "Full report"
@@ -1427,6 +1455,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                           color: isDark ? '#18181B' : CUSTOMER_SURFACE.text,
                         }}>Full report</button>
                     )}
+                    <DraftQuoteLink n={n} type={type} isDark={isDark} onOpen={openReport} marginTop={6} />
                     <MoreText n={n} type={type} marginTop={6} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} onSend={sendRowToClaude} onSendCopy={sendRowCopyToClaude} />
                     {voicemail && <VoicemailListen tall recordingId={voicemail} marginTop={8} />}
                     {actions.length > 0 && <RowActions tall marginTop={8} actions={actions} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} onRun={(e, a) => runAction(e, n, a)} />}
@@ -1609,6 +1638,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                               fontSize: 14, fontWeight: 600, textDecoration: 'underline', color: colors.teal,
                             }}>Full report</button>
                         )}
+                        <DraftQuoteLink n={n} type={type} color={colors.teal} onOpen={openReport} marginTop={4} />
                         <MoreText n={n} type={type} marginTop={4} color={colors.text} onSend={sendRowToClaude} onSendCopy={sendRowCopyToClaude} />
                         {voicemail && <VoicemailListen recordingId={voicemail} marginTop={6} />}
                         {actions.length > 0 && <RowActions marginTop={6} actions={actions} color={colors.text} onRun={(e, a) => runAction(e, n, a)} />}
@@ -1722,4 +1752,4 @@ function PushEnableStrip({ admin, customer, enabling, error, onClick }) {
 
 // Pure helpers, exported for focused unit tests (avoids a full component
 // render just to pin the prefix strip / chip / focus-link logic).
-export const _test = { displayTitle, digestKindChip, areaChipLabel, linkFor, reportLinkFor, fullTextFor, actionsFor, customerNameFor, voicemailRecordingFor };
+export const _test = { displayTitle, digestKindChip, areaChipLabel, linkFor, reportLinkFor, draftQuoteLinkFor, fullTextFor, actionsFor, customerNameFor, voicemailRecordingFor };

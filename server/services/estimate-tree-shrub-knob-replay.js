@@ -383,17 +383,30 @@ function preSlabLargeRulesSignalForReplay(estData = {}) {
 // all four: null (the live config prices it, like a fresh quote).
 function trenchingKnobSignalForReplay(estData = {}) {
   const { storedTrenchingRows } = require('./estimate-result-container');
-  for (const row of storedTrenchingRows(estData)) {
-    const productKey = String(row.productKey || '').trim().toLowerCase();
-    const applicationRate = String(row.applicationRate || '').trim().toLowerCase();
-    const productOz = storedFigure(row.productOz);
-    const productSurcharge = storedFigure(row.productSurcharge);
-    if (productKey && applicationRate && Number.isFinite(productOz) && productOz > 0
-      && Number.isInteger(productSurcharge) && productSurcharge >= 0) {
-      return { productKey, applicationRate, productOz, productSurcharge };
+  const rows = storedTrenchingRows(estData);
+  if (!rows.length) return null;
+  let surchargePin = null;
+  let renewalPin = null;
+  for (const row of rows) {
+    if (!renewalPin) {
+      const renewalPrice = positiveOrNull(row.annualRenewalOffer?.annualPrice);
+      renewalPin = {
+        annualRenewalOptIn: Boolean(row.annualRenewalOffer),
+        ...(renewalPrice ? { annualRenewalPrice: renewalPrice } : {}),
+      };
+    }
+    if (!surchargePin) {
+      const productKey = String(row.productKey || '').trim().toLowerCase();
+      const applicationRate = String(row.applicationRate || '').trim().toLowerCase();
+      const productOz = storedFigure(row.productOz);
+      const productSurcharge = storedFigure(row.productSurcharge);
+      if (productKey && applicationRate && Number.isFinite(productOz) && productOz > 0
+        && Number.isInteger(productSurcharge) && productSurcharge >= 0) {
+        surchargePin = { productKey, applicationRate, productOz, productSurcharge };
+      }
     }
   }
-  return null;
+  return { ...renewalPin, ...(surchargePin || {}) };
 }
 
 // Bora-Care quote-time knobs (owner 2026-11-27): wiring the DB's snake_case
@@ -410,6 +423,7 @@ const PRE_SNAKE_CASE_BORACARE_KNOBS = Object.freeze({
   minJobPrice: 150,
   surfaceLaborSqFtPerHour: 640,
   laborRate: 35,
+  annualRenewalOptIn: false,
 });
 
 const positiveOrNull = (v) => {
@@ -534,10 +548,14 @@ function validFoamStamp(k) {
 
 function foamKnobSignalForReplay(estData = {}) {
   const { storedFoamDrillRows } = require('./estimate-result-container');
-  for (const row of storedFoamDrillRows(estData)) {
+  const rows = storedFoamDrillRows(estData);
+  for (const row of rows) {
     const stamp = validFoamStamp(row.pricingKnobs);
     if (stamp) return stamp;
   }
+  // Legacy unstamped Spot Foam rows predate GATE_FOAM_SPOT_FLOOR_225 (had floor: 0).
+  // Pin the historical $0 floor on replay so enabling the gate never shifts a saved $182 quote to $225.
+  if (rows.length > 0) return { floor: 0 };
   return null;
 }
 

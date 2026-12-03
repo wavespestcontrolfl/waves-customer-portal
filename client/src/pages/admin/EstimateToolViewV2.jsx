@@ -18,6 +18,7 @@ import {
   applyServerPalmPricingConfig,
   applyServerBoraCarePricingConfig,
   applyServerTermiteAnnualPlanPricingConfig,
+  applyServerTermitePricingGates,
   oneTimePestNewRuleChoice,
   applyServerRodentWaveguardPricingConfig,
   collectMarginReviewNotes,
@@ -4260,6 +4261,7 @@ export default function EstimateToolViewV2({
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
           setBoraCareAtticV2Available(row?.boraCareAtticV2 === true);
+          applyServerTermitePricingGates(row);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
@@ -5687,6 +5689,7 @@ export default function EstimateToolViewV2({
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
       setPreSlabLargeRulesAvailable(Boolean(result.preSlabLargeRules));
+      applyServerTermitePricingGates(result);
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same

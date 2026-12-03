@@ -791,6 +791,53 @@ describe('NotificationBell "Full report" link (codex r3 P0 on #5236)', () => {
   });
 });
 
+describe('NotificationBell WDO "Start termite quote" draft action', () => {
+  const { draftQuoteLinkFor } = _test;
+
+  it('accepts safe relative /admin/ draftQuoteLink on admin rows only', () => {
+    const url = '/admin/estimates?new=1&customerId=c-1&serviceInterest=termite_treatment';
+    expect(draftQuoteLinkFor({ id: 'w1', metadata: { draftQuoteLink: url } }, 'admin')).toBe(url);
+    expect(draftQuoteLinkFor({ id: 'w1', metadata: { draftQuoteLink: url } }, 'customer')).toBeNull();
+    expect(draftQuoteLinkFor({ id: 'w2', metadata: { draftQuoteLink: 'https://evil.example' } }, 'admin')).toBeNull();
+  });
+
+  it('renders a visible Start termite quote button that opens draftQuoteLink without following the project link', async () => {
+    const previousLocation = window.location;
+    const draftUrl = '/admin/estimates?new=1&customerId=c-42&serviceInterest=termite_treatment';
+    global.fetch = vi.fn(async (url) => {
+      if (String(url).includes('/unread-count')) return jsonResponse({ count: 1 });
+      if (String(url).includes('/read')) return jsonResponse({ success: true });
+      return jsonResponse({
+        notifications: [{
+          id: 'wdo-1',
+          category: 'estimate',
+          title: 'Estimates — Quote WDO treatment for Taylor B.',
+          body: 'WDO inspection found visible WDO evidence with no treatment quote on file.',
+          metadata: { draftQuoteLink: draftUrl },
+          created_at: new Date().toISOString(),
+          read_at: null,
+          link: '/admin/projects?projectId=p-42',
+        }],
+      });
+    });
+    const hrefSpy = vi.fn();
+    try {
+      render(<NotificationBell type="admin" />);
+      fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+      const btn = await screen.findByRole('button', { name: 'Start termite quote' });
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { ...window.location, set href(v) { hrefSpy(v); } },
+      });
+      fireEvent.click(btn);
+      await waitFor(() => expect(hrefSpy).toHaveBeenCalledWith(draftUrl));
+      expect(hrefSpy).not.toHaveBeenCalledWith('/admin/projects?projectId=p-42');
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: previousLocation });
+    }
+  });
+});
+
 describe('NotificationBell admin "Show full text" (brevity guard detail)', () => {
   const FULL = 'Follow-up promises overdue:\n• first item nobody answered\n• second item nobody answered';
   const rows = () => ([
