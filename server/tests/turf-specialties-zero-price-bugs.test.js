@@ -5,7 +5,7 @@ const { priceDethatching } = require('../services/pricing-engine/service-pricing
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { beforeYouBookBlock } = require('../services/estimate-before-you-book');
 const { _test: copilotTest } = require('../services/live-call-copilot');
-const cleanupMigration = require('../models/migrations/20261202210000_turf_specialties_catalog_cleanup');
+const cleanupMigration = require('../models/migrations/20261203043000_turf_specialties_catalog_cleanup');
 
 const MEASURED = {
   homeSqFt: 2000,

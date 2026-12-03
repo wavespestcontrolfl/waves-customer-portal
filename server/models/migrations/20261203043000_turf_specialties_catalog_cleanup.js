@@ -7,8 +7,8 @@
 //
 // down() is a documented no-op because catalog rows are admin-editable.
 
-const MIGRATION = '20261202210000_turf_specialties_catalog_cleanup';
-const LOG = '[20261202210000]';
+const MIGRATION = '20261203043000_turf_specialties_catalog_cleanup';
+const LOG = '[20261203043000]';
 
 exports.up = async function up(knex) {
   if (await knex.schema.hasTable('services')) {
