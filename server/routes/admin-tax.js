@@ -14,7 +14,7 @@ const {
 } = require('../services/pnl-report');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
-const { buildZipBuffer } = require('../utils/zip-buffer');
+const { writeZipStream } = require('../utils/zip-buffer');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -1936,7 +1936,7 @@ router.get('/export/tax-package', async (req, res, next) => {
 
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="waves-tax-package-${year}.zip"`);
-    res.send(buildZipBuffer(entries));
+    await writeZipStream(entries, res);
   } catch (err) { next(err); }
 });
 

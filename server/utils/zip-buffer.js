@@ -1,6 +1,9 @@
 'use strict';
 
+const util = require('util');
 const zlib = require('zlib');
+
+const deflateRawAsync = util.promisify(zlib.deflateRaw);
 
 const LOCAL_FILE_SIG = 0x04034b50;
 const CENTRAL_DIR_SIG = 0x02014b50;
@@ -63,29 +66,102 @@ function endOfCentralDir(entryCount, centralSize, centralOffset) {
   return buf;
 }
 
-/** Build an uncompressed-header PKZIP 2.0 archive Buffer using DEFLATE level 9. */
-function buildZipBuffer(entries) {
-  const localParts = [];
+function writeChunk(writable, chunk) {
+  if (writable.destroyed || writable.writableEnded) {
+    return Promise.reject(new Error('ZIP stream closed before write'));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    function cleanup() {
+      writable.off('drain', onDrain);
+      writable.off('error', onError);
+      writable.off('close', onClose);
+    }
+    function onDrain() {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    }
+    function onError(err) {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    }
+    function onClose() {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('ZIP stream closed during write'));
+    }
+    writable.on('error', onError);
+    writable.on('close', onClose);
+    const ok = writable.write(chunk);
+    if (ok && !settled) {
+      settled = true;
+      cleanup();
+      resolve();
+    } else if (!ok && !settled) {
+      writable.once('drain', onDrain);
+    }
+  });
+}
+
+function endStream(writable, tail) {
+  if (writable.writableFinished) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      writable.off('finish', onFinish);
+      writable.off('error', onError);
+      writable.off('close', onClose);
+    }
+    function onFinish() {
+      cleanup();
+      resolve();
+    }
+    function onError(err) {
+      cleanup();
+      reject(err);
+    }
+    function onClose() {
+      cleanup();
+      reject(new Error('ZIP stream closed before finish'));
+    }
+    writable.once('finish', onFinish);
+    writable.once('error', onError);
+    writable.once('close', onClose);
+    writable.end(tail);
+  });
+}
+
+/** Stream a PKZIP 2.0 archive asynchronously with libuv DEFLATE level 9. */
+async function writeZipStream(entries, writable) {
   const centralParts = [];
   let offset = 0;
+  let centralSize = 0;
 
   for (const entry of entries) {
     const nameBuf = Buffer.from(String(entry.name), 'utf8');
     const raw = Buffer.isBuffer(entry.content)
       ? entry.content
       : Buffer.from(String(entry.content ?? ''), 'utf8');
-    const compressed = zlib.deflateRawSync(raw, { level: 9 });
     const crc = zlib.crc32(raw) >>> 0;
+    const compressed = await deflateRawAsync(raw, { level: 9 });
     const local = localHeader(nameBuf, crc, compressed.length, raw.length);
+    const central = centralHeader(nameBuf, crc, compressed.length, raw.length, offset);
 
-    localParts.push(local, compressed);
-    centralParts.push(centralHeader(nameBuf, crc, compressed.length, raw.length, offset));
+    await writeChunk(writable, local);
+    await writeChunk(writable, compressed);
+    centralParts.push(central);
     offset += local.length + compressed.length;
+    centralSize += central.length;
   }
 
-  const centralDir = Buffer.concat(centralParts);
-  const eocd = endOfCentralDir(entries.length, centralDir.length, offset);
-  return Buffer.concat([...localParts, centralDir, eocd]);
+  for (const part of centralParts) {
+    await writeChunk(writable, part);
+  }
+  await endStream(writable, endOfCentralDir(entries.length, centralSize, offset));
 }
 
-module.exports = { buildZipBuffer };
+module.exports = { writeZipStream };
