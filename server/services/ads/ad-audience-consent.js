@@ -36,7 +36,7 @@ const logger = require('../logger');
 const EMAIL_OPTOUT_TYPES = ['unsubscribe', 'spam_complaint', 'manual', 'do_not_email'];
 // messaging_suppression reasons that express the PERSON's marketing opt-out.
 // Unknown/other reasons are treated as opt-outs (conservative fail-closed).
-const PHONE_NON_CONSENT_REASONS = ['non_mobile', 'wrong_number'];
+const PHONE_NON_CONSENT_REASONS = ['non_mobile', 'dead_number', 'wrong_number'];
 
 function normPhone(p) {
   if (!p) return null;
@@ -82,7 +82,7 @@ async function loadMarketingSuppression() {
     const n = normPhone(r.phone);
     if (!n) continue;
     const reason = String(r.reason || '').toLowerCase();
-    if (reason === 'non_mobile') continue; // landline ≠ opt-out
+    if (reason === 'non_mobile' || reason === 'dead_number') continue; // deliverability fact ≠ opt-out
     if (reason === 'wrong_number') {
       // The number reaches a stranger — never upload it as an identifier for
       // this person, but their email consent is untouched.

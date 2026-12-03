@@ -43,9 +43,9 @@ describe('Batch 2 — Item 1: Lawn V13 cost basis & retired mosquito cost cleanu
     expect(LAWN_V13_WHOLE_LAWN_PER_1K_YR).toBe(22.87);
     expect(LAWN_V13_SPOT_RESERVE_PER_1K_VISIT).toBe(0.75);
     expect(LAWN_V13_ANNUAL_PER_1K_YR).toBe(31.87);
-    expect(LAWN_MATERIAL_BUDGETS.st_augustine).toEqual({ 4: 48, 6: 72, 9: 108, 12: 144 });
+    expect(LAWN_MATERIAL_BUDGETS.st_augustine).toEqual({ 4: 48, 6: 72, 9: 122, 12: 144 });
     expect(lawnMaterialBudget('bermuda', 12)).toBe(150);
-    expect(lawnMaterialBudget('zoysia', 9)).toBe(143);
+    expect(lawnMaterialBudget('zoysia', 9)).toBe(157);
     expect(lawnMaterialBudget('bahia', 6)).toBe(48);
   });
 

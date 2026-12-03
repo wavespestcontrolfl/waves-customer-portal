@@ -7,6 +7,9 @@
 
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
+import { cleanSearchInput } from '@search-query';
+import { filterAndRankServices } from '@service-search';
+import { ServicePickerSubtitle, TermiteInspectionHint } from './ServiceSearchResults';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -66,10 +69,10 @@ export default function MobileServicePickerSheet({
     return () => { cancelled = true; };
   }, [customerId, reloadNonce]);
 
-  const q = query.trim().toLowerCase();
-  const list = services
-    .filter((s) => !q || (s.name || '').toLowerCase().includes(q))
-    .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const cleanedQuery = cleanSearchInput(query);
+  const list = cleanedQuery
+    ? filterAndRankServices(services, cleanedQuery, { includeDescription: false })
+    : [...services].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
   return (
     <div className={`fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
@@ -141,6 +144,7 @@ export default function MobileServicePickerSheet({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="font-medium text-ink-primary truncate" style={{ fontSize: 15 }}>{s.name}</div>
+                    <ServicePickerSubtitle service={s} className="text-ink-secondary" style={{ marginTop: 2 }} />
                     {duration && (
                       <div className="text-ink-tertiary truncate" style={{ fontSize: 12, marginTop: 2 }}>{duration}</div>
                     )}
@@ -151,6 +155,12 @@ export default function MobileServicePickerSheet({
             })}
           </div>
         )}
+        <TermiteInspectionHint
+          query={cleanedQuery}
+          loading={loading}
+          error={loadError}
+          className="mt-3 rounded-sm text-ink-secondary"
+        />
       </div>
     </div>
   );

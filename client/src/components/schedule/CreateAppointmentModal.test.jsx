@@ -1006,6 +1006,21 @@ describe('lineIsRetiredSale (codex r35 on #4786)', () => {
     expect(lineIsRetiredSale({ serviceKey: 'tree_shrub_quarterly', service_key: 'tree_shrub_program', name: 'Anything', cadence: 'one_time' })).toBe(true);
     expect(lineIsRetiredSale({ service_key: 'tree_shrub_program', name: 'Bi-Monthly Tree & Shrub Care', cadence: 'bimonthly' })).toBe(false);
   });
+
+  it('respects Standard lawn reactivation while keeping 4x quarterly lawn retired', async () => {
+    const { setLawnStandardRetired } = await import('../../constants/retiredSaleLabels');
+    try {
+      setLawnStandardRetired(true);
+      expect(lineIsRetiredSale({ serviceKey: 'lawn_care_recurring', name: 'Bi-Monthly Lawn Care Service', cadence: 'bimonthly' })).toBe(true);
+      expect(lineIsRetiredSale({ serviceKey: null, name: 'Bi-Monthly Lawn Care', cadence: 'bimonthly' })).toBe(true);
+      setLawnStandardRetired(false);
+      expect(lineIsRetiredSale({ serviceKey: 'lawn_care_recurring', name: 'Bi-Monthly Lawn Care Service', cadence: 'bimonthly' })).toBe(false);
+      expect(lineIsRetiredSale({ serviceKey: null, name: 'Bi-Monthly Lawn Care', cadence: 'bimonthly' })).toBe(false);
+      expect(lineIsRetiredSale({ serviceKey: 'lawn_care_quarterly', name: 'Quarterly Lawn Care Service', cadence: 'quarterly' })).toBe(true);
+    } finally {
+      setLawnStandardRetired(true);
+    }
+  });
 });
 
 describe('autoAssignWarning (GATE_UNASSIGNED_VISIT_GUARD)', () => {

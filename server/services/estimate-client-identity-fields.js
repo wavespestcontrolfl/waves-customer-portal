@@ -93,6 +93,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyLawnMinRaiseList',
   // Mosquito flat +10% yard-touching water rule (new quotes only, owner 2026-12-01): server-derived from its own stamp, same rule.
   'legacyMosquitoWaterFlat',
+  // Bed bug subcontract 1.25x vendor floor after size modifiers (new quotes only, 2026-12-02): server-derived from its own stamp.
+  'legacyBedBugSubcontractFloor',
 ]);
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];

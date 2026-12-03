@@ -365,6 +365,8 @@ async function runPromisedEstimateWatcher(opts = {}) {
   try {
     await deliverOpsDigest({
       fallOff: true, // retired by retireIfClean on the clean run
+      // Standing backlog summary stays on Activity, off the phone bell (owner 2026-09-30 #5, 2026-12-02).
+      audience: 'fyi',
       key: 'promised-estimate',
       subject: composed.subject,
       html: composed.html,

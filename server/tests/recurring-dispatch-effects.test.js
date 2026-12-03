@@ -85,10 +85,13 @@ describe('series move overlap-only findings', () => {
     expect(markerWrites.some((row) => Object.hasOwn(row, 'conflict_card_at'))).toBe(true);
   });
 
-  test('a real conflict still rings, and the card lists the overlap beside it', async () => {
+  test('a near-term conflict (<=30d) rings the phone bell, and the card lists the overlap beside it', async () => {
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const nearDate = etDateString(addETDays(new Date(), 10));
+    const overlapDate = etDateString(addETDays(new Date(), 12));
     await move({
-      rescheduledOccurrences: [{ id: 'visit-3', date: '2099-02-03', conflicted: true }],
-      overlapDates: ['2099-02-05'], arrivalWindowDates: ['2099-02-05'],
+      rescheduledOccurrences: [{ id: 'visit-3', date: nearDate, conflicted: true }],
+      overlapDates: [overlapDate], arrivalWindowDates: [overlapDate],
     });
     expect(notifyAdmin).toHaveBeenCalledTimes(1);
     const [category, title, body, opts] = notifyAdmin.mock.calls[0];
@@ -96,7 +99,20 @@ describe('series move overlap-only findings', () => {
     expect(title).toBe('Series move left visits without a time window');
     expect(body).toContain('NO time window');
     expect(body).toContain('need route review');
-    expect(opts.metadata).toMatchObject({ conflicts: [{ id: 'visit-3', date: '2099-02-03' }], overlapDates: ['2099-02-05'] });
+    expect(opts.metadata).toMatchObject({ conflicts: [{ id: 'visit-3', date: nearDate }], overlapDates: [overlapDate] });
+    expect(opts.metadata.feed).toBeUndefined();
+    expect(markerWrites.some((row) => Object.hasOwn(row, 'conflict_card_at'))).toBe(true);
+  });
+
+  test('a far-future conflict (>30d out) records Activity-only instead of ringing the phone bell', async () => {
+    await move({
+      rescheduledOccurrences: [{ id: 'visit-far', date: '2099-02-03', conflicted: true }],
+      overlapDates: ['2099-02-05'], arrivalWindowDates: ['2099-02-05'],
+    });
+    expect(notifyAdmin).toHaveBeenCalledTimes(1);
+    const [category, , , opts] = notifyAdmin.mock.calls[0];
+    expect(category).toBe('schedule_conflict');
+    expect(opts.metadata).toMatchObject({ conflicts: [{ id: 'visit-far', date: '2099-02-03' }], feed: 'activity' });
     expect(markerWrites.some((row) => Object.hasOwn(row, 'conflict_card_at'))).toBe(true);
   });
 });
@@ -134,7 +150,7 @@ describe('superseded series move card', () => {
       serviceId: 'visit-1', newDate: '2099-01-01', newWindow: { start: '09:00', end: '10:00' },
     });
     expect(notifyAdmin).toHaveBeenCalledWith('schedule_conflict', expect.any(String), expect.any(String), expect.objectContaining({
-      metadata: { scheduledServiceId: 'visit-1', seriesMoveId: 'move-2', conflicts: [{ id: 'visit-3', date: '2099-02-03' }], overlapDates: [], preservedOccurrences: [] },
+      metadata: { scheduledServiceId: 'visit-1', seriesMoveId: 'move-2', conflicts: [{ id: 'visit-3', date: '2099-02-03' }], overlapDates: [], preservedOccurrences: [], feed: 'activity' },
     }));
   });
 });

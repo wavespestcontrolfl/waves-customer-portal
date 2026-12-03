@@ -1649,7 +1649,9 @@ async function writeRescuedFault({ trigger, triggerKey, payload, bellMetadata, w
   return { bellWritten, push: { sent: 0, skipped: 'claude_queue' }, policySilenced: true, claudeQueue: true };
 }
 
-async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false } = {}) {
+const optionalFeedMeta = (feed) => (feed ? { feed } : {});
+
+async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
   try {
     const trigger = TRIGGER_REGISTRY[triggerKey];
     if (!trigger) {
@@ -1803,6 +1805,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       priority: trigger.priority,
       payload: safePayload,
       ...(trigger.ownerOnly ? { ownerOnly: true } : {}),
+      ...optionalFeedMeta(feed),
     };
     const writeBell = (metadata) => NotificationService.notifyAdmin(
       trigger.category,

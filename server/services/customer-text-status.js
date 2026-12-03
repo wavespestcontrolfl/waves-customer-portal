@@ -66,6 +66,7 @@ const PLAIN_REASON = {
   SUPPRESSED_WRONG_NUMBER: 'The number is flagged as a wrong number.',
   SUPPRESSED_MANUAL_DNC: 'Staff put the number on the do-not-contact list.',
   SUPPRESSED_NON_MOBILE: 'The number is a landline or cannot receive texts.',
+  SUPPRESSED_DEAD_NUMBER: 'The carrier reported the number does not exist on 3 texts in a row.',
   CHANNEL_EMAIL_ONLY: 'The customer chose email only for this type. A notice that has no email version still goes by text.',
   CHANNEL_NOT_SELECTED: 'The customer did not choose Text for this kind of billing notice.',
   NO_CONSENT_RECORD: 'This customer has no notification settings row.',

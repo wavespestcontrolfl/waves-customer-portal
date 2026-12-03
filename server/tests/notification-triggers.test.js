@@ -520,6 +520,17 @@ describe('triggerNotification bell outcome', () => {
     expect(PushService.sendToAdminUsers.mock.calls[0][1]('admin-1').title).toBe('Missed call — unknown caller (GBP — Parrish)');
   });
 
+  test('passes feed option through to bell metadata so quieted robocall rows stay Activity-only', async () => {
+    NotificationService.notifyAdmin.mockClear();
+    await triggerNotification(
+      'customer_missed_call',
+      { customerId: null, name: 'likely robocall (GBP — Parrish)', pushName: 'unknown caller (GBP — Parrish)', phone: '+19415550100', callLogId: 'call-robo' },
+      { feed: 'activity' },
+    );
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata.feed).toBe('activity');
+  });
+
   // A banner for a bell row its writer rang under bell: true keeps that authorization, so a type the
   // policy would otherwise silence (one with no customer declaration) still gets its banner.
   test.each(['dashboard_alert'])(
