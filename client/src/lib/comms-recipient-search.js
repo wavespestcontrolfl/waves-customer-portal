@@ -1,4 +1,5 @@
 import {
+  INVISIBLE_CHARS_RE,
   cleanSearchInput,
   digitsOnly,
   matchesPhoneDigits,
@@ -6,6 +7,13 @@ import {
 } from '@search-query';
 
 const PHONE_LIKE_RE = /^[+\d\s().\-]+$/;
+
+export function normalizeDirectPhoneInput(value) {
+  return String(value ?? '')
+    .replace(/\u00A0/g, ' ')
+    .replace(INVISIBLE_CHARS_RE, '')
+    .normalize('NFKC');
+}
 
 export function isPhoneLikeRecipient(value) {
   const cleaned = cleanSearchInput(value);

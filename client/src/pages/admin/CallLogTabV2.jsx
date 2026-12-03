@@ -26,6 +26,7 @@ import {
   describeMatchedRecipient,
   fetchRecipientMatches,
   isPhoneLikeRecipient,
+  normalizeDirectPhoneInput,
   recipientSearchQuery,
   resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
@@ -816,6 +817,9 @@ export default function CallLogTabV2() {
         ok: true,
         text: "Call initiated. Your phone will ring shortly.",
       });
+      callToAbortRef.current?.abort();
+      callToSearchSeqRef.current += 1;
+      setCallToResults([]);
       setCallTo("");
       setCallToSearch("");
       setCallToCustomerId(null);
@@ -1438,16 +1442,21 @@ export default function CallLogTabV2() {
                   const seq = (callToSearchSeqRef.current += 1);
                   setCallToCustomerId(null);
                   setCallToCustomerIdHint(null);
-                  setCallToResults([]);
-                  if (isPhoneLikeRecipient(val)) {
-                    setCallTo(val);
+                  const phoneLike = isPhoneLikeRecipient(val);
+                  const wasPhoneLike = Boolean(callTo && !callToSearch);
+                  if (phoneLike) {
+                    setCallTo(normalizeDirectPhoneInput(val));
                     setCallToSearch("");
                   } else {
                     setCallToSearch(val);
                     setCallTo("");
                   }
                   const lookup = recipientSearchQuery(val);
-                  if (!lookup) return;
+                  if (!lookup) {
+                    setCallToResults([]);
+                    return;
+                  }
+                  if (phoneLike !== wasPhoneLike) setCallToResults([]);
                   const controller = new AbortController();
                   callToAbortRef.current = controller;
                   try {

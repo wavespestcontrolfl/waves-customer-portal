@@ -130,7 +130,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
         return { ok: true, json: async () => ({ customers: [CUSTOMER_WITH_SECONDARY] }) };
       }
       if (u.includes('/admin/communications/sms')) {
-        return { ok: true, json: async () => ({ sent: true, providerMessageId: 'SM-TEST' }) };
+        return { ok: true, json: async () => ({ sent: true, providerMessageId: 'SM0123456789abcdef0123456789abcdef' }) };
       }
       if (u.includes('/admin/communications/blocked-numbers')) {
         return { ok: true, json: async () => ({ numbers: [] }) };
@@ -178,7 +178,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
         return { ok: true, json: async () => ({ customers: [CUSTOMER_WITH_SECONDARY] }) };
       }
       if (u.includes('/admin/communications/sms')) {
-        return { ok: true, json: async () => ({ sent: true, providerMessageId: 'SM-DIRECT' }) };
+        return { ok: true, json: async () => ({ sent: true, providerMessageId: 'SM0123456789abcdef0123456789abcdef' }) };
       }
       if (u.includes('/admin/communications/blocked-numbers')) {
         return { ok: true, json: async () => ({ numbers: [] }) };
@@ -205,6 +205,62 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
       const body = JSON.parse(smsReq[1].body);
       expect(body.to).toBe('941-555-0199');
       expect(body.to).not.toBe('+19415550100');
+    });
+    // Clearing after send must also clear visible recipient suggestions.
+    await waitFor(() => {
+      expect(screen.queryByText('Robert Example')).not.toBeInTheDocument();
+    });
+  });
+
+  it('normalizes pasted full-width and invisible bidi digits on direct SMS and Call submits and clears Call results', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/admin/customers?search=')) {
+        return { ok: true, json: async () => ({ customers: [CUSTOMER_WITH_SECONDARY] }) };
+      }
+      if (u.includes('/admin/communications/call')) {
+        return { ok: true, json: async () => ({ ok: true, callSid: 'CA-DIRECT' }) };
+      }
+      if (u.includes('/admin/communications/sms')) {
+        return { ok: true, json: async () => ({ sent: true, providerMessageId: 'SM0123456789abcdef0123456789abcdef' }) };
+      }
+      if (u.includes('/admin/communications/blocked-numbers')) {
+        return { ok: true, json: async () => ({ numbers: [] }) };
+      }
+      if (u.includes('/admin/communications/log')) {
+        return { ok: true, json: async () => ({ messages: [], hasMore: false, page: 1 }) };
+      }
+      return { ok: true, json: async () => ({ calls: [] }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    const callToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    fireEvent.change(callToInput, { target: { value: '\u200e(９４１) ５５５-０１９９ ' } });
+    expect(await screen.findByText('Robert Example')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Call' }));
+
+    await waitFor(() => {
+      const callReq = fetchMock.mock.calls.find(([url]) => String(url).includes('/admin/communications/call'));
+      expect(callReq).toBeTruthy();
+      expect(JSON.parse(callReq[1].body).to).toBe('(941) 555-0199');
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('Robert Example')).not.toBeInTheDocument();
+    });
+
+    cleanup();
+    render(<MemoryRouter><SmsTab active /></MemoryRouter>);
+    const smsToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    fireEvent.change(smsToInput, { target: { value: '\u200e(９４１) ５５５-０１９９ ' } });
+    fireEvent.change(screen.getByLabelText(/From/i), { target: { value: '+19413187612' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Text message' }), { target: { value: 'Cleaned paste.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
+
+    await waitFor(() => {
+      const smsReq = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/communications/sms'));
+      expect(smsReq).toBeTruthy();
+      expect(JSON.parse(smsReq[1].body).to).toBe('(941) 555-0199');
     });
   });
 });

@@ -56,6 +56,7 @@ import {
   describeMatchedRecipient,
   fetchRecipientMatches,
   isPhoneLikeRecipient,
+  normalizeDirectPhoneInput,
   recipientSearchQuery,
   resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
@@ -1291,7 +1292,11 @@ export function SmsTab({
   const [smsFilter, setSmsFilter] = useState("all");
 
   // Compose
-  const [toNumber, setToNumber] = useState(() => customer ? customer.phone || "" : new URLSearchParams(window.location.search).get("phone") || "");
+  const [toNumber, setToNumber] = useState(() =>
+    customer
+      ? customer.phone || ""
+      : normalizeDirectPhoneInput(new URLSearchParams(window.location.search).get("phone") || ""),
+  );
   const [toSearch, setToSearch] = useState("");
   const [toResults, setToResults] = useState([]);
   const previousSenderRef = useRef(null);
@@ -2352,6 +2357,9 @@ export function SmsTab({
       notifyUnreadChanged();
       const { cleared, persisted } = clearDraft(draftRevision);
       if (cleared && persisted) {
+        toSearchAbortRef.current?.abort();
+        toSearchSeqRef.current += 1;
+        setToResults([]);
         setToNumber(customer?.phone || "");
         setToSearch("");
         if (customer) setSelectedCustomerId(customer.id);
@@ -3712,17 +3720,21 @@ export function SmsTab({
             const val = e.target.value;
             toSearchAbortRef.current?.abort();
             const searchSeq = ++toSearchSeqRef.current;
-            setToResults([]);
             const phoneLike = isPhoneLikeRecipient(val);
+            const wasPhoneLike = Boolean(toNumber && !toSearch);
             if (phoneLike) {
-              setToNumber(val);
+              setToNumber(normalizeDirectPhoneInput(val));
               setToSearch("");
             } else {
               setToSearch(val);
               setToNumber("");
             }
             const lookup = recipientSearchQuery(val);
-            if (!lookup) return;
+            if (!lookup) {
+              setToResults([]);
+              return;
+            }
+            if (phoneLike !== wasPhoneLike) setToResults([]);
             const controller = new AbortController();
             toSearchAbortRef.current = controller;
             try {
@@ -3756,6 +3768,8 @@ export function SmsTab({
                   aria-disabled={!selectable}
                   onClick={() => {
                     if (sending || uploading || hearing || !selectable) return;
+                    toSearchAbortRef.current?.abort();
+                    toSearchSeqRef.current += 1;
                     const name = getCustomerOptionName(c);
                     const selectedDraft = selectSmsRecipient(selection.phone, null, selection.customerId);
                     if ((selectedDraft?.selectedCustomerId || null) === (selection.customerId || null)) {
