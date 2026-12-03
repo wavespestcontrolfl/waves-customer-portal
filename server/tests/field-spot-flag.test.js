@@ -378,6 +378,7 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     },
     loadOwnedRecurringServiceKeys: async () => ['pest_control'],
     resolveCustomerQualifyingEvidence: async () => ({ tierKeys: ['pest_control'], setupWaiverKeys: ['pest_control'] }),
+    customerHasOnlyPrimaryPremises: async () => true,
     getCachedLookup: async () => null,
   };
 
@@ -701,5 +702,19 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     expect(await prepareSpotFlagDraftQuote(zeroCustLawnKnex, {
       status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
     }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    // R4 fixes: unlinked visit defers when single-premises proof fails; secondary address with unknown property_type defers instead of inheriting residential
+    const unprovenKnex = createDraftFakeKnex();
+    expect(await prepareSpotFlagDraftQuote(unprovenKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: { ...realEngineDeps, customerHasOnlyPrimaryPremises: async () => false } }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'ambiguous_property' });
+
+    const secNoType = { id: 'prop-sec', address_line1: '200 Oak Ave', city: 'Sarasota', state: 'FL', zip: '34231', property_sqft: 4000 };
+    const secNoTypeKnex = createDraftFakeKnex({ properties: [secNoType] });
+    expect(await prepareSpotFlagDraftQuote(secNoTypeKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { completed: { id: 'svc-sec2', propertyId: 'prop-sec' }, deps: realEngineDeps }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
   });
 });

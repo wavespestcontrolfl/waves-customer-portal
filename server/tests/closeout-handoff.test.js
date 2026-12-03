@@ -654,6 +654,16 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       customer_request_source: 'text',
     }, 'pest')).toBeNull();
 
+    // Unknown/missing authorship withholds customer_request text; office stays unquoted
+    expect(buildTechCustomerRequest({
+      customer_request: 'Legacy unattributed request',
+      customer_request_source: null,
+    }, 'pest')).toBeNull();
+    expect(buildTechCustomerRequest({
+      customer_request: 'Check north side near pool',
+      customer_request_source: 'office',
+    }, 'pest')).toEqual({ text: 'Check north side near pool', pests: [], quoted: false });
+
     // Self-booked fallback note works cleanly
     expect(buildTechCustomerRequest({
       notes: 'Self-booked. Notes: Please spray around the back patio.',
@@ -710,6 +720,12 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
     expect(labels).not.toContain('Ants · Garage');
     expect(labels).not.toContain('Wasps · Kitchen');
     expect(hotspots[0].count).toBe(2);
+
+    // Routine inspection-only notes never produce a repeat hotspot
+    expect(extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Inspected garage. Checked foundation.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Inspected garage. Checked foundation.', structured_notes: {} },
+    ], { beforeDate: '2026-12-01' })).toEqual([]);
 
     // Busy multi-property account: 300 non-matching rows before matching property handoff (>250, <=1000)
     const prev = process.env.GATE_FAST_COMPLETE_PHASE1;

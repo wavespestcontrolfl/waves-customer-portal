@@ -12,6 +12,8 @@ const HOTSPOT_MAX_VISITS = 6, HOTSPOT_WINDOW_DAYS = 365, HOTSPOT_MIN_COUNT = 2, 
 const PEST_PATTERNS = [['Fire ants', /\bfire\s+ants?\b/gi], ['Ants', /\bants?\b/gi], ['Roaches', /\b(?:cock)?roach(?:es)?\b/gi], ['Wasps', /\bwasps?\b/gi], ['Spiders', /\bspiders?\b/gi], ['Silverfish', /\bsilverfish\b/gi]];
 const ZONE_PATTERNS = [['Lanai / patio', /\b(?:lanai|patio)\b/i], ['Foundation', /\bfoundation\b/i], ['Front entry', /\b(?:front\s+entry|front\s+door|entryway)\b/i], ['Garage', /\bgarage\b/i], ['Eaves / soffits', /\b(?:eaves?|soffits?)\b/i], ['Kitchen', /\bkitchen\b/i]];
 const BOILERPLATE_RE = /no\s+visible\s+pest\s+activity[^.\n]*|swept\s+accessible\s+eaves\.?|no\s+(?:fire\s+ants?|ants?|(?:cock)?roach(?:es)?|wasps?|spiders?|silverfish)\b[^.\n]*/gi;
+const FINDING_RE = /\b(activity|active|infest\w*|trail|nest|web|mound|droppings|damage|sighting|heavy)\b/i;
+const QUOTED_SOURCES = new Set(['picker', 'text']);
 const hotspotCutoffYmd = (beforeDate) => new Date(Date.parse(`${dateOnlyString(beforeDate) || new Date().toISOString().slice(0, 10)}T12:00:00Z`) - HOTSPOT_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
 
 function observationsForRecord(row) {
@@ -28,7 +30,7 @@ function absorbClauseTokens(clause, seen, allowSplit = true) {
   if (allowSplit && pests.length > 1 && zones.length > 1) { const parts = clause.split(/,|\b(?:and|plus|with|also)\b|&/i).map((s) => s.trim()).filter(Boolean); if (parts.length > 1) { for (const p of parts) absorbClauseTokens(p, seen, false); return; } }
   const canPair = pests.length === 1 || zones.length <= 1;
   for (const p of pests) { seen.set(`p:${p}`, { key: `p:${p}`, label: p, pest: p, zone: null, isPair: false }); if (canPair) for (const z of zones) seen.set(`pz:${p}|${z}`, { key: `pz:${p}|${z}`, label: `${p} · ${z}`, pest: p, zone: z, isPair: true }); }
-  if (!pests.length) for (const z of zones) seen.set(`z:${z}`, { key: `z:${z}`, label: z, pest: null, zone: z, isPair: false });
+  if (!pests.length && FINDING_RE.test(clause)) for (const z of zones) seen.set(`z:${z}`, { key: `z:${z}`, label: z, pest: null, zone: z, isPair: false });
 }
 function tokensForRecord(row) { const seen = new Map(); for (const clause of observationsForRecord(row)) absorbClauseTokens(clause, seen); return [...seen.values()]; }
 function extractHotspotMemory(records, { beforeDate = null } = {}) {
@@ -50,17 +52,18 @@ function extractHotspotMemory(records, { beforeDate = null } = {}) {
     .slice(0, HOTSPOT_MAX_ITEMS)
     .map((e) => ({ label: e.label, count: e.count, scannedVisits: eligible.length, lastDate: e.lastYmd ? formatDateOnly(e.lastYmd, { month: 'short', day: 'numeric', year: undefined, timeZone: 'UTC' }) : null }));
 }
+const parseReqPests = (raw, line) => { let a = raw; if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = []; } } return pestLabels(Array.isArray(a) ? a : [], line === 'lawn' ? 'lawn' : 'pest'); };
 function buildTechCustomerRequest(visitRow, serviceLine = 'pest') {
   if (!visitRow || typeof visitRow !== 'object') return null;
   const source = String(visitRow.customer_request_source || '').trim().toLowerCase();
   if (source === 'call') return null;
-  const raw = String(visitRow.customer_request || '').trim() || selfBookedNoteText(visitRow.notes) || '';
-  const cleaned = redactAccessCodes(raw).replace(/\s+/g, ' ').trim();
-  const text = cleaned && moneyFree(cleaned) ? cutAtWord(cleaned, 200) : '';
-  let rawPests = visitRow.customer_request_pests;
-  if (typeof rawPests === 'string') { try { rawPests = JSON.parse(rawPests); } catch { rawPests = []; } }
-  const pests = pestLabels(Array.isArray(rawPests) ? rawPests : [], serviceLine === 'lawn' ? 'lawn' : 'pest');
-  return text || pests.length ? { text: text || null, pests, quoted: Boolean(text && source !== 'office') } : null;
+  const req = String(visitRow.customer_request || '').trim();
+  const selfNote = visitRow.customer_request == null ? selfBookedNoteText(visitRow.notes) : '';
+  const quotedSource = QUOTED_SOURCES.has(source);
+  const raw = (req && (quotedSource || source === 'office') ? req : '') || selfNote || '';
+  const cleaned = redactAccessCodes(raw).replace(/\s+/g, ' ').trim(), text = cleaned && moneyFree(cleaned) ? cutAtWord(cleaned, 200) : '';
+  const pests = parseReqPests(visitRow.customer_request_pests, serviceLine);
+  return text || pests.length ? { text: text || null, pests, quoted: Boolean(text && (quotedSource || selfNote)) } : null;
 }
 async function absorbMatchingRows(rows, { knex, scope, caches, serviceLine, serviceType, cutoff, helpers, acc }) {
   for (const row of rows) {
