@@ -60,7 +60,8 @@ export function describeMatchedRecipient(customer, typedInput = '') {
   if (mc) {
     const isAlternate = Boolean(mc.kind && mc.kind !== 'primary');
     return {
-      phone: mc.phone || customer?.phone || '',
+      // Never fall back to customer.phone when an alternate contact matched without a phone.
+      phone: isAlternate ? (mc.phone || '') : (mc.phone || customer?.phone || ''),
       label: isAlternate ? (mc.label || '') : '',
       isAlternate,
     };
@@ -82,16 +83,29 @@ export function describeMatchedRecipient(customer, typedInput = '') {
  *
  * Owner ruling (2026-12-02): when a full phone number was typed, ALWAYS route
  * to the exact typed number (never silently substitute customer.phone). When a
- * partial phone matched an alternate contact (secondary/service contact), route
- * to that matched contact's phone.
+ * partial phone or name matched an alternate contact (secondary/service
+ * contact), route to that matched contact's phone (or '' if it lacks one).
  */
 export function resolveRecipientOnPick(customer, typedInput = '') {
   const cleaned = cleanSearchInput(typedInput);
   const typedDigits = isPhoneLikeRecipient(cleaned) ? stripLeadingUsOne(digitsOnly(cleaned)) : '';
   if (typedDigits.length >= 10) return cleaned;
   const matched = describeMatchedRecipient(customer, cleaned);
-  if (matched.isAlternate && matched.phone) return matched.phone;
+  if (matched.isAlternate) return matched.phone || '';
   return customer?.phone || matched.phone || '';
+}
+
+export function resolveRecipientSelection(customer, typedInput = '') {
+  const phone = resolveRecipientOnPick(customer, typedInput);
+  const targetDigits = stripLeadingUsOne(digitsOnly(phone));
+  const primaryDigits = stripLeadingUsOne(digitsOnly(customer?.phone));
+  const isPrimaryPhone = Boolean(targetDigits && primaryDigits && targetDigits === primaryDigits);
+  return {
+    phone,
+    isPrimaryPhone,
+    customerId: isPrimaryPhone ? (customer?.id || null) : null,
+    customerIdHint: !isPrimaryPhone && phone ? (customer?.id || null) : null,
+  };
 }
 
 export async function fetchRecipientMatches({ apiBase, query, signal }) {

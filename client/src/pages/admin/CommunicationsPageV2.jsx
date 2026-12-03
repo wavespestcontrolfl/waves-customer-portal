@@ -57,7 +57,7 @@ import {
   fetchRecipientMatches,
   isPhoneLikeRecipient,
   recipientSearchQuery,
-  resolveRecipientOnPick,
+  resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
 import {
@@ -3712,6 +3712,7 @@ export function SmsTab({
             const val = e.target.value;
             toSearchAbortRef.current?.abort();
             const searchSeq = ++toSearchSeqRef.current;
+            setToResults([]);
             const phoneLike = isPhoneLikeRecipient(val);
             if (phoneLike) {
               setToNumber(val);
@@ -3721,10 +3722,7 @@ export function SmsTab({
               setToNumber("");
             }
             const lookup = recipientSearchQuery(val);
-            if (!lookup) {
-              setToResults([]);
-              return;
-            }
+            if (!lookup) return;
             const controller = new AbortController();
             toSearchAbortRef.current = controller;
             try {
@@ -3750,18 +3748,25 @@ export function SmsTab({
             {renderWithDidYouMean(toResults, (c) => {
               const typedInput = toNumber || toSearch;
               const matched = describeMatchedRecipient(c, typedInput);
+              const selection = resolveRecipientSelection(c, typedInput);
+              const selectable = Boolean(selection.phone);
               return (
                 <div
                   key={c.id}
+                  aria-disabled={!selectable}
                   onClick={() => {
-                    if (sending || uploading || hearing) return;
+                    if (sending || uploading || hearing || !selectable) return;
                     const name = getCustomerOptionName(c);
-                    const targetPhone = resolveRecipientOnPick(c, typedInput);
-                    const selectedDraft = selectSmsRecipient(targetPhone, null, c.id);
-                    if (selectedDraft?.selectedCustomerId === c.id) setToSearch(`${name} — ${targetPhone}`);
+                    const selectedDraft = selectSmsRecipient(selection.phone, null, selection.customerId);
+                    if ((selectedDraft?.selectedCustomerId || null) === (selection.customerId || null)) {
+                      setToSearch(`${name} — ${selection.phone}`);
+                    }
                     setToResults([]);
                   }}
-                  className="px-3 py-2 cursor-pointer border-b border-hairline border-zinc-200 text-ui-body text-zinc-900 hover:bg-zinc-50"
+                  className={cn(
+                    "px-3 py-2 border-b border-hairline border-zinc-200 text-ui-body text-zinc-900",
+                    selectable ? "cursor-pointer hover:bg-zinc-50" : "opacity-60 cursor-not-allowed",
+                  )}
                 >
                   {" "}
                   <span className="font-medium">

@@ -27253,7 +27253,7 @@
       "module": "CallLogTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 585,
+        "line": 806,
         "handler": "handleCall"
       },
       "operation": {
@@ -27262,7 +27262,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "RGwACq6cnY0zO_LEXLw9VXkXNiaeVPGHBZoHtz7-gTA",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "KTSFiF_WvtV073W8U_0h1q4MnPHDRBYmKE1j9jugsgE",
+      "exception": {
+        "review": "Search Pack PR 2b (2026-12-02): passes optional customerIdHint on existing manual call POST when dialing a secondary/service-contact number",
+        "reason": "Manual bridge-call POST already accepts soft customerIdHint on the server (customerKnownByNumber) when dialing an alternate phone on file; passing it avoids a 400 mismatch when an alternate contact is picked. No new endpoint or Intelligence Bar capability is added."
+      }
     },
     {
       "id": "a420ba949a3ccc0951a9f8cd",

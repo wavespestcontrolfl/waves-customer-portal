@@ -27,7 +27,7 @@ import {
   fetchRecipientMatches,
   isPhoneLikeRecipient,
   recipientSearchQuery,
-  resolveRecipientOnPick,
+  resolveRecipientSelection,
 } from "../../lib/comms-recipient-search";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -578,6 +578,7 @@ export default function CallLogTabV2() {
   const [callTo, setCallTo] = useState("");
   const [callToSearch, setCallToSearch] = useState("");
   const [callToCustomerId, setCallToCustomerId] = useState(null);
+  const [callToCustomerIdHint, setCallToCustomerIdHint] = useState(null);
   const [callToResults, setCallToResults] = useState([]);
   const [callFrom, setCallFrom] = useState("+19412975749");
   const [calling, setCalling] = useState(false);
@@ -808,6 +809,7 @@ export default function CallLogTabV2() {
           to: callTo.trim(),
           fromNumber: callFrom,
           customerId: callToCustomerId || undefined,
+          customerIdHint: callToCustomerIdHint || undefined,
         }),
       });
       setCallResult({
@@ -817,6 +819,7 @@ export default function CallLogTabV2() {
       setCallTo("");
       setCallToSearch("");
       setCallToCustomerId(null);
+      setCallToCustomerIdHint(null);
       setTimeout(loadCalls, 3000);
     } catch (e) {
       setCallResult({ ok: false, text: `Failed: ${e.message}` });
@@ -1434,6 +1437,8 @@ export default function CallLogTabV2() {
                   callToAbortRef.current?.abort();
                   const seq = (callToSearchSeqRef.current += 1);
                   setCallToCustomerId(null);
+                  setCallToCustomerIdHint(null);
+                  setCallToResults([]);
                   if (isPhoneLikeRecipient(val)) {
                     setCallTo(val);
                     setCallToSearch("");
@@ -1442,10 +1447,7 @@ export default function CallLogTabV2() {
                     setCallTo("");
                   }
                   const lookup = recipientSearchQuery(val);
-                  if (!lookup) {
-                    setCallToResults([]);
-                    return;
-                  }
+                  if (!lookup) return;
                   const controller = new AbortController();
                   callToAbortRef.current = controller;
                   try {
@@ -1471,22 +1473,26 @@ export default function CallLogTabV2() {
                   {renderWithDidYouMean(callToResults, (c) => {
                     const typedInput = callTo || callToSearch;
                     const matched = describeMatchedRecipient(c, typedInput);
+                    const selection = resolveRecipientSelection(c, typedInput);
+                    const selectable = Boolean(selection.phone);
                     return (
                       <button
                         key={c.id}
                         type="button"
+                        disabled={!selectable}
                         onClick={() => {
+                          if (!selectable) return;
                           callToAbortRef.current?.abort();
                           callToSearchSeqRef.current += 1;
-                          const targetPhone = resolveRecipientOnPick(c, typedInput);
-                          setCallTo(targetPhone);
-                          setCallToCustomerId(c.id || null);
+                          setCallTo(selection.phone);
+                          setCallToCustomerId(selection.customerId);
+                          setCallToCustomerIdHint(selection.customerIdHint);
                           setCallToSearch(
-                            `${c.firstName} ${c.lastName} — ${targetPhone}`,
+                            `${c.firstName} ${c.lastName} — ${selection.phone}`,
                           );
                           setCallToResults([]);
                         }}
-                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 text-14 md:text-13"
+                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14 md:text-13"
                       >
                         {" "}
                         <span className="font-medium text-ink-primary">

@@ -69,6 +69,18 @@ describe('comms-recipient-search helpers', () => {
       label: 'Secondary phone (Linda)',
       isAlternate: true,
     });
+    // A matched alternate contact without a phone never falls back to the account holder's primary phone
+    const phonelessContact = {
+      id: 'c2',
+      phone: '+19415550100',
+      matchedContact: { kind: 'service_contact', label: 'Service contact (Alex)', phone: null, name: 'Alex' },
+    };
+    expect(describeMatchedRecipient(phonelessContact, 'Alex')).toEqual({
+      phone: '',
+      label: 'Service contact (Alex)',
+      isAlternate: true,
+    });
+    expect(resolveRecipientOnPick(phonelessContact, 'Alex')).toBe('');
   });
 });
 
@@ -93,7 +105,8 @@ describe('Call "To" phone lookup and exact-typed-number guard', () => {
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
     expect(screen.getByText('Secondary phone (Linda)')).toBeInTheDocument();
 
-    // Selecting the matched row must preserve the exact typed number, NEVER primary +19415550100
+    // Selecting the matched row must preserve the exact typed number (NEVER primary +19415550100)
+    // and use customerIdHint (NOT customerId, which the call handler rejects for alternate numbers).
     fireEvent.click(screen.getByText('Robert Example'));
     fireEvent.click(screen.getByRole('button', { name: 'Call' }));
 
@@ -103,7 +116,8 @@ describe('Call "To" phone lookup and exact-typed-number guard', () => {
       const body = JSON.parse(callReq[1].body);
       expect(body.to).toBe('(941) 555-0199');
       expect(body.to).not.toBe('+19415550100');
-      expect(body.customerId).toBe('cust-sec-1');
+      expect(body.customerId).toBeUndefined();
+      expect(body.customerIdHint).toBe('cust-sec-1');
     });
   });
 });
@@ -138,7 +152,8 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
     expect(screen.getByText('Secondary phone (Linda)')).toBeInTheDocument();
 
-    // Selecting the matched row must preserve the exact typed number, NEVER primary +19415550100
+    // Selecting the matched row must preserve the exact typed number (NEVER primary +19415550100)
+    // and omit customerId (phone-only flow, since POST /sms rejects customerId when `to` != primary phone).
     fireEvent.click(screen.getByText('Robert Example'));
     const fromSelect = screen.getByLabelText(/From/i);
     fireEvent.change(fromSelect, { target: { value: '+19413187612' } });
@@ -152,7 +167,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
       const body = JSON.parse(smsReq[1].body);
       expect(body.to).toBe('(941) 555-0199');
       expect(body.to).not.toBe('+19415550100');
-      expect(body.customerId).toBe('cust-sec-1');
+      expect(body.customerId).toBeUndefined();
     });
   });
 
