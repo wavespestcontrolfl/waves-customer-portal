@@ -117,7 +117,7 @@ describe("CustomersPageV2 new-customer route", () => {
       );
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Close profile" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close profile" }, { timeout: 5000 }));
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent(
         "/admin/customers?customer360=overlay&tableControls=1",

@@ -1,0 +1,169 @@
+const path = require('node:path');
+const {
+  collectRuntimeClientServerDeps,
+  collectServerClientRefs,
+  classifyScope,
+  runMobileJobsHealthy,
+} = require('../../scripts/ci-scope-check');
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+
+describe('ci-scope-check', () => {
+  const runtimeDeps = collectRuntimeClientServerDeps(REPO_ROOT);
+  const serverRefs = collectServerClientRefs(REPO_ROOT);
+
+  test('fails open when file list is empty or manifest changes', () => {
+    expect(classifyScope({ files: [], runtimeDeps, ...serverRefs })).toEqual({
+      mobile: true,
+      client: 'full',
+      server_db: true,
+      server_unit: true,
+      browser: true,
+    });
+    expect(classifyScope({ files: ['package-lock.json'], runtimeDeps, ...serverRefs })).toEqual({
+      mobile: true,
+      client: 'full',
+      server_db: true,
+      server_unit: true,
+      browser: true,
+    });
+  });
+
+  test('pure server service edit uses client parity only and skips mobile', () => {
+    expect(classifyScope({
+      files: ['server/services/rain-pass.js'],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: false,
+      client: 'parity',
+      server_db: true,
+      server_unit: true,
+      browser: true,
+    });
+  });
+
+  test('server file imported by runtime shared/client triggers full client and mobile', () => {
+    const runtimeServerFile = [...runtimeDeps.files][0];
+    expect(runtimeServerFile).toBeTruthy();
+    expect(classifyScope({
+      files: [runtimeServerFile],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: true,
+      client: 'full',
+      server_db: true,
+      server_unit: true,
+      browser: true,
+    });
+  });
+
+  test('pure UI edit skips Postgres server_db jobs unless referenced by a DB test', () => {
+    expect(classifyScope({
+      files: ['client/src/pages/admin/QuotesPage.jsx'],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: true,
+      client: 'full',
+      server_db: false,
+      server_unit: true,
+      browser: true,
+    });
+    expect(classifyScope({
+      files: ['client/src/pages/admin/TriageInboxTabV2.jsx'],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: true,
+      client: 'full',
+      server_db: true,
+      server_unit: true,
+      browser: true,
+    });
+  });
+
+  test('pure client test edit skips server_db, server_unit, and browser unless referenced by server tests', () => {
+    const standaloneTest = `${'client/src'}/pages/PortalPage.silent-failures.test.jsx`;
+    const referencedTest = `${'client/src'}/pages/PayPageV2.part-payments.test.jsx`;
+    expect(classifyScope({
+      files: [standaloneTest],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: true,
+      client: 'full',
+      server_db: false,
+      server_unit: false,
+      browser: false,
+    });
+    expect(classifyScope({
+      files: [referencedTest],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: true,
+      client: 'full',
+      server_db: false,
+      server_unit: true,
+      browser: false,
+    });
+  });
+
+  test('docs-only markdown skips everything except public-route-contracts', () => {
+    expect(classifyScope({
+      files: ['docs/workflow.md'],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: false,
+      client: 'false',
+      server_db: false,
+      server_unit: false,
+      browser: false,
+    });
+    expect(classifyScope({
+      files: ['docs/public-route-contracts.md'],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: false,
+      client: 'false',
+      server_db: true,
+      server_unit: true,
+      browser: false,
+    });
+  });
+
+  test('separate mobileFiles lets main skip mobile when earlier failure was server-only', () => {
+    const out = classifyScope({
+      files: ['client/src/pages/admin/QuotesPage.jsx', 'server/services/rain-pass.js'],
+      mobileFiles: ['server/services/rain-pass.js'],
+      runtimeDeps,
+      ...serverRefs,
+    });
+    expect(out.mobile).toBe(false);
+    expect(out.client).toBe('full');
+  });
+
+  test('runMobileJobsHealthy accepts completed scope + success/skipped native jobs and rejects failures/missing jobs', () => {
+    expect(runMobileJobsHealthy([
+      { name: 'scope', status: 'completed', conclusion: 'success' },
+      { name: 'native-ios', status: 'completed', conclusion: 'skipped' },
+      { name: 'native-android', status: 'completed', conclusion: 'success' },
+      { name: 'server-db (1)', status: 'completed', conclusion: 'failure' },
+    ])).toBe(true);
+    expect(runMobileJobsHealthy([
+      { name: 'scope', status: 'completed', conclusion: 'success' },
+      { name: 'native-ios', status: 'completed', conclusion: 'failure' },
+      { name: 'native-android', status: 'completed', conclusion: 'success' },
+    ])).toBe(false);
+    expect(runMobileJobsHealthy([
+      { name: 'scope', status: 'completed', conclusion: 'success' },
+      { name: 'native-ios', status: 'completed', conclusion: 'cancelled' },
+      { name: 'native-android', status: 'completed', conclusion: 'skipped' },
+    ])).toBe(false);
+    expect(runMobileJobsHealthy([])).toBe(false);
+  });
+});

@@ -61,8 +61,8 @@ permissions:
 # server-unit (4) worker crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
 jobs:
   # Fast diff-only scope classifier (no npm install, blobless checkout).
-  # Every scope defaults to `true` (fail-open on empty/unreadable diff,
-  # lockfile/manifest changes, or cross-directory imports). `gates` always runs
+  # Every scope defaults to fail-open ('true' / 'full') on empty/unreadable diff,
+  # lockfile/manifest changes, or cross-directory imports. `gates` always runs
   # unconditionally so no workflow run can ever finish with all jobs skipped.
   scope:
     runs-on: ubuntu-latest
@@ -70,7 +70,8 @@ jobs:
     outputs:
       mobile: ${{ steps.scope.outputs.mobile }}
       client: ${{ steps.scope.outputs.client }}
-      server: ${{ steps.scope.outputs.server }}
+      server_db: ${{ steps.scope.outputs.server_db }}
+      server_unit: ${{ steps.scope.outputs.server_unit }}
       browser: ${{ steps.scope.outputs.browser }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,71 +86,11 @@ jobs:
           PUSH_AFTER: ${{ github.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-        run: |
-          mobile=true
-          client=true
-          server=true
-          browser=true
-          files=""
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            # --no-renames: a rename is listed as its old path AND its new one, so
-            # moving a build input into a skip-safe directory still builds.
-            files=$(git diff --name-only --no-renames "origin/${BASE_REF}...HEAD") || files=""
-          elif [ "$EVENT_NAME" = "push" ]; then
-            # Compare against the last SUCCESSFUL main tests run (never a failed run
-            # or PUSH_BEFORE on API error) so a broken native build or cancelled
-            # intermediate main push still triggers full checks.
-            base_sha=$(gh api "repos/${REPO}/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=20" 2>/dev/null \
-              | jq -r --arg after "$PUSH_AFTER" '[.workflow_runs[] | select(.head_sha != $after and .conclusion == "success") | .head_sha][0] // ""' 2>/dev/null || true)
-            if [ -n "$base_sha" ] \
-              && [ "$base_sha" != "0000000000000000000000000000000000000000" ] \
-              && git cat-file -e "${base_sha}^{commit}" 2>/dev/null \
-              && git merge-base --is-ancestor "$base_sha" "$PUSH_AFTER" 2>/dev/null; then
-              files=$(git diff --name-only --no-renames "${base_sha}..${PUSH_AFTER}") || files=""
-            fi
-          fi
-          if [ -n "$files" ]; then
-            manifest_hit=$(printf '%s\n' "$files" | grep -E '(^|/)package(-lock)?\.json$' || true)
-
-            # Mobile builds compile client/, shared/, root lockfile, and scripts/mobile.
-            grep_rc=0
-            raw_inputs=$(git grep -hoE '\.\./server/[A-Za-z0-9_./-]+' -- shared client/vite.config.js client/src ':(exclude,glob)client/src/**/*.test.*') || grep_rc=$?
-            if [ "$grep_rc" -le 1 ]; then
-              inputs=$(printf '%s\n' "$raw_inputs" | sed -E 's#^(\.\./)+##' | sort -u)
-              safe_mobile='^(server|docs|\.claude|ops|video|wiki)/|^[^/]+\.md$'
-              if printf '%s\n' "$inputs" | grep -qvE '\.json$|^$'; then safe_mobile='^(docs|\.claude|ops|video|wiki)/|^[^/]+\.md$'; fi
-              outside_mobile=$(printf '%s\n' "$files" | grep -vE "$safe_mobile" || true)
-              hit=""
-              if [ -n "$inputs" ]; then hit=$(printf '%s\n' "$files" | grep -xF -f <(printf '%s\n' "$inputs") || true); fi
-              if [ -z "$outside_mobile" ] && [ -z "$manifest_hit" ] && [ -z "$hit" ]; then mobile=false; fi
-            fi
-
-            # Client and browser QA skip only for server tests, mobile scripts, or non-executable markdown docs.
-            safe_client='^(server/tests/.*|docs/.*\.md|\.claude/.*\.md|scripts/mobile/.*|[^/]+\.md)$'
-            outside_client=$(printf '%s\n' "$files" | grep -vE "$safe_client" || true)
-            if [ -z "$outside_client" ] && [ -z "$manifest_hit" ]; then client=false; fi
-
-            # Server tests stay enabled for ops/, wiki/, non-markdown docs/ (e.g. docs/hermes/*.py),
-            # and docs/public-route-contracts.md (read directly by server contract tests).
-            safe_server='^(docs/.*\.md|\.claude/.*\.md|[^/]+\.md)$'
-            outside_server=$(printf '%s\n' "$files" | grep -vE "$safe_server" || true)
-            server_doc_hit=$(printf '%s\n' "$files" | grep -xF 'docs/public-route-contracts.md' || true)
-            if [ -z "$outside_server" ] && [ -z "$manifest_hit" ] && [ -z "$server_doc_hit" ]; then server=false; fi
-
-            # Browser QA runs against the built client + server (never server/tests, mobile scripts, or markdown docs).
-            safe_browser='^(server/tests/.*|docs/.*\.md|\.claude/.*\.md|scripts/mobile/.*|[^/]+\.md)$'
-            outside_browser=$(printf '%s\n' "$files" | grep -vE "$safe_browser" || true)
-            if [ -z "$outside_browser" ] && [ -z "$manifest_hit" ]; then browser=false; fi
-          fi
-          echo "mobile=$mobile" >> "$GITHUB_OUTPUT"
-          echo "client=$client" >> "$GITHUB_OUTPUT"
-          echo "server=$server" >> "$GITHUB_OUTPUT"
-          echo "browser=$browser" >> "$GITHUB_OUTPUT"
-          echo "scope: mobile=$mobile client=$client server=$server browser=$browser"
+        run: node scripts/ci-scope-check.js
 
   server:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
+    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -472,7 +413,7 @@ jobs:
   # to give these suites a schema.
   server-pg:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
+    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -901,7 +842,7 @@ jobs:
   # balanced by server/tests/helpers/ci-shard-timings.json.
   server-db:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
+    if: ${{ !cancelled() && needs.scope.outputs.server_db != 'false' }}
     name: server-db (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1006,7 +947,7 @@ jobs:
   # one red shard does not cancel the others and hide their failures.
   server-unit:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.server != 'false' }}
+    if: ${{ !cancelled() && needs.scope.outputs.server_unit != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -1048,7 +989,7 @@ jobs:
 
   client:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' }}
+    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1078,7 +1019,7 @@ jobs:
   # in exactly one shard. No coverage here; the floor is the `client` job's.
   client-unit:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' }}
+    if: ${{ !cancelled() && needs.scope.outputs.client != 'false' && needs.scope.outputs.client != 'parity' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -1095,6 +1036,30 @@ jobs:
       - name: Client tests (vitest)
         working-directory: client
         run: npx vitest run --silent --shard=${{ matrix.shard }}/3
+
+  # Pure server/ PRs skip the full 4-runner client build + 708-file Vitest matrix
+  # and run only the ~22 client tests that directly import or read ../server/ files.
+  client-parity:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.client == 'parity' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
+      - uses: ./.github/actions/npm-install
+      - name: Client-server parity tests (vitest)
+        run: |
+          mapfile -t files < <(git grep -l '\.\./server/' -- 'client/src/**/*.test.*' | sed 's|^client/||')
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No client-server parity tests matched."
+            exit 0
+          fi
+          echo "Running ${#files[@]} client-server parity test file(s)."
+          cd client && npx vitest run --silent "${files[@]}"
 
   browser-previews:
     needs: scope
