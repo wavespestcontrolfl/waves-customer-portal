@@ -1,0 +1,88 @@
+// Non-blocking zero-chemical closeout prompt for One-Time Pest & Cockroach visits
+// (owner 2026-12-02 "all rec"): catches accidental 0-product completions without
+// blocking genuine no-chemical visits (1-tap bypass).
+import { useCallback, useEffect, useState } from "react";
+
+export const ZERO_CHEM_PROMPT_MESSAGE =
+  "No chemicals logged for this visit. Add products applied above, or confirm none were used.";
+
+export const ZERO_CHEM_BYPASS_LABEL = "None used — complete anyway";
+
+const ONE_TIME_PEST_OR_COCKROACH_KEYS = new Set([
+  "one_time_pest",
+  "one_time_pest_control",
+  "pest_initial_cleanout",
+  "cockroach_control",
+  "pest_initial_roach",
+  "german_roach",
+  "german_roach_initial",
+  "vehicle_german_roach",
+  "commercial_german_roach",
+]);
+
+const ONE_TIME_PEST_OR_COCKROACH_RE =
+  /\bone[-\s]?time\s+pest\b|\binitial\s+pest\s+cleanout\b|\bpest\s+initial\s+cleanout\b|\bcockroach\b|\bgerman\s*(?:cock)?roach\b|\broach\b/i;
+
+const EXCLUDED_INSPECTION_RE = /\binspection\b|\bestimate\b|\bassessment\b/i;
+
+function firstText(values) {
+  for (const v of values) {
+    const s = String(v ?? "").trim();
+    if (s) return s;
+  }
+  return "";
+}
+
+export function isOneTimePestOrCockroachVisit(service) {
+  if (!service || typeof service !== "object") return false;
+  const rawName = firstText([service.serviceTypeRaw, service.serviceType, service.service_type]);
+  if (EXCLUDED_INSPECTION_RE.test(rawName)) return false;
+  const key = firstText([
+    service.completionProfile?.serviceKey,
+    service.serviceKey,
+    service.service_key_snapshot,
+    service.service_key,
+  ]).toLowerCase();
+  if (ONE_TIME_PEST_OR_COCKROACH_KEYS.has(key)) return true;
+  return ONE_TIME_PEST_OR_COCKROACH_RE.test(rawName);
+}
+
+export function needsZeroChemConfirmation({
+  service,
+  productCount,
+  visitOutcome = "completed",
+  confirmedNoneUsed = false,
+} = {}) {
+  if (confirmedNoneUsed) return false;
+  if (String(visitOutcome || "completed").toLowerCase() !== "completed") return false;
+  if (Number(productCount) > 0) return false;
+  return isOneTimePestOrCockroachVisit(service);
+}
+
+export function useZeroChemPrompt({ service, ctx = null, productCount = 0, visitOutcome = "completed" }) {
+  const [open, setOpen] = useState(false);
+  const completed = String(visitOutcome || "completed").toLowerCase() === "completed";
+  const count = Number(productCount) || 0;
+  const secondaryService = ctx?.service || null;
+
+  useEffect(() => {
+    if (open && (count > 0 || !completed)) setOpen(false);
+  }, [open, count, completed]);
+
+  const shouldPrompt = useCallback((alreadyConfirmed = false) => {
+    const merged = secondaryService ? { ...(service || {}), ...secondaryService } : service;
+    const needs = needsZeroChemConfirmation({
+      service: merged,
+      productCount: count,
+      visitOutcome,
+      confirmedNoneUsed: Boolean(alreadyConfirmed),
+    });
+    setOpen(needs);
+    return needs;
+  }, [service, secondaryService, count, visitOutcome]);
+
+  return {
+    open: open && count === 0 && completed,
+    shouldPrompt,
+  };
+}

@@ -55,11 +55,12 @@ describe('pest-control pricing hardening', () => {
       marginFloorOk: true,
       requiresManualReview: false,
     }));
-    expect(line.costs.materialPerVisit).toBeCloseTo(6.34, 2); // bifenthrin 0.97 (Crosscheck Plus) + taurus 4.87 + surfactant 0.50
+    expect(line.costs.materialPerVisit).toBeCloseTo(6.75, 2); // Crosscheck 0.60 + Taurus 1.95 + Surfactant 0.07 + Antapex 2.81 + sign kit 1.32
     expect(line.costs.onSiteLaborCost).toBeCloseTo(14.58, 2);
     expect(line.costs.driveLaborCost).toBeCloseTo(7, 2); // 12-min reporting drive
-    expect(line.costs.annualCost).toBe(163);
-    expect(line.margin).toBeCloseTo(0.637, 3);
+    expect(line.costs.callbackReservePerVisit).toBeCloseTo(2.21, 2); // 7.8% callback reserve
+    expect(line.costs.annualCost).toBe(173);
+    expect(line.margin).toBeCloseTo(0.613, 3);
   });
 
   test('protocol recurring pest example B auto-attaches German roach knockdown', () => {
@@ -226,7 +227,7 @@ describe('pest-control pricing hardening', () => {
       scaleKey: 'regular_standalone',
       price: 239,
       footprintBracket: '<2501',
-      margin: 0.88,
+      margin: 0.692,
     }));
     expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'regular', standalone: true }).price).toBe(289);
 
