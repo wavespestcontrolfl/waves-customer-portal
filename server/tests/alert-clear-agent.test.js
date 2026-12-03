@@ -476,7 +476,7 @@ describe('daily cap', () => {
         expect(deps4.reserve).toHaveBeenCalledTimes(2);
         expect(deps4.release).toHaveBeenCalledTimes(1);
         expect(mockCreate).not.toHaveBeenCalled();
-        expect(saved(deps4)[0]).toMatchObject({ source: 'ai', rule: 'ai_error' });
+        expect(saved(deps4)[0]).toMatchObject({ source: 'ai', rule: 'ai_error', model: MODELS.OPENAI_ALERT_CLEAR });
       } finally {
         nowSpy.mockRestore();
       }
