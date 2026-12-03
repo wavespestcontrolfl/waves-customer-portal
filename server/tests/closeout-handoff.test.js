@@ -26,6 +26,7 @@ function buildMockKnex({
   currentVisit = null,
   properties = {},
   estimates = {},
+  selfBookedAppointments = {},
   serviceRecords = [],
   throwsOn = null,
   spy = null,
@@ -62,6 +63,16 @@ function buildMockKnex({
       let idFilter = null;
       return {
         where: (cond) => { idFilter = cond?.id || null; return { first: async () => estimates[idFilter] || null }; },
+      };
+    }
+    if (table === 'self_booked_appointments') {
+      return {
+        where: (cond) => ({
+          first: async () => {
+            const row = selfBookedAppointments[cond?.id] || null;
+            return row && String(row.customer_id) === String(cond?.customer_id) ? row : null;
+          },
+        }),
       };
     }
     let pageOffset = 0;
@@ -664,10 +675,18 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
       customer_request_source: 'office',
     }, 'pest')).toEqual({ text: 'Check north side near pool', pests: [], quoted: false });
 
-    // Self-booked fallback note works cleanly
+    // Self-booked fallback note requires proven public-form booking provenance (Codex P2)
     expect(buildTechCustomerRequest({
       notes: 'Self-booked. Notes: Please spray around the back patio.',
-    }, 'pest')).toEqual({
+    }, 'pest')).toBeNull();
+    expect(buildTechCustomerRequest({
+      self_booking_id: 'sb-ai',
+      notes: 'Self-booked. Notes: Assistant summary of call.',
+    }, 'pest', { bookingRow: { source: null, customer_notes: 'Assistant summary of call.' } })).toBeNull();
+    expect(buildTechCustomerRequest({
+      self_booking_id: 'sb-pub',
+      notes: 'Self-booked. Notes: Stale copied note.',
+    }, 'pest', { bookingRow: { source: 'direct', customer_notes: 'Please spray around the back patio.' } })).toEqual({
       text: 'Please spray around the back patio.',
       pests: [],
       quoted: true,
@@ -753,6 +772,38 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         service: { id: 'svc-99', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' },
       });
       expect(out.lastTechHandoff).toEqual({ date: 'May 1', techName: 'Jordan', summary: 'Treated foundation seam.' });
+
+      // Codex P2 booking provenance through handoffContextField:
+      // 1) Recurring child with copied "Self-booked. Notes:" but no self_booking_id -> omitted
+      const seededOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-seed', customer_id: 'cust-1', property_id: 'prop-1', notes: 'Self-booked. Notes: First visit only note.' },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-seed', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(seededOut.customerRequest).toBeUndefined();
+
+      // 2) AI-assistant booking (source: null) -> omitted
+      const aiBookingOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-ai', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-ai', notes: 'Self-booked. Notes: AI wrote this summary.' },
+        selfBookedAppointments: { 'sb-ai': { id: 'sb-ai', customer_id: 'cust-1', source: null, customer_notes: 'AI wrote this summary.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-ai', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(aiBookingOut.customerRequest).toBeUndefined();
+
+      // 3) Cross-customer self_booking_id -> omitted
+      const wrongCustOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-wrong', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-other', notes: 'Self-booked. Notes: Other customer note.' },
+        selfBookedAppointments: { 'sb-other': { id: 'sb-other', customer_id: 'cust-2', source: 'direct', customer_notes: 'Other customer note.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-wrong', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(wrongCustOut.customerRequest).toBeUndefined();
+
+      // 4) Verified public-form booking -> prefers original customer_notes and renders quoted
+      const publicBookingOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-pub', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-pub', notes: 'Self-booked. Notes: Fallback text' },
+        selfBookedAppointments: { 'sb-pub': { id: 'sb-pub', customer_id: 'cust-1', source: 'direct', customer_notes: 'Please check ants near the back lanai.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-pub', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(publicBookingOut.customerRequest).toEqual({ text: 'Please check ants near the back lanai.', pests: [], quoted: true });
     } finally {
       if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
       else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;

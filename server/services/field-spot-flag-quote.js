@@ -6,6 +6,7 @@ const logger = require('./logger');
 const pricingEngine = require('./pricing-engine');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
 const { deriveTotals, stampPestCurveVersion } = require('./estimator-engine/draft-builder');
+const { computeMembershipContext } = require('./estimate-membership-context');
 const { resolveCustomerQualifyingEvidence, loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
@@ -96,7 +97,10 @@ function buildEngineInput({ serviceKey, dims, address, priorQualifying }) {
   return input;
 }
 async function loadOwnershipAndBundle(knex, customerId, { streetScope, address }, deps) {
-  try { const [owned, ev] = await Promise.all([(deps.loadOwnedRecurringServiceKeys || loadOwnedRecurringServiceKeys)(knex, customerId, { streetScope }), (deps.resolveCustomerQualifyingEvidence || resolveCustomerQualifyingEvidence)(knex, { customerId, address: address || null })]); return { ok: true, owned: Array.isArray(owned) ? owned : [], priorQualifying: Array.isArray(ev?.tierKeys) ? ev.tierKeys : [] }; } catch { return { ok: false }; }
+  try {
+    const [owned, ev] = await Promise.all([(deps.loadOwnedRecurringServiceKeys || loadOwnedRecurringServiceKeys)(knex, customerId, { streetScope }), (deps.resolveCustomerQualifyingEvidence || resolveCustomerQualifyingEvidence)(knex, { customerId, address: address || null })]);
+    return { ok: true, owned: Array.isArray(owned) ? owned : [], priorQualifying: Array.isArray(ev?.tierKeys) ? ev.tierKeys : [], groupedEstimate: Boolean(ev?.groupedEstimate), perPropertyStreetScope: ev?.perPropertyStreetScope || null };
+  } catch { return { ok: false }; }
 }
 const findLinkedEstimate = (trx, lead) => (lead.estimate_id ? trx('estimates').where({ id: lead.estimate_id }).first('id', 'status', 'source').catch(() => ({ id: lead.estimate_id })) : trx('estimates').where({ customer_id: lead.customer_id }).whereNull('archived_at').whereRaw("estimate_data->>'lead_id' = ?", [String(lead.id)]).first('id', 'status', 'source').catch(() => null));
 async function checkDraftEligibility(trx, { spotFlag, spec, completed, deps }) {
@@ -113,21 +117,56 @@ async function checkDraftEligibility(trx, { spotFlag, spec, completed, deps }) {
   if (svcState.owned.includes(spotFlag.serviceKey)) return { blocked: { draftQuoteStatus: 'skipped_existing', draftCreated: false, reason: 'active_recurring_service' } };
   const recent = await trx('estimates').where({ customer_id: customer.id }).whereNull('archived_at').whereIn('status', OPEN_OR_ACCEPTED).where('created_at', '>=', new Date(Date.now() - DEDUPE_DAYS * 86400000)).orderBy('created_at', 'desc').select('id', 'address', 'service_interest', 'estimate_data');
   const dup = (recent || []).find((r) => matchesEstimateService(r, spec) && sameScope(visit.scope, r.address));
-  return dup ? { blocked: { draftQuoteStatus: 'skipped_existing', draftCreated: false, existingEstimateId: dup.id } } : { lead, customer, ...visit, priorQualifying: svcState.priorQualifying };
+  return dup ? { blocked: { draftQuoteStatus: 'skipped_existing', draftCreated: false, existingEstimateId: dup.id } } : { lead, customer, ...visit, priorQualifying: svcState.priorQualifying, groupedEstimate: svcState.groupedEstimate, perPropertyStreetScope: svcState.perPropertyStreetScope };
 }
-function buildDraftRow({ lead, customer, property, spec, spotFlag, actorName, techId, completed, address, engineInput, engineResult, totals, priorQualifying }) {
-  const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || spotFlag.customerName || 'Customer', notePart = spotFlag.note ? `: ${spotFlag.note}` : '';
-  return { customer_id: customer.id, ...(property?.id ? { property_id: property.id } : {}), ...(techId ? { created_by_technician_id: techId } : {}), status: 'draft', source: 'field_spot_flag', pricing_authority: 'SERVER', service_interest: spec.label, category: engineInput.category, address: address || '', customer_name: name.slice(0, 100), customer_phone: customer.phone || null, customer_email: customer.email || null, monthly_total: totals.monthly, annual_total: totals.annual, onetime_total: totals.oneTime, waveguard_tier: TIERS[String(engineResult?.waveGuard?.tier || '').trim().toLowerCase()] || null, token: crypto.randomBytes(16).toString('hex'), expires_at: new Date(Date.now() + DEDUPE_DAYS * 86400000), notes: null, estimate_data: JSON.stringify({ engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, lead_id: lead.id, ...(priorQualifying.length ? { priorQualifyingServices: priorQualifying } : {}), fieldSpotFlag: { leadId: lead.id, serviceId: completed?.id || null, serviceKey: spotFlag.serviceKey, serviceLabel: spec.label, note: spotFlag.note || null, spottedBy: actorName, officeReviewRequired: true }, estimatorEngine: { version: 1, origin: 'field_spot_flag', lane: 'yellow', laneReasons: [`Field spot & flag by ${actorName} (${spec.label})${notePart} — office review required before sending`], reviewNotes: spotFlag.note ? `Spotted on site by ${actorName}: ${spotFlag.note}` : `Spotted on site by ${actorName} during visit closeout.` } }) };
+function buildDraftEstimateData({ lead, spec, spotFlag, actorName, completed, engineInput, engineResult, priorQualifying, membershipSnapshot }) {
+  const notePart = spotFlag.note ? `: ${spotFlag.note}` : '';
+  const reviewNotes = spotFlag.note ? `Spotted on site by ${actorName}: ${spotFlag.note}` : `Spotted on site by ${actorName} during visit closeout.`;
+  return JSON.stringify({
+    engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, lead_id: lead.id,
+    ...(membershipSnapshot ? { membershipSnapshot } : {}),
+    ...(priorQualifying.length ? { priorQualifyingServices: priorQualifying } : {}),
+    fieldSpotFlag: { leadId: lead.id, serviceId: completed?.id || null, serviceKey: spotFlag.serviceKey, serviceLabel: spec.label, note: spotFlag.note || null, spottedBy: actorName, officeReviewRequired: true },
+    estimatorEngine: { version: 1, origin: 'field_spot_flag', lane: 'yellow', laneReasons: [`Field spot & flag by ${actorName} (${spec.label})${notePart} — office review required before sending`], reviewNotes },
+  });
 }
+function buildDraftRow(args) {
+  const { customer, property, spec, spotFlag, techId, address, engineInput, engineResult, totals, priorQualifying, membershipSnapshot } = args;
+  const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || spotFlag.customerName || 'Customer';
+  const tierKey = String(engineResult?.waveGuard?.tier || '').trim().toLowerCase();
+  const waveguardTier = (priorQualifying.length && membershipSnapshot?.tierLabel) || TIERS[tierKey] || null;
+  return {
+    customer_id: customer.id, ...(property?.id ? { property_id: property.id } : {}), ...(techId ? { created_by_technician_id: techId } : {}),
+    status: 'draft', source: 'field_spot_flag', pricing_authority: 'SERVER', service_interest: spec.label, category: engineInput.category,
+    address: address || '', customer_name: name.slice(0, 100), customer_phone: customer.phone || null, customer_email: customer.email || null,
+    monthly_total: totals.monthly, annual_total: totals.annual, onetime_total: totals.oneTime, waveguard_tier: waveguardTier,
+    token: crypto.randomBytes(16).toString('hex'), expires_at: new Date(Date.now() + DEDUPE_DAYS * 86400000), notes: null,
+    estimate_data: buildDraftEstimateData(args),
+  };
+}
+async function loadDraftMembershipSnapshot(trx, ctx, engineResult) {
+  const scopeArgs = ctx.groupedEstimate ? (ctx.perPropertyStreetScope ? { streetScope: ctx.perPropertyStreetScope } : { excludeExistingRows: true }) : {};
+  const estData = {
+    lineItems: engineResult.lineItems || [],
+    recurring: { annualBeforeDiscount: Number(engineResult?.summary?.recurringAnnualBeforeDiscount || 0), annualAfterDiscount: Number(engineResult?.summary?.recurringAnnualAfterDiscount || 0) },
+  };
+  try {
+    return await (ctx.deps.computeMembershipContext || computeMembershipContext)(trx, { customerId: ctx.customer.id, estData, ...scopeArgs, freezeExtensionPlan: false });
+  } catch { return null; }
+}
+const resolveActorName = (actor) => String(actor?.technician?.name || '').trim() || (actor?.technicianId ? `Technician ${actor.technicianId}` : 'Field technician');
+const insertedId = (row) => (typeof row === 'object' ? row?.id : row);
 async function insertSpotFlagDraft(trx, ctx, engine) {
   const engineInput = buildEngineInput({ serviceKey: ctx.spotFlag.serviceKey, dims: await resolveDims(trx, ctx), address: ctx.address, priorQualifying: ctx.priorQualifying });
   if (!engineInput) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' };
   const engineResult = engine.generateEstimate(engineInput), totals = deriveTotals(engineResult);
   const target = (engineResult?.lineItems || []).find((l) => l?.service === ctx.spec.lineName || l?.service === ctx.spec.commLine);
   if (!target || target.quoteRequired || !firstPos(totals.annual, totals.monthly, totals.oneTime)) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'unpriceable_line' };
-  const actorName = String(ctx.actor?.technician?.name || '').trim() || (ctx.actor?.technicianId ? `Technician ${ctx.actor.technicianId}` : 'Field technician');
-  const [inserted] = await trx('estimates').insert(buildDraftRow({ ...ctx, engineInput, engineResult, totals, actorName, techId: ctx.actor?.technicianId || null })).returning(['id']);
-  const estimateId = typeof inserted === 'object' ? inserted?.id : inserted;
+  const membershipSnapshot = await loadDraftMembershipSnapshot(trx, ctx, engineResult);
+  if (ctx.priorQualifying.length && !membershipSnapshot?.isExistingCustomer) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'membership_context_unavailable' };
+  const actorName = resolveActorName(ctx.actor);
+  const [inserted] = await trx('estimates').insert(buildDraftRow({ ...ctx, engineInput, engineResult, totals, membershipSnapshot, actorName, techId: ctx.actor?.technicianId || null })).returning(['id']);
+  const estimateId = insertedId(inserted);
   if (!estimateId) return { draftQuoteStatus: 'error', draftCreated: false };
   if (!(await trx('leads').where({ id: ctx.lead.id }).whereNull('estimate_id').update({ estimate_id: estimateId }))) throw new Error('lead_link_conflict');
   return { draftQuoteStatus: 'draft_created', draftCreated: true, estimateId, actorName };

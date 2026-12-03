@@ -378,6 +378,14 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     },
     loadOwnedRecurringServiceKeys: async () => ['pest_control'],
     resolveCustomerQualifyingEvidence: async () => ({ tierKeys: ['pest_control'], setupWaiverKeys: ['pest_control'] }),
+    computeMembershipContext: async (_trx, { estData }) => ({
+      isExistingCustomer: true,
+      tier: 'silver',
+      tierLabel: 'Silver',
+      tierDiscountPct: 5,
+      existingServiceKeys: ['pest_control'],
+      newServices: (estData?.lineItems || []).map((l) => ({ key: l.service })),
+    }),
     customerHasOnlyPrimaryPremises: async () => true,
     getCachedLookup: async () => null,
   };
@@ -643,7 +651,7 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     const unenrolledKnex = createDraftFakeKnex();
     const unenrolledRes = await prepareSpotFlagDraftQuote(unenrolledKnex, {
       status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
-    }, { deps: { ...realEngineDeps, resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: ['pest_control'] }) } });
+    }, { deps: { ...realEngineDeps, resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: ['pest_control'] }), computeMembershipContext: async () => null } });
     expect(unenrolledRes.draftCreated).toBe(true);
     const unenrolledEst = unenrolledKnex.inserts.find((i) => i.table === 'estimates').row;
     expect(unenrolledEst.waveguard_tier).toBe('Bronze');
@@ -779,5 +787,65 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     expect(await prepareSpotFlagDraftQuote(currZeroKnex, {
       status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
     }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+  });
+
+  test('GUARD 4 (Codex P1): persists membershipSnapshot so existing lawn-plan members keep the WaveGuard setup-fee waiver, and fails closed when unavailable', async () => {
+    const { shouldIncludeWaveGuardSetupFeeForRecurring, recurringServicesFromEstimateData } = require('../services/estimate-converter');
+    const lawnMember = { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231', property_type: 'single_family' };
+    const membershipCalls = [];
+    const pestKnex = createDraftFakeKnex({
+      customer: lawnMember,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 2400, lotSqFt: 9500, stories: 1 } } }],
+    });
+    const res = await prepareSpotFlagDraftQuote(pestKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control', note: 'Ant trails by garage',
+    }, {
+      completed: { id: 'svc-1', customerId: 'cust-1' },
+      deps: {
+        ...realEngineDeps,
+        loadOwnedRecurringServiceKeys: async () => ['lawn_care'],
+        resolveCustomerQualifyingEvidence: async () => ({
+          tierKeys: ['lawn_care'],
+          setupWaiverKeys: ['lawn_care'],
+          groupedEstimate: true,
+          perPropertyStreetScope: { estimateStreet: '100 pine st|sarasota|34231', customerPrimaryStreet: '100 pine st|sarasota|34231' },
+        }),
+        computeMembershipContext: async (_trx, args) => {
+          membershipCalls.push(args);
+          return { isExistingCustomer: true, tier: 'silver', tierLabel: 'Silver', tierDiscountPct: 5, existingServiceKeys: ['lawn_care'] };
+        },
+      },
+    });
+    expect(res.draftCreated).toBe(true);
+    expect(membershipCalls).toHaveLength(1);
+    expect(membershipCalls[0].freezeExtensionPlan).toBe(false);
+    expect(membershipCalls[0].streetScope).toEqual({ estimateStreet: '100 pine st|sarasota|34231', customerPrimaryStreet: '100 pine st|sarasota|34231' });
+    const row = pestKnex.inserts.find((i) => i.table === 'estimates').row;
+    const estData = JSON.parse(row.estimate_data);
+    expect(estData.membershipSnapshot).toMatchObject({ isExistingCustomer: true, tierLabel: 'Silver', existingServiceKeys: ['lawn_care'] });
+    expect(row.waveguard_tier).toBe('Silver');
+    // Real converter check: solo pest control normally charges WaveGuard setup fee, EXCEPT when membershipSnapshot.isExistingCustomer is persisted!
+    const recurringServices = recurringServicesFromEstimateData(estData);
+    expect(recurringServices.length).toBeGreaterThan(0);
+    expect(shouldIncludeWaveGuardSetupFeeForRecurring({ recurringServices, estimateData: estData })).toBe(false);
+    expect(shouldIncludeWaveGuardSetupFeeForRecurring({ recurringServices, estimateData: { ...estData, membershipSnapshot: undefined } })).toBe(true);
+
+    // Fail closed if computeMembershipContext fails transiently for an existing qualifying member -> zero draft written
+    const failKnex = createDraftFakeKnex({
+      customer: lawnMember,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 2400, lotSqFt: 9500, stories: 1 } } }],
+    });
+    const failRes = await prepareSpotFlagDraftQuote(failKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, {
+      deps: {
+        ...realEngineDeps,
+        loadOwnedRecurringServiceKeys: async () => ['lawn_care'],
+        resolveCustomerQualifyingEvidence: async () => ({ tierKeys: ['lawn_care'], setupWaiverKeys: ['lawn_care'] }),
+        computeMembershipContext: async () => null,
+      },
+    });
+    expect(failRes).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'membership_context_unavailable' });
+    expect(failKnex.inserts.filter((i) => i.table === 'estimates')).toHaveLength(0);
   });
 });

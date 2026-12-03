@@ -3,6 +3,7 @@ const { redactAccessCodes } = require('./context-aggregator');
 const { cutAtWord } = require('./admin-alert-compose');
 const { formatDateOnly, dateOnlyString } = require('../utils/date-only');
 const { selfBookedNoteText } = require('./reservice-asks');
+const { officeOnlyReason } = require('./reservice-office-only');
 const { pestLabels } = require('./reservice-request');
 const { _test: { moneyFree } } = require('./visit-customer-asked');
 const { PROPERTY_SCOPE_COLUMNS } = require('./service-report/same-line-visit');
@@ -57,17 +58,30 @@ function extractHotspotMemory(records, { beforeDate = null } = {}) {
     .map((e) => ({ label: e.label, count: e.count, scannedVisits: eligible.length, lastDate: e.lastYmd ? formatDateOnly(e.lastYmd, { month: 'short', day: 'numeric', year: undefined, timeZone: 'UTC' }) : null }));
 }
 const parseReqPests = (raw, line) => { let a = raw; if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = []; } } return pestLabels(Array.isArray(a) ? a : [], line === 'lawn' ? 'lawn' : 'pest'); };
-function buildTechCustomerRequest(visitRow, serviceLine = 'pest') {
+function provenSelfBookedNote(visitRow, bookingRow) {
+  if (visitRow.customer_request != null || !visitRow.self_booking_id || !String(bookingRow?.source || '').trim()) return '';
+  const raw = selfBookedNoteText(visitRow.notes, bookingRow.customer_notes);
+  return raw && !officeOnlyReason(raw) ? raw : '';
+}
+const sanitizeRequestText = (raw) => { const c = redactAccessCodes(raw).replace(/\s+/g, ' ').trim(); return c && moneyFree(c) ? cutAtWord(c, 200) : ''; };
+function buildTechCustomerRequest(visitRow, serviceLine = 'pest', { bookingRow = null } = {}) {
   if (!visitRow || typeof visitRow !== 'object') return null;
   const source = String(visitRow.customer_request_source || '').trim().toLowerCase();
   if (source === 'call') return null;
   const req = String(visitRow.customer_request || '').trim();
-  const selfNote = visitRow.customer_request == null ? selfBookedNoteText(visitRow.notes) : '';
   const quotedSource = QUOTED_SOURCES.has(source);
-  const raw = (req && (quotedSource || source === 'office') ? req : '') || selfNote || '';
-  const cleaned = redactAccessCodes(raw).replace(/\s+/g, ' ').trim(), text = cleaned && moneyFree(cleaned) ? cutAtWord(cleaned, 200) : '';
+  const direct = req && (quotedSource || source === 'office') ? req : '';
+  const selfNote = direct ? '' : provenSelfBookedNote(visitRow, bookingRow);
+  const text = sanitizeRequestText(direct || selfNote);
   const pests = parseReqPests(visitRow.customer_request_pests, serviceLine);
   return text || pests.length ? { text: text || null, pests, quoted: Boolean(text && (quotedSource || selfNote)) } : null;
+}
+async function loadProvenBookingRow(knex, visitRow, fallbackCustomerId) {
+  if (!visitRow || visitRow.customer_request != null || !visitRow.self_booking_id) return null;
+  const customerId = visitRow.customer_id || fallbackCustomerId;
+  if (!customerId || (visitRow.customer_id && fallbackCustomerId && String(visitRow.customer_id) !== String(fallbackCustomerId))) return null;
+  const row = await knex('self_booked_appointments').where({ id: visitRow.self_booking_id, customer_id: customerId }).first('customer_notes', 'source').catch(() => null);
+  return row && String(row.source || '').trim() ? row : null;
 }
 async function absorbMatchingRows(rows, { knex, scope, caches, serviceLine, serviceType, cutoff, helpers, acc }) {
   for (const row of rows) {
@@ -94,8 +108,9 @@ async function scanScopePages({ knex, service, serviceLine, scope, caches, cutof
 }
 async function loadPhase2VisitContext(knex, service, serviceLine, helpers) {
   const caches = { propertyById: new Map(), estimateById: new Map() };
-  const visitRow = service.id ? await knex('scheduled_services').where({ id: service.id }).first(...PROPERTY_SCOPE_COLUMNS, 'customer_request', 'customer_request_source', 'customer_request_pests', 'notes').catch(() => null) : (service.propertyId ? { property_id: service.propertyId } : null);
-  const customerRequest = buildTechCustomerRequest(visitRow, serviceLine);
+  const visitRow = service.id ? await knex('scheduled_services').where({ id: service.id }).first(...PROPERTY_SCOPE_COLUMNS, 'customer_id', 'self_booking_id', 'customer_request', 'customer_request_source', 'customer_request_pests', 'notes').catch(() => null) : (service.propertyId ? { property_id: service.propertyId } : null);
+  const bookingRow = await loadProvenBookingRow(knex, visitRow, service.customerId);
+  const customerRequest = buildTechCustomerRequest(visitRow, serviceLine, { bookingRow });
   const scope = visitRow ? await resolveVisitPropertyScope(visitRow, knex, caches) : null;
   if (!scope?.key) return customerRequest ? { customerRequest } : {};
   const acc = await scanScopePages({ knex, service, serviceLine, scope, caches, cutoff: hotspotCutoffYmd(service.scheduledDate), helpers });
