@@ -88,6 +88,9 @@ jest.mock('../services/tax-shared-bills', () => ({
   listBills: jest.fn(), loadEnabledBills: jest.fn(), createBill: jest.fn(), updateBill: jest.fn(), deleteBill: jest.fn(),
   getHomeOffice: jest.fn(), upsertHomeOffice: jest.fn(), deleteHomeOffice: jest.fn(),
 }));
+// Jest 30 CJS sandbox cannot execute ESM archiver@8 without --experimental-vm-modules.
+jest.mock('archiver', () => require('./helpers/zip-archive-mock'));
+
 const sb = require('../services/tax-shared-bills');
 
 const express = require('express');
