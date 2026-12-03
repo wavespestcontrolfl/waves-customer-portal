@@ -24,6 +24,8 @@ const { _internals: { minutesRuleNote, noMoveReason } } = require('../services/a
 
 const {
   NEARBY_MULTI_PROPERTY_MAX_MILES,
+  attributablePropertyGeo,
+  rowToDayStop,
   isNearbyMultiPropertyPartner,
   hasNearbyMultiProperty,
   hasAdjacentNearbyMultiProperty,
@@ -147,7 +149,52 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, technician_id: 'tech-2' })).toBe(false);
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, technician_id: null })).toBe(false);
     expect(isNearbyMultiPropertyPartner(SERVICE_HOME_A, 'tech-adam', { ...PARTNER_HOME_B, customer_id: 'cust-other' })).toBe(false);
+    // Un-geocoded & unstamped distinct property_id visits sharing primary customer coords must NOT measure 0.00 mi!
+    const unstampedPropA = {
+      id: 'svc-unattrib-a',
+      customer_id: 'cust-synth-1',
+      property_id: 'prop-unattrib-a',
+      technician_id: 'tech-adam',
+      window_start: '14:00',
+      estimated_duration_minutes: 45,
+      svc_lat: null,
+      svc_lng: null,
+      service_address_line1: null,
+      customer_address_line1: '100 Oak Lane',
+      customer_city: 'Sarasota',
+      customer_state: 'FL',
+      customer_zip: '34236',
+      customer_latitude: HOME_A_GEO.lat,
+      customer_longitude: HOME_A_GEO.lng,
+    };
+    const unstampedPropB = rowToDayStop({
+      ...unstampedPropA,
+      id: 'svc-unattrib-b',
+      property_id: 'prop-unattrib-b',
+    });
+    expect(attributablePropertyGeo(unstampedPropA)).toBeNull();
+    expect(attributablePropertyGeo(unstampedPropB)).toBeNull();
+    expect(isNearbyMultiPropertyPartner(unstampedPropA, 'tech-adam', unstampedPropB)).toBe(false);
+    // Even if PARTNER_HOME_B has real coords, unstampedPropA still cannot borrow primary customer coords without stamped street
+    expect(isNearbyMultiPropertyPartner(unstampedPropA, 'tech-adam', PARTNER_HOME_B)).toBe(false);
+    // Stamped primary-address visit matching customer primary coords DOES attribute and pair with geocoded secondary property
+    const stampedPrimary = {
+      ...unstampedPropA,
+      id: 'svc-stamped-primary',
+      property_id: 'prop-synth-a',
+      service_address_line1: '100 Oak Lane',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34236',
+    };
+    expect(attributablePropertyGeo(stampedPrimary)).toEqual(HOME_A_GEO);
+    expect(isNearbyMultiPropertyPartner(stampedPrimary, 'tech-adam', PARTNER_HOME_B)).toBe(true);
     expect(isNearbyMultiPropertyPartner({ ...SERVICE_HOME_A, lat: null, lng: null }, 'tech-adam', PARTNER_HOME_B)).toBe(false);
+
+    // Adjacent-pair scoring and apply.js guards also reject un-geocoded/unstamped property visits sharing primary coords
+    const unattribCand = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: [unstampedPropB.id, '__candidate__'] };
+    const unattribScored = scoreOnSharedModel(unstampedPropA, HOME_A_GEO, unattribCand, [{ ...unstampedPropB, technician_id: 'tech-adam' }], [], { targets: [] });
+    expect(unattribScored.nearby_multi_property).toBe(false);
+    expect(unattribScored.adjacent_nearby_multi_property).toBe(false);
   });
 
   test('requires both adjacent route stop order AND consecutive appointment hours (60m apart, rejects empty-hour gaps)', () => {
@@ -492,6 +539,18 @@ describe('apply.js transaction guards and index.js audit note', () => {
       fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [sourceSamePremise] }),
       SERVICE_HOME_A, { date: '2027-01-29', technician_id: 'tech-adam', nearby_multi_property_pairing_required: true }, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
     )).rejects.toThrow(/same-tech co-visit/);
+
+    // Un-geocoded & unstamped distinct property visits sharing primary customer coords fail attribution in apply.js too
+    const unattribMoving = { ...SERVICE_HOME_A, property_id: 'prop-unattrib-a', service_address_line1: null, lat: null, lng: null };
+    const unattribPartner = { ...activeNearbyPartner, property_id: 'prop-unattrib-b', service_address_line1: null, lat: null, lng: null };
+    await expect(assertNearbyMultiPropertyPartnerActive(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [unattribPartner] }),
+      unattribMoving, best, 'tech-adam', refuse, {},
+    )).rejects.toThrow(/nearby multi-property partner/);
+    await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [unattribPartner] }),
+      unattribMoving, { date: '2027-01-29', technician_id: 'tech-adam' }, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
+    )).resolves.toBeUndefined();
   });
 
   test('minutesRuleNote records nearby_multi_property_pairing metadata cleanly', () => {

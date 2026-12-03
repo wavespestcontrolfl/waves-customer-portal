@@ -601,7 +601,7 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
   const sourceDate = sourceMoveTarget(fullRow, best, receiving);
   if (!sourceDate) return;
   const { _internals: { hasSameTechCoVisit, hasNearbyMultiProperty } } = require('./candidate-slots');
-  const { moving, movingGeo, matching } = await loadMatchingPartners(
+  const { moving, matching } = await loadMatchingPartners(
     trx,
     fullRow,
     { date: sourceDate },
@@ -611,7 +611,7 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
   if (hasSameTechCoVisit(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
   }
-  if (!verifiedNearby && hasNearbyMultiProperty(moving, fullRow.technician_id, matching, movingGeo)) {
+  if (!verifiedNearby && hasNearbyMultiProperty(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a nearby multi-property pair on its current day');
   }
 }
