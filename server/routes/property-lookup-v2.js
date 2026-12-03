@@ -6549,6 +6549,8 @@ router.post('/calculate-estimate', async (req, res) => {
     }
     // The add-ons' yearly-limit history of the matched customer's property (read here; the engine never queries).
     v1Input = await require('../services/area-addon-limits').attachQuoteAreaAddOnHistory(require('../models/db'), v1Input, options, { requesterRole: req.techRole });
+    // Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber yearly usage (GATE_MEMBER_FREE_TIER1_WASP).
+    v1Input = await require('../services/member-free-wasp-usage').attachMemberFreeWaspUsageForQuote(require('../models/db'), v1Input, options, req.techRole);
     v1Input = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(v1Input);
     // Reopened estimate (admin only): the save keeps a retained flea line of a DELIVERED estimate as sent unless the operator changed

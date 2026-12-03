@@ -6868,7 +6868,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     return price ? Math.round((sum + price) * 100) / 100 : sum;
   }, 0);
   const billableOneTimeItems = displayableOneTimeItems.filter((it) => (
-    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true || (it.waived === true && oneTimeItemAmount(it) === 0)
+    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true || (it.waived === true && oneTimeItemAmount(it) === 0)
   ));
   const hasRealOneTime = billableOneTimeItems.length > 0;
   // #2969 SSR parity (owner 2026-07-23): the React OneTimeBreakdownCard
@@ -6920,7 +6920,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     : [];
   const realOneTimeRows = billableOneTimeItems.map((it, rowIndex) => {
     const price = oneTimeItemAmount(it);
-    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true || (it.waived === true && price === 0);
+    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true || (it.waived === true && price === 0);
     const rawDetail = isTermiteInstallItem(it) ? formatTermiteBaitDetail(R.tmBait, it.detail) : it.detail;
     // Plan-terms parts go and the scope stays; a pre-slab job keeps its
     // selected extended warranty (owner ruling 2026-09-27).
@@ -13584,6 +13584,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           };
           if (visitEstimatedPrice != null && Number.isFinite(Number(visitEstimatedPrice))) {
             updates.estimated_price = Number(visitEstimatedPrice);
+            require('../services/member-free-wasp-usage').stampCommittedVisitPrice(updates, visitEstimatedPrice, estimate);
           } else if (!treatAsOneTime) {
             // Unresolved (or prepay-covered) recurring acceptance: the adopted
             // row must not keep a price unrelated to THIS estimate — a stale
@@ -21886,6 +21887,8 @@ function deadAnimalBreakdownFields(item) {
   return { deadAnimalTier: tier, onSiteMinutes: minutes > 0 ? minutes : null };
 }
 
+const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
+
 function normalizeOneTimeBreakdown(estData) {
   // The authoritative container (estimate-result-container.js), the one the area add-on readers use.
   const result = storedEstimateContainer(estData);
@@ -21909,7 +21912,7 @@ function normalizeOneTimeBreakdown(estData) {
       const amount = Number.isFinite(rawPrice) && rawPrice < 0
         ? (Number.isFinite(discounted) && discounted !== 0 ? discounted : rawPrice)
         : (Number.isFinite(discounted) ? discounted : rawPrice);
-      const includedByServiceCredit = item.serviceSpecificDiscountApplied === true;
+      const includedByServiceCredit = isIncludedOneTimeRow(item);
       const explicitlyWaived = item.waived === true && amount === 0;
       if (!quoteRequired && (!Number.isFinite(amount) || (amount === 0 && !includedByServiceCredit && !explicitlyWaived))) continue;
 
@@ -21930,6 +21933,7 @@ function normalizeOneTimeBreakdown(estData) {
         detail,
         kind: quoteRequired ? 'quote_required' : ((includedByServiceCredit || explicitlyWaived) ? 'included' : (amount < 0 ? 'discount' : 'charge')),
         ...(explicitlyWaived ? { waived: true } : {}),
+        ...(item.memberFreeTier1WaspApplied === true ? { memberFreeTier1WaspApplied: true } : {}),
         quoteRequired,
         reason: rawQuoteRequiredReason(item),
         customQuoteReason: item.customQuoteReason || null,
@@ -22680,7 +22684,7 @@ function isStructuralOneTimeOnlyEstimate(estData, estimate = {}) {
     estimate.annualTotal,
   ].some((value) => Number(value || 0) > 0) || recurringRowsHaveDollarAmount;
   const oneTimeBreakdown = normalizeOneTimeBreakdown(estData);
-  const hasExplicitlyWaivedOneTime = oneTimeBreakdown.items.some((item) => item?.waived === true);
+  const hasExplicitlyWaivedOneTime = oneTimeBreakdown.items.some((item) => item?.waived === true || item?.memberFreeTier1WaspApplied === true);
 
   return !recurringRowsRequireQuote
     && !hasRecurringAmount

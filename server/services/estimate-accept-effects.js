@@ -355,7 +355,7 @@ function unrepresentableRow(data, converter, { hasTotal }) {
     for (const item of converter.estimateOneTimeItemsFromData(doc)) {
       if (isSetupFeeRow(item)) continue;
       const amount = lineAmount(item);
-      if (amount === 0 && !manualNetKeys.has(serviceKey(item))) return `${rowName(item)} is an accepted $0 (comped) row, and the card cannot say what to schedule for it`;
+      if (amount === 0 && !manualNetKeys.has(serviceKey(item)) && item.memberFreeTier1WaspApplied !== true) return `${rowName(item)} is an accepted $0 (comped) row, and the card cannot say what to schedule for it`;
       if (amount != null && amount < 0 && !hasTotal) return `${rowName(item)} is a discount row with no one-time total to apply it to`;
     }
   }
@@ -375,7 +375,7 @@ function unrepresentableRow(data, converter, { hasTotal }) {
 // aliases say (codex #6113 r28).
 function rawLineRefusal(line, { hasTotal, manualNetKeys, serviceKey, rowName }) {
   const { explicitZeroNetRaw, rawRowHasRecurringEvidence } = require('./estimate-proposal-generate');
-  if (line.onProg === true || line.includedOnProgram === true || rawRowHasRecurringEvidence(line)) return null;
+  if (line.onProg === true || line.includedOnProgram === true || line.memberFreeTier1WaspApplied === true || rawRowHasRecurringEvidence(line)) return null;
   if (explicitZeroNetRaw(line) && !manualNetKeys.has(serviceKey(line))) return `${rowName(line)} is an accepted $0 (comped) row, and the card cannot say what to schedule for it`;
   const amount = rawLineAmount(line);
   if (amount != null && amount < 0 && !hasTotal) return `${rowName(line)} is a discount row with no one-time total to apply it to`;

@@ -639,6 +639,16 @@ function termiteServiceRowExtras(tbLI) {
   };
 }
 
+function memberFreeWaspMappedFields(item) {
+  if (!item || typeof item !== 'object') return {};
+  return {
+    ...(item.memberFreeTier1WaspApplied !== undefined ? { memberFreeTier1WaspApplied: !!item.memberFreeTier1WaspApplied } : {}),
+    ...(Number.isInteger(item.memberFreeTier1WaspCap) ? { memberFreeTier1WaspCap: item.memberFreeTier1WaspCap } : {}),
+    ...(Number.isInteger(item.memberFreeTier1WaspUsedThisYear) ? { memberFreeTier1WaspUsedThisYear: item.memberFreeTier1WaspUsedThisYear } : {}),
+    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+  };
+}
+
 function findPricedPalmLine(lineItems) {
   const anyPalm = lineItems.find((l) => l.service === 'palm_injection');
   return anyPalm && !anyPalm.quoteRequired ? anyPalm : null;
@@ -657,14 +667,13 @@ function palmQuoteRequiredMeta(li) {
     ? { palmPricingV2: li.palmPricingV2 }
     : {};
 }
-
 function waivedLineFields(row) {
   if (!row || row.waived !== true) return {};
   return { waived: true, ...(row.waiveReason ? { waiveReason: row.waiveReason } : {}) };
 }
 
 function isDisplayableSpecItem(s) {
-  return !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.waived === true);
+  return !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.memberFreeTier1WaspApplied || s.waived === true);
 }
 
 function specItemFlags(s) {
@@ -743,6 +752,7 @@ function mapSpecItemForLegacyOneTime(s) {
     inputSourceSummary: s.inputSourceSummary,
     addOns: s.addOns,
     serviceSpecificDiscountApplied: !!s.serviceSpecificDiscountApplied,
+    ...memberFreeWaspMappedFields(s),
     serviceSpecificDiscounts: s.serviceSpecificDiscounts || [],
     ...specItemPriceFields(s),
     warrantyExtendedSelected: s.warrantyExtendedSelected,
@@ -1472,6 +1482,7 @@ function mapV1ToLegacyShape(v1Result) {
         // unmarked $0 row (codex #3521 r15 P1).
         ...(li.serviceSpecificDiscountApplied !== undefined
           ? { serviceSpecificDiscountApplied: !!li.serviceSpecificDiscountApplied } : {}),
+        ...memberFreeWaspMappedFields(li),
         ...waivedLineFields(li),
         ...(li.serviceSpecificDiscounts !== undefined
           ? { serviceSpecificDiscounts: li.serviceSpecificDiscounts } : {}),

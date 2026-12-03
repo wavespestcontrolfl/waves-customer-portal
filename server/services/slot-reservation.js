@@ -2622,10 +2622,7 @@ async function commitReservation({
     if (paymentMethodPreference) {
       updates.payment_method_preference = paymentMethodPreference;
     }
-    const price = Number(estimatedPrice);
-    if (Number.isFinite(price) && price > 0) {
-      updates.estimated_price = Math.round(price * 100) / 100;
-    }
+    require('./member-free-wasp-usage').stampCommittedVisitPrice(updates, estimatedPrice, estimate);
     if (windowEnd) {
       updates.window_end = windowEnd;
       updates.estimated_duration_minutes = effectiveDurationMinutes;
@@ -2710,7 +2707,7 @@ async function commitReservation({
       scheduledServiceId,
       customerId,
       paymentMethodPreference: paymentMethodPreference || null,
-      estimatedPrice: updates.estimated_price || null,
+      estimatedPrice: updates.estimated_price ?? null,
       durationMinutes: updates.estimated_duration_minutes || null,
     });
 
