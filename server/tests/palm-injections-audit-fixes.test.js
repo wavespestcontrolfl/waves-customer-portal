@@ -972,6 +972,15 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
       expect(pubSrc).toContain('EstimateConverter.palmLabTestInvoiceLines(acceptedPalmLabTest)');
       expect(pubSrc).toContain('|| acceptedPalmLabTestAmount > 0');
       expect(pubSrc).toContain('frozenPalmLabTestFee(acceptedEstDataForPricing)');
+      expect(pubSrc).toContain('palmLabTestFee:');
+      expect(pubSrc).toContain('prepayGrossBase = Math.round((prepayGrossBaseWithoutLab + palmLabTestDueToday) * 100) / 100');
+
+      const convSrc = require('fs').readFileSync(require('path').join(__dirname, '../services/estimate-converter.js'), 'utf8');
+      expect(convSrc).toContain('- palmLabTestAmount(palmLabTest)');
+      const renewalsSrc = require('fs').readFileSync(require('path').join(__dirname, '../services/annual-prepay-renewals.js'), 'utf8');
+      expect(renewalsSrc).toContain('mistingInstallLinesTotal(lines) + palmLabTestLinesTotal(lines)');
+      const viewSrc = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/pages/EstimateViewPage.jsx'), 'utf8');
+      expect(viewSrc).toContain('Number(pricing?.palmLabTestFee?.amount) > 0');
 
       // Manual prepay acceptance exempts the invoiced UF lab test row instead of blocking it as uninvoiced.
       const manualAccept = require('../services/estimate-manual-acceptance');

@@ -9804,6 +9804,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     ...(Number(pricing?.mistingInstallFee?.amount) > 0
       ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
       : []),
+    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
+    ...(Number(pricing?.palmLabTestFee?.amount) > 0
+      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
+      : []),
   ];
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
   // r3): the server's best-case promise (/data afterVisitConsent + version) AND

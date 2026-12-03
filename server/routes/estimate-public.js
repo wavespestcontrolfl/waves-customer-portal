@@ -6364,6 +6364,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const mistingInstallDueToday = dueTodayOneTimeLines.mistingInstall || 0;
   const mistingInstallDueLabel = dueTodayOneTimeLines.mistingInstallDescription || 'Mosquito Misting System Installation';
   const palmLabTestDueToday = dueTodayOneTimeLines.palmLabTest || 0;
+  const palmLabTestDueLabel = dueTodayOneTimeLines.palmLabTestDescription || 'UF Lethal Bronzing Lab Test';
   const standardSetupDue = Math.round((setupDueToday + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
   const standardDueWithPalmLab = Math.round((standardSetupDue + palmLabTestDueToday) * 100) / 100;
   const standardBaseSetupLabel = setupDueToday > 0 && rodentSetupDueToday > 0
@@ -6458,7 +6459,12 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const prepayRefreshRate = annualPrepayWaivesMembership ? 0 : prepayComponents.discountRate;
   // The setup attr is emitted only when a setup is due, so the attribute
   // shape of every non-rodent page stays byte-identical.
-  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${(rodentSetupDueToday + mistingInstallDueToday) > 0 ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"` : ''}${ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : ''}`;
+  const prepaySetupDueAttr = palmLabTestDueToday > 0
+    ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday) + Number(palmLabTestDueToday)) * 100) / 100}"`
+    : ((rodentSetupDueToday + mistingInstallDueToday) > 0
+      ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"`
+      : '');
+  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${prepaySetupDueAttr}${ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : ''}`;
   // Effective rate can drop below 1% when the lawn program minimum (or the
   // non-discountable margin floor) protects most of the base — show one
   // decimal there so the copy never reads "save 0%".
@@ -6481,9 +6487,10 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // total includes it (codex #3591 r9 P1); on a taxable commercial prepay
   // the setup line is taxed with the rest (converter r7), so it joins the
   // subtotal BEFORE tax.
-  const prepayGrossBase = annualPrepayWaivesMembership
+  const prepayGrossBaseWithoutLab = annualPrepayWaivesMembership
     ? Math.round((annualTotal + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100
     : Math.round((Math.max(0, prepayResolved.amount) + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const prepayGrossBase = Math.round((prepayGrossBaseWithoutLab + palmLabTestDueToday) * 100) / 100;
   const prepayFirstVisitDiscountApplied = FirstVisitDiscount.appliedFirstVisitDiscountAmount(
     ssrFirstVisitDiscount,
     prepayGrossBase,
@@ -6565,9 +6572,10 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${membershipSetupWaivedForExistingCustomer && !locked ? `<div class="payment-summary-row discount"><span>WaveGuard Membership Setup</span><strong><s>${fmtMoney(membershipFee)}</s> $0.00</strong></div>` : ''}
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong data-rodent-setup-due="${Number(rodentSetupDueToday)}">${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong data-misting-install-due="${Number(mistingInstallDueToday)}">${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
+          ${palmLabTestDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(palmLabTestDueLabel)}</span><strong data-palm-lab-test-due="${Number(palmLabTestDueToday)}">${fmtMoney(palmLabTestDueToday)}</strong></div>` : ''}
           <div class="payment-summary-row"><span>First service visit</span>${firstServiceVisitTotal != null ? `<strong data-first-visit-total data-first-visit-amount="${Number(firstServiceVisitTotal || 0)}">${fmtMoney(firstServiceVisitTotal)}</strong>` : '<strong>After completion</strong>'}</div>
           ${standardFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)}</span><strong>−${fmtMoney(standardFirstVisitDiscountApplied)}</strong></div>` : ''}
-          ${(standardInvoiceTotal > 0 || standardFirstVisitDiscountApplied > 0) && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
+          ${(standardInvoiceTotal > 0 || standardFirstVisitDiscountApplied > 0) && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardDueWithPalmLab || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
         </div>
         ${standardFirstVisitDiscountApplied > 0 ? `<p class="billing-small">Applies to your first bill only; ongoing visits are at the regular rate.</p>` : ''}
         ${membershipSetupWaivedForExistingCustomer && !locked ? `<p class="billing-small">Setup waived &mdash; you're already a Waves customer.</p>` : ''}
@@ -6589,6 +6597,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${prepayMembershipSummaryHtml}
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong>${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong>${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
+          ${palmLabTestDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(palmLabTestDueLabel)}</span><strong>${fmtMoney(palmLabTestDueToday)}</strong></div>` : ''}
           ${prepayFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)} (Year 1)</span><strong>−${fmtMoney(prepayFirstVisitDiscountApplied)}</strong></div>` : ''}
           <div class="payment-summary-row payment-summary-total"><span>Prepay invoice total</span><strong data-prepay-invoice-total ${prepayRefreshAttrs}>${fmtMoney(prepayInvoiceTotal)}</strong></div>
         </div>
@@ -6708,7 +6717,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     return it.quoteRequired !== true && oneTimeItemAmount(it) > 0;
   });
   const ssrAvgOneTime = ssrMonthlyAverage
-    && ((showMembershipFee && membershipFee > 0 && !membershipSetupWaivedForExistingCustomer) || rodentSetupDueToday > 0 || mistingInstallDueToday > 0 || ssrAvgAdditiveOneTime);
+    && ((showMembershipFee && membershipFee > 0 && !membershipSetupWaivedForExistingCustomer) || rodentSetupDueToday > 0 || mistingInstallDueToday > 0 || palmLabTestDueToday > 0 || ssrAvgAdditiveOneTime);
   const ssrAvgContext = `${monthlyAverageShared.CONTEXT_LINE}${ssrAvgOneTime ? ' One-time charges are not in the average.' : ''}`;
   const ssrAvgSummaryHtml = !ssrMonthlyAverage ? '' : (ssrMonthlyAverage.showPlan ? `
       <div ${ssrAvgAttrs} data-mode-only="recurring" style="margin-top:16px;padding:14px 16px;border:1px solid #D9D3C4;border-radius:12px;background:#F2EEE0;font-size:16px;color:#1B2C5B;max-width:900px">
@@ -25044,7 +25053,7 @@ function servedPriceIsAllListed(pricingBundle = {}) {
   const oneTimeRows = [
     ...read.rows(pricingBundle?.oneTimeBreakdown?.items), ...read.rows(pricingBundle?.oneTimeBreakdown?.quoteRequiredItems),
     ...read.rows(pricingBundle?.quoteRequiredItems), ...read.rows(pricingBundle?.firstVisitFees),
-    ...read.row(pricingBundle?.setupFee), ...read.row(pricingBundle?.rodentBaitSetupFee), ...read.row(pricingBundle?.mistingInstallFee),
+    ...read.row(pricingBundle?.setupFee), ...read.row(pricingBundle?.rodentBaitSetupFee), ...read.row(pricingBundle?.mistingInstallFee), ...read.row(pricingBundle?.palmLabTestFee),
     ...sections.flatMap((section) => [...read.rows(section.oneTimeContribution?.items), ...read.row(section.setupFee)]),
   ];
   return read.allReadable()
@@ -31043,6 +31052,16 @@ async function buildPricingBundleInner(estimate) {
       },
     }
     : {};
+  const palmLabTestFeeField = previewOneTimeLines.palmLabTest > 0
+    ? {
+      palmLabTestFee: {
+        service: 'palm_lethal_bronzing_lab_test',
+        amount: previewOneTimeLines.palmLabTest,
+        label: previewOneTimeLines.palmLabTestDescription || 'UF Lethal Bronzing Lab Test',
+        waivedWithPrepay: false,
+      },
+    }
+    : {};
   const withManualDiscount = (payload = {}) => {
     const manual = normalizeManualDiscountSummary(estData);
     if (!manual) return payload;
@@ -31113,6 +31132,7 @@ async function buildPricingBundleInner(estimate) {
       // bills the install: attach it from the same frozen lines the fresh path uses. No misting: {} (the snapshot is untouched).
       ...mistingInstallFeeField,
       source: snapshotBundle.source || 'send_snapshot',
+      ...palmLabTestFeeField,
       snapshotHit: true,
     })), estimate, estData), treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(snapshotBundle));
   }
@@ -31343,6 +31363,7 @@ async function buildPricingBundleInner(estimate) {
       firstVisitFees,
       ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
       oneTimeBreakdown: storedOneTimeBreakdown,
       ...(serviceCadenceCombos && serviceCadenceCombos.length ? { serviceCadenceCombos } : {}),
       source: 'v1_engine_shape',
@@ -31406,6 +31427,7 @@ async function buildPricingBundleInner(estimate) {
       firstVisitFees: fallbackFirstVisitFees,
       ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
       oneTimeBreakdown: storedOneTimeBreakdown,
       fallback: 'no_engine_inputs',
     }), estimate, estData), treeShrubPalmCountForEstData(estData));
@@ -31611,6 +31633,7 @@ async function buildPricingBundleInner(estimate) {
     firstVisitFees: engineFirstVisitFees,
     ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
     source: 'engine_invocation',
   }), estimate, estData, { anchorEngineResult }), treeShrubPalmCountForEstData(estData, anchorEngineResult));
   setEstimatePricingCache(estimate, payload);

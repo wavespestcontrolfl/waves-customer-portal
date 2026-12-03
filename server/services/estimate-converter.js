@@ -9114,7 +9114,8 @@ const EstimateConverter = {
               prepayAmount: draftInvoiceAmount != null
                 ? Math.max(0, Math.round((draftInvoiceAmount + appliedPrepayDepositCredit + appliedPrepayFvd + appliedPrepayFvdTaxDelta
                   - (prepayRodentSetupAmount + annualPlanSetupFeeAmount + (mistingInstall ? mistingInstall.amount : 0))
-                    * (1 + (hasCommercialRecurring ? (Number(prepayCommercialBaseRate) || 0) : 0))) * 100) / 100)
+                    * (1 + (hasCommercialRecurring ? (Number(prepayCommercialBaseRate) || 0) : 0))
+                  - palmLabTestAmount(palmLabTest)) * 100) / 100)
                 : draftInvoiceAmount,
               termStart: termStartDate || null,
               ...(verifyAnnualPrepayTermStart ? { verifyNormalizedStart: verifyAnnualPrepayTermStart } : {}),
