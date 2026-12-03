@@ -39,6 +39,7 @@ import NotificationBell from "./NotificationBell";
 import useUnreadConversations from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
+import CallScreenPop from "./admin/CallScreenPop";
 import { clearEmailDrafts } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
@@ -160,6 +161,11 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
       </Link>
     );
   });
+}
+
+function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
+  if (!sessionReady || user?.role !== "admin" || user?.callScreenPopEnabled !== true) return null;
+  return <CallScreenPop isMobile={isMobile} />;
 }
 
 export default function AdminLayoutV2() {
@@ -472,6 +478,8 @@ export default function AdminLayoutV2() {
       <GlobalCommandPalette ref={paletteRef} user={user} />
       {/* One Waves mic on every staff text box with none of its own. */}
       {sessionReady ? <FocusedBoxMic /> : null}
+      {/* Global admin-only inbound call screen-pop (GATE_CALL_SCREEN_POP, dark by default; never technicians). */}
+      <AdminCallScreenPopSlot sessionReady={sessionReady} user={user} isMobile={isMobile} />
     </div>
     </AdminNavigationProvider>
     </IntelligenceBarPageDataProvider>
