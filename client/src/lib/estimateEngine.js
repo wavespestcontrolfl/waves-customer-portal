@@ -149,6 +149,71 @@ function priceClientMosquitoAtArea({ lot, treatable, treeDensity, landscapeCompl
   };
 }
 
+function estimateClientHardscape({ lotSqFt, propertyType, hasPool, hasPoolCage }) {
+  const pt = (propertyType || '').toLowerCase();
+  let hardscape = 0;
+  if (pt.includes('commercial')) {
+    hardscape = Math.round(lotSqFt * 0.15);
+  } else {
+    const base = 800;
+    if (pt.includes('town') || pt.includes('duplex')) {
+      hardscape = 400 + Math.max(0, Math.round((lotSqFt - 7500) * 0.02));
+    } else if (pt.includes('condo')) {
+      hardscape = 200 + Math.max(0, Math.round((lotSqFt - 7500) * 0.05));
+    } else {
+      const tier1 = Math.max(0, Math.min(lotSqFt, 15000) - 7500) * 0.03;
+      const tier2 = Math.max(0, lotSqFt - 15000) * 0.05;
+      hardscape = base + Math.round(tier1 + tier2);
+    }
+  }
+  if (hasPoolCage) hardscape += 600;
+  else if (hasPool) hardscape += 450;
+  return hardscape;
+}
+
+export function recommendClientMosquitoProgram(inputs = {}) {
+  const lotSqFt = Math.max(0, Number(inputs.lotSqFt) || 0);
+  const homeSqFt = Math.max(0, Number(inputs.homeSqFt) || 0);
+  const stories = Math.max(1, Number(inputs.stories) || 1);
+  const footprint = homeSqFt > 0 ? Math.round(homeSqFt / stories) : 0;
+  const hasPool = Boolean(inputs.hasPool);
+  const hasPoolCage = Boolean(inputs.hasPoolCage);
+  const hardscape = estimateClientHardscape({
+    lotSqFt,
+    propertyType: inputs.propertyType,
+    hasPool,
+    hasPoolCage,
+  });
+  const treatableSqFt = Math.max(0, Math.round(lotSqFt - footprint - hardscape));
+  const touchingWater = clientMosquitoYardTouchingWater({
+    nearWater: inputs.nearWater,
+    nearWaterManualOverride: inputs.nearWaterManualOverride,
+    hasDock: inputs.hasDock,
+    waterDistance: inputs.waterDistance,
+    waterProximity: inputs.waterProximity,
+  });
+  const baseMq = priceClientMosquitoAtArea({
+    lot: lotSqFt,
+    treatable: treatableSqFt,
+    treeDensity: inputs.treeDensity,
+    landscapeComplexity: inputs.landscapeComplexity,
+    hasPool: hasPool || hasPoolCage,
+    touchingWater,
+  });
+  const reasons = [];
+  if (baseMq.pr >= 1.30) reasons.push('pressure_at_or_above_1_30');
+  if (inputs.treeDensity === 'HEAVY') reasons.push('heavy_trees');
+  const recommendedProgram = reasons.length > 0 ? 'monthly12' : 'seasonal9';
+  if (recommendedProgram === 'seasonal9') reasons.push('seasonal_default_low_pressure');
+  return {
+    recommendedProgram,
+    pressure: Math.round(baseMq.pr * 100) / 100,
+    reasons,
+    touchingWater,
+    treatableSqFt,
+  };
+}
+
 // One-time mosquito list minimum after the recurring-customer perk; mirrors
 // server ONE_TIME.mosquito.floor (owner 2026-10-25).
 export const ONE_TIME_MOSQUITO_FLOOR = 199;
@@ -2455,27 +2520,12 @@ export function calculateEstimate(inputs) {
   // the ground-floor footprint (owner 2026-11-27).
   const wholeHomeSqFt = homeSqFt > 0 ? Math.round(homeSqFt) : 0;
   const treeNum = treeDensity === 'HEAVY' ? 2 : treeDensity === 'MODERATE' ? 1 : 0;
-  const estimateHardscape = (targetLotSqFt = lotSqFt) => {
-    const pt = (propertyType || '').toLowerCase();
-    let hardscape = 0;
-    if (pt.includes('commercial')) {
-      hardscape = Math.round(targetLotSqFt * 0.15);
-    } else {
-      let base = 800;
-      if (pt.includes('town') || pt.includes('duplex')) {
-        hardscape = 400 + Math.max(0, Math.round((targetLotSqFt - 7500) * 0.02));
-      } else if (pt.includes('condo')) {
-        hardscape = 200 + Math.max(0, Math.round((targetLotSqFt - 7500) * 0.05));
-      } else {
-        const tier1 = Math.max(0, Math.min(targetLotSqFt, 15000) - 7500) * 0.03;
-        const tier2 = Math.max(0, targetLotSqFt - 15000) * 0.05;
-        hardscape = base + Math.round(tier1 + tier2);
-      }
-    }
-    if (hasPoolCage) hardscape += 600;
-    else if (hasPool) hardscape += 450;
-    return hardscape;
-  };
+  const estimateHardscape = (targetLotSqFt = lotSqFt) => estimateClientHardscape({
+    lotSqFt: targetLotSqFt,
+    propertyType,
+    hasPool,
+    hasPoolCage,
+  });
 
   const selectedServiceFlags = [
     svcLawn,
@@ -3214,7 +3264,7 @@ export function calculateEstimate(inputs) {
       treatable: treatableSqFt,
       treeDensity,
       landscapeComplexity,
-      hasPool,
+      hasPool: Boolean(hasPool || hasPoolCage),
       touchingWater,
     });
     const pr = baseMq.pr;
@@ -3237,7 +3287,7 @@ export function calculateEstimate(inputs) {
         treatable: cappedTreatable,
         treeDensity,
         landscapeComplexity,
-        hasPool,
+        hasPool: Boolean(hasPool || hasPoolCage),
         touchingWater,
       });
       const addedAcres = (lotSqFtUsed - 87120) / 43560;

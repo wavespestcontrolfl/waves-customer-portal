@@ -845,16 +845,17 @@ function applyStandardLabor(measured, {
 }
 
 // `structuredNotes` is the visit's service record notes as the caller already loaded them (object or JSON text): no second read.
-async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
+async function calcMovementProductsCost(db, serviceRecordId) {
   let total = 0;
   const breakdown = [];
-  const costedInventoryProductIds = new Set();
+  const costedMovements = [];
   try {
     const movementRows = await db('product_inventory_movements as pim')
       .leftJoin('products_catalog as pc', 'pim.product_id', 'pc.id')
       .where({ service_record_id: serviceRecordId, movement_type: 'usage' })
       .select(
         'pim.product_id',
+        'pim.service_product_id',
         'pim.quantity',
         'pim.unit',
         'pim.unit_cost',
@@ -867,7 +868,13 @@ async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
       const line = finiteOrNull(r.cost_used);
       if (line == null || (r.unit_cost == null && line === 0)) continue;
       total += line;
-      if (r.product_id) costedInventoryProductIds.add(r.product_id);
+      costedMovements.push({
+        productId: r.product_id,
+        serviceProductId: r.service_product_id != null ? String(r.service_product_id) : null,
+        storedQty: storedThousandths(r.quantity),
+        baseUnit: baseQuantityUnit(r.unit) || '',
+        matched: false,
+      });
       breakdown.push({
         product_id: r.product_id,
         product_name: r.product_name,
@@ -882,7 +889,48 @@ async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
   } catch (err) {
     logger.debug(`[job-costing] inventory movement cost error: ${err.message}`);
   }
+  return { total, breakdown, costedMovements };
+}
 
+function unmatchedLedgerRows(rows, flagged, costedMovements) {
+  const candidates = rows.filter((r) => (Number(r.quantity_applied) || 0) > 0 && r.product_id && !isFlaggedLedgerRow(flagged, r));
+  const pool = costedMovements.map((m) => ({ ...m, matched: false }));
+  const matched = new Array(candidates.length).fill(false);
+
+  const claim = (idx, predicate) => {
+    const m = pool.find((entry) => !entry.matched && predicate(entry));
+    if (!m) return false;
+    m.matched = true;
+    matched[idx] = true;
+    return true;
+  };
+
+  candidates.forEach((r, idx) => {
+    if (r.service_product_id == null) return;
+    const spId = String(r.service_product_id);
+    claim(idx, (m) => m.serviceProductId != null && m.serviceProductId === spId);
+  });
+
+  candidates.forEach((r, idx) => {
+    if (matched[idx]) return;
+    const storedQty = storedThousandths(r.quantity_applied);
+    const baseUnit = baseQuantityUnit(r.quantity_unit) || '';
+    claim(idx, (m) => m.productId === r.product_id
+      && (m.serviceProductId == null || r.service_product_id == null)
+      && storedQty != null && m.storedQty === storedQty && m.baseUnit === baseUnit);
+  });
+
+  candidates.forEach((r, idx) => {
+    if (matched[idx]) return;
+    claim(idx, (m) => m.productId === r.product_id && (m.serviceProductId == null || r.service_product_id == null));
+  });
+
+  return candidates.filter((_, idx) => !matched[idx]);
+}
+
+async function calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, costedMovements) {
+  let total = 0;
+  const breakdown = [];
   try {
     // A line the completion flagged as an implausible amount wrote no movement and no cost, so the ledger fallback skips
     // that line too, by the service product it was recorded on (owner 2026-11-26). A correction that changes the amount is
@@ -894,12 +942,8 @@ async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
       .whereNull('retracted_at')
       .select('product_id', 'service_product_id', 'quantity_applied', 'quantity_unit');
 
-    for (const r of rows) {
+    for (const r of unmatchedLedgerRows(rows, flagged, costedMovements)) {
       const qty = Number(r.quantity_applied) || 0;
-      if (!qty || !r.product_id) continue;
-      if (costedInventoryProductIds.has(r.product_id)) continue;
-      if (isFlaggedLedgerRow(flagged, r)) continue;
-
       // Price the amount the way the completion deduction prices an inventory
       // movement (inventory-cost.js): cost_per_unit in its own unit, else the
       // amount's share of one best_price package of unit_size_oz. This loop
@@ -930,7 +974,16 @@ async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
   } catch (err) {
     logger.debug(`[job-costing] products cost error: ${err.message}`);
   }
-  return { productsCost: round2(total), breakdown };
+  return { total, breakdown };
+}
+
+async function calcProductsCost(db, serviceRecordId, structuredNotes = null) {
+  const mv = await calcMovementProductsCost(db, serviceRecordId);
+  const fb = await calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, mv.costedMovements);
+  return {
+    productsCost: round2(mv.total + fb.total),
+    breakdown: [...mv.breakdown, ...fb.breakdown],
+  };
 }
 
 async function calcExpenses(db, scheduledServiceId) {

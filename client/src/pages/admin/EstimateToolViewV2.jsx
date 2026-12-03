@@ -34,6 +34,7 @@ import {
   normalizeTrenchingProductKey,
   normalizeTrenchingRate,
   pickedServiceCanReadTreeDensity,
+  recommendClientMosquitoProgram,
 } from "../../lib/estimateEngine";
 import { useNavigate } from "react-router-dom";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -1019,36 +1020,73 @@ function oneTimeMosquitoAddonCount(form, field) {
   return form.svcOnetimeMosquito ? parseInt(form[field], 10) || 0 : 0;
 }
 
-function buildMosquitoRecommendations(form) {
+function normalizeRecommendedMosquitoProgram(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "monthly12" || val === "monthly") return "monthly12";
+  if (val === "seasonal9" || val === "seasonal") return "seasonal9";
+  return null;
+}
+
+function mosquitoMonthlyRecommendationDetail(reasons = []) {
+  const labels = [
+    [reasons.includes("heavy_trees"), "heavy tree cover"],
+    [reasons.includes("pressure_at_or_above_1_30"), "elevated mosquito pressure (1.3x+)"],
+    [reasons.includes("water_multiplier_at_or_above_1_20"), "water adjacency pressure"],
+  ].filter(([on]) => on).map(([, text]) => text);
+  if (labels.length > 0) return `Recommended for ${labels.join(" and ")}.`;
+  return "Recommended by the mosquito pricer for this property.";
+}
+
+function resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile) {
+  const serverMeta = estimate?.results?.mqMeta;
+  const serverRecommended = normalizeRecommendedMosquitoProgram(serverMeta?.recommendedProgram);
+  if (serverRecommended) {
+    return {
+      recommendedProgram: serverRecommended,
+      reasons: Array.isArray(serverMeta?.recommendationReasons) ? serverMeta.recommendationReasons : [],
+    };
+  }
+  const manualFields = Array.isArray(form._manualFields) ? form._manualFields : [];
+  const profile = enrichedProfile || {};
+  return recommendClientMosquitoProgram({
+    lotSqFt: Number(form.lotSqFt) || 0,
+    homeSqFt: Number(form.homeSqFt) || 0,
+    stories: Number(form.stories) || 1,
+    propertyType: form.propertyType || profile.propertyType,
+    treeDensity: form.treeDensity || "MODERATE",
+    landscapeComplexity: form.landscapeComplexity || "MODERATE",
+    hasPool: form.hasPool === "YES",
+    hasPoolCage: form.hasPoolCage === "YES",
+    nearWater: form.nearWater === "YES",
+    nearWaterManualOverride: manualFields.includes("nearWater"),
+    hasDock: profile.hasDock === true,
+    waterDistance: profile.waterDistance,
+    waterProximity: profile.waterProximity,
+  });
+}
+
+function buildMosquitoRecommendations(form, estimate = null, enrichedProfile = null) {
   const isMosquitoSelected = !!form.svcMosquito || !!form.svcOnetimeMosquito;
   if (!isMosquitoSelected) return [];
 
-  const heavyVegetation =
-    form.treeDensity === "HEAVY" ||
-    form.shrubDensity === "HEAVY" ||
-    form.landscapeComplexity === "COMPLEX";
   const waterPressure = form.nearWater === "YES";
   const poolPressure = form.hasPool === "YES" || form.hasPoolCage === "YES";
-  const lotPressure = Number(form.lotSqFt || 0) >= 12000;
   const recommendations = [];
 
   if (
     form.svcMosquito &&
     form.mosquitoProgram !== "monthly12" &&
-    (heavyVegetation || waterPressure || poolPressure || lotPressure)
+    !isCommercialEstimateInput(form)
   ) {
-    const reasons = [
-      [heavyVegetation, "heavy landscape pressure"],
-      [waterPressure, "water adjacency"],
-      [poolPressure, "pool or cage edges"],
-      [lotPressure, "larger treatable area"],
-    ].filter(([on]) => on).map(([, text]) => text);
-    recommendations.push({
-      key: "monthly12",
-      label: "Use monthly mosquito program",
-      detail: `Recommended for ${reasons.join(", ")}.`,
-      apply: { mosquitoProgram: "monthly12" },
-    });
+    const pricerRec = resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile);
+    if (pricerRec.recommendedProgram === "monthly12") {
+      recommendations.push({
+        key: "monthly12",
+        label: "Use monthly mosquito program",
+        detail: mosquitoMonthlyRecommendationDetail(pricerRec.reasons),
+        apply: { mosquitoProgram: "monthly12" },
+      });
+    }
   }
 
   if (form.svcOnetimeMosquito) {
@@ -1073,6 +1111,8 @@ function buildMosquitoRecommendations(form) {
 
   return recommendations;
 }
+
+export { buildMosquitoRecommendations };
 
 // deferInvoiceTotals: the commercial-proposal handoff saves a manual-quote
 // draft whose totals are zero until the proposal line items are authored —
@@ -3440,10 +3480,6 @@ export default function EstimateToolViewV2({
     setSavedViewUrl(null);
   }, []);
 
-  const mosquitoRecommendations = useMemo(
-    () => buildMosquitoRecommendations(form),
-    [form],
-  );
   const applyMosquitoRecommendation = useCallback((recommendation) => {
     setForm((f) => ({ ...f, ...(recommendation?.apply || {}) }));
     setEstimate(null);
@@ -3563,6 +3599,10 @@ export default function EstimateToolViewV2({
   }, [customerSearch, token]);
 
   const [enrichedProfile, setEnrichedProfile] = useState(null);
+  const mosquitoRecommendations = useMemo(
+    () => buildMosquitoRecommendations(form, estimate, enrichedProfile),
+    [form, estimate, enrichedProfile],
+  );
   useAutoPropertyLookup({
     editMode,
     address: form.address,

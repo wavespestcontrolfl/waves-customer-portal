@@ -90,6 +90,83 @@ describe('mosquito & misting audit cleanup', () => {
     expect(result.breakdown.map((b) => b.line)).toEqual([6, 10]);
   });
 
+  test('calcProductsCost recovers unpriced usage per application when the same product has both priced and unpriced movements', async () => {
+    const movements = [
+      {
+        product_id: 101,
+        service_product_id: 1,
+        quantity: 12,
+        unit: 'fl_oz',
+        unit_cost: 0.5,
+        cost_used: 6,
+        stock_after: 50,
+        product_name: 'Talstar Pro',
+      },
+      {
+        product_id: 101,
+        service_product_id: 2,
+        quantity: 8,
+        unit: 'fl_oz',
+        unit_cost: null,
+        cost_used: null,
+        stock_after: 42,
+        product_name: 'Talstar Pro',
+      },
+      {
+        product_id: 202,
+        service_product_id: null,
+        quantity: 10,
+        unit: 'fl_oz',
+        unit_cost: 1.0,
+        cost_used: 10,
+        stock_after: 30,
+        product_name: 'Legacy Product',
+      },
+    ];
+    const history = [
+      { product_id: 101, service_product_id: 1, quantity_applied: 12, quantity_unit: 'fl_oz' },
+      { product_id: 101, service_product_id: 2, quantity_applied: 8, quantity_unit: 'fl_oz' },
+      // Unpriced 4 oz row appears BEFORE the priced 10 oz row; quantity matching skips the 10 oz row and prices the 4 oz row.
+      { product_id: 202, service_product_id: 3, quantity_applied: 4, quantity_unit: 'fl_oz' },
+      { product_id: 202, service_product_id: 4, quantity_applied: 10, quantity_unit: 'fl_oz' },
+    ];
+    const catalog = {
+      101: { id: 101, name: 'Talstar Pro', inventory_unit: 'fl_oz', cost_per_unit: 0.5 },
+      202: { id: 202, name: 'Legacy Product', inventory_unit: 'fl_oz', cost_per_unit: 1.0 },
+    };
+
+    const db = (table) => {
+      let whereObj = null;
+      const chain = {
+        leftJoin() { return chain; },
+        where(obj) { whereObj = obj; return chain; },
+        whereNull() { return chain; },
+        select() {
+          if (table.startsWith('product_inventory_movements')) return Promise.resolve(movements);
+          if (table === 'property_application_history') return Promise.resolve(history);
+          return Promise.resolve([]);
+        },
+        async first() {
+          if (table === 'products_catalog' && whereObj?.id) return catalog[whereObj.id] || null;
+          return null;
+        },
+      };
+      return chain;
+    };
+
+    const result = await calcProductsCost(db, 1000);
+    // Product 101: $6.00 movement (sp 1) + $4.00 fallback (sp 2) = $10.00
+    // Product 202: $10.00 legacy movement (10 fl_oz) + $4.00 fallback (4 fl_oz) = $14.00
+    expect(result.productsCost).toBe(24);
+    expect(result.breakdown).toHaveLength(4);
+    expect(result.breakdown.map((b) => ({ id: b.product_id, qty: b.qty, line: b.line }))).toEqual([
+      { id: 101, qty: 12, line: 6 },
+      { id: 202, qty: 10, line: 10 },
+      { id: 101, qty: 8, line: 4 },
+      { id: 202, qty: 4, line: 4 },
+    ]);
+  });
+
   test('public pricing ranges hides losing recurring station/dunk add-ons while keeping one-time add-ons', () => {
     const payload = computePublicPricingRanges({ refresh: true });
     const recurring = payload.services.find((s) => s.key === 'mosquito_program');
