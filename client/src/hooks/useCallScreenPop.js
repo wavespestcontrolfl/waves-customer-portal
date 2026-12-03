@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { io } from 'socket.io-client';
+import { bindStaffSocketTokenExpiry, getAdminAuthToken, subscribeAdminTokenRefresh } from '../lib/adminAuth';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const DISMISSED_KEY = 'waves_call_screen_pop_dismissed';
+const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
+
+function socketOrigin() {
+  if (!API_BASE || API_BASE.startsWith('/')) return undefined;
+  try { return new URL(API_BASE).origin; } catch { return undefined; }
+}
+
+function readDismissed() {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(DISMISSED_KEY) || '[]');
+    return new Set(Array.isArray(parsed) ? parsed.slice(-30) : []);
+  } catch { return new Set(); }
+}
+
+function saveDismissed(set) {
+  try { sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...set].slice(-30))); } catch { /* ignore */ }
+}
+
+async function fetchPopJson(path, signal) {
+  const token = getAdminAuthToken();
+  if (!token) return null;
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    signal,
+  });
+  return res.ok ? res.json() : null;
+}
+
+export default function useCallScreenPop(enabled) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [activeCall, setActiveCall] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [authEpoch, setAuthEpoch] = useState(0);
+  const dismissedRef = useRef(readDismissed());
+  const detailSeqRef = useRef(0);
+
+  const loadDetail = useCallback(async (callId, propertyId = null) => {
+    if (!enabled || !callId) return;
+    const seq = ++detailSeqRef.current;
+    setLoadingDetail(true);
+    try {
+      const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
+      const json = await fetchPopJson(`/admin/call-screen-pop/${encodeURIComponent(callId)}${qs}`);
+      if (seq !== detailSeqRef.current || !json?.ok || !json.call) return;
+      const c = json.call;
+      setDetail(c);
+      setActiveCall((prev) => ({ ...(prev || {}), call_id: c.call_id, state: c.state, started_at: c.started_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line }));
+    } catch { /* non-fatal */ } finally { if (seq === detailSeqRef.current) setLoadingDetail(false); }
+  }, [enabled]);
+
+  useEffect(() => (enabled ? subscribeAdminTokenRefresh(() => setAuthEpoch((n) => n + 1)) : undefined), [enabled]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const params = new URLSearchParams(location.search);
+    const popId = params.get('callPop');
+    if (!popId) return;
+    dismissedRef.current.delete(popId);
+    saveDismissed(dismissedRef.current);
+    setOpen(true);
+    void loadDetail(popId);
+    params.delete('callPop');
+    const qs = params.toString();
+    navigate(`${location.pathname}${qs ? `?${qs}` : ''}`, { replace: true });
+  }, [enabled, location.pathname, location.search, navigate, loadDetail]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const controller = new AbortController();
+    fetchPopJson('/admin/call-screen-pop/active', controller.signal).then((json) => {
+      if (controller.signal.aborted || !json?.enabled || !Array.isArray(json.calls)) return;
+      const next = json.calls.find((c) => c?.call_id && !dismissedRef.current.has(c.call_id));
+      if (!next) return;
+      setActiveCall(next);
+      if (next.state === 'live' || next.state === 'ringing') setOpen(true);
+      void loadDetail(next.call_id);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [enabled, authEpoch, loadDetail]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const token = getAdminAuthToken();
+    if (!token) return undefined;
+    const origin = socketOrigin();
+    const opts = { auth: { token }, transports: ['websocket', 'polling'], reconnection: true };
+    const socket = origin ? io(origin, opts) : io(opts);
+    const onCallPop = (payload) => {
+      if (!payload?.call_id) return;
+      dismissedRef.current.delete(payload.call_id);
+      saveDismissed(dismissedRef.current);
+      setActiveCall(payload);
+      setOpen(true);
+      void loadDetail(payload.call_id);
+    };
+    socket.on(SCREEN_POP_EVENT, onCallPop);
+    const unbind = bindStaffSocketTokenExpiry(socket);
+    return () => { socket.off(SCREEN_POP_EVENT, onCallPop); unbind(); socket.disconnect(); };
+  }, [enabled, authEpoch, loadDetail]);
+
+  useEffect(() => {
+    const startMs = Date.parse(activeCall?.started_at || '');
+    if (!Number.isFinite(startMs)) { setElapsedSec(0); return undefined; }
+    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    tick();
+    if (activeCall?.state === 'ended') return undefined;
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [activeCall?.started_at, activeCall?.state]);
+
+  const dismiss = useCallback(() => {
+    if (activeCall?.call_id) { dismissedRef.current.add(activeCall.call_id); saveDismissed(dismissedRef.current); }
+    setActiveCall(null); setDetail(null); setOpen(false);
+  }, [activeCall?.call_id]);
+
+  const selectProperty = useCallback((propertyId) => {
+    if (activeCall?.call_id) void loadDetail(activeCall.call_id, propertyId);
+  }, [activeCall?.call_id, loadDetail]);
+
+  return { activeCall, detail, loadingDetail, open, setOpen, elapsedSec, dismiss, selectProperty };
+}
