@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React, { useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -320,6 +323,7 @@ describe('UndoSendCountdownBar, StagedSheetBody & Tech #2 Preview Guard', () => 
       </StagedSheetBody>,
     );
     const input = screen.getByLabelText('Tech note');
+    expect(input.parentElement.className).toContain('tech-visit-staged-body');
     fireEvent.change(input, { target: { value: 'Sprayed exterior fence' } });
     expect(input.value).toBe('Sprayed exterior fence');
 
@@ -329,6 +333,7 @@ describe('UndoSendCountdownBar, StagedSheetBody & Tech #2 Preview Guard', () => 
       </StagedSheetBody>,
     );
     expect(screen.getByLabelText('Tech note').parentElement.className).toContain('tech-visit-staged-hidden');
+    expect(screen.getByRole('status', { name: 'Undo send countdown' }).parentElement.className).toContain('tech-visit-body');
 
     rerender(
       <StagedSheetBody submission={{ staged: null }}>
@@ -336,7 +341,20 @@ describe('UndoSendCountdownBar, StagedSheetBody & Tech #2 Preview Guard', () => 
       </StagedSheetBody>,
     );
     expect(screen.getByLabelText('Tech note')).toBe(input);
+    expect(screen.getByLabelText('Tech note').parentElement.className).toContain('tech-visit-staged-body');
     expect(screen.getByLabelText('Tech note').value).toBe('Sprayed exterior fence');
+  });
+
+  test('tech-workflow.css keeps tech-visit-staged-body in the dialog flex scroll chain', () => {
+    const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../styles/tech-workflow.css');
+    const css = fs.readFileSync(cssPath, 'utf8');
+    const bodyMatch = css.match(/\.tech-visit-staged-body\s*\{([^}]*)\}/);
+    expect(bodyMatch).toBeTruthy();
+    expect(bodyMatch[1]).toMatch(/flex:\s*1\b/);
+    expect(bodyMatch[1]).toMatch(/min-height:\s*0\b/);
+    expect(bodyMatch[1]).toMatch(/display:\s*flex\b/);
+    expect(bodyMatch[1]).toMatch(/flex-direction:\s*column\b/);
+    expect(css).toMatch(/\.tech-visit-staged-hidden\s*\{[^}]*display:\s*none\b/);
   });
 
   test('PreviewGuardNotice & usePreviewGuardCheck enforce 30-day review when directAllowed is false', () => {
