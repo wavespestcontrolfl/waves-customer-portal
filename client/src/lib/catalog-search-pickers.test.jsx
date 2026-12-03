@@ -104,8 +104,8 @@ describe('PR 1b catalog search helpers', () => {
 
     expect(rankDiscounts(presets, '$15', formatAmount).map((d) => d.id)).toEqual([
       'fix-15',
-      'fix-150',
       'fix-15-unnamed',
+      'fix-150',
     ]);
     expect(rankDiscounts(presets, '$15.00', formatAmount).map((d) => d.id)).toEqual([
       'fix-15',
@@ -146,20 +146,33 @@ describe('PR 1b catalog search helpers', () => {
     // Without formatLabel, fallback synthesizes unit from discount_type + amount
     expect(rankDiscounts(presets, '$15').map((d) => d.id)).toEqual([
       'fix-15',
-      'fix-150',
       'fix-15-unnamed',
+      'fix-150',
     ]);
     expect(rankDiscounts(presets, '15%').map((d) => d.id)).toEqual([
       'pct-15',
       'pct-15-unnamed',
     ]);
-    // Plain number without unit matches both fixed and percentage presets
+    // Plain number without unit matches both fixed and percentage presets, exact amount first
     expect(rankDiscounts(presets, '15', formatAmount).map((d) => d.id)).toEqual([
       'pct-15',
       'fix-15',
-      'fix-150',
       'pct-15-unnamed',
       'fix-15-unnamed',
+      'fix-150',
+    ]);
+    // Thousands separators in currency amounts match stored values and formatted titles
+    const largePresets = [
+      { id: 'big-stored', name: 'Commercial Contract Credit', discount_type: 'fixed_amount', amount: 1500 },
+      { id: 'big-titled', name: 'Annual $1,500 Bundle Credit', discount_type: 'fixed_amount', amount: 1500 },
+    ];
+    expect(rankDiscounts(largePresets, '$1,500', formatAmount).map((d) => d.id)).toEqual([
+      'big-titled',
+      'big-stored',
+    ]);
+    expect(rankDiscounts(largePresets, '$1500', formatAmount).map((d) => d.id)).toEqual([
+      'big-titled',
+      'big-stored',
     ]);
   });
 

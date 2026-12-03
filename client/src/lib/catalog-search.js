@@ -12,6 +12,7 @@ export function tokenizeCatalogText(value, { joinHyphenApostrophe = false, allow
   }
   if (allowCurrency) {
     text = text
+      .replace(/(\d{1,3}(?:,\d{3})+)(?!\d)/g, (m) => m.replace(/,/g, ''))
       .replace(/(?:[−-]\s*)?\$\s*\.(\d+)/g, ' $0.$1 ')
       .replace(/(?:[−-]\s*)?\$\s*(\d+(?:\.\d+)?)/g, ' $$$1 ')
       .replace(/(^|[^\p{L}\p{N}])(\d+(?:\.\d+)?)\$(?!\d)/gu, '$1 $$$2 ');
@@ -166,8 +167,8 @@ export function rankDiscounts(discounts, query, formatLabel = null) {
     }))
     .filter((entry) => entry.score != null)
     .sort(
-      (a, b) => (a.score.tier - b.score.tier)
-        || (b.score.exactAmountHits - a.score.exactAmountHits)
+      (a, b) => (b.score.exactAmountHits - a.score.exactAmountHits)
+        || (a.score.tier - b.score.tier)
         || (b.score.titleWordHits - a.score.titleWordHits)
         || (a.index - b.index),
     )
