@@ -23,12 +23,13 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { excludeHeld } = require('./visit-hold');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { TERMINAL_CALL_STATUSES } = require('../utils/call-timeline');
+const { TERMINAL_CALL_STATUSES, callEndedAt } = require('../utils/call-timeline');
 const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
-
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { staleAiRowSql } = require('./call-commitments');
+const { outboundIsAnswer, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
 
 const ADMIN_ROOM = 'admins:only';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
@@ -49,30 +50,16 @@ const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.addres
 function callStateOf(call, nowMs) {
   const meta = parseMeta(call.metadata);
   const status = String(call.status || '').toLowerCase();
-  if (status && TERMINAL_SET.has(status)) return 'ended';
-  if (meta.live_transcription?.stopped_at) return 'ended';
-  if (meta.forward_acceptance?.accepted_at || meta.live_transcription?.live_at || status === 'in-progress') return 'live';
+  if ((status && TERMINAL_SET.has(status)) || meta.ended_at) return 'ended';
+  if (meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at || status === 'in-progress') return 'live';
   const createdMs = Date.parse(call.created_at || '');
   if (Number.isFinite(createdMs) && nowMs - createdMs > POST_HANGUP_GRACE_MS && status !== 'ringing') return 'ended';
   return 'ringing';
 }
 
-function hangupTimestampMs(call) {
-  const meta = parseMeta(call.metadata);
-  const endedMs = Date.parse(meta.ended_at || '');
-  if (Number.isFinite(endedMs)) return endedMs;
-  const stoppedMs = Date.parse(meta.live_transcription?.stopped_at || '');
-  if (Number.isFinite(stoppedMs)) return stoppedMs;
-  const createdMs = Date.parse(call.created_at || '');
-  if (!Number.isFinite(createdMs)) return NaN;
-  const dur = Number(call.duration_seconds);
-  return Number.isFinite(dur) && dur > 0 ? createdMs + dur * 1000 : createdMs;
-}
-
 function isWithinScreenPopWindow(call, nowMs) {
-  const state = callStateOf(call, nowMs);
-  if (state !== 'ended') return true;
-  const endedAt = hangupTimestampMs(call);
+  if (callStateOf(call, nowMs) !== 'ended') return true;
+  const endedAt = callEndedAt(call)?.getTime();
   return Number.isFinite(endedAt) && nowMs - endedAt <= POST_HANGUP_GRACE_MS;
 }
 
@@ -131,7 +118,13 @@ function deriveUnansweredTexts(smsRows) {
   if (!Array.isArray(smsRows) || !smsRows.length) return [];
   const unanswered = [];
   for (const row of smsRows) {
-    if (String(row.direction || '').toLowerCase() !== 'inbound') break;
+    const dir = String(row.direction || '').toLowerCase();
+    if (dir === 'outbound') {
+      if (outboundIsAnswer({ direction: 'outbound', messageType: row.message_type, status: row.status })) break;
+      continue;
+    }
+    if (dir !== 'inbound' || NON_ACTIONABLE_INBOUND_TYPES.includes(row.message_type)) continue;
+    if (!inboundNeedsResponse({ direction: 'inbound', body: row.message_body, metadata: row.metadata })) continue;
     const text = cleanText(row.message_body, 180);
     if (text) unanswered.push({ kind: 'unanswered_text', label: 'Unanswered text', text, at: row.created_at || null });
     if (unanswered.length >= 2) break;
@@ -156,12 +149,7 @@ function formatEstimateSummary(est) {
   if (Number(est.onetime_total) > 0) parts.push(`$${Math.round(Number(est.onetime_total))} one-time`);
   if (Number(est.annual_total) > 0) parts.push(`$${Math.round(Number(est.annual_total))}/yr`);
   else if (Number(est.monthly_total) > 0) parts.push(`$${Math.round(Number(est.monthly_total))}/mo`);
-  return {
-    id: est.id,
-    status: String(est.status || 'open').toLowerCase(),
-    service: cleanText(est.service_interest, 70) || 'Estimate',
-    price_summary: parts.length ? parts.join(' + ') : null,
-  };
+  return { id: est.id, status: String(est.status || 'open').toLowerCase(), service: cleanText(est.service_interest, 70) || 'Estimate', price_summary: parts.length ? parts.join(' + ') : null };
 }
 
 function pickFiveBestSlots(rawSlots) {
@@ -200,7 +188,7 @@ function pickFiveBestSlots(rawSlots) {
   }));
 }
 
-async function findFreeBestSlots(target, { now, findSlotsFn }) {
+async function findFreeBestSlots(target, { now, findSlotsFn, loadOccupancyFn }) {
   const lat = Number(target?.latitude ?? target?.lat);
   const lng = Number(target?.longitude ?? target?.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return [];
@@ -212,10 +200,21 @@ async function findFreeBestSlots(target, { now, findSlotsFn }) {
     providerTravel: false, waterCrossingCalibration: true, techStartPoints: true,
     includeWeekends: true, includeBlackoutDates: false, slotStepMinutes: 60,
   }), null);
-  return pickFiveBestSlots(res?.slots);
+  let slots = Array.isArray(res?.slots) ? res.slots : [];
+  if (slots.length) {
+    const { loadOccupancy, conflictsForTarget } = require('./rain-out');
+    const occ = await safeRead('slot_occupancy', () => (loadOccupancyFn || loadOccupancy)({ dateFrom, dateTo }), null);
+    if (occ) {
+      slots = slots.filter((s) => s.route_mode === 'arrival_windows' || conflictsForTarget(
+        occ, null, s.date, { start: String(s.start_time).slice(0, 5), end: String(s.end_time || s.start_time).slice(0, 5) },
+        { technicianId: s.technician?.id ?? null },
+      ).length === 0);
+    }
+  }
+  return pickFiveBestSlots(slots);
 }
 
-async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn }) {
+async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn, loadOccupancyFn }) {
   const today = etDateString(now);
   const [openVisits, smsRows, openCommitments, recentCalls, openEstimates, invoiceRows, lastVisit, prefs, bestSlots] = await Promise.all([
     safeRead('open_visits', () => excludeHeld(conn('scheduled_services as ss')
@@ -232,12 +231,13 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .where({ customer_id: customer.id })
       .modify(excludeUnresolvedSendReservations)
       .orderBy('created_at', 'desc')
-      .limit(6)
-      .select('direction', 'message_body', 'created_at'), []),
+      .limit(10)
+      .select('direction', 'message_body', 'message_type', 'status', 'metadata', 'created_at'), []),
     safeRead('commitments', () => conn('call_commitments as cc')
       .join('call_log as cl', 'cc.call_log_id', 'cl.id')
       .where('cl.customer_id', customer.id)
       .where('cc.status', 'open')
+      .whereRaw(`NOT ${staleAiRowSql('cc')}`)
       .orderByRaw('cc.due_at ASC NULLS LAST, cc.created_at DESC')
       .limit(3)
       .select('cc.id', 'cc.party', 'cc.kind', 'cc.description', 'cc.due_at', 'cc.created_at'), []),
@@ -267,7 +267,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
     safeRead('prefs', () => conn('property_preferences')
       .where({ customer_id: customer.id })
       .first('pets_secured_plan', 'chemical_sensitivities', 'chemical_sensitivity_details', 'special_instructions'), null),
-    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn }),
+    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, loadOccupancyFn }),
   ]);
 
   const openQuestions = [
@@ -359,7 +359,7 @@ function buildNewCallerPriorityData() {
 }
 
 /** Build the full Priority 1 + Priority 2 screen-pop packet for one call_log row. */
-async function buildScreenPopForCall(callRow, { propertyId = null, now = new Date(), db = defaultDb, findSlotsFn } = {}) {
+async function buildScreenPopForCall(callRow, { propertyId = null, now = new Date(), db = defaultDb, findSlotsFn, loadOccupancyFn } = {}) {
   if (!callRow) return null;
   const meta = parseMeta(callRow.metadata);
   const identity = await resolveCallerIdentity(callRow, db);
@@ -368,7 +368,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 
   let priorityData = buildNewCallerPriorityData();
   if (identity.customer) {
-    priorityData = await loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn });
+    priorityData = await loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, loadOccupancyFn });
   } else if (identity.lead) {
     priorityData = buildLeadPriorityData(identity.lead);
   }
@@ -405,22 +405,9 @@ function buildScreenPopEvent(callRow, id, stage) {
 }
 
 function buildAdminPushPayload(callRow, id) {
-  if (id.customer) {
-    return {
-      title: `Incoming call: ${id.customer.display_name}`,
-      body: `${id.customer.address || 'Active customer'}. Tap to see open visits and 5 slots.`,
-    };
-  }
-  if (id.lead) {
-    return {
-      title: `Incoming lead: ${id.lead.display_name}`,
-      body: `${id.lead.service_interest || 'Open lead'}. Tap for context and open slots.`,
-    };
-  }
-  return {
-    title: `Answered call: ${callRow.from_phone || 'New caller'}`,
-    body: 'New caller. Tap to enter address and see 5 best open slots.',
-  };
+  if (id.customer) return { title: `Incoming call: ${id.customer.display_name}`, body: `${id.customer.address || 'Active customer'}. Tap to see open visits and 5 slots.` };
+  if (id.lead) return { title: `Incoming lead: ${id.lead.display_name}`, body: `${id.lead.service_interest || 'Open lead'}. Tap for context and open slots.` };
+  return { title: `Answered call: ${callRow.from_phone || 'New caller'}`, body: 'New caller. Tap to enter address and see 5 best open slots.' };
 }
 
 /** List active & recently ended inbound calls (within post-hang-up grace window). */

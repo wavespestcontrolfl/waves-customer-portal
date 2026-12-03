@@ -17,6 +17,7 @@ jest.mock('../middleware/admin-auth', () => ({
     if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
     return next();
   },
+  requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 
 const mockDb = jest.fn();
@@ -177,11 +178,13 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     expect(picked[4]).toMatchObject({ date: '2035-01-02', window_start: '09:00', soonest_pinned: true });
   });
 
-  test('deriveUnansweredTexts stops at the latest outbound reply and redacts access codes', () => {
+  test('deriveUnansweredTexts ignores automated reminders and failed sends, stops only at a qualifying human reply, and redacts access codes', () => {
     const rows = [
-      { direction: 'inbound', message_body: 'Gate code 4821 — can you spray the pool cage too?', created_at: '2035-01-02T14:00:00Z' },
-      { direction: 'outbound', message_body: 'See you Friday!', created_at: '2035-01-02T12:00:00Z' },
-      { direction: 'inbound', message_body: 'Earlier answered message', created_at: '2035-01-02T11:00:00Z' },
+      { direction: 'outbound', message_type: 'reminder', status: 'delivered', message_body: 'Reminder: visit tomorrow', created_at: '2035-01-02T14:30:00Z' },
+      { direction: 'outbound', message_type: 'manual', status: 'failed', message_body: 'Failed reply', created_at: '2035-01-02T14:15:00Z' },
+      { direction: 'inbound', message_type: 'inbound', message_body: 'Gate code 4821 — can you spray the pool cage too?', created_at: '2035-01-02T14:00:00Z' },
+      { direction: 'outbound', message_type: 'manual', status: 'delivered', message_body: 'See you Friday!', created_at: '2035-01-02T12:00:00Z' },
+      { direction: 'inbound', message_type: 'inbound', message_body: 'Earlier answered message', created_at: '2035-01-02T11:00:00Z' },
     ];
     const res = deriveUnansweredTexts(rows);
     expect(res).toHaveLength(1);
@@ -196,10 +199,19 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
       expect(opts.includeBlackoutDates).toBe(false);
       return {
         slots: [
+          { date: '2035-01-03', start_time: '09:00', end_time: '10:00', detour_minutes: 3, technician: { id: 't1', name: 'Adam' } },
           { date: '2035-01-03', start_time: '10:00', end_time: '11:00', detour_minutes: 6, technician: { id: 't1', name: 'Adam' } },
         ],
       };
     });
+    const loadOccupancyFn = jest.fn(async () => ({
+      rows: [
+        // Unassigned booked visit overlapping 09:00-10:00 (540..600) must be filtered out by conflictsForTarget
+        { id: 'unassigned-1', date: '2035-01-03', startMin: 540, endMin: 600, technician_id: null },
+      ],
+      canName: () => false,
+      nameById: new Map(),
+    }));
     const fakeDb = jest.fn((table) => {
       if (table === 'customers') return makeChain({ id: 'cust-1', first_name: 'Tom', last_name: 'Miller', address_line1: '1240 Palm Ct', city: 'Bradenton', zip: '34211', latitude: 27.49, longitude: -82.57, waveguard_tier: 'silver', property_sqft: 6200 });
       if (table === 'customer_properties') return makeChain([]);
@@ -221,7 +233,7 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
 
     const detail = await buildScreenPopForCall(
       { id: CALL_ID, customer_id: 'cust-1', from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 300 },
-      { now: new Date('2035-01-02T15:10:00Z'), db: fakeDb, findSlotsFn },
+      { now: new Date('2035-01-02T15:10:00Z'), db: fakeDb, findSlotsFn, loadOccupancyFn },
     );
     expect(detail.state).toBe('ended');
     expect(detail.caller_name).toBe('Tom Miller');
@@ -242,8 +254,8 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     const fakeDb = jest.fn((table) => {
       if (table === 'call_log') {
         return makeChain([
-          // Long 35-minute staff-accepted live call stays visible
-          { id: '33333333-3333-4333-8333-333333333333', customer_id: null, from_phone: '+19415550100', status: 'in-progress', created_at: '2035-01-02T14:35:00Z', metadata: { live_transcription: { live_at: '2035-01-02T14:35:10Z' } } },
+          // Long 35-minute staff-accepted live call stays visible even if live transcription stream stopped
+          { id: '33333333-3333-4333-8333-333333333333', customer_id: null, from_phone: '+19415550100', status: 'in-progress', created_at: '2035-01-02T14:35:00Z', metadata: { forward_acceptance: { accepted_at: '2035-01-02T14:35:05Z' }, live_transcription: { live_at: '2035-01-02T14:35:10Z', stopped_at: '2035-01-02T14:40:00Z' } } },
           // Unanswered unknown ringing call is suppressed (anti-spam)
           { id: '44444444-4444-4444-8444-444444444444', customer_id: null, from_phone: '+19415550199', status: 'ringing', created_at: '2035-01-02T15:09:30Z', metadata: {} },
           // AI-agent / voicemail completed unknown call (positive duration, NO staff acceptance) is suppressed
