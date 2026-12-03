@@ -263,4 +263,39 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
       expect(JSON.parse(smsReq[1].body).to).toBe('(941) 555-0199');
     });
   });
+
+  it('invalidates previous phone-lookup rows immediately when the phone query changes in Call and SMS To', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      const u = String(url);
+      if (u.includes('/admin/customers?search=555-0199')) {
+        return { ok: true, json: async () => ({ customers: [CUSTOMER_WITH_SECONDARY] }) };
+      }
+      if (u.includes('/admin/customers?search=555-0188')) {
+        return new Promise(() => {});
+      }
+      if (u.includes('/admin/communications/blocked-numbers')) {
+        return { ok: true, json: async () => ({ numbers: [] }) };
+      }
+      if (u.includes('/admin/communications/log')) {
+        return { ok: true, json: async () => ({ messages: [], hasMore: false, page: 1 }) };
+      }
+      return { ok: true, json: async () => ({ calls: [] }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    const callToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    fireEvent.change(callToInput, { target: { value: '555-0199' } });
+    expect(await screen.findByText('Robert Example')).toBeInTheDocument();
+    fireEvent.change(callToInput, { target: { value: '555-0188' } });
+    expect(screen.queryByText('Robert Example')).not.toBeInTheDocument();
+
+    cleanup();
+    render(<MemoryRouter><SmsTab active /></MemoryRouter>);
+    const smsToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    fireEvent.change(smsToInput, { target: { value: '555-0199' } });
+    expect(await screen.findByText('Robert Example')).toBeInTheDocument();
+    fireEvent.change(smsToInput, { target: { value: '555-0188' } });
+    expect(screen.queryByText('Robert Example')).not.toBeInTheDocument();
+  });
 });

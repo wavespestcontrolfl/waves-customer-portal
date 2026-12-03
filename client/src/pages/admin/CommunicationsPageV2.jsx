@@ -3722,6 +3722,11 @@ export function SmsTab({
             const searchSeq = ++toSearchSeqRef.current;
             const phoneLike = isPhoneLikeRecipient(val);
             const wasPhoneLike = Boolean(toNumber && !toSearch);
+            const refiningSameName =
+              !phoneLike &&
+              !wasPhoneLike &&
+              Boolean(toSearch) &&
+              val.toLowerCase().startsWith(toSearch.toLowerCase());
             if (phoneLike) {
               setToNumber(normalizeDirectPhoneInput(val));
               setToSearch("");
@@ -3730,11 +3735,8 @@ export function SmsTab({
               setToNumber("");
             }
             const lookup = recipientSearchQuery(val);
-            if (!lookup) {
-              setToResults([]);
-              return;
-            }
-            if (phoneLike !== wasPhoneLike) setToResults([]);
+            if (!lookup || !refiningSameName) setToResults([]);
+            if (!lookup) return;
             const controller = new AbortController();
             toSearchAbortRef.current = controller;
             try {
@@ -3743,9 +3745,9 @@ export function SmsTab({
                 query: lookup,
                 signal: controller.signal,
               });
-              if (customers && searchSeq === toSearchSeqRef.current) setToResults(customers);
+              if (searchSeq === toSearchSeqRef.current) setToResults(customers || []);
             } catch {
-              /* ignore abort / transient lookup errors */
+              if (searchSeq === toSearchSeqRef.current) setToResults([]);
             }
           }}
           className={cn(

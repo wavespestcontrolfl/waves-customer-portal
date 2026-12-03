@@ -1442,8 +1442,8 @@ export default function CallLogTabV2() {
                   const seq = (callToSearchSeqRef.current += 1);
                   setCallToCustomerId(null);
                   setCallToCustomerIdHint(null);
+                  setCallToResults([]);
                   const phoneLike = isPhoneLikeRecipient(val);
-                  const wasPhoneLike = Boolean(callTo && !callToSearch);
                   if (phoneLike) {
                     setCallTo(normalizeDirectPhoneInput(val));
                     setCallToSearch("");
@@ -1452,11 +1452,7 @@ export default function CallLogTabV2() {
                     setCallTo("");
                   }
                   const lookup = recipientSearchQuery(val);
-                  if (!lookup) {
-                    setCallToResults([]);
-                    return;
-                  }
-                  if (phoneLike !== wasPhoneLike) setCallToResults([]);
+                  if (!lookup) return;
                   const controller = new AbortController();
                   callToAbortRef.current = controller;
                   try {
@@ -1465,11 +1461,13 @@ export default function CallLogTabV2() {
                       query: lookup,
                       signal: controller.signal,
                     });
-                    if (customers && seq === callToSearchSeqRef.current) {
-                      setCallToResults(customers);
+                    if (seq === callToSearchSeqRef.current) {
+                      setCallToResults(customers || []);
                     }
                   } catch {
-                    /* ignore abort / transient lookup errors */
+                    if (seq === callToSearchSeqRef.current) {
+                      setCallToResults([]);
+                    }
                   }
                 }}
                 className={cn(
