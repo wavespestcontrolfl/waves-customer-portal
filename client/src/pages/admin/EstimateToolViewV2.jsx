@@ -1026,11 +1026,12 @@ function oneTimeMosquitoAddonCount(form, field) {
   return form.svcOnetimeMosquito ? parsePositiveCount(form[field]) : 0;
 }
 
-function buildMosquitoGenerateOptions(form) {
+function buildMosquitoGenerateOptions(form, isRevising = false) {
+  const preserveLegacyRecurring = isRevising && !!form.svcMosquito;
   return {
     mosquitoProgram: form.mosquitoProgram || "monthly12",
-    mosquitoStationCount: form.svcMosquito ? parsePositiveCount(form._legacyRecurringMosquitoStationCount) : 0,
-    mosquitoDunkCount: form.svcMosquito ? parsePositiveCount(form._legacyRecurringMosquitoDunkCount) : 0,
+    mosquitoStationCount: preserveLegacyRecurring ? parsePositiveCount(form._legacyRecurringMosquitoStationCount) : 0,
+    mosquitoDunkCount: preserveLegacyRecurring ? parsePositiveCount(form._legacyRecurringMosquitoDunkCount) : 0,
     oneTimeMosquitoStationCount: oneTimeMosquitoAddonCount(form, "mosquitoStationCount"),
     oneTimeMosquitoDunkCount: oneTimeMosquitoAddonCount(form, "mosquitoDunkCount"),
   };
@@ -2091,7 +2092,18 @@ function savedRecurringAddonCount(opts, mqAddOns, inputs, field, addonKey) {
   return inputs.svcMosquito ? parsePositiveCount(inputs[field]) : 0;
 }
 
+function savedQuoteIncludedRecurringMosquito(d) {
+  const selected = d && d.engineRequest && d.engineRequest.selectedServices;
+  if (Array.isArray(selected)) return selected.includes("MOSQUITO");
+  const results = d && d.result && d.result.results;
+  if (results && (results.mqMeta || Array.isArray(results.mq))) return true;
+  return Boolean(d && d.inputs && d.inputs.svcMosquito);
+}
+
 function hydratedRecurringMosquitoAddonFields(d) {
+  if (!savedQuoteIncludedRecurringMosquito(d)) {
+    return { _legacyRecurringMosquitoStationCount: 0, _legacyRecurringMosquitoDunkCount: 0 };
+  }
   const opts = (d && d.engineRequest && d.engineRequest.options) || {};
   const mqAddOns = (d && d.result && d.result.results && d.result.results.mqMeta && d.result.results.mqMeta.addOns) || {};
   const inputs = (d && d.inputs) || {};
@@ -2578,6 +2590,8 @@ export default function EstimateToolViewV2({
       ...EMPTY_PROPERTY_MEASUREMENTS,
       ...Object.fromEntries(PROPERTY_FORM_FIELDS.map((field) => [field, defaults[field] ?? ""])),
       propertyId: "", _manualFields: [], _unitCountEdited: false,
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
       // The seal scope and checked points belong to the property they were picked for.
       ...exclusionScopeReset(),
       ...roofStyleReset(),
@@ -5351,7 +5365,7 @@ export default function EstimateToolViewV2({
           ? { standaloneRoachPriceOverride: standaloneRoachFeeOverride }
           : {}),
         ...(linePriceOverrides ? { linePriceOverrides } : {}),
-        ...buildMosquitoGenerateOptions(form),
+        ...buildMosquitoGenerateOptions(form, Boolean(editMode?.id)),
         urgency: form.urgency || "ROUTINE",
         afterHours: form.isAfterHours === "YES",
         recurringCustomer: form.isRecurringCustomer === "YES",
@@ -6154,6 +6168,10 @@ export default function EstimateToolViewV2({
       tsAccess: "easy",
       measuredTurfSf: "",
       topDressArea: "",
+      mosquitoStationCount: "0",
+      mosquitoDunkCount: "0",
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
       // Per-estimate dollar overrides never carry into the next customer's
       // quote (codex P2 #3223) — services stay selected, custom fees do not.
       roachFeeOverride: "",

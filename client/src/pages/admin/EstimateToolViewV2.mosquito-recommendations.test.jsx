@@ -114,10 +114,13 @@ describe("buildMosquitoGenerateOptions & hydratedRecurringMosquitoAddonFields", 
     expect(opts.oneTimeMosquitoDunkCount).toBe(4);
   });
 
-  it("preserves saved recurring add-on counts when reopening and regenerating an older quote", () => {
+  it("preserves saved recurring add-on counts only when revising an older quote that included recurring mosquito", () => {
     const hydrated = hydratedRecurringMosquitoAddonFields({
       inputs: { svcMosquito: true, mosquitoStationCount: "2", mosquitoDunkCount: "4" },
-      engineRequest: { options: { mosquitoStationCount: 2, mosquitoDunkCount: 4 } },
+      engineRequest: {
+        selectedServices: ["MOSQUITO"],
+        options: { mosquitoStationCount: 2, mosquitoDunkCount: 4 },
+      },
     });
     expect(hydrated).toEqual({
       _legacyRecurringMosquitoStationCount: 2,
@@ -126,19 +129,41 @@ describe("buildMosquitoGenerateOptions & hydratedRecurringMosquitoAddonFields", 
     const opts = buildMosquitoGenerateOptions({
       ...baseSeasonalForm({ svcMosquito: true, svcOnetimeMosquito: false }),
       ...hydrated,
-    });
+    }, true);
     expect(opts.mosquitoStationCount).toBe(2);
     expect(opts.mosquitoDunkCount).toBe(4);
     expect(opts.oneTimeMosquitoStationCount).toBe(0);
     expect(opts.oneTimeMosquitoDunkCount).toBe(0);
 
+    // A new quote (not revising) never forwards stale hidden legacy counts.
+    const freshQuote = buildMosquitoGenerateOptions({
+      ...baseSeasonalForm({ svcMosquito: true, svcOnetimeMosquito: false }),
+      ...hydrated,
+    }, false);
+    expect(freshQuote.mosquitoStationCount).toBe(0);
+    expect(freshQuote.mosquitoDunkCount).toBe(0);
+
     // Unchecking recurring mosquito clears the legacy counts.
     const unchecked = buildMosquitoGenerateOptions({
       ...baseSeasonalForm({ svcMosquito: false, svcOnetimeMosquito: false }),
       ...hydrated,
-    });
+    }, true);
     expect(unchecked.mosquitoStationCount).toBe(0);
     expect(unchecked.mosquitoDunkCount).toBe(0);
+  });
+
+  it("does not restore recurring add-ons from an older one-time-only quote's shared options", () => {
+    const hydrated = hydratedRecurringMosquitoAddonFields({
+      inputs: { svcMosquito: false, svcOnetimeMosquito: true, mosquitoStationCount: "2", mosquitoDunkCount: "4" },
+      engineRequest: {
+        selectedServices: ["OT_MOSQUITO"],
+        options: { mosquitoStationCount: 2, mosquitoDunkCount: 4 },
+      },
+    });
+    expect(hydrated).toEqual({
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
+    });
   });
 
   it("does not leak one-time add-on counts into recurring when reopening a post-change dual-mosquito quote", () => {

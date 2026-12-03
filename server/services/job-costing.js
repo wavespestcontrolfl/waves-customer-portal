@@ -909,6 +909,18 @@ function quantitiesMatchInEquivalentUnits(movement, row) {
   return Math.abs(converted - movQty) <= tolerance;
 }
 
+function hasMissingQuantityEvidence(movement, row) {
+  const rowQty = Number(row.quantity_applied);
+  const movQty = movement.qty;
+  if (!Number.isFinite(rowQty) || !Number.isFinite(movQty) || rowQty <= 0 || movQty <= 0) return true;
+  const rowUnit = baseQuantityUnit(row.quantity_unit) || '';
+  const movUnit = movement.baseUnit || '';
+  if (!rowUnit || !movUnit) return true;
+  if (rowUnit === movUnit) return false;
+  const converted = convertInventoryQuantity(rowQty, rowUnit, movUnit);
+  return converted == null || !Number.isFinite(converted);
+}
+
 function unmatchedLedgerRows(rows, flagged, costedMovements) {
   const candidates = rows.filter((r) => (Number(r.quantity_applied) || 0) > 0 && r.product_id && !isFlaggedLedgerRow(flagged, r));
   const pool = costedMovements.map((m) => ({ ...m, matched: false }));
@@ -935,9 +947,9 @@ function unmatchedLedgerRows(rows, flagged, costedMovements) {
       && quantitiesMatchInEquivalentUnits(m, r));
   });
 
-  // Only fall back to unit-less product matching when remaining legacy movements
-  // unambiguously cover every remaining unmatched row for that product (e.g. a
-  // single legacy movement for a single ledger row), never guessing by row order.
+  // Only fall back to unit-less product matching when quantity evidence is missing
+  // or unconvertible and remaining legacy movements cover every remaining row for
+  // that product — never suppress a row whose known quantity disagrees.
   const unmatchedIndicesByProduct = new Map();
   candidates.forEach((r, idx) => {
     if (matched[idx]) return;
@@ -947,7 +959,8 @@ function unmatchedLedgerRows(rows, flagged, costedMovements) {
   });
   for (const [productId, indices] of unmatchedIndicesByProduct.entries()) {
     const eligiblePool = pool.filter((m) => !m.matched && m.productId === productId
-      && (m.serviceProductId == null || indices.every((i) => candidates[i].service_product_id == null)));
+      && indices.every((i) => (m.serviceProductId == null || candidates[i].service_product_id == null)
+        && hasMissingQuantityEvidence(m, candidates[i])));
     if (eligiblePool.length >= indices.length) {
       indices.forEach((idx, pos) => {
         eligiblePool[pos].matched = true;

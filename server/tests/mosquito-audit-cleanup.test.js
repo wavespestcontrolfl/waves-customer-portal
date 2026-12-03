@@ -217,6 +217,51 @@ describe('mosquito & misting audit cleanup', () => {
     ]);
   });
 
+  test('calcProductsCost does not suppress a ledger row when a legacy movement has a different known quantity', async () => {
+    const movements = [
+      {
+        product_id: 404,
+        service_product_id: null,
+        quantity: 10,
+        unit: 'fl_oz',
+        unit_cost: 0.5,
+        cost_used: 5,
+        stock_after: 50,
+        product_name: 'Mismatched Legacy Product',
+      },
+    ];
+    const history = [
+      { product_id: 404, service_product_id: 20, quantity_applied: 4, quantity_unit: 'fl_oz' },
+    ];
+    const catalog = {
+      404: { id: 404, name: 'Mismatched Legacy Product', inventory_unit: 'fl_oz', cost_per_unit: 0.5 },
+    };
+
+    const db = (table) => {
+      let whereObj = null;
+      const chain = {
+        leftJoin() { return chain; },
+        where(obj) { whereObj = obj; return chain; },
+        whereNull() { return chain; },
+        select() {
+          if (table.startsWith('product_inventory_movements')) return Promise.resolve(movements);
+          if (table === 'property_application_history') return Promise.resolve(history);
+          return Promise.resolve([]);
+        },
+        async first() {
+          if (table === 'products_catalog' && whereObj?.id) return catalog[whereObj.id] || null;
+          return null;
+        },
+      };
+      return chain;
+    };
+
+    const result = await calcProductsCost(db, 1002);
+    // 10 fl_oz movement ($5.00) does not suppress the separate 4 fl_oz ledger row ($2.00) -> $7.00.
+    expect(result.productsCost).toBe(7);
+    expect(result.breakdown).toHaveLength(2);
+  });
+
   test('public pricing ranges hides losing recurring station/dunk add-ons while keeping one-time add-ons', () => {
     const payload = computePublicPricingRanges({ refresh: true });
     const recurring = payload.services.find((s) => s.key === 'mosquito_program');
