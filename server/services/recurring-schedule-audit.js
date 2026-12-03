@@ -49,8 +49,8 @@ function formatDateOnly(value) {
 
 function buildRecurringScheduleAnomalySql({ includeCompleted = false, limit = 100 } = {}) {
   const terminalStatuses = includeCompleted
-    ? ['cancelled', 'rescheduled']
-    : ['cancelled', 'rescheduled', 'completed'];
+    ? ['cancelled', 'rescheduled', 'skipped']
+    : ['cancelled', 'rescheduled', 'completed', 'skipped'];
   const statusPlaceholders = terminalStatuses.map(() => '?').join(', ');
   const intervalsValues = Object.entries(MIN_GAP_DAYS_BY_PATTERN)
     .map(() => '(?::text, ?::integer)')
