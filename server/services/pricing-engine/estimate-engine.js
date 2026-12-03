@@ -348,6 +348,34 @@ function shouldShareFireAntVisitCharges(input) {
   return !(input && input.areaAddOnPricingKnobs && input.areaAddOnPricingKnobs.shareFireAntVisitCharges === false);
 }
 
+function fireAntVisitContextForEstimate(faOpts, services, input) {
+  const replayedCtx = input?.areaAddOnPricingKnobs?.standaloneFireAntVisitContext;
+  if (replayedCtx === 'sameTripAddOn') return services.lawn ? 'sameTripAddOn' : 'standalone';
+  if (replayedCtx === 'standalone') return 'standalone';
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  if (turfPricingV2Live && turfPricingV2Live() && services.lawn && faOpts.visitContext === 'sameTripAddOn' && input?.savedEstimateReplay !== true) {
+    return 'sameTripAddOn';
+  }
+  return 'standalone';
+}
+
+function buildPluggingEstimateLine(services, input) {
+  const plugArea = services.plugging.area;
+  const plugAreaEntered = plugArea !== undefined && plugArea !== null && plugArea !== '' && Number(plugArea) !== 0;
+  const plugSpacing = services.plugging.spacing || 12;
+  const pluggingV2 = typeof input.pluggingV2Replay === 'boolean' ? input.pluggingV2Replay : undefined;
+  const pluggingPricingKnobs = input.pluggingPricingKnobs;
+  return plugAreaEntered
+    ? pricePlugging(plugArea, plugSpacing, {
+      urgency: services.plugging.urgency || 'ROUTINE',
+      afterHours: services.plugging.afterHours || false,
+      legacyUrgency: legacyPricingRules(input),
+      ...(typeof pluggingV2 === 'boolean' ? { pluggingV2 } : {}),
+      ...(pluggingPricingKnobs ? { pluggingPricingKnobs } : {}),
+    })
+    : pluggingAreaRequiredLine(plugSpacing, typeof pluggingV2 === 'boolean' ? { pluggingV2 } : {});
+}
+
 function fireAntCarriedCharges(input, result) {
   if (!shouldShareFireAntVisitCharges(input) || !result) {
     return { driveAlreadyCarried: false, adminAlreadyCarried: false };
@@ -1246,6 +1274,8 @@ function legacyPestAboveTable(input) {
 }
 
 function resolveNewServicesV1ReplayState(input, newServicesV1Live) {
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  const turfV2Live = Boolean(turfPricingV2Live && turfPricingV2Live());
   const isAdded = (key) => Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes(key);
   const replayAllows = (key, requireExplicitKey = false) => {
     if (input?.savedEstimateReplay !== true) return false;
@@ -1255,6 +1285,7 @@ function resolveNewServicesV1ReplayState(input, newServicesV1Live) {
     return !requireExplicitKey;
   };
   const fireAntAllowed = newServicesV1Live
+    || turfV2Live
     || (!isAdded('area_addon_fire_ant_yard') && replayAllows('area_addon_fire_ant_yard'));
   const legacyPrice = Number(input?.savedStandaloneFireAntPrice);
   const legacyFireAntPriceReplay = input?.savedEstimateReplay === true
@@ -2978,6 +3009,7 @@ function generateEstimate(input) {
     const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
     const result = priceFireAntYardStandalone(property, {
       ...faOpts,
+      visitContext: fireAntVisitContextForEstimate(faOpts, services, input),
       history: services.areaAddOnHistory,
       pricingKnobs: input.areaAddOnPricingKnobs,
       legacyPriceReplay: newServicesV1Replay.legacyFireAntPriceReplay,
@@ -3205,18 +3237,8 @@ function generateEstimate(input) {
   });
   if (services.plugging && !useCommercialManualQuote(services.plugging, 'lawn_care')) {
     // Priced only from the entered area to plug, never the whole lawn (owner
-    // 2026-10-31). Blank or zero means not entered; any other value goes to
-    // pricePlugging, which still rejects an invalid one.
-    const plugArea = services.plugging.area;
-    const plugAreaEntered = plugArea !== undefined && plugArea !== null && plugArea !== '' && Number(plugArea) !== 0;
-    const plugSpacing = services.plugging.spacing || 12;
-    lineItems.push(plugAreaEntered
-      ? pricePlugging(plugArea, plugSpacing, {
-        urgency: services.plugging.urgency || 'ROUTINE',
-        afterHours: services.plugging.afterHours || false,
-        legacyUrgency: legacyPricingRules(input),
-      })
-      : pluggingAreaRequiredLine(plugSpacing));
+    // 2026-10-31). Under GATE_TURF_PRICING_V2, 12"-only whole 64-plug trays up to 4 trays (256 sq ft).
+    lineItems.push(buildPluggingEstimateLine(services, input));
   }
   // Commercial bypass only with a POSITIVE explicit point count (pre-audit of
   // the codex #3594 r4 pattern): priceFoamDrill defaults to 5 points when the

@@ -428,6 +428,22 @@
       "sub": "Live plugs matched to your grass, placed on a grid across your turf area — approve online and pick a day. Licensed & insured."
     }
   },
+  "plugging_v2": {
+    "outcome": "Bare spots stitched back together with live plugs of your own grass — no re-sod.",
+    "includes": [
+      "Live sod plugs matched to your existing grass, installed in whole 64-plug trays at 12-inch spacing",
+      "Soil prep at each plug hole and nursery plug sourcing coordinated for your visit",
+      "Daily establishment watering guide included (customer provides watering)",
+      "Up to 4 trays (256 sq ft); larger bare areas are custom-quoted as sod is usually more cost-effective"
+    ],
+    "assurance": null,
+    "terms": "Plugs are sourced in whole 64-plug trays and scheduled around nursery pickup. Customer is responsible for daily establishment watering; live sod plugs carry no die-off guarantee. Pay on service day. No recurring schedule.",
+    "hero": {
+      "eyebrow": "Your lawn plugging",
+      "h1": "Hello {first}, your lawn plugging quote is ready!",
+      "sub": "Live plugs matched to your grass, placed on a 12-inch grid in whole 64-plug trays — approve online and pick a day. Licensed & insured."
+    }
+  },
   "dethatching": {
     "outcome": "Real mechanical dethatching — not heavy raking.",
     "includes": [
