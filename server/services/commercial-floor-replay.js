@@ -66,11 +66,22 @@ function collectAllCommercialRows(estData = {}) {
 }
 
 const COMMERCIAL_BILLABLE_AMOUNT_KEYS = [
-  'annual', 'ann', 'monthly', 'mo', 'price', 'total',
-  'perApp', 'perTreatment', 'perVisit', 'estimatedPrice', 'baseEstimatePrice',
+  'annual', 'ann', 'annualTotal', 'annual_total', 'annualAfterDiscount', 'annualAfterCredits',
+  'monthly', 'mo', 'monthlyTotal', 'monthly_total', 'monthlyBase', 'monthlyAfterDiscount', 'monthlyAfterCredits',
+  'price', 'total', 'amount', 'priceAfterDiscount', 'totalAfterDiscount',
+  'perApp', 'pa', 'perTreatment', 'perVisit', 'estimatedPrice', 'baseEstimatePrice',
 ];
 
-const AMOUNT_ALIAS = { ann: 'annual', mo: 'monthly' };
+const AMOUNT_ALIAS = { ann: 'annual', mo: 'monthly', pa: 'perApp' };
+
+function collectGovernedCommercialRows(estData = {}) {
+  const { recurringServiceKey } = require('./estimate-converter');
+  return collectAllCommercialRows(estData).filter((row) => {
+    if (!row || typeof row !== 'object') return false;
+    const key = recurringServiceKey(row) || row.service;
+    return !!COMMERCIAL_LEGACY_MIN_ANNUAL[key];
+  });
+}
 
 function normalizedRowAmounts(row) {
   const amounts = new Map();
@@ -85,11 +96,6 @@ function normalizedRowAmounts(row) {
     amounts.set(canonical, cents);
   }
   return { conflict: false, amounts };
-}
-
-function rowHasPositiveCommercialAmount(row) {
-  const { conflict, amounts } = normalizedRowAmounts(row);
-  return conflict || amounts.size > 0;
 }
 
 // Service keys whose stored annual sits exactly at that service's legacy
@@ -218,7 +224,7 @@ module.exports = {
   COMMERCIAL_LEGACY_MIN_ANNUAL,
   commercialFloorBoundServices,
   commercialAutoPricedServices,
-  collectAllCommercialRows,
+  collectGovernedCommercialRows,
   hasUnapprovedCommercialFallbackPrices,
   hasCommercialAutoPricedRow,
   applyCommercialReplayPins,

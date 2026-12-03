@@ -645,6 +645,50 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
         storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
       })).rejects.toMatchObject({ statusCode: 409 });
 
+      // Fallback revision CANNOT tamper with converter net-price fields like annualAfterDiscount
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'commercial_pest',
+                commercialPricingMode: 'auto_estimate',
+                annual: 1800,
+                monthly: 150,
+                annualAfterDiscount: 600,
+              }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Residential CLIENT_FALLBACK estimate with positive recurring totals succeeds even while GATE_COMMERCIAL_MANUAL_ONLY=true
+      const residentialFallback = await resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              grandTotal: 45,
+              annualTotal: 540,
+              services: [{ service: 'pest_control', monthly: 45, annual: 540 }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 540, monthlyTotal: 45, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+      });
+      expect(residentialFallback.audit.pricing_authority).toBe('CLIENT_FALLBACK');
+
       // Fallback revision keeping EXACT stored commercial amounts succeeds without error
       const matchingFallback = await resolveServerAuthoritativePricing({
         estimateData: JSON.parse(JSON.stringify(browserForgedData)),
