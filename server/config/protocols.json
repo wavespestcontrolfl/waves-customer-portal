@@ -1836,14 +1836,18 @@
       "These cards are the service SOPs. Product quantities come from Inventory service-product usage.",
       "Callback with live activity after the control window: rotate the active ingredient class.",
       "Do not spray repellents on active ant or German roach trails when baiting.",
-      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC), LESCO 90/10 Nonionic Surfactant (or Surf-AC 910), Atticus Antapex WSG (formerly Alpine WSG)."
+      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC), LESCO 90/10 Nonionic Surfactant (or Surf-AC 910), Atticus Antapex WSG (formerly Alpine WSG).",
+      "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai (webs and inactive nests only — live nests follow the Bee & Wasp protocol), check the job-card Taurus SC yearly eligibility counter and apply Taurus SC 1 ft up x 1 ft out foundation band with FlowZone backpack when eligible (skip Taurus when ineligible), then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between; NEVER spray Crosscheck over or around Trelona termite bait stations). On general pest stops, B&G 1-gal sprayer and Atticus Antapex WSG are for interior crack-and-crevice and exterior mud daubers only (never as an exterior perimeter spray; overhead yellowjacket voids follow the Bee & Wasp protocol), and skip broadcast granules on a normal recurring stop (landscape-bed WDG or granular bait is targeted non-routine baiting only).",
+      "Access judgment: inside vs outside order follows the customer's preference. If nobody is home, complete the exterior and log it (no automatic return trip). On a locked gate or loose dog, treat accessible areas, note it on the stop, and move on.",
+      "Taurus SC yearly limit (rate-dependent): 0.03% (1.6 fl oz per 4-gal FlowZone) is capped at 4 applications per calendar year with no prior 0.06% treatments, 2 at 0.03% after one 0.06% treatment, and 0 after two 0.06% treatments. Follow the job-card counter's eligibility decision — when ineligible, skip Taurus on the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
+      "Escalation boundary: hand off Aggressive Colony stinging insects, first rodent visits/inspections, rodent exclusion/sealing, lawn care, tree & shrub, and palm injections to Adam/office. For honey bee swarms or wall colonies on a pest stop, do not treat and never claim Waves does live relocation; hand off to Adam/office for Bee & Wasp D14 triage (FDACS-registered beekeeper referral at fdacs.gov vs qualifying Waves eradication with mandatory 48 h+ comb removal)."
     ],
     "visits": [
       {
         "visit": 1,
         "month": "Any",
         "primary": "Treated exterior perimeter band\nApplied repellent solution with surfactant to perimeter\nApplied non-repellent to foundation (1 ft up + 1 ft out; 1-in pin stream at openings) + crack & crevice\nTreated interior cracks & crevices (activity present)\nSwept eaves, window frames, door frames, and lanai",
-        "secondary": "Applied WDG or granular bait in landscape beds\nPlaced glue boards in garage or utility areas\nDocumented moisture, exclusion, or sanitation conditions",
+        "secondary": "Applied WDG or granular bait in landscape beds (targeted non-routine bed baiting only)\nPlaced glue boards in garage or utility areas\nDocumented moisture, exclusion, or sanitation conditions",
         "lineMeta": {
           "Treated exterior perimeter band": {
             "scope": "exterior",
@@ -1877,7 +1881,7 @@
               "Webster"
             ]
           },
-          "Applied WDG or granular bait in landscape beds": {
+          "Applied WDG or granular bait in landscape beds (targeted non-routine bed baiting only)": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -2493,11 +2497,12 @@
     "notes": [
       "Dump and drain, larvicide, then one barrier tank: Suspend PolyZone + Tekko Pro by mist blower. No fogger, no ULV: the bifenthrin and Fendona labels ban ULV and thermal fog for residuals.",
       "Stay 25 ft from every lake, pond, retention pond and canal; 10 ft from storm drains. Inside that strip: dump and drain and Bti only. Say it at the sale.",
-      "PolyZone repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days. Out of PolyZone (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
+      "PolyZone repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH PolyZone and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of PolyZone (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
       "Demand CS and Cyzmic CS go on shrubs only, never on a lawn (\"DO NOT apply directly to residential lawns and turf\"). Scion, In2Care stations and Tekko Trio are not part of this card.",
       "Visit 1 or heavy pressure: PolyZone up to 1.5 fl oz per 1,000 sq ft (label high rate). Mix by hand; the app shows the standard rate.",
       "Monthly plan: all year; barrier December to February only when adults are present. Seasonal: 9 visits, March to November. Success: fewer bites reported, fewer containers with larvae. No landing counts.",
-      "Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia."
+      "Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia.",
+      "Customer expectations: never claim disease prevention and never promise a fixed 21-day visit schedule (Waves runs 9x seasonal Mar-Nov or 12x monthly; 21 days is the callback hold for PolyZone and Tekko Pro, not a routine spray cadence). On automatic misting systems, customers use the misting system's app (not the Waves app); systems must pause below 50 F (verify the installed controller's pause setting, do not promise automatic shutoff or a weather sensor unless verified/installed on that unit, and pause manually when automatic protection is unavailable)."
     ],
     "safety_rules": [
       "No spraying in rain, or when the wind is over 15 mph (PolyZone label). In the wet season, do mosquito stops before about 1 PM.",
@@ -4134,7 +4139,10 @@
       "Compliance-sensitive. The card sets workflow and product; the application follows the label, the graph and state documentation rules.",
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity.",
-      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs)."
+      "Approved same-active generics on the truck (log under the catalog name): Taurus SC (or Navigator SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
+      "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
+      "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
+      "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day EPA-label rechecks). Liquid trenching is for active subterranean infestations."
     ],
     "safety_rules": [
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",

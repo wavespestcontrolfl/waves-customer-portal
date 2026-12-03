@@ -244,7 +244,7 @@ function pickedUnscorable({ from, today, sameDayFloorMin, pickedMin, pickedEndMi
 // derives the work span from THAT window, not the stored one (r7 P2).
 async function pickedByArrivalChecker({
   pickedWindow, spanMin, from, serviceId, technicianId, excludeServiceIds, changes, withReason, moveAlone,
-  paidRoads = true, roadSpender = null, pickerBudget = null,
+  paidRoads = true, roadSpender = null, pickerBudget = null, waterCrossingCalibration = false,
 }) {
   // Summary mode names WHY there is no verdict, so the strip can say
   // "can't check this day" instead of going silent; the three-line hint
@@ -263,6 +263,7 @@ async function pickedByArrivalChecker({
       // Staff only: a technician's own picker spends no Google (Codex #6881),
       // counted against the staff user who asked (picker-road-spend.js).
       roads: paidRoads === true, roadSpender, pickerBudget,
+      waterCrossingCalibration,
       // The list offers hours on an already-late day, so the pick is judged the same way.
       lateDays: true,
     });
@@ -342,7 +343,7 @@ async function pickedByGap({ rawSlots, pickedWindow, pickedMin, pickedEndMin, sp
 async function scorePickedHour({
   rawSlots, from, today, sameDayFloorMin, useArrivalWindows, pickedStart, pickedEnd, spanMin,
   serviceId, technicianId, excludeServiceIds, excluded, changes, withReason = false, moveAlone = false, paidRoads = true,
-  roadSpender = null, pickerBudget = null,
+  roadSpender = null, pickerBudget = null, waterCrossingCalibration = false,
 }) {
   const pickedMin = toMin(pickedStart);
   // `withReason` (summary mode): an hour no verdict can cover still gets a
@@ -354,7 +355,7 @@ async function scorePickedHour({
   const pickedWindow = { start: pickedStart, end: toHHMM(pickedEndMin) };
   return useArrivalWindows
     ? pickedByArrivalChecker({
-      pickedWindow, spanMin, from, serviceId, technicianId, excludeServiceIds, changes, withReason, moveAlone, paidRoads, roadSpender, pickerBudget,
+      pickedWindow, spanMin, from, serviceId, technicianId, excludeServiceIds, changes, withReason, moveAlone, paidRoads, roadSpender, pickerBudget, waterCrossingCalibration,
     })
     : pickedByGap({ rawSlots, pickedWindow, pickedMin, pickedEndMin, spanMin, from, excluded, withReason, technicianId });
 }
@@ -709,14 +710,49 @@ async function buildBestRows(days, {
  * closure also covers it. Advisory labels only: any lookup failure leaves
  * the set empty and the summary answers as before.
  */
+function parseWorkDaysArray(raw) {
+  if (Array.isArray(raw)) return raw.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+  if (typeof raw === 'string' && /^\{[\d,\s]*\}$/.test(raw.trim())) {
+    return raw.trim().slice(1, -1).split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6);
+  }
+  return null;
+}
+
+// Under GATE_TECH_WORK_DAYS, if the searched technician (or any active field-
+// dispatchable tech on an all-tech search) explicitly works Sundays (0 in
+// work_days — e.g. Adam's Wed–Sun schedule), Sunday is a normal working day in
+// staff pickers rather than hidden as a last-resort day.
+async function sundayIsScheduledWorkDay(technicianId) {
+  const gates = require('../../config/feature-gates');
+  if (!gates.techWorkDaysLive()) return false;
+  try {
+    const db = require('../../models/db');
+    let query = db('technicians').where({ active: true }).whereNotNull('work_days');
+    if (technicianId) query = query.where({ id: technicianId });
+    else query = query.where({ field_dispatchable: true });
+    const rows = await query.select('work_days');
+    if (!Array.isArray(rows) || !rows.length) return false;
+    return rows.some((row) => {
+      const days = parseWorkDaysArray(row?.work_days);
+      return Array.isArray(days) && days.includes(0);
+    });
+  } catch (err) {
+    logger.warn(`[find-time] summary work_days lookup failed (keeping default Sunday rule): ${err.message}`);
+    return false;
+  }
+}
+
 async function loadSummaryDayFacts(plan, technicianId) {
   const closedDates = new Set();
   const offDates = new Set();
   const lastResortDates = new Set();
   if (!plan.summary) return { closedDates, offDates, lastResortDates };
-  const sundays = require('../../config/feature-gates').autoDispatchDayRulesLive() ? lastResortDates : closedDates;
-  for (let date = plan.from; date <= plan.to; date = nextYmd(date)) {
-    if (new Date(`${date}T12:00:00Z`).getUTCDay() === 0) sundays.add(date);
+  const sundayWorked = await sundayIsScheduledWorkDay(technicianId);
+  if (!sundayWorked) {
+    const sundays = require('../../config/feature-gates').autoDispatchDayRulesLive() ? lastResortDates : closedDates;
+    for (let date = plan.from; date <= plan.to; date = nextYmd(date)) {
+      if (new Date(`${date}T12:00:00Z`).getUTCDay() === 0) sundays.add(date);
+    }
   }
   try {
     const { getBlackoutDates } = require('./blackout-dates');
