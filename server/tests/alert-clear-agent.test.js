@@ -409,7 +409,17 @@ describe('daily cap', () => {
       await agent.runAlertClearAgent({ now: NOW, deps: deps1 });
       expect(mockCreate).not.toHaveBeenCalled();
       expect(deps1.reserve).toHaveBeenCalledTimes(1);
-      expect(saved(deps1)[0]).toMatchObject({ source: 'ai', rule: 'ai_error' });
+      expect(saved(deps1)[0]).toMatchObject({ source: 'ai', rule: 'ai_error', model: MODELS.OPENAI_ALERT_CLEAR });
+
+      // Anthropic-only failure attributes ai_error to Anthropic ALERT_CLEAR, not OpenAI.
+      jest.clearAllMocks();
+      delete process.env.OPENAI_API_KEY;
+      process.env.ALERT_CLEAR_AGENT_DAILY_CAP = '5';
+      mockCreate.mockRejectedValueOnce(new Error('Anthropic 503'));
+      const depsAnth = makeDeps({ candidates: async () => many(1), judge: agent.callModel });
+      await agent.runAlertClearAgent({ now: NOW, deps: depsAnth });
+      expect(saved(depsAnth)[0]).toMatchObject({ source: 'ai', rule: 'ai_error', model: MODELS.ALERT_CLEAR });
+      process.env.OPENAI_API_KEY = 'test-openai-key';
 
       // 2 slots remaining: OpenAI unusable reply → 2nd durable reservation written before Anthropic runs.
       jest.clearAllMocks();

@@ -160,7 +160,7 @@ describe('event extraction: thinking-block tolerance', () => {
       const fromAnthropic = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
       expect(fromAnthropic).toEqual([{ title: 'Sunset Concert', startAt: futureIso, city: 'bradenton' }]);
 
-      // OpenAI content_filter incomplete MUST NOT recover partial filtered output.
+      // OpenAI content_filter incomplete MUST NOT recover partial filtered output and surfaces provider reasons.
       jest.clearAllMocks();
       global.fetch = jest.fn().mockResolvedValueOnce({
         ok: true,
@@ -174,7 +174,7 @@ describe('event extraction: thinking-block tolerance', () => {
       });
       mockCreate.mockRejectedValueOnce(new Error('Anthropic 503'));
       await expect(extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS))
-        .rejects.toThrow('LLM did not return parseable JSON for event extraction');
+        .rejects.toThrow(/Event extraction LLM unavailable \(openai:openai_incomplete, anthropic:/);
 
       // Truncated primary salvaged usable events; fallback returns valid empty [] -> keep salvaged events.
       jest.clearAllMocks();

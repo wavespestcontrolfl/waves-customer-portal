@@ -978,15 +978,13 @@ async function callModel(input, { beforeFallback } = {}) {
     {
       reserveFallbackBudget: true,
       beforeFallback,
-      validate: (result) => {
-        const reply = parseJudgeReply(result.text);
-        if (!reply) return 'unusable_reply';
-        parsedReply = reply;
-        return null;
-      },
+      validate: (result) => { const reply = parseJudgeReply(result.text); if (!reply) return 'unusable_reply'; parsedReply = reply; return null; },
     },
   );
-  if (!res.ok || !parsedReply) throw new Error(res.reason || 'unusable reply');
+  if (!res.ok || !parsedReply) {
+    const tried = [...(res.failures || [])].reverse().find((f) => !['no_key', 'circuit_open', 'fallback_budget_exhausted'].includes(f.reason));
+    throw Object.assign(new Error(res.reason || 'unusable reply'), { model: tried?.model || null });
+  }
   return { ...parsedReply, model: res.model };
 }
 
@@ -1127,10 +1125,10 @@ async function aiVerdict(alert, timeline, fingerprint, { deps, budget, now }) {
     if (!deps.canCall() && !noKeyLogged) { noKeyLogged = true; logger.warn('[alert-clear-agent] no AI key; model reads skipped'); }
     return null;
   }
-  const primaryModel = MODELS.TEXT_POLICIES.alertClear.primary.model;
+  const initialModel = process.env.OPENAI_API_KEY ? MODELS.TEXT_POLICIES.alertClear.primary.model : MODELS.TEXT_POLICIES.alertClear.fallback.model;
   let reservation;
   try {
-    reservation = await deps.reserve(rowOf(alert, fingerprint, verdict('still_owed', 'ai', 'ai_reserved', 'model read started', { model: primaryModel })));
+    reservation = await deps.reserve(rowOf(alert, fingerprint, verdict('still_owed', 'ai', 'ai_reserved', 'model read started', { model: initialModel })));
   } catch (err) {
     budget.refund();
     logger.warn(`[alert-clear-agent] budget not reserved, no model call: ${err?.code || err?.name || 'error'}`);
@@ -1148,7 +1146,7 @@ async function aiVerdict(alert, timeline, fingerprint, { deps, budget, now }) {
       return null;
     }
     logger.warn(`[alert-clear-agent] model failed: ${err?.status || err?.name || 'error'}`);
-    v = verdict('still_owed', 'ai', 'ai_error', 'the model could not decide', { model: primaryModel });
+    v = verdict('still_owed', 'ai', 'ai_error', 'the model could not decide', { model: err?.model || initialModel });
   }
   return { v: guardBareYes(guardSilentCall(v, alert, timeline, now), timeline), reservation };
 }

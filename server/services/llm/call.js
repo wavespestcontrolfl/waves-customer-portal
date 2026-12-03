@@ -1058,10 +1058,9 @@ async function prepareFallbackAttempt({ beforeFallback, route, routePayload, fai
   if (typeof check === 'function' && !check(routePayload)) return { ok: false, reason: 'no_key' };
   const verdict = await beforeFallback(route, failures);
   if (verdict === false) return { ok: false, reason: 'fallback_budget_exhausted' };
-  const release = typeof verdict?.release === 'function' ? verdict.release : null;
   const remainingMs = deadline - Date.now();
   if (signal?.aborted || remainingMs <= 0) {
-    if (release) await Promise.resolve(release()).catch(() => {});
+    if (typeof verdict?.release === 'function') await Promise.resolve(verdict.release()).catch(() => {});
     return { ok: false, reason: signal?.aborted ? 'aborted' : 'timeout_budget_exhausted' };
   }
   const nextMs = Math.min(legMs, remainingMs);

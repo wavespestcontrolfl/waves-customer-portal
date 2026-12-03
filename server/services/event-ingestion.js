@@ -707,15 +707,15 @@ async function extractEventsWithClaude(source, content, { mode, maxEvents, requi
 
   let accepted = null;
   let bestSalvage = null;
+  let sawResponseText = false;
   const res = await dispatchWithFallback(
     MODELS.TEXT_POLICIES.eventsIngest,
     { laneId: 'events', system: systemPrompt, text: wrapped, jsonMode: false, maxTokens: 8000, timeoutMs: EXTRACTION_TIMEOUT_MS, cacheTtl: 'none' },
     {
       reserveFallbackBudget: true,
-      onIncomplete: (partialText) => {
-        bestSalvage = pickBetterSalvage(bestSalvage, parseExtractedEventsPayload(partialText, source, { maxEvents, requireStart }));
-      },
+      onIncomplete: (partialText) => { sawResponseText = true; bestSalvage = pickBetterSalvage(bestSalvage, parseExtractedEventsPayload(partialText, source, { maxEvents, requireStart })); },
       validate: (result) => {
+        sawResponseText = true;
         const check = parseExtractedEventsPayload(result.text, source, { maxEvents, requireStart });
         if (check.ok) { accepted = check.events; return null; }
         bestSalvage = pickBetterSalvage(bestSalvage, check);
@@ -725,6 +725,7 @@ async function extractEventsWithClaude(source, content, { mode, maxEvents, requi
   );
   if (res.ok && accepted !== null && (accepted.length > 0 || !(bestSalvage?.usableCount > 0))) return accepted;
   if (bestSalvage !== null) return bestSalvage.events;
+  if (!sawResponseText) throw new Error(`Event extraction LLM unavailable (${(res.failures || []).map((f) => `${f.provider}:${f.reason}`).join(', ') || res.reason || 'all_providers_failed'})`);
   throw new Error('LLM did not return parseable JSON for event extraction');
 }
 
