@@ -1390,19 +1390,25 @@ describe('Phase 3 Commercial Partner Mode', () => {
           body: JSON.stringify({ itemId: dockId, action: 'mark_fixed', managerName: 'Carlos Vega', managerRole: 'Facility Manager' }),
         });
         expect(postContact.status).toBe(403);
-        expect(await postContact.json()).toEqual({ error: 'Account holder sign-in required', code: 'ACCOUNT_HOLDER_ONLY' });
+        expect(await postContact.json()).toEqual({ error: 'This part of the portal is for the account holder.', code: 'ACCOUNT_HOLDER_ONLY' });
         expect(srTouched).toBe(false);
 
-        // Revoked contact session receives 401 (not 403)
-        activeFamily = null;
-        const postRevoked = await fetch(`${baseUrl}/reports/${tok1}/capa`, {
+        // Removed contact (no longer in a contact slot) receives 401 on POST; revoked family degrades GET to canManage:false
+        const removedHolder = { ...holder, service_contact_phone: null };
+        db.mockImplementation((table) => {
+          if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(removedHolder) });
+          if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockResolvedValue(null) });
+          if (table === 'service_records') return makeChain({ first: jest.fn().mockResolvedValue({ id: 'sr-contact-ro', customer_id: holder.id, customer_account_id: holder.account_id, service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial' }) });
+          return makeChain();
+        });
+        const postRemoved = await fetch(`${baseUrl}/reports/${tok1}/capa`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.31', Authorization: `Bearer ${contactJwt}` },
           body: JSON.stringify({ itemId: dockId, action: 'mark_fixed', managerName: 'Carlos Vega', managerRole: 'Facility Manager' }),
         });
-        expect(postRevoked.status).toBe(401);
+        expect(postRemoved.status).toBe(401);
 
-        // Transient DB failure during contactFamilyRevocation -> 503 on POST, degrades to canManage:false on GET
+        // Transient DB failure during contactFamilyRevocation degrades GET to canManage:false; POST still fails closed (403) without DB writes
         db.mockImplementation((table) => {
           if (table === 'customers') return makeChain({ first: jest.fn().mockResolvedValue(holder) });
           if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockRejectedValue(new Error('pg timeout')) });
@@ -1426,7 +1432,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
           headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.33', Authorization: `Bearer ${contactJwt}` },
           body: JSON.stringify({ itemId: dockId, action: 'mark_fixed', managerName: 'Carlos Vega', managerRole: 'Facility Manager' }),
         });
-        expect(postTransient.status).toBe(503);
+        expect(postTransient.status).toBe(403);
 
         // Case 2: persisted manager_marked_fixed row is reconciled to verified_cleared when technician later clears the matching finding (projection + POST 409 lock)
         const clearedData = { findings: [{ title: 'Door sweep gap', severity: 'none' }] };

@@ -138,7 +138,7 @@ async function staffCanViewSuppressed(req) {
 // token-keyed 5/min action limiter as /events and enforces suppression
 // itself, post-limiter — without the bypass, this param gate's DB read runs
 // on every over-limit request and defeats the limiter's purpose.
-const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|capa|pest-pressure\/client-rating)\/?$/i;
+const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|pest-pressure\/client-rating)\/?$/i;
 router.param('token', async (req, res, next, token) => {
   try {
     if (!FULL_TOKEN_RE.test(String(token || ''))) return next();
@@ -219,7 +219,7 @@ const {
   resolveInspectorLink,
   buildInspectorReadOnlyPayload,
 } = require('../services/service-report/commercial-partner-mode');
-const { resolveBearerAccountHolder } = require('../middleware/auth');
+const { authenticate, resolveBearerAccountHolder } = require('../middleware/auth');
 const {
   buildSpecialtyVisualV2,
   resolveMistingCalibrationForReport,
@@ -400,7 +400,7 @@ const crossSellActionLimiter = rateLimit({
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => `xsell:${req.params.token || 'anon'}`,
+  keyGenerator: (req) => `xsell:${req.params.token || req.params.reportToken || 'anon'}`,
   skip: (req) => normalizedEventName(req) !== 'cross_sell_requested'
     && !isReferralLinkRequest(req)
     && !isInspectorLinkRequest(req)
@@ -1945,16 +1945,16 @@ async function capaSourceFingerprint(record, dbConn = db) {
   return crypto.createHash('sha256').update(JSON.stringify([record.updated_at || null, record.structured_notes || null, record.service_data || null, record.technician_notes || null, findings])).digest('hex');
 }
 
-// POST /api/reports/:token/capa — signed-in commercial account holder CAPA sign-off (`mark_fixed` | `undo`).
-router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (req, res) => {
+// POST /api/reports/:reportToken/capa — signed-in commercial account holder CAPA sign-off (`mark_fixed` | `undo`).
+// Uses :reportToken (not :token) so the public router.param('token') callback never runs ahead of `authenticate`.
+router.post('/:reportToken/capa', reportEventLimiter, crossSellActionLimiter, authenticate, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  if (!commercialReportModeGateOn() || !FULL_TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Report not found' });
+  const reportToken = req.params.reportToken || '';
+  if (!commercialReportModeGateOn() || !FULL_TOKEN_RE.test(reportToken)) return res.status(404).json({ error: 'Report not found' });
   try {
-    const session = await resolveBearerAccountHolder(req, db, true);
-    if (!session) return res.status(401).json(req.bearerTokenExpired ? { error: 'Token expired', code: 'TOKEN_EXPIRED' } : { error: 'Authentication required' });
-    if (session.contactOnly) return res.status(403).json({ error: 'Account holder sign-in required', code: 'ACCOUNT_HOLDER_ONLY' });
-    const holder = session.customer;
-    const service = await loadServiceRecordForData({ report_view_token: req.params.token });
+    const holder = req.customer;
+    if (!holder || req.contactSession) return res.status(401).json({ error: 'Authentication required' });
+    const service = await loadServiceRecordForData({ report_view_token: reportToken });
     if (!service || service.report_template_version !== 'service_report_v1' || await serviceReportSuppressedOrHeld(service) || !customerOwnsCommercialReport(holder, service)) {
       return res.status(404).json({ error: 'Report not found' });
     }
@@ -1986,7 +1986,7 @@ router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (r
     const capa = applyCapaViewerPermissions(buildCommercialCapaItems({ persistedRows: result.rows, data: reportData }), { canManage: true, viewerDefaults: buildCapaViewerDefaults(holder) });
     return res.json({ capa });
   } catch (err) {
-    logger.warn(`[reports-public] capa update failed (code=${err?.code || 'none'}, token=${req.params.token.slice(0, 8)}…)`);
+    logger.warn(`[reports-public] capa update failed (code=${err?.code || 'none'}, token=${reportToken.slice(0, 8)}…)`);
     return res.status(503).json({ error: 'Unable to update action item right now — please try again' });
   }
 });
