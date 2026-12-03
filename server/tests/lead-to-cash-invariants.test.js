@@ -992,6 +992,7 @@ describe('detector adapters', () => {
     expect(await byKey('completion_lane_ghost_lanes').run({ now: NOW })).toEqual({ count: 0, ids: [], itemKeys: [] });
     const [sql, bindings] = db.raw.mock.calls[0];
     expect(sql).toContain("ss.status NOT IN ('completed', 'cancelled', 'skipped')");
+    expect(sql).toContain('NOT (ss.customer_id IS NULL AND ss.reservation_expires_at IS NOT NULL)');
     expect(sql).toContain("regexp_replace(ss.service_type, '\\s+service$', '', 'i')");
     expect(sql).toContain('(s.is_active = false OR s.is_archived = true)');
     expect(bindings).toEqual([expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)]);

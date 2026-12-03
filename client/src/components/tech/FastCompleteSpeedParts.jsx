@@ -148,15 +148,17 @@ export function StagedSheetBody({ submission, children }) {
   return (
     <>
       {staged ? (
-        <UndoSendCountdownBar
-          staged={staged}
-          onCancel={submission.cancelStaged}
-          onFlush={submission.flushStaged}
-          busy={submission.submitting || submission.stageBusy}
-          error={submission.stageError || submission.error}
-        />
+        <div className="tech-visit-body">
+          <UndoSendCountdownBar
+            staged={staged}
+            onCancel={submission.cancelStaged}
+            onFlush={submission.flushStaged}
+            busy={submission.submitting || submission.stageBusy}
+            error={submission.stageError || submission.error}
+          />
+        </div>
       ) : null}
-      <div className={staged ? 'tech-visit-staged-hidden' : undefined} aria-hidden={staged ? 'true' : undefined}>
+      <div className={staged ? 'tech-visit-staged-hidden' : 'tech-visit-staged-body'} aria-hidden={staged ? 'true' : undefined}>
         {children}
       </div>
     </>

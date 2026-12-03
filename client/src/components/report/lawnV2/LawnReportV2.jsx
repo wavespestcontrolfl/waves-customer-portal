@@ -357,7 +357,7 @@ export function sinceLastLabel(sinceLast) {
 // card, so there is no Today's focus, "What's driving it" box, watching list,
 // "What Waves will do next", seasonal note or "no action needed" line here. The
 // watering banner (rendered above the report) owns the watering task.
-// lead.sinceLast (GATE_LAWN_SINCE_LAST) is the "Since your last visit" block:
+// lead.sinceLast is the "Since your last visit" block:
 // server-selected sentences printed as given, above what was applied today.
 // lead.techParagraph (GATE_LAWN_TECH_PARAGRAPH) is "From your technician": a
 // frozen paragraph printed as given, right under what was applied today.
@@ -468,7 +468,7 @@ export function LawnFollowUpCard({ followUp = null, showYourPart = true }) {
   );
 }
 
-// GATE_LAWN_EXPECTATIONS (lead layout): the month's program sentence, rendered
+// Lead layout program line: the month's program sentence, rendered
 // once beside the trends. The server marks the line with
 // snapshot.seasonalNoteSource === 'program'; any other seasonalNote is the old
 // season note, which the lead layout has never rendered.

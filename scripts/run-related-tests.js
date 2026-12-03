@@ -20,6 +20,20 @@ const SOURCE_EXT = /\.(?:js|jsx|cjs|mjs)$/;
 const TEST_FILE = /\.(?:test|spec)\.(?:js|jsx|cjs|mjs)$/;
 const DB_TEST = /\.db\.test\.(?:js|jsx|cjs|mjs)$/;
 const GENERIC_NAMES = new Set(['index.js', 'index.jsx', 'index.cjs', 'index.mjs']);
+const DEFAULT_MAX_SERVER_SUITES = 40;
+const DEFAULT_VITEST_MAX_WORKERS = 2;
+
+function parseNonNegativeInt(raw, fallback) {
+  if (raw === undefined || raw === null) return fallback;
+  const s = String(raw).trim();
+  if (!/^\d+$/.test(s)) return fallback;
+  return Number.parseInt(s, 10);
+}
+
+function parsePositiveInt(raw, fallback) {
+  const n = parseNonNegativeInt(raw, fallback);
+  return n >= 1 ? n : fallback;
+}
 
 function parseArgs(argv) {
   const opts = { base: 'origin/main', head: 'HEAD' };
@@ -137,6 +151,50 @@ function getChangedFiles(base, head) {
   return out.split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
+function selectLocalServerSuites({
+  serverSide = [],
+  byJest = [],
+  byGrep = [],
+  maxSuites = DEFAULT_MAX_SERVER_SUITES,
+  repoRoot = REPO_ROOT,
+  hasDatabaseUrl = Boolean(process.env.DATABASE_URL),
+} = {}) {
+  const serverSideChangedTests = serverSide.filter((f) => TEST_FILE.test(f));
+  const changedTests = normalizeServerTests(serverSideChangedTests, repoRoot, hasDatabaseUrl);
+  const allSuites = normalizeServerTests(
+    [...byJest, ...byGrep, ...serverSideChangedTests],
+    repoRoot,
+    hasDatabaseUrl,
+  );
+  if (!maxSuites || maxSuites <= 0 || allSuites.length <= maxSuites) {
+    return { suites: allSuites, truncated: false, totalMatched: allSuites.length };
+  }
+
+  const grepSuites = normalizeServerTests(byGrep, repoRoot, hasDatabaseUrl);
+  const picked = [];
+  const seen = new Set();
+
+  // Always run directly edited test files; fill remaining budget with direct basename matches.
+  for (const s of changedTests) {
+    if (seen.has(s)) continue;
+    seen.add(s);
+    picked.push(s);
+  }
+  for (const s of grepSuites) {
+    if (picked.length >= maxSuites) break;
+    if (seen.has(s)) continue;
+    seen.add(s);
+    picked.push(s);
+  }
+
+  const finalSuites = picked.length > 0 ? picked : allSuites.slice(0, maxSuites);
+  return {
+    suites: finalSuites,
+    truncated: finalSuites.length < allSuites.length,
+    totalMatched: allSuites.length,
+  };
+}
+
 function runServerRelated(serverSide, allBasenames) {
   const serverDir = path.join(REPO_ROOT, 'server');
   const localJest = findBin([
@@ -151,16 +209,26 @@ function runServerRelated(serverSide, allBasenames) {
   }
   const byJest = listJestRelated(localJest, serverDir, serverSide);
   const byGrep = findBasenameMatches(allBasenames, walkTestFiles(path.join(serverDir, 'tests')));
-  const suites = normalizeServerTests([...byJest, ...byGrep]);
+  const maxSuites = parseNonNegativeInt(process.env.RELATED_TESTS_MAX_SERVER_SUITES, DEFAULT_MAX_SERVER_SUITES);
+  const { suites, truncated, totalMatched } = selectLocalServerSuites({ serverSide, byJest, byGrep, maxSuites });
   if (suites.length === 0) return 0;
 
+  if (truncated) {
+    console.error(
+      `[related-tests] ${totalMatched} server suites matched (local cap: ${maxSuites}); running ${suites.length} direct/changed suite(s) locally (full suite runs in CI; override with RELATED_TESTS_MAX_SERVER_SUITES=0).`,
+    );
+  }
   console.error(`[related-tests] running ${suites.length} server suite(s) via ${path.basename(runner)} --runInBand...`);
   const res = spawnSync(runner, ['--runInBand', ...suites], { cwd: serverDir, stdio: 'inherit' });
   return res.status === 0 ? 0 : 1;
 }
 
-function buildVitestRelatedArgs(clientChangedRel) {
-  return ['related', '--run', '--passWithNoTests', ...clientChangedRel];
+function buildVitestRelatedArgs(clientChangedRel, maxWorkers = DEFAULT_VITEST_MAX_WORKERS) {
+  return ['related', '--run', '--passWithNoTests', `--maxWorkers=${maxWorkers}`, ...clientChangedRel];
+}
+
+function buildVitestRunArgs(clientTestPaths, maxWorkers = DEFAULT_VITEST_MAX_WORKERS) {
+  return ['run', `--maxWorkers=${maxWorkers}`, ...clientTestPaths];
 }
 
 function checkWorktreeMatchesHead(headSha, currentHeadSha, porcelainOutput) {
@@ -195,11 +263,15 @@ function runClientRelated(clientSide) {
   const byGrep = normalizeClientTests(
     findBasenameMatches(extractSearchBasenames(clientSide), walkTestFiles(path.join(clientDir, 'src'))),
   );
-  console.error(`[related-tests] running client Vitest related check for ${clientChangedRel.length} file(s)...`);
-  const r1 = spawnSync(vitest, buildVitestRelatedArgs(clientChangedRel), { cwd: clientDir, stdio: 'inherit' });
+  const maxWorkers = parsePositiveInt(
+    process.env.RELATED_TESTS_VITEST_WORKERS || process.env.VITEST_MAX_WORKERS,
+    DEFAULT_VITEST_MAX_WORKERS,
+  );
+  console.error(`[related-tests] running client Vitest related check for ${clientChangedRel.length} file(s) (maxWorkers=${maxWorkers})...`);
+  const r1 = spawnSync(vitest, buildVitestRelatedArgs(clientChangedRel, maxWorkers), { cwd: clientDir, stdio: 'inherit' });
   if (r1.status !== 0) return 1;
   if (byGrep.length > 0) {
-    const r2 = spawnSync(vitest, ['run', ...byGrep], { cwd: clientDir, stdio: 'inherit' });
+    const r2 = spawnSync(vitest, buildVitestRunArgs(byGrep, maxWorkers), { cwd: clientDir, stdio: 'inherit' });
     if (r2.status !== 0) return 1;
   }
   return 0;
@@ -264,12 +336,18 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_MAX_SERVER_SUITES,
+  DEFAULT_VITEST_MAX_WORKERS,
   parseArgs,
+  parseNonNegativeInt,
+  parsePositiveInt,
   splitChangedFiles,
   extractSearchBasenames,
   findBasenameMatches,
   normalizeServerTests,
   normalizeClientTests,
+  selectLocalServerSuites,
   buildVitestRelatedArgs,
+  buildVitestRunArgs,
   checkWorktreeMatchesHead,
 };

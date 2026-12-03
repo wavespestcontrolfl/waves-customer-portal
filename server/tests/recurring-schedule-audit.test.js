@@ -13,7 +13,7 @@ describe('recurring schedule anomaly audit', () => {
     expect(normalizedSql).toContain('from scheduled_services s');
     expect(normalizedSql).toContain('where s.is_recurring = true');
     expect(normalizedSql).toContain('?::text, ?::integer');
-    expect(normalizedSql).toContain('s.status not in (?, ?, ?)');
+    expect(normalizedSql).toContain('s.status not in (?, ?, ?, ?)');
     expect(bindings).toContain('monthly_nth_weekday');
     // Seasonal mosquito series must be in the pattern map — an absent pattern
     // silently exempts every seasonal parent/child from the duplicate and
@@ -28,7 +28,7 @@ describe('recurring schedule anomaly audit', () => {
     expect(bindings[bindings.indexOf('every_6_weeks') + 1]).toBe(29);
     expect(normalizedSql).toContain("= 'custom' then case when coalesce(p.recurring_interval_days, s.recurring_interval_days) > 0");
     expect(normalizedSql).toContain('where min_gap_days is not null');
-    expect(bindings).toEqual(expect.arrayContaining(['cancelled', 'rescheduled', 'completed']));
+    expect(bindings).toEqual(expect.arrayContaining(['cancelled', 'rescheduled', 'completed', 'skipped']));
     expect(normalizedSql).not.toMatch(/\b(update|insert|delete|truncate|alter|drop)\b/);
   });
 
@@ -36,8 +36,8 @@ describe('recurring schedule anomaly audit', () => {
     const { sql, bindings } = buildRecurringScheduleAnomalySql({ includeCompleted: true, limit: 25 });
     const normalizedSql = sql.replace(/\s+/g, ' ').trim().toLowerCase();
 
-    expect(normalizedSql).toContain('s.status not in (?, ?)');
-    expect(bindings).toEqual(expect.arrayContaining(['cancelled', 'rescheduled']));
+    expect(normalizedSql).toContain('s.status not in (?, ?, ?)');
+    expect(bindings).toEqual(expect.arrayContaining(['cancelled', 'rescheduled', 'skipped']));
     expect(bindings).not.toContain('completed');
     expect(bindings[bindings.length - 1]).toBe(25);
   });

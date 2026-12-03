@@ -376,7 +376,7 @@ function buildRows() {
       TYPICAL_FOOTPRINTS.flatMap((f) => TERMITE_BAIT_PROFILES.map((opts) => ({ f, opts }))),
       ({ f, opts }) => sp.priceTermiteBait({ footprint: f }, opts),
       (r) => (r.quoteRequired ? NaN : r.perApp)),
-    notes: `Quarterly station-check applications; priced by home size and structural complexity. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
+    notes: 'Quarterly station-check applications; priced by home size and structural complexity. Counts toward your WaveGuard multi-service tier.',
   }));
 
   // Station rental publishes only while its purchase gate is on — the
@@ -466,7 +466,7 @@ function buildRows() {
           Object.keys(constants.SPECIALTY.trenching.products).map((productKey) => ({ footprint, complexity, productKey })))),
       ({ footprint, complexity, productKey }) => sp.priceTrenching({ footprint }, {
         perimeterLF: calculatePerimeter(footprint, complexity),
-        productKey, applicationRate: 'standard', trenchDepthFt: 1, warrantyTier: 'none', concretePct: 0.2, labelConfirmed: true,
+        productKey, applicationRate: 'standard', trenchDepthFt: constants.SPECIALTY.trenching.defaultTrenchDepthFt || 0.5, warrantyTier: 'none', concretePct: 0.2, labelConfirmed: true,
         // A label check made for each product's current bottle (bifenthrin: LESCO Crosscheck Plus, owner 2026-11-18).
         labelBottle: sp.BIFENTHRIN_LABEL_BOTTLE,
       }),
@@ -723,7 +723,7 @@ function buildRows() {
     unit: 'per job',
     // Distinct from the termite_foam spot treatment: this is the tiered
     // drill-and-foam service the estimate path prices via priceFoamDrill.
-    values: sweepValues([5, 10, 15],
+    values: sweepValues([5, 10, 15, 20],
       (points) => sp.priceFoamDrill(points, {}),
       (r) => r.price),
     notes: 'Tiered by drill-point count; standard scheduling.',

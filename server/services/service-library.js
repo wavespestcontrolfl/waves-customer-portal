@@ -5,6 +5,8 @@ const db = require('../models/db');
 const { auditServiceCatalogChange, auditServicePackageChange } = require('./audit-log');
 const { inferCloseoutDefaults } = require('./service-closeout-requirements');
 const { refreshCatalogNames } = require('./service-catalog-names');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
+const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const logger = require('./logger');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -345,65 +347,87 @@ function applySellableFilter(query, heldKeys = new Set()) {
   });
 }
 
-async function getServices({ category, billingType, isActive, isArchived, includeArchived = false, sellable = false, sellableCustomerId = null, search, limit = 50, offset = 0 } = {}) {
+function parseTriStateBool(value) {
+  if (typeof value === 'boolean') return value;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return null;
+}
+
+function applyServiceListFilters(query, { category, billingType, isActive, isArchived, includeArchived }) {
+  let q = query;
+  if (category) q = q.where('category', category);
+  if (billingType) q = q.where('billing_type', billingType);
+  const activeFlag = parseTriStateBool(isActive);
+  if (activeFlag !== null) q = q.where('is_active', activeFlag);
+  const archivedFlag = parseTriStateBool(isArchived);
+  if (archivedFlag !== null) q = q.where('is_archived', archivedFlag);
+  else if (includeArchived !== true && includeArchived !== 'true') q = q.where('is_archived', false);
+  return q;
+}
+
+async function getServices({
+  category,
+  billingType,
+  isActive,
+  isArchived,
+  includeArchived = false,
+  sellable = false,
+  sellableCustomerId = null,
+  search,
+  picker = false,
+  limit = 50,
+  offset = 0,
+} = {}) {
   const parsedLimit = Number(limit);
   const parsedOffset = Number(offset);
   const safeLimit = Number.isInteger(parsedLimit) ? Math.min(500, Math.max(1, parsedLimit)) : 50;
   const safeOffset = Number.isInteger(parsedOffset) ? Math.max(0, parsedOffset) : 0;
-  let query = db('services').select(SERVICE_COLS).orderBy('sort_order', 'asc').orderBy('name', 'asc');
+  const isSellable = sellable === true || sellable === 'true';
 
-  if (category) query = query.where('category', category);
-  if (billingType) query = query.where('billing_type', billingType);
-  if (typeof isActive === 'boolean') query = query.where('is_active', isActive);
-  else if (isActive === 'true') query = query.where('is_active', true);
-  else if (isActive === 'false') query = query.where('is_active', false);
+  let query = applyServiceListFilters(
+    db('services').select(SERVICE_COLS).orderBy('sort_order', 'asc').orderBy('name', 'asc'),
+    { category, billingType, isActive, isArchived, includeArchived },
+  );
   // New-sale pickers only: retired-for-sale rows stay active for their
   // grandfathered plans but must not be offered for a new appointment —
   // except to a customer who already has visits on that service (the
   // grandfathered plan's catch-up / one-off visits).
-  if (sellable === true || sellable === 'true') query = applySellableFilter(query, await retiredSaleKeysHeldBy(sellableCustomerId));
-  if (search) {
-    // Token-AND across the searchable text columns. Splitting on
-    // whitespace and requiring each token to match somewhere lets the
-    // operator type words in any order — "quarterly pest" still finds
-    // "General Pest Control (Quarterly)", "lawn fert" finds "Lawn
-    // Fertilization & Weed Control". Single-token queries collapse to
-    // the same predicate as the old code. `category` is included so
-    // category words like "lawn" / "termite" surface services whose
-    // display name doesn't repeat the category.
-    const tokens = String(search).trim().split(/\s+/).filter(Boolean);
-    for (const tok of tokens) {
-      const t = `%${tok}%`;
-      query = query.where(function () {
-        this.where('name', 'ilike', t)
-          .orWhere('short_name', 'ilike', t)
-          .orWhere('service_key', 'ilike', t)
-          .orWhere('description', 'ilike', t)
-          .orWhere('category', 'ilike', t);
-      });
-    }
+  if (isSellable) query = applySellableFilter(query, await retiredSaleKeysHeldBy(sellableCustomerId));
+
+  const cleanedSearch = search ? cleanSearchInput(search) : '';
+  const isPicker = picker === true || picker === 'true' || picker === '1';
+
+  let rows;
+  let total;
+  if (cleanedSearch) {
+    // The services catalog is small (~100 rows), so ranking in memory via the
+    // shared matcher guarantees exact server/client parity for accents,
+    // hyphens, invisible iOS paste characters, curated aliases, and tiered
+    // title-first relevance while keeping sellable/active/archived filters in SQL.
+    const allMatchingScope = await query;
+    const ranked = filterAndRankServices(allMatchingScope, cleanedSearch, { includeDescription: !isPicker });
+    total = ranked.length;
+    rows = ranked.slice(safeOffset, safeOffset + safeLimit);
+  } else {
+    const countQuery = query.clone().clearSelect().clearOrder().count('* as total').first();
+    const [pagedRows, countResult] = await Promise.all([
+      query.limit(safeLimit).offset(safeOffset),
+      countQuery,
+    ]);
+    rows = pagedRows;
+    total = parseInt(countResult.total, 10);
   }
 
-  if (typeof isArchived === 'boolean') query = query.where('is_archived', isArchived);
-  else if (isArchived === 'true') query = query.where('is_archived', true);
-  else if (isArchived === 'false') query = query.where('is_archived', false);
-  else if (includeArchived !== true && includeArchived !== 'true') query = query.where('is_archived', false);
-
-  const countQuery = query.clone().clearSelect().clearOrder().count('* as total').first();
-  const [rows, countResult] = await Promise.all([
-    query.limit(safeLimit).offset(safeOffset),
-    countQuery,
-  ]);
-
   let services = rows.map(withSchedulingDuration);
-  if (sellable === true || sellable === 'true') {
+  if (isSellable) {
     // Flag the grandfathered exception rows so the picker can drop them when
     // the operator switches to a customer who is not on the plan.
     const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
     const activeRetired = retiredSaleServiceKeys();
     services = services.map((s) => (activeRetired.has(s.service_key) ? { ...s, retired_for_sale: true } : s));
   }
-  return { services, total: parseInt(countResult.total, 10), limit: safeLimit, offset: safeOffset };
+  return { services, total, limit: safeLimit, offset: safeOffset };
 }
 
 // An add-on line is part of a PLAN only when it is not its own one_time line

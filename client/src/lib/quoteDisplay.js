@@ -42,6 +42,10 @@ const FRIENDLY_QUOTE_REASONS = {
     "Mosquito service for a lot this size is priced by Waves — we’ll confirm your price before it’s finalized.",
   mosquito_misting_oversize_risers:
     "This misting layout has more risers than our standard system — Waves will confirm the price with you before it’s finalized.",
+  concrete_pct_clamped:
+    "Manual concrete coverage exceeded the 60% cap and was clamped to 60% — confirm actual concrete vs. dirt footage on site before finalizing.",
+  foam_points_out_of_range:
+    "Spot foam injection count is outside the standard 1–20 point range — manual review is required before finalizing.",
 };
 
 export function humanizeQuoteReason(value) {

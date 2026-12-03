@@ -1,7 +1,6 @@
 /**
- * "Your yard this month" card (GATE_PORTAL_YARD_CALENDAR):
- *  - GET /api/feed/yard answers {available:false} with the gate off and never
- *    builds the card; on, it resolves the place exactly as /weather does
+ * "Your yard this month" card:
+ *  - GET /api/feed/yard resolves the place exactly as /weather does
  *  - the read model: ET month, in-season items only, grass mapping (unknown /
  *    mixed / missing show every grass), the hidden-on-other-grasses count,
  *    plan lines from the ownership loader, home pests tagged by plan line,
@@ -382,13 +381,11 @@ describe('last lawn visit', () => {
 describe('GET /api/feed/yard', () => {
   let handler;
   let buildYardCard;
-  let gateLive;
   let scopeResult;
   let scopeRejects;
 
   beforeEach(() => {
     jest.resetModules();
-    gateLive = false;
     scopeRejects = false;
     scopeResult = { enabled: false };
     buildYardCard = jest.fn(async () => ({ month: 10 }));
@@ -397,7 +394,6 @@ describe('GET /api/feed/yard', () => {
     jest.doMock('../services/newsletter-feed', () => ({ getPublishedPosts: jest.fn(async () => []) }));
     jest.doMock('../services/local-news-store', () => ({}));
     jest.doMock('../services/pest-forecast/forecast', () => ({ getForecast: jest.fn() }));
-    jest.doMock('../config/feature-gates', () => ({ portalYardCalendarLive: () => gateLive }));
     jest.doMock('../services/account-properties', () => ({
       resolveSessionScope: jest.fn(async () => { if (scopeRejects) throw new Error('db'); return scopeResult; }),
       resolvedScopePayload: (sc) => ({ echoed: sc }),
@@ -416,13 +412,7 @@ describe('GET /api/feed/yard', () => {
     return body;
   }
 
-  test('gate off: {available:false} and nothing is built', async () => {
-    expect(await get({ customer: { city: 'Venice' } })).toEqual({ available: false });
-    expect(buildYardCard).not.toHaveBeenCalled();
-  });
-
-  test('gate on: the place is resolved like /weather (selected property first) and the scope passed through', async () => {
-    gateLive = true;
+  test('resolves the place like /weather (selected property first) and passes the scope through', async () => {
     scopeResult = { enabled: true, scoped: true };
     const body = await get({ customer: { city: 'Sarasota', zip: '34236' }, property: { city: 'Venice', zip: '34285' } });
     // The resolved scope is echoed for the client's scopeEchoMismatch check.
@@ -433,14 +423,12 @@ describe('GET /api/feed/yard', () => {
     expect(args.scope).toEqual({ enabled: true, scoped: true });
   });
 
-  test('gate on: a card build failure goes to next(err), so the client keeps the old widget', async () => {
-    gateLive = true;
+  test('a card build failure goes to next(err), so the client keeps the old widget', async () => {
     buildYardCard.mockRejectedValue(new Error('plan lookup failed'));
     await expect(get({ customer: { city: 'Venice' } })).rejects.toThrow('plan lookup failed');
   });
 
-  test('gate on: a scope lookup failure is an error, never an unscoped card', async () => {
-    gateLive = true;
+  test('a scope lookup failure is an error, never an unscoped card', async () => {
     scopeRejects = true;
     await expect(get({ customer: { city: 'Venice' } })).rejects.toThrow('db');
     expect(buildYardCard).not.toHaveBeenCalled();
