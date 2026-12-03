@@ -721,16 +721,17 @@ function sumBundledInvoiceLines(invoice, svc, record, { allowIdentityFallback = 
   const usable = usableServiceLines(parseInvoiceLines(invoice));
   if (!usable.length) return null;
   const bucketMap = buildClientIdBucketMap(usable);
-  let matched = usable.filter((li) => lineMatchesServiceRecordOrJob(li, svc, record, bucketMap));
-  if (!matched.length && allowIdentityFallback) {
-    const candidates = Array.isArray(sameDayVisits) && sameDayVisits.length ? sameDayVisits : [svc];
-    matched = usable.filter((li) => {
-      if (lineHasConflictingVisitId(li, svc, record, bucketMap) || !lineMatchesServiceIdentity(li, svc)) return false;
-      const matchingVisits = candidates.filter((v) => lineMatchesServiceIdentity(li, v));
-      return matchingVisits.length === 1;
-    });
+  const directMatched = usable.filter((li) => lineMatchesServiceRecordOrJob(li, svc, record, bucketMap));
+  const extraMatched = [];
+  if (allowIdentityFallback && Array.isArray(sameDayVisits) && sameDayVisits.length > 0) {
+    for (const li of usable) {
+      if (directMatched.includes(li) || lineHasConflictingVisitId(li, svc, record, bucketMap)) continue;
+      if (lineOwnVisitId(li, bucketMap) || li.service_record_id || !lineMatchesServiceIdentity(li, svc)) continue;
+      const matchingVisits = sameDayVisits.filter((v) => lineMatchesServiceIdentity(li, v));
+      if (matchingVisits.length === 1 && matchingVisits[0].id === svc.id) extraMatched.push(li);
+    }
   }
-  return allocateServiceLines(invoice, usable, matched, bucketMap);
+  return allocateServiceLines(invoice, usable, [...directMatched, ...extraMatched], bucketMap);
 }
 
 function safeInvoiceDateDay(value) {
@@ -751,6 +752,12 @@ async function loadSameDayVisits(db, svc, svcDate) {
   }
 }
 
+function invoiceAllowsSameDayIdentity(inv, svc, svcDate) {
+  if (!svcDate || inv.service_record_id != null) return false;
+  if (inv.scheduled_service_id != null && inv.scheduled_service_id !== svc.id) return false;
+  return safeInvoiceDateDay(inv.service_date) === svcDate;
+}
+
 async function loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds) {
   if (!svc?.customer_id) return null;
   const rows = await db('invoices')
@@ -759,19 +766,25 @@ async function loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds) {
     .whereNull('annual_prepay_term_id')
     .whereNotIn('id', termInvoiceIds)
     .orderBy('created_at', 'desc')
-    .select('id', 'service_record_id', 'service_date', 'line_items', 'subtotal', 'discount_amount');
-  for (const inv of rows) {
-    const direct = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: false });
-    if (direct != null) return direct;
-  }
+    .select('id', 'service_record_id', 'scheduled_service_id', 'service_date', 'line_items', 'subtotal', 'discount_amount');
   const svcDate = visitDateString(svc.scheduled_date);
   let sameDayVisits;
-  for (const inv of rows) {
-    const invDate = safeInvoiceDateDay(inv.service_date);
-    if (!svcDate || !invDate || invDate !== svcDate || inv.service_record_id != null) continue;
+  const getSameDayVisits = async () => {
     if (sameDayVisits === undefined) sameDayVisits = await loadSameDayVisits(db, svc, svcDate);
-    if (sameDayVisits === null) return null;
-    const fallback = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: true, sameDayVisits });
+    return sameDayVisits;
+  };
+  for (const inv of rows) {
+    const direct = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: false });
+    if (direct == null) continue;
+    if (!invoiceAllowsSameDayIdentity(inv, svc, svcDate)) return direct;
+    const visits = await getSameDayVisits();
+    return sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: Boolean(visits), sameDayVisits: visits });
+  }
+  for (const inv of rows) {
+    if (!invoiceAllowsSameDayIdentity(inv, svc, svcDate)) continue;
+    const visits = await getSameDayVisits();
+    if (!visits) return null;
+    const fallback = sumBundledInvoiceLines(inv, svc, record, { allowIdentityFallback: true, sameDayVisits: visits });
     if (fallback != null) return fallback;
   }
   return null;

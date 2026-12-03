@@ -1294,6 +1294,60 @@ describe('bundled same-day invoice fallback and default rodent material costing'
       siblingSvc,
       siblingRecord,
     )).toBeNull();
+
+    // 14. Invoice linked directly to another visit via invoices.scheduled_service_id rejects name match
+    const dbOtherInvScheduled = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-other-sched',
+        service_record_id: null,
+        scheduled_service_id: 'svc-someone-else',
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [{ service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 }],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbOtherInvScheduled, svc, record)).toBeNull();
+
+    // 15. Partially tagged same-day invoice combines explicit visit line ($100) + uniquely matched untagged line ($50) = $150
+    const dbPartiallyTagged = fakeCostingDb({
+      svc,
+      record,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-partial',
+        service_record_id: null,
+        scheduled_service_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '150.00',
+        discount_amount: '0.00',
+        line_items: [
+          { description: 'Rodent Trapping Service', amount: 100, client_id: `scheduled_${svc.id}_primary` },
+          { service_key: 'rodent_trapping', description: 'Rodent Trapping Service Add-On', amount: 50 },
+        ],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbPartiallyTagged, svc, record)).toBe(150);
+
+    // 16. Cancelled visit cannot claim replacement visit's invoice even when active candidate list has length 1
+    const cancelledSvc = { ...svc, id: 'svc-cancelled', status: 'cancelled' };
+    const dbCancelledVsReplacement = fakeCostingDb({
+      svc: cancelledSvc,
+      record: null,
+      sameDayServices: [svc],
+      invoices: [{
+        id: 'inv-replacement',
+        service_record_id: null,
+        service_date: '2026-12-02T05:00:00.000Z',
+        subtotal: '350.00',
+        discount_amount: '0.00',
+        line_items: [{ service_key: 'rodent_trapping', description: 'Rodent Trapping Service', amount: 350 }],
+      }],
+    });
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbCancelledVsReplacement, cancelledSvc, null)).toBeNull();
   });
 
   test('falls back to service_product_usage default cost for rodent trapping (6 traps) and rodent bait (448g Contrac) when $0 logged, but skips follow-ups or logged usage', async () => {
