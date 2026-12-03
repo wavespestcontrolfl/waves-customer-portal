@@ -3867,11 +3867,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         error: `visitOutcome must be one of: ${Array.from(VALID_VISIT_OUTCOMES).join(', ')}`,
       } });
     }
-    const noPesticideEligible = require('./service-closeout-requirements').isNoPesticideCloseoutEligible({
-      serviceKey: svc?.service_key_snapshot,
-      serviceType: svc?.service_type,
-    });
-    const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products, noPesticideEligible);
+    const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products, true);
     if (noPesticideErr) return noPesticideErr;
     // Tech-side Pest Pressure rating capture — companion to the customer-side
     // POST /api/reports/:token/pest-pressure/client-rating endpoint. The tech
@@ -4346,6 +4342,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
         code: 'completion_profile_lookup_failed',
       } });
     }
+    const noPesticideEligible = require('./service-closeout-requirements').isNoPesticideCloseoutEligible({
+      serviceKey: completionProfile?.serviceKey || svc.service_key_snapshot,
+      serviceType: svc.service_type,
+    });
+    const noPesticideScopeErr = validateNoPesticideApplied(noPesticideApplied, products, noPesticideEligible);
+    if (noPesticideScopeErr) return noPesticideScopeErr;
     // Fast Complete's fixed re-service text. Asked for by the sheet, honored
     // only while both dark gates are on and the visit is (still) a pest
     // re-service. A request that is NOT honored sends no completion text at
