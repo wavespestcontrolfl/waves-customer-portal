@@ -3569,7 +3569,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'palmPricingV2']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'palmPricingV2']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3585,7 +3585,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'palmPricingV2']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'palmPricingV2']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,
