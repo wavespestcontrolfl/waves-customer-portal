@@ -1281,16 +1281,18 @@ async function calcDefaultRodentUsageCost(db, options = {}) {
   }
 }
 
-async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
+// `structuredNotes` is the visit's service record notes as the caller already loaded them (object or JSON text): no second read.
+async function calcMovementProductsCost(db, serviceRecordId) {
   let total = 0;
   const breakdown = [];
-  const costedInventoryProductIds = new Set();
+  const costedMovements = [];
   try {
     const movementRows = await db('product_inventory_movements as pim')
       .leftJoin('products_catalog as pc', 'pim.product_id', 'pc.id')
       .where({ service_record_id: serviceRecordId, movement_type: 'usage' })
       .select(
         'pim.product_id',
+        'pim.service_product_id',
         'pim.quantity',
         'pim.unit',
         'pim.unit_cost',
@@ -1298,26 +1300,130 @@ async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
         'pim.stock_after',
         'pc.name as product_name',
       );
+    const finiteOrNull = (val) => (val != null && Number.isFinite(Number(val)) ? Number(val) : null);
     for (const r of movementRows) {
-      const line = Number(r.cost_used);
-      if (!Number.isFinite(line)) continue;
+      const line = finiteOrNull(r.cost_used);
+      if (line == null || (r.unit_cost == null && line === 0)) continue;
       total += line;
-      if (r.product_id) costedInventoryProductIds.add(r.product_id);
+      costedMovements.push({
+        productId: r.product_id,
+        serviceProductId: r.service_product_id != null ? String(r.service_product_id) : null,
+        qty: finiteOrNull(r.quantity),
+        baseUnit: baseQuantityUnit(r.unit) || '',
+      });
       breakdown.push({
         product_id: r.product_id,
         product_name: r.product_name,
-        qty: Number(r.quantity) || 0,
+        qty: finiteOrNull(r.quantity) || 0,
         unit: r.unit,
-        unit_cost: r.unit_cost != null ? Number(r.unit_cost) : null,
+        unit_cost: finiteOrNull(r.unit_cost),
         line,
-        stock_after: r.stock_after != null ? Number(r.stock_after) : null,
+        stock_after: finiteOrNull(r.stock_after),
         source: 'inventory_movement',
       });
     }
   } catch (err) {
     logger.debug(`[job-costing] inventory movement cost error: ${err.message}`);
   }
+  return { total, breakdown, costedMovements };
+}
 
+function storedTenThousandths(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(n * 10000) : null;
+}
+
+function quantitiesMatchAtMovementPrecision(movement, row) {
+  const rowQty = Number(row.quantity_applied);
+  const movQty = movement.qty;
+  if (!Number.isFinite(rowQty) || !Number.isFinite(movQty) || rowQty <= 0 || movQty <= 0) return false;
+  const rowUnit = baseQuantityUnit(row.quantity_unit) || '';
+  const movUnit = movement.baseUnit || '';
+  if (rowUnit === movUnit) {
+    const rowStored = storedThousandths(rowQty);
+    const movStored = storedThousandths(movQty);
+    return rowStored != null && movStored != null && rowStored === movStored;
+  }
+  if (!rowUnit || !movUnit) return false;
+  const converted = convertInventoryQuantity(rowQty, rowUnit, movUnit);
+  if (converted == null || !Number.isFinite(converted)) return false;
+  return storedTenThousandths(converted) === storedTenThousandths(movQty);
+}
+
+function quantitiesMatchAtLedgerPrecision(movement, row) {
+  const rowQty = Number(row.quantity_applied);
+  const movQty = movement.qty;
+  if (!Number.isFinite(rowQty) || !Number.isFinite(movQty) || rowQty <= 0 || movQty <= 0) return false;
+  const rowUnit = baseQuantityUnit(row.quantity_unit) || '';
+  const movUnit = movement.baseUnit || '';
+  if (!rowUnit || !movUnit || rowUnit === movUnit) return false;
+  const converted = convertInventoryQuantity(movQty, movUnit, rowUnit);
+  if (converted == null || !Number.isFinite(converted)) return false;
+  return storedThousandths(converted) === storedThousandths(rowQty);
+}
+
+function hasMissingQuantityEvidence(movement, row) {
+  const rowQty = Number(row.quantity_applied);
+  const movQty = movement.qty;
+  if (!Number.isFinite(rowQty) || !Number.isFinite(movQty) || rowQty <= 0 || movQty <= 0) return true;
+  const rowUnit = baseQuantityUnit(row.quantity_unit) || '';
+  const movUnit = movement.baseUnit || '';
+  if (!rowUnit || !movUnit) return true;
+  if (rowUnit === movUnit) return false;
+  const converted = convertInventoryQuantity(rowQty, rowUnit, movUnit);
+  return converted == null || !Number.isFinite(converted);
+}
+
+function unmatchedLedgerRows(rows, flagged, costedMovements) {
+  const candidates = rows.filter((r) => (Number(r.quantity_applied) || 0) > 0 && r.product_id && !isFlaggedLedgerRow(flagged, r));
+  const pool = costedMovements.map((m) => ({ ...m, matched: false }));
+  const matched = new Array(candidates.length).fill(false);
+
+  const claim = (idx, predicate) => {
+    const m = pool.find((entry) => !entry.matched && predicate(entry));
+    if (!m) return false;
+    m.matched = true;
+    matched[idx] = true;
+    return true;
+  };
+
+  candidates.forEach((r, idx) => {
+    if (r.service_product_id == null) return;
+    const spId = String(r.service_product_id);
+    claim(idx, (m) => m.serviceProductId != null && m.serviceProductId === spId);
+  });
+
+  candidates.forEach((r, idx) => {
+    if (matched[idx]) return;
+    claim(idx, (m) => m.productId === r.product_id
+      && (m.serviceProductId == null || r.service_product_id == null)
+      && quantitiesMatchAtMovementPrecision(m, r));
+  });
+
+  candidates.forEach((r, idx) => {
+    if (matched[idx]) return;
+    claim(idx, (m) => m.productId === r.product_id
+      && (m.serviceProductId == null || r.service_product_id == null)
+      && quantitiesMatchAtLedgerPrecision(m, r));
+  });
+
+  // Only fall back to unit-less product matching when quantity evidence is missing
+  // or unconvertible — reconcile each covered legacy movement 1-to-1 so partial
+  // legacy coverage never double-counts, while never suppressing a row whose
+  // known quantity disagrees with the movement.
+  candidates.forEach((r, idx) => {
+    if (matched[idx]) return;
+    claim(idx, (m) => m.productId === r.product_id
+      && (m.serviceProductId == null || r.service_product_id == null)
+      && hasMissingQuantityEvidence(m, r));
+  });
+
+  return candidates.filter((_, idx) => !matched[idx]);
+}
+
+async function calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, costedMovements) {
+  let total = 0;
+  const breakdown = [];
   try {
     // A line the completion flagged as an implausible amount wrote no movement and no cost, so the ledger fallback skips
     // that line too, by the service product it was recorded on (owner 2026-11-26). A correction that changes the amount is
@@ -1329,12 +1435,8 @@ async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
       .whereNull('retracted_at')
       .select('product_id', 'service_product_id', 'quantity_applied', 'quantity_unit');
 
-    for (const r of rows) {
+    for (const r of unmatchedLedgerRows(rows, flagged, costedMovements)) {
       const qty = Number(r.quantity_applied) || 0;
-      if (!qty || !r.product_id) continue;
-      if (costedInventoryProductIds.has(r.product_id)) continue;
-      if (isFlaggedLedgerRow(flagged, r)) continue;
-
       // Price the amount the way the completion deduction prices an inventory
       // movement (inventory-cost.js): cost_per_unit in its own unit, else the
       // amount's share of one best_price package of unit_size_oz. This loop
@@ -1369,6 +1471,12 @@ async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
 }
 
 const NON_PERFORMED_VISIT_OUTCOMES = new Set(['inspection_only', 'customer_declined', 'incomplete']);
+
+async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
+  const mv = await calcMovementProductsCost(db, serviceRecordId);
+  const fb = await calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, mv.costedMovements);
+  return { total: mv.total + fb.total, breakdown: [...mv.breakdown, ...fb.breakdown] };
+}
 
 async function loadVisitProductsCost(db, svc, record) {
   const visitOutcome = String(parseJsonObject(record?.structured_notes).visitOutcome || '').trim().toLowerCase();

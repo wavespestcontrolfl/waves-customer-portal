@@ -54,6 +54,7 @@ import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskNotice } from '../../lib/addressAsks';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { cleanSearchInput } from '@search-query';
+import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
@@ -3010,12 +3011,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const matchingLineDiscounts = (idx) => {
     const svc = services[idx];
     const key = svc?.lineId || idx;
-    const q = (lineDiscountQueries[key] || '').trim().toLowerCase();
-    const offered = offeredLineDiscounts(idx);
-    if (!q) return offered.slice(0, 10);
-    return offered
-      .filter((d) => `${d.name || ''} ${d.description || ''} ${formatDiscountLabel(d)}`.toLowerCase().includes(q))
-      .slice(0, 10);
+    return rankDiscounts(
+      offeredLineDiscounts(idx),
+      lineDiscountQueries[key] || '',
+      formatDiscountLabel,
+    ).slice(0, 10);
   };
   // A custom preset takes the operator's amount, like a line pick.
   const pickAppointmentDiscount = (presetId) => {

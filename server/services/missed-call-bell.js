@@ -1125,6 +1125,7 @@ async function ringMissedCallIfUnanswered(callSid) {
     const deferredOnly = deferredOnlyCheck(stillMissed, stillMissedFinal);
     let stats = null;
     let rowWritten = false; // set by the trigger before the push
+    const quietUnknown = Boolean(quiet && !row.customer_id);
     try {
       stats = await triggerNotification('customer_missed_call', {
         customerId: row.customer_id || null,
@@ -1135,7 +1136,7 @@ async function ringMissedCallIfUnanswered(callSid) {
           : `${quiet ? 'likely robocall' : 'unknown caller'}${line}`,
         // A quiet call pushes only when no bell row was written (pushGuard), and
         // that lone alert keeps the ordinary caller title (pre-push audit r23).
-        ...(quiet && !row.customer_id ? { pushName: `unknown caller${line}` } : {}),
+        ...(quietUnknown ? { pushName: `unknown caller${line}` } : {}),
         phone: row.from_phone,
         callLogId: row.id,
         at: row.created_at,
@@ -1154,6 +1155,9 @@ async function ringMissedCallIfUnanswered(callSid) {
         // And right before the bell row is written: a redial answered while
         // preferences loaded must not leave a missed-call bell.
         shouldContinue: stillMissed,
+        // A quieted unknown caller (likely robocall) stays in Activity-only so it
+        // never rings the phone bell, while keeping the audit row (owner 2026-12-02).
+        feed: quietUnknown ? 'activity' : undefined,
         ...(pushRetry ? { pushOnly: true } : {}),
       });
     } finally {
