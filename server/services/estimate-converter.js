@@ -2360,19 +2360,71 @@ function frozenMistingInstall(estimateData = {}, { pricingAuthority = null } = {
   return mistingInstallFromMappedItems(estimateOneTimeItemsFromData(data, { collapseMirrored: true }));
 }
 
+const PALM_LAB_TEST_FALLBACK_NAME = 'UF Lethal Bronzing Lab Test';
+
+function palmLabTestRowFromEstimateData(data) {
+  const oneTimeRows = estimateOneTimeItemsFromData(data, { collapseMirrored: true });
+  return oneTimeRows.find(
+    (row) => row && String(row.service || '').toLowerCase() === 'palm_lethal_bronzing_lab_test' && row.quoteRequired !== true,
+  ) || null;
+}
+
+function palmInjectionRowFromEstimateData(data) {
+  const result = (data && data.result) || data || {};
+  const fromResults = result.results ? result.results.injection : null;
+  if (fromResults && fromResults.quoteRequired !== true) return fromResults;
+  const rows = [result.lineItems, data && data.engineResult ? data.engineResult.lineItems : null].filter(Array.isArray).flat();
+  return rows.find((row) => row && String(row.service || '').toLowerCase() === 'palm_injection' && row.quoteRequired !== true) || null;
+}
+
+function frozenPalmLabTestFee(estimateData = {}) {
+  const data = normalizeEstimateData(estimateData);
+  const labRow = palmLabTestRowFromEstimateData(data);
+  if (labRow) {
+    const amount = firstPositiveNumber(labRow.priceAfterDiscount, labRow.price, labRow.amount, labRow.total);
+    if (amount != null) {
+      return { amount: roundMoney(amount), description: String(labRow.name || labRow.label || PALM_LAB_TEST_FALLBACK_NAME) };
+    }
+  }
+  const palmRow = palmInjectionRowFromEstimateData(data);
+  const fallbackAmount = firstPositiveNumber(palmRow && palmRow.labTestFee);
+  if (fallbackAmount == null) return null;
+  const count = Number(palmRow.palmCount || palmRow.palms);
+  const modeLabel = palmRow.labTestMode === 'pool' ? 'Pool' : (count > 0 ? `${count} palms` : 'Sample');
+  return { amount: roundMoney(fallbackAmount), description: `${PALM_LAB_TEST_FALLBACK_NAME} (${modeLabel})` };
+}
+
+function palmLabTestInvoiceLines(palmLabTest) {
+  if (!palmLabTest || !(Number(palmLabTest.amount) > 0)) return [];
+  return [{
+    description: palmLabTest.description || PALM_LAB_TEST_FALLBACK_NAME,
+    quantity: 1,
+    unit_price: roundMoney(palmLabTest.amount),
+    kind: 'palm_lethal_bronzing_lab_test',
+  }];
+}
+
+function palmLabTestAmount(palmLabTest) {
+  return palmLabTest && Number(palmLabTest.amount) > 0 ? roundMoney(palmLabTest.amount) : 0;
+}
+
 // One-time lines that ride an annual-prepay invoice beside the coverage amount but are NOT coverage money: the disclosed rodent
-// bait-station setup and the misting installation. THE helper every customer-facing prepay total is built from (the accept
-// route's quoted/acknowledged total and the operator preview), so the quote can never differ from the minted invoice. The commercial
-// tax blend takes only `rodentSetup` as its taxable one-time share, exactly as the converter's own invoice does.
+// bait-station setup, the misting installation, and the Lethal Bronzing UF lab test pass-through. THE helper every customer-facing
+// prepay total is built from (the accept route's quoted/acknowledged total and the operator preview), so the quote can never differ
+// from the minted invoice. The commercial tax blend takes only `rodentSetup` as its taxable one-time share, exactly as the
+// converter's own invoice does.
 function frozenPrepayOneTimeLines(estimateData = {}) {
   const rodentSetup = Number(frozenRodentBaitSetupAmount(estimateData)) || 0;
   const install = frozenMistingInstall(estimateData);
   const mistingInstall = install ? install.amount : 0;
+  const labTest = frozenPalmLabTestFee(estimateData);
+  const palmLabTest = palmLabTestAmount(labTest);
   return {
     rodentSetup,
     mistingInstall,
     mistingInstallDescription: install ? install.description : null,
-    total: roundMoney(rodentSetup + mistingInstall),
+    ...(labTest ? { palmLabTest, palmLabTestDescription: labTest.description } : {}),
+    total: roundMoney(rodentSetup + mistingInstall + palmLabTest),
   };
 }
 
@@ -8546,9 +8598,11 @@ const EstimateConverter = {
       // Mosquito misting system install (misting PR 2a): billed on the acceptance invoice, standard and annual prepay alike,
       // from the frozen one-time row. Null for every estimate without a priced misting install.
       const mistingInstall = frozenMistingInstall(estimateData);
+      const palmLabTest = frozenPalmLabTestFee(estimateData);
+      const hasUpfrontOneTimeLine = Boolean(mistingInstall || palmLabTest);
       const hasDraftAmount = billingTerm === 'prepay_annual'
-        ? annualPrepayAmount > 0 || !!mistingInstall
-        : setupFeeApplies || standardFirstApplicationAmount > 0 || !!mistingInstall;
+        ? annualPrepayAmount > 0 || hasUpfrontOneTimeLine
+        : setupFeeApplies || standardFirstApplicationAmount > 0 || hasUpfrontOneTimeLine;
       // Sign-before-pay (slice 3a restructure, owner ruling 2026-09-24, dark
       // behind GATE_TERMITE_ANNUAL_PLAN): an accepted Subterranean Termite
       // Protection annual plan never reaches this point at accept time at
@@ -8777,6 +8831,7 @@ const EstimateConverter = {
                 quantity: 1,
                 unit_price: annualPlanSetupFeeAmount,
               }] : []),
+              ...palmLabTestInvoiceLines(palmLabTest),
               ...mistingInstallInvoiceLines(mistingInstall)],
             };
             const prepayFvdLine = pendingPrepayFvd
@@ -9059,7 +9114,8 @@ const EstimateConverter = {
               prepayAmount: draftInvoiceAmount != null
                 ? Math.max(0, Math.round((draftInvoiceAmount + appliedPrepayDepositCredit + appliedPrepayFvd + appliedPrepayFvdTaxDelta
                   - (prepayRodentSetupAmount + annualPlanSetupFeeAmount + (mistingInstall ? mistingInstall.amount : 0))
-                    * (1 + (hasCommercialRecurring ? (Number(prepayCommercialBaseRate) || 0) : 0))) * 100) / 100)
+                    * (1 + (hasCommercialRecurring ? (Number(prepayCommercialBaseRate) || 0) : 0))
+                  - palmLabTestAmount(palmLabTest)) * 100) / 100)
                 : draftInvoiceAmount,
               termStart: termStartDate || null,
               ...(verifyAnnualPrepayTermStart ? { verifyNormalizedStart: verifyAnnualPrepayTermStart } : {}),
@@ -9128,6 +9184,7 @@ const EstimateConverter = {
             });
           }
           lineItems.push(...mistingInstallInvoiceLines(mistingInstall));
+          lineItems.push(...palmLabTestInvoiceLines(palmLabTest));
           if (firstApplicationAmount > 0) {
             // GATE_INVOICE_ESTIMATE_DISCOUNT_LINES: the WaveGuard tier and the
             // estimate's own discount as their own lines (same total).
@@ -9153,7 +9210,7 @@ const EstimateConverter = {
           // fresh, possibly shrunken balance. Never a discounted invoice
           // beside an unconsumed deposit row.
           const { pendingDepositCredit, consumeDepositCredit } = require('./estimate-deposits');
-          const invoiceSubtotal = (setupFeeApplies ? setupFeeAmount : 0) + (mistingInstall ? mistingInstall.amount : 0) + firstApplicationAmount;
+          const invoiceSubtotal = (setupFeeApplies ? setupFeeAmount : 0) + (mistingInstall ? mistingInstall.amount : 0) + palmLabTestAmount(palmLabTest) + firstApplicationAmount;
           const invoiceTitle = mistingInstall
             ? (includesFirstApplicationLine ? 'Mosquito Misting System Installation + First Application' : 'Mosquito Misting System Installation')
             : setupFeeApplies && includesFirstApplicationLine
@@ -9904,6 +9961,8 @@ module.exports.isGeneralPestOneTimeItem = isGeneralPestOneTimeItem;
 module.exports.isLawnCareOneTimeItem = isLawnCareOneTimeItem;
 module.exports.frozenMistingInstall = frozenMistingInstall;
 module.exports.frozenPrepayOneTimeLines = frozenPrepayOneTimeLines;
+module.exports.frozenPalmLabTestFee = frozenPalmLabTestFee;
+module.exports.palmLabTestInvoiceLines = palmLabTestInvoiceLines;
 module.exports.mistingInstallSchedulePayload = mistingInstallSchedulePayload;
 module.exports.raiseMistingInstallBell = raiseMistingInstallBell;
 module.exports.moveFirstServiceDate = moveFirstServiceDate;

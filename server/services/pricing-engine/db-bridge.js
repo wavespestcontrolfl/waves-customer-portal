@@ -205,6 +205,29 @@ function requirePalmTierSizes(errors, treatment, name) {
   }
 }
 
+function validatePalmV2Fields(errors, palm) {
+  if (!isPositiveNumber(palm.v2MinPerVisitStandalone)) errors.push('PALM.v2MinPerVisitStandalone must be positive');
+  if (!isPositiveNumber(palm.v2MinPerVisitStacked)) errors.push('PALM.v2MinPerVisitStacked must be positive');
+  if (!isNonNegativeNumber(palm.labTestPoolFee)) errors.push('PALM.labTestPoolFee must be non-negative');
+  if (!isNonNegativeNumber(palm.labTestPerPalmFee)) errors.push('PALM.labTestPerPalmFee must be non-negative');
+}
+
+function syncPalmV2Config(palm, p) {
+  const rules = [
+    ['v2_min_per_visit_standalone', 'v2MinPerVisitStandalone', true],
+    ['v2_min_per_visit_stacked', 'v2MinPerVisitStacked', true],
+    ['lab_test_pool_fee', 'labTestPoolFee', false],
+    ['lab_test_per_palm_fee', 'labTestPerPalmFee', false],
+  ];
+  for (const [src, dest, mustBePositive] of rules) {
+    if (p[src] == null) continue;
+    const val = Number(p[src]);
+    if (Number.isFinite(val) && (mustBePositive ? val > 0 : val >= 0)) {
+      palm[dest] = r(val);
+    }
+  }
+}
+
 function validatePestPricingConfig(snapshot = constants) {
   const errors = [];
   const { PEST, PROPERTY_TYPE_ADJ, ONE_TIME, SPECIALTY, BED_BUG, TERMITE, MOSQUITO, PALM, WAVEGUARD, RODENT } = snapshot;
@@ -578,6 +601,7 @@ function validatePestPricingConfig(snapshot = constants) {
   const palm = PALM || {};
   const palmTreatments = palm.treatments || palm.treatmentTypes || {};
   if (!isPositiveNumber(palm.minPerVisit)) errors.push('PALM.minPerVisit must be positive');
+  validatePalmV2Fields(errors, palm);
   if (!isNonNegativeNumber(palm.flatCreditPerPalm)) errors.push('PALM.flatCreditPerPalm must be non-negative');
   if (!WAVEGUARD?.tiers?.[palm.flatCreditMinTier]) errors.push('PALM.flatCreditMinTier must be a valid WaveGuard tier');
   if (palm.tierQualifier !== false) errors.push('PALM.tierQualifier must remain false');
@@ -1921,6 +1945,7 @@ async function _syncConstantsFromDBUnserialized(dbInstance) {
         const min = Number(p.min_per_visit);
         if (Number.isFinite(min) && min > 0) constants.PALM.minPerVisit = r(min);
       }
+      syncPalmV2Config(constants.PALM, p);
       if (p.flat_credit_per_palm != null) {
         const credit = Number(p.flat_credit_per_palm);
         if (Number.isFinite(credit) && credit >= 0) constants.PALM.flatCreditPerPalm = credit;

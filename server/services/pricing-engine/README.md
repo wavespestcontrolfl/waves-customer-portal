@@ -50,7 +50,7 @@ Single source of truth for what this engine prices, how, and with what constants
 | Pest Control | ✅ quarterly / bimonthly / monthly | ✅ | ✅ |
 | Lawn Care | ✅ enhanced 9x / premium 12x (standard 6x is a hidden internal anchor; basic 4x retired) | ✅ per-treatment | ✅ |
 | Tree & Shrub | ✅ standard/enhanced (light retired 2026-09-24) | — | ✅ |
-| Palm Injection | ✅ (see the six-type treatment table in §6) | — | ❌ flat credit only |
+| Palm Injection | ✅ (see the treatment table in §6; public quote is assessment-only) | — | ❌ flat credit in V1 only; $0 under `GATE_PALM_PRICING_V2` |
 | Mosquito | ✅ Seasonal/Monthly | ✅ treatable area | ✅ |
 | Termite Bait | ✅ quarterly monitoring billed per application | install only | ✅ |
 | Rodent | ✅ quarterly bait program + one-time trapping | — | ✅ bait program; trapping is separate |
@@ -257,20 +257,18 @@ An area above the largest tier returns an unpriced custom-quote line. Labor minu
 
 ## 6. Palm Injection
 
-Palm injection pricing requires explicit `treatmentType` and positive integer `palmCount`; the service no longer silently defaults to combo or one palm.
+Palm injection pricing requires explicit `treatmentType` and positive integer `palmCount`; the service no longer silently defaults to combo or one palm. Property-level `palmCount` fallbacks set `requiresManualReview: true` with `palm_count_property_fallback`. Public website quote requests route `services.palm` to an unpriced manual assessment (`assessmentOnly: true`, `quoteRequired: true`, reason `palm_injection_assessment_required`) instead of defaulting to trunk nutrition.
 
-**Minimum per visit:** $75. The visit minimum is billable and is reflected in annual/monthly pricing (`annual = max(rawPerVisit, 75) x appsPerYear`). Palm services are not WaveGuard tier qualifiers and are excluded from percentage discounts. Gold+ members get a capped $10/palm/year flat credit after gross annual pricing is calculated.
+**Live V1 baseline (default when `GATE_PALM_PRICING_V2` is unset):**
+- **Minimum per visit:** $75 (`annual = max(rawPerVisit, 75) x appsPerYear`). Palm services are not WaveGuard tier qualifiers and are excluded from percentage discounts. Gold+ members get a capped $10/palm/year flat credit after gross annual pricing is calculated.
+- **Treatments:** Palm Nutrition ($35/palm, 1x or 2x/yr), Preventive Palm Insecticide ($45/$55/$75, 2x/yr), Palm Fungal Treatment (quote-based, `PHOSPHO-Jet` or `Propizol`), Lethal Bronzing Preventive OTC ($125+/palm/app, 4x/yr, 24-month minimum), Tree-Age G-4 (DBH <=10 $65, <=15 $85, <=20 $110, >20 custom, 24-month interval). Nutrition + Insecticide `combo` is retired on new quotes (preserved only on legacy replay).
 
-| Treatment | Pricing |
-|---|---|
-| Palm Nutrition Injection | $35/palm, default 1x/year; optional 2x/year for corrective protocol |
-| Preventive Palm Insecticide | small $45, medium $55, large $75; default 2x/year; high-dose/large-diameter/nonstandard product is quote-based |
-| Nutrition + Insecticide | small $65, medium $75, large $95; default 2x/year; high-dose/large-diameter/nonstandard product is quote-based |
-| Palm Fungal Treatment | quote-based; requires confirmed diagnosis, selected product (`PHOSPHO-Jet` or `Propizol`), and apps/year or interval |
-| Lethal Bronzing Preventive OTC Program | quote-based; floor $125/palm/application; every 3 months, 4 apps/year; 24-month minimum preventive program |
-| Tree-Age G-4 Specialty Injection | quote-based/tiered; DBH <=10 $65, <=15 $85, <=20 $110, >20 custom quote; 24-month interval with annualized annual/monthly values |
-
-**Methodology:** Palm rates combine operator baseline, supplied material-cost review, visit minimum economics, and product/protocol constraints. Internal material prices are stored for audit only and are not customer-facing.
+**Gated V2 rules (`GATE_PALM_PRICING_V2=true`, owner flips):**
+- Retires trunk `nutrition` on fresh quotes (saved pre-V2 nutrition quotes replay cleanly via `palmPricingV2` / `palmLegacyNutritionReplay`).
+- Enforces **$150/visit standalone** minimum and **$95/visit stacked** minimum (when another scheduled service visit is stacked on the property/estimate).
+- Removes the Gold+ $10/palm flat credit on fresh V2 quotes (`flatCredit: 0`; membership tier-upgrade emails suppress the palm-credit bullet when the gate is live). Saved pre-V2 quotes retain their credit on replay.
+- Marks `insecticide` and `treeAge` as assessment-only (`quoteBased: true`, `requiresManualReview: true`, `customQuoteReason: 'palm_injection_assessment_required'`).
+- Supports optional UF IFAS Lethal Bronzing lab test pass-through (`labTestMode: 'pool'` $100 flat / `'individual'` $60/palm, non-multiplied).
 
 ---
 

@@ -90,6 +90,11 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'palmAppsPerYearReplay',
   'palmLegacyComboReplay',
   'palmLegacyComboPricePerPalmReplay',
+  'palmPricingV2Replay',
+  'palmLegacyNutritionReplay',
+  'palmLabTestFeeReplay',
+  'palmLabTestModeReplay',
+  'palmLabTestPalmCountReplay',
   // The services a legacy estimate priced under the current rules (added by a revision): server-derived from its stamp.
   'currentRulesServices',
   // Year-1 no-5% annual prepay policy (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27): server-derived from the gate or saved stamp.
@@ -105,6 +110,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
 ]);
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];
+const PALM_SERVICE_KEYS = ['palm', 'palmInjection', 'palm_injection'];
+const PALM_SERVER_FIELDS = ['palmPricingV2', 'legacyNutritionReplay', 'legacyPalmCreditReplay', 'assessmentOnly', 'stackedWithScheduledVisit', 'labTestFeeReplay', 'labTestModeReplay', 'labTestPalmCountReplay'];
 
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;
 // arrays and primitives pass through untouched) and returns it.
@@ -120,6 +127,14 @@ function sanitizeClientIdentityFields(obj) {
       const svc = obj.services[key];
       if (svc && typeof svc === 'object' && 'preSlabLargeRules' in svc) {
         const { preSlabLargeRules: _discarded, ...cleanSvc } = svc;
+        obj.services = { ...obj.services, [key]: cleanSvc };
+      }
+    }
+    for (const key of PALM_SERVICE_KEYS) {
+      const svc = obj.services[key];
+      if (svc && typeof svc === 'object' && PALM_SERVER_FIELDS.some((f) => f in svc)) {
+        const cleanSvc = { ...svc };
+        for (const f of PALM_SERVER_FIELDS) delete cleanSvc[f];
         obj.services = { ...obj.services, [key]: cleanSvc };
       }
     }

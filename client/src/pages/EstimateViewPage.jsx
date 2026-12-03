@@ -1627,7 +1627,7 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   // P1) — PPB previews it via extraInvoiceRows, so it is not an "after
   // completion" extra either.
   const setup = (Array.isArray(breakdown?.items) ? breakdown.items : [])
-    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row))
+    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row) || isPalmLabTestBreakdownRow(row))
     .reduce((sum, row) => sum + (Number(row.amount ?? row.price ?? row.total) || 0), 0);
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
@@ -1636,6 +1636,11 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
 // extraInvoiceRows), so it is not an "after completion" extra either.
 export function isMistingInstallBreakdownRow(item = {}) {
   return String(item?.service || '').toLowerCase() === 'mosquito_misting_installation';
+}
+
+// The Lethal Bronzing UF lab test pass-through is invoiced up front with the accept (PPB previews it via extraInvoiceRows).
+export function isPalmLabTestBreakdownRow(item = {}) {
+  return String(item?.service || '').toLowerCase() === 'palm_lethal_bronzing_lab_test';
 }
 
 export function isRodentBaitSetupBreakdownRow(item = {}) {
@@ -9803,6 +9808,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
     ...(Number(pricing?.mistingInstallFee?.amount) > 0
       ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
+      : []),
+    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
+    ...(Number(pricing?.palmLabTestFee?.amount) > 0
+      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
       : []),
   ];
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481

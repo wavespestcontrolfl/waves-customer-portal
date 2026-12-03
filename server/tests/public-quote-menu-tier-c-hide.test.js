@@ -62,7 +62,7 @@ describe('20260903000020 Tier C rows leave the public quote menu', () => {
 
   test('CONTRACT: every hidden key stays accepted on /calculate as quote-on-request (cached pages, stale snapshot)', () => {
     expect([...FORMERLY_PUBLIC_KEYS].sort()).toEqual(
-      [...hide.HIDE_KEYS, retire6x.SERVICE_KEY, retireTsQuarterly.SERVICE_KEY].sort(),
+      [...hide.HIDE_KEYS, retire6x.SERVICE_KEY, retireTsQuarterly.SERVICE_KEY, 'palm_injection'].sort(),
     );
   });
 

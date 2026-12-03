@@ -38,6 +38,8 @@ const ONE_TIME_SERVICES = new Set([
   // Auto-fired by estimate-engine when recurring pest carries roachType !== 'none'.
   // Surfaces in the customer-facing estimate's first-visit-fees stack.
   'pest_initial_roach',
+  // Optional UF IFAS Lethal Bronzing lab fee pass-through paired with a palm plan.
+  'palm_lethal_bronzing_lab_test',
 ]);
 
 const CAP = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
@@ -623,6 +625,25 @@ function termiteServiceRowExtras(tbLI) {
   };
 }
 
+function findPricedPalmLine(lineItems) {
+  const anyPalm = lineItems.find((l) => l.service === 'palm_injection');
+  return anyPalm && !anyPalm.quoteRequired ? anyPalm : null;
+}
+
+function palmInjectionLegacyExtras(palmLI) {
+  const hasLabSelection = palmLI.labTestMode === 'pool' || palmLI.labTestMode === 'individual';
+  return {
+    palmPricingV2: !!palmLI.palmPricingV2,
+    ...(hasLabSelection ? { labTestFee: Number(palmLI.labTestFee) || 0, labTestMode: palmLI.labTestMode } : {}),
+  };
+}
+
+function palmQuoteRequiredMeta(li) {
+  return li?.service === 'palm_injection' && typeof li.palmPricingV2 === 'boolean'
+    ? { palmPricingV2: li.palmPricingV2 }
+    : {};
+}
+
 function waivedLineFields(row) {
   if (!row || row.waived !== true) return {};
   return { waived: true, ...(row.waiveReason ? { waiveReason: row.waiveReason } : {}) };
@@ -737,7 +758,7 @@ function mapV1ToLegacyShape(v1Result) {
   const pestLI = lineItems.find(l => l.service === 'pest_control');
   const lawnLI = lineItems.find(l => l.service === 'lawn_care');
   const tsLI = lineItems.find(l => l.service === 'tree_shrub');
-  const palmLI = lineItems.find(l => l.service === 'palm_injection');
+  const palmLI = findPricedPalmLine(lineItems);
   const mqLI = lineItems.find(l => l.service === 'mosquito');
   const tbLI = lineItems.find(l => l.service === 'termite_bait');
   const mmAnyLI = lineItems.find(l => l.service === 'mosquito_misting');
@@ -941,6 +962,7 @@ function mapV1ToLegacyShape(v1Result) {
       requiresMeasurement: !!palmLI.requiresMeasurement,
       requiresManualReview: !!palmLI.requiresManualReview,
       manualReviewReasons: palmLI.manualReviewReasons || [],
+      ...palmInjectionLegacyExtras(palmLI),
       detail: parts.join(' · '),
     };
   }
@@ -1606,6 +1628,7 @@ function mapV1ToLegacyShape(v1Result) {
       ...measurementMetadataFields(li),
       ...termiticideMetadataFields(li),
       ...commercialManualQuoteFields(li),
+      ...palmQuoteRequiredMeta(li),
       quoteRequired: true,
     }));
   const quoteRequired = quoteRequiredItems.length > 0;
