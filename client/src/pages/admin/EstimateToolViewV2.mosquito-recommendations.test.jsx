@@ -67,6 +67,26 @@ describe("buildMosquitoRecommendations — driven by pricer recommendedProgram",
     expect(recs.find((r) => r.key === "monthly12")).toBeUndefined();
   });
 
+  it("honors confirmed outdoor area when enrichedProfile has unobservable imagery", () => {
+    // 25,000 sq ft parcel would otherwise add lot-size pressure and trigger monthly12
+    // alongside complex landscape + pool + water, but confirmed outdoor area is only 6,000 sq ft.
+    const recs = buildMosquitoRecommendations(
+      baseSeasonalForm({
+        lotSqFt: "25000",
+        homeSqFt: "2000",
+        treeDensity: "LIGHT",
+        landscapeComplexity: "COMPLEX",
+        hasPool: "YES",
+        nearWater: "YES",
+        measuredTurfSf: "5500",
+        bedArea: "500",
+      }),
+      null,
+      { turfObservation: "unobservable", lotSqFt: 25000, homeSqFt: 2000 },
+    );
+    expect(recs.find((r) => r.key === "monthly12")).toBeUndefined();
+  });
+
   it("defers to the server estimate's mqMeta.recommendedProgram when present", () => {
     const serverSeasonal = {
       results: { mqMeta: { recommendedProgram: "seasonal9", recommendationReasons: ["seasonal_default_low_pressure"] } },
@@ -185,6 +205,18 @@ describe("buildMosquitoGenerateOptions & hydratedRecurringMosquitoAddonFields", 
     expect(hydrated).toEqual({
       _legacyRecurringMosquitoStationCount: 0,
       _legacyRecurringMosquitoDunkCount: 0,
+    });
+  });
+
+  it("restores recurring add-on counts from a result-only mqMeta.addOns flat count snapshot", () => {
+    const hydrated = hydratedRecurringMosquitoAddonFields({
+      result: { results: { mqMeta: { addOns: { stationCount: 3, dunkCount: 6 } } } },
+    });
+    expect(hydrated).toEqual({
+      mosquitoStationCount: "0",
+      mosquitoDunkCount: "0",
+      _legacyRecurringMosquitoStationCount: 3,
+      _legacyRecurringMosquitoDunkCount: 6,
     });
   });
 });

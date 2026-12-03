@@ -971,26 +971,15 @@ function unmatchedLedgerRows(rows, flagged, costedMovements) {
   });
 
   // Only fall back to unit-less product matching when quantity evidence is missing
-  // or unconvertible and remaining legacy movements cover every remaining row for
-  // that product — never suppress a row whose known quantity disagrees.
-  const unmatchedIndicesByProduct = new Map();
+  // or unconvertible — reconcile each covered legacy movement 1-to-1 so partial
+  // legacy coverage never double-counts, while never suppressing a row whose
+  // known quantity disagrees with the movement.
   candidates.forEach((r, idx) => {
     if (matched[idx]) return;
-    const list = unmatchedIndicesByProduct.get(r.product_id) || [];
-    list.push(idx);
-    unmatchedIndicesByProduct.set(r.product_id, list);
+    claim(idx, (m) => m.productId === r.product_id
+      && (m.serviceProductId == null || r.service_product_id == null)
+      && hasMissingQuantityEvidence(m, r));
   });
-  for (const [productId, indices] of unmatchedIndicesByProduct.entries()) {
-    const eligiblePool = pool.filter((m) => !m.matched && m.productId === productId
-      && indices.every((i) => (m.serviceProductId == null || candidates[i].service_product_id == null)
-        && hasMissingQuantityEvidence(m, candidates[i])));
-    if (eligiblePool.length >= indices.length) {
-      indices.forEach((idx, pos) => {
-        eligiblePool[pos].matched = true;
-        matched[idx] = true;
-      });
-    }
-  }
 
   return candidates.filter((_, idx) => !matched[idx]);
 }

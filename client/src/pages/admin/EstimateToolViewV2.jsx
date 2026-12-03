@@ -1054,6 +1054,17 @@ function mosquitoMonthlyRecommendationDetail(reasons = []) {
   return "Recommended by the mosquito pricer for this property.";
 }
 
+function confirmedOutdoorMosquitoArea(profile, form) {
+  if (!profile || profile.turfObservation !== "unobservable") return 0;
+  const raw = form && form.measuredTurfSf !== undefined && String(form.measuredTurfSf).trim() !== ""
+    ? form.measuredTurfSf
+    : profile.measuredTurfSf;
+  const turfRaw = raw !== undefined && raw !== null && String(raw).trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isFinite(turfRaw) || turfRaw < 0) return 0;
+  const bedRaw = Number(profile.estimatedBedAreaSf);
+  return turfRaw + (Number.isFinite(bedRaw) && bedRaw > 0 ? bedRaw : 0);
+}
+
 function resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile) {
   const serverMeta = estimate?.results?.mqMeta;
   const serverRecommended = normalizeRecommendedMosquitoProgram(serverMeta?.recommendedProgram);
@@ -1063,22 +1074,24 @@ function resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile) {
       reasons: Array.isArray(serverMeta?.recommendationReasons) ? serverMeta.recommendationReasons : [],
     };
   }
-  const manualFields = Array.isArray(form._manualFields) ? form._manualFields : [];
-  const profile = enrichedProfile || {};
+  const reqProfile = buildTurfRequestProfile(enrichedProfile || {}, form);
+  const confirmedArea = confirmedOutdoorMosquitoArea(reqProfile, form);
   return recommendClientMosquitoProgram({
-    lotSqFt: Number(form.lotSqFt) || 0,
-    homeSqFt: Number(form.homeSqFt) || 0,
-    stories: Number(form.stories) || 1,
-    propertyType: form.propertyType || profile.propertyType,
-    treeDensity: form.treeDensity || "MODERATE",
-    landscapeComplexity: form.landscapeComplexity || "MODERATE",
-    hasPool: form.hasPool === "YES",
-    hasPoolCage: form.hasPoolCage === "YES",
-    nearWater: form.nearWater === "YES",
-    nearWaterManualOverride: manualFields.includes("nearWater"),
-    hasDock: profile.hasDock === true,
-    waterDistance: profile.waterDistance,
-    waterProximity: profile.waterProximity,
+    lotSqFt: Number(reqProfile.lotSqFt) || 0,
+    homeSqFt: Number(reqProfile.homeSqFt) || 0,
+    stories: Number(reqProfile.stories) || 1,
+    footprint: Number(reqProfile.footprint) || 0,
+    mosquitoTreatableSqFt: confirmedArea > 0 ? confirmedArea : undefined,
+    propertyType: reqProfile.propertyType,
+    treeDensity: reqProfile.treeDensity || "MODERATE",
+    landscapeComplexity: reqProfile.landscapeComplexity || "MODERATE",
+    hasPool: reqProfile.pool === "YES",
+    hasPoolCage: reqProfile.poolCage === "YES",
+    nearWater: reqProfile.nearWater === "YES",
+    nearWaterManualOverride: reqProfile.nearWaterManualOverride === true,
+    hasDock: reqProfile.hasDock === true,
+    waterDistance: reqProfile.waterDistance,
+    waterProximity: reqProfile.waterProximity,
   });
 }
 
@@ -2084,11 +2097,13 @@ function hydratedTermitePlanFields(d) {
   return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
 }
 
-function savedRecurringAddonCount(opts, mqAddOns, inputs, field, addonKey) {
+function savedRecurringAddonCount(opts, mqAddOns, inputs, field, flatMetaKey, nestedMetaKey) {
   const fromOpts = opts[field];
   if (fromOpts !== undefined && fromOpts !== null) return parsePositiveCount(fromOpts);
-  const fromMeta = mqAddOns[addonKey]?.count;
-  if (fromMeta !== undefined && fromMeta !== null) return parsePositiveCount(fromMeta);
+  const fromFlatMeta = mqAddOns[flatMetaKey];
+  if (fromFlatMeta !== undefined && fromFlatMeta !== null) return parsePositiveCount(fromFlatMeta);
+  const fromNestedMeta = mqAddOns[nestedMetaKey]?.count;
+  if (fromNestedMeta !== undefined && fromNestedMeta !== null) return parsePositiveCount(fromNestedMeta);
   return inputs.svcMosquito ? parsePositiveCount(inputs[field]) : 0;
 }
 
@@ -2122,8 +2137,8 @@ function hydratedRecurringMosquitoAddonFields(d) {
   const inputs = (d && d.inputs) || {};
   return {
     ...clearOneTime,
-    _legacyRecurringMosquitoStationCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoStationCount", "stations"),
-    _legacyRecurringMosquitoDunkCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoDunkCount", "dunks"),
+    _legacyRecurringMosquitoStationCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoStationCount", "stationCount", "stations"),
+    _legacyRecurringMosquitoDunkCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoDunkCount", "dunkCount", "dunks"),
   };
 }
 

@@ -175,7 +175,10 @@ export function recommendClientMosquitoProgram(inputs = {}) {
   const lotSqFt = Math.max(0, Number(inputs.lotSqFt) || 0);
   const homeSqFt = Math.max(0, Number(inputs.homeSqFt) || 0);
   const stories = Math.max(1, Number(inputs.stories) || 1);
-  const footprint = homeSqFt > 0 ? Math.round(homeSqFt / stories) : 0;
+  const explicitFootprint = Number(inputs.footprint);
+  const footprint = Number.isFinite(explicitFootprint) && explicitFootprint > 0
+    ? Math.round(explicitFootprint)
+    : (homeSqFt > 0 ? Math.round(homeSqFt / stories) : 0);
   const hasPool = Boolean(inputs.hasPool);
   const hasPoolCage = Boolean(inputs.hasPoolCage);
   const hardscape = estimateClientHardscape({
@@ -184,7 +187,10 @@ export function recommendClientMosquitoProgram(inputs = {}) {
     hasPool,
     hasPoolCage,
   });
-  const treatableSqFt = Math.max(0, Math.round(lotSqFt - footprint - hardscape));
+  const explicitTreatable = Number(inputs.mosquitoTreatableSqFt);
+  const treatableSqFt = Number.isFinite(explicitTreatable) && explicitTreatable > 0
+    ? Math.round(explicitTreatable)
+    : Math.max(0, Math.round(lotSqFt - footprint - hardscape));
   const touchingWater = clientMosquitoYardTouchingWater({
     nearWater: inputs.nearWater,
     nearWaterManualOverride: inputs.nearWaterManualOverride,
