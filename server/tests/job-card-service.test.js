@@ -2433,8 +2433,9 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(first.procedure.safety).toEqual(protocols.flea.safety_rules);
     const bedBug = await run({ serviceType: 'Bed Bug Treatment Service', serviceCategory: 'specialty', serviceKey: 'bed_bug_treatment' });
     expect(bedBug.procedure.safety).toEqual(protocols.bed_bug.safety_rules);
-    // A program outside that list keeps its procedure as it was.
-    expect((await run({ serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control' })).procedure.safety).toBeUndefined();
+    // General Pest now surfaces its inline safety rules (25 ft Crosscheck setback, Trelona buffer, Taurus counter); a program without safety_rules keeps none.
+    expect((await run({ serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control' })).procedure.safety).toEqual(protocols.pest.safety_rules);
+    expect((await run({ serviceType: 'Waves Assessment', serviceCategory: 'inspection', serviceKey: 'lawn_inspection' })).procedure.safety).toBeUndefined();
   });
 
   test('the tank search gives the flea card\'s own amounts, never a stronger mix', async () => {
@@ -2957,15 +2958,17 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       expect([serviceType, out.lines, out.note]).toEqual([serviceType, [], 'No treatment protocol for this service (lawn_care)']);
     }
     expect(buildPlan).not.toHaveBeenCalled();
-    // Rodent rows with no bait scope by catalog (r8 + r9 P1): sanitation, trapping, retainers, exclusion, bundles, inspection, guarantee — no program, primary or add-on.
+    // Rodent rows with no bait scope by catalog (r8 + r9 P1): sanitation, trapping, retainers, exclusion, bundles, inspection — no chemical program, primary or add-on.
     for (const serviceKey of [
       'rodent_sanitation_light', 'rodent_sanitation_medium', 'rodent_sanitation_standard', 'rodent_sanitation_heavy',
       'rodent_trapping', 'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
-      'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_inspection', 'rodent_guarantee',
+      'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_inspection',
     ]) {
       const out = await run({ serviceType: 'Rodent Trapping Service', serviceCategory: 'rodent', serviceKey });
       expect([serviceKey, out.lines, out.note]).toEqual([serviceKey, [], 'No treatment protocol for this service (rodent)']);
     }
+    const guarantee = await run({ serviceType: 'Rodent Guarantee Service', serviceCategory: 'rodent', serviceKey: 'rodent_guarantee' });
+    expect([guarantee.lines, guarantee.note]).toEqual([[], 'Plan or warranty item — no field protocol']);
     // Mosquito misting SYSTEM (design visit / equipment service): mosquito by catalog, but no barrier chemical plan, primary or add-on. Barrier keys keep the program.
     const misting = await run({ serviceType: 'Mosquito Misting System Service', serviceCategory: 'mosquito', serviceKey: 'mosquito_misting_system' });
     expect([misting.lines, misting.note]).toEqual([[], 'No treatment protocol for this service (mosquito)']);
@@ -3562,8 +3565,9 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // The combined service seals, then traps: steps only, no Victor product line.
     const combined = await card({ serviceType: 'Rodent Exclusion & Trapping Service', serviceKey: 'rodent_exclusion' });
     expect([combined.visit.visit, combined.lines, combined.procedure.steps[0]]).toEqual([6, [], 'Rodent Exclusion & Trapping']);
-    // Sanitation keeps no card.
-    expect((await card({ serviceType: 'Rodent Sanitation — Light', serviceKey: 'rodent_sanitation_light' })).visit).toBeNull();
+    // Sanitation resolves its own biohazard steps-only card with zero rodenticide product lines.
+    const sanitation = await card({ serviceType: 'Rodent Sanitation — Light', serviceKey: 'rodent_sanitation_light' });
+    expect([sanitation.visit.visit, sanitation.lines, sanitation.procedure.steps[0]]).toEqual([8, [], 'Rodent Sanitation & Attic Cleanup']);
   });
 
   test('a follow-up keeps the trap check only after trapping; a bait-station follow-up keeps the bait card', async () => {

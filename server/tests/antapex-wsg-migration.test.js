@@ -185,6 +185,7 @@ describe('Atticus Antapex WSG name is the one protocols.json and the service lib
     // The vehicle roach job card (2026-11-26) names it twice more: its line and its starting products.
     // The Mix Amounts rows (2026-11-27) name it 7 more times: pest 1 and 3, cockroach 1 and 4, flea 1, bed bug 2 and 3.
     // The Bee & Wasp card (C6b / D14) names it 4 more times: visits 1 and 2 (lineMeta + mixRates for overhead yellowjacket voids).
-    expect((text.match(/"Atticus Antapex WSG"/g) || []).length).toBe(24);
+    // The American/Palmetto Roach card (2026-12-03 protocol gaps fix) names it 1 more time in mixRates.
+    expect((text.match(/"Atticus Antapex WSG"/g) || []).length).toBe(25);
   });
 });

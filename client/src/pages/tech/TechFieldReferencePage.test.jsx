@@ -46,6 +46,10 @@ const SAMPLE_PAYLOAD = {
         visitType: 'Fire ant yard (one-time add-on)',
         productHints: ['Topchoice Granular Insecticide'],
         primary: 'Broadcast the granules over the lawn.',
+        mixRates: [
+          { product: 'LESCO Crosscheck Plus', where: 'Exterior perimeter band', perGallon: { amount: 0.625, unit: 'fl oz' }, sprayers: ['flowzone_4_gal'], sprayVolume: '1.5 gal per 1,000 sq ft' },
+          { product: 'Termidor Foam', where: 'Active void', dose: 'Ready-to-use dry foam: 5 to 10 sec per void' },
+        ],
         labelFacts: {
           rate: '2 lb per 1,000 sq ft',
           limit: 'Once per 12 months.',
@@ -124,6 +128,10 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByText(/Topchoice Granular Insecticide/)).toBeInTheDocument();
     expect(screen.getByText(/Once per 12 months/i)).toBeInTheDocument();
     expect(screen.getByText(/only a certified applicator applies it/i)).toBeInTheDocument();
+    expect(screen.getByText(/Mix & Dosing/)).toBeInTheDocument();
+    expect(screen.getByText(/FlowZone 4 gal: 2\.5 fl oz/)).toBeInTheDocument();
+    expect(screen.getByText(/Ready-to-use dry foam: 5 to 10 sec per void/)).toBeInTheDocument();
+    expect(screen.queryByText(/\bmL\b/i)).not.toBeInTheDocument();
 
     // Filter to Products and check verified vs withheld label rate
     fireEvent.click(screen.getByRole('button', { name: 'Products (2)' }));

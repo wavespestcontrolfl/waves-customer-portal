@@ -290,7 +290,8 @@ describe('catalog service keys', () => {
     expect(byKey('Termite Bait Station Cartridge Replacement', 'termite_cartridge_replacement')).toEqual(['termite', 2, 'bait_monitoring']);
     expect(byKey('Quarterly Pest + Termite Bait Station', 'pest_termite_bait_quarterly')).toEqual(['termite', 2, 'bait_monitoring']);
     expect(byKey('Termite Bond (5-Year Term)', 'termite_bond_5yr')).toEqual(['termite', 6, 'renewal_inspection']);
-    expect(byKey('Termite Inspection Service', 'termite_inspection')).toEqual(['termite', 1, 'termite_inspection']);
+    expect(byKey('WDO Inspection Service', 'wdo_inspection')).toEqual(['termite', 1, 'termite_inspection']);
+    expect(byKey('Termite Inspection Service', 'termite_inspection')).toEqual(['termite', 8, 'member_termite_inspection']);
     // A short name that classifies as pest by itself still follows its key.
     expect(byKey('Spot Treat', 'termite_spot_treatment')).toEqual(['termite', 4, 'foam_drill']);
     // The general-pest keys: "Initial Pest Cleanout" is general active-infestation work, not the German-roach cleanout its name matches (job card r7 P1).

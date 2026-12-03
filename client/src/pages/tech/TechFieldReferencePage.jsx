@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, BookMarked, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
+import { SPRAYERS } from '../../lib/protocol-mix-amounts';
+import { formatGenericTag } from '../../lib/approved-product-generics';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -42,6 +44,7 @@ function flattenReference(data) {
         v.primary,
         v.secondary,
         v.notes,
+        ...(v.mixRates || []).map((r) => [r.product, r.generic, r.where, r.dose, r.sprayVolume, r.limit, r.epa].filter(Boolean).join(' ')),
         v.labelFacts?.rate,
         v.labelFacts?.limit,
         v.labelFacts?.safety,
@@ -112,6 +115,41 @@ function ProductBody({ product }) {
   );
 }
 
+function formatRefMixAmount(amount, unit, amountMax) {
+  const trim = (n) => String(Number(n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : n >= 1 ? 2 : 3)));
+  const hi = amountMax > amount ? amountMax : amount;
+  const div = (unit === 'g' && hi >= 1000) ? 1000 : (unit === 'fl oz' && hi >= 128) ? 128 : 1;
+  const outUnit = (unit === 'g' && div === 1000) ? 'kg' : (unit === 'fl oz' && div === 128) ? 'gal' : unit;
+  return amountMax > amount ? `${trim(amount / div)} to ${trim(amountMax / div)} ${outUnit}` : `${trim(amount / div)} ${outUnit}`;
+}
+
+function ReferenceMixList({ mixRates }) {
+  if (!Array.isArray(mixRates) || !mixRates.length) return null;
+  return (
+    <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
+      <strong>Mix &amp; Dosing</strong>
+      {mixRates.map((row, idx) => {
+        const tankAmounts = row.perGallon?.amount > 0 && row.perGallon?.unit && Array.isArray(row.sprayers)
+          ? SPRAYERS.filter((s) => row.sprayers.includes(s.key)).map((s) => `${s.label}: ${formatRefMixAmount(row.perGallon.amount * s.gallons, row.perGallon.unit, row.perGallon.amountMax ? row.perGallon.amountMax * s.gallons : 0)}`)
+          : [];
+        return (
+          <div key={`${row.product}-${idx}`} style={{ padding: '6px 8px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4 }}>
+            <div>
+              <strong>{row.product}</strong>
+              {row.generic ? <span className="tf-muted">{formatGenericTag(row.generic)}</span> : null}
+            </div>
+            {row.where && <div className="tf-muted">{row.where}</div>}
+            {tankAmounts.length > 0 && <div>{tankAmounts.join(' · ')}</div>}
+            {row.dose && <div>Dose: {row.dose}</div>}
+            {row.sprayVolume && <div className="tf-muted">{row.sprayVolume}</div>}
+            {row.limit && <div className="tf-muted">{row.limit}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function ProtocolVisitBlock({ visit }) {
   const facts = visit.labelFacts;
   return (
@@ -127,6 +165,7 @@ function ProtocolVisitBlock({ visit }) {
       {visit.mainGoal && <div className="tf-muted">{visit.mainGoal}</div>}
       {visit.primary && <div style={{ whiteSpace: 'pre-wrap' }}>{visit.primary}</div>}
       {visit.secondary && <div className="tf-muted" style={{ whiteSpace: 'pre-wrap' }}>{visit.secondary}</div>}
+      <ReferenceMixList mixRates={visit.mixRates} />
       {facts?.rate && <div><strong>Label rate:</strong> {facts.rate}</div>}
       {facts?.limit && <div><strong>Limit:</strong> {facts.limit}</div>}
       {facts?.safety && (

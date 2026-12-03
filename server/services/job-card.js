@@ -510,24 +510,45 @@ const ADDON_PROGRAMS = Object.freeze({
   tree_shrub: { any: ['tree_shrub', 'palm_injection'], fallback: 'tree_shrub' },
   // flea_tick is the flea service ("Flea Control Service"): its own program since 2026-11-25. Ticks stay on the pest tick card.
   // bee_wasp_removal routes to bee_wasp (owner pick D14, 2026-11-25).
-  specialty: { any: ['bed_bug', 'flea', 'bee_wasp'], fallback: null, keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp' } },
+  specialty: {
+    any: ['bed_bug', 'flea', 'bee_wasp'],
+    fallback: null,
+    nonChemical: ['mud_dauber_removal', 'wildlife_trapping', 'waveguard_membership'],
+    keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp' },
+  },
 });
-// Rodent trap, check and exclusion work is nonChemical above (no product lines, no tank dosing), but the tech still needs its card's
-// steps: trap count and placement, report-only checks, the final trap check at exclusion (owner 2026-11-23/25, D9 + D15a). These keys
-// get the rodent procedure with no lines. Sanitation, the bundles, the guarantee and dead-animal removal keep no card.
+// Rodent trap, check, exclusion, sanitation, dead-animal, and bird-box work stays nonChemical above (no rodenticide lines or tank
+// dosing), while surfacing its card's steps and biohazard/safety rules. Guarantee stays billing-only (no field card).
 const RODENT_PROCEDURE_ONLY_KEYS = new Set([
   'rodent_trapping', 'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'rodent_trap_check_additional',
   'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
-  'rodent_inspection', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_trapping_exclusion',
+  'rodent_inspection', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box',
+  'rodent_trapping_exclusion', 'rodent_sanitation_light', 'rodent_sanitation_medium', 'rodent_sanitation_standard',
+  'rodent_sanitation_heavy', 'rodent_dead_animal_removal', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation',
 ]);
-// The Waves Assessment (catalog key lawn_inspection, category inspection) is a walk of the property with no product (owner pick D13,
-// 2026-11-25): its card's steps show the same way.
-// The card's visit and procedure (no product lines) for such a key, with its note, else null.
+const NONCHEMICAL_FIELD_KEYS = new Set(['mud_dauber_removal', 'area_addon_web_sweep', 'wildlife_trapping']);
+const BILLING_ONLY_KEYS = new Set(['waveguard_membership', 'rodent_guarantee']);
+const BILLING_ONLY_NOTE = 'Plan or warranty item — no field protocol';
+const noProtocolNote = (category, serviceKey) => (
+  BILLING_ONLY_KEYS.has(serviceKey) ? BILLING_ONLY_NOTE : `No treatment protocol for this service (${category})`
+);
 const PROCEDURE_ONLY_NOTE = 'Trap and exclusion work: steps only, no products on this card';
 const ASSESSMENT_NOTE = 'Assessment: steps only, no products on this card';
+const INSPECTION_PROCEDURE_ONLY = Object.freeze({
+  lawn_inspection: ['assessment', ASSESSMENT_NOTE],
+  wdo_inspection: ['termite', 'WDO inspection: steps only, no products on this card'],
+  termite_inspection: ['termite', 'Annual member termite inspection: steps only, no products on this card'],
+  rodent_inspection: ['rodent', PROCEDURE_ONLY_NOTE],
+});
+const NONCHEMICAL_FIELD_NOTE = 'Field procedure: steps only, no products on this card';
+function procedureOnlySpec(category, serviceKey) {
+  if (category === 'inspection' && INSPECTION_PROCEDURE_ONLY[serviceKey]) return INSPECTION_PROCEDURE_ONLY[serviceKey];
+  if (category === 'rodent' && RODENT_PROCEDURE_ONLY_KEYS.has(serviceKey)) return ['rodent', PROCEDURE_ONLY_NOTE];
+  if (NONCHEMICAL_FIELD_KEYS.has(serviceKey)) return ['field_nonchemical', NONCHEMICAL_FIELD_NOTE];
+  return [];
+}
 function procedureOnlyResolve({ category, name, serviceKey, scheduledDate, isFollowup }, protocols) {
-  const [programKey, note] = category === 'rodent' && RODENT_PROCEDURE_ONLY_KEYS.has(serviceKey) ? ['rodent', PROCEDURE_ONLY_NOTE]
-    : category === 'inspection' && serviceKey === 'lawn_inspection' ? ['assessment', ASSESSMENT_NOTE] : [];
+  const [programKey, note] = procedureOnlySpec(category, serviceKey);
   if (!programKey || !protocols?.[programKey]) return null;
   const resolved = resolveProtocolLines(name, scheduledDate, protocols, [], { programKey, serviceKey, isFollowup: isFollowup === true });
   return resolved.visit && resolved.procedure ? { visit: resolved.visit, procedure: resolved.procedure, note } : null;
@@ -1446,7 +1467,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
   const identityKey = facts.serviceCategory ? addonProgramKey(facts.serviceCategory, facts.serviceType, protocols, facts.serviceKey) : undefined;
   if (identityKey === null) {
     const stepsOnly = procedureOnlyResolve({ category: facts.serviceCategory, name: facts.serviceType, serviceKey: facts.serviceKey, scheduledDate: facts.scheduledDate, isFollowup: facts.isFollowup }, protocols);
-    return { visit: null, note: `No treatment protocol for this service (${facts.serviceCategory})`, ...stepsOnly, lines: [], blocks: [] };
+    return { visit: null, note: noProtocolNote(facts.serviceCategory, facts.serviceKey), ...stepsOnly, lines: [], blocks: [] };
   }
   const isLawn = identityKey === undefined ? facts.isLawn : identityKey === 'lawn';
   if (isLawn) {
@@ -1521,7 +1542,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // program (they keep their procedure). Flea and bed bug are indoor sprays: people and pets out until dry, fish tanks covered, nothing
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
-const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite'];
+const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
 function mistingSafetyField(program, effectiveProgramKey) {
   if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};
   return { safety: program.safety_rules.map((rule) => String(rule)) };
@@ -1685,6 +1706,7 @@ const ownVisitLine = (line, ownKey, scope) => ({
 function resolveAddOnLines({ name, category, serviceKey = null, areaAddOnScope = null }, { facts, protocols, catalog }) {
   const programKey = addonProgramKey(category, name, protocols, serviceKey);
   if (!programKey) {
+    if (BILLING_ONLY_KEYS.has(serviceKey)) return { lines: [], report: { name, products: 0, visit: null, note: BILLING_ONLY_NOTE } };
     const stepsOnly = procedureOnlyResolve({ category, name, serviceKey, scheduledDate: facts.scheduledDate }, protocols);
     if (stepsOnly) return { lines: [], report: { name, serviceKey, products: 0, visit: { number: stepsOnly.visit.visit || null, month: stepsOnly.visit.month || null }, note: stepsOnly.note, procedure: stepsOnly.procedure } };
     return { lines: [], report: { name, products: 0, visit: null, note: `No treatment protocol for this add-on (${category || 'no catalog identity'})` } };
@@ -1887,6 +1909,7 @@ function productsOnLine(line, catalog) {
   return found;
 }
 function linesFromProtocolText(visit, catalog) {
+  if (visit?.stepsOnly) return [];
   const parsed = [...parseProtocolLines(visit?.primary, 'base'), ...parseProtocolLines(visit?.secondary, 'conditional')];
   const out = [];
   for (const line of parsed) {
@@ -3245,9 +3268,11 @@ function primaryProgramKey(svc, protocols) {
   if (svc.service_key === 'lawn_inspection') return null;
   if (!svc.service_category) {
     // A lawn name ("Fertilization", "Weed Control") keeps the lawn plan, as the card does (detectServiceLine): the matcher has
-    // no lawn rule, so its no-card answer is for other names only.
+    // no lawn rule, so its no-card answer is for other names only. A stepsOnly card (wildlife refer-out, mud dauber, web sweep)
+    // has no chemical treatment line either.
     if (detectServiceLine(svc.service_type) === 'lawn') return undefined;
-    return matchServiceProtocol(protocols, svc.service_type, { serviceKey: svc.service_key }).reason === 'no_protocol' ? null : undefined;
+    const matched = matchServiceProtocol(protocols, svc.service_type, { serviceKey: svc.service_key });
+    return (matched.reason === 'no_protocol' || matched.matchedVisit?.stepsOnly) ? null : undefined;
   }
   return addonProgramKey(svc.service_category, svc.service_type, protocols, svc.service_key);
 }

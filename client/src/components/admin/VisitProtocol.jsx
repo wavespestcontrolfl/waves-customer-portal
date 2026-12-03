@@ -77,8 +77,11 @@ function SopSheet({ procedure, onClose, D }) {
 export default function VisitProtocol({ card, D, onJobCard }) {
   const [sheet, setSheet] = useState(null);
   const lines = [{ name: card.strip?.program || 'Booked service', procedure: card.protocol.procedure, note: card.lineNote }, ...card.protocol.addons];
+  const hideProductChecksButton = Boolean(card.hideTank && card.hideSprayCheck && !(Array.isArray(card.products) && card.products.length > 0));
   return <div style={{ fontSize: 14, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
-    <button type="button" onClick={onJobCard} style={{ minHeight: 44, padding: '8px 12px', border: `1px solid ${D.border}`, background: D.card, color: D.heading }}>View product checks and mixing amounts</button>
+    {!hideProductChecksButton && (
+      <button type="button" onClick={onJobCard} style={{ minHeight: 44, padding: '8px 12px', border: `1px solid ${D.border}`, background: D.card, color: D.heading }}>View product checks and mixing amounts</button>
+    )}
     {card.planBlocks.length > 0 && <div role="alert" style={{ color: D.red, padding: '12px 0' }}>
       <p>Check these warnings before application.</p>
       {card.planBlocks.map((block, i) => <p key={i}>{block.message}</p>)}
