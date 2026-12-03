@@ -41,6 +41,7 @@ import { useVisitPrepPhotoState } from "../../hooks/useVisitPrepPhotoUrls";
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
+import { filterRankedProducts } from "../../lib/fast-complete-products";
 import {
   STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, parseApplicationAreas,
   termiteRecordFromVisit, trapSetupConflicts, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow,
@@ -12621,6 +12622,15 @@ export function CompletionPanel({
   // (blank = unknown, not "use timer").
   const liveAdjustEligible = panelIsAdmin && !backfillQuietCloseout;
   const [visitOutcome, setVisitOutcome] = useState("completed");
+  const [noPesticideApplied, setNoPesticideApplied] = useState(false);
+  const noPesticideEligible = (() => {
+    const key = String(service?.service_key_snapshot || service?.serviceKey || "").trim().toLowerCase();
+    if (key) return key === "bed_bug_treatment" || key === "bee_wasp_removal";
+    return /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging/i.test(String(service?.service_type || service?.serviceType || ""));
+  })();
+  useEffect(() => {
+    if ((selectedProducts.length > 0 || !noPesticideEligible) && noPesticideApplied) setNoPesticideApplied(false);
+  }, [selectedProducts.length, noPesticideEligible, noPesticideApplied]);
   const [customerRecap, setCustomerRecap] = useState("");
   const [recapSource, setRecapSource] = useState("template");
   const [recapStaleAfterEdit, setRecapStaleAfterEdit] = useState(false);
@@ -15515,7 +15525,8 @@ export function CompletionPanel({
         reentryExteriorDirty: reentryExtDirty,
         reentryInteriorDirty: reentryIntDirty,
       }) ||
-      visitOutcome !== "completed";
+      visitOutcome !== "completed" ||
+      noPesticideApplied;
     if (!hasDraftContent) {
       // A field can return to its default after an earlier debounced write.
       // Remove both copies so a billing 409 cannot flush stale preferences.
@@ -15596,6 +15607,7 @@ export function CompletionPanel({
         ...(reentryExtDirty ? { reentryExteriorMinutes: reentryExtMinutes } : {}),
         ...(reentryIntDirty ? { reentryInteriorMinutes: reentryIntMinutes } : {}),
         visitOutcome,
+        noPesticideApplied,
         customerRecap,
         recapSource,
         areasServiced,
@@ -15737,6 +15749,7 @@ export function CompletionPanel({
     reentryExtDirty,
     reentryIntDirty,
     visitOutcome,
+    noPesticideApplied,
     customerRecap,
     recapSource,
     areasServiced,
@@ -15932,6 +15945,7 @@ export function CompletionPanel({
     }
     setTurfHeight({ heightIn: Number.isFinite(savedDraft.turfHeightIn) ? savedDraft.turfHeightIn : null });
     setVisitOutcome(savedDraft.visitOutcome || "completed");
+    setNoPesticideApplied(savedDraft.noPesticideApplied === true);
     setCustomerRecap(savedDraft.customerRecap || "");
     setRecapSource(savedDraft.recapSource || "draft");
     setRecapDraftStatus(
@@ -18719,6 +18733,7 @@ export function CompletionPanel({
         // Sending a hidden/restored stale draft would bypass that and become
         // unreviewed customer-facing copy (Codex P1).
         visitOutcome,
+        ...(noPesticideApplied && noPesticideEligible && selectedProducts.length === 0 && visitOutcome !== "incomplete" ? { noPesticideApplied: true } : {}),
         reviewSuppression: reviewSuppressionReason,
         // Equipment/calibration, tank cleanout, and the office/N/manager
         // approval ceremonies are gone from the closeout (owner directive
@@ -19185,11 +19200,7 @@ export function CompletionPanel({
     setSubmitting(false);
   }
 
-  const filteredProducts = (products || []).filter((p) =>
-    `${p.name} ${p.display_name || ""}`
-      .toLowerCase()
-      .includes(productSearch.toLowerCase()),
-  );
+  const filteredProducts = filterRankedProducts(products, productSearch);
   function isProtocolActionSelected(action) {
     const noteText = action?.note || action?.label || action?.raw || "";
     // After an AI draft the notes are clean prose (no tagged lines), so check
@@ -20518,6 +20529,16 @@ export function CompletionPanel({
                   </option>
                 ))}
               </select>{" "}
+              {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
+                <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 14, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={noPesticideApplied}
+                    onChange={(e) => setNoPesticideApplied(e.target.checked)}
+                  />
+                  <span>No pesticide applied (physical removal or heat-only visit)</span>
+                </label>
+              )}
             </Field>{" "}
             <details open={!(completionImprovements && isLawn) || undefined}>{completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Add a note{notes.trim() ? " · recorded" : ""}</summary>}<Field label={noteBoxPhotos ? "Notes and photos" : "Technician notes"}>
               {" "}
@@ -23049,6 +23070,16 @@ export function CompletionPanel({
               </option>
             ))}
           </select>
+          {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
+            <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8, fontSize: 14, cursor: "pointer", color: D.text }}>
+              <input
+                type="checkbox"
+                checked={noPesticideApplied}
+                onChange={(e) => setNoPesticideApplied(e.target.checked)}
+              />
+              <span>No pesticide applied (physical removal or heat-only visit)</span>
+            </label>
+          )}
           {/* Technician Notes */}
           <details open={!(completionImprovements && isLawn) || undefined}>{completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Add a note{notes.trim() ? " · recorded" : ""}</summary>}
           <label style={labelStyle}>{noteBoxPhotos ? "Notes and photos" : "Technician Notes"}</label>{" "}

@@ -11,6 +11,15 @@ const APPLICATION_CATEGORIES = new Set([
 const INSPECTION_RE = /inspection|assessment|wdo|letter/i;
 const APPLICATION_RE = /pest|roach|ant|flea|bed|mosquito|termite|lawn|weed|fertili|tree|shrub|palm|fire ant|treatment|application/i;
 const PHOTO_RE = /termite|wdo|rodent|palm|tree|shrub|inspection|assessment/i;
+const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set(['bed_bug_treatment', 'bee_wasp_removal']);
+const NO_PESTICIDE_ELIGIBLE_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging/i;
+
+function isNoPesticideCloseoutEligible({ serviceKey, serviceType } = {}) {
+  const key = String(serviceKey || '').trim().toLowerCase();
+  if (key) return NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS.has(key);
+  return NO_PESTICIDE_ELIGIBLE_RE.test(String(serviceType || ''));
+}
+
 const INFERRED_SOURCES = new Set(['default', 'inferred_v1', 'fallback_inference']);
 
 function bool(value, fallback = false) {
@@ -385,6 +394,7 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
 module.exports = {
   inferCloseoutDefaults,
   normalizeRequirements,
+  isNoPesticideCloseoutEligible,
   resolveCloseoutRequirementsForJobs,
   buildCloseoutRequirementsSnapshot,
   frozenCloseoutRequirements,

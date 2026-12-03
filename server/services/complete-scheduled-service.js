@@ -566,6 +566,21 @@ function normalizeServiceTypeForTemplate(s) {
   return s.replace(/\s+services?$/i, '');
 }
 
+function validateNoPesticideApplied(noPesticideApplied, products, eligible = true) {
+  if (typeof noPesticideApplied !== 'boolean') {
+    return { status: 400, body: { error: 'noPesticideApplied must be a boolean' } };
+  }
+  if (!noPesticideApplied) return null;
+  if (!eligible) {
+    return { status: 400, body: { error: 'noPesticideApplied is only allowed for bed bug or bee/wasp visits' } };
+  }
+  if (Array.isArray(products)
+    && products.some((p) => p && (p.productId || p.product_id || p.name || p.product_name))) {
+    return { status: 400, body: { error: 'noPesticideApplied cannot be true when products are logged' } };
+  }
+  return null;
+}
+
 const VALID_VISIT_OUTCOMES = new Set([
   'completed',
   'inspection_only',
@@ -3633,6 +3648,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       customerConcernText,
       customerRecap,
       visitOutcome = 'completed',
+      noPesticideApplied = false,
       reviewSuppression = null,
       incompleteReason = null,
       products,
@@ -3851,6 +3867,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         error: `visitOutcome must be one of: ${Array.from(VALID_VISIT_OUTCOMES).join(', ')}`,
       } });
     }
+    const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products, true);
+    if (noPesticideErr) return noPesticideErr;
     // Tech-side Pest Pressure rating capture — companion to the customer-side
     // POST /api/reports/:token/pest-pressure/client-rating endpoint. The tech
     // observed the property and can submit a 0-5 activity rating that feeds
@@ -4324,6 +4342,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
         code: 'completion_profile_lookup_failed',
       } });
     }
+    const noPesticideEligible = require('./service-closeout-requirements').isNoPesticideCloseoutEligible({
+      serviceKey: completionProfile?.serviceKey || svc.service_key_snapshot,
+      serviceType: svc.service_type,
+    });
+    const noPesticideScopeErr = validateNoPesticideApplied(noPesticideApplied, products, noPesticideEligible);
+    if (noPesticideScopeErr) return noPesticideScopeErr;
     // Fast Complete's fixed re-service text. Asked for by the sheet, honored
     // only while both dark gates are on and the visit is (still) a pest
     // re-service. A request that is NOT honored sends no completion text at
@@ -7937,6 +7961,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // (treatment-zone-maps.js traceJudgedAllows).
             ...(traceSeen !== undefined ? { traceJudged: { seen: traceJudgedSeen } } : {}),
             visitOutcome,
+            ...(noPesticideApplied === true && noPesticideEligible && !isIncompleteVisit ? { noPesticideApplied: true } : {}),
             // The operator's "report only, no pay link" choice on a real
             // completion. A tech cannot record cash or a check, so the next-day
             // office check (report-only-payment-alert.js) reads this marker to

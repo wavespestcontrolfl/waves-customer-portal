@@ -20,4 +20,14 @@ describe('DispatchBoardLayout pane tabs', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Alerts' }));
     expect(screen.getByRole('tab', { name: 'Alerts' })).toHaveAttribute('aria-selected', 'true');
   });
+
+  it('sizes from the parent flex shell instead of hardcoded 100vh', () => {
+    const { container } = render(
+      <DispatchBoardLayout left={<div>left pane</div>} center={<div>center pane</div>} right={<div>right pane</div>} />,
+    );
+    const root = container.firstChild;
+    expect(root.className).not.toContain('100vh');
+    expect(root.className).toContain('flex-1');
+    expect(root.className).toContain('h-full');
+  });
 });

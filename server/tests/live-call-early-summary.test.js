@@ -53,7 +53,9 @@ jest.mock('../models/db', () => {
       Object.assign(live(), JSON.parse(bindings[0]));
       return 1;
     });
-    q.first = jest.fn(async () => (state.call && !blockedByQuarantine(q) ? { id: state.call.id, metadata: state.call.metadata, customer_id: state.call.customer_id } : undefined));
+    q.first = jest.fn(async () => (state.call && !blockedByQuarantine(q)
+      ? { id: state.call.id, metadata: state.call.metadata, customer_id: state.call.customer_id, from_phone: state.call.from_phone || null }
+      : undefined));
     return q;
   }
   // The shared predicate (live-call-transcription QUARANTINE_WHERE_SQL): quarantined_at, or the recording scrub's
@@ -79,10 +81,44 @@ jest.mock('../models/db', () => {
     q.select = jest.fn(async () => rows());
     return q;
   }
+  function customersTable() {
+    const q = { mode: 'list', filterId: null, excludeId: null };
+    q.where = jest.fn((arg) => {
+      if (arg && typeof arg === 'object' && arg.id) q.filterId = arg.id;
+      return q;
+    });
+    q.whereNot = jest.fn((arg) => {
+      if (arg && typeof arg === 'object' && arg.id) q.excludeId = arg.id;
+      return q;
+    });
+    q.whereNull = jest.fn(() => q);
+    q.whereRaw = jest.fn(() => q);
+    q.limit = jest.fn(() => q);
+    q.first = jest.fn(async () => {
+      if (q.excludeId) {
+        return (state.sharedPhoneCustomers || []).find((c) => c.id !== q.excludeId) || null;
+      }
+      return (state.customers || []).find((c) => !q.filterId || c.id === q.filterId) || null;
+    });
+    q.select = jest.fn(async () => state.sharedPhoneCustomers || []);
+    return q;
+  }
+  function notificationsTable() {
+    const q = {};
+    q.where = jest.fn((arg) => { if (typeof arg === 'function') arg.call(q, q); return q; });
+    q.whereNull = jest.fn(() => q);
+    q.whereIn = jest.fn(() => q);
+    q.whereRaw = jest.fn(() => q);
+    q.orWhereRaw = jest.fn(() => q);
+    q.first = jest.fn(async () => state.existingCallBell || null);
+    return q;
+  }
   const db = jest.fn((table) => {
     if (table === 'call_log') return callLog();
     if (table === 'technicians') return listOf(() => [{ id: 'a-1' }]);
     if (table === 'notification_preferences') return listOf(() => state.bellPrefs || []);
+    if (table === 'customers') return customersTable();
+    if (table === 'notifications') return notificationsTable();
     return utterances();
   });
   db.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
@@ -108,6 +144,9 @@ const staffAnswer = { accepted: true, answered_by_number: '+19415550111', csr_na
 function setCall({ aiExtraction = null, liveState = {}, transcriptionMetadata = null, acceptance } = {}) {
   db.__state.onTranscriptRead = null;
   db.__state.bellPrefs = null;
+  db.__state.customers = [];
+  db.__state.sharedPhoneCustomers = [];
+  db.__state.existingCallBell = null;
   db.__state.call = {
     id: 'log-1',
     twilio_call_sid: SID,
@@ -332,7 +371,7 @@ describe('the alert after an office call', () => {
     expect(category).toBe('live_call_next_step');
     expect(spec).toEqual({
       area: 'Comms',
-      action: "next step on Virginia's call",
+      action: "next step on Virginia's call (new caller)",
       why: 'Open the call to see the next step and what was promised.',
       severity: 'needs-you',
       link,
@@ -340,7 +379,13 @@ describe('the alert after an office call', () => {
       doneWhen: 'office_followed_up',
       who: 'person',
     });
-    expect(opts).toEqual({ bell: true, fyiRow: true, dedupeKey: `live-call-next-step:${SID}`, bannerKind: 'live_call_next_step' });
+    expect(opts).toEqual({
+      bell: true,
+      fyiRow: true,
+      dedupeKey: `live-call-next-step:${SID}`,
+      bannerKind: 'live_call_next_step',
+      metadata: { callSid: SID },
+    });
   });
 
   test('no word the model wrote ever reaches the alert (a spoken gate code, an address, a card)', async () => {
@@ -356,7 +401,7 @@ describe('the alert after an office call', () => {
     reply(JSON.stringify({ ...JSON_REPLY, next_step: null }));
     await early.writeEarlySummary(SID, { now: NOW });
     const [, spec] = mockRaise.mock.calls[0];
-    expect(spec).toMatchObject({ severity: 'fyi', action: "read the office's call summary", why: 'Open the call to see its summary.' });
+    expect(spec).toMatchObject({ severity: 'fyi', action: "read the office's call (new caller)", why: 'Open the call to see its summary.' });
   });
 
   test('the owner answered: no alert, the summary is still saved', async () => {
@@ -402,7 +447,38 @@ describe('the alert after an office call', () => {
     db.__state.call.customer_id = 'cust-9';
     reply(JSON.stringify(JSON_REPLY));
     await early.writeEarlySummary(SID, { now: NOW });
-    expect(mockRaise.mock.calls[0][2].metadata).toEqual({ customerId: 'cust-9' });
+    expect(mockRaise.mock.calls[0][2].metadata).toEqual({ callSid: SID, customerId: 'cust-9' });
+  });
+
+  test('uses exact CRM customer name when linked on a non-shared phone, falls back to new caller on shared phones, and suppresses duplicate when a lead/callback bell is open', async () => {
+    // 1. Unique CRM customer name
+    setCall({ acceptance: staffAnswer });
+    db.__state.call.customer_id = 'cust-1';
+    db.__state.call.from_phone = '+19415550199';
+    db.__state.customers = [{ id: 'cust-1', first_name: 'Jane', last_name: 'Doe', phone: '+19415550199' }];
+    db.__state.sharedPhoneCustomers = [{ id: 'cust-1' }];
+    reply(JSON.stringify(JSON_REPLY));
+    await early.writeEarlySummary(SID, { now: NOW });
+    expect(mockRaise.mock.calls[0][1].action).toBe("next step on Virginia's call (Jane Doe)");
+
+    // 2. Shared phone across 2 live customers -> fail closed to "new caller"
+    mockRaise.mockClear();
+    setCall({ acceptance: staffAnswer });
+    db.__state.call.customer_id = 'cust-1';
+    db.__state.call.from_phone = '+19415550199';
+    db.__state.customers = [{ id: 'cust-1', first_name: 'Jane', last_name: 'Doe', phone: '+19415550199' }];
+    db.__state.sharedPhoneCustomers = [{ id: 'cust-1' }, { id: 'cust-2' }];
+    reply(JSON.stringify(JSON_REPLY));
+    await early.writeEarlySummary(SID, { now: NOW });
+    expect(mockRaise.mock.calls[0][1].action).toBe("next step on Virginia's call (new caller)");
+
+    // 3. Existing open lead/callback bell for the same call -> suppress duplicate next-step bell, still save summary
+    mockRaise.mockClear();
+    setCall({ acceptance: staffAnswer });
+    db.__state.existingCallBell = { id: 'open-lead-bell' };
+    reply(JSON.stringify(JSON_REPLY));
+    expect(await early.writeEarlySummary(SID, { now: NOW })).toEqual({ written: true, reason: null });
+    expect(mockRaise).not.toHaveBeenCalled();
   });
 
   test('an alert that fails keeps the saved summary and logs a warning', async () => {

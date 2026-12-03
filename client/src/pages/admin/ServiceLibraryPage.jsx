@@ -29,6 +29,7 @@ import useIsMobile from "../../hooks/useIsMobile";
 import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategories";
 import { omitUnchangedDurationFields } from "../../lib/serviceLibraryPayload";
 import { DiscountsSection } from "./DiscountsTabs";
+import { filterAndRankServices } from "@service-search";
 
 const LawnProtocolCommandCenterPage = lazyPanel(
   () => import("./LawnProtocolCommandCenterPage"),
@@ -122,12 +123,6 @@ const CLOSEOUT_REQUIREMENT_FIELDS = [
   "closeout_requirements_source",
 ];
 
-const SERVICE_SEARCH_FIELDS = [
-  "name",
-  "short_name",
-  "service_key",
-  "description",
-];
 const SERVICE_SEARCH_PLACEHOLDER = "Search services...";
 
 function serviceSaveLabel(saving, isNew) {
@@ -1139,23 +1134,11 @@ export default function ServiceLibraryPage() {
     selectedView,
   );
   const viewPredicate = configuredViewPredicate || (() => true);
-  const query = search.trim().toLowerCase();
-  const viewFiltered = services
-    .filter(viewPredicate)
-    .filter(
-      (service) =>
-        !query ||
-        SERVICE_SEARCH_FIELDS.some((field) =>
-          String(service[field] || "")
-            .toLowerCase()
-            .includes(query),
-        ),
-    )
-    .sort(
-      (a, b) =>
-        (a.sort_order ?? 999) - (b.sort_order ?? 999) ||
-        (a.name || "").localeCompare(b.name || ""),
-    );
+  const viewFiltered = filterAndRankServices(
+    services.filter(viewPredicate),
+    search,
+    { includeDescription: true },
+  );
 
   const selectedSvc = services.find((service) => service.id === selectedId);
   const {

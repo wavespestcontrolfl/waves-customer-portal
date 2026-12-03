@@ -9129,6 +9129,32 @@ function getBedBugMultipliers(normalized, footprintRules) {
   };
 }
 
+// Keep subcontract heat above the rounded-up 1.25x vendor markup even on <1,200 sf (0.95x) homes.
+function applySubcontractHeatFloor(price, normalized, vendorBasedPrice, legacySubcontractFloor, residualAddonPrice = 0) {
+  if (legacySubcontractFloor || normalized.equipment !== 'SUBCONTRACT' || vendorBasedPrice === undefined) {
+    return price;
+  }
+  const vendorFloor = Math.ceil(roundCurrency(vendorBasedPrice)) + residualAddonPrice;
+  return Math.max(price, vendorFloor);
+}
+
+const EPRO_600_CAPACITY_REASON = 'bed_bug_heat_exceeds_single_unit_600sqft';
+const EPRO_600_CAPACITY_WARNING =
+  'In-house GreenTech ePro 600 heater covers up to 600 sq ft (66A across circuits); confirm multi-stage heat plan or subcontract before sending.';
+
+// GreenTech ePro 600 covers up to 600 sq ft per event; multi-stage whole-home >600 sf or 3+ rooms need review.
+function applyBedBugHeatUnitCapacityReview(normalized, result, defaultFootprint) {
+  if ((normalized.method !== 'HEAT' && normalized.method !== 'HYBRID') || normalized.equipment !== 'INHOUSE') {
+    return;
+  }
+  const effectiveHeatArea = Number(result.heatAreaSqFt ?? defaultFootprint);
+  const exceedsWholeHome = normalized.heatScope === 'WHOLE_HOME' && Number.isFinite(effectiveHeatArea) && effectiveHeatArea > 600;
+  if (!exceedsWholeHome && normalized.rooms < 3) return;
+  result.requiresManualReview = true;
+  result.manualReviewReasons = combineManualReviewMetadata(result.manualReviewReasons, [EPRO_600_CAPACITY_REASON]);
+  result.warnings = uniqueWarnings(result.warnings, [EPRO_600_CAPACITY_WARNING]);
+}
+
 function applyBedBugMultipliers(basePrice, multipliers) {
   return basePrice
     * multipliers.footprint
@@ -9371,7 +9397,7 @@ function getHeatRoomRate(rooms) {
 }
 
 function resolveHeatPrice(property, normalized, options = {}) {
-  const { applyCommonModifiers = true } = options;
+  const { applyCommonModifiers = true, legacySubcontractFloor = false } = options;
   const heat = BED_BUG.heat;
   const rooms = normalized.rooms;
   const extraRooms = rooms - 1;
@@ -9402,7 +9428,12 @@ function resolveHeatPrice(property, normalized, options = {}) {
 
   const multipliers = getBedBugMultipliers(normalized, heat.sizeModifiers);
   const price = applyCommonModifiers
-    ? roundPrice(applyBedBugMultipliers(baseHeatPrice, multipliers))
+    ? applySubcontractHeatFloor(
+      roundPrice(applyBedBugMultipliers(baseHeatPrice, multipliers)),
+      normalized,
+      vendorBasedPrice,
+      legacySubcontractFloor,
+    )
     : roundCurrency(baseHeatPrice);
   const warnings = uniqueWarnings(heat.warnings);
   const protocol = buildBedBugHeatProtocol();
@@ -9445,14 +9476,22 @@ function resolveHeatPrice(property, normalized, options = {}) {
   return bedBugCommonResult(normalized, result);
 }
 
-function resolveHybridPrice(property, normalized) {
+function resolveHybridPrice(property, normalized, options = {}) {
+  const { legacySubcontractFloor = false } = options;
   const heatBase = resolveHeatPrice(property, normalized, { applyCommonModifiers: false });
   const residualAddOnBase =
     BED_BUG.hybrid.residualAddOn.base
     + BED_BUG.hybrid.residualAddOn.perRoom * normalized.rooms;
   const combinedBase = heatBase.basePrice + residualAddOnBase;
   const multipliers = getBedBugMultipliers(normalized, BED_BUG.heat.sizeModifiers);
-  const price = roundPrice(applyBedBugMultipliers(combinedBase, multipliers));
+  const residualAddonScaled = roundPrice(applyBedBugMultipliers(residualAddOnBase, multipliers));
+  const price = applySubcontractHeatFloor(
+    roundPrice(applyBedBugMultipliers(combinedBase, multipliers)),
+    normalized,
+    heatBase.extra.vendorBasedPrice,
+    legacySubcontractFloor,
+    residualAddonScaled,
+  );
   const warnings = uniqueWarnings(BED_BUG.heat.warnings, BED_BUG.hybrid.warnings);
   const note = 'Hybrid is heat plus targeted residual protection, not a duplicate full chemical program.';
   const protocol = buildBedBugHybridProtocol(heatBase.treatmentLines[0].protocol);
@@ -9549,9 +9588,10 @@ function priceBedBugTreatment(property, options) {
   }
 
   let result;
+  const legacySubcontractFloor = options.legacyBedBugSubcontractFloor === true;
   if (normalized.method === 'CHEMICAL') result = resolveChemicalPrice(normalized, { legacyRoomRate: options.legacySpecialty1126 === true });
-  else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized);
-  else result = resolveHybridPrice(property, normalized);
+  else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized, { legacySubcontractFloor });
+  else result = resolveHybridPrice(property, normalized, { legacySubcontractFloor });
 
   if (normalized.includeInternalCostBasis && normalized.isInternal) {
     result.internalCostBasis = BED_BUG.internalCostBasis;
@@ -9564,6 +9604,7 @@ function priceBedBugTreatment(property, options) {
   result.requiresManualReview = footprintResolution.requiresManualReview;
   result.manualReviewReasons = footprintResolution.manualReviewReasons;
   result.warnings = uniqueWarnings(result.warnings, footprintResolution.warnings);
+  applyBedBugHeatUnitCapacityReview(normalized, result, footprintResolution.footprint);
   return result;
 }
 
@@ -9948,6 +9989,21 @@ function wholeHomeSizeSourceUnclear(property, resolution) {
       || (resolution.source === 'homeSqFt' && Number(property.buildingSqFt) > 0 && Number(property.homeSqFt) === Number(property.buildingSqFt)));
 }
 
+const FLEA_LARGE_HOME_CAP_SQFT = 4000;
+const FLEA_LARGE_HOME_REVIEW_REASON = 'flea_home_over_4000_sqft_review';
+const FLEA_LARGE_HOME_WARNING =
+  'Home size exceeds the 4,000 sq ft flea pricing table cap; confirm labor and product volume before sending.';
+
+// Flea footprint adjustments plateau flat at $525 above 4,000 sq ft; flag oversized homes for office check.
+function applyFleaLargeHomeReview(result) {
+  if (!(result.footprintUsed > FLEA_LARGE_HOME_CAP_SQFT)) return result;
+  result.requiresManualReview = true;
+  result.manualReviewReasons = uniqueList([...result.manualReviewReasons, FLEA_LARGE_HOME_REVIEW_REASON]);
+  result.warnings = uniqueList([...result.warnings, FLEA_LARGE_HOME_WARNING]);
+  result.warning = result.warnings[0] || null;
+  return result;
+}
+
 function priceFlea(property = {}) {
   const cfg = SPECIALTY.flea;
   const services = property.services || {};
@@ -10092,7 +10148,7 @@ function priceFlea(property = {}) {
   // so a display-only name rendered the row as "One-Time Pest Control".
   const packageName = 'Flea Elimination Package — 2 visits';
 
-  return {
+  return applyFleaLargeHomeReview({
     service: offer.service,
     name: packageName,
     serviceKey: 'flea',
@@ -10158,7 +10214,7 @@ function priceFlea(property = {}) {
     recurringCustomerDiscountRate: discounted.rate,
     subtotalBeforeRecurringCustomerDiscount: rawTotal,
     discountedStandard,
-  };
+  });
 }
 
 function priceTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false) {
@@ -10294,7 +10350,46 @@ function priceDethatching(lawnSqFt, options = {}) {
   const debrisRemovalRequested = optionBooleanTrue(options.debrisRemovalIncluded);
   const cleanupLevel = cleanupChoice.key === 'none' && debrisRemovalRequested ? 'light' : cleanupChoice.key;
   const cleanup = cfg.cleanup[cleanupLevel] || cfg.cleanup.none;
+  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
+  const manuallyEnteredLawnSqFt = options.manuallyEnteredLawnSqFt ?? null;
+  const equipmentMetadata = {
+    ...(cfg.equipment || {}),
+    internalOnly: true,
+  };
   const grass = normalizeDethatchingGrassType(options);
+  if (lawnEst <= 0) {
+    return {
+      service: 'dethatching',
+      lawnSqFt: 0,
+      manuallyEnteredLawnSqFt,
+      price: null,
+      estimatedPrice: null,
+      basePrice: null,
+      cleanupLevel,
+      requestedCleanupLevel: cleanupChoice.key,
+      cleanupLabel: cleanup.label,
+      debrisRemovalIncluded,
+      access: accessChoice.key,
+      grassType: grass.grassType,
+      requestedGrassType: grass.requestedGrassType,
+      requiresManualReview: true,
+      manualReviewReasons: ['missing_dethatching_area_sqft'],
+      quoteRequired: true,
+      requiresMeasurement: true,
+      requiresCustomQuote: true,
+      autoQuoteRequiresAdminApproval: true,
+      customQuoteReason: 'missing_dethatching_area_sqft',
+      reason: 'Lawn sq ft is required to price dethatching.',
+      warnings: uniqueList([
+        cleanupChoice.warning,
+        accessChoice.warning,
+        'missing_dethatching_area_sqft',
+        ...grass.warnings,
+      ]),
+      equipmentMetadata,
+      detail: 'Lawn sq ft required',
+    };
+  }
   const probe = resolveDethatchingProbe(options);
   const timeModel = cfg.timeModel || {};
   const basePrimaryMin = lawnEst / (timeModel.primaryPassSqFtPerMin || 100);
@@ -10310,7 +10405,6 @@ function priceDethatching(lawnSqFt, options = {}) {
   const rawCost = laborCostVal + materialCost + equipmentCost;
   const basePrice = Math.max(cfg.floor, Math.round(rawCost / cfg.marginDivisor));
   const calculatedPrice = Math.round(basePrice + cleanupPriceAdder);
-  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
   const managerApproved = optionBooleanTrue(options.managerApproved);
   const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(options.managerApprovalReason);
   const requiresManagerApproval = !!(cfg.manualReview?.stAugustineRequiresApproval && grass.isStAugustine);
@@ -10381,10 +10475,11 @@ function priceDethatching(lawnSqFt, options = {}) {
     approvalBlocked ? 'manager approval required' : null,
   ].filter(Boolean);
 
+  const blockReason = approvalBlockReason || manualReviewBlockReason;
   return {
     service: 'dethatching',
     lawnSqFt: lawnEst,
-    manuallyEnteredLawnSqFt: options.manuallyEnteredLawnSqFt ?? null,
+    manuallyEnteredLawnSqFt,
     price: quoteRequired ? null : calculatedPrice,
     estimatedPrice: calculatedPrice,
     basePrice,
@@ -10414,8 +10509,8 @@ function priceDethatching(lawnSqFt, options = {}) {
     quoteRequired,
     requiresCustomQuote: quoteRequired,
     autoQuoteRequiresAdminApproval: quoteRequired,
-    customQuoteReason: approvalBlockReason || manualReviewBlockReason,
-    reason: approvalBlockReason || manualReviewBlockReason,
+    customQuoteReason: blockReason,
+    reason: blockReason,
     requiresManagerApproval,
     managerApproved,
     managerApprovalSatisfied,
@@ -10425,10 +10520,7 @@ function priceDethatching(lawnSqFt, options = {}) {
     warning: requiresManagerApproval
       ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.'
       : null,
-    equipmentMetadata: {
-      ...(cfg.equipment || {}),
-      internalOnly: true,
-    },
+    equipmentMetadata,
     detail: detailParts.join(' | '),
   };
 }
@@ -10676,7 +10768,7 @@ function normalizeAreaAddOnVisit(visit) {
 // the first priced add-on the same way, on either visit: a second add-on does
 // not cost a second booking.
 // Returns the priced lines, the normalized requests and the visit (for the host check).
-function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuote, visit, history, pricingKnobs } = {}) {
+function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuote, visit, history, pricingKnobs, driveAlreadyCarried = false, adminAlreadyCarried = false } = {}) {
   // The estimate's grass: the first source (lawn service, request, property)
   // that names one, by `track` then `grassType`.
   const grassType = grassSources
@@ -10703,8 +10795,8 @@ function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuot
     seenKeys.add(normalized.addOnKey);
     return { entry, options, normalized };
   });
-  let driveCarried = false;
-  let adminCarried = false;
+  let driveCarried = Boolean(driveAlreadyCarried);
+  let adminCarried = Boolean(adminAlreadyCarried);
   const lines = requests
     .filter(({ entry, normalized }) => !isCommercialManualQuote?.(entry, normalized.addOnKey === 'web_sweep' ? 'pest_control' : 'lawn_care'))
     .map(({ options, normalized }) => {
@@ -10976,6 +11068,21 @@ function priceRecurringFoam(points = 5, options = {}) {
 // ============================================================
 // STINGING INSECT (wasps, hornets, bees)
 // ============================================================
+const FREE_TIER1_WASP_SPECIES = new Set(['', 'PAPER_WASP', 'PAPER_WASPS', 'MUD_DAUBER', 'MUD_DAUBERS']);
+
+function resolveFreeWaspBundleApplied({
+  freeWithRecurringPest,
+  hasRecurringPest,
+  safeTierIndex,
+  highRiskRemovalSelected,
+  species,
+}) {
+  if (!freeWithRecurringPest || !hasRecurringPest || safeTierIndex !== 0 || highRiskRemovalSelected) {
+    return false;
+  }
+  return FREE_TIER1_WASP_SPECIES.has(normalizeToken(species).toUpperCase());
+}
+
 function priceWasp(property = {}, options = {}) {
   const cfg = SPECIALTY.wasp;
   const rawTier = options.baseTier ?? options.tier ?? 2;
@@ -11034,12 +11141,13 @@ function priceWasp(property = {}, options = {}) {
   const hasRecurringPest = !!(options.hasRecurringPest ?? property.hasRecurringPest);
   const freeWithRecurringPest = options.freeWithRecurringPest ?? cfg.freeWithRecurringPest;
   const highRiskRemovalSelected = removalPrice > 0 || addOns.length > 0;
-  const freeWithRecurringPestApplied = !!(
-    freeWithRecurringPest &&
-    hasRecurringPest &&
-    safeTierIndex === 0 &&
-    !highRiskRemovalSelected
-  );
+  const freeWithRecurringPestApplied = resolveFreeWaspBundleApplied({
+    freeWithRecurringPest,
+    hasRecurringPest,
+    safeTierIndex,
+    highRiskRemovalSelected,
+    species: options.species,
+  });
   if (freeWithRecurringPest && hasRecurringPest && highRiskRemovalSelected) {
     warnings.push('wasp_bundle_not_applied_to_high_risk_removal');
   }
@@ -11081,9 +11189,8 @@ function priceStingingInsect(options = {}) {
     HONEYBEE_NEW: 'Honeybees (new)', HONEYBEE_EST: 'Honeybees (established)',
     CARPENTER: 'Carpenter Bees', BALDFACED: 'Baldfaced Hornets',
     AFRICANIZED: 'Africanized Bees',
-    // The estimator's call/Intelligence Bar intent names the species YELLOW_JACKET; it had no name here, so the line read
-    // "Stinging Insect - YELLOW_JACKET". It prices through the same levels as every species (the species only names the line).
-    ...(legacySpecialty ? {} : { YELLOW_JACKET: 'Yellow Jackets' }),
+    // The estimator's call/Intelligence Bar intent names YELLOW_JACKET, HORNET, and HONEY_BEE; legacy quotes keep raw tokens.
+    ...(legacySpecialty ? {} : { YELLOW_JACKET: 'Yellow Jackets', HORNET: 'Hornets', HONEY_BEE: 'Honeybees' }),
   };
 
   const tierNumber = assertPositiveInteger(assertNonNegativeQuantity(tier, 'stingingTier'), 'stingingTier');

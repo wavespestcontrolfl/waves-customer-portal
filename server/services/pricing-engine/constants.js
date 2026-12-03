@@ -2601,7 +2601,7 @@ const BED_BUG = {
         product: 'TBD',
         disabledUntilLabelVerified: true,
         notes: [
-          'Do not assume Distance IGR is valid for indoor bed bug use unless internal label verification confirms it.',
+          'Use only an EPA-labeled indoor bed bug IGR (e.g., Gentrol/NyGuard); verify label before application.',
         ],
       },
       roomMaterialAllowance: 50.42,

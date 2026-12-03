@@ -338,6 +338,26 @@ const { resolveCommercialCadence, resolveCommercialPestCadenceOverride, resolveC
 // Every top dressing line is quote-only: the office prices it by hand (owner 2026-10-29).
 const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
 
+function isUnpricedQuoteOnlyLine(item) {
+  if (!item) return false;
+  if (item.quoteRequired === true) return true;
+  return item.service === 'top_dressing' && item.requiresCustomQuote === true;
+}
+
+function shouldShareFireAntVisitCharges(input) {
+  return !(input && input.areaAddOnPricingKnobs && input.areaAddOnPricingKnobs.shareFireAntVisitCharges === false);
+}
+
+function fireAntCarriedCharges(input, result) {
+  if (!shouldShareFireAntVisitCharges(input) || !result) {
+    return { driveAlreadyCarried: false, adminAlreadyCarried: false };
+  }
+  return {
+    driveAlreadyCarried: Boolean(result.carriesVisitDrive),
+    adminAlreadyCarried: Boolean(result.carriesJobAdmin),
+  };
+}
+
 function serviceSelected(value) {
   if (value === true) return true;
   if (!value || typeof value !== 'object') return false;
@@ -1310,6 +1330,11 @@ function legacyMosquitoWaterFlat(input, serviceKey = null) {
     && !(serviceKey === 'mosquito' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('mosquito'));
 }
 
+function legacyBedBugSubcontractFloor(input, serviceKey = null) {
+  return input?.legacyBedBugSubcontractFloor === true
+    && !(serviceKey === 'bed_bug' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('bed_bug'));
+}
+
 function stampMosquitoWaterFlatOnLine(line, input) {
   if (line && line.service === 'mosquito') line.legacyMosquitoWaterFlat = legacyMosquitoWaterFlat(input, 'mosquito');
 }
@@ -1767,6 +1792,8 @@ function generateEstimate(input) {
     legacyPricingRules: legacyPricingRules(input),
     // Two-story roof-point stamp (see legacyTwoStoryRoof above): true = priced before the rule, no factor.
     legacyTwoStoryRoof: legacyTwoStoryRoof(input),
+    // Standalone Fire Ant + Area Add-On shared visit-charge stamp: true = priced with shared drive/admin.
+    shareFireAntVisitCharges: shouldShareFireAntVisitCharges(input),
     // WDO size + construction stamp (see legacyWdoFlat above): true = priced before the rule, the $250 flat price.
     legacyWdoFlat: legacyWdoFlat(input, 'wdo_inspection'),
     // One-time pest stamp (see legacyOneTimePestBuffer above): true = priced before the rule (2.2 multiple, plan age step).
@@ -1786,6 +1813,8 @@ function generateEstimate(input) {
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
+    // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
+    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     palmPricingV2: resolvePalmPricingV2(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
@@ -2729,7 +2758,8 @@ function generateEstimate(input) {
       'DUPLICATE_FIRE_ANT_SELECTION',
     );
   }
-  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
+  let fireAntVisitCarry = { driveAlreadyCarried: false, adminAlreadyCarried: false };
+  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'lawn_care')) {
     const faOpts = serviceOptions(services.fireAnt);
     const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
     const result = priceFireAntYardStandalone(property, {
@@ -2744,8 +2774,11 @@ function generateEstimate(input) {
       result.requiresManualReview = true;
       result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
       result.requiresCustomQuote = true;
+      result.carriesVisitDrive = false;
+      result.carriesJobAdmin = false;
       if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
     }
+    fireAntVisitCarry = fireAntCarriedCharges(input, result);
     lineItems.push(result);
   }
   if (services.tickControl && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
@@ -2805,7 +2838,9 @@ function generateEstimate(input) {
       isInternal: includeInternalPricing,
       // A quote priced before the specialty prices keeps the per-room cost curve it was sold with.
       legacySpecialty1126: legacySpecialty1126(input, 'bed_bug'),
+      legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input, 'bed_bug'),
     });
+    result.legacyBedBugSubcontractFloor = legacyBedBugSubcontractFloor(input, 'bed_bug');
     lineItems.push(includeInternalPricing ? result : stripBedBugInternalPricing(result));
   }
   // WDO stays commercial-manual: priceWDO brackets off resolvePestFootprint
@@ -2948,6 +2983,7 @@ function generateEstimate(input) {
     history: services.areaAddOnHistory,
     // A stored estimate replays the price knobs it was priced with (server-derived, estimate-area-addon-knob-replay).
     pricingKnobs: input.areaAddOnPricingKnobs,
+    ...fireAntVisitCarry,
   });
   areaAddOns.lines.forEach((line) => {
     line.manualReviewReasons.forEach(addManualReviewReason);
@@ -3659,8 +3695,9 @@ function generateEstimate(input) {
   // staff credits, so it is priced on what each component actually costs.
   applyRodentPackage(lineItems, { commercial: propertyIsCommercial });
   const recurringItems = lineItems.filter(i => i.annual);
-  const oneTimeItems = lineItems.filter(i => i.price && !i.annual && !i.total);
-  const specialtyItems = lineItems.filter(i => i.total && !i.annual);
+  const pricedNonRecurringItems = lineItems.filter(i => !i.annual && !isUnpricedQuoteOnlyLine(i));
+  const oneTimeItems = pricedNonRecurringItems.filter(i => i.price && !i.total);
+  const specialtyItems = pricedNonRecurringItems.filter(i => i.total);
 
   let recurringAnnualBefore = recurringItems.reduce((sum, i) => sum + (i.annualBeforeDiscount || 0), 0);
   let recurringAnnualAfterWG = recurringItems.reduce((sum, i) => sum + (i.annualAfterDiscount || i.annual || 0), 0);

@@ -114,6 +114,9 @@ export function Dialog({
         className={cn(
           'relative w-full bg-white rounded-md border-hairline border-zinc-200',
           'outline-none max-h-full flex flex-col',
+          // Keep direct-child <form> wrappers inside the flex column scroll chain
+          // so DialogBody scrolls and DialogFooter stays reachable on phones/laptops.
+          '[&>form]:flex [&>form]:flex-col [&>form]:min-h-0 [&>form]:max-h-full',
           sizeClass,
           mobileFullScreenClass,
           className

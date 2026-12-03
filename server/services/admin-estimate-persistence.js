@@ -958,6 +958,15 @@ function sumSignedAmounts(rows = [], fields = ['price']) {
   }, 0));
 }
 
+function isQuoteOnlyAuditRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  return row.quoteRequired === true || (row.service === 'top_dressing' && row.requiresCustomQuote === true);
+}
+
+function isStandaloneSpecRow(row) {
+  return Boolean(row && row.onProg !== true && row.includedOnProgram !== true && !isQuoteOnlyAuditRow(row));
+}
+
 function isApprovedDethatchingManagerRow(row = {}) {
   if (!row || typeof row !== 'object') return false;
   const service = String(row.service || row.key || '').toLowerCase();
@@ -995,13 +1004,14 @@ function deriveTotalsFromEstimateData(estimateData) {
     ...(Array.isArray(oneTime.items) ? oneTime.items : []),
     ...(Array.isArray(oneTime.specItems) ? oneTime.specItems : []),
   ];
+  const pricedOneTimeRows = oneTimeRows.filter((row) => !isQuoteOnlyAuditRow(row));
   const oneTimeMembershipFee = positiveMoney(oneTime.membershipFee) ?? 0;
   const oneTimeRowsTotal = roundMoney(
-    sumSignedAmounts(oneTimeRows, ['price', 'estimatedPrice', 'baseEstimatePrice']) +
+    sumSignedAmounts(pricedOneTimeRows, ['price', 'estimatedPrice', 'baseEstimatePrice']) +
     oneTimeMembershipFee
   );
   const topLevelSpecRows = Array.isArray(result.specItems)
-    ? result.specItems.filter((row) => row?.onProg !== true && row?.includedOnProgram !== true)
+    ? result.specItems.filter(isStandaloneSpecRow)
     : [];
   const topLevelSpecRowsTotal = sumSignedAmounts(
     topLevelSpecRows,
@@ -1617,6 +1627,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateData });
   stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData });
   stampMosquitoWaterFlatOnClientFallbackSave(estimateData, { storedEstimateData });
+  stampBedBugSubcontractFloorOnClientFallbackSave(estimateData, { storedEstimateData });
   // A rodent guarantee row is refused too: the browser cannot set its price (see the function).
   guardWholeHomeSizingOnClientFallbackSave(estimateData, { storedEstimateData });
   // Year-1 no-5% prepay stamp is server-owned on fallback saves too (never browser-forged).
@@ -2272,6 +2283,24 @@ function stampMosquitoWaterFlatOnClientFallbackSave(estimateData, { storedEstima
     };
     if (isPlainRecord(container.routingMetadata)) {
       const { legacyMosquitoWaterFlat: _flag, ...rest } = container.routingMetadata;
+      container.routingMetadata = rest;
+    }
+  }
+}
+
+function stampBedBugSubcontractFloorOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+  if (!isPlainRecord(estimateData)) return;
+  const replay = require('./estimate-floor-signal-replay');
+  const legacy = !!storedEstimateData
+    && replay.savedLegacyBedBugSubcontractFloorSignal(storedEstimateData).legacyBedBugSubcontractFloor === true;
+  const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
+  for (const container of containers.length ? containers : [estimateData]) {
+    container.pricingMetadata = {
+      ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}),
+      legacyBedBugSubcontractFloor: legacy,
+    };
+    if (isPlainRecord(container.routingMetadata)) {
+      const { legacyBedBugSubcontractFloor: _flag, ...rest } = container.routingMetadata;
       container.routingMetadata = rest;
     }
   }
@@ -4805,3 +4834,4 @@ module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFa
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;
 module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBaitPctExclusionOnClientFallbackSave;
+module.exports.deriveTotalsFromEstimateData = deriveTotalsFromEstimateData;
