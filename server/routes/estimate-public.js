@@ -2574,6 +2574,9 @@ function buildEstimateInvoiceModeDraft({
   // EstimateConverter.frozenMistingInstall, null when none): the invoice-mode draft bills it beside the first application as a
   // MARKED line (misting_installation) so every per-visit divider excludes it. Never on a one-time acceptance.
   mistingInstall = null,
+  // Frozen UF Lethal Bronzing lab test pass-through ({ amount, description } from
+  // EstimateConverter.frozenPalmLabTestFee, null when none): billed beside the first application on recurring invoice-mode drafts.
+  palmLabTest = null,
 } = {}) {
   if (treatAsOneTime) {
     const amount = roundInvoiceAmount(effectiveOneTimeTotal);
@@ -2688,13 +2691,22 @@ function buildEstimateInvoiceModeDraft({
     recurringLineItems.push(...require('../utils/mosquito-misting-system').mistingInstallInvoiceLines(mistingInstall));
   }
 
+  const labTestAmount = palmLabTest && Number(palmLabTest.amount) > 0 ? roundInvoiceAmount(palmLabTest.amount) : 0;
+  if (labTestAmount > 0) {
+    recurringLineItems.push(...require('../services/estimate-converter').palmLabTestInvoiceLines(palmLabTest));
+  }
+
   return {
     invoiceKind: 'recurring_first_visit',
     serviceLabel: svcType,
-    amount: Math.round((amount + setupAmount + installAmount) * 100) / 100,
+    amount: Math.round((amount + setupAmount + installAmount + labTestAmount) * 100) / 100,
     title: installAmount > 0
       ? `${svcType} — first ${visitNoun} + misting system installation`
-      : (setupAmount > 0 ? `${svcType} — first ${visitNoun} + bait station setup` : `${svcType} — first ${visitNoun}`),
+      : setupAmount > 0
+        ? `${svcType} — first ${visitNoun} + bait station setup`
+        : labTestAmount > 0
+          ? `${svcType} — first ${visitNoun} + UF lab test`
+          : `${svcType} — first ${visitNoun}`,
     lineItems: recurringLineItems,
     notes: `Auto-generated from accepted estimate #${estimate.id || 'unknown'} (invoice-mode recurring). Monthly equivalent: $${monthly.toFixed(2)}/mo.`,
   };
@@ -6352,7 +6364,8 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const mistingInstallDueToday = dueTodayOneTimeLines.mistingInstall || 0;
   const mistingInstallDueLabel = dueTodayOneTimeLines.mistingInstallDescription || 'Mosquito Misting System Installation';
   const palmLabTestDueToday = dueTodayOneTimeLines.palmLabTest || 0;
-  const standardSetupDue = Math.round((setupDueToday + rodentSetupDueToday + mistingInstallDueToday + palmLabTestDueToday) * 100) / 100;
+  const standardSetupDue = Math.round((setupDueToday + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const standardDueWithPalmLab = Math.round((standardSetupDue + palmLabTestDueToday) * 100) / 100;
   const standardBaseSetupLabel = setupDueToday > 0 && rodentSetupDueToday > 0
     ? 'WaveGuard + bait station setup'
     : (rodentSetupDueToday > 0 ? 'bait station setup' : 'WaveGuard setup');
@@ -6382,7 +6395,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     && !(standardInvoiceFirstApplicationAmount > 0)
     && monthlyTierVisitCountsResolvable(pricingFrequenciesForView);
   const standardInvoiceCopy = buildStandardPayPerApplicationInvoiceCopy({
-    setupAmount: standardSetupDue,
+    setupAmount: standardDueWithPalmLab,
     setupLabel: standardSetupLabel,
     firstApplicationAmount: standardInvoiceFirstApplicationAmount,
     fallbackNoPaymentCopy: pageCopy.noPaymentCopy,
@@ -6399,8 +6412,8 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   );
   const standardInvoiceTotal = Math.max(0, Math.round((standardInvoiceSubtotal - standardFirstVisitDiscountApplied) * 100) / 100);
   const standardFvdAttr = ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : '';
-  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</span>`;
-  const standardSetupNetLabel = standardFirstVisitDiscountApplied > 0 ? fmtMoney(standardInvoiceTotal) : fmtMoney(standardSetupDue);
+  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardDueWithPalmLab || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</span>`;
+  const standardSetupNetLabel = standardFirstVisitDiscountApplied > 0 ? fmtMoney(standardInvoiceTotal) : fmtMoney(standardDueWithPalmLab);
   const standardInvoiceBillingSmallHtml = standardInvoiceCopy.hasSetup && standardInvoiceCopy.hasFirstApplication
     ? (payAfterFirstVisitCopy
       ? `No payment is charged on this page. The setup plus first application, totaling ${standardInvoiceDynamicTotalHtml}, is billed at your first visit.`
@@ -13739,6 +13752,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           mistingInstall: treatAsOneTime
             ? null
             : require('../services/estimate-converter').frozenMistingInstall(acceptedEstDataForPricing),
+          palmLabTest: treatAsOneTime
+            ? null
+            : require('../services/estimate-converter').frozenPalmLabTestFee(acceptedEstDataForPricing),
         });
         // Acceptance deposit credits this first invoice through create()'s
         // depositCredit param — create() caps the request against its own
@@ -14316,6 +14332,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // selection schedules no misting plan, so the recurring conversion path is the only one that owes it.
           const acceptedMistingInstall = treatAsOneTime ? null : EstimateConverter.frozenMistingInstall(conversionEstData);
           const acceptedMistingInstallAmount = acceptedMistingInstall ? acceptedMistingInstall.amount : 0;
+          const acceptedPalmLabTest = treatAsOneTime ? null : EstimateConverter.frozenPalmLabTestFee(conversionEstData);
+          const acceptedPalmLabTestAmount = acceptedPalmLabTest ? acceptedPalmLabTest.amount : 0;
           // Pay after the first visit — monthly-tier (setup-only) shape. On the
           // card rail with GATE_PAF_SETUP_FEE live, a pure WaveGuard setup fee
           // (no first-application line, no rodent bait-station setup) is not
@@ -14333,6 +14351,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           const deferShapeEligible = !!(shouldCreateStandardDraftInvoice && setupFeeApplies && !includesFirstApplicationLine
             && !(acceptedRodentSetupAmount > 0)
             && !(acceptedMistingInstallAmount > 0)
+            && !(acceptedPalmLabTestAmount > 0)
             && require('../config/feature-gates').pafSetupFeeLive()
             && RecurringCards.payAfterFirstVisitSetupFeeRail(recurringCardPolicy)
             // The SAME eligibility predicate the preview (/data flag, legacy
@@ -14471,7 +14490,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           if (deferSetupFeeStamp) {
             setupFeeDeferredToFirstVisit = true;
             logger.info(`[estimate-accept] setup fee $${deferSetupFeeStamp.amount.toFixed(2)} for estimate ${estimate.id} stamped on series ${deferSetupFeeStamp.parentId} — billed with the first performed visit, no accept-time invoice`);
-          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0)) {
+          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0 || acceptedPalmLabTestAmount > 0)) {
             const InvoiceService = require('../services/invoice');
             const lineItems = [];
             // Frozen-disclosure resolver — bill (and narrate) exactly what
@@ -14501,6 +14520,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             }
             if (acceptedMistingInstallAmount > 0) {
               lineItems.push(...require('../utils/mosquito-misting-system').mistingInstallInvoiceLines(acceptedMistingInstall));
+            }
+            if (acceptedPalmLabTestAmount > 0) {
+              lineItems.push(...EstimateConverter.palmLabTestInvoiceLines(acceptedPalmLabTest));
             }
             if (includesFirstApplicationLine) {
               // With a resolvable manual discount, the line grosses up by the
@@ -14545,10 +14567,12 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 lines: applicationLines,
               }, trx));
             }
-            const anySetupLine = setupFeeApplies || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0;
+            const anySetupLine = setupFeeApplies || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0 || acceptedPalmLabTestAmount > 0;
             const setupTitleWord = acceptedMistingInstallAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0)
               ? 'Mosquito Misting System Installation'
-              : (setupFeeApplies ? 'WaveGuard Membership Setup' : 'Bait Station Setup');
+              : acceptedPalmLabTestAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0) && !(acceptedMistingInstallAmount > 0)
+                ? (acceptedPalmLabTest?.description || 'UF Lethal Bronzing Lab Test')
+                : (setupFeeApplies ? 'WaveGuard Membership Setup' : 'Bait Station Setup');
             const invoiceTitle = anySetupLine && includesFirstApplicationLine
               ? `${setupTitleWord} + First Application`
               : (anySetupLine ? setupTitleWord : 'First Service Application');
@@ -14556,6 +14580,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               setupFeeApplies ? `$${acceptSetupFeeAmount.toFixed(2)} setup fee` : null,
               acceptedRodentSetupAmount > 0 ? `$${acceptedRodentSetupAmount.toFixed(2)} bait-station setup` : null,
               acceptedMistingInstallAmount > 0 ? `$${acceptedMistingInstallAmount.toFixed(2)} system installation` : null,
+              acceptedPalmLabTestAmount > 0 ? `$${acceptedPalmLabTestAmount.toFixed(2)} UF lab test` : null,
             ].filter(Boolean);
             const invoiceNotes = anySetupLine && includesFirstApplicationLine
               ? `Auto-generated from accepted estimate #${estimate.id}. Customer selected pay per application — ${setupNotesParts.join(' plus ')} plus first application.`
@@ -32516,7 +32541,7 @@ function whatYouPayFirstBillIsPlain({ estimate, estData, pricingBundle, frequenc
   if (rowAmounts.some((entry) => centsOfWyp(entry.amount) !== centsOfWyp(entry.baseAmount))) return false;
   if (services.length > 1 && planCreditFirstVisitSlice(frequency, { preferences: prefs, services })) return false;
   const EstimateConverter = require('../services/estimate-converter');
-  if (EstimateConverter.frozenRodentBaitSetupAmount(estData) > 0 || EstimateConverter.frozenMistingInstall(estData)) return false;
+  if (EstimateConverter.frozenRodentBaitSetupAmount(estData) > 0 || EstimateConverter.frozenMistingInstall(estData) || EstimateConverter.frozenPalmLabTestFee(estData)) return false;
   const fees = Array.isArray(pricingBundle?.firstVisitFees) ? pricingBundle.firstVisitFees : [];
   if (fees.some((fee) => fee?.service !== 'waveguard_setup' && Number(fee?.amount) > 0)) return false;
   // Only the setup row (read through the setup fee path) and, with a one-time option, the ALTERNATE one-time

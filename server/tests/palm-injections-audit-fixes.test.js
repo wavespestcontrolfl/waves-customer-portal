@@ -945,11 +945,39 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
           palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 2, labTestMode: 'none' },
         },
       });
-      expect(converter.frozenPrepayOneTimeLines({ result: mapV1ToLegacyShape(noLabEst) })).toMatchObject({
-        palmLabTest: 0,
-        total: 0,
-      });
+      const noLabLines = converter.frozenPrepayOneTimeLines({ result: mapV1ToLegacyShape(noLabEst) });
+      expect(noLabLines.palmLabTest).toBeUndefined();
+      expect(noLabLines.total).toBe(0);
       expect(converter.palmLabTestInvoiceLines(converter.frozenPalmLabTestFee({ result: mapV1ToLegacyShape(noLabEst) }))).toEqual([]);
+
+      // Public acceptance invoice-mode builder & standard acceptance path carry frozenPalmLabTestFee.
+      const estimatePublic = require('../routes/estimate-public');
+      const buildDraft = estimatePublic._internals?.buildInvoiceModeEstimateDraft;
+      if (typeof buildDraft === 'function') {
+        const draft = buildDraft({
+          estimate: { id: 'est-lb-1', monthly_total: 125 },
+          estData: savedIndiv,
+          treatAsOneTime: false,
+          recurringSvcList: [{ name: 'Palm Injection', service: 'palm_injection' }],
+          recurringFirstVisitAmount: 375,
+          palmLabTest: converter.frozenPalmLabTestFee(savedIndiv),
+        });
+        expect(draft.amount).toBe(555);
+        expect(draft.lineItems).toEqual(expect.arrayContaining([
+          expect.objectContaining({ kind: 'palm_lethal_bronzing_lab_test', unit_price: 180 }),
+        ]));
+      }
+      const pubSrc = require('fs').readFileSync(require('path').join(__dirname, '../routes/estimate-public.js'), 'utf8');
+      expect(pubSrc).toContain('acceptedPalmLabTest = treatAsOneTime ? null : EstimateConverter.frozenPalmLabTestFee(conversionEstData)');
+      expect(pubSrc).toContain('EstimateConverter.palmLabTestInvoiceLines(acceptedPalmLabTest)');
+      expect(pubSrc).toContain('|| acceptedPalmLabTestAmount > 0');
+      expect(pubSrc).toContain('frozenPalmLabTestFee(acceptedEstDataForPricing)');
+
+      // Manual prepay acceptance exempts the invoiced UF lab test row instead of blocking it as uninvoiced.
+      const manualAccept = require('../services/estimate-manual-acceptance');
+      if (typeof manualAccept._internals?.manualPrepayBlockingOneTimeCharge === 'function') {
+        expect(manualAccept._internals.manualPrepayBlockingOneTimeCharge({ estimate_data: savedIndiv })).toBe(false);
+      }
     });
   });
 

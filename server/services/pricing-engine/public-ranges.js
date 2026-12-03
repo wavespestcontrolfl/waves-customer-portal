@@ -803,12 +803,14 @@ function lastComputeUnstable() {
 }
 
 function gateSignature() {
-  const gates = require('../../config/feature-gates');
+  const fg = require('../../config/feature-gates');
   return [
     getLastSyncAt(),
     ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''),
-    String(gates.lawnV13Live?.() === true),
-    String(gates.palmPricingV2Live?.() === true),
+    String(fg.lawnV13Live?.() === true),
+    String(fg.pestLargeHomeBracketsLive?.() === true),
+    String(fg.oneTimePestMemberPerkUnclampLive?.() === true),
+    String(fg.palmPricingV2Live?.() === true),
   ].join('|');
 }
 

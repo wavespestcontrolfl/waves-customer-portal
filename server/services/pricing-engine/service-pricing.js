@@ -49,6 +49,63 @@ function roundRatio(value) {
   return Math.round((Number(value) || 0) * 1000) / 1000;
 }
 
+function effectivePestFootprintBrackets(brackets, useLargeHomeBrackets) {
+  if (useLargeHomeBrackets !== true) return brackets;
+  const overrides = PEST.largeHomeFootprintOverrides || {};
+  return (brackets || []).map((b) => {
+    if (!b || !Object.prototype.hasOwnProperty.call(overrides, b.sqft)) return b;
+    return { ...b, adj: Math.max(Number(b.adj) || 0, Number(overrides[b.sqft]) || 0) };
+  });
+}
+
+function resolvePestGateOption(optionValue, readerName) {
+  return typeof optionValue === 'boolean'
+    ? optionValue
+    : Boolean(require('../../config/feature-gates')[readerName]?.());
+}
+
+function pestMaxFootprintMeta(footprint) {
+  const limit = Number(PEST.maxResidentialFootprintSqFt) || 20000;
+  if (!(footprint > limit)) return { overLimit: false, reasons: [], warnings: [] };
+  return {
+    overLimit: true,
+    reasons: ['residential_pest_footprint_over_20000'],
+    warnings: ['Residential building footprint exceeds 20,000 sq ft — confirm footprint and review quote manually.'],
+  };
+}
+
+function applyOneTimeMemberPerkClamp({ price, recurringVisitOneCost, isRecurringCustomer, isExistingRecurringMember, memberPerkUnclamped }) {
+  const existingMember = typeof isExistingRecurringMember === 'boolean'
+    ? isExistingRecurringMember
+    : isRecurringCustomer === true;
+  const skipClampForMemberPerk = existingMember && memberPerkUnclamped === true;
+  const clamped = !skipClampForMemberPerk && price <= recurringVisitOneCost;
+  return { price: clamped ? recurringVisitOneCost + 1 : price, recurringIncentiveClampApplied: clamped };
+}
+
+function pestConfidenceAndReviewMeta(footprintResolution, productionDiagnostics, maxFootprintGuard) {
+  const diagnosticsReasons = productionDiagnostics?.manualReviewReasons || productionDiagnostics?.reviewReasons || [];
+  const mappedDiagnosticsReasons = diagnosticsReasons.map(mapPestProductionReason);
+  const lowConfidenceReasons = uniqueList([
+    ...(productionDiagnostics?.lowConfidenceReasons || []),
+    ...maxFootprintGuard.reasons,
+  ]);
+  const forceLow = footprintResolution.requiresManualReview || maxFootprintGuard.overLimit;
+  const pricingConfidence = forceLow
+    ? lowerConfidence('low', productionDiagnostics?.pricingConfidence || 'high')
+    : (productionDiagnostics?.pricingConfidence || 'high');
+  const requiresManualReview = !!(
+    forceLow || productionDiagnostics?.manualReview || pricingConfidence === 'medium' || pricingConfidence === 'low'
+  );
+  const manualReviewReasons = combineManualReviewMetadata(
+    footprintResolution.manualReviewReasons,
+    maxFootprintGuard.reasons,
+    diagnosticsReasons,
+    mappedDiagnosticsReasons,
+  );
+  return { lowConfidenceReasons, pricingConfidence, requiresManualReview, manualReviewReasons };
+}
+
 // Pest footprint step. The footprint table is live as on main (Settings edits move its prices). Above 5,500 sq ft a NEW quote adds a
 // premium on top of the table price (owner 2026-11-26): +$8 per visit at quarterly for each 1,000 sq ft above the start point,
 // pro-rated to the square foot, no cap. The start point and the rate are CODE constants (PEST.aboveTableStartSqFt,
@@ -1573,6 +1630,8 @@ function pricePestControl(property, options = {}) {
   const attachedGarageAdj = hasAttachedGarageForPest({ ...property, features: normalizedFeatures })
     ? (PEST.additionalAdjustments.attachedGarage || 0)
     : 0;
+  const useLargeHomeBrackets = resolvePestGateOption(options.pestLargeHomeBrackets, 'pestLargeHomeBracketsLive');
+  const maxFootprintGuard = pestMaxFootprintMeta(footprint);
   const warningList = uniqueList([
     ...footprintResolution.warnings,
     ...frequencyMeta.frequencyWarnings,
@@ -1582,10 +1641,11 @@ function pricePestControl(property, options = {}) {
     ...featureWarnings,
     ...pestAgeMeta.pestAgeAdjWarnings,
     ...poolCageMeta.warnings,
+    ...maxFootprintGuard.warnings,
   ]);
   const footprintAdj = pestFootprintAdjustment(
     footprint,
-    PEST.footprintBrackets.map(b => [b.sqft, b.adj]),
+    effectivePestFootprintBrackets(PEST.footprintBrackets, useLargeHomeBrackets).map(b => [b.sqft, b.adj]),
     options.legacyPestAboveTable === true
   );
 
@@ -1675,23 +1735,12 @@ function pricePestControl(property, options = {}) {
     features: normalizedFeatures,
   };
   const productionDiagnostics = calculatePestProductionDiagnostics(diagnosticsProperty);
-  const diagnosticsReasons = productionDiagnostics?.manualReviewReasons || productionDiagnostics?.reviewReasons || [];
-  const mappedDiagnosticsReasons = diagnosticsReasons.map(mapPestProductionReason);
-  const lowConfidenceReasons = productionDiagnostics?.lowConfidenceReasons || [];
-  const pricingConfidence = footprintResolution.requiresManualReview
-    ? lowerConfidence('low', productionDiagnostics?.pricingConfidence || 'high')
-    : (productionDiagnostics?.pricingConfidence || 'high');
-  const requiresManualReview = !!(
-    footprintResolution.requiresManualReview ||
-    productionDiagnostics?.manualReview ||
-    pricingConfidence === 'medium' ||
-    pricingConfidence === 'low'
-  );
-  const manualReviewReasons = combineManualReviewMetadata(
-    footprintResolution.manualReviewReasons,
-    diagnosticsReasons,
-    mappedDiagnosticsReasons
-  );
+  const {
+    lowConfidenceReasons,
+    pricingConfidence,
+    requiresManualReview,
+    manualReviewReasons,
+  } = pestConfidenceAndReviewMeta(footprintResolution, productionDiagnostics, maxFootprintGuard);
   const diagnosticEstimatedMinutes = productionDiagnostics?.estimatedMinutes;
   const diagnosticOnSiteLaborCost = Number.isFinite(Number(diagnosticEstimatedMinutes))
     ? GLOBAL.LABOR_RATE * Number(diagnosticEstimatedMinutes) / 60
@@ -1753,6 +1802,7 @@ function pricePestControl(property, options = {}) {
     diagnosticMargin,
     diagnosticMarginFloorOk: diagnosticMargin === null ? null : diagnosticMargin >= GLOBAL.MARGIN_FLOOR,
     diagnosticPricingMode: 'shadow_only',
+    pestLargeHomeBrackets: useLargeHomeBrackets,
   };
 }
 
@@ -6801,6 +6851,8 @@ function priceOneTimePest(property, options = {}) {
   } = options;
   // A quote saved before the new rule (legacyOneTimePestBuffer stamp) runs the existing multiplier path below unchanged.
   const legacy = options.legacyOneTimePestBuffer === true;
+  const useLargeHomeBrackets = resolvePestGateOption(options.pestLargeHomeBrackets, 'pestLargeHomeBracketsLive');
+  const memberPerkUnclamped = resolvePestGateOption(options.oneTimePestMemberPerkUnclamped, 'oneTimePestMemberPerkUnclampLive');
 
   const roachMeta = normalizeRoachType(requestedRoachTypeInput);
   const footprintResolution = resolvePestFootprint(property);
@@ -6829,6 +6881,7 @@ function priceOneTimePest(property, options = {}) {
       legacyOneTimePestBuffer: legacy,
       // A quote saved before the above-table rule keeps the flat footprint step for its own baseline too.
       legacyPestAboveTable: options.legacyPestAboveTable === true,
+      pestLargeHomeBrackets: useLargeHomeBrackets,
     });
     base = baselinePest.basePrice;
     baseSource = 'computed_quarterly_baseline';
@@ -6869,8 +6922,17 @@ function priceOneTimePest(property, options = {}) {
   // customers on small homes with no urgency surcharge; for everyone else the
   // multiple already clears it (guaranteed by the db-bridge invariant).
   const recurringVisitOneCost = Math.round((base + (PEST.initialFee || 0)) * 100) / 100;
-  const recurringIncentiveClampApplied = price <= recurringVisitOneCost;
-  if (recurringIncentiveClampApplied) price = recurringVisitOneCost + 1;
+  // Existing WaveGuard recurring members do not pay the $99 setup fee, so when GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP
+  // is on they receive their full 15% perk down to the $199 one-time floor instead of being clamped at Visit 1 + $1.
+  const clamped = applyOneTimeMemberPerkClamp({
+    price,
+    recurringVisitOneCost,
+    isRecurringCustomer,
+    isExistingRecurringMember: options.isExistingRecurringMember,
+    memberPerkUnclamped,
+  });
+  price = clamped.price;
+  const recurringIncentiveClampApplied = clamped.recurringIncentiveClampApplied;
 
   return {
     service: 'one_time_pest',
@@ -6884,6 +6946,8 @@ function priceOneTimePest(property, options = {}) {
     ...(newRule ? { firstVisitBufferPct: newRule.bufferPct, firstVisitBufferPrice: newRule.bufferPrice } : {}),
     recurringVisitOneCost,
     recurringIncentiveClampApplied,
+    oneTimePestMemberPerkUnclamped: memberPerkUnclamped,
+    pestLargeHomeBrackets: useLargeHomeBrackets,
     baseSource,
     baselinePestBasePrice: baselinePest?.basePrice ?? null,
     selectedFloor: otFloor,

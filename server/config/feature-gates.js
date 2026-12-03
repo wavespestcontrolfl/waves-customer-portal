@@ -41,6 +41,9 @@
  *   GATE_CALL_GIVEN_VISIT_TEXTS=true (EVERY VISIT since owner 2026-11-24 PM "auto add them" and 2026-11-26 "simpler": the named person also goes on the customer's own list, customer_reminder_contacts, and gets these three texts for every visit of that customer, unless the caller said "just this visit"; the staff and portal list with its own stop ships before this flips. Earlier: owner 2026-11-24 "yes, visit only", narrowing the 2026-10-29 caller-given-contact ruling: when a caller books a visit on a call and gives another person's number to be texted ("my husband Bob will be home, text him too"), that person gets three texts for that ONE visit only: its booking confirmation, its reminders and its en-route text, as plain informational copy with no management link; the en-route text carries a map-only tracker link of the person's own, never the account holder's tracker link (owner 2026-11-24 "yes he gets it") (the caller must have agreed to appointment texts for that person; their own text choices, STOP and any decline are honored and the send window applies). Nothing else: no portal login, no review ask, no email, no text about another visit, no account-level consent. The number is kept on its own row tied to the visit (visit_text_recipients), never on the customer. Anything beyond those three texts still goes through the Reply-YES flow, unchanged. Named risk: a text to a person who is not the account holder. Kill = unset, instant off: the three senders read callGivenVisitTextsLive() at call time. Off = today's behavior, no extra read.)
  *   GATE_SETUP_FEE_BILL_BUTTON=true (owner 2026-11-24 "do whateverr you rec", after a Mark Won first visit on 11-23 completed with NO invoice and only the "Completed first visit needs manual billing" bell: that bell gets a "Bill and send" button. One tap, then a confirm: it creates one invoice for the visit and the setup fee through the Intelligence Bar's create step and texts it through the bar's send step. Only the plain case: one visit, nothing on it billed, the fee not settled anywhere; anything else says to use the Invoices page. Off = the bell has no button, as before. Kill: unset.)
  *   GATE_INVOICE_ESTIMATE_DISCOUNT_LINES=true (owner 2026-11-22, "yes, it should": a visit booked from an accepted estimate is invoiced at its full price with the WaveGuard tier discount and the estimate's own discount (for example Military Discount) as their own lines, instead of one line at the already-discounted price, so the invoice, pay page, receipt and PDF show the savings. The first bill written when an estimate is accepted lists them the same way, from the same numbers for each first-day visit. Only while the visit still costs exactly the estimate's price for each application and has no price, discount, add-on or prepayment of its own, and only when the estimate names every dollar of the saving; otherwise the invoice keeps one line. The total never changes. It has a gate because it changes what invoices list. Read at call time via invoiceEstimateDiscountLinesLive(), strict 'true', dark by default. Off = visit invoices and first bills are built exactly as before; invoices already written keep their lines. Kill = unset.)
+ *   GATE_PRESLAB_LARGE_RULES=true (see reader preSlabLargeRulesLive below)
+ *   GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP=true (owner 2026-12-02 "all rec": exempts existing WaveGuard recurring members from the $99-inclusive Visit-1 clamp on one-time pest while keeping the $199 floor; dark by default; read via oneTimePestMemberPerkUnclampLive())
+ *   GATE_PEST_LARGE_HOME_BRACKETS=true (owner 2026-12-02 "all rec": raises 3,000/4,000/5,500 sq ft general pest footprint brackets on new quotes from +6/+10/+16 to +12/+20/+32 [$124/$132/$144 quarterly at $112 base]; dark by default; read via pestLargeHomeBracketsLive())
  *   GATE_EXCLUSION_ROOF_STYLE_PRICING=true (owner 2026-11-19, choice 2A: the technician confirms the roof style on site with one tap in the rodent exclusion estimate (Shingle, Flat tile, Barrel tile, Metal, Other) and the quote uses only his answer; the county roof words and the photo read show beside the control as a suggestion and never set a price. Any tile roof (Flat tile or Barrel tile) multiplies the roof/high wire-mesh points by 1.25 (never bird boxes, mesh or ground points). Barrel tile also adds a "Barrel tile eave closure" line at $12 per foot of eave the technician measures, $395 minimum for that line; zero feet adds no line. Nothing tapped = today's price. It changes prices, so the owner flips it. Read at call time via exclusionRoofStylePricingLive(), strict 'true', dark by default. Off = every estimate without a roof-style pick prices and reads exactly as before, the admin estimate tool hides the control, and a NEW request that still carries a roof-style pick is refused (the estimate engine, fail closed); an estimate already quoted with a roof style keeps its multiplier and per-foot rate. Kill = unset.)
  *   GATE_ROOF_ENTRY_READ=true (owner 2026-11-19: staff-only roof read. From a free county aerial photo of the home, one vision model call flags the likely rodent entry-point types on the roof (returns, vent stacks, vents, chimney, utility lines, eaves, trees touching) so the technician knows where to look and the estimate is not short. It has a gate because every read is a paid vision call; a read of the same property is reused for 90 days. Off, POST /api/admin/roof-entry-read and PATCH /api/admin/roof-entry-read/:id/tech-count answer 404 {enabled:false} from the router, after the portal's global API middleware (rate limit, body parsing), with no route-level database read, staff login, image fetch or model call. Nothing reaches a customer. Strict `=== 'true'`, read at call time via roofEntryReadLive(); dark by default. Kill: unset)
  *   GATE_EXCLUSION_WHOLE_HOME=true (owner 2026-11-19: the rodent exclusion estimate offers a "Whole home" seal beside the usual spot seal. A whole-home seal replaces the $195 / $295 job floor with the home-size minimum from Settings (today $395 up to 1,500 sq ft, $595 up to 2,500, $895 up to 4,000, $1,295 above) and includes a 1-year re-entry guarantee in the price; renewing it costs the usual guarantee tier price ($199 / $249 / $299). The customer estimate then states the included guarantee. It changes prices, so the owner flips it. Read at call time via exclusionWholeHomeLive(), strict 'true', dark by default. Off = every estimate without a whole-home pick prices and reads exactly as before, the admin estimate tool hides the seal scope choice, and a NEW request that still asks for a whole-home seal is refused (the estimate engine, fail closed); an estimate already quoted as whole-home keeps its terms. Kill = unset.)
@@ -528,6 +531,8 @@ const gates = {
   cageTwoSizes: process.env.GATE_CAGE_TWO_SIZES === 'true',
   // GATE_PEST_PRICE_PHOTO_FACTS: read at CALL time via pestPricePhotoFactsLive(); this entry is for logGateStatus.
   pestPricePhotoFacts: process.env.GATE_PEST_PRICE_PHOTO_FACTS === 'true',
+  oneTimePestMemberPerkUnclamp: process.env.GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP === 'true',
+  pestLargeHomeBrackets: process.env.GATE_PEST_LARGE_HOME_BRACKETS === 'true',
   mosquitoMisting: gateEnvValue('GATE_MOSQUITO_MISTING'),
   // Registered for startup logging; the completion writer reads it at call time (strict 'true').
   lawnActualsLedger: process.env.GATE_LAWN_ACTUALS_LEDGER === 'true',
@@ -9082,12 +9087,30 @@ function preSlabLargeRulesLive() {
 }
 module.exports.preSlabLargeRulesLive = preSlabLargeRulesLive;
 
+// GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP read at CALL time (owner 2026-12-02 "all rec"): strict 'true', dark by default.
+// Exempts existing WaveGuard recurring members from the $99-inclusive Visit-1 clamp on one-time pest while keeping the $199 floor;
+// saved quotes keep their quote-time rule via oneTimePestMemberPerkUnclampedReplay. Off = legacy Visit-1 clamp. Kill = unset.
+function oneTimePestMemberPerkUnclampLive() {
+  return process.env.GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP === 'true';
+}
+module.exports.oneTimePestMemberPerkUnclampLive = oneTimePestMemberPerkUnclampLive;
+
+// GATE_PEST_LARGE_HOME_BRACKETS read at CALL time (owner 2026-12-02 "all rec"): strict 'true', dark by default.
+// Raises 3,000 / 4,000 / 5,500 sq ft new general pest footprint brackets from +6/+10/+16 to +12/+20/+32 ($124/$132/$144 quarterly at $112 base);
+// >5,500 +$8/1,000 sq ft continues from that anchor, and saved quotes replay on quote-time brackets via pestLargeHomeBracketsReplay. Off = legacy +6/+10/+16. Kill = unset.
+function pestLargeHomeBracketsLive() {
+  return process.env.GATE_PEST_LARGE_HOME_BRACKETS === 'true';
+}
+module.exports.pestLargeHomeBracketsLive = pestLargeHomeBracketsLive;
+
 // Shared estimator/config flag bundle for the lawn_pricing_v2 startup config row and /calculate-estimate response.
 function lawnV2FeatureFlags() {
   return {
     ...(cageTwoSizesLive() === true ? { poolCageTwoSizes: true } : {}),
     ...(boraCareAtticV2Live() === true ? { boraCareAtticV2: true } : {}),
     ...(preSlabLargeRulesLive() === true ? { preSlabLargeRules: true } : {}),
+    ...(oneTimePestMemberPerkUnclampLive() === true ? { oneTimePestMemberPerkUnclamped: true } : {}),
+    ...(pestLargeHomeBracketsLive() === true ? { pestLargeHomeBrackets: true } : {}),
     ...(estimatorNewServicesV1Live() === true ? { estimatorNewServicesV1: true } : {}),
     ...(palmPricingV2Live() === true ? { palmPricingV2: true } : {}),
   };

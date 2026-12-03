@@ -2423,8 +2423,7 @@ function frozenPrepayOneTimeLines(estimateData = {}) {
     rodentSetup,
     mistingInstall,
     mistingInstallDescription: install ? install.description : null,
-    palmLabTest,
-    palmLabTestDescription: labTest ? labTest.description : null,
+    ...(labTest ? { palmLabTest, palmLabTestDescription: labTest.description } : {}),
     total: roundMoney(rodentSetup + mistingInstall + palmLabTest),
   };
 }
@@ -8832,8 +8831,8 @@ const EstimateConverter = {
                 quantity: 1,
                 unit_price: annualPlanSetupFeeAmount,
               }] : []),
-              ...mistingInstallInvoiceLines(mistingInstall),
-              ...palmLabTestInvoiceLines(palmLabTest)],
+              ...palmLabTestInvoiceLines(palmLabTest),
+              ...mistingInstallInvoiceLines(mistingInstall)],
             };
             const prepayFvdLine = pendingPrepayFvd
               ? FirstVisitDiscount.firstVisitDiscountLine(

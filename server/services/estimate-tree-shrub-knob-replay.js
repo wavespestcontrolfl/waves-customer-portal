@@ -908,6 +908,107 @@ function applySavedPalmRevisionSignals(v1Input, services, storedEstimateData) {
   }
 }
 
+function storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint) {
+  const storedProp = { ...storedInputs, ...(storedInputs.property || {}) };
+  const resolved = resolvePestFootprint(storedProp);
+  if (!resolved.wasDefaulted && Number(resolved.footprint) > 0) return resolved.footprint;
+  const storedRow = storedResultOf(storedEstimateData).results?.pest
+    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control' || r?.service === 'one_time_pest');
+  const rowFp = Number(storedRow?.footprintUsed);
+  return Number.isFinite(rowFp) && rowFp > 0 ? rowFp : null;
+}
+
+const APPS_TO_PEST_FREQ = Object.freeze({ 12: 'monthly', 6: 'bimonthly', 4: 'quarterly' });
+
+function storedPestFrequencyForRevision(storedInputs, storedEstimateData, storedPest) {
+  const opts = storedEstimateData?.engineRequest?.options || {};
+  const rawLine = storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control');
+  const candidates = [
+    storedInputs.services?.pest?.frequency,
+    opts.pestTier,
+    opts.pestFrequency,
+    storedPest?.frequency,
+    rawLine?.frequency,
+    storedPest?.label,
+  ];
+  const direct = candidates.find(Boolean);
+  return direct || APPS_TO_PEST_FREQ[Number(storedPest?.apps)] || null;
+}
+
+function pestLineUnchanged(pestInput, storedInputs, storedEstimateData, normalizePestFrequency) {
+  if (!pestInput) return false;
+  const storedPest = storedResultOf(storedEstimateData).results?.pest;
+  if (!storedInputs.services?.pest && !storedPest && !storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'pest_control')) return false;
+  const priorFreq = storedPestFrequencyForRevision(storedInputs, storedEstimateData, storedPest);
+  if (!priorFreq) return false;
+  return normalizePestFrequency(priorFreq).frequency === normalizePestFrequency(pestInput.frequency).frequency;
+}
+
+function normalizedOneTimePestOptions(raw = {}) {
+  const obj = raw && typeof raw === 'object' ? raw : {};
+  const rawUrg = String(obj.urgency || 'NONE').trim().toUpperCase();
+  return {
+    urgency: rawUrg === 'ROUTINE' ? 'NONE' : rawUrg,
+    afterHours: Boolean(obj.afterHours),
+    roachType: String(obj.roachType || 'none').trim().toLowerCase(),
+  };
+}
+
+function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData, replay) {
+  if (!oneTimeInput) return false;
+  const hadOneTime = Boolean(storedInputs.services?.oneTimePest)
+    || replay.storedRequestsOneTimePest(storedEstimateData)
+    || replay.storedPestServices(storedEstimateData).has('one_time_pest')
+    || storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'one_time_pest');
+  if (!hadOneTime) return false;
+  const reqOpts = storedEstimateData?.engineRequest?.options;
+  const priorRaw = storedInputs.services?.oneTimePest
+    || (reqOpts && typeof reqOpts === 'object'
+      ? { urgency: reqOpts.urgency, afterHours: reqOpts.afterHours }
+      : null)
+    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'one_time_pest')
+    || {};
+  const prior = normalizedOneTimePestOptions(priorRaw);
+  const next = normalizedOneTimePestOptions(oneTimeInput);
+  return prior.urgency === next.urgency
+    && prior.afterHours === next.afterHours
+    && prior.roachType === next.roachType;
+}
+
+function storedPestInputsForRevision(storedEstimateData, rawEngineInputs) {
+  const candidates = [
+    rawEngineInputs(storedEstimateData),
+    storedEstimateData?.engineInput,
+    storedEstimateData?.engineRequest?.inputs,
+  ];
+  return candidates.find((c) => c && typeof c === 'object') || {};
+}
+
+function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
+  if (!services || typeof services !== 'object') return;
+  const { resolvePestFootprint, normalizePestFrequency } = require('./pricing-engine/service-pricing');
+  const replay = require('./estimate-floor-signal-replay');
+  const storedInputs = storedPestInputsForRevision(storedEstimateData, replay.rawEngineInputs);
+  const priorFootprint = storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint);
+  const nextProp = { ...v1Input, ...(v1Input.property || {}) };
+  if (priorFootprint == null || resolvePestFootprint(nextProp).footprint !== priorFootprint) return;
+
+  const pestUnchanged = pestLineUnchanged(firstDefinedProp(services, ['pest']), storedInputs, storedEstimateData, normalizePestFrequency);
+  const oneTimeUnchanged = oneTimePestLineUnchanged(firstDefinedProp(services, ['oneTimePest', 'one_time_pest']), storedInputs, storedEstimateData, replay);
+  const priorPlanLarge = replay.pestPlanLargeHomeBracketsSignal(storedEstimateData);
+  const priorOneTimeLarge = replay.oneTimePestLargeHomeBracketsSignal(storedEstimateData);
+  if (pestUnchanged && typeof priorPlanLarge === 'boolean' && typeof v1Input.pestPlanLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.pestPlanLargeHomeBracketsReplay = priorPlanLarge;
+  }
+  if (oneTimeUnchanged && typeof priorOneTimeLarge === 'boolean' && typeof v1Input.oneTimePestLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.oneTimePestLargeHomeBracketsReplay = priorOneTimeLarge;
+  }
+  const priorPerk = replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData);
+  if (oneTimeUnchanged && typeof priorPerk === 'boolean' && typeof v1Input.oneTimePestMemberPerkUnclampedReplay !== 'boolean') {
+    v1Input.oneTimePestMemberPerkUnclampedReplay = priorPerk;
+  }
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, termite trenching, and saved palm rules
 // from the trusted stored estimate on both revision preview and save.
@@ -944,6 +1045,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
   applySavedPalmRevisionSignals(v1Input, services, storedEstimateData);
+  applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData);
   return v1Input;
 }
 
