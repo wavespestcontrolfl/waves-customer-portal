@@ -28,7 +28,7 @@ import React, {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
-import { matchesRecordQuery } from "@search-query";
+import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import {
@@ -2126,16 +2126,19 @@ function useEstimateDeepLinkHighlight({ targetId, token, rows }) {
 const ESTIMATE_TABLE_PAGE_SIZES = [25, 50, 100, 500];
 
 function estimateMatchesTableSearch(estimate, query) {
-  return matchesRecordQuery(
-    [
-      estimate.customerName,
-      estimate.address,
-      estimate.customerEmail,
-      shortEstimateRef(estimate.id),
-    ],
-    query,
-    { phones: [estimate.customerPhone] },
-  );
+  const cleaned = cleanSearchInput(query);
+  if (!cleaned) return true;
+  const fields = [
+    estimate.customerName,
+    estimate.address,
+    estimate.customerEmail,
+    shortEstimateRef(estimate.id),
+  ];
+  if (tokenizeSearch(cleaned).length) {
+    return matchesRecordQuery(fields, cleaned, { phones: [estimate.customerPhone] });
+  }
+  const needle = cleaned.toLowerCase();
+  return [...fields, estimate.customerPhone].some((value) => String(value || "").toLowerCase().includes(needle));
 }
 
 function estimateTableSortFn(sortKey, enabled = true) {
@@ -3802,18 +3805,8 @@ function mobileSortFn(sortKey, tableControlsEnabled = false) {
       return (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
   }
 }
-function mobileMatchesSearch(estimate, search, tableControlsEnabled) {
-  if (tableControlsEnabled) return estimateMatchesTableSearch(estimate, search);
-  return matchesRecordQuery(
-    [
-      estimate.customerName,
-      estimate.address,
-      estimate.customerEmail,
-      shortEstimateRef(estimate.id),
-    ],
-    search,
-    { phones: [estimate.customerPhone] },
-  );
+function mobileMatchesSearch(estimate, search) {
+  return estimateMatchesTableSearch(estimate, search);
 }
 function mobileFilterOptions(v3Flag, filterCounts) {
   return (v3Flag ? v3Chips() : pipelineChips()).map((item) => ({
