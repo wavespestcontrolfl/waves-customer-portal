@@ -1,0 +1,119 @@
+import {
+  isTermiteInspectionSearch,
+  MEMBER_TERMITE_INSPECTION_HINT,
+  servicePickerSubtitle,
+} from '@service-search';
+
+const DEFAULT_FONT_STACK = "'Roboto', -apple-system, BlinkMacSystemFont, sans-serif";
+
+export default function ServiceSearchResults({
+  query,
+  results,
+  loading,
+  onSelect,
+  colors,
+  priceFontStack = DEFAULT_FONT_STACK,
+}) {
+  const showHint = isTermiteInspectionSearch(query);
+  const border = colors?.border || '#E4E4E7';
+  const card = colors?.card || '#FFFFFF';
+  const bg = colors?.bg || '#FAFAFA';
+  const text = colors?.text || '#18181B';
+  const muted = colors?.muted || '#71717A';
+
+  return (
+    <>
+      <div
+        style={{
+          marginTop: 8,
+          background: card,
+          border: `1px solid ${border}`,
+          borderRadius: 8,
+          maxHeight: 280,
+          overflowY: 'auto',
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
+        {results.map((svc, i) => {
+          const subtitle = servicePickerSubtitle(svc);
+          const price = svc.base_price ?? svc.priceMin;
+          return (
+            <button
+              type="button"
+              key={`${svc.id || svc.name}-${i}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onSelect(svc)}
+              className="waves-sq-row u-focus-ring"
+              style={{
+                width: '100%',
+                textAlign: 'left',
+                font: 'inherit',
+                background: 'transparent',
+                border: 'none',
+                padding: '12px 14px',
+                cursor: 'pointer',
+                borderBottom: `1px solid ${border}`,
+                fontSize: 14,
+                color: '#18181B',
+                minHeight: 48,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {svc.name}
+                </span>
+                {subtitle && (
+                  <span style={{ fontSize: 14, fontWeight: 400, color: muted, lineHeight: 1.3 }}>
+                    {subtitle}
+                  </span>
+                )}
+              </span>
+              {price != null && (
+                <span style={{ color: text, fontFamily: priceFontStack, fontSize: 12, whiteSpace: 'nowrap' }}>
+                  ${Number(price).toFixed(2)}
+                </span>
+              )}
+            </button>
+          );
+        })}
+        {!loading && results.length === 0 && (
+          <div style={{ padding: '14px', textAlign: 'center', color: muted, fontSize: 14 }}>
+            No services match &ldquo;{query}&rdquo;
+          </div>
+        )}
+        {loading && results.length === 0 && (
+          <div style={{ padding: '14px', textAlign: 'center', color: muted, fontSize: 14 }}>
+            Searching…
+          </div>
+        )}
+      </div>
+      {results.length > 4 && (
+        <div style={{ marginTop: 6, fontSize: 14, color: muted }}>
+          {results.length} matches — scroll list for more
+        </div>
+      )}
+      {showHint && (
+        <div
+          role="note"
+          data-testid="member-termite-inspection-hint"
+          style={{
+            marginTop: 6,
+            padding: '8px 12px',
+            borderRadius: 8,
+            border: `1px solid ${border}`,
+            background: bg,
+            color: muted,
+            fontSize: 14,
+            lineHeight: 1.4,
+          }}
+        >
+          {MEMBER_TERMITE_INSPECTION_HINT}
+        </div>
+      )}
+    </>
+  );
+}
