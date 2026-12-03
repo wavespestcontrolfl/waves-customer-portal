@@ -964,9 +964,14 @@ function sumVisitChargeCents(rows, visitId) {
   return rows.reduce((sum, r) => sum + sumBaseApplicationCents(r, { alsoCount }), 0);
 }
 
-async function isSharedFirstApplicationInvoice(conn, svc, invoiceId) {
+async function isSharedFirstApplicationInvoice(conn, svc, invoiceOrId) {
+  const invoiceId = typeof invoiceOrId === 'object' ? invoiceOrId?.id : invoiceOrId;
   if (!invoiceId) return false;
   if (svc?.first_application_invoice_id && String(svc.first_application_invoice_id) === String(invoiceId)) {
+    return true;
+  }
+  const itemized = typeof invoiceOrId === 'object' ? itemizedMemberIdsFromInvoiceLines(invoiceOrId?.line_items) : null;
+  if (itemized && [...itemized].some((id) => String(id) !== String(svc?.id || ''))) {
     return true;
   }
   try {

@@ -618,6 +618,7 @@ function invoiceServiceRevenue(invoice) {
 function serviceFamilyForCosting(svc) {
   const pattern = String(svc?.recurring_pattern || '').trim().toLowerCase();
   if (['one_time', 'once', 'single'].includes(pattern)) return null;
+  if (svc?.is_recurring === false && !pattern && !svc?.recurring_parent_id) return null;
   const key = String(svc?.service_key || svc?.service_key_snapshot || '').toLowerCase();
   const cat = String(svc?.category || '').toLowerCase();
   const label = String(svc?.service_type || '').toLowerCase();
@@ -762,7 +763,9 @@ async function loadPlanVisitRevenue(db, svc, customer) {
     };
   }
   // Never let another service family's rate or a bundled customers.monthly_rate bleed into an unmatched visit.
-  const hasOtherFamily = rows.length > 1
+  const isExplicitStandalone = svc?.is_recurring === false && !String(svc?.recurring_pattern || '').trim() && !svc?.recurring_parent_id;
+  const hasOtherFamily = isExplicitStandalone
+    || rows.length > 1
     || rows.some((r) => r.family_key && r.family_key !== 'unattributed' && r.family_key !== familyKey);
   return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
 }
@@ -796,7 +799,7 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
       const candidates = await linkedQuery({ scheduled_service_id: svc.id })
         .select('id', 'line_items', 'subtotal', 'discount_amount');
       for (const cand of candidates || []) {
-        if (!(await isSharedFirstApplicationInvoice(db, svc, cand.id))) {
+        if (!(await isSharedFirstApplicationInvoice(db, svc, cand))) {
           invoice = cand;
           break;
         }

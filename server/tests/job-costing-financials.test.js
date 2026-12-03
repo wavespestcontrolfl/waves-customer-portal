@@ -997,6 +997,38 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
       }],
     });
     expect((await calculateJobCost('svc-1', comboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+
+    // Unstamped legacy combined invoice identified by scheduled_<sibling>_primary line items is also excluded.
+    const unstampedComboDb = fakeCostingDb({
+      scheduled_services: [baseSvc()],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+      invoices: [{
+        id: 'inv-unstamped-combo',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [
+          { client_id: 'scheduled_svc-1_primary', description: 'Lawn Care', amount: 112 },
+          { client_id: 'scheduled_svc-2_primary', description: 'Pest Control', amount: 187 },
+        ],
+      }],
+    });
+    expect((await calculateJobCost('svc-1', unstampedComboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+
+    // Explicit standalone (is_recurring: false, no parent/pattern) never inherits recurring plan revenue.
+    const standaloneDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ is_recurring: false, recurring_pattern: null, recurring_parent_id: null, service_key_snapshot: 'lawn_care' })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 83.99 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 }],
+    });
+    expect((await calculateJobCost('svc-1', standaloneDb, { recomputeRevenue: true })).revenue).toBe(0);
   });
 
   test('uses per-service customer_plan_rates per-visit share instead of leaking bundled customers.monthly_rate', async () => {
