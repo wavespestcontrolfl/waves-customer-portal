@@ -879,7 +879,7 @@ async function extractCommitmentsWithModel(transcript, { callStartedAt = null, c
       const grounded = groundModelCommitments(parsed.commitments, transcript, callStartedAt ? new Date(callStartedAt) : null);
       if (parsed.commitments.length && !grounded.kept.length) {
         lastRejection = { code: 'all_dropped', model: route.model, grounded };
-        return 'invalid_output';
+        return 'all_dropped';
       }
       accepted = grounded;
       return null;
@@ -891,7 +891,7 @@ async function extractCommitmentsWithModel(transcript, { callStartedAt = null, c
     // Every leg dropped all its claims: an answer with nothing usable, as before.
     // Only when EVERY leg answered and dropped everything; a provider, parse
     // or schema failure on any leg keeps the failure (Codex #6346 r4).
-    const everyLegAnswered = (result.failures || []).every((f) => f.reason === 'invalid_output');
+    const everyLegAnswered = (result.failures || []).every((f) => f.reason === 'all_dropped' || f.reason === 'invalid_output');
     if (lastRejection?.code === 'all_dropped' && everyLegAnswered) return commitmentsResult(lastRejection.grounded, lastRejection.model, startedAt);
     if (lastRejection && lastRejection.code !== 'all_dropped') {
       const { code, ...detail } = lastRejection;

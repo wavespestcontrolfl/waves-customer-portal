@@ -7,13 +7,18 @@ let mockHealthRows = [];
 let mockHealthReadFails = false;
 const mockQueries = [];
 jest.mock('../models/db', () => jest.fn(() => {
-  const q = { where: null };
+  const q = { where: null, whereIn: null };
   const b = {
     where(w) { q.where = w; return b; },
+    whereIn(col, vals) { q.whereIn = { col, vals }; return b; },
     async select() {
       mockQueries.push(q);
       if (mockHealthReadFails) throw new Error('db down');
-      return mockHealthRows.filter((r) => r.last_status === q.where.last_status && r.last_error === q.where.last_error);
+      return mockHealthRows.filter((r) => {
+        if (q.where && r.last_error !== q.where.last_error) return false;
+        if (q.whereIn && !q.whereIn.vals.includes(r[q.whereIn.col])) return false;
+        return true;
+      });
     },
   };
   return b;
@@ -23,6 +28,7 @@ jest.mock('../models/db', () => jest.fn(() => {
 let mockBeforeBody = null;
 jest.mock('../utils/cron-lock', () => ({
   DEAD_RUN_ERROR: jest.requireActual('../utils/cron-lock').DEAD_RUN_ERROR,
+  DEPLOY_INTERRUPTED_STATUS: jest.requireActual('../utils/cron-lock').DEPLOY_INTERRUPTED_STATUS,
   runExclusive: jest.fn(async (_name, fn) => {
     if (mockBeforeBody) mockBeforeBody();
     return fn();
@@ -44,10 +50,10 @@ const {
 const NOW = new Date('2026-10-03T08:03:00Z').getTime();
 const killedRow = (job_name, over = {}) => ({
   job_name,
-  last_status: 'failed',
+  last_status: 'deploy_interrupted',
   last_error: DEAD_RUN_ERROR,
   last_started_at: new Date('2026-10-03T07:55:00Z'),
-  consecutive_failures: 1,
+  consecutive_failures: 0,
   ...over,
 });
 
@@ -70,8 +76,20 @@ describe('retryDeployKilledJobs', () => {
     expect(await retryDeployKilledJobs({ now: NOW })).toEqual(['property-enrich-backfill']);
     expect(run).toHaveBeenCalledTimes(1);
     expect(ranAsTick).toBe(true);
-    expect(mockQueries[0].where).toEqual({ last_status: 'failed', last_error: DEAD_RUN_ERROR });
+    expect(mockQueries[0].where).toEqual({ last_error: DEAD_RUN_ERROR });
+    expect(mockQueries[0].whereIn).toEqual({ col: 'last_status', vals: ['deploy_interrupted', 'failed'] });
     expect(runExclusive).toHaveBeenCalledWith('deploy-kill-retry:property-enrich-backfill', expect.any(Function), { recordHealth: false });
+  });
+
+  test('still retries legacy failed rows with DEAD_RUN_ERROR while never retrying unregistered paid jobs', async () => {
+    const run = jest.fn(async () => {});
+    registerDeployKillRetry('property-enrich-backfill', run);
+    mockHealthRows = [
+      killedRow('property-enrich-backfill', { last_status: 'failed', consecutive_failures: 1 }),
+      killedRow('sms-sealed-eval-autorun', { last_status: 'deploy_interrupted', consecutive_failures: 0 }),
+    ];
+    expect(await retryDeployKilledJobs({ now: NOW })).toEqual(['property-enrich-backfill']);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   test('a second instance that gets the retry lock after the first finished does not run the job again', async () => {

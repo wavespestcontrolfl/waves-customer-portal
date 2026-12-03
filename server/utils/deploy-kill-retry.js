@@ -37,7 +37,7 @@
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { runAsScheduledTick } = require('./scheduled-cron');
-const { runExclusive, DEAD_RUN_ERROR } = require('./cron-lock');
+const { runExclusive, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS = 'deploy_interrupted' } = require('./cron-lock');
 
 const RETRY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const RETRY_MAX_CONSECUTIVE_FAILURES = 4;
@@ -55,10 +55,11 @@ function registerDeployKillRetry(jobName, run, { shouldRetry } = {}) {
 }
 
 async function readKilledRows() {
-  // Every dead-run row, filtered to the registry by the caller: the set is a
-  // handful of rows, and the query keeps the settle sweep's own shape.
+  // Every dead-run row (both newly settled deploy_interrupted rows and legacy
+  // failed rows with DEAD_RUN_ERROR), filtered to the opt-in registry by caller.
   return db('job_health')
-    .where({ last_status: 'failed', last_error: DEAD_RUN_ERROR })
+    .where({ last_error: DEAD_RUN_ERROR })
+    .whereIn('last_status', [DEPLOY_INTERRUPTED_STATUS, 'failed'])
     .select('job_name', 'last_started_at', 'consecutive_failures');
 }
 
