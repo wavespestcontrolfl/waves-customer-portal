@@ -716,5 +716,23 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
       status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
     }, { completed: { id: 'svc-sec2', propertyId: 'prop-sec' }, deps: realEngineDeps }))
       .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    // R5 P1 fixes: discard synthetic lotSizeMeasured=false AND preserve prior accepted measuredTurfSf=0
+    const barePrimary = { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231', property_type: 'single_family' };
+    const synthLotKnex = createDraftFakeKnex({
+      customer: barePrimary,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { lotSqFt: 12000, lotSizeMeasured: false } } }],
+    });
+    expect(await prepareSpotFlagDraftQuote(synthLotKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    const priorZeroTurfKnex = createDraftFakeKnex({
+      customer: barePrimary,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { measuredTurfSf: 0, lotSqFt: 10000, lotSizeMeasured: true } } }],
+    });
+    expect(await prepareSpotFlagDraftQuote(priorZeroTurfKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
   });
 });

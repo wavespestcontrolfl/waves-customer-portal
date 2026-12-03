@@ -13,6 +13,7 @@ const PEST_PATTERNS = [['Fire ants', /\bfire\s+ants?\b/gi], ['Ants', /\bants?\b/
 const ZONE_PATTERNS = [['Lanai / patio', /\b(?:lanai|patio)\b/i], ['Foundation', /\bfoundation\b/i], ['Front entry', /\b(?:front\s+entry|front\s+door|entryway)\b/i], ['Garage', /\bgarage\b/i], ['Eaves / soffits', /\b(?:eaves?|soffits?)\b/i], ['Kitchen', /\bkitchen\b/i]];
 const BOILERPLATE_RE = /no\s+visible\s+pest\s+activity[^.\n]*|swept\s+accessible\s+eaves\.?|no\s+(?:fire\s+ants?|ants?|(?:cock)?roach(?:es)?|wasps?|spiders?|silverfish)\b[^.\n]*/gi;
 const FINDING_RE = /\b(activity|active|infest\w*|trail|nest|web|mound|droppings|damage|sighting|heavy)\b/i;
+const NEGATIVE_RE = /\b(?:none\s+(?:found|seen|observed|present|detected)|no\s+(?:signs?|evidence|activity|issues?)|all\s+clear|clear\s+of|nothing\s+found)\b/i;
 const QUOTED_SOURCES = new Set(['picker', 'text']);
 const hotspotCutoffYmd = (beforeDate) => new Date(Date.parse(`${dateOnlyString(beforeDate) || new Date().toISOString().slice(0, 10)}T12:00:00Z`) - HOTSPOT_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
 
@@ -21,7 +22,7 @@ function observationsForRecord(row) {
   if (typeof sn === 'string') { try { sn = JSON.parse(sn); } catch { sn = {}; } }
   return [row?.technician_notes || '', ...(Array.isArray(sn?.observations) ? sn.observations : [])]
     .flatMap((s) => String(s || '').split(/[.\n;]+/))
-    .map((s) => redactAccessCodes(s).replace(BOILERPLATE_RE, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    .map((s) => redactAccessCodes(s).replace(BOILERPLATE_RE, ' ').replace(/\s+/g, ' ').trim()).filter((s) => s && !NEGATIVE_RE.test(s));
 }
 function absorbClauseTokens(clause, seen, allowSplit = true) {
   let work = clause; const pests = [];

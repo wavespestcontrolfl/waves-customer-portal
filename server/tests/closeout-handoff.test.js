@@ -721,10 +721,10 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
     expect(labels).not.toContain('Wasps · Kitchen');
     expect(hotspots[0].count).toBe(2);
 
-    // Routine inspection-only notes never produce a repeat hotspot
+    // Routine inspection-only and negative-finding notes never produce a repeat hotspot
     expect(extractHotspotMemory([
-      { service_date: '2026-11-12', technician_notes: 'Inspected garage. Checked foundation.', structured_notes: {} },
-      { service_date: '2026-10-12', technician_notes: 'Inspected garage. Checked foundation.', structured_notes: {} },
+      { service_date: '2026-11-12', technician_notes: 'Inspected garage. Checked kitchen for ants, none found.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Inspected garage. Checked kitchen for ants, none found.', structured_notes: {} },
     ], { beforeDate: '2026-12-01' })).toEqual([]);
 
     // Busy multi-property account: 300 non-matching rows before matching property handoff (>250, <=1000)

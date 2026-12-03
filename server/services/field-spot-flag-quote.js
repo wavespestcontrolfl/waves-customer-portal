@@ -57,8 +57,8 @@ async function resolveVisitedProperty(knex, { customer, completed, spotFlag, dep
   return { property: res.property, scope, primary, isPrimary, address: formatAddress(addr || res.property || (isPrimary ? customer : {})) || (caches.estimateById.get(vr.source_estimate_id)?.address || '') };
 }
 const dimsFromInput = (i) => {
-  const fp = i.buildingSizeMeasured === true ? firstPos(i.footprintSqFt, i.footprint) : null;
-  return firstPos(i.homeSqFt, fp, i.lotSqFt, i.measuredTurfSf, i.lawnSqFt, i.bedArea) ? { homeSqFt: firstPos(i.homeSqFt), footprintSqFt: fp, lotSqFt: firstPos(i.lotSqFt), lawnSqFt: firstPos(i.measuredTurfSf, i.lawnSqFt), bedArea: firstPos(i.bedArea), stories: firstPos(i.stories), features: i.features || null, propertyType: i.propertyType || (i.isCommercial ? 'commercial' : null) } : null;
+  const fp = i.buildingSizeMeasured === true ? firstPos(i.footprintSqFt, i.footprint) : null, lot = i.lotSizeMeasured === false ? null : firstPos(i.lotSqFt), lawn = firstNum(i.measuredTurfSf, i.lawnSqFt);
+  return (firstPos(i.homeSqFt, fp, lot, i.bedArea) || lawn !== null) ? { homeSqFt: firstPos(i.homeSqFt), footprintSqFt: fp, lotSqFt: lot, lawnSqFt: lawn, bedArea: firstPos(i.bedArea), stories: firstPos(i.stories), features: i.features || null, propertyType: i.propertyType || (i.isCommercial ? 'commercial' : null) } : null;
 };
 async function loadPriorDims(knex, { customerId, scope, address, deps }) {
   const accepted = await knex('estimates').where({ customer_id: customerId, status: 'accepted' }).orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data').catch(() => []);
