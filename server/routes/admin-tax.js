@@ -14,6 +14,7 @@ const {
 } = require('../services/pnl-report');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
+const { buildZipBuffer } = require('../utils/zip-buffer');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -1736,10 +1737,6 @@ router.get('/export/pnl', async (req, res, next) => {
 
 router.get('/export/tax-package', async (req, res, next) => {
   try {
-    // archiver 8 is ESM-only. Node 24 (the pinned runtime) can load it with a
-    // native require(); Jest's CommonJS loader cannot, so go through Node's own
-    // createRequire instead of a bare require('archiver').
-    const { ZipArchive } = process.getBuiltinModule('module').createRequire(__filename)('archiver');
     const year = req.query.year || String(new Date().getFullYear());
     const sd = `${year}-01-01`;
     const ed = `${year}-12-31`;
@@ -1918,32 +1915,28 @@ router.get('/export/tax-package', async (req, res, next) => {
       } catch (e) { if (e?.code !== '42P01') throw e; /* migration not run yet */ }
     }
 
-    // Stream ZIP
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="waves-tax-package-${year}.zip"`);
-
-    const archive = new ZipArchive({ zlib: { level: 9 } });
-    archive.on('error', (err) => { throw err; });
-    archive.pipe(res);
-
-    archive.append(csv.transactionsToCSV(payments), { name: 'transactions.csv' });
-    archive.append(csv.refundsToCSV(refunds), { name: 'refunds.csv' });
-    archive.append(csv.expensesToCSV(expenses), { name: 'expenses.csv' });
-    archive.append(csv.mileageToCSV(trips), { name: 'mileage.csv' });
-    archive.append(csv.depreciationToCSV(equipment), { name: 'depreciation.csv' });
-    // Renamed so a CPA can't mistake the imputed job-costing figures for a
-    // payroll expense schedule (owner labor is not deductible).
-    archive.append(csv.laborToCSV(laborSummaries), { name: 'labor-timetracking-informational.csv' });
-    if (w2Checks) archive.append(csv.w2PayrollToCSV(w2Checks, { timeOff: w2TimeOff }), { name: 'w2-payroll.csv' });
-    archive.append(csv.pnlToCSV(pnlData), { name: 'pnl.csv' });
-    if (homeOffice) archive.append(csv.homeOfficeToCSV(homeOffice, sharedBills.homeOfficeDeduction(homeOffice)), { name: 'home-office.csv' });
-    if (sharedBillRows && sharedBillRows.length) archive.append(csv.sharedBillsToCSV(sharedBillRows), { name: 'shared-bills.csv' });
     // GATE_PNL_PAY_RUN_WAGES: the README says the P&L counts the same pay runs. Guarded
     // so a suite that mocks feature-gates without this reader keeps today's README.
     const payRunWages = typeof pnlPayRunWagesLive === 'function' && pnlPayRunWagesLive();
-    archive.append(csv.generateReadme(year, pnlData, { w2Labor, payRunWages }), { name: 'README.txt' });
+    const entries = [
+      { name: 'transactions.csv', content: csv.transactionsToCSV(payments) },
+      { name: 'refunds.csv', content: csv.refundsToCSV(refunds) },
+      { name: 'expenses.csv', content: csv.expensesToCSV(expenses) },
+      { name: 'mileage.csv', content: csv.mileageToCSV(trips) },
+      { name: 'depreciation.csv', content: csv.depreciationToCSV(equipment) },
+      // Renamed so a CPA can't mistake the imputed job-costing figures for a
+      // payroll expense schedule (owner labor is not deductible).
+      { name: 'labor-timetracking-informational.csv', content: csv.laborToCSV(laborSummaries) },
+      ...(w2Checks ? [{ name: 'w2-payroll.csv', content: csv.w2PayrollToCSV(w2Checks, { timeOff: w2TimeOff }) }] : []),
+      { name: 'pnl.csv', content: csv.pnlToCSV(pnlData) },
+      ...(homeOffice ? [{ name: 'home-office.csv', content: csv.homeOfficeToCSV(homeOffice, sharedBills.homeOfficeDeduction(homeOffice)) }] : []),
+      ...(sharedBillRows && sharedBillRows.length ? [{ name: 'shared-bills.csv', content: csv.sharedBillsToCSV(sharedBillRows) }] : []),
+      { name: 'README.txt', content: csv.generateReadme(year, pnlData, { w2Labor, payRunWages }) },
+    ];
 
-    await archive.finalize();
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="waves-tax-package-${year}.zip"`);
+    res.send(buildZipBuffer(entries));
   } catch (err) { next(err); }
 });
 

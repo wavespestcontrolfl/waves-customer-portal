@@ -742,8 +742,9 @@ describe('invoice tier discounts', () => {
       'invoice-1',
       [expect.objectContaining({ id: 'silver-id', discount_dollars: 10 })],
       'system',
-      expect.objectContaining({ isTransaction: true }),
+      expect.any(Function),
     );
+    expect(DiscountEngine.recordInvoiceDiscounts.mock.calls[0][3].isTransaction).toBe(true);
   });
 
   // Stale-basis refusal (codex #3344 r2): a replay caller whose amount was
