@@ -2117,6 +2117,7 @@ async function sendEstimateHandler(req, res, next) {
             ...ccField,
           },
         } : null;
+        await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [lockedRow]);
         const claimed = await trx('estimates')
           .where({ id: estimate.id })
           // Same observed-membership pin as the immediate claim (GH codex
@@ -3420,6 +3421,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       // the very reconcile meant to stop this send.
       const staleLinkage = await estimateLinkageBlockReason(trx, data, { estimateStatus: verdictRow.status });
       if (staleLinkage) return staleLinkage;
+      await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [verdictRow, ...claimedGroupSiblings]);
       // Unparseable estimate_data: verdict passes (matches the prior
       // read-only behavior) but no claim is stamped — a blind rewrite
       // would clobber whatever is in the column.
@@ -6301,12 +6303,15 @@ router.post('/:id/unarchive', async (req, res, next) => {
       block = await db.transaction(async (trx) => {
         await lockCustomerComms(trx, estimate.customer_id);
         const reason = await planQuotes.lineageUnarchiveBlock(trx, estimate);
-        if (!reason) [updated] = await writeUnarchive(trx, { customer_id: estimate.customer_id });
+        if (!reason) {
+          await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [estimate]);
+          [updated] = await writeUnarchive(trx, { customer_id: estimate.customer_id });
+        }
         return reason;
       });
       if (block === 'replaced') return res.status(409).json({ error: replacedMessage });
     } else {
-      [updated] = await writeUnarchive(db);
+      [updated] = await require('../services/member-free-wasp-usage').runUnarchiveWithMemberWaspGuard(db, estimate, writeUnarchive);
     }
     if (!updated) {
       // Zero rows: either a linkage marker (permanent) or a concurrent

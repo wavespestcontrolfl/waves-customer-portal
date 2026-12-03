@@ -21889,6 +21889,7 @@ function normalizeOneTimeBreakdown(estData) {
         detail,
         kind: quoteRequired ? 'quote_required' : ((includedByServiceCredit || explicitlyWaived) ? 'included' : (amount < 0 ? 'discount' : 'charge')),
         ...(explicitlyWaived ? { waived: true } : {}),
+        ...(item.memberFreeTier1WaspApplied === true ? { memberFreeTier1WaspApplied: true } : {}),
         quoteRequired,
         reason: rawQuoteRequiredReason(item),
         customQuoteReason: item.customQuoteReason || null,
@@ -22637,7 +22638,7 @@ function isStructuralOneTimeOnlyEstimate(estData, estimate = {}) {
     estimate.annualTotal,
   ].some((value) => Number(value || 0) > 0) || recurringRowsHaveDollarAmount;
   const oneTimeBreakdown = normalizeOneTimeBreakdown(estData);
-  const hasExplicitlyWaivedOneTime = oneTimeBreakdown.items.some((item) => item?.waived === true);
+  const hasExplicitlyWaivedOneTime = oneTimeBreakdown.items.some((item) => item?.waived === true || item?.memberFreeTier1WaspApplied === true);
 
   return !recurringRowsRequireQuote
     && !hasRecurringAmount

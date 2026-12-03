@@ -5,6 +5,7 @@ const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-map
 const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
 const { savedFloorReplaySignals, savedMemberFreeTier1WaspSignal } = require('../services/estimate-floor-signal-replay');
 const { oneTimeLineEffects } = require('../services/estimate-accept-effects');
+const { isStructuralOneTimeOnlyEstimate } = require('../routes/estimate-public');
 const estimateConverter = require('../services/estimate-converter');
 const {
   MEMBER_FREE_TIER1_WASP_YEARLY_CAP,
@@ -12,7 +13,9 @@ const {
   estimateHasMemberFreeWaspLine,
   loadMemberFreeTier1WaspUsage,
   assertMemberFreeWaspAllowanceInTrx,
+  assertMemberFreeWaspRowsInTrx,
   assertMemberFreeWaspAllowanceForExtensionInTrx,
+  runUnarchiveWithMemberWaspGuard,
   attachMemberFreeWaspUsageForQuote,
   resolveMemberFreeWaspUsageForSave,
 } = require('../services/member-free-wasp-usage');
@@ -333,12 +336,25 @@ describe('PR 2: GATE_MEMBER_FREE_TIER1_WASP & Specialty Quote Action Inbox alert
     expect(estDateFilters).toHaveLength(1);
     expect(estDateFilterIdx).toBeLessThan(estOpenFilterIdx);
 
-    // Extension revival reacquires the allowance under lock and rejects with 409 once 2 replacements hold both slots
+    // Extension, send, and unarchive paths all reacquire the allowance under lock and reject with 409 once 2 replacements hold both slots
+    const expiredOrArchivedRow = { id: '44444444-4444-4444-8444-444444444444', customer_id: CUSTOMER_UUID, status: 'draft', estimate_data: standaloneFreeWaspData };
     await expect(assertMemberFreeWaspAllowanceForExtensionInTrx(dbOk, {
-      estimate: { id: '44444444-4444-4444-8444-444444444444', customer_id: CUSTOMER_UUID, status: 'expired', estimate_data: standaloneFreeWaspData },
+      estimate: { ...expiredOrArchivedRow, status: 'expired' },
       anchor: { estimate_data: standaloneFreeWaspData },
       now: new Date('2026-06-15T15:00:00Z'),
     })).rejects.toMatchObject({ statusCode: 409, code: 'MEMBER_FREE_WASP_YEARLY_CAP_REACHED' });
+    await expect(assertMemberFreeWaspRowsInTrx(dbOk, [expiredOrArchivedRow], new Date('2026-06-15T15:00:00Z')))
+      .rejects.toMatchObject({ statusCode: 409, code: 'MEMBER_FREE_WASP_YEARLY_CAP_REACHED' });
+    dbOk.transaction = async (cb) => cb(dbOk);
+    await expect(runUnarchiveWithMemberWaspGuard(dbOk, expiredOrArchivedRow, jest.fn()))
+      .rejects.toMatchObject({ statusCode: 409, code: 'MEMBER_FREE_WASP_YEARLY_CAP_REACHED' });
+
+    // Standalone $0 member wasp quote is classified as structural one-time-only (not recurring)
+    process.env.GATE_MEMBER_FREE_TIER1_WASP = 'true';
+    const freeEstForPublic = generateEstimate(baseStandaloneWaspInput({
+      memberFreeTier1WaspUsage: { available: true, year: 2026, cap: 2, usedCount: 0, remaining: 2 },
+    }));
+    expect(isStructuralOneTimeOnlyEstimate({ result: mapV1ToLegacyShape(freeEstForPublic), engineResult: freeEstForPublic }, { monthly_total: 0, annual_total: 0, onetime_total: 0 })).toBe(true);
 
     // Missing database or invalid customerId fails closed (available: false, remaining: 0)
     expect(await loadMemberFreeTier1WaspUsage(null, { customerId: CUSTOMER_UUID })).toMatchObject({ available: false, remaining: 0 });

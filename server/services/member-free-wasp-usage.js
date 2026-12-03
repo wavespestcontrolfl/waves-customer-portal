@@ -75,7 +75,11 @@ async function queryYearFreeWaspRows(conn, { customerId, bounds, excludeVisitId,
     }).orWhere(function openOffer() {
       this.where(function openOrPendingDelivery() {
         this.whereIn('status', OPEN_HOLD_ESTIMATE_STATUSES).orWhere(function scheduledDelivery() { this.where('status', 'scheduled').whereNull('accepted_at'); });
-      }).where(function notExpired() { this.whereNull('expires_at').orWhere('expires_at', '>', now); });
+      }).where(function notExpiredOrSending() {
+        this.whereNull('expires_at').orWhere('expires_at', '>', now).orWhere(function inFlightSend() {
+          this.where('status', 'sending').where('updated_at', '>', new Date(now.getTime() - 30 * 60 * 1000));
+        });
+      });
     });
   });
   if (excludeIds.length === 1) estQuery = estQuery.whereNot('id', excludeIds[0]);
@@ -121,16 +125,26 @@ function extensionCandidates(estimate, anchor, lockedGroup, updates) {
   if (!Array.isArray(lockedGroup) || !lockedGroup.length) return [anchorRow];
   return lockedGroup.filter((r) => r && !r.archived_at && !r.price_locked_at && REVIVABLE_EXTENSION_STATUSES.includes(r.status)).map((r) => (r.id === anchorRow.id ? { ...r, ...anchorRow } : r));
 }
-async function assertMemberFreeWaspAllowanceForExtensionInTrx(trx, { estimate, anchor, lockedGroup, updates, now = new Date() } = {}) {
+async function assertMemberFreeWaspRowsInTrx(trx, rows = [], now = new Date()) {
   const byCustomer = new Map();
-  for (const row of extensionCandidates(estimate, anchor, lockedGroup, updates)) {
-    if (!isUuid(row.customer_id) || !estimateHasMemberFreeWaspLine(row.estimate_data)) continue;
+  for (const row of rows || []) {
+    if (!row || !isUuid(row.customer_id) || !estimateHasMemberFreeWaspLine(row.estimate_data)) continue;
     const cid = row.customer_id.trim();
     byCustomer.set(cid, [...(byCustomer.get(cid) || []), row.id]);
   }
   for (const [customerId, ids] of [...byCustomer.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     await lockAndAssertSlotsInTrx(trx, { customerId, needed: ids.length, excludeEstimateIds: ids, now });
   }
+}
+async function assertMemberFreeWaspAllowanceForExtensionInTrx(trx, { estimate, anchor, lockedGroup, updates, now = new Date() } = {}) {
+  await assertMemberFreeWaspRowsInTrx(trx, extensionCandidates(estimate, anchor, lockedGroup, updates), now);
+}
+async function runUnarchiveWithMemberWaspGuard(database, estimate, writeUnarchive) {
+  if (!estimateHasMemberFreeWaspLine(estimate?.estimate_data)) return writeUnarchive(database);
+  return database.transaction(async (trx) => {
+    await assertMemberFreeWaspRowsInTrx(trx, [estimate]);
+    return writeUnarchive(trx, { customer_id: estimate.customer_id });
+  });
 }
 const shouldLookupMemberFreeWasp = ({ priorQualifyingServices, requestsStinging, customerId }) => (
   memberFreeTier1WaspLive() === true && requestsStinging === true && isUuid(customerId)
@@ -162,6 +176,7 @@ function applyMemberFreeWaspUsage(v1Input, usage) {
 
 module.exports = {
   MEMBER_FREE_TIER1_WASP_YEARLY_CAP, etYearBounds, estimateHasMemberFreeWaspLine,
-  loadMemberFreeTier1WaspUsage, assertMemberFreeWaspAllowanceInTrx, assertMemberFreeWaspAllowanceForExtensionInTrx,
+  loadMemberFreeTier1WaspUsage, assertMemberFreeWaspAllowanceInTrx, assertMemberFreeWaspRowsInTrx,
+  assertMemberFreeWaspAllowanceForExtensionInTrx, runUnarchiveWithMemberWaspGuard,
   attachMemberFreeWaspUsageForQuote, resolveMemberFreeWaspUsageForSave, applyMemberFreeWaspUsage,
 };
