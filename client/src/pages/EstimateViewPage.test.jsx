@@ -2583,6 +2583,17 @@ describe('oneTimeExtrasForPaymentNote', () => {
     };
     expect(oneTimeExtrasForPaymentNote(misting, {}, 'recurring')).toBe(249);
     expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown: { total: 4595, items: [{ service: 'mosquito_misting_installation', price: 4595 }] } }, {}, 'recurring')).toBe(0);
+    const palmLab = {
+      oneTimeBreakdown: {
+        total: 429,
+        items: [
+          { service: 'flea_treatment', name: 'Flea treatment', price: 249 },
+          { service: 'palm_lethal_bronzing_lab_test', name: 'UF Lethal Bronzing Lab Test (3 palms)', price: 180 },
+        ],
+      },
+    };
+    expect(oneTimeExtrasForPaymentNote(palmLab, {}, 'recurring')).toBe(249);
+    expect(oneTimeExtrasForPaymentNote({ oneTimeBreakdown: { total: 180, items: [{ service: 'palm_lethal_bronzing_lab_test', price: 180 }] } }, {}, 'recurring')).toBe(0);
   });
 
   it('previews the misting installation as its own up-front invoice row in the payment choices (labeled by the tier)', async () => {

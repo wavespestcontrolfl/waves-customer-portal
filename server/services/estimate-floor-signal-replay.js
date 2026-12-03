@@ -892,6 +892,10 @@ const FROZEN_RULE_STAMPS = [
   ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
   ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
+  ['palmPricingV2', (data) => {
+    const s = savedPalmReplaySignals(data);
+    return typeof s.palmPricingV2Replay === 'boolean' ? s.palmPricingV2Replay : undefined;
+  }],
   ['pestLargeHomeBrackets', (data) => pestLargeHomeBracketsSignal(data)],
   ['pestPlanLargeHomeBrackets', (data) => pestPlanLargeHomeBracketsSignal(data)],
   ['oneTimePestLargeHomeBrackets', (data) => oneTimePestLargeHomeBracketsSignal(data)],
@@ -998,30 +1002,127 @@ function findSavedPalmArtifacts(estData) {
   const saved = estData || {};
   const result = saved.result || saved;
   const palmRows = [result.lineItems, saved.engineResult?.lineItems].filter(Array.isArray).flat();
-  const palm = result.results?.injection || palmRows.find((line) => line?.service === 'palm_injection');
+  const palm = result.results?.injection
+    || palmRows.find((line) => line?.service === 'palm_injection')
+    || [].concat(result.quoteRequiredItems || []).find((item) => item?.service === 'palm_injection');
   const events = Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [];
   const palmRemoval = events.filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
   return { saved, palm, palmRemoval };
 }
+
+function readSavedPalmPricingV2(saved, palm, removedSignals) {
+  const candidates = [
+    palm?.palmPricingV2,
+    removedSignals.palmPricingV2Replay,
+    saved.pricingMetadata?.palmPricingV2,
+    saved.result?.pricingMetadata?.palmPricingV2,
+    saved.engineResult?.pricingMetadata?.palmPricingV2,
+    saved.sendSnapshot?.palmPricingV2,
+  ];
+  const explicit = candidates.find((v) => typeof v === 'boolean');
+  return explicit ?? false;
+}
+
+function isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2) {
+  if (savedV2) return false;
+  const label = String(palm?.treatmentLabel || '');
+  return palm?.treatmentType === 'nutrition'
+    || (/nutrition/i.test(label) && !/insecticide/i.test(label))
+    || savedPalmInputOptions(saved)?.treatmentType === 'nutrition'
+    || removedSignals.palmLegacyNutritionReplay === true;
+}
+
+function findSavedPalmLabTestLine(saved) {
+  const result = (saved && saved.result) || saved || {};
+  const lists = [
+    result.lineItems,
+    saved && saved.engineResult ? saved.engineResult.lineItems : null,
+    result.oneTime ? result.oneTime.items : null,
+  ];
+  return lists.filter(Array.isArray).flat().find((item) => item && item.service === 'palm_lethal_bronzing_lab_test') || {};
+}
+
+function readExplicitNonNegativeFee(...candidates) {
+  for (const value of candidates) {
+    if (value === undefined || value === null || value === '') continue;
+    const n = Number(value);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return null;
+}
+
+function findSavedPalmLabTestArtifact(saved, palm) {
+  const p = palm || {};
+  const l = findSavedPalmLabTestLine(saved);
+  const rawMode = p.labTestMode || l.labTestMode;
+  const mode = rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined;
+  const fee = readExplicitNonNegativeFee(p.labTestFee, l.price, l.priceAfterDiscount);
+  if (fee === null || (!mode && fee === 0)) return null;
+  const rawCount = Number(p.palmCount || p.palms || l.palmCount);
+  return {
+    fee,
+    mode,
+    palmCount: Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined,
+  };
+}
+
+function readSavedPalmLabTestReplay(saved, palm, removedSignals) {
+  const labArtifact = findSavedPalmLabTestArtifact(saved, palm);
+  const fee = labArtifact ? labArtifact.fee : readExplicitNonNegativeFee(removedSignals.palmLabTestFeeReplay);
+  if (fee === null) {
+    return { palmLabTestFeeReplay: undefined, palmLabTestModeReplay: undefined, palmLabTestPalmCountReplay: undefined };
+  }
+  const rawMode = labArtifact ? labArtifact.mode : removedSignals.palmLabTestModeReplay;
+  const mode = rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined;
+  if (!mode && fee === 0) {
+    return { palmLabTestFeeReplay: undefined, palmLabTestModeReplay: undefined, palmLabTestPalmCountReplay: undefined };
+  }
+  const rawCount = labArtifact ? labArtifact.palmCount : Number(removedSignals.palmLabTestPalmCountReplay);
+  const palmCount = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined;
+  return {
+    palmLabTestFeeReplay: fee,
+    palmLabTestModeReplay: mode,
+    palmLabTestPalmCountReplay: palmCount,
+  };
+}
+
+const EMPTY_PALM_REPLAY_SIGNALS = Object.freeze({
+  palmAnnualRounding: undefined,
+  palmMinPerVisitReplay: undefined,
+  palmAppsPerYearReplay: undefined,
+  palmLegacyComboReplay: undefined,
+  palmLegacyComboPricePerPalmReplay: undefined,
+  palmPricingV2Replay: undefined,
+  palmLegacyNutritionReplay: undefined,
+  palmLabTestFeeReplay: undefined,
+  palmLabTestModeReplay: undefined,
+  palmLabTestPalmCountReplay: undefined,
+});
 
 function savedPalmReplaySignals(estData) {
   // Precision, per-visit minimum, quote-time frequency, and retired combo rate are replay state:
   // prefer the mapped snapshot, falling back to the server-recorded opt-out removal event. Always
   // overwrite any input-claimed values, even when there is no saved palm evidence.
   const { saved, palm, palmRemoval } = findSavedPalmArtifacts(estData);
+  if (!palm && !palmRemoval) return { ...EMPTY_PALM_REPLAY_SIGNALS };
   const removedSignals = palmRemoval?.provenance?.floorSignals || {};
-  const hasPalm = Boolean(palm || palmRemoval);
   const palmMode = palm ? palm.annualRounding : removedSignals.palmAnnualRounding;
   const savedMinimum = Number(palm ? palm.minPerVisit : removedSignals.palmMinPerVisitReplay);
-  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : (palmRemoval ? inferRemovedPalmAppsPerYear(saved, palmRemoval) : undefined);
-  const legacyCombo = hasPalm && isSavedLegacyComboPalm(saved, palm, removedSignals);
+  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : inferRemovedPalmAppsPerYear(saved, palmRemoval);
+  const legacyCombo = isSavedLegacyComboPalm(saved, palm, removedSignals);
   const savedComboRate = Number(palm ? palm.pricePerPalm : removedSignals.palmLegacyComboPricePerPalmReplay);
+  const savedV2 = readSavedPalmPricingV2(saved, palm, removedSignals);
+  const legacyNutrition = isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2);
+  const labReplay = readSavedPalmLabTestReplay(saved, palm, removedSignals);
   return {
-    palmAnnualRounding: hasPalm ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
+    palmAnnualRounding: palmMode === 'cents' ? 'cents' : 'whole',
     palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
     palmAppsPerYearReplay: savedApps > 0 ? savedApps : undefined,
     palmLegacyComboReplay: legacyCombo ? true : undefined,
     palmLegacyComboPricePerPalmReplay: legacyCombo && savedComboRate > 0 ? savedComboRate : undefined,
+    palmPricingV2Replay: savedV2,
+    palmLegacyNutritionReplay: legacyNutrition ? true : undefined,
+    ...labReplay,
   };
 }
 
@@ -1121,5 +1222,6 @@ module.exports = {
   storedRequestsOneTimePest,
   storedPestServices,
   freezeSnapshotRuleStamps,
+  savedPalmReplaySignals,
   savedFloorReplaySignals,
 };

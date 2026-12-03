@@ -273,6 +273,11 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
       'legacyMemberFreeTier1Wasp',
     ]),
   );
+  updatedInputs.palmPricingV2Replay = savedRules.palmPricingV2Replay;
+  updatedInputs.palmLegacyNutritionReplay = savedRules.palmLegacyNutritionReplay;
+  updatedInputs.palmLabTestFeeReplay = savedRules.palmLabTestFeeReplay;
+  updatedInputs.palmLabTestModeReplay = savedRules.palmLabTestModeReplay;
+  updatedInputs.palmLabTestPalmCountReplay = savedRules.palmLabTestPalmCountReplay;
   // Preserve the original quote's Year-1 prepay decision explicitly (boolean so
   // an unstamped pre-gate quote keeps 5% terms even after gate rollout).
   updatedInputs.year1PrepayNoPercent = savedRules.year1PrepayNoPercent === true;
@@ -295,7 +300,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
     const draftEstimateData = removeSendSnapshotPricingBundle({
       ...estData,
       // The replay-only price-rule keys ride the saved result's stamp, never the stored inputs.
-      inputs: (({ addedServiceKeys: _a, legacyPricingRules: _l, legacyTwoStoryRoof: _t, legacyRodentAudit1202: _ra, rodentAudit1202CurrentServices: _rac, legacyWdoFlat: _wf, legacyOneTimePestBuffer: _w, legacyPestAboveTable: _pa, pestLargeHomeBracketsReplay: _plb, pestPlanLargeHomeBracketsReplay: _pplb, oneTimePestLargeHomeBracketsReplay: _otplb, oneTimePestMemberPerkUnclampedReplay: _otpu, legacyWholeHomeSizing: _wh, legacyLawnOneLane: _ll, legacySpecialty1126: _s, legacyTermiteBaitPercentDiscount: _tb, legacyLawnMinRaiseList: _lm, legacyMosquitoWaterFlat: _mw, legacyBedBugSubcontractFloor: _bb, memberFreeTier1Wasp: _mw2, legacyMemberFreeTier1Wasp: _lmw, specialty1126CurrentServices: _y, oneTimePestCurrentServices: _o, currentRulesServices: _c, palmMinPerVisitReplay: _p, palmAppsPerYearReplay: _pa2, palmLegacyComboReplay: _pc, palmLegacyComboPricePerPalmReplay: _pcp, year1PrepayNoPercent: _yp, ...rest }) => rest)(updatedInputs),
+      inputs: (({ addedServiceKeys: _a, legacyPricingRules: _l, legacyTwoStoryRoof: _t, legacyRodentAudit1202: _ra, rodentAudit1202CurrentServices: _rac, legacyWdoFlat: _wf, legacyOneTimePestBuffer: _w, legacyPestAboveTable: _pa, pestLargeHomeBracketsReplay: _plb, pestPlanLargeHomeBracketsReplay: _pplb, oneTimePestLargeHomeBracketsReplay: _otplb, oneTimePestMemberPerkUnclampedReplay: _otpu, legacyWholeHomeSizing: _wh, legacyLawnOneLane: _ll, legacySpecialty1126: _s, legacyTermiteBaitPercentDiscount: _tb, legacyLawnMinRaiseList: _lm, legacyMosquitoWaterFlat: _mw, legacyBedBugSubcontractFloor: _bb, memberFreeTier1Wasp: _mw2, legacyMemberFreeTier1Wasp: _lmw, specialty1126CurrentServices: _y, oneTimePestCurrentServices: _o, currentRulesServices: _c, palmMinPerVisitReplay: _p, palmAppsPerYearReplay: _pa2, palmLegacyComboReplay: _pc, palmLegacyComboPricePerPalmReplay: _pcp, palmPricingV2Replay: _pv2, palmLegacyNutritionReplay: _pln, palmLabTestFeeReplay: _plf, palmLabTestModeReplay: _plm, palmLabTestPalmCountReplay: _plc, year1PrepayNoPercent: _yp, ...rest }) => rest)(updatedInputs),
       result: legacyResult,
       baseMonthly: newBaseMonthly > 0 ? newBaseMonthly : (estData?.baseMonthly || 0),
       onetimeTotalBase: newOneTime,

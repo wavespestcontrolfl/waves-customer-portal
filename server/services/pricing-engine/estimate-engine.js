@@ -3,7 +3,7 @@
 // Combines property calculation, service pricing, and discounts
 // into a complete customer estimate
 // ============================================================
-const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE } = require('./constants');
+const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE, PALM } = require('./constants');
 const { termiteAnnualPlanSelectionEnabled } = require('../../config/feature-gates');
 const { resolveLawnCostPlusBasis } = require('./lawn-cost-plus-knobs');
 
@@ -1453,9 +1453,140 @@ function mosquitoTwoAcreProperty(property, base) {
   });
 }
 
-function palmReplayOverridesFor(input) {
+function resolvePalmPricingV2(input) {
+  const live = require('../../config/feature-gates').palmPricingV2Live?.() === true;
   if (Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('palm_injection')) {
-    return { minPerVisit: undefined, legacyComboReplay: false, legacyComboPricePerPalmReplay: undefined, appsPerYearReplay: undefined };
+    return live;
+  }
+  if (typeof input?.palmPricingV2Replay === 'boolean') return input.palmPricingV2Replay;
+  return live;
+}
+
+function resolveTermiteBaitService(services) {
+  return services?.termite || services?.termiteBait || services?.termite_bait || null;
+}
+
+function resolveMistingService(services) {
+  const { isMistingSelection } = require('../../utils/mosquito-misting-system');
+  return [services?.mosquitoMisting, services?.mosquito_misting].find(isMistingSelection) || null;
+}
+
+function resolveFoamRecurringService(services) {
+  return services?.foamRecurring || services?.foam_recurring || null;
+}
+
+function isPalmStackedWithScheduledVisit(services) {
+  const s = services && typeof services === 'object' ? services : {};
+  const hasMisting = Boolean(
+    resolveMistingService(s) && require('../../config/feature-gates').mosquitoMistingLive?.() === true
+  );
+  return Boolean(
+    s.pest
+    || serviceSelected(s.commercialPest)
+    || s.lawn
+    || serviceSelected(s.commercialLawn)
+    || s.treeShrub
+    || s.mosquito
+    || resolveTermiteBaitService(s)
+    || s.rodentBait
+    || resolveFoamRecurringService(s)
+    || hasMisting
+  );
+}
+
+function buildPalmLabTestLine(palmLine) {
+  const fee = Number(palmLine?.labTestFee || 0);
+  if (!(fee > 0)) return null;
+  const labelMode = palmLine.labTestMode === 'pool' ? 'Pool' : `${palmLine.palmCount} palms`;
+  const perPalmRate = palmLine.labTestMode === 'individual' && Number(palmLine.palmCount) > 0
+    ? roundMoney(fee / Number(palmLine.palmCount))
+    : PALM.labTestPerPalmFee;
+  return {
+    service: 'palm_lethal_bronzing_lab_test',
+    name: `UF Lethal Bronzing Lab Test (${labelMode})`,
+    label: 'UF Lethal Bronzing Lab Test',
+    price: fee,
+    priceBeforeDiscount: fee,
+    priceAfterDiscount: fee,
+    discountable: false,
+    tierDiscountable: false,
+    countsTowardWaveGuardTier: false,
+    taxable: false,
+    labTestMode: palmLine.labTestMode,
+    palmCount: palmLine.palmCount,
+    detail: palmLine.labTestMode === 'pool' ? 'Pooled sample pass-through' : `${palmLine.palmCount} × $${perPalmRate}/palm UF IFAS sample`,
+  };
+}
+
+function priceEstimatePalmLine(property, input, services, palmService) {
+  const palmOptions = serviceOptions(palmService);
+  const palmCountResolution = resolvePalmCount(property, palmOptions);
+  if (!Number.isInteger(palmCountResolution.palmCount) || palmCountResolution.palmCount <= 0) {
+    throw buildPalmCountError(palmCountResolution);
+  }
+  const palmPricingV2 = resolvePalmPricingV2(input);
+  if (palmOptions.assessmentOnly === true) {
+    const result = {
+      service: 'palm_injection',
+      treatmentType: palmOptions.treatmentType || null,
+      treatmentLabel: 'Palm Injection Assessment',
+      palmCount: palmCountResolution.palmCount,
+      annual: null,
+      monthly: null,
+      perVisit: null,
+      price: null,
+      quoteBased: true,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      requiresManualReview: true,
+      customQuoteReason: 'palm_injection_assessment_required',
+      reason: 'palm_injection_assessment_required',
+      manualReviewReasons: ['palm_injection_assessment_required'],
+      discountable: false,
+      tierQualifier: false,
+      excludeFromPctDiscount: true,
+      palmPricingV2,
+      warnings: [],
+    };
+    return [attachPalmCountMetadata(result, palmCountResolution)];
+  }
+  const result = pricePalmInjection(property, {
+    ...palmOptions,
+    // Do not default palmCount to 1. Service-level count prices the number of
+    // palms treated for this line; property-level count is only a resolver fallback.
+    palmCount: palmCountResolution.palmCount,
+    stackedWithScheduledVisit: isPalmStackedWithScheduledVisit(services),
+    // Replay preserves the quote-time per-visit minimum, frequency, and retired combo
+    // pricing on persisted estimates (never set on fresh quotes or newly added palm lines).
+    ...palmReplayOverridesFor(input),
+  });
+  attachPalmCountMetadata(result, palmCountResolution);
+  if (result.quoteRequired === true || result.annual == null) return [result];
+  // Historical quotes rounded this annualized value to whole dollars.
+  // Replay derives that mode from saved output; fresh quotes retain cents.
+  result.annualRounding = input.palmAnnualRounding === 'whole' ? 'whole' : 'cents';
+  result.annual = result.annualRounding === 'whole' ? Math.round(result.annual) : roundMoney(result.annual);
+  result.monthly = Math.round(result.annual / 12 * 100) / 100;
+  result.annualBeforeCredits = result.annual;
+  result.monthlyBeforeCredits = result.monthly;
+  const labLine = buildPalmLabTestLine(result);
+  return labLine ? [result, labLine] : [result];
+}
+
+function palmReplayOverridesFor(input) {
+  const palmPricingV2 = resolvePalmPricingV2(input);
+  if (Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('palm_injection')) {
+    return {
+      minPerVisit: undefined,
+      legacyComboReplay: false,
+      legacyComboPricePerPalmReplay: undefined,
+      appsPerYearReplay: undefined,
+      legacyNutritionReplay: false,
+      labTestFeeReplay: undefined,
+      labTestModeReplay: undefined,
+      labTestPalmCountReplay: undefined,
+      palmPricingV2,
+    };
   }
   const legacyComboReplay = input?.palmLegacyComboReplay === true;
   return {
@@ -1463,6 +1594,11 @@ function palmReplayOverridesFor(input) {
     legacyComboReplay,
     ...(legacyComboReplay ? { treatmentType: 'combo', legacyComboPricePerPalmReplay: input?.palmLegacyComboPricePerPalmReplay } : {}),
     appsPerYearReplay: input?.palmAppsPerYearReplay,
+    ...(input?.palmLegacyNutritionReplay === true ? { legacyNutritionReplay: true } : {}),
+    labTestFeeReplay: input?.palmLabTestFeeReplay,
+    labTestModeReplay: input?.palmLabTestModeReplay,
+    labTestPalmCountReplay: input?.palmLabTestPalmCountReplay,
+    palmPricingV2,
   };
 }
 
@@ -1933,6 +2069,7 @@ function generateEstimate(input) {
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
+    palmPricingV2: resolvePalmPricingV2(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
     // revision), so the next revision and replay keep them there while the older lines keep theirs.
@@ -2294,29 +2431,7 @@ function generateEstimate(input) {
   // (commercial identity dropped), which can seed the residential semiannual
   // auto-schedule on accept (codex #3594 P1).
   if (palmService && !useCommercialManualQuote(palmService, 'lawn_care')) {
-    const palmOptions = serviceOptions(palmService);
-    const palmCountResolution = resolvePalmCount(property, palmOptions);
-    if (!Number.isInteger(palmCountResolution.palmCount) || palmCountResolution.palmCount <= 0) {
-      throw buildPalmCountError(palmCountResolution);
-    }
-    const result = pricePalmInjection(property, {
-      ...palmOptions,
-      // Do not default palmCount to 1. Service-level count prices the number of
-      // palms treated for this line; property-level count is only a resolver fallback.
-      palmCount: palmCountResolution.palmCount,
-      // Replay preserves the quote-time per-visit minimum, frequency, and retired combo
-      // pricing on persisted estimates (never set on fresh quotes or newly added palm lines).
-      ...palmReplayOverridesFor(input),
-    });
-    attachPalmCountMetadata(result, palmCountResolution);
-    // Historical quotes rounded this annualized value to whole dollars.
-    // Replay derives that mode from saved output; fresh quotes retain cents.
-    result.annualRounding = input.palmAnnualRounding === 'whole' ? 'whole' : 'cents';
-    result.annual = result.annualRounding === 'whole' ? Math.round(result.annual) : roundMoney(result.annual);
-    result.monthly = Math.round(result.annual / 12 * 100) / 100;
-    result.annualBeforeCredits = result.annual;
-    result.monthlyBeforeCredits = result.monthly;
-    lineItems.push(result);
+    lineItems.push(...priceEstimatePalmLine(property, input, services, palmService));
     // Palm does NOT add to activeServiceKeys for tier determination
   }
 
@@ -2364,7 +2479,7 @@ function generateEstimate(input) {
   }
 
   // Termite Bait
-  const termiteBaitService = services.termite || services.termiteBait || services.termite_bait;
+  const termiteBaitService = resolveTermiteBaitService(services);
   if (termiteBaitService) {
     if (propertyIsCommercial) {
       addCommercialRecurringResult({
@@ -2489,8 +2604,7 @@ function generateEstimate(input) {
   // line.installation.price into installationTotal / year1Total below.
   // ONE selection rule with the stored-estimate guards (isMistingSelection): only `true` or a plain object selects the system,
   // so a truthy string / number / list is neither priced here nor carried by the guard.
-  const { isMistingSelection } = require('../../utils/mosquito-misting-system');
-  const mistingService = [services.mosquitoMisting, services.mosquito_misting].find(isMistingSelection) || null;
+  const mistingService = resolveMistingService(services);
   const mistingReplayKnobs = input.mistingPricingKnobs && typeof input.mistingPricingKnobs === 'object' ? input.mistingPricingKnobs : null;
   if (mistingService && !require('../../config/feature-gates').mosquitoMistingLive() && mistingReplayKnobs) {
     // A STORED misting quote (the server-derived replay stamp rides only a replay) re-entering the engine while the gate is
@@ -3185,7 +3299,7 @@ function generateEstimate(input) {
   // to a manual quote via the safety gate), recurring foam is auto-priced at the
   // cadence rate for commercial too — the feature was requested by commercial
   // clients, so it bypasses useCommercialManualQuote intentionally.
-  const foamRecurringService = services.foamRecurring || services.foam_recurring;
+  const foamRecurringService = resolveFoamRecurringService(services);
   if (foamRecurringService) {
     const foamRecOptions = serviceOptions(foamRecurringService);
     const hasFoamRecPointsKey = Object.prototype.hasOwnProperty.call(foamRecOptions, 'points');
@@ -3688,6 +3802,8 @@ function generateEstimate(input) {
         ? item.appsPerYear
         : undefined,
       palmMinPerVisit: item.service === 'palm_injection' ? item.minPerVisit : undefined,
+      palmPricingV2: item.service === 'palm_injection' ? item.palmPricingV2 : undefined,
+      legacyPalmCreditReplay: item.service === 'palm_injection' && item.palmPricingV2 === false ? true : undefined,
       // Frozen-ELIGIBLE rodent posture with the live map since flipped to
       // excluded (codex #3591 r44 P1): the sent quote's % holds.
       ...(item.service === 'rodent_bait'

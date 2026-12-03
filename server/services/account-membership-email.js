@@ -1100,9 +1100,11 @@ function percentText(fraction) {
 // the tier that earns it up. '' = this tier does not have that benefit.
 function tierBenefitFigures(tierValue) {
   const { WAVEGUARD, PALM } = require('./pricing-engine/constants');
+  const palmV2 = require('../config/feature-gates').palmPricingV2Live?.() === true;
   const key = require('./membership-state').membershipTierKey(tierValue);
   const palmCredit = Number(PALM.flatCreditPerPalm);
-  const earnsPalmCredit = waveguardTierRank(key) >= 0
+  const earnsPalmCredit = !palmV2
+    && waveguardTierRank(key) >= 0
     && waveguardTierRank(PALM.flatCreditMinTier) >= 0
     && waveguardTierRank(key) >= waveguardTierRank(PALM.flatCreditMinTier)
     && Number.isFinite(palmCredit) && palmCredit > 0;

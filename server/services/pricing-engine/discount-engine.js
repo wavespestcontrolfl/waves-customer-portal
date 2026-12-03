@@ -132,6 +132,54 @@ function palmMinimumAnnual(visitsPerYear, minPerVisit) {
   return roundCurrency(minimum * Math.max(0, Number(visitsPerYear) || 0));
 }
 
+function applyPalmFlatCredit(result, waveGuardTier, options) {
+  const palmPricingV2 = typeof options.palmPricingV2 === 'boolean'
+    ? options.palmPricingV2
+    : (require('../../config/feature-gates').palmPricingV2Live?.() === true);
+  if (palmPricingV2 && options.legacyPalmCreditReplay !== true) return result;
+  const tierRank = { bronze: 0, silver: 1, gold: 2, platinum: 3 };
+  if (tierRank[waveGuardTier.tier] < tierRank[PALM.flatCreditMinTier]) return result;
+  const palmCount = Number.isInteger(options.palmCount) && options.palmCount > 0
+    ? options.palmCount
+    : null;
+  if (!palmCount) {
+    result.requiresMeasurement = true;
+    result.warnings = ['missing_palm_count'];
+    return result;
+  }
+  const annualCredit = roundCurrency(palmCount * PALM.flatCreditPerPalm);
+  const annualBeforeCredits = Number.isFinite(options.annualBeforeCredits)
+    ? options.annualBeforeCredits
+    : null;
+  // The per-visit minimum holds AFTER the per-palm credit: the credit may never push the line below
+  // PALM.minPerVisit x visits a year (a 1-palm and a 2-palm nutrition line both sit on the $75 minimum;
+  // without this the 2-palm line came out cheaper than the 1-palm one).
+  const minAnnualAfterCredits = palmMinimumAnnual(options.palmAppsPerYear, options.palmMinPerVisit);
+  const cappedAnnualCredit = annualBeforeCredits === null
+    ? annualCredit
+    : Math.min(annualCredit, Math.max(0, roundCurrency(annualBeforeCredits - minAnnualAfterCredits)));
+
+  result.palmCount = palmCount;
+  result.flatCreditPerPalm = PALM.flatCreditPerPalm;
+  result.flatCredit = cappedAnnualCredit;
+  result.flatCreditAnnual = cappedAnnualCredit;
+  result.flatCreditAnnualUncapped = annualCredit;
+  if (annualBeforeCredits !== null) {
+    result.annualBeforeCredits = annualBeforeCredits;
+    result.minAnnualAfterCredits = minAnnualAfterCredits;
+    result.annualAfterCredits = roundCurrency(Math.max(0, annualBeforeCredits - cappedAnnualCredit));
+    result.monthlyAfterCredits = roundCurrency(result.annualAfterCredits / 12);
+  }
+  result.appliedDiscounts.push({
+    type: 'flat_credit',
+    amount: cappedAnnualCredit,
+    perPalm: PALM.flatCreditPerPalm,
+    palmCount,
+    reason: `$${PALM.flatCreditPerPalm}/palm/yr Gold+ loyalty credit`,
+  });
+  return result;
+}
+
 // ── Get effective discount for a specific service line ─────────
 function getEffectiveDiscount(serviceKey, waveGuardTier, options = {}) {
   const {
@@ -158,47 +206,7 @@ function getEffectiveDiscount(serviceKey, waveGuardTier, options = {}) {
 
     // Flat credits for eligible services
     if (serviceKey === 'palm_injection') {
-      const tierRank = { bronze: 0, silver: 1, gold: 2, platinum: 3 };
-      if (tierRank[waveGuardTier.tier] >= tierRank[PALM.flatCreditMinTier]) {
-        const palmCount = Number.isInteger(options.palmCount) && options.palmCount > 0
-          ? options.palmCount
-          : null;
-        if (!palmCount) {
-          result.requiresMeasurement = true;
-          result.warnings = ['missing_palm_count'];
-          return result;
-        }
-        const annualCredit = roundCurrency(palmCount * PALM.flatCreditPerPalm);
-        const annualBeforeCredits = Number.isFinite(options.annualBeforeCredits)
-          ? options.annualBeforeCredits
-          : null;
-        // The per-visit minimum holds AFTER the per-palm credit: the credit may never push the line below
-        // PALM.minPerVisit x visits a year (a 1-palm and a 2-palm nutrition line both sit on the $75 minimum;
-        // without this the 2-palm line came out cheaper than the 1-palm one).
-        const minAnnualAfterCredits = palmMinimumAnnual(options.palmAppsPerYear, options.palmMinPerVisit);
-        const cappedAnnualCredit = annualBeforeCredits === null
-          ? annualCredit
-          : Math.min(annualCredit, Math.max(0, roundCurrency(annualBeforeCredits - minAnnualAfterCredits)));
-
-        result.palmCount = palmCount;
-        result.flatCreditPerPalm = PALM.flatCreditPerPalm;
-        result.flatCredit = cappedAnnualCredit;
-        result.flatCreditAnnual = cappedAnnualCredit;
-        result.flatCreditAnnualUncapped = annualCredit;
-        if (annualBeforeCredits !== null) {
-          result.annualBeforeCredits = annualBeforeCredits;
-          result.minAnnualAfterCredits = minAnnualAfterCredits;
-          result.annualAfterCredits = roundCurrency(Math.max(0, annualBeforeCredits - cappedAnnualCredit));
-          result.monthlyAfterCredits = roundCurrency(result.annualAfterCredits / 12);
-        }
-        result.appliedDiscounts.push({
-          type: 'flat_credit',
-          amount: cappedAnnualCredit,
-          perPalm: PALM.flatCreditPerPalm,
-          palmCount,
-          reason: `$${PALM.flatCreditPerPalm}/palm/yr Gold+ loyalty credit`,
-        });
-      }
+      return applyPalmFlatCredit(result, waveGuardTier, options);
     }
     // totalDiscount stays 0 — no % discount applies
     return result;
