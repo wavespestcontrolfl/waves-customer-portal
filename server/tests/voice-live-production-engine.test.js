@@ -865,6 +865,11 @@ describe('LiveBridge production mode', () => {
     // Caller speaks immediately before the 80ms post-playback timer fires
     t.advance(10);
     t.openai.receive({ type: 'session.input_transcript.delta', delta: 'Thank you so much!', start_ms: 600, end_ms: 900 });
+    // Continuous trailing silence chunks from OpenAI MUST NOT re-trigger speechDone on the prior farewell
+    t.advance(40);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: Buffer.alloc(800, 0xff).toString('base64') });
+    t.advance(40);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: Buffer.alloc(800, 0xff).toString('base64') });
     // Past original 80ms post-playback timer (and well under 400ms start-wait) -> bridge stays open
     await new Promise((r) => setTimeout(r, 140));
     expect(t.bridge._finalizing).toBeNull();
@@ -874,8 +879,59 @@ describe('LiveBridge production mode', () => {
     t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
     t.advance(100);
     t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    const ackMarks = t.twilio.sent.filter((m) => m.event === 'mark');
+    for (const m of ackMarks) {
+      t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: m.mark.name } }));
+    }
     await t.finalized();
     expect(t.twilio.close).toHaveBeenCalledTimes(1);
     expect(JSON.parse(t.db.raw.mock.calls[0][1][0]).handoff_reason).toBe('agent_complete');
+  });
+
+  test('pending farewell mark gets bounded grace even when it is the call first Twilio mark (sawTwilioMark=false)', async () => {
+    const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
+    const t = setupProd({
+      deps: {
+        handoffStartWaitMs: 300,
+        handoffPostPlaybackMs: 30,
+        handoffSpeechSilenceMs: 100,
+        handoffMaxWaitMs: 2000,
+      },
+      brainImpl: (args) => ({
+        ask: jest.fn(async () => {
+          args.onHandoff({ reason: 'agent_complete', owner: args.sessionKey, captured: true, at: '2026-12-02T15:50:00.000Z' });
+          return 'We will call you back shortly.';
+        }),
+        syncSpokenTurns: jest.fn(),
+        hasCompletedOutcome: jest.fn(() => true),
+        end: jest.fn(async () => {}),
+        softTimeouts: 0,
+        hardTimeouts: 0,
+        lastRan: true,
+        lastUsage: { rounds: 1 },
+      }),
+    });
+    await t.ready();
+    // Do NOT seed any prior greeting mark: sawTwilioMark is still false
+    expect(t.bridge.sawTwilioMark).toBe(false);
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'Please call me back.', start_ms: 100, end_ms: 400 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-first-mark', target: 'client' }, offset_ms: 450 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append'));
+
+    t.advance(50);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    t.advance(100);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    // Past postPlaybackMs (30ms), bridge MUST still wait for the pending first mark ack
+    await new Promise((r) => setTimeout(r, 80));
+    expect(t.bridge._finalizing).toBeNull();
+
+    // Once Twilio echoes that first mark, bridge closes cleanly after postPlaybackMs
+    const firstMark = t.twilio.sent.find((m) => m.event === 'mark');
+    expect(firstMark).toBeTruthy();
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: firstMark.mark.name } }));
+    await t.finalized();
+    expect(t.twilio.close).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(t.db.raw.mock.calls[0][1][0]).close_reason).toBe('handoff_agent_complete');
   });
 });

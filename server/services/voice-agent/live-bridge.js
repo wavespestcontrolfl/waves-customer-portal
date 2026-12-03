@@ -989,7 +989,7 @@ class LiveBridge {
       this.interruptions += 1;
     }
     if (text.trim() && this.handoffClose) {
-      this.onHandoffCallerSpeech(t, bargedIn, speechEnd);
+      this.onHandoffCallerSpeech(speechEnd);
     }
   }
 
@@ -1540,7 +1540,7 @@ class LiveBridge {
     const hc = this.handoffClose;
     if (!hc || this._finalizing || !hc.voicedStarted || !hc.speechDone) return;
     const remainingPlayMs = Math.max(0, this.voiceEndsAt - t);
-    if (this.sawTwilioMark && this.hasPendingMarksForReply(hc.farewellReplySeq)) {
+    if (this.hasPendingMarksForReply(hc.farewellReplySeq)) {
       const slackMs = Math.min(HANDOFF_MARK_FALLBACK_SLACK_MS, hc.startWaitMs || HANDOFF_MARK_FALLBACK_SLACK_MS);
       this.armHandoffTimer(remainingPlayMs + hc.postPlaybackMs + slackMs, () => {
         this.clearHandoffTimers();
@@ -1574,7 +1574,7 @@ class LiveBridge {
       this.armHandoffTimer(remainingPlayMs + hc.speechSilenceMs + hc.postPlaybackMs, () => {
         if (this.handoffClose !== hc || this._finalizing) return;
         hc.speechDone = true;
-        if (this.sawTwilioMark && this.hasPendingMarksForReply(hc.farewellReplySeq)) {
+        if (this.hasPendingMarksForReply(hc.farewellReplySeq)) {
           this.finishHandoffWhenDrained(this.deps.now());
           return;
         }
@@ -1600,20 +1600,19 @@ class LiveBridge {
     });
   }
 
-  onHandoffCallerSpeech(t, bargedIn, speechEnd) {
+  onHandoffCallerSpeech(speechEnd) {
     const hc = this.handoffClose;
     if (!hc || this._finalizing || hc.handoff.reason !== 'agent_complete') return;
     if (speechEnd !== null && speechEnd < hc.armedAt) return;
     // Caller spoke during an agent_complete close (e.g., quick follow-up or
-    // "thank you"): allow OpenAI up to startWaitMs to finish any brief closing
-    // line while remaining strictly bounded by maxTimer and preserving handoff.
+    // "thank you"): reset the prior farewell's playback state so continuous
+    // trailing silence chunks cannot re-trigger speechDone before OpenAI starts
+    // its closing reply (still strictly bounded by maxTimer and preserving handoff).
     hc.speechDone = false;
     hc.awaitingNewReply = false;
-    if (bargedIn) {
-      hc.voicedStarted = false;
-      hc.farewellReplySeq = null;
-      hc.baseReplySeq = this.replySeq;
-    }
+    hc.voicedStarted = false;
+    hc.farewellReplySeq = null;
+    hc.baseReplySeq = this.replySeq;
     this.armHandoffTimer(hc.startWaitMs, () => {
       this.clearHandoffTimers();
       void this.finalize(hc.reason);
