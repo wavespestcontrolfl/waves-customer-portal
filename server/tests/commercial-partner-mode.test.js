@@ -1022,7 +1022,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
   });
 
   test('POST /reports/:token/capa enforces auth, ownership, validation, lock order, derived materialization, double-click safety, undo, 409 lock, and rate limit', async () => {
-    const ownerCustomer = { id: 'cust-cap', account_id: 'acct-cap', active: true, first_name: 'Maria', last_name: 'Lopez', contact_role: 'general_manager' };
+    const ownerCustomer = { id: 'cust-cap', account_id: 'acct-cap', is_primary_profile: true, active: true, first_name: 'Maria', last_name: 'Lopez', contact_role: 'general_manager' };
     const otherCustomer = { id: 'cust-stranger', account_id: 'acct-stranger', active: true, first_name: 'Sam', last_name: 'Stranger' };
     const ownerJwt = generateToken(ownerCustomer.id, ownerCustomer.account_id);
     const otherJwt = generateToken(otherCustomer.id, otherCustomer.account_id);
@@ -1139,7 +1139,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
                 if (row) {
                   Object.assign(row, {
                     ...patch,
-                    manager_marked_at: patch.manager_marked_at === 'NOW' ? '2026-12-03T12:00:00Z' : patch.manager_marked_at,
+                    manager_marked_at: patch.manager_marked_at instanceof Date ? patch.manager_marked_at.toISOString() : patch.manager_marked_at,
                   });
                 }
                 return row ? 1 : 0;
@@ -1218,8 +1218,9 @@ describe('Phase 3 Commercial Partner Mode', () => {
         status: 'manager_marked_fixed',
         managerName: 'Maria Lopez',
         managerRole: 'General Manager',
-        managerMarkedAt: '2026-12-03T12:00:00Z',
       });
+      expect(typeof markedRow.managerMarkedAt).toBe('string');
+      expect(Number.isNaN(Date.parse(markedRow.managerMarkedAt))).toBe(false);
       expect(markBody.capa.items.some((i) => i.title.includes('Dumpster area'))).toBe(true);
 
       // Concurrent double-click by SAME manager with stale derived itemId -> zero duplicate inserts, ZERO update overwrite (original timestamp preserved)!
@@ -1283,7 +1284,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
       const raceUndoRes = await postCapa('88889999000011112222333344445555', {
         itemId: markedRow.id,
         action: 'undo',
-        expectedMarkedAt: '2026-12-03T12:00:00Z',
+        expectedMarkedAt: markedRow.managerMarkedAt,
       }, { auth: ownerJwt, ip: '198.51.100.28' });
       expect(raceUndoRes.status).toBe(409);
       db.mockImplementation(raceImpl);
@@ -1292,7 +1293,7 @@ describe('Phase 3 Commercial Partner Mode', () => {
       const undoRes = await postCapa(flowTok, {
         itemId: markedRow.id,
         action: 'undo',
-        expectedMarkedAt: '2026-12-03T12:00:00Z',
+        expectedMarkedAt: markedRow.managerMarkedAt,
       }, { auth: ownerJwt, ip: '198.51.100.25' });
       expect(undoRes.status).toBe(200);
       const undoBody = await undoRes.json();
@@ -1512,14 +1513,23 @@ describe('Phase 3 Commercial Partner Mode', () => {
         expect(driftRes.status).toBe(409);
         expect(driftWrites).toBe(0);
 
-        // Case 5: 11 persisted rows + 3 derived findings -> materialization inserts ONLY 1 item (matching 12-item cap) and rejects overflow items with 404
-        const elevenRows = Array.from({ length: 11 }, (_, idx) => ({
-          id: `00000000-0000-4000-8000-0000000001${String(idx).padStart(2, '0')}`,
-          service_record_id: 'sr-cap12',
-          category: 'sanitation',
-          title: `Existing sanitation item ${idx + 1}`,
-          status: 'open',
-        }));
+        // Case 5: 11 visible + 1 filtered persisted row + 3 derived findings -> materialization uses visible count (inserts 1 visible item to reach 12 displayed) and rejects overflow with 404
+        const elevenRows = [
+          {
+            id: '00000000-0000-4000-8000-000000000099',
+            service_record_id: 'sr-cap12',
+            category: 'sanitation',
+            title: 'Gate code 1234 filtered out',
+            status: 'open',
+          },
+          ...Array.from({ length: 11 }, (_, idx) => ({
+            id: `00000000-0000-4000-8000-0000000001${String(idx).padStart(2, '0')}`,
+            service_record_id: 'sr-cap12',
+            category: 'sanitation',
+            title: `Existing sanitation item ${idx + 1}`,
+            status: 'open',
+          })),
+        ];
         const threeDerived = [
           { title: 'Drain sweep visible item 12', severity: 'moderate' },
           { title: 'Drain sweep overflow item 13', severity: 'moderate' },
@@ -1581,7 +1591,69 @@ describe('Phase 3 Commercial Partner Mode', () => {
         expect(cap12Res.status).toBe(200);
         expect(insertedBatches).toHaveLength(1);
         expect(insertedBatches[0]).toHaveLength(1);
-        expect(capStore).toHaveLength(12);
+        expect(capStore).toHaveLength(13);
+        expect((await cap12Res.json()).capa.items).toHaveLength(12);
+
+        // Case 6: secondary-profile contact locks secondary + account primary in sorted UUID order FOR SHARE on trx before service_records FOR UPDATE, and withholds (404) if primary becomes property_manager under lock
+        const secContactCustomer = {
+          id: 'cust-a-sec', account_id: 'acct-sec-1', is_primary_profile: false, active: true,
+          phone: '9415550111', service_contact_name: 'Chef Mia', service_contact_phone: '9415550222',
+          service_contact_role: 'general_manager', service_contacts_consent_at: '2026-06-01T00:00:00Z',
+        };
+        const linkedPrimary = {
+          id: 'cust-z-pri', account_id: 'acct-sec-1', is_primary_profile: true, active: true,
+          phone: '9415550111', contact_role: null,
+        };
+        const secContactJwt = generateToken(secContactCustomer.id, secContactCustomer.account_id, 'fam-sec-1', { contactKey: '9415550222' });
+        const secLocks = [];
+        let primaryReads = 0;
+        db.mockImplementation((table) => {
+          if (table === 'customers') {
+            let whereArg = {};
+            let lockedForShare = false;
+            const chain = makeChain({
+              where: jest.fn((arg) => { whereArg = { ...whereArg, ...(arg || {}) }; return chain; }),
+              forShare: jest.fn(() => { lockedForShare = true; return chain; }),
+              first: jest.fn(async () => {
+                if (lockedForShare) secLocks.push(`customers:forShare:${whereArg.id || `primary:${whereArg.account_id}`}`);
+                if (whereArg.is_primary_profile === true) {
+                  primaryReads += 1;
+                  // Preflight sees open commercial primary; locked trx read sees primary switched to property_manager
+                  return primaryReads >= 3 ? { ...linkedPrimary, contact_role: 'property_manager' } : linkedPrimary;
+                }
+                return whereArg.id === secContactCustomer.id ? secContactCustomer : null;
+              }),
+            });
+            return chain;
+          }
+          if (table === 'customer_refresh_tokens') return makeChain({ first: jest.fn().mockResolvedValue({ family_id: 'fam-sec-1' }) });
+          if (table === 'customer_properties') return makeChain({ then(resolve) { return Promise.resolve([]).then(resolve); } });
+          if (table === 'service_records') {
+            const chain = makeChain({
+              forUpdate: jest.fn(() => { secLocks.push('service_records:forUpdate'); return chain; }),
+              first: jest.fn().mockResolvedValue({
+                id: 'sr-sec-1', customer_id: secContactCustomer.id, customer_account_id: secContactCustomer.account_id,
+                service_type: 'Commercial Pest Control', report_template_version: 'service_report_v1', customer_property_type: 'commercial',
+              }),
+            });
+            return chain;
+          }
+          return makeChain();
+        });
+        const tok6 = 'eeff00112233445566778899aabbccdd';
+        const secRes = await fetch(`${baseUrl}/reports/${tok6}/capa`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.36', Authorization: `Bearer ${secContactJwt}` },
+          body: JSON.stringify({ itemId: derivedThree[0].id, action: 'mark_fixed', managerName: 'Chef Mia', managerRole: 'General Manager' }),
+        });
+        expect(secRes.status).toBe(404);
+        // Sorted customer locks ('cust-a-sec' < 'cust-z-pri') precede service_records FOR UPDATE, followed by locked primary check on trx
+        expect(secLocks).toEqual([
+          'customers:forShare:cust-a-sec',
+          'customers:forShare:cust-z-pri',
+          'service_records:forUpdate',
+          'customers:forShare:primary:acct-sec-1',
+        ]);
       });
     } finally {
       if (prevContactGate === undefined) delete process.env.GATE_CONTACT_LOGIN;

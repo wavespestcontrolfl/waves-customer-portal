@@ -1972,7 +1972,7 @@ router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (r
       return res.status(404).json({ error: 'Report not found' });
     }
     const property = await resolvePropertyForCommercialCheck(service);
-    const customer = { property_type: service.customer_property_type || service.property_type || null, company_name: service.customer_company_name || service.company_name || null };
+    const customer = { property_type: service.customer_property_type || null, company_name: service.customer_company_name || null };
     if (!isCommercialServiceReport({ service, customer, property })) return res.status(404).json({ error: 'Report not found' });
     const validated = validateCapaMutationInput(req.body);
     if (!validated.ok) return res.status(400).json({ error: validated.error });
@@ -1995,7 +1995,7 @@ router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (r
       if ((await capaSourceFingerprint(locked, trx)) !== preflightSig) return { ok: false, status: 409, error: 'This report was updated while saving. Please refresh and try again.' };
       return { ok: true };
     };
-    const result = await mutateCommercialCapaItem(db, { service, ...validated, viewerCustomerId: viewer.customer.id, derivedItems: deriveCapaFromVisit({ data: reportData }), verifyLocked });
+    const result = await mutateCommercialCapaItem(db, { service, ...validated, viewerCustomer: viewer.customer, derivedItems: deriveCapaFromVisit({ data: reportData }), verifyLocked });
     if (result.status !== 200) return res.status(result.status).json({ error: result.error });
     const capa = applyCapaViewerPermissions(buildCommercialCapaItems({ persistedRows: result.rows, data: reportData }), { canManage: true, viewerDefaults: buildCapaViewerDefaults(viewer) });
     return res.json({ capa });

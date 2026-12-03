@@ -569,7 +569,8 @@ async function resolveOrMaterializeCapaTarget(trx, { service, itemId, derivedIte
   if (!derivedMatch) return { target: null, rows };
   const targetKey = normalizeCapaTitleKey(derivedMatch.title);
   const existingByTitle = rows.find((r) => normalizeCapaTitleKey(r.title) === targetKey);
-  const visibleMissing = selectVisibleMissingDerived(rows.length, rows.map((r) => normalizeCapaTitleKey(r.title)), derivedItems);
+  const visibleRows = rows.map(normalizePersistedCapaRow).filter(Boolean);
+  const visibleMissing = selectVisibleMissingDerived(visibleRows.length, visibleRows.map((r) => normalizeCapaTitleKey(r.title)), derivedItems);
   if (!existingByTitle && !visibleMissing.some((d) => normalizeCapaTitleKey(d.title) === targetKey)) return { target: null, rows };
   if (existingByTitle?.status === 'verified_cleared' || (!existingByTitle && derivedMatch.status === 'verified_cleared')) {
     return { target: existingByTitle || { ...derivedMatch, status: 'verified_cleared' }, rows };
@@ -600,16 +601,18 @@ async function applyCapaStatusMutation(trx, { serviceId, target, currentRows, ac
     const same = normalizeCapaTitleKey(target.manager_name) === normalizeCapaTitleKey(managerName) && normalizeCapaTitleKey(target.manager_role) === normalizeCapaTitleKey(managerRole);
     return same ? { status: 200, rows: currentRows } : { status: 409, error: 'This item was already marked fixed. Refresh to view the current sign-off.' };
   }
+  const now = new Date();
   const patch = action === 'mark_fixed'
-    ? { status: 'manager_marked_fixed', manager_name: managerName, manager_role: managerRole, manager_marked_at: trx.fn.now(), updated_at: trx.fn.now() }
-    : { status: 'open', manager_name: null, manager_role: null, manager_marked_at: null, updated_at: trx.fn.now() };
+    ? { status: 'manager_marked_fixed', manager_name: managerName, manager_role: managerRole, manager_marked_at: now, updated_at: now }
+    : { status: 'open', manager_name: null, manager_role: null, manager_marked_at: null, updated_at: now };
   const where = action === 'mark_fixed' ? { id: target.id, service_record_id: serviceId, status: 'open' } : { id: target.id, service_record_id: serviceId, status: 'manager_marked_fixed', ...(target.manager_marked_at ? { manager_marked_at: target.manager_marked_at } : {}) };
   if (!(await trx('commercial_capa_items').where(where).update(patch))) return { status: 409, error: 'This item status changed. Refresh to view the latest status.' };
   return { status: 200, rows: await trx('commercial_capa_items').where({ service_record_id: serviceId }).orderBy('created_at', 'asc') };
 }
-async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomerId = null, derivedItems = [], verifyLocked = null }) {
+async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomer = null, derivedItems = [], verifyLocked = null }) {
   return knex.transaction(async (trx) => {
-    for (const cid of [...new Set([viewerCustomerId, service.customer_id].filter(Boolean))].sort()) await trx('customers').where({ id: cid }).forShare().first('id');
+    const primary = viewerCustomer && viewerCustomer.is_primary_profile !== true && viewerCustomer.account_id ? await trx('customers').where({ account_id: viewerCustomer.account_id, is_primary_profile: true }).whereNull('deleted_at').first('id') : null;
+    for (const cid of [...new Set([primary?.id, viewerCustomer?.id, service.customer_id].filter(Boolean))].sort()) await trx('customers').where({ id: cid }).forShare().first('id');
     if (service.scheduled_service_id) await trx('scheduled_services').where({ id: service.scheduled_service_id }).forShare().first('id');
     const locked = await trx('service_records').where({ id: service.id }).forUpdate().first('id', 'customer_id', 'scheduled_service_id', 'service_type', 'report_template_version', 'structured_notes', 'service_data', 'technician_notes', 'updated_at');
     if (!locked || locked.report_template_version !== 'service_report_v1' || String(locked.customer_id) !== String(service.customer_id)) return { status: 404, error: 'Report not found' };

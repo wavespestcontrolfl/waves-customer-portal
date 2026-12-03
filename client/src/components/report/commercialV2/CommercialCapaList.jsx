@@ -52,22 +52,13 @@ function CapaSignoffForm({ itemId, defaults, busy, error, onSubmit, onCancel }) 
       </div>
       <p className="cp-capa-hint">Logs your name, role, and timestamp. Waves verifies and clears this item on the next visit.</p>
       {error && <div className="cp-capa-error" role="alert">{error}</div>}
-      <div className="cp-capa-actions">
-        <button type="submit" className="cp-btn-primary" disabled={busy || !valid}><Check size={16} aria-hidden="true" /><span>{busy ? 'Saving...' : 'Confirm Fixed'}</span></button>
-        <button type="button" className="cp-btn-outline" onClick={onCancel} disabled={busy}>Cancel</button>
-      </div>
+      <div className="cp-capa-actions"><button type="submit" className="cp-btn-primary" disabled={busy || !valid}><Check size={16} aria-hidden="true" /><span>{busy ? 'Saving...' : 'Confirm Fixed'}</span></button><button type="button" className="cp-btn-outline" onClick={onCancel} disabled={busy}>Cancel</button></div>
     </form>
   );
 }
 function CapaActionBar({ item, busyId, onMarkFixed, onUndo }) {
   const isMarked = item.status === 'manager_marked_fixed';
-  return (
-    <div className="cp-capa-actions">
-      <button type="button" className="cp-btn-outline" onClick={() => (isMarked ? onUndo(item.id) : onMarkFixed(item.id))} disabled={Boolean(busyId)}>
-        {isMarked ? <RotateCcw size={15} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}<span>{isMarked ? (busyId === item.id ? 'Undoing...' : 'Undo') : 'Mark Fixed'}</span>
-      </button>
-    </div>
-  );
+  return <div className="cp-capa-actions"><button type="button" className="cp-btn-outline" onClick={() => (isMarked ? onUndo(item.id) : onMarkFixed(item.id))} disabled={Boolean(busyId)}>{isMarked ? <RotateCcw size={15} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}<span>{isMarked ? (busyId === item.id ? 'Undoing...' : 'Undo') : 'Mark Fixed'}</span></button></div>;
 }
 export default function CommercialCapaList({ capa, token = null, live = true, inspectorMode = false, onCapaChange = null }) {
   const [openFormId, setOpenFormId] = useState(null);
