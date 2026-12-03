@@ -172,11 +172,11 @@ function classifyMobile(mobileFiles, runtimeDeps) {
 function classifyClient(files, runtimeDeps) {
   if (!files || files.length === 0) return 'full';
   if (files.some((f) => MANIFEST_RE.test(f))) return 'full';
+  if (runtimeDeps.unresolved && files.some((f) => f.startsWith('server/'))) return 'full';
   if (files.every((f) => SAFE_CLIENT_SKIP_RE.test(f) && !runtimeDeps.files.has(f))) return 'false';
   for (const f of files) {
     if (!SAFE_CLIENT_PARITY_RE.test(f)) return 'full';
     if (runtimeDeps.files.has(f)) return 'full';
-    if (runtimeDeps.unresolved && f.startsWith('server/')) return 'full';
   }
   return 'parity';
 }

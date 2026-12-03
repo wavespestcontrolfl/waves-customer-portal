@@ -473,6 +473,8 @@ if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
     sp_is_main=0
     case "$sp_ref" in
       main|refs/heads/main) sp_is_main=1 ;;
+      ""|refs/heads/*) sp_is_main=0 ;;
+      *) sp_is_main=1 ;;
     esac
     sp_key="$sp_sha:$sp_is_main"
     case "$SP_SEEN" in *" $sp_key "*) continue ;; esac

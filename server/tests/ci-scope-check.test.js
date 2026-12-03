@@ -154,6 +154,17 @@ describe('ci-scope-check', () => {
     expect(out.client).toBe('full');
   });
 
+  test('unresolved runtime server import fails open even on server/tests edits', () => {
+    const brokenDeps = { files: new Set(), unresolved: true, nonJson: false };
+    const out = classifyScope({
+      files: ['server/tests/deleted-helper.js'],
+      runtimeDeps: brokenDeps,
+      ...serverRefs,
+    });
+    expect(out.client).toBe('full');
+    expect(out.mobile).toBe(true);
+  });
+
   test('unresolved DB test client paths fail open on client edits', () => {
     expect(classifyScope({
       files: ['client/src/pages/admin/QuotesPage.jsx'],
