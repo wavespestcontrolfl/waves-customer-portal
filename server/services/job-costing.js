@@ -1073,7 +1073,7 @@ async function calcDefaultRodentUsageCost(db, options = {}) {
     const rows = await db('service_product_usage as spu')
       .join('products_catalog as pc', 'pc.id', 'spu.product_id')
       .where('spu.service_type', usageServiceType)
-      .select('spu.product_id', 'spu.usage_amount', 'spu.usage_unit', 'pc.name', 'pc.inventory_unit', 'pc.unit_size_oz', 'pc.cost_per_unit', 'pc.best_price');
+      .select('spu.product_id', 'spu.usage_amount', 'spu.usage_unit', 'pc.name', 'pc.inventory_unit', 'pc.unit_size_oz', 'pc.cost_unit', 'pc.cost_per_unit', 'pc.best_price');
     let total = 0;
     const breakdown = [];
     for (const row of Array.isArray(rows) ? rows : []) {
@@ -1197,8 +1197,11 @@ async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
   return { total, breakdown };
 }
 
+const NON_PERFORMED_VISIT_OUTCOMES = new Set(['inspection_only', 'customer_declined', 'incomplete']);
+
 async function loadVisitProductsCost(db, svc, record) {
-  const rodentOpts = svc.status === 'completed'
+  const visitOutcome = String(parseJsonObject(record?.structured_notes).visitOutcome || '').trim().toLowerCase();
+  const rodentOpts = svc.status === 'completed' && !NON_PERFORMED_VISIT_OUTCOMES.has(visitOutcome)
     ? {
       serviceType: svc.service_type,
       serviceKey: scheduledServiceKey(svc),
@@ -1744,5 +1747,6 @@ module.exports = {
   _resetVisitGpsLegsCache: () => { visitGpsLegsTableKnown = false; visitGpsLegsMissingAt = 0; },
   _internals: {
     loadLinkedInvoiceTotal,
+    loadVisitProductsCost,
   },
 };

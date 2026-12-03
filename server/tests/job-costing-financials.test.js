@@ -936,7 +936,9 @@ describe('bundled same-day invoice fallback and default rodent material costing'
           if (table === 'invoices') return invoices;
           if (table === 'product_inventory_movements as pim') return movements;
           if (table === 'property_application_history') return history;
-          if (table === 'service_product_usage as spu') return usageRows;
+          if (table === 'service_product_usage as spu') {
+            return usageRows.map((row) => (cols.includes('pc.cost_unit') ? row : { ...row, cost_unit: undefined }));
+          }
           return [];
         },
         update: async () => 1,
@@ -1428,5 +1430,54 @@ describe('bundled same-day invoice fallback and default rodent material costing'
     expect(zeroLoggedRes.productsCost).toBe(0);
     expect(zeroLoggedRes.breakdown).toHaveLength(1);
     expect(zeroLoggedRes.breakdown[0].product_name).toBe('Sample Glue Board');
+
+    // cost_unit differing from inventory_unit (448g bait stocked in lb, priced $1/oz -> $15.80, not $0.99)
+    const baitOzCostUsage = [{
+      product_id: 'prod-blox-oz',
+      usage_amount: '448.0000',
+      usage_unit: 'g',
+      name: 'Contrac Blox Oz-Cost',
+      inventory_unit: 'lb',
+      unit_size_oz: null,
+      cost_unit: 'oz',
+      cost_per_unit: '1.00',
+      best_price: null,
+    }];
+    const ozCostRes = await calcProductsCost(fakeCostingDb({ svc: null, usageRows: baitOzCostUsage }), null, null, {
+      serviceKey: 'rodent_bait_quarterly',
+      serviceType: 'Quarterly Rodent Bait Station Service',
+    });
+    expect(ozCostRes.productsCost).toBe(15.8);
+
+    // Non-performed outcomes (customer_declined / inspection_only) skip default trapping fallback while keeping recorded usage
+    const jobCosting = require('../services/job-costing');
+    const trappingSvc = {
+      id: 'svc-declined',
+      status: 'completed',
+      service_key_snapshot: 'rodent_trapping',
+      service_type: 'Rodent Trapping Service',
+    };
+    const declinedNoUsage = await jobCosting._internals.loadVisitProductsCost(
+      fakeCostingDb({ svc: trappingSvc, usageRows: trappingUsage }),
+      trappingSvc,
+      { id: 'rec-declined', structured_notes: { visitOutcome: 'customer_declined' } },
+    );
+    expect(declinedNoUsage.productsCost).toBe(0);
+    const inspectionOnlyNoUsage = await jobCosting._internals.loadVisitProductsCost(
+      fakeCostingDb({ svc: trappingSvc, usageRows: trappingUsage }),
+      trappingSvc,
+      { id: 'rec-insp-only', structured_notes: JSON.stringify({ visitOutcome: 'inspection_only' }) },
+    );
+    expect(inspectionOnlyNoUsage.productsCost).toBe(0);
+    const declinedWithActual = await jobCosting._internals.loadVisitProductsCost(
+      fakeCostingDb({
+        svc: trappingSvc,
+        movements: [{ product_id: 'prod-trap', quantity: 1, unit: 'each', unit_cost: 2.6, cost_used: 2.6, stock_after: 9, product_name: 'Trap' }],
+        usageRows: trappingUsage,
+      }),
+      trappingSvc,
+      { id: 'rec-declined-actual', structured_notes: { visitOutcome: 'customer_declined' } },
+    );
+    expect(declinedWithActual.productsCost).toBe(2.6);
   });
 });
