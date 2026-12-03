@@ -321,7 +321,9 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
     const draftId = '11111111-1111-4111-8111-111111111111';
     const hotId = '22222222-2222-4222-8222-222222222222';
     const wdoDraftId = '66666666-6666-4666-8666-666666666666';
+    const prospectDraftId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const oldUnresolvedDraftId = '77777777-7777-4777-8777-777777777777';
+    const failedSendDraftId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const resolvedDraftId = '88888888-8888-4888-8888-888888888888';
     const testId = '33333333-3333-4333-8333-333333333333';
     const custId = '44444444-4444-4444-8444-444444444444';
@@ -349,6 +351,17 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         first_name: 'Jane',
         last_name: 'Doe',
         phone: '+19415550111',
+      },
+      {
+        id: prospectDraftId,
+        customer_id: null,
+        status: 'draft',
+        // Older than 14d + unlinked prospect (no customer_id) -> still alerted with estimate subject
+        created_at: new Date('2026-11-10T09:00:00Z'),
+        sent_at: null,
+        estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1100 }] } } },
+        customer_name: 'Sam Prospect',
+        customer_phone: '+19415550222',
       },
       {
         id: hotId,
@@ -407,6 +420,19 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         phone: '+19415550111',
       },
       {
+        id: failedSendDraftId,
+        customer_id: custId,
+        status: 'send_failed',
+        archived_at: null,
+        accepted_at: null,
+        sent_at: null,
+        created_at: new Date('2026-11-28T10:00:00Z'),
+        estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 950 }] } } },
+        first_name: 'Jane',
+        last_name: 'Doe',
+        phone: '+19415550111',
+      },
+      {
         id: resolvedDraftId,
         customer_id: custId,
         status: 'sent',
@@ -453,6 +479,7 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
             if (isDraftPrefix) {
               return Promise.resolve([
                 { dedupe_key: `${STALE_DRAFT_PREFIX}${oldUnresolvedDraftId}` },
+                { dedupe_key: `${STALE_DRAFT_PREFIX}${failedSendDraftId}` },
                 { dedupe_key: `${STALE_DRAFT_PREFIX}${resolvedDraftId}` },
               ]).then(res, rej);
             }
@@ -474,18 +501,21 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
       },
     });
 
-    expect(summary).toEqual({ staleDrafts: 2, unfollowedHot: 1, raised: 3 });
+    expect(summary).toEqual({ staleDrafts: 3, unfollowedHot: 1, raised: 4 });
     expect(notifications.map((n) => n.opts.dedupeKey)).toEqual([
       `${STALE_DRAFT_PREFIX}${draftId}`,
       `${STALE_DRAFT_PREFIX}${wdoDraftId}`,
+      `${STALE_DRAFT_PREFIX}${prospectDraftId}`,
       `${HOT_UNFOLLOWED_PREFIX}${hotId}`,
     ]);
     expect(notifications[0].body.link).toBe(`/admin/estimates?editEstimateId=${draftId}`);
-    // Only the truly sent draft alert was closed; the >14d unresolved draft alert stayed open
+    expect(notifications[2].body.subject).toEqual({ type: 'estimate', id: prospectDraftId });
+    // Only the truly sent draft alert was closed; >14d unresolved and send_failed draft alerts stayed open
     expect(closedUpdates).toHaveLength(1);
     const closedKeys = closedUpdates[0].rawArgs.flatMap((a) => a.bindings || []).flat();
     expect(closedKeys).toContain(`${STALE_DRAFT_PREFIX}${resolvedDraftId}`);
     expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${oldUnresolvedDraftId}`);
+    expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${failedSendDraftId}`);
     expect(typeof notifyPositiveWdoFindingIfNeeded).toBe('function');
   });
 });

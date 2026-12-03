@@ -2,7 +2,8 @@
 
 /**
  * Daily internal Termite & WDO Quote Rescue alerts ($0 spend, zero customer comms):
- *   1. Stale un-sent termite/WDO drafts >= 24h old (`termite-draft-stale:<id>`).
+ *   1. Stale unsent termite/WDO drafts >= 24h old (`termite-draft-stale:<id>`),
+ *      including scheduled/sending/send_failed rows and unlinked prospect estimates.
  *   2. Active sent/viewed termite/WDO quotes with >= 2 views and zero follow-up
  *      strictly after the latest view (`termite-quote-hot-unfollowed:<id>`).
  * Excludes internal/test contacts via exact `isInternalTestContact` identity.
@@ -22,18 +23,29 @@ const ALERT_AREA = 'Estimates';
 const STALE_DRAFT_MIN_HOURS = 24;
 const LOOKBACK_DAYS = 14;
 const MIN_HOT_VIEWS = 2;
+const UNSENT_DRAFT_STATUSES = ['draft', 'scheduled', 'sending', 'send_failed'];
+const UNSENT_DRAFT_SET = new Set(UNSENT_DRAFT_STATUSES);
 
 const ESTIMATE_COLUMNS = [
   'e.id', 'e.customer_id', 'e.status', 'e.source', 'e.archived_at', 'e.created_at',
   'e.sent_at', 'e.viewed_at', 'e.last_viewed_at', 'e.view_count', 'e.accepted_at', 'e.expires_at',
-  'e.estimate_data', 'e.pricing_authority', 'c.first_name', 'c.last_name', 'c.phone', 'c.email',
+  'e.customer_name', 'e.customer_phone', 'e.customer_email', 'e.estimate_data', 'e.pricing_authority',
+  'c.first_name', 'c.last_name', 'c.phone', 'c.email',
 ];
 
+function rowContact(row = {}) {
+  const parts = String(row.customer_name || '').trim().split(/\s+/).filter(Boolean);
+  return {
+    customerId: row.customer_id ? String(row.customer_id) : null,
+    firstName: String(row.first_name || parts[0] || '').trim(),
+    lastName: String(row.last_name || parts.slice(1).join(' ') || '').trim(),
+    phone: row.phone || row.customer_phone || null,
+    email: row.email || row.customer_email || null,
+  };
+}
+
 function isExcludedTestCustomer(row = {}) {
-  return isInternalTestContact({
-    customerId: row.customer_id, firstName: row.first_name, lastName: row.last_name,
-    phone: row.phone, email: row.email,
-  });
+  return isInternalTestContact(rowContact(row));
 }
 
 function isTermiteOrWdoEstimate(row) {
@@ -41,9 +53,8 @@ function isTermiteOrWdoEstimate(row) {
 }
 
 function rescueHeadline(prefixText, row = {}, fallback) {
-  const first = String(row.first_name || '').trim();
-  const last = String(row.last_name || '').trim();
-  const name = first ? `${first}${last ? ` ${last[0].toUpperCase()}.` : ''}` : '';
+  const { firstName, lastName } = rowContact(row);
+  const name = firstName ? `${firstName}${lastName ? ` ${lastName[0].toUpperCase()}.` : ''}` : '';
   const raw = name && !breaksAlertRules(name) ? `${prefixText} for ${name}` : fallback;
   return cutAtWord(raw, MAX_HEADLINE_CHARS - `${ALERT_AREA} — `.length);
 }
@@ -73,12 +84,12 @@ function isExpiredRow(row, nowMs) {
 }
 
 function isEligibleRow(row) {
-  return Boolean(row && row.customer_id && !isExcludedTestCustomer(row) && isTermiteOrWdoEstimate(row));
+  return Boolean(row && !isExcludedTestCustomer(row) && isTermiteOrWdoEstimate(row));
 }
 
 function isOpenStaleDraftRow(row) {
   return isEligibleRow(row) && !row.archived_at && !row.accepted_at && !row.sent_at
-    && String(row.status || '').toLowerCase() === 'draft';
+    && UNSENT_DRAFT_SET.has(String(row.status || '').toLowerCase());
 }
 
 function isOpenHotRow(row, nowMs) {
@@ -87,13 +98,13 @@ function isOpenHotRow(row, nowMs) {
   return (status === 'sent' || status === 'viewed') && Number(row.view_count) >= MIN_HOT_VIEWS;
 }
 
-async function loadTermiteCandidates(conn, since, now) {
+async function loadTermiteCandidates(conn, since, staleCutoff, now) {
   const rows = await conn('estimates as e')
     .leftJoin('customers as c', 'c.id', 'e.customer_id')
     .whereNull('e.archived_at')
-    .whereIn('e.status', ['draft', 'sent', 'viewed'])
+    .whereIn('e.status', [...UNSENT_DRAFT_STATUSES, 'sent', 'viewed'])
     .where((qb) => {
-      qb.where((d) => d.where('e.status', 'draft').whereNull('e.sent_at').where('e.created_at', '>=', since))
+      qb.where((d) => d.whereIn('e.status', UNSENT_DRAFT_STATUSES).whereNull('e.sent_at').where('e.created_at', '<=', staleCutoff))
         .orWhere((h) => h.whereIn('e.status', ['sent', 'viewed'])
           .where((exp) => exp.whereNull('e.expires_at').orWhere('e.expires_at', '>', now))
           .whereRaw('COALESCE(e.last_viewed_at, e.viewed_at, e.sent_at, e.created_at) >= ?', [since]));
@@ -111,12 +122,15 @@ async function loadEstimatesByIds(conn, ids) {
   return new Map(rows.map((r) => [String(r.id), r]));
 }
 
-const toContactItem = (row) => ({
-  id: String(row.id),
-  kind: 'customer',
-  bellAt: viewBoundaryDate(row),
-  refs: { customerId: String(row.customer_id), phone: row.phone, email: row.email },
-});
+function toContactItem(row) {
+  const c = rowContact(row);
+  return {
+    id: String(row.id),
+    kind: 'customer',
+    bellAt: viewBoundaryDate(row),
+    refs: { customerId: c.customerId, phone: c.phone, email: c.email },
+  };
+}
 
 async function resolveExpiredOpenDraftKeys(conn, openDraftKeys, activeDraftKeys) {
   const candidates = openDraftKeys.filter((k) => !activeDraftKeys.has(k));
@@ -155,7 +169,7 @@ function buildRescueAlertBody(row, kind) {
       : `Customer viewed this termite/WDO quote ${Number(row.view_count) || MIN_HOT_VIEWS}+ times with no follow-up since last view.`,
     severity: 'needs-you',
     who: 'person',
-    subject: { type: 'customer', id: String(row.customer_id) },
+    subject: row.customer_id ? { type: 'customer', id: String(row.customer_id) } : { type: 'estimate', id: String(row.id) },
     doneWhen: isDraft ? 'termite_draft_resolved' : 'termite_hot_quote_followed_up',
     link: `/admin/estimates?editEstimateId=${encodeURIComponent(String(row.id))}`,
   };
@@ -175,8 +189,9 @@ function partitionCandidates(rows, staleCutoffMs, nowMs) {
 async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), notifyFn = raiseAdminAlert } = {}) {
   const nowMs = now.getTime();
   const since = new Date(nowMs - LOOKBACK_DAYS * 24 * 3600 * 1000);
-  const rows = await loadTermiteCandidates(conn, since, now);
-  const { staleDrafts, hotCandidates } = partitionCandidates(rows, nowMs - STALE_DRAFT_MIN_HOURS * 3600 * 1000, nowMs);
+  const staleCutoffMs = nowMs - STALE_DRAFT_MIN_HOURS * 3600 * 1000;
+  const rows = await loadTermiteCandidates(conn, since, new Date(staleCutoffMs), now);
+  const { staleDrafts, hotCandidates } = partitionCandidates(rows, staleCutoffMs, nowMs);
 
   const hotItems = hotCandidates.map(toContactItem).filter((item) => item.bellAt);
   const contactBundles = hotItems.length ? await loadContactBundles(hotItems, { conn, bookedVisits: async () => new Map() }) : new Map();
@@ -200,10 +215,15 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
   let raised = 0;
   for (const [list, prefix, kind] of [[staleDrafts, STALE_DRAFT_PREFIX, 'stale_draft'], [unfollowedHot, HOT_UNFOLLOWED_PREFIX, 'viewed_no_followup']]) {
     for (const row of list) {
+      const c = rowContact(row);
       const dedupeKey = `${prefix}${row.id}`;
       const res = await notifyFn(ALERT_CATEGORY, buildRescueAlertBody(row, kind), {
         bellDefault: true, dedupeOpenOnly: true, dedupeKey,
-        metadata: { dedupeKey, estimateId: String(row.id), customerId: String(row.customer_id), kind },
+        metadata: {
+          dedupeKey, estimateId: String(row.id), kind,
+          ...(c.customerId ? { customerId: c.customerId } : {}),
+          ...(c.phone ? { phone: c.phone } : {}),
+        },
       });
       if (res && !res.suppressed) raised += 1;
     }
