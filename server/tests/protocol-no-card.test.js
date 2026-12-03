@@ -403,6 +403,46 @@ describe('a card line that forbids work is not a treatment', () => {
     const treated = buildCompletionActions({ lines: parseProtocolLines(visit.primary, 'base'), products: [], programKey: 'pest', visit }).filter((action) => action.treatmentApplied);
     expect(treated.length).toBeGreaterThan(0);
   });
+
+  test('every stepsOnly visit preserves raw instructional labels and never assigns chemical kinds or products', () => {
+    const CHEMICAL_KINDS = new Set(['pre_emergent', 'post_emergent', 'slow_release_fertilizer', 'fungicide', 'insecticide', 'bait']);
+    const catalog = [{ id: 'tau', name: 'Taurus SC', category: 'insecticide', active: true }];
+    let checked = 0;
+    for (const [programKey, program] of Object.entries(protocols)) {
+      for (const visit of program.visits || []) {
+        if (!visit.stepsOnly) continue;
+        checked += 1;
+        const lines = [...parseProtocolLines(visit.primary, 'base'), ...parseProtocolLines(visit.secondary, 'conditional')];
+        for (const action of buildCompletionActions({ lines, products: catalog, programKey, visit })) {
+          expect(action.label).toBe(String(action.raw).trim());
+          expect(action.note).toBe(String(action.raw).trim());
+          expect(CHEMICAL_KINDS.has(action.kind)).toBe(false);
+          expect(action.treatmentApplied).toBe(false);
+          expect(action.product).toBeNull();
+        }
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(8);
+    // Explicitly verify Web Sweep insect-lighting line never becomes "Applied insect control".
+    const webSweep = visitOf('field_nonchemical', 2);
+    const lightingLine = actionOf('field_nonchemical', webSweep, 'Note heavy conducive lighting or moisture attracting insects for the customer');
+    expect(lightingLine.label).toBe('Note heavy conducive lighting or moisture attracting insects for the customer');
+    expect(lightingLine.kind).toBe('service_action');
+  });
+
+  test('Termidor Foam requires plugging injection holes and rodent bait dosing specifies species and block size', () => {
+    const foam = visitOf('termite', 4).mixRates.find((r) => r.product === 'Termidor Foam');
+    expect(foam.dose).toMatch(/commonly occupied areas/i);
+    expect(foam.dose).toMatch(/precipitation/i);
+    const contrac = visitOf('rodent', 5).mixRates.find((r) => r.product === 'Contrac Blox');
+    expect(contrac.dose).toMatch(/28 g/i);
+    expect(contrac.dose).toMatch(/mice/i);
+    expect(contrac.dose).toMatch(/3 to 16/i);
+    const tomcat = visitOf('rodent', 5).mixRates.find((r) => r.product === 'Tomcat Bait Chunx with Bromethalin');
+    expect(tomcat.dose).toMatch(/28 g/i);
+    expect(tomcat.dose).toMatch(/mice/i);
+    expect(tomcat.dose).toMatch(/1 to 6/i);
+  });
 });
 
 describe('the defaults read: a no-card answer only on a key it read', () => {

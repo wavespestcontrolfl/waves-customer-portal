@@ -2399,8 +2399,8 @@
         },
         "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
         "mixRates": [
-          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Residential outdoor locked, anchored stations only", "dose": "1 to 2 chunks per station secured on rods per label (never Contrac at homes)", "epa": "12455-132" },
-          { "product": "Contrac Blox", "where": "Commercial outdoor locked, anchored stations only", "dose": "1 to 4 blox per station (up to label limit for heavy rat pressure) secured on rods", "epa": "12455-79" }
+          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Residential outdoor locked, anchored stations only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "epa": "12455-132" },
+          { "product": "Contrac Blox", "where": "Commercial outdoor locked, anchored stations only", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "epa": "12455-79" }
         ]
       },
       {
@@ -4300,7 +4300,7 @@
         "visit": 4,
         "month": "Any",
         "primary": "Foam Drill / Localized Void Treatment\nTermidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas\nConfirm target void, drill pattern, and customer approval before application",
-        "secondary": "Patch/clean drill points where in scope\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
+        "secondary": "Plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation; clean drill dust\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
         "material_cost": "inventory",
         "labor_cost": "elevated",
         "tiers": {
@@ -4311,7 +4311,7 @@
         },
         "notes": "Localized only. Do not call it whole-structure protection unless paired with a full program.",
         "mixRates": [
-          { "product": "Termidor Foam", "where": "Localized active galleries, wall voids, or drywood kick-out zones", "dose": "Ready-to-use dry foam (no tank mix): dispense 5 to 10 sec per void or gallery per label; patch drill holes when in scope", "epa": "499-563" }
+          { "product": "Termidor Foam", "where": "Localized active galleries, wall voids, or drywood kick-out zones", "dose": "Ready-to-use dry foam (no tank mix): dispense 5 to 10 sec per void or gallery per label; plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation", "epa": "499-563" }
         ]
       },
       {

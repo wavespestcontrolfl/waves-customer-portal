@@ -665,8 +665,9 @@ function buildCompletionActions({ lines, products, programKey, visit, addonHints
   if (visit?.stepsOnly) {
     return lines.map((line, index) => {
       const meta = lineMeta[line.raw] || null;
-      const kind = actionKindForLine(line, null);
-      const label = meta ? line.raw : actionLabel(kind, line, null);
+      const rawKind = actionKindForLine(line, null);
+      const kind = rawKind === 'web_sweep' || rawKind === 'inspection' ? rawKind : 'service_action';
+      const label = String(line?.raw || '').trim();
       return {
         id: `${programKey || 'protocol'}_${visit.visit || 'visit'}_${index}`,
         kind,
