@@ -50,7 +50,9 @@ function matchUnitAmount(qAmt, hAmt) {
 }
 
 export function catalogTokenMatches(hayToken, queryToken, { wordStart = false } = {}) {
-  if (NPK_GRADE_RE.test(queryToken)) return hayToken === queryToken;
+  if (NPK_GRADE_RE.test(queryToken)) {
+    return NPK_GRADE_RE.test(hayToken) && hayToken.startsWith(queryToken);
+  }
   const qAmt = parseAmountToken(queryToken);
   const hAmt = parseAmountToken(hayToken);
 

@@ -319,6 +319,15 @@ function matchScore(product, queryText, queryJoinedText, tokens) {
   return 0;
 }
 
+function hasExactGradeMatch(product, tokens) {
+  const gradeTokens = tokens.filter((t) => /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}$/.test(t));
+  if (!gradeTokens.length) return 0;
+  const hay = tokenizeCatalogText(
+    `${product?.name || ""} ${product?.display_name || ""} ${product?.active_ingredient || ""}`,
+  );
+  return gradeTokens.every((g) => hay.includes(g)) ? 1 : 0;
+}
+
 /** Search results, best match first; ties alphabetical. Multi-word token-AND. */
 export function rankProducts(products, q) {
   const list = Array.isArray(products) ? products : [];
@@ -329,9 +338,13 @@ export function rankProducts(products, q) {
   const queryText = tokens.join(" ");
   const queryJoinedText = tokenizeCatalogText(cleaned, { joinHyphenApostrophe: true }).join(" ");
   return list
-    .map((product) => ({ product, score: matchScore(product, queryText, queryJoinedText, tokens) }))
+    .map((product) => ({
+      product,
+      score: matchScore(product, queryText, queryJoinedText, tokens),
+      exactGrade: hasExactGradeMatch(product, tokens),
+    }))
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || byName(a.product, b.product))
+    .sort((a, b) => (b.exactGrade - a.exactGrade) || (b.score - a.score) || byName(a.product, b.product))
     .map((entry) => entry.product);
 }
 

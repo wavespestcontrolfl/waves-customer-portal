@@ -187,6 +187,8 @@ describe('PR 1b catalog search helpers', () => {
       { id: 'p7', name: 'Potash 0-0-5 Fertilizer', display_name: '0-0-5 Potash', active_ingredient: 'Potassium 0-0-5', category: 'fertilizer' },
       { id: 'p8', name: 'Starter 5-0-0 Fertilizer', display_name: '5-0-0 Nitrogen', active_ingredient: 'Nitrogen 5-0-0', category: 'fertilizer' },
       { id: 'p9', name: 'Turf 10-0-5 Fertilizer', display_name: '10-0-5 Turf', active_ingredient: 'Blend 10-0-5', category: 'fertilizer' },
+      { id: 'p10', name: 'K-Flow 0-0-25 Liquid Potash', display_name: '0-0-25 Potash', active_ingredient: 'Potassium 0-0-25', category: 'fertilizer' },
+      { id: 'p11', name: 'Micro 0-0-2 Trace Blend', display_name: '0-0-2 Micro', active_ingredient: 'Potassium 0-0-2', category: 'fertilizer' },
     ];
 
     expect(rankProducts(products, 'arena wdg').map((p) => p.id)).toEqual(['p1']);
@@ -206,6 +208,9 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankProducts(products, '0 - 0 - 5').map((p) => p.id)).toEqual(['p7']);
     expect(rankProducts(products, '5-0-0').map((p) => p.id)).toEqual(['p8']);
     expect(rankProducts(products, '10-0-5').map((p) => p.id)).toEqual(['p9']);
+    // Typing a grade prefix keeps longer matching grades visible while ranking exact grades first
+    expect(rankProducts(products, '0-0-2').map((p) => p.id)).toEqual(['p11', 'p10']);
+    expect(rankProducts(products, '0-0-25').map((p) => p.id)).toEqual(['p10']);
   });
 });
 
