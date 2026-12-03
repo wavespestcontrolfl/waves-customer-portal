@@ -630,7 +630,8 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
   if (hasSameTechCoVisit(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a same-tech co-visit on its current day');
   }
-  if (!verifiedNearby && hasNearbyMultiProperty(moving, fullRow.technician_id, matching)) {
+  const disallowSourceNearby = Boolean(best && best.nearby_multi_property_pairing_applied === true);
+  if ((!verifiedNearby || disallowSourceNearby) && hasNearbyMultiProperty(moving, fullRow.technician_id, matching)) {
     throw refuse(fullRow.id, 'now shares a nearby multi-property pair on its current day');
   }
 }

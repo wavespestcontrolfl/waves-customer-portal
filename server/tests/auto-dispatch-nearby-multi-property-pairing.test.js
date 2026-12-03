@@ -636,6 +636,28 @@ describe('apply.js transaction guards and index.js audit note', () => {
       fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
       SERVICE_HOME_A, anyBest, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
     )).resolves.toBeUndefined();
+
+    // Below-threshold nearby pairing (nearby_multi_property_pairing_applied: true) STILL rejects if source gained a nearby partner
+    await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
+      SERVICE_HOME_A,
+      { date: '2027-01-29', technician_id: 'tech-adam', nearby_multi_property_pairing_required: true, nearby_multi_property_pairing_applied: true },
+      'tech-adam',
+      refuse,
+      { sourceCoVisitCheck: true },
+      { id: 'dest' },
+    )).rejects.toThrow(/nearby multi-property pair/);
+
+    // Ordinary qualifying move between two nearby-paired days (no pairing_applied) is allowed
+    await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
+      SERVICE_HOME_A,
+      { date: '2027-01-29', technician_id: 'tech-adam', nearby_multi_property_pairing_required: true },
+      'tech-adam',
+      refuse,
+      { sourceCoVisitCheck: true },
+      { id: 'dest' },
+    )).resolves.toBeUndefined();
   });
 
   test('minutesRuleNote records nearby_multi_property_pairing metadata cleanly', () => {
