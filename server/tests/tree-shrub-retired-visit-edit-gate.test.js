@@ -391,6 +391,10 @@ describe('retiredSaleKeysVouchedByAcceptedEstimate', () => {
     }
     // A quarterly row of another family never vouches for the T&S plan.
     expect(retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: { recurring: { services: [{ name: 'Quarterly Pest Control', visitsPerYear: 4 }] } } }).size).toBe(0);
+    // Accepted retired 4x/6x lawn quotes vouch only for their own retired lawn key (never T&S, never active 9x/12x lawn).
+    expect([...retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: { recurring: { services: [{ name: 'Lawn Care', visitsPerYear: 4 }] } } })]).toEqual(['lawn_care_quarterly']);
+    expect([...retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: { recurring: { services: [{ name: 'Lawn Care', frequency: 'bimonthly' }] } } })]).toEqual(['lawn_care_recurring']);
+    expect(retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: { recurring: { services: [{ name: 'Lawn Care', visitsPerYear: 9 }] } } }).size).toBe(0);
   });
 
   test('an open quote, a current-cadence quote, or no quote vouches for nothing', () => {

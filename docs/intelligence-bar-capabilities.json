@@ -2270,7 +2270,7 @@
       "module": "AdminInvoicesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
-        "line": 5509,
+        "line": 7024,
         "handler": "CreateInvoice"
       },
       "operation": {
@@ -2280,10 +2280,10 @@
       },
       "baselineFingerprint": "EzJPNA8BrBc6g3VFCYcE9A6sHu4mwGkw9gJOOHfDjAU",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "of_NhDePAcdBMC_rl0ItynTtSiJejFzad2tGItS8JcU",
+      "reviewedFingerprint": "KAC0nEF44bX96hxAUfEZm5wySca-IZS-_HRBba4AO2E",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 focused tests and synthetic browser workflow evidence",
-        "reason": "Equivalent service-search GET: local q is renamed query, both derive from the active lineItems description (or empty when no line is selected). Both use encodeURIComponent and the same is_active=true and limit=10 parameters. No mutation or Intelligence Bar capability is added; parity remains unverified."
+        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 + PR #9162 focused tests",
+        "reason": "Equivalent service-search GET: adds picker=1 so invoice line-item search uses picker ranking without hidden description noise while preserving is_active=true and limit=10. Read-only catalog lookup; no mutation or Intelligence Bar capability is added; parity remains unverified."
       }
     },
     {

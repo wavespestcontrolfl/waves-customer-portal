@@ -1694,6 +1694,30 @@ router.post('/sms', async (req, res) => {
 });
 
 // POST /api/webhooks/twilio/status — delivery status callback
+function buildSmsStatusPatch(status, errorCode) {
+  const patch = { status };
+  if (errorCode != null && String(errorCode).trim() !== '') {
+    patch.metadata = db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [
+      JSON.stringify({ twilio_error_code: String(errorCode).trim() }),
+    ]);
+  }
+  return patch;
+}
+
+function dispatchDeliveryBounceSuppressions({ sid, status, errorCode, to }) {
+  try {
+    const { suppressNonMobileOnBounce, suppressDeadNumberOnBounce } = require('../services/messaging/landline-suppression');
+    void suppressNonMobileOnBounce({ sid, status, errorCode, to })
+      .catch((e) => logger.error(`[twilio-status] landline suppression failed: ${e.message}`));
+    if (typeof suppressDeadNumberOnBounce === 'function') {
+      void suppressDeadNumberOnBounce({ sid, status, errorCode, to })
+        .catch((e) => logger.error(`[twilio-status] dead-number suppression failed: ${e.message}`));
+    }
+  } catch (e) {
+    logger.error(`[twilio-status] landline suppression dispatch failed: ${e.message}`);
+  }
+}
+
 router.post('/status', async (req, res) => {
   let rateReviewReconcileFailed = false;
   try {
@@ -1707,7 +1731,7 @@ router.post('/status', async (req, res) => {
         // Callbacks can arrive out of order: a late `sent` must not undo `delivered`, so each UPDATE
         // carries the guard itself (services/sms-delivery-status-order.js).
         await onlyIfNotBehind(db('sms_log').where({ twilio_sid: MessageSid }), 'status', MessageStatus)
-          .update({ status: MessageStatus });
+          .update(buildSmsStatusPatch(MessageStatus, ErrorCode));
         await updateByTwilioSid(MessageSid, { delivery_status: MessageStatus, updated_at: new Date() },
           (query) => onlyIfNotBehind(query, 'delivery_status', MessageStatus));
       } catch (bookkeepingErr) {
@@ -2088,17 +2112,12 @@ router.post('/status', async (req, res) => {
         // it so every automated path (invoice dunning, review requests, …) stops
         // texting it — not just the appointment path's line_type cache. Best-effort,
         // off the 200 response path; never throws.
-        try {
-          const { suppressNonMobileOnBounce } = require('../services/messaging/landline-suppression');
-          void suppressNonMobileOnBounce({
-            sid: MessageSid,
-            status: MessageStatus,
-            errorCode: ErrorCode,
-            to: To,
-          }).catch((e) => logger.error(`[twilio-status] landline suppression failed: ${e.message}`));
-        } catch (e) {
-          logger.error(`[twilio-status] landline suppression dispatch failed: ${e.message}`);
-        }
+        dispatchDeliveryBounceSuppressions({
+          sid: MessageSid,
+          status: MessageStatus,
+          errorCode: ErrorCode,
+          to: To,
+        });
 
         // Voicemail text-back bounce: the quote link never arrived (30006
         // landline is the common case), so the lead has had NO first contact

@@ -76,6 +76,7 @@ const CONTRADICTION_SUMMARIES = Object.freeze({
   invoice_on_covered_visit: 'An invoice exists on a visit the billing lane predicts as covered — verify the charge before it bills.',
   invoice_on_non_performed_visit: 'An invoice exists but the visit outcome says nothing was performed — verify before it bills.',
   applications_on_non_performed_visit: 'Application rows were logged but the visit outcome says nothing was performed.',
+  applications_on_no_pesticide_visit: 'Application rows were logged but the completion record states no pesticide was applied.',
   record_without_completed_visit: 'A completion record exists but the visit is not marked completed.',
 });
 // The five closeout FACTS the mapper reads (signature is a requirement, not

@@ -1,4 +1,11 @@
-const { applyCustomerNameOrder, applyCustomerSearchFilter, applyStableCustomerOrder, customerSearchTerms, matchedHomeAddressSql } = require('../services/customer-list-search');
+const {
+  applyCustomerNameOrder,
+  applyCustomerSearchFilter,
+  applyStableCustomerOrder,
+  customerSearchTerms,
+  matchedHomeAddressSql,
+  resolveMatchedContact,
+} = require('../services/customer-list-search');
 const express = require('express');
 const Joi = require('joi');
 const { normalizeContactRole } = require('../constants/contact-roles');
@@ -102,6 +109,8 @@ const TECH_LIST_STRIPPED_FIELDS = [
   'lat', 'lng',
   // Sibling property count reveals multi-property portfolio size (office-only).
   'propertyCount',
+  // Secondary & matched contact lookup metadata is admin-only (never exposed to technician tokens).
+  'secondaryPhone', 'secondaryContactName', 'matchedContact',
 ];
 
 function techSafeListRow(mapped) {
@@ -400,7 +409,7 @@ const SERVICE_KEY_ALIASES = {
   pest_initial_roach: ['pest_initial_cleanout'],
   german_roach: ['pest_initial_cleanout'],
   german_roach_initial: ['pest_initial_cleanout'],
-  lawn_care: ['lawn_care_recurring'],
+  lawn_care: ['lawn_care_6week', 'lawn_care_monthly'],
   tree_shrub: ['tree_shrub_program'],
   mosquito: ['mosquito_monthly'],
   termite_bait: ['termite_bait'],
@@ -544,6 +553,23 @@ function serviceCatalogMatch(line, serviceIndex) {
   return lineServiceCatalogMatch(line, serviceIndex);
 }
 
+function orderedLawnKeysForLine(line) {
+  const cadence = cadenceFromEstimateLine(line, null);
+  if (cadence === 'monthly') return ['lawn_care_monthly'];
+  if (cadence === 'every_6_weeks') return ['lawn_care_6week'];
+  if (cadence === 'bimonthly') return ['lawn_care_recurring'];
+  if (cadence === 'quarterly') return ['lawn_care_quarterly'];
+  if (cadence === 'one_time') return ['lawn_care_one_time', 'one_time_lawn'];
+  if (cadence) return [];
+  return ['lawn_care_6week', 'lawn_care_monthly'];
+}
+
+function aliasCandidatesForKey(key, line) {
+  return key === 'lawn_care'
+    ? orderedLawnKeysForLine(line)
+    : (SERVICE_KEY_ALIASES[key] || []);
+}
+
 function lineServiceCatalogMatch(line, serviceIndex) {
   // The explicit serviceKey is its own candidate, tried FIRST (codex r17
   // P2): an accepted seasonal selection is restamped as { service:
@@ -560,9 +586,9 @@ function lineServiceCatalogMatch(line, serviceIndex) {
     explicitKey,
     rawKey,
     labelKey,
-    ...(SERVICE_KEY_ALIASES[explicitKey] || []),
-    ...(SERVICE_KEY_ALIASES[rawKey] || []),
-    ...(SERVICE_KEY_ALIASES[labelKey] || []),
+    ...aliasCandidatesForKey(explicitKey, line),
+    ...aliasCandidatesForKey(rawKey, line),
+    ...aliasCandidatesForKey(labelKey, line),
   ].filter(Boolean);
 
   // Recurring palm (owner ruling 2026-08-11, codex #3349 r3 P1): the
@@ -724,7 +750,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   }
 
   const text = `${rawKey} ${labelKey}`.replace(/_/g, ' ');
-  const pick = (key) => serviceIndex.byKey.get(key);
+  const pick = (...keys) => keys.map((key) => serviceIndex.byKey.get(key)).find(Boolean);
   if (/rodent|rat|mouse/.test(text) && /monitor|monthly/.test(text)) return pick('rodent_monitoring');
   if (/rodent|rat|mouse/.test(text) && /bait|station/.test(text)) return pick('rodent_bait_quarterly') || pick('rodent_monitoring');
   if (/rodent|rat|mouse|exclusion|trapping/.test(text)) return pick('rodent_exclusion');
@@ -733,7 +759,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   if (/termite|trench|liquid/.test(text)) return pick('termite_liquid');
   if (/tree|shrub|ornamental/.test(text)) return pick('tree_shrub_program');
   if (/mosquito/.test(text)) return pick('mosquito_monthly');
-  if (/lawn|turf|weed|fertil/.test(text)) return pick('lawn_care_recurring');
+  if (/lawn|turf|weed|fertil/.test(text)) return pick(...orderedLawnKeysForLine(line));
   // flea_tick is flea-only ("Flea Control Service") since the 2026-07 rebrand;
   // tick-only lines go to the separate tick_control service. Flea is tested
   // first so a combined "flea and tick" line keeps resolving to flea_tick.
@@ -1420,6 +1446,8 @@ function mapCustomerListRow(c) {
     isPrimaryProfile: !!c.is_primary_profile,
     contactRole: c.contact_role || null,
     email: c.email, phone: c.phone, city: c.city,
+    secondaryPhone: c.secondary_phone,
+    secondaryContactName: c.secondary_contact_name,
     serviceContactName: c.service_contact_name,
     serviceContactPhone: c.service_contact_phone,
     serviceContactEmail: c.service_contact_email,
@@ -1602,8 +1630,16 @@ function applyLockedServiceContactCompaction(updates, contactPatch, ibRoles, loc
 }
 
 function applyCustomerListFilters(query, filters, healthColumns) {
-  const { search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, homeNotes, searchHomes } = filters;
-  if (search) query = applyCustomerSearchFilter(query, search, { homes: searchHomes === true });
+  const { search, stage, tier, tag, source, area, city, cards, hasBalance, hasEmail, lastVisited, homeNotes, searchHomes, searchContacts } = filters;
+  if (search) {
+    query = applyCustomerSearchFilter(query, search, {
+      homes: searchHomes === true,
+      secondaryContacts: searchContacts === true,
+    });
+  }
+  if (['1', 'true', true].includes(hasEmail)) {
+    query = query.whereRaw("NULLIF(BTRIM(COALESCE(customers.email, '')), '') IS NOT NULL");
+  }
   if (stage) query = query.where('pipeline_stage', stage);
   if (tier === 'none') query = query.whereNull('waveguard_tier');
   else if (tier) query = query.where('waveguard_tier', tier);
@@ -2845,7 +2881,7 @@ router.get('/', async (req, res, next) => {
     // working large customer bases.
     const {
       search, stage, tier, tag, source, area, city,
-      cards, hasBalance, lastVisited, homeNotes,
+      cards, hasBalance, hasEmail, lastVisited, homeNotes,
       sort = 'name', order = 'asc',
     } = req.query;
     const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -2874,9 +2910,10 @@ router.get('/', async (req, res, next) => {
       .filter((key) => req.query[key] !== undefined).map((key) => [key, req.query[key]]));
     const healthValidation = customerHealthFilterSchema.validate(isTechRequest ? {} : healthInput);
     if (healthValidation.error) return res.status(400).json({ error: 'Invalid health or retention filter' });
-    // searchHomes: an office search also matches a customer's other homes;
-    // techSafeListFilters drops it (a tech must not see sibling homes).
-    const allFilters = { searchHomes: true, search, stage, tier, tag, source, area, city, cards, hasBalance, lastVisited, homeNotes, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
+    // searchHomes + searchContacts: an office search also matches a customer's
+    // other homes and secondary/service-contact numbers; techSafeListFilters
+    // drops both (a tech must never see sibling homes or secondary contacts).
+    const allFilters = { searchHomes: true, searchContacts: true, search, stage, tier, tag, source, area, city, cards, hasBalance, hasEmail, lastVisited, homeNotes, ...healthValidation.value, retentionSince: new Date(Date.now() - 30 * 86400000) };
     const filters = isTechRequest ? techSafeListFilters(allFilters) : allFilters;
     const effectiveSort = isTechRequest ? techSafeSort(sort) : sort;
     const healthColumns = await getHealthScoreColumns();
@@ -2928,7 +2965,7 @@ router.get('/', async (req, res, next) => {
     ]).get(effectiveSort);
     query = sortSql
       ? applyStableCustomerOrder(query.orderByRaw(sortSql))
-      : applyCustomerNameOrder(query, filters.search, dir);
+      : applyCustomerNameOrder(query, filters.search, dir, { secondaryContacts: filters.searchContacts === true });
 
     const total = await scopeTechAssigned(applyCustomerListFilters(
       db('customers').whereNull('customers.deleted_at'),
@@ -2954,7 +2991,14 @@ router.get('/', async (req, res, next) => {
     // Technician tokens get trimmed rows (no financial/CRM fields) and no
     // pipeline/marketing aggregates — same response shape so the shared
     // search UIs keep working.
-    const mappedRows = customers.map(mapCustomerListRow);
+    const mappedRows = customers.map((row) => {
+      const mapped = mapCustomerListRow(row);
+      if (!isTechRequest && filters.search) {
+        const matchedContact = resolveMatchedContact(row, filters.search);
+        if (matchedContact) mapped.matchedContact = matchedContact;
+      }
+      return mapped;
+    });
 
     // Sound-alike rows after the exact ones (see appendApproximateCustomers).
     const fuzzy = await appendApproximateCustomers({
@@ -7709,3 +7753,4 @@ function setServiceContactsFromBar({ customerId, slots, roles, verifyPlan, actor
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.reminder24hField = reminder24hField;
+module.exports.lineServiceCatalogMatch = lineServiceCatalogMatch;

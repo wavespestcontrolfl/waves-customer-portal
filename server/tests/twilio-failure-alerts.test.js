@@ -28,6 +28,7 @@ function newQuery() {
     where: jest.fn().mockReturnThis(),
     whereRaw: jest.fn().mockReturnThis(),
     whereNull: jest.fn().mockReturnThis(),
+    first: jest.fn().mockResolvedValue(null),
     del: jest.fn().mockResolvedValue(1),
     update: jest.fn().mockResolvedValue(1),
   };
@@ -417,5 +418,42 @@ describe('Twilio failure alerts', () => {
     // The failed winner released; the taker confirmed its own claim.
     expect(releaseCalls()).toHaveLength(1);
     expect(confirmCalls()).toHaveLength(1);
+  });
+
+  test('skips duplicate outbound SMS 30005/30003 twilio_failure bell when an open dead-number alert already covers that phone', async () => {
+    db.mockImplementation((table) => {
+      const q = newQuery();
+      if (table === 'notifications') {
+        q.first = jest.fn().mockResolvedValue({ id: 'open-dead-number-notif' });
+      }
+      return q;
+    });
+
+    const skipped30005 = await alertTwilioFailure({
+      channel: 'sms',
+      direction: 'outbound',
+      phase: 'delivery',
+      status: 'undelivered',
+      sid: 'SM30005',
+      errorCode: '30005',
+      from: '+19413187612',
+      to: '+19415550199',
+    });
+    expect(skipped30005).toEqual({ skipped: true, reason: 'covered_by_dead_number_alert' });
+    expect(triggerNotification).not.toHaveBeenCalled();
+
+    // Unrelated error code (e.g. 30007 carrier filtering) still raises even if a dead-number row exists
+    const sent30007 = await alertTwilioFailure({
+      channel: 'sms',
+      direction: 'outbound',
+      phase: 'delivery',
+      status: 'undelivered',
+      sid: 'SM30007',
+      errorCode: '30007',
+      from: '+19413187612',
+      to: '+19415550199',
+    });
+    expect(sent30007).toEqual({ bellWritten: true, push: null });
+    expect(triggerNotification).toHaveBeenCalledTimes(1);
   });
 });

@@ -37,6 +37,7 @@ const { fetchRecentMinTempF } = require('../services/service-report/application-
 const { loadCustomerGrassContext, GRASS_SOURCE, photoAiWritesGrass } = require('../services/lawn-grass-context');
 const { getProtocolWindowContext, summarizeProtocolContext } = require('../services/lawn-protocol-operating-layer');
 const { visitProtocolQuery } = require('../services/lawn-program');
+const { applyCustomerSearchFilter, normalizedSearch } = require('../services/customer-list-search');
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
@@ -467,12 +468,13 @@ router.get('/customers', async (req, res, next) => {
         .orderBy('c.last_name', 'asc');
     }
 
-    if (q && q.trim()) {
-      const s = `%${q.trim().toLowerCase()}%`;
-      query = query.where(function () {
-        this.whereRaw("LOWER(c.first_name || ' ' || c.last_name) LIKE ?", [s])
-          .orWhere('c.phone', 'like', s)
-          .orWhere('c.address_line1', 'ilike', s);
+    const cleanedQ = normalizedSearch(q);
+    if (cleanedQ) {
+      const isAdmin = !isTechnicianRequest(req);
+      query = applyCustomerSearchFilter(query, cleanedQ, {
+        homes: isAdmin,
+        secondaryContacts: isAdmin,
+        tableAlias: 'c',
       });
     }
 
