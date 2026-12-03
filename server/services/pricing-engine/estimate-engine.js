@@ -344,6 +344,20 @@ function isUnpricedQuoteOnlyLine(item) {
   return item.service === 'top_dressing' && item.requiresCustomQuote === true;
 }
 
+function shouldShareFireAntVisitCharges(input) {
+  return !(input && input.areaAddOnPricingKnobs && input.areaAddOnPricingKnobs.shareFireAntVisitCharges === false);
+}
+
+function fireAntCarriedCharges(input, result) {
+  if (!shouldShareFireAntVisitCharges(input) || !result) {
+    return { driveAlreadyCarried: false, adminAlreadyCarried: false };
+  }
+  return {
+    driveAlreadyCarried: Boolean(result.carriesVisitDrive),
+    adminAlreadyCarried: Boolean(result.carriesJobAdmin),
+  };
+}
+
 function serviceSelected(value) {
   if (value === true) return true;
   if (!value || typeof value !== 'object') return false;
@@ -1637,6 +1651,8 @@ function generateEstimate(input) {
     legacyPricingRules: legacyPricingRules(input),
     // Two-story roof-point stamp (see legacyTwoStoryRoof above): true = priced before the rule, no factor.
     legacyTwoStoryRoof: legacyTwoStoryRoof(input),
+    // Standalone Fire Ant + Area Add-On shared visit-charge stamp: true = priced with shared drive/admin.
+    shareFireAntVisitCharges: shouldShareFireAntVisitCharges(input),
     // WDO size + construction stamp (see legacyWdoFlat above): true = priced before the rule, the $250 flat price.
     legacyWdoFlat: legacyWdoFlat(input, 'wdo_inspection'),
     // One-time pest stamp (see legacyOneTimePestBuffer above): true = priced before the rule (2.2 multiple, plan age step).
@@ -2621,8 +2637,7 @@ function generateEstimate(input) {
       'DUPLICATE_FIRE_ANT_SELECTION',
     );
   }
-  let fireAntCarriesDrive = false;
-  let fireAntCarriesAdmin = false;
+  let fireAntVisitCarry = { driveAlreadyCarried: false, adminAlreadyCarried: false };
   if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'lawn_care')) {
     const faOpts = serviceOptions(services.fireAnt);
     const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
@@ -2642,8 +2657,7 @@ function generateEstimate(input) {
       result.carriesJobAdmin = false;
       if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
     }
-    fireAntCarriesDrive = Boolean(result.carriesVisitDrive);
-    fireAntCarriesAdmin = Boolean(result.carriesJobAdmin);
+    fireAntVisitCarry = fireAntCarriedCharges(input, result);
     lineItems.push(result);
   }
   if (services.tickControl && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
@@ -2847,8 +2861,7 @@ function generateEstimate(input) {
     history: services.areaAddOnHistory,
     // A stored estimate replays the price knobs it was priced with (server-derived, estimate-area-addon-knob-replay).
     pricingKnobs: input.areaAddOnPricingKnobs,
-    driveAlreadyCarried: fireAntCarriesDrive,
-    adminAlreadyCarried: fireAntCarriesAdmin,
+    ...fireAntVisitCarry,
   });
   areaAddOns.lines.forEach((line) => {
     line.manualReviewReasons.forEach(addManualReviewReason);

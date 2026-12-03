@@ -4,6 +4,7 @@ const { generateEstimate } = require('../services/pricing-engine');
 const { priceDethatching } = require('../services/pricing-engine/service-pricing');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { beforeYouBookBlock } = require('../services/estimate-before-you-book');
+const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
 const { _test: copilotTest } = require('../services/live-call-copilot');
 const cleanupMigration = require('../models/migrations/20261203043000_turf_specialties_catalog_cleanup');
 
@@ -123,6 +124,44 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
     expect(bedStandalone.carriesVisitDrive).toBe(false);
     expect(bedStandalone.carriesJobAdmin).toBe(false);
     expect(bedStandalone.price).toBe(49);
+    expect(mixedStandalone.pricingMetadata.shareFireAntVisitCharges).toBe(true);
+
+    // Post-change saved estimate replays at the shared $178 total.
+    const savedNew = { result: mapV1ToLegacyShape(mixedStandalone), engineResult: mixedStandalone };
+    const replayedNew = generateEstimate({
+      ...MEASURED,
+      services: {
+        fireAnt: { areaSqFt: 5000 },
+        areaAddOns: [{ key: 'bed_pre_emergent', areaSqFt: 1000 }],
+        areaAddOnVisit: 'standalone',
+      },
+      ...areaAddOnReplayOverrides(savedNew),
+    });
+    expect(replayedNew.summary.oneTimeTotal).toBe(178);
+
+    // Pre-change saved estimate (no shareFireAntVisitCharges stamp, bed add-on carried drive/admin at $99)
+    // preserves its original $228 quoted total on replay.
+    const savedLegacy = JSON.parse(JSON.stringify(savedNew));
+    delete savedLegacy.result.pricingMetadata.shareFireAntVisitCharges;
+    delete savedLegacy.engineResult.pricingMetadata.shareFireAntVisitCharges;
+    for (const row of savedLegacy.result.oneTime.items) {
+      if (row.addOnKey === 'bed_pre_emergent') {
+        row.price = 99;
+        row.carriesVisitDrive = true;
+        row.carriesJobAdmin = true;
+      }
+    }
+    const replayedLegacy = generateEstimate({
+      ...MEASURED,
+      services: {
+        fireAnt: { areaSqFt: 5000 },
+        areaAddOns: [{ key: 'bed_pre_emergent', areaSqFt: 1000 }],
+        areaAddOnVisit: 'standalone',
+      },
+      ...areaAddOnReplayOverrides(savedLegacy),
+    });
+    expect(replayedLegacy.summary.oneTimeTotal).toBe(228);
+    expect(replayedLegacy.lineItems.find((line) => line.addOnKey === 'bed_pre_emergent').price).toBe(99);
   });
 
   test('Fire Ant routes as lawn_care / L&O across commercial checks, before-you-book, and live-call-copilot', () => {
