@@ -261,7 +261,7 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false });
 const byId = (rows) => new Map(rows.map((r) => [String(r.id), r]));
 
 // The latest valid time per customer across rows (a bad time is skipped).
@@ -680,19 +680,22 @@ function settledSmsEstimateReason(est) {
 function smsQuoteSubjectOf(row, est, data, customersByPeer) {
   const refs = refsFromRow(row);
   const lead = refs.leadId ? data.leads.get(refs.leadId) : null;
-  const peer = smsThreadPeerOf(row);
-  const peerMatches = peer ? (customersByPeer.get(peer) || []) : [];
-  const customerIds = [...new Set([
+  const knownOwners = [...new Set([
     est?.customer_id,
     lead && !lead.deleted_at ? lead.customer_id : null,
-    peerMatches.length === 1 ? peerMatches[0] : null,
   ].map((cid) => (cid ? uuidOrNull(String(cid)) : null)).filter(Boolean))];
-  const times = [row.created_at, est?.created_at]
-    .filter(Boolean)
-    .map((v) => new Date(v).getTime())
-    .filter((ms) => Number.isFinite(ms));
-  if (!customerIds.length || !times.length) return null;
-  return { startedAt: new Date(Math.min(...times)), customerIds };
+  let customerIds = knownOwners;
+  if (!customerIds.length) {
+    const peer = smsThreadPeerOf(row);
+    const peerMatches = peer ? (customersByPeer.get(peer) || []) : [];
+    if (peerMatches.length === 1) {
+      const fallbackId = uuidOrNull(String(peerMatches[0]));
+      if (fallbackId) customerIds = [fallbackId];
+    }
+  }
+  const bellMs = row.created_at ? new Date(row.created_at).getTime() : NaN;
+  if (!customerIds.length || !Number.isFinite(bellMs)) return null;
+  return { startedAt: new Date(bellMs), customerIds };
 }
 
 // Text-origin estimator bells (smsThreadKey, no callSid; owner 2026-12-02): settled when the named estimate itself
@@ -712,14 +715,14 @@ async function loadSmsQuoteMovedOn(rows, data, conn) {
       const id = String(row.id);
       const est = refsFromRow(row).estimateId ? estimatesById.get(refsFromRow(row).estimateId) : null;
       const ended = settledSmsEstimateReason(est);
-      if (ended) { data.callQuoteMovedOn.set(id, ended); continue; }
+      if (ended) { data.smsQuoteMovedOn.set(id, ended); continue; }
       const subject = smsQuoteSubjectOf(row, est, data, customersByPeer);
       if (subject) subjects.set(id, subject);
     }
-    if (subjects.size) await resolveOutcomeMovedOn(conn, subjects, data.callQuoteMovedOn);
+    if (subjects.size) await resolveOutcomeMovedOn(conn, subjects, data.smsQuoteMovedOn);
   } catch (err) {
-    data.callQuoteMovedOn.clear();
-    data.callQuoteFailed = true;
+    data.smsQuoteMovedOn.clear();
+    data.smsQuoteFailed = true;
     logger.warn(`[alert-relevance] estimator sms-bell witnesses failed to load: ${errSummary(err)}`);
   }
 }
@@ -882,6 +885,8 @@ function subjectFor(row, data, todayET) {
     // Why an estimator call bell's quote is out or a visit is booked, after the call started (those bells only), else null.
     callQuoteReason: data.callQuoteMovedOn.get(String(row.id)) || null,
     callQuoteUnknown: data.callQuoteFailed,
+    smsQuoteReason: data.smsQuoteMovedOn.get(String(row.id)) || null,
+    smsQuoteUnknown: data.smsQuoteFailed,
     // Why an unfinished-booking bell's booking is finished (loaded for those bells only), else null.
     bookingMovedOn: data.bookingMovedOn.get(String(row.id)) || null,
     // The latest staff text that reached the bell's customer (loaded for
@@ -1215,6 +1220,14 @@ function emailAnswered(s) {
   return contactAfter(c, c.replyAt) ? 'Answered by email' : callerReached(s);
 }
 
+// Terminal email-extraction failure alert: only closes when a person directly
+// replied in that failed email's Gmail thread (never on unrelated customer calls/texts).
+function emailThreadReplied(s) {
+  const c = s.contact;
+  if (!c) return null;
+  return contactAfter(c, c.replyAt) ? 'Answered by email' : null;
+}
+
 // A new lead that a person's text reached or called back, after the bell: the
 // part of the new-lead class the contact witnesses answer (its other reasons are
 // newLeadMovedOn's).
@@ -1304,6 +1317,7 @@ function leadContactedMovedOn(s) {
 // was booked for them, after the call started (loadCallQuoteMovedOn). Nothing else: not read_at, not a call row, not a
 // lead's status.
 const callQuoteSettled = (s) => (s.callQuoteUnknown ? null : s.callQuoteReason);
+const smsQuoteSettled = (s) => (s.smsQuoteUnknown ? null : s.smsQuoteReason);
 
 // A technician's held estimate (tech-estimate-office-bell.js, doneWhen `estimate_sent_or_closed`): the office had to check it
 // before it went out. The fact judged is the office's release, not delivery: the tool never sends a held estimate and no
@@ -1414,7 +1428,7 @@ const CLASSES = [
   },
   { // estimator-engine/index.js notify — text-origin quote/draft bells (smsThreadKey, no callSid; owner 2026-12-02).
     // Closes once the estimate ended, a quote reached that customer, or a live top-level visit was booked after the bell.
-    key: SMS_QUOTE_CLASS, categories: ['lead'], match: isSmsQuoteBell, rule: callQuoteSettled,
+    key: SMS_QUOTE_CLASS, categories: ['lead'], match: isSmsQuoteBell, rule: smsQuoteSettled,
     narrow: (cq) => cq.whereRaw("metadata->>'estimator_engine' = 'true'")
       .whereRaw("COALESCE(metadata->>'callSid', '') = ''")
       .whereRaw("COALESCE(metadata->>'smsThreadKey', '') LIKE 'sms:%'"),
@@ -1476,9 +1490,9 @@ const CLASSES = [
     key: 'inbound_email', categories: ['inbound_email'], triggerKey: 'customer_email_received', contact: 'email', contactRule: emailAnswered,
   },
   { // email-operational-actions.js recordFailedAttempt — terminal extraction retry failure (owner 2026-12-02).
-    // Closes once the email was answered, a person contacted the customer, a visit was booked, or an estimate was sent.
+    // Closes only when a person directly replied in that failed email's Gmail thread.
     key: 'email_operational_exception', categories: ['alert'], prefix: 'email-operations-failed:',
-    triggerKey: 'email_operational_exception', contact: 'email', contactRule: emailAnswered,
+    triggerKey: 'email_operational_exception', contact: 'email', contactRule: emailThreadReplied,
   },
   { // sms-operational-actions.js recordMessageOperations — the SMS reader's "check <name>'s text note" bell,
     // one per text (dedupeKey sms-property-instructions:<sms_log id>, never refreshed, so created_at is its
@@ -1734,7 +1748,8 @@ async function rearmRelevantAgain(now, todayET) {
         const subject = subjectFor(bell, data, todayET);
         // Witnesses that failed to load are no verdict: leave the row as it is.
         if (cls.contact && subject.contactUnknown) continue;
-        if ([CALL_QUOTE_CLASS, LIVE_CALL_NEXT_STEP_CLASS, SMS_QUOTE_CLASS].includes(cls.key) && subject.callQuoteUnknown) continue;
+        if ([CALL_QUOTE_CLASS, LIVE_CALL_NEXT_STEP_CLASS].includes(cls.key) && subject.callQuoteUnknown) continue;
+        if (cls.key === SMS_QUOTE_CLASS && subject.smsQuoteUnknown) continue;
         if (judge(cls, subject).reason) continue;
         rearmed += await putBack(row);
       } catch (err) {

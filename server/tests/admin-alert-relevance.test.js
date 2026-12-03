@@ -2457,10 +2457,10 @@ describe('customer-contact classes', () => {
           { id: CUST, phone: '+19415550199', secondary_phone: null },
           { id: uid(99), phone: '+19415550199', secondary_phone: null },
         ];
-        mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_CALL }];
+        mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_BELL }];
         expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: null });
 
-        // Single customer holding phone who booked after draft creation -> closes!
+        // Single customer holding phone who booked after bell creation -> closes!
         mockTables.customers = [{ id: CUST, phone: '+19415550199', secondary_phone: null }];
         expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: 'A visit was booked' });
       });

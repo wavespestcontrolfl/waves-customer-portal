@@ -192,24 +192,24 @@ async function saveSummary(callSid, { summary, ...extras }, now) {
   return saved > 0;
 }
 
-// Safe CRM caller name for the lock-screen headline: uses ONLY the linked customers row when the phone is not shared
-// with another live customer; falls back to "new caller" on unlinked or shared numbers. Never reads spoken call text.
+// Safe CRM caller name for the lock-screen headline: uses ONLY the linked customers row when the calling phone is
+// present and not shared with any other live customer (primary or secondary phone); falls back to "new caller" on
+// unlinked, unverified, or shared numbers. Never reads spoken call text.
 async function resolveCallerLabel(call) {
   if (!call?.customer_id) return 'new caller';
+  const peer = phoneIdentityKey(call.from_phone);
+  if (!peer) return 'new caller';
   try {
     const query = db('customers');
     if (!query || typeof query.where !== 'function' || typeof query.first !== 'function') return null;
     const customer = await query.where({ id: call.customer_id }).whereNull('deleted_at').first('id', 'first_name', 'last_name', 'phone');
     if (!customer) return 'new caller';
-    const peer = phoneIdentityKey(call.from_phone || customer.phone);
-    if (peer) {
-      const samePhone = await db('customers')
-        .whereNull('deleted_at')
-        .whereRaw(`${phoneIdentitySql('phone')} = ?`, [peer])
-        .whereNot({ id: customer.id })
-        .first('id');
-      if (samePhone) return 'new caller';
-    }
+    const samePhone = await db('customers')
+      .whereNull('deleted_at')
+      .whereRaw(`(${phoneIdentitySql('phone')} = ? OR ${phoneIdentitySql('secondary_phone')} = ?)`, [peer, peer])
+      .whereNot({ id: customer.id })
+      .first('id');
+    if (samePhone) return 'new caller';
     return fullName(customer) || 'new caller';
   } catch {
     return null;
