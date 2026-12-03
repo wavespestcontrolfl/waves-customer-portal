@@ -260,7 +260,7 @@ function palmLabTestExemption(data) {
   return (row) => {
     if (!isPalmLabTestRow(row) || row.quoteRequired === true) return false;
     if (invoiced === undefined) {
-      invoiced = typeof EstimateConverter.frozenPalmLabTestFee === 'function' && !!EstimateConverter.frozenPalmLabTestFee(data);
+      invoiced = !!EstimateConverter.frozenPalmLabTestFee(data);
     }
     return invoiced;
   };

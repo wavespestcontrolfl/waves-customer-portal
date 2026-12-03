@@ -9183,7 +9183,8 @@ const EstimateConverter = {
               unit_price: setupFeeAmount,
             });
           }
-          lineItems.push(...mistingInstallInvoiceLines(mistingInstall), ...palmLabTestInvoiceLines(palmLabTest));
+          lineItems.push(...mistingInstallInvoiceLines(mistingInstall));
+          lineItems.push(...palmLabTestInvoiceLines(palmLabTest));
           if (firstApplicationAmount > 0) {
             // GATE_INVOICE_ESTIMATE_DISCOUNT_LINES: the WaveGuard tier and the
             // estimate's own discount as their own lines (same total).

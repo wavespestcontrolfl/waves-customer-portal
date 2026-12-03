@@ -14359,8 +14359,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           let deferSetupFeeStamp = null;
           const deferShapeEligible = !!(shouldCreateStandardDraftInvoice && setupFeeApplies && !includesFirstApplicationLine
             && !(acceptedRodentSetupAmount > 0)
-            && !(acceptedMistingInstallAmount > 0)
             && !(acceptedPalmLabTestAmount > 0)
+            && !(acceptedMistingInstallAmount > 0)
             && require('../config/feature-gates').pafSetupFeeLive()
             && RecurringCards.payAfterFirstVisitSetupFeeRail(recurringCardPolicy)
             // The SAME eligibility predicate the preview (/data flag, legacy
@@ -14499,7 +14499,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           if (deferSetupFeeStamp) {
             setupFeeDeferredToFirstVisit = true;
             logger.info(`[estimate-accept] setup fee $${deferSetupFeeStamp.amount.toFixed(2)} for estimate ${estimate.id} stamped on series ${deferSetupFeeStamp.parentId} — billed with the first performed visit, no accept-time invoice`);
-          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0 || acceptedPalmLabTestAmount > 0)) {
+          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedPalmLabTestAmount > 0 || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0)) {
             const InvoiceService = require('../services/invoice');
             const lineItems = [];
             // Frozen-disclosure resolver — bill (and narrate) exactly what
