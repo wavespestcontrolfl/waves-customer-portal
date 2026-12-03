@@ -70,11 +70,21 @@ const COMMERCIAL_BILLABLE_AMOUNT_KEYS = [
   'perApp', 'perTreatment', 'perVisit', 'estimatedPrice', 'baseEstimatePrice',
 ];
 
-function rowHasPositiveCommercialAmount(row) {
-  return COMMERCIAL_BILLABLE_AMOUNT_KEYS.some((field) => {
+const AMOUNT_ALIAS = { ann: 'annual', mo: 'monthly' };
+
+function normalizedRowAmounts(row) {
+  const amounts = new Map();
+  for (const field of COMMERCIAL_BILLABLE_AMOUNT_KEYS) {
     const val = Number(row[field]);
-    return Number.isFinite(val) && val > 0;
-  });
+    if (Number.isFinite(val) && val > 0) {
+      amounts.set(AMOUNT_ALIAS[field] || field, Math.round(val * 100));
+    }
+  }
+  return amounts;
+}
+
+function rowHasPositiveCommercialAmount(row) {
+  return normalizedRowAmounts(row).size > 0;
 }
 
 // Service keys whose stored annual sits exactly at that service's legacy
@@ -110,33 +120,58 @@ function commercialFloorBoundServices(estData = {}) {
   return [...armed];
 }
 
-function extractCommercialPricedServiceKeys(rows) {
-  const { recurringServiceKey } = require('./estimate-converter');
-  const priced = new Set();
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') continue;
-    const key = recurringServiceKey(row) || row.service;
-    if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
-    if (row.quoteRequired === true || row.commercialPricingMode === 'manual_quote') continue;
-    if (row.commercialPricingMode === 'auto_estimate' || rowHasPositiveCommercialAmount(row)) {
-      priced.add(key);
-    }
-  }
-  return [...priced];
-}
-
 // Commercial recurring service keys whose stored authoritative row carries a
 // real auto_estimate or positive billable amount, so enabling
 // GATE_COMMERCIAL_MANUAL_ONLY preserves ONLY those already-priced services on
 // replay without exempting newly added commercial services during a revision.
 function commercialAutoPricedServices(estData = {}) {
-  return extractCommercialPricedServiceKeys(collectStoredCommercialRows(estData));
+  return [...storedAmountsMap(estData).keys()];
 }
 
-// Checks ALL containers (not just authoritative tier) so fallback save guards
-// block browser-supplied commercial prices tucked into any carrier.
-function commercialBillableServicesInPayload(estData = {}) {
-  return extractCommercialPricedServiceKeys(collectAllCommercialRows(estData));
+function storedAmountsMap(storedEstimateData) {
+  const { recurringServiceKey } = require('./estimate-converter');
+  const map = new Map();
+  if (!storedEstimateData || typeof storedEstimateData !== 'object') return map;
+  for (const row of collectStoredCommercialRows(storedEstimateData)) {
+    if (!row || typeof row !== 'object') continue;
+    const key = recurringServiceKey(row) || row.service;
+    if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
+    if (row.quoteRequired === true || row.commercialPricingMode === 'manual_quote') continue;
+    const amounts = normalizedRowAmounts(row);
+    if (amounts.size === 0 && row.commercialPricingMode !== 'auto_estimate') continue;
+    const list = map.get(key) || [];
+    list.push(amounts);
+    map.set(key, list);
+  }
+  return map;
+}
+
+function rowMatchesStoredAmounts(rowAmounts, storedList) {
+  if (!Array.isArray(storedList) || storedList.length === 0) return false;
+  if (rowAmounts.size === 0) return true;
+  return storedList.some((storedAmounts) => (
+    [...rowAmounts.entries()].every(([field, cents]) => storedAmounts.get(field) === cents)
+  ));
+}
+
+// Validates ALL containers in estimateData for fallback saves: rejects any
+// commercial recurring row carrying positive billable amounts on a manual row
+// or any commercial price/amount differing from storedEstimateData's
+// authoritative rows.
+function hasUnapprovedCommercialFallbackPrices(estimateData = {}, storedEstimateData = null) {
+  const { recurringServiceKey } = require('./estimate-converter');
+  const allowedByKey = storedAmountsMap(storedEstimateData);
+  for (const row of collectAllCommercialRows(estimateData)) {
+    if (!row || typeof row !== 'object') continue;
+    const key = recurringServiceKey(row) || row.service;
+    if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
+    const amounts = normalizedRowAmounts(row);
+    const isManual = row.quoteRequired === true || row.commercialPricingMode === 'manual_quote';
+    if (amounts.size === 0 && (isManual || row.commercialPricingMode !== 'auto_estimate')) continue;
+    if (isManual && amounts.size > 0) return true;
+    if (!rowMatchesStoredAmounts(amounts, allowedByKey.get(key))) return true;
+  }
+  return false;
 }
 
 function hasCommercialAutoPricedRow(estData = {}) {
@@ -176,7 +211,7 @@ module.exports = {
   COMMERCIAL_LEGACY_MIN_ANNUAL,
   commercialFloorBoundServices,
   commercialAutoPricedServices,
-  commercialBillableServicesInPayload,
+  hasUnapprovedCommercialFallbackPrices,
   hasCommercialAutoPricedRow,
   applyCommercialReplayPins,
   applyStoredCommercialAutoPriceSignal,

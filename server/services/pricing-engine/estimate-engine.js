@@ -2342,7 +2342,7 @@ function generateEstimate(input) {
     ? input.rodentBaitLegacyReplay
     : null;
   if (services.rodentBait) {
-    if (propertyIsCommercial && Number(rodentLegacyPin?.commercialAnnual) > 0) {
+    if (propertyIsCommercial && !commercialManualOnlyFor('commercial_rodent_bait') && Number(rodentLegacyPin?.commercialAnnual) > 0) {
       const annual = Math.round(Number(rodentLegacyPin.commercialAnnual) * 100) / 100;
       const visits = Number(rodentLegacyPin.commercialVisits) > 0 ? Number(rodentLegacyPin.commercialVisits) : 4;
       lineItems.push({

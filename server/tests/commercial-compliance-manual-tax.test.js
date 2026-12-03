@@ -557,6 +557,74 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
         recurringCustomer: false,
       })).rejects.toMatchObject({ statusCode: 409 });
 
+      // Commercial row marked manual/quoteRequired CANNOT smuggle positive billable amounts through fallback save
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'commercial_pest',
+                commercialPricingMode: 'manual_quote',
+                quoteRequired: true,
+                mo: 150,
+              }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150, oneTimeTotal: 0 },
+        quoteRequired: true,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Fallback revision CANNOT alter stored commercial price ($1800/$150 -> $1200/$100)
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'commercial_pest',
+                commercialPricingMode: 'auto_estimate',
+                annual: 1200,
+                monthly: 100,
+              }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1200, monthlyTotal: 100, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Fallback revision keeping EXACT stored commercial amounts succeeds without error
+      const matchingFallback = await resolveServerAuthoritativePricing({
+        estimateData: JSON.parse(JSON.stringify(browserForgedData)),
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
+      });
+      expect(matchingFallback.audit.pricing_authority).toBe('CLIENT_FALLBACK');
+
+      // Stale rodentLegacyPin.commercialAnnual does NOT override manual-only decision unless commercial_rodent_bait is in legacyCommercialAutoPriceServices
+      const gatedRodentPin = generateEstimate(baseCommercialInput({
+        rodentBaitLegacyReplay: { commercialAnnual: 900, commercialVisits: 4 },
+        services: { rodentBait: true },
+      }));
+      const gatedRodentLine = gatedRodentPin.lineItems.find((i) => i.service === 'commercial_rodent_bait');
+      expect(gatedRodentLine.commercialPricingMode).toBe('manual_quote');
+      expect(gatedRodentLine.quoteRequired).toBe(true);
+      expect(gatedRodentLine.annual).toBeNull();
+
       // Authoritative manual_quote engineResult beats stale top-level priced rows on replay
       expect(commercialAutoPricedServices({
         engineResult: {

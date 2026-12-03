@@ -2575,14 +2575,8 @@ function guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData) {
 // service was already auto-priced on storedEstimateData.
 function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
   if (!require('../config/feature-gates').commercialManualOnlyLive?.()) return;
-  const {
-    commercialAutoPricedServices,
-    commercialBillableServicesInPayload,
-  } = require('./commercial-floor-replay');
-  const saved = commercialBillableServicesInPayload(estimateData);
-  if (saved.length === 0) return;
-  const allowed = new Set(storedEstimateData ? commercialAutoPricedServices(storedEstimateData) : []);
-  if (saved.some((key) => !allowed.has(key))) {
+  const { hasUnapprovedCommercialFallbackPrices } = require('./commercial-floor-replay');
+  if (hasUnapprovedCommercialFallbackPrices(estimateData, storedEstimateData)) {
     throw errorWithStatus('Commercial recurring services require a manual proposal — regenerate the estimate before saving.', 409);
   }
 }
