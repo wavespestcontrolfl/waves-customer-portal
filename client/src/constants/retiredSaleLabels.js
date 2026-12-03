@@ -16,11 +16,32 @@ const BIMONTHLY_CADENCE_RE = /\bbi[-\s]?monthly\b|\b(?:6|six)[\s-]*(?:x|visits?|
 // pinned by the same test).
 export const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'lawn_care_recurring']);
 
+let lawnStandardRetired = true;
+
+export function setLawnStandardRetired(retired) {
+  lawnStandardRetired = retired !== false;
+}
+
+export function retiredSaleServiceKeys() {
+  const keys = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly']);
+  if (lawnStandardRetired) keys.add('lawn_care_recurring');
+  return keys;
+}
+
+export function retiredSaleKeyForLabel(text) {
+  if (typeof text !== "string" || !text.trim()) return null;
+  if (TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text))) {
+    return 'tree_shrub_quarterly';
+  }
+  if (LAWN_CARE_LABEL_RE.test(text)) {
+    if (QUARTERLY_CADENCE_RE.test(text)) return 'lawn_care_quarterly';
+    if (lawnStandardRetired && BIMONTHLY_CADENCE_RE.test(text)) return 'lawn_care_recurring';
+  }
+  return null;
+}
+
 export function labelNamesRetiredSale(text) {
-  if (typeof text !== "string" || !text.trim()) return false;
-  if (TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text))) return true;
-  if (LAWN_CARE_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || BIMONTHLY_CADENCE_RE.test(text))) return true;
-  return false;
+  return retiredSaleKeyForLabel(text) !== null;
 }
 
 export const RETIRED_SALE_LABEL_PATTERNS = { TREE_SHRUB_LABEL_RE, QUARTERLY_CADENCE_RE, LIGHT_TIER_RE, LAWN_CARE_LABEL_RE, BIMONTHLY_CADENCE_RE };

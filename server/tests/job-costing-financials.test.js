@@ -1121,6 +1121,27 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
     }, { schema: base.schema, transaction: async (fn) => fn(missingTableDb) });
     expect((await calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).revenue).toBe(185.66);
 
+    const missingColumnDb = Object.assign((table) => {
+      if (table === 'customer_plan_rates') {
+        const errChain = {
+          where: () => errChain,
+          select: () => Promise.reject(Object.assign(new Error('column "family_key" does not exist'), { code: '42703' })),
+        };
+        return errChain;
+      }
+      return base(table);
+    }, { schema: base.schema, transaction: async (fn) => fn(missingColumnDb) });
+    await expect(calculateJobCost('svc-1', missingColumnDb, { recomputeRevenue: true })).rejects.toThrow('column "family_key" does not exist');
+
+    const editedCatalogVisitsDb = fakeCostingDb({
+      scheduled_services: [baseSvc({ service_type: 'Lawn Care', service_key_snapshot: 'lawn_care_6week', recurring_pattern: null })],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 100 }],
+      services: [{ service_key: 'lawn_care_6week', visits_per_year: 10 }],
+      customer_plan_rates: [{ customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 100 }],
+    });
+    expect((await calculateJobCost('svc-1', editedCatalogVisitsDb, { recomputeRevenue: true })).revenue).toBe(120);
+
     const dailyDb = fakeCostingDb({
       scheduled_services: [baseSvc({ service_type: 'Pest Control', recurring_pattern: 'daily', service_key_snapshot: 'pest_daily' })],
       service_records: [baseRec()],

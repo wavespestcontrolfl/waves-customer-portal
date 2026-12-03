@@ -676,8 +676,10 @@ const KEY_VISITS_PER_YEAR = {
 };
 
 function isMissingTableError(err) {
+  if (err?.code === '42P01') return true;
+  if (err?.code) return false;
   const msg = String(err?.message || '');
-  return err?.code === '42P01' || /does not exist|no such table/i.test(msg);
+  return /\b(?:relation|table)\b[^.\n]*does not exist|no such table/i.test(msg);
 }
 
 async function lookupCatalogVisitsPerYear(db, svc) {
@@ -706,9 +708,10 @@ async function visitsPerYearForCosting(db, svc) {
   if (pattern === 'custom' && Number.isFinite(intervalDays) && intervalDays > 0) {
     return Math.max(1, Math.round(365 / intervalDays));
   }
+  const catalogVisits = await lookupCatalogVisitsPerYear(db, svc);
+  if (catalogVisits) return catalogVisits;
   const key = String(svc?.service_key || svc?.service_key_snapshot || '').trim().toLowerCase();
-  if (KEY_VISITS_PER_YEAR[key]) return KEY_VISITS_PER_YEAR[key];
-  return (await lookupCatalogVisitsPerYear(db, svc)) || 12;
+  return KEY_VISITS_PER_YEAR[key] || 12;
 }
 
 async function ledgerAppliesToCosting(db, svc, customer, rows) {

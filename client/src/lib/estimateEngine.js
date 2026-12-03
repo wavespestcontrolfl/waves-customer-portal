@@ -51,6 +51,7 @@ import {
   computeLawnCostFloor,
 } from '@waves/lawn-cost-floor';
 import { assertNoAreaAddOns } from './areaAddOns';
+import { setLawnStandardRetired } from '../constants/retiredSaleLabels';
 
 // Current catalog/wholesale bottle & lawn V13 cost basis (2026-11-28 audit) for
 // margin reporting parity. Customer-facing quote list prices keep their frozen
@@ -542,6 +543,7 @@ export function applyServerLawnTierConfig(config) {
   if (typeof standardMeta?.hidden === 'boolean') lawnStandardHidden = standardMeta.hidden;
   else if (typeof standardMeta?.customerFacing === 'boolean') lawnStandardHidden = !standardMeta.customerFacing;
   else lawnStandardHidden = true;
+  setLawnStandardRetired(lawnStandardHidden);
   return !lawnStandardHidden;
 }
 

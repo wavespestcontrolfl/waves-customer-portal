@@ -15314,26 +15314,33 @@ function retiredGateInputsForVisitEdit({
 // carries it predates the retirement or belongs to the customer already on
 // it: booking its visits is honoring that sale, not making a new one. An
 // open (sent/viewed) quote vouches for nothing.
+const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
+  tree_shrub: 'tree & shrub',
+  lawn_care: 'lawn care',
+};
+
 function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   if (!linkedEstimate || linkedEstimate.status !== 'accepted') return new Set();
   let data = linkedEstimate.estimate_data || {};
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
   // The exact retired row the quote carries (codex r22): the shared label
-  // matcher over each recurring T&S row's identity fields, so an accepted
-  // legacy 12x Premium quote (retired too, but never sold as
-  // tree_shrub_quarterly) vouches for nothing.
+  // matcher over each recurring T&S or Lawn row's identity fields, so an
+  // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
+  // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
   const { acceptanceServiceLists, recurringServiceKey } = require('./estimate-public');
   const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
   for (const svc of acceptanceServiceLists(data).recurringSvcList || []) {
-    if (recurringServiceKey(svc) !== 'tree_shrub') continue;
+    const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
+    if (!prefix) continue;
     for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
-      if (retiredSaleServiceKeys().has(key)) vouched.add(key);
+      if (activeRetired.has(key)) vouched.add(key);
     }
     const visits = [svc?.visitsPerYear, svc?.visits_per_year, svc?.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
     const text = [svc?.name, svc?.label, svc?.displayName, svc?.serviceType, svc?.frequency, svc?.tier, visits ? `${visits}x` : '']
       .filter((v) => typeof v === 'string' || typeof v === 'number').join(' ');
-    const key = retiredSaleKeyForLabel(`tree & shrub ${text}`);
+    const key = retiredSaleKeyForLabel(`${prefix} ${text}`);
     if (key) vouched.add(key);
   }
   return vouched;
