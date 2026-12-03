@@ -57,7 +57,11 @@ const DELEGATION_REPLY = "I can't look that up on this test line. You can call o
 // Production-safe fallback when a live delegation hits the cap or fails: never says "test line".
 const PROD_DELEGATION_REPLY = "I couldn't look that up just now. You can stay on the line or call or text the Waves office.";
 const PROD_DIRECT_TURNS_MAX = 120;
-const HANDOFF_WAIT_MS = 2500; // grace time for Marin to finish speaking a transfer/farewell before closing the stream
+const HANDOFF_WAIT_MS = 2500; // legacy default; custom values scale start/post waits in unit tests
+const HANDOFF_START_WAIT_MS = 4500; // max wait for OpenAI to start speaking the farewell/transfer line after commentary.append
+const HANDOFF_POST_PLAYBACK_MS = 500; // brief breath after farewell audio finishes playing on Twilio before closing the stream
+const HANDOFF_MAX_WAIT_MS = 15000; // hard ceiling so a stalled or continuous stream never holds Twilio open forever
+const HANDOFF_MARK_FALLBACK_SLACK_MS = 1000; // bounded slack if Twilio drops a playback mark ack after OpenAI finishes speaking
 const BRAIN_CLOSE_WAIT_MS = 12000; // above RelayConversation's 10s WRITE_DRAIN_TIMEOUT_MS so writes + transcript commit before Twilio closes
 const SUMMARY_WRITE_WAIT_MS = 3000; // bound summary/ledger DB writes so a row lock never strands Twilio open after OpenAI closes
 
@@ -388,6 +392,10 @@ function defaultDeps() {
     brainSoftMs: BRIDGE_HOLD_MS,
     brainHardMs: ASK_DEADLINE_MS,
     handoffWaitMs: HANDOFF_WAIT_MS,
+    handoffStartWaitMs: undefined,
+    handoffPostPlaybackMs: undefined,
+    handoffMaxWaitMs: undefined,
+    handoffSpeechSilenceMs: undefined,
     transcriptQuietMs: TRANSCRIPT_QUIET_MS,
     transcriptMaxWaitMs: TRANSCRIPT_MAX_WAIT_MS,
     apiKey: () => process.env.OPENAI_API_KEY,
@@ -468,6 +476,7 @@ class LiveBridge {
     this.delegationTimers = new Set(); // the arrival timers of delegations that may still be queued
     this.pendingHandoff = null; // production-only: transfer / agent_complete / superseded handoff from brain
     this.handoffTimer = null;
+    this.handoffClose = null; // production-only playback-aware close state while farewell/transfer plays
     this.prodDirectTurns = []; // production-only in-memory turns seeded into convo.end() when no delegation ran
     this.brainAsks = 0;
     // Per ask (counts and ms only): the wait before the brain started (queue and
@@ -576,6 +585,7 @@ class LiveBridge {
     if (entry.replyId === this.replySeq) {
       this.replyVoicedPlayedMs = Math.max(this.replyVoicedPlayedMs, entry.voicedMs);
     }
+    if (this.handoffClose) this.onHandoffTwilioMark(entry);
   }
 
   sendTwilioPlaybackMark() {
@@ -850,6 +860,7 @@ class LiveBridge {
     const payload = this.optimizeOutboundAudio(slice, from ? null : msg.delta);
     this.toTwilio({ event: 'media', streamSid: this.streamSid, media: { payload } });
     if (last >= 0 && this.replySeq > 0) this.sendTwilioPlaybackMark();
+    this.onHandoffOutputAudio(t, last >= 0);
   }
 
   // Adaptive LUT gain targeting -16 dBFS voiced RMS with soft-clip protection.
@@ -966,7 +977,8 @@ class LiveBridge {
     // here still does, unchanged.
     if (this.tools) this.noteCallerText(msg);
     const speechEnd = Number.isFinite(msg.end_ms) && this.sessionStartWall !== null ? this.sessionStartWall + msg.end_ms : null;
-    if (text.trim() && this.isBargeIn(t, speechEnd)) {
+    const bargedIn = Boolean(text.trim() && this.isBargeIn(t, speechEnd));
+    if (bargedIn) {
       this.trimInterruptedAgentText(t);
       this.toTwilio({ event: 'clear', streamSid: this.streamSid });
       this.pendingMarks.clear();
@@ -975,6 +987,9 @@ class LiveBridge {
       this.tailDropSince = t;
       this.ambiguousUntil = t + TAIL_DROP_MAX_MS;
       this.interruptions += 1;
+    }
+    if (text.trim() && this.handoffClose) {
+      this.onHandoffCallerSpeech(t, bargedIn, speechEnd);
     }
   }
 
@@ -1419,19 +1434,190 @@ class LiveBridge {
     }
   }
 
+  handoffTimings() {
+    const customLegacy = this.deps.handoffWaitMs !== HANDOFF_WAIT_MS;
+    const legacyMs = Math.max(0, Number(this.deps.handoffWaitMs) || 0);
+    const startWaitMs = this.deps.handoffStartWaitMs !== undefined
+      ? Math.max(0, Number(this.deps.handoffStartWaitMs) || 0)
+      : (customLegacy ? legacyMs : HANDOFF_START_WAIT_MS);
+    const postPlaybackMs = this.deps.handoffPostPlaybackMs !== undefined
+      ? Math.max(0, Number(this.deps.handoffPostPlaybackMs) || 0)
+      : (customLegacy ? Math.min(HANDOFF_POST_PLAYBACK_MS, legacyMs) : HANDOFF_POST_PLAYBACK_MS);
+    const maxWaitMs = this.deps.handoffMaxWaitMs !== undefined
+      ? Math.max(startWaitMs, Number(this.deps.handoffMaxWaitMs) || 0)
+      : Math.max(HANDOFF_MAX_WAIT_MS, startWaitMs);
+    const speechSilenceMs = this.deps.handoffSpeechSilenceMs !== undefined
+      ? Math.max(0, Number(this.deps.handoffSpeechSilenceMs) || 0)
+      : REPLY_SILENCE_MIN_MS;
+    return { startWaitMs, postPlaybackMs, maxWaitMs, speechSilenceMs };
+  }
+
+  clearHandoffTimers() {
+    clearTimeout(this.handoffTimer);
+    this.handoffTimer = null;
+    if (this.handoffClose) {
+      clearTimeout(this.handoffClose.timer);
+      clearTimeout(this.handoffClose.maxTimer);
+      this.handoffClose = null;
+    }
+  }
+
+  hasPendingMarksForReply(replyId) {
+    if (!replyId) return false;
+    for (const entry of this.pendingMarks.values()) {
+      if (entry.replyId === replyId) return true;
+    }
+    return false;
+  }
+
+  armHandoffTimer(delayMs, fn) {
+    const hc = this.handoffClose;
+    if (!hc || this._finalizing) return;
+    clearTimeout(hc.timer);
+    hc.timer = setTimeout(() => {
+      if (this.handoffClose !== hc || this._finalizing) return;
+      hc.timer = null;
+      fn();
+    }, Math.max(0, Math.ceil(delayMs)));
+    if (hc.timer.unref) hc.timer.unref();
+    this.handoffTimer = hc.timer;
+  }
+
   scheduleHandoffClose(handoff) {
-    if (!this.isProduction || this._finalizing || this.handoffTimer || !handoff) return;
-    const waitMs = handoff.reason === 'superseded' ? 0 : Math.max(0, Number(this.deps.handoffWaitMs) || 0);
+    if (!this.isProduction || this._finalizing || this.handoffClose || !handoff) return;
     const reason = `handoff_${String(handoff.reason || 'complete').slice(0, 32)}`;
-    if (waitMs === 0) {
+    if (handoff.reason === 'superseded') {
       void this.finalize(reason);
       return;
     }
-    this.handoffTimer = setTimeout(() => {
-      this.handoffTimer = null;
+    const { startWaitMs, postPlaybackMs, maxWaitMs, speechSilenceMs } = this.handoffTimings();
+    if (startWaitMs === 0 && maxWaitMs === 0) {
       void this.finalize(reason);
-    }, waitMs);
-    if (this.handoffTimer.unref) this.handoffTimer.unref();
+      return;
+    }
+    const now = this.deps.now();
+    // If OpenAI was actively mid-utterance when commentary.append was sent
+    // (for example, finishing a holding line like "One second while I check
+    // that for you"), wait for replySeq to advance past baseReplySeq so the
+    // prior line's trailing silence never closes the stream before the real
+    // farewell starts.
+    const wasMidUtterance = Boolean(
+      this.replySeq > 0
+      && this.voiceSeen
+      && this.silentSamples < REPLY_SILENCE_MIN_SAMPLES
+      && this.lastAudioAt !== null
+      && (now - this.lastAudioAt) < NEW_REPLY_GAP_MS,
+    );
+    const hc = {
+      handoff,
+      reason,
+      armedAt: now,
+      baseReplySeq: this.replySeq,
+      awaitingNewReply: wasMidUtterance,
+      voicedStarted: false,
+      farewellReplySeq: null,
+      speechDone: false,
+      startWaitMs,
+      postPlaybackMs,
+      speechSilenceMs,
+      timer: null,
+      maxTimer: null,
+    };
+    this.handoffClose = hc;
+    hc.maxTimer = setTimeout(() => {
+      if (this.handoffClose !== hc || this._finalizing) return;
+      this.clearHandoffTimers();
+      void this.finalize(reason);
+    }, maxWaitMs);
+    if (hc.maxTimer.unref) hc.maxTimer.unref();
+    this.armHandoffTimer(startWaitMs, () => {
+      this.clearHandoffTimers();
+      void this.finalize(reason);
+    });
+  }
+
+  finishHandoffWhenDrained(t) {
+    const hc = this.handoffClose;
+    if (!hc || this._finalizing || !hc.voicedStarted || !hc.speechDone) return;
+    const remainingPlayMs = Math.max(0, this.voiceEndsAt - t);
+    if (this.sawTwilioMark && this.hasPendingMarksForReply(hc.farewellReplySeq)) {
+      const slackMs = Math.min(HANDOFF_MARK_FALLBACK_SLACK_MS, hc.startWaitMs || HANDOFF_MARK_FALLBACK_SLACK_MS);
+      this.armHandoffTimer(remainingPlayMs + hc.postPlaybackMs + slackMs, () => {
+        this.clearHandoffTimers();
+        void this.finalize(hc.reason);
+      });
+      return;
+    }
+    this.armHandoffTimer(remainingPlayMs + hc.postPlaybackMs, () => {
+      this.clearHandoffTimers();
+      void this.finalize(hc.reason);
+    });
+  }
+
+  onHandoffOutputAudio(t, hasVoice) {
+    const hc = this.handoffClose;
+    if (!hc || this._finalizing) return;
+    if (hasVoice) {
+      if (hc.awaitingNewReply && this.replySeq <= hc.baseReplySeq) {
+        const remainingTailMs = Math.max(0, this.voiceEndsAt - t);
+        this.armHandoffTimer(remainingTailMs + hc.startWaitMs, () => {
+          this.clearHandoffTimers();
+          void this.finalize(hc.reason);
+        });
+        return;
+      }
+      hc.awaitingNewReply = false;
+      hc.voicedStarted = true;
+      hc.farewellReplySeq = this.replySeq || hc.farewellReplySeq;
+      hc.speechDone = false;
+      const remainingPlayMs = Math.max(0, this.voiceEndsAt - t);
+      this.armHandoffTimer(remainingPlayMs + hc.speechSilenceMs + hc.postPlaybackMs, () => {
+        if (this.handoffClose !== hc || this._finalizing) return;
+        hc.speechDone = true;
+        if (this.sawTwilioMark && this.hasPendingMarksForReply(hc.farewellReplySeq)) {
+          this.finishHandoffWhenDrained(this.deps.now());
+          return;
+        }
+        this.clearHandoffTimers();
+        void this.finalize(hc.reason);
+      });
+      return;
+    }
+    if (hc.voicedStarted && !hc.speechDone && this.silentSamples >= REPLY_SILENCE_MIN_SAMPLES) {
+      hc.speechDone = true;
+      this.finishHandoffWhenDrained(t);
+    }
+  }
+
+  onHandoffTwilioMark(entry) {
+    const hc = this.handoffClose;
+    if (!hc || this._finalizing || !hc.voicedStarted || !hc.speechDone) return;
+    if (entry.replyId !== hc.farewellReplySeq) return;
+    if (this.hasPendingMarksForReply(hc.farewellReplySeq)) return;
+    this.armHandoffTimer(hc.postPlaybackMs, () => {
+      this.clearHandoffTimers();
+      void this.finalize(hc.reason);
+    });
+  }
+
+  onHandoffCallerSpeech(t, bargedIn, speechEnd) {
+    const hc = this.handoffClose;
+    if (!hc || this._finalizing || hc.handoff.reason !== 'agent_complete') return;
+    if (speechEnd !== null && speechEnd < hc.armedAt) return;
+    // Caller spoke during an agent_complete close (e.g., quick follow-up or
+    // "thank you"): allow OpenAI up to startWaitMs to finish any brief closing
+    // line while remaining strictly bounded by maxTimer and preserving handoff.
+    hc.speechDone = false;
+    hc.awaitingNewReply = false;
+    if (bargedIn) {
+      hc.voicedStarted = false;
+      hc.farewellReplySeq = null;
+      hc.baseReplySeq = this.replySeq;
+    }
+    this.armHandoffTimer(hc.startWaitMs, () => {
+      this.clearHandoffTimers();
+      void this.finalize(hc.reason);
+    });
   }
 
   // What to say for one delegation, and whether the brain was asked (so its
@@ -1567,8 +1753,7 @@ class LiveBridge {
   async runFinalize(reason) {
     clearTimeout(this.capTimer);
     clearTimeout(this.startTimer);
-    clearTimeout(this.handoffTimer);
-    this.handoffTimer = null;
+    this.clearHandoffTimers();
     for (const timer of this.delegationTimers) clearTimeout(timer);
     this.delegationTimers.clear();
     if (this.isProduction) {
