@@ -16,6 +16,7 @@ const {
   flagShortDwellIfNeeded,
   summarizeHandoffNote,
 } = require('../services/closeout-handoff');
+const { extractHotspotMemory, buildTechCustomerRequest } = require('../services/closeout-hotspots');
 const { breaksAlertRules } = require('../services/admin-alert-compose');
 const { deliverOpsDigest } = require('../services/ops-digest');
 const agentActivity = require('../services/agent-activity');
@@ -609,5 +610,130 @@ describe('flagShortDwellIfNeeded', () => {
     })).toEqual({ flagged: false, reason: 'adjusted_above_threshold' });
 
     expect(sendDigest).not.toHaveBeenCalled();
+  });
+});
+
+describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', () => {
+  test('extractHotspotMemory finds repeated Phase 1A pest+zone pairs (>=2 visits within 365d), ignores routine boilerplate, and distinguishes Fire ants from Ants', () => {
+    const records = [
+      { service_date: '2026-11-12', technician_notes: 'Activity noted: Ants at kitchen. Swept accessible eaves.', structured_notes: { observations: ['Activity noted: Ants at kitchen.'] } },
+      { service_date: '2026-10-10', technician_notes: 'Saw ants near kitchen pantry. Fire ants by front entry.', structured_notes: {} },
+      { service_date: '2026-09-05', technician_notes: 'Perimeter barrier completed. Swept accessible eaves. No visible pest activity observed (all clear).', structured_notes: {} },
+      { service_date: '2026-08-01', technician_notes: 'Fire ants near front entry again. No wasps observed.', structured_notes: {} },
+      { service_date: '2025-01-01', technician_notes: 'Roaches in garage.', structured_notes: {} }, // >365d before 2026-12-01 -> excluded
+      { service_date: '2024-11-01', technician_notes: 'Roaches in garage.', structured_notes: {} }, // >365d -> excluded
+    ];
+
+    const hotspots = extractHotspotMemory(records, { beforeDate: '2026-12-01' });
+    expect(hotspots).toEqual([
+      { label: 'Ants · Kitchen', count: 2, scannedVisits: 4, lastDate: 'Nov 12' },
+      { label: 'Fire ants · Front entry', count: 2, scannedVisits: 4, lastDate: 'Oct 10' },
+    ]);
+  });
+
+  test('buildTechCustomerRequest redacts access codes, strips call-sourced words, and blocks money wording', () => {
+    expect(buildTechCustomerRequest({
+      customer_request: 'Please check ants by kitchen sink, gate code 4821',
+      customer_request_source: 'picker',
+      customer_request_pests: ['ants'],
+    }, 'pest')).toEqual({
+      text: 'Please check ants by kitchen sink, gate code [redacted]',
+      pests: ['Ants'],
+      quoted: true,
+    });
+
+    // Owner ruling D1 A: call-sourced words stay off tech screen
+    expect(buildTechCustomerRequest({
+      customer_request: 'Caller said ants in master bedroom',
+      customer_request_source: 'call',
+    }, 'pest')).toBeNull();
+
+    // No prices on tech screens
+    expect(buildTechCustomerRequest({
+      customer_request: 'Quoted $149 for extra perimeter spray',
+      customer_request_source: 'text',
+    }, 'pest')).toBeNull();
+
+    // Self-booked fallback note works cleanly
+    expect(buildTechCustomerRequest({
+      notes: 'Self-booked. Notes: Please spray around the back patio.',
+    }, 'pest')).toEqual({
+      text: 'Please spray around the back patio.',
+      pests: [],
+      quoted: true,
+    });
+  });
+
+  test('handoffContextField returns lastTechHandoff, same-property hotspotMemory, and customerRequest together when Phase 1 is live', async () => {
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    try {
+      const knex = buildMockKnex({
+        currentVisit: {
+          id: 'svc-10',
+          property_id: 'prop-1',
+          customer_request: 'We see ants on the lanai every evening.',
+          customer_request_source: 'picker',
+          customer_request_pests: ['ants'],
+        },
+        properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+        serviceRecords: [
+          { id: 'r1', service_date: '2026-11-12', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Activity noted: Ants at lanai / patio.' },
+          { id: 'r2', service_date: '2026-10-12', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Activity noted: Roaches at garage.' },
+          { id: 'r3', service_date: '2026-09-12', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Ants along lanai track again.' },
+          { id: 'r4', service_date: '2026-08-12', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Roaches in garage.' },
+        ],
+      });
+
+      const out = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-10', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' },
+      });
+
+      expect(out.lastTechHandoff).toEqual({ date: 'Nov 12', techName: 'Jordan', summary: 'Activity noted: Ants at lanai / patio.' });
+      expect(out.hotspotMemory).toEqual([{ label: 'Ants · Lanai / patio', count: 2, scannedVisits: 2, lastDate: 'Nov 12' }]);
+      expect(out.customerRequest).toEqual({ text: 'We see ants on the lanai every evening.', pests: ['Ants'], quoted: true });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
+  });
+
+  test('P1-3 & P1-4: never cross-pairs pests and zones across separate observations, counts each pair once per visit, and preserves 1,000-record handoff scan depth', async () => {
+    const hotspots = extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Ants in kitchen and wasps in garage. Ants by kitchen sink.', structured_notes: { observations: ['Ants in kitchen. Inspected garage.'] } },
+      { service_date: '2026-10-12', technician_notes: 'Ants in kitchen and wasps in garage.', structured_notes: { observations: ['Ants in kitchen. Inspected garage.'] } },
+    ], { beforeDate: '2026-12-01' });
+    const labels = hotspots.map((h) => h.label);
+    expect(labels).toEqual(['Ants · Kitchen', 'Wasps · Garage']);
+    expect(labels).not.toContain('Ants · Garage');
+    expect(labels).not.toContain('Wasps · Kitchen');
+    expect(hotspots[0].count).toBe(2);
+
+    // Busy multi-property account: 300 non-matching rows before matching property handoff (>250, <=1000)
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    try {
+      const filler = Array.from({ length: 300 }, (_, i) => ({
+        id: `other-${i}`, service_date: '2026-11-01', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Routine visit at prop 2.',
+      }));
+      const knex = buildMockKnex({
+        currentVisit: { id: 'svc-99', property_id: 'prop-1' },
+        properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+        serviceRecords: [
+          ...filler,
+          { id: 'r-match', service_date: '2025-05-01', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Treated foundation seam.' },
+        ],
+      });
+      const out = await handoffContextField(knex, {
+        ok: true, eligible: true,
+        service: { id: 'svc-99', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' },
+      });
+      expect(out.lastTechHandoff).toEqual({ date: 'May 1', techName: 'Jordan', summary: 'Treated foundation seam.' });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
   });
 });

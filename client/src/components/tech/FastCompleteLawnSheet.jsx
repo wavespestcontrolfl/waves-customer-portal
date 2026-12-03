@@ -111,7 +111,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, fastCompletePhase1FromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, HotspotMemoryStrip, LAWN_STARTER_NOTES, LastTechHandoffStrip, NoteStarterChips, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
@@ -385,6 +385,8 @@ const optionalContextFields = (data) => ({
   newSod: newSodOf(data),
   fastCompletePhase1: fastCompletePhase1FromContext(data),
   lastTechHandoff: handoffFromContext(data),
+  hotspotMemory: hotspotMemoryFromContext(data),
+  customerRequest: customerRequestFromContext(data),
   undoSend: undoSendFromContext(data),
 });
 
@@ -2148,6 +2150,8 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
+          <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
+          <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           <NoteStarterChips enabled={phase1} chips={LAWN_STARTER_NOTES} note={form.note} locked={locked} onChange={(value) => setField('note', value)} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <section className="tech-visit-choice-section">

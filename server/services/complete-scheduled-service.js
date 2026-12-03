@@ -3,7 +3,7 @@ const Joi = require('joi');
 const db = require('../models/db');
 const { savepointRead, failSoftRead, savepointScope } = require('../utils/savepoint-read');
 const { storeNextVisitNote } = require('./next-visit-note');
-const { recordFieldSpotFlag, findSpotFlagForService } = require('./field-spot-flag');
+const { recordFieldSpotFlag, findSpotFlagForService, notifyAndPrepareSpotFlag } = require('./field-spot-flag');
 const smsTemplatesRouter = require('../routes/admin-sms-templates');
 const { sendLawnWateringSms } = require('../services/service-report/lawn-watering-sms');
 const { storeLawnWateringYieldNote } = require('../services/service-report/lawn-watering-yield-note');
@@ -17144,6 +17144,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // Spot & flag office bell: runs outside `(!resumingCommittedCompletion || packetEffects)`
     // so both packet effects and standalone completion resumes (e.g., retry after a 503) recover
     // the committed lead and notify once via field_spot_flag:<leadId> deduplication.
+    let spotFlagTechResponse = null;
     if (!quietCloseoutActivity && !isIncompleteVisit) {
       const spotFlagToNotify = spotFlagCreated?.status === 'created'
         ? spotFlagCreated
@@ -17151,25 +17152,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           ? await findSpotFlagForService(db, svc.id)
           : null);
       if (spotFlagToNotify?.status === 'created') {
-        try {
-          const { triggerNotification } = require('../services/notification-triggers');
-          await triggerNotification('new_lead', {
-            leadId: spotFlagToNotify.leadId,
-            customerId: spotFlagToNotify.customerId,
-            name: spotFlagToNotify.customerName,
-            source: 'Tech Spot & Flag',
-            area: spotFlagToNotify.area,
-            zip: spotFlagToNotify.zip,
-            service: spotFlagToNotify.service,
-            phone: spotFlagToNotify.phone,
-            note: spotFlagToNotify.note || undefined,
-            title: 'Field spot & flag',
-          }, {
-            dedupeKey: `field_spot_flag:${spotFlagToNotify.leadId}`,
-          });
-        } catch (e) {
-          logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlagToNotify.leadId}: ${e.message}`);
-        }
+        spotFlagTechResponse = await notifyAndPrepareSpotFlag(db, spotFlagToNotify, { svc, actor: completionInput.actor });
       }
     }
 
@@ -17462,6 +17445,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         }),
       } : {}),
       completionPhotoUpload: completionPhotoUploadResult,
+      ...(spotFlagTechResponse ? { fieldSpotFlag: spotFlagTechResponse } : {}),
       completionAdvisories: completionAdvisoryMessages({
         blackout: waveguardBlackoutApproval,
         nLimit: waveguardNLimitApproval,
