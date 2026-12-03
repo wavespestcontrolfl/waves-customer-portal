@@ -2,6 +2,8 @@
 
 const protocols = require('../config/protocols.json');
 const migration = require('../models/migrations/20261203033000_tech_field_judgment_kb_articles');
+const preserveMigration = require('../models/migrations/20261203033500_tech_field_judgment_kb_preserve_edits');
+const { extractProtocolSnippet } = require('../services/intelligence-bar/tech-tools');
 const { technicianKnowledgeRow } = require('../services/knowledge/technician-categories');
 
 const ML_AMOUNT_RE = /\d\s*(?:ml|milliliters?|millilitres?|cc)\b/i;
@@ -46,6 +48,16 @@ function buildMockKnex(initialRows = []) {
         return {
           returning: () => Promise.resolve([created]),
         };
+      },
+      update(patch) {
+        let updated = 0;
+        for (const r of rows) {
+          if (filters.every((f) => f(r))) {
+            Object.assign(r, patch);
+            updated += 1;
+          }
+        }
+        return Promise.resolve(updated);
       },
       del() {
         if (table === 'knowledge_embeddings') {
@@ -139,6 +151,72 @@ describe('Tech field judgment rules — KB seed migration & protocols.json', () 
     await migration.down(trx);
     expect(rows).toHaveLength(1);
     expect(rows[0].id).toBe('kb-human');
+  });
+
+  test('preserve-edits migration protects admin-edited seeded rows across full rollback and is idempotent', async () => {
+    expect(preserveMigration._AUDIT_ACTION.length).toBeLessThanOrEqual(96);
+    expect(preserveMigration._TARGETS).toHaveLength(3);
+
+    const customExisting = {
+      id: 'kb-human',
+      path: migration._ARTICLES[0].path,
+      slug: migration._ARTICLES[0].slug,
+      title: 'Human Edited Pest Rules',
+      content: 'Pre-existing human article',
+      metadata: JSON.stringify({ custom: true }),
+    };
+    const { trx, rows } = buildMockKnex([customExisting]);
+
+    await migration.up(trx);
+    await preserveMigration.up(trx);
+    // Second run is a no-op.
+    await preserveMigration.up(trx);
+
+    expect(rows).toHaveLength(3);
+    expect(JSON.parse(rows.find((r) => r.id === 'kb-human').metadata)).toEqual({ custom: true });
+    for (const r of rows.filter((row) => row.id !== 'kb-human')) {
+      const meta = JSON.parse(r.metadata);
+      expect(meta.seededByMigration).toBeUndefined();
+      expect(meta.originalSeedMigration).toBe(migration._MIGRATION);
+      expect(meta.rollbackProtectedBy).toBe(preserveMigration._MIGRATION);
+    }
+
+    // Simulate admin edit via PUT /api/admin/knowledge/article/:id (preserves metadata).
+    const edited = rows.find((r) => r.slug === migration._ARTICLES[1].slug);
+    edited.content = 'Updated termite SOP by admin';
+
+    // Roll back both migrations in reverse order: all 3 rows and admin edits survive.
+    await preserveMigration.down(trx);
+    await migration.down(trx);
+    expect(rows).toHaveLength(3);
+    expect(rows.find((r) => r.slug === migration._ARTICLES[1].slug).content).toBe('Updated termite SOP by admin');
+    expect(rows.find((r) => r.id === 'kb-human').content).toBe('Pre-existing human article');
+  });
+
+  test('extractProtocolSnippet surfaces late-section field rules within the 2,500-char limit', () => {
+    const pestArticle = migration._ARTICLES.find((a) => a.slug === 'pest-cockroach-field-judgment-rules').content;
+    const termiteArticle = migration._ARTICLES.find((a) => a.slug === 'termite-wdo-field-judgment-rules').content;
+    const mosquitoArticle = migration._ARTICLES.find((a) => a.slug === 'mosquito-field-judgment-rules').content;
+
+    const mistingSnippet = extractProtocolSnippet(mosquitoArticle, 'misting exposure drift staining');
+    expect(Array.from(mistingSnippet).length).toBeLessThanOrEqual(2500);
+    expect(mistingSnippet).toMatch(/pause the entire system immediately/i);
+    expect(mistingSnippet).toMatch(/Neighbor drift complaint/i);
+    expect(mistingSnippet).toMatch(/Siding or vehicle staining/i);
+
+    const roachSnippet = extractProtocolSnippet(pestArticle, 'german cockroach two visits');
+    expect(Array.from(roachSnippet).length).toBeLessThanOrEqual(2500);
+    expect(roachSnippet).toMatch(/Tekko Pro IGR on Visit 1 only/i);
+
+    const beeSnippet = extractProtocolSnippet(pestArticle, 'honey bee wall colony');
+    expect(Array.from(beeSnippet).length).toBeLessThanOrEqual(2500);
+    expect(beeSnippet).toMatch(/bee removal and relocation specialist/i);
+
+    const preslabSnippet = extractProtocolSnippet(termiteArticle, 'pre-slab FDACS');
+    expect(Array.from(preslabSnippet).length).toBeLessThanOrEqual(2500);
+    expect(preslabSnippet).toMatch(/FL s\. 482\.0815/);
+
+    expect(extractProtocolSnippet('Short protocol guidance', 'anything')).toBe('Short protocol guidance');
   });
 
   test('protocols.json carries recurring pest, termite, and mosquito field judgment rules', () => {
