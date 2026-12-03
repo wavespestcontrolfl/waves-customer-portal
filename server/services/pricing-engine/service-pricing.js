@@ -4652,8 +4652,9 @@ function resolveTierBasePrice(treatmentType, tierPrice, options) {
 
 function resolveReplayedPalmLabTestFee(labTestMode, palmCount, options) {
   if (labTestMode === 'none') return null;
+  if (options.labTestFeeReplay === undefined || options.labTestFeeReplay === null) return null;
   const savedFee = Number(options.labTestFeeReplay);
-  if (!Number.isFinite(savedFee) || savedFee <= 0) return null;
+  if (!Number.isFinite(savedFee) || savedFee < 0) return null;
   if (options.labTestModeReplay && options.labTestModeReplay !== labTestMode) return null;
   if (labTestMode === 'individual' && Number.isInteger(options.labTestPalmCountReplay) && options.labTestPalmCountReplay !== palmCount) {
     return null;

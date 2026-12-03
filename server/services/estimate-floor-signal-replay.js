@@ -776,28 +776,41 @@ function findSavedPalmLabTestLine(saved) {
   return lists.filter(Array.isArray).flat().find((item) => item && item.service === 'palm_lethal_bronzing_lab_test') || {};
 }
 
+function readExplicitNonNegativeFee(...candidates) {
+  for (const value of candidates) {
+    if (value === undefined || value === null || value === '') continue;
+    const n = Number(value);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return null;
+}
+
 function findSavedPalmLabTestArtifact(saved, palm) {
   const p = palm || {};
   const l = findSavedPalmLabTestLine(saved);
-  const fee = Number(p.labTestFee || l.price || l.priceAfterDiscount);
-  if (!Number.isFinite(fee) || fee <= 0) return null;
   const rawMode = p.labTestMode || l.labTestMode;
+  const mode = rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined;
+  const fee = readExplicitNonNegativeFee(p.labTestFee, l.price, l.priceAfterDiscount);
+  if (fee === null || (!mode && fee === 0)) return null;
   const rawCount = Number(p.palmCount || p.palms || l.palmCount);
   return {
     fee,
-    mode: rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined,
+    mode,
     palmCount: Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined,
   };
 }
 
 function readSavedPalmLabTestReplay(saved, palm, removedSignals) {
   const labArtifact = findSavedPalmLabTestArtifact(saved, palm);
-  const fee = labArtifact ? labArtifact.fee : Number(removedSignals.palmLabTestFeeReplay);
-  if (!Number.isFinite(fee) || fee <= 0) {
+  const fee = labArtifact ? labArtifact.fee : readExplicitNonNegativeFee(removedSignals.palmLabTestFeeReplay);
+  if (fee === null) {
     return { palmLabTestFeeReplay: undefined, palmLabTestModeReplay: undefined, palmLabTestPalmCountReplay: undefined };
   }
   const rawMode = labArtifact ? labArtifact.mode : removedSignals.palmLabTestModeReplay;
   const mode = rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined;
+  if (!mode && fee === 0) {
+    return { palmLabTestFeeReplay: undefined, palmLabTestModeReplay: undefined, palmLabTestPalmCountReplay: undefined };
+  }
   const rawCount = labArtifact ? labArtifact.palmCount : Number(removedSignals.palmLabTestPalmCountReplay);
   const palmCount = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined;
   return {

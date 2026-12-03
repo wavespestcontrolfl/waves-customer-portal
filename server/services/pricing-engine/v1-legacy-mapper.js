@@ -631,9 +631,10 @@ function findPricedPalmLine(lineItems) {
 }
 
 function palmInjectionLegacyExtras(palmLI) {
+  const hasLabSelection = palmLI.labTestMode === 'pool' || palmLI.labTestMode === 'individual';
   return {
     palmPricingV2: !!palmLI.palmPricingV2,
-    ...(palmLI.labTestFee > 0 ? { labTestFee: palmLI.labTestFee, labTestMode: palmLI.labTestMode } : {}),
+    ...(hasLabSelection ? { labTestFee: Number(palmLI.labTestFee) || 0, labTestMode: palmLI.labTestMode } : {}),
   };
 }
 

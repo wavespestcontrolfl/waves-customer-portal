@@ -100,7 +100,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];
 const PALM_SERVICE_KEYS = ['palm', 'palmInjection', 'palm_injection'];
-const PALM_SERVER_FIELDS = ['palmPricingV2', 'legacyNutritionReplay', 'legacyPalmCreditReplay', 'assessmentOnly', 'labTestFeeReplay', 'labTestModeReplay', 'labTestPalmCountReplay'];
+const PALM_SERVER_FIELDS = ['palmPricingV2', 'legacyNutritionReplay', 'legacyPalmCreditReplay', 'assessmentOnly', 'stackedWithScheduledVisit', 'labTestFeeReplay', 'labTestModeReplay', 'labTestPalmCountReplay'];
 
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;
 // arrays and primitives pass through untouched) and returns it.

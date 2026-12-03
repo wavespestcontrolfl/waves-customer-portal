@@ -570,6 +570,7 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
           legacyNutritionReplay: true,
           legacyPalmCreditReplay: true,
           assessmentOnly: false,
+          stackedWithScheduledVisit: true,
           labTestFeeReplay: 1,
           labTestModeReplay: 'pool',
           labTestPalmCountReplay: 2,
@@ -609,6 +610,25 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
           expect(palm.perVisit).toBe(125);
           expect(palm.annualAfterCredits).toBe(500);
         }
+
+        // Caller-supplied stackedWithScheduledVisit: true on a palm-only estimate must NOT lower $600 -> $500.
+        const spoofedStack = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: {
+              treatmentType: 'lethalBronzing',
+              palmStatus: 'healthy_preventive',
+              palmCount: 1,
+              stackedWithScheduledVisit: true,
+            },
+          },
+        });
+        expect(spoofedStack.lineItems.find((l) => l.service === 'palm_injection')).toMatchObject({
+          stackedWithScheduledVisit: false,
+          minPerVisit: 150,
+          perVisit: 150,
+          annualAfterCredits: 600,
+        });
 
         // Mosquito misting counts as stacked only when GATE_MOSQUITO_MISTING is live (matching generateEstimate).
         delete process.env.GATE_MOSQUITO_MISTING;
@@ -747,6 +767,46 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
           ...indivSignals,
         });
         expect(clearedLab.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test')).toBeUndefined();
+
+        // Explicit $0 pool fee quote stays $0 on replay even after Settings raises labTestPoolFee to $125.
+        PALM.labTestPoolFee = 0;
+        const zeroPoolQuote = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 2, labTestMode: 'pool' },
+          },
+        });
+        const zeroMapped = mapV1ToLegacyShape(zeroPoolQuote);
+        expect(zeroMapped.results.injection).toMatchObject({ labTestMode: 'pool', labTestFee: 0 });
+        const zeroSignals = savedFloorReplaySignals({ result: zeroMapped });
+        expect(zeroSignals).toMatchObject({ palmLabTestFeeReplay: 0, palmLabTestModeReplay: 'pool' });
+
+        PALM.labTestPoolFee = 125;
+        const replayedZeroPool = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 2, labTestMode: 'pool' },
+          },
+          ...zeroSignals,
+        });
+        expect(replayedZeroPool.lineItems.find((l) => l.service === 'palm_injection')).toMatchObject({
+          labTestMode: 'pool',
+          labTestFee: 0,
+        });
+        expect(replayedZeroPool.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test')).toBeUndefined();
+
+        // /calculate-estimate translator forwards palmInjection.labTestMode to services.palm.
+        const { translateV2EstimateRequest } = require('../routes/property-lookup-v2');
+        if (typeof translateV2EstimateRequest === 'function') {
+          const translated = translateV2EstimateRequest(
+            { homeSqFt: 2200, lotSqFt: 9500, stories: 1, palmCount: 3 },
+            ['PALM_INJECTION'],
+            { palmInjection: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', labTestMode: 'pool' } },
+          );
+          expect(translated.services.palm.labTestMode).toBe('pool');
+          expect(translated.services.palm.palmCount).toBeUndefined();
+          expect(translated.services.palm.measurements).toBeUndefined();
+        }
       });
     } finally {
       PALM.labTestPoolFee = priorPool;

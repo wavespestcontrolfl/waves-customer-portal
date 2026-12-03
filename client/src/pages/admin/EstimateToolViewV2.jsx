@@ -392,6 +392,88 @@ const PALM_STATUS_OPTIONS = [
   { value: "infected", label: "Infected" },
 ];
 
+const PALM_LAB_TEST_OPTIONS = [
+  { value: "none", label: "None (no UF lab test)" },
+  { value: "pool", label: "Pooled sample ($100 pass-through)" },
+  { value: "individual", label: "Individual palm samples ($60/palm)" },
+];
+
+function hydratedPalmLabTestMode(d) {
+  const inp = d && d.inputs ? d.inputs.palmLabTestMode : null;
+  const reqOpts = d && d.engineRequest ? d.engineRequest.options : null;
+  const reqMode = reqOpts && reqOpts.palmInjection ? reqOpts.palmInjection.labTestMode : null;
+  const resInj = d && d.result && d.result.results ? d.result.results.injection : null;
+  const mode = inp || reqMode || (resInj ? resInj.labTestMode : null);
+  return mode === "pool" || mode === "individual" || mode === "none" ? mode : "none";
+}
+
+function palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available) {
+  if (treatmentType === "nutrition") {
+    return { appsPerYear: parsePositiveInteger(form.palmAppsPerYear) || 1 };
+  }
+  if (treatmentType === "fungal") {
+    return {
+      diagnosisConfirmed: !!form.palmDiagnosisConfirmed,
+      selectedProduct: form.palmSelectedProduct || "PHOSPHO-Jet",
+      intervalMonths: parsePositiveNumber(form.palmIntervalMonths),
+    };
+  }
+  if (treatmentType === "lethalBronzing") {
+    const hasLab = palmPricingV2Available || (form.palmLabTestMode && form.palmLabTestMode !== "none");
+    return {
+      palmStatus: form.palmStatus || "healthy_preventive",
+      ...(hasLab ? { labTestMode: form.palmLabTestMode || "none" } : {}),
+    };
+  }
+  if (treatmentType === "treeAge") {
+    return {
+      dbhInches: parsePositiveNumber(form.palmDbhInches),
+      product: form.palmProduct || "Tree-Age G-4",
+      licensedApplicator: !!form.palmLicensedApplicator,
+    };
+  }
+  if (treatmentType === "insecticide") {
+    return {
+      highDose: !!form.palmHighDose,
+      largeDiameter: !!form.palmLargeDiameter,
+      nonstandardProduct: !!form.palmNonstandardProduct,
+    };
+  }
+  return {};
+}
+
+function buildPalmInjectionRequestOption(form, explicitPalmTreatmentCount, palmPricingV2Available) {
+  const treatmentType = form.palmTreatmentType || "insecticide";
+  const customPrice = parsePositiveNumber(form.palmCustomPricePerPalm);
+  return {
+    selected: true,
+    treatmentType,
+    // Keep property-derived palmCount separate until staff confirms how many palms need treatment.
+    ...(explicitPalmTreatmentCount
+      ? { palmCount: explicitPalmTreatmentCount, measurements: { palmCount: explicitPalmTreatmentCount } }
+      : {}),
+    palmSize: form.palmSize || "medium",
+    ...palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available),
+    ...(customPrice ? { customPricePerPalm: customPrice } : {}),
+  };
+}
+
+function LethalBronzingFields({ palmPricingV2Available, palmLabTestMode }) {
+  const showLabSelector = palmPricingV2Available || (palmLabTestMode && palmLabTestMode !== "none");
+  return (
+    <div className={showLabSelector ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : undefined}>
+      <Field label="Palm status" id="estimate-palmStatus" className="mb-4">
+        <SelectV2 k="palmStatus" options={PALM_STATUS_OPTIONS} />
+      </Field>
+      {showLabSelector && (
+        <Field label="UF Lethal Bronzing Lab Test" id="estimate-palmLabTestMode" className="mb-4">
+          <SelectV2 k="palmLabTestMode" options={PALM_LAB_TEST_OPTIONS} />
+        </Field>
+      )}
+    </div>
+  );
+}
+
 function fleaExteriorSourceLabel(source) {
   return FLEA_EXTERIOR_SOURCE_OPTIONS.find((option) => option.value === source)?.label || "Unknown";
 }
@@ -2338,6 +2420,7 @@ export default function EstimateToolViewV2({
     palmDiagnosisConfirmed: false,
     palmSelectedProduct: "PHOSPHO-Jet",
     palmStatus: "healthy_preventive",
+    palmLabTestMode: "none",
     palmDbhInches: "",
     palmProduct: "Tree-Age G-4",
     palmLicensedApplicator: false,
@@ -2869,6 +2952,7 @@ export default function EstimateToolViewV2({
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
           ...hydratedTermitePlanFields(d),
+          palmLabTestMode: hydratedPalmLabTestMode(d),
           // A saved retired T&S program (4x light) is seeded as 6x so the
           // Program picker shows exactly what will be submitted.
           ...(d.inputs && d.inputs.tsTier !== undefined
@@ -3353,9 +3437,6 @@ export default function EstimateToolViewV2({
         next.boracareSqft = "";
         next._boracareSqftAuto = false;
       }
-      if (key === "palmCount" && String(f.palmTreatmentCount || "").trim() === "") {
-        next.palmTreatmentCount = val;
-      }
       return next;
     });
     if (SEND_FIELDS.has(key)) return;
@@ -3384,9 +3465,6 @@ export default function EstimateToolViewV2({
       // without fresh verification.
       if (key === "svcLawn" && f.svcLawn) {
         next.bermudaSuppression = false;
-      }
-      if (key === "svcInjection" && !f.svcInjection && String(f.palmTreatmentCount || "").trim() === "") {
-        next.palmTreatmentCount = f.palmCount || "";
       }
       // Auto-enable "Offer one-time option" only when the bundle is pest-only
       // (svcPest + svcOnetimePest with no other recurring service selected) —
@@ -4889,9 +4967,6 @@ export default function EstimateToolViewV2({
           String(f.boracareSurfaceLinearFt || "").trim() === "" ? atticNumber : undefined,
         );
         applyTermiteEstimate("preslabSqft", "_preslabSqftAuto", slabNumber);
-        if (upd.palmCount && String(f.palmTreatmentCount || "").trim() === "") {
-          next.palmTreatmentCount = upd.palmCount;
-        }
         if (upd.palmCount !== undefined) {
           next._palmCountAuto = true;
         } else if (f._palmCountAuto && String(f.palmCount || "").trim() !== "") {
@@ -5170,7 +5245,8 @@ export default function EstimateToolViewV2({
       const preslabSqft = parsePositiveNumber(form.preslabSqft);
       const propertyPalmCount = parsePositiveInteger(form.palmCount);
       const palmTreatmentCountBlank = String(form.palmTreatmentCount || "").trim() === "";
-      const palmTreatmentCount = parsePositiveInteger(form.palmTreatmentCount)
+      const explicitPalmTreatmentCount = parsePositiveInteger(form.palmTreatmentCount);
+      const palmTreatmentCount = explicitPalmTreatmentCount
         ?? (palmTreatmentCountBlank ? propertyPalmCount : undefined);
       // Tree & Shrub prices the PROPERTY palm count too (routine palm-care
       // reserve). A malformed entry is silently dropped by
@@ -5470,35 +5546,7 @@ export default function EstimateToolViewV2({
         });
       }
       if (form.svcInjection) {
-        options.palmInjection = {
-          selected: true,
-          treatmentType: form.palmTreatmentType || "insecticide",
-          palmCount: palmTreatmentCount,
-          measurements: { palmCount: palmTreatmentCount },
-          palmSize: form.palmSize || "medium",
-          ...(form.palmTreatmentType === "nutrition" ? { appsPerYear: parsePositiveInteger(form.palmAppsPerYear) || 1 } : {}),
-          ...(form.palmTreatmentType === "fungal" ? {
-            diagnosisConfirmed: !!form.palmDiagnosisConfirmed,
-            selectedProduct: form.palmSelectedProduct || "PHOSPHO-Jet",
-            intervalMonths: parsePositiveNumber(form.palmIntervalMonths),
-          } : {}),
-          ...(form.palmTreatmentType === "lethalBronzing" ? {
-            palmStatus: form.palmStatus || "healthy_preventive",
-          } : {}),
-          ...(form.palmTreatmentType === "treeAge" ? {
-            dbhInches: parsePositiveNumber(form.palmDbhInches),
-            product: form.palmProduct || "Tree-Age G-4",
-            licensedApplicator: !!form.palmLicensedApplicator,
-          } : {}),
-          ...(form.palmTreatmentType === "insecticide" ? {
-            highDose: !!form.palmHighDose,
-            largeDiameter: !!form.palmLargeDiameter,
-            nonstandardProduct: !!form.palmNonstandardProduct,
-          } : {}),
-          ...(parsePositiveNumber(form.palmCustomPricePerPalm)
-            ? { customPricePerPalm: parsePositiveNumber(form.palmCustomPricePerPalm) }
-            : {}),
-        };
+        options.palmInjection = buildPalmInjectionRequestOption(form, explicitPalmTreatmentCount, palmPricingV2Available);
       }
 
       const optionalNumber = (value) => {
@@ -6114,6 +6162,7 @@ export default function EstimateToolViewV2({
       palmDiagnosisConfirmed: false,
       palmSelectedProduct: "PHOSPHO-Jet",
       palmStatus: "healthy_preventive",
+      palmLabTestMode: "none",
       palmDbhInches: "",
       palmProduct: "Tree-Age G-4",
       palmLicensedApplicator: false,
@@ -6924,6 +6973,7 @@ export default function EstimateToolViewV2({
                       palmDiagnosisConfirmed: false,
                       palmSelectedProduct: "PHOSPHO-Jet",
                       palmStatus: "healthy_preventive",
+                      palmLabTestMode: "none",
                       palmDbhInches: "",
                       palmProduct: "Tree-Age G-4",
                       palmLicensedApplicator: false,
@@ -8034,9 +8084,10 @@ export default function EstimateToolViewV2({
                     </div>
                   )}
                   {form.palmTreatmentType === "lethalBronzing" && (
-                    <Field label="Palm status" id="estimate-palmStatus" className="mb-4">
-                      <SelectV2 k="palmStatus" options={PALM_STATUS_OPTIONS} />
-                    </Field>
+                    <LethalBronzingFields
+                      palmPricingV2Available={palmPricingV2Available}
+                      palmLabTestMode={form.palmLabTestMode}
+                    />
                   )}
                   {form.palmTreatmentType === "treeAge" && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

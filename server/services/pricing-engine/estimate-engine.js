@@ -1362,8 +1362,7 @@ function resolveFoamRecurringService(services) {
   return services?.foamRecurring || services?.foam_recurring || null;
 }
 
-function isPalmStackedWithScheduledVisit(services, palmOptions) {
-  if (typeof palmOptions.stackedWithScheduledVisit === 'boolean') return palmOptions.stackedWithScheduledVisit;
+function isPalmStackedWithScheduledVisit(services) {
   const s = services && typeof services === 'object' ? services : {};
   const hasMisting = Boolean(
     resolveMistingService(s) && require('../../config/feature-gates').mosquitoMistingLive?.() === true
@@ -1443,7 +1442,7 @@ function priceEstimatePalmLine(property, input, services, palmService) {
     // Do not default palmCount to 1. Service-level count prices the number of
     // palms treated for this line; property-level count is only a resolver fallback.
     palmCount: palmCountResolution.palmCount,
-    stackedWithScheduledVisit: isPalmStackedWithScheduledVisit(services, palmOptions),
+    stackedWithScheduledVisit: isPalmStackedWithScheduledVisit(services),
     // Replay preserves the quote-time per-visit minimum, frequency, and retired combo
     // pricing on persisted estimates (never set on fresh quotes or newly added palm lines).
     ...palmReplayOverridesFor(input),
