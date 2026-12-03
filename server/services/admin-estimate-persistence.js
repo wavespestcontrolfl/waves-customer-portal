@@ -2594,7 +2594,7 @@ function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimat
       [clientPreview?.annualTotal, storedTotals.annualTotal || 0],
     );
   }
-  if (pairs.some(([val, expected]) => val != null && Math.abs(val - expected) > 0.01)) {
+  if (pairs.some(([val, expected]) => val != null && Math.round(Number(val) * 100) !== Math.round(Number(expected) * 100))) {
     throw errorWithStatus('Commercial fallback save cannot change recurring totals without server recomputation.', 409);
   }
 }

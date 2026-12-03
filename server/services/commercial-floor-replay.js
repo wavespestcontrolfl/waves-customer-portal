@@ -122,6 +122,13 @@ function hasPositiveAmount(amounts) {
   return false;
 }
 
+function hasNonZeroAmount(amounts) {
+  for (const cents of amounts.values()) {
+    if (cents !== 0) return true;
+  }
+  return false;
+}
+
 // Service keys whose stored annual sits exactly at that service's legacy
 // minimum. Empty array = no evidence (replay live).
 function commercialFloorBoundServices(estData = {}) {
@@ -184,10 +191,11 @@ function containerAmountsMap(rows, approvedKeys = null) {
 
 function singleRowMatchesStoredAmounts(rowAmounts, storedAmounts) {
   for (const [field, cents] of rowAmounts.entries()) {
-    if (cents > 0 && storedAmounts.get(field) !== cents) return false;
+    if (cents < 0) return false;
+    if (storedAmounts.get(field) !== cents) return false;
   }
   for (const [field, sCents] of storedAmounts.entries()) {
-    if (sCents > 0 && rowAmounts.get(field) !== sCents) return false;
+    if (sCents !== 0 && rowAmounts.get(field) !== sCents) return false;
   }
   return true;
 }
@@ -205,10 +213,13 @@ function validateContainerCommercialRows(rows, allowedByKey) {
     if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
     const { conflict, amounts } = normalizedRowAmounts(row);
     if (conflict) return true;
-    const hasPositive = hasPositiveAmount(amounts);
+    const hasNonZero = hasNonZeroAmount(amounts);
     const isManual = row.quoteRequired === true || row.commercialPricingMode === 'manual_quote';
-    if (!hasPositive && (isManual || row.commercialPricingMode !== 'auto_estimate')) continue;
-    if (isManual && hasPositive) return true;
+    if (!hasNonZero && amounts.size === 0 && (isManual || row.commercialPricingMode !== 'auto_estimate')) continue;
+    if (isManual) {
+      if (hasNonZero) return true;
+      continue;
+    }
     if (!rowMatchesStoredAmounts(amounts, allowedByKey.get(key))) return true;
   }
   return false;

@@ -690,6 +690,66 @@ describe('Commercial compliance, Hillsborough tax, and manual gating', () => {
       });
       expect(residentialFallback.audit.pricing_authority).toBe('CLIENT_FALLBACK');
 
+      // Manual commercial row in specItems CANNOT carry a negative price (would reduce signed oneTimeTotal)
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            specItems: [{
+              service: 'commercial_lawn',
+              quoteRequired: true,
+              price: -100,
+            }],
+          },
+        },
+        clientPreview: { annualTotal: 0, monthlyTotal: 0, onetimeTotal: 0 },
+        quoteRequired: true,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+      })).rejects.toMatchObject({ statusCode: 409 });
+
+      // Fallback revision CANNOT smuggle annualAfterDiscount: 0 or alter recurring totals by 1 cent ($150.00 -> $150.01)
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              services: [{
+                service: 'commercial_pest',
+                commercialPricingMode: 'auto_estimate',
+                annual: 1800,
+                monthly: 150,
+                annualAfterDiscount: 0,
+              }],
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(resolveServerAuthoritativePricing({
+        estimateData: {
+          result: {
+            recurring: {
+              grandTotal: 150.01,
+              services: JSON.parse(JSON.stringify(browserForgedData.result.recurring.services)),
+            },
+          },
+        },
+        clientPreview: { annualTotal: 1800, monthlyTotal: 150.01, oneTimeTotal: 0 },
+        quoteRequired: false,
+        now: () => new Date('2026-12-03T01:00:00Z'),
+        priorQualifyingServices: [],
+        setupWaiverPriorQualifyingServices: [],
+        recurringCustomer: false,
+        storedEstimateData: JSON.parse(JSON.stringify(browserForgedData)),
+      })).rejects.toMatchObject({ statusCode: 409 });
+
       // Commercial manual line tucked into specItems / oneTime.specItems CANNOT smuggle a positive price
       await expect(resolveServerAuthoritativePricing({
         estimateData: {
