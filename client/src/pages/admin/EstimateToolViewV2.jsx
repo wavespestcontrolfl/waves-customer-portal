@@ -368,13 +368,15 @@ function savedPalmInjectionType(source, seeded, savedInjection) {
   return (srcInputs && srcInputs.palmTreatmentType) || seeded.palmTreatmentType || null;
 }
 
-function isLegacyPalmV1EditSource(source, seeded) {
+function savedPalmV2StampFromEditSource(source, seeded) {
   const result = source && source.result ? source.result : {};
   const savedInjection = result.results ? result.results.injection : null;
-  if (result.pricingMetadata && result.pricingMetadata.palmPricingV2 === true) return false;
-  if (savedInjection && savedInjection.palmPricingV2 === true) return false;
   const reqOpts = source && source.engineRequest ? source.engineRequest.options : null;
-  return Boolean(savedInjection || (seeded && seeded.svcInjection) || (reqOpts && reqOpts.palmInjection));
+  const hasSavedPalm = Boolean(savedInjection || (seeded && seeded.svcInjection) || (reqOpts && reqOpts.palmInjection));
+  if (!hasSavedPalm) return null;
+  if (savedInjection && typeof savedInjection.palmPricingV2 === "boolean") return savedInjection.palmPricingV2;
+  if (result.pricingMetadata && typeof result.pricingMetadata.palmPricingV2 === "boolean") return result.pricingMetadata.palmPricingV2;
+  return false;
 }
 
 function isLegacyPalmNutritionEditSource(source, seeded) {
@@ -3374,7 +3376,7 @@ export default function EstimateToolViewV2({
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
         setPalmPricingV2Available(d.palmPricingV2 === true);
-        setLoadedLegacyPalmV1(isLegacyPalmV1EditSource(d, seeded));
+        setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(d, seeded));
         setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(d, seeded));
         setEstimate(d.result && !stale
           ? {
@@ -3491,7 +3493,7 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     setForm(buildDefaultEstimateForm());
     setLoadedCageSize("");
-    setLoadedLegacyPalmV1(false);
+    setLoadedSavedPalmV2(null);
     setLoadedLegacyPalmNutrition(false);
     setEnrichedProfile(null);
     forgetScopeAnswer();
@@ -4471,9 +4473,9 @@ export default function EstimateToolViewV2({
   // GATE_PALM_PRICING_V2 (owner 2026-12-02): hides retired trunk nutrition on fresh quotes
   // while preserving pre-V2 legacy nutrition estimates when reopened for editing.
   const [palmPricingV2Available, setPalmPricingV2Available] = useState(false);
-  const [loadedLegacyPalmV1, setLoadedLegacyPalmV1] = useState(false);
+  const [loadedSavedPalmV2, setLoadedSavedPalmV2] = useState(null);
   const [loadedLegacyPalmNutrition, setLoadedLegacyPalmNutrition] = useState(false);
-  const effectivePalmPricingV2 = palmPricingV2Available && !loadedLegacyPalmV1;
+  const effectivePalmPricingV2 = typeof loadedSavedPalmV2 === "boolean" ? loadedSavedPalmV2 : palmPricingV2Available;
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -4770,7 +4772,7 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     // The previous estimate's saved cage size no longer applies to this new property.
     setLoadedCageSize("");
-    setLoadedLegacyPalmV1(false);
+    setLoadedSavedPalmV2(null);
     setLoadedLegacyPalmNutrition(false);
     const multiHome = discountPresets.find((x) => x.discount_key === "multi_home");
     setForm((f) => ({
@@ -6251,7 +6253,7 @@ export default function EstimateToolViewV2({
     setGroupAnchorId(null);
     // The previous estimate's saved cage size no longer applies to the next estimate.
     setLoadedCageSize("");
-    setLoadedLegacyPalmV1(false);
+    setLoadedSavedPalmV2(null);
     setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
     setRoofReadEpoch((n) => n + 1);
@@ -6455,7 +6457,7 @@ export default function EstimateToolViewV2({
       setCageTwoSizes(source.poolCageTwoSizes === true);
       setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
       setPalmPricingV2Available(source.palmPricingV2 === true);
-      setLoadedLegacyPalmV1(isLegacyPalmV1EditSource(source, seeded));
+      setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(source, seeded));
       setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(source, seeded));
       setEstimate(source.result && !stale
         ? { ...source.result, engineRequest: source.engineRequest, ...(source.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }

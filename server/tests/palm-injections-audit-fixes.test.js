@@ -905,6 +905,54 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
     expect(v2Palm.notes).not.toMatch(/per visit|\$\s*\d[\d,.]*\s*\/\s*visit/i);
   });
 
+  test('frozenPrepayOneTimeLines and acceptance invoice helpers include the quoted palm lab test fee', () => {
+    const converter = require('../services/estimate-converter');
+    withGate('true', () => {
+      const indivEst = generateEstimate({
+        ...PROPERTY,
+        services: {
+          palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'individual' },
+        },
+      });
+      const savedIndiv = { engineResult: indivEst, result: mapV1ToLegacyShape(indivEst) };
+      const prepayLines = converter.frozenPrepayOneTimeLines(savedIndiv);
+      expect(prepayLines).toMatchObject({ palmLabTest: 180, total: 180 });
+      expect(prepayLines.palmLabTestDescription).toContain('UF Lethal Bronzing Lab Test');
+
+      const invoiceLines = converter.palmLabTestInvoiceLines(converter.frozenPalmLabTestFee(savedIndiv));
+      expect(invoiceLines).toEqual([
+        expect.objectContaining({
+          unit_price: 180,
+          quantity: 1,
+          kind: 'palm_lethal_bronzing_lab_test',
+        }),
+      ]);
+
+      const poolEst = generateEstimate({
+        ...PROPERTY,
+        services: {
+          palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 2, labTestMode: 'pool' },
+        },
+      });
+      expect(converter.frozenPrepayOneTimeLines({ result: mapV1ToLegacyShape(poolEst) })).toMatchObject({
+        palmLabTest: 100,
+        total: 100,
+      });
+
+      const noLabEst = generateEstimate({
+        ...PROPERTY,
+        services: {
+          palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 2, labTestMode: 'none' },
+        },
+      });
+      expect(converter.frozenPrepayOneTimeLines({ result: mapV1ToLegacyShape(noLabEst) })).toMatchObject({
+        palmLabTest: 0,
+        total: 0,
+      });
+      expect(converter.palmLabTestInvoiceLines(converter.frozenPalmLabTestFee({ result: mapV1ToLegacyShape(noLabEst) }))).toEqual([]);
+    });
+  });
+
   test('oneTimePest does not stack recurring palm min, mapped V2 assessment stays unpriced after gate rollback, and constructor labTestMode throws', async () => {
     const { PALM } = require('../services/pricing-engine/constants');
     const { syncConstantsFromDB } = require('../services/pricing-engine/db-bridge');

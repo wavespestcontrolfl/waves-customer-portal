@@ -6761,7 +6761,7 @@ function priceDeadAnimalRemoval(options = {}) {
 // a line. Flat fee: excluded from the recurring-customer one-time perk and
 // every percentage discount.
 function priceBaitSetup(options = {}) {
-  const { waived = true } = options;
+  const { waived = true, isCommercial = false } = options;
   return {
     service: 'rodent_bait_setup',
     name: 'Bait Station Setup',
@@ -6770,6 +6770,14 @@ function priceBaitSetup(options = {}) {
     discountable: false,
     discountEligible: false,
     excludeFromPctDiscount: true,
+    ...(isCommercial
+      ? {
+          propertyType: 'commercial',
+          isCommercial: true,
+          taxable: true,
+          taxCategory: 'nonresidential_pest_control',
+        }
+      : {}),
     // Copy names the actual rule (codex #3591 r21 P2): the rodent line alone
     // makes a Bronze member, yet the setup still applies — only ANOTHER
     // qualifying recurring service (on the estimate or already active)
@@ -8574,18 +8582,33 @@ function pricePreSlabTermidor(input, volumeDiscount = 'none', extraOptions = {})
 }
 
 function priceCommercialGermanRoach(property = {}, options = {}) {
-  const sqFt = Math.max(0, Math.round(Number(options.sqFt ?? property.homeSqFt ?? property.buildingSqFt) || 0));
+  const rawSqFt = [
+    options.sqFt,
+    property.homeSqFt,
+    property.buildingSqFt,
+    property.footprint,
+    property.footprintSqFt,
+  ].map(Number).find((n) => Number.isFinite(n) && n > 0) || 0;
+  const sqFt = Math.round(rawSqFt);
   const buildingMeasured = options.buildingSizeMeasured !== undefined
     ? options.buildingSizeMeasured !== false
     : property.buildingSizeMeasured !== false;
+  const commercialBase = {
+    propertyType: 'commercial',
+    isCommercial: true,
+    discountable: false,
+    excludeFromPctDiscount: true,
+    taxable: true,
+    taxCategory: 'nonresidential_pest_control',
+  };
   if (sqFt <= 0 || !buildingMeasured) {
     return {
+      ...commercialBase,
       service: 'german_roach',
       label: 'Commercial German Roach Cleanout — Custom Quote',
       price: null,
       total: null,
       visits: 4,
-      isCommercial: true,
       commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       quoteRequired: true,
@@ -8597,12 +8620,12 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
   }
   if (sqFt > 10000) {
     return {
+      ...commercialBase,
       service: 'german_roach',
       label: 'Commercial German Roach Cleanout — Custom Quote',
       price: null,
       total: null,
       visits: 4,
-      isCommercial: true,
       commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       quoteRequired: true,
@@ -8615,6 +8638,7 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
   const price = 650 + extraSteps * 100;
   if (!options.hasActiveCommercialPestPlan) {
     return {
+      ...commercialBase,
       service: 'german_roach',
       label: 'Commercial German Roach Cleanout — Staff Review Required',
       price: null,
@@ -8622,7 +8646,6 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
       estimatedPrice: price,
       visits: 4,
       sqFt,
-      isCommercial: true,
       commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       requiresManualReview: true,
@@ -8634,13 +8657,13 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
     };
   }
   return {
+    ...commercialBase,
     service: 'german_roach',
     label: 'Commercial German Roach Cleanout — 4 Visit Kitchen Program',
     price,
     total: price,
     visits: 4,
     sqFt,
-    isCommercial: true,
     commercialPricingMode: 'auto_estimate',
     requiresMonthlyPestPlan: true,
     noRecurringDiscount: true,

@@ -80,4 +80,10 @@ const COLLIER_ZIPS = ['34102', '34103', '34104', '34105', '34108', '34109', '341
 // with GATE_TAX_SERVICE_COUNTY on (TaxCalculator.inferCountyFromZip).
 const DESOTO_ZIPS = ['34265', '34266', '34267', '34268', '34269'];
 
-module.exports = { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS, LEE_ZIPS, COLLIER_ZIPS, DESOTO_ZIPS, SERVICE_AREA_COUNTY_ZIPS };
+// South Hillsborough County (6 served towns from the Parrish office: Gibsonton
+// 33534, Riverview 33569/33578/33579, Ruskin 33570, Apollo Beach 33572,
+// Sun City Center 33573, Wimauma 33598). Tax reads this set only with
+// GATE_TAX_SERVICE_COUNTY on (TaxCalculator.inferCountyFromZip), matching DESOTO_ZIPS.
+const HILLSBOROUGH_ZIPS = ['33534', '33569', '33570', '33572', '33573', '33578', '33579', '33598'];
+
+module.exports = { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS, LEE_ZIPS, COLLIER_ZIPS, DESOTO_ZIPS, HILLSBOROUGH_ZIPS, SERVICE_AREA_COUNTY_ZIPS };

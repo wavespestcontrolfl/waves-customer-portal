@@ -31,20 +31,111 @@ const COMMERCIAL_LEGACY_MIN_ANNUAL = {
   commercial_rodent_bait: 900,
 };
 
+function collectContainerRows(container) {
+  if (!container || typeof container !== 'object') return [];
+  const rows = [];
+  for (const rec of [container.recurring, container.results?.recurring]) {
+    if (rec && Array.isArray(rec.services)) rows.push(...rec.services);
+  }
+  for (const list of [container.lineItems, container.services]) {
+    if (Array.isArray(list)) rows.push(...list);
+  }
+  return rows;
+}
+
+function collectSpecCommercialRows(container) {
+  if (!container || typeof container !== 'object') return [];
+  const rows = [];
+  for (const ot of [container.oneTime, container.results?.oneTime]) {
+    if (ot && Array.isArray(ot.items)) rows.push(...ot.items);
+    if (ot && Array.isArray(ot.specItems)) rows.push(...ot.specItems);
+  }
+  if (Array.isArray(container.specItems)) rows.push(...container.specItems);
+  if (Array.isArray(container.results?.specItems)) rows.push(...container.results.specItems);
+  return rows;
+}
+
+// Strict provenance order for replay: authoritative engineResult > result >
+// legacy top-level containers. A server recompute replaces engineResult and
+// result, so stale top-level rows must never re-arm or exempt services after
+// a server recompute converted them to manual_quote.
+function collectStoredCommercialRows(estData = {}) {
+  const engineRows = collectContainerRows(estData?.engineResult);
+  if (engineRows.length > 0) return engineRows;
+  const resultRows = collectContainerRows(estData?.result);
+  if (resultRows.length > 0) return resultRows;
+  return collectContainerRows(estData);
+}
+
+// All containers combined (used only by fallback save guards to reject
+// browser-supplied commercial prices hidden in recurring, lineItems, or spec containers).
+function collectAllCommercialRows(estData = {}) {
+  return [
+    ...collectContainerRows(estData?.engineResult),
+    ...collectSpecCommercialRows(estData?.engineResult),
+    ...collectContainerRows(estData?.result),
+    ...collectSpecCommercialRows(estData?.result),
+    ...collectContainerRows(estData),
+    ...collectSpecCommercialRows(estData),
+  ];
+}
+
+const COMMERCIAL_BILLABLE_AMOUNT_KEYS = [
+  'annual', 'ann', 'annualTotal', 'annual_total', 'annualAfterDiscount', 'annualAfterCredits',
+  'monthly', 'mo', 'monthlyTotal', 'monthly_total', 'monthlyBase', 'monthlyAfterDiscount', 'monthlyAfterCredits',
+  'price', 'total', 'amount', 'priceAfterDiscount', 'totalAfterDiscount',
+  'perApp', 'pa', 'perTreatment', 'perVisit', 'estimatedPrice', 'baseEstimatePrice',
+];
+
+const AMOUNT_ALIAS = { ann: 'annual', mo: 'monthly', pa: 'perApp' };
+
+function collectGovernedCommercialRows(estData = {}) {
+  const { recurringServiceKey } = require('./estimate-converter');
+  return collectAllCommercialRows(estData).filter((row) => {
+    if (!row || typeof row !== 'object') return false;
+    const key = recurringServiceKey(row) || row.service;
+    return !!COMMERCIAL_LEGACY_MIN_ANNUAL[key];
+  });
+}
+
+function normalizedRowAmounts(row) {
+  const amounts = new Map();
+  for (const field of COMMERCIAL_BILLABLE_AMOUNT_KEYS) {
+    const raw = row[field];
+    if (raw === undefined || raw === null || raw === '') continue;
+    const val = Number(raw);
+    if (!Number.isFinite(val)) continue;
+    const canonical = AMOUNT_ALIAS[field] || field;
+    const cents = Math.round(val * 100);
+    if (amounts.has(canonical) && amounts.get(canonical) !== cents) {
+      return { conflict: true, amounts };
+    }
+    amounts.set(canonical, cents);
+  }
+  return { conflict: false, amounts };
+}
+
+function hasPositiveAmount(amounts) {
+  for (const cents of amounts.values()) {
+    if (cents > 0) return true;
+  }
+  return false;
+}
+
+function hasNonZeroAmount(amounts) {
+  for (const cents of amounts.values()) {
+    if (cents !== 0) return true;
+  }
+  return false;
+}
+
 // Service keys whose stored annual sits exactly at that service's legacy
 // minimum. Empty array = no evidence (replay live).
 function commercialFloorBoundServices(estData = {}) {
   // Lazy require: estimate-converter sits high in the service graph and a
   // top-level require here could form a load-order cycle.
   const { recurringServiceKey } = require('./estimate-converter');
-  const rows = [];
-  const result = estData?.result && typeof estData.result === 'object' ? estData.result : null;
-  for (const rec of [result?.recurring, estData?.recurring]) {
-    if (rec && Array.isArray(rec.services)) rows.push(...rec.services);
-  }
-  for (const container of [estData?.engineResult, result]) {
-    if (container && Array.isArray(container.lineItems)) rows.push(...container.lineItems);
-  }
+  const rows = collectStoredCommercialRows(estData);
   const armed = new Set();
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
@@ -71,7 +162,137 @@ function commercialFloorBoundServices(estData = {}) {
   return [...armed];
 }
 
+// Commercial recurring service keys whose stored authoritative row carries a
+// real auto_estimate or positive billable amount, so enabling
+// GATE_COMMERCIAL_MANUAL_ONLY preserves ONLY those already-priced services on
+// replay without exempting newly added commercial services during a revision.
+function commercialAutoPricedServices(estData = {}) {
+  return [...containerAmountsMap(collectStoredCommercialRows(estData)).keys()];
+}
+
+function containerAmountsMap(rows, approvedKeys = null) {
+  const { recurringServiceKey } = require('./estimate-converter');
+  const map = new Map();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const key = recurringServiceKey(row) || row.service;
+    if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
+    if (approvedKeys && !approvedKeys.has(key)) continue;
+    if (row.quoteRequired === true || row.commercialPricingMode === 'manual_quote') continue;
+    const { conflict, amounts } = normalizedRowAmounts(row);
+    if (conflict) continue;
+    if (!hasPositiveAmount(amounts) && row.commercialPricingMode !== 'auto_estimate') continue;
+    const list = map.get(key) || [];
+    list.push(amounts);
+    map.set(key, list);
+  }
+  return map;
+}
+
+function singleRowMatchesStoredAmounts(rowAmounts, storedAmounts) {
+  for (const [field, cents] of rowAmounts.entries()) {
+    if (cents < 0) return false;
+    if (storedAmounts.get(field) !== cents) return false;
+  }
+  for (const [field, sCents] of storedAmounts.entries()) {
+    if (sCents !== 0 && rowAmounts.get(field) !== sCents) return false;
+  }
+  return true;
+}
+
+function rowMatchesStoredAmounts(rowAmounts, storedList) {
+  if (!Array.isArray(storedList) || storedList.length === 0) return false;
+  return storedList.some((storedAmounts) => singleRowMatchesStoredAmounts(rowAmounts, storedAmounts));
+}
+
+function validateContainerCommercialRows(rows, allowedByKey) {
+  const { recurringServiceKey } = require('./estimate-converter');
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const key = recurringServiceKey(row) || row.service;
+    if (!COMMERCIAL_LEGACY_MIN_ANNUAL[key]) continue;
+    const { conflict, amounts } = normalizedRowAmounts(row);
+    if (conflict) return true;
+    const hasNonZero = hasNonZeroAmount(amounts);
+    const isManual = row.quoteRequired === true || row.commercialPricingMode === 'manual_quote';
+    if (!hasNonZero && amounts.size === 0 && (isManual || row.commercialPricingMode !== 'auto_estimate')) continue;
+    if (isManual) {
+      if (hasNonZero) return true;
+      continue;
+    }
+    if (!rowMatchesStoredAmounts(amounts, allowedByKey.get(key))) return true;
+  }
+  return false;
+}
+
+// Validates ALL containers in estimateData for fallback saves: rejects any
+// conflicting aliases (ann vs annual, mo vs monthly, pa vs perApp), positive
+// billable amounts on manual rows (including specItems/oneTime.specItems), or
+// cleared/altered stored prices (including perVisit/perApp).
+function hasUnapprovedCommercialFallbackPrices(estimateData = {}, storedEstimateData = null) {
+  const approvedKeys = new Set(storedEstimateData ? commercialAutoPricedServices(storedEstimateData) : []);
+  const defaultAllowed = containerAmountsMap(
+    storedEstimateData ? collectStoredCommercialRows(storedEstimateData) : [],
+    approvedKeys,
+  );
+  const engineAllowed = storedEstimateData?.engineResult
+    ? containerAmountsMap(collectContainerRows(storedEstimateData.engineResult), approvedKeys)
+    : defaultAllowed;
+  const resultAllowed = storedEstimateData?.result
+    ? containerAmountsMap(collectContainerRows(storedEstimateData.result), approvedKeys)
+    : defaultAllowed;
+
+  if (validateContainerCommercialRows(collectContainerRows(estimateData?.engineResult), engineAllowed)) return true;
+  const effectiveResultAllowed = resultAllowed.size > 0 ? resultAllowed : defaultAllowed;
+  if (validateContainerCommercialRows(collectContainerRows(estimateData?.result), effectiveResultAllowed)) return true;
+  if (validateContainerCommercialRows(collectContainerRows(estimateData), defaultAllowed)) return true;
+  return validateContainerCommercialRows([
+    ...collectSpecCommercialRows(estimateData?.engineResult),
+    ...collectSpecCommercialRows(estimateData?.result),
+    ...collectSpecCommercialRows(estimateData),
+  ], defaultAllowed);
+}
+
+function hasCommercialAutoPricedRow(estData = {}) {
+  return commercialAutoPricedServices(estData).length > 0;
+}
+
+function applyCommercialReplayPins(target, estData = {}, { clearEmpty = false } = {}) {
+  const commercialArmed = commercialFloorBoundServices(estData);
+  const autoPricedServices = commercialAutoPricedServices(estData);
+  if (clearEmpty) {
+    target.commercialFloorsArmedServices = commercialArmed.length ? commercialArmed : undefined;
+    target.legacyCommercialAutoPriceServices = autoPricedServices.length ? autoPricedServices : undefined;
+    target.legacyCommercialAutoPrice = undefined;
+  } else {
+    if (commercialArmed.length) target.commercialFloorsArmedServices = commercialArmed;
+    if (autoPricedServices.length) target.legacyCommercialAutoPriceServices = autoPricedServices;
+    delete target.legacyCommercialAutoPrice;
+  }
+  return target;
+}
+
+function applyStoredCommercialAutoPriceSignal(target, storedEstimateData = null) {
+  if (!target || typeof target !== 'object') return target;
+  const autoPricedServices = storedEstimateData
+    ? commercialAutoPricedServices(storedEstimateData)
+    : [];
+  if (autoPricedServices.length) {
+    target.legacyCommercialAutoPriceServices = autoPricedServices;
+  } else {
+    delete target.legacyCommercialAutoPriceServices;
+  }
+  delete target.legacyCommercialAutoPrice;
+  return target;
+}
+
 module.exports = {
   COMMERCIAL_LEGACY_MIN_ANNUAL,
   commercialFloorBoundServices,
+  commercialAutoPricedServices,
+  collectGovernedCommercialRows,
+  hasUnapprovedCommercialFallbackPrices,
+  hasCommercialAutoPricedRow,
+  applyCommercialReplayPins,
+  applyStoredCommercialAutoPriceSignal,
 };

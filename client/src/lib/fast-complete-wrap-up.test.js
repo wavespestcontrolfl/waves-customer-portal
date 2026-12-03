@@ -3,6 +3,8 @@ import {
   adjustedTimeProblem,
   adoptSeed,
   customTimeProblem,
+  exclusionQuoteHref,
+  isVisit1RodentTrapping,
   previewRecheckWanted,
   reentrySeedsFrom,
   reviewTimeMissingProblem,
@@ -99,5 +101,29 @@ describe('re-entry seeds and billing facts', () => {
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: { name: 'Fixture Group' } }).payerBanner).toMatch(/^Billed to Fixture Group/);
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true })).toEqual({ willInvoice: true, reviewAwaitsPayment: true, payerBanner: null });
     expect(wrapUpBilling(undefined).willInvoice).toBe(false);
+  });
+});
+
+describe('Visit-1 trapping same-day exclusion helper', () => {
+  test('matches Visit-1 trapping and ignores follow-ups, Visit 2+, and combined trapping+exclusion jobs', () => {
+    expect(isVisit1RodentTrapping({ serviceKey: 'rodent_trapping', serviceType: 'Rodent Trapping Service' })).toBe(true);
+    expect(isVisit1RodentTrapping({ service_key: 'rodent_trapping', visit_number: 1 })).toBe(true);
+    expect(isVisit1RodentTrapping({ serviceKey: 'rodent_trap_check_additional', serviceType: 'Rodent Trap Check - Additional' })).toBe(false);
+    expect(isVisit1RodentTrapping({ serviceKey: 'rodent_trapping_followup', serviceType: 'Rodent Trapping Follow-Up' })).toBe(false);
+    expect(isVisit1RodentTrapping({ serviceKey: 'rodent_trapping', followupIncluded: true })).toBe(false);
+    expect(isVisit1RodentTrapping({ serviceKey: 'rodent_trapping', visitNumber: 2 })).toBe(false);
+    expect(isVisit1RodentTrapping({ serviceKey: 'rodent_trapping_exclusion', serviceType: 'Rodent Trapping & Exclusion' })).toBe(false);
+    expect(isVisit1RodentTrapping({ serviceKey: 'lawn_care', serviceType: 'Lawn Care' })).toBe(false);
+  });
+
+  test('builds the admin pipeline new-estimate prefill URL with rodent_exclusion interest and customerId only (no PII in URL)', () => {
+    const href = exclusionQuoteHref({
+      customerId: 'cust-12',
+      customerName: 'Alex Smith',
+      address: '400 Pine Rd',
+    });
+    expect(href).toBe('/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-12');
+    expect(href).not.toContain('Alex');
+    expect(href).not.toContain('Pine');
   });
 });

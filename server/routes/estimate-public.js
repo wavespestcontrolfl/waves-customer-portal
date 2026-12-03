@@ -6347,11 +6347,12 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // through the same frozen-lines helper the accept and the prepay quote use.
   const dueTodayOneTimeLines = !locked
     ? require('../services/estimate-converter').frozenPrepayOneTimeLines(estData)
-    : { rodentSetup: 0, mistingInstall: 0, mistingInstallDescription: null, total: 0 };
+    : { rodentSetup: 0, mistingInstall: 0, mistingInstallDescription: null, palmLabTest: 0, palmLabTestDescription: null, total: 0 };
   const rodentSetupDueToday = dueTodayOneTimeLines.rodentSetup;
   const mistingInstallDueToday = dueTodayOneTimeLines.mistingInstall || 0;
   const mistingInstallDueLabel = dueTodayOneTimeLines.mistingInstallDescription || 'Mosquito Misting System Installation';
-  const standardSetupDue = Math.round((setupDueToday + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const palmLabTestDueToday = dueTodayOneTimeLines.palmLabTest || 0;
+  const standardSetupDue = Math.round((setupDueToday + rodentSetupDueToday + mistingInstallDueToday + palmLabTestDueToday) * 100) / 100;
   const standardBaseSetupLabel = setupDueToday > 0 && rodentSetupDueToday > 0
     ? 'WaveGuard + bait station setup'
     : (rodentSetupDueToday > 0 ? 'bait station setup' : 'WaveGuard setup');
@@ -6377,6 +6378,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     && setupDueToday > 0
     && rodentSetupDueToday <= 0
     && !(mistingInstallDueToday > 0)
+    && !(palmLabTestDueToday > 0)
     && !(standardInvoiceFirstApplicationAmount > 0)
     && monthlyTierVisitCountsResolvable(pricingFrequenciesForView);
   const standardInvoiceCopy = buildStandardPayPerApplicationInvoiceCopy({
@@ -21045,9 +21047,7 @@ function savedFloorReplayOverrides(estData) {
   // overrides spread neutralizes any value persisted inside the stored
   // inputs themselves — this flag is server-derived on every replay, never
   // trusted from a stored blob (mirrors the sanitizer on the save path).
-  const { commercialFloorBoundServices } = require('../services/commercial-floor-replay');
-  const commercialArmed = commercialFloorBoundServices(estData);
-  overrides.commercialFloorsArmedServices = commercialArmed.length ? commercialArmed : undefined;
+  require('../services/commercial-floor-replay').applyCommercialReplayPins(overrides, estData, { clearEmpty: true });
   // Saved rodent-bait pricing pin (codex #3591 r2 P0) — shared with the
   // authoritative recompute (admin-estimate-persistence), see the module.
   const { rodentBaitLegacyReplaySignal } = require('../services/rodent-bait-legacy-replay');

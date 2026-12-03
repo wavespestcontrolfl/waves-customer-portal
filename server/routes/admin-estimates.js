@@ -16,6 +16,7 @@ const { DELIVERY_CLAIM_NOT_LIVE_SQL, callSideBlockForEstimateData, callSideBlock
 const smsTemplatesRouter = require('./admin-sms-templates');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
+const { applyListSearch } = require('../services/list-search-sql');
 // Real handoffs kept in deliveryState.deliveredAt (oldest dropped first).
 const DELIVERY_HISTORY_MAX = 25;
 const { shortenOrPassthrough } = require('../services/short-url');
@@ -4479,11 +4480,14 @@ router.get('/source-performance', async (req, res, next) => {
 // address alike — 500'd instead of returning rows. Qualify anything added
 // here, even when the column is unique on `estimates` today.
 function applyEstimateSearchFilter(query, search) {
-  const s = `%${search}%`;
-  return query.where(function () {
-    this.whereILike('estimates.customer_name', s)
-      .orWhereILike('estimates.customer_phone', s)
-      .orWhereILike('estimates.address', s);
+  return applyListSearch(query, search, {
+    textExprs: [
+      'estimates.customer_name',
+      'estimates.customer_phone',
+      'estimates.customer_email',
+      'estimates.address',
+    ],
+    phoneExprs: ['estimates.customer_phone'],
   });
 }
 

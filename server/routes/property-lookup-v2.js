@@ -6562,6 +6562,7 @@ router.post('/calculate-estimate', async (req, res) => {
           fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
           v1Input.year1PrepayNoPercent = require('../services/estimate-converter').estimateHasNoYear1PrepayPercent(storedBlob);
           require('../services/estimate-tree-shrub-knob-replay').applyUnchangedRevisionPricingKnobs(v1Input, storedBlob, storedRow);
+          require('../services/commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, storedBlob);
         }
       }
     }

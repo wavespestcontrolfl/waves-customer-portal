@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_COMMERCIAL_MANUAL_ONLY=true (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo: routes all 6 commercial recurring services [pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait] to Manual Proposal on new quotes instead of auto-pricing below market. Saved auto-priced commercial quotes replay unchanged via hasCommercialAutoPricedRow / legacyCommercialAutoPrice. Read at call time via commercialManualOnlyLive(), strict 'true', dark by default. Off = existing commercial auto-pricers run as before. Kill = unset.)
  *   GATE_FAST_COMPLETE_PHASE1=true (owner 2026-12-02 "gate them all off", $0/mo: enables Fast Complete Phase 1 closeout UI speedups [#9075: Activity No/Yes replacing 1-5 pest rating, stop clock, quick amount/note chips, collapsed wrap-up & extras, T&S mix/gallon presets], Last-Tech Handoff strip & quiet <8m short-dwell owner digest [#9094], and Spot & Flag for office lead button [#9052]. Read at call time via fastCompletePhase1Live(), strict 'true', dark by default. Off = pre-Dec-2 closeout screens with 1-5 pest rating, expanded wrap-up/extras, zero handoff DB reads, zero <8m short-dwell digests, and zero Spot & Flag UI/lead writes. Kill = unset.)
  *   GATE_PALM_PRICING_V2=true (owner 2026-12-02 "all rec", $0/mo: retires trunk palm nutrition on new quotes, enforces $150 standalone / $95 stacked visit minimum, removes Gold/Platinum $10/palm flat credit [and suppresses its tier-upgrade email bullet], marks insecticide & Tree-Age assessment-only, and enables optional Lethal Bronzing UF lab pass-through [$100 pool / $60 per palm]. Read at call time via palmPricingV2Live(), strict 'true', dark by default; pre-gate quotes replay unchanged via stamped palmPricingV2. Off = V1 palm pricing byte-identical. Kill = unset.)
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
@@ -9103,6 +9104,15 @@ function integrityProposalButtonsLive() {
 }
 // GATE_INTEGRITY_PROPOSAL_BUTTONS reader, on its own line so gate PRs never conflict.
 module.exports.integrityProposalButtonsLive = integrityProposalButtonsLive;
+// GATE_COMMERCIAL_MANUAL_ONLY read at CALL time (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo): strict 'true',
+// dark by default. Routes new commercial recurring services (pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait) to
+// Manual Proposal instead of auto-pricing; saved auto-priced commercial quotes replay unchanged via legacyCommercialAutoPrice.
+// Off = commercial auto-pricers run byte-identically as before. Kill = unset (no redeploy).
+function commercialManualOnlyLive() {
+  return process.env.GATE_COMMERCIAL_MANUAL_ONLY === 'true';
+}
+// GATE_COMMERCIAL_MANUAL_ONLY reader, on its own line so gate PRs never conflict.
+module.exports.commercialManualOnlyLive = commercialManualOnlyLive;
 // GATE_PALM_PRICING_V2 read at CALL time (owner 2026-12-02 "all rec", $0/mo): strict 'true', dark by default.
 // Retires trunk palm nutrition on new quotes, enforces $150 standalone / $95 stacked visit minimum, removes Gold/Platinum
 // $10/palm flat credit, marks insecticide & Tree-Age assessment-only, and adds optional Lethal Bronzing UF lab pass-through.
