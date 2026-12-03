@@ -584,8 +584,7 @@ function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   if (!startedAt || Number.isNaN(startedAt.getTime())) return null;
   const lead = data.leads.get(refsFromRow(row).leadId);
   const linked = linkedLeads.get(uuidOrNull(String(call.linked_lead_id || '')) || '');
-  const metaCustomerId = isLiveCallNextStepBell(meta, row) ? uuidOrNull(meta.customerId) : null;
-  const customerIds = [...new Set([call.customer_id, metaCustomerId, lead && !lead.deleted_at ? lead.customer_id : null, linked ? linked.customer_id : null,
+  const customerIds = [...new Set([call.customer_id, lead && !lead.deleted_at ? lead.customer_id : null, linked ? linked.customer_id : null,
     ...((sidLeads.get(callSid) || []).length === 1 ? [sidLeads.get(callSid)[0].customer_id] : [])]
     .map((id) => (id ? uuidOrNull(String(id)) : null)).filter(Boolean))];
   return customerIds.length ? { startedAt, customerIds } : null;

@@ -733,7 +733,7 @@ async function notify({ call, context, title, body, lane, estimateId = null, quo
             const bothOpen = !existing.done_at && !estimateId && !existingMeta.estimateId;
             if (sameDraft || bothOpen) return true;
             if ((existingMeta.estimateId && existingMeta.estimateId !== estimateId)
-              || (existing.done_at && !estimateId && !existingMeta.estimateId)) insertFresh = true;
+              || (existing.done_at && !existingMeta.estimateId)) insertFresh = true;
           }
         }
         if (!insertFresh) {

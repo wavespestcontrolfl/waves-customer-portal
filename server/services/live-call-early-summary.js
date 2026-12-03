@@ -202,8 +202,10 @@ async function resolveCallerLabel(call) {
   try {
     const query = db('customers');
     if (!query || typeof query.where !== 'function' || typeof query.first !== 'function') return null;
-    const customer = await query.where({ id: call.customer_id }).whereNull('deleted_at').first('id', 'first_name', 'last_name', 'phone');
+    const customer = await query.where({ id: call.customer_id }).whereNull('deleted_at').first('id', 'first_name', 'last_name', 'phone', 'secondary_phone');
     if (!customer) return 'new caller';
+    const ownsPeer = phoneIdentityKey(customer.phone) === peer || phoneIdentityKey(customer.secondary_phone) === peer;
+    if (!ownsPeer) return 'new caller';
     const samePhone = await db('customers')
       .whereNull('deleted_at')
       .whereRaw(`(${phoneIdentitySql('phone')} = ? OR ${phoneIdentitySql('secondary_phone')} = ?)`, [peer, peer])
