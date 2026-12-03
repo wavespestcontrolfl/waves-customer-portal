@@ -54,9 +54,13 @@ function msOf(iso) {
   return Number.isFinite(ms) ? ms : null;
 }
 
-// `jobs` is getScheduledJobHealth().jobs. Returns the jobs to list, sorted by
-// name. kind: 'failed' (the run threw), 'killed' (a deploy restart ended the
-// run; cron-lock settled the row), 'hung' (still running, its lock held).
+const MIN_CONSECUTIVE_FAILURES = 2;
+
+// `jobs` is getScheduledJobHealth().jobs (already filtered to active registered
+// crons). Returns the jobs to list, sorted by name.
+// Owner 2026-12-02: alert only on >= 2 consecutive real failures or a hung job
+// (>= 2h running); 1-off deploy restarts (state='interrupted' or 1-off
+// DEAD_RUN_ERROR) never page.
 function failingJobs(jobs, nowMs) {
   const out = [];
   for (const j of jobs || []) {
@@ -66,7 +70,11 @@ function failingJobs(jobs, nowMs) {
     if (successMs !== null && nowMs - successMs < NO_GOOD_RUN_MS) continue;
     let kind = null;
     if (j.state === 'failing' && nowMs - startedMs <= RECENT_RUN_MS) {
-      kind = j.last_error === DEAD_RUN_ERROR ? 'killed' : 'failed';
+      if (j.last_error === DEAD_RUN_ERROR) {
+        if (Number(j.consecutive_failures || 0) >= MIN_CONSECUTIVE_FAILURES) kind = 'killed';
+      } else if (Number(j.consecutive_failures || 0) >= MIN_CONSECUTIVE_FAILURES) {
+        kind = 'failed';
+      }
     } else if (j.state === 'stuck' && nowMs - startedMs >= NO_GOOD_RUN_MS) {
       kind = 'hung';
     }

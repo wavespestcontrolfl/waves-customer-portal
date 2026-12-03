@@ -279,7 +279,10 @@ function recordLedgerCall(base, outcome) {
 }
 // An answered call the chain then rejects is a failed leg in the ledger too
 // (Codex r13 on #3846): the adapter's ok row flips to the rejection code.
+// Intentional `all_dropped` grounding discards are valid empty answers
+// (not provider failures), so keep the call ledger row ok (owner 2026-12-02).
 function rejectLedgerCall(result, reason, validator) {
+  if (reason === 'all_dropped') return;
   try {
     metrics.failCall(ledgerIdOf.get(result), reason, { validator });
   } catch (err) {

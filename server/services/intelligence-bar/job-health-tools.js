@@ -17,6 +17,7 @@
 
 const db = require('../../models/db');
 const logger = require('../logger');
+const { isRegisteredCronJob } = require('../../utils/registered-cron-jobs');
 
 // A job still marked running whose start is older than this has almost
 // certainly died mid-run (deploy restart, crash) — the recorder never got
@@ -43,6 +44,13 @@ Use for: "did the Monday pricing sweep run?", "are the crons healthy?", "is anyt
 
 function classify(row, now) {
   if (row.last_status === 'failed') return 'failing';
+  if (row.last_status === 'deploy_interrupted') {
+    const startedMs = row.last_started_at ? new Date(row.last_started_at).getTime() : 0;
+    const successMs = row.last_success_at ? new Date(row.last_success_at).getTime() : 0;
+    const freshStart = startedMs > 0 && now - startedMs <= 24 * 60 * 60 * 1000;
+    const freshSuccess = !successMs || now - successMs <= STALE_SUCCESS_DAYS * 24 * 60 * 60 * 1000;
+    return freshStart && freshSuccess ? 'interrupted' : 'stale';
+  }
   if (row.last_status === 'running') {
     const startedMs = row.last_started_at ? new Date(row.last_started_at).getTime() : 0;
     if (now - startedMs > STUCK_RUNNING_MINUTES * 60 * 1000) return 'stuck';
@@ -56,10 +64,12 @@ function classify(row, now) {
   return 'healthy';
 }
 
-async function getScheduledJobHealth() {
+async function getScheduledJobHealth({ includeRetired = false, isRegistered = isRegisteredCronJob } = {}) {
   const rows = await db('job_health').orderBy('job_name');
   const now = Date.now();
-  const jobs = rows.map(row => ({
+  const activeRows = includeRetired ? rows : rows.filter((row) => isRegistered(row.job_name));
+  const retiredExcluded = rows.length - activeRows.length;
+  const jobs = activeRows.map(row => ({
     job: row.job_name,
     state: classify(row, now),
     last_status: row.last_status,
@@ -72,7 +82,7 @@ async function getScheduledJobHealth() {
     last_duration_ms: row.last_duration_ms ?? null,
     last_error: row.last_error || null,
   }));
-  const stateRank = { failing: 0, stuck: 0, stale: 1, running: 3, healthy: 4 };
+  const stateRank = { failing: 0, stuck: 0, stale: 1, interrupted: 2, running: 3, healthy: 4 };
   jobs.sort((a, b) => {
     const rank = (stateRank[a.state] ?? 4) - (stateRank[b.state] ?? 4);
     if (rank !== 0) return rank;
@@ -83,7 +93,8 @@ async function getScheduledJobHealth() {
     jobs,
     total: jobs.length,
     unhealthy,
-    note: `One row per job that records its runs: the advisory-locked sweeps, plus two queue-claim ticks, scheduled-sms-claim (scheduled texts, every 5 minutes) and scheduled-email-send (scheduled emails, every minute). state=stuck means marked running for over ${STUCK_RUNNING_MINUTES} minutes — the process likely died mid-run (deploy restart); the next tick will overwrite it. state=stale means the last success is over ${STALE_SUCCESS_DAYS} days old — the job likely stopped firing entirely; also compare last_success_age_minutes to each job's own cadence (an hourly job that last succeeded yesterday is a problem this floor won't flag). Other queue-claim jobs do not report here. Fixing a failing job means reading its error and the code — nothing is restartable from here.`,
+    retired_excluded: retiredExcluded,
+    note: `One row per active registered job that records its runs: the advisory-locked sweeps, plus two queue-claim ticks, scheduled-sms-claim (scheduled texts, every 5 minutes) and scheduled-email-send (scheduled emails, every minute). Retired jobs no longer in the codebase are excluded automatically. state=interrupted means a Railway deploy restart ended the last run cleanly (not a failure). state=stuck means marked running for over ${STUCK_RUNNING_MINUTES} minutes. state=stale means the last success is over ${STALE_SUCCESS_DAYS} days old. Fixing a failing job means reading its error and the code — nothing is restartable from here.`,
   };
 }
 
