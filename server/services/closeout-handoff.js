@@ -15,6 +15,7 @@ const { detectServiceLine } = require('./service-report/service-line-configs');
 const { PROPERTY_SCOPE_COLUMNS } = require('./service-report/same-line-visit');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
 const { dateOnlyString, formatDateOnly } = require('../utils/date-only');
+const { loadPhase2VisitContext } = require('./closeout-hotspots');
 
 const HANDOFF_MAX_CHARS = 140;
 const SHORT_DWELL_MINUTES = 8;
@@ -87,7 +88,7 @@ async function loadHandoffCandidatePage({ knex, customerId, serviceLine, exclude
     .orderBy('sr.id', 'desc');
   if (offset > 0 && typeof ordered.offset === 'function') ordered.offset(offset);
   if (typeof ordered.limit === 'function') ordered.limit(CANDIDATE_PAGE_SIZE);
-  return ordered.select('sr.id', 'sr.service_date', 'sr.technician_notes', 'sr.service_type', 'sr.service_line', 't.name as tech_name', ...ssColumns);
+  return ordered.select('sr.id', 'sr.service_date', 'sr.technician_notes', 'sr.structured_notes', 'sr.service_type', 'sr.service_line', 't.name as tech_name', ...ssColumns);
 }
 
 async function scanHandoffPages({ knex, currentScope, caches, customerId, serviceLine, serviceType, excludeServiceId, beforeDate }) {
@@ -294,16 +295,18 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
   const service = isContextWrapper ? contextOrService.service : contextOrService;
   if (!service?.customerId) return {};
   const serviceLine = explicitServiceLine || detectServiceLine(service.serviceType || '');
-  const handoff = await loadLastTechHandoff({
-    knex,
-    customerId: service.customerId,
-    propertyId: service.propertyId || null,
-    serviceLine,
-    serviceType: service.serviceType || null,
-    excludeServiceId: service.id || null,
-    beforeDate: service.scheduledDate || null,
-  });
-  return handoff ? { lastTechHandoff: handoff } : {};
+  try {
+    return await loadPhase2VisitContext(knex, service, serviceLine, {
+      loadPage: loadHandoffCandidatePage,
+      matchesLine: matchesHandoffServiceLine,
+      summarize: summarizeHandoffNote,
+      shortDate: formatShortDate,
+      loadHandoff: loadLastTechHandoff,
+    });
+  } catch (err) {
+    logger.warn(`[closeout-handoff] unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
+    return {};
+  }
 }
 
 module.exports = {

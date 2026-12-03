@@ -16,6 +16,7 @@ const {
   flagShortDwellIfNeeded,
   summarizeHandoffNote,
 } = require('../services/closeout-handoff');
+const { extractHotspotMemory, buildTechCustomerRequest } = require('../services/closeout-hotspots');
 const { breaksAlertRules } = require('../services/admin-alert-compose');
 const { deliverOpsDigest } = require('../services/ops-digest');
 const agentActivity = require('../services/agent-activity');
@@ -25,6 +26,7 @@ function buildMockKnex({
   currentVisit = null,
   properties = {},
   estimates = {},
+  selfBookedAppointments = {},
   serviceRecords = [],
   throwsOn = null,
   spy = null,
@@ -61,6 +63,16 @@ function buildMockKnex({
       let idFilter = null;
       return {
         where: (cond) => { idFilter = cond?.id || null; return { first: async () => estimates[idFilter] || null }; },
+      };
+    }
+    if (table === 'self_booked_appointments') {
+      return {
+        where: (cond) => ({
+          first: async () => {
+            const row = selfBookedAppointments[cond?.id] || null;
+            return row && String(row.customer_id) === String(cond?.customer_id) ? row : null;
+          },
+        }),
       };
     }
     let pageOffset = 0;
@@ -609,5 +621,192 @@ describe('flagShortDwellIfNeeded', () => {
     })).toEqual({ flagged: false, reason: 'adjusted_above_threshold' });
 
     expect(sendDigest).not.toHaveBeenCalled();
+  });
+});
+
+describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', () => {
+  test('extractHotspotMemory finds repeated Phase 1A pest+zone pairs (>=2 visits within 365d), ignores routine boilerplate, and distinguishes Fire ants from Ants', () => {
+    const records = [
+      { service_date: '2026-11-12', technician_notes: 'Activity noted: Ants at kitchen. Swept accessible eaves.', structured_notes: { observations: ['Activity noted: Ants at kitchen.'] } },
+      { service_date: '2026-10-10', technician_notes: 'Saw ants near kitchen pantry. Fire ants by front entry.', structured_notes: {} },
+      { service_date: '2026-09-05', technician_notes: 'Perimeter barrier completed. Swept accessible eaves. No visible pest activity observed (all clear).', structured_notes: {} },
+      { service_date: '2026-08-01', technician_notes: 'Fire ants near front entry again. No wasps observed.', structured_notes: {} },
+      { service_date: '2025-01-01', technician_notes: 'Roaches in garage.', structured_notes: {} }, // >365d before 2026-12-01 -> excluded
+      { service_date: '2024-11-01', technician_notes: 'Roaches in garage.', structured_notes: {} }, // >365d -> excluded
+    ];
+
+    const hotspots = extractHotspotMemory(records, { beforeDate: '2026-12-01' });
+    expect(hotspots).toEqual([
+      { label: 'Ants · Kitchen', count: 2, scannedVisits: 4, lastDate: 'Nov 12' },
+      { label: 'Fire ants · Front entry', count: 2, scannedVisits: 4, lastDate: 'Oct 10' },
+    ]);
+  });
+
+  test('buildTechCustomerRequest redacts access codes, strips call-sourced words, and blocks money wording', () => {
+    expect(buildTechCustomerRequest({
+      customer_request: 'Please check ants by kitchen sink, gate code 4821',
+      customer_request_source: 'picker',
+      customer_request_pests: ['ants'],
+    }, 'pest')).toEqual({
+      text: 'Please check ants by kitchen sink, gate code [redacted]',
+      pests: ['Ants'],
+      quoted: true,
+    });
+
+    // Owner ruling D1 A: call-sourced words stay off tech screen
+    expect(buildTechCustomerRequest({
+      customer_request: 'Caller said ants in master bedroom',
+      customer_request_source: 'call',
+    }, 'pest')).toBeNull();
+
+    // No prices on tech screens
+    expect(buildTechCustomerRequest({
+      customer_request: 'Quoted $149 for extra perimeter spray',
+      customer_request_source: 'text',
+    }, 'pest')).toBeNull();
+
+    // Unknown/missing authorship withholds customer_request text; office stays unquoted
+    expect(buildTechCustomerRequest({
+      customer_request: 'Legacy unattributed request',
+      customer_request_source: null,
+    }, 'pest')).toBeNull();
+    expect(buildTechCustomerRequest({
+      customer_request: 'Check north side near pool',
+      customer_request_source: 'office',
+    }, 'pest')).toEqual({ text: 'Check north side near pool', pests: [], quoted: false });
+
+    // Self-booked fallback note requires proven public-form booking provenance (Codex P2)
+    expect(buildTechCustomerRequest({
+      notes: 'Self-booked. Notes: Please spray around the back patio.',
+    }, 'pest')).toBeNull();
+    expect(buildTechCustomerRequest({
+      self_booking_id: 'sb-ai',
+      notes: 'Self-booked. Notes: Assistant summary of call.',
+    }, 'pest', { bookingRow: { source: null, customer_notes: 'Assistant summary of call.' } })).toBeNull();
+    expect(buildTechCustomerRequest({
+      self_booking_id: 'sb-pub',
+      notes: 'Self-booked. Notes: Stale copied note.',
+    }, 'pest', { bookingRow: { source: 'direct', customer_notes: 'Please spray around the back patio.' } })).toEqual({
+      text: 'Please spray around the back patio.',
+      pests: [],
+      quoted: true,
+    });
+  });
+
+  test('handoffContextField returns lastTechHandoff, same-property hotspotMemory, and customerRequest together when Phase 1 is live', async () => {
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    try {
+      const knex = buildMockKnex({
+        currentVisit: {
+          id: 'svc-10',
+          property_id: 'prop-1',
+          customer_request: 'We see ants on the lanai every evening.',
+          customer_request_source: 'picker',
+          customer_request_pests: ['ants'],
+        },
+        properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+        serviceRecords: [
+          { id: 'r1', service_date: '2026-11-12', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Activity noted: Ants at lanai / patio.' },
+          { id: 'r2', service_date: '2026-10-12', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Activity noted: Roaches at garage.' },
+          { id: 'r3', service_date: '2026-09-12', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Ants along lanai track again.' },
+          { id: 'r4', service_date: '2026-08-12', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Roaches in garage.' },
+        ],
+      });
+
+      const out = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-10', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' },
+      });
+
+      expect(out.lastTechHandoff).toEqual({ date: 'Nov 12', techName: 'Jordan', summary: 'Activity noted: Ants at lanai / patio.' });
+      expect(out.hotspotMemory).toEqual([{ label: 'Ants · Lanai / patio', count: 2, scannedVisits: 2, lastDate: 'Nov 12' }]);
+      expect(out.customerRequest).toEqual({ text: 'We see ants on the lanai every evening.', pests: ['Ants'], quoted: true });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
+  });
+
+  test('P1-3 & P1-4: never cross-pairs pests and zones across separate observations, counts each pair once per visit, and preserves 1,000-record handoff scan depth', async () => {
+    const hotspots = extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Ants in kitchen and wasps in garage. Ants by kitchen sink.', structured_notes: { observations: ['Ants in kitchen. Inspected garage.'] } },
+      { service_date: '2026-10-12', technician_notes: 'Ants in kitchen and wasps in garage.', structured_notes: { observations: ['Ants in kitchen. Inspected garage.'] } },
+    ], { beforeDate: '2026-12-01' });
+    const labels = hotspots.map((h) => h.label);
+    expect(labels).toEqual(['Ants · Kitchen', 'Wasps · Garage']);
+    expect(labels).not.toContain('Ants · Garage');
+    expect(labels).not.toContain('Wasps · Kitchen');
+    expect(hotspots[0].count).toBe(2);
+
+    // Routine inspection-only and negative-finding notes (including "for ant activity") never produce a repeat hotspot
+    expect(extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Inspected garage. Checked kitchen for ant activity. Inspected eaves for wasps.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Inspected garage. Checked kitchen for ant activity. Checked pantry for ants, none found.', structured_notes: {} },
+    ], { beforeDate: '2026-12-01' })).toEqual([]);
+
+    // Mixed positive + inspection clause keeps only the positive hotspot; inspection + explicit finding counts cleanly
+    expect(extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Ants in kitchen and inspected garage.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Checked kitchen for ants, found trail and inspected garage.', structured_notes: {} },
+    ], { beforeDate: '2026-12-01' }).map((h) => h.label)).toEqual(['Ants · Kitchen']);
+
+    // Busy multi-property account: 300 non-matching rows before matching property handoff (>250, <=1000)
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    try {
+      const filler = Array.from({ length: 300 }, (_, i) => ({
+        id: `other-${i}`, service_date: '2026-11-01', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Routine visit at prop 2.',
+      }));
+      const knex = buildMockKnex({
+        currentVisit: { id: 'svc-99', property_id: 'prop-1' },
+        properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+        serviceRecords: [
+          ...filler,
+          { id: 'r-match', service_date: '2025-05-01', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Treated foundation seam.' },
+        ],
+      });
+      const out = await handoffContextField(knex, {
+        ok: true, eligible: true,
+        service: { id: 'svc-99', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' },
+      });
+      expect(out.lastTechHandoff).toEqual({ date: 'May 1', techName: 'Jordan', summary: 'Treated foundation seam.' });
+
+      // Codex P2 booking provenance through handoffContextField:
+      // 1) Recurring child with copied "Self-booked. Notes:" but no self_booking_id -> omitted
+      const seededOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-seed', customer_id: 'cust-1', property_id: 'prop-1', notes: 'Self-booked. Notes: First visit only note.' },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-seed', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(seededOut.customerRequest).toBeUndefined();
+
+      // 2) AI-assistant booking (source: null) -> omitted
+      const aiBookingOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-ai', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-ai', notes: 'Self-booked. Notes: AI wrote this summary.' },
+        selfBookedAppointments: { 'sb-ai': { id: 'sb-ai', customer_id: 'cust-1', source: null, customer_notes: 'AI wrote this summary.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-ai', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(aiBookingOut.customerRequest).toBeUndefined();
+
+      // 3) Cross-customer self_booking_id -> omitted
+      const wrongCustOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-wrong', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-other', notes: 'Self-booked. Notes: Other customer note.' },
+        selfBookedAppointments: { 'sb-other': { id: 'sb-other', customer_id: 'cust-2', source: 'direct', customer_notes: 'Other customer note.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-wrong', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(wrongCustOut.customerRequest).toBeUndefined();
+
+      // 4) Verified public-form booking -> prefers original customer_notes and renders quoted
+      const publicBookingOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-pub', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-pub', notes: 'Self-booked. Notes: Fallback text' },
+        selfBookedAppointments: { 'sb-pub': { id: 'sb-pub', customer_id: 'cust-1', source: 'direct', customer_notes: 'Please check ants near the back lanai.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-pub', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(publicBookingOut.customerRequest).toEqual({ text: 'Please check ants near the back lanai.', pests: [], quoted: true });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
   });
 });

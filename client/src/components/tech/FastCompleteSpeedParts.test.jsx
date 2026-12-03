@@ -9,7 +9,9 @@ import { AmountEntry, quickAmountsForUnit } from './FastCompleteParts';
 import {
   CollapsibleExtras,
   CollapsibleWrapUp,
+  CustomerRequestStrip,
   FastActivitySection,
+  HotspotMemoryStrip,
   LastTechHandoffStrip,
   NoteStarterChips,
   PreviewGuardNotice,
@@ -21,6 +23,8 @@ import {
   applyActivityChoice,
   applyFindingChip,
   buildFindingSentence,
+  customerRequestFromContext,
+  hotspotMemoryFromContext,
   pestActivityRated,
   toggleNoteSentence,
   usePreviewGuardCheck,
@@ -278,6 +282,40 @@ describe('LastTechHandoffStrip', () => {
     );
     const note = screen.getByRole('note', { name: 'Last technician note' });
     expect(note.textContent).toBe('Last visit (Nov 18 · Adam): Watched ants near back lanai slider.');
+  });
+});
+
+describe('HotspotMemoryStrip & CustomerRequestStrip (Phase 2)', () => {
+  test('renders compact repeat hotspots strip only when enabled and count >= 2', () => {
+    const hotspots = hotspotMemoryFromContext({
+      hotspotMemory: [
+        { label: 'Ants · Kitchen', count: 2, scannedVisits: 4, lastDate: 'Nov 12' },
+        { label: 'Wasps · Eaves / soffits', count: 1, scannedVisits: 4, lastDate: 'Oct 1' },
+      ],
+    });
+    expect(hotspots).toHaveLength(1);
+
+    const { container, rerender } = render(<HotspotMemoryStrip enabled={false} hotspots={hotspots} />);
+    expect(container.firstChild).toBeNull();
+
+    rerender(<HotspotMemoryStrip enabled hotspots={hotspots} />);
+    expect(screen.getByRole('note', { name: 'Repeat property hotspots' }).textContent)
+      .toBe('Repeat hotspots: Ants · Kitchen (2/4 visits)');
+  });
+
+  test('renders verbatim CustomerRequestStrip cleanly and suppresses when ReserviceAsks already shows', () => {
+    const req = customerRequestFromContext({
+      customerRequest: { text: 'Ants on the lanai near sliding door.', pests: ['Ants'], quoted: true },
+    });
+    const { container, rerender } = render(<CustomerRequestStrip enabled suppressed request={req} />);
+    expect(container.firstChild).toBeNull();
+
+    rerender(<CustomerRequestStrip enabled={false} request={req} />);
+    expect(container.firstChild).toBeNull();
+
+    rerender(<CustomerRequestStrip enabled request={req} />);
+    expect(screen.getByRole('note', { name: 'Customer request' }).textContent)
+      .toBe('Customer asked: “Ants on the lanai near sliding door.” · Ants');
   });
 });
 

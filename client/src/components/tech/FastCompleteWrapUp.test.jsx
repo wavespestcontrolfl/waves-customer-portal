@@ -466,7 +466,7 @@ describe('spot & flag for office', () => {
   test('selecting a service and optional note posts fieldSpotFlag when enabled, and Clear removes it', async () => {
     await show({ spotFlagEnabled: true });
     fireEvent.click(screen.getByRole('button', { name: 'Spot & flag for office' }));
-    expect(screen.getByText(/Creates an office lead only\. Nothing is sent to the customer and no price is shown\./)).toBeTruthy();
+    expect(screen.getByText(/Sends to the office — eligible services also get an office review draft \(no price shown or sent to the customer\)\./)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
     const noteInput = screen.getByLabelText('Spot and flag note');

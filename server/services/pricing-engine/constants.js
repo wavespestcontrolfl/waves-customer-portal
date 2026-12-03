@@ -1897,6 +1897,17 @@ const SPECIALTY = {
     laborPerPlugs: 150, // plugs per labor unit
     marginDivisor: 0.55,  // 45% target margin
     floor: 250,
+    // Turf Pricing V2 (GATE_TURF_PRICING_V2, owner 2026-12-02): 12"-only spacing, whole 64-plug trays
+    // ($109.76/tray) + drive/setup + 80 plugs/hr, auto-quote up to 4 trays (256 sq ft).
+    v2: {
+      spacing: 12,
+      plugsPerTray: 64,
+      trayCost: 109.76,
+      laborPerPlugs: 80,
+      setupMin: 15,
+      maxAutoQuoteTrays: 4,
+      maxAutoQuoteSqFt: 256,
+    },
   },
   topDressing: {
     eighth: { formula: 'standard', floor: r(250), marginDivisor: 0.40, sandRate: 4.09, deliveryRate: 2.62 },  // 60% target margin

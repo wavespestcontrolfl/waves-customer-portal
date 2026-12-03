@@ -85,8 +85,8 @@ import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
 import {
-  ClockHeader, CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, NoteStarterChips, PestActivitySlot, PreviewGuardNotice, StagedSheetBody,
-  applyActivityChoice, applyFindingChip, fastCompletePhase1FromContext, handoffFromContext, initialPestActivityState,
+  ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, HotspotMemoryStrip, LastTechHandoffStrip, NoteStarterChips, PestActivitySlot, PreviewGuardNotice, StagedSheetBody,
+  applyActivityChoice, applyFindingChip, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, initialPestActivityState,
   pestActivityMissingHold, pestActivityRated, pestCompletionActivityFields, pestStarterNotes, pestWriterActivityFields,
   stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
@@ -567,6 +567,8 @@ function useFastCompleteContext({
           fastCompletePhase1: fastCompletePhase1FromContext(data),
           stockAdvisory: stockAdvisoryOf(data),
           lastTechHandoff: handoffFromContext(data),
+          hotspotMemory: hotspotMemoryFromContext(data),
+          customerRequest: customerRequestFromContext(data),
           undoSend: undoSendFromContext(data),
           rating: {
             allowed: rates,
@@ -923,6 +925,9 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
         {/* Disabled as one block while the voice mic is live, so no control inside
             (now or added later) can end the speech session early. */}
         <fieldset className="tech-visit-form" disabled={formLocked}>
+          <LastTechHandoffStrip enabled={ctx.fastCompletePhase1} handoff={ctx.lastTechHandoff} />
+          <HotspotMemoryStrip enabled={ctx.fastCompletePhase1} hotspots={ctx.hotspotMemory} />
+          <CustomerRequestStrip enabled={ctx.fastCompletePhase1} suppressed={asks.shows} request={ctx.customerRequest} />
           <FastCompleteReserviceAsks asks={asks} locked={formLocked} />
           <VoiceFillReview voice={voice} locked={formLocked} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={formLocked} micInside />
@@ -2516,6 +2521,8 @@ function VisitStep({
         </ClockHeader>
         <fieldset className="tech-visit-form" disabled={locked}>
           <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
+          <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
+          <CustomerRequestStrip enabled={phase1} suppressed={asks.shows} request={ctx.customerRequest} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           <VisitPromisesSlot show={phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           <NoteStarterChips
