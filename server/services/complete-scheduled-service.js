@@ -566,11 +566,15 @@ function normalizeServiceTypeForTemplate(s) {
   return s.replace(/\s+services?$/i, '');
 }
 
-function validateNoPesticideApplied(noPesticideApplied, products) {
+function validateNoPesticideApplied(noPesticideApplied, products, eligible = true) {
   if (typeof noPesticideApplied !== 'boolean') {
     return { status: 400, body: { error: 'noPesticideApplied must be a boolean' } };
   }
-  if (noPesticideApplied && Array.isArray(products)
+  if (!noPesticideApplied) return null;
+  if (!eligible) {
+    return { status: 400, body: { error: 'noPesticideApplied is only allowed for bed bug or bee/wasp visits' } };
+  }
+  if (Array.isArray(products)
     && products.some((p) => p && (p.productId || p.product_id || p.name || p.product_name))) {
     return { status: 400, body: { error: 'noPesticideApplied cannot be true when products are logged' } };
   }
@@ -3863,7 +3867,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
         error: `visitOutcome must be one of: ${Array.from(VALID_VISIT_OUTCOMES).join(', ')}`,
       } });
     }
-    const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products);
+    const noPesticideEligible = require('./service-closeout-requirements').isNoPesticideCloseoutEligible({
+      serviceKey: svc?.service_key_snapshot,
+      serviceType: svc?.service_type,
+    });
+    const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products, noPesticideEligible);
     if (noPesticideErr) return noPesticideErr;
     // Tech-side Pest Pressure rating capture — companion to the customer-side
     // POST /api/reports/:token/pest-pressure/client-rating endpoint. The tech
@@ -7951,7 +7959,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // (treatment-zone-maps.js traceJudgedAllows).
             ...(traceSeen !== undefined ? { traceJudged: { seen: traceJudgedSeen } } : {}),
             visitOutcome,
-            ...(noPesticideApplied === true && !isIncompleteVisit ? { noPesticideApplied: true } : {}),
+            ...(noPesticideApplied === true && noPesticideEligible && !isIncompleteVisit ? { noPesticideApplied: true } : {}),
             // The operator's "report only, no pay link" choice on a real
             // completion. A tech cannot record cash or a check, so the next-day
             // office check (report-only-payment-alert.js) reads this marker to

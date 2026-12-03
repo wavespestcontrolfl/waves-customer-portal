@@ -147,10 +147,13 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
     expect(legacyEst.pricingMetadata.legacyBedBugSubcontractFloor).toBe(true);
     expect(legacyEst.lineItems.find((i) => i.service === 'bed_bug').price).toBe(1425);
     expect(savedFloorReplaySignals({ engineInputs: subInput, result: { oneTime: { specItems: [{ service: 'bed_bug', price: 1425 }] } } }).legacyBedBugSubcontractFloor).toBe(true);
-    // Saved quote whose ONLY bed bug evidence lives in result.oneTime.items replays legacy $1,425
+    // Saved quote whose ONLY bed bug evidence lives in result.oneTime.items (service key or label-only) replays legacy $1,425
     const oneTimeItemsOnly = { result: { oneTime: { items: [{ service: 'bed_bug', price: 1425 }] } } };
     expect(savedFloorReplaySignals(oneTimeItemsOnly).legacyBedBugSubcontractFloor).toBe(true);
     expect(generateEstimate({ ...subInput, ...savedFloorReplaySignals(oneTimeItemsOnly) }).lineItems.find((i) => i.service === 'bed_bug').price).toBe(1425);
+    const labelOnlyItems = { result: { oneTime: { items: [{ label: 'Bed Bug Heat Treatment', price: 1425 }] } } };
+    expect(savedFloorReplaySignals(labelOnlyItems).legacyBedBugSubcontractFloor).toBe(true);
+    expect(generateEstimate({ ...subInput, ...savedFloorReplaySignals(labelOnlyItems) }).lineItems.find((i) => i.service === 'bed_bug').price).toBe(1425);
     expect(sanitizeClientIdentityFields({ legacyBedBugSubcontractFloor: true, homeSqFt: 900 }).legacyBedBugSubcontractFloor).toBeUndefined();
 
     // Request-only legacy draft (EstimateToolViewV2 writes 'BEDBUG') replays legacy $1,425 instead of new $1,500 floor
@@ -590,5 +593,29 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       reason: 'no_application_rows',
       missingAddOns: ['fire_ant_yard'],
     });
+
+    // Non-eligible services (lawn/pest) cannot waive required application logs via noPesticideApplied
+    const lawnVisit = { id: 'visit-lawn-1', status: 'completed', service_type: 'Lawn Fertilization', service_key_snapshot: 'lawn_care', completed_at: '2026-12-02T15:00:00Z' };
+    const lawnAttempt = deriveCloseoutFacts({
+      visit: lawnVisit,
+      record: { id: 'rec-6', status: 'completed', structured_notes: { visitOutcome: 'completed', noPesticideApplied: true } },
+      requirements: baseReq,
+      activeApplicationCount: 0,
+      retractedApplicationCount: 0,
+    });
+    expect(lawnAttempt.facts.application).toMatchObject({
+      state: 'pending',
+      reason: 'no_application_rows',
+    });
+
+    // Optional-log visit still reports contradiction when noPesticideApplied=true has active applications
+    const optionalLogContradiction = deriveCloseoutFacts({
+      visit: baseVisit,
+      record: { id: 'rec-7', status: 'completed', structured_notes: { visitOutcome: 'completed', noPesticideApplied: true } },
+      requirements: { ...baseReq, requiresApplicationLog: false },
+      activeApplicationCount: 1,
+      retractedApplicationCount: 0,
+    });
+    expect(optionalLogContradiction.contradictions.map((c) => c.code)).toContain('applications_on_no_pesticide_visit');
   });
 });

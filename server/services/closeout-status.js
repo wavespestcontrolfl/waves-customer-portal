@@ -769,6 +769,10 @@ function deriveCloseoutFacts(inputs) {
   const visitOutcome = notes.visitOutcome ? String(notes.visitOutcome).toLowerCase() : null;
   const visitPerformed = !(visitOutcome && NON_PERFORMED_OUTCOMES.has(visitOutcome));
   const noPesticideApplied = notes.noPesticideApplied === true;
+  const noPesticideEligible = require('./service-closeout-requirements').isNoPesticideCloseoutEligible({
+    serviceKey: requirements?.serviceKey || visit?.service_key_snapshot,
+    serviceType: visit?.service_type || requirements?.serviceName,
+  });
   const project = inputs.project || null;
   const projectBacked = Boolean(project) || record?.completion_source === 'project_completion' || inputs.projectLookupFailed === true;
   const frozenPosture = notes.typedReportDelivery ? String(notes.typedReportDelivery) : null;
@@ -841,6 +845,7 @@ function deriveCloseoutFacts(inputs) {
   let application;
   if (!completed) application = awaiting();
   else if (!requirements) application = fact('unknown', 'requirements_unavailable');
+  else if (noPesticideApplied && (inputs.activeApplicationCount ?? 0) > 0) application = noPesticideApplicationFact(inputs, visitOutcome, contradictions);
   else if (!requirements.requiresApplicationLog) application = fact('not_required', 'catalog_no_application_log', { ruleSource: requirementsRuleSource, requirementsSource: requirements.source });
   else if (!visitPerformed) {
     if ((inputs.activeApplicationCount ?? 0) > 0) {
@@ -853,8 +858,7 @@ function deriveCloseoutFacts(inputs) {
     }
   }
   else if (inputs.activeApplicationCount == null) application = fact('unknown', 'application_history_lookup_failed');
-  else if (noPesticideApplied && inputs.activeApplicationCount > 0) application = noPesticideApplicationFact(inputs, visitOutcome, contradictions);
-  else if (noPesticideApplied && !(requirements.areaAddOnApplicationKeys?.length > 0)) application = noPesticideApplicationFact(inputs, visitOutcome, contradictions);
+  else if (noPesticideApplied && noPesticideEligible && !(requirements.areaAddOnApplicationKeys?.length > 0)) application = noPesticideApplicationFact(inputs, visitOutcome, contradictions);
   else if (inputs.activeApplicationCount > 0) application = fact('done', 'active_application_rows', { activeCount: inputs.activeApplicationCount, retractedCount: inputs.retractedApplicationCount ?? 0 });
   else if (underlyingRequirementsSource === 'fallback_inference' && inputs.retractedApplicationCount === 0) application = fact('pending', 'no_application_rows', { activeCount: 0, retractedCount: 0, lowConfidence: true, requirementsSource: underlyingRequirementsSource });
   else if (inputs.retractedApplicationCount == null) application = fact('unknown', 'application_history_lookup_failed', { activeCount: 0, detail: 'retracted-row lookup unavailable; cannot tell empty from all-retracted' });

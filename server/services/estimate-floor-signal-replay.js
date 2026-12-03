@@ -532,9 +532,14 @@ function storedRequestsBedBug(estData) {
       || (carrier.services && typeof carrier.services === 'object' && !!(carrier.services.bedBug || carrier.services.bed_bug))));
 }
 
+const isBedBugRow = (line) => !!line && typeof line === 'object' && (
+  line.service === 'bed_bug'
+  || /bed[\s_-]?bug/i.test(String(line.label || line.displayName || line.name || ''))
+);
+
 function snapshotHasBedBug(estData) {
   const items = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items;
-  return Array.isArray(items) && items.some((r) => r && (r.service === 'bed_bug' || /bed ?bug/i.test(String(r.name || r.label || ''))));
+  return Array.isArray(items) && items.some(isBedBugRow);
 }
 
 function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
@@ -547,7 +552,7 @@ function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
     container.oneTime?.items || [],
     container.oneTime?.specItems || [],
     Array.isArray(nestedOneTime) ? nestedOneTime : [].concat(nestedOneTime?.items || [], nestedOneTime?.specItems || []),
-  ).filter((line) => line && line.service === 'bed_bug');
+  ).filter(isBedBugRow);
   if (bbLines.some((line) => line.legacyBedBugSubcontractFloor === false)) {
     return { legacyBedBugSubcontractFloor: false };
   }

@@ -12622,9 +12622,14 @@ export function CompletionPanel({
   const liveAdjustEligible = panelIsAdmin && !backfillQuietCloseout;
   const [visitOutcome, setVisitOutcome] = useState("completed");
   const [noPesticideApplied, setNoPesticideApplied] = useState(false);
+  const noPesticideEligible = (() => {
+    const key = String(service?.service_key_snapshot || service?.serviceKey || "").trim().toLowerCase();
+    if (key) return key === "bed_bug_treatment" || key === "bee_wasp_removal";
+    return /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging/i.test(String(service?.service_type || service?.serviceType || ""));
+  })();
   useEffect(() => {
-    if (selectedProducts.length > 0 && noPesticideApplied) setNoPesticideApplied(false);
-  }, [selectedProducts.length, noPesticideApplied]);
+    if ((selectedProducts.length > 0 || !noPesticideEligible) && noPesticideApplied) setNoPesticideApplied(false);
+  }, [selectedProducts.length, noPesticideEligible, noPesticideApplied]);
   const [customerRecap, setCustomerRecap] = useState("");
   const [recapSource, setRecapSource] = useState("template");
   const [recapStaleAfterEdit, setRecapStaleAfterEdit] = useState(false);
@@ -18727,7 +18732,7 @@ export function CompletionPanel({
         // Sending a hidden/restored stale draft would bypass that and become
         // unreviewed customer-facing copy (Codex P1).
         visitOutcome,
-        ...(noPesticideApplied && selectedProducts.length === 0 && visitOutcome !== "incomplete" ? { noPesticideApplied: true } : {}),
+        ...(noPesticideApplied && noPesticideEligible && selectedProducts.length === 0 && visitOutcome !== "incomplete" ? { noPesticideApplied: true } : {}),
         reviewSuppression: reviewSuppressionReason,
         // Equipment/calibration, tank cleanout, and the office/N/manager
         // approval ceremonies are gone from the closeout (owner directive
@@ -20527,7 +20532,7 @@ export function CompletionPanel({
                   </option>
                 ))}
               </select>{" "}
-              {selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
+              {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 14, cursor: "pointer" }}>
                   <input
                     type="checkbox"
@@ -23068,7 +23073,7 @@ export function CompletionPanel({
               </option>
             ))}
           </select>
-          {selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
+          {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
             <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8, fontSize: 14, cursor: "pointer", color: D.text }}>
               <input
                 type="checkbox"
