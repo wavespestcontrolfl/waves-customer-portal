@@ -1627,7 +1627,7 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   // P1) — PPB previews it via extraInvoiceRows, so it is not an "after
   // completion" extra either.
   const setup = (Array.isArray(breakdown?.items) ? breakdown.items : [])
-    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row))
+    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row) || isPalmLabTestBreakdownRow(row))
     .reduce((sum, row) => sum + (Number(row.amount ?? row.price ?? row.total) || 0), 0);
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
@@ -1636,6 +1636,11 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
 // extraInvoiceRows), so it is not an "after completion" extra either.
 export function isMistingInstallBreakdownRow(item = {}) {
   return String(item?.service || '').toLowerCase() === 'mosquito_misting_installation';
+}
+
+// The Lethal Bronzing UF lab test pass-through is invoiced up front with the accept (PPB previews it via extraInvoiceRows).
+export function isPalmLabTestBreakdownRow(item = {}) {
+  return String(item?.service || '').toLowerCase() === 'palm_lethal_bronzing_lab_test';
 }
 
 export function isRodentBaitSetupBreakdownRow(item = {}) {

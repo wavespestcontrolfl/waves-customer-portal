@@ -192,6 +192,33 @@ describe('D1: public-quote palm intake & assessmentOnly contract', () => {
     expect(mapped.recurring.palmInjectionMo).toBe(0);
     expect(mapped.recurring.palmInjectionAnn).toBe(0);
   });
+
+  test('hidden palm_injection stays accepted as quote-on-request via FORMERLY_PUBLIC_KEYS after migration', async () => {
+    const { publicSelectableService, FORMERLY_PUBLIC_KEYS } = require('../services/public-services-menu');
+    expect(FORMERLY_PUBLIC_KEYS.has('palm_injection')).toBe(true);
+    const mockConn = () => ({
+      where: () => ({
+        first: async () => ({
+          id: 'svc-palm',
+          service_key: 'palm_injection',
+          name: 'Palm Injection',
+          billing_type: 'one_time',
+          visits_per_year: null,
+          frequency: null,
+          booking_enabled: false,
+          public_quote_selectable: false,
+        }),
+      }),
+    });
+    mockConn.schema = { hasColumn: async () => true };
+    const resolved = await publicSelectableService('palm_injection', mockConn);
+    expect(resolved).toEqual({
+      service_key: 'palm_injection',
+      name: 'Palm Injection',
+      instant: false,
+      booking_enabled: false,
+    });
+  });
 });
 
 describe('D2: resolvePalmCount fallback review & compliance migration', () => {
