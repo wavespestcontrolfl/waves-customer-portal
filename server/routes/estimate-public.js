@@ -22637,11 +22637,12 @@ function isStructuralOneTimeOnlyEstimate(estData, estimate = {}) {
     estimate.annualTotal,
   ].some((value) => Number(value || 0) > 0) || recurringRowsHaveDollarAmount;
   const oneTimeBreakdown = normalizeOneTimeBreakdown(estData);
+  const hasExplicitlyWaivedOneTime = oneTimeBreakdown.items.some((item) => item?.waived === true);
 
   return !recurringRowsRequireQuote
     && !hasRecurringAmount
     && oneTimeBreakdown.items.length > 0
-    && Number(oneTimeBreakdown.total || 0) > 0;
+    && (Number(oneTimeBreakdown.total || 0) > 0 || hasExplicitlyWaivedOneTime);
 }
 
 // The annual rodent guarantee ($199/$249/$299, 12-month re-entry warranty) is

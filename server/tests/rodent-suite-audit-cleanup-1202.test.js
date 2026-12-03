@@ -13,7 +13,7 @@ const path = require('path');
 
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
-const { normalizeOneTimeBreakdown } = require('../routes/estimate-public');
+const { normalizeOneTimeBreakdown, isStructuralOneTimeOnlyEstimate } = require('../routes/estimate-public');
 const { priceRodentExclusionV2, priceExclusion, priceRodentInspection } = require('../services/pricing-engine/service-pricing');
 const replay = require('../services/estimate-floor-signal-replay');
 const { CLIENT_IDENTITY_FIELDS, sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
@@ -186,6 +186,10 @@ describe('Rodent full-suite audit cleanup (Dec 2 2026)', () => {
         waived: true,
       }),
     ]));
+    // Standalone free member assessment classifies as structural one-time-only so defaultServiceMode='one_time'
+    // and accept accepts serviceMode='one_time' instead of rejecting as recurring-only.
+    expect(isStructuralOneTimeOnlyEstimate({ result: mapped }, { monthly_total: 0, onetime_total: 0 })).toBe(true);
+    expect(isStructuralOneTimeOnlyEstimate({ engineResult: memberEst }, { monthly_total: 0, onetime_total: 0 })).toBe(true);
 
     // Bundled WaveGuard Pest + standalone small Exclusion (<$995) waives $75 inspect fee
     const bundledMemberExcl = generateEstimate(baseHome({
