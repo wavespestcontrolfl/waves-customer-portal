@@ -168,13 +168,15 @@ function storedRodentExclusionRows(estimateData, options = {}) {
   return exclusionRowsIn(storedEstimateContainer(data, options) || data);
 }
 
+const isPluggingRow = (row) => isRecord(row)
+  && (row.service === 'plugging' || (!row.service && (row.name === 'Lawn Plugging Service' || row.label === 'Lawn Plugging Service')));
 function pluggingRowsIn(container) {
   const nested = container.results && container.results.oneTime;
   return [
     container.oneTime && container.oneTime.items, container.oneTime && container.oneTime.specItems,
     nested && nested.items, nested && nested.specItems,
     container.specItems, container.quoteRequiredItems, container.lineItems,
-  ].filter(Array.isArray).flat().filter((row) => isRecord(row) && row.service === 'plugging');
+  ].filter(Array.isArray).flat().filter(isPluggingRow);
 }
 function storedPluggingRows(estimateData, options = {}) {
   const data = parseStoredData(estimateData);

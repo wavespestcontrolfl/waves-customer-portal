@@ -1,0 +1,295 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import CallScreenPop from './CallScreenPop';
+
+const socketHandlers = {};
+const mockSocket = {
+  on: vi.fn((evt, cb) => { socketHandlers[evt] = cb; }),
+  off: vi.fn((evt) => { delete socketHandlers[evt]; }),
+  disconnect: vi.fn(),
+};
+
+vi.mock('socket.io-client', () => ({
+  io: vi.fn(() => mockSocket),
+}));
+
+vi.mock('../../lib/adminAuth', () => ({
+  getAdminAuthToken: vi.fn(() => 'test-admin-jwt'),
+  bindStaffSocketTokenExpiry: vi.fn(() => vi.fn()),
+  subscribeAdminTokenRefresh: vi.fn(() => vi.fn()),
+}));
+
+const navGuardMock = { allow: true };
+vi.mock('../../lib/navigation-guard', () => ({
+  confirmLeaveIfGuarded: vi.fn(() => navGuardMock.allow),
+}));
+
+const fieldLockMock = { navigationBusy: false };
+vi.mock('../tech/TechNavigationLock', () => ({
+  useTechNavigationLock: vi.fn(() => fieldLockMock),
+}));
+
+function LocationEcho() {
+  const loc = useLocation();
+  return <div data-testid="current-url">{loc.pathname}{loc.search}</div>;
+}
+
+const EXISTING_DETAIL = {
+  call_id: '11111111-1111-4111-8111-111111111111',
+  state: 'live',
+  started_at: '2035-01-02T15:00:00Z',
+  caller_type: 'multi_property',
+  caller_name: 'Tom Miller',
+  office_line: 'Bradenton',
+  customer: { id: 'cust-1', name: 'Tom Miller', address: '1240 Palm Ct, Bradenton, 34211', tier: 'silver', lawn_sqft: 6200 },
+  lead: null,
+  properties: [
+    { id: 'prop-1', label: 'Primary Home', address: '1240 Palm Ct' },
+    { id: 'prop-2', label: 'Rental Condo', address: '810 Bayview Dr' },
+  ],
+  selected_property_id: 'prop-1',
+  open_visits: [
+    { id: 'visit-1', date: '2035-01-11', window_start: '10:00', window_end: '12:00', service_type: 'Quarterly Pest', status: 'on_site', technician_name: 'Adam' },
+  ],
+  best_slots: [
+    { date: '2035-01-03', window_start: '09:00', window_end: '10:00', detour_minutes: 4, technician_id: 't1', technician_name: 'Adam', is_best: true, soonest_pinned: false },
+    { date: '2035-01-04', window_start: '11:00', window_end: '12:00', detour_minutes: 9, technician_id: 't1', technician_name: 'Adam', is_best: false, soonest_pinned: true },
+  ],
+  open_questions: [
+    { kind: 'unanswered_text', label: 'Unanswered text', text: 'Can you spray the pool cage too?' },
+    { kind: 'open_commitment', label: 'Open promise we made', text: 'Send 9x Lawn Care quote' },
+  ],
+  previous_context: {
+    recent_calls: [{ id: 'c0', summary: 'Asked about chinch bugs in front yard' }],
+    recent_texts: [{ text: 'See you Friday!' }],
+    open_estimates: [{ id: 'est-1', status: 'draft', service: 'Lawn Care', price_summary: '$492/yr' }],
+    balance_due: 100,
+    last_visit: { date: '2034-10-14', service_type: 'Quarterly Pest' },
+    property_notes: ['Pets: Two dogs in backyard'],
+  },
+};
+
+function renderPop({ initialUrl = '/admin/dispatch', isMobile = false } = {}) {
+  return render(
+    <MemoryRouter initialEntries={[initialUrl]}>
+      <CallScreenPop isMobile={isMobile} />
+      <LocationEcho />
+    </MemoryRouter>,
+  );
+}
+
+describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    navGuardMock.allow = true;
+    fieldLockMock.navigationBusy = false;
+    sessionStorage.clear();
+    Object.keys(socketHandlers).forEach((k) => delete socketHandlers[k]);
+  });
+
+  afterEach(() => {
+    cleanup();
+    global.fetch = originalFetch;
+  });
+
+  it('renders nothing when /active returns disabled or no calls, and cleans up socket on unmount', async () => {
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, enabled: false, calls: [] }) }));
+    const { unmount } = renderPop();
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('call-screen-pop-root')).toBeNull();
+    unmount();
+    expect(mockSocket.off).toHaveBeenCalledWith('dispatch:call_screen_pop', expect.any(Function));
+    expect(mockSocket.disconnect).toHaveBeenCalled();
+  });
+
+  it('renders Priority 1 (open visits + 5 best slots) ABOVE Priority 2 (open questions + context) and supports property switch + slot booking', async () => {
+    const fetchMock = vi.fn(async (url) => {
+      if (url.endsWith('/active')) {
+        return { ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) };
+      }
+      if (url.includes('propertyId=prop-2')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            enabled: true,
+            call: {
+              ...EXISTING_DETAIL,
+              selected_property_id: 'prop-2',
+              open_visits: [],
+              best_slots: [{ date: '2035-01-06', window_start: '13:00', window_end: '14:00', detour_minutes: 7, technician_id: 't1', technician_name: 'Adam', is_best: true }],
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) };
+    });
+    global.fetch = fetchMock;
+
+    renderPop();
+
+    const p1 = await screen.findByText('1. Open appointments for this customer');
+    const p2 = screen.getByText('2. Previous context and open questions');
+    expect(Boolean(p1.compareDocumentPosition(p2) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    expect(screen.getByText(/Quarterly Pest · Adam · On site/)).toBeInTheDocument();
+    expect(screen.getByText(/#1 Best · \+4m/)).toBeInTheDocument();
+    expect(screen.getByText(/Can you spray the pool cage too\?/)).toBeInTheDocument();
+    expect(screen.getByText(/Balance due: \$100\.00/)).toBeInTheDocument();
+
+    // Switch property -> re-fetches with ?propertyId=prop-2
+    fireEvent.click(screen.getByRole('button', { name: 'Rental Condo' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('propertyId=prop-2'), expect.any(Object)));
+    expect(await screen.findByText('No upcoming appointments booked.')).toBeInTheDocument();
+
+    // Click best slot -> navigates to booking modal URL preserving propertyId=prop-2 and techId=t1, and minimizes drawer
+    fireEvent.click(screen.getByTestId('screen-pop-slot'));
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch?tab=schedule&book=1&customer=cust-1&propertyId=prop-2&date=2035-01-06&windowStart=13%3A00&techId=t1');
+    expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
+  });
+
+  it('clears previous caller details on call switch, blocks navigation when guarded/busy, and invalidates pending fetches on dismiss', async () => {
+    let resolveSecond;
+    const secondPromise = new Promise((r) => { resolveSecond = r; });
+    global.fetch = vi.fn((url) => {
+      if (url.endsWith('/active')) {
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) });
+      }
+      if (url.includes('call-2')) return secondPromise;
+      return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) });
+    });
+
+    renderPop();
+    await screen.findByText(/Quarterly Pest · Adam · On site/);
+
+    // Unsaved leave guard blocks navigation and keeps drawer open
+    navGuardMock.allow = false;
+    fireEvent.click(screen.getAllByTestId('screen-pop-slot')[0]);
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch');
+    expect(screen.getByTestId('call-screen-pop-drawer')).toBeInTheDocument();
+
+    // Field busy lock also blocks navigation
+    navGuardMock.allow = true;
+    fieldLockMock.navigationBusy = true;
+    fireEvent.click(screen.getAllByTestId('screen-pop-slot')[0]);
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch');
+    fieldLockMock.navigationBusy = false;
+
+    // Switching to call-2 immediately clears Tom Miller's detail and disables footer actions until loaded
+    await act(async () => {
+      socketHandlers['dispatch:call_screen_pop']({ call_id: 'call-2', state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Jane Caller' });
+    });
+    expect(screen.queryByText(/Quarterly Pest · Adam · On site/)).toBeNull();
+    expect(screen.getByText('Loading caller context...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book by Address' })).toBeDisabled();
+
+    // Dismissing while call-2 fetch is still in flight prevents late response from resurrecting call-2
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
+    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+    await act(async () => {
+      resolveSecond({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'call-2', caller_name: 'Jane Caller' } }) });
+    });
+    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+  });
+
+  it('prevents stale /active snapshot from overwriting a newer call and resyncs /active on socket reconnect', async () => {
+    let resolveInitialActive;
+    let activeCalls = 0;
+    const initialActive = new Promise((r) => { resolveInitialActive = r; });
+    global.fetch = vi.fn((url) => {
+      if (url.endsWith('/active')) {
+        activeCalls += 1;
+        if (activeCalls === 1) return initialActive;
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: 'missed-call', state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Missed Caller' }] }) });
+      }
+      if (url.includes('newer-call')) {
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'newer-call', caller_name: 'Newer Caller' } }) });
+      }
+      if (url.includes('missed-call')) {
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'missed-call', caller_name: 'Missed Caller' } }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) });
+    });
+
+    renderPop();
+    // Newer socket call arrives before initial /active resolves
+    await act(async () => {
+      socketHandlers['dispatch:call_screen_pop']({ call_id: 'newer-call', state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Newer Caller' });
+    });
+    expect(await screen.findByRole('heading', { name: 'Newer Caller' })).toBeInTheDocument();
+
+    // Stale initial /active resolves with an older call -> must NOT replace Newer Caller
+    await act(async () => {
+      resolveInitialActive({ ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) });
+    });
+    expect(screen.getByRole('heading', { name: 'Newer Caller' })).toBeInTheDocument();
+
+    // Socket reconnect triggers /active reconciliation and picks up a missed call
+    await act(async () => {
+      socketHandlers.connect();
+    });
+    expect(await screen.findByRole('heading', { name: 'Missed Caller' })).toBeInTheDocument();
+  });
+
+  it('preserves customer and selected property in the no-slots booking fallback button', async () => {
+    const noSlotsExisting = { ...EXISTING_DETAIL, best_slots: [] };
+    global.fetch = vi.fn(async (url) => {
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) };
+      return { ok: true, json: async () => ({ ok: true, enabled: true, call: noSlotsExisting }) };
+    });
+    renderPop();
+    const fallbackBtn = await screen.findByRole('button', { name: 'Enter address to see 5 best slots' });
+    fireEvent.click(fallbackBtn);
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch?tab=schedule&book=1&customer=cust-1&propertyId=prop-1');
+  });
+
+  it('opens immediately on Socket.IO dispatch:call_screen_pop, stays open on ended calls, and supports ?callPop deep link on mobile', async () => {
+    const newCallerDetail = {
+      call_id: '22222222-2222-4222-8222-222222222222',
+      state: 'ended',
+      started_at: '2035-01-02T15:00:00Z',
+      caller_type: 'new',
+      caller_name: '+19415550199',
+      customer: null,
+      lead: null,
+      properties: [],
+      open_visits: [],
+      best_slots: [],
+      open_questions: [{ kind: 'checklist', label: 'First call checklist', text: 'Ask for name and service address.' }],
+      previous_context: { recent_calls: [], recent_texts: [], open_estimates: [], balance_due: null, last_visit: null, property_notes: [] },
+    };
+
+    global.fetch = vi.fn(async (url) => {
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: [] }) };
+      return { ok: true, json: async () => ({ ok: true, enabled: true, call: newCallerDetail }) };
+    });
+
+    renderPop({ initialUrl: `/admin/schedule?callPop=${newCallerDetail.call_id}`, isMobile: true });
+
+    expect(await screen.findByText(/Call ended, finish booking/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enter address to see 5 best slots' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book by Address' })).toBeInTheDocument();
+    // callPop query param stripped cleanly
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/schedule');
+
+    // Dismiss hides bar + drawer
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
+    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+
+    // New live call arrives over Socket.IO -> reopens automatically
+    await act(async () => {
+      socketHandlers['dispatch:call_screen_pop']({
+        call_id: EXISTING_DETAIL.call_id,
+        state: 'live',
+        started_at: EXISTING_DETAIL.started_at,
+        caller_name: 'Tom Miller',
+      });
+    });
+    expect(await screen.findByTestId('call-screen-pop-drawer')).toBeInTheDocument();
+  });
+});

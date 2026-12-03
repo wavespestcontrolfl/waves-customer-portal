@@ -884,7 +884,8 @@ function applyUnchangedPluggingRevisionKnobs(v1Input, services, storedEstimateDa
     ?? storedEstimateData?.inputs?.plugArea,
   );
   const matched = rows.some((row) => {
-    if ((Number(row.spacing) || 12) !== reqSpacing) return false;
+    const savedSpacing = Number(row.plugSpacing ?? parseFloat(row.spacing)) || 12;
+    if (savedSpacing !== reqSpacing) return false;
     const rowArea = Number(row.lawnSqFt ?? row.plugArea);
     const savedArea = Number.isFinite(rowArea) && rowArea > 0 ? rowArea : fallbackArea;
     if (!(Number.isFinite(savedArea) && savedArea > 0 && Number.isFinite(reqArea) && reqArea > 0)) return false;

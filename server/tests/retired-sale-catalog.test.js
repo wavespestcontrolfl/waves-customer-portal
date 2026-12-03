@@ -16,25 +16,28 @@ const {
 const constants = require('../services/pricing-engine/constants');
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
-  test('contains tree_shrub_quarterly, lawn_care_quarterly, and lawn_care_recurring', () => {
+  test('contains tree_shrub_quarterly, lawn_care_quarterly, german_roach_initial, and lawn_care_recurring', () => {
     expect([...RETIRED_SALE_SERVICE_KEYS]).toEqual([
       'tree_shrub_quarterly',
       'lawn_care_quarterly',
+      'german_roach_initial',
       'lawn_care_recurring',
     ]);
   });
 
-  test('honors LAWN_TIERS.standard.hidden reactivation for lawn_care_recurring while keeping 4x retired', () => {
+  test('honors LAWN_TIERS.standard.hidden reactivation for lawn_care_recurring while keeping 4x and german_roach_initial retired', () => {
     const prev = constants.LAWN_TIERS.standard.hidden;
     try {
       constants.LAWN_TIERS.standard.hidden = false;
       const keys = retiredSaleServiceKeys();
       expect(keys.has('lawn_care_recurring')).toBe(false);
       expect(keys.has('lawn_care_quarterly')).toBe(true);
+      expect(keys.has('german_roach_initial')).toBe(true);
       expect(keys.has('tree_shrub_quarterly')).toBe(true);
       const { retiredSaleKeyForLabel: keyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
       expect(keyForLabel('Bi-Monthly Lawn Care Service')).toBeNull();
       expect(keyForLabel('Quarterly Lawn Care Service')).toBe('lawn_care_quarterly');
+      expect(keyForLabel('German Roach Initial Service (3-Visit)')).toBe('german_roach_initial');
     } finally {
       constants.LAWN_TIERS.standard.hidden = prev;
     }
@@ -129,9 +132,14 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
       'Every 6 Weeks Lawn Care',
       'Premium Lawn Care (12x)',
       'One-Time Lawn Treatment',
+      'German Roach Cleanout',
+      'German Cockroach Treatment',
+      'Initial German Roach Knockdown',
     ]) {
       expect(retiredSaleKeyForLabel(label)).toBeNull();
     }
+    expect(retiredSaleKeyForLabel('German Roach Initial Service (3-Visit)')).toBe('german_roach_initial');
+    expect(labelMayNameRetiredSale('German Roach Initial Service (3-Visit)')).toBe(true);
   });
 
   test('retired 4x and 6x lawn labels resolve cleanly to lawn_care_quarterly and lawn_care_recurring', () => {
@@ -160,6 +168,7 @@ describe('client mirror of the label matcher (codex r30)', () => {
       'LIGHT_TIER_RE',
       'LAWN_CARE_LABEL_RE',
       'BIMONTHLY_CADENCE_RE',
+      'GERMAN_ROACH_INITIAL_LABEL_RE',
     ]) {
       expect(literal(server, name)).toBeTruthy();
       expect(literal(client, name)).toBe(literal(server, name));

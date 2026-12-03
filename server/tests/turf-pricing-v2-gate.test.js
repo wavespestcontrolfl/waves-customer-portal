@@ -5,6 +5,7 @@ const { pricePlugging, priceAreaAddOn } = require('../services/pricing-engine/se
 const { mapV1ToLegacyShape, gatedAddOnStaffRefusal, gatedAddOnCustomerRefusal } = require('../services/pricing-engine/v1-legacy-mapper');
 const { quoteAreaAddOnHistory, areaAddOnLimitRefusal, HISTORY_CODE } = require('../services/area-addon-limits');
 const { normalizeOneTimeBreakdown } = require('../routes/estimate-public');
+const { areaAddOnsAvailability } = require('../routes/admin-pricing-config');
 const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
 const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
 const { pluggingReplayOverrides, applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
@@ -397,5 +398,52 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
     expect(await areaAddOnLimitRefusal(failingDb, {
       estimate: { id: 'est-fa', estimate_data: faSaved, address: '123 Main St, Sarasota, FL 34232' },
     })).toBeNull();
+  });
+
+  test('recognizes legacy browser plugging rows on replay and exposes narrowed area add-ons catalog under GATE_TURF_PRICING_V2', () => {
+    // Gate OFF: areaAddOnsAvailability stays disabled
+    expect(areaAddOnsAvailability().enabled).toBe(false);
+
+    process.env.GATE_TURF_PRICING_V2 = 'true';
+
+    // Narrowly enables Fire Ant + Web Sweep in staff estimator catalog without exposing other area add-ons
+    const avail = areaAddOnsAvailability();
+    expect(avail.enabled).toBe(true);
+    expect(avail.items.map((item) => item.key).sort()).toEqual(['fire_ant_yard', 'web_sweep']);
+
+    // Legacy browser-generated plugging row (name: 'Lawn Plugging Service', no service field) replays under V1 rules
+    const browserSaved12 = {
+      result: {
+        oneTime: {
+          items: [{ name: 'Lawn Plugging Service', price: 250, spacing: '12"', plugArea: 64, plugSpacing: 12 }],
+        },
+      },
+    };
+    const replayed12 = generateEstimate({
+      ...MEASURED,
+      services: { plugging: { area: 64, spacing: 12 } },
+      ...pluggingReplayOverrides(browserSaved12),
+    });
+    expect(replayed12.lineItems.find((l) => l.service === 'plugging').price).toBe(250);
+
+    // Legacy 9" browser row retains V1 pricing on revision replay without failing 12"-only V2 validation
+    const browserSaved9 = {
+      result: {
+        oneTime: {
+          items: [{ name: 'Lawn Plugging Service', price: 320, spacing: '9"', plugArea: 64, plugSpacing: 9 }],
+        },
+      },
+    };
+    const revInput = applyUnchangedRevisionPricingKnobs(
+      { ...MEASURED, services: { plugging: { area: 64, spacing: 9 } } },
+      browserSaved9,
+      { pricing_authority: 'SERVER' },
+    );
+    expect(revInput.pluggingV2Replay).toBe(false);
+    const replayed9 = generateEstimate(revInput);
+    const replayed9Line = replayed9.lineItems.find((l) => l.service === 'plugging');
+    expect(replayed9Line).toMatchObject({ service: 'plugging', spacing: 9 });
+    expect(replayed9Line.price).toBeGreaterThan(0);
+    expect(replayed9Line.quoteRequired).not.toBe(true);
   });
 });
