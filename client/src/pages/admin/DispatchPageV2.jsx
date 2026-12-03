@@ -903,6 +903,7 @@ export default function DispatchPageV2({
     const rawWindow = searchParams.get("windowStart");
     const linkedWindow = /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined;
     const linkedPropertyId = searchParams.get("propertyId") || undefined;
+    const linkedTechId = searchParams.get("techId") || undefined;
     let cancelled = false;
     (async () => {
       let customer = null;
@@ -928,6 +929,7 @@ export default function DispatchPageV2({
         ...(linkedDate ? { date: linkedDate } : {}),
         ...(linkedWindow ? { windowStart: linkedWindow } : {}),
         ...(linkedPropertyId ? { propertyId: linkedPropertyId } : {}),
+        ...(linkedTechId ? { techId: linkedTechId } : {}),
         ...(customer ? { customer } : {}),
       });
       setShowNewAppt(true);
@@ -936,6 +938,7 @@ export default function DispatchPageV2({
       next.delete("book");
       next.delete("windowStart");
       next.delete("propertyId");
+      next.delete("techId");
       setSearchParams(next, { replace: true });
     })();
     return () => {

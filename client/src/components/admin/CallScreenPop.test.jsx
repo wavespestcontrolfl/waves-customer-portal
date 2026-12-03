@@ -147,9 +147,9 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('propertyId=prop-2'), expect.any(Object)));
     expect(await screen.findByText('No upcoming appointments booked.')).toBeInTheDocument();
 
-    // Click best slot -> navigates to booking modal URL preserving propertyId=prop-2 and minimizes drawer
+    // Click best slot -> navigates to booking modal URL preserving propertyId=prop-2 and techId=t1, and minimizes drawer
     fireEvent.click(screen.getByTestId('screen-pop-slot'));
-    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch?tab=schedule&book=1&customer=cust-1&propertyId=prop-2&date=2035-01-06&windowStart=13%3A00');
+    expect(screen.getByTestId('current-url').textContent).toBe('/admin/dispatch?tab=schedule&book=1&customer=cust-1&propertyId=prop-2&date=2035-01-06&windowStart=13%3A00&techId=t1');
     expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
   });
 
@@ -195,6 +195,45 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       resolveSecond({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'call-2', caller_name: 'Jane Caller' } }) });
     });
     expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+  });
+
+  it('prevents stale /active snapshot from overwriting a newer call and resyncs /active on socket reconnect', async () => {
+    let resolveInitialActive;
+    let activeCalls = 0;
+    const initialActive = new Promise((r) => { resolveInitialActive = r; });
+    global.fetch = vi.fn((url) => {
+      if (url.endsWith('/active')) {
+        activeCalls += 1;
+        if (activeCalls === 1) return initialActive;
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: 'missed-call', state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Missed Caller' }] }) });
+      }
+      if (url.includes('newer-call')) {
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'newer-call', caller_name: 'Newer Caller' } }) });
+      }
+      if (url.includes('missed-call')) {
+        return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'missed-call', caller_name: 'Missed Caller' } }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ ok: true, enabled: true, call: EXISTING_DETAIL }) });
+    });
+
+    renderPop();
+    // Newer socket call arrives before initial /active resolves
+    await act(async () => {
+      socketHandlers['dispatch:call_screen_pop']({ call_id: 'newer-call', state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Newer Caller' });
+    });
+    expect(await screen.findByRole('heading', { name: 'Newer Caller' })).toBeInTheDocument();
+
+    // Stale initial /active resolves with an older call -> must NOT replace Newer Caller
+    await act(async () => {
+      resolveInitialActive({ ok: true, json: async () => ({ ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }) });
+    });
+    expect(screen.getByRole('heading', { name: 'Newer Caller' })).toBeInTheDocument();
+
+    // Socket reconnect triggers /active reconciliation and picks up a missed call
+    await act(async () => {
+      socketHandlers.connect();
+    });
+    expect(await screen.findByRole('heading', { name: 'Missed Caller' })).toBeInTheDocument();
   });
 
   it('opens immediately on Socket.IO dispatch:call_screen_pop, stays open on ended calls, and supports ?callPop deep link on mobile', async () => {

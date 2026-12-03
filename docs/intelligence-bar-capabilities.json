@@ -2383,7 +2383,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/hooks/useCallScreenPop.js",
-        "line": 58,
+        "line": 61,
         "handler": "useCallScreenPop"
       },
       "operation": {
@@ -2394,7 +2394,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "s3ETFC1yqy4w9F1KnGzYGZnc6ZTcl-FluBTbQbxHE0w",
       "exception": {
-        "review": "Global admin inbound call screen-pop (PR #9176 server + PR 2B UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
+        "review": "Global admin inbound call screen-pop (PR #9176 server + PR #9177 UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
         "reason": "Read-only live inbound call screen-pop fetch (requireAdmin, dark behind GATE_CALL_SCREEN_POP); zero writes and not an Intelligence Bar action."
       }
     },
@@ -17669,7 +17669,7 @@
       "module": "CallScreenPop.jsx",
       "ui": {
         "file": "client/src/components/admin/CallScreenPop.jsx",
-        "line": 135,
+        "line": 136,
         "handler": "ContextCard"
       },
       "operation": {
@@ -17680,7 +17680,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "sIyLiPYzOqchYkGDs6RCED5BxrcCndLfk0nbzqxKfCY",
       "exception": {
-        "review": "Global admin inbound call screen-pop (PR #9176 server + PR 2B UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
+        "review": "Global admin inbound call screen-pop (PR #9176 server + PR #9177 UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
         "reason": "Client-side router navigation from the inbound call screen-pop to an existing admin booking/estimate view; zero API writes and not an Intelligence Bar action."
       }
     },
@@ -25425,7 +25425,7 @@
       "module": "CallScreenPop.jsx",
       "ui": {
         "file": "client/src/components/admin/CallScreenPop.jsx",
-        "line": 121,
+        "line": 122,
         "handler": "PriorityOneSection"
       },
       "operation": {
@@ -25436,7 +25436,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "iwO0gOeWwMAp3U9_Ggsg7oqRjaNPUeAMwxFUBPL_aYE",
       "exception": {
-        "review": "Global admin inbound call screen-pop (PR #9176 server + PR 2B UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
+        "review": "Global admin inbound call screen-pop (PR #9176 server + PR #9177 UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
         "reason": "Client-side router navigation from the inbound call screen-pop to an existing admin booking/estimate view; zero API writes and not an Intelligence Bar action."
       }
     },
@@ -28659,7 +28659,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/hooks/useCallScreenPop.js",
-        "line": 88,
+        "line": 76,
         "handler": "useCallScreenPop"
       },
       "operation": {
@@ -28670,7 +28670,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "IWYdTUnKoWxu-75MN2TEehqmDQfB179lBrFx35QzyHg",
       "exception": {
-        "review": "Global admin inbound call screen-pop (PR #9176 server + PR 2B UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
+        "review": "Global admin inbound call screen-pop (PR #9176 server + PR #9177 UI, owner 2026-12-02 dark behind GATE_CALL_SCREEN_POP): traced against requireAdmin routes and verified in CallScreenPop.test.jsx + Playwright 1440px/390px.",
         "reason": "Read-only live inbound call screen-pop fetch (requireAdmin, dark behind GATE_CALL_SCREEN_POP); zero writes and not an Intelligence Bar action."
       }
     },

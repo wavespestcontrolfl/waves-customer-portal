@@ -39,6 +39,7 @@ function buildSlotUrl(slot, customerId, propertyId = null) {
   if (propertyId) p.set('propertyId', propertyId);
   if (slot.date) p.set('date', slot.date);
   if (slot.window_start) p.set('windowStart', slot.window_start);
+  if (slot.technician_id) p.set('techId', slot.technician_id);
   return `/admin/dispatch?${p.toString()}`;
 }
 function buildMoveUrl(visit) {
