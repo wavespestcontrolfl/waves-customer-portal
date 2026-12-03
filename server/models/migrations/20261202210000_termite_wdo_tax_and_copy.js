@@ -41,12 +41,12 @@ async function insertAudit(knex, configKey, oldValue, newValue, reason) {
   });
 }
 
-async function latestAuditPrev(knex, configKey, reason) {
+async function latestAuditRecord(knex, configKey, reason) {
   const row = await knex('pricing_config_audit')
     .where({ config_key: configKey, changed_by: MIGRATION_TAG, reason })
     .orderBy('id', 'desc')
     .first();
-  return parseJson(row?.old_value);
+  return row ? { prev: parseJson(row.old_value), migrated: parseJson(row.new_value) } : null;
 }
 
 async function updateInspectionTaxability(knex) {
@@ -137,21 +137,16 @@ const warningsOf = (doc, prodKey) => {
 
 async function restoreTrenchingWarningsCopy(knex) {
   if (!(await knex.schema.hasTable('pricing_config'))) return;
-  const audit = await knex('pricing_config_audit')
-    .where({ config_key: 'onetime_trenching', changed_by: MIGRATION_TAG, reason: UP_REASON_TRENCH })
-    .orderBy('id', 'desc')
-    .first();
-  const prev = parseJson(audit?.old_value);
-  const migrated = parseJson(audit?.new_value);
+  const audit = await latestAuditRecord(knex, 'onetime_trenching', UP_REASON_TRENCH);
   const row = await knex('pricing_config').where({ config_key: 'onetime_trenching' }).first();
   const current = parseJson(row?.data);
-  if (!prev || !migrated || !current) return;
+  if (!audit?.prev || !audit?.migrated || !current) return;
   const nextData = JSON.parse(JSON.stringify(current));
   let anyRestored = false;
   for (const prodKey of ['bifen_it', 'talstar_p']) {
     const curW = warningsOf(current, prodKey);
-    const migW = warningsOf(migrated, prodKey);
-    const oldW = warningsOf(prev, prodKey);
+    const migW = warningsOf(audit.migrated, prodKey);
+    const oldW = warningsOf(audit.prev, prodKey);
     if (curW && migW && oldW && JSON.stringify(curW) === JSON.stringify(migW)) {
       nextData.products[prodKey].warnings = [...oldW];
       anyRestored = true;
@@ -164,6 +159,41 @@ async function restoreTrenchingWarningsCopy(knex) {
   });
 }
 
+async function restoreInspectionTaxability(knex) {
+  if (!(await knex.schema.hasTable('service_taxability'))) return;
+  const cols = ['is_taxable', 'fl_statute_ref', 'notes'];
+  if (await knex.schema.hasColumn('service_taxability', 'residential_taxable')) cols.push('residential_taxable');
+  for (const key of INSPECTION_KEYS) {
+    const audit = await latestAuditRecord(knex, `service_taxability.${key}`, UP_REASON_TAX);
+    const row = await knex('service_taxability').where({ service_key: key }).first();
+    if (!audit?.prev || !audit?.migrated || !row) continue;
+    const patch = {};
+    for (const col of cols) {
+      if (Object.prototype.hasOwnProperty.call(audit.prev, col) && row[col] === audit.migrated[col]) {
+        patch[col] = audit.prev[col];
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      await knex('service_taxability').where({ service_key: key }).update({ ...patch, updated_at: knex.fn.now() });
+    }
+  }
+}
+
+async function restoreWdoTaxServiceKey(knex) {
+  if (!(await knex.schema.hasTable('services'))) return;
+  if (!(await knex.schema.hasColumn('services', 'tax_service_key'))) return;
+  const audit = await latestAuditRecord(knex, 'services.wdo_inspection.tax_service_key', UP_REASON_SERVICE);
+  const svc = await knex('services').where({ service_key: 'wdo_inspection' }).first('tax_service_key');
+  if (!audit?.prev || !svc) return;
+  const expected = audit.migrated?.tax_service_key ?? 'wdo_inspection';
+  if (svc.tax_service_key === expected) {
+    await knex('services').where({ service_key: 'wdo_inspection' }).update({
+      tax_service_key: audit.prev.tax_service_key ?? null,
+      updated_at: knex.fn.now(),
+    });
+  }
+}
+
 exports.down = async function down(knex) {
   if (await knex.schema.hasTable('service_discount_rules')) {
     await knex('service_discount_rules')
@@ -173,21 +203,7 @@ exports.down = async function down(knex) {
   }
   if (!(await knex.schema.hasTable('pricing_config_audit'))) return;
 
-  if (await knex.schema.hasTable('service_taxability')) {
-    const hasResCol = await knex.schema.hasColumn('service_taxability', 'residential_taxable');
-    for (const key of INSPECTION_KEYS) {
-      const prev = await latestAuditPrev(knex, `service_taxability.${key}`, UP_REASON_TAX);
-      if (!prev) continue;
-      const patch = { is_taxable: prev.is_taxable, fl_statute_ref: prev.fl_statute_ref, notes: prev.notes, updated_at: knex.fn.now() };
-      if (hasResCol && Object.prototype.hasOwnProperty.call(prev, 'residential_taxable')) patch.residential_taxable = prev.residential_taxable;
-      await knex('service_taxability').where({ service_key: key }).update(patch);
-    }
-  }
-
-  if (await knex.schema.hasTable('services') && await knex.schema.hasColumn('services', 'tax_service_key')) {
-    const prev = await latestAuditPrev(knex, 'services.wdo_inspection.tax_service_key', UP_REASON_SERVICE);
-    if (prev) await knex('services').where({ service_key: 'wdo_inspection' }).update({ tax_service_key: prev.tax_service_key ?? null, updated_at: knex.fn.now() });
-  }
-
+  await restoreInspectionTaxability(knex);
+  await restoreWdoTaxServiceKey(knex);
   await restoreTrenchingWarningsCopy(knex);
 };

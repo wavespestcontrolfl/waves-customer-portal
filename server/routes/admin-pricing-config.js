@@ -1528,18 +1528,38 @@ async function effectiveTermiteInstallBasis() {
   }
 }
 
+async function effectiveBoraCareBasis() {
+  try {
+    const bridge = require('../services/pricing-engine/db-bridge');
+    const synced = await bridge.syncConstantsFromDB();
+    if (synced !== true) return null;
+    const { SPECIALTY } = require('../services/pricing-engine/constants');
+    const galCost = Number(SPECIALTY?.boraCare?.galCost);
+    return Number.isFinite(galCost) && galCost > 0 ? { gal_cost: galCost, bc_gal: galCost } : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function effectiveConfigKeyExtras(key) {
+  if (key === 'termite_install') return { effective: await effectiveTermiteInstallBasis() };
+  if (key === 'onetime_boracare') {
+    return {
+      boraCareAtticV2: require('../config/feature-gates').boraCareAtticV2Live?.() === true,
+      effective: await effectiveBoraCareBasis(),
+    };
+  }
+  return null;
+}
+
 router.get('/:key', async (req, res, next) => {
   try {
     const config = await db('pricing_config').where({ config_key: req.params.key }).first();
-    if (!config && req.params.key === 'termite_install') {
-      // Row absence is a supported kill-value state (the bridge resets to the
-      // in-code defaults and may still apply the catalog link), so the Admin
-      // V1 fallback must still receive the engine-effective basis it prices
-      // and stamps from — a bare 404 would block every termite fallback
-      // quote (codex #4313 P2). data: null keeps the "no row" meaning.
-      return res.json({ config_key: req.params.key, data: null, featureAvailable: configKeyFeatureAvailable(req.params.key), effective: await effectiveTermiteInstallBasis() });
+    const keyExtras = await effectiveConfigKeyExtras(req.params.key);
+    if (!config) {
+      if (keyExtras) return res.json({ config_key: req.params.key, data: null, featureAvailable: configKeyFeatureAvailable(req.params.key), ...keyExtras });
+      return res.status(404).json({ error: 'Config not found' });
     }
-    if (!config) return res.status(404).json({ error: 'Config not found' });
     const subFeaturesAvailable = configKeySubFeaturesAvailable(req.params.key);
     res.json({
       ...normalizePricingConfigRow(config),
@@ -1562,7 +1582,7 @@ router.get('/:key', async (req, res, next) => {
       ...(req.params.key === 'rodent_waveguard' && require('../config/feature-gates').exclusionRoofStylePricingLive?.() === true
         ? { exclusionRoofStyle: true } : {}),
       ...(req.params.key === 'mosquito_misting_pricing' ? { misting: mistingAvailability() } : {}),
-      ...(req.params.key === 'termite_install' ? { effective: await effectiveTermiteInstallBasis() } : {}),
+      ...(keyExtras || {}),
     });
   } catch (err) { next(err); }
 });

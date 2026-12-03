@@ -938,6 +938,7 @@ const BORACARE_PRICING_DEFAULTS = Object.freeze({
   refillHrsPerTank: 0.25,
   maxLaborHrsStandard: 8,
   maxLaborHrsMultiDay: 12,
+  atticV2Available: false,
 });
 let BORACARE_PRICING = { ...BORACARE_PRICING_DEFAULTS };
 
@@ -967,8 +968,9 @@ const BORACARE_V2_KNOBS = [
   ['maxLaborHrsMultiDay', ['max_labor_hrs_multiday', 'maxLaborHrsMultiDay'], strictPos],
 ];
 
-export function applyServerBoraCarePricingConfig(config) {
+export function applyServerBoraCarePricingConfig(config, effective = config?.effective, atticV2Available = null) {
   const bc = config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+  const eff = effective && typeof effective === 'object' && !Array.isArray(effective) ? effective : null;
   const next = { ...BORACARE_PRICING_DEFAULTS };
   if (bc) {
     for (const [key, aliases, parse] of BORACARE_TOP_KNOBS) {
@@ -983,6 +985,11 @@ export function applyServerBoraCarePricingConfig(config) {
       if (parsed != null) next[key] = parsed;
     }
   }
+  const effGal = firstParsed(strictPos, eff, ['bc_gal', 'galCost', 'gal_cost']);
+  if (effGal != null) next.galCost = effGal;
+  if (typeof atticV2Available === 'boolean') next.atticV2Available = atticV2Available;
+  else if (typeof eff?.attic_v2_available === 'boolean') next.atticV2Available = eff.attic_v2_available;
+  else if (typeof bc?.boraCareAtticV2 === 'boolean') next.atticV2Available = bc.boraCareAtticV2;
   BORACARE_PRICING = next;
   return { ...BORACARE_PRICING };
 }
@@ -3709,7 +3716,7 @@ export function calculateEstimate(inputs) {
       bcWallLF,
       bcSurfaceHeight,
       bcWallHeight,
-      boraCareAtticV2Flag,
+      boraCareAtticV2Flag: typeof boraCareAtticV2Flag === 'boolean' ? boraCareAtticV2Flag : BORACARE_PRICING.atticV2Available === true,
       boracareTreatmentType,
       boracareAtticHeight,
       boracareAtticDifficulty,

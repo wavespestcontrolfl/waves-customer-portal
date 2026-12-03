@@ -2135,7 +2135,7 @@ function PreSlabLargeAdvisory({ preslabSqft }) {
 }
 
 const applyConfigRowIfActive = (active, row, applyFn) => {
-  if (active && row?.ok) applyFn(row.data);
+  if (active && row?.ok) applyFn(row.data, row.effective, row.boraCareAtticV2);
 };
 
 export default function EstimateToolViewV2({
@@ -4348,7 +4348,7 @@ export default function EstimateToolViewV2({
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
         const body = await r.json();
-        return { ok: true, data: body?.data ?? null, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true };
+        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true };
       } catch {
         return { ok: false, data: null };
       }
@@ -5311,6 +5311,7 @@ export default function EstimateToolViewV2({
         boracareSurfaceLinearFt,
         boracareSurfaceHeightFt,
         ...(boraCareAtticV2Available ? {
+          boraCareAtticV2: true,
           boracareTreatmentType: form.boracareTreatmentType || "curative",
           boracareAtticHeight: form.boracareAtticHeight || "standard",
           boracareAtticDifficulty: form.boracareAtticDifficulty || "standard",

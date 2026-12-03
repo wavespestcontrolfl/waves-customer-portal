@@ -492,10 +492,13 @@ function foamRecurringMappedExtras(foamRecLI) {
   return {
     service: 'foam_recurring',
     cadence: foamRecLI.cadence || null,
+    points: Number(foamRecLI.points) > 0 ? Number(foamRecLI.points) : null,
     annual: foamRecLI.quoteRequired ? null : (Number(foamRecLI.annual) || null),
     detail: foamRecLI.detail || null,
     estimatedDurationMinutes: foamRecLI.estimatedDurationMinutes || null,
     ...(foamRecLI.quoteRequired ? {
+      mo: null,
+      monthly: null,
       quoteRequired: true,
       requiresManualReview: !!foamRecLI.requiresManualReview,
       manualReviewReasons: foamRecLI.manualReviewReasons || [],
@@ -517,9 +520,11 @@ function boraCarePushFields(li = {}) {
 }
 
 function foamDrillPushFields(li = {}) {
-  return li.service === 'foam_drill' && li.pricingKnobs && typeof li.pricingKnobs === 'object'
-    ? { pricingKnobs: li.pricingKnobs }
-    : {};
+  if (li.service !== 'foam_drill') return {};
+  return {
+    ...(Number(li.points) > 0 ? { points: Number(li.points) } : {}),
+    ...(li.pricingKnobs && typeof li.pricingKnobs === 'object' ? { pricingKnobs: li.pricingKnobs } : {}),
+  };
 }
 
 function boraCareRowFields(s = {}) {

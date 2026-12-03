@@ -819,12 +819,38 @@ function applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, store
   }
 }
 
+function submittedFoamPoints(svcInput) {
+  if (!svcInput || typeof svcInput !== 'object') return null;
+  if (!Object.prototype.hasOwnProperty.call(svcInput, 'points') || svcInput.points === undefined) return 5;
+  if (svcInput.points === null || String(svcInput.points).trim() === '') return null;
+  const pts = Number(svcInput.points);
+  return Number.isInteger(pts) && pts >= 1 && pts <= 20 ? pts : null;
+}
+
+function normalizedFoamCadence(raw) {
+  const token = String(raw || '').trim().toLowerCase();
+  if (token === 'bimonthly' || token === 'bi_monthly' || token === 'bi-monthly' || token === 'bimonth') return 'bimonthly';
+  if (token === 'monthly') return 'monthly';
+  return 'quarterly';
+}
+
 function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) {
-  const fmKnobs = services.foam ? foamKnobSignalForReplay(storedEstimateData) : null;
-  v1Input.foamPricingKnobs = fmKnobs || undefined;
+  const { storedFoamDrillRows, storedFoamRecurringRows } = require('./estimate-result-container');
+  const fmPts = submittedFoamPoints(services.foam);
+  const fmRows = fmPts ? storedFoamDrillRows(storedEstimateData) : [];
+  const fmFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamPoints) || null;
+  const fmMatch = fmRows.some((r) => validFoamStamp(r.pricingKnobs) && (Number(r.points) || fmFallbackPts) === fmPts);
+  v1Input.foamPricingKnobs = fmMatch ? foamKnobSignalForReplay(storedEstimateData) : undefined;
+
   const foamRecInput = firstDefinedProp(services, ['foamRecurring', 'foam_recurring']);
-  const frKnobs = foamRecInput ? foamRecurringKnobSignalForReplay(storedEstimateData) : null;
-  v1Input.foamRecurringPricingKnobs = frKnobs || undefined;
+  const frPts = submittedFoamPoints(foamRecInput);
+  const frCad = foamRecInput ? normalizedFoamCadence(foamRecInput.cadence || foamRecInput.frequency) : null;
+  const frRows = frPts ? storedFoamRecurringRows(storedEstimateData) : [];
+  const frFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamRecurringPoints) || null;
+  const frMatch = frRows.some((r) => validFoamStamp(r.pricingKnobs)
+    && (Number(r.points) || frFallbackPts) === frPts
+    && normalizedFoamCadence(r.cadence || r.pricingKnobs?.cadence) === frCad);
+  v1Input.foamRecurringPricingKnobs = frMatch ? foamRecurringKnobSignalForReplay(storedEstimateData) : undefined;
 }
 
 // Staff revisions reprice changed services on live config, but MUST preserve

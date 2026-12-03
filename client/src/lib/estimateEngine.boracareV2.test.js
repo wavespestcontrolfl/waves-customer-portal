@@ -129,4 +129,34 @@ describe("client estimate engine Bora-Care Attic V2 parity", () => {
     expect(clientItem.gal).toBe(serverItem.gallons);
     expect(clientItem.price).toBe(serverItem.price);
   });
+
+  it("prefers catalog-ratcheted effective gal_cost over raw row config and uses loaded gate flag for form-shaped inputs", () => {
+    // Raw pricing_config says $91.98, but catalog ratchet raised effective gal_cost to $118.50.
+    applyServerBoraCarePricingConfig(
+      { bc_gal: 91.98, wood_multiplier_tall: 4.5 },
+      { gal_cost: 118.5 },
+      true,
+    );
+    // Mimics EstimateToolViewV2 form state / options with treatment options populated.
+    const est = calculateEstimate(boraCareInput({
+      boracareSqft: 1521,
+      boracareTreatmentType: "curative",
+      boracareAtticHeight: "tall",
+      boracareAtticDifficulty: "difficult",
+    }));
+    const clientItem = est.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    const serverItem = priceBoraCare(
+      { atticSqFt: 1521 },
+      {
+        atticV2: true,
+        treatmentType: "curative",
+        atticHeight: "tall",
+        atticDifficulty: "difficult",
+        knobs: { atticV2: true, galCost: 118.5 },
+      },
+    );
+    expect(clientItem.woodSurfaceSqFt).toBe(serverItem.woodSurfaceSqFt);
+    expect(clientItem.gal).toBe(serverItem.gallons);
+    expect(clientItem.price).toBe(serverItem.price);
+  });
 });

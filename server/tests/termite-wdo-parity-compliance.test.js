@@ -428,5 +428,97 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     const omittedRecLine = omittedRec.lineItems.find((i) => i.service === 'foam_recurring');
     expect(omittedRecLine.points).toBe(5);
     expect(omittedRecLine.quoteRequired).toBeFalsy();
+
+    // Mapped legacy shape for invalid recurring foam leaves mo/monthly/annual as null (never 0)
+    const invalidRec = generateEstimate({ homeSqFt: 2000, services: { foamRecurring: { points: 0, cadence: 'quarterly' } } });
+    const invalidMapped = mapV1ToLegacyShape(invalidRec, 2000);
+    const invalidMappedSvc = invalidMapped.recurring.services.find((s) => s.service === 'foam_recurring');
+    expect(invalidMappedSvc.quoteRequired).toBe(true);
+    expect(invalidMappedSvc.mo).toBeNull();
+    expect(invalidMappedSvc.monthly).toBeNull();
+    expect(invalidMappedSvc.annual).toBeNull();
+  });
+
+  test('revision does not reuse foam stamp when submitted point count or cadence changed', () => {
+    const original = generateEstimate({
+      homeSqFt: 2000,
+      services: { foam: { points: 5 }, foamRecurring: { points: 5, cadence: 'quarterly' } },
+      foamPricingKnobs: { canCost: 30, bitsCost: 5, marginDivisor: 0.5, laborRate: 30 },
+      foamRecurringPricingKnobs: { canCost: 30, bitsCost: 5, marginDivisor: 0.5, laborRate: 30, cadence: 'quarterly', cadenceMultiplier: 0.9, visits: 4 },
+    });
+    const storedData = { result: mapV1ToLegacyShape(original, 2000) };
+
+    const unchangedRev = { services: { foam: { points: 5 }, foamRecurring: { points: 5, cadence: 'quarterly' } } };
+    applyUnchangedRevisionPricingKnobs(unchangedRev, storedData, { pricing_authority: 'SERVER' });
+    expect(unchangedRev.foamPricingKnobs).toBeTruthy();
+    expect(unchangedRev.foamRecurringPricingKnobs).toBeTruthy();
+
+    const expandedRev = { services: { foam: { points: 20 }, foamRecurring: { points: 12, cadence: 'quarterly' } } };
+    applyUnchangedRevisionPricingKnobs(expandedRev, storedData, { pricing_authority: 'SERVER' });
+    expect(expandedRev.foamPricingKnobs).toBeUndefined();
+    expect(expandedRev.foamRecurringPricingKnobs).toBeUndefined();
+
+    const recadencedRev = { services: { foamRecurring: { points: 5, cadence: 'monthly' } } };
+    applyUnchangedRevisionPricingKnobs(recadencedRev, storedData, { pricing_authority: 'SERVER' });
+    expect(recadencedRev.foamRecurringPricingKnobs).toBeUndefined();
+  });
+
+  test('migration down() preserves later inspection taxability and wdo tax_service_key edits', async () => {
+    const store = {
+      service_taxability: [
+        { service_key: 'wdo_inspection', is_taxable: false, residential_taxable: true, fl_statute_ref: 'FL §212.08(6)', notes: 'Old note' },
+        { service_key: 'termite_inspection', is_taxable: false, residential_taxable: true, fl_statute_ref: 'FL §212.08(6)', notes: 'Old note' },
+      ],
+      services: [{ id: 'svc-wdo', service_key: 'wdo_inspection', tax_service_key: null }],
+      service_discount_rules: [],
+      pricing_config: [],
+      pricing_config_audit: [],
+    };
+    const makeKnex = () => {
+      const fn = (table) => {
+        let whereObj = {};
+        const builder = {
+          where(arg) { if (arg && typeof arg === 'object') Object.assign(whereObj, arg); return builder; },
+          whereIn() { return builder; },
+          orderBy() { return builder; },
+          async first() {
+            const rows = (store[table] || []).filter((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
+            return rows[0] ? { ...rows[0] } : undefined;
+          },
+          async update(patch) {
+            for (const r of (store[table] || []).filter((row) => Object.entries(whereObj).every(([k, v]) => row[k] === v))) {
+              Object.assign(r, patch);
+            }
+            return 1;
+          },
+          insert(payload) {
+            const item = Array.isArray(payload) ? payload[0] : payload;
+            const exec = () => store[table].push({ id: store[table].length + 1, ...item });
+            return {
+              onConflict() { return { ignore: async () => exec() }; },
+              then(res, rej) { exec(); return Promise.resolve([1]).then(res, rej); },
+            };
+          },
+          async del() {},
+        };
+        return builder;
+      };
+      fn.schema = { hasTable: async (t) => Object.prototype.hasOwnProperty.call(store, t), hasColumn: async () => true };
+      fn.fn = { now: () => '2026-12-02T00:00:00Z' };
+      return fn;
+    };
+
+    const knex = makeKnex();
+    await migration.up(knex);
+    // Admin updates WDO taxability note and service tax_service_key after deploy
+    store.service_taxability[0].notes = 'Admin manual override note';
+    store.services[0].tax_service_key = 'custom_wdo_tax_key';
+
+    await migration.down(knex);
+    // Custom edits survive rollback, while untouched migrated fields still revert
+    expect(store.service_taxability[0].is_taxable).toBe(false);
+    expect(store.service_taxability[0].notes).toBe('Admin manual override note');
+    expect(store.service_taxability[1].is_taxable).toBe(false);
+    expect(store.services[0].tax_service_key).toBe('custom_wdo_tax_key');
   });
 });
