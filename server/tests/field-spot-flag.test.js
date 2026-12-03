@@ -287,7 +287,7 @@ function createDraftFakeKnex({
   customer = {
     id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', phone: '+19415550199', email: 'alex@example.com',
     address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231',
-    property_type: 'single_family', property_sqft: 4500, lot_sqft: 9500, bed_sqft: 800,
+    property_type: 'single_family', lawn_type: 'st_augustine', property_sqft: 4500, lot_sqft: 9500, bed_sqft: 800,
   },
   properties = [],
   existingEstimates = [],
@@ -847,5 +847,38 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     });
     expect(failRes).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'membership_context_unavailable' });
     expect(failKnex.inserts.filter((i) => i.table === 'estimates')).toHaveLength(0);
+
+    // Pre-push P1: lawn track resolves via customer_turf_profiles.track_key / lawn-grass-context; Bahia under V13 and missing grass defer to office scoping
+    const prevV13 = process.env.GATE_LAWN_V13;
+    process.env.GATE_LAWN_V13 = 'true';
+    try {
+      const bahiaKnex = createDraftFakeKnex({
+        customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500 },
+        turfProfile: { lawn_sqft: 4500, grass_type: null, track_key: 'bahia' },
+      });
+      expect(await prepareSpotFlagDraftQuote(bahiaKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+      const noGrassKnex = createDraftFakeKnex({
+        customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500, lawn_type: null },
+      });
+      expect(await prepareSpotFlagDraftQuote(noGrassKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+      const zoysiaKnex = createDraftFakeKnex({
+        customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500, lawn_type: null },
+        turfProfile: { lawn_sqft: 4500, grass_type: null, track_key: 'zoysia' },
+      });
+      const zoysiaRes = await prepareSpotFlagDraftQuote(zoysiaKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps });
+      expect(zoysiaRes.draftCreated).toBe(true);
+      expect(JSON.parse(zoysiaKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data).engineInputs.services.lawn.track).toBe('zoysia');
+    } finally {
+      if (prevV13 === undefined) delete process.env.GATE_LAWN_V13;
+      else process.env.GATE_LAWN_V13 = prevV13;
+    }
   });
 });

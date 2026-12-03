@@ -7,6 +7,8 @@ const pricingEngine = require('./pricing-engine');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
 const { deriveTotals, stampPestCurveVersion } = require('./estimator-engine/draft-builder');
 const { computeMembershipContext } = require('./estimate-membership-context');
+const { normalizeGrassType, resolveTrackKey, recordedGrassNamesBahia } = require('./lawn-grass-context');
+const { isBahiaGrass, lawnV13NoBahiaProgram } = require('./lawn-program');
 const { resolveCustomerQualifyingEvidence, loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
@@ -71,13 +73,19 @@ async function loadPriorDims(trx, { customerId, scope, address, cachedLookup }) 
   if (cachedLookup && address && cachedLookup.address === address) mergeDims(prior, cachedLookup.dims);
   return prior;
 }
+function resolveLawnTrack(prop, pTurf, pCust, isPrimary) {
+  if (prop?.lawn_type) return isBahiaGrass(prop.lawn_type) && lawnV13NoBahiaProgram() ? null : resolveTrackKey(null, normalizeGrassType(prop.lawn_type));
+  if (!isPrimary) return null;
+  if (recordedGrassNamesBahia(pTurf, pCust?.lawn_type) && lawnV13NoBahiaProgram()) return null;
+  return resolveTrackKey(pTurf?.track_key, normalizeGrassType(pTurf?.grass_type || pCust?.lawn_type));
+}
 async function resolveDims(trx, { customer, property, scope, address, isPrimary, cachedLookup }) {
-  const [prior, turf] = await Promise.all([loadPriorDims(trx, { customerId: customer.id, scope, address, cachedLookup }), isPrimary ? trx('customer_turf_profiles').where({ customer_id: customer.id }).first('lawn_sqft', 'grass_type').catch(() => null) : Promise.resolve(null)]);
+  const [prior, turf] = await Promise.all([loadPriorDims(trx, { customerId: customer.id, scope, address, cachedLookup }), isPrimary ? trx('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft', 'grass_type', 'track_key').catch(() => null) : Promise.resolve(null)]);
   const prop = property || {}, pCust = isPrimary ? customer : {}, pTurf = isPrimary && turf ? turf : {}, lawnVal = firstNum(prop.property_sqft, pTurf.lawn_sqft, pCust.property_sqft, prior.lawnSqFt);
-  return { zeroTurf: lawnVal === 0, measuredTurfSf: lawnVal, lotSqFt: firstPos(prop.lot_sqft, pCust.lot_sqft, prior.lotSqFt), homeSqFt: prior.homeSqFt || null, footprintSqFt: prior.footprintSqFt || null, bedArea: firstPos(prop.bed_sqft, pCust.bed_sqft, prior.bedArea), palmCount: firstPos(prop.palm_count, pCust.palm_count), stories: prior.stories || 1, storiesKnown: Boolean(prior.stories), features: prior.features || null, grassType: prop.lawn_type || pTurf.grass_type || pCust.lawn_type || 'st_augustine', propertyType: prop.property_type || prior.propertyType || (isPrimary ? pCust.property_type || 'single_family' : null) };
+  return { zeroTurf: lawnVal === 0, measuredTurfSf: lawnVal, lotSqFt: firstPos(prop.lot_sqft, pCust.lot_sqft, prior.lotSqFt), homeSqFt: prior.homeSqFt || null, footprintSqFt: prior.footprintSqFt || null, bedArea: firstPos(prop.bed_sqft, pCust.bed_sqft, prior.bedArea), palmCount: firstPos(prop.palm_count, pCust.palm_count), stories: prior.stories || 1, storiesKnown: Boolean(prior.stories), features: prior.features || null, grassType: resolveLawnTrack(prop, pTurf, pCust, isPrimary), propertyType: prop.property_type || prior.propertyType || (isPrimary ? pCust.property_type || 'single_family' : null) };
 }
 function selectServiceForFlag(serviceKey, dims, isCommercial) {
-  if (serviceKey === 'lawn_care') return !dims.zeroTurf && (dims.measuredTurfSf || dims.lotSqFt) ? { lawn: { track: dims.grassType, tier: 'enhanced' } } : null;
+  if (serviceKey === 'lawn_care') return !dims.zeroTurf && dims.grassType && (dims.measuredTurfSf || dims.lotSqFt) ? { lawn: { track: dims.grassType, tier: 'enhanced' } } : null;
   if (serviceKey === 'pest_control') return (isCommercial ? Boolean(dims.footprintSqFt && dims.footprintSqFt <= 10000) : Boolean(dims.homeSqFt)) ? { pest: { frequency: 'quarterly', roachType: 'none' } } : null;
   if (serviceKey === 'tree_shrub') return dims.bedArea || dims.lotSqFt ? { treeShrub: { access: 'easy', ...(dims.palmCount ? { palmCount: dims.palmCount } : { palmCountUnverified: true }) } } : null;
   return null;
