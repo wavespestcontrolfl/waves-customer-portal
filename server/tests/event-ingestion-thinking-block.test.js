@@ -159,6 +159,38 @@ describe('event extraction: thinking-block tolerance', () => {
       mockCreate.mockResolvedValueOnce({ stop_reason: 'max_tokens', content: [{ type: 'text', text: truncated }] });
       const fromAnthropic = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
       expect(fromAnthropic).toEqual([{ title: 'Sunset Concert', startAt: futureIso, city: 'bradenton' }]);
+
+      // OpenAI content_filter incomplete MUST NOT recover partial filtered output.
+      jest.clearAllMocks();
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'resp_cf',
+          model: 'gpt-6.2-sol',
+          status: 'incomplete',
+          incomplete_details: { reason: 'content_filter' },
+          output_text: truncated,
+        }),
+      });
+      mockCreate.mockRejectedValueOnce(new Error('Anthropic 503'));
+      await expect(extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS))
+        .rejects.toThrow('LLM did not return parseable JSON for event extraction');
+
+      // Truncated primary salvaged usable events; fallback returns valid empty [] -> keep salvaged events.
+      jest.clearAllMocks();
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'resp_inc_empty_fb',
+          model: 'gpt-6.2-sol',
+          status: 'incomplete',
+          incomplete_details: { reason: 'max_output_tokens' },
+          output_text: truncated,
+        }),
+      });
+      mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: '{"events":[]}' }] });
+      const kept = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
+      expect(kept).toEqual([{ title: 'Sunset Concert', startAt: futureIso, city: 'bradenton' }]);
     } finally {
       delete process.env.OPENAI_API_KEY;
       global.fetch = prevFetch;

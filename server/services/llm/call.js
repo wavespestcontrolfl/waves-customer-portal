@@ -450,7 +450,8 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
     const out = extractOpenAIText(data);
     const served = { servedModel: data.model, providerRef: data.id, usage: usageOf('openai', data), latencyMs: elapsedMs(t0) };
     const verdict = openAIVerdict(data, out);
-    if (verdict) return failedLeg(base, served, verdict.code, verdict.code === 'openai_incomplete' ? out : null);
+    const tokenCut = verdict?.code === 'openai_incomplete' && data.incomplete_details?.reason === 'max_output_tokens';
+    if (verdict) return failedLeg(base, served, verdict.code, tokenCut ? out : null);
     return settleLeg(base, served, out, jsonMode, { model, usage: served.usage });
   } catch (err) {
     // fetch / body-read failures carry no HTTP status; only the adapter's own

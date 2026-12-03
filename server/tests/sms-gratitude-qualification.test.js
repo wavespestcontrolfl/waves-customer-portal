@@ -108,6 +108,7 @@ function loadQualification({ dbi, verifyEnabled = true, lockOutcome = null, lock
       return {
         ok: true,
         model: policy.primary.model,
+        servedModel: policy.primary.model,
         text: JSON.stringify({ supported: true, violations: [] }),
       };
     }

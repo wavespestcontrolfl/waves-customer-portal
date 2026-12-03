@@ -6256,7 +6256,7 @@ async function verifyDraftOnce(client, { laneId, realAnswersApplied, factsBlock,
     { validate: (result) => (verifier.parseVerifierResponse(result.text || '') ? null : 'unparseable') },
   );
   if (!res.ok) throw new Error(res.reason || 'verifier_unavailable');
-  return { model: typeof res.model === 'string' ? res.model : null, verdict: verifier.parseVerifierResponse(res.text || '') };
+  return { model: typeof res.servedModel === 'string' && res.servedModel.trim() ? res.servedModel : null, verdict: verifier.parseVerifierResponse(res.text || '') };
 }
 
 // A Zelle target the context cannot name: an explicit CONFLICT (the customer named an invoice / amount that is not the open one)

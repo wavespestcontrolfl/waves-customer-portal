@@ -723,7 +723,7 @@ async function extractEventsWithClaude(source, content, { mode, maxEvents, requi
       },
     },
   );
-  if (res.ok && accepted !== null) return accepted;
+  if (res.ok && accepted !== null && (accepted.length > 0 || !(bestSalvage?.usableCount > 0))) return accepted;
   if (bestSalvage !== null) return bestSalvage.events;
   throw new Error('LLM did not return parseable JSON for event extraction');
 }

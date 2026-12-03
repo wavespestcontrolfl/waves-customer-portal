@@ -928,7 +928,18 @@ describe('generateGroundedDraft — cross-family smsVerifier (OpenAI primary, Cl
       expect(client.calls).toHaveLength(1); // Anthropic drafted; OpenAI verified
       expect(r.verifierModels).toEqual([MODELS.OPENAI_SMS_VERIFIER]);
 
-      // OpenAI verifier returns 503 → automatic Claude DEEP fallback with effort:'medium'
+      // OpenAI response reporting a substituted served model records servedModel (not requested model).
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_v_sub', model: 'gpt-substituted-alias', status: 'completed', output_text: '{"supported":true,"violations":[]}' }),
+      });
+      const rSub = await generateGroundedDraft(ARGS(makeClient([
+        { reply: 'Hello Dana! I will confirm your exact time and get right back to you.', intended_actions: [], missing_info: null },
+      ])));
+      expect(rSub.verifierModels).toEqual(['gpt-substituted-alias']);
+
+      // OpenAI verifier returns 503 → automatic Claude DEEP fallback with effort:'medium'.
+      // Provider-omitted model records null (never credits the requested model); explicit model is recorded.
       global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 503 });
       const client2 = makeClient([
         { reply: 'Hello Dana! I will confirm your exact time and get right back to you.', intended_actions: [], missing_info: null },
@@ -939,7 +950,23 @@ describe('generateGroundedDraft — cross-family smsVerifier (OpenAI primary, Cl
       expect(client2.calls).toHaveLength(2);
       expect(client2.calls[1].model).toBe(MODELS.DEEP);
       expect(client2.calls[1].output_config).toEqual({ effort: 'medium' });
-      expect(r2.verifierModels).toEqual([MODELS.DEEP]);
+      expect(r2.verifierModels).toEqual([null]);
+
+      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 503 });
+      const client3Calls = [];
+      const client3 = {
+        messages: {
+          create: (args) => {
+            client3Calls.push(args);
+            const payload = client3Calls.length === 1
+              ? { reply: 'Hello Dana! I will confirm your exact time and get right back to you.', intended_actions: [], missing_info: null }
+              : { supported: true, violations: [] };
+            return Promise.resolve({ model: args.model, content: [{ text: JSON.stringify(payload) }] });
+          },
+        },
+      };
+      const r3 = await generateGroundedDraft(ARGS(client3));
+      expect(r3.verifierModels).toEqual([MODELS.DEEP]);
     } finally {
       delete process.env.OPENAI_API_KEY;
       global.fetch = prevFetch;
