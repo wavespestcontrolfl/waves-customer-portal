@@ -1248,6 +1248,7 @@ const UNREGISTERED_INTERNAL_KEYS = Object.freeze({
   reviewFirstAskLock: 'Review-ask audit marker (first review ask): a never-asked customer\'s "no ask" kept on, or turned off with the "Complaint on site" reason or (GATE_REVIEW_ALREADY_REVIEWED) the "Already left a review" reason, which also marks the customer reviewed; read back by a committed retry and the visit-closeout packet, never a report claim.',
   incompleteReason: 'Internal completion-state bookkeeping (why a visit is marked incomplete), not a customer-facing fact.',
   payLinkOmitted: 'Office bookkeeping: the operator chose "report only, no pay link"; read by the next-day office alert (report-only-payment-alert.js), never rendered on the report.',
+  noPesticideApplied: 'Internal closeout-compliance marker: technician confirmed a performed visit applied no pesticide (e.g., physical nest removal or heat-only treatment), read by closeout-status.js.',
   servicePhotoVisit: 'Frozen visit identity for binding recovered photo uploads and report reconciliation to their original completion record; internal ownership/revision bookkeeping, not a customer report fact.',
   propertyServiceArea: 'Frozen job-coverage bookkeeping (area treated vs the reviewed property area at completion) for job quantities and product-area math; not rendered on the customer report.',
   visitDriveCostAllocation: 'Drive-cost costing bookkeeping, not a customer report fact.',

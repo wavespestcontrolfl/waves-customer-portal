@@ -6,6 +6,40 @@ import {
 
 const DEFAULT_FONT_STACK = "'Roboto', -apple-system, BlinkMacSystemFont, sans-serif";
 
+export function ServicePickerSubtitle({ service, className, style }) {
+  const subtitle = servicePickerSubtitle(service);
+  if (!subtitle) return null;
+  return (
+    <span className={className} style={{ display: 'block', fontSize: 14, fontWeight: 400, lineHeight: 1.3, ...style }}>
+      {subtitle}
+    </span>
+  );
+}
+
+export function TermiteInspectionHint({ query, loading = false, error = null, className, style }) {
+  if (loading || error || !isTermiteInspectionSearch(query)) return null;
+  return (
+    <div
+      role="note"
+      data-testid="member-termite-inspection-hint"
+      className={className}
+      style={{
+        marginTop: 6,
+        padding: '8px 12px',
+        borderRadius: 8,
+        border: '1px solid #E4E4E7',
+        background: '#FAFAFA',
+        color: '#71717A',
+        fontSize: 14,
+        lineHeight: 1.4,
+        ...style,
+      }}
+    >
+      {MEMBER_TERMITE_INSPECTION_HINT}
+    </div>
+  );
+}
+
 export default function ServiceSearchResults({
   query,
   results,
@@ -14,7 +48,6 @@ export default function ServiceSearchResults({
   colors,
   priceFontStack = DEFAULT_FONT_STACK,
 }) {
-  const showHint = isTermiteInspectionSearch(query);
   const border = colors?.border || '#E4E4E7';
   const card = colors?.card || '#FFFFFF';
   const bg = colors?.bg || '#FAFAFA';
@@ -35,7 +68,6 @@ export default function ServiceSearchResults({
         }}
       >
         {results.map((svc, i) => {
-          const subtitle = servicePickerSubtitle(svc);
           const price = svc.base_price ?? svc.priceMin;
           return (
             <button
@@ -66,11 +98,7 @@ export default function ServiceSearchResults({
                 <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {svc.name}
                 </span>
-                {subtitle && (
-                  <span style={{ fontSize: 14, fontWeight: 400, color: muted, lineHeight: 1.3 }}>
-                    {subtitle}
-                  </span>
-                )}
+                <ServicePickerSubtitle service={svc} style={{ color: muted }} />
               </span>
               {price != null && (
                 <span style={{ color: text, fontFamily: priceFontStack, fontSize: 12, whiteSpace: 'nowrap' }}>
@@ -96,24 +124,7 @@ export default function ServiceSearchResults({
           {results.length} matches — scroll list for more
         </div>
       )}
-      {showHint && (
-        <div
-          role="note"
-          data-testid="member-termite-inspection-hint"
-          style={{
-            marginTop: 6,
-            padding: '8px 12px',
-            borderRadius: 8,
-            border: `1px solid ${border}`,
-            background: bg,
-            color: muted,
-            fontSize: 14,
-            lineHeight: 1.4,
-          }}
-        >
-          {MEMBER_TERMITE_INSPECTION_HINT}
-        </div>
-      )}
+      <TermiteInspectionHint query={query} style={{ borderColor: border, background: bg, color: muted }} />
     </>
   );
 }

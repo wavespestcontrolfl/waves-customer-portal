@@ -1330,6 +1330,11 @@ function legacyMosquitoWaterFlat(input, serviceKey = null) {
     && !(serviceKey === 'mosquito' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('mosquito'));
 }
 
+function legacyBedBugSubcontractFloor(input, serviceKey = null) {
+  return input?.legacyBedBugSubcontractFloor === true
+    && !(serviceKey === 'bed_bug' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('bed_bug'));
+}
+
 function stampMosquitoWaterFlatOnLine(line, input) {
   if (line && line.service === 'mosquito') line.legacyMosquitoWaterFlat = legacyMosquitoWaterFlat(input, 'mosquito');
 }
@@ -1404,10 +1409,16 @@ function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
 
 function resolvePestGateFlags(input = {}) {
   const fg = require('../../config/feature-gates');
+  const sharedLarge = typeof input.pestLargeHomeBracketsReplay === 'boolean'
+    ? input.pestLargeHomeBracketsReplay
+    : Boolean(fg.pestLargeHomeBracketsLive?.());
   return {
-    usePestLargeHomeBrackets: typeof input.pestLargeHomeBracketsReplay === 'boolean'
-      ? input.pestLargeHomeBracketsReplay
-      : Boolean(fg.pestLargeHomeBracketsLive?.()),
+    usePestLargeHomeBracketsForPlan: typeof input.pestPlanLargeHomeBracketsReplay === 'boolean'
+      ? input.pestPlanLargeHomeBracketsReplay
+      : sharedLarge,
+    usePestLargeHomeBracketsForOneTime: typeof input.oneTimePestLargeHomeBracketsReplay === 'boolean'
+      ? input.oneTimePestLargeHomeBracketsReplay
+      : sharedLarge,
     unclampOneTimePestMemberPerk: typeof input.oneTimePestMemberPerkUnclampedReplay === 'boolean'
       ? input.oneTimePestMemberPerkUnclampedReplay
       : Boolean(fg.oneTimePestMemberPerkUnclampLive?.()),
@@ -1684,6 +1695,8 @@ function generateEstimate(input) {
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
+    // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
+    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
     // revision), so the next revision and replay keep them there while the older lines keep theirs.
@@ -1729,7 +1742,11 @@ function generateEstimate(input) {
       pricingMetadata.skippedReason = skipped.skippedReason;
     }
   };
-  const { usePestLargeHomeBrackets, unclampOneTimePestMemberPerk } = resolvePestGateFlags(input);
+  const {
+    usePestLargeHomeBracketsForPlan,
+    usePestLargeHomeBracketsForOneTime,
+    unclampOneTimePestMemberPerk,
+  } = resolvePestGateFlags(input);
   let recurringPestRoachType = 'none';
   if (profileIsCommercial) property.isCommercial = true;
   else if (hasExplicitCommercialFlag) property.isCommercial = inputIsCommercial;
@@ -1865,7 +1882,7 @@ function generateEstimate(input) {
         // A quote priced before the one-time pest rule keeps the home-age step it was sold with.
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'pest_control'),
         legacyPestAboveTable: legacyPestAboveTable(input),
-        pestLargeHomeBrackets: usePestLargeHomeBrackets,
+        pestLargeHomeBrackets: usePestLargeHomeBracketsForPlan,
         pestProgramFloorArmed,
         pestProgramFloorPerVisit: pestProgramFloorPerVisitResolved,
       });
@@ -2459,7 +2476,7 @@ function generateEstimate(input) {
         // the one-time price.
         // A one-time visit added to a plan saved before the rule anchors on the plan's age-free quarterly (the age step skipped for the
         // anchor only; the retained plan keeps its aged price). A legacy visit, and the gate's saved anchor, are the existing path.
-        recurringPestPerApp: services.pest
+        recurringPestPerApp: (services.pest && usePestLargeHomeBracketsForOneTime === usePestLargeHomeBracketsForPlan)
           ? (planPestLine?.oneTimeAnchorPerApp ?? (legacyOneTimePestBuffer(input, 'one_time_pest')
             ? planPestLine?.basePrice
             : ageFreeQuarterly(planPestLine, pestProgramFloorPerVisitResolved)))
@@ -2470,7 +2487,7 @@ function generateEstimate(input) {
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'one_time_pest') || planPestLine?.pricingBasis === 'caller_stated_bedroom_count',
         // Only read when the visit prices its own quarterly baseline (no plan on the quote); with a plan it anchors on the plan line.
         legacyPestAboveTable: legacyPestAboveTable(input),
-        pestLargeHomeBrackets: usePestLargeHomeBrackets,
+        pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
         oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk,
       });
       lineItems.push(result);
@@ -2737,7 +2754,9 @@ function generateEstimate(input) {
       isInternal: includeInternalPricing,
       // A quote priced before the specialty prices keeps the per-room cost curve it was sold with.
       legacySpecialty1126: legacySpecialty1126(input, 'bed_bug'),
+      legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input, 'bed_bug'),
     });
+    result.legacyBedBugSubcontractFloor = legacyBedBugSubcontractFloor(input, 'bed_bug');
     lineItems.push(includeInternalPricing ? result : stripBedBugInternalPricing(result));
   }
   // WDO stays commercial-manual: priceWDO brackets off resolvePestFootprint

@@ -1020,6 +1020,8 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyLawnMinRaiseList', priorLawnMinRaise);
   const priorMosquitoWaterFlat = require('../services/estimate-floor-signal-replay').savedLegacyMosquitoWaterFlatSignal(estimateData).legacyMosquitoWaterFlat;
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyMosquitoWaterFlat', priorMosquitoWaterFlat);
+  const priorBedBugSubcontractFloor = require('../services/estimate-floor-signal-replay').savedLegacyBedBugSubcontractFloorSignal(estimateData).legacyBedBugSubcontractFloor;
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyBedBugSubcontractFloor', priorBedBugSubcontractFloor);
   preservePestGateSnapshotStamps(estimateData, estimateDataForBundle);
   // The one-time pest evidence a prior send froze (the resolved choice, the band verdict, the per-service rule): a snapshot-only quote
   // has no rows to recompute it from, so it rides the rebuild and is never replaced by an absent value. When rows exist the rebuild
@@ -1088,6 +1090,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     sendSnapshot.legacyTermiteBaitPercentDiscount = priorTermiteBaitPct === true;
     sendSnapshot.legacyLawnMinRaiseList = priorLawnMinRaise === true;
     sendSnapshot.legacyMosquitoWaterFlat = priorMosquitoWaterFlat === true;
+    sendSnapshot.legacyBedBugSubcontractFloor = priorBedBugSubcontractFloor === true;
     preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, sendSnapshot);
     // Carry the frozen one-time pest evidence onto the new bundle when there were no rows to recompute it from (never frozen -> absent).
     if (!rebuildHasPestRows) {

@@ -390,7 +390,7 @@ async function evaluate(customerId, { channel, purpose, now = new Date(), offLed
         // except non_mobile (a carrier deliverability fact about SMS, not a
         // consent withdrawal) and the payment-email rule it owns.
         const reason = sup.reason || 'unknown';
-        const deniedChannels = reason === 'non_mobile' ? ['sms'] : ALL_CHANNELS;
+        const deniedChannels = ['non_mobile', 'dead_number'].includes(reason) ? ['sms'] : ALL_CHANNELS;
         const paymentEmailAllowed = channel === 'email'
           && !require('../messaging/validators/suppression').suppressionBlocksPaymentEmail(reason);
         if (deniedChannels.includes(channel) && !paymentEmailAllowed) deny(`suppression_${reason}`);

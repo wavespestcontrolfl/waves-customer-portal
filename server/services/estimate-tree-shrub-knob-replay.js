@@ -863,19 +863,21 @@ function storedPestFootprintForRevision(storedEstimateData, storedInputs, resolv
   return Number.isFinite(rowFp) && rowFp > 0 ? rowFp : null;
 }
 
+const APPS_TO_PEST_FREQ = Object.freeze({ 12: 'monthly', 6: 'bimonthly', 4: 'quarterly' });
+
 function storedPestFrequencyForRevision(storedInputs, storedEstimateData, storedPest) {
-  const raw = storedInputs.services?.pest?.frequency
-    || storedEstimateData?.engineRequest?.options?.pestTier
-    || storedEstimateData?.engineRequest?.options?.pestFrequency
-    || storedPest?.frequency
-    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control')?.frequency
-    || storedPest?.label;
-  if (raw) return raw;
-  const apps = Number(storedPest?.apps);
-  if (apps === 12) return 'monthly';
-  if (apps === 6) return 'bimonthly';
-  if (apps === 4) return 'quarterly';
-  return null;
+  const opts = storedEstimateData?.engineRequest?.options || {};
+  const rawLine = storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control');
+  const candidates = [
+    storedInputs.services?.pest?.frequency,
+    opts.pestTier,
+    opts.pestFrequency,
+    storedPest?.frequency,
+    rawLine?.frequency,
+    storedPest?.label,
+  ];
+  const direct = candidates.find(Boolean);
+  return direct || APPS_TO_PEST_FREQ[Number(storedPest?.apps)] || null;
 }
 
 function pestLineUnchanged(pestInput, storedInputs, storedEstimateData, normalizePestFrequency) {
@@ -914,8 +916,11 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
   const pestUnchanged = pestLineUnchanged(firstDefinedProp(services, ['pest']), storedInputs, storedEstimateData, normalizePestFrequency);
   const oneTimeUnchanged = oneTimePestLineUnchanged(firstDefinedProp(services, ['oneTimePest', 'one_time_pest']), storedInputs, storedEstimateData);
   const priorLarge = replay.pestLargeHomeBracketsSignal(storedEstimateData);
-  if ((pestUnchanged || oneTimeUnchanged) && typeof priorLarge === 'boolean' && typeof v1Input.pestLargeHomeBracketsReplay !== 'boolean') {
-    v1Input.pestLargeHomeBracketsReplay = priorLarge;
+  if (pestUnchanged && typeof priorLarge === 'boolean' && typeof v1Input.pestPlanLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.pestPlanLargeHomeBracketsReplay = priorLarge;
+  }
+  if (oneTimeUnchanged && typeof priorLarge === 'boolean' && typeof v1Input.oneTimePestLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.oneTimePestLargeHomeBracketsReplay = priorLarge;
   }
   const priorPerk = replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData);
   if (oneTimeUnchanged && typeof priorPerk === 'boolean' && typeof v1Input.oneTimePestMemberPerkUnclampedReplay !== 'boolean') {

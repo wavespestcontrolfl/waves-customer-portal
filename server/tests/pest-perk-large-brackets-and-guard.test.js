@@ -415,6 +415,24 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     });
     expect(findLine(v2FreqChanged.engineResult, 'pest_control').perApp).toBe(102.96);
 
+    // Mixed quote (recurring + one-time pest): changing recurring quarterly -> monthly while keeping one-time unchanged
+    // reprices recurring on live raised brackets ($102.96) while preserving unchanged one-time pest ($222).
+    const mixedFreqChanged = {
+      engineInputs: baseInput(4000, { pest: { frequency: 'monthly' }, oneTimePest: {} }, { recurringCustomer: true }),
+      result: {},
+    };
+    await resolveServerAuthoritativePricing({
+      estimateData: mixedFreqChanged,
+      clientPreview: { annualTotal: 1235.52, oneTimeTotal: 222 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      recurringCustomer: true,
+      storedEstimateData,
+      storedEstimateRow,
+    });
+    expect(findLine(mixedFreqChanged.engineResult, 'pest_control').perApp).toBe(102.96);
+    expect(findLine(mixedFreqChanged.engineResult, 'one_time_pest').price).toBe(222);
+
     // 2. CLIENT_FALLBACK refuses unverified browser-priced pest rows while gates are ON (stale $122 / 4,000 sf)
     const noInputsFallback = async () => ({ recomputed: false, reason: 'NO_INPUTS' });
     const staleBrowserPayload = {
