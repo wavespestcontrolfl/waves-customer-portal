@@ -337,6 +337,7 @@ function handleDarkInspectorRequest(req, res) {
     res.status(404).json({ error: 'Report not found' });
     return true;
   }
+  if (isCapaWrite && !/^\/[a-f0-9]{32}\/capa\/?$/i.test(path)) { res.setHeader('Cache-Control', 'no-store'); res.status(404).json({ error: 'Report not found' }); return true; }
   return false;
 }
 
