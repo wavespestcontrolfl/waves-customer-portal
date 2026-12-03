@@ -154,6 +154,15 @@ describe('ci-scope-check', () => {
     expect(out.client).toBe('full');
   });
 
+  test('unresolved DB test client paths fail open on client edits', () => {
+    expect(classifyScope({
+      files: ['client/src/pages/admin/QuotesPage.jsx'],
+      runtimeDeps,
+      ...serverRefs,
+      dbClientUnresolved: true,
+    }).server_db).toBe(true);
+  });
+
   test('scripts/mobile edits keep server_unit active for mobile-bootstrap-pinning tests', () => {
     expect(classifyScope({
       files: ['scripts/mobile/bootstrap.sh'],

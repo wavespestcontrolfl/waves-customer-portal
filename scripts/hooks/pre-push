@@ -463,7 +463,8 @@ SPLIT_WARN_FILES="${SPLIT_WARN_FILES:-25}"
 SPLIT_WARN_BYTES="${SPLIT_WARN_BYTES:-120000}"
 SPLIT_WARN_LINES="${SPLIT_WARN_LINES:-400}"
 SPLIT_BLOCK_LINES="${SPLIT_BLOCK_LINES:-600}"
-if git rev-parse --verify "$BASE" >/dev/null 2>&1; then
+SPLIT_CAP_BASE="${SPLIT_CAP_BASE:-$GUARD_BASE}"
+if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
   SP_SEEN=" "
   for i in "${!GUARD_SHAS[@]}"; do
     sp_sha="${GUARD_SHAS[$i]}"
@@ -477,11 +478,11 @@ if git rev-parse --verify "$BASE" >/dev/null 2>&1; then
     case "$SP_SEEN" in *" $sp_key "*) continue ;; esac
     SP_SEEN="$SP_SEEN$sp_key "
     git cat-file -e "$sp_sha" 2>/dev/null || continue
-    sp_changed="$(git diff --name-only "$BASE...$sp_sha" 2>/dev/null || true)"
+    sp_changed="$(git diff --name-only "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null || true)"
     [ -n "$sp_changed" ] || continue
     sp_files="$(printf '%s\n' "$sp_changed" | wc -l | tr -d ' ')"
-    sp_bytes="$(git diff --no-color "$BASE...$sp_sha" 2>/dev/null | wc -c | tr -d ' ')"
-    sp_code_lines="$(git diff --numstat "$BASE...$sp_sha" 2>/dev/null | count_split_code_lines)"
+    sp_bytes="$(git diff --no-color "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | wc -c | tr -d ' ')"
+    sp_code_lines="$(git diff --numstat "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | count_split_code_lines)"
     evaluate_split_cap "$sp_code_lines" "$sp_is_main" "$SPLIT_BLOCK_LINES" "${SPLIT_ACCEPTED:-}"
     sp_rc=$?
     if [ "$sp_rc" -eq 1 ]; then

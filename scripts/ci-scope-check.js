@@ -22,11 +22,12 @@ const SAFE_SERVER_DB_RE = /^(client\/|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/m
 const SAFE_SERVER_UNIT_RE = /^(docs\/.*\.md$|\.claude\/.*\.md$|[^/]+\.md$|client\/src\/.*\.test\.[^/]+$)/;
 const SAFE_BROWSER_RE = /^(server\/tests\/|client\/src\/.*\.test\.[^/]+$|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
 
-const RESOLVE_EXTS = ['', '.js', '.cjs', '.mjs', '.json', '/index.js', '/index.cjs', '/index.mjs'];
+const RESOLVE_EXTS = ['', '.js', '.cjs', '.mjs', '.ts', '.tsx', '.json', '/index.js', '/index.cjs', '/index.mjs', '/index.ts', '/index.tsx'];
 const SERVER_REF_RE = /(?:\.\.\/)+server\/[A-Za-z0-9_./-]+/g;
 const RELATIVE_SPEC_RE = /(?:require\(\s*|from\s+|import\(\s*)['"](\.\.?\/[^'"]+)['"]/g;
 const DYNAMIC_REQUIRE_RE = /\brequire\(\s*(?!['"])/;
 const DB_ENV_GUARD_RE = /process\.env\.[A-Z0-9_]*DATABASE_URL/;
+const CLIENT_JOIN_RE = /['"]client['"]\s*,\s*['"]src['"]([^)]*)\)/g;
 
 function toPosix(p) {
   return String(p || '').replace(/\\/g, '/');
@@ -59,7 +60,7 @@ function extractDirectServerRefs(repoRoot, sourceFiles) {
   const resolved = new Set();
   let unresolved = false;
   for (const fileAbs of sourceFiles) {
-    if (!/\.(?:[cm]?jsx?|json)$/.test(fileAbs)) continue;
+    if (!/\.(?:[cm]?[jt]sx?|json)$/.test(fileAbs)) continue;
     let text;
     try { text = fs.readFileSync(fileAbs, 'utf8'); } catch { unresolved = true; continue; }
     const matches = text.match(SERVER_REF_RE) || [];
@@ -81,7 +82,7 @@ function expandClosure(repoRoot, seeds) {
     const rel = queue.pop();
     if (visited.has(rel)) continue;
     visited.add(rel);
-    if (!/\.[cm]?js$/.test(rel)) continue;
+    if (!/\.[cm]?[jt]sx?$/.test(rel)) continue;
     let text;
     try { text = fs.readFileSync(path.join(repoRoot, rel), 'utf8'); } catch { unresolved = true; continue; }
     if (DYNAMIC_REQUIRE_RE.test(text)) unresolved = true;
@@ -107,25 +108,53 @@ function collectRuntimeClientServerDeps(repoRoot) {
   return { files: closure.files, unresolved: direct.unresolved || closure.unresolved, nonJson };
 }
 
+function extractClientJoinRefs(repoRoot, text) {
+  const hits = [];
+  let unresolved = false;
+  let matched = false;
+  for (const m of text.matchAll(CLIENT_JOIN_RE)) {
+    matched = true;
+    const parts = (m[1] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0 || parts.some((p) => !/^['"][A-Za-z0-9_.-]+['"]$/.test(p))) {
+      unresolved = true;
+      continue;
+    }
+    const hit = resolveRepoFile(repoRoot, `client/src/${parts.map((p) => p.slice(1, -1)).join('/')}`);
+    if (hit) hits.push(hit);
+    else unresolved = true;
+  }
+  return { hits, unresolved: unresolved || !matched };
+}
+
 function collectServerClientRefs(repoRoot) {
   const dbTestClientRefs = new Set();
   const unitTestClientTestRefs = new Set();
-  const testFiles = walkFiles(path.join(repoRoot, 'server', 'tests'));
-  const clientRefRe = /client\/src\/[A-Za-z0-9_./-]+/g;
-  for (const fileAbs of testFiles) {
-    if (!/\.[cm]?js$/.test(fileAbs)) continue;
+  let dbClientUnresolved = false;
+  const recordHit = (isDb, hit) => {
+    if (isDb) dbTestClientRefs.add(hit);
+    if (CLIENT_TEST_RE.test(hit)) unitTestClientTestRefs.add(hit);
+  };
+  for (const fileAbs of walkFiles(path.join(repoRoot, 'server', 'tests'))) {
+    if (!/\.[cm]?[jt]s$/.test(fileAbs)) continue;
     let text;
-    try { text = fs.readFileSync(fileAbs, 'utf8'); } catch { continue; }
-    if (!text.includes('client/src/')) continue;
+    try { text = fs.readFileSync(fileAbs, 'utf8'); } catch { dbClientUnresolved = true; continue; }
     const isDb = DB_ENV_GUARD_RE.test(text);
-    for (const raw of text.match(clientRefRe) || []) {
-      const normalized = raw.replace(/[.,;:'")\]}]+$/, '');
-      const hit = resolveRepoFile(repoRoot, normalized) || normalized;
-      if (isDb) dbTestClientRefs.add(hit);
-      if (CLIENT_TEST_RE.test(hit)) unitTestClientTestRefs.add(hit);
+    if (text.includes('client/src/')) {
+      for (const raw of text.match(/client\/src\/[A-Za-z0-9_./-]+/g) || []) {
+        const normalized = raw.replace(/[.,;:'")\]}]+$/, '');
+        const hit = resolveRepoFile(repoRoot, normalized);
+        if (hit) recordHit(isDb, hit);
+        else if (isDb) dbClientUnresolved = true;
+        else recordHit(false, normalized);
+      }
+    }
+    if (/['"]client['"]\s*,\s*['"]src['"]/.test(text)) {
+      const joined = extractClientJoinRefs(repoRoot, text);
+      for (const hit of joined.hits) recordHit(isDb, hit);
+      if (isDb && joined.unresolved) dbClientUnresolved = true;
     }
   }
-  return { dbTestClientRefs, unitTestClientTestRefs };
+  return { dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved };
 }
 
 function classifyMobile(mobileFiles, runtimeDeps) {
@@ -152,12 +181,13 @@ function classifyClient(files, runtimeDeps) {
   return 'parity';
 }
 
-function classifyServerDb(files, dbTestClientRefs) {
+function classifyServerDb(files, dbTestClientRefs, dbClientUnresolved = false) {
   if (!files || files.length === 0) return true;
   if (files.some((f) => MANIFEST_RE.test(f))) return true;
   for (const f of files) {
     if (f === 'docs/public-route-contracts.md') return true;
     if (!SAFE_SERVER_DB_RE.test(f)) return true;
+    if (dbClientUnresolved && f.startsWith('client/')) return true;
     if (dbTestClientRefs.has(f)) return true;
   }
   return false;
@@ -180,14 +210,14 @@ function classifyBrowser(files) {
   return files.some((f) => !SAFE_BROWSER_RE.test(f));
 }
 
-function classifyScope({ files, mobileFiles = files, runtimeDeps, dbTestClientRefs = new Set(), unitTestClientTestRefs = new Set() }) {
+function classifyScope({ files, mobileFiles = files, runtimeDeps, dbTestClientRefs = new Set(), unitTestClientTestRefs = new Set(), dbClientUnresolved = false }) {
   const norm = (list) => (Array.isArray(list) ? list.map(toPosix).filter(Boolean) : []);
   const mainFiles = norm(files);
   const mobFiles = norm(mobileFiles);
   return {
     mobile: classifyMobile(mobFiles, runtimeDeps),
     client: classifyClient(mainFiles, runtimeDeps),
-    server_db: classifyServerDb(mainFiles, dbTestClientRefs),
+    server_db: classifyServerDb(mainFiles, dbTestClientRefs, dbClientUnresolved),
     server_unit: classifyServerUnit(mainFiles, unitTestClientTestRefs),
     browser: classifyBrowser(mainFiles),
   };
@@ -267,8 +297,8 @@ function main() {
     if (mobileBaseSha) mobileFiles = gitDiffFiles(repoRoot, `${mobileBaseSha}..${pushAfter}`);
   }
   const runtimeDeps = collectRuntimeClientServerDeps(repoRoot);
-  const { dbTestClientRefs, unitTestClientTestRefs } = collectServerClientRefs(repoRoot);
-  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs });
+  const { dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved } = collectServerClientRefs(repoRoot);
+  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved });
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(result).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   }
