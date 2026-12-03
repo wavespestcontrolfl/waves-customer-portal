@@ -10,8 +10,15 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockCreate = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockCreate } })));
-const mockLedger = jest.fn((provider, model, fn) => fn());
-jest.mock('../services/llm-dispatch-metrics', () => ({ ledgerCall: (...args) => mockLedger(...args) }));
+const mockRecordCall = jest.fn(() => 'call-1');
+const mockFailCall = jest.fn();
+jest.mock('../services/llm-dispatch-metrics', () => ({
+  recordCall: (...args) => mockRecordCall(...args),
+  failCall: (...args) => mockFailCall(...args),
+  recordDispatch: jest.fn(),
+  recordedPolicyLabel: jest.fn((p) => p?.name || null),
+  extractUsage: jest.fn(() => null),
+}));
 
 const db = require('../models/db');
 const MODELS = require('../config/models');
@@ -388,20 +395,47 @@ describe('daily cap', () => {
 });
 
 describe('the model call', () => {
-  test('goes through ledgerCall with the lane id and the registry model, and reads text past a thinking block', async () => {
+  const OLD_OPENAI = process.env.OPENAI_API_KEY;
+  beforeEach(() => { delete process.env.OPENAI_API_KEY; });
+  afterAll(() => { if (OLD_OPENAI === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = OLD_OPENAI; });
+
+  test('dispatches through alertClear with OpenAI primary when OPENAI_API_KEY is set, and falls back to Anthropic ALERT_CLEAR past thinking blocks', async () => {
+    const prevFetch = global.fetch;
+    process.env.OPENAI_API_KEY = 'test-openai-key';
     process.env.ANTHROPIC_API_KEY = 'test-key';
-    mockCreate.mockResolvedValue({
-      stop_reason: 'end_turn',
-      content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }],
-    });
-    const out = await agent.callModel('ALERT');
-    expect(out).toMatchObject({ outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
-    expect(mockLedger).toHaveBeenCalledWith('anthropic', MODELS.ALERT_CLEAR, expect.any(Function), { laneId: 'alert_clear_agent' });
-    expect(mockCreate.mock.calls[0][0]).toMatchObject({
-      model: MODELS.ALERT_CLEAR,
-      system: agent.SYSTEM_PROMPT,
-    });
-    expect(mockCreate.mock.calls[0][0].max_tokens).toBeGreaterThanOrEqual(1024);
+    try {
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_ac_1', model: MODELS.OPENAI_ALERT_CLEAR, status: 'completed', output_text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }),
+      });
+      const primaryOut = await agent.callModel('ALERT');
+      expect(primaryOut).toMatchObject({ outcome: 'still_owed', model: MODELS.OPENAI_ALERT_CLEAR });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockRecordCall).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'openai', requestedModel: MODELS.OPENAI_ALERT_CLEAR, laneId: 'alert_clear_agent', ok: true,
+      }));
+
+      // OpenAI miss → automatic fallback to Anthropic ALERT_CLEAR (reads past thinking block).
+      jest.clearAllMocks();
+      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 503 });
+      mockCreate.mockResolvedValueOnce({
+        stop_reason: 'end_turn',
+        content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: '{"outcome":"still_owed","why":"no reply yet","proof":null}' }],
+      });
+      const fallbackOut = await agent.callModel('ALERT');
+      expect(fallbackOut).toMatchObject({ outcome: 'still_owed', model: MODELS.ALERT_CLEAR });
+      expect(mockRecordCall).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'anthropic', requestedModel: MODELS.ALERT_CLEAR, laneId: 'alert_clear_agent', ok: true,
+      }));
+      expect(mockCreate.mock.calls[0][0]).toMatchObject({
+        model: MODELS.ALERT_CLEAR,
+        system: agent.SYSTEM_PROMPT,
+      });
+      expect(mockCreate.mock.calls[0][0].max_tokens).toBeGreaterThanOrEqual(1024);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      global.fetch = prevFetch;
+    }
   });
 
   test.each([
@@ -416,6 +450,7 @@ describe('the model call', () => {
   });
 
   test('no key: nothing is called and the sweep writes no row for it', async () => {
+    delete process.env.OPENAI_API_KEY;
     delete process.env.ANTHROPIC_API_KEY;
     const deps = makeDeps({ judge: agent.callModel });
     await agent.runAlertClearAgent({ now: NOW, deps });

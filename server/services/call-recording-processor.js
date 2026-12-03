@@ -16,7 +16,6 @@ const logger = require('./logger');
 const { heardAboutFromCallReferral } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
-const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const twilio = require('twilio');
 
 // Delegates to the shared robust title-caser (Mc/Mac/O'/particles/hyphens) so
@@ -112,7 +111,7 @@ const { normalizeExtractionV2 } = require('../utils/normalize-extraction-v2');
 const { scrubPansDetailed, scrubSegments } = require('../utils/pan-scrub');
 const { buildExtractionPrompt, buildExtractionPromptParts, buildPriorCallBlock, extractionPromptVersion, PROMPT_HASH } = require('./prompts/call-extraction-v1');
 const { appointmentConfirmedRules } = require('./prompts/appointment-confirmed-rules');
-const { dispatchWithFallback, anthropicText } = require('./llm/call');
+const { dispatchWithFallback } = require('./llm/call');
 const { writeLegacyShadowRouteDecision } = require('./call-route-decisions');
 const { stageCustomerFieldCandidates } = require('./call-field-candidates');
 const modelOutputSchema = require('../schemas/call-extraction.model-output.schema.json');
@@ -11165,26 +11164,9 @@ async function resolveLeadSynopsis(transcription, { currentCustomer = false, fac
   return generateLeadSynopsis(transcription, facts);
 }
 
-// ── Lead Synopsis via Claude (Sales Strategist prompt) ──
+// ── Lead Synopsis (Sales Strategist prompt; OpenAI primary + Claude ROUTINE fallback) ──
 async function generateLeadSynopsis(transcription, facts = {}) {
-  if (!Anthropic || !process.env.ANTHROPIC_API_KEY) return null;
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
-  try {
-    // BOUNDED, like every other provider call this pass makes. On the SDK's
-    // defaults this one could hang on an open socket indefinitely, and a pass
-    // that hangs keeps its heartbeat beating — which is what made a wedged
-    // claim unreclaimable and drove several attempts at a reclaim ceiling
-    // that could steal live work. With every call bounded, a stuck pass
-    // FAILS, releases and stops beating, and the heartbeat rule alone is
-    // enough.
-    const response = await ledgerCall('anthropic', MODELS.ROUTINE, () => client.messages.create({
-      model: MODELS.ROUTINE,
-      ...anthropicEffortConfig(MODELS.ROUTINE, MODELS.ROUTINE_EFFORT),
-      max_tokens: anthropicMaxTokens(MODELS.ROUTINE, 1200),
-      messages: [{
-        role: 'user',
-        content: `Role:
+  const prompt = `Role:
 You are a Sales Strategist and Customer Experience Analyst for Waves Pest Control, a family-owned company serving Southwest Florida (Manatee, Sarasota, and Charlotte counties). You think like a local business owner — direct, practical, no corporate fluff.
 
 Analyze the following lead interaction (call transcription or SMS thread):
@@ -11220,22 +11202,28 @@ C. Office Follow-Up Action
 One specific, concrete step Virginia or the office should take within the next 2 hours to keep this lead warm. Not generic ("follow up") — specific.
 
 Formatting:
-Use markdown headers (##) for sections. Use bullet points. Keep the entire output under 400 words. Write like you're handing a cheat sheet to a technician sitting in the truck.`,
-      }],
-      // maxRetries: 0 — the SDK defaults to 2 and applies the timeout PER
-      // ATTEMPT, so a bounded call could still hold the claim for three
-      // intervals and trip the stall watchdog on a healthy pass (codex P2).
-      // The pipeline has its own retry lanes; a claim-holding pass does not
-      // need a second one inside it.
-    }, { timeout: PROVIDER_FETCH_TIMEOUTS_MS.extraction, maxRetries: 0 }), { laneId: 'lead_synopsis' });
+Use markdown headers (##) for sections. Use bullet points. Keep the entire output under 400 words. Write like you're handing a cheat sheet to a technician sitting in the truck.`;
 
-    // A refusal's text is the model's explanation, never a synopsis.
-    if (response?.stop_reason === 'refusal') {
-      logger.warn('[call-proc] Synopsis generation refused by the model');
+  try {
+    // Bounded via shared wall-clock budget split across both legs so a stuck
+    // pass cannot wedge its claim. Both legs run with maxRetries: 0.
+    const res = await dispatchWithFallback(
+      MODELS.TEXT_POLICIES.leadSynopsis,
+      {
+        laneId: 'lead_synopsis',
+        text: prompt,
+        jsonMode: false,
+        maxTokens: 1200,
+        timeoutMs: PROVIDER_FETCH_TIMEOUTS_MS.extraction,
+        cacheTtl: 'none',
+      },
+      { reserveFallbackBudget: true },
+    );
+    if (!res.ok) {
+      logger.warn(`[call-proc] Synopsis generation unavailable (${res.reason})`);
       return null;
     }
-    // First TEXT block — a thinking block leads the content on Opus 5.5.
-    return anthropicText(response).trim() || null;
+    return String(res.text || '').trim() || null;
   } catch (err) {
     logger.error(`[call-proc] Synopsis generation failed: ${err.message}`);
     return null;
@@ -27277,7 +27265,6 @@ const CallRecordingProcessor = {
     };
   },
 };
-const { ledgerCall } = require('./llm-dispatch-metrics');
 
 // Named production export for the first-touch resume lane (2026-07-30): the
 // held newsletter subscribe is re-driven from lead-first-touch-resume once

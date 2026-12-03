@@ -51,9 +51,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { dateOnlyString } = require('../utils/date-only');
-const { ledgerCall } = require('./llm-dispatch-metrics');
-const { anthropicText } = require('./llm/call');
-const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
+const { dispatchWithFallback } = require('./llm/call');
 const { scrubPans } = require('../utils/pan-scrub');
 const { redactSecrets, newState } = require('../utils/signed-link-redaction');
 const { redactAccessCodes } = require('./context-aggregator');
@@ -967,23 +965,36 @@ function parseJudgeReply(raw) {
 
 class NoKeyError extends Error {}
 
-const hasKey = () => !!(Anthropic && process.env.ANTHROPIC_API_KEY);
+const hasKey = () => Boolean(process.env.OPENAI_API_KEY || (Anthropic && process.env.ANTHROPIC_API_KEY));
 
-// One Sonnet call for one alert. Throws on any failure; the caller turns that into still_owed.
+// One cross-provider model call for one alert (OpenAI primary, Claude fallback).
+// Throws on any failure; the caller turns that into still_owed.
 async function callModel(input) {
   if (!hasKey()) throw new NoKeyError('no api key');
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 45 * 1000, maxRetries: 0 });
-  const response = await ledgerCall('anthropic', MODELS.ALERT_CLEAR, () => client.messages.create({
-    model: MODELS.ALERT_CLEAR,
-    ...anthropicEffortConfig(MODELS.ALERT_CLEAR),
-    max_tokens: anthropicMaxTokens(MODELS.ALERT_CLEAR, 1024),
-    system: SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: input }],
-  }), { laneId: 'alert_clear_agent' });
-  if (response?.stop_reason === 'refusal' || response?.stop_reason === 'max_tokens') throw new Error(`model stop ${response.stop_reason}`);
-  const reply = parseJudgeReply(anthropicText(response));
-  if (!reply) throw new Error('unusable reply');
-  return { ...reply, model: MODELS.ALERT_CLEAR };
+  let parsedReply = null;
+  const res = await dispatchWithFallback(
+    MODELS.TEXT_POLICIES.alertClear,
+    {
+      laneId: 'alert_clear_agent',
+      system: SYSTEM_PROMPT,
+      text: input,
+      jsonMode: false,
+      maxTokens: 1024,
+      timeoutMs: 45 * 1000,
+      cacheTtl: 'none',
+    },
+    {
+      reserveFallbackBudget: true,
+      validate: (result) => {
+        const reply = parseJudgeReply(result.text);
+        if (!reply) return 'unusable_reply';
+        parsedReply = reply;
+        return null;
+      },
+    },
+  );
+  if (!res.ok || !parsedReply) throw new Error(res.reason || 'unusable reply');
+  return { ...parsedReply, model: res.model };
 }
 
 // The proof the model named must be an event the model was shown, of THIS alert's timeline, later than the alert, that code marked
@@ -1100,12 +1111,13 @@ function makeBudget(aiToday, now) {
 // written (no key, no budget, or the reservation failed).
 async function aiVerdict(alert, timeline, fingerprint, { deps, budget, now }) {
   if (!timeline.complete || !deps.canCall() || !budget.take()) {
-    if (!deps.canCall() && !noKeyLogged) { noKeyLogged = true; logger.warn('[alert-clear-agent] no Anthropic key; model reads skipped'); }
+    if (!deps.canCall() && !noKeyLogged) { noKeyLogged = true; logger.warn('[alert-clear-agent] no AI key; model reads skipped'); }
     return null;
   }
+  const primaryModel = MODELS.TEXT_POLICIES.alertClear.primary.model;
   let reservation;
   try {
-    reservation = await deps.reserve(rowOf(alert, fingerprint, verdict('still_owed', 'ai', 'ai_reserved', 'model read started', { model: MODELS.ALERT_CLEAR })));
+    reservation = await deps.reserve(rowOf(alert, fingerprint, verdict('still_owed', 'ai', 'ai_reserved', 'model read started', { model: primaryModel })));
   } catch (err) {
     budget.refund();
     logger.warn(`[alert-clear-agent] budget not reserved, no model call: ${err?.code || err?.name || 'error'}`);
@@ -1122,7 +1134,7 @@ async function aiVerdict(alert, timeline, fingerprint, { deps, budget, now }) {
       return null;
     }
     logger.warn(`[alert-clear-agent] model failed: ${err?.status || err?.name || 'error'}`);
-    v = verdict('still_owed', 'ai', 'ai_error', 'the model could not decide', { model: MODELS.ALERT_CLEAR });
+    v = verdict('still_owed', 'ai', 'ai_error', 'the model could not decide', { model: primaryModel });
   }
   return { v: guardBareYes(guardSilentCall(v, alert, timeline, now), timeline), reservation };
 }

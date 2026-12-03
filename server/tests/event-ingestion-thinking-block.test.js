@@ -22,16 +22,15 @@ jest.mock('../services/logger', () => ({
   info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(),
 }));
 jest.mock('../models/db', () => jest.fn());
-// Keep the real ledgerCall (GATE_LLM_CALL_LEDGER is unset in tests, so it's
-// already a real no-DB no-op) but spy on ledgerCallRejected so the "answered
-// nothing usable" tests below can assert the ledger row gets flipped.
+// Keep the real ledger helpers, but spy on failCall so the "answered nothing
+// usable" tests below can assert dispatchWithFallback flips the ledger row.
 jest.mock('../services/llm-dispatch-metrics', () => {
   const actual = jest.requireActual('../services/llm-dispatch-metrics');
-  return { ...actual, ledgerCallRejected: jest.fn() };
+  return { ...actual, recordCall: jest.fn(() => 'call-row-1'), failCall: jest.fn() };
 });
 
 const { extractEventsWithClaude } = require('../services/event-ingestion');
-const { ledgerCallRejected } = require('../services/llm-dispatch-metrics');
+const { failCall, recordCall } = require('../services/llm-dispatch-metrics');
 
 const SOURCE = { id: 'src-1', name: 'Manatee Chamber — Upcoming Events', coverage_geo: ['bradenton'] };
 const OPTS = { mode: 'articles', maxEvents: 15 };
@@ -46,8 +45,15 @@ const EVENTS_JSON = JSON.stringify({
 
 describe('event extraction: thinking-block tolerance', () => {
   const OLD_KEY = process.env.ANTHROPIC_API_KEY;
-  beforeAll(() => { process.env.ANTHROPIC_API_KEY = 'test-key'; });
-  afterAll(() => { process.env.ANTHROPIC_API_KEY = OLD_KEY; });
+  const OLD_OPENAI = process.env.OPENAI_API_KEY;
+  beforeAll(() => {
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    delete process.env.OPENAI_API_KEY;
+  });
+  afterAll(() => {
+    if (OLD_KEY === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = OLD_KEY;
+    if (OLD_OPENAI === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = OLD_OPENAI;
+  });
   beforeEach(() => jest.clearAllMocks());
 
   test('extracts when the model leads with a thinking block (the 07-18 regression)', async () => {
@@ -86,7 +92,97 @@ describe('event extraction: thinking-block tolerance', () => {
     });
 
     await expect(extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS))
-      .rejects.toThrow('Claude did not return parseable JSON for event extraction');
+      .rejects.toThrow('LLM did not return parseable JSON for event extraction');
+    expect(failCall).toHaveBeenCalledWith('call-row-1', 'invalid_json', { validator: true });
+  });
+
+  test('uses OpenAI primary via eventsIngest when OPENAI_API_KEY is set, and falls back to Anthropic on failure', async () => {
+    const prevFetch = global.fetch;
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    const upcomingEventsJson = JSON.stringify({
+      events: [
+        { title: 'Business After Hours', startAt: new Date(Date.now() + 7 * 86400000).toISOString(), city: 'bradenton' },
+        { title: 'Chamber Breakfast', startAt: new Date(Date.now() + 14 * 86400000).toISOString(), city: 'bradenton' },
+      ],
+    });
+    try {
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_1', model: 'gpt-6.2-sol', status: 'completed', output_text: upcomingEventsJson }),
+      });
+      const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
+      expect(events).toHaveLength(2);
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(recordCall).toHaveBeenCalledWith(expect.objectContaining({ provider: 'openai', laneId: 'events', ok: true }));
+
+      // OpenAI returns invalid JSON → rejected in ledger, Anthropic fallback answers cleanly.
+      jest.clearAllMocks();
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_2', model: 'gpt-6.2-sol', status: 'completed', output_text: 'not json at all' }),
+      });
+      mockCreate.mockResolvedValueOnce({ content: [{ type: 'text', text: upcomingEventsJson }] });
+      const recovered = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
+      expect(recovered).toHaveLength(2);
+      expect(failCall).toHaveBeenCalledWith('call-row-1', 'invalid_json', { validator: true });
+      expect(mockCreate).toHaveBeenCalledTimes(1);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      global.fetch = prevFetch;
+    }
+  });
+
+  test('recovers complete events from token-limit stops (OpenAI incomplete & Anthropic max_tokens)', async () => {
+    const prevFetch = global.fetch;
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    const futureIso = new Date(Date.now() + 7 * 86400000).toISOString();
+    const truncated = `{"events":[{"title":"Sunset Concert","startAt":"${futureIso}","city":"bradenton"},{"title":"Cut Off`;
+    try {
+      // OpenAI hits max_output_tokens (status: incomplete); Anthropic errors -> partial events still recovered.
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          id: 'resp_inc',
+          model: 'gpt-6.2-sol',
+          status: 'incomplete',
+          incomplete_details: { reason: 'max_output_tokens' },
+          output_text: truncated,
+        }),
+      });
+      mockCreate.mockRejectedValueOnce(new Error('Anthropic 503'));
+      const fromOpenAI = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
+      expect(fromOpenAI).toEqual([{ title: 'Sunset Concert', startAt: futureIso, city: 'bradenton' }]);
+
+      // Anthropic hits max_tokens when OpenAI fails -> partial events still recovered.
+      jest.clearAllMocks();
+      global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 503 });
+      mockCreate.mockResolvedValueOnce({ stop_reason: 'max_tokens', content: [{ type: 'text', text: truncated }] });
+      const fromAnthropic = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
+      expect(fromAnthropic).toEqual([{ title: 'Sunset Concert', startAt: futureIso, city: 'bradenton' }]);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      global.fetch = prevFetch;
+    }
+  });
+
+  test('empty primary salvage does not discard usable fallback events', async () => {
+    const prevFetch = global.fetch;
+    process.env.OPENAI_API_KEY = 'test-openai-key';
+    const futureIso = new Date(Date.now() + 7 * 86400000).toISOString();
+    try {
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'resp_empty', model: 'gpt-6.2-sol', status: 'completed', output_text: '{"wrong_key":true}' }),
+      });
+      mockCreate.mockResolvedValueOnce({
+        content: [{ type: 'text', text: JSON.stringify({ events: [{ title: 'Sunset Market', startAt: futureIso, city: 'bradenton' }, {}] }) }],
+      });
+      const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
+      expect(events).toEqual([{ title: 'Sunset Market', startAt: futureIso, city: 'bradenton' }]);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+      global.fetch = prevFetch;
+    }
   });
 
   test('an empty-but-valid extraction is not an error', async () => {
@@ -95,7 +191,7 @@ describe('event extraction: thinking-block tolerance', () => {
     });
 
     await expect(extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS)).resolves.toEqual([]);
-    expect(ledgerCallRejected).not.toHaveBeenCalled();
+    expect(failCall).not.toHaveBeenCalled();
   });
 
   // Codex r8 on #4884: {"events":[{}]} used to pass as a successful ledger
@@ -109,7 +205,7 @@ describe('event extraction: thinking-block tolerance', () => {
       const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
       // Malformed members never reach the caller.
       expect(events).toEqual([]);
-      expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'schema_invalid');
+      expect(failCall).toHaveBeenCalledWith('call-row-1', 'schema_invalid', { validator: true });
     });
 
     test('junk members are dropped and fail the row; the usable entry is still returned', async () => {
@@ -119,7 +215,7 @@ describe('event extraction: thinking-block tolerance', () => {
 
       const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
       expect(events).toEqual([{ title: 'Sunset Market' }]);
-      expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'schema_invalid');
+      expect(failCall).toHaveBeenCalledWith('call-row-1', 'schema_invalid', { validator: true });
     });
 
     // A null member used to throw inside the usability check / mid-upsert
@@ -134,14 +230,14 @@ describe('event extraction: thinking-block tolerance', () => {
       mockCreate.mockResolvedValue({ content: [{ type: 'text', text: JSON.stringify({ events: [member, { title: 'Sunset Market' }] }) }] });
       const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
       expect(events).toEqual([{ title: 'Sunset Market' }]);
-      expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'schema_invalid');
+      expect(failCall).toHaveBeenCalledWith('call-row-1', 'schema_invalid', { validator: true });
     });
 
     test('a batch of only well-formed entries is not flagged', async () => {
       mockCreate.mockResolvedValue({ content: [{ type: 'text', text: '{"events":[{"title":"Sunset Market","venueName":null,"description":"Fresh produce."}]}' }] });
       const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', OPTS);
       expect(events).toHaveLength(1);
-      expect(ledgerCallRejected).not.toHaveBeenCalled();
+      expect(failCall).not.toHaveBeenCalled();
     });
 
     test('requireStart (news-RSS contract): a title-only entry with no date is unusable under that contract', async () => {
@@ -149,7 +245,7 @@ describe('event extraction: thinking-block tolerance', () => {
 
       const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', { ...OPTS, requireStart: true });
       expect(events).toHaveLength(1); // still returned — the caller's upsertExtractedEvents drops it
-      expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'schema_invalid');
+      expect(failCall).toHaveBeenCalledWith('call-row-1', 'schema_invalid', { validator: true });
     });
 
     test('requireStart: the SAME title-only entry is usable in page mode (no requireStart)', async () => {
@@ -157,7 +253,7 @@ describe('event extraction: thinking-block tolerance', () => {
 
       const events = await extractEventsWithClaude(SOURCE, '<item>…</item>', { mode: 'page', maxEvents: 15 });
       expect(events).toHaveLength(1);
-      expect(ledgerCallRejected).not.toHaveBeenCalled();
+      expect(failCall).not.toHaveBeenCalled();
     });
   });
 });

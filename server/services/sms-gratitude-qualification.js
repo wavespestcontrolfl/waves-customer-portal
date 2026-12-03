@@ -114,7 +114,7 @@ function sourceSha256() {
 
 async function readCurrent({ dbi, sourceDigest }) {
   const { fixtureSha256 } = loadGratitudeExam();
-  const verifierFallbackModel = MODELS.TEXT_POLICIES?.deepAnalysis?.fallback?.model;
+  const verifierFallbackModel = MODELS.TEXT_POLICIES?.smsVerifier?.fallback?.model;
   if (!drafter.PROMPT_VERSION || typeof drafter.VERIFY_ENABLED !== 'boolean'
       || !Number.isInteger(drafter.MAX_REVISIONS) || drafter.MAX_REVISIONS < 0
       || !verifier.VERIFIER_MODEL || !verifierFallbackModel) {

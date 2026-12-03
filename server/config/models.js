@@ -532,6 +532,15 @@ const EMBEDDING_DIMS = 1536; // must match knowledge_embeddings vector(1536)
 const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || OPENAI_FAST;
 const SMS_SONNET       = process.env.MODEL_SMS_SONNET       || DEFAULTS.SMS_SONNET;
 
+// Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.
+const OPENAI_EVENTS_INGEST    = process.env.MODEL_EVENTS_INGEST      || OPENAI_BALANCED;
+const OPENAI_EVENTS_EDITORIAL = process.env.MODEL_EVENTS_EDITORIAL   || OPENAI_BALANCED;
+const OPENAI_CSR_COACH        = process.env.MODEL_CSR_COACH          || OPENAI_BALANCED;
+const OPENAI_SMS_VERIFIER     = process.env.MODEL_SMS_VERIFIER       || OPENAI_BALANCED;
+const OPENAI_INTENT_COMPOSER  = process.env.MODEL_INTENT_COMPOSER    || OPENAI_BALANCED;
+const OPENAI_ALERT_CLEAR      = process.env.MODEL_OPENAI_ALERT_CLEAR || OPENAI_BALANCED;
+const OPENAI_LEAD_SYNOPSIS    = process.env.MODEL_LEAD_SYNOPSIS      || OPENAI_FAST;
+
 // Gemini image-GENERATION models (the "Nano Banana" line) — consumed by
 // content/image-generator.js MODEL_MAP for the social creative engine's scene
 // backgrounds. BEST is the newest image model; STABLE is the GA fallback the
@@ -580,6 +589,7 @@ const MODEL_CATALOG = {
   'claude-fable-5-1': { label: 'Claude Fable 5.1', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
   'claude-fable-5': { label: 'Claude Fable 5', provider: 'anthropic', caps: ['text', 'vision'], status: 'legacy', requires: 'deep' },
   'claude-haiku-4-5-20251001': { label: 'Claude Haiku 4.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
+  'gpt-6.2-sol': { label: 'GPT-6.2 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-6-astra': { label: 'GPT-6 Astra', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   // `voice` marks a model eligible for the gated voice-relay OpenAI adapter
   // (server/services/voice-agent/relay-openai-client.js) AND carries its
@@ -947,6 +957,14 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: CONTENT }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
+  // Path 1 overflow rebalance policies (owner 2026-12-01): OpenAI primary + Claude fallback.
+  eventsIngest: Object.freeze({ name: 'eventsIngest', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_EVENTS_INGEST }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: WORKHORSE }) }),
+  eventsEditorial: Object.freeze({ name: 'eventsEditorial', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_EVENTS_EDITORIAL }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: WORKHORSE }) }),
+  csrCoach: Object.freeze({ name: 'csrCoach', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_CSR_COACH }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }) }),
+  smsVerifier: Object.freeze({ name: 'smsVerifier', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_SMS_VERIFIER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, effort: 'medium', deep: true }) }),
+  intentComposer: Object.freeze({ name: 'intentComposer', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_INTENT_COMPOSER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, deep: true }) }),
+  alertClear: Object.freeze({ name: 'alertClear', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_ALERT_CLEAR }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ALERT_CLEAR }) }),
+  leadSynopsis: Object.freeze({ name: 'leadSynopsis', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LEAD_SYNOPSIS }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ROUTINE, ...(ROUTINE_EFFORT ? { effort: ROUTINE_EFFORT } : {}) }) }),
 });
 
 module.exports = {
@@ -1005,6 +1023,13 @@ module.exports = {
   TYPESAFE_JEV,
   CLOUDFLARE_CLEF,
   OPENAI_SMS_DRAFT,
+  OPENAI_EVENTS_INGEST,
+  OPENAI_EVENTS_EDITORIAL,
+  OPENAI_CSR_COACH,
+  OPENAI_SMS_VERIFIER,
+  OPENAI_INTENT_COMPOSER,
+  OPENAI_ALERT_CLEAR,
+  OPENAI_LEAD_SYNOPSIS,
   OPENAI_EMBEDDING,
   EMBEDDING_DIMS,
   SMS_SONNET,

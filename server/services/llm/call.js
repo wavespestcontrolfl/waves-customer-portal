@@ -281,7 +281,9 @@ function recordLedgerCall(base, outcome) {
 // (Codex r13 on #3846): the adapter's ok row flips to the rejection code.
 function rejectLedgerCall(result, reason, validator) {
   try {
-    metrics.failCall(ledgerIdOf.get(result), reason, { validator });
+    const callId = ledgerIdOf.get(result);
+    if (callId !== undefined) metrics.failCall(callId, reason, { validator });
+    else if (result?.response && typeof metrics.ledgerCallRejected === 'function') metrics.ledgerCallRejected(result.response, reason);
   } catch (err) {
     logger.debug(`[llm] call ledger rejection skipped: ${err.message}`);
   }
@@ -324,10 +326,13 @@ function usageOf(provider, data) {
 // failure so a chain's caller can account for every leg, not only the
 // winner. A usage the provider reported no counts for is not billed.
 const billedUsage = (usage) => (usage && (Number.isFinite(usage.input_tokens) || Number.isFinite(usage.output_tokens)) ? usage : null);
-function failedLeg(base, served, code) {
+const incompleteTextOf = new WeakMap();
+function failedLeg(base, served, code, partialText) {
   recordLedgerCall(base, { ...served, ok: false, errorCode: code });
   const usage = billedUsage(served.usage);
-  return { ok: false, reason: code, ...(usage ? { usage } : {}) };
+  const res = { ok: false, reason: code, ...(usage ? { usage } : {}) };
+  if (partialText) incompleteTextOf.set(res, partialText);
+  return res;
 }
 
 // The tail every adapter shares once the provider's own verdict is in: a
@@ -445,7 +450,7 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
     const out = extractOpenAIText(data);
     const served = { servedModel: data.model, providerRef: data.id, usage: usageOf('openai', data), latencyMs: elapsedMs(t0) };
     const verdict = openAIVerdict(data, out);
-    if (verdict) return failedLeg(base, served, verdict.code);
+    if (verdict) return failedLeg(base, served, verdict.code, verdict.code === 'openai_incomplete' ? out : null);
     return settleLeg(base, served, out, jsonMode, { model, usage: served.usage });
   } catch (err) {
     // fetch / body-read failures carry no HTTP status; only the adapter's own
@@ -835,7 +840,7 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
     const out = anthropicText(resp);
     const served = { servedModel: resp.model, providerRef: resp.id, usage: usageOf('anthropic', resp), latencyMs: elapsedMs(t0) };
     const code = anthropicVerdict(resp, req.max_tokens);
-    if (code) return failedLeg(base, served, code);
+    if (code) return failedLeg(base, served, code, code === 'anthropic_incomplete' ? out : null);
     return settleLeg(base, served, out, jsonMode, { model, usage: served.usage, response: resp });
   } catch (err) {
     const reason = providerErrorReason('anthropic', err);
@@ -845,6 +850,53 @@ async function callAnthropic({ model, system, text, images = [], documents = [],
     log(`[llm] callAnthropic failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
+}
+
+function settleDeepResponse(resp, { model, maxTokens, jsonMode }) {
+  const out = anthropicText(resp);
+  const usage = billedUsage(usageOf('anthropic', resp));
+  const usageField = usage ? { usage } : {};
+  const code = anthropicVerdict(resp, maxTokens);
+  if (code) {
+    const fail = { ok: false, reason: code, ...usageField };
+    if (code === 'anthropic_incomplete' && out) incompleteTextOf.set(fail, out);
+    return fail;
+  }
+  const json = jsonMode ? parseLooseJson(out) : null;
+  const emptyCode = jsonMode ? (!json && 'empty_json') : (!String(out || '').trim() && 'empty_text');
+  if (emptyCode) {
+    if (typeof metrics.ledgerCallRejected === 'function') metrics.ledgerCallRejected(resp, emptyCode);
+    return { ok: false, reason: emptyCode, ...usageField };
+  }
+  const served = typeof resp.model === 'string' && resp.model.trim() ? { servedModel: resp.model } : {};
+  return { ok: true, json, text: out, model, usage, response: resp, ...served };
+}
+
+async function callDeepAnthropic({ model, system, text, jsonMode = false, maxTokens = 4096, timeoutMs, signal, anthropicClient, laneId, promptVersion, policyLabel, effort, cacheTtl } = {}) {
+  if (!anthropicClient && (!Anthropic || !process.env.ANTHROPIC_API_KEY)) return { ok: false, reason: 'no_key' };
+  try {
+    const client = anthropicClient || new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: DEFAULT_TIMEOUT_MS });
+    const resp = (await require('./deep').createDeepMessage(
+      client,
+      { laneId, effort, cacheTtl, model, max_tokens: maxTokens, ...(system ? { system } : {}), messages: [{ role: 'user', content: text }] },
+      { noFallback: true, timeoutMs, signal, policyLabel, promptVersion },
+    )) || {};
+    return settleDeepResponse(resp, { model, maxTokens, jsonMode });
+  } catch (err) {
+    const reason = providerErrorReason('anthropic', err);
+    logger[reason === 'anthropic_429' || reason === 'anthropic_529' ? 'warn' : 'error'](`[llm] callDeepAnthropic failed (${reason}): ${err.message}`);
+    return { ok: false, reason };
+  }
+}
+
+function dispatchAnthropicRoute(route, args) {
+  return route.deep ? callDeepAnthropic({ ...args, effort: route.effort }) : callAnthropic({ ...args, effort: route.effort });
+}
+
+function notifyIncomplete(onIncomplete, result, route) {
+  const partial = incompleteTextOf.get(result);
+  if (!partial || typeof onIncomplete !== 'function') return;
+  try { onIncomplete(partial, route, result.reason); } catch { /* recovery hook */ }
 }
 
 /**
@@ -881,7 +933,7 @@ async function dispatch(route, payload = {}) {
     // spread into `args` above (a route with no `effort` behaves exactly as
     // before: `effort: undefined` resolves through anthropicEffortFor
     // exactly like omitting it).
-    case PROVIDER.ANTHROPIC: return callAnthropic({ ...args, effort: route.effort });
+    case PROVIDER.ANTHROPIC: return dispatchAnthropicRoute(route, args);
     // Typed decisions answer `questions`, never free text: a payload without
     // them is a caller bug, refused before any network call. Single-leg only —
     // no TEXT_POLICIES entry may carry this provider.
@@ -1036,7 +1088,7 @@ async function executeFallbackLeg(route, routePayload, legMs, { hardDeadline, ba
   return result;
 }
 
-async function runFallbackChain(policy, payload, { validate, reserveFallbackBudget = false, maxAttemptMs, hardDeadline = false } = {}) {
+async function runFallbackChain(policy, payload, { validate, onIncomplete, reserveFallbackBudget = false, maxAttemptMs, hardDeadline = false } = {}) {
   // The Mac job's fact-check lanes ride the Max plan, which answers Anthropic only: a fallback to
   // another provider would bill a paid API, so those lanes keep the Anthropic route (max-plan-lanes.js).
   const anthropicOnly = anthropicOnlyLane(payload?.laneId);
@@ -1089,6 +1141,7 @@ async function runFallbackChain(policy, payload, { validate, reserveFallbackBudg
       });
 
       if (!result.ok) {
+        notifyIncomplete(onIncomplete, result, route);
         failures.push(legFailure(route, result.reason || 'error', result));
         continue;
       }
