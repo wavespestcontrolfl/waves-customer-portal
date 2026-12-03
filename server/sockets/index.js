@@ -201,6 +201,10 @@ function attachSockets(httpServer) {
       } else {
         socket.join('dispatch:admins');
       }
+      // Strictly admin-only room (never technicians, even when GATE_TECH_LOGIN_PRIVACY is off).
+      if (socket.userType === 'admin') {
+        socket.join('admins:only');
+      }
       startStaffSocketRevalidation(socket);
       // Live words under the staff mic (GATE_DICTATION_LIVE_WORDS): staff sockets only, gate checked per session.
       require('../services/dictation-live').registerDictationLive(socket);
