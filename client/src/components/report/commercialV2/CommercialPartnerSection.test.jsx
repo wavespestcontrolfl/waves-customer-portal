@@ -265,4 +265,227 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
     expect(screen.getByText(/Activity \(capture\) logged at this station during this visit\./)).toBeInTheDocument();
     expect(screen.queryByText(/bait checked and refreshed/i)).not.toBeInTheDocument();
   });
+
+  it('lets signed-in commercial managers mark open CAPA items fixed, syncs header readiness without inflating cleared count, and supports undo', async () => {
+    localStorage.setItem('waves_token', 'mgr-jwt-123');
+    const interactiveCommercial = {
+      ...SAMPLE_COMMERCIAL,
+      mode: 'interactive_capa',
+      interactiveCapable: true,
+      capa: {
+        readOnly: false,
+        canManage: true,
+        viewerDefaults: { managerName: 'Maria Lopez', managerRole: 'General Manager' },
+        summary: {
+          total: 2,
+          cleared: 1,
+          managerMarkedFixed: 0,
+          open: 1,
+          scorePct: 50,
+          statusLabel: '1 open item for facility follow-up',
+        },
+        items: [
+          { ...SAMPLE_COMMERCIAL.capa.items[0], readOnly: true },
+          { ...SAMPLE_COMMERCIAL.capa.items[1], readOnly: false },
+        ],
+      },
+    };
+
+    const markedCapaResponse = {
+      ...interactiveCommercial.capa,
+      summary: {
+        total: 2,
+        cleared: 1,
+        managerMarkedFixed: 1,
+        open: 0,
+        scorePct: 50,
+        statusLabel: '1 item marked fixed — pending Waves verification',
+      },
+      items: [
+        interactiveCommercial.capa.items[0],
+        {
+          ...interactiveCommercial.capa.items[1],
+          status: 'manager_marked_fixed',
+          statusLabel: 'Marked Fixed — Pending Waves Verification',
+          managerName: 'Maria Lopez',
+          managerRole: 'General Manager',
+          managerMarkedAt: '2026-12-03T15:00:00Z',
+        },
+      ],
+    };
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ capa: markedCapaResponse }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ capa: interactiveCommercial.capa }) });
+
+    render(
+      <CommercialPartnerSection
+        commercialPartner={interactiveCommercial}
+        token="0123456789abcdef0123456789abcdef"
+        live
+      />,
+    );
+
+    // Only open item has Mark Fixed; verified_cleared item stays locked
+    const markButtons = screen.getAllByRole('button', { name: /Mark Fixed/i });
+    expect(markButtons).toHaveLength(1);
+
+    fireEvent.click(markButtons[0]);
+    const nameInput = screen.getByLabelText('Your name');
+    const roleInput = screen.getByLabelText('Your role');
+    expect(nameInput).toHaveValue('Maria Lopez');
+    expect(roleInput).toHaveValue('General Manager');
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Fixed/i }));
+    await waitFor(() => expect(screen.getByText(/Marked fixed by Maria Lopez \(General Manager\)/)).toBeInTheDocument());
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      '/api/reports/0123456789abcdef0123456789abcdef/capa',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ Authorization: 'Bearer mgr-jwt-123' }),
+        body: JSON.stringify({
+          itemId: 'c2',
+          action: 'mark_fixed',
+          managerName: 'Maria Lopez',
+          managerRole: 'General Manager',
+        }),
+      }),
+    );
+
+    // Header reflects pending verification and ring stays 1/2 (never inflated)
+    expect(screen.getByText('Pending Waves Verification')).toBeInTheDocument();
+    expect(screen.getByText('1 item marked fixed — pending Waves verification')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Audit readiness: 1/2' })).toBeInTheDocument();
+
+    // Undo reverts back to open and restores Follow-Up Items Noted
+    fireEvent.click(screen.getByRole('button', { name: /Undo/i }));
+    await waitFor(() => expect(screen.getByText('Follow-Up Items Noted')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /Mark Fixed/i })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      '/api/reports/0123456789abcdef0123456789abcdef/capa',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ itemId: 'c2', action: 'undo', expectedMarkedAt: '2026-12-03T15:00:00Z' }),
+      }),
+    );
+    localStorage.removeItem('waves_token');
+  });
+
+  it('shows manager attribution read-only on inspector view with zero Mark Fixed or Undo buttons and displays server errors safely', async () => {
+    const markedPayload = {
+      ...SAMPLE_COMMERCIAL,
+      capa: {
+        readOnly: false,
+        canManage: true,
+        viewerDefaults: { managerName: 'Maria Lopez', managerRole: 'General Manager' },
+        summary: { total: 2, cleared: 1, managerMarkedFixed: 1, open: 0, scorePct: 50, statusLabel: '1 item marked fixed — pending Waves verification' },
+        items: [
+          SAMPLE_COMMERCIAL.capa.items[0],
+          {
+            ...SAMPLE_COMMERCIAL.capa.items[1],
+            status: 'manager_marked_fixed',
+            statusLabel: 'Marked Fixed — Pending Waves Verification',
+            managerName: 'Maria Lopez',
+            managerRole: 'General Manager',
+            // Dec 4 02:30 UTC is Dec 3 9:30 PM EST — verifies America/New_York formatting
+            managerMarkedAt: '2026-12-04T02:30:00Z',
+            readOnly: false,
+          },
+        ],
+      },
+    };
+    render(<CommercialPartnerSection commercialPartner={markedPayload} token="0123456789abcdef0123456789abcdef" inspectorMode live />);
+    expect(screen.getByText(/Marked fixed by Maria Lopez \(General Manager\) · Dec 3, 2026/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Mark Fixed/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Undo/i })).not.toBeInTheDocument();
+
+    cleanup();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'Already verified clear by Waves.' }),
+    });
+    render(
+      <CommercialPartnerSection
+        commercialPartner={{
+          ...SAMPLE_COMMERCIAL,
+          capa: {
+            ...SAMPLE_COMMERCIAL.capa,
+            readOnly: false,
+            canManage: true,
+            viewerDefaults: { managerName: 'Maria Lopez', managerRole: 'GM' },
+            items: [{ ...SAMPLE_COMMERCIAL.capa.items[1], readOnly: false }],
+          },
+        }}
+        token="0123456789abcdef0123456789abcdef"
+        live
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Mark Fixed/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Fixed/i }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Already verified clear by Waves.'));
+  });
+
+  it('joins an in-flight customer token refresh without re-adopting credentials on TOKEN_EXPIRED retry', async () => {
+    const { default: api } = await import('../../../utils/api');
+    localStorage.setItem('waves_token', 'expired-tok');
+    localStorage.setItem('waves_refresh_token', 'ref-tok');
+    api.token = 'expired-tok';
+    api.refreshToken = 'ref-tok';
+    api.refreshPromise = Promise.resolve('refreshed');
+    const adoptSpy = vi.spyOn(api, 'adoptTokens');
+    const refreshSpy = vi.spyOn(api, 'attemptRefresh').mockImplementation(async () => {
+      api.token = 'fresh-tok';
+      return 'refreshed';
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: 'Token expired', code: 'TOKEN_EXPIRED' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          capa: {
+            ...SAMPLE_COMMERCIAL.capa,
+            readOnly: false,
+            canManage: true,
+            items: [{ ...SAMPLE_COMMERCIAL.capa.items[1], status: 'manager_marked_fixed', managerName: 'Maria Lopez', managerRole: 'GM', managerMarkedAt: '2026-12-03T15:00:00Z', readOnly: false }],
+          },
+        }),
+      });
+    try {
+      render(
+        <CommercialPartnerSection
+          commercialPartner={{
+            ...SAMPLE_COMMERCIAL,
+            capa: {
+              ...SAMPLE_COMMERCIAL.capa,
+              readOnly: false,
+              canManage: true,
+              viewerDefaults: { managerName: 'Maria Lopez', managerRole: 'GM' },
+              items: [{ ...SAMPLE_COMMERCIAL.capa.items[1], readOnly: false }],
+            },
+          }}
+          token="0123456789abcdef0123456789abcdef"
+          live
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /Mark Fixed/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Fixed/i }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(adoptSpy).not.toHaveBeenCalled();
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        '/api/reports/0123456789abcdef0123456789abcdef/capa',
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer fresh-tok' }) }),
+      );
+    } finally {
+      api.refreshPromise = null;
+      localStorage.removeItem('waves_token');
+      localStorage.removeItem('waves_refresh_token');
+    }
+  });
 });

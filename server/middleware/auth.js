@@ -928,12 +928,40 @@ async function resolveBearerCustomer(req) {
   }
 }
 
+// Optional-auth resolver for active account holders only; flags live contact sessions (`contactOnly: true`) so CAPA writes answer 403 ACCOUNT_HOLDER_ONLY (owner 2026-10-20).
+async function resolveBearerAccountHolder(req, dbConn, throwOnTransient) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  let decoded;
+  try { decoded = jwt.verify(authHeader.split(' ')[1], config.jwt.secret); } catch (err) {
+    if (err.name === 'TokenExpiredError') req.bearerTokenExpired = true;
+    return null;
+  }
+  if (decoded.type === 'refresh' || !decoded.customerId) return null;
+  try {
+    const customer = await dbConn('customers').where({ id: decoded.customerId, active: true }).whereNull('deleted_at').first();
+    if (!customer || (decoded.accountId && String(decoded.accountId) !== String(customer.account_id || customer.id))) return null;
+    if (!decoded.contactKey) return { customer, contactOnly: false };
+    if (!contactSessionFor(customer, decoded.contactKey)) return null;
+    const rev = await contactFamilyRevocation(decoded.sessionId);
+    if (rev) {
+      if (throwOnTransient && rev.status === 503) { const e = new Error('Unavailable'); e.status = 503; e.code = rev.body.code; throw e; }
+      return null;
+    }
+    return { customer: null, contactOnly: true };
+  } catch (err) {
+    if (throwOnTransient) throw err;
+    return null;
+  }
+}
+
 module.exports = {
   authenticate,
   authenticateAllowInactive,
   isCancelledCustomerRow,
   sessionCustomerAdmitted,
   resolveBearerCustomer,
+  resolveBearerAccountHolder,
   createRefreshSession,
   createContactRefreshSession,
   generateToken,
