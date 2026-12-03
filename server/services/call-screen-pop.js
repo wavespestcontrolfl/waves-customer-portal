@@ -59,6 +59,8 @@ function callStateOf(call, nowMs) {
 
 function hangupTimestampMs(call) {
   const meta = parseMeta(call.metadata);
+  const endedMs = Date.parse(meta.ended_at || '');
+  if (Number.isFinite(endedMs)) return endedMs;
   const stoppedMs = Date.parse(meta.live_transcription?.stopped_at || '');
   if (Number.isFinite(stoppedMs)) return stoppedMs;
   const createdMs = Date.parse(call.created_at || '');
@@ -165,19 +167,21 @@ function pickFiveBestSlots(rawSlots) {
   const valid = (Array.isArray(rawSlots) ? rawSlots : []).filter((s) => s && s.date && s.start_time);
   if (!valid.length) return [];
   // Best 1 slot per date+tech, sorted by lowest detour, pinning soonest open slot in top 5.
-  const bestByDay = new Map();
+  const bestByKey = new Map();
   for (const s of valid) {
-    const prev = bestByDay.get(s.date);
+    const key = `${s.date}:${s.technician?.id || 'any'}`;
+    const prev = bestByKey.get(key);
     const curDetour = Number.isFinite(s.detour_minutes) ? s.detour_minutes : Infinity;
     const prevDetour = prev && Number.isFinite(prev.detour_minutes) ? prev.detour_minutes : Infinity;
-    if (!prev || curDetour < prevDetour) bestByDay.set(s.date, s);
+    if (!prev || curDetour < prevDetour) bestByKey.set(key, s);
   }
-  const byDrive = [...bestByDay.values()].sort(
+  const candidates = [...bestByKey.values()];
+  const byDrive = [...candidates].sort(
     (a, b) => (a.detour_minutes ?? Infinity) - (b.detour_minutes ?? Infinity) || a.date.localeCompare(b.date),
   );
-  const soonest = [...bestByDay.values()].sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time))[0];
+  const soonest = [...candidates].sort((a, b) => a.date.localeCompare(b.date) || a.start_time.localeCompare(b.start_time))[0];
   let picked = byDrive.slice(0, MAX_SCREEN_POP_SLOTS);
-  if (soonest && !picked.some((p) => p.date === soonest.date)) {
+  if (soonest && !picked.some((p) => p.date === soonest.date && (p.technician?.id || null) === (soonest.technician?.id || null))) {
     picked = [...picked.slice(0, MAX_SCREEN_POP_SLOTS - 1), { ...soonest, soonest_pinned: true }];
   }
   return picked.map((s, idx) => ({
@@ -252,7 +256,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .select('id', 'status', 'service_interest', 'onetime_total', 'monthly_total', 'annual_total'), []),
     safeRead('balance', () => conn('invoices')
       .where({ customer_id: customer.id })
-      .select('id', 'status', 'total', 'credit_applied', 'amount_paid', 'payer_id'), null),
+      .select('id', 'status', 'total', 'credit_applied', 'amount_paid', 'payer_id', 'scheduled_send_error', 'payer_statement_id'), null),
     safeRead('last_visit', () => conn('scheduled_services')
       .where({ customer_id: customer.id, status: 'completed' })
       .orderBy('scheduled_date', 'desc')
@@ -428,35 +432,42 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
     .limit(10)
     .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at');
 
-  const eligible = rows.filter((row) => isWithinScreenPopWindow(row, now.getTime())).slice(0, 3);
-  const calls = await Promise.all(eligible.map(async (row) => {
+  const eligible = rows.filter((row) => isWithinScreenPopWindow(row, now.getTime()));
+  const calls = [];
+  for (const row of eligible) {
     const id = await resolveCallerIdentity(row, db);
+    const state = callStateOf(row, now.getTime());
+    const isKnown = Boolean(id.customer || id.lead);
     const meta = parseMeta(row.metadata);
-    return {
-      ...buildScreenPopEvent(row, id, callStateOf(row, now.getTime()) === 'live' ? 'answered' : 'ring'),
-      state: callStateOf(row, now.getTime()),
+    const wasAnswered = Boolean(meta.forward_acceptance?.accepted_at || meta.live_transcription?.live_at || Number(row.duration_seconds) > 0 || state === 'live');
+    if (!isKnown && !wasAnswered) continue;
+    calls.push({
+      ...buildScreenPopEvent(row, id, state === 'live' ? 'answered' : 'ring'),
+      state,
       office_line: cleanText(meta.location || meta.dialed_label, 60),
-    };
-  }));
+    });
+    if (calls.length >= 3) break;
+  }
   return { enabled: true, calls };
 }
 
 /**
- * Emit real-time admin-only Socket.IO event (`dispatch:admins`) and admin-only
+ * Emit real-time admin-only Socket.IO event (`admins:only`) and admin-only
  * APNs push banner (Virginia + Adam; never Tech #2).
- * Spam guard: unknown callers stay silent on 'ring' and push only on 'answered' (Press 1).
+ * Spam guard: unknown callers stay silent on 'ring' and surface only on 'answered' (Press 1).
  */
 async function notifyInboundCallScreenPop({ callSid, stage = 'ring', db = defaultDb, io = null, push = null } = {}) {
   if (!callScreenPopLive() || !callSid) return { skipped: 'gate_off' };
-  const callRow = await safeRead('notify_call', () => db('call_log')
-    .where({ twilio_call_sid: callSid })
+  const callRow = await safeRead('notify_call', () => whereNotSandboxCall(db('call_log'))
+    .where({ twilio_call_sid: callSid, direction: 'inbound' })
     .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
     .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at', 'updated_at'), null);
   if (!callRow) return { skipped: 'not_found' };
 
   const id = await resolveCallerIdentity(callRow, db);
   const isKnown = Boolean(id.customer || id.lead);
-  const socketIo = io || require('../sockets').getIo?.();
+  const shouldSurface = isKnown || stage === 'answered';
+  const socketIo = shouldSurface ? (io || require('../sockets').getIo?.()) : null;
   if (socketIo) socketIo.to(ADMIN_ROOM).emit(SCREEN_POP_EVENT, buildScreenPopEvent(callRow, id, stage));
 
   const shouldPush = (stage === 'ring' && isKnown) || (stage === 'answered' && !isKnown);

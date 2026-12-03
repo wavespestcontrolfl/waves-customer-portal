@@ -25,6 +25,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../utils/known-caller-phone', () => ({ findOnlyKnownCallerCustomer: jest.fn(async () => null) }));
 
 const router = require('../routes/admin-call-screen-pop');
+const { chemicalAddonHoldStamp } = require('../services/invoice-helpers');
 const {
   ADMIN_ROOM,
   SCREEN_POP_EVENT,
@@ -140,14 +141,16 @@ describe('GATE_CALL_SCREEN_POP dark-by-default and admin-only isolation', () => 
     expect(emit).toHaveBeenCalledWith(SCREEN_POP_EVENT, expect.objectContaining({ call_id: CALL_ID, caller_name: 'Tom Miller', stage: 'ring' }));
     expect(push.sendToAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'Incoming call: Tom Miller', priority: 'high', ephemeral: true }), { adminOnly: true });
 
-    // Unknown caller on ring -> socket emit only, ZERO push (blocks spam!)
+    // Unknown caller on ring -> completely silent (zero socket popup, zero push — blocks spam!)
     push.sendToAdmins.mockClear();
+    io.to.mockClear();
     const unknownDb = jest.fn((table) => {
       if (table === 'call_log') return makeChain({ id: CALL_ID, twilio_call_sid: 'CA-UNK', customer_id: null, from_phone: '+19415550199', status: 'ringing', created_at: new Date().toISOString() });
       return makeChain([]);
     });
     const r2 = await notifyInboundCallScreenPop({ callSid: 'CA-UNK', stage: 'ring', db: unknownDb, io, push });
-    expect(r2).toMatchObject({ ok: true, emitted: true, pushed: false, caller_type: 'new' });
+    expect(r2).toMatchObject({ ok: true, emitted: false, pushed: false, caller_type: 'new' });
+    expect(io.to).not.toHaveBeenCalled();
     expect(push.sendToAdmins).not.toHaveBeenCalled();
 
     // Unknown caller after Press 1 ('answered') -> adminOnly push fires!
@@ -204,7 +207,12 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
       if (table === 'call_commitments as cc') return makeChain([{ id: 'cm-1', party: 'waves', kind: 'send_estimate', description: 'Send 9x Lawn Care quote', due_at: null }]);
       if (table === 'call_log') return makeChain([{ id: 'prev-call', call_summary: 'Asked about chinch bugs in front yard', created_at: '2034-12-28T15:00:00Z' }]);
       if (table === 'estimates') return makeChain([{ id: 'est-1', status: 'draft', service_interest: 'Lawn Care', annual_total: 492 }]);
-      if (table === 'invoices') return makeChain([{ id: 'inv-1', status: 'sent', total: '150.00', credit_applied: '20.00', amount_paid: '30.00', payer_id: null }, { id: 'inv-2', status: 'draft', total: '500.00', credit_applied: '0', amount_paid: '0', payer_id: null }]);
+      if (table === 'invoices') return makeChain([
+        { id: 'inv-1', status: 'sent', total: '150.00', credit_applied: '20.00', amount_paid: '30.00', payer_id: null, scheduled_send_error: null, payer_statement_id: null },
+        { id: 'inv-held', status: 'sent', total: '200.00', credit_applied: '0', amount_paid: '0', payer_id: null, scheduled_send_error: chemicalAddonHoldStamp(), payer_statement_id: null },
+        { id: 'inv-stmt', status: 'sent', total: '90.00', credit_applied: '0', amount_paid: '0', payer_id: null, scheduled_send_error: null, payer_statement_id: 'stmt-1' },
+        { id: 'inv-2', status: 'draft', total: '500.00', credit_applied: '0', amount_paid: '0', payer_id: null, scheduled_send_error: null, payer_statement_id: null },
+      ]);
       if (table === 'scheduled_services') return makeChain({ scheduled_date: '2034-10-14', service_type: 'Quarterly Pest' });
       if (table === 'property_preferences') return makeChain({ pets_secured_plan: 'Two dogs in backyard' });
       return makeChain([]);
@@ -235,10 +243,12 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
         return makeChain([
           // Long 35-minute live call stays visible
           { id: '33333333-3333-4333-8333-333333333333', customer_id: null, from_phone: '+19415550100', status: 'in-progress', created_at: '2035-01-02T14:35:00Z', metadata: { live_transcription: { live_at: '2035-01-02T14:35:10Z' } } },
-          // Ended 6 minutes ago (created 15:00 + 240s = 15:04) -> kept
-          { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 240, updated_at: '2035-01-02T15:09:00Z' },
-          // Ended 25 minutes ago (created 14:42 + 180s = 14:45), even with fresh updated_at -> dropped
-          { id: '22222222-2222-4222-8222-222222222222', customer_id: null, from_phone: '+19415550102', status: 'completed', created_at: '2035-01-02T14:42:00Z', duration_seconds: 180, updated_at: '2035-01-02T15:09:00Z' },
+          // Unanswered unknown ringing call is suppressed (anti-spam)
+          { id: '44444444-4444-4444-8444-444444444444', customer_id: null, from_phone: '+19415550199', status: 'ringing', created_at: '2035-01-02T15:09:30Z', metadata: {} },
+          // Ended 6 minutes ago via metadata.ended_at -> kept
+          { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 240, metadata: { ended_at: '2035-01-02T15:04:00Z' } },
+          // Ended 25 minutes ago -> dropped
+          { id: '22222222-2222-4222-8222-222222222222', customer_id: null, from_phone: '+19415550102', status: 'completed', created_at: '2035-01-02T14:42:00Z', duration_seconds: 180, metadata: { ended_at: '2035-01-02T14:45:00Z' } },
         ]);
       }
       return makeChain([]);
