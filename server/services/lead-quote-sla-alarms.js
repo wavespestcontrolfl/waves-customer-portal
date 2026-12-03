@@ -677,7 +677,7 @@ async function loadBookedVisitsForDrafts(conn, drafts) {
   const query = customerIds.length ? conn('scheduled_services') : null;
   if (!query || typeof query.whereIn !== 'function' || typeof query.select !== 'function') return new Map();
   const rows = await require('./admin-alert-relevance').whereLiveBooking(query.whereIn('customer_id', customerIds))
-    .select('customer_id', 'property_id', 'estimate_id', 'created_at');
+    .select('customer_id', 'property_id', 'source_estimate_id', 'created_at');
   const map = new Map();
   for (const r of rows || []) map.set(String(r.customer_id), [...(map.get(String(r.customer_id)) || []), r]);
   return map;

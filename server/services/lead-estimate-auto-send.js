@@ -556,7 +556,8 @@ async function updateAutoSendMetadata(database, estimate, patch, status = estima
 }
 
 function bookingMatchesDraft(visit, estimate) {
-  if (visit?.estimate_id && String(visit.estimate_id) === String(estimate.id)) return true;
+  const srcEstId = visit?.source_estimate_id ?? visit?.estimate_id;
+  if (srcEstId && String(srcEstId) === String(estimate.id)) return true;
   if (estimate.property_id && visit?.property_id) return String(visit.property_id) === String(estimate.property_id);
   return !estimate.property_id && !String(estimate.address || '').trim();
 }
@@ -569,7 +570,7 @@ async function findAutoSendCustomerConflict(database, estimate) {
   if (Number.isNaN(createdAt.getTime())) return null;
   const { whereLiveBooking } = require('./admin-alert-relevance');
   const laterVisits = await whereLiveBooking(database('scheduled_services').where({ customer_id: estimate.customer_id }).where('created_at', '>', createdAt))
-    .select('id', 'property_id', 'estimate_id', 'created_at');
+    .select('id', 'property_id', 'source_estimate_id', 'created_at');
   if ((laterVisits || []).some((v) => bookingMatchesDraft(v, estimate))) return 'customer_already_booked';
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   const { sameProperty } = require('./estimate-draft-retire');
@@ -606,11 +607,13 @@ async function blockAutoSendCandidate(database, estimate, now, { reason, review 
 }
 
 async function revertClaimedConflict(database, claimed, now, reason) {
-  await updateAutoSendMetadata(database, claimed, {
-    blockedAt: now.toISOString(),
+  const claimedAt = now.toISOString();
+  return updateAutoSendMetadata(database, claimed, {
+    blockedAt: claimedAt,
     blockedReason: reason,
     blockedReviewReasons: [],
-  }, 'draft', { send_method: null });
+  }, 'draft', { send_method: null }, (q) => q.where({ status: 'sending' })
+    .whereRaw("estimate_data->'automation'->'autoSend'->>'claimedAt' = ?", [claimedAt]));
 }
 
 async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
@@ -624,8 +627,8 @@ async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
   // check-to-claim race window reverts the claim instead of sending stale work.
   const postConflict = await findAutoSendCustomerConflict(database, claimed);
   if (postConflict) {
-    await revertClaimedConflict(database, claimed, now, postConflict);
-    return { outcome: 'blocked', claimed: null };
+    const reverted = await revertClaimedConflict(database, claimed, now, postConflict);
+    return { outcome: reverted ? 'blocked' : 'skipped', claimed: null };
   }
   return { outcome: null, claimed };
 }
