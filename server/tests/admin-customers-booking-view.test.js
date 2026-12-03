@@ -60,3 +60,14 @@ test('a missing customer is still a 404', async () => {
   expect(res.status).toHaveBeenCalledWith(404);
   expect(res.json).toHaveBeenCalledWith({ error: 'Customer not found' });
 });
+
+test('lineServiceCatalogMatch routes 12x/monthly lawn lines to lawn_care_monthly before lawn_care_6week', () => {
+  const byKey = new Map([
+    ['lawn_care_6week', { id: 'svc-9x', service_key: 'lawn_care_6week', name: 'Enhanced Lawn Care' }],
+    ['lawn_care_monthly', { id: 'svc-12x', service_key: 'lawn_care_monthly', name: 'Premium Lawn Care' }],
+  ]);
+  const index = { byKey, byName: new Map() };
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 12 }, index)?.service_key).toBe('lawn_care_monthly');
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', frequency: 'monthly' }, index)?.service_key).toBe('lawn_care_monthly');
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 9 }, index)?.service_key).toBe('lawn_care_6week');
+});

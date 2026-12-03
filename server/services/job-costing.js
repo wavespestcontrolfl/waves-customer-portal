@@ -615,37 +615,43 @@ function invoiceServiceRevenue(invoice) {
 // The newest non-void invoice written for this visit's service record: its service money (null = none). A
 // prepay invoice bills the whole term, not this visit (its share comes from loadPrepayVisitShare), so it is
 // skipped whether the invoice names the term (annual_prepay_term_id) or only the term names the invoice
-const COSTING_FAMILY_PATTERNS = [
-  ['lawn_care', /\blawn\b|\bturf\b/],
-  ['tree_shrub', /tree[\s_&-]*shrub|\bpalm\b|\bornamental/],
-  ['pest_control', /\bpest\b|\broach\b|\bant\b|\bspiders?\b|\bflea\b|\btick\b|\bbed[\s_]*bug\b|\bwasp|\bbee\b/],
-  ['mosquito', /\bmosquito/],
-  ['termite_bait', /\btermite\b|\bwdo\b|\bfoam\b/],
-  ['rodent_bait', /\brodent\b|\brat\b|\bmouse\b|\bexclusion\b/],
-];
-
 function serviceFamilyForCosting(svc) {
-  const pattern = String(svc?.recurring_pattern || '').trim();
+  const pattern = String(svc?.recurring_pattern || '').trim().toLowerCase();
   const key = String(svc?.service_key || svc?.service_key_snapshot || '').toLowerCase();
   const cat = String(svc?.category || '').toLowerCase();
   const label = String(svc?.service_type || '').toLowerCase();
   const hay = `${key} ${cat} ${label}`.replace(/_/g, ' ');
   if (!pattern && /\bone[\s_-]*time\b|\bsingle\b|\bknockdown\b|\bfire[\s_]*ant\b/.test(hay)) return null;
-  for (const [family, re] of COSTING_FAMILY_PATTERNS) {
-    if (re.test(hay)) return family;
-  }
-  return null;
+  const { serviceFamilyKeyForAdoption } = require('../routes/estimate-public');
+  const { boundedFamilyKey } = require('./plan-rate-ledger');
+  const family = serviceFamilyKeyForAdoption({
+    service_key: svc?.service_key || svc?.service_key_snapshot,
+    service_type: svc?.service_type,
+    name: svc?.service_type,
+  });
+  return family ? boundedFamilyKey(family) : null;
 }
 
 const PATTERN_VISITS_PER_YEAR = {
+  weekly: 52,
+  biweekly: 26,
+  bi_weekly: 26,
+  every_2_weeks: 26,
   monthly: 12,
+  monthly_nth_weekday: 12,
   every_6_weeks: 9,
   lawn_rounds_9: 9,
+  seasonal_feb_oct: 9,
   bimonthly: 6,
   bi_monthly: 6,
   quarterly: 4,
+  triannual: 3,
+  tri_annual: 3,
+  every_4_months: 3,
   semiannual: 2,
+  biannual: 2,
   annual: 1,
+  yearly: 1,
 };
 
 const KEY_VISITS_PER_YEAR = {
@@ -664,9 +670,26 @@ const KEY_VISITS_PER_YEAR = {
   mosquito_seasonal: 9,
   rodent_monitoring: 12,
   rodent_bait_quarterly: 4,
+  palm_injection_semiannual: 2,
 };
 
-function visitsPerYearForCosting(svc) {
+async function lookupCatalogVisitsPerYear(db, svc) {
+  const key = String(svc?.service_key || svc?.service_key_snapshot || '').trim().toLowerCase();
+  if (!svc?.service_id && !key) return null;
+  try {
+    const query = svc?.service_id
+      ? db('services').where({ id: svc.service_id })
+      : db('services').where({ service_key: key });
+    const row = await query.first('visits_per_year');
+    const visits = Number(row?.visits_per_year);
+    return Number.isFinite(visits) && visits > 0 ? visits : null;
+  } catch (err) {
+    logger.debug(`[job-costing] catalog visits lookup skipped: ${err.message}`);
+    return null;
+  }
+}
+
+async function visitsPerYearForCosting(db, svc) {
   const pattern = String(svc?.recurring_pattern || '').trim().toLowerCase();
   if (PATTERN_VISITS_PER_YEAR[pattern]) return PATTERN_VISITS_PER_YEAR[pattern];
   const intervalDays = Number(svc?.recurring_interval_days);
@@ -674,35 +697,46 @@ function visitsPerYearForCosting(svc) {
     return Math.max(1, Math.round(365 / intervalDays));
   }
   const key = String(svc?.service_key || svc?.service_key_snapshot || '').trim().toLowerCase();
-  return KEY_VISITS_PER_YEAR[key] || 12;
+  if (KEY_VISITS_PER_YEAR[key]) return KEY_VISITS_PER_YEAR[key];
+  return (await lookupCatalogVisitsPerYear(db, svc)) || 12;
+}
+
+function isMissingPlanRatesTableError(err) {
+  const msg = String(err?.message || '');
+  return err?.code === '42P01' || /does not exist|no such table/i.test(msg);
 }
 
 async function loadPlanVisitRevenue(db, svc) {
   if (!svc?.customer_id) return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+  let rows;
   try {
-    const rows = await db('customer_plan_rates')
+    rows = await db('customer_plan_rates')
       .where({ customer_id: svc.customer_id })
       .select('family_key', 'monthly_rate');
-    if (!Array.isArray(rows) || rows.length === 0) {
+  } catch (err) {
+    if (isMissingPlanRatesTableError(err)) {
+      logger.debug(`[job-costing] plan_rates table absent, skipping: ${err.message}`);
       return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
     }
-    const familyKey = serviceFamilyForCosting(svc);
-    const match = familyKey ? rows.find((r) => r.family_key === familyKey) : null;
-    const rate = match ? positiveMoney(match.monthly_rate) : null;
-    if (rate != null) {
-      return {
-        planVisitRevenue: round2((rate * 12) / visitsPerYearForCosting(svc)),
-        suppressAggregateMonthlyFallback: false,
-      };
-    }
-    // Never let another service family's rate or a bundled customers.monthly_rate bleed into an unmatched visit.
-    const hasOtherFamily = rows.length > 1
-      || rows.some((r) => r.family_key && r.family_key !== 'unattributed' && r.family_key !== familyKey);
-    return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
-  } catch (err) {
-    logger.debug(`[job-costing] plan rate lookup skipped: ${err.message}`);
+    throw err;
+  }
+  if (!Array.isArray(rows) || rows.length === 0) {
     return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
   }
+  const familyKey = serviceFamilyForCosting(svc);
+  const match = familyKey ? rows.find((r) => r.family_key === familyKey) : null;
+  const rate = match ? positiveMoney(match.monthly_rate) : null;
+  if (rate != null) {
+    const visits = await visitsPerYearForCosting(db, svc);
+    return {
+      planVisitRevenue: round2((rate * 12) / visits),
+      suppressAggregateMonthlyFallback: false,
+    };
+  }
+  // Never let another service family's rate or a bundled customers.monthly_rate bleed into an unmatched visit.
+  const hasOtherFamily = rows.length > 1
+    || rows.some((r) => r.family_key && r.family_key !== 'unattributed' && r.family_key !== familyKey);
+  return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
 }
 
 // The visit's linked non-prepay invoice total (null = none; $0 = real zero-revenue invoice).
