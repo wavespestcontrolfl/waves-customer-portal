@@ -856,8 +856,10 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
   const { storedFoamDrillRows, storedFoamRecurringRows } = require('./estimate-result-container');
   const fmPts = submittedFoamPoints(services.foam);
   const fmRows = fmPts ? storedFoamDrillRows(storedEstimateData) : [];
-  const fmFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamPoints) || null;
-  const fmMatch = fmRows.some((r) => validFoamStamp(r.pricingKnobs) && (Number(r.points) || fmFallbackPts) === fmPts);
+  const fmFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamPoints)
+    || Number(storedEstimateData?.inputs?.foamPoints)
+    || null;
+  const fmMatch = fmRows.some((r) => (Number(r.points) || fmFallbackPts) === fmPts);
   v1Input.foamPricingKnobs = fmMatch ? foamKnobSignalForReplay(storedEstimateData) : undefined;
 
   const foamRecInput = firstDefinedProp(services, ['foamRecurring', 'foam_recurring']);

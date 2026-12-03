@@ -82,13 +82,13 @@ function hasFollowUpContact(bundle) {
 const isExpiredRow = (row, nowMs) => Boolean(row?.expires_at && asMs(row.expires_at) <= nowMs);
 const isEligibleRow = (row) => Boolean(row && !isExcludedTestCustomer(row) && isTermiteOrWdoEstimate(row));
 
-function isOpenUnsentDraftRow(row) {
-  return isEligibleRow(row) && !row.archived_at && !row.accepted_at && !row.sent_at
+function isOpenUnsentDraftRow(row, nowMs) {
+  return isEligibleRow(row) && !row.archived_at && !row.accepted_at && !row.sent_at && !isExpiredRow(row, nowMs)
     && UNSENT_DRAFT_SET.has(String(row.status || '').toLowerCase());
 }
 
 function isStaleUnsentDraft(row, staleCutoffMs, nowMs) {
-  if (!isOpenUnsentDraftRow(row)) return false;
+  if (!isOpenUnsentDraftRow(row, nowMs)) return false;
   const status = String(row.status || '').toLowerCase();
   if (status === 'scheduled') {
     const schedMs = asMs(row.scheduled_at);
@@ -118,10 +118,10 @@ async function loadTermiteCandidates(conn, since, staleCutoff, now) {
     .leftJoin('customers as c', 'c.id', 'e.customer_id')
     .whereNull('e.archived_at')
     .whereIn('e.status', [...UNSENT_DRAFT_STATUSES, 'sent', 'viewed'])
+    .where((exp) => exp.whereNull('e.expires_at').orWhere('e.expires_at', '>', now))
     .where((qb) => {
       qb.where((d) => d.whereIn('e.status', UNSENT_DRAFT_STATUSES).whereNull('e.sent_at').where('e.created_at', '<=', staleCutoff))
         .orWhere((h) => h.whereIn('e.status', ['sent', 'viewed'])
-          .where((exp) => exp.whereNull('e.expires_at').orWhere('e.expires_at', '>', now))
           .whereRaw('COALESCE(e.last_viewed_at, e.viewed_at, e.sent_at, e.created_at) >= ?', [since]));
     })
     .select(...ESTIMATE_COLUMNS);
@@ -270,7 +270,7 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
           ...(c.phone ? { phone: c.phone } : {}),
         },
       });
-      if (res && !res.suppressed) raised += 1;
+      if (res && !res.suppressed && res.deduped !== true) raised += 1;
     }
   }
   return { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised };

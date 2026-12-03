@@ -6,7 +6,7 @@ const featureGates = require('../config/feature-gates');
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { priceFoamDrill, priceRecurringFoam, priceTrenching } = require('../services/pricing-engine/service-pricing');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
-const { termiticideReplayOverrides } = require('../services/estimate-tree-shrub-knob-replay');
+const { termiticideReplayOverrides, applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
 const { resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
 const {
   isTermiteTreatmentEstimate,
@@ -93,10 +93,10 @@ describe('Termite PR B dark gates: Spot Foam $225 floor & $249/yr opt-in renewal
     });
     expect(replayedGated.lineItems.find((i) => i.service === 'foam_drill').price).toBe(225);
 
-    // Legacy saved $182 Spot Foam row with NO pricingKnobs retains $182 even when gate is ON
+    // Legacy saved $182 Spot Foam row with NO pricingKnobs retains $182 on BOTH public replay AND staff revision when gate is ON
     process.env.GATE_FOAM_SPOT_FLOOR_225 = 'true';
     const legacyUnstampedFoam = {
-      result: { oneTime: { items: [{ service: 'foam_drill', name: 'Termite Foam Service', price: 182 }] } },
+      result: { oneTime: { items: [{ service: 'foam_drill', name: 'Termite Foam Service', points: 5, price: 182 }] } },
     };
     const replayedLegacyFoam = generateEstimate({
       ...BASE,
@@ -104,6 +104,14 @@ describe('Termite PR B dark gates: Spot Foam $225 floor & $249/yr opt-in renewal
       ...termiticideReplayOverrides(legacyUnstampedFoam),
     });
     expect(replayedLegacyFoam.lineItems.find((i) => i.service === 'foam_drill').price).toBe(182);
+
+    const staffRevisionInput = applyUnchangedRevisionPricingKnobs(
+      { ...BASE, services: { foam: { points: 5 }, pestControl: { selected: true } } },
+      legacyUnstampedFoam,
+      { status: 'sent', pricing_authority: 'SERVER' },
+    );
+    const revisedLegacyFoam = generateEstimate(staffRevisionInput);
+    expect(revisedLegacyFoam.lineItems.find((i) => i.service === 'foam_drill').price).toBe(182);
   });
 
   test('GATE_TERMITE_TREATMENT_RENEWAL_249 exposes opt-in $249/yr renewal on Trenching & Bora-Care without inflating totals and pins replay', () => {
@@ -399,6 +407,19 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         customer_email: 'pat.emailed@example.com',
       },
       {
+        id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        customer_id: custId,
+        status: 'draft',
+        // Draft past expires_at -> excluded from stale-draft alerts
+        created_at: new Date('2026-11-20T09:00:00Z'),
+        expires_at: new Date('2026-12-01T00:00:00Z'),
+        sent_at: null,
+        estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 950 }] } } },
+        first_name: 'Jane',
+        last_name: 'Doe',
+        phone: '+19415550111',
+      },
+      {
         id: hotId,
         customer_id: custId,
         status: 'viewed',
@@ -556,6 +577,13 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
     expect(closedKeys).toContain(`${STALE_DRAFT_PREFIX}${resolvedDraftId}`);
     expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${oldUnresolvedDraftId}`);
     expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${failedSendDraftId}`);
+    // Second sweep against already-open alerts counts 0 newly raised when notifyFn returns deduped: true
+    const secondSweep = await runTermiteQuoteRescueSweep({
+      conn: fakeConn,
+      now,
+      notifyFn: async () => ({ id: 'existing', deduped: true }),
+    });
+    expect(secondSweep.raised).toBe(0);
     expect(typeof notifyPositiveWdoFindingIfNeeded).toBe('function');
   });
 });
