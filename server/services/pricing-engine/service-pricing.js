@@ -10193,19 +10193,25 @@ function priceDethatching(lawnSqFt, options = {}) {
   const debrisRemovalRequested = optionBooleanTrue(options.debrisRemovalIncluded);
   const cleanupLevel = cleanupChoice.key === 'none' && debrisRemovalRequested ? 'light' : cleanupChoice.key;
   const cleanup = cfg.cleanup[cleanupLevel] || cfg.cleanup.none;
+  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
+  const manuallyEnteredLawnSqFt = options.manuallyEnteredLawnSqFt ?? null;
+  const equipmentMetadata = {
+    ...(cfg.equipment || {}),
+    internalOnly: true,
+  };
   const grass = normalizeDethatchingGrassType(options);
   if (lawnEst <= 0) {
     return {
       service: 'dethatching',
       lawnSqFt: 0,
-      manuallyEnteredLawnSqFt: options.manuallyEnteredLawnSqFt ?? null,
+      manuallyEnteredLawnSqFt,
       price: null,
       estimatedPrice: null,
       basePrice: null,
       cleanupLevel,
       requestedCleanupLevel: cleanupChoice.key,
       cleanupLabel: cleanup.label,
-      debrisRemovalIncluded: debrisRemovalRequested || cleanupLevel !== 'none',
+      debrisRemovalIncluded,
       access: accessChoice.key,
       grassType: grass.grassType,
       requestedGrassType: grass.requestedGrassType,
@@ -10223,10 +10229,7 @@ function priceDethatching(lawnSqFt, options = {}) {
         'missing_dethatching_area_sqft',
         ...grass.warnings,
       ]),
-      equipmentMetadata: {
-        ...(cfg.equipment || {}),
-        internalOnly: true,
-      },
+      equipmentMetadata,
       detail: 'Lawn sq ft required',
     };
   }
@@ -10245,7 +10248,6 @@ function priceDethatching(lawnSqFt, options = {}) {
   const rawCost = laborCostVal + materialCost + equipmentCost;
   const basePrice = Math.max(cfg.floor, Math.round(rawCost / cfg.marginDivisor));
   const calculatedPrice = Math.round(basePrice + cleanupPriceAdder);
-  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
   const managerApproved = optionBooleanTrue(options.managerApproved);
   const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(options.managerApprovalReason);
   const requiresManagerApproval = !!(cfg.manualReview?.stAugustineRequiresApproval && grass.isStAugustine);
@@ -10316,10 +10318,11 @@ function priceDethatching(lawnSqFt, options = {}) {
     approvalBlocked ? 'manager approval required' : null,
   ].filter(Boolean);
 
+  const blockReason = approvalBlockReason || manualReviewBlockReason;
   return {
     service: 'dethatching',
     lawnSqFt: lawnEst,
-    manuallyEnteredLawnSqFt: options.manuallyEnteredLawnSqFt ?? null,
+    manuallyEnteredLawnSqFt,
     price: quoteRequired ? null : calculatedPrice,
     estimatedPrice: calculatedPrice,
     basePrice,
@@ -10349,8 +10352,8 @@ function priceDethatching(lawnSqFt, options = {}) {
     quoteRequired,
     requiresCustomQuote: quoteRequired,
     autoQuoteRequiresAdminApproval: quoteRequired,
-    customQuoteReason: approvalBlockReason || manualReviewBlockReason,
-    reason: approvalBlockReason || manualReviewBlockReason,
+    customQuoteReason: blockReason,
+    reason: blockReason,
     requiresManagerApproval,
     managerApproved,
     managerApprovalSatisfied,
@@ -10360,10 +10363,7 @@ function priceDethatching(lawnSqFt, options = {}) {
     warning: requiresManagerApproval
       ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.'
       : null,
-    equipmentMetadata: {
-      ...(cfg.equipment || {}),
-      internalOnly: true,
-    },
+    equipmentMetadata,
     detail: detailParts.join(' | '),
   };
 }

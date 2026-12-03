@@ -2632,12 +2632,12 @@ function generateEstimate(input) {
       result.requiresManualReview = true;
       result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
       result.requiresCustomQuote = true;
+      result.carriesVisitDrive = false;
+      result.carriesJobAdmin = false;
       if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
     }
-    if (!result.quoteRequired && !result.requiresCustomQuote && Number(result.price) > 0) {
-      fireAntCarriesDrive = result.carriesVisitDrive === true;
-      fireAntCarriesAdmin = result.carriesJobAdmin === true;
-    }
+    fireAntCarriesDrive = Boolean(result.carriesVisitDrive);
+    fireAntCarriesAdmin = Boolean(result.carriesJobAdmin);
     lineItems.push(result);
   }
   if (services.tickControl && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
@@ -3551,8 +3551,9 @@ function generateEstimate(input) {
   // staff credits, so it is priced on what each component actually costs.
   applyRodentPackage(lineItems, { commercial: propertyIsCommercial });
   const recurringItems = lineItems.filter(i => i.annual);
-  const oneTimeItems = lineItems.filter(i => i.price && !i.annual && !i.total && !i.quoteRequired && !i.requiresCustomQuote);
-  const specialtyItems = lineItems.filter(i => i.total && !i.annual && !i.quoteRequired && !i.requiresCustomQuote);
+  const pricedNonRecurringItems = lineItems.filter(i => !i.annual && !i.quoteRequired && !i.requiresCustomQuote);
+  const oneTimeItems = pricedNonRecurringItems.filter(i => i.price && !i.total);
+  const specialtyItems = pricedNonRecurringItems.filter(i => i.total);
 
   let recurringAnnualBefore = recurringItems.reduce((sum, i) => sum + (i.annualBeforeDiscount || 0), 0);
   let recurringAnnualAfterWG = recurringItems.reduce((sum, i) => sum + (i.annualAfterDiscount || i.annual || 0), 0);
