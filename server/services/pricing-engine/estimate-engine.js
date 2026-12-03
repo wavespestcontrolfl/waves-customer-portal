@@ -1349,17 +1349,46 @@ function resolvePalmPricingV2(input) {
   return live;
 }
 
+function resolveTermiteBaitService(services) {
+  return services?.termite || services?.termiteBait || services?.termite_bait || null;
+}
+
+function resolveMistingService(services) {
+  const { isMistingSelection } = require('../../utils/mosquito-misting-system');
+  return [services?.mosquitoMisting, services?.mosquito_misting].find(isMistingSelection) || null;
+}
+
+function resolveFoamRecurringService(services) {
+  return services?.foamRecurring || services?.foam_recurring || null;
+}
+
 function isPalmStackedWithScheduledVisit(services, palmOptions) {
   if (typeof palmOptions.stackedWithScheduledVisit === 'boolean') return palmOptions.stackedWithScheduledVisit;
-  const scheduledKeys = ['pest', 'lawn', 'treeShrub', 'mosquito', 'termiteBait', 'rodentBait', 'mosquitoMisting'];
-  return scheduledKeys.some((key) => Boolean(services[key]));
+  const s = services && typeof services === 'object' ? services : {};
+  const hasMisting = Boolean(
+    resolveMistingService(s) && require('../../config/feature-gates').mosquitoMistingLive?.() === true
+  );
+  return Boolean(
+    s.pest
+    || serviceSelected(s.commercialPest)
+    || s.lawn
+    || serviceSelected(s.commercialLawn)
+    || s.treeShrub
+    || s.mosquito
+    || resolveTermiteBaitService(s)
+    || s.rodentBait
+    || resolveFoamRecurringService(s)
+    || hasMisting
+  );
 }
 
 function buildPalmLabTestLine(palmLine) {
   const fee = Number(palmLine?.labTestFee || 0);
   if (!(fee > 0)) return null;
   const labelMode = palmLine.labTestMode === 'pool' ? 'Pool' : `${palmLine.palmCount} palms`;
-  const perPalmRate = PALM.labTestPerPalmFee;
+  const perPalmRate = palmLine.labTestMode === 'individual' && Number(palmLine.palmCount) > 0
+    ? roundMoney(fee / Number(palmLine.palmCount))
+    : PALM.labTestPerPalmFee;
   return {
     service: 'palm_lethal_bronzing_lab_test',
     name: `UF Lethal Bronzing Lab Test (${labelMode})`,
@@ -1441,6 +1470,9 @@ function palmReplayOverridesFor(input) {
       legacyComboPricePerPalmReplay: undefined,
       appsPerYearReplay: undefined,
       legacyNutritionReplay: false,
+      labTestFeeReplay: undefined,
+      labTestModeReplay: undefined,
+      labTestPalmCountReplay: undefined,
       palmPricingV2,
     };
   }
@@ -1451,6 +1483,9 @@ function palmReplayOverridesFor(input) {
     ...(legacyComboReplay ? { treatmentType: 'combo', legacyComboPricePerPalmReplay: input?.palmLegacyComboPricePerPalmReplay } : {}),
     appsPerYearReplay: input?.palmAppsPerYearReplay,
     ...(input?.palmLegacyNutritionReplay === true ? { legacyNutritionReplay: true } : {}),
+    labTestFeeReplay: input?.palmLabTestFeeReplay,
+    labTestModeReplay: input?.palmLabTestModeReplay,
+    labTestPalmCountReplay: input?.palmLabTestPalmCountReplay,
     palmPricingV2,
   };
 }
@@ -2179,7 +2214,7 @@ function generateEstimate(input) {
   }
 
   // Termite Bait
-  const termiteBaitService = services.termite || services.termiteBait || services.termite_bait;
+  const termiteBaitService = resolveTermiteBaitService(services);
   if (termiteBaitService) {
     if (propertyIsCommercial) {
       // Commercial termite bait MONITORING auto-prices off the building
@@ -2311,8 +2346,7 @@ function generateEstimate(input) {
   // line.installation.price into installationTotal / year1Total below.
   // ONE selection rule with the stored-estimate guards (isMistingSelection): only `true` or a plain object selects the system,
   // so a truthy string / number / list is neither priced here nor carried by the guard.
-  const { isMistingSelection } = require('../../utils/mosquito-misting-system');
-  const mistingService = [services.mosquitoMisting, services.mosquito_misting].find(isMistingSelection) || null;
+  const mistingService = resolveMistingService(services);
   const mistingReplayKnobs = input.mistingPricingKnobs && typeof input.mistingPricingKnobs === 'object' ? input.mistingPricingKnobs : null;
   if (mistingService && !require('../../config/feature-gates').mosquitoMistingLive() && mistingReplayKnobs) {
     // A STORED misting quote (the server-derived replay stamp rides only a replay) re-entering the engine while the gate is
@@ -2991,7 +3025,7 @@ function generateEstimate(input) {
   // to a manual quote via the safety gate), recurring foam is auto-priced at the
   // cadence rate for commercial too — the feature was requested by commercial
   // clients, so it bypasses useCommercialManualQuote intentionally.
-  const foamRecurringService = services.foamRecurring || services.foam_recurring;
+  const foamRecurringService = resolveFoamRecurringService(services);
   if (foamRecurringService) {
     const foamRecOptions = serviceOptions(foamRecurringService);
     const hasFoamRecPointsKey = Object.prototype.hasOwnProperty.call(foamRecOptions, 'points');

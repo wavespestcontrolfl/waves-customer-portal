@@ -4650,6 +4650,17 @@ function resolveTierBasePrice(treatmentType, tierPrice, options) {
   return tierPrice;
 }
 
+function resolveReplayedPalmLabTestFee(labTestMode, palmCount, options) {
+  if (labTestMode === 'none') return null;
+  const savedFee = Number(options.labTestFeeReplay);
+  if (!Number.isFinite(savedFee) || savedFee <= 0) return null;
+  if (options.labTestModeReplay && options.labTestModeReplay !== labTestMode) return null;
+  if (labTestMode === 'individual' && Number.isInteger(options.labTestPalmCountReplay) && options.labTestPalmCountReplay !== palmCount) {
+    return null;
+  }
+  return roundCurrency(savedFee);
+}
+
 function resolvePalmLabTest(palmPricingV2, treatmentType, palmCount, options) {
   if (!palmPricingV2 || treatmentType !== 'lethalBronzing') return {};
   const raw = options.labTestMode;
@@ -4659,7 +4670,8 @@ function resolvePalmLabTest(palmPricingV2, treatmentType, palmCount, options) {
   const labTestMode = String(raw).trim();
   const fees = { pool: PALM.labTestPoolFee, individual: roundCurrency(palmCount * PALM.labTestPerPalmFee), none: 0 };
   if (!Object.hasOwn(fees, labTestMode)) throw new Error('labTestMode must be one of: pool, individual, none');
-  return { labTestMode, labTestFee: fees[labTestMode] };
+  const replayedFee = resolveReplayedPalmLabTestFee(labTestMode, palmCount, options);
+  return { labTestMode, labTestFee: replayedFee ?? fees[labTestMode] };
 }
 
 function resolvePalmV2Fields(palmPricingV2, options) {

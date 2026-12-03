@@ -558,6 +558,9 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
     const payload = {
       palmPricingV2Replay: false,
       palmLegacyNutritionReplay: true,
+      palmLabTestFeeReplay: 1,
+      palmLabTestModeReplay: 'individual',
+      palmLabTestPalmCountReplay: 3,
       services: {
         palm: {
           palmCount: 2,
@@ -567,13 +570,201 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
           legacyNutritionReplay: true,
           legacyPalmCreditReplay: true,
           assessmentOnly: false,
+          labTestFeeReplay: 1,
+          labTestModeReplay: 'pool',
+          labTestPalmCountReplay: 2,
         },
       },
     };
     sanitizeClientIdentityFields(payload);
     expect(payload.palmPricingV2Replay).toBeUndefined();
     expect(payload.palmLegacyNutritionReplay).toBeUndefined();
+    expect(payload.palmLabTestFeeReplay).toBeUndefined();
+    expect(payload.palmLabTestModeReplay).toBeUndefined();
+    expect(payload.palmLabTestPalmCountReplay).toBeUndefined();
     expect(payload.services.palm).toEqual({ palmCount: 2, treatmentType: 'insecticide', palmSize: 'small' });
+  });
+
+  test('stacked visit detection recognizes termite, misting, and recurring foam aliases matching generateEstimate', () => {
+    const prevMisting = process.env.GATE_MOSQUITO_MISTING;
+    try {
+      withGate('true', () => {
+        for (const extraServices of [
+          { termite: { selected: true } },
+          { termite_bait: { selected: true } },
+          { termiteBait: { selected: true } },
+          { foam_recurring: { points: 2 } },
+          { foamRecurring: { points: 2 } },
+        ]) {
+          const est = generateEstimate({
+            ...PROPERTY,
+            services: {
+              ...extraServices,
+              palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 1 },
+            },
+          });
+          const palm = est.lineItems.find((l) => l.service === 'palm_injection');
+          expect(palm.stackedWithScheduledVisit).toBe(true);
+          expect(palm.minPerVisit).toBe(95);
+          expect(palm.perVisit).toBe(125);
+          expect(palm.annualAfterCredits).toBe(500);
+        }
+
+        // Mosquito misting counts as stacked only when GATE_MOSQUITO_MISTING is live (matching generateEstimate).
+        delete process.env.GATE_MOSQUITO_MISTING;
+        const mistingOff = generateEstimate({
+          ...PROPERTY,
+          services: {
+            mosquito_misting: true,
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 1 },
+          },
+        });
+        expect(mistingOff.lineItems.find((l) => l.service === 'palm_injection')).toMatchObject({
+          stackedWithScheduledVisit: false,
+          minPerVisit: 150,
+          annualAfterCredits: 600,
+        });
+
+        process.env.GATE_MOSQUITO_MISTING = 'true';
+        const mistingOn = generateEstimate({
+          ...PROPERTY,
+          services: {
+            mosquito_misting: true,
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 1 },
+          },
+        });
+        expect(mistingOn.lineItems.find((l) => l.service === 'palm_injection')).toMatchObject({
+          stackedWithScheduledVisit: true,
+          minPerVisit: 95,
+          annualAfterCredits: 500,
+        });
+      });
+    } finally {
+      if (prevMisting === undefined) delete process.env.GATE_MOSQUITO_MISTING;
+      else process.env.GATE_MOSQUITO_MISTING = prevMisting;
+    }
+  });
+
+  test('saved Lethal Bronzing lab test fee replays unchanged after Settings rate changes, while new selections use live rates', () => {
+    const { PALM } = require('../services/pricing-engine/constants');
+    const priorPool = PALM.labTestPoolFee;
+    const priorPerPalm = PALM.labTestPerPalmFee;
+    try {
+      withGate('true', () => {
+        const indivQuote = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'individual' },
+          },
+        });
+        const savedIndiv = { engineResult: indivQuote, result: mapV1ToLegacyShape(indivQuote) };
+        const indivSignals = savedFloorReplaySignals(savedIndiv);
+        expect(indivSignals).toMatchObject({
+          palmLabTestFeeReplay: 180,
+          palmLabTestModeReplay: 'individual',
+          palmLabTestPalmCountReplay: 3,
+        });
+
+        const poolQuote = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'pool' },
+          },
+        });
+        const savedPool = { engineResult: poolQuote, result: mapV1ToLegacyShape(poolQuote) };
+        const poolSignals = savedFloorReplaySignals(savedPool);
+        expect(poolSignals).toMatchObject({ palmLabTestFeeReplay: 100, palmLabTestModeReplay: 'pool' });
+
+        // Admin Pricing Settings raises both lab fees after quotes were issued.
+        PALM.labTestPerPalmFee = 75;
+        PALM.labTestPoolFee = 125;
+
+        // Unrelated revision on saved individual quote keeps $180 and $60/palm detail.
+        const replayedIndiv = generateEstimate({
+          ...PROPERTY,
+          services: {
+            pest: { frequency: 'quarterly' },
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'individual' },
+          },
+          ...indivSignals,
+        });
+        expect(replayedIndiv.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test')).toMatchObject({
+          price: 180,
+          detail: '3 × $60/palm UF IFAS sample',
+        });
+
+        // Saved pool quote keeps $100.
+        const replayedPool = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'pool' },
+          },
+          ...poolSignals,
+        });
+        expect(replayedPool.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test').price).toBe(100);
+
+        // Opt-out removal + restore preserves the quoted lab fee.
+        const removed = {
+          engineResult: { lineItems: [] },
+          serviceOptOut: { events: [{ serviceKey: 'palm_injection', included: false, provenance: { floorSignals: indivSignals } }] },
+        };
+        expect(savedFloorReplaySignals(removed).palmLabTestFeeReplay).toBe(180);
+
+        // Changing mode, palm count, or newly adding palm_injection uses live rates; mode 'none' drops the fee.
+        const switchedToIndividual = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'individual' },
+          },
+          ...poolSignals,
+        });
+        expect(switchedToIndividual.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test').price).toBe(225);
+
+        const changedCount = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 4, labTestMode: 'individual' },
+          },
+          ...indivSignals,
+        });
+        expect(changedCount.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test').price).toBe(300);
+
+        const newlyAdded = generateEstimate({
+          ...PROPERTY,
+          addedServiceKeys: ['palm_injection'],
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'individual' },
+          },
+          ...indivSignals,
+        });
+        expect(newlyAdded.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test').price).toBe(225);
+
+        const clearedLab = generateEstimate({
+          ...PROPERTY,
+          services: {
+            palm: { treatmentType: 'lethalBronzing', palmStatus: 'healthy_preventive', palmCount: 3, labTestMode: 'none' },
+          },
+          ...indivSignals,
+        });
+        expect(clearedLab.lineItems.find((l) => l.service === 'palm_lethal_bronzing_lab_test')).toBeUndefined();
+      });
+    } finally {
+      PALM.labTestPoolFee = priorPool;
+      PALM.labTestPerPalmFee = priorPerPalm;
+    }
+  });
+
+  test('lawnV2FeatureFlags exposes palmPricingV2 only when GATE_PALM_PRICING_V2 is exactly true', () => {
+    const { lawnV2FeatureFlags } = require('../config/feature-gates');
+    withGate(undefined, () => {
+      expect(lawnV2FeatureFlags().palmPricingV2).toBeUndefined();
+    });
+    withGate('false', () => {
+      expect(lawnV2FeatureFlags().palmPricingV2).toBeUndefined();
+    });
+    withGate('true', () => {
+      expect(lawnV2FeatureFlags().palmPricingV2).toBe(true);
+    });
   });
 
   test('oneTimePest does not stack recurring palm min, mapped V2 assessment stays unpriced after gate rollback, and constructor labTestMode throws', async () => {

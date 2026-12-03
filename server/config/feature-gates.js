@@ -9078,6 +9078,7 @@ function lawnV2FeatureFlags() {
     ...(boraCareAtticV2Live() === true ? { boraCareAtticV2: true } : {}),
     ...(preSlabLargeRulesLive() === true ? { preSlabLargeRules: true } : {}),
     ...(estimatorNewServicesV1Live() === true ? { estimatorNewServicesV1: true } : {}),
+    ...(palmPricingV2Live() === true ? { palmPricingV2: true } : {}),
   };
 }
 module.exports.lawnV2FeatureFlags = lawnV2FeatureFlags;

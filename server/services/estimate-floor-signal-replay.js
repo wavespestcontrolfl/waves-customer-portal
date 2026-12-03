@@ -766,6 +766,47 @@ function isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2) {
     || removedSignals.palmLegacyNutritionReplay === true;
 }
 
+function findSavedPalmLabTestLine(saved) {
+  const result = (saved && saved.result) || saved || {};
+  const lists = [
+    result.lineItems,
+    saved && saved.engineResult ? saved.engineResult.lineItems : null,
+    result.oneTime ? result.oneTime.items : null,
+  ];
+  return lists.filter(Array.isArray).flat().find((item) => item && item.service === 'palm_lethal_bronzing_lab_test') || {};
+}
+
+function findSavedPalmLabTestArtifact(saved, palm) {
+  const p = palm || {};
+  const l = findSavedPalmLabTestLine(saved);
+  const fee = Number(p.labTestFee || l.price || l.priceAfterDiscount);
+  if (!Number.isFinite(fee) || fee <= 0) return null;
+  const rawMode = p.labTestMode || l.labTestMode;
+  const rawCount = Number(p.palmCount || p.palms || l.palmCount);
+  return {
+    fee,
+    mode: rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined,
+    palmCount: Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined,
+  };
+}
+
+function readSavedPalmLabTestReplay(saved, palm, removedSignals) {
+  const labArtifact = findSavedPalmLabTestArtifact(saved, palm);
+  const fee = labArtifact ? labArtifact.fee : Number(removedSignals.palmLabTestFeeReplay);
+  if (!Number.isFinite(fee) || fee <= 0) {
+    return { palmLabTestFeeReplay: undefined, palmLabTestModeReplay: undefined, palmLabTestPalmCountReplay: undefined };
+  }
+  const rawMode = labArtifact ? labArtifact.mode : removedSignals.palmLabTestModeReplay;
+  const mode = rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined;
+  const rawCount = labArtifact ? labArtifact.palmCount : Number(removedSignals.palmLabTestPalmCountReplay);
+  const palmCount = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined;
+  return {
+    palmLabTestFeeReplay: fee,
+    palmLabTestModeReplay: mode,
+    palmLabTestPalmCountReplay: palmCount,
+  };
+}
+
 const EMPTY_PALM_REPLAY_SIGNALS = Object.freeze({
   palmAnnualRounding: undefined,
   palmMinPerVisitReplay: undefined,
@@ -774,6 +815,9 @@ const EMPTY_PALM_REPLAY_SIGNALS = Object.freeze({
   palmLegacyComboPricePerPalmReplay: undefined,
   palmPricingV2Replay: undefined,
   palmLegacyNutritionReplay: undefined,
+  palmLabTestFeeReplay: undefined,
+  palmLabTestModeReplay: undefined,
+  palmLabTestPalmCountReplay: undefined,
 });
 
 function savedPalmReplaySignals(estData) {
@@ -790,6 +834,7 @@ function savedPalmReplaySignals(estData) {
   const savedComboRate = Number(palm ? palm.pricePerPalm : removedSignals.palmLegacyComboPricePerPalmReplay);
   const savedV2 = readSavedPalmPricingV2(saved, palm, removedSignals);
   const legacyNutrition = isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2);
+  const labReplay = readSavedPalmLabTestReplay(saved, palm, removedSignals);
   return {
     palmAnnualRounding: palmMode === 'cents' ? 'cents' : 'whole',
     palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
@@ -798,6 +843,7 @@ function savedPalmReplaySignals(estData) {
     palmLegacyComboPricePerPalmReplay: legacyCombo && savedComboRate > 0 ? savedComboRate : undefined,
     palmPricingV2Replay: savedV2,
     palmLegacyNutritionReplay: legacyNutrition ? true : undefined,
+    ...labReplay,
   };
 }
 

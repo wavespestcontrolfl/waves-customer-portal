@@ -351,6 +351,32 @@ const PALM_TREATMENT_OPTIONS = [
   { value: "treeAge", label: "Tree-Age Specialty Injection" },
 ];
 
+// GATE_PALM_PRICING_V2 (owner 2026-12-02): retires trunk nutrition on fresh quotes while
+// keeping pre-V2 legacy nutrition estimates editable.
+export function palmTreatmentOptions(palmPricingV2, allowLegacyNutrition) {
+  if (!palmPricingV2 || allowLegacyNutrition) return PALM_TREATMENT_OPTIONS;
+  return PALM_TREATMENT_OPTIONS.filter((o) => o.value !== "nutrition");
+}
+
+function savedPalmInjectionType(source, seeded, savedInjection) {
+  if (savedInjection && savedInjection.treatmentType) return savedInjection.treatmentType;
+  const reqOpts = source && source.engineRequest ? source.engineRequest.options : null;
+  if (reqOpts && reqOpts.palmInjection && reqOpts.palmInjection.treatmentType) return reqOpts.palmInjection.treatmentType;
+  if (!seeded || !seeded.svcInjection) return null;
+  const srcInputs = source && source.inputs ? source.inputs : null;
+  return (srcInputs && srcInputs.palmTreatmentType) || seeded.palmTreatmentType || null;
+}
+
+function isLegacyPalmNutritionEditSource(source, seeded) {
+  const result = source && source.result ? source.result : {};
+  const savedInjection = result.results ? result.results.injection : null;
+  if (result.pricingMetadata && result.pricingMetadata.palmPricingV2 === true) return false;
+  if (savedInjection && savedInjection.palmPricingV2 === true) return false;
+  if (savedPalmInjectionType(source, seeded, savedInjection) === "nutrition") return true;
+  const savedLabel = String((savedInjection && savedInjection.treatmentLabel) || "");
+  return /nutrition/i.test(savedLabel) && !/insecticide/i.test(savedLabel);
+}
+
 const PALM_SIZE_OPTIONS = [
   { value: "small", label: "Small" },
   { value: "medium", label: "Medium" },
@@ -3132,6 +3158,8 @@ export default function EstimateToolViewV2({
         // The edit source's LIVE gate value for the Pool Cage Size box (never the stored result's).
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
+        setPalmPricingV2Available(d.palmPricingV2 === true);
+        setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(d, seeded));
         setEstimate(d.result && !stale
           ? {
             ...d.result,
@@ -3247,6 +3275,7 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     setForm(buildDefaultEstimateForm());
     setLoadedCageSize("");
+    setLoadedLegacyPalmNutrition(false);
     setEnrichedProfile(null);
     forgetScopeAnswer();
     setSatelliteData(null);
@@ -4228,6 +4257,10 @@ export default function EstimateToolViewV2({
   // Read from the same lawn_pricing_v2 startup fetch and updated from /calculate-estimate.
   const [preSlabLargeRulesAvailable, setPreSlabLargeRulesAvailable] = useState(false);
   const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
+  // GATE_PALM_PRICING_V2 (owner 2026-12-02): hides retired trunk nutrition on fresh quotes
+  // while preserving pre-V2 legacy nutrition estimates when reopened for editing.
+  const [palmPricingV2Available, setPalmPricingV2Available] = useState(false);
+  const [loadedLegacyPalmNutrition, setLoadedLegacyPalmNutrition] = useState(false);
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -4262,6 +4295,7 @@ export default function EstimateToolViewV2({
           setBoraCareAtticV2Available(row?.boraCareAtticV2 === true);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
+          if (row?.palmPricingV2 === true) setPalmPricingV2Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -4277,6 +4311,14 @@ export default function EstimateToolViewV2({
       active = false;
     };
   }, []);
+  // GATE_PALM_PRICING_V2: if the gate becomes active on a fresh quote after the operator
+  // picked retired nutrition (before the startup read finished), switch off nutrition so submit never fails.
+  useEffect(() => {
+    if (palmPricingV2Available && !loadedLegacyPalmNutrition && form.palmTreatmentType === "nutrition") {
+      setForm((f) => (f.palmTreatmentType === "nutrition" ? { ...f, palmTreatmentType: "insecticide" } : f));
+    }
+  }, [palmPricingV2Available, loadedLegacyPalmNutrition, form.palmTreatmentType]);
+
   // GATE_CAGE_TWO_SIZES: once the gate is known, a size that was not loaded from an existing estimate
   // moves to its two-size reading, visibly. A size the lookup filled (not an operator pick) reads from
   // that lookup when it was a four-size lookup: a 750 sq ft Large and a 950 sq ft Oversized both read
@@ -4515,6 +4557,7 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     // The previous estimate's saved cage size no longer applies to this new property.
     setLoadedCageSize("");
+    setLoadedLegacyPalmNutrition(false);
     const multiHome = discountPresets.find((x) => x.discount_key === "multi_home");
     setForm((f) => ({
       ...buildDefaultEstimateForm({
@@ -5687,6 +5730,7 @@ export default function EstimateToolViewV2({
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
       setPreSlabLargeRulesAvailable(Boolean(result.preSlabLargeRules));
+      setPalmPricingV2Available(Boolean(result.palmPricingV2));
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same
@@ -6025,6 +6069,7 @@ export default function EstimateToolViewV2({
     setGroupAnchorId(null);
     // The previous estimate's saved cage size no longer applies to the next estimate.
     setLoadedCageSize("");
+    setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
     setRoofReadEpoch((n) => n + 1);
     setForm((f) => ({
@@ -6221,6 +6266,8 @@ export default function EstimateToolViewV2({
       // flag, so the Good / Better / Best checkbox survives the post-send refresh.
       setCageTwoSizes(source.poolCageTwoSizes === true);
       setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
+      setPalmPricingV2Available(source.palmPricingV2 === true);
+      setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(source, seeded));
       setEstimate(source.result && !stale
         ? { ...source.result, engineRequest: source.engineRequest, ...(source.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
         : null);
@@ -7937,7 +7984,10 @@ export default function EstimateToolViewV2({
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field label="Treatment Type" id="estimate-palmTreatmentType" className="mb-4">
-                      <SelectV2 k="palmTreatmentType" options={PALM_TREATMENT_OPTIONS} />
+                      <SelectV2
+                        k="palmTreatmentType"
+                        options={palmTreatmentOptions(palmPricingV2Available, loadedLegacyPalmNutrition)}
+                      />
                     </Field>
                     <Field label="Palms to treat" id="estimate-palmTreatmentCount" className="mb-4">
                       <InputV2 k="palmTreatmentCount" type="number" placeholder={form.palmCount || "Required"} />
