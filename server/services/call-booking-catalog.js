@@ -829,7 +829,7 @@ function v2AllowsKeywordRule(rule, v2Extraction) {
     return true;
   }
   if (rule.serviceKey === 'cockroach_control') {
-    if (pests.some((p) => p === 'roaches_german' || p === 'roaches_smokybrown')) return true;
+    if (pests.some((p) => p === 'roaches_german')) return true;
     if (primary && !V2_ROACH_COMPATIBLE_CATEGORIES.has(primary) && !secondary.includes('pest_general')) return false;
     if (concretePests.length > 0) return false;
     return true;

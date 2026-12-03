@@ -2820,19 +2820,21 @@ describe('existing-customer lawn/pest callback & structured V2 re-service intent
       },
     })).toBeNull();
 
-    // Palmetto roach classified by V2 -> must NOT book $350 German roach cleanout
-    expect(resolveCallBookingCatalogService({
-      extracted: { specific_service_name: null, requested_service: 'General Pest Control' },
-      transcription: 'Caller: Saw a couple big roaches near the patio door.',
-      services: CATALOG,
-      v2Extraction: {
-        service_request: {
-          primary_service_category: 'pest_general',
-          secondary_categories: [],
-          pests_observed: [{ pest_type: 'roaches_palmetto', severity_signal: 'sighting_multiple' }],
+    // Palmetto & smokybrown roaches classified by V2 -> must NOT book $350 German roach cleanout
+    for (const outdoorRoach of ['roaches_palmetto', 'roaches_smokybrown']) {
+      expect(resolveCallBookingCatalogService({
+        extracted: { specific_service_name: null, requested_service: 'General Pest Control' },
+        transcription: 'Caller: Saw a couple big roaches near the patio door.',
+        services: CATALOG,
+        v2Extraction: {
+          service_request: {
+            primary_service_category: 'pest_general',
+            secondary_categories: [],
+            pests_observed: [{ pest_type: outdoorRoach, severity_signal: 'sighting_multiple' }],
+          },
         },
-      },
-    })).toBeNull();
+      })).toBeNull();
+    }
 
     // Genuine rodent calls (primary rodent, secondary rodent, rodent pest_type, or legacy null V2) still resolve
     expect(resolveCallBookingCatalogService({

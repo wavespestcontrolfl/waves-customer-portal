@@ -2954,21 +2954,34 @@ function buildUnconfirmedOneTimeQuoteNote({
 
 // Fail-loud admin bell when automatic booking throws an unexpected runtime or
 // DB error on a confirmed call (never for deliberate holds like geo veto or
-// first-name hold). Copy adheres strictly to docs/admin-notifications.md.
-function buildCallBookingCrashAlert({ callId, callSid = null, errorName = null, errorCode = null } = {}) {
+// first-name hold). When a visit already committed or was reused before the
+// failure, direct staff to that visit instead of asking them to double-book.
+function buildCallBookingCrashAlert({
+  callId,
+  callSid = null,
+  scheduledServiceId = null,
+  errorName = null,
+  errorCode = null,
+} = {}) {
   const id = String(callId);
-  const link = `/admin/communications#tab=calls&call=${encodeURIComponent(id)}`;
-  const why = 'Automatic booking failed on a confirmed call; open the call and book this visit manually.';
+  const visitId = scheduledServiceId ? String(scheduledServiceId) : null;
+  const link = visitId
+    ? `/admin/dispatch?tab=schedule&appointment=${encodeURIComponent(visitId)}`
+    : `/admin/communications#tab=calls&call=${encodeURIComponent(id)}`;
+  const action = visitId ? 'Check visit booked from call' : 'Book confirmed call manually';
+  const why = visitId
+    ? 'Visit booked from a call, but post-booking setup failed; open the visit to verify details.'
+    : 'Automatic booking failed on a confirmed call; open the call and book this visit manually.';
   return {
     category: 'schedule',
     spec: {
       area: 'Schedule',
-      action: 'Book confirmed call manually',
+      action,
       why,
       severity: 'needs-you',
       link,
-      subject: { type: 'call', id },
-      doneWhen: 'visit_booked_or_dismissed',
+      subject: visitId ? { type: 'visit', id: visitId } : { type: 'call', id },
+      doneWhen: visitId ? 'visit_reviewed_or_dismissed' : 'visit_booked_or_dismissed',
       who: 'either',
     },
     opts: {
@@ -2980,6 +2993,7 @@ function buildCallBookingCrashAlert({ callId, callSid = null, errorName = null, 
       metadata: {
         callLogId: id,
         callSid: callSid || null,
+        scheduledServiceId: visitId,
         errorName: errorName ? String(errorName).slice(0, 64) : null,
         errorCode: errorCode ? String(errorCode).slice(0, 64) : null,
       },
@@ -2990,12 +3004,13 @@ function buildCallBookingCrashAlert({ callId, callSid = null, errorName = null, 
 // Best-effort fail-loud admin bell when automatic booking throws an unexpected
 // runtime/DB error (deliberate holds like geo veto or first-name hold stay
 // silent here). Mirrors ringStreetLevelHoldBell: never rethrows or echoes PII.
-async function ringCallBookingCrashBell({ call, callSid, schedErr } = {}) {
+async function ringCallBookingCrashBell({ call, callSid, schedErr, scheduledServiceId = null } = {}) {
   if (!schedErr || schedErr.fencedGeoVeto || schedErr.firstNameHold || !call?.id) return false;
   try {
     const alert = buildCallBookingCrashAlert({
       callId: call.id,
       callSid,
+      scheduledServiceId,
       errorName: schedErr.name,
       errorCode: schedErr.code,
     });
@@ -24197,7 +24212,7 @@ const CallRecordingProcessor = {
                 });
               }
             }
-            await ringCallBookingCrashBell({ call, callSid, schedErr });
+            await ringCallBookingCrashBell({ call, callSid, schedErr, scheduledServiceId });
           }
           // The owed first-name card from the fenced reread, filed on its own connection now
           // that the booking transaction has committed or rolled back (no locks held), and

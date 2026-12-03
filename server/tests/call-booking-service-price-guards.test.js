@@ -1033,5 +1033,24 @@ describe('Call auto-booking crash regression & fail-loud alert guards', () => {
       doneWhen: 'visit_booked_or_dismissed',
       who: 'either',
     });
+
+    // When the visit already committed before a post-booking failure, point staff to the visit (never ask to double-book)
+    const postBookingAlert = buildCallBookingCrashAlert({
+      callId: '11111111-2222-3333-4444-555555555555',
+      callSid: 'CA00000000000000000000000000000001',
+      scheduledServiceId: '99999999-8888-7777-6666-555555555555',
+      errorName: 'Error',
+      errorCode: 'ERR_POST_BOOKING',
+    });
+    const postComposed = composeAdminAlert(postBookingAlert.spec);
+    expect(postComposed.headline).toBe('Schedule — Check visit booked from call');
+    expect(postComposed.link).toBe('/admin/dispatch?tab=schedule&appointment=99999999-8888-7777-6666-555555555555');
+    expect(postComposed.metadata).toMatchObject({
+      area: 'Schedule',
+      severity: 'needs-you',
+      subject: { type: 'visit', id: '99999999-8888-7777-6666-555555555555' },
+      doneWhen: 'visit_reviewed_or_dismissed',
+      who: 'either',
+    });
   });
 });
