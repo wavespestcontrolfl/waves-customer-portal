@@ -316,31 +316,47 @@ function nextSlotToCheck(top, idx, allUnavailable, fallback) {
   return idx === ROAD_CHECK_SLOTS - 1 && allUnavailable && fallback ? fallback : top[idx];
 }
 
-function promoteNextAlternative(ranked, remaining) {
+function rowEligibleWithoutTravel(current, row) {
+  return !needsConfirmedRoad(row) || zeroSpendPairingResult(current, row) != null;
+}
+
+function unmeasurableProjectionResult(ranked, ctx) {
+  if (!ranked || !ranked.normalBestByNearbyMultiProperty) return ranked;
+  const alt = (ranked.normalRankedRows || []).find((row) => rowEligibleWithoutTravel(ctx.current, row));
+  if (!alt) return dropNormalBest(ranked);
+  const zeroSpend = zeroSpendPairingResult(ctx.current, alt);
+  const floor = (ctx.config && ctx.config.minDayMoveDriveSavingMinutes) || 0;
+  return settledProjection(ranked, alt, zeroSpend, floor);
+}
+
+function promoteNextAlternative(ranked, current, remaining) {
   const next = remaining[0];
+  const zeroSpend = zeroSpendPairingResult(current, next);
+  const nextCand = zeroSpend ? { ...next.cand, [ROAD_RESULT]: zeroSpend } : next.cand;
+  const promotedRows = [{ ...next, cand: nextCand }, ...remaining.slice(1)];
   return {
     ...ranked,
-    best: next.cand,
+    best: nextCand,
     bestScore: next.sc,
     gain: next.gain,
     byMinutes: Boolean(next.byMinutes),
     byCoVisitPairing: Boolean(next.byCoVisitPairing),
     byNearbyMultiProperty: false,
-    ranked: remaining.map((r) => r.cand),
-    rankedRows: remaining,
+    ranked: promotedRows.map((r) => r.cand),
+    rankedRows: promotedRows,
   };
 }
 
 function unmeasurableResult(ranked, ctx, moveRules) {
   if (ctx && ctx.deferred === true && deferredToApply(ctx.config)) return ranked;
   if (moveRules.mustMove(ctx.service, ctx.current)) {
-    return ranked && ranked.normalBestByNearbyMultiProperty ? dropNormalBest(ranked) : ranked;
+    return unmeasurableProjectionResult(ranked, ctx);
   }
   if (!ranked || !ranked.qualifies) return ranked;
   const rows = ranked.rankedRows || [];
   if (!rows.some((row) => row.byNearbyMultiProperty)) return ranked;
-  const remaining = rows.filter((row) => !needsConfirmedRoad(row));
-  if (remaining.length > 0) return promoteNextAlternative(ranked, remaining);
+  const remaining = rows.filter((row) => rowEligibleWithoutTravel(ctx.current, row));
+  if (remaining.length > 0) return promoteNextAlternative(ranked, ctx.current, remaining);
   const first = rows[0] || null;
   return first ? settled(ranked, { ...withRoad(first, null), floor: 0, unavailable: true }, false) : ranked;
 }

@@ -736,6 +736,12 @@ function noMoveReason(ranked, improvement, threshold, routeMetrics, config) {
     };
   }
   if (ranked.pairProtected) {
+    if (ranked.pairProtectedReason === 'nearby_multi_property') {
+      return {
+        reason_code: 'NEARBY_MULTI_PROPERTY_PAIR_KEPT',
+        reason_description: 'Kept on the same route day as another nearby property for the same customer and technician',
+      };
+    }
     return {
       reason_code: 'SAME_TECH_CO_VISIT_KEPT',
       reason_description: 'Kept on the same route day as another visit at this property for the same technician',
@@ -2536,4 +2542,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason } };

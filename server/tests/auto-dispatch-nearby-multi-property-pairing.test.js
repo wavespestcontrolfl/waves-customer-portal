@@ -20,7 +20,7 @@ const {
   assertNearbyMultiPropertyPartnerActive,
   assertDoesNotBreakSourceCoVisit,
 } = require('../services/auto-dispatch/apply');
-const { _internals: { minutesRuleNote } } = require('../services/auto-dispatch');
+const { _internals: { minutesRuleNote, noMoveReason } } = require('../services/auto-dispatch');
 
 const {
   NEARBY_MULTI_PROPERTY_MAX_MILES,
@@ -251,6 +251,8 @@ describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscilla
     const blocked = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand: unpaired, sc: unpScore }], threshold: 15, config: CONFIG });
     expect(blocked.qualifies).toBe(false);
     expect(blocked.pairProtected).toBe(true);
+    expect(blocked.pairProtectedReason).toBe('nearby_multi_property');
+    expect(noMoveReason(blocked).reason_code).toBe('NEARBY_MULTI_PROPERTY_PAIR_KEPT');
 
     const anotherPaired = makePlacement({ date: '2027-01-29', detour_minutes: 0, same_area_share: 1.0, nearby_multi_property: true });
     const pairedOk = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand: anotherPaired, sc: scoreAppointmentPlacement(anotherPaired, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG });
@@ -357,6 +359,33 @@ describe('road-check real-road verification for nearby multi-property pairing', 
     const noOrdFallback = await confirmOnRoads({ ...synthNearbyTop, ranked: [ranked.best, altOrdinary], rankedRows: [ranked.rankedRows[0], minOnlyAlt] }, { service: SERVICE_HOME_A, current, config: CONFIG, travel: null });
     expect(noOrdFallback.qualifies).toBe(false);
     expect(noOrdFallback.roadUnavailable).toBe(true);
+
+    // Missing travel STILL preserves an independently verifiable same-premise 0-detour co-visit fallback AND overlap normalRankedRows fallback!
+    const zeroSpendLegs = { prev: HOME_A_GEO, stop: HOME_A_GEO, next: { lat: 27.36, lng: -82.55 }, date: '2027-01-30', startMin: 15 * 60 };
+    const samePremiseAltCand = makePlacement({
+      date: '2027-01-30', detour_minutes: 0, same_tech_co_visit: true, adjacent_same_tech_co_visit: true,
+      co_visit_pairing_required: true, co_visit_pairing_applied: true, [ROAD_LEGS]: zeroSpendLegs,
+    });
+    const samePremiseRow = {
+      cand: samePremiseAltCand, sc: scoreAppointmentPlacement(samePremiseAltCand, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }),
+      gain: 4, byMinutes: false, byCoVisitPairing: true, pairingEligible: true, byNearbyMultiProperty: false,
+    };
+    const fallbackZeroSpend = await confirmOnRoads({
+      ...synthNearbyTop, ranked: [ranked.best, samePremiseAltCand], rankedRows: [ranked.rankedRows[0], samePremiseRow],
+    }, { service: SERVICE_HOME_A, current, config: CONFIG, travel: null });
+    expect(fallbackZeroSpend.qualifies).toBe(true);
+    expect(fallbackZeroSpend.byCoVisitPairing).toBe(true);
+    expect(fallbackZeroSpend.best.date).toBe('2027-01-30');
+
+    const overlapFallbackOrd = await confirmOnRoads({
+      ...overlapWithNearbyProj,
+      normalRankedRows: [
+        { cand: ranked.best, sc: ranked.bestScore, gain: ranked.gain, byMinutes: false, byCoVisitPairing: false, byNearbyMultiProperty: true },
+        { cand: altOrdinary, sc: scoreAppointmentPlacement(altOrdinary, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }), gain: 20, byMinutes: false, byCoVisitPairing: false, byNearbyMultiProperty: false },
+      ],
+    }, { service: SERVICE_HOME_A, current: overlapCur, config: CONFIG, travel: null });
+    expect(overlapFallbackOrd.qualifies).toBe(true);
+    expect(overlapFallbackOrd.normalBest.date).toBe('2027-01-29');
 
     // Adjacent shared-coords legs STILL query Google (forceLookup: true) and fail closed when travel returns null, including overlap projections
     const sharedCoordsLegs = (date) => ({ prev: HOME_A_GEO, stop: HOME_A_GEO, next: HOME_B_GEO, date, startMin: 15 * 60 });

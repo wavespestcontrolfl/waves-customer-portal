@@ -256,7 +256,9 @@ function arrivalMarginTooTight({ cand, forced }) {
 }
 
 function evaluatePairingEligibility({ service, current, cand, currentScore, candScore, config, forced, barMet }) {
-  const breaksCoVisit = breaksSameTechCoVisit({ current, cand }) || breaksNearbyMultiProperty({ current, cand });
+  const breaksSamePremise = breaksSameTechCoVisit({ current, cand });
+  const breaksNearby = breaksNearbyMultiProperty({ current, cand });
+  const breaksCoVisit = breaksSamePremise || breaksNearby;
   const barOrMinutesOk = !breaksCoVisit && barMet;
   const samePremisePairingOk = !breaksCoVisit && coVisitPairingOk({ service, current, cand, currentScore, candScore, config });
   const nearbyPairingOk = !breaksCoVisit && !samePremisePairingOk
@@ -264,6 +266,8 @@ function evaluatePairingEligibility({ service, current, cand, currentScore, cand
   const byCoVisitPairing = !forced && samePremisePairingOk && !barOrMinutesOk;
   const byNearbyMultiProperty = !forced && nearbyPairingOk && !barOrMinutesOk;
   return {
+    breaksSamePremise,
+    breaksNearby,
     breaksCoVisit,
     barOrMinutesOk,
     samePremisePairingOk,
@@ -301,6 +305,8 @@ function scoreCandidateRow({ cand, sc }, index, {
     pairingOnly: p.samePremisePairingOk && !p.barOrMinutesOk,
     nearbyPairingEligible: p.nearbyPairingOk,
     nearbyPairingOnly: p.nearbyPairingOk && !p.barOrMinutesOk,
+    breaksSamePremise: p.breaksSamePremise,
+    breaksNearby: p.breaksNearby,
     breaksCoVisit: p.breaksCoVisit,
     wouldQualifyWithoutPair: !bounceBlocked && !tightArrival && barMet,
     needsPartnerCheck: p.needsPartnerCheck,
@@ -333,12 +339,19 @@ function pickPairProtectedTop(rows, forced, qualifying, bouncedTop, tightTop, by
   return blocked.sort((a, b) => byBarThenSaving(a, b, 'byMinutes', byGain))[0] || null;
 }
 
+function pairProtectedReasonOf(pairProtectedTop) {
+  if (!pairProtectedTop) return null;
+  if (pairProtectedTop.breaksNearby && !pairProtectedTop.breaksSamePremise) return 'nearby_multi_property';
+  return 'same_premise';
+}
+
 function noQualifyingFlags({ qualifying, bouncedTop, tightTop, pairProtectedTop, top, forced, conflict, threshold }) {
   const none = qualifying.length === 0 && Boolean(top);
   return {
     bounceBlocked: Boolean(bouncedTop),
     tightArrivalBlocked: Boolean(tightTop),
     pairProtected: Boolean(pairProtectedTop),
+    pairProtectedReason: pairProtectedReasonOf(pairProtectedTop),
     floorFailed: none && !bouncedTop && !tightTop && !pairProtectedTop && !forced && !top.floorOk && top.gain >= threshold,
     ceilingFailed: none && Boolean(conflict) && !top.ceilingOk,
   };
