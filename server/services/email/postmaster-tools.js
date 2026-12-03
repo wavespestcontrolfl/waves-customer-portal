@@ -29,6 +29,18 @@ const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_STATS_PAGES = 10;
 const SPAM_RATE_WARN = 0.001; // 0.1%
 const SPAM_RATE_CRITICAL = 0.003; // 0.3% (Google bulk-sender ceiling)
+const LOW_VOLUME_EXEMPT_REQUIREMENT = 'DELIVERABILITY_STATUS';
+const LOW_VOLUME_REASON = 'MESSAGE_VOLUME_LOW';
+const REQUIRED_TECHNICAL_CHECKS = Object.freeze([
+  'SPF_AND_DKIM',
+  'DMARC_ALIGNMENT',
+  'DMARC_POLICY',
+  'ENCRYPTION',
+  'USER_REPORTED_SPAM_RATE',
+  'DNS_RECORDS',
+  'ONE_CLICK_UNSUBSCRIBE',
+  'HONOR_UNSUBSCRIBE',
+]);
 
 const REQUIREMENT_LABELS = {
   SPF: 'SPF',
@@ -180,6 +192,23 @@ function normalizeComplianceStatus(raw) {
   return typeof val === 'string' && val.trim() ? val.trim() : 'STATE_UNSPECIFIED';
 }
 
+function extractDeliverabilityReason(section) {
+  const verdict = section?.deliverabilityStatusVerdict;
+  if (!verdict || typeof verdict !== 'object') return null;
+  const raw = verdict.reason ?? verdict.state?.reason ?? null;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
+function isLowVolumeDeliverabilityOnly(byReq, deliverabilityReason) {
+  if (byReq.get(LOW_VOLUME_EXEMPT_REQUIREMENT) !== 'NEEDS_WORK') return false;
+  if (deliverabilityReason !== LOW_VOLUME_REASON) return false;
+  if (!REQUIRED_TECHNICAL_CHECKS.every((req) => byReq.get(req) === 'COMPLIANT')) return false;
+  for (const [req, status] of byReq.entries()) {
+    if (req !== LOW_VOLUME_EXEMPT_REQUIREMENT && status !== 'COMPLIANT') return false;
+  }
+  return true;
+}
+
 function parseComplianceRows(data, domain) {
   const section = selectComplianceSection(data, domain);
   const byReq = new Map();
@@ -196,10 +225,17 @@ function parseComplianceRows(data, domain) {
   for (const [requirement, verdict] of verdictFields) {
     if (verdict != null) byReq.set(requirement, normalizeComplianceStatus(verdict));
   }
+  const deliverabilityReason = extractDeliverabilityReason(section);
+  const lowVolumeDeliverability = isLowVolumeDeliverabilityOnly(byReq, deliverabilityReason);
   const requirements = [...byReq.entries()].map(([requirement, status]) => ({ requirement, status }));
-  const failing = requirements.filter((r) => r.status === 'NEEDS_WORK' || r.status === 'NON_COMPLIANT').map((r) => r.requirement);
-  const allExplicitlyCompliant = requirements.length > 0 && requirements.every((r) => r.status === 'COMPLIANT');
-  return { requirements, failing, allExplicitlyCompliant };
+  const failing = requirements
+    .filter((r) => (r.status === 'NEEDS_WORK' || r.status === 'NON_COMPLIANT')
+      && !(lowVolumeDeliverability && r.requirement === LOW_VOLUME_EXEMPT_REQUIREMENT))
+    .map((r) => r.requirement);
+  const allExplicitlyCompliant = requirements.length > 0 && requirements.every(
+    (r) => r.status === 'COMPLIANT' || (lowVolumeDeliverability && r.requirement === LOW_VOLUME_EXEMPT_REQUIREMENT),
+  );
+  return { requirements, failing, allExplicitlyCompliant, lowVolumeDeliverability, deliverabilityReason };
 }
 
 async function getComplianceStatus(domain = DEFAULT_DOMAIN, options = {}) {
@@ -217,12 +253,14 @@ async function getComplianceStatus(domain = DEFAULT_DOMAIN, options = {}) {
     return { ...res, domain };
   }
 
-  const { requirements, failing, allExplicitlyCompliant } = parseComplianceRows(res.data, domain);
+  const { requirements, failing, allExplicitlyCompliant, lowVolumeDeliverability, deliverabilityReason } = parseComplianceRows(res.data, domain);
   return {
     ok: true,
     configured: true,
     domain,
     compliant: failing.length === 0 && allExplicitlyCompliant,
+    lowVolumeDeliverability,
+    deliverabilityReason,
     failing,
     requirements,
   };
@@ -414,7 +452,11 @@ async function raiseDeliverabilityAlert(domain, { compliance, spam, loadFailing 
     dedupeVersion: [...failingRequirements].sort().join(','),
     dedupeOpenOnly: true,
     refreshOnDedupe: true,
-    ringOnRefresh: (prev) => spamStatus === 'critical' && prev?.metadata?.spamStatus !== 'critical',
+    ringOnRefresh: (prev) => {
+      if (spamStatus === 'critical' && prev?.metadata?.spamStatus !== 'critical') return true;
+      const prevSet = new Set(Array.isArray(prev?.metadata?.failingRequirements) ? prev.metadata.failingRequirements : []);
+      return failingRequirements.some((req) => !prevSet.has(req));
+    },
     metadata: {
       source: 'postmaster-tools',
       domain,
@@ -444,14 +486,17 @@ async function loadOpenAlertFailingRequirements(db, dedupeKey) {
   return [...reqs];
 }
 
-function allPreviouslyFailingRecovered(prevFailing, requirements) {
+function allPreviouslyFailingRecovered(prevFailing, compliance) {
   if (!prevFailing.length) return true;
+  const requirements = Array.isArray(compliance?.requirements) ? compliance.requirements : [];
   const compliantSet = new Set(
-    (Array.isArray(requirements) ? requirements : [])
+    requirements
       .filter((r) => r.status === 'COMPLIANT')
       .map((r) => r.requirement)
   );
-  return prevFailing.every((req) => compliantSet.has(req));
+  return prevFailing.every(
+    (req) => compliantSet.has(req) || (compliance?.lowVolumeDeliverability === true && req === LOW_VOLUME_EXEMPT_REQUIREMENT),
+  );
 }
 
 async function closeDeliverabilityAlert(domain, { now = new Date(), compliance = null, loadFailing = loadOpenAlertFailingRequirements } = {}) {
@@ -461,7 +506,7 @@ async function closeDeliverabilityAlert(domain, { now = new Date(), compliance =
   const openKeys = await episodes.openAdminAlertKeys(db, dedupeKey);
   if (!openKeys.includes(dedupeKey)) return { closed: 0, recovered: true };
   const prevFailing = await loadFailing(db, dedupeKey);
-  if (!allPreviouslyFailingRecovered(prevFailing, compliance?.requirements)) {
+  if (!allPreviouslyFailingRecovered(prevFailing, compliance)) {
     return { closed: 0, recovered: false };
   }
   const closed = Number(await episodes.closeAdminAlertKeys(db, [dedupeKey], 'deliverability_healthy', {
@@ -490,7 +535,8 @@ async function handleDomainAlert(domain, compliance, spam, options) {
 }
 
 async function handleDomainHealthy(domain, compliance, spam, { now, loadFailing }) {
-  if (!compliance.compliant || spam.status !== 'healthy') {
+  const spamHealthy = spam.status === 'healthy' || (compliance.lowVolumeDeliverability === true && spam.status === 'no_data');
+  if (!compliance.compliant || !spamHealthy) {
     return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
   }
   const outcome = await closeDeliverabilityAlert(domain, { now, compliance, loadFailing });

@@ -633,4 +633,76 @@ describe('created-after cutoff (LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER) — fail 
     expect(row).toMatchObject({ action: 'skipped', wouldSend: false });
     expect(row.eligibility.reason).toBe('created_before_cutoff');
   });
+
+  test('batch blocks auto-send before claiming when customer already booked or received a newer same-property estimate', async () => {
+    const candidate = generatedEstimate({
+      id: 'est-draft-1',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      created_at: new Date(NOW.getTime() - 10 * 60 * 1000).toISOString(),
+    });
+    const makeConflictDb = ({ bookedVisit = null, newerEstimate = null } = {}) => {
+      const updates = [];
+      const database = (table) => {
+        let isStale = false;
+        let isLaterSent = false;
+        const chain = {
+          where: (...args) => {
+            if (typeof args[0] === 'function') args[0].call(chain, chain);
+            else if (args[0] && typeof args[0] === 'object' && args[0].status === 'sending') isStale = true;
+            return chain;
+          },
+          orWhere: (arg) => { if (typeof arg === 'function') arg.call(chain, chain); return chain; },
+          whereNull: () => chain,
+          whereNot: (col) => { if (col === 'estimates.id') isLaterSent = true; return chain; },
+          whereNotNull: () => chain,
+          whereIn: () => chain,
+          whereNotIn: () => chain,
+          orWhereNotIn: () => chain,
+          whereRaw: () => chain,
+          orWhereRaw: () => chain,
+          groupBy: () => chain,
+          orderBy: () => chain,
+          limit: () => chain,
+          select: () => {
+            if (table === 'scheduled_services') {
+              return {
+                max: async () => (bookedVisit ? [{ customer_id: candidate.customer_id, latest_created_at: bookedVisit.created_at }] : []),
+              };
+            }
+            if (table === 'estimates' && isLaterSent) return Promise.resolve(newerEstimate ? [newerEstimate] : []);
+            return Promise.resolve(isStale ? [] : [candidate]);
+          },
+          first: async () => {
+            if (table === 'scheduled_services') return bookedVisit;
+            if (table === 'estimates') return newerEstimate;
+            return null;
+          },
+          update: (patch) => { updates.push({ table, patch }); return chain; },
+          returning: async () => [{ id: candidate.id, status: candidate.status }],
+        };
+        return chain;
+      };
+      database.fn = { now: () => 'NOW()' };
+      database.raw = (sql) => sql;
+      return { database, updates };
+    };
+
+    const config = leadEstimateAutoSendConfigFromEnv({
+      LEAD_ESTIMATE_AUTO_SEND_ALLOWED_REVIEW_REASONS: ALLOW,
+      LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER: new Date(NOW.getTime() - 60 * 60 * 1000).toISOString(),
+    });
+
+    const bookedDb = makeConflictDb({ bookedVisit: { id: 'visit-1', created_at: new Date(NOW.getTime() - 2 * 60 * 1000).toISOString() } });
+    const sendBooked = jest.fn();
+    const resBooked = await processLeadEstimateAutoSendBatch({ database: bookedDb.database, now: NOW, config, sendEstimateNow: sendBooked });
+    expect(resBooked).toMatchObject({ scanned: 1, sent: 0, blocked: 1, failed: 0 });
+    expect(sendBooked).not.toHaveBeenCalled();
+
+    const sentDb = makeConflictDb({ newerEstimate: { id: 'est-sent-2', property_id: 'prop-1', address: '' } });
+    const sendSuperseded = jest.fn();
+    const resSuperseded = await processLeadEstimateAutoSendBatch({ database: sentDb.database, now: NOW, config, sendEstimateNow: sendSuperseded });
+    expect(resSuperseded).toMatchObject({ scanned: 1, sent: 0, blocked: 1, failed: 0 });
+    expect(sendSuperseded).not.toHaveBeenCalled();
+  });
 });

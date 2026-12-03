@@ -556,7 +556,14 @@ function isSupersededBySamePropertySend(draft, createdMs, sentByKey) {
   return false;
 }
 
-function isDraftStillUnsent(draft, sentByKey) {
+function isCustomerBookedAfterDraft(draft, createdMs, bookedByCustomer) {
+  if (!draft?.customer_id || !(bookedByCustomer instanceof Map)) return false;
+  const bookedAt = bookedByCustomer.get(String(draft.customer_id));
+  const bookedMs = asTime(bookedAt);
+  return Number.isFinite(bookedMs) && bookedMs > createdMs;
+}
+
+function isDraftStillUnsent(draft, sentByKey, bookedByCustomer = null) {
   if (!draft || draft.archived_at || draft.sent_at) return false;
   if (String(draft.status || '').toLowerCase() !== 'draft') return false;
   if (isInternalTestCustomerId(draft.customer_id)) return false;
@@ -564,24 +571,46 @@ function isDraftStillUnsent(draft, sentByKey) {
   if (lowName && INTERNAL_TEST_CUSTOMERS.includes(lowName)) return false;
   const createdMs = asTime(draft.created_at);
   if (!Number.isFinite(createdMs)) return false;
+  if (isCustomerBookedAfterDraft(draft, createdMs, bookedByCustomer)) return false;
   return !isSupersededBySamePropertySend(draft, createdMs, sentByKey);
 }
 
-/** Pure: recent unsent non-archived drafts not superseded by a later sent/accepted quote. */
-function selectUnsentRecentDrafts(drafts, laterSentEstimates = [], { now = new Date() } = {}) {
+function isDuplicateDraftForSameOwnerAndProperty(candidate, kept) {
+  const keysA = estimateOwnerKeys(candidate);
+  const keysB = new Set(estimateOwnerKeys(kept));
+  if (!keysA.length || !keysA.some((k) => keysB.has(k))) return false;
+  const bothBlankProp = !candidate.property_id && !kept.property_id
+    && !String(candidate.address || '').trim() && !String(kept.address || '').trim();
+  if (bothBlankProp) return true;
+  return sameProperty({
+    draft_property_id: candidate.property_id || null,
+    draft_address: candidate.address || '',
+    sent_property_id: kept.property_id || null,
+    sent_address: kept.address || '',
+  });
+}
+
+/** Pure: recent unsent non-archived drafts not superseded by a later sent/accepted quote or booked visit, deduped per person+property. */
+function selectUnsentRecentDrafts(drafts, laterSentEstimates = [], { now = new Date(), bookedByCustomer = null } = {}) {
   const nowMs = now.getTime();
   const minCreatedMs = nowMs - DRAFT_MAX_AGE_MS;
   const maxCreatedMs = nowMs - DRAFT_MIN_AGE_MS;
   const sentByKey = buildSentByOwnerMap(laterSentEstimates);
 
-  const out = [];
+  const eligible = [];
   for (const draft of drafts || []) {
-    if (!isDraftStillUnsent(draft, sentByKey)) continue;
+    if (!isDraftStillUnsent(draft, sentByKey, bookedByCustomer)) continue;
     const createdMs = asTime(draft.created_at);
     if (createdMs < minCreatedMs || createdMs > maxCreatedMs) continue;
+    eligible.push(draft);
+  }
+  eligible.sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a) || asTime(b.created_at) - asTime(a.created_at));
+  const out = [];
+  for (const draft of eligible) {
+    if (out.some((kept) => isDuplicateDraftForSameOwnerAndProperty(draft, kept))) continue;
     out.push(draft);
   }
-  return out.sort((a, b) => estimateDollarValue(b) - estimateDollarValue(a) || asTime(a.created_at) - asTime(b.created_at));
+  return out;
 }
 
 function formatWholeDollars(amount) {
@@ -642,6 +671,14 @@ async function loadLaterSentEstimates(conn, since) {
   );
 }
 
+async function loadBookedVisitsForDrafts(conn, drafts) {
+  const customerIds = [...new Set((drafts || []).map((d) => d?.customer_id).filter(Boolean).map(String))];
+  if (!customerIds.length) return new Map();
+  const query = conn('scheduled_services');
+  if (!query || typeof query.whereIn !== 'function' || typeof query.groupBy !== 'function') return new Map();
+  return require('./admin-alert-relevance').bookedVisitsByCustomer(conn, customerIds);
+}
+
 async function loadUnsentDrafts(conn, now) {
   const since = new Date(now.getTime() - DRAFT_MAX_AGE_MS);
   const [draftRows, sentRows] = await Promise.all([
@@ -657,7 +694,21 @@ async function loadUnsentDrafts(conn, now) {
         'sent_at', 'archived_at', 'created_at'),
     loadLaterSentEstimates(conn, since),
   ]);
-  return selectUnsentRecentDrafts(draftRows, sentRows, { now });
+  const bookedByCustomer = await loadBookedVisitsForDrafts(conn, draftRows);
+  return selectUnsentRecentDrafts(draftRows, sentRows, { now, bookedByCustomer });
+}
+
+async function retirePreviousUnsentDraftBells(conn, currentKey, now) {
+  await NotificationService._private.openToCloser(conn('notifications').where({ recipient_type: 'admin' }), 'unsent-draft-quotes')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${UNSENT_DRAFTS_KEY_PREFIX}:%`])
+    .whereRaw("metadata->>'dedupeKey' <> ?", [currentKey])
+    .update(NotificationService._private.doneColumns({
+      by: 'unsent-draft-quotes',
+      resolution: 'Replaced by a newer end-of-day draft quote summary',
+      at: now,
+      keepExisting: true,
+      conn,
+    }));
 }
 
 async function runUnsentDraftQuotesAlarm({ now = new Date(), conn = db, calendar = null } = {}) {
@@ -668,6 +719,7 @@ async function runUnsentDraftQuotesAlarm({ now = new Date(), conn = db, calendar
   }
   const drafts = await loadUnsentDrafts(conn, now);
   if (!drafts.length) {
+    await settleUnsentDraftQuotesAlarm({ now, conn });
     return { skipped: false, count: 0, alerted: false };
   }
   const alert = composeUnsentDraftsAlert(drafts);
@@ -680,6 +732,7 @@ async function runUnsentDraftQuotesAlarm({ now = new Date(), conn = db, calendar
     detail: alert.detail,
     metadata: { unsent_draft_ids: drafts.map((d) => String(d.id)), total_dollars: alert.total },
   });
+  if (notif?.id && !notif.suppressed) await retirePreviousUnsentDraftBells(conn, dedupeKey, now);
   return { skipped: false, count: drafts.length, total: alert.total, alerted: Boolean(notif?.id && !notif.suppressed) };
 }
 
@@ -691,9 +744,12 @@ async function findStillUnsentListedDraftIds(conn, listedIds) {
   const candidateDrafts = rows.filter((r) => r && !r.archived_at && !r.sent_at && String(r.status || '').toLowerCase() === 'draft');
   if (!candidateDrafts.length) return new Set();
   const earliestMs = Math.min(...candidateDrafts.map((d) => asTime(d.created_at)).filter(Number.isFinite));
-  const sentRows = Number.isFinite(earliestMs) ? await loadLaterSentEstimates(conn, new Date(earliestMs)) : [];
+  const [sentRows, bookedByCustomer] = await Promise.all([
+    Number.isFinite(earliestMs) ? loadLaterSentEstimates(conn, new Date(earliestMs)) : [],
+    loadBookedVisitsForDrafts(conn, candidateDrafts),
+  ]);
   const sentByKey = buildSentByOwnerMap(sentRows);
-  return new Set(candidateDrafts.filter((d) => isDraftStillUnsent(d, sentByKey)).map((d) => String(d.id)));
+  return new Set(candidateDrafts.filter((d) => isDraftStillUnsent(d, sentByKey, bookedByCustomer)).map((d) => String(d.id)));
 }
 
 async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}) {
@@ -703,6 +759,11 @@ async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${UNSENT_DRAFTS_KEY_PREFIX}:%`])
     .select('id', 'metadata');
   if (!openRows.length) return { checked: 0, closed: 0 };
+
+  const datedKeys = openRows
+    .map((row) => String(parseMeta(row.metadata).dedupeKey || ''))
+    .filter((key) => key.startsWith(`${UNSENT_DRAFTS_KEY_PREFIX}:`));
+  const newestDatedKey = datedKeys.length > 1 ? [...datedKeys].sort().at(-1) : null;
 
   const allListedIds = [...new Set(openRows.flatMap((row) => {
     const ids = parseMeta(row.metadata).unsent_draft_ids;
@@ -714,6 +775,20 @@ async function settleUnsentDraftQuotesAlarm({ now = new Date(), conn = db } = {}
 
   for (const row of openRows) {
     const meta = parseMeta(row.metadata);
+    const key = String(meta.dedupeKey || '');
+    if (newestDatedKey && key && key < newestDatedKey) {
+      await conn('notifications').where({ id: row.id }).whereNull('done_at').update(
+        NotificationService._private.doneColumns({
+          by: 'unsent-draft-quotes',
+          resolution: 'Replaced by a newer end-of-day draft quote summary',
+          at: now,
+          keepExisting: true,
+          conn,
+        }),
+      );
+      closed += 1;
+      continue;
+    }
     const listed = Array.isArray(meta.unsent_draft_ids) ? meta.unsent_draft_ids.map(String) : [];
     let stillUnsent = false;
     if (listed.length) {

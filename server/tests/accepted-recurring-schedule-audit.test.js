@@ -463,4 +463,47 @@ describe('a lawn round that passed with no completed visit', () => {
     const [finding] = check(estimate(), series('monthly', 12).slice(0, 11));
     expect(finding.findingKey).toBe(createHash('sha256').update(JSON.stringify({ issues: finding.issues, pattern: finding.pattern, expectedVisits: finding.expectedVisits, recordedVisits: finding.recordedVisits })).digest('hex').slice(0, 20));
   });
+
+  test('Year-2 top-up visits do not inflate Year-1 recordedVisits or churn findingKey, and customerName rides on findings', () => {
+    // 4-visit quarterly Year-1 plan + 2 Year-2 top-up visits (2041-01, 2041-04) + a genuine Year-1 spacing gap -> recordedVisits stays 4
+    const qEst = estimate({
+      customer_name: 'Pat Quarterly',
+      estimate_data: {
+        customerSelection: { frequency: 'quarterly' },
+        result: { recurring: { services: [{ service: 'pest_control', name: 'Pest Control', frequency: 'quarterly', visitsPerYear: 4 }] } },
+      },
+    });
+    const yr1 = series('quarterly', 4);
+    yr1[2] = { ...yr1[2], scheduled_date: '2040-09-15' }; // real spacing gap
+    const yr2 = [
+      parent({ id: 'yr2-1', recurring_parent_id: 'visit-1', recurring_pattern: 'quarterly', scheduled_date: '2041-01-03', source_estimate_id: null }),
+      parent({ id: 'yr2-2', recurring_parent_id: 'visit-1', recurring_pattern: 'quarterly', scheduled_date: '2041-04-03', source_estimate_id: null }),
+    ];
+    const [withoutTopup] = check(qEst, yr1);
+    const [withTopup] = check(qEst, [...yr1, ...yr2]);
+    expect(withoutTopup.recordedVisits).toBe(4);
+    expect(withTopup.recordedVisits).toBe(4);
+    expect(withTopup.findingKey).toBe(withoutTopup.findingKey);
+    expect(withTopup.customerName).toBe('Pat Quarterly');
+  });
+
+  test('an office series move that re-anchors (recurring_nth, recurring_weekday) after a completed root and date_exception visit does not raise a false spacing gap', () => {
+    // Mirrors the live Dec 2026 quarterly/bimonthly pattern: root completed on Thu Oct 1,
+    // visit 2 was moved as date_exception to Thu Dec 3 (old nth=1, weekday=4),
+    // then series was moved to 4th Wednesday (nth=4, weekday=3), updating root + visits 3..N.
+    const qEst = estimate({
+      estimate_data: {
+        customerSelection: { frequency: 'quarterly' },
+        result: { recurring: { services: [{ service: 'pest_control', name: 'Pest Control', frequency: 'quarterly', visitsPerYear: 4 }] } },
+      },
+    });
+    const rows = [
+      parent({ id: 'v1', status: 'completed', scheduled_date: '2026-09-03', recurring_pattern: 'quarterly', recurring_nth: 4, recurring_weekday: 3 }),
+      parent({ id: 'v2', recurring_parent_id: 'v1', status: 'confirmed', scheduled_date: '2026-12-03', date_exception: true, date_exception_cadence_date: '2026-12-03', recurring_pattern: 'quarterly', recurring_nth: 1, recurring_weekday: 4 }),
+      parent({ id: 'v3', recurring_parent_id: 'v1', status: 'pending', scheduled_date: '2027-02-24', recurring_pattern: 'quarterly', recurring_nth: 4, recurring_weekday: 3 }),
+      parent({ id: 'v4', recurring_parent_id: 'v1', status: 'pending', scheduled_date: '2027-05-26', recurring_pattern: 'quarterly', recurring_nth: 4, recurring_weekday: 3 }),
+      parent({ id: 'v5', recurring_parent_id: 'v1', status: 'pending', scheduled_date: '2027-08-25', recurring_pattern: 'quarterly', recurring_nth: 4, recurring_weekday: 3, source_estimate_id: null }),
+    ];
+    expect(acceptedScheduleFindings(qEst, rows, new Set(), { todayET: '2026-12-02' })).toEqual([]);
+  });
 });

@@ -555,6 +555,46 @@ async function updateAutoSendMetadata(database, estimate, patch, status = estima
   return updated;
 }
 
+// Guard against auto-sending a stale ghost draft when the customer already booked a live visit
+// or already received a real delivered/accepted estimate for the same property after the draft was created.
+async function findAutoSendCustomerConflict(database, estimate) {
+  if (!estimate?.customer_id || !estimate?.created_at) return null;
+  const createdAt = new Date(estimate.created_at);
+  if (Number.isNaN(createdAt.getTime())) return null;
+  const booked = await require('./admin-alert-relevance').bookedVisitsByCustomer(database, [String(estimate.customer_id)]);
+  const bookedAt = booked.get(String(estimate.customer_id));
+  if (bookedAt && new Date(bookedAt).getTime() > createdAt.getTime()) return 'customer_already_booked';
+  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const { sameProperty } = require('./estimate-draft-retire');
+  const laterSent = await whereEstimateCustomerOwnership(
+    handedOffWithin(
+      database('estimates').whereNull('estimates.archived_at').whereNot('estimates.id', estimate.id),
+      createdAt,
+    ),
+    estimate.customer_id,
+  ).select('estimates.id', 'estimates.property_id', 'estimates.address');
+  const supersedes = (laterSent || []).some((sent) => sameProperty({
+    draft_property_id: estimate.property_id || null,
+    draft_address: estimate.address || '',
+    sent_property_id: sent.property_id || null,
+    sent_address: sent.address || '',
+  }));
+  return supersedes ? 'superseded_by_sent_estimate' : null;
+}
+
+async function blockAutoSendCandidate(database, estimate, now, { reason, review }) {
+  const blockedRow = await updateAutoSendMetadata(database, estimate, {
+    blockedAt: now.toISOString(),
+    blockedReason: reason,
+    blockedReviewReasons: review || [],
+  }, null, {}, (q) => {
+    q.where({ status: estimate.status });
+    if (reason === 'pricing_authority_not_server') q.whereRaw(AUTO_SEND_BLOCK_STILL_NOT_SERVER_SQL);
+    return q;
+  });
+  return blockedRow ? 'blocked' : 'skipped';
+}
+
 // Log the missing/bad cutoff once per change, not every 5-minute tick.
 let lastLoggedCutoffProblem = null;
 
@@ -616,21 +656,8 @@ async function processLeadEstimateAutoSendBatch({
       // codex P1) and, for an authority block, still not SERVER (an engine
       // re-save since the read must not be stamped already_blocked). A
       // zero-row result is skipped; the next scan judges the row afresh.
-      const authorityBlock = eligibility.reason === 'pricing_authority_not_server';
-      const blockedRow = await updateAutoSendMetadata(database, estimate, {
-        blockedAt: now.toISOString(),
-        blockedReason: eligibility.reason,
-        blockedReviewReasons: eligibility.review || [],
-      }, null, {}, (q) => {
-        q.where({ status: estimate.status });
-        if (authorityBlock) q.whereRaw(AUTO_SEND_BLOCK_STILL_NOT_SERVER_SQL);
-        return q;
-      });
-      if (!blockedRow) {
-        results.skipped += 1;
-        continue;
-      }
-      results.blocked += 1;
+      const outcome = await blockAutoSendCandidate(database, estimate, now, eligibility);
+      results[outcome] += 1;
       continue;
     }
 
@@ -653,6 +680,13 @@ async function processLeadEstimateAutoSendBatch({
         results.skipped += 1;
         continue;
       }
+    }
+
+    const conflictReason = await findAutoSendCustomerConflict(database, estimate);
+    if (conflictReason) {
+      const outcome = await blockAutoSendCandidate(database, estimate, now, { reason: conflictReason });
+      results[outcome] += 1;
+      continue;
     }
 
     const claimed = await claimLeadEstimateAutoSend(database, estimate, {
