@@ -1342,3 +1342,85 @@ describe('lead lookups on a call with no lead key', () => {
     expect(conn.mock.calls.map((c) => c[0])).not.toContain('leads');
   });
 });
+
+describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_visit', () => {
+  const { notesCarryCallId, resolveFulfillment } = require('../services/call-commitments');
+
+  test('notesCarryCallId matches exact Call ID tokens and rejects prefix collisions', () => {
+    expect(notesCarryCallId({ internal_notes: 'Booked from a phone call. Call ID: call-1.' }, 'call-1')).toBe(true);
+    expect(notesCarryCallId({ notes: 'Call ID: call-1' }, 'call-1')).toBe(true);
+    expect(notesCarryCallId({ internal_notes: 'Booked from a phone call. Call ID: call-10.' }, 'call-1')).toBe(false);
+    expect(notesCarryCallId({ internal_notes: 'Booked from a phone call. Call ID: call-1_extra.' }, 'call-1')).toBe(false);
+    expect(notesCarryCallId({ internal_notes: 'Regular service visit.' }, 'call-1')).toBe(false);
+  });
+
+  test('resolveFulfillment treats same-customer post-call manual Call ID visit as direct proof for schedule_visit (even before a floor due_at) and skips prefix collisions', async () => {
+    const callCreated = '2026-12-02T14:00:00.000Z';
+    const bookedAt = new Date('2026-12-02T14:25:00.000Z');
+    const futureFloor = new Date('2026-12-04T19:00:00.000Z').toISOString();
+    const call = { id: 'call-1', created_at: callCreated, duration_seconds: 60, customer_id: 'cust-1', metadata: {} };
+
+    function makeMockConn(noteCandidates) {
+      let schedQueryIdx = 0;
+      const whereRawCalls = [];
+      const conn = jest.fn((table) => {
+        if (table === 'scheduled_services') {
+          const qIdx = schedQueryIdx++;
+          const q = {
+            where: jest.fn((arg) => {
+              if (typeof arg === 'function') arg.call(q);
+              return q;
+            }),
+            whereNotIn: jest.fn(() => q),
+            whereNull: jest.fn(() => q),
+            whereRaw: jest.fn((sql, bindings) => { whereRawCalls.push({ sql, bindings }); return q; }),
+            orWhereRaw: jest.fn((sql, bindings) => { whereRawCalls.push({ sql, bindings }); return q; }),
+            orderBy: jest.fn(() => q),
+            limit: jest.fn(() => q),
+            first: jest.fn(async () => null), // source_call_log_id lookup returns null
+            select: jest.fn(async () => (qIdx === 1 ? noteCandidates : [])),
+          };
+          return q;
+        }
+        const empty = {
+          where: jest.fn(() => empty),
+          whereIn: jest.fn(() => empty),
+          whereRaw: jest.fn(() => empty),
+          orderBy: jest.fn(() => empty),
+          first: jest.fn(async () => null),
+          select: jest.fn(async () => []),
+        };
+        return empty;
+      });
+      return { conn, whereRawCalls };
+    }
+
+    // Prefix collision row comes first, exact Call ID row comes second -> picks exact row as direct proof
+    const { conn, whereRawCalls } = makeMockConn([
+      { id: 'visit-wrong', created_at: new Date('2026-12-02T14:15:00.000Z'), scheduled_date: '2026-12-03', status: 'scheduled', internal_notes: 'Booked from a phone call. Call ID: call-10.', notes: null },
+      { id: 'visit-exact', created_at: bookedAt, scheduled_date: '2026-12-04', status: 'scheduled', internal_notes: 'Booked from a phone call. Call ID: call-1.', notes: null },
+    ]);
+    const proof = await resolveFulfillment(conn, { kind: 'schedule_visit', party: 'waves', due_at: futureFloor, due_type: 'floor' }, call);
+    expect(proof).toEqual({
+      kind: 'appointment_booked',
+      record_type: 'scheduled_service',
+      record_id: 'visit-exact',
+      matched_at: bookedAt,
+      strength: 'direct',
+      basis: 'visit_booked_from_this_call',
+    });
+    expect(whereRawCalls.some((c) => c.sql.includes("ESCAPE '\\'"))).toBe(true);
+
+    // Prefix collision alone does NOT match
+    const { conn: connCollision } = makeMockConn([
+      { id: 'visit-wrong', created_at: bookedAt, scheduled_date: '2026-12-04', status: 'scheduled', internal_notes: 'Booked from a phone call. Call ID: call-10.', notes: null },
+    ]);
+    expect(await resolveFulfillment(connCollision, { kind: 'schedule_visit', party: 'waves', due_at: futureFloor, due_type: 'floor' }, call)).toBeNull();
+
+    // technician_follow_up must NOT close via the manual Held-Visits Call ID fallback
+    const { conn: connFollowUp } = makeMockConn([
+      { id: 'visit-exact', created_at: bookedAt, scheduled_date: '2026-12-04', status: 'scheduled', internal_notes: 'Booked from a phone call. Call ID: call-1.', notes: null },
+    ]);
+    expect(await resolveFulfillment(connFollowUp, { kind: 'technician_follow_up', party: 'waves', due_at: futureFloor, due_type: 'floor' }, call)).toBeNull();
+  });
+});

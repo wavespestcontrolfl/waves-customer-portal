@@ -117,6 +117,7 @@ describe('re-ring list', () => {
     expect(retention.ringRiskFor(keyed('booking-funnel-canary:fast')).kind).toBe('periodic');
     expect(retention.ringRiskFor(keyed('onetime-plan-offer:price-settings')).kind).toBe('periodic');
     expect(retention.ringRiskFor(keyed('inventory-margin-watchdog:daily')).kind).toBe('periodic');
+    expect(retention.ringRiskFor(keyed('call-booking-crash:call-1'))).toMatchObject({ emitter: 'call-booking-crash', kind: 'event' });
     expect(retention.ringRiskFor(keyed('something-else:1'))).toBeNull();
     expect(retention.ringRiskFor(row())).toBeNull();
   });

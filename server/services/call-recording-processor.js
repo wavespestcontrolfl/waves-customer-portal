@@ -2933,6 +2933,80 @@ function safeScheduleErrorText(err) {
   return err?.message;
 }
 
+// Confirmed one-time booking where staff stated a single price on the call
+// that V2 held as non-final / unconfirmed: surface it in the dispatch JobDrawer
+// right away so the visit never runs unpriced. Assessment and re-service rows
+// are intentionally excluded (uses the canonical isAssessmentServiceRow helper).
+function buildUnconfirmedOneTimeQuoteNote({
+  bookedPriceInfo,
+  callBookingCatalogRow,
+  isReServiceBooking = false,
+  v2ApprovedExtraction = null,
+} = {}) {
+  if (!bookedPriceInfo || bookedPriceInfo.price != null || !callBookingCatalogRow || callBookingCatalogRow.billing_type !== 'one_time') return null;
+  if (isReServiceBooking || isAssessmentServiceRow(callBookingCatalogRow)) return null;
+  if (!v2ApprovedExtraction?.service_request || !require('./call-one-time-job').readsAsOneOneTimeJob(v2ApprovedExtraction)) return null;
+  const spoken = require('../utils/call-agreed-price').resolveConfirmedCallStatedPrice(v2ApprovedExtraction);
+  return spoken && Number.isFinite(Number(spoken.amount))
+    ? `Price quoted on call: $${Number(spoken.amount).toFixed(2)} (unconfirmed/non-final — confirm and set visit price before completion).`
+    : null;
+}
+
+// Fail-loud admin bell when automatic booking throws an unexpected runtime or
+// DB error on a confirmed call (never for deliberate holds like geo veto or
+// first-name hold). Copy adheres strictly to docs/admin-notifications.md.
+function buildCallBookingCrashAlert({ callId, callSid = null, errorName = null, errorCode = null } = {}) {
+  const id = String(callId);
+  const link = `/admin/communications#tab=calls&call=${encodeURIComponent(id)}`;
+  const why = 'Automatic booking failed on a confirmed call; open the call and book this visit manually.';
+  return {
+    category: 'schedule',
+    spec: {
+      area: 'Schedule',
+      action: 'Book confirmed call manually',
+      why,
+      severity: 'needs-you',
+      link,
+      subject: { type: 'call', id },
+      doneWhen: 'visit_booked_or_dismissed',
+      who: 'either',
+    },
+    opts: {
+      icon: '⚠️',
+      link,
+      bell: true,
+      dedupeKey: `call-booking-crash:${id}`,
+      dedupeOpenOnly: true,
+      metadata: {
+        callLogId: id,
+        callSid: callSid || null,
+        errorName: errorName ? String(errorName).slice(0, 64) : null,
+        errorCode: errorCode ? String(errorCode).slice(0, 64) : null,
+      },
+    },
+  };
+}
+
+// Best-effort fail-loud admin bell when automatic booking throws an unexpected
+// runtime/DB error (deliberate holds like geo veto or first-name hold stay
+// silent here). Mirrors ringStreetLevelHoldBell: never rethrows or echoes PII.
+async function ringCallBookingCrashBell({ call, callSid, schedErr } = {}) {
+  if (!schedErr || schedErr.fencedGeoVeto || schedErr.firstNameHold || !call?.id) return false;
+  try {
+    const alert = buildCallBookingCrashAlert({
+      callId: call.id,
+      callSid,
+      errorName: schedErr.name,
+      errorCode: schedErr.code,
+    });
+    await require('./admin-alert-compose').raiseAdminAlert(alert.category, alert.spec, alert.opts);
+    return true;
+  } catch (notifyErr) {
+    logger.warn(`[call-proc] booking-crash admin bell failed for ${maskSid(callSid)}: ${notifyErr.code || notifyErr.name || 'error'}`);
+    return false;
+  }
+}
+
 async function promoteReusedRowToStreetLevelHold(trx, row, { hold, callLogId, leadId, keepOpenForQuote, followUpPlan, extraction }) {
   if (!hold || row?.source_action !== VOICE_AGENT_BOOKING_SOURCE_ACTION || row.customer_confirmed || row.status !== 'pending') return false;
   const callId = row.source_call_log_id || callLogId;
@@ -22891,13 +22965,12 @@ const CallRecordingProcessor = {
                     // caller booked the slot without verbally confirming the
                     // dollar figure): surface it in the dispatch JobDrawer right
                     // away so the visit never runs unpriced.
-                    (() => {
-                      if (bookedPriceInfo.price != null || !callBookingCatalogRow || callBookingCatalogRow.billing_type !== 'one_time') return null;
-                      if (isReServiceBooking || require('./assessment-booking').isAssessmentCatalogRow(callBookingCatalogRow)) return null;
-                      if (!v2ApprovedExtraction?.service_request || !require('./call-one-time-job').readsAsOneOneTimeJob(v2ApprovedExtraction)) return null;
-                      const spoken = require('../utils/call-agreed-price').resolveConfirmedCallStatedPrice(v2ApprovedExtraction);
-                      return spoken ? `Price quoted on call: $${spoken.amount.toFixed(2)} (unconfirmed/non-final — confirm and set visit price before completion).` : null;
-                    })(),
+                    buildUnconfirmedOneTimeQuoteNote({
+                      bookedPriceInfo,
+                      callBookingCatalogRow,
+                      isReServiceBooking,
+                      v2ApprovedExtraction,
+                    }),
                     require('./call-flex-time-booking').buildFlexTimeNote(flexBookedSlot),
                   ].filter(Boolean).join(' ') || null,
                   booking_source: 'phone_call',
@@ -24124,6 +24197,7 @@ const CallRecordingProcessor = {
                 });
               }
             }
+            await ringCallBookingCrashBell({ call, callSid, schedErr });
           }
           // The owed first-name card from the fenced reread, filed on its own connection now
           // that the booking transaction has committed or rolled back (no locks held), and
@@ -27609,6 +27683,8 @@ CallRecordingProcessor._test = {
   offTheHour,
   buildAgreedOneTimeJobAlert,
   callBookingTimeSanityFlags,
+  buildUnconfirmedOneTimeQuoteNote,
+  buildCallBookingCrashAlert,
 };
 
 // Production contract for the re-transcription backfill (NOT test-only):
