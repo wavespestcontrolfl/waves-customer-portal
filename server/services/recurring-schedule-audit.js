@@ -451,11 +451,10 @@ function isStandaloneReservation(row, reservations) {
 }
 
 function addOneCalendarYear(dateStr) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
-  if (!match) return null;
-  const year = Number(match[1]) + 1;
-  const month = Number(match[2]);
-  const day = Number(match[3]);
+  const { validCalendarDate } = require('../utils/datetime-et');
+  if (!validCalendarDate(dateStr)) return null;
+  const [y, month, day] = String(dateStr).split('-').map(Number);
+  const year = y + 1;
   const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return `${year}-${String(month).padStart(2, '0')}-${String(Math.min(day, maxDay)).padStart(2, '0')}`;
 }
