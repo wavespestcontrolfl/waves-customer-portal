@@ -241,7 +241,6 @@ function moveRuleConfig(overrides, flexTierEnabled) {
     // make; past it a move waits for the next run.
     proofreaderEnabled: overrides.proofreaderEnabled ?? isProofreaderEnabled(),
     coVisitPairingEnabled: overrides.coVisitPairingEnabled ?? isCoVisitPairingEnabled(),
-    nearbyMultiPropertyPairingEnabled: overrides.nearbyMultiPropertyPairingEnabled ?? isNearbyMultiPropertyPairingEnabled(),
     proofreaderMaxCalls: overrides.proofreaderMaxCalls
       ?? intEnv('AUTO_DISPATCH_PROOFREADER_MAX_CALLS', 60, { min: 0, max: 1000 }),
     // No proofreader call starts later than this many seconds into the run.
@@ -309,6 +308,7 @@ function getAutoDispatchConfig(overrides = {}) {
     minScoreImprovement: overrides.minScoreImprovement
       ?? intEnv('AUTO_DISPATCH_MIN_SCORE_IMPROVEMENT', 15, { min: 0, max: 100 }),
     ...moveRuleConfig(overrides, flexTierEnabled),
+    nearbyMultiPropertyPairingEnabled: overrides.nearbyMultiPropertyPairingEnabled ?? isNearbyMultiPropertyPairingEnabled(),
     maxChangesPerRun: overrides.maxChangesPerRun
       ?? intEnv('AUTO_DISPATCH_MAX_CHANGES_PER_RUN', 100, { min: 0, max: 100000 }),
     // Self-heal: per-run cap on geocoding MISSING_GEO customers (each is a Google
