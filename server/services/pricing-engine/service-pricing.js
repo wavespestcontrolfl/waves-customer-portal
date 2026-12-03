@@ -7484,6 +7484,12 @@ function trenchingIncludedProductCostPerOz(includedProduct) {
   return cost / oz;
 }
 
+function trenchingClampWarnings(measurements) {
+  return measurements.measurementWarnings.includes('concrete_pct_clamped')
+    ? ['Manual concrete coverage exceeded the 60% cap and was clamped to 60% — confirm actual concrete vs. dirt linear footage on site before finalizing.']
+    : [];
+}
+
 function priceTrenching(property = {}, options = {}, replay) {
   const measurements = resolveTrenchingMeasurements(property || {}, options || {});
   const cfg = SPECIALTY.trenching;
@@ -7572,6 +7578,7 @@ function priceTrenching(property = {}, options = {}, replay) {
   if (measurements.concreteLF > 0 && concreteVolumePadPct > 0) {
     warningList.push('Concrete/slab drilling and rodding can consume additional finished solution; volume pad applied.');
   }
+  warningList.push(...trenchingClampWarnings(measurements));
   const manualReviewReasons = [
     ...measurements.manualReviewReasons,
     ...productResolution.manualReviewReasons,
@@ -10732,12 +10739,16 @@ function pluggingAreaRequiredLine(spacing = 12) {
 function resolveFoamDrillTier(points, tiers = SPECIALTY.foamDrill.tiers) {
   const pointCount = Number(points);
   if (!Number.isInteger(pointCount) || pointCount < 1) {
-    throw new Error('Foam drill point count must be a positive whole number.');
+    const err = new Error('Foam drill point count must be a positive whole number.');
+    err.code = 'FOAM_POINTS_OUT_OF_RANGE';
+    throw err;
   }
   const tier = tiers.find(t => pointCount <= t.maxPoints);
   if (!tier) {
     const max = tiers[tiers.length - 1]?.maxPoints || 0;
-    throw new Error(`Foam drill point count ${pointCount} exceeds the configured ${max}-point maximum.`);
+    const err = new Error(`Foam drill point count ${pointCount} exceeds the configured ${max}-point maximum.`);
+    err.code = 'FOAM_POINTS_OUT_OF_RANGE';
+    throw err;
   }
   return { pointCount, tier };
 }
@@ -10746,18 +10757,51 @@ function foamDrillTierLabel(tier) {
   return tier.label + (tier.maxPoints === 5 ? ' (1–5)' : tier.maxPoints === 10 ? ' (6–10)' : tier.maxPoints === 15 ? ' (11–15)' : '');
 }
 
+function foamKnobNum(k, key, live, allowZero = false) {
+  const v = k ? Number(k[key]) : NaN;
+  const ok = Number.isFinite(v) && (allowZero ? v >= 0 : v > 0);
+  return ok ? v : live;
+}
+
+function resolveFoamCadenceFields(k, cadence, rec) {
+  const sameCadence = k?.cadence === cadence || k?.cadence == null;
+  const multRaw = sameCadence ? Number(k?.cadenceMultiplier) : NaN;
+  const visitsRaw = sameCadence ? Number(k?.visits) : NaN;
+  return {
+    cadence,
+    cadenceMultiplier: Number.isFinite(multRaw) && multRaw > 0 && multRaw <= 1 ? multRaw : rec.cadenceMultipliers[cadence],
+    visits: Number.isInteger(visitsRaw) && visitsRaw > 0 ? visitsRaw : rec.frequencies[cadence],
+  };
+}
+
+function resolveFoamBasis(options = {}, cadence = null) {
+  const cfg = SPECIALTY.foamDrill;
+  const rec = SPECIALTY.foamDrillRecurring;
+  const k = options?.knobs && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const marginRaw = k ? Number(k.marginDivisor) : NaN;
+  const basis = {
+    canCost: foamKnobNum(k, 'canCost', cfg.canCost),
+    bitsCost: foamKnobNum(k, 'bitsCost', cfg.bitsCost, true),
+    floor: foamKnobNum(k, 'floor', cfg.floor, true),
+    marginDivisor: Number.isFinite(marginRaw) && marginRaw > 0 && marginRaw < 1 ? marginRaw : cfg.marginDivisor,
+    laborRate: foamKnobNum(k, 'laborRate', GLOBAL.LABOR_RATE),
+  };
+  return cadence === null ? basis : { ...basis, ...resolveFoamCadenceFields(k, cadence, rec) };
+}
+
 function priceFoamDrill(points = 5, options = {}) {
   const { urgency = 'ROUTINE', afterHours = false } = options;
   const cfg = SPECIALTY.foamDrill;
+  const basis = resolveFoamBasis(options);
   const { pointCount, tier } = resolveFoamDrillTier(points, cfg.tiers);
-  const cost = tier.cans * cfg.canCost + tier.laborHrs * GLOBAL.LABOR_RATE + cfg.bitsCost;
+  const cost = tier.cans * basis.canCost + tier.laborHrs * basis.laborRate + basis.bitsCost;
   // Floor removed (owner directive 2026-06-25): true tiered cost ÷ margin.
-  let price = Math.max(cfg.floor, Math.round(cost / cfg.marginDivisor));
+  let price = Math.max(basis.floor, Math.round(cost / basis.marginDivisor));
   price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
   const label = foamDrillTierLabel(tier);
   // Read-only calibrated duration (~8 min/hole + 15m setup; never mutates tier cost or price).
   const estimatedOnSiteMinutes = require('./service-duration')._internals.foamOnSiteMinutes({ points: pointCount });
-  const materialCost = Math.round((tier.cans * cfg.canCost + cfg.bitsCost) * 100) / 100;
+  const materialCost = Math.round((tier.cans * basis.canCost + basis.bitsCost) * 100) / 100;
   return {
     service: 'foam_drill',
     name: 'Termite Foam Service',
@@ -10767,6 +10811,7 @@ function priceFoamDrill(points = 5, options = {}) {
     laborHours: tier.laborHrs,
     materialCost,
     estimatedOnSiteMinutes,
+    pricingKnobs: basis,
   };
 }
 
@@ -10790,10 +10835,11 @@ function priceRecurringFoam(points = 5, options = {}) {
     ? (CADENCE_ALIASES[String(options.cadence).toLowerCase()] || options.cadence)
     : options.cadence;
   const cadence = rec.cadenceMultipliers[requestedCadence] ? requestedCadence : rec.defaultCadence;
-  const multiplier = rec.cadenceMultipliers[cadence];
-  const visits = rec.frequencies[cadence];
-  const cost = tier.cans * cfg.canCost + tier.laborHrs * GLOBAL.LABOR_RATE + cfg.bitsCost;
-  const oneTimePerVisit = Math.round(cost / cfg.marginDivisor); // no floor
+  const basis = resolveFoamBasis(options, cadence);
+  const multiplier = basis.cadenceMultiplier;
+  const visits = basis.visits;
+  const cost = tier.cans * basis.canCost + tier.laborHrs * basis.laborRate + basis.bitsCost;
+  const oneTimePerVisit = Math.round(cost / basis.marginDivisor); // no floor
   const perVisit = Math.round(oneTimePerVisit * multiplier);
   const annual = perVisit * visits;
   const monthly = Math.round(annual / 12 * 100) / 100;
@@ -10822,6 +10868,7 @@ function priceRecurringFoam(points = 5, options = {}) {
     discountVsOneTime,
     detail: `${tierLabel} | ${tier.cans} can${tier.cans > 1 ? 's' : ''} | ${visits} visits/yr | ${discountVsOneTime}% off one-time`,
     points: pointCount, tier: tierLabel, cans: tier.cans,
+    pricingKnobs: basis,
   };
 }
 
