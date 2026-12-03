@@ -550,6 +550,43 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
       const snapshotHolder = { ...saved, sendSnapshot: { pricingBundle: { services: [] } } };
       freezeSnapshotRuleStamps(snapshotHolder);
       expect(snapshotHolder.sendSnapshot.palmPricingV2).toBe(false);
+
+      // Admin revision preview & save path (applyUnchangedRevisionPricingKnobs) preserves saved palm rules.
+      const { applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
+      const revInput = applyUnchangedRevisionPricingKnobs(
+        {
+          ...PROPERTY,
+          priorQualifyingServices: GOLD_PRIORS,
+          services: {
+            pest: { frequency: 'quarterly' },
+            palm: { treatmentType: 'nutrition', palmCount: 3 },
+          },
+        },
+        saved,
+        { status: 'draft', pricing_authority: 'SERVER' },
+      );
+      const revResult = generateEstimate(revInput);
+      expect(revResult.lineItems.find((l) => l.service === 'palm_injection')).toMatchObject({
+        treatmentType: 'nutrition',
+        minPerVisit: 75,
+        flatCreditAnnual: 30,
+        annualAfterCredits: 75,
+      });
+
+      // Adding nutrition to a non-palm estimate or revising an untrusted CLIENT_FALLBACK draft must still reject under V2.
+      const addedPalmRev = applyUnchangedRevisionPricingKnobs(
+        { ...PROPERTY, services: { palm: { treatmentType: 'nutrition', palmCount: 3 } } },
+        { engineResult: { lineItems: [] }, result: { results: {} } },
+        { status: 'draft', pricing_authority: 'SERVER' },
+      );
+      expect(() => generateEstimate(addedPalmRev)).toThrow(/Palm Nutrition trunk injection is retired/i);
+
+      const untrustedDraftRev = applyUnchangedRevisionPricingKnobs(
+        { ...PROPERTY, palmPricingV2Replay: false, palmLegacyNutritionReplay: true, services: { palm: { treatmentType: 'nutrition', palmCount: 3 } } },
+        saved,
+        { status: 'draft', pricing_authority: 'CLIENT_FALLBACK' },
+      );
+      expect(() => generateEstimate(untrustedDraftRev)).toThrow(/Palm Nutrition trunk injection is retired/i);
     });
   });
 

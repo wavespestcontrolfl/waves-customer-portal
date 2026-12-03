@@ -931,5 +931,6 @@ module.exports = {
   savedYear1PrepayNoPercentSignal,
   storedPestServices,
   freezeSnapshotRuleStamps,
+  savedPalmReplaySignals,
   savedFloorReplaySignals,
 };

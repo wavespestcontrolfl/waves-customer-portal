@@ -853,13 +853,39 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
   v1Input.foamRecurringPricingKnobs = frMatch ? foamRecurringKnobSignalForReplay(storedEstimateData) : undefined;
 }
 
+const PALM_REVISION_REPLAY_KEYS = [
+  'palmAnnualRounding',
+  'palmMinPerVisitReplay',
+  'palmAppsPerYearReplay',
+  'palmLegacyComboReplay',
+  'palmLegacyComboPricePerPalmReplay',
+  'palmPricingV2Replay',
+  'palmLegacyNutritionReplay',
+  'palmLabTestFeeReplay',
+  'palmLabTestModeReplay',
+  'palmLabTestPalmCountReplay',
+];
+
+function clearPalmRevisionReplaySignals(v1Input) {
+  for (const key of PALM_REVISION_REPLAY_KEYS) delete v1Input[key];
+}
+
+function applySavedPalmRevisionSignals(v1Input, services, storedEstimateData) {
+  if (!firstDefinedProp(services, ['palm', 'palmInjection'])) return;
+  const signals = require('./estimate-floor-signal-replay').savedPalmReplaySignals(storedEstimateData);
+  for (const key of PALM_REVISION_REPLAY_KEYS) {
+    if (signals[key] !== undefined) v1Input[key] = signals[key];
+  }
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
-// unchanged Bora-Care, mosquito misting, and termite trenching lines from the
-// trusted stored estimate on both revision preview and save.
+// unchanged Bora-Care, mosquito misting, termite trenching, and saved palm rules
+// from the trusted stored estimate on both revision preview and save.
 function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedEstimateRow = null) {
   if (v1Input && typeof v1Input === 'object') {
     v1Input.foamPricingKnobs = undefined;
     v1Input.foamRecurringPricingKnobs = undefined;
+    clearPalmRevisionReplaySignals(v1Input);
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
@@ -887,6 +913,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   }
   applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
+  applySavedPalmRevisionSignals(v1Input, services, storedEstimateData);
   return v1Input;
 }
 
