@@ -863,12 +863,27 @@ function storedPestFootprintForRevision(storedEstimateData, storedInputs, resolv
   return Number.isFinite(rowFp) && rowFp > 0 ? rowFp : null;
 }
 
+function storedPestFrequencyForRevision(storedInputs, storedEstimateData, storedPest) {
+  const raw = storedInputs.services?.pest?.frequency
+    || storedEstimateData?.engineRequest?.options?.pestTier
+    || storedEstimateData?.engineRequest?.options?.pestFrequency
+    || storedPest?.frequency
+    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control')?.frequency
+    || storedPest?.label;
+  if (raw) return raw;
+  const apps = Number(storedPest?.apps);
+  if (apps === 12) return 'monthly';
+  if (apps === 6) return 'bimonthly';
+  if (apps === 4) return 'quarterly';
+  return null;
+}
+
 function pestLineUnchanged(pestInput, storedInputs, storedEstimateData, normalizePestFrequency) {
   if (!pestInput) return false;
   const storedPest = storedResultOf(storedEstimateData).results?.pest;
-  if (!storedInputs.services?.pest && !storedPest) return false;
-  const priorFreq = storedInputs.services?.pest?.frequency || storedPest?.frequency;
-  if (!priorFreq) return true;
+  if (!storedInputs.services?.pest && !storedPest && !storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'pest_control')) return false;
+  const priorFreq = storedPestFrequencyForRevision(storedInputs, storedEstimateData, storedPest);
+  if (!priorFreq) return false;
   return normalizePestFrequency(priorFreq).frequency === normalizePestFrequency(pestInput.frequency).frequency;
 }
 

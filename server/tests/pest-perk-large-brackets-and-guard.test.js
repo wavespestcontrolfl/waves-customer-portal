@@ -394,6 +394,27 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     });
     expect(findLine(revisedWebsiteData.engineResult, 'pest_control').basePrice).toBe(122);
 
+    // Admin V2 quote stores cadence in engineRequest.options.pestTier and mapped results.pest.apps/label (no .frequency):
+    // changing quarterly -> monthly after gate flips ON MUST reprice on live raised brackets ($102.96, not $95.16).
+    const storedV2Quote = {
+      inputs: { homeSqFt: 4000, stories: 1, lotSqFt: 10000 },
+      engineRequest: { options: { pestTier: 'quarterly' } },
+      result: { results: { pest: { pa: 122, apps: 4, label: 'Quarterly', pestLargeHomeBrackets: false } } },
+    };
+    const v2FreqChanged = {
+      engineInputs: baseInput(4000, { pest: { frequency: 'monthly' } }),
+      result: {},
+    };
+    await resolveServerAuthoritativePricing({
+      estimateData: v2FreqChanged,
+      clientPreview: { annualTotal: 1235.52, oneTimeTotal: 0 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      storedEstimateData: storedV2Quote,
+      storedEstimateRow,
+    });
+    expect(findLine(v2FreqChanged.engineResult, 'pest_control').perApp).toBe(102.96);
+
     // 2. CLIENT_FALLBACK refuses unverified browser-priced pest rows while gates are ON (stale $122 / 4,000 sf)
     const noInputsFallback = async () => ({ recomputed: false, reason: 'NO_INPUTS' });
     const staleBrowserPayload = {
