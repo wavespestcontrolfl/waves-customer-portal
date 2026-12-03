@@ -22,6 +22,14 @@
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import {
+  describeMatchedRecipient,
+  fetchRecipientMatches,
+  isPhoneLikeRecipient,
+  normalizeDirectPhoneInput,
+  recipientSearchQuery,
+  resolveRecipientSelection,
+} from "../../lib/comms-recipient-search";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ChevronDown, MessageSquare, PhoneCall, PhoneIncoming, PhoneOutgoing, Voicemail, XCircle } from "lucide-react";
@@ -571,6 +579,7 @@ export default function CallLogTabV2() {
   const [callTo, setCallTo] = useState("");
   const [callToSearch, setCallToSearch] = useState("");
   const [callToCustomerId, setCallToCustomerId] = useState(null);
+  const [callToCustomerIdHint, setCallToCustomerIdHint] = useState(null);
   const [callToResults, setCallToResults] = useState([]);
   const [callFrom, setCallFrom] = useState("+19412975749");
   const [calling, setCalling] = useState(false);
@@ -801,15 +810,20 @@ export default function CallLogTabV2() {
           to: callTo.trim(),
           fromNumber: callFrom,
           customerId: callToCustomerId || undefined,
+          customerIdHint: callToCustomerIdHint || undefined,
         }),
       });
       setCallResult({
         ok: true,
         text: "Call initiated. Your phone will ring shortly.",
       });
+      callToAbortRef.current?.abort();
+      callToSearchSeqRef.current += 1;
+      setCallToResults([]);
       setCallTo("");
       setCallToSearch("");
       setCallToCustomerId(null);
+      setCallToCustomerIdHint(null);
       setTimeout(loadCalls, 3000);
     } catch (e) {
       setCallResult({ ok: false, text: `Failed: ${e.message}` });
@@ -1427,35 +1441,31 @@ export default function CallLogTabV2() {
                   callToAbortRef.current?.abort();
                   const seq = (callToSearchSeqRef.current += 1);
                   setCallToCustomerId(null);
-                  if (/^[\d\s()\-+]+$/.test(val)) {
-                    setCallTo(val);
+                  setCallToCustomerIdHint(null);
+                  setCallToResults([]);
+                  const phoneLike = isPhoneLikeRecipient(val);
+                  if (phoneLike) {
+                    setCallTo(normalizeDirectPhoneInput(val));
                     setCallToSearch("");
-                    setCallToResults([]);
                   } else {
                     setCallToSearch(val);
                     setCallTo("");
-                    if (val.length >= 2) {
-                      const controller = new AbortController();
-                      callToAbortRef.current = controller;
-                      try {
-                        const r = await fetch(
-                          `${API_BASE}/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1`,
-                          {
-                            headers: {
-                              Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-                            },
-                            signal: controller.signal,
-                          },
-                        );
-                        if (seq !== callToSearchSeqRef.current) return;
-                        if (r.ok) {
-                          const d = await r.json();
-                          if (seq === callToSearchSeqRef.current) {
-                            setCallToResults(d.customers || []);
-                          }
-                        }
-                      } catch {}
-                    } else {
+                  }
+                  const lookup = recipientSearchQuery(val);
+                  if (!lookup) return;
+                  const controller = new AbortController();
+                  callToAbortRef.current = controller;
+                  try {
+                    const customers = await fetchRecipientMatches({
+                      apiBase: API_BASE,
+                      query: lookup,
+                      signal: controller.signal,
+                    });
+                    if (seq === callToSearchSeqRef.current) {
+                      setCallToResults(customers || []);
+                    }
+                  } catch {
+                    if (seq === callToSearchSeqRef.current) {
                       setCallToResults([]);
                     }
                   }
@@ -1467,31 +1477,45 @@ export default function CallLogTabV2() {
               />
               {callToResults.length > 0 && (
                 <div className="mt-1 bg-white border-hairline rounded-md max-h-[180px] overflow-y-auto">
-                  {renderWithDidYouMean(callToResults, (c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => {
-                        callToAbortRef.current?.abort();
-                        callToSearchSeqRef.current += 1;
-                        setCallTo(c.phone || "");
-                        setCallToCustomerId(c.id || null);
-                        setCallToSearch(
-                          `${c.firstName} ${c.lastName} — ${c.phone || ""}`,
-                        );
-                        setCallToResults([]);
-                      }}
-                      className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 text-14 md:text-13"
-                    >
-                      {" "}
-                      <span className="font-medium text-ink-primary">
-                        {c.firstName} {c.lastName}
-                      </span>{" "}
-                      <span className="ml-2 text-ink-tertiary">
-                        {c.phone || "no phone"}
-                      </span>{" "}
-                    </button>
-                  ))}
+                  {renderWithDidYouMean(callToResults, (c) => {
+                    const typedInput = callTo || callToSearch;
+                    const matched = describeMatchedRecipient(c, typedInput);
+                    const selection = resolveRecipientSelection(c, typedInput);
+                    const selectable = Boolean(selection.phone);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        disabled={!selectable}
+                        onClick={() => {
+                          if (!selectable) return;
+                          callToAbortRef.current?.abort();
+                          callToSearchSeqRef.current += 1;
+                          setCallTo(selection.phone);
+                          setCallToCustomerId(selection.customerId);
+                          setCallToCustomerIdHint(selection.customerIdHint);
+                          setCallToSearch(
+                            `${c.firstName} ${c.lastName} — ${selection.phone}`,
+                          );
+                          setCallToResults([]);
+                        }}
+                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14 md:text-13"
+                      >
+                        {" "}
+                        <span className="font-medium text-ink-primary">
+                          {c.firstName} {c.lastName}
+                        </span>{" "}
+                        <span className="ml-2 text-ink-tertiary font-mono">
+                          {matched.phone || "no phone"}
+                        </span>
+                        {matched.label && (
+                          <span className="ml-2 text-12 text-ink-tertiary">
+                            {matched.label}
+                          </span>
+                        )}{" "}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>{" "}

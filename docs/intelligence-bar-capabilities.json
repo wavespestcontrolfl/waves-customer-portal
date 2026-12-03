@@ -2383,7 +2383,7 @@
       "module": "AdminInvoicesPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
-        "line": 5449,
+        "line": 6897,
         "handler": "CreateInvoice"
       },
       "operation": {
@@ -2393,10 +2393,10 @@
       },
       "baselineFingerprint": "g-iYMA3uwwhBR1gLU_qnUtRqbJfg9xHEihCiVjd7sw0",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Xb2Ln3u3py5TE34bE6NoJsFCOkTj1juyTsUePpC14UQ",
+      "reviewedFingerprint": "K7-fSyH45N7oO51wozkE_K_IjRoEBh-zL8UOF9mkkUU",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 focused tests and synthetic browser workflow evidence",
-        "reason": "Equivalent customer-search GET: template interpolation becomes string concatenation with the same encodeURIComponent(customerQuery) input and q parameter. No mutation or Intelligence Bar capability is added; parity remains unverified."
+        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 + Search Pack PR 2 focused tests",
+        "reason": "Equivalent read-only customer-search GET: cleans invisible/bidi characters via cleanSearchInput(customerQuery) before encodeURIComponent into q. No mutation or Intelligence Bar capability is added; parity remains unverified."
       }
     },
     {
@@ -6679,6 +6679,26 @@
       },
       "baselineFingerprint": "ugeWyBX_5evxK3QBV276wGJ3wt-KUgOmTaACHSf7JpY",
       "status": "unmapped"
+    },
+    {
+      "id": "2851f0c9e147ed9a06f9d5db",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/lib/comms-recipient-search.js",
+        "line": 100,
+        "handler": "fetchRecipientMatches"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "sucLhmGj9PJfcEeX8nuMzB65XGHrJSzLLSJUkADNxNo",
+      "exception": {
+        "review": "Search Pack PR 2 (2026-12-02): extracted shared read-only customer autocomplete GET used by CommunicationsPageV2 SMS To and CallLogTabV2 Call To",
+        "reason": "GET-only customer lookup (?search=...&limit=8&suggest=1) extracted from existing CommunicationsPageV2 and CallLogTabV2 inline fetches so phone-number typing searches existing customers without substituting the primary phone. No mutation or new Intelligence Bar capability is added."
+      }
     },
     {
       "id": "285a6d320cbad69fb6dfabf6",
@@ -18422,7 +18442,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/EmailComposer.jsx",
-        "line": 46,
+        "line": 66,
         "handler": "EmailComposer"
       },
       "operation": {
@@ -18431,8 +18451,13 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "im745fZbqk7cSoq4SrADD8lhA--JYqoo7stvWpnb15k",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "A0LaIgY4c608v7ttAOOTQWGSJyc5n_B3goJ4VyzPpno",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "exception": {
+        "review": "Search Pack PR 2 (2026-12-02): adds &hasEmail=1 to the existing read-only EmailComposer recipient lookup",
+        "reason": "Read-only GET /admin/customers autocomplete now filters email-bearing customers server-side via hasEmail=1 instead of dropping rows after limit=8 client-side. No mutation or Intelligence Bar capability is added."
+      }
     },
     {
       "id": "6f4dc51489ef7a2770c9f836",
@@ -22205,7 +22230,7 @@
       "module": "LawnAssessmentPanel.jsx",
       "ui": {
         "file": "client/src/pages/admin/LawnAssessmentPanel.jsx",
-        "line": 153,
+        "line": 178,
         "handler": "LawnAssessmentPanel"
       },
       "operation": {
@@ -22214,7 +22239,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "NwOjLgTgtnan7PSkeI0VJkXiQ7u0tOWFehgODoeJNzE",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "8Z3vePQz6GfaJCllYEbgFCuWK4-1o4q6yMrA0hP1aRs",
+      "exception": {
+        "review": "Search Pack PR 2 (2026-12-02): cleans invisible/bidi characters via cleanSearchInput before calling GET /admin/lawn-assessment/customers?q=",
+        "reason": "Read-only GET customer search for LawnAssessmentPanel now passes cleanSearchInput(search) with a stale-response cancellation guard. No mutation or Intelligence Bar capability is added."
+      }
     },
     {
       "id": "85f6e84fedbdf1b2a14c1f1b",
@@ -27223,7 +27253,7 @@
       "module": "CallLogTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 585,
+        "line": 806,
         "handler": "handleCall"
       },
       "operation": {
@@ -27232,7 +27262,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "RGwACq6cnY0zO_LEXLw9VXkXNiaeVPGHBZoHtz7-gTA",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "KTSFiF_WvtV073W8U_0h1q4MnPHDRBYmKE1j9jugsgE",
+      "exception": {
+        "review": "Search Pack PR 2b (2026-12-02): passes optional customerIdHint on existing manual call POST when dialing a secondary/service-contact number",
+        "reason": "Manual bridge-call POST already accepts soft customerIdHint on the server (customerKnownByNumber) when dialing an alternate phone on file; passing it avoids a 400 mismatch when an alternate contact is picked. No new endpoint or Intelligence Bar capability is added."
+      }
     },
     {
       "id": "a420ba949a3ccc0951a9f8cd",

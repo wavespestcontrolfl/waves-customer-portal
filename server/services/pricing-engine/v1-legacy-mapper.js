@@ -795,7 +795,7 @@ function mapV1ToLegacyShape(v1Result) {
       finalMargin: pestLI.finalMargin ?? null,
       // Which one-time pest rule priced this plan (new quotes only, 2026-11-26): the mapped result drops the raw lines, so the
       // per-service stamp rides the row, and a replay of the mapped result reads it (estimate-floor-signal-replay.js).
-      ...(typeof pestLI.legacyOneTimePestBuffer === 'boolean' ? { legacyOneTimePestBuffer: pestLI.legacyOneTimePestBuffer } : {}),
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(pestLI, ['legacyOneTimePestBuffer', 'pestLargeHomeBrackets']),
       // The home-age step a plan saved before the rule carries: a one-time visit added to it anchors on the age-free rate.
       ...(Number(pestLI.pestAgeAdj) > 0 ? { pestAgeAdj: Number(pestLI.pestAgeAdj) } : {}),
     };
@@ -1378,7 +1378,13 @@ function mapV1ToLegacyShape(v1Result) {
       // Treatment-visit count (pest_initial_roach display config) — the
       // public estimate view reads it off the persisted item to render
       // "Includes N treatment visits" on the fee card.
-      if (li.service === 'one_time_pest' && typeof li.legacyOneTimePestBuffer === 'boolean') item.legacyOneTimePestBuffer = li.legacyOneTimePestBuffer;
+      if (li.service === 'one_time_pest') {
+        Object.assign(item, require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, [
+          'legacyOneTimePestBuffer',
+          'pestLargeHomeBrackets',
+          'oneTimePestMemberPerkUnclamped',
+        ]));
+      }
       if (li.treatments !== undefined) item.treatments = li.treatments;
       if (li.spacing !== undefined) item.spacing = li.spacing;
       if (li.lawnType !== undefined) item.lawnType = li.lawnType;

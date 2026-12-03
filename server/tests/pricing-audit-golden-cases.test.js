@@ -389,10 +389,12 @@ describe('pricing audit — input integrity (documents current behavior for the 
     expect(li.footprintUsed).toBe(Math.round(2000 / 2.7));
     expect(li.requiresManualReview).toBe(false);
   });
-  test('an absurd home size (1e9 sf) is priced at the top bracket with no review flag (P2)', () => {
+  test('an absurd home size (1e9 sf) preserves numeric continuity and flags manual review (>20,000 sq ft guard)', () => {
     const li = line(generateEstimate({ ...BASE, homeSqFt: 1e9, services: { pest: { frequency: 'quarterly' } } }), 'pest_control');
     expect(li.perApp).toBeGreaterThan(0);
-    expect(li.requiresManualReview).toBe(false);
+    expect(li.requiresManualReview).toBe(true);
+    expect(li.pricingConfidence).toBe('low');
+    expect(li.manualReviewReasons).toContain('residential_pest_footprint_over_20000');
   });
   test('a zero lawn area still prices the smallest bracket with no review flag (P2)', () => {
     const li = line(generateEstimate({ ...BASE, lawnSqFt: 0, services: { lawn: { tier: 'enhanced' } } }), 'lawn_care');

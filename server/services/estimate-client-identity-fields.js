@@ -42,6 +42,10 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'wholeHomeSealReplay',
   'roofStyleReplay',
   'oneTimePestNoHomeAgeReplay',
+  'pestLargeHomeBracketsReplay',
+  'pestPlanLargeHomeBracketsReplay',
+  'oneTimePestLargeHomeBracketsReplay',
+  'oneTimePestMemberPerkUnclampedReplay',
   'catalogPricing',
   // The GATE_LAWN_V13 bahia review exemption and GATE_ESTIMATOR_NEW_SERVICES_V1 saved-quote replay:
   // a stored estimate replayed as sold (savedEstimateReplay), minus the service lines that same replay ADDS

@@ -126,6 +126,11 @@ const PEST = {
   aboveTablePer1000: 8,
   // Where that premium starts: a code constant too, never read from the table, so a Settings edit of the last bracket cannot move it.
   aboveTableStartSqFt: 5500,
+  // Gated large-home bracket raise (GATE_PEST_LARGE_HOME_BRACKETS, owner 2026-12-02 "all rec"):
+  // raises 3,000 / 4,000 / 5,500 sq ft brackets from +6/+10/+16 to +12/+20/+32 ($124/$132/$144 quarterly at $112 base).
+  largeHomeFootprintOverrides: Object.freeze({ 3000: r(12), 4000: r(20), 5500: r(32) }),
+  // Residential building footprints above this threshold require manual review / low confidence (caught 58k HOA leak).
+  maxResidentialFootprintSqFt: 20000,
   additionalAdjustments: {
     indoor: r(15),              // NEW. Interior treatment adds 10-15 min + $3-5 in product.
     shrubs_light: -r(5),        // Light shrubs = sparser perimeter, less spray time. Already on the admin Pricing Logic panel; pricer was missing the branch (drift bug).
