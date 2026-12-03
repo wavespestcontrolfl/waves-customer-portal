@@ -23,6 +23,8 @@ jest.mock('@aws-sdk/client-s3', () => ({
   S3Client: jest.fn(), PutObjectCommand: jest.fn(), GetObjectCommand: jest.fn(), DeleteObjectCommand: jest.fn(),
 }));
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));
+// Jest 30 CJS sandbox cannot execute ESM archiver@8 without --experimental-vm-modules.
+jest.mock('archiver', () => require('./helpers/zip-archive-mock'));
 
 const { randomUUID } = require('node:crypto');
 const express = require('express');

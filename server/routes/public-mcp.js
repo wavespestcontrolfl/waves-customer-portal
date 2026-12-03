@@ -34,7 +34,7 @@ const logger = require('../services/logger');
 const { createMcpRpc, createBodyErrorHandler } = require('../services/mcp-rpc');
 const { getPublicPricingRangesResult } = require('./public-pricing-ranges');
 const { PUBLIC_QUOTE_SERVICE_KEYS } = require('./public-quote');
-const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retired-sale-catalog');
+const { retiredSaleServiceKeys } = require('../services/pricing-engine/retired-sale-catalog');
 
 const router = express.Router();
 
@@ -99,7 +99,7 @@ const SERVICE_COLUMNS = ['service_key', 'name', 'short_name', 'category', 'subca
 async function listServices() {
   const rows = await db('services')
     .where({ is_active: true, is_archived: false, customer_visible: true })
-    .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+    .whereNotIn('service_key', [...retiredSaleServiceKeys()])
     .orderBy('category')
     .orderBy('name')
     .select(SERVICE_COLUMNS);
@@ -108,7 +108,7 @@ async function listServices() {
 
 async function getService(serviceKey) {
   const key = String(serviceKey || '');
-  if (RETIRED_SALE_SERVICE_KEYS.has(key)) return { error: 'service not found' };
+  if (retiredSaleServiceKeys().has(key)) return { error: 'service not found' };
   const row = await db('services')
     .where({
       service_key: key, is_active: true, is_archived: false, customer_visible: true,

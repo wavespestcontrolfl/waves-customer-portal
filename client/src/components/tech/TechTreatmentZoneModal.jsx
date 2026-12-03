@@ -644,7 +644,7 @@ export default function TechTreatmentZoneModal({
         } : {
           background: T.bg, width: '100%', maxWidth: 560,
           borderTopLeftRadius: 16, borderTopRightRadius: 16,
-          boxSizing: 'border-box', padding: 16, paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', maxHeight: '92vh', overflowY: 'auto',
+          boxSizing: 'border-box', padding: 16, paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', maxHeight: 'min(92vh, 100%)', overflowY: 'auto',
           border: `1px solid ${T.border}`,
           fontFamily: T.font,
         }}
@@ -929,6 +929,10 @@ export default function TechTreatmentZoneModal({
       style={{
         position: 'fixed', inset: 0, background: T.scrim,
         display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
+        boxSizing: 'border-box',
+        paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
         zIndex: 1000,
       }}
     >

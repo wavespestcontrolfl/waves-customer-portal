@@ -1061,7 +1061,7 @@ jobs:
             exit 1
           fi
           echo "Running ${#files[@]} client-server parity test file(s)."
-          cd client && npx vitest run --silent "${files[@]}"
+          cd client && npx vitest run --silent=true "${files[@]}"
 
   browser-previews:
     needs: scope

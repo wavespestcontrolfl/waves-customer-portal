@@ -2300,7 +2300,7 @@ function CapabilitiesModal({ tech, onClose, onSaved, showToast }) {
           borderRadius: 12,
           width: "100%",
           maxWidth: 640,
-          maxHeight: "90vh",
+          maxHeight: "100%",
           overflowY: "auto",
           padding: isMobile ? 16 : 24,
           boxSizing: "border-box",

@@ -175,3 +175,61 @@ describe('client/server lawn parity — full calculateEstimate integration', () 
     expect(c).toEqual(s);
   });
 });
+
+describe('client/server lawn parity — $55 net minimum per visit after discount', () => {
+  const { generateEstimate } = require('../services/pricing-engine');
+
+  it('caps Platinum WaveGuard discount on a small lawn at $55/visit ($495/yr) matching the server', () => {
+    const baseInputs = {
+      homeSqFt: 2000, stories: 1, lotSqFt: 8000, propertyType: 'single_family',
+      measuredTurfSf: 2500, grassType: 'st_augustine',
+      svcPest: true, svcMosquito: true, svcTs: true,
+      urgency: 'NONE', isAfterHours: false, isRecurringCustomer: false,
+    };
+    const withoutLawn = client.calculateEstimate(baseInputs);
+    const withLawn = client.calculateEstimate({ ...baseInputs, svcLawn: true, lawnFreq: 9 });
+    const server = generateEstimate({
+      property: {
+        homeSqFt: 2000, stories: 1, lotSqFt: 8000, propertyType: 'single_family',
+        grassType: 'st_augustine',
+      },
+      measuredTurfSf: 2500,
+      services: {
+        lawn: { lawnFreq: 9, track: 'st_augustine' },
+        pest: true,
+        mosquito: true,
+        treeShrub: true,
+      },
+    });
+    const serverLawn = server.lineItems.find((li) => li.service === 'lawn_care');
+    expect(serverLawn.annualAfterDiscount).toBe(495);
+    const lawnList = withLawn.results.lawn.find((t) => t.v === 9).ann;
+    expect(lawnList).toBe(504);
+    expect(serverLawn.annualBeforeDiscount).toBe(lawnList);
+    // Platinum unlocks 20% across 4 services, moving non-lawn from 15% (Gold) to 20% (Platinum);
+    // lawn itself gives back the rest so it holds the $495 ($55/visit) net floor (saving $9 instead of $100.80).
+    const extraNonLawnDiscount = Math.round(withoutLawn.recurring.annualBeforeDiscount * 0.05 * 100) / 100;
+    const expectedTotalSavings = Math.round((withoutLawn.recurring.savings + extraNonLawnDiscount + (lawnList - 495)) * 100) / 100;
+    expect(withLawn.recurring.savings).toBe(expectedTotalSavings);
+  });
+
+  it('syncs minimumPerVisitAfterDiscount via applyServerLawnPricingConfig and caps manual discount headroom', () => {
+    client.applyServerLawnPricingConfig({ minimumPerVisitAfterDiscount: 75 });
+    const lifted = client.calculateEstimate({
+      homeSqFt: 2000, stories: 1, lotSqFt: 8000, propertyType: 'single_family',
+      measuredTurfSf: 2500, svcLawn: true, lawnFreq: 9, grassType: 'st_augustine',
+    });
+    const tier9 = lifted.results.lawn.find((t) => t.v === 9);
+    expect(tier9.ann).toBe(675);
+    expect(tier9.minimumAfterDiscountApplied).toBe(true);
+
+    client.applyServerLawnPricingConfig({});
+    const discounted = client.calculateEstimate({
+      homeSqFt: 2000, stories: 1, lotSqFt: 8000, propertyType: 'single_family',
+      measuredTurfSf: 2500, svcLawn: true, lawnFreq: 9, grassType: 'st_augustine',
+      manualDiscount: { type: 'FIXED', value: 200 },
+    });
+    expect(discounted.recurring.annualAfterDiscount).toBe(495);
+    expect(discounted.manualDiscount.capped).toBe(true);
+  });
+});

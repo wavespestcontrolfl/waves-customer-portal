@@ -218,7 +218,7 @@ export default function DispatchBoardPage({ onOpenCloseout: onOpenCloseoutProp =
       {(boardStatus === "reconnecting" || boardStatus === "stale") && (
         <div
           role="status"
-          className="bg-surface-page text-ink-secondary text-14 px-4 py-2 border-b border-zinc-200"
+          className="shrink-0 bg-surface-page text-ink-secondary text-14 px-4 py-2 border-b border-zinc-200"
         >
           {boardStatus === "reconnecting"
             ? "Reconnecting… The board may be out of date."
@@ -228,7 +228,7 @@ export default function DispatchBoardPage({ onOpenCloseout: onOpenCloseoutProp =
       {assignNotice && (
         <div
           role="status"
-          className="bg-surface-page text-ink-secondary text-12 px-4 py-2 border-b border-zinc-200 cursor-pointer"
+          className="shrink-0 bg-surface-page text-ink-secondary text-12 px-4 py-2 border-b border-zinc-200 cursor-pointer"
           onClick={() => setAssignNotice(null)}
           title="Click to dismiss"
         >
@@ -238,7 +238,7 @@ export default function DispatchBoardPage({ onOpenCloseout: onOpenCloseoutProp =
       {assignError && (
         <div
           role="alert"
-          className="bg-alert-fg text-white text-12 px-4 py-2 cursor-pointer"
+          className="shrink-0 bg-alert-fg text-white text-12 px-4 py-2 cursor-pointer"
           onClick={() => setAssignError(null)}
           title="Click to dismiss"
         >

@@ -17,18 +17,19 @@ const {
 } = require('@waves/lawn-cost-floor');
 
 function v13ExpectedReferenceBudget(visits) {
-  const per1k = LAWN_V13_WHOLE_LAWN_PER_1K_YR * (visits / 12) + LAWN_V13_SPOT_RESERVE_PER_1K_VISIT * visits;
+  const wholeLawn = visits === 9 ? 20.35 : LAWN_V13_WHOLE_LAWN_PER_1K_YR * (visits / 12);
+  const per1k = wholeLawn + LAWN_V13_SPOT_RESERVE_PER_1K_VISIT * visits;
   return Math.ceil(per1k * (MATERIAL_REFERENCE_SQFT / 1000));
 }
 
 describe('lawnMaterialBudget', () => {
-  it('returns the Lawn V13 budget ($22.87/1k/yr base + $0.75/1k/visit spot reserve = $31.87/1k/yr) with per-grass reserves', () => {
+  it('returns the Lawn V13 budget (12x $22.87/1k/yr base, 9x actual $20.35/1k/yr + $0.75/1k/visit spot reserve) with per-grass reserves', () => {
     expect(LAWN_V13_WHOLE_LAWN_PER_1K_YR).toBe(22.87);
     expect(LAWN_V13_SPOT_RESERVE_PER_1K_VISIT).toBe(0.75);
     expect(LAWN_V13_ANNUAL_PER_1K_YR).toBe(31.87);
-    expect(LAWN_MATERIAL_BUDGETS.st_augustine).toEqual({ 4: 48, 6: 72, 9: 108, 12: 144 });
-    expect(LAWN_MATERIAL_BUDGETS.bermuda).toEqual({ 4: 50, 6: 75, 9: 113, 12: 150 });
-    expect(LAWN_MATERIAL_BUDGETS.zoysia).toEqual({ 4: 64, 6: 95, 9: 143, 12: 185 });
+    expect(LAWN_MATERIAL_BUDGETS.st_augustine).toEqual({ 4: 48, 6: 72, 9: 122, 12: 144 });
+    expect(LAWN_MATERIAL_BUDGETS.bermuda).toEqual({ 4: 50, 6: 75, 9: 127, 12: 150 });
+    expect(LAWN_MATERIAL_BUDGETS.zoysia).toEqual({ 4: 64, 6: 95, 9: 157, 12: 185 });
     expect(LAWN_MATERIAL_BUDGETS.bahia).toEqual({ 4: 32, 6: 48, 9: 68, 12: 88 });
   });
   it('falls back to st_augustine for an unknown track', () => {

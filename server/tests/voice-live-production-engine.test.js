@@ -669,4 +669,269 @@ describe('LiveBridge production mode', () => {
     ]);
     expect(t.order.indexOf('brain.syncSpokenTurns')).toBeLessThan(t.order.indexOf('brain.end'));
   });
+
+  test('playback-aware handoff waits for farewell audio and Twilio mark ack instead of cutting off mid-sentence', async () => {
+    const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
+    const t = setupProd({
+      deps: {
+        handoffStartWaitMs: 120,
+        handoffPostPlaybackMs: 40,
+        handoffSpeechSilenceMs: 120,
+        handoffMaxWaitMs: 2000,
+      },
+      brainImpl: (args, order) => ({
+        ask: jest.fn(async () => {
+          args.onHandoff({ reason: 'agent_complete', owner: args.sessionKey, captured: true, at: '2026-12-02T15:50:00.000Z' });
+          return 'I have flagged this as urgent and a Waves team member will call you right back.';
+        }),
+        syncSpokenTurns: jest.fn(() => { order.push('brain.syncSpokenTurns'); }),
+        hasCompletedOutcome: jest.fn(() => true),
+        end: jest.fn(async () => { order.push('brain.end'); }),
+        softTimeouts: 0,
+        hardTimeouts: 0,
+        lastRan: true,
+        lastUsage: { rounds: 1 },
+      }),
+    });
+    await t.ready();
+    // Greeting chunk + Twilio mark ack so sawTwilioMark is true
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    const greetingMark = t.twilio.sent.find((m) => m.event === 'mark');
+    expect(greetingMark).toBeTruthy();
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: greetingMark.mark.name } }));
+    t.advance(1000);
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'Yes, please have someone call me.', start_ms: 900, end_ms: 1500 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-bye', target: 'client' }, offset_ms: 1550 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append'));
+
+    // Farewell audio starts after 40ms and streams across 3 chunks past the 120ms start-wait
+    await new Promise((r) => setTimeout(r, 40));
+    t.advance(40);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    await new Promise((r) => setTimeout(r, 60));
+    t.advance(60);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    await new Promise((r) => setTimeout(r, 60));
+    t.advance(60);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    await flush();
+    // Past the initial 120ms start-wait, bridge MUST still be open while Marin is speaking!
+    expect(t.bridge._finalizing).toBeNull();
+
+    // OpenAI finishes speaking (600ms digital silence), but Twilio has not echoed the last mark yet
+    t.advance(100);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(t.bridge._finalizing).toBeNull();
+
+    // Twilio echoes all pending farewell marks -> closes cleanly after handoffPostPlaybackMs
+    const farewellMarks = t.twilio.sent.filter((m) => m.event === 'mark' && m.mark.name !== greetingMark.mark.name);
+    expect(farewellMarks.length).toBeGreaterThanOrEqual(3);
+    for (const m of farewellMarks) {
+      t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: m.mark.name } }));
+    }
+    await t.finalized();
+    expect(t.twilio.close).toHaveBeenCalledTimes(1);
+    const summary = JSON.parse(t.db.raw.mock.calls[0][1][0]);
+    expect(summary).toMatchObject({ mode: 'production', failed: false, close_reason: 'handoff_agent_complete', handoff_reason: 'agent_complete' });
+  });
+
+  test('prior holding line finishing after commentary.append does not trigger early close before the real farewell plays', async () => {
+    const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
+    const t = setupProd({
+      deps: {
+        handoffStartWaitMs: 300,
+        handoffPostPlaybackMs: 40,
+        handoffSpeechSilenceMs: 100,
+        handoffMaxWaitMs: 2000,
+      },
+      brainImpl: (args) => ({
+        ask: jest.fn(async () => {
+          args.onHandoff({ reason: 'agent_complete', owner: args.sessionKey, captured: true, at: '2026-12-02T15:50:00.000Z' });
+          return 'All set, someone will call you back shortly.';
+        }),
+        syncSpokenTurns: jest.fn(),
+        hasCompletedOutcome: jest.fn(() => true),
+        end: jest.fn(async () => {}),
+        softTimeouts: 1,
+        hardTimeouts: 0,
+        lastRan: true,
+        lastUsage: { rounds: 1 },
+      }),
+    });
+    await t.ready();
+    // Simulate Marin actively speaking a holding line right when commentary.append lands
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    t.advance(50);
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'My number is 555-0199.', start_ms: 100, end_ms: 400 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-hold', target: 'client' }, offset_ms: 450 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append'));
+
+    // Tail of the holding line arrives + 600ms silence BEFORE the farewell starts
+    t.advance(50);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(400) });
+    t.advance(50);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    await new Promise((r) => setTimeout(r, 80));
+    // Must still be waiting for the real farewell (replySeq > baseReplySeq), NOT closed on holding-line silence!
+    expect(t.bridge._finalizing).toBeNull();
+
+    // Real farewell begins (new replySeq), streams, then ends with 600ms silence
+    t.advance(50);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(t.bridge._finalizing).toBeNull();
+    t.advance(100);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    await t.finalized();
+    expect(t.twilio.close).toHaveBeenCalledTimes(1);
+  });
+
+  test('handoffMaxWaitMs hard safety ceiling closes a continuous/stalled farewell stream', async () => {
+    const t = setupProd({
+      deps: {
+        handoffStartWaitMs: 100,
+        handoffPostPlaybackMs: 40,
+        handoffSpeechSilenceMs: 120,
+        handoffMaxWaitMs: 250,
+      },
+      brainImpl: (args) => ({
+        ask: jest.fn(async () => {
+          args.onHandoff({ reason: 'transfer', owner: args.sessionKey, captured: false, at: '2026-12-02T15:50:00.000Z' });
+          return 'Transferring you now.';
+        }),
+        syncSpokenTurns: jest.fn(),
+        hasCompletedOutcome: jest.fn(() => true),
+        end: jest.fn(async () => {}),
+        softTimeouts: 0,
+        hardTimeouts: 0,
+        lastRan: true,
+        lastUsage: { rounds: 1 },
+      }),
+    });
+    await t.ready();
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'Transfer me please.', start_ms: 100, end_ms: 400 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-cap', target: 'client' }, offset_ms: 450 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append'));
+
+    // Keep feeding voiced chunks every 40ms without ever going silent; maxWaitMs (250ms) MUST still close it
+    const feeder = setInterval(() => {
+      if (t.bridge._finalizing) return;
+      t.advance(40);
+      t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    }, 40);
+    try {
+      await t.finalized();
+    } finally {
+      clearInterval(feeder);
+    }
+    expect(t.twilio.close).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(t.db.raw.mock.calls[0][1][0]).close_reason).toBe('handoff_transfer');
+  });
+
+  test('caller speech during agent_complete post-playback buffer delays close so Marin can finish answering', async () => {
+    const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
+    const t = setupProd({
+      deps: {
+        handoffStartWaitMs: 400,
+        handoffPostPlaybackMs: 80,
+        handoffSpeechSilenceMs: 100,
+        handoffMaxWaitMs: 2500,
+      },
+      brainImpl: (args) => ({
+        ask: jest.fn(async () => {
+          args.onHandoff({ reason: 'agent_complete', owner: args.sessionKey, captured: true, at: '2026-12-02T15:50:00.000Z' });
+          return 'We have your info and will call you back shortly.';
+        }),
+        syncSpokenTurns: jest.fn(),
+        hasCompletedOutcome: jest.fn(() => true),
+        end: jest.fn(async () => {}),
+        softTimeouts: 0,
+        hardTimeouts: 0,
+        lastRan: true,
+        lastUsage: { rounds: 1 },
+      }),
+    });
+    await t.ready();
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'Sounds good.', start_ms: 100, end_ms: 400 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-barge', target: 'client' }, offset_ms: 450 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append'));
+
+    // Farewell plays and goes silent -> 80ms post-playback timer armed
+    t.advance(50);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    t.advance(100);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    // Caller speaks immediately before the 80ms post-playback timer fires
+    t.advance(10);
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'Thank you so much!', start_ms: 600, end_ms: 900 });
+    // Continuous trailing silence chunks from OpenAI MUST NOT re-trigger speechDone on the prior farewell
+    t.advance(40);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: Buffer.alloc(800, 0xff).toString('base64') });
+    t.advance(40);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: Buffer.alloc(800, 0xff).toString('base64') });
+    // Past original 80ms post-playback timer (and well under 400ms start-wait) -> bridge stays open
+    await new Promise((r) => setTimeout(r, 140));
+    expect(t.bridge._finalizing).toBeNull();
+
+    // Marin speaks closing acknowledgement ("You're welcome, have a great day!"), then silence -> closes cleanly
+    t.advance(140);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    t.advance(100);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    const ackMarks = t.twilio.sent.filter((m) => m.event === 'mark');
+    for (const m of ackMarks) {
+      t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: m.mark.name } }));
+    }
+    await t.finalized();
+    expect(t.twilio.close).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(t.db.raw.mock.calls[0][1][0]).handoff_reason).toBe('agent_complete');
+  });
+
+  test('pending farewell mark gets bounded grace even when it is the call first Twilio mark (sawTwilioMark=false)', async () => {
+    const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
+    const t = setupProd({
+      deps: {
+        handoffStartWaitMs: 300,
+        handoffPostPlaybackMs: 30,
+        handoffSpeechSilenceMs: 100,
+        handoffMaxWaitMs: 2000,
+      },
+      brainImpl: (args) => ({
+        ask: jest.fn(async () => {
+          args.onHandoff({ reason: 'agent_complete', owner: args.sessionKey, captured: true, at: '2026-12-02T15:50:00.000Z' });
+          return 'We will call you back shortly.';
+        }),
+        syncSpokenTurns: jest.fn(),
+        hasCompletedOutcome: jest.fn(() => true),
+        end: jest.fn(async () => {}),
+        softTimeouts: 0,
+        hardTimeouts: 0,
+        lastRan: true,
+        lastUsage: { rounds: 1 },
+      }),
+    });
+    await t.ready();
+    // Do NOT seed any prior greeting mark: sawTwilioMark is still false
+    expect(t.bridge.sawTwilioMark).toBe(false);
+    t.openai.receive({ type: 'session.input_transcript.delta', delta: 'Please call me back.', start_ms: 100, end_ms: 400 });
+    t.openai.receive({ type: 'session.delegation.created', delegation: { id: 'd-first-mark', target: 'client' }, offset_ms: 450 });
+    await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append'));
+
+    t.advance(50);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
+    t.advance(100);
+    t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
+    // Past postPlaybackMs (30ms), bridge MUST still wait for the pending first mark ack
+    await new Promise((r) => setTimeout(r, 80));
+    expect(t.bridge._finalizing).toBeNull();
+
+    // Once Twilio echoes that first mark, bridge closes cleanly after postPlaybackMs
+    const firstMark = t.twilio.sent.find((m) => m.event === 'mark');
+    expect(firstMark).toBeTruthy();
+    t.twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: firstMark.mark.name } }));
+    await t.finalized();
+    expect(t.twilio.close).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(t.db.raw.mock.calls[0][1][0]).close_reason).toBe('handoff_agent_complete');
+  });
 });

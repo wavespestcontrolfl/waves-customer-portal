@@ -169,7 +169,7 @@ import {
 import { archiveConfirmMessage } from "../../lib/customerArchiveCopy";
 import { NEW_CONSTRUCTION_WARRANTY_TEMPLATE_KEY } from "../../lib/pretreatWarrantyValues";
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
-import { labelNamesRetiredSale } from "../../constants/retiredSaleLabels";
+import { retiredSaleKeyForLabel } from "../../constants/retiredSaleLabels";
 import { DAY_ALIASES, DAY_KEYS, HEAD_LABELS, CONTROLLER_BRANDS, CONTROLLER_MODELS, CONTROLLER_APP_ANSWERS, controllerAsksAboutApp } from "@waves/irrigation-runtime";
 
 // Reuse the Communications composer without loading the whole Messages page
@@ -4014,8 +4014,17 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
   // the retired plan for a customer who no longer holds it; the sellable
   // catalog carries the retired row only for a holder (retired_for_sale), so
   // drop those labels unless it does (codex r30 on #4786).
-  const holdsRetired = catalog.some((service) => service?.retired_for_sale === true);
-  const options = serviceOptions.filter((option) => holdsRetired || !labelNamesRetiredSale(option.value));
+  const catalogRetiredKey = (service) => service?.service_key || retiredSaleKeyForLabel(service?.name);
+  const heldRetiredKeys = new Set(
+    catalog.filter((service) => service?.retired_for_sale === true).map(catalogRetiredKey).filter(Boolean),
+  );
+  const sellableCatalogKeys = new Set(
+    catalog.filter((service) => service?.retired_for_sale !== true).map(catalogRetiredKey).filter(Boolean),
+  );
+  const options = serviceOptions.filter((option) => {
+    const retiredKey = retiredSaleKeyForLabel(option.value);
+    return !retiredKey || heldRetiredKeys.has(retiredKey) || sellableCatalogKeys.has(retiredKey);
+  });
   for (const service of catalog) {
     if (service.name && !options.some((option) => option.value === service.name)) {
       options.push({ value: service.name, label: service.name });
