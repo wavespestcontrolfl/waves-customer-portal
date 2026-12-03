@@ -340,9 +340,12 @@ async function findArrivalWindowSlots(opts) {
     }
   }
   // The road days' routes are driven on Google, only each route's hours near
-  // its best (the road band).
+  // its best (the road band). Off-road staff-picker days (Days 7+) use
+  // water-calibrated straight-line estimates so bay/river crossings do not
+  // artificially undercut this week's real Google road times.
   const onRoads = routes.filter((route) => roadCheck && roads.onRoads(route.date, today, windows));
   onRoads.forEach((route) => { route.context.travel = roadTravel; });
+  require('./water-crossing').applyOffRoadWaterCalibration(routes, onRoads, opts.waterCrossingCalibration);
   if (onRoads.length) await preloadBandLegs(roadTravel, onRoads);
   for (const route of routes) {
     const { date, tech, context, limits, day } = route;
