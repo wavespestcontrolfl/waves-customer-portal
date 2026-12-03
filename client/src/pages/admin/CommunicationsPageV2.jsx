@@ -52,6 +52,13 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import {
+  describeMatchedRecipient,
+  fetchRecipientMatches,
+  isPhoneLikeRecipient,
+  recipientSearchQuery,
+  resolveRecipientOnPick,
+} from "../../lib/comms-recipient-search";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
 import {
   EMPTY_THREAD_ASSIST,
@@ -1433,6 +1440,8 @@ export function SmsTab({
   const smsLoadSeqRef = useRef(0);
   // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
   const toSearchSeqRef = useRef(0);
+  const toSearchAbortRef = useRef(null);
+  useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
@@ -1459,6 +1468,7 @@ export function SmsTab({
 
   const selectSmsRecipient = (contactPhone, ourNumber, customerId, replyTo) => {
     if (sending || uploading || hearing) return;
+    toSearchAbortRef.current?.abort();
     toSearchSeqRef.current += 1;
     const selectedDraft = setDraftForRecipient(contactPhone ? smsThreadKey(contactPhone) : "", (draft) => {
       const hasDraft = draft.msgBody.trim() || draft.attachments.length || draft.loadedMessageDraft;
@@ -3700,32 +3710,32 @@ export function SmsTab({
           value={toSearch || toNumber}
           onChange={async (e) => {
             const val = e.target.value;
+            toSearchAbortRef.current?.abort();
             const searchSeq = ++toSearchSeqRef.current;
-            if (/^[\d\s()\-+]+$/.test(val)) {
+            const phoneLike = isPhoneLikeRecipient(val);
+            if (phoneLike) {
               setToNumber(val);
               setToSearch("");
-              setToResults([]);
             } else {
               setToSearch(val);
               setToNumber("");
-              if (val.length >= 2) {
-                try {
-                  const r = await fetch(
-                    `${API_BASE}/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1`,
-                    {
-                      headers: {
-                        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-                      },
-                    },
-                  );
-                  const d = r.ok ? await r.json() : null;
-                  if (d && searchSeq === toSearchSeqRef.current) setToResults(d.customers || []);
-                } catch {
-                  /* ignore */
-                }
-              } else {
-                setToResults([]);
-              }
+            }
+            const lookup = recipientSearchQuery(val);
+            if (!lookup) {
+              setToResults([]);
+              return;
+            }
+            const controller = new AbortController();
+            toSearchAbortRef.current = controller;
+            try {
+              const customers = await fetchRecipientMatches({
+                apiBase: API_BASE,
+                query: lookup,
+                signal: controller.signal,
+              });
+              if (customers && searchSeq === toSearchSeqRef.current) setToResults(customers);
+            } catch {
+              /* ignore abort / transient lookup errors */
             }
           }}
           className={cn(
@@ -3737,27 +3747,37 @@ export function SmsTab({
         </Field>
         {toResults.length > 0 && (
           <div className="bg-white border-hairline border-zinc-300 border-t-0 rounded-b-sm max-h-[180px] overflow-y-auto mb-3">
-            {renderWithDidYouMean(toResults, (c) => (
-              <div
-                key={c.id}
-                onClick={() => {
-                  if (sending || uploading || hearing) return;
-                  const name = getCustomerOptionName(c);
-                  const selectedDraft = selectSmsRecipient(c.phone || "", null, c.id);
-                  if (selectedDraft?.selectedCustomerId === c.id) setToSearch(`${name} — ${c.phone || ""}`);
-                  setToResults([]);
-                }}
-                className="px-3 py-2 cursor-pointer border-b border-hairline border-zinc-200 text-ui-body text-zinc-900 hover:bg-zinc-50"
-              >
-                {" "}
-                <span className="font-medium">
-                  {getCustomerOptionName(c)}
-                </span>{" "}
-                <span className="text-ink-secondary ml-2 font-mono">
-                  {c.phone || "no phone"}
-                </span>{" "}
-              </div>
-            ))}
+            {renderWithDidYouMean(toResults, (c) => {
+              const typedInput = toNumber || toSearch;
+              const matched = describeMatchedRecipient(c, typedInput);
+              return (
+                <div
+                  key={c.id}
+                  onClick={() => {
+                    if (sending || uploading || hearing) return;
+                    const name = getCustomerOptionName(c);
+                    const targetPhone = resolveRecipientOnPick(c, typedInput);
+                    const selectedDraft = selectSmsRecipient(targetPhone, null, c.id);
+                    if (selectedDraft?.selectedCustomerId === c.id) setToSearch(`${name} — ${targetPhone}`);
+                    setToResults([]);
+                  }}
+                  className="px-3 py-2 cursor-pointer border-b border-hairline border-zinc-200 text-ui-body text-zinc-900 hover:bg-zinc-50"
+                >
+                  {" "}
+                  <span className="font-medium">
+                    {getCustomerOptionName(c)}
+                  </span>{" "}
+                  <span className="text-ink-secondary ml-2 font-mono">
+                    {matched.phone || "no phone"}
+                  </span>
+                  {matched.label && (
+                    <span className="ml-2 text-12 text-ink-tertiary">
+                      {matched.label}
+                    </span>
+                  )}{" "}
+                </div>
+              );
+            })}
           </div>
         )}
         {activeThread &&

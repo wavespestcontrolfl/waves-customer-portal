@@ -80,6 +80,7 @@ import {
 // - alert-fg discipline: spec reserves red for overdue / failed /
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
+import { cleanSearchInput } from "@search-query";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import { Link, useSearchParams } from "react-router-dom";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
@@ -6886,7 +6887,8 @@ function CreateInvoice({
     let alive = true;
     setCustomerSearchError("");
     setCustomers([]);
-    if (customerQuery.length < 2) {
+    const cleanedQuery = cleanSearchInput(customerQuery);
+    if (cleanedQuery.length < 2) {
       setCustomerSearchLoading(false);
       return;
     }
@@ -6894,7 +6896,7 @@ function CreateInvoice({
     const timer = setTimeout(() => {
       adminFetch(
         "/admin/invoices/customers/search?q=" +
-          encodeURIComponent(customerQuery),
+          encodeURIComponent(cleanedQuery),
       )
         .then((data) => {
           if (alive) setCustomers(data.customers || []);

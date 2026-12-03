@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { cleanSearchInput } from "@search-query";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../../hooks/useIsMobile";
 import useModalFocus from "../../../hooks/useModalFocus";
@@ -52,7 +53,7 @@ export default function EmailComposer({ active, editor, onSent }) {
   // that actually have an email on file (the only ones we can send to).
   useEffect(() => {
     if (!active || !showCompose) return undefined;
-    const q = composeForm.to.trim();
+    const q = cleanSearchInput(composeForm.to);
     if (q.length < 2) {
       setToResults([]);
       setToSearching(false);
@@ -63,7 +64,7 @@ export default function EmailComposer({ active, editor, onSent }) {
     const t = setTimeout(async () => {
       try {
         const r = await adminFetch(
-          `/api/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
+          `/api/admin/customers?search=${encodeURIComponent(q)}&limit=8&hasEmail=1`,
         );
         const d = await r.json();
         if (cancelled) return;

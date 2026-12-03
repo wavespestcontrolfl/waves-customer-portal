@@ -22,6 +22,13 @@
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import {
+  describeMatchedRecipient,
+  fetchRecipientMatches,
+  isPhoneLikeRecipient,
+  recipientSearchQuery,
+  resolveRecipientOnPick,
+} from "../../lib/comms-recipient-search";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ChevronDown, MessageSquare, PhoneCall, PhoneIncoming, PhoneOutgoing, Voicemail, XCircle } from "lucide-react";
@@ -1427,37 +1434,31 @@ export default function CallLogTabV2() {
                   callToAbortRef.current?.abort();
                   const seq = (callToSearchSeqRef.current += 1);
                   setCallToCustomerId(null);
-                  if (/^[\d\s()\-+]+$/.test(val)) {
+                  if (isPhoneLikeRecipient(val)) {
                     setCallTo(val);
                     setCallToSearch("");
-                    setCallToResults([]);
                   } else {
                     setCallToSearch(val);
                     setCallTo("");
-                    if (val.length >= 2) {
-                      const controller = new AbortController();
-                      callToAbortRef.current = controller;
-                      try {
-                        const r = await fetch(
-                          `${API_BASE}/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1`,
-                          {
-                            headers: {
-                              Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-                            },
-                            signal: controller.signal,
-                          },
-                        );
-                        if (seq !== callToSearchSeqRef.current) return;
-                        if (r.ok) {
-                          const d = await r.json();
-                          if (seq === callToSearchSeqRef.current) {
-                            setCallToResults(d.customers || []);
-                          }
-                        }
-                      } catch {}
-                    } else {
-                      setCallToResults([]);
+                  }
+                  const lookup = recipientSearchQuery(val);
+                  if (!lookup) {
+                    setCallToResults([]);
+                    return;
+                  }
+                  const controller = new AbortController();
+                  callToAbortRef.current = controller;
+                  try {
+                    const customers = await fetchRecipientMatches({
+                      apiBase: API_BASE,
+                      query: lookup,
+                      signal: controller.signal,
+                    });
+                    if (customers && seq === callToSearchSeqRef.current) {
+                      setCallToResults(customers);
                     }
+                  } catch {
+                    /* ignore abort / transient lookup errors */
                   }
                 }}
                 className={cn(
@@ -1467,31 +1468,41 @@ export default function CallLogTabV2() {
               />
               {callToResults.length > 0 && (
                 <div className="mt-1 bg-white border-hairline rounded-md max-h-[180px] overflow-y-auto">
-                  {renderWithDidYouMean(callToResults, (c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => {
-                        callToAbortRef.current?.abort();
-                        callToSearchSeqRef.current += 1;
-                        setCallTo(c.phone || "");
-                        setCallToCustomerId(c.id || null);
-                        setCallToSearch(
-                          `${c.firstName} ${c.lastName} — ${c.phone || ""}`,
-                        );
-                        setCallToResults([]);
-                      }}
-                      className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 text-14 md:text-13"
-                    >
-                      {" "}
-                      <span className="font-medium text-ink-primary">
-                        {c.firstName} {c.lastName}
-                      </span>{" "}
-                      <span className="ml-2 text-ink-tertiary">
-                        {c.phone || "no phone"}
-                      </span>{" "}
-                    </button>
-                  ))}
+                  {renderWithDidYouMean(callToResults, (c) => {
+                    const typedInput = callTo || callToSearch;
+                    const matched = describeMatchedRecipient(c, typedInput);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          callToAbortRef.current?.abort();
+                          callToSearchSeqRef.current += 1;
+                          const targetPhone = resolveRecipientOnPick(c, typedInput);
+                          setCallTo(targetPhone);
+                          setCallToCustomerId(c.id || null);
+                          setCallToSearch(
+                            `${c.firstName} ${c.lastName} — ${targetPhone}`,
+                          );
+                          setCallToResults([]);
+                        }}
+                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 text-14 md:text-13"
+                      >
+                        {" "}
+                        <span className="font-medium text-ink-primary">
+                          {c.firstName} {c.lastName}
+                        </span>{" "}
+                        <span className="ml-2 text-ink-tertiary font-mono">
+                          {matched.phone || "no phone"}
+                        </span>
+                        {matched.label && (
+                          <span className="ml-2 text-12 text-ink-tertiary">
+                            {matched.label}
+                          </span>
+                        )}{" "}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>{" "}
