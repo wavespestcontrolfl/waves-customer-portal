@@ -106,6 +106,43 @@ function wdoTableValues() {
   return constants.SPECIALTY.wdo.sizeTable.tiers.flatMap((tier) => [tier.block, tier.frame, tier.crawl]);
 }
 
+function buildPalmInjectionRangeRow() {
+  if (require('../../config/feature-gates').palmPricingV2Live?.() === true) {
+    return rangeRow({
+      key: 'palm_injection',
+      name: 'Palm Injection',
+      unit: 'per palm, per treatment',
+      values: sweepValues(
+        [1, 3, 5, 10].map((palmCount) => ({
+          treatmentType: 'lethalBronzing',
+          palmStatus: 'healthy_preventive',
+          palmCount,
+        })),
+        (opts) => sp.pricePalmInjection({}, opts),
+        (r, { palmCount }) => r.perVisit / palmCount,
+      ),
+      notes: 'Preventive Lethal Bronzing trunk injections (quarterly; standalone treatment minimum applies to single-palm treatments, optional UF IFAS lab test pass-through). Insecticide, TREE-age, and fungal trunk treatments are quoted after on-site assessment; routine palm fertilization is handled through granular Tree & Shrub care.',
+    });
+  }
+  return rangeRow({
+    key: 'palm_injection',
+    name: 'Palm Injection',
+    unit: 'per palm, per treatment',
+    values: sweepValues(
+      [
+        ...['small', 'medium', 'large'].map((palmSize) => ({ treatmentType: 'insecticide', palmSize })),
+        { treatmentType: 'nutrition' },
+        { treatmentType: 'treeAge', dbhInches: 8 },
+        { treatmentType: 'treeAge', dbhInches: 16 },
+      ].flatMap((opts) => [3, 5, 10].map((palmCount) => ({ ...opts, palmCount }))),
+      (opts) => sp.pricePalmInjection({}, opts),
+      // Actually-charged per palm per treatment — the per-visit minimum
+      // raises small palm counts above the raw catalog rate.
+      (r, { palmCount }) => r.perVisit / palmCount),
+    notes: 'Nutrition, insecticide, and TREE-age treatments (quoted separately per product labels). Larger or older palms and smaller palm counts price higher per palm. Fungal and lethal-bronzing work is diagnosed and quoted on site.',
+  });
+}
+
 function buildRows() {
   const rows = [];
   const errors = [];
@@ -729,23 +766,7 @@ function buildRows() {
     notes: 'Tiered by drill-point count; standard scheduling.',
   }));
 
-  add('palm_injection', () => rangeRow({
-    key: 'palm_injection',
-    name: 'Palm Injection',
-    unit: 'per palm, per treatment',
-    values: sweepValues(
-      [
-        ...['small', 'medium', 'large'].map((palmSize) => ({ treatmentType: 'insecticide', palmSize })),
-        { treatmentType: 'nutrition' },
-        { treatmentType: 'treeAge', dbhInches: 8 },
-        { treatmentType: 'treeAge', dbhInches: 16 },
-      ].flatMap((opts) => [3, 5, 10].map((palmCount) => ({ ...opts, palmCount }))),
-      (opts) => sp.pricePalmInjection({}, opts),
-      // Actually-charged per palm per treatment — the per-visit minimum
-      // raises small palm counts above the raw catalog rate.
-      (r, { palmCount }) => r.perVisit / palmCount),
-    notes: 'Nutrition, insecticide, and TREE-age treatments (quoted separately per product labels). Larger or older palms and smaller palm counts price higher per palm. Fungal and lethal-bronzing work is diagnosed and quoted on site.',
-  }));
+  add('palm_injection', buildPalmInjectionRangeRow);
 
   return { rows, errors };
 }
@@ -766,7 +787,13 @@ function lastComputeUnstable() {
 }
 
 function gateSignature() {
-  return [getLastSyncAt(), ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''), String(require('../../config/feature-gates').lawnV13Live?.() === true)].join('|');
+  const gates = require('../../config/feature-gates');
+  return [
+    getLastSyncAt(),
+    ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''),
+    String(gates.lawnV13Live?.() === true),
+    String(gates.palmPricingV2Live?.() === true),
+  ].join('|');
 }
 
 function computePublicPricingRanges({ refresh = false } = {}) {

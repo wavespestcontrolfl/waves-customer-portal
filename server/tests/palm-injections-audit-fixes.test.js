@@ -890,6 +890,21 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
     });
   });
 
+  test('computePublicPricingRanges sweeps cleanly under GATE_PALM_PRICING_V2 without 503 errors and invalidates cache on flip', () => {
+    const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
+    const v1 = withGate(undefined, () => computePublicPricingRanges());
+    expect(v1.errors).toEqual([]);
+    const v1Palm = v1.services.find((s) => s.key === 'palm_injection');
+    expect(v1Palm.low).toBeLessThan(100);
+
+    // Without refresh:true, flipping GATE_PALM_PRICING_V2 must invalidate the memoized cache via gateSignature.
+    const v2 = withGate('true', () => computePublicPricingRanges());
+    expect(v2.errors).toEqual([]);
+    const v2Palm = v2.services.find((s) => s.key === 'palm_injection');
+    expect(v2Palm).toMatchObject({ key: 'palm_injection', low: 125, high: 150 });
+    expect(v2Palm.notes).not.toMatch(/per visit|\$\s*\d[\d,.]*\s*\/\s*visit/i);
+  });
+
   test('oneTimePest does not stack recurring palm min, mapped V2 assessment stays unpriced after gate rollback, and constructor labTestMode throws', async () => {
     const { PALM } = require('../services/pricing-engine/constants');
     const { syncConstantsFromDB } = require('../services/pricing-engine/db-bridge');
