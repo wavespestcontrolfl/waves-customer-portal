@@ -314,22 +314,38 @@ function nextSlotToCheck(top, idx, allUnavailable, fallback) {
   return idx === ROAD_CHECK_SLOTS - 1 && allUnavailable && fallback ? fallback : top[idx];
 }
 
-function unmeasurableResult(ranked) {
+function promoteNextAlternative(ranked, remaining) {
+  const next = remaining[0];
+  return {
+    ...ranked,
+    best: next.cand,
+    bestScore: next.sc,
+    gain: next.gain,
+    byMinutes: Boolean(next.byMinutes),
+    byCoVisitPairing: Boolean(next.byCoVisitPairing),
+    byNearbyMultiProperty: false,
+    ranked: remaining.map((r) => r.cand),
+    rankedRows: remaining,
+  };
+}
+
+function unmeasurableResult(ranked, ctx, moveRules) {
+  if (ctx && ctx.deferred === true && deferredToApply(ctx.config)) return ranked;
+  if (moveRules.mustMove(ctx.service, ctx.current)) {
+    return ranked && ranked.normalBestByNearbyMultiProperty ? dropNormalBest(ranked) : ranked;
+  }
   if (!ranked || !ranked.qualifies) return ranked;
-  const first = (ranked.rankedRows && ranked.rankedRows[0]) || null;
-  if (first && first.byNearbyMultiProperty) {
-    return settled(ranked, { ...withRoad(first, null), floor: 0, unavailable: true }, false);
-  }
-  const rows = (ranked.rankedRows || []).filter((row) => !row.byNearbyMultiProperty);
-  if (rows.length !== (ranked.rankedRows || []).length) {
-    return { ...ranked, rankedRows: rows, ranked: rows.map((row) => row.cand) };
-  }
-  return ranked;
+  const rows = ranked.rankedRows || [];
+  const remaining = rows.filter((row) => !row.byNearbyMultiProperty);
+  if (remaining.length === rows.length) return ranked;
+  if (remaining.length > 0) return promoteNextAlternative(ranked, remaining);
+  const first = rows[0] || null;
+  return first ? settled(ranked, { ...withRoad(first, null), floor: 0, unavailable: true }, false) : ranked;
 }
 
 async function confirmOnRoads(ranked, ctx) {
   const moveRules = require('./move-rules');
-  if (!measurable(ctx)) return unmeasurableResult(ranked);
+  if (!measurable(ctx)) return unmeasurableResult(ranked, ctx, moveRules);
   if (moveRules.mustMove(ctx.service, ctx.current)) return withProjectionChecked(ranked, ctx);
   if (!ranked.qualifies) return ranked;
   const floor = ctx.config.minDayMoveDriveSavingMinutes;

@@ -479,7 +479,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
   // ordinary move only): it can drop a slot, never add one.
   const ranked = await roadCheck.confirmOnRoads(moveRules.rankCandidates({
     service, current, currentScore, scored, threshold, config, recentLeftDates: ctx.recentLeftDates,
-  }), { service, current, config, travel: ctx.roadTravel });
+  }), { service, current, config, travel: ctx.roadTravel, deferred: ctx.roadDeferred === true });
   const { best } = ranked;
 
   const {
@@ -1442,6 +1442,7 @@ async function evaluateServiceForRun(service, run) {
     // GATE_AUTO_DISPATCH_ROAD_CHECK: the run's one road-time reader (null = off).
     // Null here in apply mode; pass 2 sets it (holdBeforeRoadCheck).
     roadTravel: roadCheck.pass1Travel(config, run.roadTravel),
+    roadDeferred: roadCheck.deferredToApply(config),
     // GATE_AUTO_DISPATCH_ARRIVAL_SEARCH='true': the candidate search uses
     // find-time's arrival-window engine (candidate-slots.js); pass 2 reuses
     // this ctx, so the re-check before a move searches the same way.
@@ -1623,6 +1624,7 @@ async function holdBeforeRoadCheck(pm, run) {
   if (!roadCheck.deferredToApply(config)) return false;
   if (totals.changed < config.maxChangesPerRun) {
     pm.ctx.roadTravel = run.roadTravel;
+    pm.ctx.roadDeferred = false;
     return false;
   }
   const unitSize = await unitMoveSize(pm.service, pm.result.best);

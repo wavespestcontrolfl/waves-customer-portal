@@ -288,10 +288,52 @@ describe('road-check real-road verification for nearby multi-property pairing', 
     });
     expect(ranked.byNearbyMultiProperty).toBe(true);
 
-    // 0. Fails closed when travel provider is missing
+    // 0. Fails closed when travel provider is missing outside apply-mode deferral,
+    // preserves provisional pass-1 apply rankings when deferred, promotes ordinary alternatives,
+    // and drops unverified nearby normalBest projections on forced overlaps when travel is missing
     const noTravel = await confirmOnRoads(ranked, { service: SERVICE_HOME_A, current, config: CONFIG, travel: null });
     expect(noTravel.qualifies).toBe(false);
     expect(noTravel.roadUnavailable).toBe(true);
+
+    const pass2NoTravel = await confirmOnRoads(ranked, { service: SERVICE_HOME_A, current, config: { ...CONFIG, mode: 'apply' }, travel: null, deferred: false });
+    expect(pass2NoTravel.qualifies).toBe(false);
+    expect(pass2NoTravel.roadUnavailable).toBe(true);
+
+    const deferredApply = await confirmOnRoads(ranked, { service: SERVICE_HOME_A, current, config: { ...CONFIG, mode: 'apply' }, travel: null, deferred: true });
+    expect(deferredApply.qualifies).toBe(true);
+    expect(deferredApply.byNearbyMultiProperty).toBe(true);
+
+    const altOrdinary = makePlacement({ date: '2027-01-29', detour_minutes: 0, same_area_share: 1.0, nearby_multi_property: false });
+    const synthNearbyTop = {
+      qualifies: true,
+      best: ranked.best,
+      bestScore: ranked.bestScore,
+      gain: ranked.gain,
+      byMinutes: false,
+      byCoVisitPairing: false,
+      byNearbyMultiProperty: true,
+      ranked: [ranked.best, altOrdinary],
+      rankedRows: [
+        ranked.rankedRows[0],
+        { cand: altOrdinary, sc: scoreAppointmentPlacement(altOrdinary, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }), gain: 20, byMinutes: false, byCoVisitPairing: false, byNearbyMultiProperty: false },
+      ],
+    };
+    const fellBackToOrd = await confirmOnRoads(synthNearbyTop, { service: SERVICE_HOME_A, current, config: CONFIG, travel: null });
+    expect(fellBackToOrd.qualifies).toBe(true);
+    expect(fellBackToOrd.byNearbyMultiProperty).toBe(false);
+    expect(fellBackToOrd.best.date).toBe('2027-01-29');
+
+    const overlapCur = { ...current, conflict: { kind: 'overlap', date: '2027-01-25', with: ['svc-other'] } };
+    const overlapWithNearbyProj = {
+      qualifies: true,
+      best: altOrdinary,
+      normalBest: ranked.best,
+      normalBestByNearbyMultiProperty: true,
+      normalBestNearbyPairingEligible: true,
+    };
+    const overlapDryRunNoTravel = await confirmOnRoads(overlapWithNearbyProj, { service: SERVICE_HOME_A, current: overlapCur, config: CONFIG, travel: null });
+    expect(overlapDryRunNoTravel.qualifies).toBe(true);
+    expect(overlapDryRunNoTravel.normalBest).toBeUndefined();
 
     // 1. Confirms with 0 saving when Google checks both days (and preload WAS called — no $0 bypass)
     const tZero = mockTravel({ '2027-01-25': 3, '2027-01-28': 3 });
