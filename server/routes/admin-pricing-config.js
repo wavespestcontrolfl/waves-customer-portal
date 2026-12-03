@@ -1533,9 +1533,13 @@ async function effectiveBoraCareBasis() {
     const bridge = require('../services/pricing-engine/db-bridge');
     const synced = await bridge.syncConstantsFromDB();
     if (synced !== true) return null;
-    const { SPECIALTY } = require('../services/pricing-engine/constants');
+    const { SPECIALTY, GLOBAL } = require('../services/pricing-engine/constants');
     const galCost = Number(SPECIALTY?.boraCare?.galCost);
-    return Number.isFinite(galCost) && galCost > 0 ? { gal_cost: galCost, bc_gal: galCost } : null;
+    const laborRate = Number(GLOBAL?.LABOR_RATE);
+    const out = {};
+    if (Number.isFinite(galCost) && galCost > 0) Object.assign(out, { gal_cost: galCost, bc_gal: galCost });
+    if (Number.isFinite(laborRate) && laborRate > 0) out.labor_rate = laborRate;
+    return Object.keys(out).length > 0 ? out : null;
   } catch (err) {
     return null;
   }

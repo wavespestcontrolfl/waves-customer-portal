@@ -10739,12 +10739,16 @@ function pluggingAreaRequiredLine(spacing = 12) {
 function resolveFoamDrillTier(points, tiers = SPECIALTY.foamDrill.tiers) {
   const pointCount = Number(points);
   if (!Number.isInteger(pointCount) || pointCount < 1) {
-    throw new Error('Foam drill point count must be a positive whole number.');
+    const err = new Error('Foam drill point count must be a positive whole number.');
+    err.code = 'FOAM_POINTS_OUT_OF_RANGE';
+    throw err;
   }
   const tier = tiers.find(t => pointCount <= t.maxPoints);
   if (!tier) {
     const max = tiers[tiers.length - 1]?.maxPoints || 0;
-    throw new Error(`Foam drill point count ${pointCount} exceeds the configured ${max}-point maximum.`);
+    const err = new Error(`Foam drill point count ${pointCount} exceeds the configured ${max}-point maximum.`);
+    err.code = 'FOAM_POINTS_OUT_OF_RANGE';
+    throw err;
   }
   return { pointCount, tier };
 }

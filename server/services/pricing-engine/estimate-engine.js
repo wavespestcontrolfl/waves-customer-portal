@@ -2882,8 +2882,11 @@ function generateEstimate(input) {
     const pointsArg = isOmitted ? undefined : rawPoints;
     try {
       return runPricer(pointsArg);
-    } catch (_err) {
-      return manualReviewRow();
+    } catch (err) {
+      if (err && err.code === 'FOAM_POINTS_OUT_OF_RANGE') {
+        return manualReviewRow();
+      }
+      throw err;
     }
   };
   const foamOptions = typeof services.foam === 'object' && services.foam !== null

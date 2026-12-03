@@ -130,14 +130,13 @@ describe("client estimate engine Bora-Care Attic V2 parity", () => {
     expect(clientItem.price).toBe(serverItem.price);
   });
 
-  it("prefers catalog-ratcheted effective gal_cost over raw row config and uses loaded gate flag for form-shaped inputs", () => {
-    // Raw pricing_config says $91.98, but catalog ratchet raised effective gal_cost to $118.50.
+  it("prefers catalog-ratcheted effective gal_cost and labor_rate over defaults/raw row config", () => {
+    // Raw pricing_config says $91.98, but catalog ratchet raised effective gal_cost to $118.50 and global labor_rate to $45.
     applyServerBoraCarePricingConfig(
       { bc_gal: 91.98, wood_multiplier_tall: 4.5 },
-      { gal_cost: 118.5 },
+      { gal_cost: 118.5, labor_rate: 45 },
       true,
     );
-    // Mimics EstimateToolViewV2 form state / options with treatment options populated.
     const est = calculateEstimate(boraCareInput({
       boracareSqft: 1521,
       boracareTreatmentType: "curative",
@@ -152,11 +151,25 @@ describe("client estimate engine Bora-Care Attic V2 parity", () => {
         treatmentType: "curative",
         atticHeight: "tall",
         atticDifficulty: "difficult",
-        knobs: { atticV2: true, galCost: 118.5 },
+        knobs: { atticV2: true, galCost: 118.5, laborRate: 45 },
       },
     );
     expect(clientItem.woodSurfaceSqFt).toBe(serverItem.woodSurfaceSqFt);
     expect(clientItem.gal).toBe(serverItem.gallons);
     expect(clientItem.price).toBe(serverItem.price);
+
+    // Explicit form flag false overrides stale cached true (mid-session gate disable)
+    const v1Est = calculateEstimate(boraCareInput({
+      boraCareAtticV2: false,
+      boracareSqft: 1521,
+    }));
+    const v1Item = v1Est.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    expect(v1Item.woodSurfaceSqFt).toBeUndefined();
+    expect(v1Item.gal).toBe(6);
+
+    // Load-failure reset clears cached V2 gate state cleanly
+    applyServerBoraCarePricingConfig(null, null, false);
+    const clearedEst = calculateEstimate(boraCareInput({ boracareSqft: 1521 }));
+    expect(clearedEst.oneTime.items.find((i) => /Bora-Care/i.test(i.name)).woodSurfaceSqFt).toBeUndefined();
   });
 });

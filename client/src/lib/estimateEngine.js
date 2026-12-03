@@ -927,6 +927,7 @@ const BORACARE_PRICING_DEFAULTS = Object.freeze({
   marginDivisor: 0.45,
   minJobPrice: 150,
   surfaceLaborSqFtPerHour: 640,
+  laborRate: null,
   finishedSqFtPerGal: 400,
   woodMultiplierStandard: 3.5,
   woodMultiplierTall: 4.5,
@@ -953,6 +954,7 @@ const BORACARE_TOP_KNOBS = [
   ['marginDivisor', ['marginDivisor', 'margin_divisor'], unitDivisorNumber],
   ['minJobPrice', ['min_job_price', 'minJobPrice'], strictNonNeg],
   ['surfaceLaborSqFtPerHour', ['surface_labor_sqft_per_hr', 'surfaceLaborSqFtPerHour'], strictPos],
+  ['laborRate', ['labor_rate', 'laborRate'], strictPos],
 ];
 const BORACARE_V2_KNOBS = [
   ['finishedSqFtPerGal', ['finished_sqft_per_gal', 'finishedSqFtPerGal'], strictPos],
@@ -978,14 +980,18 @@ function applyBoraCareKnobGroup(next, knobs, primary, fallback = null) {
   }
 }
 
+const BORACARE_EFFECTIVE_KNOBS = [
+  ['galCost', ['bc_gal', 'galCost', 'gal_cost'], strictPos],
+  ['laborRate', ['labor_rate', 'laborRate'], strictPos],
+];
+
 export function applyServerBoraCarePricingConfig(config, effective = config?.effective, atticV2Available = null) {
   const bc = plainRecordOrNull(config);
   const eff = plainRecordOrNull(effective);
   const next = { ...BORACARE_PRICING_DEFAULTS };
   applyBoraCareKnobGroup(next, BORACARE_TOP_KNOBS, bc);
   applyBoraCareKnobGroup(next, BORACARE_V2_KNOBS, plainRecordOrNull(bc?.attic_v2) || plainRecordOrNull(bc?.atticV2) || bc, bc);
-  const effGal = firstParsed(strictPos, eff, ['bc_gal', 'galCost', 'gal_cost']);
-  if (effGal != null) next.galCost = effGal;
+  applyBoraCareKnobGroup(next, BORACARE_EFFECTIVE_KNOBS, eff);
   const gateFlag = [atticV2Available, eff?.attic_v2_available, bc?.boraCareAtticV2].find((v) => typeof v === 'boolean');
   if (gateFlag !== undefined) next.atticV2Available = gateFlag;
   BORACARE_PRICING = next;
@@ -2348,7 +2354,8 @@ function buildBoraCareClientItem(opts) {
     ? computeBoraCareV2GalAndHours({ ...area, bcSurfaceOnly, isMultiDay, opts })
     : computeBoraCareV1GalAndHours({ bcTotalSqft: area.bcTotalSqft, bcSurfaceOnly, isMultiDay });
   const materialCost = Math.round(metrics.gal * b.galCost * 100) / 100;
-  const rawPrice = Math.round((materialCost + metrics.lhr * opts.LABOR + b.equipCost) / b.marginDivisor);
+  const laborRate = b.laborRate ?? opts.LABOR;
+  const rawPrice = Math.round((materialCost + metrics.lhr * laborRate + b.equipCost) / b.marginDivisor);
   const fp = opts.otP(bcSurfaceOnly ? Math.max(b.minJobPrice, rawPrice) : rawPrice);
   const surfaceNote = area.bcSurfaceSqft > 0 ? ' (incl. ' + area.bcSurfaceSqft.toLocaleString() + ' sf surface)' : '';
   const detail = '~' + area.bcTotalSqft.toLocaleString() + ' sf' + surfaceNote + ' | ' + metrics.gal + ' gal | ' + metrics.lhr.toFixed(1) + ' hrs' + (isMultiDay ? ' (multi-day)' : '');

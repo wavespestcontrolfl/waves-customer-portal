@@ -333,6 +333,7 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
         const builder = {
           where(arg) { if (arg && typeof arg === 'object') Object.assign(whereObj, arg); return builder; },
           whereIn() { return builder; },
+          whereNull() { return builder; },
           orderBy() { return builder; },
           async first() {
             const rows = (store[table] || []).filter((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
@@ -477,16 +478,23 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     const makeKnex = () => {
       const fn = (table) => {
         let whereObj = {};
+        let whereInCol = null;
+        let whereInVals = null;
+        const nullCols = [];
+        const apply = (rows) => rows.filter((row) => Object.entries(whereObj).every(([k, v]) => row[k] === v)
+          && (!whereInCol || whereInVals.includes(row[whereInCol]))
+          && nullCols.every((c) => row[c] == null));
         const builder = {
           where(arg) { if (arg && typeof arg === 'object') Object.assign(whereObj, arg); return builder; },
-          whereIn() { return builder; },
+          whereIn(col, vals) { whereInCol = col; whereInVals = vals; return builder; },
+          whereNull(col) { nullCols.push(col); return builder; },
           orderBy() { return builder; },
           async first() {
-            const rows = (store[table] || []).filter((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
+            const rows = apply(store[table] || []);
             return rows[0] ? { ...rows[0] } : undefined;
           },
           async update(patch) {
-            for (const r of (store[table] || []).filter((row) => Object.entries(whereObj).every(([k, v]) => row[k] === v))) {
+            for (const r of apply(store[table] || [])) {
               Object.assign(r, patch);
             }
             return 1;
@@ -499,7 +507,10 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
               then(res, rej) { exec(); return Promise.resolve([1]).then(res, rej); },
             };
           },
-          async del() {},
+          async del() {
+            const matches = new Set(apply(store[table] || []));
+            store[table] = (store[table] || []).filter((r) => !matches.has(r));
+          },
         };
         return builder;
       };
@@ -510,9 +521,11 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
 
     const knex = makeKnex();
     await migration.up(knex);
-    // Admin updates WDO taxability note and service tax_service_key after deploy
+    // Admin updates WDO taxability note, service tax_service_key, and 1yr bond rule tier_qualifier after deploy
     store.service_taxability[0].notes = 'Admin manual override note';
     store.services[0].tax_service_key = 'custom_wdo_tax_key';
+    const bond1 = store.service_discount_rules.find((r) => r.service_key === 'termite_bond_1yr');
+    bond1.tier_qualifier = true;
 
     await migration.down(knex);
     // Custom edits survive rollback, while untouched migrated fields still revert
@@ -520,5 +533,23 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     expect(store.service_taxability[0].notes).toBe('Admin manual override note');
     expect(store.service_taxability[1].is_taxable).toBe(false);
     expect(store.services[0].tax_service_key).toBe('custom_wdo_tax_key');
+    expect(store.service_discount_rules.map((r) => r.service_key)).toEqual(['termite_bond_1yr']);
+  });
+
+  test('safeFoamEstimateLine rethrows unexpected non-point pricing errors instead of masking them', () => {
+    const prevCanCost = SPECIALTY.foamDrill.canCost;
+    SPECIALTY.foamDrill.canCost = Number.NaN;
+    try {
+      // Valid 5 points, broken config should not be masked if tiers missing
+      const prevTiers = SPECIALTY.foamDrill.tiers;
+      SPECIALTY.foamDrill.tiers = null;
+      try {
+        expect(() => generateEstimate({ homeSqFt: 2000, services: { foam: { points: 5 } } })).toThrow();
+      } finally {
+        SPECIALTY.foamDrill.tiers = prevTiers;
+      }
+    } finally {
+      SPECIALTY.foamDrill.canCost = prevCanCost;
+    }
   });
 });

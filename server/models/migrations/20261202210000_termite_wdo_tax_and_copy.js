@@ -198,7 +198,10 @@ exports.down = async function down(knex) {
   if (await knex.schema.hasTable('service_discount_rules')) {
     await knex('service_discount_rules')
       .whereIn('service_key', BOND_KEYS)
-      .where({ notes: BOND_RULE_NOTE, exclude_from_pct_discount: true })
+      .where({ tier_qualifier: false, exclude_from_pct_discount: true, notes: BOND_RULE_NOTE })
+      .whereNull('max_discount_pct')
+      .whereNull('flat_credit')
+      .whereNull('flat_credit_min_tier')
       .del();
   }
   if (!(await knex.schema.hasTable('pricing_config_audit'))) return;
