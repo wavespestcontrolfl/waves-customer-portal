@@ -383,30 +383,29 @@ function preSlabLargeRulesSignalForReplay(estData = {}) {
 // all four: null (the live config prices it, like a fresh quote).
 function trenchingKnobSignalForReplay(estData = {}) {
   const { storedTrenchingRows } = require('./estimate-result-container');
-  const rows = storedTrenchingRows(estData);
-  if (!rows.length) return null;
-  let surchargePin = null;
-  let renewalPin = null;
-  for (const row of rows) {
-    if (!renewalPin) {
-      const renewalPrice = positiveOrNull(row.annualRenewalOffer?.annualPrice);
-      renewalPin = {
-        annualRenewalOptIn: Boolean(row.annualRenewalOffer),
-        ...(renewalPrice ? { annualRenewalPrice: renewalPrice } : {}),
-      };
-    }
-    if (!surchargePin) {
-      const productKey = String(row.productKey || '').trim().toLowerCase();
-      const applicationRate = String(row.applicationRate || '').trim().toLowerCase();
-      const productOz = storedFigure(row.productOz);
-      const productSurcharge = storedFigure(row.productSurcharge);
-      if (productKey && applicationRate && Number.isFinite(productOz) && productOz > 0
-        && Number.isInteger(productSurcharge) && productSurcharge >= 0) {
-        surchargePin = { productKey, applicationRate, productOz, productSurcharge };
-      }
+  for (const row of storedTrenchingRows(estData)) {
+    const productKey = String(row.productKey || '').trim().toLowerCase();
+    const applicationRate = String(row.applicationRate || '').trim().toLowerCase();
+    const productOz = storedFigure(row.productOz);
+    const productSurcharge = storedFigure(row.productSurcharge);
+    if (productKey && applicationRate && Number.isFinite(productOz) && productOz > 0
+      && Number.isInteger(productSurcharge) && productSurcharge >= 0) {
+      return { productKey, applicationRate, productOz, productSurcharge };
     }
   }
-  return { ...renewalPin, ...(surchargePin || {}) };
+  return null;
+}
+
+function trenchingRenewalSignalForReplay(estData = {}) {
+  const { storedTrenchingRows } = require('./estimate-result-container');
+  for (const row of storedTrenchingRows(estData)) {
+    const renewalPrice = positiveOrNull(row.annualRenewalOffer?.annualPrice);
+    return {
+      annualRenewalOptIn: Boolean(row.annualRenewalOffer),
+      ...(renewalPrice ? { annualRenewalPrice: renewalPrice } : {}),
+    };
+  }
+  return null;
 }
 
 // Bora-Care quote-time knobs (owner 2026-11-27): wiring the DB's snake_case
@@ -573,6 +572,7 @@ function termiticideReplayOverrides(estData = {}) {
   const preSlab = preSlabTermiticideKnobSignalForReplay(estData);
   const preSlabLargeRules = preSlabLargeRulesSignalForReplay(estData);
   const trenching = trenchingKnobSignalForReplay(estData);
+  const trenchingRenewal = trenchingRenewalSignalForReplay(estData);
   const boraCare = boraCareKnobSignalForReplay(estData);
   const foam = foamKnobSignalForReplay(estData);
   const foamRecurring = foamRecurringKnobSignalForReplay(estData);
@@ -580,6 +580,7 @@ function termiticideReplayOverrides(estData = {}) {
     ...(preSlab ? { preSlabTermiticidePricingKnobs: preSlab } : {}),
     ...(typeof preSlabLargeRules === 'boolean' ? { preSlabLargeRulesReplay: preSlabLargeRules } : {}),
     ...(trenching ? { trenchingTermiticidePricingKnobs: trenching } : {}),
+    ...(trenchingRenewal ? { trenchingRenewalReplay: trenchingRenewal } : {}),
     ...(boraCare ? { boraCarePricingKnobs: boraCare } : {}),
     // Always explicit (even undefined) so unstamped rows clear any browser-supplied copy.
     foamPricingKnobs: foam || undefined,
@@ -873,6 +874,18 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
   v1Input.foamRecurringPricingKnobs = frMatch ? foamRecurringKnobSignalForReplay(storedEstimateData) : undefined;
 }
 
+function applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateData) {
+  if (!services.trenching) return;
+  if (!v1Input.trenchingTermiticidePricingKnobs) {
+    const trKnobs = trenchingKnobSignalForReplay(storedEstimateData);
+    if (trKnobs) v1Input.trenchingTermiticidePricingKnobs = trKnobs;
+  }
+  if (!v1Input.trenchingRenewalReplay) {
+    const trRenewal = trenchingRenewalSignalForReplay(storedEstimateData);
+    if (trRenewal) v1Input.trenchingRenewalReplay = trRenewal;
+  }
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, and termite trenching lines from the
 // trusted stored estimate on both revision preview and save.
@@ -880,6 +893,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   if (v1Input && typeof v1Input === 'object') {
     v1Input.foamPricingKnobs = undefined;
     v1Input.foamRecurringPricingKnobs = undefined;
+    v1Input.trenchingRenewalReplay = undefined;
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
@@ -901,10 +915,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
       v1Input.boraCarePricingKnobs = bcKnobs;
     }
   }
-  if (services.trenching && !v1Input.trenchingTermiticidePricingKnobs) {
-    const trKnobs = trenchingKnobSignalForReplay(storedEstimateData);
-    if (trKnobs) v1Input.trenchingTermiticidePricingKnobs = trKnobs;
-  }
+  applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
   return v1Input;

@@ -7522,7 +7522,7 @@ function trenchingRenewalMeta(cfg, replay, warrantyQuoteRequired) {
   };
 }
 
-function priceTrenching(property = {}, options = {}, replay) {
+function priceTrenching(property = {}, options = {}, replay, renewalReplay) {
   const measurements = resolveTrenchingMeasurements(property || {}, options || {});
   const cfg = SPECIALTY.trenching;
   const hasExplicitTrenchingOptions = [
@@ -7837,7 +7837,7 @@ function priceTrenching(property = {}, options = {}, replay) {
     price,
     quoteRequired: warrantyQuoteRequired,
     manualReviewReasons: finalManualReviewReasons,
-    ...trenchingRenewalMeta(cfg, replay, warrantyQuoteRequired),
+    ...trenchingRenewalMeta(cfg, renewalReplay, warrantyQuoteRequired),
   };
 }
 

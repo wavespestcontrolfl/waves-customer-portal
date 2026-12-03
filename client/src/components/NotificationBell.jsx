@@ -154,11 +154,12 @@ function reportLinkFor(n) {
 
 // A positive-WDO finding bell carries metadata.draftQuoteLink (relative /admin/
 // URL to open the estimate builder prefilled for a termite treatment quote).
+const ADMIN_DRAFT_QUOTE_LINK_RE = /^\/admin\/(?:estimates|pipeline)(?:[/?#]|$)/;
 function draftQuoteLinkFor(n, type) {
   if (type !== 'admin' || !n) return null;
   const meta = parsedMetadata(n);
   const raw = typeof meta?.draftQuoteLink === 'string' ? meta.draftQuoteLink.trim() : '';
-  return raw.startsWith('/admin/') ? raw : null;
+  return ADMIN_DRAFT_QUOTE_LINK_RE.test(raw) ? raw : null;
 }
 
 function DraftQuoteLink({ n, type, color, isDark, onOpen, marginTop }) {
