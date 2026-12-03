@@ -21,7 +21,7 @@ Run top to bottom before merging any portal/astro PR. Every unchecked item is a 
 - [ ] `git ls-remote origin <branch>` shows my SHA
 - [ ] Re-checked remote tip ~2 min later (external Codex hijack watch)
 - [ ] **(portal only)** `scripts/verify-pr-checks.sh` passed — PR head == my SHA and NOT CONFLICTING (a CONFLICTING PR can never get a `tests` run, and a stale green from the OLD head is not CI). It also reports whether this head has a `tests` run; none is normal after a push (waves-ship §4: `tests` runs on request). Astro repo: no script — check mergeable + the Pages build by hand.
-- [ ] `@codex` (fresh PR) or `@codex review` (subsequent push; skip it for a push that only merged the base branch when a clean verdict carries over, see the Codex gate) posted and not bounced — only on a settled head: hook clean, `verify-pr-checks.sh` passed (portal) / mergeable + Pages build checked (astro), no known fix still unpushed
+- [ ] `@codex review` posted explicitly via `~/.claude/bin/gh-write` (never bare `@codex`; skip only when a conflict-free base merge carries a clean verdict over) on a settled head: hook clean, `verify-pr-checks.sh` passed (portal) / mergeable + Pages build checked (astro), no known fix still unpushed
 - [ ] Session owns the CI/review wait and remediation under waves-ship §4; pending results are not handed to Adam to relay
 
 ## CI green gate (separate from the post-push check above)
