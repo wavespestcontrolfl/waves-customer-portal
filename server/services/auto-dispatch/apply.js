@@ -581,6 +581,25 @@ async function assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving,
   }
 }
 
+async function assertAnyDestinationPartnerActive(trx, row, best, receiving, refuse) {
+  if (!best || best.any_pairing_partner_required !== true) return;
+  const fullRow = await loadRowForCoVisitGuard(trx, row);
+  if (!receiving || !fullRow || !fullRow.customer_id) {
+    throw refuse(row && row.id, 'no longer has an active pairing partner stop at the destination');
+  }
+  const { _internals: { isSameTechCoVisitPartner, isNearbyMultiPropertyPartner } } = require('./candidate-slots');
+  const { matching } = await loadMatchingPartners(
+    trx,
+    fullRow,
+    best,
+    receiving,
+    (m, techId, p) => isSameTechCoVisitPartner(m, techId, p) || isNearbyMultiPropertyPartner(m, techId, p),
+  );
+  if (!matching.length) {
+    throw refuse(fullRow.id, 'no longer has an active pairing partner stop at the destination');
+  }
+}
+
 function sourceMoveTarget(row, best, receiving) {
   if (!row || !row.customer_id || !row.technician_id || !row.scheduled_date) return null;
   const sourceDate = toDateStr(row.scheduled_date);
@@ -595,7 +614,7 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
   if (!config || config.sourceCoVisitCheck !== true || !destination) return;
   if (config.sourceConflict || (row && row.recurring_dispatch_due_date && !row.window_start)) return;
   const verifiedSamePremise = Boolean(best && best.co_visit_pairing_required === true);
-  const verifiedNearby = Boolean(best && best.nearby_multi_property_pairing_required === true);
+  const verifiedNearby = Boolean(best && (best.nearby_multi_property_pairing_required === true || best.any_pairing_partner_required === true));
   if (verifiedSamePremise) return;
   const fullRow = await loadRowForCoVisitGuard(trx, row);
   const sourceDate = sourceMoveTarget(fullRow, best, receiving);
@@ -649,6 +668,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     const receiving = best.technician_id || technicianId || row.technician_id || null;
     await assertCoVisitPartnerActive(trx, row, best, receiving, refuse, config);
     await assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving, refuse, config);
+    await assertAnyDestinationPartnerActive(trx, row, best, receiving, refuse);
     await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination);
     // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
     // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
@@ -1676,6 +1696,7 @@ module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
 module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
 module.exports.assertNearbyMultiPropertyPartnerActive = assertNearbyMultiPropertyPartnerActive;
+module.exports.assertAnyDestinationPartnerActive = assertAnyDestinationPartnerActive;
 module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;
 // Own lines: full-day repack atomic writer reuses the single-move spec and post-commit finalizer.
 module.exports.buildSingleMoveSpec = buildSingleMoveSpec;

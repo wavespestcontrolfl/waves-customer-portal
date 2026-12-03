@@ -18,6 +18,7 @@ const { confirmOnRoads, ROAD_LEGS } = require('../services/auto-dispatch/road-ch
 const { isNearbyMultiPropertyPairingEnabled } = require('../services/auto-dispatch/config');
 const {
   assertNearbyMultiPropertyPartnerActive,
+  assertAnyDestinationPartnerActive,
   assertDoesNotBreakSourceCoVisit,
 } = require('../services/auto-dispatch/apply');
 const { _internals: { minutesRuleNote, noMoveReason } } = require('../services/auto-dispatch');
@@ -190,6 +191,25 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(isNearbyMultiPropertyPartner(stampedPrimary, 'tech-adam', PARTNER_HOME_B)).toBe(true);
     expect(isNearbyMultiPropertyPartner({ ...SERVICE_HOME_A, lat: null, lng: null }, 'tech-adam', PARTNER_HOME_B)).toBe(false);
 
+    // Two different units (Apt 1 vs Apt 2) on the SAME street address with no service coords:
+    // customer primary coords belong ONLY to Apt 1 (matching customer_address_line2), never Apt 2!
+    const unit1 = {
+      ...stampedPrimary,
+      id: 'svc-unit-1',
+      property_id: 'prop-unit-1',
+      service_address_line2: 'Apt 1',
+      customer_address_line2: 'Apt 1',
+    };
+    const unit2 = rowToDayStop({
+      ...unit1,
+      id: 'svc-unit-2',
+      property_id: 'prop-unit-2',
+      service_address_line2: 'Apt 2',
+    });
+    expect(attributablePropertyGeo(unit1)).toEqual(HOME_A_GEO);
+    expect(attributablePropertyGeo(unit2)).toBeNull();
+    expect(isNearbyMultiPropertyPartner(unit1, 'tech-adam', unit2)).toBe(false);
+
     // Adjacent-pair scoring and apply.js guards also reject un-geocoded/unstamped property visits sharing primary coords
     const unattribCand = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: [unstampedPropB.id, '__candidate__'] };
     const unattribScored = scoreOnSharedModel(unstampedPropA, HOME_A_GEO, unattribCand, [{ ...unstampedPropB, technician_id: 'tech-adam' }], [], { targets: [] });
@@ -310,6 +330,24 @@ describe('move-rules nearby multi-property pairing, tie-breaks, and anti-oscilla
     const crossPairOk = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand: samePremiseDest, sc: scoreAppointmentPlacement(samePremiseDest, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG });
     expect(crossPairOk.qualifies).toBe(true);
     expect(crossPairOk.best.co_visit_pairing_required).toBe(true);
+
+    // Moving a nearby-paired visit onto an ordinary qualifying day that has BOTH partner types requires EITHER partner at commit
+    const dualDest = makePlacement({ date: '2027-01-29', detour_minutes: 0, same_area_share: 1.0, same_tech_co_visit: true, nearby_multi_property: true });
+    const dualOk = rankCandidates({ service: SERVICE_HOME_A, current, currentScore: curScore, scored: [{ cand: dualDest, sc: scoreAppointmentPlacement(dualDest, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG });
+    expect(dualOk.qualifies).toBe(true);
+    expect(dualOk.best.any_pairing_partner_required).toBe(true);
+    expect(dualOk.best.co_visit_pairing_required).toBeUndefined();
+    expect(dualOk.best.nearby_multi_property_pairing_required).toBeUndefined();
+
+    // Below-bar move relying on adjacent nearby pairing keeps the specific nearby adjacency requirement even if a non-adjacent same-tech stop exists
+    const lowCur = makePlacement({ is_current: true, date: '2027-01-25', detour_minutes: 2 });
+    const belowBarDual = makePlacement({ date: '2027-01-29', detour_minutes: 2, same_area_share: 0.9, same_tech_co_visit: true, adjacent_same_tech_co_visit: false, nearby_multi_property: true, adjacent_nearby_multi_property: true });
+    const belowBarDualOk = rankCandidates({ service: SERVICE_HOME_A, current: lowCur, currentScore: scoreAppointmentPlacement(lowCur, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }), scored: [{ cand: belowBarDual, sc: scoreAppointmentPlacement(belowBarDual, PREFS_OPEN, { currentTechnicianId: 'tech-adam' }) }], threshold: 15, config: CONFIG });
+    expect(belowBarDualOk.qualifies).toBe(true);
+    expect(belowBarDualOk.byNearbyMultiProperty).toBe(true);
+    expect(belowBarDualOk.best.nearby_multi_property_pairing_required).toBe(true);
+    expect(belowBarDualOk.best.nearby_multi_property_adjacency_required).toBe(true);
+    expect(belowBarDualOk.best.any_pairing_partner_required).toBeUndefined();
 
     const forcedCur = { ...current, conflict: { kind: 'mowing_day', date: '2027-01-28' } };
     const forcedRanked = rankCandidates({ service: SERVICE_HOME_A, current: forcedCur, currentScore: curScore, scored: [{ cand: unpaired, sc: unpScore }], threshold: 15, config: CONFIG });
@@ -550,6 +588,25 @@ describe('apply.js transaction guards and index.js audit note', () => {
     await expect(assertDoesNotBreakSourceCoVisit(
       fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [unattribPartner] }),
       unattribMoving, { date: '2027-01-29', technician_id: 'tech-adam' }, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
+    )).resolves.toBeUndefined();
+
+    // Dual-partner ordinary preservation accepts either remaining partner, rejects only when BOTH vanish, and avoids source-nearby false lock
+    const anyBest = { date: '2027-01-29', start_time: '15:00', any_pairing_partner_required: true };
+    await expect(assertAnyDestinationPartnerActive(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
+      SERVICE_HOME_A, anyBest, 'tech-adam', refuse,
+    )).resolves.toBeUndefined();
+    await expect(assertAnyDestinationPartnerActive(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [sourceSamePremise] }),
+      SERVICE_HOME_A, anyBest, 'tech-adam', refuse,
+    )).resolves.toBeUndefined();
+    await expect(assertAnyDestinationPartnerActive(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [] }),
+      SERVICE_HOME_A, anyBest, 'tech-adam', refuse,
+    )).rejects.toThrow(/active pairing partner/);
+    await expect(assertDoesNotBreakSourceCoVisit(
+      fakeTrx({ customersById: { 'cust-synth-1': cust1 }, partners: [activeNearbyPartner] }),
+      SERVICE_HOME_A, anyBest, 'tech-adam', refuse, { sourceCoVisitCheck: true }, { id: 'dest' },
     )).resolves.toBeUndefined();
   });
 
