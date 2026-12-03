@@ -83,6 +83,15 @@ export function handoffFromContext(data) {
   return data?.lastTechHandoff && typeof data.lastTechHandoff === 'object' ? data.lastTechHandoff : null;
 }
 
+export const hotspotMemoryFromContext = (data) => (Array.isArray(data?.hotspotMemory) ? data.hotspotMemory.filter((h) => h && typeof h.label === 'string' && h.count >= 2) : []);
+export function customerRequestFromContext(data) {
+  const r = data?.customerRequest;
+  if (!r || typeof r !== 'object') return null;
+  const text = typeof r.text === 'string' ? r.text.trim() : '';
+  const pests = Array.isArray(r.pests) ? r.pests.filter(Boolean) : [];
+  return text || pests.length ? { text: text || null, pests, quoted: r.quoted !== false } : null;
+}
+
 export function undoSendFromContext(data) {
   return data?.undoSend && typeof data.undoSend === 'object' ? data.undoSend : null;
 }
@@ -203,6 +212,18 @@ export function LastTechHandoffStrip({ handoff, enabled = true }) {
       <span>{handoff.summary}</span>
     </div>
   );
+}
+
+export function HotspotMemoryStrip({ hotspots, enabled = true }) {
+  if (!enabled || !hotspots?.length) return null;
+  return <div className="tech-handoff-strip tech-hotspot-strip" role="note" aria-label="Repeat property hotspots"><span className="tech-handoff-strip-meta">Repeat hotspots: </span><span>{hotspots.map((h) => `${h.label} (${h.count}/${h.scannedVisits} visits)`).join(', ')}</span></div>;
+}
+export function CustomerRequestStrip({ request, enabled = true, suppressed = false }) {
+  const text = enabled && !suppressed ? String(request?.text || '').trim() : '';
+  const pests = enabled && !suppressed && Array.isArray(request?.pests) ? request.pests.filter(Boolean) : [];
+  if (!text && !pests.length) return null;
+  const body = text ? (request.quoted !== false ? `“${text}”` : text) : '';
+  return <div className="tech-handoff-strip tech-customer-request-strip" role="note" aria-label="Customer request"><span className="tech-handoff-strip-meta">Customer asked: </span><span>{`${body}${pests.length ? `${body ? ' · ' : ''}${pests.join(', ')}` : ''}`}</span></div>;
 }
 
 export function noteHasSentence(note, sentence) {

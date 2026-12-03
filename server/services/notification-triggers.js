@@ -318,7 +318,7 @@ const TRIGGER_REGISTRY = {
       return {
         title: p.title || 'New lead',
         body: bodyParts.join(' - '),
-        link: p.leadId ? `/admin/leads?lead=${p.leadId}` : (p.link || '/admin/leads'),
+        link: p.link || (p.leadId ? `/admin/leads?lead=${p.leadId}` : '/admin/leads'),
         // Call: the Leads page's Call Now for the lead, else the customer page's Call (a web form whose lead row
         // failed sends the customer id as leadId) (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
         ...callButtonAlert({ leadId: p.leadId === p.customerId ? null : p.leadId, customerId: p.customerId }),

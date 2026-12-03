@@ -9,7 +9,13 @@ const {
   cleanSpotFlag,
   recordFieldSpotFlag,
   findSpotFlagForService,
+  prepareSpotFlagDraftQuote,
+  buildTechSpotFlagResponse,
+  buildSpotFlagAlertPayload,
+  notifyAndPrepareSpotFlag,
 } = require('../services/field-spot-flag');
+const pricingEngine = require('../services/pricing-engine');
+const { breaksAlertRules } = require('../services/admin-alert-compose');
 
 function createFakeKnex({ customer = null, existingLead = null, insertError = null } = {}) {
   const inserts = [];
@@ -148,6 +154,7 @@ describe('recordFieldSpotFlag', () => {
       phone: '+19415550199',
       area: 'Sarasota',
       zip: '34231',
+      serviceKey: 'pest_control',
       service: 'Pest Control',
       note: 'Ant mounds along patio edge',
     });
@@ -211,6 +218,7 @@ describe('recordFieldSpotFlag', () => {
       phone: '+19415550199',
       area: 'Sarasota',
       zip: '34231',
+      serviceKey: null,
       service: 'Lawn Care',
       note: 'Patchy turf in back yard',
     });
@@ -271,5 +279,606 @@ describe('recordFieldSpotFlag', () => {
 
     expect(result).toEqual({ status: 'error' });
     expect(trx.raw).toHaveBeenCalledWith(expect.stringMatching(/^ROLLBACK TO SAVEPOINT /));
+  });
+});
+
+function createDraftFakeKnex({
+  lead = { id: 'lead-1', customer_id: 'cust-1', estimate_id: null },
+  customer = {
+    id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', phone: '+19415550199', email: 'alex@example.com',
+    address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231',
+    property_type: 'single_family', lawn_type: 'st_augustine', property_sqft: 4500, lot_sqft: 9500, bed_sqft: 800,
+  },
+  properties = [],
+  existingEstimates = [],
+  acceptedEstimates = [],
+  turfProfile = null,
+  insertEstimateError = null,
+  leadLinkUpdateCount = 1,
+  linkedEstimateRow = null,
+  estimatesById = {},
+} = {}) {
+  const inserts = [];
+  const updates = [];
+  const locks = [];
+  let txCount = 0;
+  let txRolledBack = false;
+  const k = jest.fn((table) => {
+    let statusFilter = null;
+    let statusIn = null;
+    let rawLeadLookup = false;
+    let whereCond = null;
+    const chain = {
+      where: jest.fn((cond) => { whereCond = cond; if (cond && cond.status) statusFilter = cond.status; return chain; }),
+      whereNull: jest.fn(() => chain),
+      whereIn: jest.fn((_col, vals) => { statusIn = vals; return chain; }),
+      whereRaw: jest.fn((sql) => { if (String(sql).includes("lead_id")) rawLeadLookup = true; return chain; }),
+      forUpdate: jest.fn(() => { locks.push({ table, whereCond }); return chain; }),
+      orderBy: jest.fn(() => chain),
+      limit: jest.fn(() => chain),
+      first: jest.fn(async () => {
+        if (table === 'leads') return lead;
+        if (table === 'customers') return customer;
+        if (table === 'customer_properties') return whereCond?.id ? properties.find((p) => p.id === whereCond.id) || null : properties[0] || null;
+        if (table === 'customer_turf_profiles') return turfProfile;
+        if (table === 'estimates' && whereCond?.id && estimatesById[whereCond.id]) return estimatesById[whereCond.id];
+        if (table === 'estimates' && (rawLeadLookup || whereCond?.id)) return linkedEstimateRow;
+        return null;
+      }),
+      select: jest.fn(async () => {
+        if (table === 'customer_properties') return properties;
+        if (table === 'estimates' && statusFilter === 'accepted') return acceptedEstimates;
+        if (table === 'estimates' && statusIn) return existingEstimates;
+        return [];
+      }),
+      insert: jest.fn((row) => {
+        if (table === 'estimates' && insertEstimateError) throw insertEstimateError;
+        inserts.push({ table, row });
+        return {
+          returning: jest.fn(async () => [{ id: 'est-draft-1' }]),
+          then: (res, rej) => Promise.resolve([1]).then(res, rej),
+          catch: (fn) => Promise.resolve([1]).catch(fn),
+        };
+      }),
+      update: jest.fn(async (patch) => { updates.push({ table, patch }); return table === 'leads' ? leadLinkUpdateCount : 1; }),
+    };
+    return chain;
+  });
+  k.transaction = jest.fn(async (fn) => {
+    txCount += 1;
+    try {
+      return await fn(k);
+    } catch (err) {
+      txRolledBack = true;
+      throw err;
+    }
+  });
+  k.inserts = inserts;
+  k.updates = updates;
+  k.locks = locks;
+  k.getTxStats = () => ({ txCount, txRolledBack });
+  return k;
+}
+
+describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
+  let prevGate;
+  beforeEach(() => {
+    prevGate = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+  });
+  afterEach(() => {
+    if (prevGate === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+    else process.env.GATE_FAST_COMPLETE_PHASE1 = prevGate;
+  });
+
+  const realEngineDeps = {
+    pricingEngine: {
+      needsSync: () => false,
+      generateEstimate: pricingEngine.generateEstimate,
+    },
+    loadOwnedRecurringServiceKeys: async () => ['pest_control'],
+    resolveCustomerQualifyingEvidence: async () => ({ tierKeys: ['pest_control'], setupWaiverKeys: ['pest_control'] }),
+    computeMembershipContext: async (_trx, { estData }) => ({
+      isExistingCustomer: true,
+      tier: 'silver',
+      tierLabel: 'Silver',
+      tierDiscountPct: 5,
+      existingServiceKeys: ['pest_control'],
+      newServices: (estData?.lineItems || []).map((l) => ({ key: l.service })),
+    }),
+    customerHasOnlyPrimaryPremises: async () => true,
+    getCachedLookup: async () => null,
+  };
+
+  test('GUARD 1: Flag-to-Quote always persists status=draft with office review required and triggers zero customer comms', async () => {
+    const knex = createDraftFakeKnex();
+    const res = await prepareSpotFlagDraftQuote(knex, {
+      status: 'created',
+      leadId: 'lead-1',
+      customerId: 'cust-1',
+      customerName: 'Alex Rivera',
+      serviceKey: 'lawn_care',
+      service: 'Lawn Care',
+      note: 'Chinch bug damage along front curb',
+    }, {
+      completed: { id: 'svc-1', customerId: 'cust-1' },
+      actor: { technicianId: 'tech-2', technician: { name: 'Jordan Lee' } },
+      deps: realEngineDeps,
+    });
+
+    expect(res).toEqual({ draftQuoteStatus: 'draft_created', draftCreated: true, estimateId: 'est-draft-1' });
+    const estInsert = knex.inserts.find((i) => i.table === 'estimates');
+    expect(estInsert).toBeTruthy();
+    expect(estInsert.row.status).toBe('draft');
+    expect(estInsert.row.source).toBe('field_spot_flag');
+    expect(estInsert.row.pricing_authority).toBe('SERVER');
+    expect(estInsert.row.notes).toBeNull();
+    expect(estInsert.row.sent_at).toBeUndefined();
+    expect(estInsert.row.annual_total).toBeGreaterThan(0);
+
+    const estData = JSON.parse(estInsert.row.estimate_data);
+    expect(estData.lead_id).toBe('lead-1');
+    expect(estData.fieldSpotFlag.officeReviewRequired).toBe(true);
+    expect(estData.estimatorEngine.lane).toBe('yellow');
+    expect(estData.estimatorEngine.origin).toBe('field_spot_flag');
+    expect(estData.priorQualifyingServices).toEqual(['pest_control']);
+    expect(knex.updates).toContainEqual({ table: 'leads', patch: { estimate_id: 'est-draft-1' } });
+    expect(knex.inserts.some((i) => /sms|email|message|outbox/i.test(i.table))).toBe(false);
+  });
+
+  test('GUARD 2: technician completion payload strictly omits all dollar amounts, prices, and estimate details', async () => {
+    const triggerNotification = jest.fn(async () => ({ ok: true }));
+    const techResp = await notifyAndPrepareSpotFlag(createDraftFakeKnex(), {
+      status: 'created',
+      leadId: 'lead-1',
+      customerId: 'cust-1',
+      customerName: 'Alex Rivera',
+      area: 'Sarasota',
+      zip: '34231',
+      phone: '+19415550199',
+      serviceKey: 'lawn_care',
+      service: 'Lawn Care',
+      note: 'Brown patch in back turf',
+    }, {
+      svc: { id: 'svc-1', customer_id: 'cust-1' },
+      actor: { technicianId: 'tech-2', technician: { name: 'Jordan Lee' } },
+      deps: { ...realEngineDeps, triggerNotification },
+    });
+
+    expect(techResp).toEqual({ status: 'created', leadId: 'lead-1', draftCreated: true });
+    expect(Object.keys(techResp).sort()).toEqual(['draftCreated', 'leadId', 'status']);
+    const serialized = JSON.stringify(techResp);
+    expect(serialized).not.toMatch(/price|total|monthly|annual|onetime|perApp|amount|estimateData|estimateId|\$/i);
+
+    expect(buildTechSpotFlagResponse({ status: 'created', leadId: 'lead-2', monthlyTotal: 89 }, { draftCreated: true, estimateId: 'est-9', annualTotal: 1068 }))
+      .toEqual({ status: 'created', leadId: 'lead-2', draftCreated: true });
+
+    expect(triggerNotification).toHaveBeenCalledTimes(1);
+    const alertPayload = triggerNotification.mock.calls[0][1];
+    const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
+    const built = TRIGGER_REGISTRY.new_lead.build(alertPayload);
+    expect(built.title).toBe('Field spot & flag — draft ready');
+    expect(built.body).toContain('Draft quote ready for office review');
+    expect(built.link).toBe('/admin/estimates?estimateId=est-draft-1');
+    expect(breaksAlertRules(built.title)).toBe(false);
+    expect(breaksAlertRules(built.body)).toBe(false);
+  });
+
+  test('GUARD 3: draft creation errors fail soft and never break visit completion or suppress the office alert', async () => {
+    const triggerNotification = jest.fn(async () => ({ ok: true }));
+    const knex = createDraftFakeKnex({ insertEstimateError: Object.assign(new Error('estimates write failed'), { code: '57P01' }) });
+    const techResp = await notifyAndPrepareSpotFlag(knex, {
+      status: 'created',
+      leadId: 'lead-1',
+      customerId: 'cust-1',
+      customerName: 'Alex Rivera',
+      area: 'Sarasota',
+      serviceKey: 'lawn_care',
+      service: 'Lawn Care',
+      note: 'Turf stress',
+    }, {
+      svc: { id: 'svc-1', customer_id: 'cust-1' },
+      deps: { ...realEngineDeps, triggerNotification },
+    });
+
+    expect(techResp).toEqual({ status: 'created', leadId: 'lead-1', draftCreated: false });
+    expect(triggerNotification).toHaveBeenCalledTimes(1);
+    expect(triggerNotification.mock.calls[0][1].title).toBe('Field spot & flag');
+    expect(triggerNotification.mock.calls[0][1].link).toBeUndefined();
+  });
+
+  test('dedupes existing same-line open/accepted estimate within 14d, active recurring service, and already-linked leads', async () => {
+    const dupEstKnex = createDraftFakeKnex({
+      existingEstimates: [{ id: 'est-old-1', address: '100 Pine St, Sarasota, FL 34231', service_interest: 'Lawn Care', estimate_data: {} }],
+    });
+    expect(await prepareSpotFlagDraftQuote(dupEstKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'skipped_existing', draftCreated: false, existingEstimateId: 'est-old-1' });
+    expect(dupEstKnex.inserts).toHaveLength(0);
+
+    const activeKnex = createDraftFakeKnex();
+    expect(await prepareSpotFlagDraftQuote(activeKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'skipped_existing', draftCreated: false, reason: 'active_recurring_service' });
+
+    const linkedKnex = createDraftFakeKnex({
+      lead: { id: 'lead-1', customer_id: 'cust-1', estimate_id: 'est-existing-7' },
+      linkedEstimateRow: { id: 'est-existing-7', status: 'draft', source: 'field_spot_flag' },
+    });
+    expect(await prepareSpotFlagDraftQuote(linkedKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'already_linked', draftCreated: false, estimateId: 'est-existing-7', linkedBySpotFlag: true });
+  });
+
+  test('returns needs_office_scoping without fabricating sqft when dimensions are missing or service is other', async () => {
+    const bareCustomer = { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', zip: '34231' };
+    const noDimsKnex = createDraftFakeKnex({ customer: bareCustomer });
+
+    expect(await prepareSpotFlagDraftQuote(noDimsKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'other', service: 'Field Yard Observation',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false });
+
+    expect(await prepareSpotFlagDraftQuote(noDimsKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, { deps: { ...realEngineDeps, loadOwnedRecurringServiceKeys: async () => [], resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }) } }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    expect(await prepareSpotFlagDraftQuote(noDimsKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    expect(noDimsKnex.inserts).toHaveLength(0);
+
+    // Pest control succeeds cleanly when real homeSqFt exists on a prior accepted estimate
+    const withHomeKnex = createDraftFakeKnex({
+      customer: bareCustomer,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 2200, lotSqFt: 8500, stories: 1 } } }],
+    });
+    const pestRes = await prepareSpotFlagDraftQuote(withHomeKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control', note: 'Ants on lanai',
+    }, { deps: { ...realEngineDeps, loadOwnedRecurringServiceKeys: async () => [], resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }) } });
+    expect(pestRes).toEqual({ draftQuoteStatus: 'draft_created', draftCreated: true, estimateId: 'est-draft-1' });
+    const sanitizedAlert = buildSpotFlagAlertPayload({ leadId: 'lead-1', customerId: 'cust-1', customerName: 'Alex', service: 'Pest Control', note: 'Ants! [urgent]' }, pestRes);
+    expect(sanitizedAlert.note).toBe('Draft quote ready for office review — Ants urgent');
+    expect(breaksAlertRules(sanitizedAlert.note)).toBe(false);
+
+    // Tree & Shrub succeeds cleanly when real bed_sqft exists
+    const tsKnex = createDraftFakeKnex();
+    expect(await prepareSpotFlagDraftQuote(tsKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'tree_shrub', service: 'Tree & Shrub Care', note: 'Scale on palms',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'draft_created', draftCreated: true, estimateId: 'est-draft-1' });
+  });
+
+  test('P0-1: secondary properties never inherit primary turf/customer dimensions and visited property sqft beats account turf profile', async () => {
+    const secondaryBare = { id: 'prop-2', address_line1: '200 Oak Ave', city: 'Sarasota', state: 'FL', zip: '34231', property_sqft: null, lot_sqft: null };
+    const secBareKnex = createDraftFakeKnex({
+      properties: [secondaryBare],
+      turfProfile: { lawn_sqft: 9000, grass_type: 'st_augustine' },
+    });
+    expect(await prepareSpotFlagDraftQuote(secBareKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { completed: { id: 'svc-2', propertyId: 'prop-2' }, deps: realEngineDeps }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+    expect(secBareKnex.inserts).toHaveLength(0);
+
+    // Visited property's own measured area beats account-wide customer_turf_profiles
+    const primaryMeasured = { id: 'prop-1', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231', property_sqft: 3100 };
+    const measuredKnex = createDraftFakeKnex({
+      properties: [primaryMeasured],
+      turfProfile: { lawn_sqft: 9800, grass_type: 'st_augustine' },
+    });
+    const res = await prepareSpotFlagDraftQuote(measuredKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { completed: { id: 'svc-3', propertyId: 'prop-1' }, deps: realEngineDeps });
+    expect(res.draftCreated).toBe(true);
+    const data = JSON.parse(measuredKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data);
+    expect(data.engineInputs.measuredTurfSf).toBe(3100);
+  });
+
+  test('P0-2: commercial pest never treats homeSqFt as measured footprint and requires verified footprintSqFt', async () => {
+    const commCustomer = { id: 'cust-1', first_name: 'Bay', last_name: 'Plaza', address_line1: '500 Main St', city: 'Sarasota', state: 'FL', zip: '34236', property_type: 'commercial' };
+    const noFpKnex = createDraftFakeKnex({
+      customer: commCustomer,
+      acceptedEstimates: [{ address: '500 Main St, Sarasota, FL 34236', estimate_data: { engineInputs: { homeSqFt: 6000, stories: 2 } } }],
+    });
+    const openDeps = { ...realEngineDeps, loadOwnedRecurringServiceKeys: async () => [], resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }) };
+    expect(await prepareSpotFlagDraftQuote(noFpKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, { deps: openDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+    expect(noFpKnex.inserts).toHaveLength(0);
+
+    const verifiedFpKnex = createDraftFakeKnex({
+      customer: commCustomer,
+      acceptedEstimates: [{ address: '500 Main St, Sarasota, FL 34236', estimate_data: { engineInputs: { footprintSqFt: 3000, buildingSizeMeasured: true, stories: 2 } } }],
+    });
+    const okRes = await prepareSpotFlagDraftQuote(verifiedFpKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, { deps: openDeps });
+    expect(okRes.draftCreated).toBe(true);
+    const data = JSON.parse(verifiedFpKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data);
+    expect(data.engineInputs.footprintSqFt).toBe(3000);
+    expect(data.engineInputs.buildingSizeMeasured).toBe(true);
+  });
+
+  test('P1-1 & P1-2: locks lead inside transaction, rolls back on link conflict, checks ownership separately from WaveGuard, and defers on lookup failure', async () => {
+    const lockKnex = createDraftFakeKnex({ leadLinkUpdateCount: 0 });
+    const conflictRes = await prepareSpotFlagDraftQuote(lockKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps });
+    expect(conflictRes).toEqual({ draftQuoteStatus: 'error', draftCreated: false });
+    expect(lockKnex.locks.map((l) => l.table)).toEqual(['customers', 'leads']);
+    expect(lockKnex.locks[0]).toEqual({ table: 'customers', whereCond: { id: 'cust-1' } });
+    expect(lockKnex.locks[1]).toEqual({ table: 'leads', whereCond: { id: 'lead-1', customer_id: 'cust-1' } });
+    expect(lockKnex.getTxStats()).toEqual({ txCount: 1, txRolledBack: true });
+
+    // Commercial recurring ownership blocks draft even when WaveGuard tierKeys is empty
+    const commOwnedKnex = createDraftFakeKnex();
+    expect(await prepareSpotFlagDraftQuote(commOwnedKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: { ...realEngineDeps, loadOwnedRecurringServiceKeys: async () => ['lawn_care'], resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }) } }))
+      .toEqual({ draftQuoteStatus: 'skipped_existing', draftCreated: false, reason: 'active_recurring_service' });
+
+    // Lookup failure defers cleanly to office scoping instead of silently assuming no existing services
+    const errLookupKnex = createDraftFakeKnex();
+    expect(await prepareSpotFlagDraftQuote(errLookupKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: { ...realEngineDeps, loadOwnedRecurringServiceKeys: async () => { throw new Error('db timeout'); } } }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'existing_services_unavailable' });
+  });
+
+  test('R2 fixes: address/property mismatch guard, WaveGuard tierKeys only, enriched_snapshot cache hit, and retry draft alert recovery', async () => {
+    // Visit stamped for B must NOT attach sole active property A's dims or property_id
+    const solePropA = { id: 'prop-a', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231', property_sqft: 5000 };
+    const stampedBKnex = createDraftFakeKnex({ properties: [solePropA] });
+    expect(await prepareSpotFlagDraftQuote(stampedBKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, {
+      completed: { id: 'svc-b', serviceAddress: { line1: '200 Oak Ave', city: 'Sarasota', zip: '34231' } },
+      deps: realEngineDeps,
+    })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    // Conflicting propertyId vs stamped visit address defers to office review
+    const conflictPropKnex = createDraftFakeKnex({ properties: [solePropA] });
+    expect(await prepareSpotFlagDraftQuote(conflictPropKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, {
+      completed: { id: 'svc-c', propertyId: 'prop-a', serviceAddress: { line1: '200 Oak Ave', city: 'Sarasota', zip: '34231' } },
+      deps: realEngineDeps,
+    })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'ambiguous_property' });
+
+    // Unenrolled customer (setupWaiverKeys non-empty, tierKeys empty) gets NO WaveGuard tier discount
+    const unenrolledKnex = createDraftFakeKnex();
+    const unenrolledRes = await prepareSpotFlagDraftQuote(unenrolledKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: { ...realEngineDeps, resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: ['pest_control'] }), computeMembershipContext: async () => null } });
+    expect(unenrolledRes.draftCreated).toBe(true);
+    const unenrolledEst = unenrolledKnex.inserts.find((i) => i.table === 'estimates').row;
+    expect(unenrolledEst.waveguard_tier).toBe('Bronze');
+    expect(JSON.parse(unenrolledEst.estimate_data).engineInputs.priorQualifyingServices).toBeUndefined();
+    expect(JSON.parse(unenrolledEst.estimate_data).priorQualifyingServices).toBeUndefined();
+
+    // Stored property_lookups DB row (`enriched_snapshot`) supplies homeSqFt for pest_control
+    const bareCustomer = { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', zip: '34231' };
+    const cacheKnex = createDraftFakeKnex({ customer: bareCustomer });
+    const cacheRes = await prepareSpotFlagDraftQuote(cacheKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, {
+      deps: {
+        ...realEngineDeps,
+        loadOwnedRecurringServiceKeys: async () => [],
+        resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }),
+        getCachedLookup: async () => ({ enriched_snapshot: JSON.stringify({ homeSqFt: 2400, lotSqFt: 9000, stories: 1 }) }),
+      },
+    });
+    expect(cacheRes.draftCreated).toBe(true);
+    expect(JSON.parse(cacheKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data).engineInputs.homeSqFt).toBe(2400);
+
+    // Retry after draft commit recovers draft alert link + title cleanly
+    const triggerNotification = jest.fn(async () => ({ ok: true }));
+    const retryKnex = createDraftFakeKnex({
+      lead: { id: 'lead-1', customer_id: 'cust-1', estimate_id: 'est-draft-9' },
+      linkedEstimateRow: { id: 'est-draft-9', status: 'draft', source: 'field_spot_flag' },
+    });
+    const retryTechResp = await notifyAndPrepareSpotFlag(retryKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', customerName: 'Alex Rivera', serviceKey: 'lawn_care', service: 'Lawn Care', note: 'Dry patches',
+    }, { svc: { id: 'svc-1', customer_id: 'cust-1' }, deps: { ...realEngineDeps, triggerNotification } });
+    expect(retryTechResp).toEqual({ status: 'created', leadId: 'lead-1', draftCreated: true });
+    expect(triggerNotification.mock.calls[0][1].title).toBe('Field spot & flag — draft ready');
+    expect(triggerNotification.mock.calls[0][1].link).toBe('/admin/estimates?estimateId=est-draft-9');
+
+    // R3 fixes: estimate-backed secondary property (source_estimate_id only) never prices primary dims; unresolvable defers
+    const estSecKnex = createDraftFakeKnex({
+      properties: [solePropA],
+      estimatesById: { 'est-sec-1': { id: 'est-sec-1', address: '200 Oak Ave, Sarasota, FL 34231' } },
+    });
+    expect(await prepareSpotFlagDraftQuote(estSecKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { completed: { id: 'svc-sec', sourceEstimateId: 'est-sec-1' }, deps: realEngineDeps }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    const badSrcEstKnex = createDraftFakeKnex({ properties: [solePropA] });
+    expect(await prepareSpotFlagDraftQuote(badSrcEstKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { completed: { id: 'svc-bad', sourceEstimateId: 'est-missing' }, deps: realEngineDeps }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'ambiguous_property' });
+
+    // Primary customer with explicit zero lawn area (property_sqft: 0) and positive lot_sqft never produces a lawn quote
+    const zeroCustLawnKnex = createDraftFakeKnex({
+      customer: { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231', property_sqft: 0, lot_sqft: 10000 },
+    });
+    expect(await prepareSpotFlagDraftQuote(zeroCustLawnKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    // R4 fixes: unlinked visit defers when single-premises proof fails; secondary address with unknown property_type defers instead of inheriting residential
+    const unprovenKnex = createDraftFakeKnex();
+    expect(await prepareSpotFlagDraftQuote(unprovenKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: { ...realEngineDeps, customerHasOnlyPrimaryPremises: async () => false } }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'ambiguous_property' });
+
+    const secNoType = { id: 'prop-sec', address_line1: '200 Oak Ave', city: 'Sarasota', state: 'FL', zip: '34231', property_sqft: 4000 };
+    const secNoTypeKnex = createDraftFakeKnex({ properties: [secNoType] });
+    expect(await prepareSpotFlagDraftQuote(secNoTypeKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { completed: { id: 'svc-sec2', propertyId: 'prop-sec' }, deps: realEngineDeps }))
+      .toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    // R5 P1 fixes: discard synthetic lotSizeMeasured=false AND preserve prior accepted measuredTurfSf=0
+    const barePrimary = { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231', property_type: 'single_family' };
+    const synthLotKnex = createDraftFakeKnex({
+      customer: barePrimary,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { lotSqFt: 12000, lotSizeMeasured: false } } }],
+    });
+    expect(await prepareSpotFlagDraftQuote(synthLotKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    const priorZeroTurfKnex = createDraftFakeKnex({
+      customer: barePrimary,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { measuredTurfSf: 0, lotSqFt: 10000, lotSizeMeasured: true } } }],
+    });
+    expect(await prepareSpotFlagDraftQuote(priorZeroTurfKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    // Pre-review P1 fixes: (1) getCachedLookup runs BEFORE runInTx locks, (2) merge prior dims across estimates, (3) current turf beats older accepted estimate
+    let locksDuringCacheRead = -1;
+    const poolSafeKnex = createDraftFakeKnex({ customer: barePrimary });
+    const cacheSafeRes = await prepareSpotFlagDraftQuote(poolSafeKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, {
+      deps: {
+        ...realEngineDeps,
+        loadOwnedRecurringServiceKeys: async () => [],
+        resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }),
+        getCachedLookup: async () => {
+          locksDuringCacheRead = poolSafeKnex.locks.length;
+          return { enriched_snapshot: JSON.stringify({ homeSqFt: 2300, lotSqFt: 8500, stories: 1 }) };
+        },
+      },
+    });
+    expect(cacheSafeRes.draftCreated).toBe(true);
+    expect(locksDuringCacheRead).toBe(0);
+
+    // Newer lawn estimate without homeSqFt does not hide older pest estimate's homeSqFt
+    const mergedDimsKnex = createDraftFakeKnex({
+      customer: barePrimary,
+      acceptedEstimates: [
+        { address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { measuredTurfSf: 4800, lotSqFt: 9500, lotSizeMeasured: true } } },
+        { address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 2600, lotSqFt: 9000, stories: 2 } } },
+      ],
+    });
+    const mergedRes = await prepareSpotFlagDraftQuote(mergedDimsKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, { deps: { ...realEngineDeps, loadOwnedRecurringServiceKeys: async () => [], resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }) } });
+    expect(mergedRes.draftCreated).toBe(true);
+    const mergedData = JSON.parse(mergedDimsKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data);
+    expect(mergedData.engineInputs.homeSqFt).toBe(2600);
+    expect(mergedData.engineInputs.lotSqFt).toBe(9500);
+
+    // Current turf profile / customer property_sqft=0 overrides older accepted estimate's positive lawnSqFt
+    const currZeroKnex = createDraftFakeKnex({
+      customer: { ...barePrimary, lot_sqft: 9500 },
+      turfProfile: { lawn_sqft: 0, grass_type: 'st_augustine' },
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { measuredTurfSf: 5200, lotSqFt: 9500 } } }],
+    });
+    expect(await prepareSpotFlagDraftQuote(currZeroKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+  });
+
+  test('GUARD 4 (Codex P1): persists membershipSnapshot so existing lawn-plan members keep the WaveGuard setup-fee waiver, and fails closed when unavailable', async () => {
+    const { shouldIncludeWaveGuardSetupFeeForRecurring, recurringServicesFromEstimateData } = require('../services/estimate-converter');
+    const lawnMember = { id: 'cust-1', first_name: 'Alex', last_name: 'Rivera', address_line1: '100 Pine St', city: 'Sarasota', state: 'FL', zip: '34231', property_type: 'single_family' };
+    const membershipCalls = [];
+    const pestKnex = createDraftFakeKnex({
+      customer: lawnMember,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 2400, lotSqFt: 9500, stories: 1 } } }],
+    });
+    const res = await prepareSpotFlagDraftQuote(pestKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control', note: 'Ant trails by garage',
+    }, {
+      completed: { id: 'svc-1', customerId: 'cust-1' },
+      deps: {
+        ...realEngineDeps,
+        loadOwnedRecurringServiceKeys: async () => ['lawn_care'],
+        resolveCustomerQualifyingEvidence: async () => ({
+          tierKeys: ['lawn_care'],
+          setupWaiverKeys: ['lawn_care'],
+          groupedEstimate: true,
+          perPropertyStreetScope: { estimateStreet: '100 pine st|sarasota|34231', customerPrimaryStreet: '100 pine st|sarasota|34231' },
+        }),
+        computeMembershipContext: async (_trx, args) => {
+          membershipCalls.push(args);
+          return { isExistingCustomer: true, tier: 'silver', tierLabel: 'Silver', tierDiscountPct: 5, existingServiceKeys: ['lawn_care'] };
+        },
+      },
+    });
+    expect(res.draftCreated).toBe(true);
+    expect(membershipCalls).toHaveLength(1);
+    expect(membershipCalls[0].freezeExtensionPlan).toBe(false);
+    expect(membershipCalls[0].streetScope).toEqual({ estimateStreet: '100 pine st|sarasota|34231', customerPrimaryStreet: '100 pine st|sarasota|34231' });
+    const row = pestKnex.inserts.find((i) => i.table === 'estimates').row;
+    const estData = JSON.parse(row.estimate_data);
+    expect(estData.membershipSnapshot).toMatchObject({ isExistingCustomer: true, tierLabel: 'Silver', existingServiceKeys: ['lawn_care'] });
+    expect(row.waveguard_tier).toBe('Silver');
+    // Real converter check: solo pest control normally charges WaveGuard setup fee, EXCEPT when membershipSnapshot.isExistingCustomer is persisted!
+    const recurringServices = recurringServicesFromEstimateData(estData);
+    expect(recurringServices.length).toBeGreaterThan(0);
+    expect(shouldIncludeWaveGuardSetupFeeForRecurring({ recurringServices, estimateData: estData })).toBe(false);
+    expect(shouldIncludeWaveGuardSetupFeeForRecurring({ recurringServices, estimateData: { ...estData, membershipSnapshot: undefined } })).toBe(true);
+
+    // Fail closed if computeMembershipContext fails transiently for an existing qualifying member -> zero draft written
+    const failKnex = createDraftFakeKnex({
+      customer: lawnMember,
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 2400, lotSqFt: 9500, stories: 1 } } }],
+    });
+    const failRes = await prepareSpotFlagDraftQuote(failKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, {
+      deps: {
+        ...realEngineDeps,
+        loadOwnedRecurringServiceKeys: async () => ['lawn_care'],
+        resolveCustomerQualifyingEvidence: async () => ({ tierKeys: ['lawn_care'], setupWaiverKeys: ['lawn_care'] }),
+        computeMembershipContext: async () => null,
+      },
+    });
+    expect(failRes).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'membership_context_unavailable' });
+    expect(failKnex.inserts.filter((i) => i.table === 'estimates')).toHaveLength(0);
+
+    // Pre-push P1: lawn track resolves via customer_turf_profiles.track_key / lawn-grass-context; Bahia under V13 and missing grass defer to office scoping
+    const prevV13 = process.env.GATE_LAWN_V13;
+    process.env.GATE_LAWN_V13 = 'true';
+    try {
+      const bahiaKnex = createDraftFakeKnex({
+        customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500 },
+        turfProfile: { lawn_sqft: 4500, grass_type: null, track_key: 'bahia' },
+      });
+      expect(await prepareSpotFlagDraftQuote(bahiaKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+      const noGrassKnex = createDraftFakeKnex({
+        customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500, lawn_type: null },
+      });
+      expect(await prepareSpotFlagDraftQuote(noGrassKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+      const zoysiaKnex = createDraftFakeKnex({
+        customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500, lawn_type: null },
+        turfProfile: { lawn_sqft: 4500, grass_type: null, track_key: 'zoysia' },
+      });
+      const zoysiaRes = await prepareSpotFlagDraftQuote(zoysiaKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps });
+      expect(zoysiaRes.draftCreated).toBe(true);
+      expect(JSON.parse(zoysiaKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data).engineInputs.services.lawn.track).toBe('zoysia');
+    } finally {
+      if (prevV13 === undefined) delete process.env.GATE_LAWN_V13;
+      else process.env.GATE_LAWN_V13 = prevV13;
+    }
   });
 });

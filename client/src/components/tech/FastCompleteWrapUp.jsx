@@ -282,7 +282,7 @@ function SpotFlagBlock({ spotFlag, onChange }) {
         </Button>
       ) : (
         <>
-          <p className="tech-visit-muted">Creates an office lead only. Nothing is sent to the customer and no price is shown.</p>
+          <p className="tech-visit-muted">Sends to the office — eligible services also get an office review draft (no price shown or sent to the customer).</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {SPOT_FLAG_CHOICES.map((option) => {
               const active = selectedKey === option.key;
