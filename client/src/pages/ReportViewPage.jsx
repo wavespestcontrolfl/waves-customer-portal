@@ -5395,6 +5395,27 @@ const PREVIEW_SIGN_IN_CODES = new Set(['PASSWORD_CHANGE_REQUIRED', 'MFA_ENROLLME
 // `previewServiceId` (admin route /admin/report-preview/:serviceId) renders the
 // report for a visit that is NOT completed from the admin preview endpoint
 // instead of a report token. Read-only: the page makes no token-keyed call.
+async function resolveReportAuthToken(preview) {
+  let staffToken = null; let customerToken = null; let refreshToken = null;
+  try {
+    staffToken = localStorage.getItem('waves_admin_token');
+    if (!staffToken && !preview) { customerToken = localStorage.getItem('waves_token'); refreshToken = localStorage.getItem('waves_refresh_token'); }
+  } catch { return null; }
+  if (staffToken || !customerToken) return staffToken || null;
+  const parts = String(customerToken).split('.');
+  let expired = false;
+  if (parts.length === 3) {
+    try { const p = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))); expired = typeof p?.exp === 'number' && p.exp * 1000 <= Date.now() + 5000; } catch { /* ignore */ }
+  }
+  if (!expired || !refreshToken) return customerToken;
+  try {
+    const { default: api } = await import('../utils/api');
+    api.adoptTokens(customerToken, refreshToken);
+    if (await api.attemptRefresh() === 'refreshed' && api.token) return api.token;
+  } catch { /* degrade cleanly */ }
+  return customerToken;
+}
+
 export default function ReportViewPage({ previewServiceId = null } = {}) {
   const { token: routeToken } = useParams();
   const isPreview = Boolean(previewServiceId);
@@ -5473,13 +5494,15 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
     // sandboxed webviews can throw on localStorage access, and an unguarded
     // throw here stranded the page on the loading skeleton — degrade to an
     // unauthenticated fetch instead.
-    let staffToken = null;
-    try { staffToken = localStorage.getItem('waves_admin_token'); } catch { /* storage blocked */ }
-    fetch(dataUrl, {
-      cache: 'no-store',
-      headers: staffToken ? { Authorization: `Bearer ${staffToken}` } : undefined,
+    resolveReportAuthToken(isPreview).then((authToken) => {
+      if (cancelled) return Promise.resolve(null);
+      return fetch(dataUrl, {
+        cache: 'no-store',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      });
     })
       .then((r) => {
+        if (!r) return null;
         // Static sentinel, not r.json(): a 404/410 with an HTML body (proxy
         // error pages) made the parse reject into the retryable error state
         // when the truth is "this report does not exist".
@@ -5560,7 +5583,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
     mapsRefreshing.current = true;
     const requestedFor = reportKey;
     let staffToken = null;
-    try { staffToken = localStorage.getItem('waves_admin_token'); } catch { /* storage blocked */ }
+    try { staffToken = localStorage.getItem('waves_admin_token') || (isPreview ? null : localStorage.getItem('waves_token')); } catch { /* storage blocked */ }
     fetch(dataUrlFor(), {
       cache: 'no-store',
       headers: staffToken ? { Authorization: `Bearer ${staffToken}` } : undefined,
@@ -5579,7 +5602,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
       })
       .catch(() => {})
       .finally(() => { mapsRefreshing.current = false; });
-  }, [reportKey, mode, dataUrlFor]);
+  }, [reportKey, mode, dataUrlFor, isPreview]);
   useEffect(() => {
     if (mode !== 'live' || !dataHasMaps) return undefined;
     const onVisible = () => {

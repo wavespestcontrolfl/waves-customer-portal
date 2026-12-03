@@ -71,14 +71,14 @@ function suppressedTypedReport(record) {
   return Boolean(mode) && mode !== 'auto_send';
 }
 
-async function serviceReportSuppressedOrHeld(record) {
+async function serviceReportSuppressedOrHeld(record, dbConn = db) {
   if (suppressedTypedReport(record)) return true;
   let notes = record?.structured_notes;
   if (typeof notes === 'string') {
     try { notes = JSON.parse(notes); } catch { notes = null; }
   }
   const { isServiceRecordProjectReportHeld } = require('../services/project-report-hold');
-  return isServiceRecordProjectReportHeld(notes, db, {
+  return isServiceRecordProjectReportHeld(notes, dbConn, {
     serviceRecordId: record?.id || null,
     scheduledServiceId: record?.scheduled_service_id || null,
     serviceType: record?.service_type || null,
@@ -138,7 +138,7 @@ async function staffCanViewSuppressed(req) {
 // token-keyed 5/min action limiter as /events and enforces suppression
 // itself, post-limiter — without the bypass, this param gate's DB read runs
 // on every over-limit request and defeats the limiter's purpose.
-const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|pest-pressure\/client-rating)$/i;
+const RATE_LIMITED_WRITE_RE = /^\/[a-f0-9]{32}\/(events|referral-link|inspector-link|capa|pest-pressure\/client-rating)\/?$/i;
 router.param('token', async (req, res, next, token) => {
   try {
     if (!FULL_TOKEN_RE.test(String(token || ''))) return next();
@@ -208,11 +208,19 @@ const {
   INSPECTOR_TOKEN_RE,
   isCommercialServiceReport,
   sanitizeBusinessCopy,
+  deriveCapaFromVisit,
+  buildCommercialCapaItems,
+  applyCapaViewerPermissions,
+  validateCapaMutationInput,
+  buildCapaViewerDefaults,
+  mutateCommercialCapaItem,
   buildCommercialPartnerPayload,
   mintInspectorLink,
   resolveInspectorLink,
   buildInspectorReadOnlyPayload,
 } = require('../services/service-report/commercial-partner-mode');
+const { resolveBearerCustomerSession } = require('../middleware/auth');
+const { contactRecordScope } = require('../services/contact-session-projection');
 const {
   buildSpecialtyVisualV2,
   resolveMistingCalibrationForReport,
@@ -323,8 +331,9 @@ function handleDarkInspectorRequest(req, res) {
   const path = String(req.path || '');
   const isInspectorData = req.method === 'GET' && INSPECTOR_PATH_RE.test(path);
   const isInspectorMint = req.method === 'POST' && /^\/[^/]+\/inspector-link\/?$/i.test(path);
-  if ((isInspectorData || isInspectorMint) && !commercialReportModeGateOn()) {
-    if (isInspectorMint) res.setHeader('Cache-Control', 'no-store');
+  const isCapaWrite = req.method === 'POST' && /^\/[^/]+\/capa\/?$/i.test(path);
+  if ((isInspectorData || isInspectorMint || isCapaWrite) && !commercialReportModeGateOn()) {
+    if (isInspectorMint || isCapaWrite) res.setHeader('Cache-Control', 'no-store');
     res.status(404).json({ error: 'Report not found' });
     return true;
   }
@@ -332,10 +341,11 @@ function handleDarkInspectorRequest(req, res) {
 }
 
 function reportsAskPrivacyHeaders(req, res, next) {
-  if (REPORT_ASK_PATH_RE.test(req.path || '')) {
+  const path = String(req.path || '');
+  if (REPORT_ASK_PATH_RE.test(path) || /^\/[^/]+\/capa\/?$/i.test(path)) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  } else if (INSPECTOR_PATH_RE.test(req.path || '')) {
+  } else if (INSPECTOR_PATH_RE.test(path)) {
     res.setHeader('Cache-Control', 'no-store, private');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
@@ -385,6 +395,7 @@ const normalizedEventName = (req) => String(req?.body?.eventName || '').trim();
 // enrollment behind the 120/min IP-keyed limiter alone.
 const isReferralLinkRequest = (req) => /\/referral-link\/?$/.test(String(req?.path || ''));
 const isInspectorLinkRequest = (req) => /\/inspector-link\/?$/.test(String(req?.path || ''));
+const isCapaWriteRequest = (req) => /\/capa\/?$/i.test(String(req?.path || ''));
 const crossSellActionLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 5,
@@ -393,7 +404,8 @@ const crossSellActionLimiter = rateLimit({
   keyGenerator: (req) => `xsell:${req.params.token || 'anon'}`,
   skip: (req) => normalizedEventName(req) !== 'cross_sell_requested'
     && !isReferralLinkRequest(req)
-    && !isInspectorLinkRequest(req),
+    && !isInspectorLinkRequest(req)
+    && !isCapaWriteRequest(req),
   message: { error: 'Too many requests. Please try again in a minute.' },
 });
 
@@ -1912,6 +1924,87 @@ router.post('/:token/referral-link', reportEventLimiter, crossSellActionLimiter,
   }
 });
 
+async function customerOwnsCommercialReport(viewer, service, dbConn = db) {
+  if (!viewer?.customer || !service?.customer_id) return false;
+  const directMatch = String(viewer.customer.id) === String(service.customer_id);
+  if (viewer.isContact) {
+    if (!directMatch) return false;
+    try {
+      const scope = await contactRecordScope({ customerId: viewer.customer.id, contactSession: viewer.contactSession }, dbConn);
+      if (!scope?.scoped) return true;
+      if (scope.closed || !scope.property) return false;
+      return service.scheduled_property_id
+        ? String(service.scheduled_property_id) === String(scope.property.id)
+        : scope.property.is_primary === true;
+    } catch { return false; }
+  }
+  if (directMatch) return true;
+  const viewerAcct = viewer.customer.account_id || viewer.customer.id;
+  const serviceAcct = service.customer_account_id || service.customer_id;
+  return Boolean(viewerAcct && serviceAcct && String(viewerAcct) === String(serviceAcct));
+}
+
+async function layerCommercialCapaViewer(v1Data, service, req, { mode, suppressedOrHeld }) {
+  if (mode !== 'live' || suppressedOrHeld || v1Data?.internalOnly || !v1Data?.commercialPartner?.enabled) return v1Data;
+  const viewer = await resolveBearerCustomerSession(req);
+  const owns = viewer ? await customerOwnsCommercialReport(viewer, service) : false;
+  const capa = applyCapaViewerPermissions(v1Data.commercialPartner.capa, {
+    canManage: owns, viewerDefaults: owns ? buildCapaViewerDefaults(viewer) : null,
+  });
+  return { ...v1Data, commercialPartner: { ...v1Data.commercialPartner, capa } };
+}
+
+async function capaSourceFingerprint(record, dbConn = db) {
+  let findings = [];
+  try { findings = await dbConn('service_findings').where({ service_record_id: record.id }).orderBy('id', 'asc').select('id', 'title', 'detail', 'recommendation', 'severity'); } catch { findings = []; }
+  return crypto.createHash('sha256').update(JSON.stringify([record.updated_at || null, record.structured_notes || null, record.service_data || null, record.recommendations || null, findings])).digest('hex');
+}
+
+// POST /api/reports/:token/capa — signed-in commercial manager CAPA sign-off (`mark_fixed` | `undo`).
+router.post('/:token/capa', reportEventLimiter, crossSellActionLimiter, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!commercialReportModeGateOn() || !FULL_TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Report not found' });
+  try {
+    const viewer = await resolveBearerCustomerSession(req, { throwOnTransient: true });
+    if (!viewer) return res.status(401).json(req.bearerTokenExpired ? { error: 'Token expired', code: 'TOKEN_EXPIRED' } : { error: 'Authentication required' });
+    const service = await loadServiceRecordForData({ report_view_token: req.params.token });
+    if (!service || service.report_template_version !== 'service_report_v1' || await serviceReportSuppressedOrHeld(service) || !(await customerOwnsCommercialReport(viewer, service))) {
+      return res.status(404).json({ error: 'Report not found' });
+    }
+    const property = await resolvePropertyForCommercialCheck(service);
+    const customer = { property_type: service.customer_property_type || service.property_type || null, company_name: service.customer_company_name || service.company_name || null };
+    if (!isCommercialServiceReport({ service, customer, property })) return res.status(404).json({ error: 'Report not found' });
+    const validated = validateCapaMutationInput(req.body);
+    if (!validated.ok) return res.status(400).json({ error: validated.error });
+    const [preflightSig, reportData] = await Promise.all([
+      capaSourceFingerprint(service, db),
+      buildReportV1Data(service, '', db, { mode: 'live', staffViewer: false, preview: true, skipNarrativeGeneration: true }),
+    ]);
+    const verifyLocked = async (trx, locked) => {
+      if (await serviceReportSuppressedOrHeld(locked, trx)) return { ok: false, status: 404 };
+      const freshViewer = await resolveBearerCustomerSession(req, { dbConn: trx, throwOnTransient: true, lockShare: true });
+      if (!freshViewer) return { ok: false, status: 404 };
+      const lockedOwner = String(locked.customer_id) === String(freshViewer.customer.id) ? freshViewer.customer : await trx('customers').where({ id: locked.customer_id }).whereNull('deleted_at').first('id', 'account_id', 'property_type', 'company_name');
+      if (!lockedOwner) return { ok: false, status: 404 };
+      const lockedVisit = locked.scheduled_service_id ? await trx('scheduled_services').where({ id: locked.scheduled_service_id }).forShare().first('id', 'property_id') : null;
+      if (freshViewer.isContact) await trx('customer_properties').where({ customer_id: locked.customer_id }).forShare().select('id');
+      const lockedSvc = { ...locked, customer_account_id: lockedOwner.account_id, scheduled_property_id: lockedVisit?.property_id ?? null };
+      if (!(await customerOwnsCommercialReport(freshViewer, lockedSvc, trx))) return { ok: false, status: 404 };
+      const lockedProp = lockedVisit?.property_id ? await trx('customer_properties').where({ id: lockedVisit.property_id }).forShare().first('id', 'property_type', 'label') : null;
+      if (!isCommercialServiceReport({ service: lockedSvc, customer: lockedOwner, property: lockedProp })) return { ok: false, status: 404 };
+      if ((await capaSourceFingerprint(locked, trx)) !== preflightSig) return { ok: false, status: 409, error: 'This report was updated while saving. Please refresh and try again.' };
+      return { ok: true };
+    };
+    const result = await mutateCommercialCapaItem(db, { service, ...validated, viewerCustomerId: viewer.customer.id, derivedItems: deriveCapaFromVisit({ data: reportData }), verifyLocked });
+    if (result.status !== 200) return res.status(result.status).json({ error: result.error });
+    const capa = applyCapaViewerPermissions(buildCommercialCapaItems({ persistedRows: result.rows, data: reportData }), { canManage: true, viewerDefaults: buildCapaViewerDefaults(viewer) });
+    return res.json({ capa });
+  } catch (err) {
+    logger.warn(`[reports-public] capa update failed (code=${err?.code || 'none'}, token=${req.params.token.slice(0, 8)}…)`);
+    return res.status(503).json({ error: 'Unable to update action item right now — please try again' });
+  }
+});
+
 // POST /api/reports/:token/inspector-link — mint a revocable, hashed
 // read-only health-inspector share link for a live commercial service report.
 // Gated behind GATE_COMMERCIAL_REPORT_MODE; uniform 404 when off, suppressed,
@@ -2702,6 +2795,8 @@ function loadServiceRecordForData(whereClause) {
       'customers.email',
       'customers.property_type as customer_property_type',
       'customers.company_name as customer_company_name',
+      'customers.account_id as customer_account_id',
+      'ss.property_id as scheduled_property_id',
       // Report address = the visit's stamped service address when present
       // (a phone-booked rental completes at the rental, not the primary
       // home); the customer mirror is the fallback (codex round-9 P2).
@@ -2919,7 +3014,8 @@ router.get('/:token/data', async (req, res, next) => {
         v1Data.writerRules = renderWriterRulesState();
         v1Data.reportNote = reportNoteRenderState(service, v1Data);
       }
-      return res.json(v1Data);
+      const responsePayload = await layerCommercialCapaViewer(v1Data, service, req, { mode, suppressedOrHeld });
+      return res.json(responsePayload);
     }
 
     const [products] = await Promise.all([

@@ -199,14 +199,16 @@ function contactSessionFor(customer, contactKey) {
 // that bearer back in (codex #6363 r8 P2). Null = admitted; otherwise the
 // response to send. Fail closed: an unreadable table is a retryable 503, not
 // a session the client reads as dead and not an admission.
-async function contactFamilyRevocation(familyId) {
+async function contactFamilyRevocation(familyId, dbConn = db, { lockShare = false } = {}) {
   if (!familyId) return null;
   // A family is alive while it has an unrevoked row: a rotation consumes the
   // old row (a profile switch also revokes it) and inserts the live one; the
   // contact's removal (or a replay) revokes every row, so none is left.
   let live;
   try {
-    live = await db(REFRESH_TABLE).where({ family_id: familyId }).whereNull('revoked_at').first('family_id');
+    let q = dbConn(REFRESH_TABLE).where({ family_id: familyId }).whereNull('revoked_at');
+    if (lockShare && typeof q.forShare === 'function') q = q.forShare();
+    live = await q.first('family_id');
   } catch (err) {
     logger.warn(`[auth] contact family check failed: ${err.message}`);
     return { status: 503, body: { error: 'Sign-in is temporarily unavailable. Please try again.', code: 'CONTACT_SESSION_UNAVAILABLE' } };
@@ -928,12 +930,47 @@ async function resolveBearerCustomer(req) {
   }
 }
 
+async function resolveContactViewer(customer, decoded, { dbConn, throwOnTransient, lockShare }) {
+  const contact = contactSessionFor(customer, decoded.contactKey);
+  if (!contact) return null;
+  const rev = await contactFamilyRevocation(decoded.sessionId, dbConn, { lockShare });
+  if (rev) {
+    if (throwOnTransient && rev.status === 503) { const e = new Error(rev.body?.error || 'Unavailable'); e.status = 503; e.code = rev.body?.code; throw e; }
+    return null;
+  }
+  const { contactSessionReportsWithheld } = require('../services/contact-session-projection');
+  if (await contactSessionReportsWithheld({ customer, contactSession: contact })) return null;
+  return { customer, contactSession: contact, isContact: true };
+}
+
+// Optional-auth resolver accepting an active holder OR an admitted, non-withheld contact bearer.
+async function resolveBearerCustomerSession(req, { dbConn = db, throwOnTransient = false, lockShare = false } = {}) {
+  const authHeader = req?.headers?.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  let decoded;
+  try { decoded = jwt.verify(authHeader.split(' ')[1], config.jwt.secret); } catch (err) {
+    if (err.name === 'TokenExpiredError') req.bearerTokenExpired = true;
+    return null;
+  }
+  if (decoded.type === 'refresh' || !decoded.customerId) return null;
+  try {
+    const customer = await dbConn('customers').where({ id: decoded.customerId, active: true }).whereNull('deleted_at').first();
+    if (!customer || (decoded.accountId && String(decoded.accountId) !== String(customer.account_id || customer.id))) return null;
+    if (!decoded.contactKey) return { customer, contactSession: null, isContact: false };
+    return await resolveContactViewer(customer, decoded, { dbConn, throwOnTransient, lockShare });
+  } catch (err) {
+    if (throwOnTransient) throw err;
+    return null;
+  }
+}
+
 module.exports = {
   authenticate,
   authenticateAllowInactive,
   isCancelledCustomerRow,
   sessionCustomerAdmitted,
   resolveBearerCustomer,
+  resolveBearerCustomerSession,
   createRefreshSession,
   createContactRefreshSession,
   generateToken,
