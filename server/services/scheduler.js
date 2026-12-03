@@ -9938,12 +9938,10 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 30 MIN (:14/:44 — own minutes) — Multi-touch review cadence driver (Day 0/3/4 SMS+email).
-  // GATE_REVIEW_SENDER_EVERY_5_MIN: every 5 minutes on the same offset
-  // (:04 ... :59). The cron fires on all of those minutes; the body runs only
-  // on the minutes reviewCadenceTickMinutes() names, so the Reviews page and
-  // the completion panel show the ticks it really runs on. A late callback
-  // (a busy loop can push it past the minute) still counts as its minute.
+  // EVERY 5 MIN (:04 ... :59 — own minutes) — Multi-touch review cadence driver (Day 0/3/4 SMS+email).
+  // The cron fires on the minutes reviewCadenceTickMinutes() names (also
+  // handling a callback pushed past its minute), matching the Reviews page
+  // ticks and the completion panel preview.
   // Advances operator-started review_sequences whose next_run_at has passed,
   // auto-stopping on review/opt-out. Dark behind GATE_REVIEW_SEQUENCES so a
   // preview/dev env with live creds can't text/email real customers.

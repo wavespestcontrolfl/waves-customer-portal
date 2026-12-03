@@ -1,7 +1,7 @@
 /**
- * GATE_REVIEW_ASK_AFTER_REPORT on the combined-visit packet path: the enrollment
- * passes the anchor review-request reads from the packet's own completion_sms
- * effect (reportTextAnchorForVisit, covered in review-ask-after-report.test.js).
+ * After-report timing on the combined-visit packet path: the enrollment passes
+ * the anchor review-request reads from the packet's own completion_sms effect
+ * (reportTextAnchorForVisit, covered in review-ask-after-report.test.js).
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/review-request', () => ({firstAskLockVisit: jest.fn(async () => null), 
@@ -60,7 +60,7 @@ test('the enrollment carries the visit anchor, read with the same database handl
   expect(ReviewService.enrollPostService.mock.calls[0][0].reportTextAnchor).toEqual(anchor);
 });
 
-test('no anchor (gate off, or no sent summary text): enrollment keeps the smart window', async () => {
+test('no anchor (no sent summary text): enrollment keeps the smart window', async () => {
   await enrollVisitCompletionReview('pk-1', fakeDatabase({ smsEffect: null, legs: sentLegs }));
   expect(ReviewService.enrollPostService).toHaveBeenCalledTimes(1);
   expect(ReviewService.enrollPostService.mock.calls[0][0].reportTextAnchor).toBeNull();

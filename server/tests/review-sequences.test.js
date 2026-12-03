@@ -14,8 +14,6 @@ jest.mock('../services/visit-completion-packets', () => ({
 const mockGates = { reviewSequences: false, reviewDirectLink: false };
 jest.mock('../config/feature-gates', () => ({
   isEnabled: (g) => !!mockGates[g],
-  // GATE_REVIEW_ASK_AFTER_REPORT: the call-time reader, driven by the same flags object.
-  reviewAskAfterReportLive: () => mockGates.reviewAskAfterReport === true,
   reviewYearlyAskLive: () => mockGates.reviewYearlyAsk === true,
   // GATE_REVIEW_ASK_RESULTS_VISIT: the call-time reader, driven by the same flags object.
   reviewAskResultsVisitLive: () => mockGates.reviewAskResultsVisit === true,
@@ -198,7 +196,6 @@ beforeEach(() => {
   mockRenderSmsTemplate.mockReset().mockImplementation((...args) => jest.requireActual('../services/sms-template-renderer').renderSmsTemplate(...args));
   mockGates.reviewSequences = false;
   mockGates.reviewDirectLink = false;
-  mockGates.reviewAskAfterReport = false;
   mockGates.reviewYearlyAsk = false;
   mockGates.reviewAskResultsVisit = false;
   mockDraftAskBody.mockReset().mockResolvedValue(null);
@@ -2712,36 +2709,31 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
   });
 
   describe('the planned send is the worker tick, not the eligibility instant (codex #4140 r4 P2)', () => {
-    const { nextCadenceTickAt, REVIEW_CADENCE_TICK_MINUTES } = ReviewService.__private;
+    const { nextCadenceTickAt } = ReviewService.__private;
 
-    test('the scheduler cron fires on every minute either tick table names, and runs only on the live table', () => {
+    test('the scheduler cron fires on every 5-minute tick the cadence table names', () => {
       const fs = require('fs');
       const path = require('path');
-      const { REVIEW_EVERY_5_TICK_MINUTES } = ReviewService.__private;
+      const { REVIEW_EVERY_5_TICK_MINUTES, reviewCadenceTickMinutes } = ReviewService.__private;
       const scheduler = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
       // The registration names :04, :09 ... :59 (a list: node-cron 3 reads a stepped range as
-      // minutes divisible by the step); both tables are inside it.
+      // minutes divisible by the step).
       const expr = scheduler.match(/cron\.schedule\('([0-9,]+) \* \* \* \*', async \(\) => \{\s*if \(!isEnabled\('reviewSequences'\)\) return;/)[1];
       const cronMinutes = expr.split(',').map(Number);
       const parsed = require('node-cron/src/convert-expression')(`${expr} * * * *`).split(' ')[1].split(',').map(Number);
       expect(parsed).toEqual(cronMinutes);
       expect(cronMinutes).toEqual(Array.from({ length: 12 }, (_, i) => 4 + 5 * i));
       expect(REVIEW_EVERY_5_TICK_MINUTES).toEqual(cronMinutes);
-      expect(REVIEW_CADENCE_TICK_MINUTES.every((m) => cronMinutes.includes(m))).toBe(true);
+      expect(reviewCadenceTickMinutes()).toEqual(REVIEW_EVERY_5_TICK_MINUTES);
       expect(scheduler).toMatch(/const ticks = require\('\.\/review-request'\)\.__private\.reviewCadenceTickMinutes\(\);\s*if \(!ticks\.includes\(minute\) && !ticks\.includes\(\(minute \+ 59\) % 60\)\) return;/);
     });
 
-    test('GATE_REVIEW_SENDER_EVERY_5_MIN: the tick table and the next tick follow the gate', () => {
+    test('the cadence tick table runs every 5 minutes on :04 ... :59', () => {
       const { reviewCadenceTickMinutes } = ReviewService.__private;
       const from = new Date('2026-10-20T15:15:30Z');
-      expect(reviewCadenceTickMinutes()).toEqual([14, 44]);
-      expect(nextCadenceTickAt(from).toISOString()).toBe('2026-10-20T15:44:00.000Z');
-      mockGates.reviewSenderEvery5Min = true;
-      try {
-        expect(reviewCadenceTickMinutes()).toEqual(ReviewService.__private.REVIEW_EVERY_5_TICK_MINUTES);
-        expect(nextCadenceTickAt(from).toISOString()).toBe('2026-10-20T15:19:00.000Z');
-        expect(nextCadenceTickAt(new Date('2026-10-20T15:59:30Z')).toISOString()).toBe('2026-10-20T16:04:00.000Z');
-      } finally { mockGates.reviewSenderEvery5Min = false; }
+      expect(reviewCadenceTickMinutes()).toEqual(ReviewService.__private.REVIEW_EVERY_5_TICK_MINUTES);
+      expect(nextCadenceTickAt(from).toISOString()).toBe('2026-10-20T15:19:00.000Z');
+      expect(nextCadenceTickAt(new Date('2026-10-20T15:59:30Z')).toISOString()).toBe('2026-10-20T16:04:00.000Z');
     });
 
     test('the legacy scheduler cron (processScheduled, */15) and the legacy tick table name the same minutes (codex #4140 r18 P2)', () => {
@@ -2758,11 +2750,11 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     });
 
     test.each([
-      ['4:30:00 → 4:44', '2026-05-26T20:30:00.000Z', '2026-05-26T20:44:00.000Z'],
-      ['4:45:00 → 5:14', '2026-05-26T20:45:00.000Z', '2026-05-26T21:14:00.000Z'],
+      ['4:30:00 → 4:34', '2026-05-26T20:30:00.000Z', '2026-05-26T20:34:00.000Z'],
+      ['4:45:00 → 4:49', '2026-05-26T20:45:00.000Z', '2026-05-26T20:49:00.000Z'],
       ['4:14:00 exactly → 4:14 (the tick fires on it)', '2026-05-26T20:14:00.000Z', '2026-05-26T20:14:00.000Z'],
-      ['4:14:30 → 4:44 (the :14 tick already ran)', '2026-05-26T20:14:30.000Z', '2026-05-26T20:44:00.000Z'],
-      ['11:50 PM → 12:14 AM next day', '2026-05-26T23:50:00.000Z', '2026-05-27T00:14:00.000Z'],
+      ['4:14:30 → 4:19 (the :14 tick already ran)', '2026-05-26T20:14:30.000Z', '2026-05-26T20:19:00.000Z'],
+      ['11:59:30 PM → 12:04 AM next day', '2026-05-26T23:59:30.000Z', '2026-05-27T00:04:00.000Z'],
     ])('%s', (_label, from, expected) => {
       expect(nextCadenceTickAt(new Date(from)).toISOString()).toBe(expected);
     });
@@ -2779,7 +2771,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-26T20:00:00Z').getTime());
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['t-1', 't-2']);
-        expect(map['t-1'].nextSendTickAt.toISOString()).toBe('2026-05-26T20:44:00.000Z');
+        expect(map['t-1'].nextSendTickAt.toISOString()).toBe('2026-05-26T20:34:00.000Z');
         expect(map['t-2']).toMatchObject({ nextSendTickAt: null, sending: true });
       } finally {
         nowSpy.mockRestore();
@@ -2788,8 +2780,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
 
     test('an SMS step whose tick falls outside the 8 AM–8 PM window shows the first tick after it reopens; an email ask step is not windowed (codex #4140 r11 P2)', async () => {
       mockGates.smsSendWindow = true;
-      // 7:50 PM ET on 2026-05-26 (EDT, UTC-4) = 23:50Z; the 8:14 PM tick is outside the window.
-      const eveningRow = new Date('2026-05-26T23:50:00Z');
+      // 7:59:30 PM ET on 2026-05-26 (EDT, UTC-4) = 23:59:30Z; the 8:04 PM tick is outside the window.
+      const eveningRow = new Date('2026-05-26T23:59:30Z');
       const mock = makeMock({
         review_sequences: [
           { id: 'seq-w1', customer_id: 'w-1', status: 'active', current_step: 0, plan: '[{"day":0,"channel":"sms","templateKey":"day0_ask"}]', next_run_at: eveningRow },
@@ -2800,15 +2792,15 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-26T23:00:00Z').getTime());
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['w-1', 'w-2']);
-        // Next morning 8:00 AM EDT = 12:00Z; first tick after it is 8:14.
-        expect(map['w-1'].nextSendTickAt.toISOString()).toBe('2026-05-27T12:14:00.000Z');
+        // Next morning 8:00 AM EDT = 12:00Z; first tick after it is 8:04.
+        expect(map['w-1'].nextSendTickAt.toISOString()).toBe('2026-05-27T12:04:00.000Z');
         // Either ask step can swap channel at send time (codex #4140 r14, r16 P2):
         // the SMS step's email fallback escapes the window; the email step's SMS fallback meets it.
         expect(map['w-1']).toMatchObject({ fallbackChannel: 'email', plannedChannel: 'text' });
-        expect(map['w-1'].fallbackTickAt.toISOString()).toBe('2026-05-27T00:14:00.000Z');
-        expect(map['w-2'].nextSendTickAt.toISOString()).toBe('2026-05-27T00:14:00.000Z');
+        expect(map['w-1'].fallbackTickAt.toISOString()).toBe('2026-05-27T00:04:00.000Z');
+        expect(map['w-2'].nextSendTickAt.toISOString()).toBe('2026-05-27T00:04:00.000Z');
         expect(map['w-2']).toMatchObject({ fallbackChannel: 'text', plannedChannel: 'email' });
-        expect(map['w-2'].fallbackTickAt.toISOString()).toBe('2026-05-27T12:14:00.000Z');
+        expect(map['w-2'].fallbackTickAt.toISOString()).toBe('2026-05-27T12:04:00.000Z');
       } finally {
         nowSpy.mockRestore();
         mockGates.smsSendWindow = false;
@@ -2824,7 +2816,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       db.mockImplementation(mock);
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['night-customer']);
-        expect(map['night-customer'].nextSendTickAt.toISOString()).toBe('2026-05-27T01:14:00.000Z');
+        expect(map['night-customer'].nextSendTickAt.toISOString()).toBe('2026-05-27T01:09:00.000Z');
         expect(map['night-customer']).toMatchObject({ parked: true, fallbackTickAt: null, fallbackChannel: null, plannedChannel: null });
       } finally { nowSpy.mockRestore(); mockGates.smsSendWindow = false; }
     });
@@ -2856,7 +2848,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(new Date('2026-05-26T22:50:00Z').getTime());
       try {
         const map = await ReviewService.getActiveSequencesForCustomers(['t-3']);
-        expect(map['t-3'].nextSendTickAt.toISOString()).toBe('2026-05-26T23:14:00.000Z');
+        expect(map['t-3'].nextSendTickAt.toISOString()).toBe('2026-05-26T22:54:00.000Z');
       } finally {
         nowSpy.mockRestore();
       }
@@ -8039,10 +8031,10 @@ describe('review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, build plan PR 2)', () =>
 });
 
 
-// GATE_REVIEW_ASK_AFTER_REPORT (owner 2026-10-22): the Automatic Day-0 ask is
-// due 10 minutes after enrollment — the report text, or the payment — for
-// every service line. Off = the smart send window, untouched.
-describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report text', () => {
+// The Automatic Day-0 ask is due 10 minutes after enrollment — the report
+// text, or the payment — for every service line; any unconfirmed/non-SMS
+// report keeps the smart send window.
+describe('Day-0 ask 10 minutes after the report text', () => {
   const MIN = 60000;
   const DELAY = ReviewService.REVIEW_AFTER_REPORT_DELAY_MINUTES;
   // Fake only Date: the mock db is promise based and must keep real microtasks/timers.
@@ -8069,10 +8061,9 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ['a Saturday visit (smart window: Sunday 10:30 AM)', 'Quarterly Pest Control', '2026-10-24T15:00:00Z'],
     ['a visit after 3 PM (smart window: next morning)', 'Quarterly Pest Control', '2026-10-20T20:30:00Z'],
     ['lawn care after 3 PM (smart window: next morning)', 'Lawn Care', '2026-10-20T20:30:00Z'],
-  ])('gate on: %s is due exactly 10 minutes after enrollment', async (_label, serviceType, nowIso) => {
+  ])('%s is due exactly 10 minutes after enrollment', async (_label, serviceType, nowIso) => {
     freezeAt(nowIso);
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-1'));
     db.mockImplementation(mock);
 
@@ -8084,30 +8075,13 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(decisionOf(mock)).toMatchObject({ reason: 'after_report', ownerAction: 'none' });
   });
 
-  test('gate off: the same enrollments keep the smart send window (lawn at 10 AM = 4:30 PM, not +10 min)', async () => {
-    freezeAt('2026-10-20T14:00:00Z'); // 10:00 AM ET Tuesday
-    mockGates.reviewSequences = true;
-    const mock = makeMock(customer('ar-2'));
-    db.mockImplementation(mock);
-
-    await ReviewService.enrollPostService({ customerId: 'ar-2', serviceType: 'Lawn Care', completedAt: new Date() });
-
-    const at = new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime();
-    expect(at).not.toBe(Date.now() + DELAY * MIN);
-    // 4:30 PM ET anchored, +-15 min jitter inside the hour: 20:30Z +- 15 min, clamped to 20:00-20:59Z.
-    expect(at).toBeGreaterThanOrEqual(new Date('2026-10-20T20:00:00Z').getTime());
-    expect(at).toBeLessThanOrEqual(new Date('2026-10-20T20:59:00Z').getTime());
-    expect(decisionOf(mock)).toMatchObject({ reason: 'smart_window' });
-  });
-
   test.each([
     ['Now / customer asked for the link (0)', 0, 0],
     ['an explicit 45 minutes', 45, 45],
     ['Tomorrow 8 AM style long delay (600)', 600, 600],
-  ])('gate on: explicit operator timing still wins — %s', async (_label, delayMinutes, expectedMinutes) => {
+  ])('explicit operator timing still wins — %s', async (_label, delayMinutes, expectedMinutes) => {
     freezeAt('2026-10-20T15:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-3'));
     db.mockImplementation(mock);
 
@@ -8117,20 +8091,18 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(decisionOf(mock)).toMatchObject({ reason: 'operator_timing' });
   });
 
-  test('gate on: an hours-old sent anchor still means 10 minutes from NOW (a late enrollment never lands in the past)', async () => {
+  test('an hours-old sent anchor still means 10 minutes from NOW (a late enrollment never lands in the past)', async () => {
     freezeAt('2026-10-20T18:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-9'));
     db.mockImplementation(mock);
     await ReviewService.enrollPostService({ customerId: 'ar-9', serviceType: 'Lawn Care', reportTextAnchor: { status: 'sent', at: '2026-10-20T12:00:00Z' } });
     expect(new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime()).toBe(Date.now() + DELAY * MIN);
   });
 
-  test('gate on: a "paid" anchor is payment time + 10 minutes', async () => {
+  test('a "paid" anchor is payment time + 10 minutes', async () => {
     freezeAt('2026-10-20T22:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-10'));
     db.mockImplementation(mock);
     await ReviewService.enrollPostService({ customerId: 'ar-10', serviceType: 'Quarterly Pest Control', reportTextAnchor: { status: 'paid', at: new Date() } });
@@ -8152,7 +8124,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     });
 
     test('report still queued: no send, re-checked in 5 minutes, reason stays smart_window for the replay pull', async () => {
-      mockGates.reviewAskAfterReport = true;
       const mock = bookQ({ completionSmsStatus: 'deferred', completionSmsDeferredTo: new Date().toISOString() });
       db.mockImplementation(mock);
       const out = await ReviewService._runSequenceStep('seq-q');
@@ -8164,7 +8135,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     });
 
     test('report delivered 3 minutes ago (the replay finalize, before its pull): held until 10 minutes after the delivery (codex #6471 pre-push P1)', async () => {
-      mockGates.reviewAskAfterReport = true;
       const deliveredAt = new Date(Date.now() - 3 * 60000);
       const mock = bookQ({ completionSmsStatus: 'sent', completionSmsDeferredTo: new Date(Date.now() - 3600000).toISOString(), completionSmsDeferredDeliveredAt: deliveredAt.toISOString() });
       db.mockImplementation(mock);
@@ -8178,12 +8148,10 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
       ['the report went out', { completionSmsStatus: 'sent' }, {}],
       ['the held report went to the customer App (codex #6471 r4 P2)', { completionSmsStatus: 'sent', sentSmsChannel: 'push', completionSmsDeferredDeliveredAt: new Date(Date.now() - 3 * 60000).toISOString() }, {}],
       ['the held report went out over 10 minutes ago', { completionSmsStatus: 'sent', completionSmsDeferredDeliveredAt: new Date(Date.now() - 11 * 60000).toISOString() }, {}],
-      ['the gate is off', { completionSmsStatus: 'deferred' }, {}, false],
       ['enrolled over 24 hours ago', { completionSmsStatus: 'deferred' }, { started_at: new Date(Date.now() - 25 * 3600000) }],
       ['an operator timing', { completionSmsStatus: 'deferred' }, { decision: JSON.stringify({ reason: 'operator_timing' }) }],
       ['a captured customer request on the cadence (codex #6471 r6 P2)', { completionSmsStatus: 'deferred' }, { customer_requested: JSON.stringify({ by: 'office', at: new Date().toISOString(), source: 'completion' }) }],
-    ])('%s: the ask sends as before', async (_label, notes, over, gate = true) => {
-      mockGates.reviewAskAfterReport = gate;
+    ])('%s: the ask sends as before', async (_label, notes, over) => {
       const mock = bookQ(notes, over);
       db.mockImplementation(mock);
       const out = await ReviewService._runSequenceStep('seq-q');
@@ -8206,7 +8174,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ])('%s: the smart send window, reason smart_window', async (_label, anchor) => {
       freezeAt('2026-10-20T14:00:00Z'); // 10 AM ET Tuesday; lawn smart window = 4:30 PM
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-f1'));
       db.mockImplementation(mock);
 
@@ -8221,7 +8188,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     test('the unpaid-invoice path: a report the send window held for the morning keeps the smart window, even when payment lands overnight', async () => {
       freezeAt('2026-10-20T02:00:00Z'); // 10 PM ET, paid on the spot after an after-hours completion
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-q2'));
       mock.__state.rows.service_records = [{ id: 'sr-q2', customer_id: 'ar-q2', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: { completionSmsStatus: 'deferred', completionSmsDeferredTo: '2026-10-20T12:00:00.000Z' } }];
       db.mockImplementation(mock);
@@ -8242,7 +8208,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ])('the paid-invoice path: a %s report text earns no paid anchor and keeps the smart window', async (_label, notes) => {
       freezeAt('2026-10-20T14:00:00Z'); // 10 AM ET Tuesday
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-pf'));
       mock.__state.rows.service_records = [{ id: 'sr-pf', customer_id: 'ar-pf', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: notes }];
       db.mockImplementation(mock);
@@ -8259,7 +8224,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     ])('the paid-invoice path: a %s report text earns the paid anchor (payment + 10 minutes)', async (_label, notes) => {
       freezeAt('2026-10-20T14:00:00Z');
       mockGates.reviewSequences = true;
-      mockGates.reviewAskAfterReport = true;
       const mock = makeMock(customer('ar-pd'));
       mock.__state.rows.service_records = [{ id: 'sr-pd', customer_id: 'ar-pd', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: notes }];
       db.mockImplementation(mock);
@@ -8272,10 +8236,9 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
 
   });
 
-  test('gate on: a customer-requested link still records customer_requested', async () => {
+  test('a customer-requested link still records customer_requested', async () => {
     freezeAt('2026-10-20T15:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-4'));
     db.mockImplementation(mock);
 
@@ -8288,10 +8251,9 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime()).toBe(Date.now());
   });
 
-  test('gate on: a packet-style call (old completedAt, sent summary text) is due 10 minutes from the send, not from the old completion', async () => {
+  test('a packet-style call (old completedAt, sent summary text) is due 10 minutes from the send, not from the old completion', async () => {
     freezeAt('2026-10-20T18:00:00Z');
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-5'));
     db.mockImplementation(mock);
 
@@ -8308,7 +8270,6 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
   test('unpaid invoice, then paid: the ask is due 10 minutes after the payment, not after the visit', async () => {
     freezeAt('2026-10-20T13:00:00Z'); // the visit
     mockGates.reviewSequences = true;
-    mockGates.reviewAskAfterReport = true;
     const mock = makeMock(customer('ar-6'));
     mock.__state.rows.service_records = [{ id: 'sr-ar6', customer_id: 'ar-6', service_type: 'Quarterly Pest Control', status: 'completed', structured_notes: { completionSmsStatus: 'sent', sentSmsAt: '2026-10-20T13:00:00.000Z' } }];
     db.mockImplementation(mock);
@@ -8320,9 +8281,8 @@ describe('GATE_REVIEW_ASK_AFTER_REPORT — Day-0 ask 10 minutes after the report
     expect(new Date(mock.__state.rows.review_sequences[0].next_run_at).getTime()).toBe(new Date('2026-10-20T22:10:00Z').getTime());
   });
 
-  test('the legacy path (cadences off) ignores the gate: caller default and explicit delays exactly as before, anchor or not', async () => {
+  test('the legacy path (cadences off) keeps caller default and explicit delays, anchor or not', async () => {
     freezeAt('2026-10-20T01:00:00Z');
-    mockGates.reviewAskAfterReport = true; // reviewSequences stays off
     const mock = makeMock(customer('ar-7'));
     db.mockImplementation(mock);
 

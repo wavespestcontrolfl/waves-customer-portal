@@ -24,7 +24,7 @@ jest.mock('../services/review-request', () => ({
   REVIEW_AFTER_REPORT_DELAY_MINUTES: 10,
   customerNeverAskedForReview: jest.fn(),
   firstAskLockVisit: jest.fn(),
-  __private: { reviewCadenceTickMinutes: () => [14, 44], LEGACY_REVIEW_TICK_MINUTES: [0, 15, 30, 45], calculateReviewSendPlan: jest.fn() },
+  __private: { reviewCadenceTickMinutes: () => [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59], LEGACY_REVIEW_TICK_MINUTES: [0, 15, 30, 45], calculateReviewSendPlan: jest.fn() },
 }));
 jest.mock('../services/google-business', () => ({}));
 jest.mock('../services/review-incentives', () => ({}));

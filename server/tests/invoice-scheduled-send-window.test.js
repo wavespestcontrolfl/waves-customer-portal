@@ -21,7 +21,7 @@ jest.mock('../services/logger', () => ({
   warn: jest.fn(),
   error: jest.fn(),
 }));
-jest.mock('../config/feature-gates', () => ({ reviewAskAfterReportLive: () => false,
+jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn(),
 }));
 jest.mock('../services/messaging/send-window', () => ({

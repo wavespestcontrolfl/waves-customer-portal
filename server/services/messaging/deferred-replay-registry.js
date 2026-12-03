@@ -732,9 +732,9 @@ const REGISTRY = {
       // stored (sms_log.created_at); the first pass runs at delivery.
       const deliveredAt = ctx.deliveredAt || undefined;
       const result = await finalizeDeferredCompletionSend(meta, { retry: ctx.retry === true, channel, deliveredAt });
-      // GATE_REVIEW_ASK_AFTER_REPORT: when the held report went out as a TEXT,
-      // its review ask is re-planned to 10 minutes after it. Idempotent; never
-      // throws, never changes this finalize's outcome.
+      // When the held report went out as a TEXT, its review ask is re-planned
+      // to 10 minutes after it. Idempotent; never throws, never changes this
+      // finalize's outcome.
       await ReviewService.pullAskAfterHeldReport(meta.service_record_id, { channel, deliveredAt });
       return result;
     },

@@ -1,8 +1,7 @@
 /**
- * GATE_IRRIGATION_WATER_SAVINGS (owner 2026-10-22, phase 1: gallons only). The "water you saved" sentence on the
- * Monday plan: the gallons math on the owner default and on a schedule on file, where the sentence prints and where it
- * stays silent, and the freeze rule (a NEW decision reads the gate once and writes decisionInputs.waterSaved; replay
- * and the app card read the stored block, never the gate or today's lawn size).
+ * "Water you saved" on the Monday plan: the gallons math (plus county-water dollars) on the owner default and on a
+ * schedule on file, where the sentence prints and where it stays silent, and the freeze rule (a NEW decision writes
+ * decisionInputs.waterSaved; replay and the app card read the stored block, never recomputing from today's lawn size).
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -25,12 +24,8 @@ const { buildIrrigationAdvice } = require('../services/service-report/irrigation
 const now = new Date('2026-09-07T14:05:00Z');
 const ONE_DAY = { maxDaysPerWeek: 1, label: 'Synthetic test policy', expiresOn: '2099-12-31', hoursNote: 'on your assigned day' };
 const TWO_DAY = { ...ONE_DAY, maxDaysPerWeek: 2 };
-const gateOn = () => { process.env.GATE_IRRIGATION_WATER_SAVINGS = 'true'; };
-const gateOff = () => { delete process.env.GATE_IRRIGATION_WATER_SAVINGS; delete process.env.GATE_IRRIGATION_WATER_DOLLARS; };
-const dollarsOn = () => { process.env.GATE_IRRIGATION_WATER_DOLLARS = 'true'; };
 
 afterEach(() => {
-  gateOff();
   delete process.env.GATE_IRRIGATION_APP_PLAN;
   delete process.env.GATE_IRRIGATION_WEEK_PLAN;
   delete process.env.IRRIGATION_RESTRICTION_POLICY;
@@ -106,13 +101,11 @@ describe('waterSavedForDecision — the gallons block', () => {
   });
 });
 
-describe('phase 2 — the dollar range for county water (GATE_IRRIGATION_WATER_DOLLARS)', () => {
+describe('phase 2 — the dollar range for county water', () => {
   const rates = HEAD_PRECIP_RATE_IN_PER_HR;
   const hold = { action: 'hold', reasons: [] };
 
-  test('gate off, or not county water, or no county rate: the block is exactly phase 1 (no dollars key)', () => {
-    expect(waterSavedForDecision({ lawnSqft: 5000, rates, waterSource: 'county', county: 'Manatee' })).not.toHaveProperty('dollars');
-    dollarsOn();
+  test('not county water, or no county rate: the block is gallons only (no dollars key)', () => {
     for (const waterSource of ['well', 'reclaimed', null, '']) {
       expect(waterSavedForDecision({ lawnSqft: 5000, rates, waterSource, county: 'Manatee' })).not.toHaveProperty('dollars');
     }
@@ -121,7 +114,6 @@ describe('phase 2 — the dollar range for county water (GATE_IRRIGATION_WATER_D
   });
 
   test('county water in a rated county: whole dollars from the DISPLAYED gallons, irrigation-meter low to house-meter high', () => {
-    dollarsOn();
     const block = waterSavedForDecision({ lawnSqft: 5000, rates, waterSource: 'county', county: 'Manatee' });
     // 1,550 gal × $3.11 = $4.82 → $5; × $10.78 = $16.71 → $17; week 3,100 gal → $10 / $33.
     expect(block.dollars).toEqual({ county: 'Manatee', perThousandLow: 3.11, perThousandHigh: 10.78, runLow: 5, runHigh: 17, weekLow: 10, weekHigh: 33 });
@@ -132,7 +124,6 @@ describe('phase 2 — the dollar range for county water (GATE_IRRIGATION_WATER_D
   });
 
   test('the sentence: the week\'s money on a whole-week hold, a run\'s money otherwise and on the asks; nothing without the key', () => {
-    dollarsOn();
     const block = waterSavedForDecision({ lawnSqft: 5000, rates, waterSource: 'county', county: 'Manatee' });
     expect(waterSavedSentence(block, hold)).toBe("Each 20-minute run you skip is about 1,550 gallons on your lawn, so skipping both of this week's runs saves about 3,100 gallons. On Manatee County water that is roughly $10 to $33 for the week. That assumes a typical half-inch run over your lawn's size on file; enter your zone minutes and watering days under Irrigation in your portal and we'll use those instead.");
     expect(waterSavedSentence(block, { action: 'run', reasons: [] })).toMatch(/gallons on your lawn\. On Manatee County water that is roughly \$5 to \$17 a run\. That assumes/);
@@ -200,7 +191,7 @@ describe('the sentence — where it prints and where it stays silent', () => {
   });
 });
 
-describe('freeze rule — a NEW decision reads the gate once; stored plans never recompute', () => {
+describe('freeze rule — a NEW decision writes decisionInputs.waterSaved once; stored plans never recompute', () => {
   const advice = buildIrrigationAdvice({ rainfallInches7d: 0.6, et0Inches: 1.6, irrigationInchesPerWeek: 1, grassType: 'st_augustine', serviceDate: '2026-09-06' });
   const decide = (extra = {}) => decideWeekPlan({ advice, grassType: 'st_augustine', lastWeekRainInches: 0.6, forecastRainInches: 0.3, runMinutes: 20, wateringDays: ['Mon', 'Thu'], systemType: ['spray'], county: 'Sarasota', planWeekEnd: '2026-09-13', lawnSqft: 5000, now, ...extra });
 
@@ -208,11 +199,10 @@ describe('freeze rule — a NEW decision reads the gate once; stored plans never
     process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({ maxDaysPerWeek: 1, expiresOn: '2099-12-31', label: 'Synthetic test policy', hoursNote: 'on your assigned day', coverage: 'all' });
   });
 
-  test('gate off: no waterSaved key (snapshot shape byte-identical); gate on: the block is frozen in decisionInputs', () => {
-    const off = decide();
+  test('new decision freezes waterSaved in decisionInputs; no lawn area on file omits the key cleanly', () => {
+    const off = decide({ lawnSqft: null });
     expect(Object.keys(off.decisionInputs)).not.toContain('waterSaved');
     expect(JSON.stringify(off.decisionInputs)).not.toMatch(/waterSaved|gallons/);
-    gateOn();
     const on = decide();
     // A one-day policy makes this a RUN plan of one 0.75" event: the frozen block follows the prescribed run (r7),
     // not the customer's two 20-minute spray runs (0.5" each).
@@ -222,15 +212,8 @@ describe('freeze rule — a NEW decision reads the gate once; stored plans never
     expect(on.plan).toEqual(off.plan); // the block never shapes the decision
   });
 
-  test('gate on with no lawn area on file: no key, no sentence', () => {
-    gateOn();
-    expect(Object.keys(decide({ lawnSqft: null }).decisionInputs)).not.toContain('waterSaved');
-  });
-
-  test('a passed block is used verbatim, whatever the gate reads; null means a row without one', () => {
+  test('a passed block is used verbatim; null means a stored row without one', () => {
     const frozen = { v: 1, basis: 'default', lawnSqft: 4000, depthInches: 0.5, runsPerWeek: 2, gallonsPerRun: 1250, gallonsPerWeek: 2500 };
-    expect(decide({ waterSaved: frozen }).decisionInputs.waterSaved).toEqual(frozen); // gate off
-    gateOn();
     expect(decide({ waterSaved: frozen, lawnSqft: 9000 }).decisionInputs.waterSaved).toEqual(frozen);
     expect(Object.keys(decide({ waterSaved: null }).decisionInputs)).not.toContain('waterSaved');
   });
@@ -263,15 +246,13 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
     expect(inputsFor({ ...moved, irrigation_confirmed_fields: JSON.stringify(['irrigation_water_source']) }).waterSource).toBe('county');
     const sweep = require('fs').readFileSync(require.resolve('../services/irrigation-weekly-email'), 'utf8');
     expect(sweep).toMatch(/'pp\.irrigation_water_source',/);
-    gateOn(); dollarsOn();
     const on = decideFor({ ...customer, irrigation_water_source: 'county' });
     expect(on.weekPlan.action).toBe('hold');
     expect(on.decisionInputs.waterSaved.dollars).toMatchObject({ county: 'Sarasota', weekLow: 12, weekHigh: 40 });
     expect(on.payload.plan_note).toContain('On Sarasota County water that is roughly $12 to $40 for the week.');
-    // Well water, or the dollars gate off: phase 1 exactly.
+    // Well water: gallons only, no dollars.
     expect(decideFor({ ...customer, irrigation_water_source: 'well' }).decisionInputs.waterSaved).not.toHaveProperty('dollars');
-    delete process.env.GATE_IRRIGATION_WATER_DOLLARS;
-    expect(decideFor({ ...customer, irrigation_water_source: 'county' }).payload.plan_note).not.toMatch(/\$/);
+    expect(decideFor({ ...customer, irrigation_water_source: 'well' }).payload.plan_note).not.toMatch(/\$/);
   });
 
   test('the sweep reads tp.lawn_sqft and withholds it after a move until a LAWN-SIZE writer re-establishes it (codex #6498 r1 P2)', () => {
@@ -288,14 +269,13 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
     expect(sweep).toMatch(/'tp\.lawn_sqft as turf_lawn_sqft',/);
   });
 
-  test('gate off: the plan email and snapshot are exactly as before; gate on: a typed-inches-only customer gets the default-basis sentence on a hold', () => {
-    const off = decideFor(customer);
-    expect(off.weekPlan.action).toBe('hold');
-    expect(off.payload.plan_note).not.toMatch(/gallons/);
-    expect(Object.keys(off.decisionInputs)).not.toContain('waterSaved');
-    gateOn();
+  test('a typed-inches-only customer gets the default-basis sentence on a hold (and no lawn area omits it)', () => {
+    const noArea = decideFor({ ...customer, turf_lawn_sqft: null });
+    expect(noArea.weekPlan.action).toBe('hold');
+    expect(noArea.payload.plan_note).not.toMatch(/gallons/);
+    expect(Object.keys(noArea.decisionInputs)).not.toContain('waterSaved');
     const on = decideFor(customer);
-    expect(on.weekPlan).toEqual(off.weekPlan);
+    expect(on.weekPlan).toEqual(noArea.weekPlan);
     // Typed weekly inches with no watering days derive no per-run depth, so the owner default stands in.
     expect(on.decisionInputs.waterSaved).toMatchObject({ basis: 'default', lawnSqft: 5000, gallonsPerRun: 1550, gallonsPerWeek: 3100 });
     expect(on.payload.plan_note).toContain("Each 20-minute run you skip is about 1,550 gallons on your lawn, so skipping both of this week's runs saves about 3,100 gallons.");
@@ -304,7 +284,6 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
 
   test('a hold beside a one-day watering order counts one default run, so the note never says "both" (owner 2026-11-02)', () => {
     process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({ maxDaysPerWeek: 1, expiresOn: '2099-12-31', label: 'Synthetic test policy', hoursNote: 'on your assigned day', coverage: 'all' });
-    gateOn();
     const d = decideFor(customer);
     expect(d.weekPlan.action).toBe('hold');
     expect(d.decisionInputs.waterSaved).toMatchObject({ basis: 'default', runsPerWeek: 1, gallonsPerRun: 1550, gallonsPerWeek: 1550 });
@@ -315,10 +294,9 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
   test('setup-schedule email (system on file, no schedule): the owner default prints in the ask, so the line reaches the customers it was meant for (codex #6498 r1 P1)', () => {
     const { TEMPLATE_SETUP_SCHEDULE, TEMPLATE_SETUP_SYSTEM } = require('../services/irrigation-weekly-email');
     const noSchedule = { ...customer, irrigation_inches_per_week: null };
-    const off = decideFor(noSchedule);
+    const off = decideFor({ ...noSchedule, turf_lawn_sqft: null });
     expect(off.templateKey).toBe(TEMPLATE_SETUP_SCHEDULE);
     expect(off.payload.schedule_ask).not.toMatch(/gallons/);
-    gateOn();
     const on = decideFor(noSchedule);
     expect(on.templateKey).toBe(TEMPLATE_SETUP_SCHEDULE);
     expect(on.payload.schedule_ask.startsWith(off.payload.schedule_ask)).toBe(true);
@@ -353,17 +331,15 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
     expect(noSystem.payload.schedule_ask).toBe('');
     // A passed block (a replay) is used verbatim; null means none.
     expect(decideFor(noSchedule, { waterSaved: null }).payload.schedule_ask).toBe(off.payload.schedule_ask);
-    gateOff();
     expect(decideFor(noSchedule, { waterSaved: { v: 1, basis: 'default', lawnSqft: 3000, depthInches: 0.5, runsPerWeek: 2, gallonsPerRun: 950, gallonsPerWeek: 1900 } }).payload.schedule_ask).toContain('about 950 gallons');
   });
 
   test('confirm-schedule email (tech-recorded weekly total, no portal schedule): the owner default rides the schedule note (codex #6498 r6)', () => {
     const { TEMPLATE_CONFIRM_SCHEDULE } = require('../services/irrigation-weekly-email');
     const tech = { ...customer, irrigation_inches_per_week: null, turf_irrigation_inches_per_week: 1 };
-    const off = decideFor(tech);
+    const off = decideFor({ ...tech, turf_lawn_sqft: null });
     expect(off.templateKey).toBe(TEMPLATE_CONFIRM_SCHEDULE);
     expect(off.payload.schedule_note).not.toMatch(/gallons/);
-    gateOn();
     const on = decideFor(tech);
     expect(on.templateKey).toBe(TEMPLATE_CONFIRM_SCHEDULE);
     expect(on.payload.schedule_note.startsWith(off.payload.schedule_note)).toBe(true);
@@ -380,11 +356,9 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
     }
   });
 
-  test('replay and the app card read the frozen block: a gate flip or a lawn-size edit after publication changes nothing and withholds nothing', async () => {
-    gateOn();
+  test('replay and the app card read the frozen block: a lawn-size edit after publication changes nothing and withholds nothing', async () => {
     const decision = decideFor(customer);
     const snapshot = JSON.parse(JSON.stringify({ weekEnding: '2026-01-18', planAsOf: JAN, sentAt: JAN, availableAt: JAN, decisionInputs: decision.decisionInputs, plan: decision.weekPlan, restriction: decision.restriction }));
-    gateOff();
     const resized = { ...customer, turf_lawn_sqft: 9000 };
     const replay = replayWeekPlanForCustomer(snapshot, resized);
     expect(replay).not.toBeNull();
@@ -397,10 +371,9 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
     expect(card.note).toContain('about 1,550 gallons');
   });
 
-  test('a snapshot without the block replays silent even when the gate is now on and the lawn has an area', async () => {
-    const decision = decideFor(customer);
+  test('a stored snapshot without the block replays silent even when the lawn has an area', async () => {
+    const decision = decideFor({ ...customer, turf_lawn_sqft: null });
     const snapshot = JSON.parse(JSON.stringify({ weekEnding: '2026-01-18', planAsOf: JAN, sentAt: JAN, availableAt: JAN, decisionInputs: decision.decisionInputs, plan: decision.weekPlan, restriction: decision.restriction }));
-    gateOn();
     const replay = replayWeekPlanForCustomer(snapshot, customer);
     expect(replay).not.toBeNull();
     expect(Object.keys(replay.decisionInputs)).not.toContain('waterSaved');
