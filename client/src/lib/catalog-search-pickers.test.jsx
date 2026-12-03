@@ -133,6 +133,12 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankDiscounts(fractionalPresets, '12.5%', mobileRoundedFormatter).map((d) => d.id)).toEqual(['pct-125']);
     expect(rankDiscounts(fractionalPresets, '13%', mobileRoundedFormatter).map((d) => d.id)).toEqual(['pct-13']);
     expect(rankDiscounts(fractionalPresets, 'custom %', mobileRoundedFormatter).map((d) => d.id)).toEqual(['custom-pct']);
+    // Promo code ending in digits does not steal the $ from the stored discount amount
+    const promoWithAmount = [
+      { id: 'save10-15', name: 'Spring Credit', promo_code: 'SAVE10', discount_type: 'fixed_amount', amount: 15 },
+    ];
+    expect(rankDiscounts(promoWithAmount, '$15').map((d) => d.id)).toEqual(['save10-15']);
+    expect(rankDiscounts(promoWithAmount, '$10')).toEqual([]);
     expect(rankDiscounts(presets, '15%', formatAmount).map((d) => d.id)).toEqual([
       'pct-15',
       'pct-15-unnamed',
@@ -165,6 +171,9 @@ describe('PR 1b catalog search helpers', () => {
       { id: 'p4', name: 'Bifen I/T', display_name: 'Bifenthrin 7.9%', active_ingredient: 'Bifenthrin', category: 'insecticide' },
       { id: 'p5', name: 'Concentrate 25.0% EC', display_name: 'High Strength 25.0%', active_ingredient: 'Clothianidin 25.0%', category: 'insecticide' },
       { id: 'p6', name: 'Blend 10.25% SC', display_name: 'Blend SC', active_ingredient: 'Active 10.25%', category: 'insecticide' },
+      { id: 'p7', name: 'Potash 0-0-5 Fertilizer', display_name: '0-0-5 Potash', active_ingredient: 'Potassium 0-0-5', category: 'fertilizer' },
+      { id: 'p8', name: 'Starter 5-0-0 Fertilizer', display_name: '5-0-0 Nitrogen', active_ingredient: 'Nitrogen 5-0-0', category: 'fertilizer' },
+      { id: 'p9', name: 'Turf 10-0-5 Fertilizer', display_name: '10-0-5 Turf', active_ingredient: 'Blend 10-0-5', category: 'fertilizer' },
     ];
 
     expect(rankProducts(products, 'arena wdg').map((p) => p.id)).toEqual(['p1']);
@@ -178,6 +187,10 @@ describe('PR 1b catalog search helpers', () => {
     expect(rankProducts(products, '25.0%').map((p) => p.id)).toEqual(['p5']);
     expect(rankProducts(products, '25%').map((p) => p.id)).toEqual(['p5']);
     expect(rankProducts(products, '10.25%').map((p) => p.id)).toEqual(['p6']);
+    // N-P-K fertilizer grades stay intact in exact nutrient order
+    expect(rankProducts(products, '0-0-5').map((p) => p.id)).toEqual(['p7']);
+    expect(rankProducts(products, '5-0-0').map((p) => p.id)).toEqual(['p8']);
+    expect(rankProducts(products, '10-0-5').map((p) => p.id)).toEqual(['p9']);
   });
 });
 

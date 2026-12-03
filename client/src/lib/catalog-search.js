@@ -1,17 +1,18 @@
 import { cleanSearchInput, stripAccents } from '@search-query';
 
 const DISCOUNT_TOKEN_RE = /\$\d+(?:\.\d+)?|\d+\.\d+%?|\d+%|\$|%|[\p{L}\p{N}]+/gu;
-const PRODUCT_TOKEN_RE = /\d+\.\d+%?|\d+%|[\p{L}\p{N}]+/gu;
+const PRODUCT_TOKEN_RE = /\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}|\d+\.\d+%?|\d+%|[\p{L}\p{N}]+/gu;
 const AMOUNT_TOKEN_RE = /^(\$)?(\d+(?:\.\d+)?)?(%)?$/;
+const NPK_GRADE_RE = /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}$/;
 
 export function tokenizeCatalogText(value, { joinHyphenApostrophe = false, allowCurrency = false } = {}) {
   let text = stripAccents(value).toLowerCase();
-  if (joinHyphenApostrophe) text = text.replace(/[-']+/g, '');
+  if (joinHyphenApostrophe) text = text.replace(/'+/g, '').replace(/(?<!\d)-+|-(?!\d)/g, '');
   if (allowCurrency) {
     text = text
       .replace(/(?:[−-]\s*)?\$\s*\.(\d+)/g, ' $0.$1 ')
       .replace(/(?:[−-]\s*)?\$\s*(\d+(?:\.\d+)?)/g, ' $$$1 ')
-      .replace(/(\d+(?:\.\d+)?)\s*\$/g, ' $$$1 ');
+      .replace(/(^|[^\p{L}\p{N}])(\d+(?:\.\d+)?)\$(?!\d)/gu, '$1 $$$2 ');
   }
   text = text
     .replace(/(^|[^\d])\.(\d+)\s*%/g, '$1 0.$2% ')
@@ -43,6 +44,7 @@ function matchUnitAmount(qAmt, hAmt) {
 }
 
 export function catalogTokenMatches(hayToken, queryToken, { wordStart = false } = {}) {
+  if (NPK_GRADE_RE.test(queryToken)) return hayToken === queryToken;
   const qAmt = parseAmountToken(queryToken);
   const hAmt = parseAmountToken(hayToken);
 
@@ -100,15 +102,18 @@ function scoreDiscountMatch(discount, queryText, queryJoinedText, queryTokens, f
   );
 
   const storedAmount = fallbackDiscountAmountText(discount);
-  const extraRaw = [
+  const extraFields = [
     discount?.description,
     discount?.promo_code,
     storedAmount || (typeof formatLabel === 'function' ? formatLabel(discount) : ''),
-  ].filter(Boolean).join(' ');
-  const fullTokens = [...nameTokens, ...tokenizeCatalogText(extraRaw, { allowCurrency: true })];
+  ].filter(Boolean);
+  const fullTokens = [
+    ...nameTokens,
+    ...extraFields.flatMap((field) => tokenizeCatalogText(field, { allowCurrency: true })),
+  ];
   const fullJoinedTokens = [
     ...nameJoinedTokens,
-    ...tokenizeCatalogText(extraRaw, { joinHyphenApostrophe: true, allowCurrency: true }),
+    ...extraFields.flatMap((field) => tokenizeCatalogText(field, { joinHyphenApostrophe: true, allowCurrency: true })),
   ];
   const exactAmountHits = Math.max(
     countExactAmountHits(fullTokens, queryTokens),
