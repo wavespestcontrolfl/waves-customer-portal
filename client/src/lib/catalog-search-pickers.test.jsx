@@ -250,6 +250,7 @@ describe('MobileItemDiscountPickerSheet multi-word search', () => {
         json: async () => ([
           { id: 'disc-1', name: 'WaveGuard Gold 15% Off', discount_type: 'percentage', amount: 15, is_active: true, show_in_invoices: true },
           { id: 'disc-2', name: 'New Neighbor $25 Off', discount_type: 'fixed_amount', amount: 25, is_active: true, show_in_invoices: true },
+          { id: 'disc-3', name: 'Loyalty', discount_type: 'percentage', amount: 12.5, is_active: true, show_in_invoices: true },
         ]),
       })),
     );
@@ -259,6 +260,11 @@ describe('MobileItemDiscountPickerSheet multi-word search', () => {
     fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: 'wave 15' } });
     expect(screen.getByText('WaveGuard Gold 15% Off')).toBeInTheDocument();
     expect(screen.queryByText('New Neighbor $25 Off')).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('Search'), { target: { value: '12.5%' } });
+    expect(screen.getByText('Loyalty')).toBeInTheDocument();
+    expect(screen.getByText('12.5%')).toBeInTheDocument();
+    expect(screen.queryByText('13%')).not.toBeInTheDocument();
   });
 });
 

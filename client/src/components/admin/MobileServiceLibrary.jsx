@@ -425,7 +425,7 @@ function DiscountsView({ onBack }) {
       d.discount_type === "percentage" ||
       d.discount_type === "variable_percentage"
     ) {
-      return `${amt.toFixed(0)}%`;
+      return `${Number.isInteger(amt) ? amt.toFixed(0) : Number(amt.toFixed(2))}%`;
     }
     if (
       d.discount_type === "fixed_amount" ||
