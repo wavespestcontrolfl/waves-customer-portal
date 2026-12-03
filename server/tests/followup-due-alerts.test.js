@@ -265,6 +265,10 @@ describe('same-program coverage (Audit #14)', () => {
       .not.toBe(programIdentityOf('Quarterly Pest Control Service', 'pest_general_quarterly'));
     expect(programIdentityOf('Wildlife Trapping Service', 'wildlife_trapping'))
       .toBe('key:wildlife_trapping');
+    expect(programIdentityOf('Mud Dauber Nest Removal Service', 'mud_dauber_removal'))
+      .toBe('key:mud_dauber_removal');
+    expect(programIdentityOf('Web Sweep', 'area_addon_web_sweep'))
+      .toBe('key:area_addon_web_sweep');
   });
 
   test('runFollowupDueAlerts raises alert for rodent card when customer only has a newer quarterly pest visit, and clears it when a rodent add-on is attached', async () => {

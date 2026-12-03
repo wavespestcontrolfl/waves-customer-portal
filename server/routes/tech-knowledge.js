@@ -88,7 +88,34 @@ function formatVisitLabelFacts(facts) {
   return Object.values(out).some(Boolean) ? out : null;
 }
 
+function formatVisitMixRates(mixRates) {
+  if (!Array.isArray(mixRates) || !mixRates.length) return [];
+  return mixRates
+    .filter((row) => row && clean(row.product))
+    .map((row) => {
+      const pg = row.perGallon && !isMlUnit(row.perGallon.unit) && Number(row.perGallon.amount) > 0
+        ? {
+          amount: Number(row.perGallon.amount),
+          ...(Number(row.perGallon.amountMax) > Number(row.perGallon.amount) ? { amountMax: Number(row.perGallon.amountMax) } : {}),
+          unit: clean(row.perGallon.unit),
+        }
+        : null;
+      return {
+        product: clean(row.product),
+        ...(clean(row.generic) ? { generic: clean(row.generic) } : {}),
+        ...(clean(row.where) ? { where: clean(row.where) } : {}),
+        ...(pg ? { perGallon: pg } : {}),
+        ...(Array.isArray(row.sprayers) && row.sprayers.length ? { sprayers: row.sprayers.map(clean).filter(Boolean) } : {}),
+        ...(clean(row.dose) ? { dose: withoutMlLabelRate(clean(row.dose)) } : {}),
+        ...(clean(row.sprayVolume) ? { sprayVolume: withoutMlLabelRate(clean(row.sprayVolume)) } : {}),
+        ...(clean(row.limit) ? { limit: clean(row.limit) } : {}),
+        ...(clean(row.epa) ? { epa: clean(row.epa) } : {}),
+      };
+    });
+}
+
 function formatProtocolVisit(v) {
+  const mixRates = formatVisitMixRates(v.mixRates);
   return {
     visit: v.visit,
     month: v.month || null,
@@ -99,6 +126,7 @@ function formatProtocolVisit(v) {
     secondary: withoutMlLabelRate(v.secondary || ''),
     notes: withoutMlLabelRate(v.notes || ''),
     labelFacts: formatVisitLabelFacts(v.labelFacts),
+    ...(mixRates.length ? { mixRates } : {}),
   };
 }
 
@@ -124,9 +152,10 @@ function walkProtocolTree(node, keyPath, acc) {
 
 function visitSearchBlob(v) {
   const lf = v.labelFacts || {};
+  const mix = (v.mixRates || []).map((r) => [r.product, r.generic, r.where, r.dose, r.sprayVolume, r.limit, r.epa].filter(Boolean).join(' ')).join(' ');
   return [
     v.visitType, v.mainGoal, (v.productHints || []).join(' '),
-    v.primary, v.secondary, v.notes,
+    v.primary, v.secondary, v.notes, mix,
     lf.rate, lf.area, lf.limit, lf.safety,
   ].filter(Boolean).join(' ');
 }

@@ -1842,6 +1842,13 @@
       "Taurus SC yearly limit (rate-dependent): 0.03% (1.6 fl oz per 4-gal FlowZone) is capped at 4 applications per calendar year with no prior 0.06% treatments, 2 at 0.03% after one 0.06% treatment, and 0 after two 0.06% treatments. Follow the job-card counter's eligibility decision — when ineligible, skip Taurus on the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
       "Escalation boundary: hand off Aggressive Colony stinging insects, first rodent visits/inspections, rodent exclusion/sealing, lawn care, tree & shrub, and palm injections to Adam/office. For honey bee swarms or wall colonies on a pest stop, do not treat and never claim Waves does live relocation; hand off to Adam/office for Bee & Wasp D14 triage (FDACS-registered beekeeper referral at fdacs.gov vs qualifying Waves eradication with mandatory 48 h+ comb removal)."
     ],
+    "safety_rules": [
+      "Maintain a 25 ft water setback from lakes, ponds, rivers, streams, marshes, and canals when spraying LESCO Crosscheck Plus (bifenthrin label).",
+      "LESCO Crosscheck Plus at windows, doors, and eaves: 1-inch pin stream only; avoid runoff onto impervious pavement or storm drains.",
+      "Follow the job-card Taurus SC yearly counter: 0.03% (1.6 fl oz per 4-gal FlowZone) max 4/yr with no prior 0.06% treatments, 2/yr after one 0.06%, 0 after two 0.06%.",
+      "Never spray LESCO Crosscheck Plus or other repellents over or around Trelona termite bait stations.",
+      "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
+    ],
     "visits": [
       {
         "visit": 1,
@@ -2390,7 +2397,11 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only)."
+        "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
+        "mixRates": [
+          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — never Contrac at homes", "epa": "12455-132" },
+          { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — never at homes", "epa": "12455-79" }
+        ]
       },
       {
         "visit": 6,
@@ -2489,6 +2500,50 @@
             "treatmentApplied": false
           }
         }
+      },
+      {
+        "visit": 8,
+        "month": "Any",
+        "visit_type": "Rodent Sanitation & Attic Cleanup",
+        "stepsOnly": true,
+        "primary": "Rodent Sanitation & Attic Cleanup\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling\nRemove wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nApply labeled disinfectant or odor neutralizer to accessible soiled framing and decking per label\nPhotograph accessible cleaned zones and document inaccessible insulation or structural limits",
+        "secondary": "Do not promise complete odor elimination or insulation replacement outside quoted scope\nTell the customer: keep clear of treated attic zones until dry and review any remaining exclusion work",
+        "material_cost": "materials",
+        "labor_cost": "scope",
+        "notes": "Biohazard work (light, standard, or heavy scope). Never dry-sweep droppings; P100 fit-test required for heavy sanitation."
+      },
+      {
+        "visit": 9,
+        "month": "Any",
+        "visit_type": "Dead Rodent Removal & Odor Treatment",
+        "stepsOnly": true,
+        "primary": "Dead Rodent Removal & Odor Treatment\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag\nApply labeled odor neutralizer to accessible void or surface where carcass sat\nInspect nearby roofline and openings for active entry points and photograph findings",
+        "secondary": "Carcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not guarantee complete odor elimination; quote trapping or exclusion separately if new activity is found",
+        "material_cost": "materials",
+        "labor_cost": "standard",
+        "notes": "Follow Waves policy: full fee applies if carcass is inaccessible/unfound (includes 14-day recheck)."
+      },
+      {
+        "visit": 10,
+        "month": "Any",
+        "visit_type": "Roof-Entry Cover / Bird Box Installation",
+        "stepsOnly": true,
+        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or 1/4-inch galvanized hardware cloth bird box with mechanical fasteners and exterior sealant\nPhotograph every finished cover before and after installation",
+        "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
+        "material_cost": "materials",
+        "labor_cost": "scope",
+        "notes": "Mechanical exclusion cover only; zero rodenticide or spray prefilled."
+      },
+      {
+        "visit": 11,
+        "month": "Any",
+        "visit_type": "Rodent Trapping, Exclusion & Sanitation",
+        "stepsOnly": true,
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies, fasten up to 8 Victor M326 traps spread across attic (A1 to A8), bait pea-size, and photograph each trap and seal\nApply labeled odor/disinfectant treatment to accessible soiled zones and document inaccessible limits",
+        "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nTell the customer: call on a snap or odor; follow-up checks catch trapped rats and the final check removes every trap",
+        "material_cost": "materials",
+        "labor_cost": "scope",
+        "notes": "Combined trapping and sanitation (plus exclusion when sold): preserves biohazard PPE, bleach soak, and trap-map rules."
       }
     ]
   },
@@ -3251,7 +3306,12 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Exterior roaches come from moisture and access. Do not treat it like a German roach infestation."
+        "notes": "Exterior roaches come from moisture and access. Do not treat it like a German roach infestation.",
+        "mixRates": [
+          { "product": "LESCO Crosscheck Plus", "where": "Exterior perimeter, mulch edges, and harborage (keep 25 ft from water)", "perGallon": { "amount": 0.625, "unit": "fl oz" }, "sprayers": ["flowzone_4_gal"], "sprayVolume": "About 1.5 gal per 1,000 sq ft", "epa": "10404-120" },
+          { "product": "Atticus Antapex WSG", "generic": "formerly Alpine WSG", "where": "Targeted interior cracks and crevices only when interior activity is present", "perGallon": { "amount": 10, "amountMax": 30, "unit": "g" }, "sprayers": ["bg_1_gal"], "sprayVolume": "1 gal per 1,000 sq ft", "epa": "91234-401" },
+          { "product": "Advion Insect Granule", "where": "Landscape beds, utility boxes, and exterior harborage", "dose": "Up to 1 lb per 1,000 sq ft (or 0.5 oz per localized harborage) per label", "epa": "100-1483" }
+        ]
       },
       {
         "visit": 3,
@@ -4155,8 +4215,10 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Termite Inspection / WDO Support (Form FDACS-13645)\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment, and inaccessible areas on Florida WDO Inspection Report form FDACS-13645",
-        "secondary": "Recommend bait, liquid, foam, or Bora-Care scope based on finding location\nCollect photos before treatment proposal\nEscalate active structural findings immediately",
+        "visit_type": "Real-Estate WDO Inspection (Form FDACS-13645)",
+        "stepsOnly": true,
+        "primary": "Real-Estate WDO Inspection (Form FDACS-13645)\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment, and inaccessible areas on Florida WDO Inspection Report form FDACS-13645\nCollect wide and close-up photos of findings, inaccessible zones, and posted inspection notice",
+        "secondary": "If active activity or damage is found, prepare a separate bait, liquid, foam, or Bora-Care estimate after the inspection\nDo not state any warranty or guarantee on Form FDACS-13645\nEscalate active structural findings immediately",
         "material_cost": "0.00",
         "labor_cost": "inspection",
         "tiers": {
@@ -4165,7 +4227,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Inspection qualifies the job; real-estate WDO inspections use Florida form FDACS-13645. Tell the customer: this inspection covers visible, accessible areas on form FDACS-13645; we send the signed report once complete and paid."
+        "notes": "Paid real-estate WDO inspection on Florida Form FDACS-13645 (never free under WaveGuard). Tell the customer: this inspection covers visible, accessible areas on Form FDACS-13645 and is not a structural warranty; we send the signed report once complete and paid."
       },
       {
         "visit": 2,
@@ -4180,7 +4242,11 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "COGS scales with station count (Inventory tracks per-station cost). Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait."
+        "notes": "COGS scales with station count (Inventory tracks per-station cost). Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait.",
+        "mixRates": [
+          { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Install max 20 ft apart around accessible perimeter; inspect on 15-month label cadence (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
+          { "product": "Trelona Compressed Termite Bait Cartridges", "where": "Inside installed Trelona stations", "dose": "2 cartridges per station; replace consumed or degraded cartridges at inspection", "epa": "499-557" }
+        ]
       },
       {
         "visit": 3,
@@ -4234,7 +4300,7 @@
         "visit": 4,
         "month": "Any",
         "primary": "Foam Drill / Localized Void Treatment\nTermidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas\nConfirm target void, drill pattern, and customer approval before application",
-        "secondary": "Patch/clean drill points where in scope\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
+        "secondary": "Plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation; clean drill dust\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
         "material_cost": "inventory",
         "labor_cost": "elevated",
         "tiers": {
@@ -4243,7 +4309,10 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Localized only. Do not call it whole-structure protection unless paired with a full program."
+        "notes": "Localized only. Do not call it whole-structure protection unless paired with a full program.",
+        "mixRates": [
+          { "product": "Termidor Foam", "where": "Localized active galleries, wall voids, or drywood kick-out zones", "dose": "Ready-to-use dry foam (no tank mix): dispense 5 to 10 sec per void or gallery per label; plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation", "epa": "499-563" }
+        ]
       },
       {
         "visit": 5,
@@ -4354,6 +4423,23 @@
             "epa": "64405-1"
           }
         ]
+      },
+      {
+        "visit": 8,
+        "month": "Any",
+        "visit_type": "Annual Member Termite Inspection (Non-WDO)",
+        "stepsOnly": true,
+        "primary": "Annual Member Termite Inspection (Non-WDO, on-request WaveGuard check)\nWalk exterior perimeter clockwise: inspect foundation, stucco grade, mulch against walls, AC condensate lines, downspouts, and wood-to-soil contact\nInspect interior plumbing penetrations, bath traps, garage slab edges, window frames, baseboards, and accessible attic hatch with flashlight and probe\nDocument conducive conditions, moisture zones, mud tubes, swarm wings, frass, or wood damage with wide and close-up photos\nIf active activity or structural risk is found, prepare a termite bait, liquid, or foam estimate and review options with the homeowner",
+        "secondary": "Do not issue Florida real-estate Form FDACS-13645 on a member annual termite inspection; book a paid WDO Inspection for real-estate transactions\nTell the customer: this visual review covers accessible areas for your annual member check and is not a real-estate WDO report or structural warranty",
+        "material_cost": "0.00",
+        "labor_cost": "inspection",
+        "tiers": {
+          "bronze": true,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "On-request WaveGuard member annual termite check (non-WDO). Inspection only — no products; never confuse with a paid real-estate WDO inspection."
       }
     ]
   },
@@ -4365,7 +4451,12 @@
       "The card shows the label rate and the area sold, no tank amount. Apply over the sold area only.",
       "The web sweep applies no product and has no visit here."
     ],
-    "safety_rules": [],
+    "safety_rules": [
+      "Apply strictly within the sold square footage and target zone on the work order.",
+      "Keep granules and sprays off driveways, storm drains, ponds, canals, and non-target landscape beds.",
+      "Verify required grass type, Florida FIFRA 2(ee) paperwork, or certified applicator license before applying.",
+      "Keep people and pets off treated areas until dry or watered in per label."
+    ],
     "visits": [
       {
         "visit": 1,
@@ -4373,7 +4464,7 @@
         "visit_type": "Bed pre-emergent (one-time add-on)",
         "main_goal": "One granular pre-emergent application to the landscape beds.",
         "primary": "Granular pre-emergent on the beds, then water in.",
-        "secondary": "",
+        "secondary": "Pull or clear visible weeds from the beds before applying\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.",
@@ -4400,7 +4491,7 @@
         "visit_type": "Lawn insect spot (one-time add-on)",
         "main_goal": "One insect spot treatment of damaged St. Augustine turf and its green edge.",
         "primary": "Spray the damaged area and the green edge into the thatch.",
-        "secondary": "",
+        "secondary": "Confirm St. Augustine turf and Florida 2(ee) bulletin on file before spraying\nTreat the active margin beyond damaged grass into the thatch layer",
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "St. Augustine only. The grass on the estimate must be St. Augustine.",
@@ -4428,7 +4519,7 @@
         "visit_type": "Fire ant yard (one-time add-on)",
         "main_goal": "One broadcast fire ant granule application across the lawn.",
         "primary": "Broadcast the granules over the lawn.",
-        "secondary": "",
+        "secondary": "Confirm certified applicator eligibility before loading restricted-use granules\nSweep any stray granules off walks and driveways back onto turf",
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "Restricted-use product.",
@@ -4455,7 +4546,7 @@
         "visit_type": "Yearly lawn insect preventive (one-time add-on)",
         "main_goal": "One yearly preventive insect spray across the lawn.",
         "primary": "Yearly preventive spray over the lawn.",
-        "secondary": "",
+        "secondary": "Confirm sold lawn square footage and even boom/hose coverage across turf\nAdvise homeowner to irrigate per label after application",
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "Best timing: April, before mole cricket nymphs and caterpillars build. Any month is allowed.",
@@ -4482,7 +4573,7 @@
         "visit_type": "Hard-surface weed control (one-time add-on)",
         "main_goal": "One weed-kill spray on hard surfaces and bare ground.",
         "primary": "Spray weeds on hard surfaces and bare ground.",
-        "secondary": "",
+        "secondary": "Shield adjacent turf, planted beds, and tree/shrub root zones from drift or runoff\nCheck wind before spraying; advise homeowner to keep clear until dry",
         "material_cost": "inventory",
         "labor_cost": "standard",
         "notes": "Technician instruction: apply to hard surfaces and bare ground only. Keep it off lawn, planted beds and tree and shrub root zones.",
@@ -4502,6 +4593,53 @@
           "limit": "Label limit 32 fl oz per 1,000 sq ft in 12 months: 2 applications.",
           "safety": "Carries indaziflam, up to 6 months of soil residual. Technician instruction: apply to hard surfaces and bare ground only, and keep it off lawn, planted beds and the root zones of trees and shrubs. Do not walk on it until dry."
         }
+      }
+    ]
+  },
+  "field_nonchemical": {
+    "name": "Non-Chemical Field Procedures",
+    "one_time": true,
+    "notes": [
+      "Steps-only mechanical and referral procedures — no chemical products apply."
+    ],
+    "safety_rules": [
+      "Inspect eaves, voids, and nests from 15 ft back before starting work so active stinging insects or wildlife are identified first.",
+      "Wear eye protection for overhead scraping or brushing; check overhead power lines before using extension poles or ladders.",
+      "Respect Florida FWC wildlife permit rules and bat maternity blackout (Apr 15 to Aug 15: never seal occupied bat roosts)."
+    ],
+    "visits": [
+      {
+        "visit": 1,
+        "month": "Any",
+        "visit_type": "Mud Dauber Nest Removal",
+        "stepsOnly": true,
+        "primary": "Mud Dauber Nest Removal\nConfirm species from 15 ft back: mud dauber tubes vs active paper wasps or yellowjackets (if active aggressive wasps are present, follow Bee & Wasp protocol)\nWear eye protection and use a pole scraper or putty knife to knock down and remove dry mud tubes without gouging stucco or painted trim\nBrush loose mud dust from eaves, soffits, and walls; collect before and after photos",
+        "secondary": "Tell the customer: mud daubers are solitary and dry tubes are removed mechanically without broadcast spray; faint mud staining on stucco or paint may remain\nLog nest locations and count; no broadcast chemical spray required",
+        "material_cost": "0.00",
+        "labor_cost": "standard",
+        "notes": "Mechanical removal only — no chemical products."
+      },
+      {
+        "visit": 2,
+        "month": "Any",
+        "visit_type": "Web Sweep",
+        "stepsOnly": true,
+        "primary": "Web Sweep\nWalk exterior clockwise with extendable Webster brush: eaves, soffits, window frames, door frames, light fixtures, lanai, and pool cage\nCheck overhead corners for active paper wasp nests before brushing\nRemove cobwebs and inactive nests gently without damaging pool screens, stucco, or fixtures",
+        "secondary": "Note heavy conducive lighting or moisture attracting insects for the customer\nZero chemical products applied or logged on a Web Sweep",
+        "material_cost": "0.00",
+        "labor_cost": "standard",
+        "notes": "Mechanical add-on only; applies zero chemical products."
+      },
+      {
+        "visit": 3,
+        "month": "Any",
+        "visit_type": "Wildlife Trapping — Refer Out",
+        "stepsOnly": true,
+        "primary": "Wildlife Trapping — Refer Out (Do Not Trap)\nConfirm whether activity is rats/mice (quote Rodent Inspection or Trapping) or non-rodent nuisance wildlife (raccoon, opossum, squirrel, armadillo, snake, bat, or bird)\nDo not handle, trap, or relocate wildlife; photograph entry points and evidence from a clear distance\nGive homeowner Florida FWC nuisance wildlife trapper referral details and note findings on the account",
+        "secondary": "Florida bat maternity blackout (Apr 15 to Aug 15): never seal or exclude an occupied bat roost\nIf rodent-only activity is confirmed instead of wildlife, hand off to office/Adam to quote Rodent Inspection and exclusion",
+        "material_cost": "0.00",
+        "labor_cost": "inspection",
+        "notes": "Waves refers non-rodent wildlife out and does not trap."
       }
     ]
   },

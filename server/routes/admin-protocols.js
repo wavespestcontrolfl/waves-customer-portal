@@ -662,6 +662,26 @@ function buildCompletionActions({ lines, products, programKey, visit, addonHints
   // existing string consumer — protocol UI tabs, /match — still works) and
   // carry per-line metadata here, keyed by the exact de-branded line text.
   const lineMeta = (visit && typeof visit.lineMeta === 'object' && visit.lineMeta) || {};
+  if (visit?.stepsOnly) {
+    return lines.map((line, index) => {
+      const meta = lineMeta[line.raw] || null;
+      const rawKind = actionKindForLine(line, null);
+      const kind = rawKind === 'web_sweep' || rawKind === 'inspection' ? rawKind : 'service_action';
+      const label = String(line?.raw || '').trim();
+      return {
+        id: `${programKey || 'protocol'}_${visit.visit || 'visit'}_${index}`,
+        kind,
+        label,
+        note: label,
+        raw: line.raw,
+        role: line.role,
+        conditional: !!line.conditional,
+        scope: meta?.scope || actionScopeForLine(line, null),
+        treatmentApplied: false,
+        product: null,
+      };
+    });
+  }
   return lines.flatMap((line, index) => {
     const meta = lineMeta[line.raw] || null;
     // Feed the catalog matcher the brand hints (the display text is de-branded),
