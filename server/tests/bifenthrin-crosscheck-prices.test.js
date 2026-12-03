@@ -52,7 +52,10 @@ describe('LESCO Crosscheck Plus bifenthrin cost', () => {
   test('mosquito prices do not move: only cost and margin follow the bifenthrin figure', () => {
     const lots = [6000, 12000, 25000, 50000];
     const run = () => lots.flatMap((lot) => ['seasonal9', 'monthly12'].map((tier) => priceMosquito({ lotSqFt: lot, homeSqFt: 2000 }, { tier })));
-    const strip = (r) => JSON.stringify(r, (k, v) => (['costs', 'margin', 'marginFloorOk'].includes(k) ? undefined : v));
+    const strip = (r) => JSON.stringify(
+      r,
+      (k, v) => (['costs', 'margin', 'marginFloorOk', 'diagnosticAnnualCost', 'diagnosticMargin', 'diagnosticMarginFloorOk'].includes(k) ? undefined : v),
+    );
     const after = run();
     const original = constants.MOSQUITO.productCosts.bifenthrinOz;
     constants.MOSQUITO.productCosts.bifenthrinOz = 41.57 / 96;
