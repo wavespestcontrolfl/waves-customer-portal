@@ -499,13 +499,18 @@ function allPreviouslyFailingRecovered(prevFailing, compliance) {
   );
 }
 
-async function closeDeliverabilityAlert(domain, { now = new Date(), compliance = null, loadFailing = loadOpenAlertFailingRequirements } = {}) {
+async function closeDeliverabilityAlert(domain, { now = new Date(), compliance = null, loadFailing = loadOpenAlertFailingRequirements, requireLowVolumeOnly = false } = {}) {
   const db = require('../../models/db');
   const episodes = require('../admin-alert-episodes');
   const dedupeKey = alertKey(domain);
   const openKeys = await episodes.openAdminAlertKeys(db, dedupeKey);
   if (!openKeys.includes(dedupeKey)) return { closed: 0, recovered: true };
   const prevFailing = await loadFailing(db, dedupeKey);
+  if (requireLowVolumeOnly) {
+    const lowVolOnly = Array.isArray(prevFailing) && prevFailing.length > 0
+      && prevFailing.every((req) => req === LOW_VOLUME_EXEMPT_REQUIREMENT);
+    if (!lowVolOnly) return { closed: 0, recovered: false };
+  }
   if (!allPreviouslyFailingRecovered(prevFailing, compliance)) {
     return { closed: 0, recovered: false };
   }
@@ -535,11 +540,17 @@ async function handleDomainAlert(domain, compliance, spam, options) {
 }
 
 async function handleDomainHealthy(domain, compliance, spam, { now, loadFailing }) {
-  const spamHealthy = spam.status === 'healthy' || (compliance.lowVolumeDeliverability === true && spam.status === 'no_data');
+  const allowLowVolNoData = compliance.lowVolumeDeliverability === true && spam.status === 'no_data';
+  const spamHealthy = spam.status === 'healthy' || allowLowVolNoData;
   if (!compliance.compliant || !spamHealthy) {
     return { domain, status: 'inconclusive', alerted: false, closed: 0, compliance, spam };
   }
-  const outcome = await closeDeliverabilityAlert(domain, { now, compliance, loadFailing });
+  const outcome = await closeDeliverabilityAlert(domain, {
+    now,
+    compliance,
+    loadFailing,
+    requireLowVolumeOnly: allowLowVolNoData,
+  });
   const status = outcome.recovered ? 'healthy' : 'inconclusive';
   return { domain, status, alerted: false, closed: outcome.closed, compliance, spam };
 }

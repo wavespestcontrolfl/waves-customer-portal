@@ -568,7 +568,10 @@ async function findAutoSendCustomerConflict(database, estimate) {
   const { sameProperty } = require('./estimate-draft-retire');
   const laterSent = await whereEstimateCustomerOwnership(
     handedOffWithin(
-      database('estimates').whereNull('estimates.archived_at').whereNot('estimates.id', estimate.id),
+      database('estimates')
+        .whereNull('estimates.archived_at')
+        .whereNot('estimates.id', estimate.id)
+        .where('estimates.created_at', '>', createdAt),
       createdAt,
     ),
     estimate.customer_id,
@@ -595,6 +598,30 @@ async function blockAutoSendCandidate(database, estimate, now, { reason, review 
   return blockedRow ? 'blocked' : 'skipped';
 }
 
+async function revertClaimedConflict(database, claimed, now, reason) {
+  await updateAutoSendMetadata(database, claimed, {
+    blockedAt: now.toISOString(),
+    blockedReason: reason,
+    blockedReviewReasons: [],
+  }, 'draft', { send_method: null });
+}
+
+async function claimOrBlockConflict(database, estimate, { now, sendMethod }) {
+  const preConflict = await findAutoSendCustomerConflict(database, estimate);
+  if (preConflict) {
+    return { outcome: await blockAutoSendCandidate(database, estimate, now, { reason: preConflict }), claimed: null };
+  }
+  const claimed = await claimLeadEstimateAutoSend(database, estimate, { now, sendMethod });
+  if (!claimed) return { outcome: 'skipped', claimed: null };
+  // Recheck after claiming so a booking or competing quote committed in the
+  // check-to-claim race window reverts the claim instead of sending stale work.
+  const postConflict = await findAutoSendCustomerConflict(database, claimed);
+  if (postConflict) {
+    await revertClaimedConflict(database, claimed, now, postConflict);
+    return { outcome: 'blocked', claimed: null };
+  }
+  return { outcome: null, claimed };
+}
 // Log the missing/bad cutoff once per change, not every 5-minute tick.
 let lastLoggedCutoffProblem = null;
 
@@ -682,19 +709,12 @@ async function processLeadEstimateAutoSendBatch({
       }
     }
 
-    const conflictReason = await findAutoSendCustomerConflict(database, estimate);
-    if (conflictReason) {
-      const outcome = await blockAutoSendCandidate(database, estimate, now, { reason: conflictReason });
-      results[outcome] += 1;
-      continue;
-    }
-
-    const claimed = await claimLeadEstimateAutoSend(database, estimate, {
+    const { outcome: claimOutcome, claimed } = await claimOrBlockConflict(database, estimate, {
       now,
       sendMethod: config.sendMethod,
     });
     if (!claimed) {
-      results.skipped += 1;
+      results[claimOutcome] += 1;
       continue;
     }
     if (estimate.estimate_group_id) {

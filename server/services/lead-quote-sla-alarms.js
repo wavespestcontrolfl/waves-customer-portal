@@ -579,9 +579,6 @@ function isDuplicateDraftForSameOwnerAndProperty(candidate, kept) {
   const keysA = estimateOwnerKeys(candidate);
   const keysB = new Set(estimateOwnerKeys(kept));
   if (!keysA.length || !keysA.some((k) => keysB.has(k))) return false;
-  const bothBlankProp = !candidate.property_id && !kept.property_id
-    && !String(candidate.address || '').trim() && !String(kept.address || '').trim();
-  if (bothBlankProp) return true;
   return sameProperty({
     draft_property_id: candidate.property_id || null,
     draft_address: candidate.address || '',

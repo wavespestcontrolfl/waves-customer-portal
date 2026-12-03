@@ -464,16 +464,18 @@ function canonicalAuditDate(row) {
   return formatDateOnly(row?.date_exception && row?.date_exception_cadence_date ? row.date_exception_cadence_date : row?.scheduled_date);
 }
 
-// Year-1 live visits within the 12-month term starting at the series' first visit:
-// excludes Year-2 continuation visits seeded by nightly top-up while preserving
-// any real manual duplicates booked inside the first 12 months.
-function planYearLiveRows(live) {
-  const dated = live.map((row) => ({ row, date: canonicalAuditDate(row) })).filter((item) => item.date);
-  if (!dated.length) return live;
-  dated.sort((a, b) => a.date.localeCompare(b.date));
-  const yearEnd = addOneCalendarYear(dated[0].date);
+// Year-1 live visits within the 12-month term starting at the series' original
+// cadence anchor (including skipped visits so skipping the opening visit does
+// not push the cutoff forward and pull Year-2 top-ups into Year-1).
+function planYearLiveRows(live, anchorRows = live) {
+  const anchors = (anchorRows || []).map((row) => canonicalAuditDate(row)).filter(Boolean).sort();
+  if (!anchors.length) return live;
+  const yearEnd = addOneCalendarYear(anchors[0]);
   if (!yearEnd) return live;
-  return dated.filter((item) => item.date < yearEnd).map((item) => item.row);
+  return live.filter((row) => {
+    const date = canonicalAuditDate(row);
+    return !date || date < yearEnd;
+  });
 }
 
 function estimateCustomerName(estimate) {
@@ -489,7 +491,7 @@ function classifyAcceptedSchedule({ estimate, family, pattern, rows, todayET, se
   // page as a missing application or as a double-length interval. Every other check reads the live rows only.
   const placed = rows.filter((row) => !['cancelled', 'rescheduled', 'no_show'].includes(row.status));
   const expectedVisits = seeder.plannedVisitCountForPattern(pattern);
-  const yearOneLive = planYearLiveRows(live);
+  const yearOneLive = planYearLiveRows(live, placed);
   const recordedVisits = yearOneLive.length;
   const issues = [];
   let missedRound = null;

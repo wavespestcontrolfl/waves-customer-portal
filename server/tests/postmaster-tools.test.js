@@ -586,12 +586,13 @@ describe('recovery, pagination, date-range & auth-reason guards', () => {
     expect(resFail.results[0]).toMatchObject({ status: 'error', alerted: false, error: 'alert_write_failed' });
   });
 
-  test('ignores DELIVERABILITY_STATUS=NEEDS_WORK ONLY when all 8 technical checks are COMPLIANT and reason is MESSAGE_VOLUME_LOW, and auto-closes prior false alarm', async () => {
-    // Verbatim live Google Postmaster v2 complianceStatus payload (2026-12-02)
-    const liveLowVolumePayload = {
-      name: 'domains/wavespestcontrol.com/complianceStatus',
+  test('ignores DELIVERABILITY_STATUS=NEEDS_WORK ONLY when all 8 technical checks are COMPLIANT and reason is MESSAGE_VOLUME_LOW, and auto-closes prior false alarm without closing spam-only alerts on no_data', async () => {
+    // Synthetic Google Postmaster v2 complianceStatus fixture
+    process.env.POSTMASTER_DOMAINS = 'example-pest.test';
+    const syntheticLowVolumePayload = {
+      name: 'domains/example-pest.test/complianceStatus',
       complianceData: {
-        domainId: 'wavespestcontrol.com',
+        domainId: 'example-pest.test',
         rowData: [
           { requirement: 'SPF_AND_DKIM', status: { status: 'COMPLIANT' } },
           { requirement: 'DMARC_ALIGNMENT', status: { status: 'COMPLIANT' } },
@@ -608,10 +609,10 @@ describe('recovery, pagination, date-range & auth-reason guards', () => {
         },
       },
     };
-    episodes.openAdminAlertKeys.mockResolvedValue(['postmaster-tools:wavespestcontrol.com']);
+    episodes.openAdminAlertKeys.mockResolvedValue(['postmaster-tools:example-pest.test']);
     episodes.closeAdminAlertKeys.mockResolvedValue(1);
     const fetchLowVol = jest.fn(async (url) => {
-      if (url.includes('/complianceStatus')) return jsonResponse(liveLowVolumePayload);
+      if (url.includes('/complianceStatus')) return jsonResponse(syntheticLowVolumePayload);
       return jsonResponse({ domainStats: [] }); // no_data daily spam stats on low-volume domain
     });
 
@@ -626,10 +627,21 @@ describe('recovery, pagination, date-range & auth-reason guards', () => {
     expect(raiseAdminAlert).not.toHaveBeenCalled();
     expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
       expect.anything(),
-      ['postmaster-tools:wavespestcontrol.com'],
+      ['postmaster-tools:example-pest.test'],
       'deliverability_healthy',
       expect.objectContaining({ now: NOW }),
     );
+
+    // Spam-only alert (empty failingRequirements) must NOT close on spam no_data
+    episodes.closeAdminAlertKeys.mockClear();
+    const spamAlertSummary = await postmaster.runDailyPostmasterCheck({
+      fetchImpl: fetchLowVol,
+      now: NOW,
+      loadFailing: async () => [],
+    });
+    expect(spamAlertSummary).toMatchObject({ checked: 1, alerted: 0, closed: 0 });
+    expect(spamAlertSummary.results[0].status).toBe('inconclusive');
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 
   test('fails closed on DELIVERABILITY_STATUS=NEEDS_WORK when a required technical check is omitted or non-COMPLIANT or reason differs', async () => {
