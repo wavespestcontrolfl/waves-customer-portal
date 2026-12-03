@@ -659,10 +659,10 @@ async function loadBookableCallServices(conn, { strict = false } = {}) {
     // never offered to the call pipelines, even if booking_enabled is
     // re-selected later (codex r22 on #4786) — the same authority the public
     // menu reads.
-    const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
+    const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
     const rows = await conn('services')
       .where({ is_active: true, booking_enabled: true })
-      .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+      .whereNotIn('service_key', [...retiredSaleServiceKeys()])
       .orderBy('name', 'asc')
       .orderBy('id', 'asc')
       .select(BOOKABLE_SERVICE_COLUMNS);
@@ -800,9 +800,46 @@ function reServicePickLane(pick, haystack, extracted, v2Extraction) {
   return null;
 }
 
-function matchingKeywordRows(haystack, services) {
+// When V2 extraction is present, raw-transcript keyword rules (rodent_* and
+// cockroach_control) must not hijack a call whose structured category or
+// observed pests clearly identify a different service (for example, a sugar-ant
+// general pest call where the caller casually thanks Waves for an earlier rat
+// job). When V2 extraction is absent, keyword rules run unchanged.
+const V2_RODENT_COMPATIBLE_CATEGORIES = new Set(['rodent', 'exclusion', 'inspection_only', 'other']);
+const V2_ROACH_COMPATIBLE_CATEGORIES = new Set(['pest_general', 'bundled_waveguard', 'inspection_only', 'other']);
+const V2_GENERIC_PEST_TYPES = new Set(['unspecified', 'other']);
+
+function v2AllowsKeywordRule(rule, v2Extraction) {
+  const sr = v2Extraction?.service_request;
+  if (!sr || typeof sr !== 'object') return true;
+  const primary = normalizeServiceText(sr.primary_service_category);
+  const secondary = Array.isArray(sr.secondary_categories)
+    ? sr.secondary_categories.map(normalizeServiceText).filter(Boolean)
+    : [];
+  const pests = Array.isArray(sr.pests_observed)
+    ? sr.pests_observed.map((p) => normalizeServiceText(typeof p === 'string' ? p : p?.pest_type)).filter(Boolean)
+    : [];
+  const concretePests = pests.filter((p) => !V2_GENERIC_PEST_TYPES.has(p));
+
+  if (rule.serviceKey.startsWith('rodent_')) {
+    if (primary === 'rodent' || secondary.includes('rodent')) return true;
+    if (pests.some((p) => p.startsWith('rodents_'))) return true;
+    if (primary && !V2_RODENT_COMPATIBLE_CATEGORIES.has(primary)) return false;
+    if (concretePests.length > 0) return false;
+    return true;
+  }
+  if (rule.serviceKey === 'cockroach_control') {
+    if (pests.some((p) => p === 'roaches_german')) return true;
+    if (primary && !V2_ROACH_COMPATIBLE_CATEGORIES.has(primary) && !secondary.includes('pest_general')) return false;
+    if (concretePests.length > 0) return false;
+    return true;
+  }
+  return true;
+}
+
+function matchingKeywordRows(haystack, services, v2Extraction = null) {
   return KEYWORD_SERVICE_RULES
-    .filter((rule) => haystack && rule.matches(haystack))
+    .filter((rule) => haystack && v2AllowsKeywordRule(rule, v2Extraction) && rule.matches(haystack))
     .map((rule) => services.find((s) => s.service_key === rule.serviceKey))
     .filter(Boolean);
 }
@@ -1035,7 +1072,7 @@ function hasSpecialtyOneTimeHold({ callBookingCatalogRow, bookableCallServices =
     || findServiceByName(bookableCallServices, extracted.requested_service);
   const modelPick = (byModelPick && !isGenericCallCatalogRow(byModelPick))
     ? byModelPick
-    : (matchingKeywordRows(callBookingResolutionHaystack(extracted, transcription), bookableCallServices)[0] || byModelPick);
+    : (matchingKeywordRows(callBookingResolutionHaystack(extracted, transcription), bookableCallServices, v2Extraction)[0] || byModelPick);
   if (!modelPick || modelPick.billing_type !== 'recurring') return false;
   if (isSupportedGeneralRecurringFamily(modelPick) && downgradeRecurringToOneTime(modelPick, bookableCallServices)) {
     return false;
@@ -1048,7 +1085,7 @@ function hasWdoMissingAssessmentHold({ callBookingCatalogRow, bookableCallServic
   const rawPick = findServiceByName(bookableCallServices, extracted.specific_service_name)
     || findServiceByName(bookableCallServices, extracted.matched_service)
     || findServiceByName(bookableCallServices, extracted.requested_service)
-    || matchingKeywordRows(callBookingResolutionHaystack(extracted, transcription), bookableCallServices)[0]
+    || matchingKeywordRows(callBookingResolutionHaystack(extracted, transcription), bookableCallServices, v2Extraction)[0]
     || null;
   const namedWdo = isWdoCatalogRow(rawPick)
     || /\bwdo\b/i.test(String(extracted.specific_service_name || extracted.matched_service || ''));
@@ -1103,7 +1140,7 @@ function resolveCallBookingCatalogService({
   const pickPlanLane = reServicePickLane(byModelPick, haystack, extracted, v2Extraction);
   if (byModelPick && !isGenericCallCatalogRow(byModelPick) && !pickPlanLane) return finish(byModelPick);
 
-  const keywordRows = matchingKeywordRows(haystack, services);
+  const keywordRows = matchingKeywordRows(haystack, services, v2Extraction);
   const keywordRow = keywordRows[0] || null;
 
   const reServiceRow = keywordGatedReServiceRow({

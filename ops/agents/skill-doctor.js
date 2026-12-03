@@ -255,9 +255,12 @@ const HOME_FILES = {
   'waves-ship': '.claude/skills/waves-ship/SKILL.md',
   'waves-content': '.claude/skills/waves-content/SKILL.md',
   'waves-ib': '.claude/skills/waves-ib/SKILL.md',
-  'ib-write-tools': '.claude/skills/ib-write-tools/SKILL.md',
   'pricing-config': '.claude/skills/pricing-config/SKILL.md',
   'AGENTS.md': 'AGENTS.md',
+};
+
+const SKILL_ALIASES = {
+  'ib-write-tools': 'waves-ib',
 };
 
 const HOME_RULES = [
@@ -270,7 +273,6 @@ const HOME_RULES = [
   { home: 'waves-billing', test: (f) => /\b(stripe|invoice|surcharge|refund|payment|autopay|deposit|prepay|charge)\b/i.test(f.text + ' ' + (f.path || '')) },
   { home: 'waves-llm', test: (f) => /\b(anthropic|openai|gemini|model|llm|prompt|max_tokens|fallback provider)\b/i.test(f.text + ' ' + (f.path || '')) || /services\/llm\//.test(f.path || '') },
   { home: 'pricing-config', test: (f) => /pricing-engine|pricing_config|\bbracket\b/i.test(f.text + ' ' + (f.path || '')) },
-  { home: 'ib-write-tools', test: (f) => /intelligence-bar\/.*-tools\.js/.test(f.path || '') && /\b(write|send|create|update|schedule|confirm)\b/i.test(f.text) },
   { home: 'waves-ib', test: (f) => /intelligence-bar/.test(f.path || '') },
   { home: 'waves-content', test: (f) => /\b(blog|content|seo|spoke|hub|guardrail|newsletter)\b/i.test(f.text + ' ' + (f.path || '')) || /services\/content\//.test(f.path || '') },
   { home: 'ui-verify', test: (f) => /\.(jsx|tsx)$/.test(f.path || '') && /\b(screenshot|render|mobile|viewport|visual)\b/i.test(f.text) },
@@ -279,7 +281,7 @@ const HOME_RULES = [
 ];
 
 function candidateHome(finding) {
-  if (finding.skills.length) return finding.skills[0];
+  if (finding.skills.length) return SKILL_ALIASES[finding.skills[0]] || finding.skills[0];
   for (const rule of HOME_RULES) if (rule.test(finding)) return rule.home;
   return 'AGENTS.md';
 }

@@ -10264,7 +10264,46 @@ function priceDethatching(lawnSqFt, options = {}) {
   const debrisRemovalRequested = optionBooleanTrue(options.debrisRemovalIncluded);
   const cleanupLevel = cleanupChoice.key === 'none' && debrisRemovalRequested ? 'light' : cleanupChoice.key;
   const cleanup = cfg.cleanup[cleanupLevel] || cfg.cleanup.none;
+  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
+  const manuallyEnteredLawnSqFt = options.manuallyEnteredLawnSqFt ?? null;
+  const equipmentMetadata = {
+    ...(cfg.equipment || {}),
+    internalOnly: true,
+  };
   const grass = normalizeDethatchingGrassType(options);
+  if (lawnEst <= 0) {
+    return {
+      service: 'dethatching',
+      lawnSqFt: 0,
+      manuallyEnteredLawnSqFt,
+      price: null,
+      estimatedPrice: null,
+      basePrice: null,
+      cleanupLevel,
+      requestedCleanupLevel: cleanupChoice.key,
+      cleanupLabel: cleanup.label,
+      debrisRemovalIncluded,
+      access: accessChoice.key,
+      grassType: grass.grassType,
+      requestedGrassType: grass.requestedGrassType,
+      requiresManualReview: true,
+      manualReviewReasons: ['missing_dethatching_area_sqft'],
+      quoteRequired: true,
+      requiresMeasurement: true,
+      requiresCustomQuote: true,
+      autoQuoteRequiresAdminApproval: true,
+      customQuoteReason: 'missing_dethatching_area_sqft',
+      reason: 'Lawn sq ft is required to price dethatching.',
+      warnings: uniqueList([
+        cleanupChoice.warning,
+        accessChoice.warning,
+        'missing_dethatching_area_sqft',
+        ...grass.warnings,
+      ]),
+      equipmentMetadata,
+      detail: 'Lawn sq ft required',
+    };
+  }
   const probe = resolveDethatchingProbe(options);
   const timeModel = cfg.timeModel || {};
   const basePrimaryMin = lawnEst / (timeModel.primaryPassSqFtPerMin || 100);
@@ -10280,7 +10319,6 @@ function priceDethatching(lawnSqFt, options = {}) {
   const rawCost = laborCostVal + materialCost + equipmentCost;
   const basePrice = Math.max(cfg.floor, Math.round(rawCost / cfg.marginDivisor));
   const calculatedPrice = Math.round(basePrice + cleanupPriceAdder);
-  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
   const managerApproved = optionBooleanTrue(options.managerApproved);
   const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(options.managerApprovalReason);
   const requiresManagerApproval = !!(cfg.manualReview?.stAugustineRequiresApproval && grass.isStAugustine);
@@ -10351,10 +10389,11 @@ function priceDethatching(lawnSqFt, options = {}) {
     approvalBlocked ? 'manager approval required' : null,
   ].filter(Boolean);
 
+  const blockReason = approvalBlockReason || manualReviewBlockReason;
   return {
     service: 'dethatching',
     lawnSqFt: lawnEst,
-    manuallyEnteredLawnSqFt: options.manuallyEnteredLawnSqFt ?? null,
+    manuallyEnteredLawnSqFt,
     price: quoteRequired ? null : calculatedPrice,
     estimatedPrice: calculatedPrice,
     basePrice,
@@ -10384,8 +10423,8 @@ function priceDethatching(lawnSqFt, options = {}) {
     quoteRequired,
     requiresCustomQuote: quoteRequired,
     autoQuoteRequiresAdminApproval: quoteRequired,
-    customQuoteReason: approvalBlockReason || manualReviewBlockReason,
-    reason: approvalBlockReason || manualReviewBlockReason,
+    customQuoteReason: blockReason,
+    reason: blockReason,
     requiresManagerApproval,
     managerApproved,
     managerApprovalSatisfied,
@@ -10395,10 +10434,7 @@ function priceDethatching(lawnSqFt, options = {}) {
     warning: requiresManagerApproval
       ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.'
       : null,
-    equipmentMetadata: {
-      ...(cfg.equipment || {}),
-      internalOnly: true,
-    },
+    equipmentMetadata,
     detail: detailParts.join(' | '),
   };
 }
@@ -10646,7 +10682,7 @@ function normalizeAreaAddOnVisit(visit) {
 // the first priced add-on the same way, on either visit: a second add-on does
 // not cost a second booking.
 // Returns the priced lines, the normalized requests and the visit (for the host check).
-function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuote, visit, history, pricingKnobs } = {}) {
+function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuote, visit, history, pricingKnobs, driveAlreadyCarried = false, adminAlreadyCarried = false } = {}) {
   // The estimate's grass: the first source (lawn service, request, property)
   // that names one, by `track` then `grassType`.
   const grassType = grassSources
@@ -10673,8 +10709,8 @@ function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuot
     seenKeys.add(normalized.addOnKey);
     return { entry, options, normalized };
   });
-  let driveCarried = false;
-  let adminCarried = false;
+  let driveCarried = Boolean(driveAlreadyCarried);
+  let adminCarried = Boolean(adminAlreadyCarried);
   const lines = requests
     .filter(({ entry, normalized }) => !isCommercialManualQuote?.(entry, normalized.addOnKey === 'web_sweep' ? 'pest_control' : 'lawn_care'))
     .map(({ options, normalized }) => {

@@ -400,7 +400,7 @@ const SERVICE_KEY_ALIASES = {
   pest_initial_roach: ['pest_initial_cleanout'],
   german_roach: ['pest_initial_cleanout'],
   german_roach_initial: ['pest_initial_cleanout'],
-  lawn_care: ['lawn_care_recurring'],
+  lawn_care: ['lawn_care_6week', 'lawn_care_monthly'],
   tree_shrub: ['tree_shrub_program'],
   mosquito: ['mosquito_monthly'],
   termite_bait: ['termite_bait'],
@@ -544,6 +544,23 @@ function serviceCatalogMatch(line, serviceIndex) {
   return lineServiceCatalogMatch(line, serviceIndex);
 }
 
+function orderedLawnKeysForLine(line) {
+  const cadence = cadenceFromEstimateLine(line, null);
+  if (cadence === 'monthly') return ['lawn_care_monthly'];
+  if (cadence === 'every_6_weeks') return ['lawn_care_6week'];
+  if (cadence === 'bimonthly') return ['lawn_care_recurring'];
+  if (cadence === 'quarterly') return ['lawn_care_quarterly'];
+  if (cadence === 'one_time') return ['lawn_care_one_time', 'one_time_lawn'];
+  if (cadence) return [];
+  return ['lawn_care_6week', 'lawn_care_monthly'];
+}
+
+function aliasCandidatesForKey(key, line) {
+  return key === 'lawn_care'
+    ? orderedLawnKeysForLine(line)
+    : (SERVICE_KEY_ALIASES[key] || []);
+}
+
 function lineServiceCatalogMatch(line, serviceIndex) {
   // The explicit serviceKey is its own candidate, tried FIRST (codex r17
   // P2): an accepted seasonal selection is restamped as { service:
@@ -560,9 +577,9 @@ function lineServiceCatalogMatch(line, serviceIndex) {
     explicitKey,
     rawKey,
     labelKey,
-    ...(SERVICE_KEY_ALIASES[explicitKey] || []),
-    ...(SERVICE_KEY_ALIASES[rawKey] || []),
-    ...(SERVICE_KEY_ALIASES[labelKey] || []),
+    ...aliasCandidatesForKey(explicitKey, line),
+    ...aliasCandidatesForKey(rawKey, line),
+    ...aliasCandidatesForKey(labelKey, line),
   ].filter(Boolean);
 
   // Recurring palm (owner ruling 2026-08-11, codex #3349 r3 P1): the
@@ -724,7 +741,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   }
 
   const text = `${rawKey} ${labelKey}`.replace(/_/g, ' ');
-  const pick = (key) => serviceIndex.byKey.get(key);
+  const pick = (...keys) => keys.map((key) => serviceIndex.byKey.get(key)).find(Boolean);
   if (/rodent|rat|mouse/.test(text) && /monitor|monthly/.test(text)) return pick('rodent_monitoring');
   if (/rodent|rat|mouse/.test(text) && /bait|station/.test(text)) return pick('rodent_bait_quarterly') || pick('rodent_monitoring');
   if (/rodent|rat|mouse|exclusion|trapping/.test(text)) return pick('rodent_exclusion');
@@ -733,7 +750,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   if (/termite|trench|liquid/.test(text)) return pick('termite_liquid');
   if (/tree|shrub|ornamental/.test(text)) return pick('tree_shrub_program');
   if (/mosquito/.test(text)) return pick('mosquito_monthly');
-  if (/lawn|turf|weed|fertil/.test(text)) return pick('lawn_care_recurring');
+  if (/lawn|turf|weed|fertil/.test(text)) return pick(...orderedLawnKeysForLine(line));
   // flea_tick is flea-only ("Flea Control Service") since the 2026-07 rebrand;
   // tick-only lines go to the separate tick_control service. Flea is tested
   // first so a combined "flea and tick" line keeps resolving to flea_tick.
@@ -7709,3 +7726,4 @@ function setServiceContactsFromBar({ customerId, slots, roles, verifyPlan, actor
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.reminder24hField = reminder24hField;
+module.exports.lineServiceCatalogMatch = lineServiceCatalogMatch;

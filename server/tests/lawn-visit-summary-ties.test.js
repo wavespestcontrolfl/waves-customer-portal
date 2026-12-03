@@ -125,12 +125,12 @@ describe('the tie sentences (fixed, chosen from the facts)', () => {
     });
 
     test('the contradiction in the finding: a 75/healthy damage read never says both "no clear stress" and "photos showed gray leaf spot"', () => {
-      const text = summary.composeVisitSummary({
+      const { paragraph } = summary.composeVisitSummary({
         season: 'fall', applied: [{ name: 'x', kind: 'fungicide' }], areas: areas({ damage_disease_signals: 'healthy' }),
         findings: [], ties: [photo('fungus', 'gray leaf spot', 'fungicide')],
       });
-      expect(text).not.toContain('gray leaf spot');
-      expect(text).not.toContain('Today’s photos showed');
+      expect(paragraph).not.toContain('gray leaf spot');
+      expect(paragraph).not.toContain('Today’s photos showed');
     });
 
     test('a technician tap with a healthy card keeps the tie; a drought photo tie has no card and keeps its tie', () => {

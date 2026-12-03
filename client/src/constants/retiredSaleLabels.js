@@ -9,16 +9,43 @@
 const TREE_SHRUB_LABEL_RE = /\btrees?\s*(?:&|and|\+|\/)?\s*shrubs?\b|\bt\s*&\s*s\b|\bornamentals?\b/i;
 const QUARTERLY_CADENCE_RE = /\bquarterly\b|\b(?:4|four)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:3|three)\s+months?\b|\bevery\s+(?:8[4-9]|9[0-7])\s+days?\b/i;
 const LIGHT_TIER_RE = /\blight\b/i;
+const LAWN_CARE_LABEL_RE = /\blawn(?:\s*(?:care|treatment|program|service|spray))?\b|\bturf\b/i;
+const BIMONTHLY_CADENCE_RE = /\bbi[-\s]?monthly\b|\b(?:6|six)[\s-]*(?:x|visits?|applications?)\b|\bevery\s+(?:2|two)\s+months?\b|\bevery\s+(?:5[5-9]|6[0-5])\s+days?\b/i;
 const GERMAN_ROACH_INITIAL_LABEL_RE = /\bgerman\s+(?:cock)?roach\s+initial(?:\s+service)?\b/i;
 
 // The catalog keys retired for new sales (server RETIRED_SALE_SERVICE_KEYS,
 // pinned by the same test).
-export const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'german_roach_initial']);
+export const RETIRED_SALE_SERVICE_KEYS = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'german_roach_initial', 'lawn_care_recurring']);
 
-export function labelNamesRetiredSale(text) {
-  if (typeof text !== "string" || !text.trim()) return false;
-  return (TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)))
-    || GERMAN_ROACH_INITIAL_LABEL_RE.test(text);
+let lawnStandardRetired = true;
+
+export function setLawnStandardRetired(retired) {
+  lawnStandardRetired = retired !== false;
 }
 
-export const RETIRED_SALE_LABEL_PATTERNS = { TREE_SHRUB_LABEL_RE, QUARTERLY_CADENCE_RE, LIGHT_TIER_RE, GERMAN_ROACH_INITIAL_LABEL_RE };
+export function retiredSaleServiceKeys() {
+  const keys = new Set(['tree_shrub_quarterly', 'lawn_care_quarterly', 'german_roach_initial']);
+  if (lawnStandardRetired) keys.add('lawn_care_recurring');
+  return keys;
+}
+
+export function retiredSaleKeyForLabel(text) {
+  if (typeof text !== "string" || !text.trim()) return null;
+  if (TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text))) {
+    return 'tree_shrub_quarterly';
+  }
+  if (GERMAN_ROACH_INITIAL_LABEL_RE.test(text)) {
+    return 'german_roach_initial';
+  }
+  if (LAWN_CARE_LABEL_RE.test(text)) {
+    if (QUARTERLY_CADENCE_RE.test(text)) return 'lawn_care_quarterly';
+    if (lawnStandardRetired && BIMONTHLY_CADENCE_RE.test(text)) return 'lawn_care_recurring';
+  }
+  return null;
+}
+
+export function labelNamesRetiredSale(text) {
+  return retiredSaleKeyForLabel(text) !== null;
+}
+
+export const RETIRED_SALE_LABEL_PATTERNS = { TREE_SHRUB_LABEL_RE, QUARTERLY_CADENCE_RE, LIGHT_TIER_RE, LAWN_CARE_LABEL_RE, BIMONTHLY_CADENCE_RE, GERMAN_ROACH_INITIAL_LABEL_RE };

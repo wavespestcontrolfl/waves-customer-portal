@@ -92,7 +92,7 @@ describe('selfHealMissingReminderRows', () => {
 
     expect(healed).toBe(1);
     expect(db.transaction).toHaveBeenCalledTimes(1);
-    expect(register).toHaveBeenCalledWith(expect.objectContaining({ __isTrxConn: true }), {
+    expect(register).toHaveBeenCalledWith(expect.any(Function), {
       scheduledServiceId: 'svc-1',
       customerId: 'cust-1',
       appointmentTime: '2026-08-01T15:00',
@@ -100,6 +100,7 @@ describe('selfHealMissingReminderRows', () => {
       source: 'cron_selfheal',
       createdAt: bookedAt,
     });
+    expect(register.mock.calls[0][0].__isTrxConn).toBe(true);
   });
 
   test('a missing window_start heals as the PRE-CLOSED placeholder, never an armed 08:00 registration', async () => {
@@ -125,7 +126,7 @@ describe('selfHealMissingReminderRows', () => {
     await AppointmentReminders.selfHealMissingReminderRows();
 
     expect(register).not.toHaveBeenCalled();
-    expect(placeholder).toHaveBeenCalledWith(expect.objectContaining({ __isTrxConn: true }), expect.objectContaining({
+    expect(placeholder).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({
       scheduledServiceId: 'svc-2',
       customerId: 'cust-2',
       source: 'cron_selfheal',
@@ -134,6 +135,7 @@ describe('selfHealMissingReminderRows', () => {
       // reads created_at as the booking time.
       createdAt: bookedAt2,
     }));
+    expect(placeholder.mock.calls[0][0].__isTrxConn).toBe(true);
   });
 
   test('does nothing when no visit is missing a row', async () => {
@@ -304,11 +306,12 @@ describe('owner ruling 2026-08-17 — reminders arm for every future visit', () 
     const healed = await AppointmentReminders.selfHealMissingReminderRows();
 
     expect(healed).toBe(1);
-    expect(register).toHaveBeenCalledWith(expect.objectContaining({ __isTrxConn: true }), expect.objectContaining({
+    expect(register).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({
       scheduledServiceId: 'svc-followup',
       appointmentTime: '2026-08-25T13:00',
       source: 'cron_selfheal',
     }));
+    expect(register.mock.calls[0][0].__isTrxConn).toBe(true);
   });
 
   test('a silent null return from registration is logged with the visit inputs', async () => {
