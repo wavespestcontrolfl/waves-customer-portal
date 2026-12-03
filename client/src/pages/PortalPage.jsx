@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useRef, useCallback, useMemo, useId, createContext, useContext } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, tokenCustomerId, tokenContactKey } from '../hooks/useAuth';
@@ -4189,7 +4189,9 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
   };
 
   const SERVICES_PAGE_SIZE = 100;
-  useEffect(() => {
+  // Layout effect runs synchronously on commit so a fast click on "Load More"
+  // cannot race ahead of a passive reset and get aborted by its own render.
+  useLayoutEffect(() => {
     moreSequence.current += 1;
     setLoadingMore(false);
     if (!historyRead.data) {
