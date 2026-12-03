@@ -964,25 +964,21 @@ function sumVisitChargeCents(rows, visitId) {
   return rows.reduce((sum, r) => sum + sumBaseApplicationCents(r, { alsoCount }), 0);
 }
 
-async function isSharedFirstApplicationInvoice(conn, svc, invoiceOrId) {
-  const invoiceId = typeof invoiceOrId === 'object' ? invoiceOrId?.id : invoiceOrId;
-  if (!invoiceId) return false;
-  if (svc?.first_application_invoice_id && String(svc.first_application_invoice_id) === String(invoiceId)) {
-    return true;
-  }
-  const itemized = typeof invoiceOrId === 'object' ? itemizedMemberIdsFromInvoiceLines(invoiceOrId?.line_items) : null;
-  if (itemized && [...itemized].some((id) => String(id) !== String(svc?.id || ''))) {
-    return true;
-  }
+async function isSharedFirstApplicationInvoice(conn, svc, invoice) {
+  if (!invoice || !invoice.id) return false;
+  const svcId = String((svc && svc.id) || '');
+  if (svc && String(svc.first_application_invoice_id) === String(invoice.id)) return true;
+  const itemized = itemizedMemberIdsFromInvoiceLines(invoice.line_items);
+  if ([...itemized].some((id) => String(id) !== svcId)) return true;
   try {
     const members = await conn('scheduled_services')
-      .where({ first_application_invoice_id: invoiceId })
+      .where({ first_application_invoice_id: invoice.id })
       .select('id');
-    return Array.isArray(members) && members.some((m) => String(m.id) !== String(svc?.id || ''));
+    return (members || []).some((m) => String(m.id) !== svcId);
   } catch (err) {
-    if (err?.code === '42P01' || err?.code === '42703') return false;
-    const msg = String(err?.message || '');
-    if (!err?.code && /\b(?:relation|table)\b[^.\n]*does not exist|no such table/i.test(msg)) return false;
+    if (err && (err.code === '42P01' || err.code === '42703')) return false;
+    if (!err || err.code) throw err;
+    if (/\b(?:relation|table)\b[^.\n]*does not exist|no such table/i.test(String(err.message))) return false;
     throw err;
   }
 }

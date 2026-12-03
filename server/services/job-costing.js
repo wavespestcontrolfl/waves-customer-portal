@@ -616,21 +616,16 @@ function invoiceServiceRevenue(invoice) {
 // prepay invoice bills the whole term, not this visit (its share comes from loadPrepayVisitShare), so it is
 // skipped whether the invoice names the term (annual_prepay_term_id) or only the term names the invoice
 function serviceFamilyForCosting(svc) {
-  const pattern = String(svc?.recurring_pattern || '').trim().toLowerCase();
+  const s = svc || {};
+  const pattern = String(s.recurring_pattern || '').trim().toLowerCase();
   if (['one_time', 'once', 'single'].includes(pattern)) return null;
-  if (svc?.is_recurring === false && !pattern && !svc?.recurring_parent_id) return null;
-  const key = String(svc?.service_key || svc?.service_key_snapshot || '').toLowerCase();
-  const cat = String(svc?.category || '').toLowerCase();
-  const label = String(svc?.service_type || '').toLowerCase();
-  const hay = `${key} ${cat} ${label}`.replace(/_/g, ' ');
+  if (s.is_recurring === false && !pattern && !s.recurring_parent_id) return null;
+  const serviceKey = s.service_key || s.service_key_snapshot;
+  const hay = [serviceKey, s.category, s.service_type].filter(Boolean).join(' ').toLowerCase().replace(/_/g, ' ');
   if (!pattern && /\bone[\s_-]*time\b|\bsingle\b|\bknockdown\b|\bfire[\s_]*ant\b/.test(hay)) return null;
   const { serviceFamilyKeyForAdoption } = require('../routes/estimate-public');
   const { boundedFamilyKey } = require('./plan-rate-ledger');
-  const family = serviceFamilyKeyForAdoption({
-    service_key: svc?.service_key || svc?.service_key_snapshot,
-    service_type: svc?.service_type,
-    name: svc?.service_type,
-  });
+  const family = serviceFamilyKeyForAdoption({ service_key: serviceKey, service_type: s.service_type, name: s.service_type });
   return family ? boundedFamilyKey(family) : null;
 }
 
