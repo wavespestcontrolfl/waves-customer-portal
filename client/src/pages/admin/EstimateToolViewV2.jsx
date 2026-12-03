@@ -2390,6 +2390,52 @@ function trenchingRenewalTierDisplay(item) {
   return { detail: "Annual warranty", price: `$${item?.renewal || 325}/yr` };
 }
 
+const PLUG_SPACING_LEGACY_OPTIONS = [
+  { value: "12", label: '12" Economy' },
+  { value: "9", label: '9" Standard' },
+  { value: "6", label: '6" Premium' },
+];
+function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
+  if (!turfPricingV2Available) return PLUG_SPACING_LEGACY_OPTIONS;
+  const current = String(currentSpacing || '');
+  return [
+    { value: "12", label: '12" Spacing (whole 64-plug trays, max 4 trays)' },
+    ...(current === "9" ? [{ value: "9", label: '9" Standard (legacy)' }] : []),
+    ...(current === "6" ? [{ value: "6", label: '6" Premium (legacy)' }] : []),
+  ];
+}
+
+function NewYardServicesFields({ form, estimatorNewServicesV1Available, turfPricingV2Available }) {
+  return (
+    <>
+      {(estimatorNewServicesV1Available || turfPricingV2Available) && (
+        <>
+          <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
+          {form.svcFireAnt && (
+            <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+              <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
+                <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+              </Field>
+            </div>
+          )}
+        </>
+      )}
+      {estimatorNewServicesV1Available && (
+        <>
+          <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
+          {form.svcTickControl && (
+            <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+              <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
+                <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+              </Field>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 export default function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -4481,6 +4527,7 @@ export default function EstimateToolViewV2({
   // Read from the same lawn_pricing_v2 startup fetch and updated from /calculate-estimate.
   const [preSlabLargeRulesAvailable, setPreSlabLargeRulesAvailable] = useState(false);
   const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
+  const [turfPricingV2Available, setTurfPricingV2Available] = useState(false);
   // GATE_PALM_PRICING_V2 (owner 2026-12-02): hides retired trunk nutrition on fresh quotes
   // while preserving pre-V2 legacy nutrition estimates when reopened for editing.
   const [palmPricingV2Available, setPalmPricingV2Available] = useState(false);
@@ -4526,6 +4573,7 @@ export default function EstimateToolViewV2({
           applyServerTermitePricingGates(row);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
+          setTurfPricingV2Available(row?.turfPricingV2 === true);
           if (row?.palmPricingV2 === true) setPalmPricingV2Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
@@ -8553,11 +8601,7 @@ export default function EstimateToolViewV2({
                     <Field label="Spacing" id="estimate-plugSpacing" className="mb-4">
                       <SelectV2
                         k="plugSpacing"
-                        options={[
-                          { value: "12", label: '12" Economy' },
-                          { value: "9", label: '9" Standard' },
-                          { value: "6", label: '6" Premium' },
-                        ]}
+                        options={pluggingSpacingOptions(turfPricingV2Available, form.plugSpacing)}
                       />
                     </Field>{" "}
                   </div>{" "}
@@ -9050,26 +9094,11 @@ export default function EstimateToolViewV2({
               </div>
               <SubGroupLabel className="mt-3">Pest</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimePest" label="One-Time Pest Control Service" />{" "}
-              {estimatorNewServicesV1Available && (
-                <>
-                  <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
-                  {form.svcFireAnt && (
-                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                      <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
-                        <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
-                      </Field>
-                    </div>
-                  )}
-                  <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
-                  {form.svcTickControl && (
-                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                      <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
-                        <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
-                      </Field>
-                    </div>
-                  )}
-                </>
-              )}
+              <NewYardServicesFields
+                form={form}
+                estimatorNewServicesV1Available={estimatorNewServicesV1Available}
+                turfPricingV2Available={turfPricingV2Available}
+              />
               <CheckboxV2 k="svcOnetimeMosquito" label="One-Time Mosquito Control Service" />{" "}
               <CheckboxV2 k="svcFlea" label="Flea Control Service" />{" "}
               {form.svcFlea && (

@@ -567,6 +567,24 @@ function foamRecurringKnobSignalForReplay(estData = {}) {
   return null;
 }
 
+// Lawn Plugging V2 era + knob stamp (GATE_TURF_PRICING_V2, owner 2026-12-02):
+// tri-state contract — true (+ stamped knobs) when stored plugging rows carry pluggingV2: true,
+// false when stored plugging rows predate V2, null when the estimate holds no plugging row so
+// a newly added plugging line follows the live gate.
+function pluggingReplayOverrides(estData = {}) {
+  const { storedPluggingRows } = require('./estimate-result-container');
+  const rows = storedPluggingRows(estData);
+  if (!rows.length) {
+    return { pluggingV2Replay: undefined, pluggingPricingKnobs: undefined };
+  }
+  const v2Row = rows.find((row) => row.pluggingV2 === true);
+  if (!v2Row) {
+    return { pluggingV2Replay: false, pluggingPricingKnobs: undefined };
+  }
+  const knobs = v2Row.pricingKnobs && typeof v2Row.pricingKnobs === 'object' ? { ...v2Row.pricingKnobs } : undefined;
+  return { pluggingV2Replay: true, pluggingPricingKnobs: knobs };
+}
+
 // Termiticide and wood-treatment pins as engine-input overrides: only the ones the stored rows carry, so Object.assign adds nothing else.
 function termiticideReplayOverrides(estData = {}) {
   const preSlab = preSlabTermiticideKnobSignalForReplay(estData);
@@ -886,6 +904,29 @@ function applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateD
   }
 }
 
+function applyUnchangedPluggingRevisionKnobs(v1Input, services, storedEstimateData) {
+  if (!services.plugging || typeof v1Input.pluggingV2Replay === 'boolean') return;
+  const { storedPluggingRows } = require('./estimate-result-container');
+  const rows = storedPluggingRows(storedEstimateData);
+  if (!rows.length) return;
+  const reqArea = Number(services.plugging.area);
+  const reqSpacing = Number(services.plugging.spacing) || 12;
+  const fallbackArea = Number(
+    storedEstimateData?.engineInputs?.services?.plugging?.area
+    ?? storedEstimateData?.engineRequest?.options?.plugArea
+    ?? storedEstimateData?.inputs?.plugArea,
+  );
+  const matched = rows.some((row) => {
+    const savedSpacing = Number(row.plugSpacing ?? parseFloat(row.spacing)) || 12;
+    if (savedSpacing !== reqSpacing) return false;
+    const rowArea = Number(row.lawnSqFt ?? row.plugArea);
+    const savedArea = Number.isFinite(rowArea) && rowArea > 0 ? rowArea : fallbackArea;
+    if (!(Number.isFinite(savedArea) && savedArea > 0 && Number.isFinite(reqArea) && reqArea > 0)) return false;
+    return savedArea === reqArea;
+  });
+  if (matched) Object.assign(v1Input, pluggingReplayOverrides(storedEstimateData));
+}
+
 const PALM_ERA_REPLAY_KEYS = [
   'palmAnnualRounding',
   'palmPricingV2Replay',
@@ -1075,6 +1116,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
+  applyUnchangedPluggingRevisionKnobs(v1Input, services, storedEstimateData);
   applySavedPalmRevisionSignals(v1Input, services, storedEstimateData);
   applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData);
   return v1Input;
@@ -1090,6 +1132,7 @@ module.exports = {
   foamKnobSignalForReplay,
   foamRecurringKnobSignalForReplay,
   termiticideReplayOverrides,
+  pluggingReplayOverrides,
   applyUnchangedRevisionPricingKnobs,
   PRE_STAMP_TERMITE_STATION_COST,
   treeShrubKnobSignalForReplay,

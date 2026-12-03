@@ -653,6 +653,13 @@
 .tech-handoff-strip-meta {
   font-weight: 600;
 }
+.tech-hotspot-strip {
+  border-left-color: var(--tech-accent);
+}
+.tech-customer-request-strip {
+  background: var(--tech-card);
+  border-color: var(--tech-border-strong);
+}
 .tech-visit-staged-body {
   flex: 1 1 0%;
   min-height: 0;

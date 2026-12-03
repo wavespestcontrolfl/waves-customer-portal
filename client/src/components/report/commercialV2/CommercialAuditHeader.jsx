@@ -186,6 +186,13 @@ async function copyTextSafe(text) {
   await navigator.clipboard.writeText(text);
 }
 
+function resolveAuditStatusBadge(capaSummary, fallbackLabel) {
+  const { open = 0, managerMarkedFixed = 0, total = 0 } = capaSummary || {};
+  if (Number(open) > 0) return { cls: 'cp-status-pill cp-status-pill--attention', label: 'Follow-Up Items Noted' };
+  if (Number(managerMarkedFixed) > 0) return { cls: 'cp-status-pill cp-status-pill--pending', label: 'Pending Waves Verification' };
+  return { cls: 'cp-status-pill cp-status-pill--ready', label: Number(total) > 0 ? 'Audit Ready' : (fallbackLabel || 'Audit Ready') };
+}
+
 export default function CommercialAuditHeader({
   auditHeader,
   capaSummary = {},
@@ -202,10 +209,8 @@ export default function CommercialAuditHeader({
 
   if (!auditHeader) return null;
 
-  const { open = 0, cleared = 0, total = 0, scorePct = 100, statusLabel: capaStatusLabel } = capaSummary;
-  const statusClass = Number(open) > 0
-    ? 'cp-status-pill cp-status-pill--attention'
-    : 'cp-status-pill cp-status-pill--ready';
+  const { cleared = 0, total = 0, scorePct = 100, statusLabel: capaStatusLabel } = capaSummary;
+  const { cls: statusClass, label: headerStatusLabel } = resolveAuditStatusBadge(capaSummary, auditHeader.statusLabel);
 
   const handleCopyInspectorLink = async () => {
     if (!token || !canCreateInspectorLink || linkStatus === 'creating') return;
@@ -249,7 +254,7 @@ export default function CommercialAuditHeader({
         </div>
         <span className={statusClass}>
           <ShieldCheck size={16} strokeWidth={2.2} aria-hidden="true" />
-          <span>{auditHeader.statusLabel || 'Audit Ready'}</span>
+          <span>{headerStatusLabel}</span>
         </span>
       </div>
 

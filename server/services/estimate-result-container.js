@@ -168,6 +168,24 @@ function storedRodentExclusionRows(estimateData, options = {}) {
   return exclusionRowsIn(storedEstimateContainer(data, options) || data);
 }
 
+const isPluggingRow = (row) => isRecord(row)
+  && (row.service === 'plugging' || (!row.service && (row.name === 'Lawn Plugging Service' || row.label === 'Lawn Plugging Service')));
+function pluggingRowsIn(container) {
+  const nested = container.results && container.results.oneTime;
+  return [
+    container.oneTime && container.oneTime.items, container.oneTime && container.oneTime.specItems,
+    nested && nested.items, nested && nested.specItems,
+    container.specItems, container.quoteRequiredItems, container.lineItems,
+  ].filter(Array.isArray).flat().filter(isPluggingRow);
+}
+function storedPluggingRows(estimateData, options = {}) {
+  const data = parseStoredData(estimateData);
+  if (!data) return [];
+  const containers = [data.result, data.engineResult].filter(isRecord);
+  if (containers.length && !containers.some((container) => pluggingRowsIn(container).length)) return [];
+  return pluggingRowsIn(storedEstimateContainer(data, options) || data);
+}
+
 // The commercial engine ids and their residential label-mapped twins are the SAME charge in two
 // spellings: canonicalized for the duplicate key only (each line keeps its own serviceKey).
 const DEDUPE_FAMILY = {
@@ -281,5 +299,5 @@ function resolveEstimateLines(data, { pricingAuthority = null, collectors, setup
 const proposalIsAuthoritative = (data) => data?.proposal?.enabled === true;
 
 module.exports = {
-  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedStandaloneFireAntRows, storedPreSlabTermiticideRows, storedTrenchingRows, storedBoraCareRows, storedFoamDrillRows, storedFoamRecurringRows, storedMistingRows, storedRodentExclusionRows, exclusionRowsIn,
+  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedStandaloneFireAntRows, storedPreSlabTermiticideRows, storedTrenchingRows, storedBoraCareRows, storedFoamDrillRows, storedFoamRecurringRows, storedMistingRows, storedRodentExclusionRows, storedPluggingRows, exclusionRowsIn,
 };

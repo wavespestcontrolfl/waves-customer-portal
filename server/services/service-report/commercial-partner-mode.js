@@ -7,8 +7,8 @@
  * keeping ServiceReportDocument (simple emailed PDF) and legal WDO / Pre-Slab
  * documents (`/report/project/:token`) 100% untouched.
  *
- * CAPA mode in Phase 3 is read-only (`capa read only`, Owner Queue row 60
- * provisional ruling): zero customer/inspector CAPA mutation routes exist.
+ * CAPA mode supports authenticated manager sign-off (`capa interactive`, owner
+ * ruling 2026-12-02); anonymous viewers and inspector links stay read-only.
  */
 
 const crypto = require('crypto');
@@ -20,6 +20,12 @@ const INSPECTOR_TOKEN_RE = /^[a-f0-9]{64}$/i;
 const MAX_ACTIVE_INSPECTOR_LINKS_PER_RECORD = 5;
 const FDACS_COMMERCIAL_LICENSE = 'JB351547';
 const DEFAULT_BUSINESS_SAFE_FALLBACK = 'Follow label directions and keep staff and guests clear of treated areas until dry.';
+const MAX_CAPA_TITLE_LENGTH = 200;
+const MAX_MANAGER_NAME_LENGTH = 120;
+const MAX_MANAGER_ROLE_LENGTH = 80;
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
+const CAPA_STATUS_LABELS = { open: 'Open — Waves Verifies Next Visit', manager_marked_fixed: 'Marked Fixed — Pending Waves Verification', verified_cleared: 'Verified Clear' };
+const ROLE_LABELS = { property_manager: 'Property Manager', facility_manager: 'Facility Manager', general_manager: 'General Manager', manager: 'Manager', owner: 'Owner', landlord: 'Owner / Landlord', service_contact: 'Facility Contact' };
 
 const STATION_PRIORITY = {
   activity: 0,
@@ -156,13 +162,54 @@ function classifyCapaCategory(text) {
   return 'conducive';
 }
 
+function normalizeCapaTitleKey(title) { return String(title || '').replace(/\s+/g, ' ').trim().slice(0, MAX_CAPA_TITLE_LENGTH).toLowerCase(); }
+function derivedCapaId(title) { return `derived:${crypto.createHash('sha256').update(normalizeCapaTitleKey(title)).digest('hex').slice(0, 16)}`; }
+function cleanManagerText(raw) { return typeof raw === 'string' ? raw.replace(CONTROL_CHARS_RE, ' ').replace(/\s+/g, ' ').trim() : ''; }
+function isUnsafeManagerText(text) { return customerCopyViolations(text).length > 0 || !validateCustomerCopy(text); }
+function sanitizeManagerText(raw, maxLen) { const c = cleanManagerText(raw).slice(0, maxLen).trim(); return c && !isUnsafeManagerText(c) ? c : null; }
+
+function validateManagerField(raw, maxLen, label) {
+  const val = cleanManagerText(raw);
+  if (!val || val.length > maxLen) return { error: `${label} is required (1–${maxLen} characters).` };
+  return isUnsafeManagerText(val) ? { error: `${label} contains disallowed text or codes.` } : { val };
+}
+function validateCapaMutationInput(body) {
+  const src = body && typeof body === 'object' ? body : {};
+  const itemId = typeof src.itemId === 'string' ? src.itemId.replace(CONTROL_CHARS_RE, '').trim() : '';
+  const action = typeof src.action === 'string' ? src.action.trim() : '';
+  if (!itemId || itemId.length > 120) return { ok: false, error: 'Valid itemId is required.' };
+  if (action === 'undo') {
+    const expectedMarkedAt = typeof src.expectedMarkedAt === 'string' ? src.expectedMarkedAt.trim() : '';
+    if (expectedMarkedAt && Number.isNaN(Date.parse(expectedMarkedAt))) return { ok: false, error: 'Valid expectedMarkedAt timestamp is required.' };
+    return { ok: true, itemId, action, managerName: null, managerRole: null, expectedMarkedAt: expectedMarkedAt || null };
+  }
+  if (action !== 'mark_fixed') return { ok: false, error: "Action must be 'mark_fixed' or 'undo'." };
+  const name = validateManagerField(src.managerName, MAX_MANAGER_NAME_LENGTH, 'Manager name');
+  if (name.error) return { ok: false, error: name.error };
+  const role = validateManagerField(src.managerRole, MAX_MANAGER_ROLE_LENGTH, 'Manager role');
+  if (role.error) return { ok: false, error: role.error };
+  return { ok: true, itemId, action, managerName: name.val, managerRole: role.val, expectedMarkedAt: null };
+}
+
+function buildCapaViewerDefaults(customer) {
+  if (!customer) return null;
+  const roleKey = String(customer.contact_role || '').trim().toLowerCase();
+  const managerRole = ROLE_LABELS[roleKey]
+    || sanitizeManagerText(roleKey.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), MAX_MANAGER_ROLE_LENGTH)
+    || 'Facility Manager';
+  return { managerName: sanitizeManagerText(`${customer.first_name || ''} ${customer.last_name || ''}`, MAX_MANAGER_NAME_LENGTH) || '', managerRole };
+}
+
 function normalizePersistedCapaRow(row) {
   if (!row || !row.title) return null;
-  const title = sanitizeBusinessCopy(row.title, { fallback: '' });
+  const title = sanitizeBusinessCopy(row.title, { fallback: '' }).slice(0, MAX_CAPA_TITLE_LENGTH).trim();
   const rawDetail = row.detail ? sanitizeBusinessCopy(row.detail, { fallback: '' }) : '';
   const detail = rawDetail || null;
   if (!title) return null;
-  const status = row.status === 'verified_cleared' ? 'verified_cleared' : 'open';
+  const status = row.status === 'verified_cleared'
+    ? 'verified_cleared'
+    : (row.status === 'manager_marked_fixed' ? 'manager_marked_fixed' : 'open');
+  const showManager = status === 'manager_marked_fixed' || status === 'verified_cleared';
   return {
     id: String(row.id),
     category: ['sanitation', 'structural', 'conducive'].includes(row.category)
@@ -171,8 +218,11 @@ function normalizePersistedCapaRow(row) {
     title,
     detail,
     status,
-    statusLabel: status === 'verified_cleared' ? 'Verified Clear' : 'Open — Waves Verifies Next Visit',
+    statusLabel: CAPA_STATUS_LABELS[status],
     readOnly: true,
+    managerName: showManager ? sanitizeManagerText(row.manager_name, MAX_MANAGER_NAME_LENGTH) : null,
+    managerRole: showManager ? sanitizeManagerText(row.manager_role, MAX_MANAGER_ROLE_LENGTH) : null,
+    managerMarkedAt: showManager ? (row.manager_marked_at || null) : null,
     verifiedAt: row.verified_at || null,
   };
 }
@@ -263,27 +313,32 @@ function collectFindingCapaItems(findings, pushItem) {
   }
 }
 
-function deriveCapaFromVisit({ data = {} } = {}) {
+function deriveCapaFromVisit({ data = {}, limit = 12 } = {}) {
   const items = [];
-  const seen = new Set();
+  const byKey = new Map();
 
-  const pushItem = ({ key, title, detail = null, status = 'open', category = null }) => {
-    const cleanTitle = sanitizeBusinessCopy(title, { fallback: '' });
+  const pushItem = ({ title, detail = null, status = 'open', category = null }) => {
+    const cleanTitle = sanitizeBusinessCopy(title, { fallback: '' }).slice(0, MAX_CAPA_TITLE_LENGTH).trim();
     if (!cleanTitle) return;
-    const normKey = cleanTitle.toLowerCase();
-    if (seen.has(normKey)) return;
-    seen.add(normKey);
+    const normKey = normalizeCapaTitleKey(cleanTitle);
+    if (byKey.has(normKey)) {
+      if (status === 'verified_cleared') Object.assign(byKey.get(normKey), { status, statusLabel: CAPA_STATUS_LABELS.verified_cleared });
+      return;
+    }
     const cleanDetail = detail ? sanitizeBusinessCopy(detail, { fallback: '' }) || null : null;
-    items.push({
-      id: key,
+    const entry = {
+      id: derivedCapaId(cleanTitle),
       category: category || classifyCapaCategory(`${cleanTitle} ${cleanDetail || ''}`),
       title: cleanTitle,
       detail: cleanDetail,
       status,
-      statusLabel: status === 'verified_cleared' ? 'Verified Clear' : 'Open — Waves Verifies Next Visit',
+      statusLabel: CAPA_STATUS_LABELS[status] || CAPA_STATUS_LABELS.open,
       readOnly: true,
+      managerName: null, managerRole: null, managerMarkedAt: null,
       verifiedAt: null,
-    });
+    };
+    byKey.set(normKey, entry);
+    items.push(entry);
   };
 
   collectTypedCapaItems(data?.typedReport?.findings, pushItem);
@@ -294,32 +349,59 @@ function deriveCapaFromVisit({ data = {} } = {}) {
   }
   collectRecommendationCapaItems(data?.recommendations, pushItem);
   collectFindingCapaItems(data?.findings, pushItem);
-  return items.slice(0, 12);
+  return Number.isFinite(limit) ? items.slice(0, limit) : items;
+}
+const clearedCapaTitleKeys = (data = {}) => new Set(deriveCapaFromVisit({ data, limit: Infinity }).filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
+
+function capaSummaryStatusLabel({ total, open, managerMarkedFixed }) {
+  if (total === 0) return 'No open structural or sanitation items logged';
+  if (open === 0 && managerMarkedFixed === 0) return 'All logged items verified clear';
+  if (open === 0) return `${managerMarkedFixed} item${managerMarkedFixed === 1 ? '' : 's'} marked fixed — pending Waves verification`;
+  if (managerMarkedFixed > 0) return `${open} open item${open === 1 ? '' : 's'} (${managerMarkedFixed} marked fixed, pending Waves verification)`;
+  return `${open} open item${open === 1 ? '' : 's'} for facility follow-up`;
 }
 
-/**
- * Build read-only CAPA summary + items list.
- */
-function buildCommercialCapaItems({ persistedRows = [], data = {} } = {}) {
-  const fromDb = (Array.isArray(persistedRows) ? persistedRows : [])
-    .map(normalizePersistedCapaRow)
-    .filter(Boolean);
-  const items = fromDb.length ? fromDb : deriveCapaFromVisit({ data });
-  const total = items.length;
-  const cleared = items.filter((item) => item.status === 'verified_cleared').length;
-  const open = total - cleared;
-  const scorePct = total > 0 ? Math.round((cleared / total) * 100) : 100;
+function applyCapaViewerPermissions(capa, { canManage = false, viewerDefaults = null } = {}) {
+  if (!capa) return capa;
+  const allow = Boolean(canManage);
+  const items = (Array.isArray(capa.items) ? capa.items : []).map((i) => ({ ...i, readOnly: allow ? i.status === 'verified_cleared' : true }));
+  return { ...capa, readOnly: !allow, canManage: allow, ...(allow && viewerDefaults ? { viewerDefaults } : {}), items };
+}
 
+function selectVisibleMissingDerived(existingCount, existingTitleKeys, derivedItems) {
+  const cap = Math.max(12, existingCount);
+  const seen = new Set(existingTitleKeys);
+  const added = [];
+  for (const item of Array.isArray(derivedItems) ? derivedItems : []) {
+    if (existingCount + added.length >= cap) break;
+    const key = normalizeCapaTitleKey(item.title);
+    if (!seen.has(key)) { seen.add(key); added.push(item); }
+  }
+  return added;
+}
+
+/** Build CAPA summary + items, merging persisted rows with unpersisted derived items by normalized title (technician clear wins over stale persisted status). */
+function buildCommercialCapaItems({ persistedRows = [], data = {} } = {}) {
+  const allDerived = deriveCapaFromVisit({ data, limit: Infinity });
+  const derived = allDerived.slice(0, 12);
+  const clearedDerived = new Set(allDerived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title)));
+  const fromDb = (Array.isArray(persistedRows) ? persistedRows : []).map(normalizePersistedCapaRow).filter(Boolean).map((row) => (
+    row.status !== 'verified_cleared' && clearedDerived.has(normalizeCapaTitleKey(row.title))
+      ? { ...row, status: 'verified_cleared', statusLabel: CAPA_STATUS_LABELS.verified_cleared, readOnly: true, managerName: null, managerRole: null, managerMarkedAt: null }
+      : row
+  ));
+  const items = [...fromDb, ...selectVisibleMissingDerived(fromDb.length, fromDb.map((i) => normalizeCapaTitleKey(i.title)), derived)];
+  const total = items.length;
+  const cleared = items.filter((i) => i.status === 'verified_cleared').length;
+  const managerMarkedFixed = items.filter((i) => i.status === 'manager_marked_fixed').length;
+  const open = items.filter((i) => i.status === 'open').length;
   return {
     readOnly: true,
+    canManage: false,
     summary: {
-      total,
-      cleared,
-      open,
-      scorePct,
-      statusLabel: total === 0
-        ? 'No open structural or sanitation items logged'
-        : (open === 0 ? 'All logged items verified clear' : `${open} open item${open === 1 ? '' : 's'} for facility follow-up`),
+      total, cleared, managerMarkedFixed, open,
+      scorePct: total > 0 ? Math.round((cleared / total) * 100) : 100,
+      statusLabel: capaSummaryStatusLabel({ total, open, managerMarkedFixed }),
     },
     items,
   };
@@ -429,8 +511,11 @@ function buildFacilityStationOverview(stationMap) {
   };
 }
 
-function buildAuditHeader({ data, service, customer, property, openCount }) {
+function buildAuditHeader({ data, service, customer, property, openCount, managerMarkedFixedCount = 0 }) {
   const businessName = firstNonEmpty(customer?.company_name, property?.label, data.customerName) || 'Commercial Partner';
+  const statusLabel = openCount > 0
+    ? 'Follow-Up Items Noted'
+    : (managerMarkedFixedCount > 0 ? 'Pending Waves Verification' : 'Audit Ready');
   return {
     businessName,
     facilityAddress: data.serviceAddress || null,
@@ -439,7 +524,7 @@ function buildAuditHeader({ data, service, customer, property, openCount }) {
     fdacsLicense: FDACS_COMMERCIAL_LICENSE,
     applicatorName: data.technicianName || null,
     applicatorFdacsId: data.applicatorFdacsId || null,
-    statusLabel: openCount > 0 ? 'Follow-Up Items Noted' : 'Audit Ready',
+    statusLabel,
   };
 }
 
@@ -464,14 +549,15 @@ function buildCommercialPartnerPayload({
 
   return {
     enabled: true,
-    mode: 'read_only_capa',
-    interactiveCapable: false,
+    mode: preview ? 'read_only_capa' : 'interactive_capa',
+    interactiveCapable: !preview,
     auditHeader: buildAuditHeader({
       data,
       service,
       customer,
       property,
       openCount: capa.summary.open,
+      managerMarkedFixedCount: capa.summary.managerMarkedFixed,
     }),
     businessAdvisory: sanitizeBusinessCopy(rawAdvisory),
     epaSdsPacket: buildEpaSdsPacket({ applications: data.applications, catalogById }),
@@ -481,6 +567,68 @@ function buildCommercialPartnerPayload({
       canCreateLink: !preview && Boolean(service?.id),
     },
   };
+}
+
+async function resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems, clearedTitleKeys = null }) {
+  const derived = Array.isArray(derivedItems) ? derivedItems : [];
+  const clearedKeys = new Set([...(clearedTitleKeys || []), ...derived.filter((d) => d.status === 'verified_cleared').map((d) => normalizeCapaTitleKey(d.title))]);
+  const reconcile = (row) => (row && row.status !== 'verified_cleared' && clearedKeys.has(normalizeCapaTitleKey(row.title)) ? { ...row, status: 'verified_cleared' } : row);
+  let rows = await trx('commercial_capa_items').where({ service_record_id: service.id }).orderBy('created_at', 'asc');
+  const direct = rows.find((r) => String(r.id) === itemId);
+  if (direct) return { target: reconcile(direct), rows };
+  const derivedMatch = derived.find((d) => d.id === itemId);
+  if (!derivedMatch) return { target: null, rows };
+  const targetKey = normalizeCapaTitleKey(derivedMatch.title);
+  const existingByTitle = rows.find((r) => normalizeCapaTitleKey(r.title) === targetKey);
+  if (existingByTitle) return { target: reconcile(existingByTitle), rows };
+  const visibleRows = rows.map(normalizePersistedCapaRow).filter(Boolean);
+  const visibleMissing = selectVisibleMissingDerived(visibleRows.length, visibleRows.map((r) => normalizeCapaTitleKey(r.title)), derived);
+  if (!visibleMissing.some((d) => normalizeCapaTitleKey(d.title) === targetKey)) return { target: null, rows };
+  if (derivedMatch.status === 'verified_cleared') return { target: { ...derivedMatch, status: 'verified_cleared' }, rows };
+  if (action === 'undo') return { target: { ...derivedMatch, status: 'open' }, rows };
+  await trx('commercial_capa_items').insert({
+    service_record_id: service.id, customer_id: service.customer_id || null, category: derivedMatch.category,
+    title: String(derivedMatch.title || '').slice(0, MAX_CAPA_TITLE_LENGTH), detail: derivedMatch.detail || null,
+    status: 'open', source: 'derived',
+  });
+  rows = await trx('commercial_capa_items').where({ service_record_id: service.id }).orderBy('created_at', 'asc');
+  return { target: rows.find((r) => normalizeCapaTitleKey(r.title) === targetKey) || null, rows };
+}
+
+function undoTimestampMatches(target, expectedMarkedAt) {
+  if (!target.manager_marked_at) return true;
+  const exp = expectedMarkedAt ? Date.parse(expectedMarkedAt) : Number.NaN;
+  const act = new Date(target.manager_marked_at).getTime();
+  return !Number.isNaN(exp) && !Number.isNaN(act) && exp === act;
+}
+async function applyCapaStatusMutation(trx, { serviceId, target, currentRows, action, managerName, managerRole, expectedMarkedAt }) {
+  if (!target || !normalizePersistedCapaRow(target)) return { status: 404, error: 'CAPA item not found' };
+  if (target.status === 'verified_cleared') return { status: 409, error: 'This item has already been verified clear by Waves and cannot be modified.' };
+  if (action === 'undo' && target.status === 'open') return { status: 200, rows: currentRows };
+  if (action === 'undo' && !undoTimestampMatches(target, expectedMarkedAt)) return { status: 409, error: 'This sign-off was updated by another manager. Refresh to view the latest sign-off.' };
+  if (action === 'mark_fixed' && target.status === 'manager_marked_fixed') {
+    const same = normalizeCapaTitleKey(target.manager_name) === normalizeCapaTitleKey(managerName) && normalizeCapaTitleKey(target.manager_role) === normalizeCapaTitleKey(managerRole);
+    return same ? { status: 200, rows: currentRows } : { status: 409, error: 'This item was already marked fixed. Refresh to view the current sign-off.' };
+  }
+  const now = new Date();
+  const patch = action === 'mark_fixed'
+    ? { status: 'manager_marked_fixed', manager_name: managerName, manager_role: managerRole, manager_marked_at: now, updated_at: now }
+    : { status: 'open', manager_name: null, manager_role: null, manager_marked_at: null, updated_at: now };
+  const where = action === 'mark_fixed' ? { id: target.id, service_record_id: serviceId, status: 'open' } : { id: target.id, service_record_id: serviceId, status: 'manager_marked_fixed', ...(target.manager_marked_at ? { manager_marked_at: target.manager_marked_at } : {}) };
+  if (!(await trx('commercial_capa_items').where(where).update(patch))) return { status: 409, error: 'This item status changed. Refresh to view the latest status.' };
+  return { status: 200, rows: await trx('commercial_capa_items').where({ service_record_id: serviceId }).orderBy('created_at', 'asc') };
+}
+async function mutateCommercialCapaItem(knex, { service, itemId, action, managerName = null, managerRole = null, expectedMarkedAt = null, viewerCustomerId = null, derivedItems = [], clearedTitleKeys = null, verifyLocked = null }) {
+  return knex.transaction(async (trx) => {
+    for (const cid of [...new Set([viewerCustomerId, service.customer_id].filter(Boolean))].sort()) await trx('customers').where({ id: cid }).forShare().first('id');
+    if (service.scheduled_service_id) await trx('scheduled_services').where({ id: service.scheduled_service_id }).forShare().first('id');
+    const locked = await trx('service_records').where({ id: service.id }).forUpdate().first('id', 'customer_id', 'scheduled_service_id', 'service_type', 'report_template_version', 'structured_notes', 'service_data', 'technician_notes', 'updated_at');
+    if (!locked || locked.report_template_version !== 'service_report_v1' || String(locked.customer_id) !== String(service.customer_id)) return { status: 404, error: 'Report not found' };
+    const lockVerdict = typeof verifyLocked === 'function' ? await verifyLocked(trx, locked) : { ok: true };
+    if (lockVerdict && lockVerdict.ok === false) return { status: lockVerdict.status || 404, error: lockVerdict.error || 'Report not found' };
+    const { target, rows: currentRows } = await resolveOrMaterializeCapaTarget(trx, { service, itemId, action, derivedItems, clearedTitleKeys });
+    return applyCapaStatusMutation(trx, { serviceId: service.id, target, currentRows, action, managerName, managerRole, expectedMarkedAt });
+  });
 }
 
 function hashInspectorToken(rawToken) {
@@ -571,10 +719,10 @@ function buildInspectorReadOnlyPayload({ data = {}, commercialPartner = null } =
     auditHeader: commercialPartner.auditHeader,
     businessAdvisory: commercialPartner.businessAdvisory,
     epaSdsPacket: commercialPartner.epaSdsPacket,
-    capa: {
-      ...commercialPartner.capa,
-      readOnly: true,
-    },
+    capa: applyCapaViewerPermissions(
+      { summary: commercialPartner.capa?.summary || { total: 0, cleared: 0, managerMarkedFixed: 0, open: 0, scorePct: 100 }, items: commercialPartner.capa?.items || [] },
+      { canManage: false },
+    ),
     facilityStations: commercialPartner.facilityStations,
     stationMap: sanitizeInspectorStationMap(data.stationMap),
     visitSummary: data.summary
@@ -593,7 +741,13 @@ module.exports = {
   sanitizeBusinessCopy,
   safeHttpsUrl,
   buildEpaSdsPacket,
+  deriveCapaFromVisit,
+  clearedCapaTitleKeys,
   buildCommercialCapaItems,
+  applyCapaViewerPermissions,
+  validateCapaMutationInput,
+  buildCapaViewerDefaults,
+  mutateCommercialCapaItem,
   buildFacilityStationOverview,
   buildCommercialPartnerPayload,
   hashInspectorToken,

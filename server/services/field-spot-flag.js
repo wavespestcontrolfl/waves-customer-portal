@@ -11,6 +11,8 @@ const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 const { savepointScope } = require('../utils/savepoint-read');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
+const { breaksAlertRules, cutAtWord } = require('./admin-alert-compose');
+const { prepareSpotFlagDraftQuote } = require('./field-spot-flag-quote');
 
 const SPOT_FLAG_NOTE_MAX = 300;
 const DEDUPE_LOOKBACK_DAYS = 14;
@@ -107,7 +109,7 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
     }),
   });
 
-  const customerName = [firstName, lastName].filter(Boolean).join(' ') || 'Customer';
+  const customerName = [firstName, lastName].filter(Boolean).join(' ');
   return {
     status: 'created',
     leadId,
@@ -116,6 +118,7 @@ async function writeSpotFlagLead(k, { completed, clean, actor }) {
     phone: customer.phone || null,
     area: customer.city || null,
     zip: customer.zip || null,
+    serviceKey: clean.serviceKey,
     service: clean.label,
     note: clean.note,
   };
@@ -175,6 +178,7 @@ async function findSpotFlagForService(conn, serviceId) {
       phone: row.phone || null,
       area: row.city || null,
       zip: row.zip || null,
+      serviceKey: meta.serviceKey || null,
       service: row.service || 'Field Yard Observation',
       note,
     };
@@ -200,11 +204,27 @@ async function recordFieldSpotFlag(trx, { completed, spotFlag, actor = {} }) {
   }
 }
 
-module.exports = {
-  SPOT_FLAG_OPTIONS,
-  SPOT_FLAG_NOTE_MAX,
-  DEDUPE_LOOKBACK_DAYS,
-  cleanSpotFlag,
-  recordFieldSpotFlag,
-  findSpotFlagForService,
-};
+function sanitizeAlertNote(raw) {
+  const s = String(raw || '').replace(/[[\]!]/g, '').replace(/\b\d{4}-\d{2}-\d{2}\b/g, '').replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, ' ').replace(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g, ' ').replace(/\s+/g, ' ').trim();
+  return s && !breaksAlertRules(s) ? cutAtWord(s, 90) : '';
+}
+const hasSpotFlagDraft = (d) => Boolean(d?.draftCreated === true || d?.linkedBySpotFlag === true);
+const buildTechSpotFlagResponse = (spotFlag, draftOutcome = null) => (spotFlag?.status === 'created' && spotFlag.leadId ? { status: spotFlag.status, leadId: spotFlag.leadId, draftCreated: hasSpotFlagDraft(draftOutcome) } : null);
+function buildSpotFlagAlertPayload(spotFlag, draftOutcome = null) {
+  const draftReady = hasSpotFlagDraft(draftOutcome) && Boolean(draftOutcome?.estimateId);
+  const cleanNote = sanitizeAlertNote(spotFlag.note);
+  return {
+    leadId: spotFlag.leadId, customerId: spotFlag.customerId, name: spotFlag.customerName, source: 'Tech Spot & Flag', area: spotFlag.area, zip: spotFlag.zip, service: spotFlag.service, phone: spotFlag.phone,
+    note: draftReady ? (cleanNote ? `Draft quote ready for office review — ${cleanNote}` : 'Draft quote ready for office review') : (spotFlag.note || undefined),
+    title: draftReady ? 'Field spot & flag — draft ready' : 'Field spot & flag',
+    ...(draftReady ? { estimateId: draftOutcome.estimateId, link: `/admin/estimates?estimateId=${encodeURIComponent(draftOutcome.estimateId)}` } : {}),
+  };
+}
+async function notifyAndPrepareSpotFlag(knex, spotFlag, { svc = {}, actor = {}, deps = {} } = {}) {
+  const completed = { id: svc.id, customerId: svc.customer_id, propertyId: svc.property_id || null, sourceEstimateId: svc.source_estimate_id || null, serviceAddress: { line1: svc.service_address_line1, line2: svc.service_address_line2, city: svc.service_address_city, zip: svc.service_address_zip } };
+  let draftOutcome = { draftQuoteStatus: 'error', draftCreated: false };
+  try { draftOutcome = await (deps.prepareSpotFlagDraftQuote || prepareSpotFlagDraftQuote)(knex, spotFlag, { completed, actor, deps }); } catch (err) { logger.warn(`[dispatch] spot-flag draft failed for lead ${spotFlag.leadId}: ${err?.code || 'Error'}`); }
+  try { await (deps.triggerNotification || require('./notification-triggers').triggerNotification)('new_lead', buildSpotFlagAlertPayload(spotFlag, draftOutcome), { dedupeKey: `field_spot_flag:${spotFlag.leadId}` }); } catch (e) { logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlag.leadId}: ${e.message}`); }
+  return buildTechSpotFlagResponse(spotFlag, draftOutcome);
+}
+module.exports = { SPOT_FLAG_OPTIONS, SPOT_FLAG_NOTE_MAX, DEDUPE_LOOKBACK_DAYS, cleanSpotFlag, recordFieldSpotFlag, findSpotFlagForService, prepareSpotFlagDraftQuote, buildTechSpotFlagResponse, buildSpotFlagAlertPayload, notifyAndPrepareSpotFlag };

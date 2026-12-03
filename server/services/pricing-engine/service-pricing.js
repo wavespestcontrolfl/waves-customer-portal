@@ -8914,9 +8914,10 @@ function buildStandaloneFireAntLine(area, options, catalogServiceKey, addonCfg) 
   if (Number.isFinite(legacyPriceReplay) && legacyPriceReplay > 0 && area <= 20000) {
     return replayLegacyStandaloneFireAntRow(area, legacyPriceReplay, addonCfg, catalogServiceKey, options.history);
   }
+  const visitContext = options.visitContext === 'sameTripAddOn' ? 'sameTripAddOn' : 'standalone';
   const line = priceAreaAddOn('fire_ant_yard', {
     areaSqFt: area,
-    visitContext: 'standalone',
+    visitContext,
     history: options.history,
     pricingKnobs: options.pricingKnobs,
     [BYPASS_AREA_ADDON_GATE]: true,
@@ -10857,8 +10858,19 @@ function normalizeAreaAddOnInput(addOnKey, options = {}) {
 // `carriesDrive: false` prices an own-visit add-on that rides the drive of
 // another add-on on the same visit (the visit is chosen once for the whole
 // group, see priceAreaAddOnList).
+function isTurfPricingV2UnblockedAddOn(addOnKey, pricingKnobs = null) {
+  if (addOnKey !== 'fire_ant_yard' && addOnKey !== 'web_sweep') return false;
+  if (pricingKnobs && typeof pricingKnobs === 'object' && pricingKnobs.items && pricingKnobs.items[addOnKey]) {
+    return true;
+  }
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  return Boolean(turfPricingV2Live && turfPricingV2Live());
+}
+
 function priceAreaAddOn(addOnKey, options = {}) {
-  if (!options || !options[BYPASS_AREA_ADDON_GATE]) assertAreaAddOnsEnabled();
+  if ((!options || !options[BYPASS_AREA_ADDON_GATE]) && !isTurfPricingV2UnblockedAddOn(addOnKey, options?.pricingKnobs)) {
+    assertAreaAddOnsEnabled();
+  }
   const {
     cfg, visitContext, areaSqFt, tierSqFt, grassTrack,
   } = normalizeAreaAddOnInput(addOnKey, options);
@@ -11011,7 +11023,9 @@ function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuot
   if (!Array.isArray(entries)) {
     throw buildPricingError('services.areaAddOns must be an array of { key, areaSqFt }', { field: 'areaAddOns' });
   }
-  if (entries.length > 0) assertAreaAddOnsEnabled();
+  if (entries.length > 0 && !entries.every((e) => e && isTurfPricingV2UnblockedAddOn(e.key, pricingKnobs))) {
+    assertAreaAddOnsEnabled();
+  }
   const seenKeys = new Set();
   const requests = entries.map((entry, index) => {
     if (!isPlainAreaAddOnObject(entry)) {
@@ -11102,12 +11116,80 @@ function assertAreaAddOnHostVisit({ visit, requests }, lineItems) {
 // ============================================================
 // Urgency handling matches v2 applyOT (urgency multiplier only — rc discount
 // is applied downstream by the discount engine for one-time services).
+const PLUGGING_OVER_4_TRAYS_REASON = 'plugging_over_4_trays_suggest_sod';
+
+function isPluggingV2Active(options = {}) {
+  if (typeof options.pluggingV2 === 'boolean') return options.pluggingV2;
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  return Boolean(turfPricingV2Live && turfPricingV2Live());
+}
+
+function resolvePluggingV2Knobs(cfg, stored) {
+  const v2 = cfg.v2 || {};
+  const k = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  const pos = (val, fallback) => (Number.isFinite(Number(val)) && Number(val) > 0 ? Number(val) : fallback);
+  const nonNeg = (val, fallback) => (Number.isFinite(Number(val)) && Number(val) >= 0 ? Number(val) : fallback);
+  const margin = Number(k.marginDivisor);
+  const plugsPerTray = pos(k.plugsPerTray, v2.plugsPerTray || cfg.plugsPerTray || 64);
+  const liveTrayCost = roundMoney(plugsPerTray * cfg.costPerPlug);
+  return {
+    version: 2,
+    plugsPerTray,
+    trayCost: pos(k.trayCost, liveTrayCost || v2.trayCost),
+    laborPerPlugs: pos(k.laborPerPlugs, cfg.v2LaborPerPlugs || v2.laborPerPlugs || 80),
+    setupMin: nonNeg(k.setupMin, v2.setupMin ?? 15),
+    driveMinutes: nonNeg(k.driveMinutes, GLOBAL.DRIVE_TIME),
+    laborRate: pos(k.laborRate, GLOBAL.LABOR_RATE),
+    marginDivisor: Number.isFinite(margin) && margin > 0 && margin < 1 ? margin : cfg.marginDivisor,
+    floor: nonNeg(k.floor, cfg.floor),
+    maxAutoQuoteTrays: pos(k.maxAutoQuoteTrays, v2.maxAutoQuoteTrays || 4),
+  };
+}
+
+function pricePluggingV2(lawnSqFt, spacing, options, cfg) {
+  assertEnum(spacing, [12], 'pluggingSpacing');
+  const { urgency = 'ROUTINE', afterHours = false } = options;
+  const knobs = resolvePluggingV2Knobs(cfg, options.pluggingPricingKnobs);
+  const totalPlugs = Math.ceil(lawnSqFt * 1.0);
+  const trays = Math.ceil(totalPlugs / knobs.plugsPerTray);
+  const maxSqFt = knobs.maxAutoQuoteTrays * knobs.plugsPerTray;
+  const label = '12" Spacing';
+  if (trays > knobs.maxAutoQuoteTrays) {
+    return {
+      service: 'plugging', name: 'Lawn Plugging Service', price: null,
+      quoteRequired: true, requiresCustomQuote: true, requiresManualReview: true,
+      customQuoteReason: PLUGGING_OVER_4_TRAYS_REASON, manualReviewReasons: [PLUGGING_OVER_4_TRAYS_REASON],
+      warnings: [PLUGGING_OVER_4_TRAYS_REASON],
+      detail: `${label} | ${lawnSqFt.toLocaleString()} sf | ${trays} trays — over ${knobs.maxAutoQuoteTrays} trays (${maxSqFt} sq ft); sod is usually more cost-effective (custom quote required)`,
+      lawnSqFt, spacing: 12, totalPlugs, trays, perSf: null, label,
+      sodWarning: true, pluggingV2: true, pricingKnobs: knobs,
+    };
+  }
+  const materialCost = roundMoney(trays * knobs.trayCost);
+  const installMin = (totalPlugs / knobs.laborPerPlugs) * 60;
+  const laborCost = ((installMin + knobs.setupMin + knobs.driveMinutes) / 60) * knobs.laborRate;
+  let price = Math.max(knobs.floor, Math.round((materialCost + laborCost) / knobs.marginDivisor));
+  price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
+  const perSf = Math.round((price / Math.max(1, lawnSqFt)) * 100) / 100;
+  const estimatedOnSiteMinutes = Math.round(installMin + knobs.setupMin);
+  return {
+    service: 'plugging', name: 'Lawn Plugging Service', price,
+    detail: `${label} | ${lawnSqFt.toLocaleString()} sf | ${trays} tray${trays === 1 ? '' : 's'} (${totalPlugs.toLocaleString()} plugs) | $${perSf}/sf`,
+    lawnSqFt, spacing: 12, totalPlugs, trays, perSf, label, materialCost, estimatedOnSiteMinutes,
+    ...(estimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
+    sodWarning: false, pluggingV2: true, pricingKnobs: knobs,
+  };
+}
+
 function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
   lawnSqFt = assertNonNegativeQuantity(lawnSqFt, 'pluggingArea');
   spacing = assertNonNegativeQuantity(spacing, 'pluggingSpacing');
+  const cfg = SPECIALTY.plugging;
+  if (isPluggingV2Active(options)) {
+    return pricePluggingV2(lawnSqFt, spacing, options, cfg);
+  }
   assertEnum(spacing, [6, 9, 12], 'pluggingSpacing');
   const { urgency = 'ROUTINE', afterHours = false } = options;
-  const cfg = SPECIALTY.plugging;
   const ppsf = cfg.spacingRates[`${spacing}inch`] || cfg.spacingRates['12inch'];
   const label = spacing === 6 ? '6" Premium' : spacing === 9 ? '9" Standard' : '12" Economy';
   const totalPlugs = Math.ceil(lawnSqFt * ppsf);
@@ -11139,10 +11221,11 @@ function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
 // pre-slab job with no slab sq ft, so every send, accept and public-quote gate
 // holds it until someone enters the area.
 const PLUGGING_AREA_REQUIRED_REASON = 'missing_plugging_area_sqft';
-function pluggingAreaRequiredLine(spacing = 12) {
+function pluggingAreaRequiredLine(spacing = 12, options = {}) {
   spacing = assertNonNegativeQuantity(spacing, 'pluggingSpacing');
-  assertEnum(spacing, [6, 9, 12], 'pluggingSpacing');
-  const label = spacing === 6 ? '6" Premium' : spacing === 9 ? '9" Standard' : '12" Economy';
+  const v2 = isPluggingV2Active(options);
+  assertEnum(spacing, v2 ? [12] : [6, 9, 12], 'pluggingSpacing');
+  const label = v2 ? '12" Spacing' : (spacing === 6 ? '6" Premium' : spacing === 9 ? '9" Standard' : '12" Economy');
   return {
     service: 'plugging',
     name: 'Lawn Plugging Service',
@@ -11154,7 +11237,8 @@ function pluggingAreaRequiredLine(spacing = 12) {
     warnings: [PLUGGING_AREA_REQUIRED_REASON],
     detail: `${label} | area to plug not entered`,
     lawnSqFt: null, spacing, totalPlugs: null, trays: null, perSf: null, label,
-    sodWarning: spacing === 6,
+    sodWarning: !v2 && spacing === 6,
+    ...(v2 ? { pluggingV2: true } : {}),
   };
 }
 

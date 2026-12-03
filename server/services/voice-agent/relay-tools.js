@@ -485,13 +485,35 @@ function practiceAvailabilityTool(tool) {
   };
 }
 
+function withTurfPricingV2PricingTool(tool) {
+  if (!tool || tool.name !== 'get_pricing') return tool;
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  if (!(turfPricingV2Live && turfPricingV2Live())) return tool;
+  const props = tool.input_schema?.properties || {};
+  const serviceProp = props.service || {};
+  return {
+    ...tool,
+    description: `${tool.description} Also prices Fire Ant Yard Treatment (fire_ant_yard, ask lawn_sqft) and Web Sweep (web_sweep, flat rate).`,
+    input_schema: {
+      ...tool.input_schema,
+      properties: {
+        ...props,
+        service: {
+          ...serviceProp,
+          enum: [...(serviceProp.enum || []), 'fire_ant_yard', 'web_sweep'],
+        },
+      },
+    },
+  };
+}
+
 function activeTools({ officeOpen = null, practiceLine = false } = {}) {
   if (practiceLine === true) {
     return [...TOOLS, ...CONTEXT_TOOLS].filter((tool) => PRACTICE_LINE_TOOLS.includes(tool.name))
       .map((tool) => {
         if (tool.name === 'capture_lead') return practiceCaptureTool(tool);
         if (tool.name === 'get_availability') return practiceAvailabilityTool(tool);
-        return tool;
+        return withTurfPricingV2PricingTool(tool);
       });
   }
   const { isContextEnabled } = require('./relay-context');
@@ -501,9 +523,10 @@ function activeTools({ officeOpen = null, practiceLine = false } = {}) {
   const transfer = isTransferAvailable(officeOpen) ? TRANSFER_TOOLS : [];
   if (!isContextEnabled()) return [...TOOLS, ...transfer];
   const { isBookingEnabled } = require('./relay-booking');
+  const contextTools = CONTEXT_TOOLS.map(withTurfPricingV2PricingTool);
   return isBookingEnabled()
-    ? [...TOOLS_WITH_ACCOUNT_DETAILS, ...CONTEXT_TOOLS, ...BOOKING_TOOLS, ...transfer]
-    : [...TOOLS_WITH_ACCOUNT_DETAILS, ...CONTEXT_TOOLS, ...transfer];
+    ? [...TOOLS_WITH_ACCOUNT_DETAILS, ...contextTools, ...BOOKING_TOOLS, ...transfer]
+    : [...TOOLS_WITH_ACCOUNT_DETAILS, ...contextTools, ...transfer];
 }
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];

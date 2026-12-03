@@ -132,11 +132,23 @@ function syncAreaAddOnPricingConfig(row, target = AREA_ADDONS) {
 // it was stamped replays, and the other lines' globals (GLOBAL.LABOR_RATE) are never frozen at all. The drive and
 // admin carriers (which add-on of a group carries the one drive and the one admin charge) are NOT knobs: they follow
 // the list being priced, so removing the add-on that carried them moves them to the next one.
+function effectiveLiveTiers(addOnKey, liveTiers) {
+  if (!Array.isArray(liveTiers)) return null;
+  const copy = [...liveTiers];
+  if (addOnKey === 'fire_ant_yard' && copy.length > 1 && copy[0] === 3000) {
+    const { turfPricingV2Live } = require('../../config/feature-gates');
+    if (turfPricingV2Live && turfPricingV2Live()) return copy.slice(1);
+  }
+  return copy;
+}
+
 function areaAddOnKnobsFor(addOnKey, replay = null) {
   const cfg = AREA_ADDONS.items[addOnKey];
   const stored = replay && isPlain(replay.items) && isPlain(replay.items[addOnKey]) ? replay.items[addOnKey] : {};
   const num = (field, value, live) => (inBounds(field, value) ? value : live);
-  const tiers = cfg.tiers && Array.isArray(stored.tiers) && stored.tiers.length && stored.tiers.every((t) => isNum(t) && t > 0) ? [...stored.tiers] : (cfg.tiers ? [...cfg.tiers] : null);
+  const tiers = cfg.tiers && Array.isArray(stored.tiers) && stored.tiers.length && stored.tiers.every((t) => isNum(t) && t > 0)
+    ? [...stored.tiers]
+    : effectiveLiveTiers(addOnKey, cfg.tiers);
   const globalOr = (value, ok, live) => (isNum(value) && ok(value) ? value : live);
   return {
     targetMargin: num('targetMargin', replay && replay.targetMargin, AREA_ADDONS.targetMargin),

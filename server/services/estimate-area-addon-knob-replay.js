@@ -77,6 +77,8 @@ function areaAddOnKnobSignalForReplay(estDataRaw) {
   // laborRate and driveMinutes are the labor cost's two global inputs. A stamped row freezes them; a row with no stamp
   // (priced before the stamp) leaves them out, so it replays the values current at replay (its other knobs replay the in-code defaults).
   const legacyUnshared = hasLegacyUnsharedFireAntAddOn(estDataRaw);
+  const savedSameTripFireAnt = storedStandaloneFireAntRows(estDataRaw)
+    .some((row) => row.visitContext === 'sameTripAddOn' && row.pricingKnobs && typeof row.pricingKnobs === 'object');
   return {
     targetMargin: group.targetMargin,
     adminPerJob: group.adminPerJob,
@@ -84,6 +86,7 @@ function areaAddOnKnobSignalForReplay(estDataRaw) {
     driveMinutes: group.driveMinutes,
     items,
     ...(legacyUnshared ? { shareFireAntVisitCharges: false } : {}),
+    ...(savedSameTripFireAnt ? { standaloneFireAntVisitContext: 'sameTripAddOn' } : {}),
   };
 }
 

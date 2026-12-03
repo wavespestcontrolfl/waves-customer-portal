@@ -12,6 +12,7 @@
  *   GATE_PALM_PRICING_V2=true (owner 2026-12-02 "all rec", $0/mo: retires trunk palm nutrition on new quotes, enforces $150 standalone / $95 stacked visit minimum, removes Gold/Platinum $10/palm flat credit [and suppresses its tier-upgrade email bullet], marks insecticide & Tree-Age assessment-only, and enables optional Lethal Bronzing UF lab pass-through [$100 pool / $60 per palm]. Read at call time via palmPricingV2Live(), strict 'true', dark by default; pre-gate quotes replay unchanged via stamped palmPricingV2. Off = V1 palm pricing byte-identical. Kill = unset.)
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
  *   GATE_PRESLAB_LARGE_RULES=true (owner 2026-12-02 "do the whole fix, lets get it accuarte": enables large-slab accuracy rules on NEW pre-slab termiticide quotes — rig-paced labor curve above 5,000 sq ft [2,200 sf/hr, 16h cap instead of 5h cap], $0.12/sf treatment floor above 5,000 sq ft [scaled proportionally by 5+/10+ builder volume discounts], and extended 5-yr warranty scaling above 2,500 sq ft [$170 + $50 per 1,000 sq ft rounded up]. Always non-blocking: large slabs never trigger manual-review locks. Read at call time via preSlabLargeRulesLive(), strict 'true', dark by default; [$0 extra spend]. Off = existing flat 5h cap and flat $170 extended warranty. Pre-gate saved/sent quotes replay byte-identically via stamped preSlabLargeRules / sendSnapshot.preSlabLargeRulesReplay. Kill = unset.)
+ *   GATE_TURF_PRICING_V2=true (owner 2026-12-02 "do what you rec or your picks": enables Fire Ant $129 standalone min / $99 same-visit lawn-member min [dropping 3k tier to 5k min], unblocks instant/Marin quoting for Fire Ant & Web Sweep [$89 own / $59 same-visit], and switches Lawn Plugging to 12"-only whole 64-plug trays [$109.76/tray + drive/setup + 80 plugs/hr, auto-quote <=4 trays / 256 sq ft, >4 trays custom-quote sod recommendation, pickup/watering/no-die-off-guarantee terms, and 12"-only public pricing ranges]. Has a gate because it changes customer prices; saved pre-gate quotes replay byte-identically via stamped pricingKnobs / pluggingV2Replay. Read at call time via turfPricingV2Live(), strict 'true', dark by default; [$0 extra spend]. Off = byte-identical legacy Fire Ant tiers, Plugging 6"/9"/12" formula, and public ranges. Kill = unset.)
  *   GATE_FOAM_SPOT_FLOOR_225=true (owner 2026-12-02 Termite audit, DARK by default, $0 spend: enforces a $225 minimum price on one-time Spot Termite Foam [1-5 points = $225 instead of $182] while leaving recurring foam untouched. Saved/sent quotes replay their quote-time floor verbatim. Read at call time via foamSpotFloor225Live(), strict 'true'. Off = $0 floor [$182 Spot Foam]. Kill = unset.)
  *   GATE_TERMITE_TREATMENT_RENEWAL_249=true (owner 2026-12-02 Termite audit, DARK by default, $0 spend: attaches an opt-in $249/yr retreatment-only annual renewal offer on Trenching and Bora-Care quotes without auto-adding $249 to quote totals; Trenching legacy $325 renewal stays while off. Saved/sent quotes replay their quote-time renewal offer verbatim. Read at call time via termiteTreatmentRenewal249Live(), strict 'true'. Off = null offer on Bora-Care / legacy $325 renewal on Trenching. Kill = unset.)
  *   GATE_CALL_LIVE_COPILOT_ACTIONS=true (owner 2026-12-02 "go moonshot 2": enables inline 1-click route slot booking, flexible-time range booking, and inline draft quote preview/send directly inside the Admin Live Call Co-Pilot panel via canonical schedule & estimate handlers, [$0 extra AI spend]. Has a gate because CSR clicks can create confirmed visits and send booking/estimate confirmations. Read at call time via callLiveCopilotActionsLive(), strict 'true', dark by default. Off = existing new-tab links and endpoints return 409. Kill = unset.)
@@ -9090,6 +9091,17 @@ function preSlabLargeRulesLive() {
 }
 module.exports.preSlabLargeRulesLive = preSlabLargeRulesLive;
 
+// GATE_TURF_PRICING_V2 read at CALL time (owner 2026-12-02 "do what you rec or your picks"): strict 'true', dark by default.
+// Enables Fire Ant $129 standalone min / $99 same-visit lawn-member min, unblocks instant/Marin quoting for Fire Ant & Web Sweep,
+// and switches Lawn Plugging to 12"-only whole 64-plug trays (<=4 trays / 256 sq ft auto-quote, >4 trays sod custom quote,
+// pickup/watering/no-die-off-guarantee terms, and 12"-only public ranges). Saved quotes keep quote-time rules via replay stamps.
+// Off = byte-identical legacy Fire Ant tiers, Plugging formula, and quoting surfaces. Kill = unset.
+function turfPricingV2Live() {
+  return process.env.GATE_TURF_PRICING_V2 === 'true';
+}
+// GATE_TURF_PRICING_V2 reader, on its own line so gate PRs never conflict.
+module.exports.turfPricingV2Live = turfPricingV2Live;
+
 // GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP read at CALL time (owner 2026-12-02 "all rec"): strict 'true', dark by default.
 // Exempts existing WaveGuard recurring members from the $99-inclusive Visit-1 clamp on one-time pest while keeping the $199 floor;
 // saved quotes keep their quote-time rule via oneTimePestMemberPerkUnclampedReplay. Off = legacy Visit-1 clamp. Kill = unset.
@@ -9115,6 +9127,7 @@ function lawnV2FeatureFlags() {
     ...(oneTimePestMemberPerkUnclampLive() === true ? { oneTimePestMemberPerkUnclamped: true } : {}),
     ...(pestLargeHomeBracketsLive() === true ? { pestLargeHomeBrackets: true } : {}),
     ...(estimatorNewServicesV1Live() === true ? { estimatorNewServicesV1: true } : {}),
+    ...(turfPricingV2Live() === true ? { turfPricingV2: true } : {}),
     ...(palmPricingV2Live() === true ? { palmPricingV2: true } : {}),
     ...(foamSpotFloor225Live() === true ? { foamSpotFloor225: true } : {}),
     ...(termiteTreatmentRenewal249Live() === true ? { termiteTreatmentRenewal249: true } : {}),

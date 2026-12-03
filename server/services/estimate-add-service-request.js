@@ -201,6 +201,8 @@ function savedServiceKnobReplayOverrides(estData) {
     ...require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estData),
     ...(mistingKnobs ? { mistingPricingKnobs: mistingKnobs } : {}),
     ...knobReplay.termiticideReplayOverrides(estData),
+    ...knobReplay.pluggingReplayOverrides(estData),
+    ...require('./estimate-area-addon-knob-replay').areaAddOnReplayOverrides(estData),
   };
 }
 

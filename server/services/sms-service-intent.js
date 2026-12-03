@@ -58,7 +58,7 @@ const PEST_KEYWORDS = [
 // pest control and grub treatment", "I don't need grub treatment") with its
 // turf-insect rule. The photo pick counts them as lawn words. Two-word names
 // collapse to these first (normalizeLawnPests).
-const TURF_PEST_WORDS = ['grub', 'grubs', 'webworm', 'webworms', 'armyworm', 'armyworms', 'chinch'];
+const TURF_PEST_WORDS = ['grub', 'grubs', 'webworm', 'webworms', 'armyworm', 'armyworms', 'chinch', 'fireant'];
 
 const LAWN_KEYWORDS = [
   'lawn', 'grass', 'turf', 'weed', 'weeds', 'fert', 'fertilizer',
@@ -171,7 +171,7 @@ Classify into ONE of:
 Rules:
 - Classify by what the customer is ASKING FOR, not by which pest/lawn words appear — a species or yard word is evidence, not the request.
 - An explicit statement of cadence or scope (single visit vs recurring plan) outranks any species mention.
-- Turf insects (chinch bugs, grubs, sod webworms, armyworms) are lawn care, not pest control.
+- Turf insects (chinch bugs, grubs, sod webworms, armyworms, fire ants / ant mounds in the yard) are lawn care, not pest control.
 - Customers phrase these intents in unseen ways; match the meaning at the least-specific reading that fits, not keywords.`;
 
     const response = await dispatchWithFallback(MODELS.TEXT_POLICIES.fastStructured, {
@@ -292,6 +292,8 @@ const LAWN_PEST_PHRASES = [
   [/\bchinch bugs?\b/g, 'chinch'],
   [/\barmy worms?\b/g, 'armyworm'],
   [/\b(?:sod )?web worms?\b/g, 'webworm'],
+  [/\bfire\s+ants?\b/g, 'fireant'],
+  [/\bant\s+mounds?\b/g, 'fireant'],
 ];
 
 function normalizeLawnPests(lower) {
