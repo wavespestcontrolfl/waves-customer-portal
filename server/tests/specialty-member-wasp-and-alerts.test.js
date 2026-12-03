@@ -312,7 +312,12 @@ describe('PR 2: GATE_MEMBER_FREE_TIER1_WASP & Specialty Quote Action Inbox alert
     // Schema & cross-year check: visits filter strictly on ss.estimated_price = 0 and join estimates; open/pending-delivery offers ('sending', unaccepted 'scheduled') stay reserved across New Year
     expect(dbOk._recorded.some((r) => String(r.table).startsWith('scheduled_services') && r.method === 'where' && r.args[0] === 'ss.estimated_price' && r.args[1] === 0)).toBe(true);
     expect(dbOk._recorded.some((r) => String(r.table).startsWith('scheduled_services') && r.method === 'leftJoin' && r.args[0] === 'estimates as se')).toBe(true);
-    expect(dbOk._recorded.some((r) => r.table === 'estimates' && r.method === 'whereIn' && Array.isArray(r.args[1]) && r.args[1].includes('sending') && r.args[1].includes('draft'))).toBe(true);
+    expect(dbOk._recorded.some((r) => r.table === 'estimates' && r.method === 'whereIn' && Array.isArray(r.args[1]) && r.args[1].includes('sending') && r.args[1].includes('send_failed') && r.args[1].includes('draft'))).toBe(true);
+    expect(estimateHasMemberFreeWaspLine({ sendSnapshot: { memberFreeTier1Wasp: true } })).toBe(true);
+    // Client-supplied opts.now cannot spoof preview usage year
+    process.env.GATE_MEMBER_FREE_TIER1_WASP = 'true';
+    const spoofedPreview = await attachMemberFreeWaspUsageForQuote(makeMockDb(), baseStandaloneWaspInput(), { customerId: CUSTOMER_UUID, now: new Date('1999-01-01T15:00:00Z') }, null, new Date('2026-06-15T15:00:00Z'));
+    expect(spoofedPreview.memberFreeTier1WaspUsage.year).toBe(2026);
     expect(dbOk._recorded.some((r) => r.table === 'estimates' && r.method === 'where' && r.args[0] === 'status' && r.args[1] === 'scheduled')).toBe(true);
     // Verify December open offer remains counted on January 5 (only committed rows carry the year date filter)
     const janDb = makeMockDb({
@@ -433,6 +438,8 @@ describe('PR 2: GATE_MEMBER_FREE_TIER1_WASP & Specialty Quote Action Inbox alert
     const laterAccepted = [
       { id: 'a-new', status: 'accepted', customer_id: 'c7', property_id: 'p7', address: '700 Palm Dr', created_at: hoursAgo(20), accepted_at: hoursAgo(20), service_interest: 'Bed bug treatment' },
       { id: 'a-lawn-unrelated', status: 'accepted', customer_id: 'c5', property_id: 'p5', address: '500 Pine Rd', created_at: hoursAgo(10), accepted_at: hoursAgo(10), estimate_data: { result: { lineItems: [{ service: 'lawn_care' }] } } },
+      // Scheduled-for-delivery sibling with NO accepted_at must NOT suppress v-old-flea
+      { id: 's-future-delivery', status: 'scheduled', customer_id: 'c5', property_id: 'p5', address: '500 Pine Rd', created_at: hoursAgo(10), updated_at: hoursAgo(5), accepted_at: null, estimate_data: { result: { lineItems: [{ service: 'flea_package' }] } } },
       { id: 'a-group-b', status: 'accepted', customer_id: 'c8', estimate_group_id: 'grp-1', property_id: 'p8', address: '800 Bay Blvd', created_at: hoursAgo(50), accepted_at: hoursAgo(10), estimate_data: { result: { lineItems: [{ service: 'bed_bug' }] } } },
     ];
     expect(filterSpecialtyViewedUnaccepted(viewed, laterAccepted, { now }).map((r) => r.id)).toEqual(['v-old-flea']);

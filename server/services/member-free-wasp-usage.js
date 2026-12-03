@@ -16,7 +16,7 @@ const MEMBER_FREE_TIER1_WASP_YEARLY_CAP = 2;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INACTIVE_VISIT_STATUSES = Object.freeze(['cancelled', 'skipped', 'no_show', 'rescheduled', 'incomplete']);
 const EDITABLE_OPEN_ESTIMATE_STATUSES = Object.freeze(['draft', 'sent', 'viewed']);
-const OPEN_HOLD_ESTIMATE_STATUSES = Object.freeze(['draft', 'sending', 'sent', 'viewed']);
+const OPEN_HOLD_ESTIMATE_STATUSES = Object.freeze(['draft', 'sending', 'sent', 'viewed', 'send_failed']);
 const REVIVABLE_EXTENSION_STATUSES = Object.freeze(['sent', 'viewed', 'expired', 'send_failed', 'sending']);
 
 const isUuid = (v) => typeof v === 'string' && UUID_RE.test(v.trim());
@@ -30,18 +30,20 @@ const parseJsonObject = (raw) => {
   try { const p = typeof raw === 'string' ? JSON.parse(raw) : null; return p && typeof p === 'object' ? p : null; } catch { return null; }
 };
 
+function stingingRowsFromContainer(c) {
+  const n = c.results?.oneTime;
+  return [].concat(c.lineItems || [], c.specItems || [], c.oneTime?.items || [], c.oneTime?.specItems || [],
+    Array.isArray(n) ? n : [].concat(n?.items || [], n?.specItems || [])).filter((r) => r && typeof r === 'object' && r.service === 'stinging_insect');
+}
 function estimateHasMemberFreeWaspLine(rawEstimateData) {
   const data = parseJsonObject(rawEstimateData);
   if (!data) return false;
   const container = storedEstimateContainer(data) || data;
-  const n = container.results?.oneTime;
-  const rows = [].concat(
-    container.lineItems || [], container.specItems || [], container.oneTime?.items || [], container.oneTime?.specItems || [],
-    Array.isArray(n) ? n : [].concat(n?.items || [], n?.specItems || []),
-  ).filter((row) => row && typeof row === 'object' && row.service === 'stinging_insect');
-  if (rows.some((row) => row.memberFreeTier1WaspApplied === true)) return true;
+  const rows = stingingRowsFromContainer(container);
+  if (rows.some((r) => r.memberFreeTier1WaspApplied === true)) return true;
+  if (!rows.length && data.sendSnapshot?.memberFreeTier1Wasp === true) return true;
   const metaOn = container.pricingMetadata?.memberFreeTier1Wasp === true || container.routingMetadata?.memberFreeTier1Wasp === true;
-  return metaOn && rows.some((row) => Number(row.price ?? row.amount ?? 0) === 0 && row.freeWithRecurringPestApplied === true && row.includedOnProgram !== true && row.onProg !== true);
+  return metaOn && rows.some((r) => Number(r.price ?? r.amount ?? 0) === 0 && r.freeWithRecurringPestApplied === true && r.includedOnProgram !== true && r.onProg !== true);
 }
 
 function estimateDataRequestsStinging(estimateData) {
@@ -139,13 +141,13 @@ async function verifyOpenReviseEstimateId(database, customerId, candidateId) {
   const row = await savepointScope(database, (conn) => conn('estimates').where({ id: candidateId.trim(), customer_id: customerId.trim() }).whereIn('status', EDITABLE_OPEN_ESTIMATE_STATUSES).first('id')).catch(() => null);
   return row?.id ? String(row.id) : null;
 }
-async function attachMemberFreeWaspUsageForQuote(database, v1Input, opts = {}, requesterRole = null) {
+async function attachMemberFreeWaspUsageForQuote(database, v1Input, opts = {}, requesterRole = null, now = new Date()) {
   if (!v1Input || typeof v1Input !== 'object') return v1Input;
   const customerId = opts?.customerId ?? opts?.existingCustomerId ?? null;
   const { memberFreeTier1WaspUsage: _dropped, ...clean } = v1Input;
   if (!shouldLookupMemberFreeWasp({ priorQualifyingServices: clean.priorQualifyingServices, requestsStinging: !!clean.services?.stinging, customerId })) return clean;
   const excludeEstimateId = await verifyOpenReviseEstimateId(database, customerId, opts?.verifiedReviseEstimateId ?? (requesterRole === 'admin' ? opts?.reviseEstimateId : null));
-  return { ...clean, memberFreeTier1WaspUsage: await loadMemberFreeTier1WaspUsage(database, { customerId, excludeEstimateId, now: opts?.now || new Date() }) };
+  return { ...clean, memberFreeTier1WaspUsage: await loadMemberFreeTier1WaspUsage(database, { customerId, excludeEstimateId, now }) };
 }
 async function resolveMemberFreeWaspUsageForSave(database, estimateData, body = {}, { priorQualifyingServices = [], storedEstimateRow = null, now = new Date() } = {}) {
   const customerId = body?.customerId || body?.customer_id || null;

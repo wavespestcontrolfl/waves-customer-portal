@@ -139,7 +139,8 @@ const filterSpecialtyUnsentDrafts = (draftRows, laterSentRows = [], { now = new 
   });
 };
 const filterSpecialtyViewedUnaccepted = (viewedRows, laterAcceptedRows = [], { now = new Date() } = {}) => filterAgedSpecialtyRows(viewedRows, laterAcceptedRows, {
-  status: 'viewed', anchorField: 'viewed_at', nullGuard: 'accepted_at', minAgeMs: VIEWED_MIN_AGE_MS, tsOf: (r) => r.accepted_at || r.updated_at || r.created_at, now,
+  status: 'viewed', anchorField: 'viewed_at', nullGuard: 'accepted_at', minAgeMs: VIEWED_MIN_AGE_MS,
+  tsOf: (r) => (String(r.status || '').toLowerCase() === 'scheduled' ? r.accepted_at : (r.accepted_at || r.updated_at || r.created_at)), now,
 });
 
 const BASE_EST_COLS = [
@@ -167,8 +168,9 @@ async function loadSpecialtyViewedUnaccepted24h(conn = db, now = new Date()) {
     conn('estimates as e').leftJoin('customers as c', 'e.customer_id', 'c.id').whereNull('e.archived_at').whereNull('e.accepted_at').where('e.status', 'viewed').whereNotNull('e.viewed_at')
       .where('e.viewed_at', '>=', since).where('e.viewed_at', '<=', cutoff).whereRaw('(e.expires_at IS NULL OR e.expires_at > NOW())').where(whereNotUndeliveredSelfServe('e'))
       .orderBy('e.viewed_at', 'asc').select(...BASE_EST_COLS),
-    conn('estimates').whereNull('archived_at').whereIn('status', ['accepted', 'scheduled']).whereRaw('COALESCE(accepted_at, updated_at, created_at) > ?', [since])
-      .select(...SUP_COLS(), 'accepted_at', 'updated_at'),
+    conn('estimates').whereNull('archived_at').where(function acceptedOrBooked() {
+      this.where('status', 'accepted').orWhere(function bookedScheduled() { this.where('status', 'scheduled').whereNotNull('accepted_at'); });
+    }).whereRaw('COALESCE(accepted_at, updated_at, created_at) > ?', [since]).select(...SUP_COLS(), 'status', 'accepted_at', 'updated_at'),
   ]);
   return filterSpecialtyViewedUnaccepted(viewed, laterAccepted, { now });
 }
