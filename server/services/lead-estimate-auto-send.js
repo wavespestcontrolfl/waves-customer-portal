@@ -555,15 +555,22 @@ async function updateAutoSendMetadata(database, estimate, patch, status = estima
   return updated;
 }
 
+function bookingMatchesDraft(visit, estimate) {
+  if (visit?.estimate_id && String(visit.estimate_id) === String(estimate.id)) return true;
+  if (estimate.property_id && visit?.property_id) return String(visit.property_id) === String(estimate.property_id);
+  return !estimate.property_id && !String(estimate.address || '').trim();
+}
+
 // Guard against auto-sending a stale ghost draft when the customer already booked a live visit
 // or already received a real delivered/accepted estimate for the same property after the draft was created.
 async function findAutoSendCustomerConflict(database, estimate) {
   if (!estimate?.customer_id || !estimate?.created_at) return null;
   const createdAt = new Date(estimate.created_at);
   if (Number.isNaN(createdAt.getTime())) return null;
-  const booked = await require('./admin-alert-relevance').bookedVisitsByCustomer(database, [String(estimate.customer_id)]);
-  const bookedAt = booked.get(String(estimate.customer_id));
-  if (bookedAt && new Date(bookedAt).getTime() > createdAt.getTime()) return 'customer_already_booked';
+  const { whereLiveBooking } = require('./admin-alert-relevance');
+  const laterVisits = await whereLiveBooking(database('scheduled_services').where({ customer_id: estimate.customer_id }).where('created_at', '>', createdAt))
+    .select('id', 'property_id', 'estimate_id', 'created_at');
+  if ((laterVisits || []).some((v) => bookingMatchesDraft(v, estimate))) return 'customer_already_booked';
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   const { sameProperty } = require('./estimate-draft-retire');
   const laterSent = await whereEstimateCustomerOwnership(
@@ -776,6 +783,7 @@ module.exports = {
   DEFAULT_ALLOWED_REVIEW_REASONS,
   DEFAULT_DELAY_MINUTES,
   DEFAULT_STALE_CLAIM_MINUTES,
+  bookingMatchesDraft,
   claimLeadEstimateAutoSend,
   isStaleAutoSendClaim,
   staleAutoSendRecoveryDecision,

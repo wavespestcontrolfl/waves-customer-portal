@@ -558,9 +558,13 @@ function isSupersededBySamePropertySend(draft, createdMs, sentByKey) {
 
 function isCustomerBookedAfterDraft(draft, createdMs, bookedByCustomer) {
   if (!draft?.customer_id || !(bookedByCustomer instanceof Map)) return false;
-  const bookedAt = bookedByCustomer.get(String(draft.customer_id));
-  const bookedMs = asTime(bookedAt);
-  return Number.isFinite(bookedMs) && bookedMs > createdMs;
+  const entries = bookedByCustomer.get(String(draft.customer_id));
+  const visits = Array.isArray(entries) ? entries : (entries ? [{ created_at: entries }] : []);
+  const { bookingMatchesDraft } = require('./lead-estimate-auto-send');
+  return visits.some((v) => {
+    const bookedMs = asTime(v?.created_at ?? v?.latest_created_at ?? v);
+    return Number.isFinite(bookedMs) && bookedMs > createdMs && bookingMatchesDraft(v, draft);
+  });
 }
 
 function isDraftStillUnsent(draft, sentByKey, bookedByCustomer = null) {
@@ -670,10 +674,13 @@ async function loadLaterSentEstimates(conn, since) {
 
 async function loadBookedVisitsForDrafts(conn, drafts) {
   const customerIds = [...new Set((drafts || []).map((d) => d?.customer_id).filter(Boolean).map(String))];
-  if (!customerIds.length) return new Map();
-  const query = conn('scheduled_services');
-  if (!query || typeof query.whereIn !== 'function' || typeof query.groupBy !== 'function') return new Map();
-  return require('./admin-alert-relevance').bookedVisitsByCustomer(conn, customerIds);
+  const query = customerIds.length ? conn('scheduled_services') : null;
+  if (!query || typeof query.whereIn !== 'function' || typeof query.select !== 'function') return new Map();
+  const rows = await require('./admin-alert-relevance').whereLiveBooking(query.whereIn('customer_id', customerIds))
+    .select('customer_id', 'property_id', 'estimate_id', 'created_at');
+  const map = new Map();
+  for (const r of rows || []) map.set(String(r.customer_id), [...(map.get(String(r.customer_id)) || []), r]);
+  return map;
 }
 
 async function loadUnsentDrafts(conn, now) {

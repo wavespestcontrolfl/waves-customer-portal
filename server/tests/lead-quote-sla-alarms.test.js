@@ -547,7 +547,7 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
         return [];
       },
       scheduled_services: () => [
-        { customer_id: 'c-booked', latest_created_at: '2026-12-02T16:00:00Z' },
+        { customer_id: 'c-booked', property_id: 'p-1', created_at: '2026-12-02T16:00:00Z' },
       ],
       notifications: (op, state, patch) => {
         if (op === 'update') { notifUpdates.push(patch); return 1; }
@@ -592,7 +592,7 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
         return [];
       },
       scheduled_services: () => [
-        { customer_id: 'c-2', latest_created_at: '2026-12-03T10:00:00Z' },
+        { customer_id: 'c-2', property_id: 'p-2', created_at: '2026-12-03T10:00:00Z' },
       ],
     });
     const res = await settleUnsentDraftQuotesAlarm({ now, conn });

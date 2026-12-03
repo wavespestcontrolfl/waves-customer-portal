@@ -499,6 +499,14 @@ function allPreviouslyFailingRecovered(prevFailing, compliance) {
   );
 }
 
+async function openAlertHasSpamIssue(db, dedupeKey) {
+  const query = typeof db === 'function' ? db('notifications') : null;
+  if (!query || typeof query.where !== 'function') return false;
+  const rows = await query.where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]).select('metadata');
+  return (rows || []).some((row) => ['warning', 'critical'].includes((typeof row?.metadata === 'string' ? JSON.parse(row.metadata) : row?.metadata)?.spamStatus));
+}
+
 async function closeDeliverabilityAlert(domain, { now = new Date(), compliance = null, loadFailing = loadOpenAlertFailingRequirements, requireLowVolumeOnly = false } = {}) {
   const db = require('../../models/db');
   const episodes = require('../admin-alert-episodes');
@@ -507,9 +515,8 @@ async function closeDeliverabilityAlert(domain, { now = new Date(), compliance =
   if (!openKeys.includes(dedupeKey)) return { closed: 0, recovered: true };
   const prevFailing = await loadFailing(db, dedupeKey);
   if (requireLowVolumeOnly) {
-    const lowVolOnly = Array.isArray(prevFailing) && prevFailing.length > 0
-      && prevFailing.every((req) => req === LOW_VOLUME_EXEMPT_REQUIREMENT);
-    if (!lowVolOnly) return { closed: 0, recovered: false };
+    const lowVolOnly = Array.isArray(prevFailing) && prevFailing.length > 0 && prevFailing.every((req) => req === LOW_VOLUME_EXEMPT_REQUIREMENT);
+    if (!lowVolOnly || await openAlertHasSpamIssue(db, dedupeKey)) return { closed: 0, recovered: false };
   }
   if (!allPreviouslyFailingRecovered(prevFailing, compliance)) {
     return { closed: 0, recovered: false };

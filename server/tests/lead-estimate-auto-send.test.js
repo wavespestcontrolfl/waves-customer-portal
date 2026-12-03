@@ -666,9 +666,7 @@ describe('created-after cutoff (LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER) — fail 
           limit: () => chain,
           select: () => {
             if (table === 'scheduled_services') {
-              return {
-                max: async () => (bookedVisit ? [{ customer_id: candidate.customer_id, latest_created_at: bookedVisit.created_at }] : []),
-              };
+              return Promise.resolve(bookedVisit ? [bookedVisit] : []);
             }
             if (table === 'estimates' && isLaterSent) return Promise.resolve(newerEstimate ? [newerEstimate] : []);
             return Promise.resolve(isStale ? [] : [candidate]);
@@ -693,11 +691,18 @@ describe('created-after cutoff (LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER) — fail 
       LEAD_ESTIMATE_AUTO_SEND_CREATED_AFTER: new Date(NOW.getTime() - 60 * 60 * 1000).toISOString(),
     });
 
-    const bookedDb = makeConflictDb({ bookedVisit: { id: 'visit-1', created_at: new Date(NOW.getTime() - 2 * 60 * 1000).toISOString() } });
+    const bookedDb = makeConflictDb({ bookedVisit: { id: 'visit-1', property_id: 'prop-1', created_at: new Date(NOW.getTime() - 2 * 60 * 1000).toISOString() } });
     const sendBooked = jest.fn();
     const resBooked = await processLeadEstimateAutoSendBatch({ database: bookedDb.database, now: NOW, config, sendEstimateNow: sendBooked });
     expect(resBooked).toMatchObject({ scanned: 1, sent: 0, blocked: 1, failed: 0 });
     expect(sendBooked).not.toHaveBeenCalled();
+
+    // Multi-property: booking at property B must NOT block draft for property A
+    const otherPropDb = makeConflictDb({ bookedVisit: { id: 'visit-other', property_id: 'prop-other', created_at: new Date(NOW.getTime() - 2 * 60 * 1000).toISOString() } });
+    const sendOtherProp = jest.fn(async () => ({ sent: true, sentChannels: ['email'] }));
+    const resOtherProp = await processLeadEstimateAutoSendBatch({ database: otherPropDb.database, now: NOW, config, sendEstimateNow: sendOtherProp });
+    expect(resOtherProp).toMatchObject({ scanned: 1, sent: 1, blocked: 0, failed: 0 });
+    expect(sendOtherProp).toHaveBeenCalledTimes(1);
 
     const sentDb = makeConflictDb({ newerEstimate: { id: 'est-sent-2', property_id: 'prop-1', address: '' } });
     const sendSuperseded = jest.fn();
