@@ -188,6 +188,8 @@ const RERING = [
     decision: 'expire, capped: end-of-day alarm per ET date for completed Waves Assessments missing a sent quote; closes early once all are quoted' },
   { emitter: 'integrity-tier-badge', files: ['services/account-integrity-tier-button.js'], prefixes: ['integrity-tier-badge:'], kind: 'periodic',
     decision: 'expire, capped: while a customer loyalty tier label still differs from active recurring services, the next daily integrity scan raises one fresh row (capped at 6/day)' },
+  { emitter: 'call-booking-crash', files: ['services/call-recording-processor.js'], prefixes: ['call-booking-crash:'], kind: 'event',
+    decision: 'expire: only a new unexpected booking crash on a confirmed call raises it again' },
 ];
 
 const parseMeta = (metadata) => {
