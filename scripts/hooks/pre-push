@@ -44,8 +44,12 @@
 #                                         pushes of a branch (0 = every push)
 #   SPLIT_WARN_FILES=25                — advisory split threshold, files (0 disables)
 #   SPLIT_WARN_BYTES=120000            — advisory split threshold, bytes (0 disables)
-#   SPLIT_WARN_LINES=600               — advisory split threshold, changed lines of
+#   SPLIT_WARN_LINES=400               — advisory split threshold, changed lines of
 #                                         non-test code (0 disables)
+#   SPLIT_BLOCK_LINES=600              — hard block threshold, changed lines of
+#                                         non-test code on branch pushes (0 disables;
+#                                         never blocks main; override with
+#                                         SPLIT_ACCEPTED="<reason>")
 #   CODEX_REVIEW_ROUND_LOG=off         — do not log this push in the round log; or
 #                                         a directory to log it in (default: the
 #                                         clone's common git dir)
@@ -420,6 +424,102 @@ elif command -v node >/dev/null 2>&1 && [ -f scripts/check-sql-identifiers.js ] 
   done
 fi
 
+# ── Split size warn & block (deterministic, no LLM) ──────────────────────
+# Warns over SPLIT_WARN_LINES (default 400) non-test code lines, >25 files, or
+# >120 KB; blocks non-main branch pushes over SPLIT_BLOCK_LINES (default 600)
+# unless SPLIT_ACCEPTED="<reason>" is set (owner 2026-12-02). Runs before local
+# Codex so oversized diffs stop immediately without burning audit quota.
+ref_targets_main() {
+  local target_sha="$1" j
+  for j in "${!GUARD_SHAS[@]}"; do
+    if [ "${GUARD_SHAS[$j]}" = "$target_sha" ]; then
+      case "${GUARD_REMOTE_REFS[$j]:-}" in
+        main|refs/heads/main) return 0 ;;
+      esac
+    fi
+  done
+  return 1
+}
+
+count_split_code_lines() {
+  awk -F'\t' '$3 !~ /(^|\/)(tests?|__tests__|fixtures|__fixtures__|generated|__generated__)\/|(^|\/)test-[^\/]+\.(sh|py|js)$|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$|\.generated\.[^\/]+$|\.md$|package-lock\.json$/ { if ($1 != "-") n += $1 + $2 } END { print n + 0 }'
+}
+
+evaluate_split_cap() {
+  local code_lines="${1:-0}" is_main="${2:-0}" block_limit="${3:-600}" accepted="${4:-}"
+  if [ "$is_main" = "1" ] || [ "$block_limit" -le 0 ] 2>/dev/null; then
+    return 0
+  fi
+  if [ "$code_lines" -gt "$block_limit" ] 2>/dev/null; then
+    if [ -n "$accepted" ]; then
+      return 2
+    fi
+    return 1
+  fi
+  return 0
+}
+
+SPLIT_WARN_FILES="${SPLIT_WARN_FILES:-25}"
+SPLIT_WARN_BYTES="${SPLIT_WARN_BYTES:-120000}"
+SPLIT_WARN_LINES="${SPLIT_WARN_LINES:-400}"
+SPLIT_BLOCK_LINES="${SPLIT_BLOCK_LINES:-600}"
+SPLIT_CAP_BASE="${SPLIT_CAP_BASE:-origin/main}"
+if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
+  SP_SEEN=" "
+  for i in "${!GUARD_SHAS[@]}"; do
+    sp_sha="${GUARD_SHAS[$i]}"
+    sp_ref="${GUARD_REMOTE_REFS[$i]:-}"
+    sp_label="${GUARD_LABELS[$i]:-$sp_sha}"
+    sp_is_main=0
+    case "$sp_ref" in
+      main|refs/heads/main) sp_is_main=1 ;;
+      ""|refs/heads/*) sp_is_main=0 ;;
+      *) sp_is_main=1 ;;
+    esac
+    sp_key="$sp_sha:$sp_is_main"
+    case "$SP_SEEN" in *" $sp_key "*) continue ;; esac
+    SP_SEEN="$SP_SEEN$sp_key "
+    git cat-file -e "$sp_sha" 2>/dev/null || continue
+    sp_changed="$(git diff --name-only "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null || true)"
+    [ -n "$sp_changed" ] || continue
+    sp_files="$(printf '%s\n' "$sp_changed" | wc -l | tr -d ' ')"
+    sp_bytes="$(git diff --no-color "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | wc -c | tr -d ' ')"
+    sp_code_lines="$(git diff --numstat "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | count_split_code_lines)"
+    evaluate_split_cap "$sp_code_lines" "$sp_is_main" "$SPLIT_BLOCK_LINES" "${SPLIT_ACCEPTED:-}"
+    sp_rc=$?
+    if [ "$sp_rc" -eq 1 ]; then
+      echo "" >&2
+      echo "[split-cap] BLOCKED — $sp_label changes $sp_code_lines non-test code lines (cap $SPLIT_BLOCK_LINES, owner 2026-12-02)." >&2
+      echo "[split-cap] PRs <=400 code lines merge in ~26m; PRs >600 lines loop 5-8 Codex rounds." >&2
+      echo "[split-cap] Split into independent <=400-line sibling PRs off main before pushing." >&2
+      echo "[split-cap] Only for genuinely indivisible changes: SPLIT_ACCEPTED=\"<why>\" git push (and note it in the PR body)." >&2
+      echo "" >&2
+      exit 1
+    elif [ "$sp_rc" -eq 2 ]; then
+      echo "[split-cap] SPLIT_ACCEPTED set (${SPLIT_ACCEPTED}) — allowing $sp_label ($sp_code_lines non-test code lines, cap $SPLIT_BLOCK_LINES)." >&2
+    else
+      sp_hint=""
+      if [ "$SPLIT_WARN_FILES" -gt 0 ] && [ "$sp_files" -gt "$SPLIT_WARN_FILES" ]; then
+        sp_hint="$sp_files files (threshold $SPLIT_WARN_FILES)"
+      fi
+      if [ "$SPLIT_WARN_BYTES" -gt 0 ] && [ "$sp_bytes" -gt "$SPLIT_WARN_BYTES" ]; then
+        [ -n "$sp_hint" ] && sp_hint="$sp_hint, "
+        sp_hint="${sp_hint}${sp_bytes} bytes (threshold $SPLIT_WARN_BYTES)"
+      fi
+      if [ "$SPLIT_WARN_LINES" -gt 0 ] && [ "$sp_code_lines" -gt "$SPLIT_WARN_LINES" ]; then
+        [ -n "$sp_hint" ] && sp_hint="$sp_hint, "
+        sp_hint="${sp_hint}${sp_code_lines} changed lines of non-test code (threshold $SPLIT_WARN_LINES)"
+      fi
+      if [ -n "$sp_hint" ]; then
+        echo "" >&2
+        echo "[split-cap] ⚠️  SPLIT ADVISORY — $sp_label is large: $sp_hint" >&2
+        echo "[split-cap] PRs <=400 code lines qualify for 1-pass tail merges; >400 need 2 passes and >$SPLIT_BLOCK_LINES block." >&2
+        echo "" >&2
+      fi
+    fi
+  done
+fi
+
 # ── Round log ────────────────────────────────────────────────────────────
 # One line for each pushed commit, in the clone's COMMON git dir, so every
 # worktree of this clone appends to the same files:
@@ -624,18 +724,6 @@ clean_cache_dir() {
   printf '%s' "$dir"
 }
 
-ref_targets_main() {
-  local target_sha="$1" j
-  for j in "${!GUARD_SHAS[@]}"; do
-    if [ "${GUARD_SHAS[$j]}" = "$target_sha" ]; then
-      case "${GUARD_REMOTE_REFS[$j]:-}" in
-        main|refs/heads/main) return 0 ;;
-      esac
-    fi
-  done
-  return 1
-}
-
 clean_cache_key() {
   local diff_hash tree_hash agents_hash schema_hash
   case "$CODEX_EFFORT" in
@@ -742,9 +830,6 @@ codex_limit_cache_record() {
   return 0
 }
 MAX_DIFF_BYTES="${CODEX_REVIEW_MAX_DIFF_BYTES:-500000}"
-SPLIT_WARN_FILES="${SPLIT_WARN_FILES:-25}"
-SPLIT_WARN_BYTES="${SPLIT_WARN_BYTES:-120000}"
-SPLIT_WARN_LINES="${SPLIT_WARN_LINES:-600}"
 
 # ── Preflight: required tools / files ────────────────────────────────────
 # warn_and_pass <message> <round-log reason>
@@ -840,38 +925,6 @@ for i in "${!REF_SHAS[@]}"; do
   CHANGED_FILES="$(git diff --name-only "$BASE...$AUDIT_SHA" 2>/dev/null)"
   DIFF_BYTES="$(printf '%s' "$DIFF" | wc -c | tr -d ' ')"
   FILE_COUNT="$(printf '%s\n' "$CHANGED_FILES" | wc -l | tr -d ' ')"
-  # Changed lines outside tests, lockfiles and generated indexes (binary files count 0).
-  CODE_LINES="$(git diff --numstat "$BASE...$AUDIT_SHA" 2>/dev/null \
-    | awk -F'\t' '$3 !~ /(^|\/)(tests?|__tests__)\/|\.test\.[cm]?[jt]sx?$|package-lock\.json$|docs\/gate-index\.md$/ { if ($1 != "-") n += $1 + $2 } END { print n + 0 }')"
-
-  # ── Split advisory (never blocks) ──────────────────────────────────────
-  # waves-ship §4's round cap discovers "this PR is too large to converge"
-  # at review round 5+, after those rounds are already spent. Narrow PRs
-  # converge in 1–3 rounds; wide ones have run to 15–18. Saying it at push
-  # time moves the split decision in front of the first @codex tag instead
-  # of behind five rounds of it.
-  SPLIT_HINT=""
-  if [ "$SPLIT_WARN_FILES" -gt 0 ] && [ "$FILE_COUNT" -gt "$SPLIT_WARN_FILES" ]; then
-    SPLIT_HINT="$FILE_COUNT files (threshold $SPLIT_WARN_FILES)"
-  fi
-  if [ "$SPLIT_WARN_BYTES" -gt 0 ] && [ "$DIFF_BYTES" -gt "$SPLIT_WARN_BYTES" ]; then
-    [ -n "$SPLIT_HINT" ] && SPLIT_HINT="$SPLIT_HINT, "
-    SPLIT_HINT="$SPLIT_HINT$DIFF_BYTES bytes (threshold $SPLIT_WARN_BYTES)"
-  fi
-  # 11-16..23: 1 of 205 PRs at 400 changed lines or fewer needed 3+ Codex
-  # verdicts, against 14 of 58 over 1,500 (owner 2026-11-24).
-  if [ "$SPLIT_WARN_LINES" -gt 0 ] && [ "$CODE_LINES" -gt "$SPLIT_WARN_LINES" ]; then
-    [ -n "$SPLIT_HINT" ] && SPLIT_HINT="$SPLIT_HINT, "
-    SPLIT_HINT="$SPLIT_HINT$CODE_LINES changed lines of non-test code (threshold $SPLIT_WARN_LINES)"
-  fi
-  if [ -n "$SPLIT_HINT" ]; then
-    echo "" >&2
-    echo "[codex-review] ⚠️  SPLIT ADVISORY — $AUDIT_LABEL is large: $SPLIT_HINT" >&2
-    echo "[codex-review] Wide PRs have run 15–18 review rounds here; narrow ones converge in 1–3." >&2
-    echo "[codex-review] Consider cutting siblings off main BEFORE the first @codex tag." >&2
-    echo "[codex-review] Advisory only, the push is not blocked. Tune with SPLIT_WARN_FILES / SPLIT_WARN_BYTES / SPLIT_WARN_LINES." >&2
-    echo "" >&2
-  fi
 
   # Oversized diffs make codex slow enough to read as a hang. Skip just this
   # ref — the @codex PR review still covers it.

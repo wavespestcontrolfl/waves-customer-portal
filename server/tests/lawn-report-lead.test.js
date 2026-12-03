@@ -57,7 +57,7 @@ describe('deriveLawnLead', () => {
     expect(Object.prototype.hasOwnProperty.call(deriveLawnLead(reportOf({ banner: HOLD_BANNER })), 'progress')).toBe(false);
   });
 
-  describe('sinceLast (GATE_LAWN_SINCE_LAST)', () => {
+  describe('sinceLast', () => {
     const COPY = { priorDate: '2026-08-01', lines: ['Last visit we applied weed control.', 'Weed control is on track.'] };
 
     test('no block handed in: the lead has no sinceLast key at all', () => {

@@ -24,7 +24,7 @@
 
 const { validateCustomerCopy } = require('./premium-experience');
 const { detectServiceLine } = require('./service-line-configs');
-const { pestReportExpectationsGateOn, buildPestExpectations } = require('./pest-report-expectations');
+const { buildPestExpectations } = require('./pest-report-expectations');
 const { attachLivingVisualsFields } = require('./living-visuals-meta');
 
 // propertyDefenseStatus.overallLabel → the customer-facing protection status.
@@ -219,8 +219,8 @@ function buildPestReportV2({
   technicianReport = null,
   customerConcern = null,
   suppressDefense = false,
-  // "Expectations" blocks (owner-approved 2026-09-27, dark behind
-  // GATE_PEST_REPORT_EXPECTATIONS): applications MIXES a public shape
+  // "Expectations" blocks (owner-approved 2026-09-27):
+  // applications MIXES a public shape
   // (report-data.js's `data.applications` — name/targets/applicationArea/
   // method/methodInferred, all already public) with the moa_group /
   // rainfast_minutes facts ONLY report-data.js's expectationFactsOut
@@ -276,19 +276,14 @@ function buildPestReportV2({
   // guard) — an unscreenable concern drops the card rather than the report.
   const concernCard = buildCustomerConcernCard(customerConcern);
 
-  // Spiders / what-to-expect — dark behind GATE_PEST_REPORT_EXPECTATIONS.
-  // Gate off => expectations is null, same always-present-but-possibly-null
-  // convention as `defense` / `aiSummary` / `forecast` above — and built
-  // BEFORE the emptiness checks below (codex P2 2026-09-29 round 3: a
-  // sparse callback report — suppressDefense, no primary move, metric, AI
-  // summary or concern — used to return null before expectations was ever
-  // computed, discarding a recorded eave-sweeping / product
-  // expectation exactly where it would have been the ONLY content).
-  const expectations = pestReportExpectationsGateOn()
-    ? buildPestExpectations({
-      applications, actionLabels, actionEntries,
-    })
-    : null;
+  // Spiders / what-to-expect — built BEFORE the emptiness checks below
+  // (codex P2 2026-09-29 round 3: a sparse callback report —
+  // suppressDefense, no primary move, metric, AI summary or concern — must
+  // still surface a recorded eave-sweeping / product expectation where it
+  // would be the ONLY content).
+  const expectations = buildPestExpectations({
+    applications, actionLabels, actionEntries,
+  });
 
   // Nothing meaningful to show → don't render an empty V2 shell. Under
   // suppressDefense the DELIBERATE removal of the schematic must not be
@@ -354,46 +349,20 @@ function isCockroachTypedReportType(type) {
   return /roach/i.test(String(type || ''));
 }
 
-// "Traced spray map or nothing" for the WHOLE pest line (owner 2026-08-31,
-// generalizing the #3631 callback rule to recurring / one-time /
-// re-service): with this gate on, a pest report with no technician trace
-// renders NO generated schematic — not the animated "Where we protected"
-// rings on the web, not the drawn "Where we treated" image in the PDF.
-// Dark by default; kill = unset. Read at call time (tests + flips) through
-// the canonical gate parser; the registry entry in config/feature-gates.js
-// keeps it in standard gate status reporting. Fallback parse (same
-// semantics as gateEnvValue) exists ONLY because a dozen test suites mock
-// feature-gates with a partial surface ({ isEnabled }) — a mocked-away
-// parser must read as gate-dark logic, not a TypeError, in every suite
-// that transitively builds a report payload.
-function pestTraceOrNothingGateOn() {
-  try {
-    const { gateEnvValue } = require('../../config/feature-gates');
-    if (typeof gateEnvValue === 'function') return gateEnvValue('GATE_PEST_TRACE_OR_NOTHING');
-  } catch { /* partial test mock */ }
-  return ['1', 'true', 'on'].includes(String(process.env.GATE_PEST_TRACE_OR_NOTHING || '').toLowerCase());
-}
-
 function pestReportV2PdfSignature(service = {}) {
   const line = service.service_line || detectServiceLine(service.service_type);
   if (line !== 'pest') return '';
-  // '-ton1' rides EVERY pest-line key while trace-or-nothing is on: the
-  // suppression changes what a pest PDF renders (the schematic fallback),
-  // so cached documents re-render once on next view. Appended (not
-  // switched) so the gates' states all key distinctly — and computed
-  // INDEPENDENTLY of PEST_REPORT_V2 (codex P1): the schematic suppression
-  // applies to every pest PDF, V2 dashboard or not.
-  const tonSuffix = pestTraceOrNothingGateOn() ? '-ton1' : '';
-  // '-pex5' rides every pest-line key while the expectations gate is on —
-  // same append-not-switch pattern as '-ton1' above, and independent of
-  // PEST_REPORT_V2 for the same reason: computed before the V2 early-return
-  // so a flip re-renders cached documents once regardless of dashboard state.
+  // '-ton1' rides EVERY pest-line key (traced spray map or nothing is
+  // always on across every pest PDF, V2 dashboard or not).
+  const tonSuffix = '-ton1';
+  // '-pex5' rides every pest-line key (expectations blocks are always on;
+  // kept so cached documents stay valid).
   // Bumped from '-pex1' when the expectation wording changed (owner
   // 2026-10-01), and from '-pex2' when the rain card came off the report
   // (owner 2026-10-04), so PDFs cached under the old content re-render once.
   // '-pex4' (owner 2026-10-05): Gentrol's line gained its 4-month label duration.
   // '-pex5' (owner 2026-10-12): Alpine WSG with no ant tag lost its timeframe sentence.
-  const pexSuffix = pestReportExpectationsGateOn() ? '-pex5' : '';
+  const pexSuffix = '-pex5';
   // '-rain1' rides every pest-line key (owner 2026-10-24): the Weather call
   // card may add the frozen rain outlook's forecast sentence after its own
   // text, so PDFs cached before that re-rendered once. Kept after the gate
@@ -429,8 +398,6 @@ module.exports = {
   buildPestReportV2,
   buildCustomerConcernCard,
   pestReportV2PdfSignature,
-  pestTraceOrNothingGateOn,
-  pestReportExpectationsGateOn,
   isCockroachTypedReportType,
   // exported for tests
   stripZoneLetter,

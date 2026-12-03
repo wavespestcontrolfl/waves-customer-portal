@@ -1,11 +1,10 @@
 // Raw completed protocol-action labels (completedProtocolActionLabels,
 // report-data.js) are internal tech/protocol vocabulary — they feed the
-// Pest V2 spider expectation (GATE_PEST_REPORT_EXPECTATIONS) SERVER-SIDE
-// ONLY (reports-public.js calls completedProtocolActionLabels(service)
+// Pest V2 spider expectation SERVER-SIDE ONLY
+// (reports-public.js calls completedProtocolActionLabels(service)
 // directly). This pins the v1 public payload buildReportV1Data returns:
 // no protocolActionLabels field, and no label text anywhere in the JSON a
-// token holder can fetch — with the gate exactly `'true'` or unset, since
-// buildReportV1Data itself never reads the gate at all (codex P0 2026-09-28).
+// token holder can fetch (codex P0 2026-09-28).
 
 const { buildReportV1Data } = require('../services/service-report/report-data');
 
@@ -79,22 +78,8 @@ const FIXTURES = {
 };
 
 describe('protocolActionLabels never reaches the public v1 payload', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
-  afterEach(() => { process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL; });
-
-  test('gate OFF: no protocolActionLabels key, no label text anywhere in the JSON', async () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    const data = await buildReportV1Data(SERVICE, 'token-actionlabels-off', makeKnex(FIXTURES));
-    expect(data.protocolActionLabels).toBeUndefined();
-    expect(JSON.stringify(data)).not.toContain('Swept eaves');
-  });
-
-  test('gate ON: STILL no protocolActionLabels key, no label text anywhere in the JSON', async () => {
-    // buildReportV1Data never reads this gate — the field must be absent
-    // regardless, but this pins it explicitly so a future change that
-    // conditions the field on the gate is caught here too.
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
-    const data = await buildReportV1Data(SERVICE, 'token-actionlabels-on', makeKnex(FIXTURES));
+  test('no protocolActionLabels key, no label text anywhere in the JSON', async () => {
+    const data = await buildReportV1Data(SERVICE, 'token-actionlabels', makeKnex(FIXTURES));
     expect(data.protocolActionLabels).toBeUndefined();
     expect(JSON.stringify(data)).not.toContain('Swept eaves');
   });
@@ -154,12 +139,8 @@ const PRODUCT_FIXTURES = {
 };
 
 describe('moa_group / rainfast_minutes never reach the public v1 payload (codex P0 2026-09-28)', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
-  afterEach(() => { process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL; });
-
-  test('gate OFF: applications[].product carries no moa_group/rainfast_minutes key anywhere', async () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    const data = await buildReportV1Data(SERVICE, 'token-moa-off', makeKnex(PRODUCT_FIXTURES));
+  test('applications[].product carries no moa_group/rainfast_minutes key anywhere', async () => {
+    const data = await buildReportV1Data(SERVICE, 'token-moa', makeKnex(PRODUCT_FIXTURES));
     expect(data.applications).toHaveLength(1);
     expect(data.applications[0].product.name).toBe('Distinctive Egress Test Product');
     expect(deepHasKey(data, 'moa_group')).toBe(false);
@@ -169,18 +150,7 @@ describe('moa_group / rainfast_minutes never reach the public v1 payload (codex 
     expect(JSON.stringify(data)).not.toContain(MOA_MARKER);
   });
 
-  test('gate ON: STILL no moa_group/rainfast_minutes key anywhere (buildReportV1Data never reads this gate)', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
-    const data = await buildReportV1Data(SERVICE, 'token-moa-on', makeKnex(PRODUCT_FIXTURES));
-    expect(deepHasKey(data, 'moa_group')).toBe(false);
-    expect(deepHasKey(data, 'rainfast_minutes')).toBe(false);
-    expect(deepHasKey(data, 'moaGroup')).toBe(false);
-    expect(deepHasKey(data, 'rainfastMinutes')).toBe(false);
-    expect(JSON.stringify(data)).not.toContain(MOA_MARKER);
-  });
-
   test('expectationFactsOut out-param carries the facts the public payload withholds', async () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
     const expectationFactsOut = {};
     const data = await buildReportV1Data(SERVICE, 'token-moa-outparam', makeKnex(PRODUCT_FIXTURES), { expectationFactsOut });
     expect(expectationFactsOut.applications).toHaveLength(1);

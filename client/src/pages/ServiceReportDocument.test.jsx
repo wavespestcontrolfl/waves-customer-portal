@@ -2050,7 +2050,7 @@ describe('ServiceReportDocument — re-service (callback) block', () => {
   });
 });
 
-describe('ServiceReportDocument — Pest V2 expectations (GATE_PEST_REPORT_EXPECTATIONS, dark)', () => {
+describe('ServiceReportDocument — Pest V2 expectations (dark)', () => {
   it('renders the spider and what-to-expect blocks when present on pestReportV2.expectations', () => {
     render(<ServiceReportDocument data={{
       ...BASE_DATA,

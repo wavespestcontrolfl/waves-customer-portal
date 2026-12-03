@@ -611,7 +611,7 @@ function bundleReferralScenario() {
   };
 }
 
-// Authored commercial proposal (GATE_ESTIMATE_COMMERCIAL_GLASS): quote-required
+// Authored commercial proposal: quote-required
 // by design, no online checkout — the page renders the ProposalDetailCard +
 // TerminalStateCard. Fictional numbers shaped like a small-commercial proposal
 // ($120/quarter). With ?mode=pdf this same payload renders the
@@ -1173,7 +1173,7 @@ window.fetch = async (input, init) => {
     // built with a priced line — otherwise ?mode=pdf falls through to the
     // normal page exactly like production.
     const pdfPass = new URLSearchParams(window.location.search).get('mode') === 'pdf';
-    // returnVisit mirrors the GATE_ESTIMATE_RETURN_VISIT projection on a
+    // returnVisit mirrors the returning-visitor projection on a
     // second visit so the welcome-back strip is exercised in preview
     // (?visit=first suppresses it).
     const firstVisit = new URLSearchParams(window.location.search).get('visit') === 'first';

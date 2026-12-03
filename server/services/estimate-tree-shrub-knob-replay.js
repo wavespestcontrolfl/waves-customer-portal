@@ -520,17 +520,52 @@ function boraCareKnobSignalForReplay(estData = {}) {
   return stampedBoraCareKnobs(rows) || pinnedBoraCareKnobs(rows, estData) || { ...PRE_SNAKE_CASE_BORACARE_KNOBS };
 }
 
+function validFoamStamp(k) {
+  if (!k || typeof k !== 'object' || Array.isArray(k)) return null;
+  const canCost = positiveOrNull(k.canCost);
+  const bitsCost = storedFigure(k.bitsCost);
+  const marginDivisor = storedFigure(k.marginDivisor);
+  const laborRate = positiveOrNull(k.laborRate);
+  if (!canCost || !Number.isFinite(bitsCost) || bitsCost < 0 || !Number.isFinite(marginDivisor) || marginDivisor <= 0 || marginDivisor >= 1 || !laborRate) {
+    return null;
+  }
+  return { ...k };
+}
+
+function foamKnobSignalForReplay(estData = {}) {
+  const { storedFoamDrillRows } = require('./estimate-result-container');
+  for (const row of storedFoamDrillRows(estData)) {
+    const stamp = validFoamStamp(row.pricingKnobs);
+    if (stamp) return stamp;
+  }
+  return null;
+}
+
+function foamRecurringKnobSignalForReplay(estData = {}) {
+  const { storedFoamRecurringRows } = require('./estimate-result-container');
+  for (const row of storedFoamRecurringRows(estData)) {
+    const stamp = validFoamStamp(row.pricingKnobs);
+    if (stamp) return stamp;
+  }
+  return null;
+}
+
 // Termiticide and wood-treatment pins as engine-input overrides: only the ones the stored rows carry, so Object.assign adds nothing else.
 function termiticideReplayOverrides(estData = {}) {
   const preSlab = preSlabTermiticideKnobSignalForReplay(estData);
   const preSlabLargeRules = preSlabLargeRulesSignalForReplay(estData);
   const trenching = trenchingKnobSignalForReplay(estData);
   const boraCare = boraCareKnobSignalForReplay(estData);
+  const foam = foamKnobSignalForReplay(estData);
+  const foamRecurring = foamRecurringKnobSignalForReplay(estData);
   return {
     ...(preSlab ? { preSlabTermiticidePricingKnobs: preSlab } : {}),
     ...(typeof preSlabLargeRules === 'boolean' ? { preSlabLargeRulesReplay: preSlabLargeRules } : {}),
     ...(trenching ? { trenchingTermiticidePricingKnobs: trenching } : {}),
     ...(boraCare ? { boraCarePricingKnobs: boraCare } : {}),
+    // Always explicit (even undefined) so unstamped rows clear any browser-supplied copy.
+    foamPricingKnobs: foam || undefined,
+    foamRecurringPricingKnobs: foamRecurring || undefined,
   };
 }
 
@@ -784,10 +819,48 @@ function applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, store
   }
 }
 
+function submittedFoamPoints(svcInput) {
+  if (!svcInput || typeof svcInput !== 'object') return null;
+  if (!Object.prototype.hasOwnProperty.call(svcInput, 'points') || svcInput.points === undefined) return 5;
+  if (svcInput.points === null || String(svcInput.points).trim() === '') return null;
+  const pts = Number(svcInput.points);
+  return Number.isInteger(pts) && pts >= 1 && pts <= 20 ? pts : null;
+}
+
+function normalizedFoamCadence(raw) {
+  const token = String(raw || '').trim().toLowerCase();
+  if (token === 'bimonthly' || token === 'bi_monthly' || token === 'bi-monthly' || token === 'bimonth') return 'bimonthly';
+  if (token === 'monthly') return 'monthly';
+  return 'quarterly';
+}
+
+function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) {
+  const { storedFoamDrillRows, storedFoamRecurringRows } = require('./estimate-result-container');
+  const fmPts = submittedFoamPoints(services.foam);
+  const fmRows = fmPts ? storedFoamDrillRows(storedEstimateData) : [];
+  const fmFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamPoints) || null;
+  const fmMatch = fmRows.some((r) => validFoamStamp(r.pricingKnobs) && (Number(r.points) || fmFallbackPts) === fmPts);
+  v1Input.foamPricingKnobs = fmMatch ? foamKnobSignalForReplay(storedEstimateData) : undefined;
+
+  const foamRecInput = firstDefinedProp(services, ['foamRecurring', 'foam_recurring']);
+  const frPts = submittedFoamPoints(foamRecInput);
+  const frCad = foamRecInput ? normalizedFoamCadence(foamRecInput.cadence || foamRecInput.frequency) : null;
+  const frRows = frPts ? storedFoamRecurringRows(storedEstimateData) : [];
+  const frFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamRecurringPoints) || null;
+  const frMatch = frRows.some((r) => validFoamStamp(r.pricingKnobs)
+    && (Number(r.points) || frFallbackPts) === frPts
+    && normalizedFoamCadence(r.cadence || r.pricingKnobs?.cadence) === frCad);
+  v1Input.foamRecurringPricingKnobs = frMatch ? foamRecurringKnobSignalForReplay(storedEstimateData) : undefined;
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, and termite trenching lines from the
 // trusted stored estimate on both revision preview and save.
 function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedEstimateRow = null) {
+  if (v1Input && typeof v1Input === 'object') {
+    v1Input.foamPricingKnobs = undefined;
+    v1Input.foamRecurringPricingKnobs = undefined;
+  }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
   const services = v1Input.services || {};
@@ -812,6 +885,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
     const trKnobs = trenchingKnobSignalForReplay(storedEstimateData);
     if (trKnobs) v1Input.trenchingTermiticidePricingKnobs = trKnobs;
   }
+  applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
   return v1Input;
 }
@@ -823,6 +897,8 @@ module.exports = {
   preSlabLargeRulesSignalForReplay,
   trenchingKnobSignalForReplay,
   boraCareKnobSignalForReplay,
+  foamKnobSignalForReplay,
+  foamRecurringKnobSignalForReplay,
   termiticideReplayOverrides,
   applyUnchangedRevisionPricingKnobs,
   PRE_STAMP_TERMITE_STATION_COST,

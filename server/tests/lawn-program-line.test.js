@@ -1,13 +1,12 @@
-// Lawn monthly program line (lawn report rebuild P9, GATE_LAWN_EXPECTATIONS).
+// Lawn monthly program line (lawn report rebuild P9).
 // Synthetic payloads only.
 //
 // Pins: only a recurring lawn plan visit whose plan resolved the staged v13
 // version (GATE_LAWN_V13 on) gets a line; every other visit gets null and the
 // report keeps the season note, so the retired per-grass sentences can never
 // reach a report; no line or qualifier names a soil test; Jun-Sep returns null
-// when the visit applied nitrogen (analysis_n > 0); gate off leaves the payload
-// byte-identical. The v13 copy rules and claim proofs live in
-// lawn-v13-copy.test.js.
+// when the visit applied nitrogen (analysis_n > 0). The v13 copy rules and
+// claim proofs live in lawn-v13-copy.test.js.
 
 const lineModule = require('../services/service-report/lawn-program-line');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
@@ -141,11 +140,7 @@ describe('Jun-Sep with nitrogen applied is a deliberate null', () => {
   });
 });
 
-// ── gate wiring in buildLawnReportV2 ────────────────────────────────────────
-const GATE = 'GATE_LAWN_EXPECTATIONS';
-// GATE_LAWN_V13 stays on here: these tests are about GATE_LAWN_EXPECTATIONS.
-const withGate = (value, fn) => withEnv({ [GATE]: value, GATE_LAWN_V13: 'true' }, fn);
-
+// ── wiring in buildLawnReportV2 ─────────────────────────────────────────────
 function assessment(overrides = {}) {
   return {
     assessmentDate: '2026-10-14',
@@ -167,48 +162,29 @@ function assessment(overrides = {}) {
 }
 const v13Report = (extra = {}) => buildLawnReportV2({ lawnAssessment: assessment(), programVisit: true, protocolVersion: LAWN_V13_VERSION, ...extra });
 
-describe('buildLawnReportV2 and GATE_LAWN_EXPECTATIONS', () => {
+describe('buildLawnReportV2 program line wiring', () => {
   const OLD_SHOULDER = /transitional stretch/;
 
-  test('gate off (unset or any non-true) is byte-identical: old note, no new key', () => {
-    const baseline = withGate(undefined, () => v13Report());
-    for (const value of ['', 'false', '0', 'off']) {
-      const off = withGate(value, () => v13Report());
-      expect(JSON.stringify(off)).toBe(JSON.stringify(baseline));
-    }
-    expect(baseline.snapshot.seasonalNote).toMatch(OLD_SHOULDER);
-    expect(baseline.snapshot).not.toHaveProperty('seasonalNoteSource');
-    expect(baseline).not.toHaveProperty('seasonalNote');
-  });
-
-  test('gate on: a v13 visit\'s snapshot.seasonalNote is the program line from the visit month, marked as program', () => {
-    const on = withGate('true', () => v13Report());
+  test('a v13 visit\'s snapshot.seasonalNote is the program line from the visit month, marked as program', () => {
+    const on = withV13(() => v13Report());
     expect(on.snapshot.seasonalNote).toBe(PROGRAM_LINES_V13[10].line);
     expect(on.snapshot.seasonalNoteSource).toBe('program');
     expect(on).not.toHaveProperty('seasonalNote');
-    // Only the season note differs from the gate-off payload.
-    const off = withGate(undefined, () => v13Report());
-    const strip = (v) => { const c = JSON.parse(JSON.stringify(v)); delete c.snapshot.seasonalNote; delete c.snapshot.seasonalNoteSource; return c; };
-    // smsSummary and the rest are derived from other snapshot fields
-    expect(strip(on)).toEqual(strip(off));
   });
 
-  test('gate on: a visit that did not resolve v13 keeps the old note, unmarked, and is byte-identical to gate off', () => {
+  test('a visit that did not resolve v13 (or GATE_LAWN_V13 off) keeps the old note, unmarked', () => {
     for (const extra of [{ protocolVersion: undefined }, { protocolVersion: null }, { protocolVersion: '2026.06' }]) {
-      const on = withGate('true', () => v13Report(extra));
-      const off = withGate(undefined, () => v13Report(extra));
-      expect(on.snapshot.seasonalNote).toMatch(OLD_SHOULDER);
-      expect(on.snapshot).not.toHaveProperty('seasonalNoteSource');
-      expect(JSON.stringify(on)).toBe(JSON.stringify(off));
+      const nonV13 = withV13(() => v13Report(extra));
+      expect(nonV13.snapshot.seasonalNote).toMatch(OLD_SHOULDER);
+      expect(nonV13.snapshot).not.toHaveProperty('seasonalNoteSource');
     }
-    // GATE_LAWN_V13 off: a visit that recorded v13 also keeps the old note.
-    const v13Off = withEnv({ [GATE]: 'true', GATE_LAWN_V13: undefined }, () => v13Report());
+    const v13Off = withEnv({ GATE_LAWN_V13: undefined }, () => v13Report());
     expect(v13Off.snapshot.seasonalNote).toMatch(OLD_SHOULDER);
     expect(v13Off.snapshot).not.toHaveProperty('seasonalNoteSource');
   });
 
   test('the month is the noon-UTC visit month; the grass does not change it', () => {
-    const month = (date, grassType) => withGate('true', () => buildLawnReportV2({
+    const month = (date, grassType) => withV13(() => buildLawnReportV2({
       lawnAssessment: assessment({ assessmentDate: date, turfProfile: { grassType } }),
       programVisit: true,
       protocolVersion: LAWN_V13_VERSION,
@@ -220,7 +196,7 @@ describe('buildLawnReportV2 and GATE_LAWN_EXPECTATIONS', () => {
   });
 
   test('null line (Jun-Sep nitrogen, or no assessment date) falls back to the old note, unmarked', () => {
-    const june = (extra) => withGate('true', () => buildLawnReportV2({
+    const june = (extra) => withV13(() => buildLawnReportV2({
       lawnAssessment: assessment({ assessmentDate: '2026-06-18', scores: { turfDensity: 73, weedSuppression: 81, colorHealth: 77, stressDamage: 35, fungusControl: 95, overallScore: 68, season: 'peak' } }),
       programVisit: true,
       protocolVersion: LAWN_V13_VERSION,
@@ -234,17 +210,9 @@ describe('buildLawnReportV2 and GATE_LAWN_EXPECTATIONS', () => {
     const byName = june({ applications: [{ product: { name: 'Synthetic 24-0-11' } }] });
     expect(byName.snapshot).not.toHaveProperty('seasonalNoteSource');
 
-    const noDate = withGate('true', () => buildLawnReportV2({ lawnAssessment: assessment({ assessmentDate: null }), programVisit: true, protocolVersion: LAWN_V13_VERSION }));
+    const noDate = withV13(() => buildLawnReportV2({ lawnAssessment: assessment({ assessmentDate: null }), programVisit: true, protocolVersion: LAWN_V13_VERSION }));
     expect(noDate.snapshot.seasonalNote).toMatch(OLD_SHOULDER);
     expect(noDate.snapshot).not.toHaveProperty('seasonalNoteSource');
-  });
-
-  test('the gate reader is exported on its own line and reads at call time', () => {
-    const gates = require('../config/feature-gates');
-    expect(withGate('true', () => gates.lawnExpectationsLive())).toBe(true);
-    expect(withGate('1', () => gates.lawnExpectationsLive())).toBe(true);
-    expect(withGate(undefined, () => gates.lawnExpectationsLive())).toBe(false);
-    expect(withGate('false', () => gates.lawnExpectationsLive())).toBe(false);
   });
 });
 
@@ -354,14 +322,14 @@ describe('resolveProgramVisit: only recurring lawn plan visits get the line', ()
       expect(buildProgramLine(v13Visit({ month: 3 }))).toBe(PROGRAM_LINES_V13[3].line);
     });
   });
-  test('buildLawnReportV2: gate on with no / false programVisit keeps the old note, unmarked', () => {
+  test('buildLawnReportV2: no / false programVisit keeps the old note, unmarked', () => {
     for (const extra of [{}, { programVisit: false }, { programVisit: null }]) {
-      const out = withGate('true', () => buildLawnReportV2({ lawnAssessment: assessment(), protocolVersion: LAWN_V13_VERSION, ...extra }));
+      const out = withV13(() => buildLawnReportV2({ lawnAssessment: assessment(), protocolVersion: LAWN_V13_VERSION, ...extra }));
       expect(out.snapshot.seasonalNote).toMatch(/transitional stretch/);
       expect(out.snapshot).not.toHaveProperty('seasonalNoteSource');
     }
   });
-  test('buildLawnReportV2 never crashes on a partial feature-gates mock (gate missing = off)', () => {
+  test('buildLawnReportV2 never crashes on a partial feature-gates mock (v13 missing = off)', () => {
     jest.isolateModules(() => {
       jest.doMock('../config/feature-gates', () => ({ isEnabled: () => false, gateEnvValue: () => false }));
       const { buildLawnReportV2: build } = require('../services/service-report/lawn-report-v2');
@@ -381,7 +349,7 @@ describe('GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06)', () => {
   });
 
   const { PROGRAM_DETAIL_V13, buildProgramDetail } = require('../services/service-report/lawn-program-line');
-  const withBoth = (detail, fn) => withEnv({ [GATE]: 'true', GATE_LAWN_V13: 'true', GATE_LAWN_PROGRAM_DETAIL: detail }, fn);
+  const withBoth = (detail, fn) => withEnv({ GATE_LAWN_V13: 'true', GATE_LAWN_PROGRAM_DETAIL: detail }, fn);
 
   test('every month has a why-now line and nothing else: no watering advice, no outcome timing (codex #6091 r5, r6)', () => {
     for (let m = 1; m <= 12; m += 1) {
@@ -440,8 +408,8 @@ describe('GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06)', () => {
     expect(d).toEqual({ whyNow: PROGRAM_DETAIL_V13[10].whyNow });
   });
 
-  test('gate on without the program line (expectations off): no detail', () => {
-    const on = withEnv({ [GATE]: undefined, GATE_LAWN_V13: 'true', GATE_LAWN_PROGRAM_DETAIL: 'true' }, () => v13Report());
+  test('gate on without the program line (non-v13 visit): no detail', () => {
+    const on = withBoth('true', () => v13Report({ protocolVersion: '2026.06' }));
     expect(on.snapshot.seasonalDetail).toBeUndefined();
   });
 
@@ -454,7 +422,7 @@ describe('GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06)', () => {
 
 // ── 9-visit rounds: the report sentence follows the visit's round ───────────
 describe('buildLawnReportV2 with a rounds visit (round passed by the caller)', () => {
-  const noteOn = (date, extra = {}) => withGate('true', () => buildLawnReportV2({
+  const noteOn = (date, extra = {}) => withV13(() => buildLawnReportV2({
     lawnAssessment: assessment({ assessmentDate: date }),
     programVisit: true,
     protocolVersion: LAWN_V13_VERSION,
@@ -479,8 +447,8 @@ describe('buildLawnReportV2 with a rounds visit (round passed by the caller)', (
   });
 
   test('a round changes the sentence and nothing else: same report keys, same snapshot keys, source still program', () => {
-    const month = withGate('true', () => v13Report());
-    const round = withGate('true', () => v13Report({ round: 8 }));
+    const month = withV13(() => v13Report());
+    const round = withV13(() => v13Report({ round: 8 }));
     expect(Object.keys(round)).toEqual(Object.keys(month));
     expect(Object.keys(round.snapshot)).toEqual(Object.keys(month.snapshot));
     expect(round.snapshot.seasonalNoteSource).toBe('program');
@@ -488,16 +456,16 @@ describe('buildLawnReportV2 with a rounds visit (round passed by the caller)', (
     expect(strip(round)).toEqual(strip(month));
   });
 
-  test('no program line (not a v13 visit, gate off) means a round is ignored too', () => {
+  test('no program line (not a v13 visit or GATE_LAWN_V13 off) means a round is ignored too', () => {
     expect(noteOn('2026-03-05', { round: 2, protocolVersion: '2026.06' })).toMatch(/\S/);
     expect(noteOn('2026-03-05', { round: 2, protocolVersion: '2026.06' })).not.toBe(ROUND_PROGRAM_LINES_V13[2].line);
-    const off = withEnv({ [GATE]: undefined, GATE_LAWN_V13: 'true' }, () => v13Report({ round: 2 }));
+    const off = withEnv({ GATE_LAWN_V13: undefined }, () => v13Report({ round: 2 }));
     expect(off.snapshot).not.toHaveProperty('seasonalNoteSource');
   });
 });
 
 describe('GATE_LAWN_PROGRAM_DETAIL with a rounds visit', () => {
-  const withBoth = (fn) => withEnv({ [GATE]: 'true', GATE_LAWN_V13: 'true', GATE_LAWN_PROGRAM_DETAIL: 'true' }, fn);
+  const withBoth = (fn) => withEnv({ GATE_LAWN_V13: 'true', GATE_LAWN_PROGRAM_DETAIL: 'true' }, fn);
   const { lawnResultTimingViolation } = require('../services/service-report/report-writer-rules');
   const { buildProgramDetail, PROGRAM_DETAIL_V13 } = lineModule;
   const detailOn = (date, round) => withBoth(() => buildLawnReportV2({ lawnAssessment: assessment({ assessmentDate: date }), programVisit: true, protocolVersion: LAWN_V13_VERSION, ...(round ? { round } : {}) }).snapshot.seasonalDetail);

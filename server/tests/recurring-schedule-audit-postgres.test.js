@@ -64,6 +64,14 @@ postgres('recurring schedule anomaly audit against migrated PostgreSQL', () => {
     expect(await findings()).toEqual(['child_anchor:child_too_close_to_parent:60', 'consecutive:consecutive_too_close:60']);
   });
 
+  test('skipped recurring visits are excluded from spacing anomalies', async () => {
+    const parent = await series({ pattern: 'quarterly', dates: ['2040-03-01', '2040-04-15', '2040-06-05'] });
+    await trx('scheduled_services').where({ recurring_parent_id: parent.id, scheduled_date: '2040-04-15' }).update({ status: 'skipped' });
+    expect(await findings()).toEqual([]);
+    const withCompleted = await auditRecurringScheduleAnomalies({ includeCompleted: true, limit: 500 }, trx);
+    expect(withCompleted.anomalies.filter((a) => a.customerId === customerId)).toEqual([]);
+  });
+
   test('a pattern with no known minimum (custom without interval days, unknown label) is excluded, not guessed', async () => {
     await series({ pattern: 'custom', intervalDays: null, dates: ['2040-03-01', '2040-03-02'] });
     await series({ pattern: 'every_fortnight_ish', dates: ['2040-05-01', '2040-05-02'] });
