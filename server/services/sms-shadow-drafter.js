@@ -25,7 +25,6 @@ const MODELS = require('../config/models');
 const db = require('../models/db');
 const logger = require('./logger');
 const { CUSTOMER_SMS_HOUSE_VOICE } = require('./ai-assistant/managed-agent-config');
-const { createDeepMessage } = require('./llm/deep');
 const { GRATITUDE_INTENT, GRATITUDE_POLICY_VERSION, isGratitudeOnly, buildGratitudeReply } = require('./sms-gratitude');
 // Sources whose gratitude-only texts take the gratitude path. Only 'live_webhook' drafts are send-eligible.
 const GRATITUDE_CLASSIFY_SOURCES = new Set(['live_webhook', 'mac_late']);
@@ -6240,6 +6239,17 @@ async function generateDraftOnce(client, system, userContent, route = MODELS.ROU
   return null;
 }
 
+async function verifyDraftOnce(client, { laneId, realAnswersApplied, factsBlock, inboundMessage, reply, offeredTimes }) {
+  const verifier = require('./sms-draft-verifier');
+  const res = await require('./llm/call').dispatchWithFallback(
+    MODELS.TEXT_POLICIES.smsVerifier,
+    { laneId: laneId || 'sms_verifier', anthropicClient: client, maxTokens: 4096, jsonMode: false, cacheTtl: 'none', system: verifier.buildVerifierSystemPrompt({ realAnswers: realAnswersApplied }), text: verifier.buildVerifierUserPrompt(factsBlock, inboundMessage, reply, offeredTimes) },
+    { validate: (result) => (verifier.parseVerifierResponse(result.text || '') ? null : 'unparseable') },
+  );
+  if (!res.ok) throw new Error(res.reason || 'verifier_unavailable');
+  return { model: typeof res.servedModel === 'string' && res.servedModel.trim() ? res.servedModel : null, verdict: verifier.parseVerifierResponse(res.text || '') };
+}
+
 // A Zelle target the context cannot name: an explicit CONFLICT (the customer named an invoice / amount that is not the open one)
 // is a different fact from a genuinely AMBIGUOUS one (which of several?) or an UNKNOWN one (Codex round-27 P2, round-50 P2).
 const ZELLE_CONFLICT_REASONS = ['named_invoice_not_open', 'named_amount_differs', 'reference_conflict'];
@@ -6758,21 +6768,18 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
       verdict = { supported: false, violations: timesCheck.violations };
     } else {
       try {
-        const vResp = await createDeepMessage(client, {
-          // a caller metering its own traffic (the any-language trial) passes its lane; live keeps sms_verifier
-          ...(verifierLaneId ? { laneId: verifierLaneId } : { laneId: 'sms_verifier' }),
-          model: verifier.VERIFIER_MODEL,
-          max_tokens: 4096, // DEEP: thinking spends from max_tokens — keep headroom for the verdict JSON
-          effort: 'medium', // a yes/no supported-check needs no high-effort reasoning; caps Opus 5.5 spend on a short verdict
-          cacheTtl: 'none',
-          system: verifier.buildVerifierSystemPrompt({ realAnswers: realAnswersApplied }),
-          messages: [{ role: 'user', content: verifier.buildVerifierUserPrompt(factsBlock, inboundMessage, parsed.reply, parsed.offered_times) }],
+        const vResp = await verifyDraftOnce(client, {
+          laneId: verifierLaneId,
+          realAnswersApplied,
+          factsBlock,
+          inboundMessage,
+          reply: parsed.reply,
+          offeredTimes: parsed.offered_times,
         });
-        // createDeepMessage can transparently cross providers. Preserve the
-        // model that actually served each verdict so sealed qualification can
-        // prove that its pinned verifier route ran instead of its fallback.
-        verifierModels.push(typeof vResp?.model === 'string' ? vResp.model : null);
-        verdict = verifier.parseVerifierResponse(vResp.content?.[0]?.text || '');
+        // Preserve the model that actually served each verdict so sealed
+        // qualification can prove that its pinned verifier route ran instead of its fallback.
+        verifierModels.push(vResp.model);
+        verdict = vResp.verdict;
       } catch (err) {
         logger.warn(`[sms-shadow] verify pass failed (${err.message}); keeping current draft`);
         converged = false;

@@ -75,7 +75,7 @@ async function createDeepMessage(client, { laneId, effort, cacheTtl, ...params }
       ...(cacheTtl === undefined ? {} : { cacheTtl }),
     }, { validate });
   }
-  const run = () => agentContext.withChain(() => createDeepMessageInChain(client, params, effort, cacheTtl));
+  const run = () => agentContext.withChain(() => createDeepMessageInChain(client, params, effort, cacheTtl, options));
   return laneId ? agentContext.runInLane(laneId, run) : run();
 }
 
@@ -119,13 +119,26 @@ function wireParams(params, model, requestedEffort, cacheTtl) {
   return req;
 }
 
-async function createDeepMessageInChain(client, params, effort, cacheTtl) {
+function buildDeepCallOpts(options = {}) {
+  const reqOpts = (options.timeoutMs || options.signal)
+    ? { ...(options.timeoutMs ? { timeout: options.timeoutMs, maxRetries: 0 } : {}), ...(options.signal ? { signal: options.signal } : {}) }
+    : null;
+  const ledgerMeta = (options.policyLabel || options.promptVersion)
+    ? { policyLabel: options.policyLabel || null, promptVersion: options.promptVersion || null }
+    : undefined;
+  return { reqOpts, ledgerMeta };
+}
+
+async function createDeepMessageInChain(client, params, effort, cacheTtl, options = {}) {
   const model = params.model || MODELS.DEEP;
   const startedAt = Date.now();
+  const req = wireParams(params, model, effort, cacheTtl);
+  const { reqOpts, ledgerMeta } = buildDeepCallOpts(options);
   let response;
   try {
-    response = await ledgerCall('anthropic', model, () => client.messages.create(wireParams(params, model, effort, cacheTtl)));
+    response = await ledgerCall('anthropic', model, () => (reqOpts ? client.messages.create(req, reqOpts) : client.messages.create(req)), ledgerMeta);
   } catch (err) {
+    if (options.noFallback) throw err;
     // Same remaining-budget guard as the refusal path below. Without it, an
     // Anthropic request that THROWS after consuming its budget (e.g. its own
     // timeout) passes a non-positive remaining number, which
@@ -146,7 +159,7 @@ async function createDeepMessageInChain(client, params, effort, cacheTtl) {
   if (response && response.stop_reason === 'max_tokens') {
     logger.warn(`[llm-deep] ${model} hit max_tokens (${params.max_tokens}) — output may be truncated`);
   }
-  if (!response || response.stop_reason !== 'refusal') {
+  if (!response || response.stop_reason !== 'refusal' || options.noFallback) {
     return stripThinkingBlocks(response);
   }
 

@@ -549,8 +549,38 @@ describe('model-switchboard', () => {
     expect(MODELS.ROUTINE_EFFORT).toBe(MODELS.anthropicThinkingAlwaysOn(MODELS.ROUTINE) ? 'low' : undefined);
     const routineLeg = { provider: 'anthropic', model: MODELS.ROUTINE, ...(MODELS.ROUTINE_EFFORT ? { effort: MODELS.ROUTINE_EFFORT } : {}) };
     expect(MODELS.TEXT_POLICIES.routineAnswer.primary).toEqual(routineLeg);
-    for (const id of ['wiki_qa_staff', 'invoice_pdf', 'lead_synopsis']) {
+    for (const id of ['wiki_qa_staff', 'invoice_pdf']) {
       expect(lanes.find((l) => l.id === id).primary.selector).toBe('ROUTINE');
+    }
+    // Path 1 overflow rebalance (owner 2026-12-01): OpenAI primary + Claude fallback.
+    expect(sb.MODEL_CATALOG['gpt-6.2-sol']).toMatchObject({ provider: 'openai', caps: ['text', 'vision'], status: 'current' });
+    for (const [id, primarySel, fallbackSel] of [
+      ['events', 'OPENAI_EVENTS_INGEST', 'WORKHORSE'],
+      ['events_editorial', 'OPENAI_EVENTS_EDITORIAL', 'WORKHORSE'],
+      ['csr_coach', 'OPENAI_CSR_COACH', 'FLAGSHIP'],
+      ['sms_verifier', 'OPENAI_SMS_VERIFIER', 'DEEP'],
+      ['intent_composer', 'OPENAI_INTENT_COMPOSER', 'DEEP'],
+      ['alert_clear_agent', 'OPENAI_ALERT_CLEAR', 'ALERT_CLEAR'],
+      ['lead_synopsis', 'OPENAI_LEAD_SYNOPSIS', 'ROUTINE'],
+    ]) {
+      const lane = lanes.find((l) => l.id === id);
+      expect(lane.primary.selector).toBe(primarySel);
+      expect(lane.primary.provider).toBe('openai');
+      expect(lane.fallback.selector).toBe(fallbackSel);
+      expect(lane.fallback.provider).toBe('anthropic');
+    }
+    // Claude rollback on ESTIMATOR_ENGINE_MODEL flips intent_composer's displayed fallback to OpenAI.
+    const prevEst = process.env.ESTIMATOR_ENGINE_MODEL;
+    process.env.ESTIMATOR_ENGINE_MODEL = 'claude-opus-5-5';
+    try {
+      const rollbackLane = sb.getSwitchboard().lanes.find((l) => l.id === 'intent_composer');
+      expect(rollbackLane.primary.model).toBe('claude-opus-5-5');
+      expect(rollbackLane.primary.provider).toBe('anthropic');
+      expect(rollbackLane.fallback.provider).toBe('openai');
+      expect(rollbackLane.fallback.model).toBe(MODELS.TEXT_POLICIES.deepAnalysis.fallback.model);
+    } finally {
+      if (prevEst === undefined) delete process.env.ESTIMATOR_ENGINE_MODEL;
+      else process.env.ESTIMATOR_ENGINE_MODEL = prevEst;
     }
     // The ROUTINE picker never offers Fable / Mythos, and the registry refuses a hand-set one.
     const routineAccepts = selectors.find((s) => s.key === 'ROUTINE').accepts;
