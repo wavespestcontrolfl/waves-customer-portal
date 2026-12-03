@@ -551,6 +551,7 @@ function orderedLawnKeysForLine(line) {
   if (cadence === 'bimonthly') return ['lawn_care_recurring'];
   if (cadence === 'quarterly') return ['lawn_care_quarterly'];
   if (cadence === 'one_time') return ['lawn_care_one_time', 'one_time_lawn'];
+  if (cadence) return [];
   return ['lawn_care_6week', 'lawn_care_monthly'];
 }
 

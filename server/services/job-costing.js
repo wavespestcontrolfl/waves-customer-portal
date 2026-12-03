@@ -714,9 +714,13 @@ async function visitsPerYearForCosting(db, svc) {
   return KEY_VISITS_PER_YEAR[key] || 12;
 }
 
-async function ledgerAppliesToCosting(db, svc, customer, rows) {
+function isPlanRateLedgerEnabled() {
   const { planRateLedgerEnabled } = require('./plan-rate-ledger');
-  if (typeof planRateLedgerEnabled === 'function' && planRateLedgerEnabled()) return true;
+  return typeof planRateLedgerEnabled === 'function' && planRateLedgerEnabled();
+}
+
+async function ledgerAppliesToCosting(db, svc, customer, rows) {
+  if (isPlanRateLedgerEnabled()) return true;
   let resolved = customer;
   if (!resolved && svc?.customer_id) {
     resolved = await db('customers').where({ id: svc.customer_id }).first('monthly_rate');
@@ -735,7 +739,7 @@ async function loadPlanVisitRevenue(db, svc, customer) {
       .where({ customer_id: svc.customer_id })
       .select('family_key', 'monthly_rate');
   } catch (err) {
-    if (isMissingTableError(err)) {
+    if (isMissingTableError(err) && !isPlanRateLedgerEnabled()) {
       logger.debug(`[job-costing] plan_rates table absent, skipping: ${err.message}`);
       return { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
     }
@@ -763,11 +767,28 @@ async function loadPlanVisitRevenue(db, svc, customer) {
   return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
 }
 
+async function isSharedFirstApplicationInvoice(db, svc, invoiceId) {
+  if (!invoiceId) return false;
+  if (svc?.first_application_invoice_id && String(svc.first_application_invoice_id) === String(invoiceId)) {
+    return true;
+  }
+  try {
+    const members = await db('scheduled_services')
+      .where({ first_application_invoice_id: invoiceId })
+      .select('id');
+    return Array.isArray(members) && members.some((m) => String(m.id) !== String(svc?.id || ''));
+  } catch (err) {
+    if (isMissingTableError(err) || err?.code === '42703') return false;
+    throw err;
+  }
+}
+
 // The visit's linked non-prepay invoice total (null = none; $0 = real zero-revenue invoice).
 // Covers service_record_id first, then falls back to scheduled_service_id when an invoice was
-// linked to the appointment without a service_record_id. Annual-prepay invoices are excluded both
-// by invoices.annual_prepay_term_id and by any annual_prepay_terms row pointing at the invoice
-// (prepay_invoice_id, the legacy shape 20260808040000_backfill_self_referential_prepay_credits.js documents).
+// linked to the appointment without a service_record_id (excluding combined multi-visit
+// first-application invoices stamped via first_application_invoice_id). Annual-prepay invoices
+// are excluded both by invoices.annual_prepay_term_id and by any annual_prepay_terms row
+// pointing at the invoice (prepay_invoice_id).
 async function loadLinkedInvoiceTotal(db, svc, record) {
   if (!record?.id && !svc?.id) return null;
   try {
@@ -777,15 +798,25 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
       .select('prepay_invoice_id'))
       .map((term) => term.prepay_invoice_id)
       .filter(Boolean);
-    const findByLink = (filter) => db('invoices')
+    const linkedQuery = (filter) => db('invoices')
       .where(filter)
       .whereNotIn('status', INVOICE_NO_REVENUE_STATUSES)
       .whereNull('annual_prepay_term_id')
       .whereNotIn('id', termInvoiceIds)
-      .orderBy('created_at', 'desc')
-      .first('line_items', 'subtotal', 'discount_amount');
-    let invoice = record?.id ? await findByLink({ service_record_id: record.id }) : null;
-    if (!invoice && svc?.id) invoice = await findByLink({ scheduled_service_id: svc.id });
+      .orderBy('created_at', 'desc');
+    let invoice = record?.id
+      ? await linkedQuery({ service_record_id: record.id }).first('id', 'line_items', 'subtotal', 'discount_amount')
+      : null;
+    if (!invoice && svc?.id) {
+      const candidates = await linkedQuery({ scheduled_service_id: svc.id })
+        .select('id', 'line_items', 'subtotal', 'discount_amount');
+      for (const cand of candidates || []) {
+        if (!(await isSharedFirstApplicationInvoice(db, svc, cand.id))) {
+          invoice = cand;
+          break;
+        }
+      }
+    }
     return invoice ? invoiceServiceRevenue(invoice) : null;
   } catch (err) {
     logger.debug(`[job-costing] linked invoice error: ${err.message}`);

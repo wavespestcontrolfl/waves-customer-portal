@@ -85,4 +85,7 @@ test('lineServiceCatalogMatch routes 12x/monthly lawn lines to lawn_care_monthly
   const only6w = { byKey: new Map([['lawn_care_6week', { id: 'svc-9x', service_key: 'lawn_care_6week' }]]), byName: new Map() };
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 12 }, only6w)).toBeUndefined();
   expect(router.lineServiceCatalogMatch({ service: 'lawn_care', visitsPerYear: 6 }, only6w)).toBeUndefined();
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', frequency: 'annual' }, only6w)).toBeUndefined();
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', frequency: 'semiannual' }, only6w)).toBeUndefined();
+  expect(router.lineServiceCatalogMatch({ service: 'lawn_care', frequency: 'triannual' }, only6w)).toBeUndefined();
 });

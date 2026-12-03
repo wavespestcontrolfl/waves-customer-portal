@@ -973,6 +973,30 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
     });
     const res = await calculateJobCost('svc-1', db, { recomputeRevenue: true });
     expect(res.revenue).toBe(145);
+
+    // A combined multi-visit first-application invoice stamped via first_application_invoice_id
+    // must NOT credit the full bundle total to the anchor visit alone.
+    const comboDb = fakeCostingDb({
+      scheduled_services: [
+        baseSvc({ first_application_invoice_id: 'inv-combo' }),
+        baseSvc({ id: 'svc-2', service_type: 'Pest Control', first_application_invoice_id: 'inv-combo' }),
+      ],
+      service_records: [baseRec()],
+      customers: [{ id: 'cust-1', monthly_rate: 185.66 }],
+      customer_plan_rates: [
+        { customer_id: 'cust-1', family_key: 'lawn_care', monthly_rate: 83.99 },
+        { customer_id: 'cust-1', family_key: 'pest_control', monthly_rate: 101.67 },
+      ],
+      invoices: [{
+        id: 'inv-combo',
+        scheduled_service_id: 'svc-1',
+        service_record_id: null,
+        status: 'paid',
+        annual_prepay_term_id: null,
+        line_items: [{ description: 'Lawn + Pest First App Bundle', amount: 299 }],
+      }],
+    });
+    expect((await calculateJobCost('svc-1', comboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
   });
 
   test('uses per-service customer_plan_rates per-visit share instead of leaking bundled customers.monthly_rate', async () => {
@@ -1120,6 +1144,15 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
       return base(table);
     }, { schema: base.schema, transaction: async (fn) => fn(missingTableDb) });
     expect((await calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).revenue).toBe(185.66);
+
+    const { gates } = require('../config/feature-gates');
+    const prevGate = gates.planRateLedger;
+    try {
+      gates.planRateLedger = true;
+      await expect(calculateJobCost('svc-1', missingTableDb, { recomputeRevenue: true })).rejects.toThrow('customer_plan_rates');
+    } finally {
+      gates.planRateLedger = prevGate;
+    }
 
     const missingColumnDb = Object.assign((table) => {
       if (table === 'customer_plan_rates') {
