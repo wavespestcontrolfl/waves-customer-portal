@@ -4000,7 +4000,8 @@ function oneTimeItemHasDollarAmount(item = {}) {
 function hasOneTimeDollarEvidence({ oneTimeTotal = 0, estimateData = {} } = {}) {
   const { oneTime, nestedOneTime } = oneTimeObjectFromEstimateData(estimateData);
   return firstPositiveNumber(oneTimeTotal, oneTime.total, nestedOneTime.total) != null
-    || estimateOneTimeItemsFromData(estimateData).some(oneTimeItemHasDollarAmount);
+    || estimateOneTimeItemsFromData(estimateData).some(oneTimeItemHasDollarAmount)
+    || require('./member-free-wasp-usage').estimateHasMemberFreeWaspLine(estimateData);
 }
 
 function shouldSuppressRecurringConversion({

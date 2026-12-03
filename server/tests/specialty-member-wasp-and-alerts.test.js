@@ -6,11 +6,14 @@ const { sanitizeClientIdentityFields } = require('../services/estimate-client-id
 const { savedFloorReplaySignals, savedMemberFreeTier1WaspSignal } = require('../services/estimate-floor-signal-replay');
 const { oneTimeLineEffects } = require('../services/estimate-accept-effects');
 const { isStructuralOneTimeOnlyEstimate } = require('../routes/estimate-public');
+const { completionInvoiceAmount } = require('../services/billing-lane');
 const estimateConverter = require('../services/estimate-converter');
 const {
   MEMBER_FREE_TIER1_WASP_YEARLY_CAP,
   etYearBounds,
   estimateHasMemberFreeWaspLine,
+  memberFreeWaspGrossPrice,
+  stampCommittedVisitPrice,
   loadMemberFreeTier1WaspUsage,
   assertMemberFreeWaspAllowanceInTrx,
   assertMemberFreeWaspRowsInTrx,
@@ -349,12 +352,54 @@ describe('PR 2: GATE_MEMBER_FREE_TIER1_WASP & Specialty Quote Action Inbox alert
     await expect(runUnarchiveWithMemberWaspGuard(dbOk, expiredOrArchivedRow, jest.fn()))
       .rejects.toMatchObject({ statusCode: 409, code: 'MEMBER_FREE_WASP_YEARLY_CAP_REACHED' });
 
-    // Standalone $0 member wasp quote is classified as structural one-time-only (not recurring)
+    // Standalone $0 member wasp quote is classified as structural one-time-only (not recurring), suppresses recurring conversion, and bills $0 on completion even for per-application customers
     process.env.GATE_MEMBER_FREE_TIER1_WASP = 'true';
     const freeEstForPublic = generateEstimate(baseStandaloneWaspInput({
       memberFreeTier1WaspUsage: { available: true, year: 2026, cap: 2, usedCount: 0, remaining: 2 },
     }));
-    expect(isStructuralOneTimeOnlyEstimate({ result: mapV1ToLegacyShape(freeEstForPublic), engineResult: freeEstForPublic }, { monthly_total: 0, annual_total: 0, onetime_total: 0 })).toBe(true);
+    const freeEstData = { result: mapV1ToLegacyShape(freeEstForPublic), engineResult: freeEstForPublic };
+    expect(isStructuralOneTimeOnlyEstimate(freeEstData, { monthly_total: 0, annual_total: 0, onetime_total: 0 })).toBe(true);
+    expect(estimateConverter.shouldSuppressRecurringConversion({
+      billingTerm: 'standard',
+      monthlyRate: 0,
+      annualTotal: 0,
+      oneTimeTotal: 0,
+      recurringServices: [],
+      estimateData: freeEstData,
+    })).toBe(true);
+    const grossBase = memberFreeWaspGrossPrice(freeEstData);
+    expect(grossBase).toBe(150);
+    // commitReservation price helper stamps both estimated_price=0 and primary_line_price=150 for free wasp quotes, while leaving null/0 non-wasp rows untouched
+    const commitUpdates = {};
+    stampCommittedVisitPrice(commitUpdates, 0, { estimate_data: freeEstData });
+    expect(commitUpdates).toEqual({ estimated_price: 0, primary_line_price: 150 });
+    const nonWaspZero = {};
+    stampCommittedVisitPrice(nonWaspZero, 0, { estimate_data: { result: { lineItems: [{ service: 'lawn_care', price: 95 }] } } });
+    expect(nonWaspZero).toEqual({});
+    const positiveUpdates = {};
+    stampCommittedVisitPrice(positiveUpdates, 127.5, null);
+    expect(positiveUpdates).toEqual({ estimated_price: 127.5 });
+    // With estimated_price=0 and primary_line_price=150 persisted by commitReservation, completion billing stays $0 for per-application and monthly members alike (even when GATE_STAMPED_ZERO_FREE is off)
+    expect(completionInvoiceAmount({
+      estimatedPrice: 0,
+      primaryLinePrice: grossBase,
+      isCallback: false,
+      perApplicationBilling: true,
+      perApplicationFee: 112,
+      monthlyRate: 38,
+      billingMode: 'per_application',
+      serviceType: 'Bee / Wasp Removal',
+    })).toBe(0);
+    expect(completionInvoiceAmount({
+      estimatedPrice: 0,
+      primaryLinePrice: grossBase,
+      isCallback: false,
+      perApplicationBilling: false,
+      perApplicationFee: null,
+      monthlyRate: 59,
+      billingMode: 'monthly_membership',
+      serviceType: 'Bee / Wasp Removal',
+    })).toBe(0);
 
     // Missing database or invalid customerId fails closed (available: false, remaining: 0)
     expect(await loadMemberFreeTier1WaspUsage(null, { customerId: CUSTOMER_UUID })).toMatchObject({ available: false, remaining: 0 });

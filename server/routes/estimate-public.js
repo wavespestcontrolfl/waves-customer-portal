@@ -13558,6 +13558,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           };
           if (visitEstimatedPrice != null && Number.isFinite(Number(visitEstimatedPrice))) {
             updates.estimated_price = Number(visitEstimatedPrice);
+            require('../services/member-free-wasp-usage').stampCommittedVisitPrice(updates, visitEstimatedPrice, estimate);
           } else if (!treatAsOneTime) {
             // Unresolved (or prepay-covered) recurring acceptance: the adopted
             // row must not keep a price unrelated to THIS estimate — a stale

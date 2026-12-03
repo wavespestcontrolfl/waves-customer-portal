@@ -174,8 +174,27 @@ function applyMemberFreeWaspUsage(v1Input, usage) {
   if (usage && typeof usage === 'object') v1Input.memberFreeTier1WaspUsage = usage;
 }
 
+function memberFreeWaspGrossPrice(rawEstimateData) {
+  const data = parseJsonObject(rawEstimateData);
+  if (!data) return null;
+  const rows = stingingRowsFromContainer(storedEstimateContainer(data) || data);
+  const freeRow = rows.find((r) => r.memberFreeTier1WaspApplied === true);
+  if (!freeRow) return null;
+  const gross = Number(freeRow.priceBeforeDiscount ?? freeRow.subtotalBeforeRecurringCustomerDiscount ?? 150);
+  return Number.isFinite(gross) && gross > 0 ? Math.round(gross * 100) / 100 : 150;
+}
+function stampCommittedVisitPrice(updates, estimatedPrice, estimate) {
+  if (estimatedPrice === null || estimatedPrice === undefined || estimatedPrice === '') return;
+  const price = Number(estimatedPrice);
+  if (!Number.isFinite(price)) return;
+  if (price > 0) { updates.estimated_price = Math.round(price * 100) / 100; return; }
+  if (price === 0 && estimate) {
+    const gross = memberFreeWaspGrossPrice(estimate.estimate_data);
+    if (gross != null) { updates.estimated_price = 0; updates.primary_line_price = gross; }
+  }
+}
 module.exports = {
-  MEMBER_FREE_TIER1_WASP_YEARLY_CAP, etYearBounds, estimateHasMemberFreeWaspLine,
+  MEMBER_FREE_TIER1_WASP_YEARLY_CAP, etYearBounds, estimateHasMemberFreeWaspLine, memberFreeWaspGrossPrice, stampCommittedVisitPrice,
   loadMemberFreeTier1WaspUsage, assertMemberFreeWaspAllowanceInTrx, assertMemberFreeWaspRowsInTrx,
   assertMemberFreeWaspAllowanceForExtensionInTrx, runUnarchiveWithMemberWaspGuard,
   attachMemberFreeWaspUsageForQuote, resolveMemberFreeWaspUsageForSave, applyMemberFreeWaspUsage,
