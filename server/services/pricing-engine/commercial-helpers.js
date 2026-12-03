@@ -239,6 +239,8 @@ function buildCommercialManualQuoteResult(service, property = {}, options = {}) 
     isCommercial: true,
     commercialSubtype,
     commercialPricingMode: 'manual_quote',
+    discountable: false,
+    excludeFromPctDiscount: true,
     quoteRequired: true,
     requiresManualReview: true,
     autoQuoteRequiresAdminApproval: true,

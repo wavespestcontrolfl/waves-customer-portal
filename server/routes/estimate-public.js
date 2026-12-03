@@ -21045,9 +21045,7 @@ function savedFloorReplayOverrides(estData) {
   // overrides spread neutralizes any value persisted inside the stored
   // inputs themselves — this flag is server-derived on every replay, never
   // trusted from a stored blob (mirrors the sanitizer on the save path).
-  const { commercialFloorBoundServices } = require('../services/commercial-floor-replay');
-  const commercialArmed = commercialFloorBoundServices(estData);
-  overrides.commercialFloorsArmedServices = commercialArmed.length ? commercialArmed : undefined;
+  require('../services/commercial-floor-replay').applyCommercialReplayPins(overrides, estData, { clearEmpty: true });
   // Saved rodent-bait pricing pin (codex #3591 r2 P0) — shared with the
   // authoritative recompute (admin-estimate-persistence), see the module.
   const { rodentBaitLegacyReplaySignal } = require('../services/rodent-bait-legacy-replay');
