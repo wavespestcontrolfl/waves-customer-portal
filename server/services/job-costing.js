@@ -871,9 +871,8 @@ async function calcMovementProductsCost(db, serviceRecordId) {
       costedMovements.push({
         productId: r.product_id,
         serviceProductId: r.service_product_id != null ? String(r.service_product_id) : null,
-        storedQty: storedThousandths(r.quantity),
+        qty: finiteOrNull(r.quantity),
         baseUnit: baseQuantityUnit(r.unit) || '',
-        matched: false,
       });
       breakdown.push({
         product_id: r.product_id,
@@ -890,6 +889,24 @@ async function calcMovementProductsCost(db, serviceRecordId) {
     logger.debug(`[job-costing] inventory movement cost error: ${err.message}`);
   }
   return { total, breakdown, costedMovements };
+}
+
+function quantitiesMatchInEquivalentUnits(movement, row) {
+  const rowQty = Number(row.quantity_applied);
+  const movQty = movement.qty;
+  if (!Number.isFinite(rowQty) || !Number.isFinite(movQty) || rowQty <= 0 || movQty <= 0) return false;
+  const rowUnit = baseQuantityUnit(row.quantity_unit) || '';
+  const movUnit = movement.baseUnit || '';
+  if (rowUnit === movUnit) {
+    const rowStored = storedThousandths(rowQty);
+    const movStored = storedThousandths(movQty);
+    return rowStored != null && movStored != null && rowStored === movStored;
+  }
+  if (!rowUnit || !movUnit) return false;
+  const converted = convertInventoryQuantity(rowQty, rowUnit, movUnit);
+  if (converted == null || !Number.isFinite(converted)) return false;
+  const tolerance = Math.max(0.002, Math.abs(movQty) * 0.005);
+  return Math.abs(converted - movQty) <= tolerance;
 }
 
 function unmatchedLedgerRows(rows, flagged, costedMovements) {
@@ -913,17 +930,31 @@ function unmatchedLedgerRows(rows, flagged, costedMovements) {
 
   candidates.forEach((r, idx) => {
     if (matched[idx]) return;
-    const storedQty = storedThousandths(r.quantity_applied);
-    const baseUnit = baseQuantityUnit(r.quantity_unit) || '';
     claim(idx, (m) => m.productId === r.product_id
       && (m.serviceProductId == null || r.service_product_id == null)
-      && storedQty != null && m.storedQty === storedQty && m.baseUnit === baseUnit);
+      && quantitiesMatchInEquivalentUnits(m, r));
   });
 
+  // Only fall back to unit-less product matching when remaining legacy movements
+  // unambiguously cover every remaining unmatched row for that product (e.g. a
+  // single legacy movement for a single ledger row), never guessing by row order.
+  const unmatchedIndicesByProduct = new Map();
   candidates.forEach((r, idx) => {
     if (matched[idx]) return;
-    claim(idx, (m) => m.productId === r.product_id && (m.serviceProductId == null || r.service_product_id == null));
+    const list = unmatchedIndicesByProduct.get(r.product_id) || [];
+    list.push(idx);
+    unmatchedIndicesByProduct.set(r.product_id, list);
   });
+  for (const [productId, indices] of unmatchedIndicesByProduct.entries()) {
+    const eligiblePool = pool.filter((m) => !m.matched && m.productId === productId
+      && (m.serviceProductId == null || indices.every((i) => candidates[i].service_product_id == null)));
+    if (eligiblePool.length >= indices.length) {
+      indices.forEach((idx, pos) => {
+        eligiblePool[pos].matched = true;
+        matched[idx] = true;
+      });
+    }
+  }
 
   return candidates.filter((_, idx) => !matched[idx]);
 }

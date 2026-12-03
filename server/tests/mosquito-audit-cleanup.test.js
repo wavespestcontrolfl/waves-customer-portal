@@ -167,6 +167,56 @@ describe('mosquito & misting audit cleanup', () => {
     ]);
   });
 
+  test('calcProductsCost matches legacy movements in equivalent units (128 fl oz vs 1 gal) without suppressing earlier unpriced rows', async () => {
+    const movements = [
+      {
+        product_id: 303,
+        service_product_id: null,
+        quantity: 128,
+        unit: 'fl_oz',
+        unit_cost: 0.5,
+        cost_used: 64,
+        stock_after: 100,
+        product_name: 'Bulk Concentrate',
+      },
+    ];
+    const history = [
+      { product_id: 303, service_product_id: 10, quantity_applied: 4, quantity_unit: 'fl_oz' },
+      { product_id: 303, service_product_id: 11, quantity_applied: 1, quantity_unit: 'gal' },
+    ];
+    const catalog = {
+      303: { id: 303, name: 'Bulk Concentrate', inventory_unit: 'fl_oz', cost_per_unit: 0.5 },
+    };
+
+    const db = (table) => {
+      let whereObj = null;
+      const chain = {
+        leftJoin() { return chain; },
+        where(obj) { whereObj = obj; return chain; },
+        whereNull() { return chain; },
+        select() {
+          if (table.startsWith('product_inventory_movements')) return Promise.resolve(movements);
+          if (table === 'property_application_history') return Promise.resolve(history);
+          return Promise.resolve([]);
+        },
+        async first() {
+          if (table === 'products_catalog' && whereObj?.id) return catalog[whereObj.id] || null;
+          return null;
+        },
+      };
+      return chain;
+    };
+
+    const result = await calcProductsCost(db, 1001);
+    // 128 fl_oz movement ($64.00) matches the 1 gal row; only the 4 fl_oz row ($2.00) falls back.
+    expect(result.productsCost).toBe(66);
+    expect(result.breakdown).toHaveLength(2);
+    expect(result.breakdown.map((b) => ({ qty: b.qty, unit: b.unit, line: b.line }))).toEqual([
+      { qty: 128, unit: 'fl_oz', line: 64 },
+      { qty: 4, unit: 'fl_oz', line: 2 },
+    ]);
+  });
+
   test('public pricing ranges hides losing recurring station/dunk add-ons while keeping one-time add-ons', () => {
     const payload = computePublicPricingRanges({ refresh: true });
     const recurring = payload.services.find((s) => s.key === 'mosquito_program');

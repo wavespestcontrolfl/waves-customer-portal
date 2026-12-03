@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { buildMosquitoRecommendations } from "./EstimateToolViewV2";
+import {
+  buildMosquitoGenerateOptions,
+  buildMosquitoRecommendations,
+  hydratedRecurringMosquitoAddonFields,
+} from "./EstimateToolViewV2";
 
 function baseSeasonalForm(overrides = {}) {
   return {
@@ -93,5 +97,58 @@ describe("buildMosquitoRecommendations — driven by pricer recommendedProgram",
       hasPool: "YES",
     }));
     expect(oneTime.map((r) => r.key)).toEqual(["stations", "dunks"]);
+  });
+});
+
+describe("buildMosquitoGenerateOptions & hydratedRecurringMosquitoAddonFields", () => {
+  it("defaults new quotes to zero recurring add-ons while forwarding one-time counts", () => {
+    const opts = buildMosquitoGenerateOptions(baseSeasonalForm({
+      svcMosquito: true,
+      svcOnetimeMosquito: true,
+      mosquitoStationCount: "2",
+      mosquitoDunkCount: "4",
+    }));
+    expect(opts.mosquitoStationCount).toBe(0);
+    expect(opts.mosquitoDunkCount).toBe(0);
+    expect(opts.oneTimeMosquitoStationCount).toBe(2);
+    expect(opts.oneTimeMosquitoDunkCount).toBe(4);
+  });
+
+  it("preserves saved recurring add-on counts when reopening and regenerating an older quote", () => {
+    const hydrated = hydratedRecurringMosquitoAddonFields({
+      inputs: { svcMosquito: true, mosquitoStationCount: "2", mosquitoDunkCount: "4" },
+      engineRequest: { options: { mosquitoStationCount: 2, mosquitoDunkCount: 4 } },
+    });
+    expect(hydrated).toEqual({
+      _legacyRecurringMosquitoStationCount: 2,
+      _legacyRecurringMosquitoDunkCount: 4,
+    });
+    const opts = buildMosquitoGenerateOptions({
+      ...baseSeasonalForm({ svcMosquito: true, svcOnetimeMosquito: false }),
+      ...hydrated,
+    });
+    expect(opts.mosquitoStationCount).toBe(2);
+    expect(opts.mosquitoDunkCount).toBe(4);
+    expect(opts.oneTimeMosquitoStationCount).toBe(0);
+    expect(opts.oneTimeMosquitoDunkCount).toBe(0);
+
+    // Unchecking recurring mosquito clears the legacy counts.
+    const unchecked = buildMosquitoGenerateOptions({
+      ...baseSeasonalForm({ svcMosquito: false, svcOnetimeMosquito: false }),
+      ...hydrated,
+    });
+    expect(unchecked.mosquitoStationCount).toBe(0);
+    expect(unchecked.mosquitoDunkCount).toBe(0);
+  });
+
+  it("does not leak one-time add-on counts into recurring when reopening a post-change dual-mosquito quote", () => {
+    const hydrated = hydratedRecurringMosquitoAddonFields({
+      inputs: { svcMosquito: true, svcOnetimeMosquito: true, mosquitoStationCount: "2", mosquitoDunkCount: "4" },
+      engineRequest: { options: { mosquitoStationCount: 0, mosquitoDunkCount: 0, oneTimeMosquitoStationCount: 2, oneTimeMosquitoDunkCount: 4 } },
+    });
+    expect(hydrated).toEqual({
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
+    });
   });
 });

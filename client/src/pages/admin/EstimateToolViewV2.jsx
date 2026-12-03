@@ -1017,8 +1017,23 @@ const MOSQUITO_PROTOCOL_STEPS = [
   "Document inaccessible water, wind/rain constraints, customer source-reduction notes, and any reinspection trigger on the service record.",
 ];
 
+function parsePositiveCount(value) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function oneTimeMosquitoAddonCount(form, field) {
-  return form.svcOnetimeMosquito ? parseInt(form[field], 10) || 0 : 0;
+  return form.svcOnetimeMosquito ? parsePositiveCount(form[field]) : 0;
+}
+
+function buildMosquitoGenerateOptions(form) {
+  return {
+    mosquitoProgram: form.mosquitoProgram || "monthly12",
+    mosquitoStationCount: form.svcMosquito ? parsePositiveCount(form._legacyRecurringMosquitoStationCount) : 0,
+    mosquitoDunkCount: form.svcMosquito ? parsePositiveCount(form._legacyRecurringMosquitoDunkCount) : 0,
+    oneTimeMosquitoStationCount: oneTimeMosquitoAddonCount(form, "mosquitoStationCount"),
+    oneTimeMosquitoDunkCount: oneTimeMosquitoAddonCount(form, "mosquitoDunkCount"),
+  };
 }
 
 function normalizeRecommendedMosquitoProgram(raw) {
@@ -1113,7 +1128,7 @@ function buildMosquitoRecommendations(form, estimate = null, enrichedProfile = n
   return recommendations;
 }
 
-export { buildMosquitoRecommendations };
+export { buildMosquitoRecommendations, buildMosquitoGenerateOptions, hydratedRecurringMosquitoAddonFields };
 
 // deferInvoiceTotals: the commercial-proposal handoff saves a manual-quote
 // draft whose totals are zero until the proposal line items are authored —
@@ -2068,6 +2083,24 @@ function hydratedTermitePlanFields(d) {
   return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
 }
 
+function savedRecurringAddonCount(opts, mqAddOns, inputs, field, addonKey) {
+  const fromOpts = opts[field];
+  if (fromOpts !== undefined && fromOpts !== null) return parsePositiveCount(fromOpts);
+  const fromMeta = mqAddOns[addonKey]?.count;
+  if (fromMeta !== undefined && fromMeta !== null) return parsePositiveCount(fromMeta);
+  return inputs.svcMosquito ? parsePositiveCount(inputs[field]) : 0;
+}
+
+function hydratedRecurringMosquitoAddonFields(d) {
+  const opts = (d && d.engineRequest && d.engineRequest.options) || {};
+  const mqAddOns = (d && d.result && d.result.results && d.result.results.mqMeta && d.result.results.mqMeta.addOns) || {};
+  const inputs = (d && d.inputs) || {};
+  return {
+    _legacyRecurringMosquitoStationCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoStationCount", "stations"),
+    _legacyRecurringMosquitoDunkCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoDunkCount", "dunks"),
+  };
+}
+
 function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
   const isComm = isCommercialEstimateInput(form);
   const plan = !isComm ? (form.termitePlan || "annual_monitoring") : undefined;
@@ -2401,6 +2434,8 @@ export default function EstimateToolViewV2({
     mosquitoProgram: "monthly12",
     mosquitoStationCount: "0",
     mosquitoDunkCount: "0",
+    _legacyRecurringMosquitoStationCount: 0,
+    _legacyRecurringMosquitoDunkCount: 0,
     otLawnType: "FERT",
     exclStandardWireMesh: "0",
     exclAdvancedWireMesh: "0",
@@ -2885,6 +2920,8 @@ export default function EstimateToolViewV2({
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
           ...hydratedTermitePlanFields(d),
+          // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
+          ...hydratedRecurringMosquitoAddonFields(d),
           // A saved retired T&S program (4x light) is seeded as 6x so the
           // Program picker shows exactly what will be submitted.
           ...(d.inputs && d.inputs.tsTier !== undefined
@@ -5314,11 +5351,7 @@ export default function EstimateToolViewV2({
           ? { standaloneRoachPriceOverride: standaloneRoachFeeOverride }
           : {}),
         ...(linePriceOverrides ? { linePriceOverrides } : {}),
-        mosquitoProgram: form.mosquitoProgram || "monthly12",
-        mosquitoStationCount: 0,
-        mosquitoDunkCount: 0,
-        oneTimeMosquitoStationCount: oneTimeMosquitoAddonCount(form, "mosquitoStationCount"),
-        oneTimeMosquitoDunkCount: oneTimeMosquitoAddonCount(form, "mosquitoDunkCount"),
+        ...buildMosquitoGenerateOptions(form),
         urgency: form.urgency || "ROUTINE",
         afterHours: form.isAfterHours === "YES",
         recurringCustomer: form.isRecurringCustomer === "YES",
