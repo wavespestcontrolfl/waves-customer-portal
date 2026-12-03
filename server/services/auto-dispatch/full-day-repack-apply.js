@@ -244,7 +244,7 @@ async function applyAutoDispatchFullDayRepack({
   const live = await autoDispatchApply.revalidatePlacement(entry.service);
   if (!live.ok) throw coded(live.code, live.reason);
 
-  const spec = autoDispatchApply.buildSingleMoveSpec(entry.service, best, live.fresh, { ...config, rejectGrouped: true });
+  const spec = autoDispatchApply.buildSingleMoveSpec(entry.service, best, live.fresh, { sourceCoVisitCheck: true, ...config, rejectGrouped: true });
   if (entry.service.customer_id != null) spec.options.expect.customer_id = entry.service.customer_id;
   spec.options.expect.estimated_duration_minutes = entry.service.estimated_duration_minutes ?? null;
   spec.options.placeInRoute = false;
