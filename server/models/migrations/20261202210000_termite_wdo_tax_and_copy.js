@@ -130,6 +130,11 @@ exports.up = async function up(knex) {
   await updateTrenchingWarningsCopy(knex);
 };
 
+const warningsOf = (doc, prodKey) => {
+  const arr = doc?.products?.[prodKey]?.warnings;
+  return Array.isArray(arr) ? arr : null;
+};
+
 async function restoreTrenchingWarningsCopy(knex) {
   if (!(await knex.schema.hasTable('pricing_config'))) return;
   const audit = await knex('pricing_config_audit')
@@ -138,18 +143,16 @@ async function restoreTrenchingWarningsCopy(knex) {
     .first();
   const prev = parseJson(audit?.old_value);
   const migrated = parseJson(audit?.new_value);
-  if (!prev?.products || !migrated?.products) return;
   const row = await knex('pricing_config').where({ config_key: 'onetime_trenching' }).first();
   const current = parseJson(row?.data);
-  if (!current?.products) return;
+  if (!prev || !migrated || !current) return;
   const nextData = JSON.parse(JSON.stringify(current));
   let anyRestored = false;
   for (const prodKey of ['bifen_it', 'talstar_p']) {
-    const curW = current.products[prodKey]?.warnings;
-    const migW = migrated.products[prodKey]?.warnings;
-    const oldW = prev.products[prodKey]?.warnings;
-    if (!Array.isArray(curW) || !Array.isArray(migW) || !Array.isArray(oldW)) continue;
-    if (curW.length === migW.length && curW.every((w, idx) => w === migW[idx])) {
+    const curW = warningsOf(current, prodKey);
+    const migW = warningsOf(migrated, prodKey);
+    const oldW = warningsOf(prev, prodKey);
+    if (curW && migW && oldW && JSON.stringify(curW) === JSON.stringify(migW)) {
       nextData.products[prodKey].warnings = [...oldW];
       anyRestored = true;
     }
