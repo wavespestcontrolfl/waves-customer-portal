@@ -724,7 +724,7 @@ function parseWorkDaysArray(raw) {
 // staff pickers rather than hidden as a last-resort day.
 async function sundayIsScheduledWorkDay(technicianId) {
   const gates = require('../../config/feature-gates');
-  if (typeof gates.techWorkDaysLive !== 'function' || !gates.techWorkDaysLive()) return false;
+  if (!gates.techWorkDaysLive()) return false;
   try {
     const db = require('../../models/db');
     let query = db('technicians').where({ active: true }).whereNotNull('work_days');
