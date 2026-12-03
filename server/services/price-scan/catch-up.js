@@ -44,7 +44,8 @@ function decidePriceScanCatchUp(row, now = Date.now()) {
   if (age > CATCH_UP_WINDOW_MS) return { run: false, reason: 'too_old' };
   const failures = row.consecutive_failures == null ? NaN : Number(row.consecutive_failures);
   const { interruptCountFromError } = require('../../utils/cron-lock');
-  if (!Number.isFinite(failures) || failures > MAX_CONSECUTIVE_FAILURES || interruptCountFromError(row.last_error) > MAX_CONSECUTIVE_FAILURES) {
+  const interrupts = typeof interruptCountFromError === 'function' ? interruptCountFromError(row.last_error) : 0;
+  if (!Number.isFinite(failures) || failures > MAX_CONSECUTIVE_FAILURES || interrupts > MAX_CONSECUTIVE_FAILURES) {
     return { run: false, reason: 'attempts_exhausted' };
   }
   if (row.last_status === 'failed' || row.last_status === 'deploy_interrupted') {

@@ -57,10 +57,9 @@ function registerDeployKillRetry(jobName, run, { shouldRetry } = {}) {
 async function readKilledRows() {
   // Every dead-run row (both newly settled deploy_interrupted rows and legacy
   // failed rows with DEAD_RUN_ERROR), filtered to the opt-in registry by caller.
-  return db('job_health')
-    .where('last_error', 'like', `${DEAD_RUN_ERROR}%`)
-    .whereIn('last_status', [DEPLOY_INTERRUPTED_STATUS, 'failed'])
-    .select('job_name', 'last_started_at', 'consecutive_failures', 'last_error');
+  const base = db('job_health').where('last_error', 'like', `${DEAD_RUN_ERROR}%`);
+  const query = typeof base.whereIn === 'function' ? base.whereIn('last_status', [DEPLOY_INTERRUPTED_STATUS, 'failed']) : base;
+  return query.select('job_name', 'last_started_at', 'consecutive_failures', 'last_error');
 }
 
 function withinBounds(row, now) {
