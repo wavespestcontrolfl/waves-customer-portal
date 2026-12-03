@@ -958,6 +958,15 @@ function sumSignedAmounts(rows = [], fields = ['price']) {
   }, 0));
 }
 
+function isQuoteOnlyAuditRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  return row.quoteRequired === true || (row.service === 'top_dressing' && row.requiresCustomQuote === true);
+}
+
+function isStandaloneSpecRow(row) {
+  return Boolean(row && row.onProg !== true && row.includedOnProgram !== true && !isQuoteOnlyAuditRow(row));
+}
+
 function isApprovedDethatchingManagerRow(row = {}) {
   if (!row || typeof row !== 'object') return false;
   const service = String(row.service || row.key || '').toLowerCase();
@@ -995,13 +1004,14 @@ function deriveTotalsFromEstimateData(estimateData) {
     ...(Array.isArray(oneTime.items) ? oneTime.items : []),
     ...(Array.isArray(oneTime.specItems) ? oneTime.specItems : []),
   ];
+  const pricedOneTimeRows = oneTimeRows.filter((row) => !isQuoteOnlyAuditRow(row));
   const oneTimeMembershipFee = positiveMoney(oneTime.membershipFee) ?? 0;
   const oneTimeRowsTotal = roundMoney(
-    sumSignedAmounts(oneTimeRows, ['price', 'estimatedPrice', 'baseEstimatePrice']) +
+    sumSignedAmounts(pricedOneTimeRows, ['price', 'estimatedPrice', 'baseEstimatePrice']) +
     oneTimeMembershipFee
   );
   const topLevelSpecRows = Array.isArray(result.specItems)
-    ? result.specItems.filter((row) => row?.onProg !== true && row?.includedOnProgram !== true)
+    ? result.specItems.filter(isStandaloneSpecRow)
     : [];
   const topLevelSpecRowsTotal = sumSignedAmounts(
     topLevelSpecRows,
@@ -4805,3 +4815,4 @@ module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFa
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;
 module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBaitPctExclusionOnClientFallbackSave;
+module.exports.deriveTotalsFromEstimateData = deriveTotalsFromEstimateData;
