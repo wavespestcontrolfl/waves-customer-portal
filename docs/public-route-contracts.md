@@ -6995,6 +6995,15 @@ Service (3-Visit)"). German roach work publishes only as
 `german_roach_cleanout`; the engine still prices the legacy series so stored
 estimates replay as sent. The Astro JSON-LD offer map and its fallback
 snapshot drop the key in the paired astro PR.
+Turf Specialties Pricing V2 (`GATE_TURF_PRICING_V2`, dark, owner 2026-12-02):
+off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
+`/api/public/quote/calculate` stay byte-identical; on = `lawn_plugging` sweeps
+12"-only whole 64-plug trays up to 4 trays (256 sq ft, removing 6"/9" rates
+`$6.31-$14.17/sf`), `/api/public/services/menu` + `/api/public/quote/calculate`
+admit keyed instant quotes for `area_addon_fire_ant_yard` (`$129` standalone min
+up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone) as non-self-book
+quotes, and `estimate-public` strips `pricingKnobs` on `plugging` rows while
+replaying saved pre-V2 and V2 plugging quotes verbatim via `pluggingReplayOverrides`.
 `/api/public/credentials` (+ `/api/public/credentials/:slug`) (read-only
 canonical FDACS / license / insurance numbers — no auth, no token, public
 `Cache-Control`. Consumed by the Astro content build; intentionally public

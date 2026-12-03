@@ -1387,7 +1387,9 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     if (mistingKnobs) v1Input.mistingPricingKnobs = mistingKnobs;
     // Termiticide pins (pre-slab container cost, pre-slab large rules era, trench product surcharge): the same reader the public replay uses (a stored copy
     // was stripped above).
-    Object.assign(v1Input, { preSlabLargeRulesReplay: undefined }, require('./estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estimateData));
+    Object.assign(v1Input, { preSlabLargeRulesReplay: undefined },
+      require('./estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estimateData),
+      require('./estimate-tree-shrub-knob-replay').pluggingReplayOverrides(estimateData));
     // Whole-home exclusion quote-time minimum and renewal price: the same stored-row reader the public replay uses.
     v1Input.wholeHomeSealReplay = require('./estimate-whole-home-replay').wholeHomeSealReplaySignal(estimateData) || undefined;
     v1Input.roofStyleReplay = require('./estimate-roof-style-replay').roofStyleReplaySignal(estimateData) || undefined;

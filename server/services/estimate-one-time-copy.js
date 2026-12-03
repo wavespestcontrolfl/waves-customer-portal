@@ -186,6 +186,7 @@ function oneTimeCopyKeyFor(item = {}) {
   if (service) {
     const mapped = SERVICE_KEY_TO_COPY[service] || null;
     if (mapped === 'german_roach' && isCommercialGermanRoachItem(item)) return 'commercial_german_roach';
+    if (mapped === 'plugging' && item.pluggingV2 === true) return 'plugging_v2';
     return mapped;
   }
   const fromText = copyKeyFromText(item);

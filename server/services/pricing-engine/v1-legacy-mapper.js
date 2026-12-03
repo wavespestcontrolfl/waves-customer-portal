@@ -235,11 +235,23 @@ function areaAddOnFields(li = {}) {
   };
 }
 
+function pluggingMetadataFields(li) {
+  if (!li || li.service !== 'plugging') return {};
+  return {
+    ...(li.pluggingV2 === true ? { pluggingV2: true } : {}),
+    ...(li.pricingKnobs && typeof li.pricingKnobs === 'object' ? { pricingKnobs: li.pricingKnobs } : {}),
+    ...(Number(li.lawnSqFt) > 0 ? { lawnSqFt: Number(li.lawnSqFt) } : {}),
+    ...(Number(li.trays) > 0 ? { trays: Number(li.trays) } : {}),
+    ...(li.sodWarning === true ? { sodWarning: true } : {}),
+  };
+}
+
 function standaloneFireAntSpecFields(li = {}) {
   const fields = {};
   if (Number(li.tierSqFt) > 0) fields.tierSqFt = Number(li.tierSqFt);
   if (li.service === 'area_addon_fire_ant_yard') {
     if (li.discountable === false) fields.discountable = false;
+    if (li.visitContext) fields.visitContext = li.visitContext;
     if (li.pricingKnobs && typeof li.pricingKnobs === 'object') fields.pricingKnobs = li.pricingKnobs;
   }
   return fields;
@@ -1253,6 +1265,7 @@ function mapV1ToLegacyShape(v1Result) {
           customQuoteReason: li.customQuoteReason || null,
           requiresMeasurement: !!li.requiresMeasurement,
           ...areaAddOnFields(li),
+          ...pluggingMetadataFields(li),
           ...measurementMetadataFields(li),
           ...termiticideMetadataFields(li),
           ...commercialManualQuoteFields(li),
@@ -1268,6 +1281,7 @@ function mapV1ToLegacyShape(v1Result) {
         price,
         detail: mappedDetail,
         ...areaAddOnFields(li),
+        ...pluggingMetadataFields(li),
         ...measurementMetadataFields(li),
         ...termiticideMetadataFields(li),
         // Commercial identity (isCommercial / commercialPricingMode / tax

@@ -579,19 +579,31 @@ function buildRows() {
     notes: `Priced by treatable area — larger properties price higher by area increment. One-time add-ons per unit: mosquito stations $${Math.round(constants.ONE_TIME.mosquito.stationAddOn)} each, Bti dunks $${Math.round(constants.ONE_TIME.mosquito.dunkAddOn)} each. A recurring mosquito plan prices lower.`,
   }));
 
-  add('lawn_plugging', () => rangeRow({
-    key: 'lawn_plugging',
-    name: 'Lawn Plugging Service',
-    unit: 'per sq ft',
-    decimals: 2,
-    // Effective per-sq-ft rate varies with treated area because of the job
-    // floor, so areas are swept alongside spacing (standard scheduling).
-    values: sweepValues(
-      [500, 1000, 3000].flatMap((area) => [6, 9, 12].map((spacing) => ({ area, spacing }))),
-      ({ area, spacing }) => sp.pricePlugging(area, spacing),
-      (r) => r.perSf),
-    notes: 'Rate depends on plug spacing (6", 9", or 12") and treated area; small jobs carry a minimum.',
-  }));
+  add('lawn_plugging', () => {
+    const { turfPricingV2Live } = require('../../config/feature-gates');
+    const v2 = Boolean(turfPricingV2Live && turfPricingV2Live());
+    return rangeRow({
+      key: 'lawn_plugging',
+      name: 'Lawn Plugging Service',
+      unit: 'per sq ft',
+      decimals: 2,
+      // Effective per-sq-ft rate varies with treated area because of the job
+      // floor / whole-tray rounding. Under GATE_TURF_PRICING_V2, plugging is
+      // 12"-only up to 4 trays (256 sq ft), removing 6"/9" ($6.31-$14.17/sf).
+      values: v2
+        ? sweepValues(
+          [64, 128, 192, 256],
+          (area) => sp.pricePlugging(area, 12, { pluggingV2: true }),
+          (r) => r.perSf)
+        : sweepValues(
+          [500, 1000, 3000].flatMap((area) => [6, 9, 12].map((spacing) => ({ area, spacing }))),
+          ({ area, spacing }) => sp.pricePlugging(area, spacing, { pluggingV2: false }),
+          (r) => r.perSf),
+      notes: v2
+        ? `12" plug spacing in whole 64-plug trays up to 4 trays (256 sq ft); full-tray per-sq-ft range shown (partial-tray patches still purchase 1 whole tray, $${sp.pricePlugging(1, 12, { pluggingV2: true }).price} minimum). Larger areas are custom-quoted (sod is usually more cost-effective above 256 sq ft).`
+        : 'Rate depends on plug spacing (6", 9", or 12") and treated area; small jobs carry a minimum.',
+    });
+  });
 
   // top_dressing is deliberately NOT published (owner 2026-10-29): the engine
   // formula is a floor that loses money on larger lawns, so every top dressing
@@ -766,7 +778,13 @@ function lastComputeUnstable() {
 }
 
 function gateSignature() {
-  return [getLastSyncAt(), ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''), String(require('../../config/feature-gates').lawnV13Live?.() === true)].join('|');
+  const gates = require('../../config/feature-gates');
+  return [
+    getLastSyncAt(),
+    ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''),
+    String(gates.lawnV13Live?.() === true),
+    String(gates.turfPricingV2Live?.() === true),
+  ].join('|');
 }
 
 function computePublicPricingRanges({ refresh = false } = {}) {

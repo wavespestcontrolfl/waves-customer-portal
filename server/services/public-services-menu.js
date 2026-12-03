@@ -94,6 +94,11 @@ const PUBLIC_QUOTE_REQUESTS = Object.freeze({
   // price only: the self-book funnel cannot carry the catalog identity the
   // second visit needs (public-quote NO_SELF_BOOK_LINE_SERVICES).
   cockroach_control: { pestInitialRoach: { roachType: 'regular' } },
+  // Turf Pricing V2 (GATE_TURF_PRICING_V2, owner 2026-12-02): Fire Ant Yard Treatment
+  // ($129 standalone min / $99 same-visit lawn member, L&O lawn lane) and Web Sweep
+  // ($89 standalone / $59 same-visit, Tech #2 pest lane). Instant only while gate is ON.
+  area_addon_fire_ant_yard: { fireAnt: {} },
+  area_addon_web_sweep: { areaAddOns: [{ key: 'web_sweep' }] },
 });
 // Selectable but NOT instant (quote-on-request), because the public engine
 // needs inputs the website does not collect or returns a manual line:
@@ -210,24 +215,29 @@ function mergeKeyedRequestOptions(request, bodyServices) {
 function termiteRentalGateOn() {
   return ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_STATION_RENTAL || '').toLowerCase());
 }
+function turfPricingV2GateOn() {
+  const { turfPricingV2Live } = require('../config/feature-gates');
+  return Boolean(turfPricingV2Live && turfPricingV2Live());
+}
+const INSTANT_KEY_GATES = Object.freeze({
+  termite_bait: termiteRentalGateOn,
+  area_addon_fire_ant_yard: turfPricingV2GateOn,
+  area_addon_web_sweep: turfPricingV2GateOn,
+});
+function hiddenTierForRequest(req) {
+  return Boolean((req?.lawn?.tier && LAWN_TIERS[req.lawn.tier]?.hidden)
+    || (req?.treeShrub?.tier && TREE_SHRUB.tiers[req.treeShrub.tier]?.hidden));
+}
 // `packageCountVerified` = cockroachPackageCountVerified() as read by the
 // caller for this request/menu build; false (or omitted) keeps the cockroach
 // package quote-on-request (fail closed) — every other row ignores it.
 function instantForRow(row, { packageCountVerified = false } = {}) {
   if (!PUBLIC_INSTANT_QUOTE_KEYS.has(row.service_key) || !requestMatchesCatalogRow(row.service_key, row)) return false;
-  if (PUBLIC_QUOTE_REQUESTS[row.service_key]?.pestInitialRoach && packageCountVerified !== true) return false;
-  if (row.service_key === 'termite_bait' && !termiteRentalGateOn()) return false;
-  // A lawn tier hidden from sale (standard/6x, owner directive 2026-09-24)
-  // would price at the enhanced fallback under the row's 6x name — never
-  // instant, even if an admin re-selects the catalog row.
-  const lawnTier = PUBLIC_QUOTE_REQUESTS[row.service_key]?.lawn?.tier;
-  if (lawnTier && LAWN_TIERS[lawnTier]?.hidden) return false;
-  // A T&S tier hidden from sale (light/4x-quarterly, owner directive
-  // 2026-09-24: stop offering quarterly tree & shrub care) — same
-  // reasoning: never instant, even if an admin re-selects the row.
-  const treeShrubTier = PUBLIC_QUOTE_REQUESTS[row.service_key]?.treeShrub?.tier;
-  if (treeShrubTier && TREE_SHRUB.tiers[treeShrubTier]?.hidden) return false;
-  return true;
+  const req = PUBLIC_QUOTE_REQUESTS[row.service_key];
+  if (req?.pestInitialRoach && packageCountVerified !== true) return false;
+  const gateCheck = INSTANT_KEY_GATES[row.service_key];
+  if (gateCheck && !gateCheck()) return false;
+  return !hiddenTierForRequest(req);
 }
 
 function modeFor(row) {
@@ -255,6 +265,8 @@ function menuItem(row, opts = {}) {
   return item;
 }
 
+const TURF_PRICING_V2_MENU_KEYS = ['area_addon_fire_ant_yard', 'area_addon_web_sweep'];
+
 async function loadPublicServicesMenu(conn = db) {
   if (!(await conn.schema.hasColumn('services', 'public_quote_selectable'))) return [];
   // A retired-for-sale row is never advertised, even if an admin re-selects
@@ -262,9 +274,18 @@ async function loadPublicServicesMenu(conn = db) {
   // the authority for "never offered as a new sale"; FORMERLY_PUBLIC_KEYS
   // below is only cached-form compatibility for keys already posted.
   const { RETIRED_SALE_SERVICE_KEYS } = require('./pricing-engine/retired-sale-catalog');
-  const rows = await conn('services')
-    .where({ is_active: true, is_archived: false, public_quote_selectable: true })
-    .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS])
+  const turfV2On = turfPricingV2GateOn();
+  const query = conn('services')
+    .where({ is_active: true, is_archived: false })
+    .whereNotIn('service_key', [...RETIRED_SALE_SERVICE_KEYS]);
+  if (turfV2On) {
+    query.where(function selectableOrTurfV2() {
+      this.where('public_quote_selectable', true).orWhereIn('service_key', TURF_PRICING_V2_MENU_KEYS);
+    });
+  } else {
+    query.where({ public_quote_selectable: true });
+  }
+  const rows = await query
     .orderBy([{ column: 'category' }, { column: 'sort_order' }, { column: 'name' }])
     .select('service_key', 'name', 'category', 'billing_type', 'frequency', 'visits_per_year');
   // One targeted read of the persisted count per menu build (only when the
@@ -307,7 +328,8 @@ async function publicSelectableService(serviceKey, conn = db) {
       .where({ service_key: serviceKey, is_active: true, is_archived: false })
       .first('id', 'service_key', 'name', 'billing_type', 'visits_per_year', 'frequency', 'booking_enabled', 'public_quote_selectable');
     if (!row) return null;
-    const selectable = row.public_quote_selectable === true;
+    const selectable = row.public_quote_selectable === true
+      || (turfPricingV2GateOn() && TURF_PRICING_V2_MENU_KEYS.includes(row.service_key));
     if (!selectable && !FORMERLY_PUBLIC_KEYS.has(serviceKey)) return null;
     // booking_enabled rides along so /calculate never mints a self-book slot
     // for a product the Service Library has turned off (GH codex #3585).

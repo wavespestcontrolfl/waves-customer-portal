@@ -4228,6 +4228,7 @@ export default function EstimateToolViewV2({
   // Read from the same lawn_pricing_v2 startup fetch and updated from /calculate-estimate.
   const [preSlabLargeRulesAvailable, setPreSlabLargeRulesAvailable] = useState(false);
   const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
+  const [turfPricingV2Available, setTurfPricingV2Available] = useState(false);
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -4262,6 +4263,7 @@ export default function EstimateToolViewV2({
           setBoraCareAtticV2Available(row?.boraCareAtticV2 === true);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
+          if (row?.turfPricingV2 === true) setTurfPricingV2Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -8290,7 +8292,11 @@ export default function EstimateToolViewV2({
                     <Field label="Spacing" id="estimate-plugSpacing" className="mb-4">
                       <SelectV2
                         k="plugSpacing"
-                        options={[
+                        options={turfPricingV2Available ? [
+                          { value: "12", label: '12" Spacing (whole 64-plug trays, max 4 trays)' },
+                          ...(String(form.plugSpacing) === "9" ? [{ value: "9", label: '9" Standard (legacy)' }] : []),
+                          ...(String(form.plugSpacing) === "6" ? [{ value: "6", label: '6" Premium (legacy)' }] : []),
+                        ] : [
                           { value: "12", label: '12" Economy' },
                           { value: "9", label: '9" Standard' },
                           { value: "6", label: '6" Premium' },

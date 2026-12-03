@@ -91,6 +91,9 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyLawnMinRaiseList',
   // Mosquito flat +10% yard-touching water rule (new quotes only, owner 2026-12-01): server-derived from its own stamp, same rule.
   'legacyMosquitoWaterFlat',
+  // Lawn Plugging V2 replay state (GATE_TURF_PRICING_V2, owner 2026-12-02): server-derived from stored rows only.
+  'pluggingV2Replay',
+  'pluggingPricingKnobs',
 ]);
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];
@@ -111,6 +114,11 @@ function sanitizeClientIdentityFields(obj) {
         const { preSlabLargeRules: _discarded, ...cleanSvc } = svc;
         obj.services = { ...obj.services, [key]: cleanSvc };
       }
+    }
+    if (obj.services.plugging && typeof obj.services.plugging === 'object'
+      && ('pluggingV2' in obj.services.plugging || 'pluggingPricingKnobs' in obj.services.plugging || 'pricingKnobs' in obj.services.plugging)) {
+      const { pluggingV2: _pv2, pluggingPricingKnobs: _pk, pricingKnobs: _k, ...cleanPlugging } = obj.services.plugging;
+      obj.services = { ...obj.services, plugging: cleanPlugging };
     }
   }
   return obj;

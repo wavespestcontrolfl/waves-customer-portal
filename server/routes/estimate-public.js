@@ -21030,7 +21030,8 @@ function savedFloorReplayOverrides(estData) {
   // today's bottle, as the termite station, misting and tree and shrub pins above do without their stored rows. On 2026-11-19 no
   // open sent or viewed estimate held a slab or trench service (migration 20261119020000).
   Object.assign(overrides, { preSlabTermiticidePricingKnobs: undefined, preSlabLargeRulesReplay: undefined, trenchingTermiticidePricingKnobs: undefined, boraCarePricingKnobs: undefined, foamPricingKnobs: undefined, foamRecurringPricingKnobs: undefined },
-    require('../services/estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estData));
+    require('../services/estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estData),
+    require('../services/estimate-tree-shrub-knob-replay').pluggingReplayOverrides(estData));
   // Whole-home exclusion quote-time minimum and renewal price (GATE_EXCLUSION_WHOLE_HOME): set even when EMPTY
   // (undefined), like the pins below, so a value stored inside the browser-controlled inputs is neutralized.
   overrides.wholeHomeSealReplay = require('../services/estimate-whole-home-replay').wholeHomeSealReplaySignal(estData) || undefined;
@@ -30675,6 +30676,7 @@ function stripInternalMarginFieldsDeep(value, depth = 0) {
     // An area add-on row's price knobs include the target margin: internal, like the margin floor.
     if (key === 'pricingKnobs' && value.service === 'area_addon') continue;
     if (key === 'pricingKnobs' && value.service === 'area_addon_fire_ant_yard') continue;
+    if (key === 'pricingKnobs' && value.service === 'plugging') continue;
     out[key] = stripInternalMarginFieldsDeep(nested, depth + 1);
   }
   return out;

@@ -287,8 +287,8 @@ const SERVICE_KEY_FAMILY_PREFIXES = [
   [['palm_injection'], /^palm(?!etto)/],
   [['mosquito'], /^(?:mosquito|one_time_mosquito)/],
   [['tree_shrub'], /^(?:tree|shrub)/],
-  [['lawn_care'], /^(?:lawn|one_time_lawn)/],
-  [['pest_control'], /^(?:pest|cockroach|german_roach|bed_bug|fire_ant|flea_tick|bee_wasp|mud_dauber|one_time_pest)/],
+  [['lawn_care'], /^(?:lawn|one_time_lawn|fire_ant)/],
+  [['pest_control'], /^(?:pest|cockroach|german_roach|bed_bug|flea_tick|bee_wasp|mud_dauber|one_time_pest)/],
 ];
 
 // Combo keys ("lawn_tree_shrub_combo" is live in the service library) embed
