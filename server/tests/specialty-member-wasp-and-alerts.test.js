@@ -349,8 +349,20 @@ describe('PR 2: GATE_MEMBER_FREE_TIER1_WASP & Specialty Quote Action Inbox alert
     await expect(assertMemberFreeWaspRowsInTrx(dbOk, [expiredOrArchivedRow], new Date('2026-06-15T15:00:00Z')))
       .rejects.toMatchObject({ statusCode: 409, code: 'MEMBER_FREE_WASP_YEARLY_CAP_REACHED' });
     dbOk.transaction = async (cb) => cb(dbOk);
-    await expect(runUnarchiveWithMemberWaspGuard(dbOk, expiredOrArchivedRow, jest.fn()))
+    const nowJune = new Date('2026-06-15T15:00:00Z');
+    await expect(runUnarchiveWithMemberWaspGuard(dbOk, { ...expiredOrArchivedRow, expires_at: '2026-06-30T15:00:00Z' }, jest.fn(), nowJune))
       .rejects.toMatchObject({ statusCode: 409, code: 'MEMBER_FREE_WASP_YEARLY_CAP_REACHED' });
+    // Restoring terminal/expired archived records (declined, expired, accepted) skips allowance reservation so history can be restored
+    const writeUnarchiveMock = jest.fn(async () => [{ id: expiredOrArchivedRow.id }]);
+    for (const terminalRow of [
+      { ...expiredOrArchivedRow, status: 'declined' },
+      { ...expiredOrArchivedRow, status: 'expired' },
+      { ...expiredOrArchivedRow, status: 'accepted', accepted_at: '2026-05-01T15:00:00Z' },
+      { ...expiredOrArchivedRow, status: 'draft', expires_at: '2026-06-01T15:00:00Z' },
+    ]) {
+      await expect(runUnarchiveWithMemberWaspGuard(dbOk, terminalRow, writeUnarchiveMock, nowJune)).resolves.toHaveLength(1);
+    }
+    expect(writeUnarchiveMock).toHaveBeenCalledTimes(4);
 
     // Standalone $0 member wasp quote is classified as structural one-time-only (not recurring), suppresses recurring conversion, and bills $0 on completion even for per-application customers
     process.env.GATE_MEMBER_FREE_TIER1_WASP = 'true';

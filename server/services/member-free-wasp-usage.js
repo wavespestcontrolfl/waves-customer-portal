@@ -139,10 +139,16 @@ async function assertMemberFreeWaspRowsInTrx(trx, rows = [], now = new Date()) {
 async function assertMemberFreeWaspAllowanceForExtensionInTrx(trx, { estimate, anchor, lockedGroup, updates, now = new Date() } = {}) {
   await assertMemberFreeWaspRowsInTrx(trx, extensionCandidates(estimate, anchor, lockedGroup, updates), now);
 }
-async function runUnarchiveWithMemberWaspGuard(database, estimate, writeUnarchive) {
-  if (!estimateHasMemberFreeWaspLine(estimate?.estimate_data)) return writeUnarchive(database);
+function unarchiveRestoresActiveOffer(estimate, now = new Date()) {
+  if (!estimate || !estimateHasMemberFreeWaspLine(estimate.estimate_data)) return false;
+  const st = String(estimate.status || '').toLowerCase();
+  const isOpen = OPEN_HOLD_ESTIMATE_STATUSES.includes(st) || (st === 'scheduled' && !estimate.accepted_at);
+  return isOpen && (!estimate.expires_at || new Date(estimate.expires_at) > now);
+}
+async function runUnarchiveWithMemberWaspGuard(database, estimate, writeUnarchive, now = new Date()) {
+  if (!unarchiveRestoresActiveOffer(estimate, now)) return writeUnarchive(database);
   return database.transaction(async (trx) => {
-    await assertMemberFreeWaspRowsInTrx(trx, [estimate]);
+    await assertMemberFreeWaspRowsInTrx(trx, [estimate], now);
     return writeUnarchive(trx, { customer_id: estimate.customer_id });
   });
 }
