@@ -1,0 +1,98 @@
+'use strict';
+
+const knex = require('knex');
+const { applyListSearch, extractListSearchUnits } = require('../services/list-search-sql');
+
+const pg = knex({ client: 'pg' });
+
+afterAll(async () => {
+  await pg.destroy();
+});
+
+describe('list-search-sql (PR 3 daily lists)', () => {
+  test('extracts clean token-AND units, preserves invoice/email tokens, strips iOS bidi chars, and normalizes US phone spans', () => {
+    expect(extractListSearchUnits('  Jane\u200B  O\u2019Neill  ')).toEqual({
+      cleaned: "Jane O'Neill",
+      phoneOnlyDigits: '',
+      units: [
+        { text: 'Jane', phoneDigits: '' },
+        { text: "O'Neill", phoneDigits: '' },
+      ],
+    });
+    expect(extractListSearchUnits('+1 (941) 555-0100')).toEqual({
+      cleaned: '+1 (941) 555-0100',
+      phoneOnlyDigits: '9415550100',
+      units: [{ text: '+1 (941) 555-0100', phoneDigits: '9415550100' }],
+    });
+    expect(extractListSearchUnits('Smith, (941) 555-0199')).toEqual({
+      cleaned: 'Smith, (941) 555-0199',
+      phoneOnlyDigits: '',
+      units: [
+        { text: '(941) 555-0199', phoneDigits: '9415550199' },
+        { text: 'Smith', phoneDigits: '' },
+      ],
+    });
+    expect(extractListSearchUnits('INV-2026-0042 bob@example.com')).toEqual({
+      cleaned: 'INV-2026-0042 bob@example.com',
+      phoneOnlyDigits: '',
+      units: [
+        { text: 'INV-2026-0042', phoneDigits: '' },
+        { text: 'bob@example.com', phoneDigits: '' },
+      ],
+    });
+  });
+
+  test('escapes SQL LIKE wildcards and builds token-AND across text and digit-stripped phone expressions', () => {
+    const compiled = applyListSearch(pg('invoices').leftJoin('customers', 'invoices.customer_id', 'customers.id'), '50%_off 941-555-0100', {
+      textExprs: ['invoices.invoice_number', 'invoices.title', 'customers.first_name', 'customers.last_name'],
+      phoneExprs: ['customers.phone'],
+    }).toSQL();
+
+    expect(compiled.sql).toContain("ESCAPE '\\'");
+    expect(compiled.sql).toContain("regexp_replace(COALESCE(customers.phone, ''), '[^0-9]', '', 'g') LIKE ? ESCAPE '\\'");
+    expect(compiled.bindings).toContain('%50\\%\\_off%');
+    expect(compiled.bindings).toContain('%9415550100%');
+  });
+
+  test('supports pure E.164/formatted phone search across multiple phone columns', () => {
+    const compiled = applyListSearch(pg('call_log as cl').leftJoin('customers as c', 'cl.customer_id', 'c.id'), '+1 (941) 555-0199', {
+      textExprs: ['c.first_name', 'cl.from_phone', 'cl.to_phone'],
+      phoneExprs: ['cl.from_phone', 'cl.to_phone', 'c.phone'],
+    }).toSQL();
+
+    expect(compiled.sql).toContain("regexp_replace(COALESCE(cl.from_phone, ''), '[^0-9]', '', 'g') LIKE ? ESCAPE '\\'");
+    expect(compiled.sql).toContain("regexp_replace(COALESCE(cl.to_phone, ''), '[^0-9]', '', 'g') LIKE ? ESCAPE '\\'");
+    expect(compiled.sql).toContain("regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g') LIKE ? ESCAPE '\\'");
+    expect(compiled.bindings).toContain('%9415550199%');
+  });
+
+  test('supports Schedule add-on EXISTS unit clauses and Leads anyColumnValues', () => {
+    const schedSql = applyListSearch(pg('scheduled_services'), 'jane termite', {
+      textExprs: ['customers.first_name', 'scheduled_services.service_type'],
+      phoneExprs: ['customers.phone'],
+      unitExistsSqls: [
+        "EXISTS (SELECT 1 FROM scheduled_service_addons ssa WHERE ssa.scheduled_service_id = scheduled_services.id AND ssa.service_name ILIKE ? ESCAPE '\\')",
+      ],
+    }).toSQL();
+    expect(schedSql.sql).toContain('EXISTS (SELECT 1 FROM scheduled_service_addons ssa');
+    expect(schedSql.bindings).toContain('%jane%');
+    expect(schedSql.bindings).toContain('%termite%');
+
+    const leadSql = applyListSearch(pg('leads'), 'waveguard', {
+      textExprs: ['leads.first_name', 'leads.service_interest'],
+      phoneExprs: ['leads.phone'],
+      anyColumnValues: { col: 'leads.service_interest', values: ['wg_gold'] },
+    }).toSQL();
+    expect(leadSql.sql).toContain('leads.service_interest = ANY(?::text[])');
+    expect(leadSql.bindings).toContainEqual(['wg_gold']);
+  });
+
+  test('leaves query untouched on blank or invisible-only input', () => {
+    const base = pg('google_reviews').select('*');
+    const after = applyListSearch(base.clone(), '  \u200B\uFEFF  ', {
+      textExprs: ['google_reviews.reviewer_name'],
+    });
+    expect(after.toSQL().sql).toBe(base.toSQL().sql);
+    expect(after.toSQL().bindings).toEqual(base.toSQL().bindings);
+  });
+});

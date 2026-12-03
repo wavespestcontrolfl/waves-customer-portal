@@ -18,6 +18,7 @@ const { bridgeLeadFunnelStage } = require('../services/lead-funnel-bridge');
 const { cleanValidEmailOrNull } = require('../utils/intake-normalize');
 const { leadAddressFields } = require('../utils/address-normalizer');
 const logger = require('../services/logger');
+const { applyListSearch } = require('../services/list-search-sql');
 const { nanpPhoneProblem } = require('../utils/phone');
 const { leadServiceDisplay, catalogNameIndex } = require('../utils/lead-service-display');
 const { sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
@@ -178,22 +179,20 @@ function parseInclusiveStart(startDate) {
 // One predicate for both rows and totals: full names and formatted phones
 // must have the same membership before pagination.
 function applyLeadSearch(query, search, serviceTexts = []) {
-  const term = String(search).trim().replace(/\s+/g, ' ');
-  const pattern = `%${term}%`;
-  const digits = term.replace(/\D/g, '');
-  query.where(function () {
-    this.whereILike('leads.first_name', pattern)
-      .orWhereILike('leads.last_name', pattern)
-      .orWhereRaw("CONCAT_WS(' ', NULLIF(TRIM(leads.first_name), ''), NULLIF(TRIM(leads.last_name), '')) ILIKE ?", [pattern])
-      .orWhereILike('leads.phone', pattern)
-      .orWhereILike('leads.email', pattern)
-      .orWhereILike('leads.address', pattern)
-      .orWhereILike('leads.service_interest', pattern);
-    // One clause with one array bind, whatever the match count.
-    if (serviceTexts.length) this.orWhereRaw('leads.service_interest = ANY(?::text[])', [serviceTexts]);
-    if (digits && /^[+\d\s().-]+$/.test(term)) {
-      this.orWhereRaw("regexp_replace(COALESCE(leads.phone, ''), '[^0-9]', '', 'g') LIKE ?", [`%${digits}%`]);
-    }
+  return applyListSearch(query, search, {
+    textExprs: [
+      'leads.first_name',
+      'leads.last_name',
+      "CONCAT_WS(' ', NULLIF(TRIM(leads.first_name), ''), NULLIF(TRIM(leads.last_name), ''))",
+      'leads.phone',
+      'leads.email',
+      'leads.address',
+      'leads.service_interest',
+    ],
+    phoneExprs: ['leads.phone'],
+    anyColumnValues: serviceTexts.length
+      ? { col: 'leads.service_interest', values: serviceTexts }
+      : null,
   });
 }
 

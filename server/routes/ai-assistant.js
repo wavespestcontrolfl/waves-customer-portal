@@ -10,6 +10,7 @@ const { authenticate } = require('../middleware/auth');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const WavesAssistant = require('../services/ai-assistant/assistant');
 const { portalConversationIdentifier, runPortalTurn } = require('../services/ai-assistant/portal-turn');
+const { applyListSearch } = require('../services/list-search-sql');
 const logger = require('../services/logger');
 const { resolveSessionScope, isSecondarySelection } = require('../services/account-properties');
 const assistantTools = require('../services/ai-assistant/tools');
@@ -512,15 +513,18 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
       const since = new Date(Date.now() - parseInt(days) * 86400000);
       q = q.where('cl.created_at', '>', since);
     } else {
-      const like = `%${searchTerm}%`;
-      q = q.where(b => b
-        .where('c.first_name', 'ilike', like)
-        .orWhere('c.last_name', 'ilike', like)
-        .orWhereRaw("(c.first_name || ' ' || c.last_name) ILIKE ?", [like])
-        .orWhere('cl.from_phone', 'ilike', like)
-        .orWhere('cl.to_phone', 'ilike', like)
-        .orWhere('cl.transcription', 'ilike', like)
-      );
+      q = applyListSearch(q, searchTerm, {
+        textExprs: [
+          'c.first_name',
+          'c.last_name',
+          "CONCAT_WS(' ', c.first_name, c.last_name)",
+          'cl.from_phone',
+          'cl.to_phone',
+          'c.phone',
+          'cl.transcription',
+        ],
+        phoneExprs: ['cl.from_phone', 'cl.to_phone', 'c.phone'],
+      });
     }
 
     const effectiveLimit = exactId ? 1 : searchTerm ? Math.max(parseInt(limit), 1000) : parseInt(limit);

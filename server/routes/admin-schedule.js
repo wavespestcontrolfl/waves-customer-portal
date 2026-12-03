@@ -10,6 +10,7 @@ const { acquireOccupancyLock, acquireOccupancyLocks, findConflictingVisits } = r
 const TwilioService = require('../services/twilio');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
+const { applyListSearch } = require('../services/list-search-sql');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const areaAddOnRows = require('../services/area-addon-visit-rows');
 const mistingRefill = require('../services/misting-refill');
@@ -11981,12 +11982,24 @@ router.get('/list', async (req, res, next) => {
     // Everything but the text search: the sound-alike rows below start from it.
     const unsearchedQ = q.clone();
 
-    // Search (customer name or service type)
+    // Search (customer name, phone, address, service type, and add-ons — token-AND)
     if (search) {
-      const term = `%${search}%`;
-      q = q.where(function () {
-        this.whereRaw("CONCAT(customers.first_name, ' ', customers.last_name) ILIKE ?", [term])
-          .orWhere('scheduled_services.service_type', 'ILIKE', term);
+      q = applyListSearch(q, search, {
+        textExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          "CONCAT_WS(' ', customers.first_name, customers.last_name)",
+          'scheduled_services.service_type',
+          'COALESCE(scheduled_services.service_address_line1, customers.address_line1)',
+          'COALESCE(scheduled_services.service_address_city, customers.city)',
+          'COALESCE(scheduled_services.service_address_zip, customers.zip)',
+          'scheduled_services.service_address_line2',
+          'customers.address_line2',
+        ],
+        phoneExprs: ['customers.phone'],
+        unitExistsSqls: [
+          "EXISTS (SELECT 1 FROM scheduled_service_addons ssa WHERE ssa.scheduled_service_id = scheduled_services.id AND ssa.service_name ILIKE ? ESCAPE '\\')",
+        ],
       });
     }
 

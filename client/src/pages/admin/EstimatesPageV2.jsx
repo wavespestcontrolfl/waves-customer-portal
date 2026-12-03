@@ -28,6 +28,7 @@ import React, {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
+import { matchesRecordQuery } from "@search-query";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import {
@@ -2125,18 +2126,15 @@ function useEstimateDeepLinkHighlight({ targetId, token, rows }) {
 const ESTIMATE_TABLE_PAGE_SIZES = [25, 50, 100, 500];
 
 function estimateMatchesTableSearch(estimate, query) {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return [
-    estimate.customerName,
-    estimate.address,
-    estimate.customerEmail,
-    estimate.customerPhone,
-    shortEstimateRef(estimate.id),
-  ].some((value) =>
-    String(value || "")
-      .toLowerCase()
-      .includes(q),
+  return matchesRecordQuery(
+    [
+      estimate.customerName,
+      estimate.address,
+      estimate.customerEmail,
+      shortEstimateRef(estimate.id),
+    ],
+    query,
+    { phones: [estimate.customerPhone] },
   );
 }
 
@@ -3806,11 +3804,15 @@ function mobileSortFn(sortKey, tableControlsEnabled = false) {
 }
 function mobileMatchesSearch(estimate, search, tableControlsEnabled) {
   if (tableControlsEnabled) return estimateMatchesTableSearch(estimate, search);
-  const query = search.trim().toLowerCase();
-  return (
-    !query ||
-    (estimate.customerName || "").toLowerCase().includes(query) ||
-    shortEstimateRef(estimate.id).toLowerCase().includes(query)
+  return matchesRecordQuery(
+    [
+      estimate.customerName,
+      estimate.address,
+      estimate.customerEmail,
+      shortEstimateRef(estimate.id),
+    ],
+    search,
+    { phones: [estimate.customerPhone] },
   );
 }
 function mobileFilterOptions(v3Flag, filterCounts) {
