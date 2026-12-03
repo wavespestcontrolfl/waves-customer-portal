@@ -5060,6 +5060,18 @@ function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modi
   };
 }
 
+function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
+  const laborPerVisitCost = laborCost(minutes);
+  const annualCostRaw = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
+  const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
+  return {
+    laborPerVisitCost,
+    annualCost: Math.round(annualCostRaw),
+    margin: Math.round(margin * 1000) / 1000,
+    marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
+  };
+}
+
 function priceMosquito(property, options = {}) {
   const {
     tier = null,
@@ -5071,7 +5083,7 @@ function priceMosquito(property, options = {}) {
   property = property || {};
   const areaResolution = resolveMosquitoTreatableArea(property);
   const categoryResolution = resolveMosquitoLotCategory(property, areaResolution);
-  const lotCategory = categoryResolution.lotCategory;
+  const lotCategory = categoryResolution.lotCategory || (property.mosquitoLotCategory ? null : 'SMALL');
   const basePrices = MOSQUITO.basePrices[lotCategory];
   if (!basePrices) throw new Error(`Unknown lot category: ${lotCategory}`);
   // Interpolate on treatable sf, floored at the resolved category's lower
@@ -5131,7 +5143,7 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let perVisitForProgram = null;
+  let resolveTierPerVisit = (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
@@ -5144,14 +5156,14 @@ function priceMosquito(property, options = {}) {
     const twoAcrePv = Object.fromEntries(atTwoAcres.tiers.map((t) => [t.tier, t.perVisit]));
     const seasonalName = MOSQUITO.programs[seasonalIndex];
     const seasonalAbove = twoAcrePv[seasonalName] + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
-    perVisitForProgram = (programIndex) => {
+    resolveTierPerVisit = (programIndex) => {
       const name = MOSQUITO.programs[programIndex];
       if (programIndex === seasonalIndex || !(twoAcrePv[seasonalName] > 0)) return Math.round(seasonalAbove);
       return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv[seasonalName]));
     };
   }
 
-  const perVisit = perVisitForProgram ? perVisitForProgram(tierIndex) : Math.round(basePrice * pressure);
+  const perVisit = resolveTierPerVisit(tierIndex);
   const visits = MOSQUITO.tierVisits[selectedProgram];
   const stationMeta = normalizeMosquitoAddOnCount(stationCount, 'station');
   const dunkMeta = normalizeMosquitoAddOnCount(dunkCount, 'dunk');
@@ -5172,13 +5184,21 @@ function priceMosquito(property, options = {}) {
   const igrCost = usage.tekkoProOz * costs.tekkoProOz;
   const materialPerVisit = Math.round((adulticideCost + igrCost) * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const laborPerVisitCost = laborCost(30);
-  const annualCost = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
-  const margin = annual > 0 ? (annual - annualCost) / annual : 0;
-  const marginFloorOk = margin >= GLOBAL.MARGIN_FLOOR;
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: 30, visits, addOnCost, annual });
+  const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
+    { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
+    property,
+  );
+  const diagCosting = computeMosquitoAnnualAndMargin({
+    materialPerVisit,
+    minutes: estimatedOnSiteMinutes,
+    visits,
+    addOnCost,
+    annual,
+  });
 
   const tiers = MOSQUITO.programs.map((name, idx) => {
-    const pv = perVisitForProgram ? perVisitForProgram(idx) : Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+    const pv = resolveTierPerVisit(idx);
     const v = MOSQUITO.tierVisits[name];
     const ann = pv * v + annualAddOns;
     return {
@@ -5209,7 +5229,7 @@ function priceMosquito(property, options = {}) {
     // priceOneTimeMosquito; owner ruling 2026-09-03).
     options.lotSizeMeasured === false ? 'mosquito_treatable_area_unverified' : null,
     pressureBeforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
-    marginFloorOk ? null : 'margin_below_floor',
+    prodCosting.marginFloorOk ? null : 'margin_below_floor',
     stationQty >= 6 ? 'high_station_count' : null,
     dunkQty >= 10 ? 'high_dunk_count' : null,
     lotCategory === 'ACRE' ? 'acre_or_larger_property' : null,
@@ -5266,16 +5286,18 @@ function priceMosquito(property, options = {}) {
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
-      laborPerVisit: Math.round(laborPerVisitCost * 100) / 100,
-      annualCost: Math.round(annualCost),
+      laborPerVisit: Math.round(prodCosting.laborPerVisitCost * 100) / 100,
+      annualCost: prodCosting.annualCost,
     },
-    margin: Math.round(margin * 1000) / 1000,
-    marginFloorOk,
-    // Read-only calibrated duration (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
-    estimatedOnSiteMinutes: require('./service-duration')._internals.mosquitoOnSiteMinutes(
-      { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
-      property,
-    ),
+    margin: prodCosting.margin,
+    marginFloorOk: prodCosting.marginFloorOk,
+    // Read-only calibrated duration & shadow diagnostic margin (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
+    estimatedOnSiteMinutes,
+    diagnosticEstimatedMinutes: estimatedOnSiteMinutes,
+    diagnosticLaborPerVisit: Math.round(diagCosting.laborPerVisitCost * 100) / 100,
+    diagnosticAnnualCost: diagCosting.annualCost,
+    diagnosticMargin: diagCosting.margin,
+    diagnosticMarginFloorOk: diagCosting.marginFloorOk,
     requiresManualReview: manualReviewReasons.length > 0,
     manualReviewReasons,
     warnings,

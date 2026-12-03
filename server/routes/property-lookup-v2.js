@@ -5457,6 +5457,10 @@ function buildTermiteServiceInput(o, measurements) {
   };
 }
 
+function pickDefinedCount(primary, fallback) {
+  return primary !== undefined ? primary : fallback;
+}
+
 function translateV2CallToV1Input(profile, selectedServices, options) {
   const p = profile || {};
   const o = options || {};
@@ -5861,8 +5865,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   }
   if (sel.has('OT_MOSQUITO')) {
     services.oneTimeMosquito = {
-      stationCount: o.mosquitoStationCount,
-      dunkCount: o.mosquitoDunkCount,
+      stationCount: pickDefinedCount(o.oneTimeMosquitoStationCount, o.mosquitoStationCount),
+      dunkCount: pickDefinedCount(o.oneTimeMosquitoDunkCount, o.mosquitoDunkCount),
     };
   }
 

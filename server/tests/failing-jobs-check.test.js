@@ -64,12 +64,20 @@ describe('runFailingJobsCheck', () => {
     expect(deliverOpsDigest).not.toHaveBeenCalled();
   });
 
-  test('a failed, a deploy-killed and a hung job post one standing FIX row', async () => {
+  test('jobs with >=2 consecutive failures or hung >=2h post one standing FIX row; 1-off failures and deploy_interrupted do not page', async () => {
     const readHealth = health(
       job('seo-sweep', 'stuck', '2026-11-06T01:00:00.000Z', '2026-11-05T01:05:00.000Z'),
       job('inbox-hygiene', 'failing', '2026-11-05T11:50:00.000Z', '2026-11-04T11:50:00.000Z', {
-        consecutive_failures: 1,
+        consecutive_failures: 2,
         last_error: 'Timeout acquiring a connection. The pool is probably full.',
+      }),
+      job('one-off-blip', 'failing', '2026-11-05T11:50:00.000Z', '2026-11-04T11:50:00.000Z', {
+        consecutive_failures: 1,
+        last_error: 'transient network error',
+      }),
+      job('deploy-interrupted-job', 'interrupted', '2026-11-05T11:50:00.000Z', '2026-11-04T11:50:00.000Z', {
+        consecutive_failures: 0,
+        last_error: DEAD_RUN_ERROR,
       }),
       job('property-enrich-backfill', 'failing', '2026-11-05T08:55:00.000Z', '2026-11-03T08:55:00.000Z', {
         consecutive_failures: 2,
@@ -100,7 +108,7 @@ describe('runFailingJobsCheck', () => {
     expect(args.headline.length).toBeLessThanOrEqual(60);
     expect(args.summary.length).toBeLessThanOrEqual(110);
     const text = plain(args.text);
-    expect(text).toContain('- inbox-hygiene: the last run failed. Last good run: Wed, Nov 4, 6:50 AM ET.');
+    expect(text).toContain('- inbox-hygiene: the last run failed (2 in a row). Last good run: Wed, Nov 4, 6:50 AM ET.');
     expect(text).toContain('- property-enrich-backfill: a deploy restart killed the last run (2 in a row). Last good run: Tue, Nov 3, 3:55 AM ET.');
     expect(text).toContain('- seo-sweep: the run that started Thu, Nov 5, 8:00 PM ET has not ended. Last good run: Wed, Nov 4, 8:05 PM ET.');
     expect(text).toContain('Agents → Runs shows the last error of each job.');
@@ -111,7 +119,7 @@ describe('runFailingJobsCheck', () => {
     expect(args.html).toContain('<strong>inbox-hygiene</strong>');
   });
 
-  test('jobs that are off on purpose or recovered are not listed; a weekly failure is', async () => {
+  test('jobs that are off on purpose or recovered are not listed; a weekly repeated failure is', async () => {
     const readHealth = health(
       // Gate off after a deploy killed its last run, 6 weeks ago.
       job('sms-sealed-eval-autorun', 'failing', '2026-09-24T09:10:00.000Z', '2026-09-23T09:10:00.000Z', {
@@ -126,8 +134,8 @@ describe('runFailingJobsCheck', () => {
       job('hourly-sync', 'failing', iso(NOW - 30 * 60 * 1000), iso(NOW - 90 * 60 * 1000), { consecutive_failures: 1 }),
       // Running for 90 minutes: the classifier says stuck, but not for 2 hours yet.
       job('long-sweep', 'stuck', iso(NOW - 90 * 60 * 1000), iso(NOW - 26 * HOUR)),
-      // A weekly job that failed 7 days ago is still listed until its next run.
-      job('weekly-digest', 'failing', iso(NOW - 7 * DAY), iso(NOW - 14 * DAY), { consecutive_failures: 1 }),
+      // A weekly job that failed twice in a row 7 days ago is still listed until its next run.
+      job('weekly-digest', 'failing', iso(NOW - 7 * DAY), iso(NOW - 14 * DAY), { consecutive_failures: 2 }),
     );
 
     const result = await runFailingJobsCheck({ readHealth, now });
@@ -163,7 +171,7 @@ describe('runFailingJobsCheck', () => {
   });
 
   test('the email fallback goes only to the internal ops inbox and throws when the mailer is not set up', async () => {
-    const readHealth = health(job('inbox-hygiene', 'failing', iso(NOW - 16 * HOUR), iso(NOW - 40 * HOUR)));
+    const readHealth = health(job('inbox-hygiene', 'failing', iso(NOW - 16 * HOUR), iso(NOW - 40 * HOUR), { consecutive_failures: 2 }));
     await runFailingJobsCheck({ readHealth, now });
     const { sendEmail } = digestArgs();
 

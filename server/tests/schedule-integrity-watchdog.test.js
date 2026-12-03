@@ -660,6 +660,18 @@ describe('accepted-plan schedule detection', () => {
     expect(last).toMatchObject({ dedupeKey: 'accepted-schedule:e-9:lawn_care', dedupeVersion: 'finding:finding-round-4' });
   });
 
+  test('includes the customer name in the accepted-plan bell title when present', async () => {
+    const gap = {
+      estimateId: 'e-10', customerId: 'c-10', customerName: 'Karen Rossi', serviceFamily: 'lawn_care', pattern: 'lawn_rounds_9',
+      expectedVisits: 9, recordedVisits: 9, issues: ['application_spacing_needs_review'], evidenceKey: 'ev-10', findingKey: 'fk-10', appointmentIds: ['s-10'],
+    };
+    findAcceptedRecurringScheduleGaps.mockResolvedValueOnce([gap]);
+    makeDbMock();
+    expect(await runInner({ now: NOW })).toMatchObject({ acceptedScheduleGaps: 1, alerted: 1 });
+    const [, title] = NotificationService.notifyAdmin.mock.calls[0];
+    expect(title).toBe('Accepted recurring plan needs schedule review — Karen Rossi');
+  });
+
   test('the combined-booking check runs as the last pass of the watchdog tick, after the accepted-plan alerts', async () => {
     const gap = { estimateId: 'e-1', customerId: 'c-1', serviceFamily: 'pest_control', pattern: 'monthly',
       expectedVisits: 12, recordedVisits: 1, issues: ['missing_recurrence'], evidenceKey: 'evidence-1', appointmentIds: ['s-1'] };

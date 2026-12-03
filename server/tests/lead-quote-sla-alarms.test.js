@@ -51,11 +51,18 @@ function makeTableChain(resultFn, state = {}) {
     }),
     orWhere: jest.fn().mockReturnThis(),
     orWhereIn: jest.fn().mockReturnThis(),
+    orWhereNotIn: jest.fn().mockReturnThis(),
     orWhereRaw: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     orderByRaw: jest.fn().mockReturnThis(),
+    groupBy: jest.fn().mockReturnThis(),
     limit: jest.fn().mockReturnThis(),
-    select: jest.fn().mockImplementation(() => Promise.resolve(resultFn('select', state))),
+    select: jest.fn().mockImplementation(() => {
+      const p = Promise.resolve(resultFn('select', state));
+      p.max = jest.fn().mockImplementation(() => Promise.resolve(resultFn('max', state)));
+      return p;
+    }),
+    max: jest.fn().mockImplementation(() => Promise.resolve(resultFn('max', state))),
     first: jest.fn().mockImplementation(() => Promise.resolve(resultFn('first', state))),
     update: jest.fn().mockImplementation((patch) => Promise.resolve(resultFn('update', state, patch))),
   };
@@ -521,5 +528,77 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
       judgeLeadsFn: jest.fn(async () => new Map([['lead-dup-1', { skip: 'shared_phone' }]])),
     });
     expect(resStillDue).toMatchObject({ skipped: false, overdue: 1, alerted: 1 });
+  });
+
+  test('runUnsentDraftQuotesAlarm excludes booked customers, dedupes same customer+property drafts, and retires prior-day EOD bells', async () => {
+    const now = new Date('2026-12-02T22:30:00Z'); // 5:30 PM ET
+    const notifUpdates = [];
+    let estCall = 0;
+    const conn = makeFakeConn({
+      estimates: () => {
+        estCall += 1;
+        if (estCall === 1) {
+          return [
+            { id: 'draft-booked', status: 'draft', customer_id: 'c-booked', property_id: 'p-1', customer_name: 'Booked Customer', annual_total: 900, created_at: '2026-12-02T14:00:00Z' },
+            { id: 'draft-dup-low', status: 'draft', customer_id: 'c-dup', property_id: 'p-2', customer_name: 'Dup Customer', annual_total: 400, created_at: '2026-12-02T15:00:00Z' },
+            { id: 'draft-dup-high', status: 'draft', customer_id: 'c-dup', property_id: 'p-2', customer_name: 'Dup Customer', annual_total: 750, created_at: '2026-12-02T14:30:00Z' },
+          ];
+        }
+        return [];
+      },
+      scheduled_services: () => [
+        { customer_id: 'c-booked', property_id: 'p-1', created_at: '2026-12-02T16:00:00Z' },
+      ],
+      notifications: (op, state, patch) => {
+        if (op === 'update') { notifUpdates.push(patch); return 1; }
+        return [];
+      },
+    });
+    raiseAdminAlert.mockResolvedValueOnce({ id: 'notif-eod-dec2', suppressed: false });
+    const res = await runUnsentDraftQuotesAlarm({ now, conn, calendar: OPEN_CAL });
+    expect(res).toEqual({ skipped: false, count: 1, total: 750, alerted: true });
+    expect(raiseAdminAlert).toHaveBeenCalledWith(
+      'alert',
+      expect.objectContaining({ link: '/admin/estimates?editEstimateId=draft-dup-high' }),
+      expect.objectContaining({
+        dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-02`,
+        metadata: { unsent_draft_ids: ['draft-dup-high'], total_dollars: 750 },
+      }),
+    );
+    expect(notifUpdates).toHaveLength(1);
+    expect(notifUpdates[0].resolution.binds[0]).toContain('Replaced by a newer end-of-day draft quote summary');
+  });
+
+  test('settleUnsentDraftQuotesAlarm closes EOD bell once customer books a live visit and closes older dated EOD rows when a newer day is open', async () => {
+    const now = new Date('2026-12-03T15:00:00Z');
+    const updates = [];
+    let estCall = 0;
+    const conn = makeFakeConn({
+      notifications: (op, state, patch) => {
+        if (op === 'select') {
+          return [
+            { id: 'n-dec1', created_at: '2026-12-01T22:30:00Z', metadata: { dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-01`, unsent_draft_ids: ['draft-old'] } },
+            { id: 'n-dec2', created_at: '2026-12-02T22:30:00Z', metadata: { dedupeKey: `${UNSENT_DRAFTS_KEY_PREFIX}:2026-12-02`, unsent_draft_ids: ['draft-booked'] } },
+          ];
+        }
+        if (op === 'update') { updates.push(patch); return 1; }
+        return [];
+      },
+      estimates: () => {
+        estCall += 1;
+        if (estCall === 1) {
+          return [{ id: 'draft-booked', status: 'draft', customer_id: 'c-2', property_id: 'p-2', sent_at: null, archived_at: null, created_at: '2026-12-02T14:00:00Z' }];
+        }
+        return [];
+      },
+      scheduled_services: () => [
+        { customer_id: 'c-2', property_id: 'p-2', created_at: '2026-12-03T10:00:00Z' },
+      ],
+    });
+    const res = await settleUnsentDraftQuotesAlarm({ now, conn });
+    expect(res).toEqual({ checked: 2, closed: 2 });
+    expect(updates).toHaveLength(2);
+    expect(updates[0].resolution.binds[0]).toContain('Replaced by a newer end-of-day draft quote summary');
+    expect(updates[1].resolution.binds[0]).toBe('All listed draft quotes were sent or cleared');
   });
 });
