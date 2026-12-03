@@ -93,7 +93,7 @@ describe('scope and blocked weekdays', () => {
     expect(mowingDays.blockedWeekdays(['Sat'])).toEqual([5, 6]);
     expect(mowingDays.blockedWeekdays(['Sun'])).toEqual([0, 6]);
     expect(mowingDays.blockedWeekdays(['Mon', 'Thu'])).toEqual([0, 1, 3, 4]);
-    // Chris S. shape (Sun + Tue mowing): Sat/Sun/Mon/Tue blocked; Wed (day after Tue) is open.
+    // Sun + Tue mowing: Sat/Sun/Mon/Tue blocked; Wed (day after Tue) is open.
     expect(mowingDays.blockedWeekdays(['Sun', 'Tue'])).toEqual([0, 1, 2, 6]);
   });
 
