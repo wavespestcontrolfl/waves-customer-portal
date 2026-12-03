@@ -879,11 +879,20 @@ function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData
   return storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'one_time_pest');
 }
 
+function storedPestInputsForRevision(storedEstimateData, rawEngineInputs) {
+  const candidates = [
+    rawEngineInputs(storedEstimateData),
+    storedEstimateData?.engineInput,
+    storedEstimateData?.engineRequest?.inputs,
+  ];
+  return candidates.find((c) => c && typeof c === 'object') || {};
+}
+
 function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
   if (!services || typeof services !== 'object') return;
   const { resolvePestFootprint, normalizePestFrequency } = require('./pricing-engine/service-pricing');
   const replay = require('./estimate-floor-signal-replay');
-  const storedInputs = replay.rawEngineInputs(storedEstimateData) || {};
+  const storedInputs = storedPestInputsForRevision(storedEstimateData, replay.rawEngineInputs);
   const priorFootprint = storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint);
   const nextProp = { ...v1Input, ...(v1Input.property || {}) };
   if (priorFootprint == null || resolvePestFootprint(nextProp).footprint !== priorFootprint) return;

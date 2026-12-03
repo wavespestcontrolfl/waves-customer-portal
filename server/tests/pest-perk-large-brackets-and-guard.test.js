@@ -372,6 +372,28 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     });
     expect(findLine(resizedData.engineResult, 'pest_control').basePrice).toBe(144);
 
+    // Website-generated quote persisted with singular `engineInput` and compact line (no footprintUsed)
+    // keeps its $122 legacy bracket on staff revision adding an unrelated service after gate flips ON.
+    const storedWebsiteQuote = {
+      engineInput: baseInput(4000, { pest: { frequency: 'quarterly' } }),
+      engineResult: {
+        lineItems: [{ service: 'pest_control', annual: 488, pestLargeHomeBrackets: false }],
+      },
+    };
+    const revisedWebsiteData = {
+      engineInputs: baseInput(4000, { pest: { frequency: 'quarterly' }, termiteMonitoring: {} }),
+      result: {},
+    };
+    await resolveServerAuthoritativePricing({
+      estimateData: revisedWebsiteData,
+      clientPreview: { annualTotal: 758, oneTimeTotal: 0 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      storedEstimateData: storedWebsiteQuote,
+      storedEstimateRow,
+    });
+    expect(findLine(revisedWebsiteData.engineResult, 'pest_control').basePrice).toBe(122);
+
     // 2. CLIENT_FALLBACK refuses unverified browser-priced pest rows while gates are ON (stale $122 / 4,000 sf)
     const noInputsFallback = async () => ({ recomputed: false, reason: 'NO_INPUTS' });
     const staleBrowserPayload = {
