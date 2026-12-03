@@ -130,6 +130,7 @@ function programIdentityOf(serviceType, serviceKey = null) {
   if (!name && !key) return null;
   const match = matchServiceProtocol(protocols, name, { serviceKey: key });
   if (match?.programKey === 'area_addon') return `area_addon:${match.reason}`;
+  if (match?.programKey === 'field_nonchemical') return `key:${key || match.reason}`;
   if (match?.programKey === 'pest' && match.reason === 'tick_service') return 'tick';
   if (match?.programKey === 'rodent' && match.reason === 'rodent_bait_station') return 'rodent_bait';
   if (match?.programKey) return match.programKey;

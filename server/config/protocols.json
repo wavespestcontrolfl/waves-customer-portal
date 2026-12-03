@@ -2399,8 +2399,8 @@
         },
         "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
         "mixRates": [
-          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Residential outdoor locked, anchored stations only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "epa": "12455-132" },
-          { "product": "Contrac Blox", "where": "Commercial outdoor locked, anchored stations only", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "epa": "12455-79" }
+          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — never Contrac at homes", "epa": "12455-132" },
+          { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — never at homes", "epa": "12455-79" }
         ]
       },
       {
