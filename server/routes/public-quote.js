@@ -1419,6 +1419,17 @@ const PUBLIC_QUOTE_SERVICE_KEYS = [
 // stripped of them before anything reads `services` (pre-push codex P0).
 const KEYED_ONLY_SERVICE_KEYS = ['pestInitialRoach', 'fireAnt', 'areaAddOns'];
 
+function publicDraftExtraLineFields(item) {
+  const preserveKnobs = item?.pricingKnobs
+    && (item.service === 'plugging' || item.service === 'area_addon' || item.service === 'area_addon_fire_ant_yard');
+  return {
+    ...(item?.addOnKey ? { addOnKey: item.addOnKey } : {}),
+    ...(item?.visitContext ? { visitContext: item.visitContext } : {}),
+    ...(item?.pluggingV2 === true ? { pluggingV2: true } : {}),
+    ...(preserveKnobs ? { pricingKnobs: item.pricingKnobs } : {}),
+  };
+}
+
 function applyTurfV2KeyedServices(engineInput, services) {
   if (services.fireAnt) {
     engineInput.services.fireAnt = {};
@@ -3618,6 +3629,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...((item.service === 'tree_shrub' || item.service === 'commercial_tree_shrub') && item.pricingKnobs
               ? { pricingKnobs: item.pricingKnobs }
               : {}),
+            ...publicDraftExtraLineFields(item),
             // Mosquito rows name their program via selectedProgram/tier and
             // carry station/dunk addOns — both feed the audit's COGS
             // overrides (GH codex on #3628).

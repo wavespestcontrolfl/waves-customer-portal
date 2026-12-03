@@ -353,7 +353,7 @@ function fireAntVisitContextForEstimate(faOpts, services, input) {
   if (replayedCtx === 'sameTripAddOn') return services.lawn ? 'sameTripAddOn' : 'standalone';
   if (replayedCtx === 'standalone') return 'standalone';
   const { turfPricingV2Live } = require('../../config/feature-gates');
-  if (turfPricingV2Live && turfPricingV2Live() && services.lawn && faOpts.visitContext !== 'standalone' && input?.savedEstimateReplay !== true) {
+  if (turfPricingV2Live && turfPricingV2Live() && services.lawn && faOpts.visitContext === 'sameTripAddOn' && input?.savedEstimateReplay !== true) {
     return 'sameTripAddOn';
   }
   return 'standalone';

@@ -93,9 +93,19 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
     expect(faStandalone.tierSqFt).toBe(5000);
     expect(faStandalone.pricingKnobs.tiers).toEqual([5000, 8000, 12000, 16000, 20000]);
 
-    const freshSameVisit = generateEstimate({
+    // Default Fire Ant alongside lawn stays standalone ($129) unless sameTripAddOn is explicitly requested
+    const defaultWithLawn = generateEstimate({
       ...MEASURED,
       services: { lawn: { track: 'st_augustine', tier: 'enhanced' }, fireAnt: { areaSqFt: 2500 } },
+    });
+    expect(defaultWithLawn.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard')).toMatchObject({
+      price: 129,
+      visitContext: 'standalone',
+    });
+
+    const freshSameVisit = generateEstimate({
+      ...MEASURED,
+      services: { lawn: { track: 'st_augustine', tier: 'enhanced' }, fireAnt: { areaSqFt: 2500, visitContext: 'sameTripAddOn' } },
     });
     const faSameVisit = freshSameVisit.lineItems.find((l) => l.service === 'area_addon_fire_ant_yard');
     expect(faSameVisit.price).toBe(99);
