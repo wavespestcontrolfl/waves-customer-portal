@@ -11,6 +11,7 @@ const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimat
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
 
 const DEDUPE_DAYS = 14, OPEN_OR_ACCEPTED = ['draft', 'scheduled', 'sent', 'viewed', 'accepted'], TIERS = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum' };
+const DIM_FIELDS = ['homeSqFt', 'footprintSqFt', 'lotSqFt', 'lawnSqFt', 'bedArea', 'stories', 'features', 'propertyType'];
 const QUOTABLE_SPOT_FLAG_SERVICES = Object.freeze({
   lawn_care: { label: 'Lawn Care', engineKey: 'lawn', lineName: 'lawn_care', commLine: 'commercial_lawn', interestRe: /\b(lawn|turf)\b/i },
   pest_control: { label: 'Pest Control', engineKey: 'pest', lineName: 'pest_control', commLine: 'commercial_pest', interestRe: /\bpest\b/i },
@@ -26,6 +27,7 @@ const streetOf = (s) => (s?.address_line1 || s?.line1) ? normalizedStampedStreet
 const runInTx = (knex, fn) => (typeof knex.transaction === 'function' ? knex.transaction(fn) : fn(knex));
 const lockFirst = (q, ...cols) => (typeof q.forUpdate === 'function' ? q.forUpdate() : q).first(...cols);
 const toVisitRow = (c, f) => ({ service_address_line1: c.serviceAddress?.line1, service_address_line2: c.serviceAddress?.line2, service_address_city: c.serviceAddress?.city, service_address_zip: c.serviceAddress?.zip, property_id: c.propertyId || f.propertyId || null, source_estimate_id: c.sourceEstimateId || c.source_estimate_id || null });
+const mergeDims = (target, src) => { for (const k of DIM_FIELDS) if (target[k] == null && src[k] != null) target[k] = src[k]; };
 function matchesEstimateService(row, spec) {
   if (spec.interestRe.test(String(row.service_interest || ''))) return true;
   const d = parseJson(row.estimate_data);
@@ -34,16 +36,9 @@ function matchesEstimateService(row, spec) {
   return Array.isArray(lines) && lines.some((l) => l?.service === spec.lineName || l?.service === spec.commLine);
 }
 async function matchPropertyRow(knex, customer, propId, resolvedKey, primary, deps) {
-  if (propId) {
-    const row = await knex('customer_properties').where({ id: propId, customer_id: customer.id }).first().catch(() => null);
-    return (!row || (resolvedKey && (!streetOf(row) || !sameResolvedProperty(resolvedKey, streetOf(row))))) ? { ambiguous: true } : { property: row };
-  }
+  if (propId) { const row = await knex('customer_properties').where({ id: propId, customer_id: customer.id }).first().catch(() => null); return (!row || (resolvedKey && (!streetOf(row) || !sameResolvedProperty(resolvedKey, streetOf(row))))) ? { ambiguous: true } : { property: row }; }
   const rows = await knex('customer_properties').where({ customer_id: customer.id, active: true }).limit(20).select().catch(() => []);
-  if (!resolvedKey) {
-    const prove = deps.customerHasOnlyPrimaryPremises || customerHasOnlyPrimaryPremises;
-    const proven = Boolean(primary) && await prove(knex, customer.id, customer, primary, { unresolvedFails: true }).catch(() => false);
-    return (!proven || rows.length > 1) ? { ambiguous: true } : { property: rows[0] || null };
-  }
+  if (!resolvedKey) { const proven = Boolean(primary) && await (deps.customerHasOnlyPrimaryPremises || customerHasOnlyPrimaryPremises)(knex, customer.id, customer, primary, { unresolvedFails: true }).catch(() => false); return (!proven || rows.length > 1) ? { ambiguous: true } : { property: rows[0] || null }; }
   const matches = rows.filter((r) => streetOf(r) && sameResolvedProperty(resolvedKey, streetOf(r)));
   return matches.length > 1 ? { ambiguous: true } : { property: matches[0] || null };
 }
@@ -56,29 +51,29 @@ async function resolveVisitedProperty(knex, { customer, completed, spotFlag, dep
   const scope = resolved.key || streetOf(res.property) || (!res.property ? primary : null), isPrimary = Boolean(scope && primary && sameResolvedProperty(scope, primary));
   return { property: res.property, scope, primary, isPrimary, address: formatAddress(addr || res.property || (isPrimary ? customer : {})) || (caches.estimateById.get(vr.source_estimate_id)?.address || '') };
 }
+async function preReadCachedLookup(knex, { spotFlag, completed, deps }) {
+  try {
+    const customer = await knex('customers').where({ id: spotFlag.customerId }).whereNull('deleted_at').first();
+    const visit = customer ? await resolveVisitedProperty(knex, { customer, completed, spotFlag, deps }) : null;
+    if (!visit || visit.ambiguous || !visit.address) return null;
+    const e = parseJson((await (deps.getCachedLookup || require('./property-lookup/lookup-cache').getCachedLookup)(visit.address))?.enriched_snapshot);
+    return e && !e.unassessedVacantParcel ? { address: visit.address, dims: { homeSqFt: firstPos(e.homeSqFt, e.livingAreaSqFt), lotSqFt: firstPos(e.lotSqFt, e.lotSizeSqFt), stories: firstPos(e.stories), propertyType: e.propertyType || null } } : null;
+  } catch { return null; }
+}
 const dimsFromInput = (i) => {
   const fp = i.buildingSizeMeasured === true ? firstPos(i.footprintSqFt, i.footprint) : null, lot = i.lotSizeMeasured === false ? null : firstPos(i.lotSqFt), lawn = firstNum(i.measuredTurfSf, i.lawnSqFt);
   return (firstPos(i.homeSqFt, fp, lot, i.bedArea) || lawn !== null) ? { homeSqFt: firstPos(i.homeSqFt), footprintSqFt: fp, lotSqFt: lot, lawnSqFt: lawn, bedArea: firstPos(i.bedArea), stories: firstPos(i.stories), features: i.features || null, propertyType: i.propertyType || (i.isCommercial ? 'commercial' : null) } : null;
 };
-async function loadPriorDims(knex, { customerId, scope, address, deps }) {
-  const accepted = await knex('estimates').where({ customer_id: customerId, status: 'accepted' }).orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data').catch(() => []);
-  let prior = {};
-  for (const r of accepted || []) {
-    if (!strictSameScope(scope, r.address)) continue;
-    const d = parseJson(r.estimate_data), parsed = dimsFromInput(d?.engineInputs || d?.inputs || d?.engineInput || {});
-    if (parsed) { prior = parsed; break; }
-  }
-  if (prior.homeSqFt || !address) return prior;
-  try {
-    const e = parseJson((await (deps.getCachedLookup || require('./property-lookup/lookup-cache').getCachedLookup)(address))?.enriched_snapshot);
-    if (e && !e.unassessedVacantParcel) return { ...prior, homeSqFt: firstPos(e.homeSqFt, e.livingAreaSqFt), lotSqFt: firstPos(prior.lotSqFt, e.lotSqFt, e.lotSizeSqFt), stories: firstPos(prior.stories, e.stories), propertyType: prior.propertyType || e.propertyType || null };
-  } catch { /* cache-only; fail soft */ }
+async function loadPriorDims(trx, { customerId, scope, address, cachedLookup }) {
+  const accepted = await trx('estimates').where({ customer_id: customerId, status: 'accepted' }).orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data').catch(() => []), prior = {};
+  for (const r of accepted || []) { if (!strictSameScope(scope, r.address)) continue; const d = parseJson(r.estimate_data), p = dimsFromInput(d?.engineInputs || d?.inputs || d?.engineInput || {}); if (p) mergeDims(prior, p); }
+  if (cachedLookup && address && cachedLookup.address === address) mergeDims(prior, cachedLookup.dims);
   return prior;
 }
-async function resolveDims(knex, { customer, property, scope, address, isPrimary, deps }) {
-  const [prior, turf] = await Promise.all([loadPriorDims(knex, { customerId: customer.id, scope, address, deps }), isPrimary ? knex('customer_turf_profiles').where({ customer_id: customer.id }).first('lawn_sqft', 'grass_type').catch(() => null) : Promise.resolve(null)]);
-  const prop = property || {}, pCust = isPrimary ? customer : {}, pTurf = isPrimary && turf ? turf : {}, lawnVal = firstNum(prop.property_sqft, prior.lawnSqFt, pTurf.lawn_sqft, pCust.property_sqft);
-  return { zeroTurf: lawnVal === 0, measuredTurfSf: lawnVal, lotSqFt: firstPos(prop.lot_sqft, prior.lotSqFt, pCust.lot_sqft), homeSqFt: prior.homeSqFt || null, footprintSqFt: prior.footprintSqFt || null, bedArea: firstPos(prop.bed_sqft, prior.bedArea, pCust.bed_sqft), palmCount: firstPos(prop.palm_count, pCust.palm_count), stories: prior.stories || 1, storiesKnown: Boolean(prior.stories), features: prior.features || null, grassType: prop.lawn_type || pTurf.grass_type || pCust.lawn_type || 'st_augustine', propertyType: prop.property_type || prior.propertyType || (isPrimary ? pCust.property_type || 'single_family' : null) };
+async function resolveDims(trx, { customer, property, scope, address, isPrimary, cachedLookup }) {
+  const [prior, turf] = await Promise.all([loadPriorDims(trx, { customerId: customer.id, scope, address, cachedLookup }), isPrimary ? trx('customer_turf_profiles').where({ customer_id: customer.id }).first('lawn_sqft', 'grass_type').catch(() => null) : Promise.resolve(null)]);
+  const prop = property || {}, pCust = isPrimary ? customer : {}, pTurf = isPrimary && turf ? turf : {}, lawnVal = firstNum(prop.property_sqft, pTurf.lawn_sqft, pCust.property_sqft, prior.lawnSqFt);
+  return { zeroTurf: lawnVal === 0, measuredTurfSf: lawnVal, lotSqFt: firstPos(prop.lot_sqft, pCust.lot_sqft, prior.lotSqFt), homeSqFt: prior.homeSqFt || null, footprintSqFt: prior.footprintSqFt || null, bedArea: firstPos(prop.bed_sqft, pCust.bed_sqft, prior.bedArea), palmCount: firstPos(prop.palm_count, pCust.palm_count), stories: prior.stories || 1, storiesKnown: Boolean(prior.stories), features: prior.features || null, grassType: prop.lawn_type || pTurf.grass_type || pCust.lawn_type || 'st_augustine', propertyType: prop.property_type || prior.propertyType || (isPrimary ? pCust.property_type || 'single_family' : null) };
 }
 function selectServiceForFlag(serviceKey, dims, isCommercial) {
   if (serviceKey === 'lawn_care') return !dims.zeroTurf && (dims.measuredTurfSf || dims.lotSqFt) ? { lawn: { track: dims.grassType, tier: 'enhanced' } } : null;
@@ -101,10 +96,7 @@ function buildEngineInput({ serviceKey, dims, address, priorQualifying }) {
   return input;
 }
 async function loadOwnershipAndBundle(knex, customerId, { streetScope, address }, deps) {
-  try {
-    const [owned, ev] = await Promise.all([(deps.loadOwnedRecurringServiceKeys || loadOwnedRecurringServiceKeys)(knex, customerId, { streetScope }), (deps.resolveCustomerQualifyingEvidence || resolveCustomerQualifyingEvidence)(knex, { customerId, address: address || null })]);
-    return { ok: true, owned: Array.isArray(owned) ? owned : [], priorQualifying: Array.isArray(ev?.tierKeys) ? ev.tierKeys : [] };
-  } catch { return { ok: false }; }
+  try { const [owned, ev] = await Promise.all([(deps.loadOwnedRecurringServiceKeys || loadOwnedRecurringServiceKeys)(knex, customerId, { streetScope }), (deps.resolveCustomerQualifyingEvidence || resolveCustomerQualifyingEvidence)(knex, { customerId, address: address || null })]); return { ok: true, owned: Array.isArray(owned) ? owned : [], priorQualifying: Array.isArray(ev?.tierKeys) ? ev.tierKeys : [] }; } catch { return { ok: false }; }
 }
 const findLinkedEstimate = (trx, lead) => (lead.estimate_id ? trx('estimates').where({ id: lead.estimate_id }).first('id', 'status', 'source').catch(() => ({ id: lead.estimate_id })) : trx('estimates').where({ customer_id: lead.customer_id }).whereNull('archived_at').whereRaw("estimate_data->>'lead_id' = ?", [String(lead.id)]).first('id', 'status', 'source').catch(() => null));
 async function checkDraftEligibility(trx, { spotFlag, spec, completed, deps }) {
@@ -147,7 +139,8 @@ async function prepareSpotFlagDraftQuote(knex, spotFlag, { completed = {}, actor
   const engine = deps.pricingEngine || pricingEngine;
   try {
     if (engine.needsSync && engine.needsSync() && (await engine.syncConstantsFromDB(knex)) === false) return { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'pricing_config_unavailable' };
-    const out = await runInTx(knex, async (trx) => { const e = await checkDraftEligibility(trx, { spotFlag: flag, spec, completed, deps }); return e.blocked || insertSpotFlagDraft(trx, { ...e, spec, spotFlag: flag, actor, completed, deps }, engine); });
+    const cachedLookup = await preReadCachedLookup(knex, { spotFlag: flag, completed, deps });
+    const out = await runInTx(knex, async (trx) => { const e = await checkDraftEligibility(trx, { spotFlag: flag, spec, completed, deps }); return e.blocked || insertSpotFlagDraft(trx, { ...e, spec, spotFlag: flag, actor, completed, cachedLookup, deps }, engine); });
     if (!out.draftCreated) return out;
     await knex('lead_activities').insert({ lead_id: flag.leadId, activity_type: 'draft_estimate_created', description: `Office-review draft estimate prepared for ${spec.label}`, performed_by: out.actorName, metadata: JSON.stringify({ source: 'field_spot_flag', estimateId: out.estimateId, serviceKey: flag.serviceKey, officeReviewRequired: true }) }).catch(() => null);
     return { draftQuoteStatus: out.draftQuoteStatus, draftCreated: true, estimateId: out.estimateId };

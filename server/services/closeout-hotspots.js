@@ -12,10 +12,9 @@ const HOTSPOT_MAX_VISITS = 6, HOTSPOT_WINDOW_DAYS = 365, HOTSPOT_MIN_COUNT = 2, 
 const PEST_PATTERNS = [['Fire ants', /\bfire\s+ants?\b/gi], ['Ants', /\bants?\b/gi], ['Roaches', /\b(?:cock)?roach(?:es)?\b/gi], ['Wasps', /\bwasps?\b/gi], ['Spiders', /\bspiders?\b/gi], ['Silverfish', /\bsilverfish\b/gi]];
 const ZONE_PATTERNS = [['Lanai / patio', /\b(?:lanai|patio)\b/i], ['Foundation', /\bfoundation\b/i], ['Front entry', /\b(?:front\s+entry|front\s+door|entryway)\b/i], ['Garage', /\bgarage\b/i], ['Eaves / soffits', /\b(?:eaves?|soffits?)\b/i], ['Kitchen', /\bkitchen\b/i]];
 const BOILERPLATE_RE = /no\s+visible\s+pest\s+activity[^.\n]*|swept\s+accessible\s+eaves\.?|no\s+(?:fire\s+ants?|ants?|(?:cock)?roach(?:es)?|wasps?|spiders?|silverfish)\b[^.\n]*/gi;
-const FINDING_RE = /\b(activity|active|infest\w*|trail|nest|web|mound|droppings|damage|sighting|heavy)\b/i;
-const NEGATIVE_RE = /\b(?:none\s+(?:found|seen|observed|present|detected)|no\s+(?:signs?|evidence|activity|issues?)|all\s+clear|clear\s+of|nothing\s+found)\b/i;
-const QUOTED_SOURCES = new Set(['picker', 'text']);
-const hotspotCutoffYmd = (beforeDate) => new Date(Date.parse(`${dateOnlyString(beforeDate) || new Date().toISOString().slice(0, 10)}T12:00:00Z`) - HOTSPOT_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
+const FINDING_RE = /\b(activity|active|infest\w*|trail|nest|web|mound|droppings|damage|sighting|heavy)\b/i, INSPECT_RE = /\b(?:checked|checking|inspected|inspecting|looked|monitored|monitoring|walked|evaluated)\b/i;
+const POSITIVE_RE = /\b(?:activity|active|infest\w*|trail|nest|web|mound|droppings|damage|sighting|heavy|found|saw|observed|noted|spotted|treated|baited|sprayed|removed|knocked\s+down|eliminated)\b/i, NEGATIVE_RE = /\b(?:none\s+(?:found|seen|observed|present|detected)|no\s+(?:signs?|evidence|activity|issues?)|all\s+clear|clear\s+of|nothing\s+found)\b/i;
+const QUOTED_SOURCES = new Set(['picker', 'text']), hotspotCutoffYmd = (beforeDate) => new Date(Date.parse(`${dateOnlyString(beforeDate) || new Date().toISOString().slice(0, 10)}T12:00:00Z`) - HOTSPOT_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
 
 function observationsForRecord(row) {
   let sn = row?.structured_notes;
@@ -28,7 +27,11 @@ function absorbClauseTokens(clause, seen, allowSplit = true) {
   let work = clause; const pests = [];
   for (const [label, re] of PEST_PATTERNS) { re.lastIndex = 0; if (re.test(work)) { pests.push(label); work = work.replace(re, ' '); } }
   const zones = ZONE_PATTERNS.filter(([, re]) => re.test(clause)).map(([label]) => label);
-  if (allowSplit && pests.length > 1 && zones.length > 1) { const parts = clause.split(/,|\b(?:and|plus|with|also)\b|&/i).map((s) => s.trim()).filter(Boolean); if (parts.length > 1) { for (const p of parts) absorbClauseTokens(p, seen, false); return; } }
+  if (allowSplit && zones.length > 1 && (pests.length > 1 || INSPECT_RE.test(clause))) {
+    const parts = clause.split(pests.length > 1 ? /,|\b(?:and|plus|with|also)\b|&/i : /\b(?:and|plus|with|also)\b|&/i).map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 1) { for (const p of parts) absorbClauseTokens(p, seen, false); return; }
+  }
+  if (INSPECT_RE.test(clause) && !POSITIVE_RE.test(clause)) return;
   const canPair = pests.length === 1 || zones.length <= 1;
   for (const p of pests) { seen.set(`p:${p}`, { key: `p:${p}`, label: p, pest: p, zone: null, isPair: false }); if (canPair) for (const z of zones) seen.set(`pz:${p}|${z}`, { key: `pz:${p}|${z}`, label: `${p} · ${z}`, pest: p, zone: z, isPair: true }); }
   if (!pests.length && FINDING_RE.test(clause)) for (const z of zones) seen.set(`z:${z}`, { key: `z:${z}`, label: z, pest: null, zone: z, isPair: false });

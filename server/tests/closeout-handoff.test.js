@@ -723,9 +723,15 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
 
     // Routine inspection-only and negative-finding notes never produce a repeat hotspot
     expect(extractHotspotMemory([
-      { service_date: '2026-11-12', technician_notes: 'Inspected garage. Checked kitchen for ants, none found.', structured_notes: {} },
-      { service_date: '2026-10-12', technician_notes: 'Inspected garage. Checked kitchen for ants, none found.', structured_notes: {} },
+      { service_date: '2026-11-12', technician_notes: 'Inspected garage. Checked kitchen for ants. Inspected eaves for wasps.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Inspected garage. Checked kitchen for ants, none found. Inspected eaves for wasps.', structured_notes: {} },
     ], { beforeDate: '2026-12-01' })).toEqual([]);
+
+    // Mixed positive + inspection clause keeps only the positive hotspot; inspection + explicit finding counts cleanly
+    expect(extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Ants in kitchen and inspected garage.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Checked kitchen for ants, found trail and inspected garage.', structured_notes: {} },
+    ], { beforeDate: '2026-12-01' }).map((h) => h.label)).toEqual(['Ants · Kitchen']);
 
     // Busy multi-property account: 300 non-matching rows before matching property handoff (>250, <=1000)
     const prev = process.env.GATE_FAST_COMPLETE_PHASE1;

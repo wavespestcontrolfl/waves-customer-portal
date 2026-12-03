@@ -734,5 +734,50 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     expect(await prepareSpotFlagDraftQuote(priorZeroTurfKnex, {
       status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
     }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+
+    // Pre-review P1 fixes: (1) getCachedLookup runs BEFORE runInTx locks, (2) merge prior dims across estimates, (3) current turf beats older accepted estimate
+    let locksDuringCacheRead = -1;
+    const poolSafeKnex = createDraftFakeKnex({ customer: barePrimary });
+    const cacheSafeRes = await prepareSpotFlagDraftQuote(poolSafeKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, {
+      deps: {
+        ...realEngineDeps,
+        loadOwnedRecurringServiceKeys: async () => [],
+        resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }),
+        getCachedLookup: async () => {
+          locksDuringCacheRead = poolSafeKnex.locks.length;
+          return { enriched_snapshot: JSON.stringify({ homeSqFt: 2300, lotSqFt: 8500, stories: 1 }) };
+        },
+      },
+    });
+    expect(cacheSafeRes.draftCreated).toBe(true);
+    expect(locksDuringCacheRead).toBe(0);
+
+    // Newer lawn estimate without homeSqFt does not hide older pest estimate's homeSqFt
+    const mergedDimsKnex = createDraftFakeKnex({
+      customer: barePrimary,
+      acceptedEstimates: [
+        { address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { measuredTurfSf: 4800, lotSqFt: 9500, lotSizeMeasured: true } } },
+        { address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 2600, lotSqFt: 9000, stories: 2 } } },
+      ],
+    });
+    const mergedRes = await prepareSpotFlagDraftQuote(mergedDimsKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'pest_control', service: 'Pest Control',
+    }, { deps: { ...realEngineDeps, loadOwnedRecurringServiceKeys: async () => [], resolveCustomerQualifyingEvidence: async () => ({ tierKeys: [], setupWaiverKeys: [] }) } });
+    expect(mergedRes.draftCreated).toBe(true);
+    const mergedData = JSON.parse(mergedDimsKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data);
+    expect(mergedData.engineInputs.homeSqFt).toBe(2600);
+    expect(mergedData.engineInputs.lotSqFt).toBe(9500);
+
+    // Current turf profile / customer property_sqft=0 overrides older accepted estimate's positive lawnSqFt
+    const currZeroKnex = createDraftFakeKnex({
+      customer: { ...barePrimary, lot_sqft: 9500 },
+      turfProfile: { lawn_sqft: 0, grass_type: 'st_augustine' },
+      acceptedEstimates: [{ address: '100 Pine St, Sarasota, FL 34231', estimate_data: { engineInputs: { measuredTurfSf: 5200, lotSqFt: 9500 } } }],
+    });
+    expect(await prepareSpotFlagDraftQuote(currZeroKnex, {
+      status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+    }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
   });
 });
