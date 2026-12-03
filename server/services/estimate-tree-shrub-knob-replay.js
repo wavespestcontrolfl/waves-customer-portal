@@ -886,6 +886,61 @@ function applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateD
   }
 }
 
+const PALM_ERA_REPLAY_KEYS = [
+  'palmAnnualRounding',
+  'palmPricingV2Replay',
+];
+const PALM_TREATMENT_REPLAY_KEYS = [
+  'palmMinPerVisitReplay',
+  'palmAppsPerYearReplay',
+  'palmLegacyComboReplay',
+  'palmLegacyComboPricePerPalmReplay',
+  'palmLegacyNutritionReplay',
+  'palmLabTestFeeReplay',
+  'palmLabTestModeReplay',
+  'palmLabTestPalmCountReplay',
+];
+const PALM_REVISION_REPLAY_KEYS = [...PALM_ERA_REPLAY_KEYS, ...PALM_TREATMENT_REPLAY_KEYS];
+
+function clearPalmRevisionReplaySignals(v1Input) {
+  for (const key of PALM_REVISION_REPLAY_KEYS) delete v1Input[key];
+}
+
+function savedPalmTreatmentFromInputs(saved) {
+  const reqOpts = saved.engineRequest ? saved.engineRequest.options : null;
+  if (reqOpts && reqOpts.palmInjection && reqOpts.palmInjection.treatmentType) {
+    return reqOpts.palmInjection.treatmentType;
+  }
+  const inp = saved.engineInputs || saved.inputs || {};
+  const svcPalm = inp.services ? (inp.services.palm || inp.services.palmInjection) : null;
+  return (svcPalm && svcPalm.treatmentType) || inp.palmTreatmentType || null;
+}
+
+function savedPalmTreatmentType(storedEstimateData) {
+  const saved = storedEstimateData || {};
+  const result = saved.result || saved;
+  const engineItems = saved.engineResult ? saved.engineResult.lineItems : null;
+  const rows = [result.lineItems, engineItems].filter(Array.isArray).flat();
+  const palmRow = (result.results ? result.results.injection : null)
+    || rows.find((l) => l && l.service === 'palm_injection');
+  if (palmRow && palmRow.treatmentType) return palmRow.treatmentType;
+  return savedPalmTreatmentFromInputs(saved);
+}
+
+function applySavedPalmRevisionSignals(v1Input, services, storedEstimateData) {
+  const palmInput = firstDefinedProp(services, ['palm', 'palmInjection']);
+  if (!palmInput) return;
+  const signals = require('./estimate-floor-signal-replay').savedPalmReplaySignals(storedEstimateData);
+  const savedType = savedPalmTreatmentType(storedEstimateData);
+  const submittedType = typeof palmInput === 'object' ? palmInput.treatmentType : null;
+  const keys = savedType && submittedType && savedType === submittedType
+    ? PALM_REVISION_REPLAY_KEYS
+    : PALM_ERA_REPLAY_KEYS;
+  for (const key of keys) {
+    if (signals[key] !== undefined) v1Input[key] = signals[key];
+  }
+}
+
 function storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint) {
   const storedProp = { ...storedInputs, ...(storedInputs.property || {}) };
   const resolved = resolvePestFootprint(storedProp);
@@ -988,13 +1043,14 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
 }
 
 // Staff revisions reprice changed services on live config, but MUST preserve
-// unchanged Bora-Care, mosquito misting, and termite trenching lines from the
-// trusted stored estimate on both revision preview and save.
+// unchanged Bora-Care, mosquito misting, termite trenching, and saved palm rules
+// from the trusted stored estimate on both revision preview and save.
 function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedEstimateRow = null) {
   if (v1Input && typeof v1Input === 'object') {
     v1Input.foamPricingKnobs = undefined;
     v1Input.foamRecurringPricingKnobs = undefined;
     v1Input.trenchingRenewalReplay = undefined;
+    clearPalmRevisionReplaySignals(v1Input);
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
@@ -1019,6 +1075,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
   applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
+  applySavedPalmRevisionSignals(v1Input, services, storedEstimateData);
   applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData);
   return v1Input;
 }

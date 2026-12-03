@@ -353,6 +353,43 @@ const PALM_TREATMENT_OPTIONS = [
   { value: "treeAge", label: "Tree-Age Specialty Injection" },
 ];
 
+// GATE_PALM_PRICING_V2 (owner 2026-12-02): retires trunk nutrition on fresh quotes while
+// keeping pre-V2 legacy nutrition estimates editable.
+export function palmTreatmentOptions(palmPricingV2, allowLegacyNutrition) {
+  if (!palmPricingV2 || allowLegacyNutrition) return PALM_TREATMENT_OPTIONS;
+  return PALM_TREATMENT_OPTIONS.filter((o) => o.value !== "nutrition");
+}
+
+function savedPalmInjectionType(source, seeded, savedInjection) {
+  if (savedInjection && savedInjection.treatmentType) return savedInjection.treatmentType;
+  const reqOpts = source && source.engineRequest ? source.engineRequest.options : null;
+  if (reqOpts && reqOpts.palmInjection && reqOpts.palmInjection.treatmentType) return reqOpts.palmInjection.treatmentType;
+  if (!seeded || !seeded.svcInjection) return null;
+  const srcInputs = source && source.inputs ? source.inputs : null;
+  return (srcInputs && srcInputs.palmTreatmentType) || seeded.palmTreatmentType || null;
+}
+
+function savedPalmV2StampFromEditSource(source, seeded) {
+  const result = source && source.result ? source.result : {};
+  const savedInjection = result.results ? result.results.injection : null;
+  const reqOpts = source && source.engineRequest ? source.engineRequest.options : null;
+  const hasSavedPalm = Boolean(savedInjection || (seeded && seeded.svcInjection) || (reqOpts && reqOpts.palmInjection));
+  if (!hasSavedPalm) return null;
+  if (savedInjection && typeof savedInjection.palmPricingV2 === "boolean") return savedInjection.palmPricingV2;
+  if (result.pricingMetadata && typeof result.pricingMetadata.palmPricingV2 === "boolean") return result.pricingMetadata.palmPricingV2;
+  return false;
+}
+
+function isLegacyPalmNutritionEditSource(source, seeded) {
+  const result = source && source.result ? source.result : {};
+  const savedInjection = result.results ? result.results.injection : null;
+  if (result.pricingMetadata && result.pricingMetadata.palmPricingV2 === true) return false;
+  if (savedInjection && savedInjection.palmPricingV2 === true) return false;
+  if (savedPalmInjectionType(source, seeded, savedInjection) === "nutrition") return true;
+  const savedLabel = String((savedInjection && savedInjection.treatmentLabel) || "");
+  return /nutrition/i.test(savedLabel) && !/insecticide/i.test(savedLabel);
+}
+
 const PALM_SIZE_OPTIONS = [
   { value: "small", label: "Small" },
   { value: "medium", label: "Medium" },
@@ -367,6 +404,88 @@ const PALM_STATUS_OPTIONS = [
   { value: "tested_positive", label: "Tested positive" },
   { value: "infected", label: "Infected" },
 ];
+
+const PALM_LAB_TEST_OPTIONS = [
+  { value: "none", label: "None (no UF lab test)" },
+  { value: "pool", label: "Pooled sample (UF IFAS pass-through)" },
+  { value: "individual", label: "Individual palm samples (per-palm UF IFAS pass-through)" },
+];
+
+function hydratedPalmLabTestMode(d) {
+  const inp = d && d.inputs ? d.inputs.palmLabTestMode : null;
+  const reqOpts = d && d.engineRequest ? d.engineRequest.options : null;
+  const reqMode = reqOpts && reqOpts.palmInjection ? reqOpts.palmInjection.labTestMode : null;
+  const resInj = d && d.result && d.result.results ? d.result.results.injection : null;
+  const mode = inp || reqMode || (resInj ? resInj.labTestMode : null);
+  return mode === "pool" || mode === "individual" || mode === "none" ? mode : "none";
+}
+
+function palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available) {
+  if (treatmentType === "nutrition") {
+    return { appsPerYear: parsePositiveInteger(form.palmAppsPerYear) || 1 };
+  }
+  if (treatmentType === "fungal") {
+    return {
+      diagnosisConfirmed: !!form.palmDiagnosisConfirmed,
+      selectedProduct: form.palmSelectedProduct || "PHOSPHO-Jet",
+      intervalMonths: parsePositiveNumber(form.palmIntervalMonths),
+    };
+  }
+  if (treatmentType === "lethalBronzing") {
+    const hasLab = palmPricingV2Available || (form.palmLabTestMode && form.palmLabTestMode !== "none");
+    return {
+      palmStatus: form.palmStatus || "healthy_preventive",
+      ...(hasLab ? { labTestMode: form.palmLabTestMode || "none" } : {}),
+    };
+  }
+  if (treatmentType === "treeAge") {
+    return {
+      dbhInches: parsePositiveNumber(form.palmDbhInches),
+      product: form.palmProduct || "Tree-Age G-4",
+      licensedApplicator: !!form.palmLicensedApplicator,
+    };
+  }
+  if (treatmentType === "insecticide") {
+    return {
+      highDose: !!form.palmHighDose,
+      largeDiameter: !!form.palmLargeDiameter,
+      nonstandardProduct: !!form.palmNonstandardProduct,
+    };
+  }
+  return {};
+}
+
+function buildPalmInjectionRequestOption(form, palmTreatmentCount, palmPricingV2Available) {
+  const treatmentType = form.palmTreatmentType || "insecticide";
+  const customPrice = parsePositiveNumber(form.palmCustomPricePerPalm);
+  return {
+    selected: true,
+    treatmentType,
+    // Keep property-derived palmCount separate until staff confirms how many palms need treatment.
+    ...(palmTreatmentCount
+      ? { palmCount: palmTreatmentCount, measurements: { palmCount: palmTreatmentCount } }
+      : {}),
+    palmSize: form.palmSize || "medium",
+    ...palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available),
+    ...(customPrice ? { customPricePerPalm: customPrice } : {}),
+  };
+}
+
+function LethalBronzingFields({ palmPricingV2Available, palmLabTestMode }) {
+  const showLabSelector = palmPricingV2Available || (palmLabTestMode && palmLabTestMode !== "none");
+  return (
+    <div className={showLabSelector ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : undefined}>
+      <Field label="Palm status" id="estimate-palmStatus" className="mb-4">
+        <SelectV2 k="palmStatus" options={PALM_STATUS_OPTIONS} />
+      </Field>
+      {showLabSelector && (
+        <Field label="UF Lethal Bronzing Lab Test" id="estimate-palmLabTestMode" className="mb-4">
+          <SelectV2 k="palmLabTestMode" options={PALM_LAB_TEST_OPTIONS} />
+        </Field>
+      )}
+    </div>
+  );
+}
 
 function fleaExteriorSourceLabel(source) {
   return FLEA_EXTERIOR_SOURCE_OPTIONS.find((option) => option.value === source)?.label || "Unknown";
@@ -2439,6 +2558,7 @@ export default function EstimateToolViewV2({
     palmDiagnosisConfirmed: false,
     palmSelectedProduct: "PHOSPHO-Jet",
     palmStatus: "healthy_preventive",
+    palmLabTestMode: "none",
     palmDbhInches: "",
     palmProduct: "Tree-Age G-4",
     palmLicensedApplicator: false,
@@ -2976,6 +3096,7 @@ export default function EstimateToolViewV2({
           ...hydratedTermitePlanFields(d),
           // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
           ...hydratedRecurringMosquitoAddonFields(d),
+          palmLabTestMode: hydratedPalmLabTestMode(d),
           // A saved retired T&S program (4x light) is seeded as 6x so the
           // Program picker shows exactly what will be submitted.
           ...(d.inputs && d.inputs.tsTier !== undefined
@@ -3265,6 +3386,9 @@ export default function EstimateToolViewV2({
         // The edit source's LIVE gate value for the Pool Cage Size box (never the stored result's).
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
+        setPalmPricingV2Available(d.palmPricingV2 === true);
+        setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(d, seeded));
+        setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(d, seeded));
         setEstimate(d.result && !stale
           ? {
             ...d.result,
@@ -3380,6 +3504,8 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     setForm(buildDefaultEstimateForm());
     setLoadedCageSize("");
+    setLoadedSavedPalmV2(null);
+    setLoadedLegacyPalmNutrition(false);
     setEnrichedProfile(null);
     forgetScopeAnswer();
     setSatelliteData(null);
@@ -3457,9 +3583,6 @@ export default function EstimateToolViewV2({
         next.boracareSqft = "";
         next._boracareSqftAuto = false;
       }
-      if (key === "palmCount" && String(f.palmTreatmentCount || "").trim() === "") {
-        next.palmTreatmentCount = val;
-      }
       return next;
     });
     if (SEND_FIELDS.has(key)) return;
@@ -3488,9 +3611,6 @@ export default function EstimateToolViewV2({
       // without fresh verification.
       if (key === "svcLawn" && f.svcLawn) {
         next.bermudaSuppression = false;
-      }
-      if (key === "svcInjection" && !f.svcInjection && String(f.palmTreatmentCount || "").trim() === "") {
-        next.palmTreatmentCount = f.palmCount || "";
       }
       // Auto-enable "Offer one-time option" only when the bundle is pest-only
       // (svcPest + svcOnetimePest with no other recurring service selected) —
@@ -4361,6 +4481,12 @@ export default function EstimateToolViewV2({
   // Read from the same lawn_pricing_v2 startup fetch and updated from /calculate-estimate.
   const [preSlabLargeRulesAvailable, setPreSlabLargeRulesAvailable] = useState(false);
   const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
+  // GATE_PALM_PRICING_V2 (owner 2026-12-02): hides retired trunk nutrition on fresh quotes
+  // while preserving pre-V2 legacy nutrition estimates when reopened for editing.
+  const [palmPricingV2Available, setPalmPricingV2Available] = useState(false);
+  const [loadedSavedPalmV2, setLoadedSavedPalmV2] = useState(null);
+  const [loadedLegacyPalmNutrition, setLoadedLegacyPalmNutrition] = useState(false);
+  const effectivePalmPricingV2 = typeof loadedSavedPalmV2 === "boolean" ? loadedSavedPalmV2 : palmPricingV2Available;
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -4400,6 +4526,7 @@ export default function EstimateToolViewV2({
           applyServerTermitePricingGates(row);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
+          if (row?.palmPricingV2 === true) setPalmPricingV2Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -4415,6 +4542,14 @@ export default function EstimateToolViewV2({
       active = false;
     };
   }, []);
+  // GATE_PALM_PRICING_V2: if the gate becomes active on a fresh quote after the operator
+  // picked retired nutrition (before the startup read finished), switch off nutrition so submit never fails.
+  useEffect(() => {
+    if (effectivePalmPricingV2 && !loadedLegacyPalmNutrition && form.palmTreatmentType === "nutrition") {
+      setForm((f) => (f.palmTreatmentType === "nutrition" ? { ...f, palmTreatmentType: "insecticide" } : f));
+    }
+  }, [effectivePalmPricingV2, loadedLegacyPalmNutrition, form.palmTreatmentType]);
+
   // GATE_CAGE_TWO_SIZES: once the gate is known, a size that was not loaded from an existing estimate
   // moves to its two-size reading, visibly. A size the lookup filled (not an operator pick) reads from
   // that lookup when it was a four-size lookup: a 750 sq ft Large and a 950 sq ft Oversized both read
@@ -4653,6 +4788,8 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     // The previous estimate's saved cage size no longer applies to this new property.
     setLoadedCageSize("");
+    setLoadedSavedPalmV2(null);
+    setLoadedLegacyPalmNutrition(false);
     const multiHome = discountPresets.find((x) => x.discount_key === "multi_home");
     setForm((f) => ({
       ...buildDefaultEstimateForm({
@@ -4984,9 +5121,6 @@ export default function EstimateToolViewV2({
           String(f.boracareSurfaceLinearFt || "").trim() === "" ? atticNumber : undefined,
         );
         applyTermiteEstimate("preslabSqft", "_preslabSqftAuto", slabNumber);
-        if (upd.palmCount && String(f.palmTreatmentCount || "").trim() === "") {
-          next.palmTreatmentCount = upd.palmCount;
-        }
         if (upd.palmCount !== undefined) {
           next._palmCountAuto = true;
         } else if (f._palmCountAuto && String(f.palmCount || "").trim() !== "") {
@@ -5265,7 +5399,8 @@ export default function EstimateToolViewV2({
       const preslabSqft = parsePositiveNumber(form.preslabSqft);
       const propertyPalmCount = parsePositiveInteger(form.palmCount);
       const palmTreatmentCountBlank = String(form.palmTreatmentCount || "").trim() === "";
-      const palmTreatmentCount = parsePositiveInteger(form.palmTreatmentCount)
+      const explicitPalmTreatmentCount = parsePositiveInteger(form.palmTreatmentCount);
+      const palmTreatmentCount = explicitPalmTreatmentCount
         ?? (palmTreatmentCountBlank ? propertyPalmCount : undefined);
       // Tree & Shrub prices the PROPERTY palm count too (routine palm-care
       // reserve). A malformed entry is silently dropped by
@@ -5563,35 +5698,7 @@ export default function EstimateToolViewV2({
         });
       }
       if (form.svcInjection) {
-        options.palmInjection = {
-          selected: true,
-          treatmentType: form.palmTreatmentType || "insecticide",
-          palmCount: palmTreatmentCount,
-          measurements: { palmCount: palmTreatmentCount },
-          palmSize: form.palmSize || "medium",
-          ...(form.palmTreatmentType === "nutrition" ? { appsPerYear: parsePositiveInteger(form.palmAppsPerYear) || 1 } : {}),
-          ...(form.palmTreatmentType === "fungal" ? {
-            diagnosisConfirmed: !!form.palmDiagnosisConfirmed,
-            selectedProduct: form.palmSelectedProduct || "PHOSPHO-Jet",
-            intervalMonths: parsePositiveNumber(form.palmIntervalMonths),
-          } : {}),
-          ...(form.palmTreatmentType === "lethalBronzing" ? {
-            palmStatus: form.palmStatus || "healthy_preventive",
-          } : {}),
-          ...(form.palmTreatmentType === "treeAge" ? {
-            dbhInches: parsePositiveNumber(form.palmDbhInches),
-            product: form.palmProduct || "Tree-Age G-4",
-            licensedApplicator: !!form.palmLicensedApplicator,
-          } : {}),
-          ...(form.palmTreatmentType === "insecticide" ? {
-            highDose: !!form.palmHighDose,
-            largeDiameter: !!form.palmLargeDiameter,
-            nonstandardProduct: !!form.palmNonstandardProduct,
-          } : {}),
-          ...(parsePositiveNumber(form.palmCustomPricePerPalm)
-            ? { customPricePerPalm: parsePositiveNumber(form.palmCustomPricePerPalm) }
-            : {}),
-        };
+        options.palmInjection = buildPalmInjectionRequestOption(form, explicitPalmTreatmentCount, effectivePalmPricingV2);
       }
 
       const optionalNumber = (value) => {
@@ -5824,6 +5931,7 @@ export default function EstimateToolViewV2({
       setBoraCareAtticV2Available(serverBoraCareV2Live);
       setPreSlabLargeRulesAvailable(Boolean(result.preSlabLargeRules));
       applyServerTermitePricingGates(result);
+      setPalmPricingV2Available(Boolean(result.palmPricingV2));
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same
@@ -6162,6 +6270,8 @@ export default function EstimateToolViewV2({
     setGroupAnchorId(null);
     // The previous estimate's saved cage size no longer applies to the next estimate.
     setLoadedCageSize("");
+    setLoadedSavedPalmV2(null);
+    setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
     setRoofReadEpoch((n) => n + 1);
     setForm((f) => ({
@@ -6206,6 +6316,7 @@ export default function EstimateToolViewV2({
       palmDiagnosisConfirmed: false,
       palmSelectedProduct: "PHOSPHO-Jet",
       palmStatus: "healthy_preventive",
+      palmLabTestMode: "none",
       palmDbhInches: "",
       palmProduct: "Tree-Age G-4",
       palmLicensedApplicator: false,
@@ -6362,6 +6473,9 @@ export default function EstimateToolViewV2({
       // flag, so the Good / Better / Best checkbox survives the post-send refresh.
       setCageTwoSizes(source.poolCageTwoSizes === true);
       setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
+      setPalmPricingV2Available(source.palmPricingV2 === true);
+      setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(source, seeded));
+      setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(source, seeded));
       setEstimate(source.result && !stale
         ? { ...source.result, engineRequest: source.engineRequest, ...(source.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
         : null);
@@ -7018,6 +7132,7 @@ export default function EstimateToolViewV2({
                       palmDiagnosisConfirmed: false,
                       palmSelectedProduct: "PHOSPHO-Jet",
                       palmStatus: "healthy_preventive",
+                      palmLabTestMode: "none",
                       palmDbhInches: "",
                       palmProduct: "Tree-Age G-4",
                       palmLicensedApplicator: false,
@@ -8078,7 +8193,10 @@ export default function EstimateToolViewV2({
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field label="Treatment Type" id="estimate-palmTreatmentType" className="mb-4">
-                      <SelectV2 k="palmTreatmentType" options={PALM_TREATMENT_OPTIONS} />
+                      <SelectV2
+                        k="palmTreatmentType"
+                        options={palmTreatmentOptions(effectivePalmPricingV2, loadedLegacyPalmNutrition)}
+                      />
                     </Field>
                     <Field label="Palms to treat" id="estimate-palmTreatmentCount" className="mb-4">
                       <InputV2 k="palmTreatmentCount" type="number" placeholder={form.palmCount || "Required"} />
@@ -8125,9 +8243,10 @@ export default function EstimateToolViewV2({
                     </div>
                   )}
                   {form.palmTreatmentType === "lethalBronzing" && (
-                    <Field label="Palm status" id="estimate-palmStatus" className="mb-4">
-                      <SelectV2 k="palmStatus" options={PALM_STATUS_OPTIONS} />
-                    </Field>
+                    <LethalBronzingFields
+                      palmPricingV2Available={effectivePalmPricingV2}
+                      palmLabTestMode={form.palmLabTestMode}
+                    />
                   )}
                   {form.palmTreatmentType === "treeAge" && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
