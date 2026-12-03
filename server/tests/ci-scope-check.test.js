@@ -29,10 +29,11 @@ describe('ci-scope-check', () => {
     });
   });
 
-  test('pure server service edit uses client parity only and skips mobile', () => {
+  test('pure server service edit uses client parity only and respects runtimeDeps.nonJson for mobile', () => {
+    const jsonOnlyDeps = { files: new Set(['server/config/warranty.json']), unresolved: false, nonJson: false };
     expect(classifyScope({
       files: ['server/services/rain-pass.js'],
-      runtimeDeps,
+      runtimeDeps: jsonOnlyDeps,
       ...serverRefs,
     })).toEqual({
       mobile: false,
@@ -41,6 +42,12 @@ describe('ci-scope-check', () => {
       server_unit: true,
       browser: true,
     });
+    const jsDeps = { files: new Set(['server/config/warranty.js']), unresolved: false, nonJson: true };
+    expect(classifyScope({
+      files: ['server/services/rain-pass.js'],
+      runtimeDeps: jsDeps,
+      ...serverRefs,
+    }).mobile).toBe(true);
   });
 
   test('server file imported by runtime shared/client triggers full client and mobile', () => {

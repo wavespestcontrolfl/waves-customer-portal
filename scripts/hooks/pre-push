@@ -442,7 +442,7 @@ ref_targets_main() {
 }
 
 count_split_code_lines() {
-  awk -F'\t' '$3 !~ /(^|\/)(tests?|__tests__|fixtures|__fixtures__|generated|__generated__)\/|(^|\/)test-[^\/]+\.(sh|py|js)$|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$|\.generated\.[^\/]+$|package-lock\.json$|docs\/gate-index\.md$/ { if ($1 != "-") n += $1 + $2 } END { print n + 0 }'
+  awk -F'\t' '$3 !~ /(^|\/)(tests?|__tests__|fixtures|__fixtures__|generated|__generated__)\/|(^|\/)test-[^\/]+\.(sh|py|js)$|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$|\.generated\.[^\/]+$|\.md$|package-lock\.json$/ { if ($1 != "-") n += $1 + $2 } END { print n + 0 }'
 }
 
 evaluate_split_cap() {

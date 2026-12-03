@@ -1053,10 +1053,12 @@ jobs:
       - uses: ./.github/actions/npm-install
       - name: Client-server parity tests (vitest)
         run: |
-          mapfile -t files < <(git grep -l '\.\./server/' -- 'client/src/**/*.test.*' | sed 's|^client/||')
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "No client-server parity tests matched."
-            exit 0
+          raw="$(git grep -l '\.\./server/' -- 'client/src/**/*.test.*')"
+          stripped="$(printf '%s\n' "$raw" | sed 's|^client/||')"
+          mapfile -t files <<< "$stripped"
+          if [ "${#files[@]}" -eq 0 ] || [ -z "${files[0]}" ]; then
+            echo "ERROR: expected client-server parity tests referencing ../server/, found none." >&2
+            exit 1
           fi
           echo "Running ${#files[@]} client-server parity test file(s)."
           cd client && npx vitest run --silent "${files[@]}"

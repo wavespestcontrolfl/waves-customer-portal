@@ -52,9 +52,9 @@ SPLIT_DEF="$(sed -n '/^evaluate_split_cap()/,/^}/p' "$HOOK")"
 [ -n "$SPLIT_DEF" ] || { echo "FAIL: could not extract evaluate_split_cap from $HOOK" >&2; exit 1; }
 eval "$SPLIT_DEF"
 
-GOT_LINES="$(printf '20\t5\tserver/services/foo.js\n700\t0\tclient/src/fixtures/big.json\n650\t0\tshared/types.generated.js\n500\t10\tpackage-lock.json\n300\t0\tdocs/gate-index.md\n400\t0\tserver/tests/foo.test.js\n' | count_split_code_lines)"
+GOT_LINES="$(printf '20\t5\tserver/services/foo.js\n700\t0\tclient/src/fixtures/big.json\n650\t0\tshared/types.generated.js\n500\t10\tpackage-lock.json\n300\t0\tdocs/gate-index.md\n650\t0\tdocs/runbook.md\n400\t0\tserver/tests/foo.test.js\n' | count_split_code_lines)"
 if [ "$GOT_LINES" -eq 25 ]; then
-  echo "  PASS  split-cap: excludes tests, fixtures, generated files, lockfile, gate-index ($GOT_LINES)"
+  echo "  PASS  split-cap: excludes tests, docs, fixtures, generated files, lockfile ($GOT_LINES)"
 else
   echo "  FAIL  split-cap: expected 25 counted lines, got $GOT_LINES" >&2
   FAILURES=$((FAILURES + 1))
