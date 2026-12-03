@@ -709,6 +709,20 @@ function deriveBillingExpectation(inputs) {
 // one-boolean rules gave. Pending or failed names the add-ons with no row. A visit whose requirements carry
 // no per-add-on list (every visit without a chemical add-on, and every snapshot frozen before the list
 // existed) keeps `base` exactly.
+function noPesticideApplicationFact(inputs, visitOutcome, contradictions) {
+  if (inputs.activeApplicationCount > 0) {
+    contradictions.push({
+      code: 'applications_on_no_pesticide_visit',
+      detail: `${inputs.activeApplicationCount} active application row(s) but frozen record marks noPesticideApplied=true`,
+    });
+    return fact('done', 'applications_despite_no_pesticide_flag', {
+      activeCount: inputs.activeApplicationCount,
+      visitOutcome,
+    });
+  }
+  return fact('not_required', 'no_pesticide_applied', { ruleSource: 'frozen_record', visitOutcome });
+}
+
 function areaAddOnApplicationFact(base, requirements, inputs) {
   const keys = requirements?.areaAddOnApplicationKeys;
   const counts = inputs.addOnApplications;
@@ -754,6 +768,7 @@ function deriveCloseoutFacts(inputs) {
   const recordIncomplete = record?.status === 'incomplete';
   const visitOutcome = notes.visitOutcome ? String(notes.visitOutcome).toLowerCase() : null;
   const visitPerformed = !(visitOutcome && NON_PERFORMED_OUTCOMES.has(visitOutcome));
+  const noPesticideApplied = notes.noPesticideApplied === true;
   const project = inputs.project || null;
   const projectBacked = Boolean(project) || record?.completion_source === 'project_completion' || inputs.projectLookupFailed === true;
   const frozenPosture = notes.typedReportDelivery ? String(notes.typedReportDelivery) : null;
@@ -838,6 +853,7 @@ function deriveCloseoutFacts(inputs) {
     }
   }
   else if (inputs.activeApplicationCount == null) application = fact('unknown', 'application_history_lookup_failed');
+  else if (noPesticideApplied && !(requirements.areaAddOnApplicationKeys?.length > 0)) application = noPesticideApplicationFact(inputs, visitOutcome, contradictions);
   else if (inputs.activeApplicationCount > 0) application = fact('done', 'active_application_rows', { activeCount: inputs.activeApplicationCount, retractedCount: inputs.retractedApplicationCount ?? 0 });
   else if (underlyingRequirementsSource === 'fallback_inference' && inputs.retractedApplicationCount === 0) application = fact('pending', 'no_application_rows', { activeCount: 0, retractedCount: 0, lowConfidence: true, requirementsSource: underlyingRequirementsSource });
   else if (inputs.retractedApplicationCount == null) application = fact('unknown', 'application_history_lookup_failed', { activeCount: 0, detail: 'retracted-row lookup unavailable; cannot tell empty from all-retracted' });

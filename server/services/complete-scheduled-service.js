@@ -566,6 +566,17 @@ function normalizeServiceTypeForTemplate(s) {
   return s.replace(/\s+services?$/i, '');
 }
 
+function validateNoPesticideApplied(noPesticideApplied, products) {
+  if (typeof noPesticideApplied !== 'boolean') {
+    return { status: 400, body: { error: 'noPesticideApplied must be a boolean' } };
+  }
+  if (noPesticideApplied && Array.isArray(products)
+    && products.some((p) => p && (p.productId || p.product_id || p.name || p.product_name))) {
+    return { status: 400, body: { error: 'noPesticideApplied cannot be true when products are logged' } };
+  }
+  return null;
+}
+
 const VALID_VISIT_OUTCOMES = new Set([
   'completed',
   'inspection_only',
@@ -3633,6 +3644,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       customerConcernText,
       customerRecap,
       visitOutcome = 'completed',
+      noPesticideApplied = false,
       reviewSuppression = null,
       incompleteReason = null,
       products,
@@ -3851,6 +3863,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         error: `visitOutcome must be one of: ${Array.from(VALID_VISIT_OUTCOMES).join(', ')}`,
       } });
     }
+    const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products);
+    if (noPesticideErr) return noPesticideErr;
     // Tech-side Pest Pressure rating capture — companion to the customer-side
     // POST /api/reports/:token/pest-pressure/client-rating endpoint. The tech
     // observed the property and can submit a 0-5 activity rating that feeds
@@ -7937,6 +7951,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // (treatment-zone-maps.js traceJudgedAllows).
             ...(traceSeen !== undefined ? { traceJudged: { seen: traceJudgedSeen } } : {}),
             visitOutcome,
+            ...(noPesticideApplied === true && !isIncompleteVisit ? { noPesticideApplied: true } : {}),
             // The operator's "report only, no pay link" choice on a real
             // completion. A tech cannot record cash or a check, so the next-day
             // office check (report-only-payment-alert.js) reads this marker to
