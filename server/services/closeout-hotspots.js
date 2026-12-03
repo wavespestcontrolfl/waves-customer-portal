@@ -2,6 +2,7 @@
 const { redactAccessCodes } = require('./context-aggregator');
 const { cutAtWord } = require('./admin-alert-compose');
 const { formatDateOnly, dateOnlyString } = require('../utils/date-only');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { selfBookedNoteText } = require('./reservice-asks');
 const { officeOnlyReason } = require('./reservice-office-only');
 const { pestLabels } = require('./reservice-request');
@@ -15,7 +16,8 @@ const ZONE_PATTERNS = [['Lanai / patio', /\b(?:lanai|patio)\b/i], ['Foundation',
 const BOILERPLATE_RE = /no\s+visible\s+pest\s+activity[^.\n]*|swept\s+accessible\s+eaves\.?|no\s+(?:fire\s+ants?|ants?|(?:cock)?roach(?:es)?|wasps?|spiders?|silverfish)\b[^.\n]*/gi;
 const FINDING_RE = /\b(activity|active|infest\w*|trail|nest|web|mound|droppings|damage|sighting|heavy)\b/i, INSPECT_RE = /\b(?:checked|checking|inspected|inspecting|looked|monitored|monitoring|walked|evaluated)\b/i;
 const AFFIRMATIVE_RE = /\b(?:found|saw|observed|noted|spotted|treated|baited|sprayed|removed|knocked\s+down|eliminated)\b/i, NEGATIVE_RE = /\b(?:none\s+(?:found|seen|observed|present|detected)|no\s+(?:signs?|evidence|activity|issues?)|all\s+clear|clear\s+of|nothing\s+found)\b/i;
-const QUOTED_SOURCES = new Set(['picker', 'text']), hotspotCutoffYmd = (beforeDate) => new Date(Date.parse(`${dateOnlyString(beforeDate) || new Date().toISOString().slice(0, 10)}T12:00:00Z`) - HOTSPOT_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
+const QUOTED_SOURCES = new Set(['picker', 'text']);
+const hotspotCutoffYmd = (beforeDate) => etDateString(addETDays(parseETDateTime(`${dateOnlyString(beforeDate) || etDateString()}T12:00`), -HOTSPOT_WINDOW_DAYS));
 
 function observationsForRecord(row) {
   let sn = row?.structured_notes;

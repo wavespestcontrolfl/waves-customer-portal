@@ -2,6 +2,7 @@
 // Creates ONE office-review-required DRAFT estimate (`status: 'draft'`) via generateEstimate; zero customer comms.
 const crypto = require('crypto');
 const featureGates = require('../config/feature-gates');
+const { addETDays } = require('../utils/datetime-et');
 const logger = require('./logger');
 const pricingEngine = require('./pricing-engine');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
@@ -123,7 +124,7 @@ async function checkDraftEligibility(trx, { spotFlag, spec, completed, deps }) {
   const svcState = await loadOwnershipAndBundle(trx, customer.id, { streetScope: visit.scope ? { estimateStreet: visit.scope, customerPrimaryStreet: visit.primary } : null, address: visit.address }, deps);
   if (!svcState.ok) return { blocked: { draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'existing_services_unavailable' } };
   if (svcState.owned.includes(spotFlag.serviceKey)) return { blocked: { draftQuoteStatus: 'skipped_existing', draftCreated: false, reason: 'active_recurring_service' } };
-  const recent = await trx('estimates').where({ customer_id: customer.id }).whereNull('archived_at').whereIn('status', OPEN_OR_ACCEPTED).where('created_at', '>=', new Date(Date.now() - DEDUPE_DAYS * 86400000)).orderBy('created_at', 'desc').select('id', 'address', 'service_interest', 'estimate_data');
+  const recent = await trx('estimates').where({ customer_id: customer.id }).whereNull('archived_at').whereIn('status', OPEN_OR_ACCEPTED).where('created_at', '>=', addETDays(new Date(), -DEDUPE_DAYS)).orderBy('created_at', 'desc').select('id', 'address', 'service_interest', 'estimate_data');
   const dup = (recent || []).find((r) => matchesEstimateService(r, spec) && sameScope(visit.scope, r.address));
   return dup ? { blocked: { draftQuoteStatus: 'skipped_existing', draftCreated: false, existingEstimateId: dup.id } } : { lead, customer, ...visit, priorQualifying: svcState.priorQualifying, groupedEstimate: svcState.groupedEstimate, perPropertyStreetScope: svcState.perPropertyStreetScope };
 }
@@ -148,7 +149,7 @@ function buildDraftRow(args) {
     status: 'draft', source: 'field_spot_flag', pricing_authority: 'SERVER', service_interest: spec.label, category: engineInput.category,
     address: address || '', customer_name: name.slice(0, 100), customer_phone: customer.phone || null, customer_email: customer.email || null,
     monthly_total: totals.monthly, annual_total: totals.annual, onetime_total: totals.oneTime, waveguard_tier: waveguardTier,
-    token: crypto.randomBytes(16).toString('hex'), expires_at: new Date(Date.now() + DEDUPE_DAYS * 86400000), notes: null,
+    token: crypto.randomBytes(16).toString('hex'), expires_at: addETDays(new Date(), DEDUPE_DAYS), notes: null,
     estimate_data: buildDraftEstimateData(args),
   };
 }
