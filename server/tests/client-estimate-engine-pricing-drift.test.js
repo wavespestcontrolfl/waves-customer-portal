@@ -256,14 +256,20 @@ describe('deprecated client estimator pricing drift guards', () => {
     // snapshot semantics with enforcement off).
     expect(estimate.results.pest.floorPa).toBeUndefined();
     expect(estimate.results.pest.floorAnn).toBeUndefined();
-    // The entire 20% applies — no pest give-back, no lawn program-minimum
-    // give-back (programMinimumMonthly is 0).
+    // No pest give-back and no $50/mo lawn program-minimum give-back
+    // (programMinimumMonthly is 0). At 4,000 sf 9x lawn ($564/yr list), the
+    // server-synced $55/visit net minimum ($495/yr) caps the lawn leg's 20%
+    // discount (owner ruling 2026-11-06 / 2026-11-28), leaving the other 3
+    // legs at their full 20% Platinum discount.
     const ra = estimate.recurring.annualBeforeDiscount;
     const fullDa = Math.round(ra * 0.20 * 100) / 100;
+    const lawnAnn = estimate.results.lawn.find((r) => r.recommended)?.ann || 0;
+    const expectedLawnGiveBack = Math.max(0, Math.round((55 * 9 - lawnAnn * 0.80) * 100) / 100);
+    const expectedSavings = Math.round((fullDa - expectedLawnGiveBack) * 100) / 100;
     expect(estimate.recurring.pestProgramFloorApplied).toBe(false);
-    expect(estimate.recurring.savings).toBe(fullDa);
+    expect(estimate.recurring.savings).toBe(expectedSavings);
     expect(estimate.recurring.annualAfterDiscount)
-      .toBe(Math.round((ra - fullDa) * 100) / 100);
+      .toBe(Math.round((ra - expectedSavings) * 100) / 100);
 
     // Same at a larger lawn — the full percent everywhere.
     const bigLawn = calculateEstimate({ ...bundle, measuredTurfSf: 12000 });

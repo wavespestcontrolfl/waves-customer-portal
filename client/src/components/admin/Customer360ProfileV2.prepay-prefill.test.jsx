@@ -86,6 +86,16 @@ describe('AnnualPrepayServiceFields local options', () => {
     await waitFor(() => expect(screen.queryAllByRole('option').some((o) => o.textContent === 'Quarterly Tree & Shrub Care')).toBe(true));
   });
 
+  it('does not let a quarterly lawn holder unlock an unrelated retired quarterly Tree & Shrub option', async () => {
+    vi.stubGlobal('fetch', catalogFetch([
+      { id: 'svc-pest', name: 'Pest Control', base_price: 999 },
+      { id: 'svc-lq', service_key: 'lawn_care_quarterly', name: 'Quarterly Lawn Care Service', retired_for_sale: true },
+    ]));
+    renderModal({ customer: historyCustomer });
+    await waitFor(() => expect(screen.getAllByRole('option').some((o) => o.textContent === 'Quarterly Lawn Care Service')).toBe(true));
+    expect(screen.queryAllByRole('option').some((o) => o.textContent === 'Quarterly Tree & Shrub Care')).toBe(false);
+  });
+
   it('drops the previous holder\'s catalog when the customer changes, even if the new load fails (codex r32 on #4786)', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (!String(url).includes('/services/dropdown?')) return new Response('{}', { status: 200 });

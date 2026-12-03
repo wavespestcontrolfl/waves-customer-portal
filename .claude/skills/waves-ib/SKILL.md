@@ -1,6 +1,6 @@
 ---
 name: waves-ib
-description: Use when working on the Intelligence Bar — adding or changing a tool, module, context, the route, or pageData wrappers, or debugging why a tool does not load. Writes also load ib-write-tools.
+description: Use when working on the Intelligence Bar — adding or changing a read or write tool, confirm trust boundary (write-gates.js), module, context, route, or pageData wrapper, or debugging why a tool does not load.
 ---
 
 # Intelligence Bar — architecture and tool development
@@ -182,31 +182,7 @@ max_tokens for field speed.
   "how many active customers?" even if it's the SEO page.
 - **Tech portal is isolated.** Only `tech-tools` loads. All read-only.
   Field-speed max_tokens.
-- **Write operations require UI confirmation (issue #1568).** The trust
-  boundary is unconditional (`GATE_IB_UI_CONFIRM` is retired and ignored);
-  the emergency stop is `IB_WRITES_DISABLED=true`. Write tools never execute
-  from the model loop: the call returns a preview, the route persists a
-  pending action (`ib_pending_actions` — actor-bound, payload hash,
-  single-use; card life 10 min, or 60 min for the pinned internal-edit
-  allowlist `LONG_TTL_TOOL_NAMES` in `pending-actions.js`), and the client renders a Confirm/Cancel card
-  (`PendingActionsCard`). Only the operator's click commits, via
-  `/confirm-action` — never a model tool, and the pending id is never
-  model-visible. The gated tool list lives in
-  `services/intelligence-bar/write-gates.js`, mirrored by
-  `tests/intelligence-bar-write-gate-contract.test.js`. New write tools MUST
-  be added to those sets — load the **ib-write-tools skill** for the full
-  procedure. ONE narrow exception (owner ruling 2026-10-01, PR #5563): with
-  `GATE_IB_OWNER_DIRECT=true` AND `GATE_IB_PLATFORM=true`, the full-access
-  owner login (`ibFullAccess`) commits the internal edits listed in
-  `services/intelligence-bar/owner-direct.js` in the same turn, with no
-  card — still proposed as a pending action and committed through the same
-  `commitPendingAction` path as a click (pins, receipt, audit row), never a
-  bare executor call. Every other login, context, and tool keeps the card.
-  Two limits (owner ruling 2026-10-02): three or more same-tool edits in
-  one request that would run direct are REFUSED as a set
-  (`owner_direct_bulk_limit`, nothing stored) and the model is pointed at
-  the bulk tool, whose one card the owner confirms; and a notes edit over
-  existing notes keeps its card, which names the notes it deletes.
+- **Write operations require UI confirmation (issue #1568).** See `## Write Tools & Confirm Trust Boundary` below (merged from the retired `ib-write-tools` skill).
 - **Admin contexts use `GlobalCommandPalette`.** `AdminLayoutV2` mounts
   the palette; update the palette's route context mapping instead of adding another
   page-level embed. The former admin embeds were retired. The dedicated
@@ -217,6 +193,24 @@ max_tokens for field speed.
 - **Some tools spawn their own Claude calls.** `run_price_lookup`,
   `draft_sms_reply` — they call Claude internally for content generation.
   Flag such tools `sonnetBacked` so contract-test smoke skips them.
+
+## Write Tools & Confirm Trust Boundary
+
+The trust boundary is unconditional (`GATE_IB_UI_CONFIRM` is retired and ignored); the emergency stop is `IB_WRITES_DISABLED=true`. An IB write tool never executes from the model loop:
+
+1. The tool call returns a **preview** (no side effects).
+2. The route persists a pending action in `ib_pending_actions` (actor-bound, payload hash, single-use).
+3. The client renders a Confirm/Cancel card (`PendingActionsCard`).
+4. Only the operator's click commits via `/confirm-action` — never a model tool, and the pending id is never model-visible.
+
+- **Owner-direct narrow exception (owner ruling 2026-10-01, PR #5563):** Under `GATE_IB_OWNER_DIRECT=true` AND `GATE_IB_PLATFORM=true`, the full-access owner login (`ibFullAccess`) commits internal edits listed in `services/intelligence-bar/owner-direct.js` (`OWNER_DIRECT_TOOL_NAMES` + `executesWithoutCard`) in the same turn through `OwnerDirect.runDirectCommit` -> `commitPendingAction` (pins, receipt, audit row, and `IB_WRITES_DISABLED` unchanged). Customer messages, money, bulk, grouped-visit, address, stock, and customer-copy writes are never direct. Limits (owner 2026-10-02): `>=3` same-tool direct edits in one request fail as `owner_direct_bulk_limit` (use the bulk tool card); `update_customer` `notes` edits over non-empty `crm_notes` keep their card naming what they replace (`preview.notes_replaced`, `pinned_notes_replaced`).
+- **Card life (owner 2026-10-12):** Default `10` minutes (`TTL_MINUTES`). Only pinned internal-edit tools in `LONG_TTL_TOOL_NAMES` (`server/services/intelligence-bar/pending-actions.js`, frozen by `server/tests/intelligence-bar-pending-actions.test.js`) stay open `60` minutes; each must re-check a commit-time pin and must never send customer messages, move money, delete/merge, book/move visits, or write outside services.
+- **Adding a new write tool — checklist:**
+  1. Implement `TOOLS` + `executeTool` in `server/services/intelligence-bar/{context}-tools.js`.
+  2. **Register it in `server/services/intelligence-bar/write-gates.js`** (missing registration = trust-boundary breach) and update `server/tests/intelligence-bar-write-gate-contract.test.js`.
+  3. Show every commit effect in the preview (recipient, amount, date — no hidden fields) and run the **exact same** eligibility checks in the **exact same order** as the authoritative writer (#6266, #6318 P1).
+  4. Never add a write tool to `tech-tools` (tech contexts stay strictly read-only).
+  5. Keep card life at 10 minutes unless the tool qualifies for `LONG_TTL_TOOL_NAMES` with a commit-time pin and snapshot test update.
 
 ## Adding a new tool / tool module
 

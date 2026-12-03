@@ -171,6 +171,9 @@ function scoreAppointmentPlacement(p, prefs, ctx = {}) {
   if (!p.is_current && p.same_tech_co_visit === true) {
     reasons.push('PAIRED_SAME_TECH_CO_VISIT');
   }
+  if (!p.is_current && p.nearby_multi_property === true) {
+    reasons.push('PAIRED_NEARBY_MULTI_PROPERTY');
+  }
 
   const raw = routeScore + prefScore + techScore + densityScore + workloadScore + continuityScore - stabilityPenalty;
   const total = clamp(raw, 0, 100);

@@ -2768,4 +2768,108 @@ describe('existing-customer lawn/pest callback & structured V2 re-service intent
     expect(src).toMatch(/resolveCallBookingPrice\(\{[\s\S]{0,200}v2Extraction:\s*v2ApprovedExtraction/);
     expect(src).toMatch(/resolveCallFollowUpPlan\(\{[\s\S]{0,300}v2Extraction:\s*v2ApprovedExtraction/);
   });
+
+  test('V2 structured category and pests block stray rodent/roach transcript mentions from hijacking service selection', () => {
+    // Use CATALOG (contains rodent_general_one_time, rodent_trapping, cockroach_control, etc.)
+    // General pest ant call where caller mentions an earlier rat job -> must NOT book rodent service
+    const antCallWithOldRat = resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'General Pest Control', pain_points: 'sugar ants in the kitchen' },
+      transcription: 'Caller: You guys helped me out with a rat before. Now I have sugar ants coming into the kitchen.',
+      services: CATALOG,
+      v2Extraction: {
+        service_request: {
+          primary_service_category: 'pest_general',
+          secondary_categories: [],
+          pests_observed: [{ pest_type: 'ants_general', severity_signal: 'active_infestation' }],
+        },
+      },
+    });
+    expect(antCallWithOldRat).toBeNull();
+
+    // Preventative general pest call with stray rat mention -> blocked
+    expect(resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'General Pest Control' },
+      transcription: 'Caller: We had a great experience when you helped with a rat, looking to schedule preventative pest spray.',
+      services: CATALOG,
+      v2Extraction: {
+        service_request: { primary_service_category: 'pest_general', secondary_categories: [], pests_observed: [] },
+      },
+    })).toBeNull();
+
+    // Lawn call casually mentioning roaches -> must NOT book cockroach_control
+    expect(resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'Lawn Weed Treatment' },
+      transcription: 'Caller: My neighbor had roaches, anyway can you treat my lawn weeds Thursday?',
+      services: CATALOG,
+      v2Extraction: {
+        service_request: { primary_service_category: 'lawn_care', secondary_categories: [], pests_observed: [] },
+      },
+    })).toBeNull();
+
+    // General pest ant call casually mentioning roaches -> must NOT book cockroach_control
+    expect(resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'General Pest Control' },
+      transcription: 'Caller: I hate roaches too, right now it is just sugar ants in the pantry.',
+      services: CATALOG,
+      v2Extraction: {
+        service_request: {
+          primary_service_category: 'pest_general',
+          secondary_categories: [],
+          pests_observed: [{ pest_type: 'ants_general', severity_signal: 'sighting_multiple' }],
+        },
+      },
+    })).toBeNull();
+
+    // Palmetto & smokybrown roaches classified by V2 -> must NOT book $350 German roach cleanout
+    for (const outdoorRoach of ['roaches_palmetto', 'roaches_smokybrown']) {
+      expect(resolveCallBookingCatalogService({
+        extracted: { specific_service_name: null, requested_service: 'General Pest Control' },
+        transcription: 'Caller: Saw a couple big roaches near the patio door.',
+        services: CATALOG,
+        v2Extraction: {
+          service_request: {
+            primary_service_category: 'pest_general',
+            secondary_categories: [],
+            pests_observed: [{ pest_type: outdoorRoach, severity_signal: 'sighting_multiple' }],
+          },
+        },
+      })).toBeNull();
+    }
+
+    // Genuine rodent calls (primary rodent, secondary rodent, rodent pest_type, or legacy null V2) still resolve
+    expect(resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'Pest Control' },
+      transcription: 'Caller: We have rats in the attic and need trapping.',
+      services: CATALOG,
+      v2Extraction: {
+        service_request: { primary_service_category: 'rodent', secondary_categories: [], pests_observed: [{ pest_type: 'rodents_rats', severity_signal: 'active_infestation' }] },
+      },
+    })?.service_key).toBe('rodent_trapping');
+
+    expect(resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'Pest Control' },
+      transcription: 'Caller: Need ants treated and also rats in the garage.',
+      services: CATALOG,
+      v2Extraction: {
+        service_request: { primary_service_category: 'pest_general', secondary_categories: ['rodent'], pests_observed: [{ pest_type: 'ants_general', severity_signal: 'sighting_multiple' }] },
+      },
+    })?.service_key).toBe('rodent_general_one_time');
+
+    expect(resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'Pest Control' },
+      transcription: 'Caller: German roaches all over the kitchen cabinets.',
+      services: CATALOG,
+      v2Extraction: {
+        service_request: { primary_service_category: 'pest_general', secondary_categories: [], pests_observed: [{ pest_type: 'roaches_german', severity_signal: 'active_infestation' }] },
+      },
+    })?.service_key).toBe('cockroach_control');
+
+    // Legacy V1 call without V2 extraction still resolves rodent keyword unchanged
+    expect(resolveCallBookingCatalogService({
+      extracted: { specific_service_name: null, requested_service: 'Pest Control' },
+      transcription: 'Caller: I have a rat in the attic.',
+      services: CATALOG,
+      v2Extraction: null,
+    })?.service_key).toBe('rodent_general_one_time');
+  });
 });
