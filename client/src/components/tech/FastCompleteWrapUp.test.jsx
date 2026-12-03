@@ -5,7 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import FastCompleteWrapUp, { useWrapUp } from './FastCompleteWrapUp';
+import FastCompleteWrapUp, { Visit1TrappingExclusionPrompt, useWrapUp } from './FastCompleteWrapUp';
 
 const FOUR_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 const SERVICE = { id: 'svc-1', customerId: 'cust-1', serviceType: 'Lawn Care' };
@@ -519,6 +519,37 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
   test('hides same-day exclusion prompt for follow-up trap checks or combined trapping+exclusion jobs', async () => {
     setRole('admin');
     await show({ service: { ...TRAPPING_SVC, serviceKey: 'rodent_trap_check_additional', serviceType: 'Rodent Trap Check - Additional' } });
+    expect(screen.queryByRole('region', { name: 'Same-day exclusion prompt' })).toBeNull();
+  });
+
+  test('Visit1TrappingExclusionPrompt renders standalone on full completion forms for completionProfile rodent_trapping and hides included follow-ups', () => {
+    setRole('admin');
+    const { rerender } = render(
+      <Visit1TrappingExclusionPrompt
+        service={{
+          id: 'svc-full-1',
+          customerId: 'cust-77',
+          serviceType: 'Rodent Trapping Service',
+          completionProfile: { findingsType: 'rodent_trapping', serviceKey: 'rodent_trapping' },
+        }}
+      />,
+    );
+    expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Quote Exclusion' }).getAttribute('href')).toBe(
+      '/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-77',
+    );
+
+    rerender(
+      <Visit1TrappingExclusionPrompt
+        service={{
+          id: 'svc-full-2',
+          customerId: 'cust-77',
+          serviceType: 'Rodent Trapping Service',
+          followup_source_service_id: 'svc-full-1',
+          completionProfile: { findingsType: 'rodent_trapping', serviceKey: 'rodent_trapping' },
+        }}
+      />,
+    );
     expect(screen.queryByRole('region', { name: 'Same-day exclusion prompt' })).toBeNull();
   });
 });

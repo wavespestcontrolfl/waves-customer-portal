@@ -352,6 +352,16 @@ function Visit1TrappingPrompt({ prompt }) {
   );
 }
 
+export function Visit1TrappingExclusionPrompt({ service }) {
+  if (!isVisit1RodentTrapping(service)) return null;
+  const isAdmin = getAdminUser()?.role === 'admin';
+  return (
+    <Visit1TrappingPrompt
+      prompt={{ href: exclusionQuoteHref(service), isAdmin }}
+    />
+  );
+}
+
 export default function FastCompleteWrapUp({ wrapUp }) {
   if (!wrapUp?.enabled) return null;
   const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt } = wrapUp.view;

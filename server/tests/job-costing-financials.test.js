@@ -1248,6 +1248,52 @@ describe('bundled same-day invoice fallback and default rodent material costing'
       }],
     });
     expect(await jobCosting._internals.loadLinkedInvoiceTotal(dbTextAmbiguous, svc, record)).toBeNull();
+
+    // 12. Targeted discount_for pointing to parent line's client_id applies to visit A ($60 / $100, not $80 / $80)
+    const discountForInv = {
+      id: 'inv-dfor',
+      service_record_id: record.id,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '160.00',
+      discount_amount: '0.00',
+      line_items: [
+        { description: 'Visit A', amount: 100, client_id: `scheduled_${svc.id}_primary` },
+        { description: 'Promo discount', amount: -40, discount_for: `scheduled_${svc.id}_primary` },
+        { description: 'Visit B', amount: 100, client_id: `scheduled_${siblingSvc.id}_primary` },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [discountForInv] }),
+      svc,
+      record,
+    )).toBe(60);
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [discountForInv] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBe(100);
+
+    // 13. Conflicting scheduled_service_id vs client_id on a single line is rejected for BOTH visits
+    const conflictedLineInv = {
+      id: 'inv-self-conflict',
+      service_record_id: null,
+      service_date: '2026-12-02T05:00:00.000Z',
+      subtotal: '200.00',
+      discount_amount: '0.00',
+      line_items: [
+        { description: 'Conflicted line', amount: 200, scheduled_service_id: svc.id, client_id: `scheduled_${siblingSvc.id}_primary` },
+      ],
+    };
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc, record, invoices: [conflictedLineInv] }),
+      svc,
+      record,
+    )).toBeNull();
+    expect(await jobCosting._internals.loadLinkedInvoiceTotal(
+      fakeCostingDb({ svc: siblingSvc, record: siblingRecord, invoices: [conflictedLineInv] }),
+      siblingSvc,
+      siblingRecord,
+    )).toBeNull();
   });
 
   test('falls back to service_product_usage default cost for rodent trapping (6 traps) and rodent bait (448g Contrac) when $0 logged, but skips follow-ups or logged usage', async () => {
@@ -1287,12 +1333,20 @@ describe('bundled same-day invoice fallback and default rodent material costing'
     });
     expect(baitRes.productsCost).toBe(5.88);
 
-    // Follow-up trap checks never invent snap trap setup cost
+    // Follow-up trap checks (by name OR followup_included / followup_source_service_id) never invent snap trap setup cost
     const followupRes = await calcProductsCost(dbTrap, 'rec-check', null, {
       serviceKey: 'rodent_trap_check_additional',
       serviceType: 'Rodent Trap Check - Additional',
     });
     expect(followupRes.productsCost).toBe(0);
+
+    const includedChildRes = await calcProductsCost(dbTrap, 'rec-child', null, {
+      serviceKey: 'rodent_trapping',
+      serviceType: 'Rodent Trapping Service',
+      followupIncluded: true,
+      followupSourceServiceId: 'svc-visit-1',
+    });
+    expect(includedChildRes.productsCost).toBe(0);
 
     // Existing movement cost skips fallback so costs never double
     const dbLogged = fakeCostingDb({

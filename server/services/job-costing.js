@@ -609,67 +609,76 @@ function invoiceServiceRevenue(invoice) {
   return Math.max(0, round2(subtotal - (Number(invoice.discount_amount) || 0) - feeNet));
 }
 
-const CLIENT_VISIT_ID_PATTERNS = [
-  /^scheduled_price_topup_(.+)$/i,
-  /^discount_scheduled_price_(.+)$/i,
-  /^scheduled_(.+?)(?:_(?:primary|addon_.*))?$/i,
-];
+const CLIENT_VISIT_ID_PATTERNS = [/^scheduled_price_topup_(.+)$/i, /^discount_scheduled_price_(.+)$/i, /^scheduled_(.+?)(?:_(?:primary|addon_.*))?$/i];
+const scheduledServiceKey = (row) => row?.service_key_snapshot || row?.service_key || null;
 
 function extractClientScheduledVisitId(clientId) {
   const raw = String(clientId || '').trim();
-  if (!raw) return null;
   for (const re of CLIENT_VISIT_ID_PATTERNS) {
-    const m = raw.match(re);
-    if (m && m[1]) return m[1];
+    const m = raw && raw.match(re);
+    if (m?.[1]) return m[1];
   }
   return null;
 }
 
-function scheduledServiceKey(row) {
-  return row?.service_key_snapshot || row?.service_key || null;
-}
-
 function parseInvoiceLines(invoice) {
   let items = invoice?.line_items;
-  if (typeof items === 'string') {
-    try { items = JSON.parse(items); } catch { items = []; }
-  }
+  if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
   return Array.isArray(items) ? items : [];
 }
 
-function usableServiceLines(items) {
-  return items.filter((li) => (
-    li && li.category !== 'deposit_credit'
-    && !INVOICE_NON_SERVICE_LINE_RE.test(`${li.description || ''} ${li.category || ''}`)
-  ));
-}
+const usableServiceLines = (items) => items.filter(
+  (li) => li && li.category !== 'deposit_credit' && !INVOICE_NON_SERVICE_LINE_RE.test(`${li.description || ''} ${li.category || ''}`),
+);
 
 function signedLineAmount(li) {
-  const qty = li.quantity != null ? Number(li.quantity) : 1;
-  const amt = li.amount != null ? Number(li.amount) : Number(li.unit_price) * qty;
+  const amt = li.amount != null ? Number(li.amount) : Number(li.unit_price) * (li.quantity != null ? Number(li.quantity) : 1);
   return Number.isFinite(amt) ? amt : 0;
 }
 
-function lineOwnerBucketKey(li, index) {
-  if (li.scheduled_service_id) return `svc:${li.scheduled_service_id}`;
-  const cidVisit = extractClientScheduledVisitId(li.client_id);
-  if (cidVisit) return `svc:${cidVisit}`;
-  if (li.service_record_id) return `rec:${li.service_record_id}`;
-  return `line:${index}`;
+function hasInternalVisitIdConflict(line) {
+  const ids = [line.scheduled_service_id, extractClientScheduledVisitId(line.client_id), extractClientScheduledVisitId(line.discount_for)].filter(Boolean);
+  return new Set(ids).size > 1;
 }
 
-function lineMatchesServiceRecordOrJob(line, svc, record) {
-  if (line.scheduled_service_id && line.scheduled_service_id === svc.id) return true;
-  if (record?.id && line.service_record_id && line.service_record_id === record.id) return true;
-  const cidVisit = extractClientScheduledVisitId(line.client_id);
-  return Boolean(svc.id && cidVisit && cidVisit === svc.id);
+function lineOwnVisitId(line, bucketMap = null) {
+  if (hasInternalVisitIdConflict(line)) return null;
+  const direct = line.scheduled_service_id || extractClientScheduledVisitId(line.client_id) || extractClientScheduledVisitId(line.discount_for);
+  if (direct) return direct;
+  const parent = line.discount_for && bucketMap?.get(String(line.discount_for));
+  return parent?.startsWith('svc:') ? parent.slice(4) : null;
 }
 
-function lineHasConflictingVisitId(line, svc, record) {
-  if (line.scheduled_service_id && line.scheduled_service_id !== svc.id) return true;
+function lineOwnerBucketKey(li, index, bucketMap = null) {
+  if (hasInternalVisitIdConflict(li)) return `conflict:${index}`;
+  const parent = li.discount_for && bucketMap?.get(String(li.discount_for));
+  if (parent) return parent;
+  const visitId = lineOwnVisitId(li, bucketMap);
+  if (visitId) return `svc:${visitId}`;
+  return li.service_record_id ? `rec:${li.service_record_id}` : `line:${index}`;
+}
+
+function buildClientIdBucketMap(usable) {
+  const map = new Map();
+  usable.forEach((li, index) => { if (li.client_id && !li.discount_for) map.set(String(li.client_id), lineOwnerBucketKey(li, index)); });
+  return map;
+}
+
+function lineHasConflictingVisitId(line, svc, record, bucketMap = null) {
+  if (hasInternalVisitIdConflict(line)) return true;
+  const visitId = lineOwnVisitId(line, bucketMap);
+  if (visitId && visitId !== svc.id) return true;
   if (line.service_record_id && (!record?.id || line.service_record_id !== record.id)) return true;
-  const cidVisit = extractClientScheduledVisitId(line.client_id);
-  return Boolean(cidVisit && cidVisit !== svc.id);
+  const parent = line.discount_for && bucketMap?.get(String(line.discount_for));
+  return Boolean(parent?.startsWith('rec:') && (!record?.id || parent !== `rec:${record.id}`));
+}
+
+function lineMatchesServiceRecordOrJob(line, svc, record, bucketMap = null) {
+  if (lineHasConflictingVisitId(line, svc, record, bucketMap)) return false;
+  const visitId = lineOwnVisitId(line, bucketMap);
+  if (visitId && visitId === svc.id) return true;
+  if (record?.id && line.service_record_id === record.id) return true;
+  return Boolean(record?.id && line.discount_for && bucketMap?.get(String(line.discount_for)) === `rec:${record.id}`);
 }
 
 function lineMatchesServiceIdentity(line, svc) {
@@ -682,19 +691,16 @@ function lineMatchesServiceIdentity(line, svc) {
   return lineText === svcName || (svcName.length >= 6 && lineText.includes(svcName));
 }
 
-function allocateServiceLines(invoice, usable, matched) {
+function allocateServiceLines(invoice, usable, matched, parentBucketByClientId = null) {
   if (!matched.length) return null;
+  const bucketMap = parentBucketByClientId || buildClientIdBucketMap(usable);
   const matchedSet = new Set(matched);
   const buckets = [];
   const byKey = new Map();
   usable.forEach((li, index) => {
-    const key = lineOwnerBucketKey(li, index);
+    const key = lineOwnerBucketKey(li, index, bucketMap);
     let bucket = byKey.get(key);
-    if (!bucket) {
-      bucket = { index: buckets.length, net: 0, matched: false };
-      byKey.set(key, bucket);
-      buckets.push(bucket);
-    }
+    if (!bucket) { bucket = { index: buckets.length, net: 0, matched: false }; byKey.set(key, bucket); buckets.push(bucket); }
     bucket.net += signedLineAmount(li);
     if (matchedSet.has(li)) bucket.matched = true;
   });
@@ -704,34 +710,27 @@ function allocateServiceLines(invoice, usable, matched) {
   const totalCents = Math.max(0, Math.round(invoiceServiceRevenue(invoice) * 100));
   const shares = weights.map((w, index) => {
     const exact = (w * totalCents) / totalWeight;
-    const floor = Math.floor(exact);
-    return { index, floor, frac: exact - floor };
+    return { index, floor: Math.floor(exact), frac: exact - Math.floor(exact) };
   });
   const remainder = totalCents - shares.reduce((sum, s) => sum + s.floor, 0);
-  const byFrac = [...shares].sort((a, b) => (b.frac - a.frac) || (a.index - b.index));
-  for (let i = 0; i < remainder && i < byFrac.length; i += 1) {
-    byFrac[i].floor += 1;
-  }
-  let cents = 0;
-  buckets.forEach((b, index) => {
-    if (b.matched) cents += shares[index].floor;
-  });
-  return round2(cents / 100);
+  [...shares].sort((a, b) => (b.frac - a.frac) || (a.index - b.index)).slice(0, remainder).forEach((s) => { s.floor += 1; });
+  return round2(buckets.reduce((cents, b, index) => (b.matched ? cents + shares[index].floor : cents), 0) / 100);
 }
 
 function sumBundledInvoiceLines(invoice, svc, record, { allowIdentityFallback = false, sameDayVisits = null } = {}) {
   const usable = usableServiceLines(parseInvoiceLines(invoice));
   if (!usable.length) return null;
-  let matched = usable.filter((li) => lineMatchesServiceRecordOrJob(li, svc, record));
+  const bucketMap = buildClientIdBucketMap(usable);
+  let matched = usable.filter((li) => lineMatchesServiceRecordOrJob(li, svc, record, bucketMap));
   if (!matched.length && allowIdentityFallback) {
     const candidates = Array.isArray(sameDayVisits) && sameDayVisits.length ? sameDayVisits : [svc];
     matched = usable.filter((li) => {
-      if (lineHasConflictingVisitId(li, svc, record) || !lineMatchesServiceIdentity(li, svc)) return false;
+      if (lineHasConflictingVisitId(li, svc, record, bucketMap) || !lineMatchesServiceIdentity(li, svc)) return false;
       const matchingVisits = candidates.filter((v) => lineMatchesServiceIdentity(li, v));
       return matchingVisits.length === 1;
     });
   }
-  return allocateServiceLines(invoice, usable, matched);
+  return allocateServiceLines(invoice, usable, matched, bucketMap);
 }
 
 function safeInvoiceDateDay(value) {
@@ -780,10 +779,11 @@ async function loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds) {
 
 function linkedInvoiceOwnerRevenue(invoice, svc, record) {
   const usable = usableServiceLines(parseInvoiceLines(invoice));
-  if (usable.some((li) => lineHasConflictingVisitId(li, svc, record))) {
-    const ownerLines = usable.filter((li) => !lineHasConflictingVisitId(li, svc, record));
+  const bucketMap = buildClientIdBucketMap(usable);
+  if (usable.some((li) => lineHasConflictingVisitId(li, svc, record, bucketMap))) {
+    const ownerLines = usable.filter((li) => !lineHasConflictingVisitId(li, svc, record, bucketMap));
     if (!ownerLines.length) return 0;
-    return allocateServiceLines(invoice, usable, ownerLines) ?? 0;
+    return allocateServiceLines(invoice, usable, ownerLines, bucketMap) ?? 0;
   }
   return invoiceServiceRevenue(invoice);
 }
@@ -1029,10 +1029,16 @@ function applyStandardLabor(measured, {
 
 const COUNT_UNIT_RE = /^(?:traps?|stations?|blocks?|units?|pieces?)$/i;
 
-function resolveRodentUsageServiceType({ serviceKey, serviceType } = {}) {
+function resolveRodentUsageServiceType({
+  serviceKey,
+  serviceType,
+  followupIncluded = false,
+  followupSourceServiceId = null,
+} = {}) {
   const token = `${serviceKey || ''} ${serviceType || ''}`.trim();
   if (!token) return null;
   if (/rodent.*(?:bait|station|monitor)|^rodent_bait/i.test(token)) return 'Rodent Bait';
+  if (followupIncluded === true || Boolean(followupSourceServiceId)) return null;
   if (/rodent.*trapping|^rodent_trapping$/i.test(token) && !/follow[-_ ]?up|additional|check/i.test(token)) {
     return 'Rodent Trapping';
   }
@@ -1180,7 +1186,12 @@ async function calcRecordedProductsCost(db, serviceRecordId, structuredNotes) {
 
 async function loadVisitProductsCost(db, svc, record) {
   const rodentOpts = svc.status === 'completed'
-    ? { serviceType: svc.service_type, serviceKey: scheduledServiceKey(svc) }
+    ? {
+      serviceType: svc.service_type,
+      serviceKey: scheduledServiceKey(svc),
+      followupIncluded: svc.followup_included === true,
+      followupSourceServiceId: svc.followup_source_service_id || null,
+    }
     : {};
   if (!record?.id && !rodentOpts.serviceType && !rodentOpts.serviceKey) {
     return { productsCost: 0, breakdown: [] };
