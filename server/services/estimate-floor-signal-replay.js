@@ -359,16 +359,24 @@ function savedLegacySpecialty1126Signal(rawEstData) {
   return { legacySpecialty1126: flag };
 }
 
-function storedRequestsOneTimePest(estData) {
+function storedRequestsPestService(estData, token, inputKey) {
   const data = normalizeStored(estData);
   if (!data || typeof data !== 'object') return false;
   const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
   const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
   if (request && Array.isArray(request.selectedServices)
-    && request.selectedServices.some((key) => String(key || '').toUpperCase() === 'OT_PEST')) return true;
+    && request.selectedServices.some((key) => String(key || '').toUpperCase() === token)) return true;
   return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
     .some((carrier) => carrier && typeof carrier === 'object' && carrier.services && typeof carrier.services === 'object'
-      && !!carrier.services.oneTimePest);
+      && !!carrier.services[inputKey]);
+}
+
+function storedRequestsOneTimePest(estData) {
+  return storedRequestsPestService(estData, 'OT_PEST', 'oneTimePest');
+}
+
+function storedRequestsPestPlan(estData) {
+  return storedRequestsPestService(estData, 'PEST', 'pest');
 }
 
 function oneTimePestRowsOf(src) {
@@ -381,7 +389,9 @@ function oneTimePestRowsOf(src) {
 }
 
 function pestLineStamps(estData, key, services) {
-  const src = require('./estimate-result-container').storedEstimateContainer(estData) || estData;
+  const bundle = estData?.sendSnapshot?.pricingBundle;
+  const src = require('./estimate-result-container').storedEstimateContainer(estData)
+    || (bundle && typeof bundle === 'object' ? bundle : estData);
   if (!src || typeof src !== 'object') return [];
   const includePlan = services.includes('pest_control');
   const includeOneTime = services.includes('one_time_pest');
@@ -392,6 +402,27 @@ function pestLineStamps(estData, key, services) {
     ...(services.includes(src.service) ? [src] : []),
   ];
   return rows.map((row) => row?.[key]).filter((flag) => typeof flag === 'boolean');
+}
+
+function pestServiceLargeHomeBracketsSignal(rawEstData, serviceKey, snapshotKey, hasRequest) {
+  const estData = normalizeStored(rawEstData);
+  const lineFlags = pestLineStamps(estData, 'pestLargeHomeBrackets', [serviceKey]);
+  if (lineFlags.length > 0) return lineFlags.some((flag) => flag === true);
+  if (typeof estData?.sendSnapshot?.[snapshotKey] === 'boolean') return estData.sendSnapshot[snapshotKey];
+  if (hasRequest(estData) || storedPestServices(estData).has(serviceKey)) {
+    return typeof estData?.sendSnapshot?.pestLargeHomeBrackets === 'boolean'
+      ? estData.sendSnapshot.pestLargeHomeBrackets
+      : false;
+  }
+  return null;
+}
+
+function pestPlanLargeHomeBracketsSignal(rawEstData) {
+  return pestServiceLargeHomeBracketsSignal(rawEstData, 'pest_control', 'pestPlanLargeHomeBrackets', storedRequestsPestPlan);
+}
+
+function oneTimePestLargeHomeBracketsSignal(rawEstData) {
+  return pestServiceLargeHomeBracketsSignal(rawEstData, 'one_time_pest', 'oneTimePestLargeHomeBrackets', storedRequestsOneTimePest);
 }
 
 // Tri-state replay pin for GATE_PEST_LARGE_HOME_BRACKETS (owner 2026-12-02):
@@ -742,6 +773,8 @@ const FROZEN_RULE_STAMPS = [
   ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
   ['pestLargeHomeBrackets', (data) => pestLargeHomeBracketsSignal(data)],
+  ['pestPlanLargeHomeBrackets', (data) => pestPlanLargeHomeBracketsSignal(data)],
+  ['oneTimePestLargeHomeBrackets', (data) => oneTimePestLargeHomeBracketsSignal(data)],
   ['oneTimePestMemberPerkUnclamped', (data) => oneTimePestMemberPerkUnclampSignal(data)],
 ];
 
@@ -906,6 +939,10 @@ function savedFloorReplaySignals(estData) {
   if (pest.perVisit != null) signals.pestProgramFloorPerVisit = pest.perVisit;
   const pestLargeBrackets = pestLargeHomeBracketsSignal(estData);
   signals.pestLargeHomeBracketsReplay = typeof pestLargeBrackets === 'boolean' ? pestLargeBrackets : undefined;
+  const pestPlanLargeBrackets = pestPlanLargeHomeBracketsSignal(estData);
+  signals.pestPlanLargeHomeBracketsReplay = typeof pestPlanLargeBrackets === 'boolean' ? pestPlanLargeBrackets : undefined;
+  const oneTimeLargeBrackets = oneTimePestLargeHomeBracketsSignal(estData);
+  signals.oneTimePestLargeHomeBracketsReplay = typeof oneTimeLargeBrackets === 'boolean' ? oneTimeLargeBrackets : undefined;
   const memberPerkUnclamp = oneTimePestMemberPerkUnclampSignal(estData);
   signals.oneTimePestMemberPerkUnclampedReplay = typeof memberPerkUnclamp === 'boolean' ? memberPerkUnclamp : undefined;
   Object.assign(signals, savedYear1PrepayNoPercentSignal(estData));
@@ -946,6 +983,8 @@ module.exports = {
   savedOneTimePestCurrentServices,
   savedYear1PrepayNoPercentSignal,
   pestLargeHomeBracketsSignal,
+  pestPlanLargeHomeBracketsSignal,
+  oneTimePestLargeHomeBracketsSignal,
   oneTimePestMemberPerkUnclampSignal,
   storedRequestsPest,
   storedRequestsOneTimePest,

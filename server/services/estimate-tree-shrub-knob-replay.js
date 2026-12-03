@@ -915,12 +915,13 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
 
   const pestUnchanged = pestLineUnchanged(firstDefinedProp(services, ['pest']), storedInputs, storedEstimateData, normalizePestFrequency);
   const oneTimeUnchanged = oneTimePestLineUnchanged(firstDefinedProp(services, ['oneTimePest', 'one_time_pest']), storedInputs, storedEstimateData);
-  const priorLarge = replay.pestLargeHomeBracketsSignal(storedEstimateData);
-  if (pestUnchanged && typeof priorLarge === 'boolean' && typeof v1Input.pestPlanLargeHomeBracketsReplay !== 'boolean') {
-    v1Input.pestPlanLargeHomeBracketsReplay = priorLarge;
+  const priorPlanLarge = replay.pestPlanLargeHomeBracketsSignal(storedEstimateData);
+  const priorOneTimeLarge = replay.oneTimePestLargeHomeBracketsSignal(storedEstimateData);
+  if (pestUnchanged && typeof priorPlanLarge === 'boolean' && typeof v1Input.pestPlanLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.pestPlanLargeHomeBracketsReplay = priorPlanLarge;
   }
-  if (oneTimeUnchanged && typeof priorLarge === 'boolean' && typeof v1Input.oneTimePestLargeHomeBracketsReplay !== 'boolean') {
-    v1Input.oneTimePestLargeHomeBracketsReplay = priorLarge;
+  if (oneTimeUnchanged && typeof priorOneTimeLarge === 'boolean' && typeof v1Input.oneTimePestLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.oneTimePestLargeHomeBracketsReplay = priorOneTimeLarge;
   }
   const priorPerk = replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData);
   if (oneTimeUnchanged && typeof priorPerk === 'boolean' && typeof v1Input.oneTimePestMemberPerkUnclampedReplay !== 'boolean') {

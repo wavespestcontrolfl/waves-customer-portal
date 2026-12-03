@@ -263,7 +263,11 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
   }
   Object.assign(
     updatedInputs,
-    require('./estimate-floor-signal-replay').pickBooleanRuleStamps(savedRules, ['legacyBedBugSubcontractFloor']),
+    require('./estimate-floor-signal-replay').pickBooleanRuleStamps(savedRules, [
+      'legacyBedBugSubcontractFloor',
+      'pestPlanLargeHomeBracketsReplay',
+      'oneTimePestLargeHomeBracketsReplay',
+    ]),
   );
   // Preserve the original quote's Year-1 prepay decision explicitly (boolean so
   // an unstamped pre-gate quote keeps 5% terms even after gate rollout).

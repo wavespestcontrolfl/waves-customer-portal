@@ -2230,9 +2230,10 @@ function collectPestGateTargetRows(estimateData) {
   return rows;
 }
 
-function stripAndStampPestGateRows(targetRows, { largeBrackets, memberPerkUnclamped }) {
+function stripAndStampPestGateRows(targetRows, { largeBrackets, planLargeBrackets, oneTimeLargeBrackets, memberPerkUnclamped }) {
   for (const { row, svc } of targetRows) {
-    if (typeof largeBrackets === 'boolean') row.pestLargeHomeBrackets = largeBrackets;
+    const svcLarge = svc === 'pest_control' ? (planLargeBrackets ?? largeBrackets) : (oneTimeLargeBrackets ?? largeBrackets);
+    if (typeof svcLarge === 'boolean') row.pestLargeHomeBrackets = svcLarge;
     else delete row.pestLargeHomeBrackets;
     if (svc === 'one_time_pest' && typeof memberPerkUnclamped === 'boolean') {
       row.oneTimePestMemberPerkUnclamped = memberPerkUnclamped;
@@ -2263,9 +2264,11 @@ function pestGateSignature(estimateData) {
   ];
 }
 
-function restorePestGateSnapshotStamps(estimateData, { largeBrackets, memberPerkUnclamped }) {
+function restorePestGateSnapshotStamps(estimateData, { largeBrackets, planLargeBrackets, oneTimeLargeBrackets, memberPerkUnclamped }) {
   if (!isPlainRecord(estimateData.sendSnapshot)) return;
   if (typeof largeBrackets === 'boolean') estimateData.sendSnapshot.pestLargeHomeBrackets = largeBrackets;
+  if (typeof planLargeBrackets === 'boolean') estimateData.sendSnapshot.pestPlanLargeHomeBrackets = planLargeBrackets;
+  if (typeof oneTimeLargeBrackets === 'boolean') estimateData.sendSnapshot.oneTimePestLargeHomeBrackets = oneTimeLargeBrackets;
   if (typeof memberPerkUnclamped === 'boolean') estimateData.sendSnapshot.oneTimePestMemberPerkUnclamped = memberPerkUnclamped;
 }
 
@@ -2276,13 +2279,19 @@ function guardPestGatesOnClientFallbackSave(estimateData, { storedEstimateData =
   const root = estimateResultRoot(estimateData);
   if (isPlainRecord(estimateData.sendSnapshot)) {
     delete estimateData.sendSnapshot.pestLargeHomeBrackets;
+    delete estimateData.sendSnapshot.pestPlanLargeHomeBrackets;
+    delete estimateData.sendSnapshot.oneTimePestLargeHomeBrackets;
     delete estimateData.sendSnapshot.oneTimePestMemberPerkUnclamped;
   }
   if (storedEstimateData && isDeepStrictEqual(pestGateSignature(estimateData), pestGateSignature(storedEstimateData))) {
-    const priorLarge = replay.pestLargeHomeBracketsSignal(storedEstimateData);
-    const priorPerk = replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData);
-    stripAndStampPestGateRows(targetRows, { largeBrackets: priorLarge, memberPerkUnclamped: priorPerk });
-    restorePestGateSnapshotStamps(estimateData, { largeBrackets: priorLarge, memberPerkUnclamped: priorPerk });
+    const restored = {
+      largeBrackets: replay.pestLargeHomeBracketsSignal(storedEstimateData),
+      planLargeBrackets: replay.pestPlanLargeHomeBracketsSignal(storedEstimateData),
+      oneTimeLargeBrackets: replay.oneTimePestLargeHomeBracketsSignal(storedEstimateData),
+      memberPerkUnclamped: replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData),
+    };
+    stripAndStampPestGateRows(targetRows, restored);
+    restorePestGateSnapshotStamps(estimateData, restored);
     return;
   }
   const hasPestRows = targetRows.length > 0 || (Array.isArray(root?.results?.pestTiers) && root.results.pestTiers.length > 0);

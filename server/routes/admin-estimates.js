@@ -967,6 +967,8 @@ function preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, fin
   const replay = require('../services/estimate-floor-signal-replay');
   const stamps = {
     pestLargeHomeBrackets: replay.pestLargeHomeBracketsSignal(estimateData),
+    pestPlanLargeHomeBrackets: replay.pestPlanLargeHomeBracketsSignal(estimateData),
+    oneTimePestLargeHomeBrackets: replay.oneTimePestLargeHomeBracketsSignal(estimateData),
     oneTimePestMemberPerkUnclamped: replay.oneTimePestMemberPerkUnclampSignal(estimateData),
   };
   for (const [key, value] of Object.entries(stamps)) {

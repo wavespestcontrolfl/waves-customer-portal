@@ -433,6 +433,45 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     expect(findLine(mixedFreqChanged.engineResult, 'pest_control').perApp).toBe(102.96);
     expect(findLine(mixedFreqChanged.engineResult, 'one_time_pest').price).toBe(222);
 
+    // Replaying that mixed-stamp saved result (plan=true, one-time=false) MUST preserve BOTH stamps
+    // independently — monthly stays $102.96 and one-time stays $222 (never bumped to $232).
+    const mixedReplaySignals = savedFloorReplaySignals(mixedFreqChanged);
+    expect(mixedReplaySignals.pestPlanLargeHomeBracketsReplay).toBe(true);
+    expect(mixedReplaySignals.oneTimePestLargeHomeBracketsReplay).toBe(false);
+    const mixedReplayed = generateEstimate({
+      ...baseInput(4000, { pest: { frequency: 'monthly' }, oneTimePest: {} }, { recurringCustomer: true }),
+      ...mixedReplaySignals,
+    });
+    expect(findLine(mixedReplayed, 'pest_control').perApp).toBe(102.96);
+    expect(findLine(mixedReplayed, 'one_time_pest').price).toBe(222);
+
+    // And a subsequent unchanged staff revision on that mixed saved quote also keeps $102.96 + $222
+    const mixedSubsequentRev = {
+      engineInputs: baseInput(4000, { pest: { frequency: 'monthly' }, oneTimePest: {} }, { recurringCustomer: true }),
+      result: {},
+    };
+    await resolveServerAuthoritativePricing({
+      estimateData: mixedSubsequentRev,
+      clientPreview: { annualTotal: 1235.52, oneTimeTotal: 222 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      recurringCustomer: true,
+      storedEstimateData: mixedFreqChanged,
+      storedEstimateRow,
+    });
+    expect(findLine(mixedSubsequentRev.engineResult, 'pest_control').perApp).toBe(102.96);
+    expect(findLine(mixedSubsequentRev.engineResult, 'one_time_pest').price).toBe(222);
+
+    // Freezing snapshot stamps on a mixed-stamp quote preserves per-service stamps even after dropping pricingBundle
+    const mixedSnap = {
+      sendSnapshot: { pricingBundle: mixedFreqChanged.result },
+    };
+    freezeSnapshotRuleStamps(mixedSnap);
+    delete mixedSnap.sendSnapshot.pricingBundle;
+    const mixedSnapSignals = savedFloorReplaySignals(mixedSnap);
+    expect(mixedSnapSignals.pestPlanLargeHomeBracketsReplay).toBe(true);
+    expect(mixedSnapSignals.oneTimePestLargeHomeBracketsReplay).toBe(false);
+
     // 2. CLIENT_FALLBACK refuses unverified browser-priced pest rows while gates are ON (stale $122 / 4,000 sf)
     const noInputsFallback = async () => ({ recomputed: false, reason: 'NO_INPUTS' });
     const staleBrowserPayload = {
