@@ -563,8 +563,9 @@ function termiticideReplayOverrides(estData = {}) {
     ...(typeof preSlabLargeRules === 'boolean' ? { preSlabLargeRulesReplay: preSlabLargeRules } : {}),
     ...(trenching ? { trenchingTermiticidePricingKnobs: trenching } : {}),
     ...(boraCare ? { boraCarePricingKnobs: boraCare } : {}),
-    ...(foam ? { foamPricingKnobs: foam } : {}),
-    ...(foamRecurring ? { foamRecurringPricingKnobs: foamRecurring } : {}),
+    // Always explicit (even undefined) so unstamped rows clear any browser-supplied copy.
+    foamPricingKnobs: foam || undefined,
+    foamRecurringPricingKnobs: foamRecurring || undefined,
   };
 }
 
@@ -819,21 +820,21 @@ function applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, store
 }
 
 function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) {
-  if (services.foam && !v1Input.foamPricingKnobs) {
-    const fmKnobs = foamKnobSignalForReplay(storedEstimateData);
-    if (fmKnobs) v1Input.foamPricingKnobs = fmKnobs;
-  }
+  const fmKnobs = services.foam ? foamKnobSignalForReplay(storedEstimateData) : null;
+  v1Input.foamPricingKnobs = fmKnobs || undefined;
   const foamRecInput = firstDefinedProp(services, ['foamRecurring', 'foam_recurring']);
-  if (foamRecInput && !v1Input.foamRecurringPricingKnobs) {
-    const frKnobs = foamRecurringKnobSignalForReplay(storedEstimateData);
-    if (frKnobs) v1Input.foamRecurringPricingKnobs = frKnobs;
-  }
+  const frKnobs = foamRecInput ? foamRecurringKnobSignalForReplay(storedEstimateData) : null;
+  v1Input.foamRecurringPricingKnobs = frKnobs || undefined;
 }
 
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, and termite trenching lines from the
 // trusted stored estimate on both revision preview and save.
 function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedEstimateRow = null) {
+  if (v1Input && typeof v1Input === 'object') {
+    v1Input.foamPricingKnobs = undefined;
+    v1Input.foamRecurringPricingKnobs = undefined;
+  }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
   const services = v1Input.services || {};

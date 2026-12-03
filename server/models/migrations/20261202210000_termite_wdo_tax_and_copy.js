@@ -130,6 +130,37 @@ exports.up = async function up(knex) {
   await updateTrenchingWarningsCopy(knex);
 };
 
+async function restoreTrenchingWarningsCopy(knex) {
+  if (!(await knex.schema.hasTable('pricing_config'))) return;
+  const audit = await knex('pricing_config_audit')
+    .where({ config_key: 'onetime_trenching', changed_by: MIGRATION_TAG, reason: UP_REASON_TRENCH })
+    .orderBy('id', 'desc')
+    .first();
+  const prev = parseJson(audit?.old_value);
+  const migrated = parseJson(audit?.new_value);
+  if (!prev?.products || !migrated?.products) return;
+  const row = await knex('pricing_config').where({ config_key: 'onetime_trenching' }).first();
+  const current = parseJson(row?.data);
+  if (!current?.products) return;
+  const nextData = JSON.parse(JSON.stringify(current));
+  let anyRestored = false;
+  for (const prodKey of ['bifen_it', 'talstar_p']) {
+    const curW = current.products[prodKey]?.warnings;
+    const migW = migrated.products[prodKey]?.warnings;
+    const oldW = prev.products[prodKey]?.warnings;
+    if (!Array.isArray(curW) || !Array.isArray(migW) || !Array.isArray(oldW)) continue;
+    if (curW.length === migW.length && curW.every((w, idx) => w === migW[idx])) {
+      nextData.products[prodKey].warnings = [...oldW];
+      anyRestored = true;
+    }
+  }
+  if (!anyRestored) return;
+  await knex('pricing_config').where({ config_key: 'onetime_trenching' }).update({
+    data: JSON.stringify(nextData),
+    updated_at: knex.fn.now(),
+  });
+}
+
 exports.down = async function down(knex) {
   if (await knex.schema.hasTable('service_discount_rules')) {
     await knex('service_discount_rules')
@@ -155,8 +186,5 @@ exports.down = async function down(knex) {
     if (prev) await knex('services').where({ service_key: 'wdo_inspection' }).update({ tax_service_key: prev.tax_service_key ?? null, updated_at: knex.fn.now() });
   }
 
-  if (await knex.schema.hasTable('pricing_config')) {
-    const prev = await latestAuditPrev(knex, 'onetime_trenching', UP_REASON_TRENCH);
-    if (prev) await knex('pricing_config').where({ config_key: 'onetime_trenching' }).update({ data: JSON.stringify(prev), updated_at: knex.fn.now() });
-  }
+  await restoreTrenchingWarningsCopy(knex);
 };

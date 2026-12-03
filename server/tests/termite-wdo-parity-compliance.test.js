@@ -13,7 +13,9 @@ const {
   foamKnobSignalForReplay,
   foamRecurringKnobSignalForReplay,
   termiticideReplayOverrides,
+  applyUnchangedRevisionPricingKnobs,
 } = require('../services/estimate-tree-shrub-knob-replay');
+const { CLIENT_IDENTITY_FIELDS } = require('../services/estimate-client-identity-fields');
 const TaxCalculator = require('../services/tax-calculator');
 const { deriveProposalDraft } = require('../services/estimate-proposal-generate');
 const { MANATEE_ZIPS } = require('../config/county-zips');
@@ -304,5 +306,127 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     expect(store.services[0].tax_service_key).toBeNull();
     expect(store.service_discount_rules.filter((r) => r.service_key.startsWith('termite_bond_'))).toHaveLength(0);
     expect(JSON.parse(store.pricing_config[0].data).products.bifen_it.warnings[0]).toContain('repair-and-retreat');
+  });
+
+  test('migration down() preserves post-migration trenching price edits and manual warning edits', async () => {
+    const store = {
+      service_taxability: [],
+      services: [],
+      service_discount_rules: [],
+      pricing_config: [
+        {
+          config_key: 'onetime_trenching',
+          data: {
+            dirt_rate: 10,
+            products: {
+              bifen_it: { warnings: ['Do not attach long repair-and-retreat warranty without admin approval.'] },
+              talstar_p: { warnings: ['Do not attach long repair-and-retreat warranty without admin approval.'] },
+            },
+          },
+        },
+      ],
+      pricing_config_audit: [],
+    };
+    const makeKnex = () => {
+      const fn = (table) => {
+        let whereObj = {};
+        const builder = {
+          where(arg) { if (arg && typeof arg === 'object') Object.assign(whereObj, arg); return builder; },
+          whereIn() { return builder; },
+          orderBy() { return builder; },
+          async first() {
+            const rows = (store[table] || []).filter((r) => Object.entries(whereObj).every(([k, v]) => r[k] === v));
+            return rows[0] ? { ...rows[0] } : undefined;
+          },
+          async update(patch) {
+            for (const r of (store[table] || []).filter((row) => Object.entries(whereObj).every(([k, v]) => row[k] === v))) {
+              Object.assign(r, patch);
+            }
+            return 1;
+          },
+          insert(payload) {
+            const item = Array.isArray(payload) ? payload[0] : payload;
+            const exec = () => store[table].push({ id: store[table].length + 1, ...item });
+            return {
+              onConflict() { return { ignore: async () => exec() }; },
+              then(res, rej) { exec(); return Promise.resolve([1]).then(res, rej); },
+            };
+          },
+          async del() {},
+        };
+        return builder;
+      };
+      fn.schema = { hasTable: async (t) => Object.prototype.hasOwnProperty.call(store, t), hasColumn: async () => true };
+      fn.fn = { now: () => '2026-12-02T00:00:00Z' };
+      return fn;
+    };
+
+    const knex = makeKnex();
+    await migration.up(knex);
+    const liveData = JSON.parse(store.pricing_config[0].data);
+    liveData.dirt_rate = 12;
+    liveData.products.talstar_p.warnings[0] = 'Custom staff warning edit';
+    store.pricing_config[0].data = JSON.stringify(liveData);
+
+    await migration.down(knex);
+    const rolledBack = JSON.parse(store.pricing_config[0].data);
+    expect(rolledBack.dirt_rate).toBe(12);
+    expect(rolledBack.products.bifen_it.warnings[0]).toContain('repair-and-retreat');
+    expect(rolledBack.products.talstar_p.warnings[0]).toBe('Custom staff warning edit');
+  });
+
+  test('replay & revision scrub untrusted foamPricingKnobs and foamRecurringPricingKnobs', () => {
+    expect(CLIENT_IDENTITY_FIELDS).toContain('foamPricingKnobs');
+    expect(CLIENT_IDENTITY_FIELDS).toContain('foamRecurringPricingKnobs');
+
+    const emptyOverrides = termiticideReplayOverrides({});
+    expect(Object.prototype.hasOwnProperty.call(emptyOverrides, 'foamPricingKnobs')).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(emptyOverrides, 'foamRecurringPricingKnobs')).toBe(true);
+    expect(emptyOverrides.foamPricingKnobs).toBeUndefined();
+    expect(emptyOverrides.foamRecurringPricingKnobs).toBeUndefined();
+
+    const spoofedRev = {
+      foamPricingKnobs: { canCost: 1, bitsCost: 0, marginDivisor: 0.9, laborRate: 1 },
+      foamRecurringPricingKnobs: { canCost: 1, bitsCost: 0, marginDivisor: 0.9, laborRate: 1 },
+      services: { foam: { points: 5 }, foamRecurring: { points: 5, cadence: 'quarterly' } },
+    };
+    applyUnchangedRevisionPricingKnobs(spoofedRev, { oneTime: { items: [] }, recurring: { services: [] } }, { pricing_authority: 'SERVER' });
+    expect(spoofedRev.foamPricingKnobs).toBeUndefined();
+    expect(spoofedRev.foamRecurringPricingKnobs).toBeUndefined();
+
+    const untrustedDraftRev = {
+      foamPricingKnobs: { canCost: 1, bitsCost: 0, marginDivisor: 0.9, laborRate: 1 },
+      foamRecurringPricingKnobs: { canCost: 1, bitsCost: 0, marginDivisor: 0.9, laborRate: 1 },
+      services: { foam: { points: 5 } },
+    };
+    applyUnchangedRevisionPricingKnobs(untrustedDraftRev, { oneTime: { items: [] } }, { status: 'draft', pricing_authority: 'CLIENT_FALLBACK' });
+    expect(untrustedDraftRev.foamPricingKnobs).toBeUndefined();
+    expect(untrustedDraftRev.foamRecurringPricingKnobs).toBeUndefined();
+  });
+
+  test('explicit blank or null foam point counts route to manual review instead of 5-point default', () => {
+    const omittedOneTime = generateEstimate({ homeSqFt: 2000, services: { foam: {} } });
+    const omittedLine = omittedOneTime.lineItems.find((i) => i.service === 'foam_drill');
+    expect(omittedLine.points).toBe(5);
+    expect(omittedLine.quoteRequired).toBeFalsy();
+
+    for (const blankVal of ['', '   ', null]) {
+      const ot = generateEstimate({ homeSqFt: 2000, services: { foam: { points: blankVal } } });
+      const line = ot.lineItems.find((i) => i.service === 'foam_drill');
+      expect(line.quoteRequired).toBe(true);
+      expect(line.requiresManualReview).toBe(true);
+      expect(line.manualReviewReasons).toContain('foam_points_out_of_range');
+
+      const rec = generateEstimate({ homeSqFt: 2000, services: { foamRecurring: { points: blankVal, cadence: 'quarterly' } } });
+      const recLine = rec.lineItems.find((i) => i.service === 'foam_recurring');
+      expect(recLine.quoteRequired).toBe(true);
+      expect(recLine.requiresManualReview).toBe(true);
+      expect(recLine.manualReviewReasons).toContain('foam_points_out_of_range');
+    }
+
+    const omittedRec = generateEstimate({ homeSqFt: 2000, services: { foamRecurring: { cadence: 'quarterly' } } });
+    const omittedRecLine = omittedRec.lineItems.find((i) => i.service === 'foam_recurring');
+    expect(omittedRecLine.points).toBe(5);
+    expect(omittedRecLine.quoteRequired).toBeFalsy();
   });
 });

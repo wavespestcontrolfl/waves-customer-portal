@@ -16,6 +16,7 @@ import {
   applyServerRodentBaitBracketsPricingConfig,
   applyServerRodentSetupFeePricingConfig,
   applyServerPalmPricingConfig,
+  applyServerBoraCarePricingConfig,
   applyServerTermiteAnnualPlanPricingConfig,
   oneTimePestNewRuleChoice,
   applyServerRodentWaveguardPricingConfig,
@@ -4361,6 +4362,7 @@ export default function EstimateToolViewV2({
       if (!active) return;
       // The palm minimum is independent of the rodent rows: a failed load keeps the $75 default.
       fetchRow("palm_pricing").then((palmRow) => applyConfigRowIfActive(active, palmRow, applyServerPalmPricingConfig));
+      fetchRow("onetime_boracare").then((bcRow) => applyConfigRowIfActive(active, bcRow, applyServerBoraCarePricingConfig));
       fetchRow("termite_annual_plan").then((annualRow) => applyConfigRowIfActive(active, annualRow, applyServerTermiteAnnualPlanPricingConfig));
       setExclusionWholeHomeAvailable(waveguardRow.wholeHome === true);
       setRoofReadAvailable(waveguardRow.roofRead === true);

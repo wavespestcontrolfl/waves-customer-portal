@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { createRequire } from "module";
-import { calculateEstimate } from "./estimateEngine";
+import { applyServerBoraCarePricingConfig, calculateEstimate } from "./estimateEngine";
 
 const require = createRequire(import.meta.url);
 const { priceBoraCare } = require("../../../server/services/pricing-engine/service-pricing");
+
+afterEach(() => {
+  applyServerBoraCarePricingConfig(null);
+});
 
 function boraCareInput(overrides = {}) {
   return {
@@ -90,5 +94,39 @@ describe("client estimate engine Bora-Care Attic V2 parity", () => {
     );
     expect(wallItem.gal).toBe(wallServer.gallons);
     expect(wallItem.price).toBe(wallServer.price);
+  });
+
+  it("matches server V2 with non-default pricing_config.onetime_boracare overrides", () => {
+    applyServerBoraCarePricingConfig({
+      bc_gal: 105,
+      wood_multiplier_tall: 5.5,
+      refill_hrs_per_tank: 0.5,
+    });
+    const est = calculateEstimate(boraCareInput({
+      boraCareAtticV2: true,
+      boracareSqft: 2200,
+      boracareTreatmentType: "curative",
+      boracareAtticHeight: "tall",
+      boracareAtticDifficulty: "standard",
+    }));
+    const clientItem = est.oneTime.items.find((i) => /Bora-Care/i.test(i.name));
+    const serverItem = priceBoraCare(
+      { atticSqFt: 2200 },
+      {
+        atticV2: true,
+        treatmentType: "curative",
+        atticHeight: "tall",
+        atticDifficulty: "standard",
+        knobs: {
+          atticV2: true,
+          galCost: 105,
+          woodMultiplierTall: 5.5,
+          refillHrsPerTank: 0.5,
+        },
+      },
+    );
+    expect(clientItem.woodSurfaceSqFt).toBe(serverItem.woodSurfaceSqFt);
+    expect(clientItem.gal).toBe(serverItem.gallons);
+    expect(clientItem.price).toBe(serverItem.price);
   });
 });

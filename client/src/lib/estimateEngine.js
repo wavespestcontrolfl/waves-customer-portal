@@ -918,6 +918,75 @@ export function applyServerTermiteAnnualPlanPricingConfig(config) {
   return { ...TERMITE_ANNUAL_PLAN };
 }
 
+// Bora-Care V1 & Attic V2 knobs — DB-tunable via pricing_config.onetime_boracare
+// (mirrored in db-bridge.js). Keeps browser fallback previews aligned with server pricing.
+const BORACARE_PRICING_DEFAULTS = Object.freeze({
+  galCost: 91.98,
+  coverage: 275,
+  equipCost: 17.50,
+  marginDivisor: 0.45,
+  minJobPrice: 150,
+  surfaceLaborSqFtPerHour: 640,
+  finishedSqFtPerGal: 400,
+  woodMultiplierStandard: 3.5,
+  woodMultiplierTall: 4.5,
+  solutionPartsCurative: 2,
+  solutionPartsPreventative: 6,
+  difficultyLaborMultiplier: 1.4,
+  tankSizeGal: 4,
+  baseTankCount: 3,
+  refillHrsPerTank: 0.25,
+  maxLaborHrsStandard: 8,
+  maxLaborHrsMultiDay: 12,
+});
+let BORACARE_PRICING = { ...BORACARE_PRICING_DEFAULTS };
+
+const unitDivisorNumber = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0 && Number(v) < 1 ? Number(v) : null);
+const strictPos = (v) => (v != null && v !== '' ? positiveNumber(v) : null);
+const strictNonNeg = (v) => (v != null && v !== '' ? nonNegativeNumber(v) : null);
+
+const BORACARE_TOP_KNOBS = [
+  ['galCost', ['bc_gal', 'galCost', 'gal_cost'], strictPos],
+  ['coverage', ['bc_cov', 'coverage', 'coverage_sqft'], strictPos],
+  ['equipCost', ['bc_equip', 'equipCost', 'equip_cost'], strictNonNeg],
+  ['marginDivisor', ['marginDivisor', 'margin_divisor'], unitDivisorNumber],
+  ['minJobPrice', ['min_job_price', 'minJobPrice'], strictNonNeg],
+  ['surfaceLaborSqFtPerHour', ['surface_labor_sqft_per_hr', 'surfaceLaborSqFtPerHour'], strictPos],
+];
+const BORACARE_V2_KNOBS = [
+  ['finishedSqFtPerGal', ['finished_sqft_per_gal', 'finishedSqFtPerGal'], strictPos],
+  ['woodMultiplierStandard', ['wood_multiplier_standard', 'woodMultiplierStandard'], strictPos],
+  ['woodMultiplierTall', ['wood_multiplier_tall', 'woodMultiplierTall'], strictPos],
+  ['solutionPartsCurative', ['solution_parts_curative', 'solutionPartsCurative'], strictPos],
+  ['solutionPartsPreventative', ['solution_parts_preventative', 'solutionPartsPreventative'], strictPos],
+  ['difficultyLaborMultiplier', ['difficulty_labor_multiplier', 'difficultyLaborMultiplier'], strictPos],
+  ['tankSizeGal', ['tank_size_gal', 'tankSizeGal'], strictPos],
+  ['baseTankCount', ['base_tank_count', 'baseTankCount'], strictNonNeg],
+  ['refillHrsPerTank', ['refill_hrs_per_tank', 'refillHrsPerTank'], strictNonNeg],
+  ['maxLaborHrsStandard', ['max_labor_hrs_standard', 'maxLaborHrsStandard'], strictPos],
+  ['maxLaborHrsMultiDay', ['max_labor_hrs_multiday', 'maxLaborHrsMultiDay'], strictPos],
+];
+
+export function applyServerBoraCarePricingConfig(config) {
+  const bc = config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+  const next = { ...BORACARE_PRICING_DEFAULTS };
+  if (bc) {
+    for (const [key, aliases, parse] of BORACARE_TOP_KNOBS) {
+      const parsed = firstParsed(parse, bc, aliases);
+      if (parsed != null) next[key] = parsed;
+    }
+    const v2Src = (bc.attic_v2 && typeof bc.attic_v2 === 'object' ? bc.attic_v2 : null)
+      || (bc.atticV2 && typeof bc.atticV2 === 'object' ? bc.atticV2 : null)
+      || bc;
+    for (const [key, aliases, parse] of BORACARE_V2_KNOBS) {
+      const parsed = firstParsed(parse, v2Src, aliases) ?? firstParsed(parse, bc, aliases);
+      if (parsed != null) next[key] = parsed;
+    }
+  }
+  BORACARE_PRICING = next;
+  return { ...BORACARE_PRICING };
+}
+
 // Mirrors server termiteMonitoringMonthlyForStations exactly.
 function termiteMonitoringMonthly(stations) {
   const m = TERMITE_MONITORING;
@@ -2215,18 +2284,21 @@ function normalizeBoraCareV2Mode(token, allowed, fallback) {
 }
 
 function computeBoraCareV2GalAndHours({ bcEffectiveAtticSqft, bcDirectWoodSqft, bcSurfaceSqft, bcTotalSqft, bcSurfaceOnly, isMultiDay, opts }) {
+  const b = BORACARE_PRICING;
   const treatmentType = normalizeBoraCareV2Mode(opts.boracareTreatmentType, ['preventative', 'preventive', 'pretreat', 'pre_treat', 'pre-treat', 'prevention'], 'curative');
   const atticHeight = normalizeBoraCareV2Mode(opts.boracareAtticHeight, ['tall', 'high', 'steep', 'over_6', '>6'], 'standard');
   const atticDifficulty = normalizeBoraCareV2Mode(opts.boracareAtticDifficulty, ['difficult', 'tight', 'hard', 'restricted', 'obstructed'], 'standard');
-  const woodMultiplier = bcDirectWoodSqft > 0 ? 1 : (atticHeight === 'tall' ? 4.5 : 3.5);
-  const solutionParts = treatmentType === 'preventative' ? 6 : 2;
+  const woodMultiplier = bcDirectWoodSqft > 0 ? 1 : (atticHeight === 'tall' ? b.woodMultiplierTall : b.woodMultiplierStandard);
+  const solutionParts = treatmentType === 'preventative' ? b.solutionPartsPreventative : b.solutionPartsCurative;
   const rawWoodSurfaceSqFt = (bcEffectiveAtticSqft > 0 ? bcEffectiveAtticSqft * woodMultiplier : 0) + bcSurfaceSqft;
-  const rawFinishedGallons = rawWoodSurfaceSqFt / 400;
+  const rawFinishedGallons = rawWoodSurfaceSqFt / b.finishedSqFtPerGal;
   const gal = Math.max(bcSurfaceOnly ? 1 : 3, Math.ceil(rawFinishedGallons / solutionParts));
   const baseAtticHrs = isMultiDay ? Math.max(6, 1.5 + bcTotalSqft / 800) : Math.max(2, 1.5 + bcTotalSqft / 1000);
-  const extraTankRefills = Math.max(0, Math.ceil(rawFinishedGallons / 4) - 3);
-  const v2AtticHrs = (baseAtticHrs + extraTankRefills * 0.25) * (atticDifficulty === 'difficult' ? 1.4 : 1);
-  const lhr = bcSurfaceOnly ? Math.min(6, bcTotalSqft / 640) : Math.min(isMultiDay ? 12 : 8, v2AtticHrs);
+  const extraTankRefills = Math.max(0, Math.ceil(rawFinishedGallons / b.tankSizeGal) - b.baseTankCount);
+  const v2AtticHrs = (baseAtticHrs + extraTankRefills * b.refillHrsPerTank) * (atticDifficulty === 'difficult' ? b.difficultyLaborMultiplier : 1);
+  const lhr = bcSurfaceOnly
+    ? Math.min(6, bcTotalSqft / b.surfaceLaborSqFtPerHour)
+    : Math.min(isMultiDay ? b.maxLaborHrsMultiDay : b.maxLaborHrsStandard, v2AtticHrs);
   return {
     gal,
     lhr,
@@ -2252,13 +2324,15 @@ function resolveBoraCareClientArea(opts) {
 }
 
 function computeBoraCareV1GalAndHours({ bcTotalSqft, bcSurfaceOnly, isMultiDay }) {
+  const b = BORACARE_PRICING;
   const lhr = isMultiDay
     ? Math.min(10, Math.max(6, 1.5 + bcTotalSqft / 800))
-    : (bcSurfaceOnly ? Math.min(6, bcTotalSqft / 640) : Math.min(6, Math.max(2, 1.5 + bcTotalSqft / 1000)));
-  return { gal: Math.max(bcSurfaceOnly ? 1 : 3, Math.ceil(bcTotalSqft / 275)), lhr, v2Meta: null };
+    : (bcSurfaceOnly ? Math.min(6, bcTotalSqft / b.surfaceLaborSqFtPerHour) : Math.min(6, Math.max(2, 1.5 + bcTotalSqft / 1000)));
+  return { gal: Math.max(bcSurfaceOnly ? 1 : 3, Math.ceil(bcTotalSqft / b.coverage)), lhr, v2Meta: null };
 }
 
 function buildBoraCareClientItem(opts) {
+  const b = BORACARE_PRICING;
   const area = resolveBoraCareClientArea(opts);
   if (!(area.bcTotalSqft > 0)) {
     return { name: 'Bora-Care Wood Treatment Service', price: null, detail: 'Attic/raw wood sqft or surface linear ft required', quoteRequired: true };
@@ -2268,9 +2342,9 @@ function buildBoraCareClientItem(opts) {
   const metrics = opts.boraCareAtticV2Flag === true
     ? computeBoraCareV2GalAndHours({ ...area, bcSurfaceOnly, isMultiDay, opts })
     : computeBoraCareV1GalAndHours({ bcTotalSqft: area.bcTotalSqft, bcSurfaceOnly, isMultiDay });
-  const materialCost = Math.round(metrics.gal * 91.98 * 100) / 100;
-  const rawPrice = Math.round((materialCost + metrics.lhr * opts.LABOR + 17.50) / 0.45);
-  const fp = opts.otP(bcSurfaceOnly ? Math.max(150, rawPrice) : rawPrice);
+  const materialCost = Math.round(metrics.gal * b.galCost * 100) / 100;
+  const rawPrice = Math.round((materialCost + metrics.lhr * opts.LABOR + b.equipCost) / b.marginDivisor);
+  const fp = opts.otP(bcSurfaceOnly ? Math.max(b.minJobPrice, rawPrice) : rawPrice);
   const surfaceNote = area.bcSurfaceSqft > 0 ? ' (incl. ' + area.bcSurfaceSqft.toLocaleString() + ' sf surface)' : '';
   const detail = '~' + area.bcTotalSqft.toLocaleString() + ' sf' + surfaceNote + ' | ' + metrics.gal + ' gal | ' + metrics.lhr.toFixed(1) + ' hrs' + (isMultiDay ? ' (multi-day)' : '');
   return { name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated: opts.atticIsEstimated, bcSqft: area.bcTotalSqft, gal: metrics.gal, lhr: metrics.lhr, isMultiDay, ...(metrics.v2Meta || {}) };
