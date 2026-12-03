@@ -341,6 +341,25 @@ describe('the customer record', () => {
     expect(record.entries.filter((e) => e.channel === 'note').map((e) => e.text)).toContain('Afternoons only');
   });
 
+  test('auto-generated 2nd-treatment package follow-up notes are labeled system; staff-edited follow-up notes stay staff (owner 2026-12-03)', async () => {
+    const sysNote = 'Treatment 2 of 2 — included in the package price; booked 14 days after the initial visit.';
+    const staffNote = `${sysNote} Customer asked for Friday morning.`;
+    const connSys = fakeConn({ ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Flea Control Service', notes: sysNote, internal_notes: null }] });
+    const recSys = await buildCustomerRecord(connSys, { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recSys.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'system', text: sysNote }),
+    ]);
+
+    const connStaff = fakeConn({ ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Cockroach Treatment Service', notes: staffNote, internal_notes: null }] });
+    const recStaff = await buildCustomerRecord(connStaff, { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recStaff.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'staff', text: staffNote }),
+    ]);
+    expect(SYSTEM_PROMPT).toContain('2nd treatments in a package may move normally');
+  });
+
   test('what the customer told the portal assistant is in the record', async () => {
     const conn = fakeConn({ ...TABLES, agent_messages: [
       { role: 'user', content: 'Never schedule me on Tuesdays.', created_at: '2026-09-01T15:00:00.000Z' },

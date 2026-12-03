@@ -1106,6 +1106,16 @@ async function readPropertyNotes(conn, { customerId, asOf }, unread) {
   return PROPERTY_NOTE_FIELDS.map((field) => entry('property_note', 'customer', null, clean(row[field]) ? `${field.replace(/_/g, ' ')}: ${row[field]}` : ''));
 }
 
+// System-generated package follow-up note written by package-followup-booking.js
+// (owner 2026-12-03: 2nd treatments for flea, cockroach, etc. may be moved by
+// auto-dispatch). Only the exact standalone template counts as system text; any
+// staff-appended timing instruction stays `from: 'staff'`.
+const SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE = /^Treatment 2 of 2\s*[—–-]\s*included in the package price;\s*booked \d+ days? after the initial visit\.?$/i;
+
+function isSystemPackageFollowupNote(text) {
+  return SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE.test(clean(text));
+}
+
 // The customer's file notes and the notes on the visit and its series. A
 // visit that is not given, or is gone (a replay of a move whose visit was
 // deleted since), has notes nobody can read: the record says so (r3).
@@ -1138,7 +1148,7 @@ async function readUndatedNotes(conn, args, unread) {
     .select('notes', 'internal_notes');
   const texts = new Set();
   for (const row of series) for (const text of [row.notes, row.internal_notes]) if (clean(text)) texts.add(clean(text));
-  return out.concat([...texts].map((text) => entry('visit_note', 'staff', null, text)));
+  return out.concat([...texts].map((text) => entry('visit_note', isSystemPackageFollowupNote(text) ? 'system' : 'staff', null, text)));
 }
 
 const SOURCES = [
