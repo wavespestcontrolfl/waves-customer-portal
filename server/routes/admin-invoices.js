@@ -22,6 +22,7 @@ const { getInvoiceEmailRecipients, getPrimaryContact } = require('../services/cu
 const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
+const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 // 2026-08-25 role lockdown: the invoice workspace is owner-only, with two
@@ -598,20 +599,18 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /customers/search — quick customer search for invoice creation
+// GET /customers/search — quick customer search for invoice creation (admin-only via router guard)
 router.get('/customers/search', async (req, res, next) => {
   try {
-    const { q } = req.query;
+    const q = normalizedSearch(req.query.q);
     if (!q) return res.json({ customers: [] });
-    const customers = await db('customers')
-      .where(function () {
-        this.whereRaw("LOWER(TRIM(first_name || ' ' || COALESCE(last_name, ''))) LIKE ?", [`%${q.toLowerCase()}%`])
-          .orWhere('phone', 'like', `%${q}%`)
-          .orWhere('email', 'like', `%${q.toLowerCase()}%`);
-      })
+    let query = db('customers')
       .where({ active: true })
       // Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
-      .whereNull('deleted_at')
+      .whereNull('deleted_at');
+    query = applyCustomerSearchFilter(query, q, { homes: true, secondaryContacts: true });
+    query = applyCustomerNameOrder(query, q, 'asc', { secondaryContacts: true });
+    const customers = await query
       .select('id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'address_line1', 'city', 'property_type')
       .limit(10);
     res.json({ customers });
