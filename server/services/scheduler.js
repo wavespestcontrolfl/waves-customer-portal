@@ -2369,6 +2369,18 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // DAILY 8:15 AM ET — Internal termite/WDO quote rescue alerts ($0 spend, zero customer comms).
+  cron.schedule('15 8 * * *', async () => {
+    try {
+      await runExclusive('termite-quote-rescue-alerts', async () => {
+        const res = await require('./termite-quote-rescue-alerts').runTermiteQuoteRescueSweep();
+        logger.info(`[termite-quote-rescue] drafts=${res.staleDrafts} hot=${res.unfollowedHot} raised=${res.raised}`);
+      });
+    } catch (err) {
+      logger.error(`[termite-quote-rescue] tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // HOURLY 7:30 AM-7:30 PM — route check, shadow (owner 2026-11-19, "do whatever you reccomend"). Recalculates the
   // next staffed days from the live schedule and records the room in each route, in route_check_runs. It changes no
   // visit, budget or message. Every hour, so a booking or a cancellation made during the day shows at the next hour.

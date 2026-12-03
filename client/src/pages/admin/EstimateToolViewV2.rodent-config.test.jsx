@@ -22,6 +22,7 @@ vi.mock("../../lib/estimateEngine", async (importOriginal) => {
     applyServerRodentBaitBracketsPricingConfig: vi.fn(actual.applyServerRodentBaitBracketsPricingConfig),
     applyServerRodentSetupFeePricingConfig: vi.fn(actual.applyServerRodentSetupFeePricingConfig),
     applyServerRodentWaveguardPricingConfig: vi.fn(actual.applyServerRodentWaveguardPricingConfig),
+    applyServerTermitePricingGates: vi.fn(actual.applyServerTermitePricingGates),
   };
 });
 
@@ -61,6 +62,7 @@ beforeEach(() => {
   engine.applyServerRodentBaitBracketsPricingConfig.mockClear();
   engine.applyServerRodentSetupFeePricingConfig.mockClear();
   engine.applyServerRodentWaveguardPricingConfig.mockClear();
+  engine.applyServerTermitePricingGates.mockClear();
 });
 
 afterEach(() => {
@@ -71,6 +73,7 @@ afterEach(() => {
   engine.applyServerRodentBaitBracketsPricingConfig(null);
   engine.applyServerRodentSetupFeePricingConfig(null);
   engine.applyServerRodentWaveguardPricingConfig(null);
+  engine.applyServerTermitePricingGates(null);
 });
 
 describe("V2 estimator loads the live rodent pricing rows", () => {
@@ -115,5 +118,41 @@ describe("V2 estimator loads the live rodent pricing rows", () => {
     });
     expect(engine.applyServerRodentWaveguardPricingConfig).not.toHaveBeenCalled();
     expect(engine.rodentBaitWaveguardFlags()).toEqual({ tierQualifier: false, excludeFromPctDiscount: true });
+  });
+
+  it("wires server-resolved foamSpotFloor225 and termiteTreatmentRenewal249 from lawn_pricing_v2 into the client calculator", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url) => {
+        const path = String(url);
+        if (path.includes("/admin/pricing-config/lawn_pricing_v2")) {
+          return jsonResponse({ data: {}, foamSpotFloor225: true, termiteTreatmentRenewal249: true });
+        }
+        if (path.includes("/admin/discounts")) return jsonResponse([]);
+        return jsonResponse({});
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <EstimateToolViewV2 />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(engine.applyServerTermitePricingGates).toHaveBeenCalledWith(
+        expect.objectContaining({ foamSpotFloor225: true, termiteTreatmentRenewal249: true }),
+      );
+    });
+    const preview = engine.calculateEstimate({
+      homeSqFt: 2000,
+      propertyType: "Single Family",
+      urgency: "NONE",
+      isAfterHours: false,
+      svcFoam: true,
+      foamPoints: 5,
+      svcBoracare: true,
+      boracareSqft: 1500,
+    });
+    expect(preview.oneTime.items.find((i) => i.name === "Termite Foam Service").price).toBe(225);
+    expect(preview.oneTime.items.find((i) => /Bora-Care/i.test(i.name)).annualRenewalOffer.annualPrice).toBe(249);
   });
 });

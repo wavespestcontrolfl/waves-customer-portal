@@ -21,6 +21,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'preSlabTermiticidePricingKnobs',
   'preSlabLargeRulesReplay',
   'trenchingTermiticidePricingKnobs',
+  'trenchingRenewalReplay',
   'boraCarePricingKnobs',
   'foamPricingKnobs',
   'foamRecurringPricingKnobs',

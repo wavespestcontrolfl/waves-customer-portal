@@ -69,6 +69,7 @@ const {
   collapseMirroredRows,
   hasPurchasedTrenchingWarranty,
   includedReentryGuaranteeFields,
+  optInTermiteRenewalFields,
   isPreSlabTreatmentItem,
   matchingTrenchingWarrantyRow,
   preSlabExtendedWarrantySelected,
@@ -21067,7 +21068,7 @@ function savedFloorReplayOverrides(estData) {
   // estimate tool prices today's bottle. An estimate that kept only its engine inputs has no stored row, so no pin: it prices
   // today's bottle, as the termite station, misting and tree and shrub pins above do without their stored rows. On 2026-11-19 no
   // open sent or viewed estimate held a slab or trench service (migration 20261119020000).
-  Object.assign(overrides, { preSlabTermiticidePricingKnobs: undefined, preSlabLargeRulesReplay: undefined, trenchingTermiticidePricingKnobs: undefined, boraCarePricingKnobs: undefined, foamPricingKnobs: undefined, foamRecurringPricingKnobs: undefined },
+  Object.assign(overrides, { preSlabTermiticidePricingKnobs: undefined, preSlabLargeRulesReplay: undefined, trenchingTermiticidePricingKnobs: undefined, trenchingRenewalReplay: undefined, boraCarePricingKnobs: undefined, foamPricingKnobs: undefined, foamRecurringPricingKnobs: undefined },
     require('../services/estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estData),
     require('../services/estimate-tree-shrub-knob-replay').pluggingReplayOverrides(estData));
   // Whole-home exclusion quote-time minimum and renewal price (GATE_EXCLUSION_WHOLE_HOME): set even when EMPTY
@@ -21336,6 +21337,7 @@ function oneTimeItemsForRender(estResult, estData) {
     includesScreening: row.includesScreening === true,
     // Whole-home exclusion's included 1-year re-entry guarantee (GATE_EXCLUSION_WHOLE_HOME); {} unless flagged.
     ...includedReentryGuaranteeFields(row),
+    ...optInTermiteRenewalFields(row),
     // Trapping allowance (owner ruling 2026-09-26): the copy pack renders
     // the saved count; dropping these made every quote read as legacy
     // unlimited callbacks (codex #4932 pre-push P1).
@@ -21738,6 +21740,7 @@ function preservedOneTimeAddOnRowsFromBreakdown(breakdown = {}, manualDiscount =
       price: Math.round(amount * 100) / 100,
       detail: item.detail || null,
       ...areaAddOnRowFields(item),
+      ...optInTermiteRenewalFields(item),
     };
   }).filter(Boolean);
   return applyManualOneTimeDiscountToChoiceRows(rows, manualDiscount);
@@ -21805,6 +21808,7 @@ function oneTimeChoiceBreakdownForEstimate(estimate = {}, estData = {}, pricingB
     detail: item.detail || 'Single treatment',
     kind: 'charge',
     ...areaAddOnRowFields(item),
+    ...optInTermiteRenewalFields(item),
   }));
   const total = items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
   return {
@@ -21987,6 +21991,7 @@ function normalizeOneTimeBreakdown(estData) {
         creditableWithinDays: Number(item.creditableWithinDays) > 0 ? Number(item.creditableWithinDays) : null,
         includesScreening: item.includesScreening === true || /\+screening\b/.test(String(item.detail || item.det || '')),
         ...includedReentryGuaranteeFields(item),
+        ...optInTermiteRenewalFields(item),
         // Trapping allowance the copy pack renders (codex #4932 pre-push P1).
         // Keep every other service's public item shape byte-compatible.
         ...(service === 'rodent_trapping' ? {
@@ -29177,7 +29182,7 @@ function attachPublicPricingContract(payload = {}, estimate = {}, estData = {}) 
           const copies = resolveOneTimeRowCopies(copyInputs, { guaranteeScope: contractGuaranteeScope });
           return labeled.map((row, i) => {
             if (!copies[i]) return row;
-            const returned = { ...row, copy: copies[i] };
+            const returned = { ...row, ...optInTermiteRenewalFields(copyInputs[i]), copy: copies[i] };
             if (trenchingServiceIdentity(row) === 'termite_trenching') {
               delete returned.warrantyTier;
               delete returned.warrantyAdder;

@@ -218,6 +218,7 @@ describe('notifyPositiveWdoFindingIfNeeded', () => {
     expect(opts.dedupeKey).toBe(`${DEDUPE_PREFIX}${positiveProject.id}`);
     expect(opts.metadata.doneWhen).toBe(ALERT_DONE_WHEN);
     expect(opts.metadata.customerId).toBe(positiveProject.customer_id);
+    expect(opts.metadata.draftQuoteLink).toBe(`/admin/estimates?new=1&customerId=${positiveProject.customer_id}&serviceInterest=termite_treatment`);
   });
 
   test('skips alert when a recent termite treatment estimate already exists', async () => {

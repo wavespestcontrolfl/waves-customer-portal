@@ -487,6 +487,7 @@ const TERMITICIDE_METADATA_FIELDS = [
   'driveCost',
   'includeDriveCost',
   'certificateOfComplianceRequired',
+  'annualRenewalOffer',
   'addOns',
 ];
 
@@ -529,6 +530,7 @@ function boraCarePushFields(li = {}) {
   return {
     ...(li.atticSqFt !== undefined ? { atticSqFt: Number(li.atticSqFt) > 0 ? Number(li.atticSqFt) : null } : {}),
     ...(li.surfaceSqFt !== undefined ? { surfaceSqFt: Number(li.surfaceSqFt) > 0 ? Number(li.surfaceSqFt) : null } : {}),
+    ...(li.annualRenewalOffer ? { annualRenewalOffer: li.annualRenewalOffer } : {}),
     ...(li.pricingKnobs && typeof li.pricingKnobs === 'object' ? { pricingKnobs: li.pricingKnobs } : {}),
   };
 }

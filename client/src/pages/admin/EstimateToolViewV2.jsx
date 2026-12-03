@@ -18,6 +18,7 @@ import {
   applyServerPalmPricingConfig,
   applyServerBoraCarePricingConfig,
   applyServerTermiteAnnualPlanPricingConfig,
+  applyServerTermitePricingGates,
   oneTimePestNewRuleChoice,
   applyServerRodentWaveguardPricingConfig,
   collectMarginReviewNotes,
@@ -2379,6 +2380,16 @@ const applyBoraCareRowIfActive = (active, row) => {
   else applyServerBoraCarePricingConfig(null, null, false);
 };
 
+function trenchingRenewalTierDisplay(item) {
+  if (item?.annualRenewalOffer?.annualPrice) {
+    return {
+      detail: "Optional annual retreatment warranty (not in total)",
+      price: `$${item.annualRenewalOffer.annualPrice}/yr`,
+    };
+  }
+  return { detail: "Annual warranty", price: `$${item?.renewal || 325}/yr` };
+}
+
 const PLUG_SPACING_LEGACY_OPTIONS = [
   { value: "12", label: '12" Economy' },
   { value: "9", label: '9" Standard' },
@@ -4545,16 +4556,21 @@ export default function EstimateToolViewV2({
   const [lawnStandardSold, setLawnStandardSold] = useState(() => isLawnStandardSold());
   useEffect(() => {
     let active = true;
+    applyServerTermitePricingGates(null);
     (async () => {
       try {
         const r = await adminFetch("/admin/pricing-config/lawn_pricing_v2");
-        if (!r.ok) return;
+        if (!r.ok) {
+          if (active) applyServerTermitePricingGates(null);
+          return;
+        }
         const row = await r.json();
         if (active) {
           // The same row carries the pest cage gate (GATE_CAGE_TWO_SIZES): only ever sets true here;
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
           setBoraCareAtticV2Available(row?.boraCareAtticV2 === true);
+          applyServerTermitePricingGates(row);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
           setTurfPricingV2Available(row?.turfPricingV2 === true);
@@ -4567,7 +4583,7 @@ export default function EstimateToolViewV2({
           setLawnStandardSold(applyServerLawnTierConfig(row?.data));
         }
       } catch {
-        /* ignore — stays unavailable */
+        if (active) applyServerTermitePricingGates(null);
       }
     })();
     return () => {
@@ -5962,6 +5978,7 @@ export default function EstimateToolViewV2({
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
       setPreSlabLargeRulesAvailable(Boolean(result.preSlabLargeRules));
+      applyServerTermitePricingGates(result);
       setPalmPricingV2Available(Boolean(result.palmPricingV2));
 
       // Stash the exact engine request so the server can replay it on save and
@@ -10644,8 +10661,7 @@ export default function EstimateToolViewV2({
                                   )}
                                   <TierRowV2
                                     name="Renewal"
-                                    detail="Annual warranty"
-                                    price="$325/yr"
+                                    {...trenchingRenewalTierDisplay(item)}
                                     dimmed
                                   />{" "}
                                 </TierGridV2>{" "}

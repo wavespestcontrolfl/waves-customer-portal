@@ -1955,6 +1955,7 @@ const SPECIALTY = {
     concretePerLF: r(14),
     floor: r(600),
     renewal: r(325),
+    optInRenewalGated: 249,
     concretePctBase: 0.25,
     concretePctCage: 0.35,
     concretePctPool: 0.30,
@@ -2137,6 +2138,7 @@ const SPECIALTY = {
     coverage: 275,  // sqft/gal
     equipCost: 17.50,
     marginDivisor: 0.45,  // 55% target margin
+    optInRenewalGated: 249,
     defaultSurfaceHeightFt: 8,  // measurement default for surface treatment (linear ft × height → sqft)
     // Surface-treatment (linear-ft) jobs — walls, foundation, framing, block —
     // have no attic-access overhead, so they skip the 3-gallon / 2-hour attic
@@ -2335,6 +2337,7 @@ const SPECIALTY = {
       { maxPoints: 20, cans: 4, laborHrs: 3.0, label: 'Full Perimeter' },
     ],
     floor: 0,             // Owner directive 2026-06-25: $250 minimum removed for foam (one-time + recurring); true tiered cost flows through
+    spotFloorGated: 225,  // DARK behind GATE_FOAM_SPOT_FLOOR_225 (one-time Spot Termite Foam floor only)
     marginDivisor: 0.45,  // 55% target margin
   },
   // Recurring spot-foam termite program (owner directive 2026-06-25). Per-visit

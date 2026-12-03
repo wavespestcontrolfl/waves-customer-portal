@@ -2545,6 +2545,50 @@ function computeBoraCareV1GalAndHours({ bcTotalSqft, bcSurfaceOnly, isMultiDay }
   return { gal: Math.max(bcSurfaceOnly ? 1 : 3, Math.ceil(bcTotalSqft / b.coverage)), lhr, v2Meta: null };
 }
 
+const TERMITE_PRICING_GATE_DEFAULTS = Object.freeze({
+  foamSpotFloor225: false,
+  termiteTreatmentRenewal249: false,
+});
+let TERMITE_PRICING_GATES = { ...TERMITE_PRICING_GATE_DEFAULTS };
+
+export function applyServerTermitePricingGates(flags) {
+  const f = plainRecordOrNull(flags);
+  TERMITE_PRICING_GATES = {
+    foamSpotFloor225: f?.foamSpotFloor225 === true,
+    termiteTreatmentRenewal249: f?.termiteTreatmentRenewal249 === true,
+  };
+  return { ...TERMITE_PRICING_GATES };
+}
+
+function resolveTermiteRenewal249Flag(flag) {
+  return typeof flag === 'boolean' ? flag : TERMITE_PRICING_GATES.termiteTreatmentRenewal249 === true;
+}
+
+function resolveFoamSpotFloor225Flag(flag) {
+  return typeof flag === 'boolean' ? flag : TERMITE_PRICING_GATES.foamSpotFloor225 === true;
+}
+
+function termiteOptInRenewalOffer(enabled) {
+  if (!resolveTermiteRenewal249Flag(enabled)) return null;
+  return {
+    available: true,
+    optIn: true,
+    includedInTotal: false,
+    annualPrice: 249,
+    type: 'retreatment_only',
+    label: 'Optional Annual Retreatment Warranty Renewal ($249/yr)',
+  };
+}
+
+function trenchingClientRenewal(warrantyBlocked, enabled) {
+  const offer = warrantyBlocked ? null : termiteOptInRenewalOffer(enabled);
+  return { offer, ren: offer ? offer.annualPrice : 325 };
+}
+
+function foamOneTimeFloor(enabled) {
+  return resolveFoamSpotFloor225Flag(enabled) ? 225 : 0;
+}
+
 function buildBoraCareClientItem(opts) {
   const b = BORACARE_PRICING;
   const area = resolveBoraCareClientArea(opts);
@@ -2562,7 +2606,8 @@ function buildBoraCareClientItem(opts) {
   const fp = opts.otP(bcSurfaceOnly ? Math.max(b.minJobPrice, rawPrice) : rawPrice);
   const surfaceNote = area.bcSurfaceSqft > 0 ? ' (incl. ' + area.bcSurfaceSqft.toLocaleString() + ' sf surface)' : '';
   const detail = '~' + area.bcTotalSqft.toLocaleString() + ' sf' + surfaceNote + ' | ' + metrics.gal + ' gal | ' + metrics.lhr.toFixed(1) + ' hrs' + (isMultiDay ? ' (multi-day)' : '');
-  return { name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated: opts.atticIsEstimated, bcSqft: area.bcTotalSqft, gal: metrics.gal, lhr: metrics.lhr, isMultiDay, ...(metrics.v2Meta || {}) };
+  const annualRenewalOffer = termiteOptInRenewalOffer(opts.termiteTreatmentRenewal249);
+  return { name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated: opts.atticIsEstimated, bcSqft: area.bcTotalSqft, gal: metrics.gal, lhr: metrics.lhr, isMultiDay, annualRenewalOffer, ...(metrics.v2Meta || {}) };
 }
 
 export function calculateEstimate(inputs) {
@@ -3823,6 +3868,7 @@ export function calculateEstimate(inputs) {
       const warrantyBlocked = product.chemistryType === 'repellent_pyrethroid' && warrantyTier === 'five_year_repair_retreat';
       const fp = warrantyBlocked ? null : otP(baseInstallPrice + productSurcharge + warrantyAdder);
       const labelConfirmed = trenchingLabelConfirmed === true || trenchingLabelConfirmed === 'true';
+      const { offer: trenchRenewalOffer, ren: trenchRen } = trenchingClientRenewal(warrantyBlocked, inputs.termiteTreatmentRenewal249);
       if (warrantyBlocked) {
         R.trenchQuoteRequired = {
           quoteRequired: true,
@@ -3831,11 +3877,13 @@ export function calculateEstimate(inputs) {
           productLabel: product.label,
         };
       } else {
-        R.trench = { price: fp, ren: 325, dl, cl, perim, cp, productKey, productLabel: product.label };
+        R.trench = { price: fp, ren: trenchRen, annualRenewalOffer: trenchRenewalOffer, dl, cl, perim, cp, productKey, productLabel: product.label };
       }
       otItems.push({
         name: 'Trenching',
         price: fp,
+        renewal: trenchRen,
+        annualRenewalOffer: trenchRenewalOffer,
         detail: dl + ' LF dirt + ' + cl + ' LF concrete | ' + product.shortLabel,
         productKey,
         productLabel: product.label,
@@ -3886,6 +3934,7 @@ export function calculateEstimate(inputs) {
       LABOR,
       otP,
       atticIsEstimated,
+      termiteTreatmentRenewal249: inputs.termiteTreatmentRenewal249,
     });
     if (!bcItem.quoteRequired) hasOT = true;
     otItems.push(bcItem);
@@ -3904,8 +3953,9 @@ export function calculateEstimate(inputs) {
     const FM_CAN = 39.08, FM_BITS = 8;
     const { pointCount: fmPts, tier: t } = resolveFoamDrillTier(_foamPoints);
     const cost = t.c * FM_CAN + t.l * LABOR + FM_BITS;
-    // Floor removed (owner directive 2026-06-25): true tiered cost / margin.
-    const fp = otP(Math.round(cost / 0.45));
+    // GATE_FOAM_SPOT_FLOOR_225 (DARK): optional $225 floor for one-time Spot Termite Foam only.
+    const foamFloor = foamOneTimeFloor(inputs.foamSpotFloor225);
+    const fp = otP(Math.max(foamFloor, Math.round(cost / 0.45)));
     otItems.push({ name: 'Termite Foam Service', price: fp, detail: t.c + ' cans | ~$' + Math.round(fp / fmPts) + '/point', tierName: t.n });
   }
 

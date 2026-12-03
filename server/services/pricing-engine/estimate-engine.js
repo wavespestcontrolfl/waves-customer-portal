@@ -2931,7 +2931,7 @@ function generateEstimate(input) {
   }
   if (services.trenching && !useCommercialManualQuote(services.trenching, 'pest_control', { scopedOneTime: true })) {
     // A replayed trench quote keeps its stored product surcharge (input.trenchingTermiticidePricingKnobs, server-owned).
-    const result = priceTrenching(property, serviceOptions(services.trenching), input.trenchingTermiticidePricingKnobs);
+    const result = priceTrenching(property, serviceOptions(services.trenching), input.trenchingTermiticidePricingKnobs, input.trenchingRenewalReplay);
     lineItems.push(result);
   }
   const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
