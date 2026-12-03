@@ -34,9 +34,10 @@ async function postCapaUpdate(token, body) {
   };
   const initialToken = readStorage('waves_token');
   const result = await send(initialToken);
-  const refreshToken = result.status === 401 && result.data?.code === 'TOKEN_EXPIRED' ? readStorage('waves_refresh_token') : null;
-  if (!refreshToken) return result;
-  try { const { default: api } = await import('../../../utils/api'); api.adoptTokens(initialToken, refreshToken); if (await api.attemptRefresh() === 'refreshed' && api.token) return send(api.token); } catch { /* fall through */ }
+  if (result.status !== 401 || result.data?.code !== 'TOKEN_EXPIRED') return result;
+  const latest = readStorage('waves_token'); const refreshToken = readStorage('waves_refresh_token');
+  if (latest && latest !== initialToken) return send(latest);
+  try { if (refreshToken) { const { default: api } = await import('../../../utils/api'); if (!api.refreshPromise && (api.token !== initialToken || api.refreshToken !== refreshToken)) api.adoptTokens(initialToken, refreshToken); if (await api.attemptRefresh() === 'refreshed' && api.token) return send(api.token); } } catch { /* fall through */ }
   return result;
 }
 function CapaSignoffForm({ itemId, defaults, busy, error, onSubmit, onCancel }) {

@@ -5416,7 +5416,7 @@ async function resolveReportAuthToken(preview) {
   if (!isJwtExpired(customerToken) || !refreshToken) return customerToken;
   try {
     const { default: api } = await import('../utils/api');
-    api.adoptTokens(customerToken, refreshToken);
+    if (!api.refreshPromise && (api.token !== customerToken || api.refreshToken !== refreshToken)) api.adoptTokens(customerToken, refreshToken);
     if (await api.attemptRefresh() === 'refreshed' && api.token) return api.token;
   } catch { /* degrade cleanly */ }
   return customerToken;

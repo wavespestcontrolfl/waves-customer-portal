@@ -428,4 +428,64 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
     fireEvent.click(screen.getByRole('button', { name: /Confirm Fixed/i }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Already verified clear by Waves.'));
   });
+
+  it('joins an in-flight customer token refresh without re-adopting credentials on TOKEN_EXPIRED retry', async () => {
+    const { default: api } = await import('../../../utils/api');
+    localStorage.setItem('waves_token', 'expired-tok');
+    localStorage.setItem('waves_refresh_token', 'ref-tok');
+    api.token = 'expired-tok';
+    api.refreshToken = 'ref-tok';
+    api.refreshPromise = Promise.resolve('refreshed');
+    const adoptSpy = vi.spyOn(api, 'adoptTokens');
+    const refreshSpy = vi.spyOn(api, 'attemptRefresh').mockImplementation(async () => {
+      api.token = 'fresh-tok';
+      return 'refreshed';
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: 'Token expired', code: 'TOKEN_EXPIRED' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          capa: {
+            ...SAMPLE_COMMERCIAL.capa,
+            readOnly: false,
+            canManage: true,
+            items: [{ ...SAMPLE_COMMERCIAL.capa.items[1], status: 'manager_marked_fixed', managerName: 'Maria Lopez', managerRole: 'GM', managerMarkedAt: '2026-12-03T15:00:00Z', readOnly: false }],
+          },
+        }),
+      });
+    try {
+      render(
+        <CommercialPartnerSection
+          commercialPartner={{
+            ...SAMPLE_COMMERCIAL,
+            capa: {
+              ...SAMPLE_COMMERCIAL.capa,
+              readOnly: false,
+              canManage: true,
+              viewerDefaults: { managerName: 'Maria Lopez', managerRole: 'GM' },
+              items: [{ ...SAMPLE_COMMERCIAL.capa.items[1], readOnly: false }],
+            },
+          }}
+          token="0123456789abcdef0123456789abcdef"
+          live
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /Mark Fixed/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Fixed/i }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(adoptSpy).not.toHaveBeenCalled();
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        2,
+        '/api/reports/0123456789abcdef0123456789abcdef/capa',
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer fresh-tok' }) }),
+      );
+    } finally {
+      api.refreshPromise = null;
+      localStorage.removeItem('waves_token');
+      localStorage.removeItem('waves_refresh_token');
+    }
+  });
 });
