@@ -19,7 +19,7 @@ const SAFE_MOBILE_NO_SERVER = /^(docs|\.claude|ops|video|wiki)\/|^[^/]+\.md$/;
 const SAFE_CLIENT_SKIP_RE = /^(server\/tests\/|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
 const SAFE_CLIENT_PARITY_RE = /^(server\/|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
 const SAFE_SERVER_DB_RE = /^(client\/|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
-const SAFE_SERVER_UNIT_RE = /^(docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$|client\/src\/.*\.test\.[^/]+$)/;
+const SAFE_SERVER_UNIT_RE = /^(docs\/.*\.md$|\.claude\/.*\.md$|[^/]+\.md$|client\/src\/.*\.test\.[^/]+$)/;
 const SAFE_BROWSER_RE = /^(server\/tests\/|client\/src\/.*\.test\.[^/]+$|docs\/.*\.md$|\.claude\/.*\.md$|scripts\/mobile\/|[^/]+\.md$)/;
 
 const RESOLVE_EXTS = ['', '.js', '.cjs', '.mjs', '.json', '/index.js', '/index.cjs', '/index.mjs'];
@@ -193,15 +193,19 @@ function classifyScope({ files, mobileFiles = files, runtimeDeps, dbTestClientRe
   };
 }
 
-function runMobileJobsHealthy(jobs) {
+function runMobileJobsHealthy(jobs, runConclusion = 'failure') {
   if (!Array.isArray(jobs) || jobs.length === 0) return false;
   const byName = new Map(jobs.map((j) => [j.name, j]));
   const scopeJob = byName.get('scope');
   const ios = byName.get('native-ios');
   const android = byName.get('native-android');
   if (!scopeJob || scopeJob.status !== 'completed' || scopeJob.conclusion !== 'success') return false;
-  const ok = (j) => j && j.status === 'completed' && (j.conclusion === 'success' || j.conclusion === 'skipped');
-  return Boolean(ok(ios) && ok(android));
+  if (!ios || !android || ios.status !== 'completed' || android.status !== 'completed') return false;
+  if (ios.conclusion === 'success' && android.conclusion === 'success') return true;
+  if (ios.conclusion === 'skipped' && android.conclusion === 'skipped') {
+    return runConclusion === 'failure' && !jobs.some((j) => j.conclusion === 'cancelled');
+  }
+  return false;
 }
 
 function gitDiffFiles(repoRoot, range) {
@@ -236,9 +240,9 @@ function resolveMainBases(repoRoot, repo, pushAfter) {
     if (!baseSha && r.conclusion === 'success') baseSha = r.head_sha;
     if (!mobileBaseSha) {
       if (r.conclusion === 'success') mobileBaseSha = r.head_sha;
-      else {
+      else if (r.conclusion === 'failure') {
         const jobsData = ghJson(`repos/${repo}/actions/runs/${r.id}/jobs?per_page=100`);
-        if (runMobileJobsHealthy(jobsData && jobsData.jobs)) mobileBaseSha = r.head_sha;
+        if (runMobileJobsHealthy(jobsData && jobsData.jobs, r.conclusion)) mobileBaseSha = r.head_sha;
       }
     }
     if (baseSha && mobileBaseSha) break;

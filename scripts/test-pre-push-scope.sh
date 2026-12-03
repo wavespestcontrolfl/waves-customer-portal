@@ -44,10 +44,21 @@ expect_high "closeout / scheduler" 'server/services/complete-scheduled-service.j
 expect_high "pre-push hook itself" 'scripts/hooks/pre-push'
 expect_high "GitHub workflow" '.github/workflows/tests.yml'
 
-# Also extract evaluate_split_cap to verify the 600-line split block & overrides.
+# Also extract count_split_code_lines and evaluate_split_cap to verify split-cap logic.
+COUNT_DEF="$(sed -n '/^count_split_code_lines()/,/^}/p' "$HOOK")"
+[ -n "$COUNT_DEF" ] || { echo "FAIL: could not extract count_split_code_lines from $HOOK" >&2; exit 1; }
+eval "$COUNT_DEF"
 SPLIT_DEF="$(sed -n '/^evaluate_split_cap()/,/^}/p' "$HOOK")"
 [ -n "$SPLIT_DEF" ] || { echo "FAIL: could not extract evaluate_split_cap from $HOOK" >&2; exit 1; }
 eval "$SPLIT_DEF"
+
+GOT_LINES="$(printf '20\t5\tserver/services/foo.js\n700\t0\tclient/src/fixtures/big.json\n650\t0\tshared/types.generated.js\n500\t10\tpackage-lock.json\n300\t0\tdocs/gate-index.md\n400\t0\tserver/tests/foo.test.js\n' | count_split_code_lines)"
+if [ "$GOT_LINES" -eq 25 ]; then
+  echo "  PASS  split-cap: excludes tests, fixtures, generated files, lockfile, gate-index ($GOT_LINES)"
+else
+  echo "  FAIL  split-cap: expected 25 counted lines, got $GOT_LINES" >&2
+  FAILURES=$((FAILURES + 1))
+fi
 
 expect_split_rc() {
   local label="$1" want="$2" lines="$3" is_main="$4" limit="$5" accepted="$6"

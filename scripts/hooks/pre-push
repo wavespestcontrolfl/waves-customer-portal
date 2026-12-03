@@ -441,6 +441,10 @@ ref_targets_main() {
   return 1
 }
 
+count_split_code_lines() {
+  awk -F'\t' '$3 !~ /(^|\/)(tests?|__tests__|fixtures|__fixtures__|generated|__generated__)\/|(^|\/)test-[^\/]+\.(sh|py|js)$|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$|\.generated\.[^\/]+$|package-lock\.json$|docs\/gate-index\.md$/ { if ($1 != "-") n += $1 + $2 } END { print n + 0 }'
+}
+
 evaluate_split_cap() {
   local code_lines="${1:-0}" is_main="${2:-0}" block_limit="${3:-600}" accepted="${4:-}"
   if [ "$is_main" = "1" ] || [ "$block_limit" -le 0 ] 2>/dev/null; then
@@ -461,20 +465,23 @@ SPLIT_WARN_LINES="${SPLIT_WARN_LINES:-400}"
 SPLIT_BLOCK_LINES="${SPLIT_BLOCK_LINES:-600}"
 if git rev-parse --verify "$BASE" >/dev/null 2>&1; then
   SP_SEEN=" "
-  for i in "${!REF_SHAS[@]}"; do
-    sp_sha="${REF_SHAS[$i]}"
-    sp_label="${REF_LABELS[$i]}"
-    case "$SP_SEEN" in *" $sp_sha "*) continue ;; esac
-    SP_SEEN="$SP_SEEN$sp_sha "
+  for i in "${!GUARD_SHAS[@]}"; do
+    sp_sha="${GUARD_SHAS[$i]}"
+    sp_ref="${GUARD_REMOTE_REFS[$i]:-}"
+    sp_label="${GUARD_LABELS[$i]:-$sp_sha}"
+    sp_is_main=0
+    case "$sp_ref" in
+      main|refs/heads/main) sp_is_main=1 ;;
+    esac
+    sp_key="$sp_sha:$sp_is_main"
+    case "$SP_SEEN" in *" $sp_key "*) continue ;; esac
+    SP_SEEN="$SP_SEEN$sp_key "
     git cat-file -e "$sp_sha" 2>/dev/null || continue
     sp_changed="$(git diff --name-only "$BASE...$sp_sha" 2>/dev/null || true)"
     [ -n "$sp_changed" ] || continue
     sp_files="$(printf '%s\n' "$sp_changed" | wc -l | tr -d ' ')"
     sp_bytes="$(git diff --no-color "$BASE...$sp_sha" 2>/dev/null | wc -c | tr -d ' ')"
-    sp_code_lines="$(git diff --numstat "$BASE...$sp_sha" 2>/dev/null \
-      | awk -F'\t' '$3 !~ /(^|\/)(tests?|__tests__)\/|\.test\.[cm]?[jt]sx?$|package-lock\.json$|docs\/gate-index\.md$/ { if ($1 != "-") n += $1 + $2 } END { print n + 0 }')"
-    sp_is_main=0
-    if ref_targets_main "$sp_sha"; then sp_is_main=1; fi
+    sp_code_lines="$(git diff --numstat "$BASE...$sp_sha" 2>/dev/null | count_split_code_lines)"
     evaluate_split_cap "$sp_code_lines" "$sp_is_main" "$SPLIT_BLOCK_LINES" "${SPLIT_ACCEPTED:-}"
     sp_rc=$?
     if [ "$sp_rc" -eq 1 ]; then

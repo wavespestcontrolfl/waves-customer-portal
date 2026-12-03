@@ -147,23 +147,55 @@ describe('ci-scope-check', () => {
     expect(out.client).toBe('full');
   });
 
-  test('runMobileJobsHealthy accepts completed scope + success/skipped native jobs and rejects failures/missing jobs', () => {
+  test('scripts/mobile edits keep server_unit active for mobile-bootstrap-pinning tests', () => {
+    expect(classifyScope({
+      files: ['scripts/mobile/bootstrap.sh'],
+      runtimeDeps,
+      ...serverRefs,
+    })).toEqual({
+      mobile: true,
+      client: 'false',
+      server_db: false,
+      server_unit: true,
+      browser: false,
+    });
+  });
+
+  test('runMobileJobsHealthy accepts both native jobs green or intentionally skipped on failure, and rejects cancelled/partial runs', () => {
+    expect(runMobileJobsHealthy([
+      { name: 'scope', status: 'completed', conclusion: 'success' },
+      { name: 'native-ios', status: 'completed', conclusion: 'success' },
+      { name: 'native-android', status: 'completed', conclusion: 'success' },
+      { name: 'server-db (1)', status: 'completed', conclusion: 'failure' },
+    ], 'failure')).toBe(true);
+    expect(runMobileJobsHealthy([
+      { name: 'scope', status: 'completed', conclusion: 'success' },
+      { name: 'native-ios', status: 'completed', conclusion: 'skipped' },
+      { name: 'native-android', status: 'completed', conclusion: 'skipped' },
+      { name: 'server-db (1)', status: 'completed', conclusion: 'failure' },
+    ], 'failure')).toBe(true);
+    expect(runMobileJobsHealthy([
+      { name: 'scope', status: 'completed', conclusion: 'success' },
+      { name: 'native-ios', status: 'completed', conclusion: 'skipped' },
+      { name: 'native-android', status: 'completed', conclusion: 'skipped' },
+    ], 'cancelled')).toBe(false);
     expect(runMobileJobsHealthy([
       { name: 'scope', status: 'completed', conclusion: 'success' },
       { name: 'native-ios', status: 'completed', conclusion: 'skipped' },
       { name: 'native-android', status: 'completed', conclusion: 'success' },
       { name: 'server-db (1)', status: 'completed', conclusion: 'failure' },
-    ])).toBe(true);
+    ], 'failure')).toBe(false);
+    expect(runMobileJobsHealthy([
+      { name: 'scope', status: 'completed', conclusion: 'success' },
+      { name: 'native-ios', status: 'completed', conclusion: 'skipped' },
+      { name: 'native-android', status: 'completed', conclusion: 'skipped' },
+      { name: 'server-db (1)', status: 'completed', conclusion: 'cancelled' },
+    ], 'failure')).toBe(false);
     expect(runMobileJobsHealthy([
       { name: 'scope', status: 'completed', conclusion: 'success' },
       { name: 'native-ios', status: 'completed', conclusion: 'failure' },
       { name: 'native-android', status: 'completed', conclusion: 'success' },
-    ])).toBe(false);
-    expect(runMobileJobsHealthy([
-      { name: 'scope', status: 'completed', conclusion: 'success' },
-      { name: 'native-ios', status: 'completed', conclusion: 'cancelled' },
-      { name: 'native-android', status: 'completed', conclusion: 'skipped' },
-    ])).toBe(false);
-    expect(runMobileJobsHealthy([])).toBe(false);
+    ], 'failure')).toBe(false);
+    expect(runMobileJobsHealthy([], 'failure')).toBe(false);
   });
 });
