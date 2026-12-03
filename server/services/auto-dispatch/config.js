@@ -171,6 +171,18 @@ function keepTechEnabled() {
   }
 }
 
+function pairingRuleConfig(overrides) {
+  const specs = [
+    ['coVisitPairingEnabled', isCoVisitPairingEnabled],
+    ['nearbyMultiPropertyPairingEnabled', isNearbyMultiPropertyPairingEnabled],
+  ];
+  const out = {};
+  for (const [key, fallback] of specs) {
+    out[key] = overrides[key] ?? fallback();
+  }
+  return out;
+}
+
 // The 2026-10-09 move rules (move-rules.js), resolved apart from
 // getAutoDispatchConfig to keep that function inside its complexity budget.
 function moveRuleConfig(overrides, flexTierEnabled) {
@@ -240,7 +252,6 @@ function moveRuleConfig(overrides, flexTierEnabled) {
     // unknown tells a person. The cap is the most model calls one run may
     // make; past it a move waits for the next run.
     proofreaderEnabled: overrides.proofreaderEnabled ?? isProofreaderEnabled(),
-    coVisitPairingEnabled: overrides.coVisitPairingEnabled ?? isCoVisitPairingEnabled(),
     proofreaderMaxCalls: overrides.proofreaderMaxCalls
       ?? intEnv('AUTO_DISPATCH_PROOFREADER_MAX_CALLS', 60, { min: 0, max: 1000 }),
     // No proofreader call starts later than this many seconds into the run.
@@ -308,7 +319,7 @@ function getAutoDispatchConfig(overrides = {}) {
     minScoreImprovement: overrides.minScoreImprovement
       ?? intEnv('AUTO_DISPATCH_MIN_SCORE_IMPROVEMENT', 15, { min: 0, max: 100 }),
     ...moveRuleConfig(overrides, flexTierEnabled),
-    nearbyMultiPropertyPairingEnabled: overrides.nearbyMultiPropertyPairingEnabled ?? isNearbyMultiPropertyPairingEnabled(),
+    ...pairingRuleConfig(overrides),
     maxChangesPerRun: overrides.maxChangesPerRun
       ?? intEnv('AUTO_DISPATCH_MAX_CHANGES_PER_RUN', 100, { min: 0, max: 100000 }),
     // Self-heal: per-run cap on geocoding MISSING_GEO customers (each is a Google
