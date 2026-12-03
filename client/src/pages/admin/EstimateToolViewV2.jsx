@@ -451,15 +451,15 @@ function palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available
   return {};
 }
 
-function buildPalmInjectionRequestOption(form, explicitPalmTreatmentCount, palmPricingV2Available) {
+function buildPalmInjectionRequestOption(form, palmTreatmentCount, palmPricingV2Available) {
   const treatmentType = form.palmTreatmentType || "insecticide";
   const customPrice = parsePositiveNumber(form.palmCustomPricePerPalm);
   return {
     selected: true,
     treatmentType,
     // Keep property-derived palmCount separate until staff confirms how many palms need treatment.
-    ...(explicitPalmTreatmentCount
-      ? { palmCount: explicitPalmTreatmentCount, measurements: { palmCount: explicitPalmTreatmentCount } }
+    ...(palmTreatmentCount
+      ? { palmCount: palmTreatmentCount, measurements: { palmCount: palmTreatmentCount } }
       : {}),
     palmSize: form.palmSize || "medium",
     ...palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available),
