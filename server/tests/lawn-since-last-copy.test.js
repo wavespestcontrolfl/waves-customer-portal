@@ -1,4 +1,4 @@
-// "Since your last visit" copy (GATE_LAWN_SINCE_LAST). Pure selection over the
+// "Since your last visit" copy. Pure selection over the
 // frozen treatment memory (P12) and the progress engine's block (P13).
 // Synthetic data only.
 //

@@ -215,7 +215,7 @@ describe('lawn report lead word budget', () => {
     },
   );
 
-  // GATE_LAWN_SINCE_LAST: the fullest "Since your last visit" block rides the
+  // The fullest "Since your last visit" block rides the
   // same budget, the same no-repeat rule and the same banner rule.
   test.each(GRID)('%s / %s / banner %s: with the fullest since-last block the lead still fits, long fields included', (caseName, planName, bannerKind, plan) => {
     for (const long of [false, true]) {

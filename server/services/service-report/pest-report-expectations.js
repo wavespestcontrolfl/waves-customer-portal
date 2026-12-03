@@ -1,6 +1,6 @@
 /**
  * Pest Report V2 — customer-value "expectations" blocks (owner-approved
- * 2026-09-27, dark behind GATE_PEST_REPORT_EXPECTATIONS).
+ * 2026-09-27, always on).
  *
  * Two deterministic, honest, non-guaranteeing blocks built from data the
  * visit already collected: (1) a spider ("#1 callback") acknowledgment
@@ -21,10 +21,6 @@
  */
 
 const { validateCustomerCopy } = require('./premium-experience');
-
-function pestReportExpectationsGateOn() {
-  return process.env.GATE_PEST_REPORT_EXPECTATIONS === 'true';
-}
 
 // Controlled treatment-area chip vocabulary (shared/treatment-area-scopes.json
 // — the SAME source report-data.js's own interior/exterior classification
@@ -590,7 +586,6 @@ function buildPestExpectations({
 }
 
 module.exports = {
-  pestReportExpectationsGateOn,
   classifyProductExpectation,
   buildSpiderExpectation,
   buildWhatToExpect,

@@ -330,8 +330,13 @@ describe('pricing audit — specialty flat / cost-plus services', () => {
     const exp = audit.expectFoamDrill(points);
     expect(line(generateEstimate({ ...BASE, services: { foam: { points } } }), 'foam_drill').price).toBe(exp.price);
   });
-  test('foam drill above the 20-point maximum fails closed (throws) instead of pricing the top tier', () => {
-    expect(() => generateEstimate({ ...BASE, services: { foam: { points: 25 } } })).toThrow(/exceeds the configured 20-point maximum/);
+  test('foam drill above the 20-point maximum returns a manual-review quote instead of pricing the top tier or throwing', () => {
+    const est = generateEstimate({ ...BASE, services: { foam: { points: 25 } } });
+    const li = line(est, 'foam_drill');
+    expect(li.quoteRequired).toBe(true);
+    expect(li.requiresManualReview).toBe(true);
+    expect(li.manualReviewReasons).toContain('foam_points_out_of_range');
+    expect(li.price).toBeNull();
   });
   test.each([[2000, 'eighth'], [4500, 'quarter'], [8000, 'eighth']])('top dressing %s sf %s uses the full 1.0x area without a 65%% reduction', (sqft, depth) => {
     const exp = audit.expectTopDressing(sqft, depth, false);

@@ -1,5 +1,5 @@
 /**
- * Returning-visitor projection (GATE_ESTIMATE_RETURN_VISIT). Invariants:
+ * Returning-visitor projection. Invariants:
  *   - a first visit yields nothing (the strip never renders on open #1);
  *   - visitNumber is the SESSION count (five clicks in a sitting are one);
  *   - lastVisitAt is the END of the previous session, and only stamps AFTER

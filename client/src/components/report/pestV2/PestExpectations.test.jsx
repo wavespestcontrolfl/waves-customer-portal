@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 // Render tests for the Pest Report V2 "expectations" blocks
-// (owner-approved 2026-09-27, GATE_PEST_REPORT_EXPECTATIONS) — each card
-// renders when its payload key is present and renders nothing otherwise
-// (gate off, or the visit had no relevant data, look identical).
+// (owner-approved 2026-09-27) — each card
+// renders when its payload key is present and renders nothing otherwise.
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';

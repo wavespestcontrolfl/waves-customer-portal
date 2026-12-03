@@ -349,7 +349,7 @@ describe('program detail (GATE_LAWN_PROGRAM_DETAIL)', () => {
   });
 });
 
-describe('program line (GATE_LAWN_EXPECTATIONS)', () => {
+describe('program line', () => {
   const PROGRAM = 'In October the program focuses on the fall feeding with iron, plus fall disease prevention where the lawn needs it and a thatch check.';
   const programSnapshot = { ...SNAPSHOT, seasonalNote: PROGRAM, seasonalNoteSource: 'program' };
 

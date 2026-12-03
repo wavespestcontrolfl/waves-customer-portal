@@ -1,30 +1,13 @@
 // Unit tests for the Pest Report V2 "expectations" blocks (owner-approved
-// 2026-09-27, GATE_PEST_REPORT_EXPECTATIONS). Pure module, synthetic data only.
+// 2026-09-27). Pure module, synthetic data only.
 
 const {
-  pestReportExpectationsGateOn,
   classifyProductExpectation,
   buildSpiderExpectation,
   buildWhatToExpect,
   buildPestExpectations,
   toExpectationProduct,
 } = require('../services/service-report/pest-report-expectations');
-
-describe('pestReportExpectationsGateOn', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
-  afterEach(() => { process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL; });
-
-  it('is off unless exactly "true"', () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    expect(pestReportExpectationsGateOn()).toBe(false);
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = '1';
-    expect(pestReportExpectationsGateOn()).toBe(false);
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'TRUE';
-    expect(pestReportExpectationsGateOn()).toBe(false);
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
-    expect(pestReportExpectationsGateOn()).toBe(true);
-  });
-});
 
 describe('classifyProductExpectation — explicit product-name map (no heuristics)', () => {
   const cases = [
