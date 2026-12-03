@@ -251,6 +251,17 @@ describe('nearby multi-property detection (<= 2.0 miles)', () => {
     expect(isNearbyMultiPropertyPartner(partialSvcLat, 'tech-adam', PARTNER_HOME_B)).toBe(false);
     expect(isNearbyMultiPropertyPartner(partialRawLng, 'tech-adam', PARTNER_HOME_B)).toBe(false);
 
+    // Conflicting stamp ("100 Oak Lane Apt 2" + line2 "Apt 1" vs customer in "Apt 1") must also be rejected
+    const conflictingStamp = {
+      ...unit1,
+      id: 'svc-conflict-stamp',
+      property_id: 'prop-conflict-stamp',
+      service_address_line1: '100 Oak Lane Apt 2',
+      service_address_line2: 'Apt 1',
+    };
+    expect(attributablePropertyGeo(conflictingStamp)).toBeNull();
+    expect(isNearbyMultiPropertyPartner(unit1, 'tech-adam', conflictingStamp)).toBe(false);
+
     // Adjacent-pair scoring and apply.js guards also reject un-geocoded/unstamped property visits sharing primary coords
     const unattribCand = { date: '2027-01-28', start_time: '15:00', technician_id: 'tech-adam', route_order_ids: [unstampedPropB.id, '__candidate__'] };
     const unattribScored = scoreOnSharedModel(unstampedPropA, HOME_A_GEO, unattribCand, [{ ...unstampedPropB, technician_id: 'tech-adam' }], [], { targets: [] });

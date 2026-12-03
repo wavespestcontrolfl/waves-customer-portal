@@ -887,9 +887,10 @@ function attributablePropertyGeo(row) {
   const { stampedAddressDiverges } = require('../stamped-address');
   if (stampedAddressDiverges(row)) return null;
   const { unitKey, streetEmbeddedUnitKey } = require('../customer-properties');
-  const svcUnit = unitKey(row.service_address_line2) || streetEmbeddedUnitKey(row.service_address_line1);
-  const custUnit = unitKey(row.customer_address_line2) || streetEmbeddedUnitKey(row.customer_address_line1);
-  if (svcUnit !== custUnit) return null;
+  const svcUnits = [unitKey(row.service_address_line2), streetEmbeddedUnitKey(row.service_address_line1)].filter(Boolean);
+  const custUnits = [unitKey(row.customer_address_line2), streetEmbeddedUnitKey(row.customer_address_line1)].filter(Boolean);
+  const allUnits = new Set([...svcUnits, ...custUnits]);
+  if (allUnits.size > 1 || (svcUnits.length > 0) !== (custUnits.length > 0)) return null;
   return parseFiniteCoords(
     row.customer_latitude ?? row.cust_lat,
     row.customer_longitude ?? row.cust_lng,
