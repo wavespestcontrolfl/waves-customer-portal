@@ -2016,9 +2016,34 @@ function estimateMistingInstallUnresolved(estimateDataRaw, options) {
 // kill). The caller fails closed with AREA_ADDONS_GATED in the status family
 // its Bermuda guard uses at that boundary.
 const AREA_ADDONS_GATED_CODE = 'AREA_ADDONS_GATED';
+const TURF_PRICING_V2_AREA_ADDON_KEYS = new Set(['fire_ant_yard', 'web_sweep']);
+function isTurfV2ProposalAddOn(line) {
+  return TURF_PRICING_V2_AREA_ADDON_KEYS.has(line?.addOnKey)
+    || (!line?.addOnKey && (line?.service === 'area_addon_fire_ant_yard' || line?.service === 'area_addon_web_sweep'));
+}
+function areaAddOnsOnlyTurfV2(estimateDataRaw, { pricingAuthority = null } = {}) {
+  const d = parseEstimateJson(estimateDataRaw);
+  if (!d) return false;
+  if (proposalIsAuthoritative(d) && proposalIsItemized(d.proposal)) {
+    const lines = [
+      ...(d.proposal.buildings || []).flatMap((b) => b?.lineItems || []),
+      ...(d.proposal.programs || []), ...(d.proposal.correctiveWork || []),
+    ].filter((l) => typeof l?.addOnKey === 'string' || l?.service === 'area_addon' || l?.priceUnit === AREA_ADDON_PRICE_UNIT);
+    return lines.length > 0 && lines.every(isTurfV2ProposalAddOn);
+  }
+  const lists = [d.engineInputs, d.engineInput, d.inputs, d.engineRequest?.options]
+    .filter((s) => s && typeof s === 'object')
+    .flatMap((s) => [s.services?.areaAddOns, s === d.engineRequest?.options ? s.areaAddOns : undefined])
+    .filter((v) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0));
+  if (lists.some((v) => !Array.isArray(v) || v.some((e) => !TURF_PRICING_V2_AREA_ADDON_KEYS.has(e?.key)))) return false;
+  const rows = storedAreaAddOnRows(d, { pricingAuthority });
+  return (lists.length > 0 || rows.length > 0) && rows.every((r) => TURF_PRICING_V2_AREA_ADDON_KEYS.has(r.addOnKey));
+}
 function estimateAreaAddOnsGated(estimateDataRaw, options) {
-  return estimateDataCarriesAreaAddOns(estimateDataRaw, options)
-    && !require('../../config/feature-gates').gateEnvValue('GATE_AREA_ADDONS');
+  if (!estimateDataCarriesAreaAddOns(estimateDataRaw, options)) return false;
+  const gates = require('../../config/feature-gates');
+  if (gates.gateEnvValue('GATE_AREA_ADDONS')) return false;
+  return !(gates.turfPricingV2Live?.() === true && areaAddOnsOnlyTurfV2(estimateDataRaw, options));
 }
 // Staff-facing message ("sending", "accepting", "booking from it"...).
 function areaAddOnsGatedStaffMessage(action) {
@@ -2033,7 +2058,8 @@ function parseEstimateJson(raw) {
   try { const p = JSON.parse(raw); return p && typeof p === 'object' ? p : null; } catch { return null; }
 }
 function estimateNewServicesV1Gated(estimateDataRaw, options) {
-  if (require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true) return false;
+  const gates = require('../../config/feature-gates');
+  if (gates.estimatorNewServicesV1Live?.() === true) return false;
   const data = parseEstimateJson(estimateDataRaw);
   if (!data) return false;
   const container = require('../estimate-result-container');
@@ -2046,7 +2072,9 @@ function estimateNewServicesV1Gated(estimateDataRaw, options) {
   const rows = proposalRows.length > 0
     ? proposalRows
     : [auth.oneTime?.items, auth.oneTime?.specItems, auth.specItems, auth.results?.oneTime?.items, auth.results?.oneTime?.specItems, auth.lineItems].filter(Array.isArray).flat();
-  return rows.some((r) => r && r.service !== 'area_addon' && NEW_SERVICES_V1_KEYS.has(r.service));
+  const turfV2Live = gates.turfPricingV2Live?.() === true;
+  return rows.some((r) => r && r.service !== 'area_addon' && NEW_SERVICES_V1_KEYS.has(r.service)
+    && !(turfV2Live && r.service === 'area_addon_fire_ant_yard'));
 }
 
 function gatedAddOnStaffRefusal(estimateDataRaw, action, options) {

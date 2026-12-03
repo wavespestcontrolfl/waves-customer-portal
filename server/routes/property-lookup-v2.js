@@ -5326,8 +5326,11 @@ function areaAddOnInputError(message, code = 'AREA_ADDON_INPUT_INVALID') {
   err.failClosed = true;
   return err;
 }
-function requireAreaAddOnsGate() {
-  if (require('../config/feature-gates').gateEnvValue('GATE_AREA_ADDONS')) return;
+function requireAreaAddOnsGate(raw) {
+  const gates = require('../config/feature-gates');
+  if (gates.gateEnvValue('GATE_AREA_ADDONS')) return;
+  if (gates.turfPricingV2Live?.() && Array.isArray(raw)
+    && raw.every((e) => e && (e.key === 'fire_ant_yard' || e.key === 'web_sweep'))) return;
   throw areaAddOnInputError('Area add-on treatments are not enabled on this environment (GATE_AREA_ADDONS) - remove the add-ons or flip the gate.', 'AREA_ADDONS_GATED');
 }
 // `track` is the estimate's grass track; `grassChosen` says the operator
@@ -5341,7 +5344,7 @@ function areaAddOnsFromOptions(options, { track, grassChosen }) {
   if (raw === undefined || raw === null) return undefined;
   if (!Array.isArray(raw)) throw areaAddOnInputError('areaAddOns must be a list of { key, areaSqFt }.');
   if (raw.length === 0) return undefined;
-  requireAreaAddOnsGate();
+  requireAreaAddOnsGate(raw);
   const { AREA_ADDONS } = require('../services/pricing-engine/constants');
   return raw.map((entry, index) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {

@@ -2260,6 +2260,21 @@ const applyBoraCareRowIfActive = (active, row) => {
   else applyServerBoraCarePricingConfig(null, null, false);
 };
 
+const PLUG_SPACING_LEGACY_OPTIONS = [
+  { value: "12", label: '12" Economy' },
+  { value: "9", label: '9" Standard' },
+  { value: "6", label: '6" Premium' },
+];
+function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
+  if (!turfPricingV2Available) return PLUG_SPACING_LEGACY_OPTIONS;
+  const current = String(currentSpacing || '');
+  return [
+    { value: "12", label: '12" Spacing (whole 64-plug trays, max 4 trays)' },
+    ...(current === "9" ? [{ value: "9", label: '9" Standard (legacy)' }] : []),
+    ...(current === "6" ? [{ value: "6", label: '6" Premium (legacy)' }] : []),
+  ];
+}
+
 export default function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -4385,7 +4400,7 @@ export default function EstimateToolViewV2({
           setBoraCareAtticV2Available(row?.boraCareAtticV2 === true);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
-          if (row?.turfPricingV2 === true) setTurfPricingV2Available(true);
+          setTurfPricingV2Available(row?.turfPricingV2 === true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -8419,15 +8434,7 @@ export default function EstimateToolViewV2({
                     <Field label="Spacing" id="estimate-plugSpacing" className="mb-4">
                       <SelectV2
                         k="plugSpacing"
-                        options={turfPricingV2Available ? [
-                          { value: "12", label: '12" Spacing (whole 64-plug trays, max 4 trays)' },
-                          ...(String(form.plugSpacing) === "9" ? [{ value: "9", label: '9" Standard (legacy)' }] : []),
-                          ...(String(form.plugSpacing) === "6" ? [{ value: "6", label: '6" Premium (legacy)' }] : []),
-                        ] : [
-                          { value: "12", label: '12" Economy' },
-                          { value: "9", label: '9" Standard' },
-                          { value: "6", label: '6" Premium' },
-                        ]}
+                        options={pluggingSpacingOptions(turfPricingV2Available, form.plugSpacing)}
                       />
                     </Field>{" "}
                   </div>{" "}

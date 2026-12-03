@@ -3039,6 +3039,7 @@ function areaAddOnRowFields(item = {}) {
     priceUnit: require('../services/pricing-engine/v1-legacy-mapper').AREA_ADDON_PRICE_UNIT,
   };
 }
+const pluggingV2Fields = (item) => (item?.pluggingV2 === true ? { pluggingV2: true } : {});
 // " per application" after a one-time row's price when the row is priced per application.
 const ONE_TIME_PER_APPLICATION_SUFFIX = ' per application';
 function oneTimePriceUnitSuffix(item = {}) {
@@ -21310,6 +21311,7 @@ function oneTimeItemsForRender(estResult, estData) {
     retainerBilling: row.retainerBilling || null,
     atticSqFt: row.atticSqFt ?? null,
     surfaceSqFt: row.surfaceSqFt ?? null,
+    ...pluggingV2Fields(row),
     ...areaAddOnRowFields(row),
   }));
 }
@@ -21959,6 +21961,7 @@ function normalizeOneTimeBreakdown(estData) {
         retainerBilling: item.retainerBilling || item.trapOnlyRetainerBilling || null,
         atticSqFt: Number(item.atticSqFt) > 0 ? Number(item.atticSqFt) : null,
         surfaceSqFt: Number(item.surfaceSqFt) > 0 ? Number(item.surfaceSqFt) : null,
+        ...pluggingV2Fields(item),
         ...areaAddOnRowFields(item),
       });
     }

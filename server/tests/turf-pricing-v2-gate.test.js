@@ -2,7 +2,9 @@
 
 const { generateEstimate } = require('../services/pricing-engine');
 const { pricePlugging, priceAreaAddOn } = require('../services/pricing-engine/service-pricing');
-const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+const { mapV1ToLegacyShape, gatedAddOnStaffRefusal, gatedAddOnCustomerRefusal } = require('../services/pricing-engine/v1-legacy-mapper');
+const { quoteAreaAddOnHistory, areaAddOnLimitRefusal, HISTORY_CODE } = require('../services/area-addon-limits');
+const { normalizeOneTimeBreakdown } = require('../routes/estimate-public');
 const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
 const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
 const { pluggingReplayOverrides, applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
@@ -335,5 +337,65 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
     expect(askedServiceLines({ service_request: { primary_service_category: 'fire_ant' } })).toEqual(['lawn']);
     expect(serviceKeysFromContext({ services: [{ service: 'fire_ant' }] })).toEqual(['lawn_care']);
     expect(await classifyServiceIntent('I have fire ants all over my yard', { allowModel: async () => false })).toMatchObject({ interest: null });
+  });
+
+  test('honors GATE_TURF_PRICING_V2 at persisted boundaries, activates Fire Ant 1/yr limits, and preserves pluggingV2 in customer row normalization', async () => {
+    process.env.GATE_TURF_PRICING_V2 = 'true';
+
+    // 1. Persisted estimate boundaries allow Fire Ant and Web Sweep while keeping unrelated gated services blocked
+    const faEst = generateEstimate({ ...MEASURED, services: { fireAnt: { areaSqFt: 5000 } } });
+    const faSaved = { engineInputs: { ...MEASURED, services: { fireAnt: { areaSqFt: 5000 } } }, result: mapV1ToLegacyShape(faEst), engineResult: faEst };
+    expect(gatedAddOnStaffRefusal(faSaved, 'sending')).toBeNull();
+    expect(gatedAddOnCustomerRefusal(faSaved)).toBeNull();
+
+    const wsEst = generateEstimate({ ...MEASURED, services: { areaAddOns: [{ key: 'web_sweep' }] } });
+    const wsSaved = { engineInputs: { ...MEASURED, services: { areaAddOns: [{ key: 'web_sweep' }] } }, result: mapV1ToLegacyShape(wsEst), engineResult: wsEst };
+    expect(gatedAddOnStaffRefusal(wsSaved, 'sending')).toBeNull();
+    expect(gatedAddOnCustomerRefusal(wsSaved)).toBeNull();
+
+    const tickSaved = { result: { oneTime: { items: [{ service: 'tick_control', name: 'Tick Control', price: 149 }] } } };
+    expect(gatedAddOnStaffRefusal(tickSaved, 'sending')).toMatchObject({ code: 'ESTIMATOR_NEW_SERVICES_DISABLED' });
+    expect(gatedAddOnCustomerRefusal(tickSaved)).toMatchObject({ code: 'ESTIMATOR_NEW_SERVICES_DISABLED' });
+
+    const mixedAddOnSaved = {
+      engineInputs: { ...MEASURED, services: { areaAddOns: [{ key: 'web_sweep' }, { key: 'chinch_bug', areaSqFt: 5000 }] } },
+      result: { oneTime: { items: [{ service: 'area_addon', addOnKey: 'web_sweep', price: 89 }, { service: 'area_addon', addOnKey: 'chinch_bug', price: 150 }] } },
+    };
+    expect(gatedAddOnStaffRefusal(mixedAddOnSaved, 'sending')).toMatchObject({ code: 'AREA_ADDONS_GATED' });
+    expect(gatedAddOnCustomerRefusal(mixedAddOnSaved)).toMatchObject({ code: 'AREA_ADDONS_GATED' });
+
+    // 2. Fire Ant yearly application-limit checks activate under GATE_TURF_PRICING_V2 (unrelated limits stay off)
+    const failingDb = () => { throw new Error('db unavailable'); };
+    expect(await areaAddOnLimitRefusal(failingDb, {
+      estimate: { id: 'est-fa', estimate_data: faSaved, address: '123 Main St, Sarasota, FL 34232' },
+    })).toMatchObject({ status: 409, body: { code: HISTORY_CODE } });
+    expect(await areaAddOnLimitRefusal(failingDb, {
+      estimate: { id: 'est-bed', estimate_data: { result: { oneTime: { items: [{ service: 'area_addon', addOnKey: 'bed_pre_emergent', price: 120 }] } } }, address: '123 Main St, Sarasota, FL 34232' },
+    })).toBeNull();
+    const historyCheck = await quoteAreaAddOnHistory(null, {
+      entries: [{ key: 'fire_ant_yard' }],
+      customerId: '11111111-1111-4111-8111-111111111111',
+      requesterRole: 'technician',
+    });
+    expect(historyCheck).toEqual({ available: false, reason: 'history_not_authorized' });
+
+    // 3. V2 plugging preserves pluggingV2 through normalizeOneTimeBreakdown so customer copy picks plugging_v2
+    const plugEst = generateEstimate({ ...MEASURED, services: { plugging: { area: 64, spacing: 12 } } });
+    const plugSaved = { result: mapV1ToLegacyShape(plugEst), engineResult: plugEst };
+    const normMapped = normalizeOneTimeBreakdown(plugSaved).items.find((r) => r.service === 'plugging');
+    expect(normMapped.pluggingV2).toBe(true);
+    expect(resolveOneTimeServiceCopy(normMapped).key).toBe('plugging_v2');
+
+    const normEngineOnly = normalizeOneTimeBreakdown({ engineResult: plugEst }).items.find((r) => r.service === 'plugging');
+    expect(normEngineOnly.pluggingV2).toBe(true);
+    expect(resolveOneTimeServiceCopy(normEngineOnly).key).toBe('plugging_v2');
+
+    // When GATE_TURF_PRICING_V2 turns OFF, boundaries refuse Fire Ant & Web Sweep and limit recheck turns off
+    delete process.env.GATE_TURF_PRICING_V2;
+    expect(gatedAddOnStaffRefusal(faSaved, 'sending')).toMatchObject({ code: 'ESTIMATOR_NEW_SERVICES_DISABLED' });
+    expect(gatedAddOnStaffRefusal(wsSaved, 'sending')).toMatchObject({ code: 'AREA_ADDONS_GATED' });
+    expect(await areaAddOnLimitRefusal(failingDb, {
+      estimate: { id: 'est-fa', estimate_data: faSaved, address: '123 Main St, Sarasota, FL 34232' },
+    })).toBeNull();
   });
 });
