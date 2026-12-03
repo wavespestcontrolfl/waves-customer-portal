@@ -2858,16 +2858,49 @@ function generateEstimate(input) {
   // the codex #3594 r4 pattern): priceFoamDrill defaults to 5 points when the
   // count is absent, so an unscoped commercial request would get a firm
   // 5-point price. Residential keeps the default.
+  const safeFoamEstimateLine = (service, name, hasPointsKey, rawPoints, runPricer) => {
+    const manualReviewRow = () => ({
+      service,
+      name,
+      price: null,
+      ...(service === 'foam_recurring' ? {
+        annual: null, monthly: null, perVisit: null, perTreatment: null, visitsPerYear: null,
+        discountable: false,
+      } : {}),
+      quoteRequired: true,
+      requiresMeasurement: false,
+      requiresManualReview: true,
+      manualReviewReasons: ['foam_points_out_of_range'],
+      warnings: ['foam_points_out_of_range'],
+      points: null,
+      detail: 'Drill point count out of range (1–20) — manual review required',
+    });
+    const isOmitted = !hasPointsKey || rawPoints === undefined;
+    if (!isOmitted && (rawPoints === null || String(rawPoints).trim() === '')) {
+      return manualReviewRow();
+    }
+    const pointsArg = isOmitted ? undefined : rawPoints;
+    try {
+      return runPricer(pointsArg);
+    } catch (err) {
+      if (err && err.code === 'FOAM_POINTS_OUT_OF_RANGE') {
+        return manualReviewRow();
+      }
+      throw err;
+    }
+  };
   const foamOptions = typeof services.foam === 'object' && services.foam !== null
     ? services.foam
     : {};
   const foamScoped = Number(foamOptions.points) > 0;
   if (services.foam && !useCommercialManualQuote(services.foam, 'pest_control', { scopedOneTime: foamScoped })) {
-    const result = priceFoamDrill(Object.prototype.hasOwnProperty.call(foamOptions, 'points') ? foamOptions.points : undefined, {
+    const hasFoamPointsKey = Object.prototype.hasOwnProperty.call(foamOptions, 'points');
+    const result = safeFoamEstimateLine('foam_drill', 'Termite Foam Service', hasFoamPointsKey, foamOptions.points, (pts) => priceFoamDrill(pts, {
       urgency: foamOptions.urgency || 'ROUTINE',
       afterHours: foamOptions.afterHours || false,
       legacyUrgency: legacyPricingRules(input),
-    });
+      knobs: input.foamPricingKnobs && typeof input.foamPricingKnobs === 'object' ? input.foamPricingKnobs : undefined,
+    }));
     lineItems.push(result);
   }
   // Recurring spot-foam termite program. Standalone recurring line: priced by
@@ -2880,10 +2913,11 @@ function generateEstimate(input) {
   const foamRecurringService = services.foamRecurring || services.foam_recurring;
   if (foamRecurringService) {
     const foamRecOptions = serviceOptions(foamRecurringService);
-    const result = priceRecurringFoam(
-      Object.prototype.hasOwnProperty.call(foamRecOptions, 'points') ? foamRecOptions.points : undefined,
-      { cadence: foamRecOptions.cadence || foamRecOptions.frequency },
-    );
+    const hasFoamRecPointsKey = Object.prototype.hasOwnProperty.call(foamRecOptions, 'points');
+    const result = safeFoamEstimateLine('foam_recurring', 'Recurring Termite Foam Service', hasFoamRecPointsKey, foamRecOptions.points, (pts) => priceRecurringFoam(pts, {
+      cadence: foamRecOptions.cadence || foamRecOptions.frequency,
+      knobs: input.foamRecurringPricingKnobs && typeof input.foamRecurringPricingKnobs === 'object' ? input.foamRecurringPricingKnobs : undefined,
+    }));
     lineItems.push(result);
     // foam_recurring does NOT add to activeServiceKeys for tier determination
   }

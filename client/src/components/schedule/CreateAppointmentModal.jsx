@@ -53,6 +53,8 @@ import { labelNamesRetiredSale, RETIRED_SALE_SERVICE_KEYS } from '../../constant
 import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskNotice } from '../../lib/addressAsks';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
+import { cleanSearchInput } from '@search-query';
+import ServiceSearchResults from './ServiceSearchResults';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import { AskedTimeBoxLegacy } from './DayOnlyPromiseLegacy';
@@ -1989,9 +1991,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     };
   }, []);
 
-  // Debounced Service Library search (same endpoint + filters as /admin/services catalog).
+  // Debounced Service Library search (picker mode drops hidden-description noise and ranks title matches first).
   useEffect(() => {
-    const q = serviceSearch.trim();
+    const q = cleanSearchInput(serviceSearch);
     if (!q) { setServiceResults([]); setServiceLoading(false); return; }
     setServiceLoading(true);
     // A response belongs to the customer + query that asked for it (codex
@@ -2003,6 +2005,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         const params = new URLSearchParams();
         params.set('search', q);
         params.set('is_active', 'true');
+        params.set('picker', '1');
         // Hide retired-for-sale rows (quarterly T&S, retired 2026-09-24);
         // a customer who already has visits on one (the grandfathered plan) still
         // sees it for a catch-up visit.
@@ -6981,34 +6984,15 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 inputMode="search"
                 enterKeyHint="search"
               />
-              {serviceSearch.trim().length > 0 && (
-                <div style={{ marginTop: 8, background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, maxHeight: 280, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
-                  {serviceResults.map((svc, i) => (
-                    <button type="button"
-                      key={`${svc.id || svc.name}-${i}`}
-                      onClick={() => addServiceFromCatalog(svc)}
-                      className="waves-sq-row u-focus-ring"
-                      style={{ width: '100%', textAlign: 'left', font: 'inherit', background: 'transparent', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: '#18181B', minHeight: 48, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
-                    >
-                      <span style={{ flex: 1, fontWeight: 500, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{svc.name}</span>
-                      {(svc.base_price != null || svc.priceMin != null) && (
-                        <span style={{ color: D.text, fontFamily: ROBOTO_STACK, fontSize: 12, whiteSpace: 'nowrap' }}>
-                          ${Number(svc.base_price ?? svc.priceMin).toFixed(2)}
-                        </span>
-                      )}
-                    </button>
-                  ))}
-                  {!serviceLoading && serviceResults.length === 0 && (
-                    <div style={{ padding: '14px', textAlign: 'center', color: D.muted, fontSize: 13 }}>
-                      No services match &ldquo;{serviceSearch}&rdquo;
-                    </div>
-                  )}
-                  {serviceLoading && serviceResults.length === 0 && (
-                    <div style={{ padding: '14px', textAlign: 'center', color: D.muted, fontSize: 13 }}>
-                      Searching…
-                    </div>
-                  )}
-                </div>
+              {cleanSearchInput(serviceSearch).length > 0 && (
+                <ServiceSearchResults
+                  query={serviceSearch}
+                  results={serviceResults}
+                  loading={serviceLoading}
+                  onSelect={addServiceFromCatalog}
+                  colors={D}
+                  priceFontStack={ROBOTO_STACK}
+                />
               )}
               {addingService && (
                 <button

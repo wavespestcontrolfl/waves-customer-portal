@@ -2804,6 +2804,9 @@ const WAVEGUARD = {
     pre_slab_termidor: true,    // Excluded — no discount
     foam_recurring: true,       // Recurring spot-foam: standalone, no WaveGuard tier or bundle % discount (cadence multiplier is its only discount)
     termite_bond: true,         // Warranty rider (owner 2026-07-20): fixed quarterly rate by term, no tier count, no bundle % discount
+    termite_bond_1yr: true,
+    termite_bond_5yr: true,
+    termite_bond_10yr: true,
     // Station rental uplift (owner 2026-07-26): straight hardware cost
     // recovery on stations Waves still owns — discounting it would give away
     // the stations, not a margin. No tier count, no bundle % discount.

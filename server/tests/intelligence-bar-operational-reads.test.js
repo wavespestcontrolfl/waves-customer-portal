@@ -312,15 +312,58 @@ test('find_duplicates caps the canonical queue and says so, instead of handing t
 });
 
 describe('call log finds calls not linked to a customer', () => {
-  test('search matches transcript words, escapes LIKE wildcards, and returns the matching text', async () => {
+  test('search runs Postgres full-text search first, falls back to escaped LIKE when FTS finds nothing, and keeps pagination in full-text mode', async () => {
     const transcript = `${'x'.repeat(400)} Jeff is a project manager. I'm the owner of the company. ${'y'.repeat(400)}`;
-    db.__rows = () => [{ id: 'unlinked', customer_id: null, from_phone: '+15555550101', to_phone: '+15555550102', transcription: transcript }];
+    db.__rows = (q) => (q.sql.includes('websearch_to_tsquery')
+      ? [{ id: 'unlinked', customer_id: null, from_phone: '+15555550101', to_phone: '+15555550102', transcription: transcript, match_snippet: 'Jeff is a project manager.' }]
+      : []);
     const result = await executeCommsTool('get_call_log', { search: 'project manager', days_back: 14 });
     expect(result.error).toBeUndefined();
-    expect(db.__queries[0].sql).toMatch(/"?call_log"?\."?transcription"? ILIKE \$\d+ ESCAPE/);
-    expect(db.__queries[0].bindings).toContain('%project manager%');
-    expect(result.calls[0].match_excerpt).toContain('project manager');
-    await executeCommsTool('get_call_log', { search: '50%_off' });
+    expect(result.search_mode).toBe('full_text');
+    expect(db.__queries).toHaveLength(1);
+    expect(db.__queries[0].sql).toMatch(/to_tsvector\('english', call_log\.transcription\) @@ websearch_to_tsquery\('english', \$\d+\)/);
+    expect(db.__queries[0].sql).toMatch(/ts_headline\('english', call_log\.transcription/);
+    expect(db.__queries[0].sql).toMatch(/ts_rank\(/);
+    expect(db.__queries[0].bindings).toContain('project manager');
+    expect(result.calls[0].match_excerpt).toBe('Jeff is a project manager.');
+
+    // When FTS returns zero rows on page 1, fall back to escaped ILIKE.
+    db.__queries = [];
+    db.__rows = (q) => (q.sql.includes('ILIKE')
+      ? [{ id: 'promo', customer_id: null, from_phone: '+15555550101', to_phone: '+15555550102', transcription: 'Offer is 50%_off today.' }]
+      : []);
+    const subResult = await executeCommsTool('get_call_log', { search: '50%_off' });
+    expect(subResult.search_mode).toBe('substring');
+    expect(db.__queries.at(-1).sql).toMatch(/call_log\.transcription ILIKE \$\d+ ESCAPE/);
+    expect(db.__queries.at(-1).bindings).toContain('%50\\%\\_off%');
+    expect(subResult.calls[0].match_excerpt).toContain('50%_off');
+
+    // When offset moves past the end of FTS pages, stay in full_text mode (do not fall back to ILIKE).
+    db.__queries = [];
+    db.__rows = (q) => (q.sql.includes('select 1') ? [{ '?column?': 1 }] : []);
+    const pastEnd = await executeCommsTool('get_call_log', { search: 'project manager', offset: 20 });
+    expect(pastEnd.search_mode).toBe('full_text');
+    expect(pastEnd.calls).toEqual([]);
+    expect(db.__queries.some((q) => q.sql.includes('ILIKE'))).toBe(false);
+  });
+
+  test('search_messages uses Postgres FTS with ranked snippets and escapes wildcards on substring fallback', async () => {
+    db.__rows = (q) => (q.sql.includes('websearch_to_tsquery')
+      ? [{ id: 'msg-1', direction: 'inbound', message_body: 'Can we reschedule my Friday visit?', match_snippet: 'Can we reschedule my Friday visit?', from_phone: '+15555550101', to_phone: '+15555550102' }]
+      : []);
+    const fts = await executeCommsTool('search_messages', { search: 'rescheduling', days_back: 14 });
+    expect(fts.error).toBeUndefined();
+    expect(fts.search_mode).toBe('full_text');
+    expect(fts.messages[0].match_snippet).toBe('Can we reschedule my Friday visit?');
+    expect(db.__queries[0].sql).toMatch(/to_tsvector\('english', sms_log\.message_body\) @@ websearch_to_tsquery\('english', \$\d+\)/);
+
+    db.__queries = [];
+    db.__rows = (q) => (q.sql.includes('ILIKE')
+      ? [{ id: 'msg-2', direction: 'inbound', message_body: 'Code is 50%_off', from_phone: '+15555550101', to_phone: '+15555550102' }]
+      : []);
+    const sub = await executeCommsTool('search_messages', { search: '50%_off', days_back: 14 });
+    expect(sub.search_mode).toBe('substring');
+    expect(db.__queries.at(-1).sql).toMatch(/sms_log\.message_body ILIKE \$\d+ ESCAPE/);
     expect(db.__queries.at(-1).bindings).toContain('%50\\%\\_off%');
   });
 
@@ -332,9 +375,20 @@ describe('call log finds calls not linked to a customer', () => {
     expect(query.bindings.filter((value) => value === '5555550101')).toHaveLength(2);
   });
 
-  test('short search and incomplete phone are refused before any query', async () => {
+  test('short search, oversized search, and incomplete phone are refused before any query', async () => {
     expect((await executeCommsTool('get_call_log', { search: 'ab' })).error).toMatch(/3 characters/);
+    expect((await executeCommsTool('get_call_log', { search: 'x'.repeat(201) })).error).toMatch(/200 characters/);
+    expect((await executeCommsTool('search_messages', { search: 'x'.repeat(201) })).error).toMatch(/200 characters/);
     expect((await executeCommsTool('get_call_log', { phone: '555-0101' })).error).toMatch(/10-digit/);
     expect(db.__queries).toHaveLength(0);
+  });
+
+  test('admin phones are excluded in SQL before ranking, pagination, and FTS fallback', async () => {
+    db.__rows = () => [];
+    await executeCommsTool('search_messages', { search: 'gate', days_back: 7 });
+    expect(db.__queries[0].sql).toMatch(/NOT \(COALESCE\(sms_log\.from_phone/);
+    db.__queries = [];
+    await executeCommsTool('get_call_log', { search: 'gate', days_back: 7 });
+    expect(db.__queries[0].sql).toMatch(/NOT \(\(COALESCE\(call_log\.from_phone/);
   });
 });

@@ -463,14 +463,14 @@ describe('deriveProposalDraft', () => {
     expect(draft.correctiveWork.every((w) => w.amount === 275)).toBe(true);
   });
 
-  test('r3d: WDO inspections exempt, root one-time beside result, ancillary result does not hide engineResult rows', async () => {
-    // wdo_inspection = canonical non-taxable (FL §212.08(6)).
+  test('r3d: commercial WDO inspections taxable (FL Rule 12A-1.009), root one-time beside result, ancillary result does not hide engineResult rows', async () => {
+    // Nonresidential / commercial WDO inspection is taxable under FL Rule 12A-1.009.
     const wdo = await deriveProposalDraft({ category: 'COMMERCIAL',
       estimate_data: {
         result: { oneTime: { items: [{ service: 'wdo_inspection', name: 'WDO Inspection', price: 250 }] } },
       },
     });
-    expect(wdo.correctiveWork[0].taxable).toBe(false);
+    expect(wdo.correctiveWork[0].taxable).toBe(true);
 
     // Root one_time.items beside a truthy result still collects.
     const rootOneTime = await deriveProposalDraft({ category: 'COMMERCIAL',
@@ -1024,6 +1024,6 @@ describe('businessTaxRulesFor', () => {
       buildings: [{ name: 'A', lineItems: [{ id: 'turf', service: 'lawn', description: 'Turf', frequency: 'monthly' }] }],
       programs: [{ id: 'pest-program', service: 'pest', label: 'Pest' }],
     });
-    expect(rules).toEqual({ 'bed-bug': true, wdo: false, turf: false, 'pest-program': true });
+    expect(rules).toEqual({ 'bed-bug': true, wdo: true, turf: false, 'pest-program': true });
   });
 });

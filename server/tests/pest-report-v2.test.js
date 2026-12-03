@@ -185,74 +185,45 @@ describe('buildPestReportV2 — supporting metric', () => {
 });
 
 describe('pestReportV2PdfSignature — PDF cache-key component', () => {
-  afterEach(() => { delete process.env.PEST_REPORT_V2; delete process.env.GATE_PEST_TRACE_OR_NOTHING; });
+  afterEach(() => { delete process.env.PEST_REPORT_V2; });
 
-  test('trace-or-nothing gate appends -ton1 to every pest-line key (cached PDFs re-render once)', () => {
+  test('every pest-line key carries -ton1-pex5-rain1-noarea1, independent of PEST_REPORT_V2, and no other line does', () => {
     process.env.PEST_REPORT_V2 = 'true';
-    process.env.GATE_PEST_TRACE_OR_NOTHING = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-ton1-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-ton1-pex5-rain1-noarea1');
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'cockroach' } }),
-    })).toBe('-roachtyped2-ton1-rain1-noarea1');
-    // Non-pest lines stay untouched in every gate state.
+    })).toBe('-roachtyped2-ton1-pex5-rain1-noarea1');
+    delete process.env.PEST_REPORT_V2;
+    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-ton1-pex5-rain1-noarea1');
     expect(pestReportV2PdfSignature({ service_line: 'lawn' })).toBe('');
-    delete process.env.GATE_PEST_TRACE_OR_NOTHING;
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-rain1-noarea1');
   });
 
-  test('-ton1 keys pest PDFs even with PEST_REPORT_V2 off — the suppression is V2-independent (codex P1)', () => {
-    delete process.env.PEST_REPORT_V2;
-    process.env.GATE_PEST_TRACE_OR_NOTHING = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-ton1-rain1-noarea1');
-    delete process.env.GATE_PEST_TRACE_OR_NOTHING;
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-rain1-noarea1');
-  });
-
-  test('every pest-line key carries -rain1 and no other line does', () => {
+  it('marks pest-line records when PEST_REPORT_V2 is on', () => {
     process.env.PEST_REPORT_V2 = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-rain1-noarea1');
-    expect(pestReportV2PdfSignature({
-      service_line: 'pest',
-      service_data: JSON.stringify({ typedReportSnapshot: { type: 'cockroach' } }),
-    })).toBe('-roachtyped2-rain1-noarea1');
-    delete process.env.PEST_REPORT_V2;
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-rain1-noarea1');
-    expect(pestReportV2PdfSignature({ service_line: 'lawn' })).toBe('');
-    process.env.GATE_PEST_TRACE_OR_NOTHING = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-ton1-rain1-noarea1');
-  });
-
-  it('is empty when the gate is off, regardless of line', () => {
-    delete process.env.PEST_REPORT_V2;
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-rain1-noarea1');
-  });
-
-  it('marks pest-line records only when the gate is on', () => {
-    process.env.PEST_REPORT_V2 = 'true';
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-rain1-noarea1');
-    expect(pestReportV2PdfSignature({ service_type: 'Quarterly Pest Control' })).toBe('-pestv2c-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pestv2c-ton1-pex5-rain1-noarea1');
+    expect(pestReportV2PdfSignature({ service_type: 'Quarterly Pest Control' })).toBe('-pestv2c-ton1-pex5-rain1-noarea1');
     // Cockroach typed records dropped the dashboard (owner 2026-07-27) —
     // their PDFs carry a distinct suffix so cached dashboard renders
     // re-render once on next view.
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'cockroach' } }),
-    })).toBe('-roachtyped2-rain1-noarea1');
+    })).toBe('-roachtyped2-ton1-pex5-rain1-noarea1');
     // the whole roach FAMILY shares the opt-out (codex P1 #3007)
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'german_roach_knockdown' } }),
-    })).toBe('-roachtyped2-rain1-noarea1');
+    })).toBe('-roachtyped2-ton1-pex5-rain1-noarea1');
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'palmetto_roach_knockdown' } }),
-    })).toBe('-roachtyped2-rain1-noarea1');
+    })).toBe('-roachtyped2-ton1-pex5-rain1-noarea1');
     expect(pestReportV2PdfSignature({
       service_line: 'pest',
       service_data: JSON.stringify({ typedReportSnapshot: { type: 'bed_bug' } }),
-    })).toBe('-pestv2c-rain1-noarea1');
-    // Other lines keep their keys — the pest gate must not invalidate
+    })).toBe('-pestv2c-ton1-pex5-rain1-noarea1');
+    // Other lines keep their keys — pest suffixes must not invalidate
     // cached lawn/mosquito/termite report PDFs.
     expect(pestReportV2PdfSignature({ service_line: 'mosquito' })).toBe('');
     expect(pestReportV2PdfSignature({ service_type: 'Lawn Fertilization' })).toBe('');
@@ -326,30 +297,14 @@ describe('buildPestReportV2 — technician AI report copy in the hero summary sl
   });
 });
 
-describe('buildPestReportV2 — expectations wiring (GATE_PEST_REPORT_EXPECTATIONS)', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
-  afterEach(() => { process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL; });
+describe('buildPestReportV2 — expectations wiring', () => {
 
   const APPLICATIONS = [
     { product: { name: 'Taurus SC', active_ingredient: 'Fipronil', category: 'insecticide' }, targets: ['ants'] },
   ];
   const ACTION_LABELS = ['Swept eaves, window frames, door frames, and lanai'];
 
-  it('gate off: payload has no expectations key (byte-identical to before this lane)', () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    const out = buildPestReportV2({
-      premiumExperience: premium(),
-      applications: APPLICATIONS,
-      actionLabels: ACTION_LABELS,
-    });
-    // codex P0 #5137 r6: the key is ABSENT, never a serialized null — the
-    // gate-off payload must be byte-identical to a build without this feature.
-    expect(out).not.toHaveProperty('expectations');
-    expect(JSON.stringify(out)).not.toContain('expectations');
-  });
-
-  it('gate on: composes spiders and what-to-expect from the passed-in facts', () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
+  it('composes spiders and what-to-expect from the passed-in facts', () => {
     const out = buildPestReportV2({
       premiumExperience: premium(),
       applications: APPLICATIONS,
@@ -359,14 +314,12 @@ describe('buildPestReportV2 — expectations wiring (GATE_PEST_REPORT_EXPECTATIO
     expect(out.expectations.whatToExpect.lines[0]).toMatch(/non-repellent/);
   });
 
-  it('gate on but no relevant facts: the expectations key is omitted (no data → no block)', () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
+  it('omits the expectations key when there are no relevant facts (no data -> no block)', () => {
     const out = buildPestReportV2({ premiumExperience: premium() });
     expect(out).not.toHaveProperty('expectations');
   });
 
-  it('gate on with only one block: the other child keys are omitted, never null (codex P0 #5137 r6)', () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
+  it('with only one block: the other child keys are omitted, never null (codex P0 #5137 r6)', () => {
     const out = buildPestReportV2({
       premiumExperience: premium(),
       applications: APPLICATIONS,
@@ -383,8 +336,7 @@ describe('buildPestReportV2 — expectations wiring (GATE_PEST_REPORT_EXPECTATIO
   // ever ran — discarding a recorded eave-sweeping / product
   // expectation exactly where it would have been the section's ONLY
   // content.
-  it('sparse callback: expectations alone keeps the section alive (gate on)', () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
+  it('sparse callback: expectations alone keeps the section alive', () => {
     const sparsePremium = premium({
       primaryMove: null, bugFiles: [], pressureReceipt: null, weatherCall: null, aiSummaryPersonality: null,
     });
@@ -401,40 +353,5 @@ describe('buildPestReportV2 — expectations wiring (GATE_PEST_REPORT_EXPECTATIO
     expect(out.supportingMetric).toBeFalsy();
     expect(out.aiSummary).toBeNull();
     expect(out.customerConcern).toBeNull();
-  });
-
-  it('sparse callback: the same payload returns null with the gate off (old emptiness behavior, unchanged)', () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    const sparsePremium = premium({
-      primaryMove: null, bugFiles: [], pressureReceipt: null, weatherCall: null, aiSummaryPersonality: null,
-    });
-    const out = buildPestReportV2({
-      premiumExperience: sparsePremium,
-      suppressDefense: true,
-      applications: APPLICATIONS,
-      actionLabels: ACTION_LABELS,
-    });
-    expect(out).toBeNull();
-  });
-});
-
-describe('pestReportV2PdfSignature — expectations gate suffix', () => {
-  const ORIGINAL = process.env.GATE_PEST_REPORT_EXPECTATIONS;
-  afterEach(() => { process.env.GATE_PEST_REPORT_EXPECTATIONS = ORIGINAL; });
-
-  it('appends -pex5 to the pest-line key when the gate is on, independent of PEST_REPORT_V2', () => {
-    process.env.GATE_PEST_REPORT_EXPECTATIONS = 'true';
-    const ORIGINAL_V2 = process.env.PEST_REPORT_V2;
-    delete process.env.PEST_REPORT_V2;
-    try {
-      expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-pex5-rain1-noarea1');
-    } finally {
-      process.env.PEST_REPORT_V2 = ORIGINAL_V2;
-    }
-  });
-
-  it('is absent when the gate is off', () => {
-    delete process.env.GATE_PEST_REPORT_EXPECTATIONS;
-    expect(pestReportV2PdfSignature({ service_line: 'pest' })).toBe('-rain1-noarea1');
   });
 });

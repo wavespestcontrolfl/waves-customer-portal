@@ -503,9 +503,9 @@ export default function ServiceReportDocument({ data, token }) {
   const callbackSchematicSuppressed = data.isCallback === true
     && data.reserviceGateOn === true
     && Boolean(data.reserviceReport);
-  // GATE_PEST_TRACE_OR_NOTHING (owner 2026-08-31): the whole pest line —
+  // Traced spray map or nothing (owner 2026-08-31): the whole pest line —
   // recurring, one-time, re-service — prints a traced map or nothing; the
-  // '-ton1' PDF key suffix re-renders cached pest documents once.
+  // '-ton1' PDF key suffix stays for cached pest documents.
   // GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES: a lawn visit whose coverage verdict,
   // frozen at completion, says the zones were only schematic defaults prints no
   // generated map or A-D legend either (the server sets lawnCoverageHidden; the
@@ -1197,7 +1197,7 @@ export default function ServiceReportDocument({ data, token }) {
           </div>
         )}
 
-        {/* Spiders / what-to-expect (GATE_PEST_REPORT_EXPECTATIONS, dark).
+        {/* Spiders / what-to-expect.
             pestV2.expectations is built server-side (pest-report-v2.js) and
             is already PDF-safe as delivered. */}
         {pestV2?.expectations?.spiders?.expectation && (

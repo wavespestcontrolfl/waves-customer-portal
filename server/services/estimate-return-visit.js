@@ -1,4 +1,4 @@
-// Returning-visitor projection for the estimate page (GATE_ESTIMATE_RETURN_VISIT).
+// Returning-visitor projection for the estimate page.
 //
 // Pure: takes the sessionized estimate_views (estimate-engagement-sessions,
 // oldest-first, the current open already counted) and the estimate blob, and

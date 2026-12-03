@@ -2673,8 +2673,8 @@ router.get('/:token/map.svg', async (req, res, next) => {
     // 2026-08-30) — the standalone map endpoint must not keep serving what
     // the live page and PDF no longer render (codex P2 r6). Same scoping
     // as the PDF: only lines whose reservice block composed (rs2-keyed).
-    // GATE_PEST_TRACE_OR_NOTHING (owner 2026-08-31) widens the verdict to
-    // the whole pest line ('-ton1'-keyed).
+    // Traced spray map or nothing widens the verdict to the whole pest line
+    // ('-ton1'-keyed, always on).
     // GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES (codex #6089 r2): a lawn report
     // whose coverage is hidden by the verdict frozen at completion must not
     // keep serving that schematic A-D map here either.

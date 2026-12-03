@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useRef, useCallback, useMemo, useId, createContext, useContext } from 'react';
+import { Fragment, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, tokenCustomerId, tokenContactKey } from '../hooks/useAuth';
@@ -4189,7 +4189,9 @@ function ServicesTab({ historyProperty = null, customerId = null, onSavedScopeUn
   };
 
   const SERVICES_PAGE_SIZE = 100;
-  useEffect(() => {
+  // Layout effect runs synchronously on commit so a fast click on "Load More"
+  // cannot race ahead of a passive reset and get aborted by its own render.
+  useLayoutEffect(() => {
     moreSequence.current += 1;
     setLoadingMore(false);
     if (!historyRead.data) {
@@ -10839,10 +10841,8 @@ function useLearnArticles() {
   return useMemo(() => buildArticles({ celsiusMaxPerYear }), [celsiusMaxPerYear]);
 }
 
-// Local Conditions slot on the Learn tab. GATE_PORTAL_YARD_CALENDAR (dark): the
-// server answers {available:false} off the gate and the existing
-// WeatherPestWidget renders exactly as before; on, the yard-month card takes
-// its place. While the gate answer is pending the widget is already mounted
+// Local Conditions slot on the Learn tab: GET /api/feed/yard serves the
+// yard-month card (with {available:false} fallback to WeatherPestWidget). While the gate answer is pending the widget is already mounted
 // (its reads start at once) but held on its own loading panel, so gate-off
 // pays no extra round trip and gate-on never flashes the old widget.
 function LocalConditionsSlot({ customer, nextService, onOpenPhotoId, scope = null }) {
