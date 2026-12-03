@@ -28,10 +28,55 @@
 
 const db = require('../../models/db');
 const logger = require('../logger');
-const { recordNonMobileSuppression } = require('./validators/suppression');
+const { recordNonMobileSuppression, recordDeadNumberSuppression } = require('./validators/suppression');
 
 // Carrier delivery codes that mean "this number is not SMS-capable" (landline).
 const NON_MOBILE_DELIVERY_CODES = new Set(['30006']);
+// Carrier delivery code for unknown / non-existent destination handset (30005).
+// Owner ruling 2026-12-02: suppress SMS only after 3 consecutive 30005 bounces
+// with zero deliveries between them (never on 1-2 bounces, never on 30003).
+const DEAD_NUMBER_DELIVERY_CODES = new Set(['30005']);
+const DEAD_NUMBER_MIN_CONSECUTIVE = 3;
+const DEAD_NUMBER_WINDOW_DAYS = 180;
+const FAILED_SMS_STATUSES = new Set(['failed', 'undelivered']);
+const SETTLED_SMS_STATUSES = ['failed', 'undelivered', 'delivered'];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function parseSmsMeta(meta) {
+  if (!meta) return {};
+  if (typeof meta === 'object') return meta;
+  try { return JSON.parse(meta) || {}; } catch { return {}; }
+}
+
+function rowFailureState(row, failedSid, errorCode) {
+  const isCurrent = Boolean(failedSid && row.twilio_sid === failedSid);
+  const status = isCurrent ? 'failed' : String(row.status || '').toLowerCase();
+  const code = isCurrent
+    ? String(errorCode || '').trim()
+    : String(parseSmsMeta(row.metadata).twilio_error_code || '').trim();
+  return { isCurrent, status, code };
+}
+
+/**
+ * Return the trailing streak of consecutive outbound failures matching
+ * `targetCode` (after the last delivered or non-matching settled SMS).
+ */
+function consecutiveErrorFailures(rows, targetCode, { failedSid = null, errorCode = null } = {}) {
+  const wanted = String(targetCode || '').trim();
+  if (!wanted) return [];
+  let streak = [];
+  let sawFailedSid = false;
+  for (const r of rows || []) {
+    const { isCurrent, status, code } = rowFailureState(r, failedSid, errorCode);
+    if (isCurrent) sawFailedSid = true;
+    if (FAILED_SMS_STATUSES.has(status) && code === wanted) streak.push(r);
+    else if (status === 'delivered' || FAILED_SMS_STATUSES.has(status)) streak = [];
+  }
+  if (failedSid && !sawFailedSid && String(errorCode || '').trim() === wanted) {
+    streak.push({ twilio_sid: failedSid, created_at: null, metadata: { twilio_error_code: wanted } });
+  }
+  return streak;
+}
 
 /**
  * Normalize a phone string to E.164. Must match send_customer_message's
@@ -174,8 +219,78 @@ async function suppressNonMobileOnBounce({ errorCode, to, sid = null } = {}) {
   }
 }
 
+/**
+ * Suppress a number after 3 consecutive Twilio 30005 ("unknown destination
+ * handset") failures with zero deliveries in between (owner 2026-12-02).
+ * Never fires on 30003, never fires on 1-2 bounces, and never touches
+ * customers.line_type (not a landline). Reversible via START / clearSuppression.
+ *
+ * @param {{ sid?: string, status?: string, errorCode?: string|number, to?: string }} args
+ */
+async function suppressDeadNumberOnBounce({ errorCode, to, sid = null, status = 'failed' } = {}) {
+  try {
+    const normalizedCode = String(errorCode || '').trim();
+    if (!DEAD_NUMBER_DELIVERY_CODES.has(normalizedCode)) {
+      return { acted: false, reason: 'not_a_dead_number_code' };
+    }
+    if (status && !FAILED_SMS_STATUSES.has(String(status).toLowerCase())) {
+      return { acted: false, reason: 'not_a_failure_status' };
+    }
+    const phone = normalizeE164(to);
+    const digits = lastTen(phone);
+    if (!phone || digits.length < 10) {
+      return { acted: false, reason: 'no_recipient' };
+    }
+    const SEND_RACE_GRACE_MS = 5 * 1000;
+    const outcome = await db.transaction(async (trx) => {
+      await trx.raw("SELECT pg_advisory_xact_lock(hashtext('twilio_21610'), hashtext(?::text))", [phone]);
+      const rows = await trx('sms_log')
+        .where({ direction: 'outbound' })
+        .whereNotNull('twilio_sid')
+        .where('created_at', '>=', new Date(Date.now() - DEAD_NUMBER_WINDOW_DAYS * DAY_MS))
+        .whereRaw("right(regexp_replace(COALESCE(to_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [digits])
+        .where(function settledOrThis() {
+          this.whereIn('status', SETTLED_SMS_STATUSES);
+          if (sid) this.orWhere('twilio_sid', sid);
+        })
+        .orderBy('created_at', 'asc')
+        .select('created_at', 'status', 'twilio_sid', 'metadata');
+      const streak = consecutiveErrorFailures(rows, normalizedCode, { failedSid: sid, errorCode: normalizedCode });
+      if (streak.length < DEAD_NUMBER_MIN_CONSECUTIVE) {
+        return { acted: false, reason: 'below_threshold', consecutive: streak.length, phone };
+      }
+      const latest = streak[streak.length - 1];
+      let sentAt = null;
+      if (latest?.created_at) {
+        const { hasPreHandoffStamp } = require('./suppression-ownership');
+        sentAt = new Date(new Date(latest.created_at).getTime() - (hasPreHandoffStamp(latest) ? 0 : SEND_RACE_GRACE_MS));
+      }
+      const res = await recordDeadNumberSuppression({
+        phone,
+        source: `twilio_status_${normalizedCode}_3x`,
+        supersedeClearedBefore: sentAt,
+        dbh: trx,
+      });
+      if (res?.ok === false) {
+        throw Object.assign(new Error('dead_number suppression write reported failure'), { code: 'suppression_write_failed' });
+      }
+      return { acted: true, recorded: !!res.recorded, consecutive: streak.length, phone };
+    });
+    if (outcome.recorded) {
+      logger.info(`[landline-suppression] Suppressed dead number after ${outcome.consecutive} consecutive carrier ${normalizedCode} failures — future SMS will skip it`);
+    }
+    return outcome;
+  } catch (err) {
+    logger.error(`[landline-suppression] suppressDeadNumberOnBounce failed: ${err.message}`);
+    return { acted: false, reason: 'error' };
+  }
+}
+
 module.exports = {
   suppressNonMobileOnBounce,
+  suppressDeadNumberOnBounce,
   NON_MOBILE_DELIVERY_CODES,
-  _internals: { normalizeE164 },
+  DEAD_NUMBER_DELIVERY_CODES,
+  DEAD_NUMBER_MIN_CONSECUTIVE,
+  _internals: { normalizeE164, consecutiveErrorFailures },
 };

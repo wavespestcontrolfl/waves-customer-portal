@@ -352,7 +352,10 @@ describe("dead number alert: a callback that beats the sender's own log", () => 
     logged();
     await jest.advanceTimersByTimeAsync(15 * 1000);
     expect(mockNotify).toHaveBeenCalledTimes(1);
-    expect(mockUpdates).toContainEqual({ table: 'sms_log', vals: { status: 'undelivered' } });
+    expect(mockUpdates).toContainEqual({
+      table: 'sms_log',
+      vals: expect.objectContaining({ status: 'undelivered', metadata: expect.anything() }),
+    });
   });
 
   test('it tries twice more, then lets the sid go', async () => {

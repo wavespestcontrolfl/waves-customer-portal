@@ -85,11 +85,17 @@ const NOT_LOGGED = Symbol('dead-number: sid not logged yet');
 
 // The outbound text behind a callback: { customer_id, to_phone } for a text sent to a customer, null for any
 // other text, or NOT_LOGGED while the sender has not logged the sid.
-async function outboundCustomerText(sid, { status, attempt = 0 } = {}) {
+async function outboundCustomerText(sid, { status, errorCode = null, attempt = 0 } = {}) {
   const row = await db('sms_log').where({ twilio_sid: sid }).first('customer_id', 'direction', 'to_phone');
   if (!row) return NOT_LOGGED;
   if (attempt > 0) {
-    await db('sms_log').where({ twilio_sid: sid }).whereIn('status', UNSETTLED_STATUSES).update({ status: String(status) });
+    const patch = { status: String(status) };
+    if (errorCode != null && String(errorCode).trim() !== '') {
+      patch.metadata = db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [
+        JSON.stringify({ twilio_error_code: String(errorCode).trim() }),
+      ]);
+    }
+    await db('sms_log').where({ twilio_sid: sid }).whereIn('status', UNSETTLED_STATUSES).update(patch);
   }
   return row.customer_id && row.direction === 'outbound' ? row : null;
 }
@@ -193,7 +199,7 @@ async function handleDeadNumberFailure({ sid, status, errorCode, to, attempt = 0
   try {
     if (!sid || !FAILED_STATUSES.includes(String(status)) || !UNREACHABLE_CODES.has(String(errorCode))) return null;
 
-    const row = await outboundCustomerText(sid, { status, attempt });
+    const row = await outboundCustomerText(sid, { status, errorCode, attempt });
     if (row === NOT_LOGGED) {
       retryLater(handleDeadNumberFailure, { sid, status, errorCode, to, attempt });
       return null;

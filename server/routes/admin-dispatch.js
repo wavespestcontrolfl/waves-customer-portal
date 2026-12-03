@@ -6114,6 +6114,15 @@ async function renderSeriesDayBody({ state, templateKey, vars, serviceId }) {
   return body;
 }
 
+function farFutureConflictFeed(dueConflicts, preserved, cardOnly) {
+  const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d));
+  const { etDateString, addETDays } = require('../utils/datetime-et');
+  const bellHorizonDate = etDateString(addETDays(new Date(), 30));
+  const actionDates = [...dueConflicts.map((c) => c.date), ...(cardOnly ? [] : preserved.map((c) => c.date))];
+  const farFutureOnly = actionDates.length > 0 && actionDates.every((d) => isDate(d) && String(d) > bellHorizonDate);
+  return farFutureOnly ? { feed: 'activity' } : {};
+}
+
 async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, notify: notifyArg, actorId, reasonText, qualityDates = null, customerInitiated, customerInitiatedPhone }) {
   const occurrences = Array.isArray(result.rescheduledOccurrences) ? result.rescheduledOccurrences : [];
   // The text is driven by the intent the OPERATION was recorded with
@@ -6238,6 +6247,10 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
         // An untimed conflict outranks earlier preserved/overlap days: it is
         // the visit that still needs a time, so it gets the focus (codex r2).
         const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d));
+        // Conflicts strictly more than 30 days out (e.g. next year) go to Activity-only
+        // instead of ringing the phone bell now; auto-dispatch/audit.js recurring-no-window
+        // surfaces them automatically once they enter the upcoming dispatch window.
+        const futureFeedMeta = farFutureConflictFeed(dueConflicts, preserved, cardOnly);
         const focusConflict = [...dueConflicts].filter((c) => isDate(c.date)).sort((a, b) => a.date.localeCompare(b.date))[0] || null;
         const otherDates = cardOnly ? [] : [...overlapDates, ...preserved.map((c) => c.date)].filter(isDate).sort();
         const link = focusConflict
@@ -6251,7 +6264,8 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
           // successor owns the preserved and overlap work (admin-alert-relevance.js
           // settles the card by the items it names).
           { bell: true, link, metadata: { scheduledServiceId: serviceId, seriesMoveId, conflicts: dueConflicts,
-            overlapDates: cardOnly ? [] : overlapDates, preservedOccurrences: cardOnly ? [] : preserved } }
+            overlapDates: cardOnly ? [] : overlapDates, preservedOccurrences: cardOnly ? [] : preserved,
+            ...futureFeedMeta } }
         );
         if (!notif?.id) logger.error(`[dispatch] schedule_conflict notification insert FAILED for ${serviceId}: ${JSON.stringify(conflicts)}`);
         else await stampMarker('conflict_card_at');

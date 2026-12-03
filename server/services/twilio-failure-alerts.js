@@ -370,6 +370,39 @@ async function runAlert(dedupeKey, notification, attempt = 0) {
   return result;
 }
 
+const DEAD_NUMBER_COVERED_CODES = new Set(['30003', '30005']);
+
+// Suppress a duplicate generic twilio_failure bell when an open dead-number
+// bell already covers this recipient phone (owner 2026-12-02). Fails open on
+// any DB error so an unread table never swallows a genuine alert.
+async function hasOpenDeadNumberAlert(remoteDigits) {
+  const digits = String(remoteDigits || '').replace(/\D/g, '');
+  const last10 = digits.length >= 10 ? digits.slice(-10) : '';
+  if (!last10) return false;
+  try {
+    const open = await db('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereNull('done_at')
+      .whereRaw("metadata->>'dedupeKey' LIKE ?", [`dead-number:%:${last10}`])
+      .first('id');
+    return Boolean(open);
+  } catch (err) {
+    logger.warn(`[twilio-alerts] dead-number dedupe probe failed (alerting anyway): ${err.message}`);
+    return false;
+  }
+}
+
+async function isCoveredByOpenDeadNumberAlert({ channel, direction, normalizedCode, remoteDigits }) {
+  if (
+    String(channel || '').toLowerCase() !== 'sms'
+    || String(direction || '').toLowerCase() !== 'outbound'
+    || !normalizedCode
+    || !DEAD_NUMBER_COVERED_CODES.has(normalizedCode)
+    || !remoteDigits
+  ) return false;
+  return hasOpenDeadNumberAlert(remoteDigits);
+}
+
 async function alertTwilioFailure(input = {}) {
   const {
     channel,
@@ -392,6 +425,9 @@ async function alertTwilioFailure(input = {}) {
   // no phone is available fall back to the per-event key, which fails toward
   // alerting rather than suppressing.
   const remoteDigits = remotePartyDigits(direction, from, to);
+  if (await isCoveredByOpenDeadNumberAlert({ channel, direction, normalizedCode, remoteDigits })) {
+    return { skipped: true, reason: 'covered_by_dead_number_alert' };
+  }
   // With neither a phone nor a SID there is no event identity at all (e.g. a
   // malformed webhook with an empty body) — a constant key would classify
   // every later such failure as a duplicate for 24h. A per-call nonce keeps
