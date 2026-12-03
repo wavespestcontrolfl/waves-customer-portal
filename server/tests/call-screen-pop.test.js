@@ -74,6 +74,7 @@ function makeChain(result) {
     orderBy: jest.fn(() => chain),
     orderByRaw: jest.fn(() => chain),
     limit: jest.fn(() => chain),
+    offset: jest.fn(() => chain),
     sum: jest.fn(() => chain),
     first: jest.fn(async () => (Array.isArray(result) ? result[0] || null : result)),
     select: jest.fn(async () => (Array.isArray(result) ? result : (result ? [result] : []))),
@@ -178,15 +179,22 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     expect(picked[4]).toMatchObject({ date: '2035-01-02', window_start: '09:00', soonest_pinned: true });
   });
 
-  test('deriveUnansweredTexts ignores automated reminders and failed sends, stops only at a qualifying human reply, and redacts access codes', () => {
+  test('deriveUnansweredTexts respects draft linkage (ai_approved answers linked inbound, ignores click_followup/reminders/failed)', () => {
+    const draftMap = new Map([
+      ['d1111111-1111-4111-8111-111111111111', { id: 'd1111111-1111-4111-8111-111111111111', intent: 'reply', sms_log_id: 'in-answered' }],
+      ['d2222222-2222-4222-8222-222222222222', { id: 'd2222222-2222-4222-8222-222222222222', intent: 'click_followup', sms_log_id: 'in-open' }],
+    ]);
     const rows = [
-      { direction: 'outbound', message_type: 'reminder', status: 'delivered', message_body: 'Reminder: visit tomorrow', created_at: '2035-01-02T14:30:00Z' },
-      { direction: 'outbound', message_type: 'manual', status: 'failed', message_body: 'Failed reply', created_at: '2035-01-02T14:15:00Z' },
-      { direction: 'inbound', message_type: 'inbound', message_body: 'Gate code 4821 — can you spray the pool cage too?', created_at: '2035-01-02T14:00:00Z' },
-      { direction: 'outbound', message_type: 'manual', status: 'delivered', message_body: 'See you Friday!', created_at: '2035-01-02T12:00:00Z' },
-      { direction: 'inbound', message_type: 'inbound', message_body: 'Earlier answered message', created_at: '2035-01-02T11:00:00Z' },
+      { id: 'out-1', direction: 'outbound', message_type: 'reminder', status: 'delivered', message_body: 'Reminder: visit tomorrow', created_at: '2035-01-02T14:30:00Z' },
+      { id: 'out-2', direction: 'outbound', message_type: 'manual', status: 'failed', message_body: 'Failed reply', created_at: '2035-01-02T14:20:00Z' },
+      { id: 'out-3', direction: 'outbound', message_type: 'ai_approved', status: 'delivered', metadata: { draft_id: 'd2222222-2222-4222-8222-222222222222' }, message_body: 'Checking in on quote', created_at: '2035-01-02T14:15:00Z' },
+      { id: 'out-4', direction: 'outbound', message_type: 'ai_approved', status: 'delivered', metadata: { draft_id: 'd1111111-1111-4111-8111-111111111111' }, message_body: 'Yes we can', created_at: '2035-01-02T14:10:00Z' },
+      { id: 'in-answered', direction: 'inbound', message_type: 'inbound', message_body: 'Already answered by linked draft', created_at: '2035-01-02T14:05:00Z' },
+      { id: 'in-open', direction: 'inbound', message_type: 'inbound', message_body: 'Gate code 4821 — can you spray the pool cage too?', created_at: '2035-01-02T14:00:00Z' },
+      { id: 'out-5', direction: 'outbound', message_type: 'manual', status: 'delivered', message_body: 'See you Friday!', created_at: '2035-01-02T12:00:00Z' },
+      { id: 'in-old', direction: 'inbound', message_type: 'inbound', message_body: 'Earlier answered message', created_at: '2035-01-02T11:00:00Z' },
     ];
-    const res = deriveUnansweredTexts(rows);
+    const res = deriveUnansweredTexts(rows, draftMap);
     expect(res).toHaveLength(1);
     expect(res[0].text).not.toContain('4821');
     expect(res[0].text).toContain('pool cage');
@@ -199,19 +207,16 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
       expect(opts.includeBlackoutDates).toBe(false);
       return {
         slots: [
-          { date: '2035-01-03', start_time: '09:00', end_time: '10:00', detour_minutes: 3, technician: { id: 't1', name: 'Adam' } },
-          { date: '2035-01-03', start_time: '10:00', end_time: '11:00', detour_minutes: 6, technician: { id: 't1', name: 'Adam' } },
+          { date: '2035-01-03', start_time: '09:00', end_time: '10:00', latest_start_min: 660, detour_minutes: 6, technician: { id: 't1', name: 'Adam' } },
         ],
       };
     });
-    const loadOccupancyFn = jest.fn(async () => ({
-      rows: [
-        // Unassigned booked visit overlapping 09:00-10:00 (540..600) must be filtered out by conflictsForTarget
-        { id: 'unassigned-1', date: '2035-01-03', startMin: 540, endMin: 600, technician_id: null },
-      ],
-      canName: () => false,
-      nameById: new Map(),
-    }));
+    const guardSlotsFn = jest.fn(async (slots, opts) => {
+      expect(opts.every).toBe(true);
+      expect(opts.perTech).toBe(true);
+      // Simulates gap-walking past an occupied 09:00 unassigned visit to clear 10:00 hour
+      return { every: [{ ...slots[0], start_time: '10:00', end_time: '11:00' }], ranked: [] };
+    });
     const fakeDb = jest.fn((table) => {
       if (table === 'customers') return makeChain({ id: 'cust-1', first_name: 'Tom', last_name: 'Miller', address_line1: '1240 Palm Ct', city: 'Bradenton', zip: '34211', latitude: 27.49, longitude: -82.57, waveguard_tier: 'silver', property_sqft: 6200 });
       if (table === 'customer_properties') return makeChain([]);
@@ -233,7 +238,7 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
 
     const detail = await buildScreenPopForCall(
       { id: CALL_ID, customer_id: 'cust-1', from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 300 },
-      { now: new Date('2035-01-02T15:10:00Z'), db: fakeDb, findSlotsFn, loadOccupancyFn },
+      { now: new Date('2035-01-02T15:10:00Z'), db: fakeDb, findSlotsFn, guardSlotsFn },
     );
     expect(detail.state).toBe('ended');
     expect(detail.caller_name).toBe('Tom Miller');

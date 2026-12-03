@@ -29,7 +29,7 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { staleAiRowSql } = require('./call-commitments');
-const { outboundIsAnswer, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
+const { outboundIsAnswer, DRAFT_REPLY_TYPES, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
 
 const ADMIN_ROOM = 'admins:only';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
@@ -114,22 +114,50 @@ async function resolveCallerIdentity(call, conn) {
   return { caller_type: 'new', customer: null, properties: [], lead: null };
 }
 
-function deriveUnansweredTexts(smsRows) {
+const UUID_STR_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function outboundAnswerResult(row, draftById) {
+  const isDraft = DRAFT_REPLY_TYPES.includes(row.message_type);
+  const draftId = isDraft ? parseMeta(row.metadata).draft_id : null;
+  const draft = draftId ? draftById.get(String(draftId)) : null;
+  const ok = outboundIsAnswer({
+    direction: 'outbound', messageType: row.message_type, status: row.status,
+    isClickFollowup: draft?.intent === 'click_followup', replyToMessageId: draft?.sms_log_id || null,
+  });
+  return { ok, linkedInboundId: ok && isDraft && draft?.sms_log_id ? String(draft.sms_log_id) : null };
+}
+
+function deriveUnansweredTexts(smsRows, draftById = new Map()) {
   if (!Array.isArray(smsRows) || !smsRows.length) return [];
   const unanswered = [];
+  const answeredIds = new Set();
   for (const row of smsRows) {
     const dir = String(row.direction || '').toLowerCase();
     if (dir === 'outbound') {
-      if (outboundIsAnswer({ direction: 'outbound', messageType: row.message_type, status: row.status })) break;
-      continue;
+      const ans = outboundAnswerResult(row, draftById);
+      if (!ans.ok) continue;
+      if (ans.linkedInboundId) { answeredIds.add(ans.linkedInboundId); continue; }
+      break;
     }
-    if (dir !== 'inbound' || NON_ACTIONABLE_INBOUND_TYPES.includes(row.message_type)) continue;
-    if (!inboundNeedsResponse({ direction: 'inbound', body: row.message_body, metadata: row.metadata })) continue;
+    const skip = dir !== 'inbound' || NON_ACTIONABLE_INBOUND_TYPES.includes(row.message_type)
+      || (row.id && answeredIds.has(String(row.id)))
+      || !inboundNeedsResponse({ direction: 'inbound', body: row.message_body, metadata: row.metadata });
+    if (skip) continue;
     const text = cleanText(row.message_body, 180);
     if (text) unanswered.push({ kind: 'unanswered_text', label: 'Unanswered text', text, at: row.created_at || null });
     if (unanswered.length >= 2) break;
   }
   return unanswered;
+}
+
+async function loadSmsDraftMap(smsRows, conn) {
+  const ids = [...new Set((smsRows || [])
+    .filter((r) => String(r.direction || '').toLowerCase() === 'outbound' && DRAFT_REPLY_TYPES.includes(r.message_type))
+    .map((r) => parseMeta(r.metadata).draft_id)
+    .filter((id) => typeof id === 'string' && UUID_STR_RE.test(id)))];
+  if (!ids.length) return new Map();
+  const rows = await safeRead('sms_drafts', () => conn('message_drafts').whereIn('id', ids).select('id', 'intent', 'sms_log_id'), []);
+  return new Map((rows || []).map((d) => [String(d.id), d]));
 }
 
 function formatPropertyNotes(prefs) {
@@ -188,7 +216,7 @@ function pickFiveBestSlots(rawSlots) {
   }));
 }
 
-async function findFreeBestSlots(target, { now, findSlotsFn, loadOccupancyFn }) {
+async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
   const lat = Number(target?.latitude ?? target?.lat);
   const lng = Number(target?.longitude ?? target?.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return [];
@@ -202,19 +230,16 @@ async function findFreeBestSlots(target, { now, findSlotsFn, loadOccupancyFn }) 
   }), null);
   let slots = Array.isArray(res?.slots) ? res.slots : [];
   if (slots.length) {
-    const { loadOccupancy, conflictsForTarget } = require('./rain-out');
-    const occ = await safeRead('slot_occupancy', () => (loadOccupancyFn || loadOccupancy)({ dateFrom, dateTo }), null);
-    if (occ) {
-      slots = slots.filter((s) => s.route_mode === 'arrival_windows' || conflictsForTarget(
-        occ, null, s.date, { start: String(s.start_time).slice(0, 5), end: String(s.end_time || s.start_time).slice(0, 5) },
-        { technicianId: s.technician?.id ?? null },
-      ).length === 0);
-    }
+    const guardFn = guardSlotsFn || require('./scheduling/find-time-hints').guardHintStarts;
+    const guarded = await safeRead('slot_guard', () => guardFn(slots, {
+      today: dateFrom, sameDayFloorMin: null, step: 60, spanMin: 60, excluded: [], topN: 60, every: true, perTech: true,
+    }), null);
+    slots = Array.isArray(guarded?.every) ? guarded.every : (Array.isArray(guarded?.ranked) ? guarded.ranked : []);
   }
   return pickFiveBestSlots(slots);
 }
 
-async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn, loadOccupancyFn }) {
+async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn, guardSlotsFn }) {
   const today = etDateString(now);
   const [openVisits, smsRows, openCommitments, recentCalls, openEstimates, invoiceRows, lastVisit, prefs, bestSlots] = await Promise.all([
     safeRead('open_visits', () => excludeHeld(conn('scheduled_services as ss')
@@ -232,7 +257,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .modify(excludeUnresolvedSendReservations)
       .orderBy('created_at', 'desc')
       .limit(10)
-      .select('direction', 'message_body', 'message_type', 'status', 'metadata', 'created_at'), []),
+      .select('id', 'direction', 'message_body', 'message_type', 'status', 'metadata', 'created_at'), []),
     safeRead('commitments', () => conn('call_commitments as cc')
       .join('call_log as cl', 'cc.call_log_id', 'cl.id')
       .where('cl.customer_id', customer.id)
@@ -267,11 +292,12 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
     safeRead('prefs', () => conn('property_preferences')
       .where({ customer_id: customer.id })
       .first('pets_secured_plan', 'chemical_sensitivities', 'chemical_sensitivity_details', 'special_instructions'), null),
-    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, loadOccupancyFn }),
+    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, guardSlotsFn }),
   ]);
 
+  const draftById = await loadSmsDraftMap(smsRows, conn);
   const openQuestions = [
-    ...deriveUnansweredTexts(smsRows),
+    ...deriveUnansweredTexts(smsRows, draftById),
     ...openCommitments.map((c) => ({
       kind: 'open_commitment',
       label: c.party === 'customer' ? 'Waiting on customer' : 'Open promise we made',
@@ -351,15 +377,14 @@ function buildCallerSummary(identity, callRow) {
 
 function buildNewCallerPriorityData() {
   return {
-    open_visits: [],
-    best_slots: [],
+    open_visits: [], best_slots: [],
     open_questions: [{ kind: 'checklist', label: 'First call checklist', text: 'Ask for name, service address, pest or lawn issue, and preferred morning or afternoon window.' }],
     previous_context: { recent_calls: [], recent_texts: [], open_estimates: [], balance_due: null, last_visit: null, property_notes: [] },
   };
 }
 
 /** Build the full Priority 1 + Priority 2 screen-pop packet for one call_log row. */
-async function buildScreenPopForCall(callRow, { propertyId = null, now = new Date(), db = defaultDb, findSlotsFn, loadOccupancyFn } = {}) {
+async function buildScreenPopForCall(callRow, { propertyId = null, now = new Date(), db = defaultDb, findSlotsFn, guardSlotsFn } = {}) {
   if (!callRow) return null;
   const meta = parseMeta(callRow.metadata);
   const identity = await resolveCallerIdentity(callRow, db);
@@ -368,7 +393,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 
   let priorityData = buildNewCallerPriorityData();
   if (identity.customer) {
-    priorityData = await loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, loadOccupancyFn });
+    priorityData = await loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, guardSlotsFn });
   } else if (identity.lead) {
     priorityData = buildLeadPriorityData(identity.lead);
   }
@@ -391,16 +416,10 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 
 function buildScreenPopEvent(callRow, id, stage) {
   return {
-    call_id: callRow.id,
-    stage,
-    state: stage === 'answered' ? 'live' : 'ringing',
-    started_at: callRow.created_at || new Date().toISOString(),
-    caller_phone: callRow.from_phone || null,
-    caller_type: id.caller_type,
-    caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
-    customer_id: id.customer?.id || null,
-    lead_id: id.lead?.id || null,
-    address: id.customer?.address || id.lead?.address || null,
+    call_id: callRow.id, stage, state: stage === 'answered' ? 'live' : 'ringing',
+    started_at: callRow.created_at || new Date().toISOString(), caller_phone: callRow.from_phone || null,
+    caller_type: id.caller_type, caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
+    customer_id: id.customer?.id || null, lead_id: id.lead?.id || null, address: id.customer?.address || id.lead?.address || null,
   };
 }
 
@@ -410,33 +429,31 @@ function buildAdminPushPayload(callRow, id) {
   return { title: `Answered call: ${callRow.from_phone || 'New caller'}`, body: 'New caller. Tap to enter address and see 5 best open slots.' };
 }
 
+async function toActiveScreenPopItem(row, nowMs, db) {
+  if (!isWithinScreenPopWindow(row, nowMs)) return null;
+  const id = await resolveCallerIdentity(row, db);
+  const state = callStateOf(row, nowMs);
+  const meta = parseMeta(row.metadata);
+  const staffAccepted = Boolean(meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at);
+  if (!id.customer && !id.lead && !staffAccepted) return null;
+  return { ...buildScreenPopEvent(row, id, state === 'live' ? 'answered' : 'ring'), state, office_line: cleanText(meta.location || meta.dialed_label, 60) };
+}
+
 /** List active & recently ended inbound calls (within post-hang-up grace window). */
 async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {}) {
   if (!callScreenPopLive()) return { enabled: false, calls: [] };
   const since = new Date(now.getTime() - ACTIVE_WINDOW_MS);
-  const rows = await whereNotSandboxCall(db('call_log'))
-    .where({ direction: 'inbound' })
-    .where('created_at', '>=', since)
-    .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
-    .orderBy('created_at', 'desc')
-    .limit(10)
-    .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at');
-
-  const eligible = rows.filter((row) => isWithinScreenPopWindow(row, now.getTime()));
   const calls = [];
-  for (const row of eligible) {
-    const id = await resolveCallerIdentity(row, db);
-    const state = callStateOf(row, now.getTime());
-    const isKnown = Boolean(id.customer || id.lead);
-    const meta = parseMeta(row.metadata);
-    const staffAccepted = Boolean(meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at);
-    if (!isKnown && !staffAccepted) continue;
-    calls.push({
-      ...buildScreenPopEvent(row, id, state === 'live' ? 'answered' : 'ring'),
-      state,
-      office_line: cleanText(meta.location || meta.dialed_label, 60),
-    });
-    if (calls.length >= 3) break;
+  for (let offset = 0; offset < 200 && calls.length < 3; offset += 25) {
+    const batch = await whereNotSandboxCall(db('call_log')).where({ direction: 'inbound' }).where('created_at', '>=', since)
+      .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`).orderBy('created_at', 'desc').limit(25).offset(offset)
+      .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at');
+    for (const row of batch) {
+      const item = await toActiveScreenPopItem(row, now.getTime(), db);
+      if (item) calls.push(item);
+      if (calls.length >= 3) break;
+    }
+    if (batch.length < 25) break;
   }
   return { enabled: true, calls };
 }
