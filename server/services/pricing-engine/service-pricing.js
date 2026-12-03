@@ -11445,6 +11445,34 @@ function priceWasp(property = {}, options = {}) {
   };
 }
 
+function resolveMemberWaspWarnings(perkEnabled, highRisk, hasPestOrEligible, eligibleStandalone, capReached, unavailable) {
+  const warnings = [];
+  if (perkEnabled && hasPestOrEligible && highRisk) warnings.push('wasp_bundle_not_applied_to_high_risk_removal');
+  if (eligibleStandalone && capReached) warnings.push('member_free_wasp_yearly_cap_reached');
+  if (eligibleStandalone && unavailable) warnings.push('member_free_wasp_usage_unavailable');
+  return warnings;
+}
+
+function resolveMemberWaspPricing(params) {
+  const { cfg, species, tierNumber, highRiskRemovalSelected, hasRecurringPest, memberFreeTier1WaspEligible, memberFreeTier1WaspUsage, total } = params;
+  const perkEnabled = Boolean(cfg.freeWithRecurringPest);
+  const qualifiesTier1 = perkEnabled && ['PAPER_WASP', 'MUD_DAUBER'].includes(species) && tierNumber <= 1 && !highRiskRemovalSelected;
+  const includedOnProgram = qualifiesTier1 && Boolean(hasRecurringPest);
+  const memberFreeTier1WaspApplied = !includedOnProgram && qualifiesTier1 && Boolean(memberFreeTier1WaspEligible);
+  const warnings = resolveMemberWaspWarnings(
+    perkEnabled, highRiskRemovalSelected, Boolean(hasRecurringPest || memberFreeTier1WaspEligible),
+    !includedOnProgram && qualifiesTier1, params.memberFreeTier1WaspCapReached, params.memberFreeTier1WaspUsageUnavailable,
+  );
+  return {
+    includedOnProgram,
+    memberFreeTier1WaspApplied,
+    warnings,
+    price: (includedOnProgram || memberFreeTier1WaspApplied) ? 0 : total,
+    usedCount: Number.isInteger(memberFreeTier1WaspUsage?.usedCount) ? memberFreeTier1WaspUsage.usedCount : undefined,
+    cap: Number.isInteger(memberFreeTier1WaspUsage?.cap) ? memberFreeTier1WaspUsage.cap : 2,
+  };
+}
+
 function priceStingingInsect(options = {}) {
   const {
     species = 'PAPER_WASP', tier = 2, removal = 'NONE',
@@ -11506,23 +11534,35 @@ function priceStingingInsect(options = {}) {
 
   const total = price + removalPrice;
   const highRiskRemovalSelected = removalPrice > 0 || mods.length > 0;
-  const includedOnProgram = cfg.freeWithRecurringPest && hasRecurringPest
-    && (species === 'PAPER_WASP' || species === 'MUD_DAUBER') && tier <= 1
-    && !highRiskRemovalSelected;
-  const warnings = cfg.freeWithRecurringPest && hasRecurringPest && highRiskRemovalSelected
-    ? ['wasp_bundle_not_applied_to_high_risk_removal']
-    : [];
+  const waspPerk = resolveMemberWaspPricing({
+    cfg, species, tierNumber, highRiskRemovalSelected, hasRecurringPest, total,
+    memberFreeTier1WaspEligible: options.memberFreeTier1WaspEligible === true,
+    memberFreeTier1WaspCapReached: options.memberFreeTier1WaspCapReached === true,
+    memberFreeTier1WaspUsageUnavailable: options.memberFreeTier1WaspUsageUnavailable === true,
+    memberFreeTier1WaspUsage: options.memberFreeTier1WaspUsage || null,
+  });
+  const detailSuffix = waspPerk.memberFreeTier1WaspApplied ? ' | Included (Recurring Pest Member, 2/yr limit)' : '';
 
   return {
     service: 'stinging_insect',
     name: `Stinging Insect — ${speciesNames[species] || species}`,
-    price: includedOnProgram ? 0 : total,
-    detail: `Tier ${tier} — ${speciesNames[species] || species}${mods.length ? ' | ' + mods.join(', ') : ''}`,
+    price: waspPerk.price,
+    ...(waspPerk.memberFreeTier1WaspApplied ? {
+      priceBeforeDiscount: total,
+      priceAfterDiscount: 0,
+      subtotalBeforeRecurringCustomerDiscount: total,
+      recurringCustomerDiscountRate: 0,
+      discountHandledByPricingFunction: true,
+      memberFreeTier1WaspCap: waspPerk.cap,
+      ...(waspPerk.usedCount !== undefined ? { memberFreeTier1WaspUsedThisYear: waspPerk.usedCount } : {}),
+    } : {}),
+    detail: `Tier ${tier} — ${speciesNames[species] || species}${mods.length ? ' | ' + mods.join(', ') : ''}${detailSuffix}`,
     species, tier, mods,
     removal: removalPrice > 0 ? { name: removalLabel, price: removalPrice } : null,
-    includedOnProgram,
-    freeWithRecurringPestApplied: includedOnProgram,
-    warnings,
+    includedOnProgram: waspPerk.includedOnProgram,
+    freeWithRecurringPestApplied: waspPerk.includedOnProgram || waspPerk.memberFreeTier1WaspApplied,
+    memberFreeTier1WaspApplied: waspPerk.memberFreeTier1WaspApplied,
+    warnings: waspPerk.warnings,
   };
 }
 

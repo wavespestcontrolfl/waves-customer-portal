@@ -1419,6 +1419,31 @@ function legacySpecialty1126(input, serviceKey = null) {
 // quotes and applies a flat +10% when water touches the yard (ON_PROPERTY / ADJACENT / county dock /
 // manual override). Quotes priced before 2026-12-01 replay their exact original price through
 // pricingMetadata.legacyMosquitoWaterFlat (true = legacy graduated water + irrigation, false = flat 10).
+const memberWaspOutcome = (overrides = {}) => ({ eligible: false, capReached: false, usageUnavailable: false, stamp: false, legacy: false, ...overrides });
+function liveMemberFreeWaspDecision(input, activeServiceKeys, isCommercial = false) {
+  const gateOn = require('../../config/feature-gates').memberFreeTier1WaspLive?.() === true;
+  const hasExistingPest = !activeServiceKeys.includes('pest_control') && !isCommercial
+    && Array.isArray(input?.priorQualifyingServices) && input.priorQualifyingServices.includes('pest_control');
+  if (!gateOn || !hasExistingPest) return memberWaspOutcome();
+  const usage = input?.memberFreeTier1WaspUsage;
+  if (!usage || usage.available !== true || !Number.isInteger(usage.usedCount)) return memberWaspOutcome({ usageUnavailable: usage?.available === false });
+  const cap = Number.isInteger(usage.cap) && usage.cap > 0 ? usage.cap : 2;
+  if (usage.usedCount >= cap) return memberWaspOutcome({ capReached: true, usage });
+  return memberWaspOutcome({ eligible: true, stamp: true, usage });
+}
+function resolveMemberFreeTier1WaspDecision(input, activeServiceKeys = [], isCommercial = false) {
+  if (isCommercial) return memberWaspOutcome();
+  const addedStinging = Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('stinging_insect');
+  if (!addedStinging && input?.legacyMemberFreeTier1Wasp === true) return memberWaspOutcome({ legacy: true });
+  if (!addedStinging && typeof input?.memberFreeTier1Wasp === 'boolean') return memberWaspOutcome({ eligible: input.memberFreeTier1Wasp, stamp: input.memberFreeTier1Wasp });
+  return liveMemberFreeWaspDecision(input, activeServiceKeys, isCommercial);
+}
+function stampMemberWaspMetadata(result, pricingMetadata, decision) {
+  const applied = result.memberFreeTier1WaspApplied === true;
+  result.memberFreeTier1Wasp = applied; result.legacyMemberFreeTier1Wasp = decision.legacy;
+  pricingMetadata.memberFreeTier1Wasp = applied; pricingMetadata.legacyMemberFreeTier1Wasp = decision.legacy;
+}
+
 function legacyMosquitoWaterFlat(input, serviceKey = null) {
   return input?.legacyMosquitoWaterFlat === true
     && !(serviceKey === 'mosquito' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('mosquito'));
@@ -3308,6 +3333,7 @@ function generateEstimate(input) {
     // foam_recurring does NOT add to activeServiceKeys for tier determination
   }
   if (services.stinging && !useCommercialManualQuote(services.stinging, 'pest_control', { scopedOneTime: true })) {
+    const memberWaspDecision = resolveMemberFreeTier1WaspDecision(input, activeServiceKeys, propertyIsCommercial);
     const result = priceStingingInsect({
       species: services.stinging.species || 'PAPER_WASP',
       tier: services.stinging.tier || 2,
@@ -3318,10 +3344,15 @@ function generateEstimate(input) {
       urgency: services.stinging.urgency || 'ROUTINE',
       afterHours: services.stinging.afterHours || false,
       hasRecurringPest: activeServiceKeys.includes('pest_control'),
+      memberFreeTier1WaspEligible: memberWaspDecision.eligible,
+      memberFreeTier1WaspCapReached: memberWaspDecision.capReached,
+      memberFreeTier1WaspUsageUnavailable: memberWaspDecision.usageUnavailable,
+      memberFreeTier1WaspUsage: memberWaspDecision.usage,
       legacyUrgentRemoval: legacyPricingRules(input),
       // A quote priced before the specialty prices keeps the $250 second level (and its species names).
       legacySpecialty1126: legacySpecialty1126(input, 'stinging_insect'),
     });
+    stampMemberWaspMetadata(result, pricingMetadata, memberWaspDecision);
     lineItems.push(result);
   }
   // V2 exclusion summary — the guarantee block below needs the aggregate

@@ -223,6 +223,8 @@ async function appendPortalInboxStandingAlerts(alerts, failures) {
 const MEMBER_ANCHOR_SPEC = Object.freeze({
   leads_awaiting_contact: { table: 'leads', col: 'first_contact_at', fallbackCol: 'created_at' },
   estimate_drafts_unsent: { table: 'estimates', col: 'created_at' },
+  specialty_unsent_drafts_4h: { table: 'estimates', col: 'created_at' },
+  specialty_viewed_unaccepted_24h: { table: 'estimates', col: 'viewed_at' },
   stale_draft_invoices: { table: 'invoices', col: 'created_at' },
 });
 
@@ -1039,6 +1041,7 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     }
   } catch (err) { failures.push({ id: 'customer_duplicates_review' }); logger.error(`[dashboard-alerts] customer_duplicates_review: ${err.message}`); }
 
+  await require('./specialty-quote-alerts').appendSpecialtyQuoteAlerts(alerts, failures, { conn: db, queueMembers });
   await appendPortalInboxStandingAlerts(alerts, failures);
   await attachStandingAnchors(alerts, today);
 

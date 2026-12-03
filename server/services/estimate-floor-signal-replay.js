@@ -738,6 +738,40 @@ function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
   return { legacyBedBugSubcontractFloor: flag };
 }
 
+// Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber (GATE_MEMBER_FREE_TIER1_WASP, 2026-12-02).
+const isStingingRow = (l) => !!l && typeof l === 'object' && (
+  l.service === 'stinging_insect' || l.service === 'stinging_insect_v2'
+  || /stinging[\s_-]?insect|paper\s+wasp|mud\s+dauber|yellow[\s_-]?jacket|hornet|honey\s?bee/i.test(String(l.label || l.displayName || l.name || ''))
+);
+function storedRequestsStinging(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const c = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const req = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (Array.isArray(req?.selectedServices) && req.selectedServices.some((k) => ['STING', 'STINGING', 'WASP'].includes(String(k || '').toUpperCase()))) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, c?.inputs, req?.inputs]
+    .some((x) => x && typeof x === 'object' && (x.svcSting === true || x.svcWasp === true || !!x.services?.stinging));
+}
+function stingingRowsInContainer(c) {
+  const n = c?.results?.oneTime;
+  return [].concat(c?.lineItems || [], c?.specItems || [], c?.oneTime?.items || [], c?.oneTime?.specItems || [],
+    Array.isArray(n) ? n : [].concat(n?.items || [], n?.specItems || [])).filter(isStingingRow);
+}
+function savedMemberFreeTier1WaspSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag, from } = readRuleStamp(estData, 'memberFreeTier1Wasp');
+  if (from === 'metadata' || from === 'lines' || from === 'snapshot') return { memberFreeTier1Wasp: flag === true };
+  const stingLines = stingingRowsInContainer(container);
+  const lineStamp = stingLines.map((l) => l.memberFreeTier1Wasp).find((v) => typeof v === 'boolean');
+  if (typeof lineStamp === 'boolean') return { memberFreeTier1Wasp: lineStamp };
+  if (stingLines.some((l) => l.memberFreeTier1WaspApplied === true)) return { memberFreeTier1Wasp: true };
+  const legacyRead = readRuleStamp(estData, 'legacyMemberFreeTier1Wasp');
+  if (legacyRead.from !== 'priced') return { legacyMemberFreeTier1Wasp: legacyRead.flag === true };
+  const snapItems = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items;
+  const hasEvidence = stingLines.length > 0 || storedRequestsStinging(estData) || (Array.isArray(snapItems) && snapItems.some(isStingingRow));
+  return hasEvidence ? { legacyMemberFreeTier1Wasp: true } : {};
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -855,6 +889,8 @@ const FROZEN_RULE_STAMPS = [
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
   ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
+  ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
+  ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
   ['palmPricingV2', (data) => {
     const s = savedPalmReplaySignals(data);
@@ -1114,6 +1150,7 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
   Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
+  Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -1172,6 +1209,7 @@ module.exports = {
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
   savedLegacyBedBugSubcontractFloorSignal,
+  savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,

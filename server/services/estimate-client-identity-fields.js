@@ -110,6 +110,10 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'pluggingPricingKnobs',
   // Bed bug subcontract 1.25x vendor floor after size modifiers (new quotes only, 2026-12-02): server-derived from its own stamp.
   'legacyBedBugSubcontractFloor',
+  // Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber (GATE_MEMBER_FREE_TIER1_WASP, 2026-12-02): server-derived stamps & usage only.
+  'memberFreeTier1Wasp',
+  'legacyMemberFreeTier1Wasp',
+  'memberFreeTier1WaspUsage',
 ]);
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];

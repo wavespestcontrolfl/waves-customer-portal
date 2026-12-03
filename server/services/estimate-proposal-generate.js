@@ -1068,6 +1068,7 @@ function mergeMirrorFacts(keptRow, other) {
   }
   if (!scopeIncludes(out).length && scopeIncludes(other).length) out.detail = scopeIncludes(other)[0];
   if (typeof out.taxable !== 'boolean' && typeof other.taxable === 'boolean') out.taxable = other.taxable;
+  if (other.memberFreeTier1WaspApplied === true) out.memberFreeTier1WaspApplied = true;
   return out;
 }
 // A mapped item CONSUMES its raw twin and merges the twin's authoritative
@@ -1126,7 +1127,10 @@ function mergeMappedTwin(item, mappedAmount, twin) {
     if (roundCents(manual) === 0) return { verdict: 'comped' };
     return { amount: manual, explicitTaxable: explicitTaxableOf(item, twin) };
   }
-  if (explicitZeroNetRaw(twin)) return { verdict: 'comped' };
+  if (explicitZeroNetRaw(twin)) {
+    if (twin.memberFreeTier1WaspApplied === true || item.memberFreeTier1WaspApplied === true) return { amount: 0, explicitTaxable: explicitTaxableOf(item, twin) };
+    return { verdict: 'comped' };
+  }
   const agreed = twinNetAgreement(item, mappedAmount, twin);
   if (!agreed) return { verdict: 'conflicted' };
   const amount = agreed.amount;
@@ -1227,7 +1231,14 @@ const pushMapped = (out, item, line) => { out.work.push(line); out.lineByItem.se
 // twin carries the operator-accepted net, which outranks the mapped row's
 // lower alias (codex #6113 r37): that net is the line.
 function compedItemToWork(item, label, rawPool, taxabilityMap, out) {
-  if (claimExactZeroTwin(rawPool, item)) { out.comped.push(label); return; }
+  const zeroTwin = claimExactZeroTwin(rawPool, item);
+  if (item.memberFreeTier1WaspApplied === true || zeroTwin?.memberFreeTier1WaspApplied === true) {
+    if (zeroTwin && twinIsGated(rawPool, zeroTwin)) { pushGated(out, label); return; }
+    if (zeroTwin && (twinScopeConflicts(item, zeroTwin) || twinTaxabilityConflicts(item, zeroTwin))) { out.conflicted.push(label); return; }
+    pushMapped(out, item, mappedWorkLine(item, label, { amount: 0, explicitTaxable: explicitTaxableOf(item, zeroTwin || {}) }, zeroTwin, taxabilityMap));
+    return;
+  }
+  if (zeroTwin) { out.comped.push(label); return; }
   const twin = claimManualNetTwin(rawPool, item);
   if (!twin) { out.comped.push(label); return; }
   if (twinIsGated(rawPool, twin)) { pushGated(out, label); return; }
@@ -1256,13 +1267,19 @@ function mappedItemsToWork(fromOneTime, gatedIdentities, rawPool, taxabilityMap,
     if (twinIsGated(rawPool, twin)) { pushGated(out, label); continue; }
     const merged = twin ? mergeMappedTwin(item, mappedAmount, twin) : { amount: mappedAmount, explicitTaxable: (item.taxable === true || item.taxable === false) ? item.taxable : undefined };
     if (merged.verdict) { out[merged.verdict].push(label); continue; }
-    if (merged.amount > 0) pushMapped(out, item, mappedWorkLine(item, label, merged, twin, taxabilityMap));
+    if (merged.amount > 0 || (merged.amount === 0 && (item.memberFreeTier1WaspApplied === true || twin?.memberFreeTier1WaspApplied === true))) {
+      pushMapped(out, item, mappedWorkLine(item, label, merged, twin, taxabilityMap));
+    }
   }
 }
 function rawRowsToWork(rawPool, taxabilityMap, out) {
   for (const { line, used, gated } of rawPool) {
     if (used || gated) continue;
-    if (explicitZeroNetRaw(line)) { out.comped.push(rawLineLabel(line, 'item')); continue; }
+    if (explicitZeroNetRaw(line)) {
+      if (line.memberFreeTier1WaspApplied === true) out.work.push(rawWorkLine(line, 0, taxabilityMap));
+      else out.comped.push(rawLineLabel(line, 'item'));
+      continue;
+    }
     const amount = rawResolvedAmount(line);
     if (amount > 0) out.work.push(rawWorkLine(line, amount, taxabilityMap));
   }
