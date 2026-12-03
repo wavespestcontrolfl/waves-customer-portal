@@ -286,6 +286,89 @@ function savedLegacyTwoStoryRoofSignal(rawEstData) {
   return { legacyTwoStoryRoof: flag };
 }
 
+const RODENT_AUDIT_1202_SERVICE_KEYS = new Set(['rodent_exclusion', 'exclusion', 'rodent_inspection', 'rodent_bait_setup']);
+function storedRequestsRodentAudit1202(rawEstData) {
+  const data = normalizeStored(rawEstData);
+  if (!data || typeof data !== 'object') return false;
+  if (storedRequestsExclusion(data)) return true;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => ['RODENT_INSPECTION', 'RODENT_EXCLUSION', 'EXCLUSION', 'RODENT_BAIT', 'COMMERCIAL_RODENT_BAIT', 'RODENT_BAIT_SETUP'].includes(String(key || '').toUpperCase()))) return true;
+  const hasInputs = [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcRodentInspection === true
+      || carrier.svcRodentBait === true
+      || (carrier.services && typeof carrier.services === 'object' && (!!carrier.services.rodentInspection || !!carrier.services.rodentBait))
+    ));
+  if (hasInputs) return true;
+  return rodentAudit1202RuleRows(container).length > 0;
+}
+
+function rodentAudit1202RuleRows(container) {
+  if (!container || typeof container !== 'object') return [];
+  const rows = [];
+  const add = (row) => {
+    if (row && typeof row === 'object' && RODENT_AUDIT_1202_SERVICE_KEYS.has(row.service)) {
+      rows.push({
+        service: row.service,
+        flag: typeof row.legacyRodentAudit1202 === 'boolean' ? row.legacyRodentAudit1202 : undefined,
+      });
+    }
+  };
+  for (const l of [].concat(container.lineItems || [])) add(l);
+  add(container.results?.exclusion);
+  const nested = container.results?.oneTime;
+  for (const list of [container.oneTime?.items, container.oneTime?.specItems, Array.isArray(nested) ? nested : nested?.items, nested?.specItems]) {
+    for (const row of [].concat(list || [])) add(row);
+  }
+  return rows;
+}
+
+function frozenRodentAudit1202CurrentServices(estData) {
+  const snapshot = estData?.sendSnapshot && typeof estData.sendSnapshot === 'object' ? estData.sendSnapshot : null;
+  const list = snapshot?.rodentAudit1202CurrentServices ?? snapshot?.pricingBundle?.rodentAudit1202CurrentServices;
+  return Array.isArray(list) ? list.filter((k) => RODENT_AUDIT_1202_SERVICE_KEYS.has(k)) : [];
+}
+
+function savedRodentAudit1202CurrentServices(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container } = readRuleStamp(estData, 'legacyRodentAudit1202');
+  const listed = [container?.pricingMetadata, container?.routingMetadata, estData?.pricingMetadata]
+    .flatMap((holder) => (Array.isArray(holder?.rodentAudit1202CurrentServices) ? holder.rodentAudit1202CurrentServices : []))
+    .filter((k) => RODENT_AUDIT_1202_SERVICE_KEYS.has(k));
+  return [...new Set([
+    ...listed,
+    ...rodentAudit1202RuleRows(container).filter((r) => r.flag === false).map((r) => r.service),
+    ...frozenRodentAudit1202CurrentServices(estData),
+  ])];
+}
+
+function savedLegacyRodentAudit1202Signal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag, from } = readRuleStamp(estData, 'legacyRodentAudit1202');
+  if (from === 'lines' && rodentAudit1202RuleRows(container).some((r) => r.flag !== false)) {
+    return { legacyRodentAudit1202: true };
+  }
+  if (flag === undefined && storedRequestsRodentAudit1202(estData)) return { legacyRodentAudit1202: true };
+  return { legacyRodentAudit1202: flag };
+}
+
+function freezeRodentAudit1202Snapshot(estimateData, { forceBoolean = false } = {}) {
+  const flag = savedLegacyRodentAudit1202Signal(estimateData).legacyRodentAudit1202;
+  const current = savedRodentAudit1202CurrentServices(estimateData);
+  const patch = {};
+  if (forceBoolean || typeof flag === 'boolean') patch.legacyRodentAudit1202 = flag === true;
+  if (current.length) patch.rodentAudit1202CurrentServices = current;
+  return patch;
+}
+
+function attachRodentAudit1202Snapshot(bundleCarrier, estimateData) {
+  const patch = freezeRodentAudit1202Snapshot(estimateData);
+  if (!Object.keys(patch).length) return;
+  bundleCarrier.sendSnapshot = Object.assign(bundleCarrier.sendSnapshot || {}, patch);
+}
+
 // WDO inspection by home size and construction (owner 2026-11-26, $150 to $275, new quotes only). Its own stamp, read by the same
 // reader: true = priced before the rule (the $250 flat price), false = priced under it. An estimate with priced lines and no stamp
 // predates the rule; one with no priced lines pins nothing. An estimate that kept only its inputs but still asks for a WDO
@@ -516,6 +599,53 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
   return { legacyMosquitoWaterFlat: flag };
 }
 
+// Bed bug subcontract 1.25x vendor floor rule (new quotes only, 2026-12-02): saved quotes
+// priced before the floor replay their exact original price through pricingMetadata.legacyBedBugSubcontractFloor.
+function storedRequestsBedBug(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => ['BEDBUG', 'BED_BUG'].includes(String(key || '').toUpperCase()))) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcBedbug === true
+      || carrier.svcBedBug === true
+      || (carrier.services && typeof carrier.services === 'object' && !!(carrier.services.bedBug || carrier.services.bed_bug))));
+}
+
+const isBedBugRow = (line) => !!line && typeof line === 'object' && (
+  line.service === 'bed_bug'
+  || /bed[\s_-]?bug/i.test(String(line.label || line.displayName || line.name || ''))
+);
+
+function snapshotHasBedBug(estData) {
+  const items = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items;
+  return Array.isArray(items) && items.some(isBedBugRow);
+}
+
+function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag, from } = readRuleStamp(estData, 'legacyBedBugSubcontractFloor');
+  const nestedOneTime = container.results?.oneTime;
+  const bbLines = [].concat(
+    container.lineItems || [],
+    container.specItems || [],
+    container.oneTime?.items || [],
+    container.oneTime?.specItems || [],
+    Array.isArray(nestedOneTime) ? nestedOneTime : [].concat(nestedOneTime?.items || [], nestedOneTime?.specItems || []),
+  ).filter(isBedBugRow);
+  if (bbLines.some((line) => line.legacyBedBugSubcontractFloor === false)) {
+    return { legacyBedBugSubcontractFloor: false };
+  }
+  if (from === 'priced') {
+    const hasBedBugEvidence = bbLines.length > 0 || storedRequestsBedBug(estData) || snapshotHasBedBug(estData);
+    return { legacyBedBugSubcontractFloor: hasBedBugEvidence ? true : undefined };
+  }
+  return { legacyBedBugSubcontractFloor: flag };
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -622,6 +752,7 @@ function savedOneTimePestRuleLegacy(rawEstData) {
 const FROZEN_RULE_STAMPS = [
   ['legacyPricingRules', (data) => readRuleStamp(data, 'legacyPricingRules').flag],
   ['legacyTwoStoryRoof', (data) => savedLegacyTwoStoryRoofSignal(data).legacyTwoStoryRoof],
+  ['legacyRodentAudit1202', (data) => savedLegacyRodentAudit1202Signal(data).legacyRodentAudit1202],
   ['legacyWdoFlat', (data) => savedLegacyWdoFlatSignal(data).legacyWdoFlat],
   ['legacyOneTimePestBuffer', (data) => savedLegacyOneTimePestBufferSignal(data).legacyOneTimePestBuffer],
   ['legacyPestAboveTable', (data) => savedLegacyPestAboveTableSignal(data).legacyPestAboveTable],
@@ -631,6 +762,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
+  ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
 ];
 
@@ -646,20 +778,22 @@ function freezeSnapshotRuleStamps(estData) {
     const flag = read(estData);
     if (typeof flag === 'boolean') frozen[key] = flag;
   }
-  // The per-service one-time pest rule rides the bundle; keep it on the snapshot itself when the bundle goes.
-  // The services of the specialty rule that a revision priced under it: the list rides the snapshot itself once the bundle goes.
-  if (estData.sendSnapshot.pricingBundle && !Array.isArray(estData.sendSnapshot.specialty1126CurrentServices)) {
-    const currentSpecialty = savedSpecialty1126CurrentServices(estData);
-    if (currentSpecialty.length) frozen.specialty1126CurrentServices = currentSpecialty;
+  // The per-service rules ride the bundle; keep each current-services list on the snapshot when the bundle goes.
+  if (estData.sendSnapshot.pricingBundle) {
+    for (const [key, reader] of [
+      ['specialty1126CurrentServices', savedSpecialty1126CurrentServices],
+      ['oneTimePestCurrentServices', savedOneTimePestCurrentServices],
+      ['rodentAudit1202CurrentServices', savedRodentAudit1202CurrentServices],
+    ]) {
+      if (Array.isArray(estData.sendSnapshot[key])) continue;
+      const list = reader(estData);
+      if (list.length) frozen[key] = list;
+    }
   }
   const bundledChoice = estData.sendSnapshot.pricingBundle?.oneTimePestChoice;
   if (bundledChoice && !estData.sendSnapshot.oneTimePestChoice) frozen.oneTimePestChoice = bundledChoice;
   // The bedroom-band verdict rides the bundle the same way.
   if (estData.sendSnapshot.pricingBundle?.bandPricedPest === true && estData.sendSnapshot.bandPricedPest !== true) frozen.bandPricedPest = true;
-  if (estData.sendSnapshot.pricingBundle && !Array.isArray(estData.sendSnapshot.oneTimePestCurrentServices)) {
-    const current = savedOneTimePestCurrentServices(estData);
-    if (current.length) frozen.oneTimePestCurrentServices = current;
-  }
   if (Object.keys(frozen).length) estData.sendSnapshot = { ...estData.sendSnapshot, ...frozen };
 }
 
@@ -770,6 +904,9 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLawnMinimumAfterDiscountSignal(estData));
   Object.assign(signals, savedLegacyPricingRulesSignal(estData));
   Object.assign(signals, savedLegacyTwoStoryRoofSignal(estData));
+  Object.assign(signals, savedLegacyRodentAudit1202Signal(estData));
+  const currentRodentAudit = savedRodentAudit1202CurrentServices(estData);
+  if (currentRodentAudit.length) signals.rodentAudit1202CurrentServices = currentRodentAudit;
   Object.assign(signals, savedLegacyWdoFlatSignal(estData));
   Object.assign(signals, savedLegacyOneTimePestBufferSignal(estData));
   Object.assign(signals, savedLegacyPestAboveTableSignal(estData));
@@ -779,6 +916,7 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
+  Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -815,6 +953,10 @@ module.exports = {
   savedLawnMinimumAfterDiscountSignal,
   savedLegacyPricingRulesSignal,
   savedLegacyTwoStoryRoofSignal,
+  savedLegacyRodentAudit1202Signal,
+  savedRodentAudit1202CurrentServices,
+  freezeRodentAudit1202Snapshot,
+  attachRodentAudit1202Snapshot,
   savedLegacyWdoFlatSignal,
   savedLegacyOneTimePestBufferSignal,
   savedLegacyPestAboveTableSignal,
@@ -824,6 +966,7 @@ module.exports = {
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
+  savedLegacyBedBugSubcontractFloorSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,

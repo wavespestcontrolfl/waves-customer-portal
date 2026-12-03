@@ -36,7 +36,7 @@ function extractListSearchUnits(rawSearch) {
     const text = rawWord.replace(/^[,;:()]+|[,;:()]+$/g, '');
     if (!text) continue;
     const bareDigits = text.replace(/\D/g, '');
-    const phoneDigits = /^\+?[\d\-().]+$/.test(text) && bareDigits.length >= 3
+    const phoneDigits = /^\+?[\d\-().]+$/.test(text) && bareDigits.length >= 4
       ? stripLeadingUsOne(bareDigits)
       : '';
     units.push({ text, phoneDigits });

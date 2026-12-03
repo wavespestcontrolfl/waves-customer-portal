@@ -40,6 +40,14 @@ describe('list-search-sql (PR 3 daily lists)', () => {
         { text: 'bob@example.com', phoneDigits: '' },
       ],
     });
+    expect(extractListSearchUnits('Estimate 001')).toEqual({
+      cleaned: 'Estimate 001',
+      phoneOnlyDigits: '',
+      units: [
+        { text: 'Estimate', phoneDigits: '' },
+        { text: '001', phoneDigits: '' },
+      ],
+    });
   });
 
   test('escapes SQL LIKE wildcards and builds token-AND across text and digit-stripped phone expressions', () => {

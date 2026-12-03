@@ -15,6 +15,12 @@
 import { formatMeasuredAmount } from "./mix-amount";
 import { TSP_PER_FL_OZ, submittedAmount } from "./measure-units";
 import { isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
+import { cleanSearchInput } from "@search-query";
+import {
+  matchesAllCatalogTokens,
+  matchesCatalogInOrder,
+  tokenizeCatalogText,
+} from "./catalog-search";
 
 // A gel bait's usual weight reads in grams, the unit it is recorded in.
 const GRAMS_PER_UNIT = { g: 1, oz: 28.3495, lb: 453.592 };
@@ -279,24 +285,71 @@ export function stockHolds(product, amountUnit) {
   return stock === amount;
 }
 
-const lower = (value) => String(value || "").toLowerCase();
 export const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""));
 
-// Name prefix, then name, short name, active ingredient, category.
-function matchScore(product, q) {
-  const name = lower(product.name);
-  if (name.startsWith(q)) return 5;
-  if (name.includes(q)) return 4;
-  if (lower(product.display_name).includes(q)) return 3;
-  if (lower(product.active_ingredient).includes(q)) return 2;
-  return lower(product.category).includes(q) ? 1 : 0;
+function matchesTextTokens(raw, tokens) {
+  return matchesAllCatalogTokens(tokenizeCatalogText(raw), tokens)
+    || matchesAllCatalogTokens(tokenizeCatalogText(raw, { joinHyphenApostrophe: true }), tokens);
 }
 
-/** Search results, best match first; ties alphabetical. `q` is lower-case. */
+// Name prefix, name word-starts in order, all words in name, then display_name,
+// active_ingredient, and category.
+function matchScore(product, queryText, queryJoinedText, tokens) {
+  const name = product?.name || "";
+  const nameTokens = tokenizeCatalogText(name);
+  const nameJoinedTokens = tokenizeCatalogText(name, { joinHyphenApostrophe: true });
+  const nameMatchesAll = matchesAllCatalogTokens(nameTokens, tokens)
+    || matchesAllCatalogTokens(nameJoinedTokens, tokens);
+  if (nameMatchesAll && (nameTokens.join(" ").startsWith(queryText) || nameJoinedTokens.join(" ").startsWith(queryJoinedText))) {
+    return 6;
+  }
+  if (matchesCatalogInOrder(nameTokens, tokens) || matchesCatalogInOrder(nameJoinedTokens, tokens)) return 5;
+
+  const displayRaw = `${name} ${product?.display_name || ""}`;
+  const ingredientRaw = `${displayRaw} ${product?.active_ingredient || ""}`;
+  const tiers = [
+    [4, name],
+    [3, displayRaw],
+    [2, ingredientRaw],
+    [1, `${ingredientRaw} ${product?.category || ""}`],
+  ];
+  for (const [score, raw] of tiers) {
+    if (matchesTextTokens(raw, tokens)) return score;
+  }
+  return 0;
+}
+
+function hasExactGradeMatch(product, tokens) {
+  const gradeTokens = tokens.filter((t) => /^\d+(?:\.\d+)?(?:-\d+(?:\.\d+)?){2}$/.test(t));
+  if (!gradeTokens.length) return 0;
+  const hay = tokenizeCatalogText(
+    `${product?.name || ""} ${product?.display_name || ""} ${product?.active_ingredient || ""}`,
+  );
+  return gradeTokens.every((g) => hay.includes(g)) ? 1 : 0;
+}
+
+/** Search results, best match first; ties alphabetical. Multi-word token-AND. */
 export function rankProducts(products, q) {
-  return products
-    .map((product) => ({ product, score: matchScore(product, q) }))
+  const list = Array.isArray(products) ? products : [];
+  const cleaned = cleanSearchInput(q);
+  if (!cleaned) return [...list].sort(byName);
+  const tokens = tokenizeCatalogText(cleaned);
+  if (!tokens.length) return [];
+  const queryText = tokens.join(" ");
+  const queryJoinedText = tokenizeCatalogText(cleaned, { joinHyphenApostrophe: true }).join(" ");
+  return list
+    .map((product) => ({
+      product,
+      score: matchScore(product, queryText, queryJoinedText, tokens),
+      exactGrade: hasExactGradeMatch(product, tokens),
+    }))
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || byName(a.product, b.product))
+    .sort((a, b) => (b.exactGrade - a.exactGrade) || (b.score - a.score) || byName(a.product, b.product))
     .map((entry) => entry.product);
+}
+
+/** Filters and ranks products when query is non-empty; preserves list order when blank. */
+export function filterRankedProducts(products, q) {
+  const list = Array.isArray(products) ? products : [];
+  return cleanSearchInput(q) ? rankProducts(list, q) : list;
 }

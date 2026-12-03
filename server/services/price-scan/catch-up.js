@@ -43,15 +43,17 @@ function decidePriceScanCatchUp(row, now = Date.now()) {
   if (age < 0) return { run: false, reason: 'start_in_future' };
   if (age > CATCH_UP_WINDOW_MS) return { run: false, reason: 'too_old' };
   const failures = row.consecutive_failures == null ? NaN : Number(row.consecutive_failures);
-  if (!Number.isFinite(failures) || failures > MAX_CONSECUTIVE_FAILURES) {
+  const { interruptCountFromError } = require('../../utils/cron-lock');
+  const interrupts = typeof interruptCountFromError === 'function' ? interruptCountFromError(row.last_error) : 0;
+  if (!Number.isFinite(failures) || failures > MAX_CONSECUTIVE_FAILURES || interrupts > MAX_CONSECUTIVE_FAILURES) {
     return { run: false, reason: 'attempts_exhausted' };
   }
-  if (row.last_status === 'failed') {
+  if (row.last_status === 'failed' || row.last_status === 'deploy_interrupted') {
     const finishedMs = toMs(row.last_finished_at);
     if (Number.isFinite(finishedMs) && now - finishedMs < MIN_GAP_AFTER_FINISH_MS) {
       return { run: false, reason: 'too_soon' };
     }
-    return { run: true, reason: 'failed_recently' };
+    return { run: true, reason: row.last_status === 'deploy_interrupted' ? 'deploy_interrupted' : 'failed_recently' };
   }
   if (row.last_status === 'running' && age > STALLED_RUNNING_MS) {
     return { run: true, reason: 'stalled_running' };

@@ -585,4 +585,92 @@ describe('recovery, pagination, date-range & auth-reason guards', () => {
     expect(resFail.alerted).toBe(0);
     expect(resFail.results[0]).toMatchObject({ status: 'error', alerted: false, error: 'alert_write_failed' });
   });
+
+  test('ignores DELIVERABILITY_STATUS=NEEDS_WORK ONLY when all 8 technical checks are COMPLIANT and reason is MESSAGE_VOLUME_LOW, and auto-closes prior false alarm without closing spam-only alerts on no_data', async () => {
+    // Synthetic Google Postmaster v2 complianceStatus fixture
+    process.env.POSTMASTER_DOMAINS = 'example-pest.test';
+    const syntheticLowVolumePayload = {
+      name: 'domains/example-pest.test/complianceStatus',
+      complianceData: {
+        domainId: 'example-pest.test',
+        rowData: [
+          { requirement: 'SPF_AND_DKIM', status: { status: 'COMPLIANT' } },
+          { requirement: 'DMARC_ALIGNMENT', status: { status: 'COMPLIANT' } },
+          { requirement: 'DMARC_POLICY', status: { status: 'COMPLIANT' } },
+          { requirement: 'ENCRYPTION', status: { status: 'COMPLIANT' } },
+          { requirement: 'USER_REPORTED_SPAM_RATE', status: { status: 'COMPLIANT' } },
+          { requirement: 'DNS_RECORDS', status: { status: 'COMPLIANT' } },
+        ],
+        oneClickUnsubscribeVerdict: { status: { status: 'COMPLIANT' } },
+        honorUnsubscribeVerdict: { status: { status: 'COMPLIANT' } },
+        deliverabilityStatusVerdict: {
+          state: { status: 'NEEDS_WORK' },
+          reason: 'MESSAGE_VOLUME_LOW',
+        },
+      },
+    };
+    episodes.openAdminAlertKeys.mockResolvedValue(['postmaster-tools:example-pest.test']);
+    episodes.closeAdminAlertKeys.mockResolvedValue(1);
+    const fetchLowVol = jest.fn(async (url) => {
+      if (url.includes('/complianceStatus')) return jsonResponse(syntheticLowVolumePayload);
+      return jsonResponse({ domainStats: [] }); // no_data daily spam stats on low-volume domain
+    });
+
+    const summary = await postmaster.runDailyPostmasterCheck({
+      fetchImpl: fetchLowVol,
+      now: NOW,
+      loadFailing: async () => ['DELIVERABILITY_STATUS'],
+    });
+    expect(summary).toMatchObject({ checked: 1, alerted: 0, closed: 1 });
+    expect(summary.results[0].status).toBe('healthy');
+    expect(summary.results[0].compliance.lowVolumeDeliverability).toBe(true);
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+    expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
+      expect.anything(),
+      ['postmaster-tools:example-pest.test'],
+      'deliverability_healthy',
+      expect.objectContaining({ now: NOW }),
+    );
+
+    // Spam-only alert (empty failingRequirements) must NOT close on spam no_data
+    episodes.closeAdminAlertKeys.mockClear();
+    const spamAlertSummary = await postmaster.runDailyPostmasterCheck({
+      fetchImpl: fetchLowVol,
+      now: NOW,
+      loadFailing: async () => [],
+    });
+    expect(spamAlertSummary).toMatchObject({ checked: 1, alerted: 0, closed: 0 });
+    expect(spamAlertSummary.results[0].status).toBe('inconclusive');
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+  });
+
+  test('fails closed on DELIVERABILITY_STATUS=NEEDS_WORK when a required technical check is omitted or non-COMPLIANT or reason differs', async () => {
+    // Missing DNS_RECORDS even with MESSAGE_VOLUME_LOW -> MUST still alert
+    const missingCheckPayload = {
+      complianceData: {
+        domainId: 'wavespestcontrol.com',
+        rowData: [
+          { requirement: 'SPF_AND_DKIM', status: { status: 'COMPLIANT' } },
+          { requirement: 'DMARC_ALIGNMENT', status: { status: 'COMPLIANT' } },
+          { requirement: 'DMARC_POLICY', status: { status: 'COMPLIANT' } },
+          { requirement: 'ENCRYPTION', status: { status: 'COMPLIANT' } },
+          { requirement: 'USER_REPORTED_SPAM_RATE', status: { status: 'COMPLIANT' } },
+        ],
+        oneClickUnsubscribeVerdict: { status: { status: 'COMPLIANT' } },
+        honorUnsubscribeVerdict: { status: { status: 'COMPLIANT' } },
+        deliverabilityStatusVerdict: { state: { status: 'NEEDS_WORK' }, reason: 'MESSAGE_VOLUME_LOW' },
+      },
+    };
+    const fetchMissing = jest.fn(async (url) => (
+      url.includes('/complianceStatus') ? jsonResponse(missingCheckPayload) : jsonResponse({ domainStats: [] })
+    ));
+    const resMissing = await postmaster.runDailyPostmasterCheck({ fetchImpl: fetchMissing, now: NOW });
+    expect(resMissing.alerted).toBe(1);
+    expect(resMissing.results[0].compliance.failing).toEqual(['DELIVERABILITY_STATUS']);
+
+    // ringOnRefresh rings on a newly failing requirement, not on unchanged repeat
+    const ringFn = raiseAdminAlert.mock.calls[0][2].ringOnRefresh;
+    expect(ringFn({ metadata: { spamStatus: 'no_data', failingRequirements: ['DELIVERABILITY_STATUS'] } })).toBe(false);
+    expect(ringFn({ metadata: { spamStatus: 'no_data', failingRequirements: ['DMARC_POLICY'] } })).toBe(true);
+  });
 });

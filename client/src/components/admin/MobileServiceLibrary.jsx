@@ -30,6 +30,9 @@ import {
 } from "../ui";
 import { SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
 import { buildMobileServicePayload } from "../../lib/serviceLibraryPayload";
+import { cleanSearchInput, matchesRecordQuery } from "@search-query";
+import { filterAndRankServices } from "@service-search";
+import { rankDiscounts } from "../../lib/catalog-search";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -243,7 +246,6 @@ function CategoriesView({ onBack }) {
       g.services.push(s);
       if (s.subcategory) g.subs.add(s.subcategory);
     }
-    const q = query.trim().toLowerCase();
     return Array.from(map.values())
       .map((g) => ({
         key: g.key,
@@ -253,7 +255,7 @@ function CategoriesView({ onBack }) {
         services: g.services,
         subs: Array.from(g.subs).sort(),
       }))
-      .filter((g) => !q || g.label.toLowerCase().includes(q))
+      .filter((g) => matchesRecordQuery([g.label, g.key, ...g.subs], query))
       .sort((a, b) => b.itemCount - a.itemCount);
   }, [services, query]);
 
@@ -423,7 +425,7 @@ function DiscountsView({ onBack }) {
       d.discount_type === "percentage" ||
       d.discount_type === "variable_percentage"
     ) {
-      return `${amt.toFixed(0)}%`;
+      return `${Number.isInteger(amt) ? amt.toFixed(0) : Number(amt.toFixed(2))}%`;
     }
     if (
       d.discount_type === "fixed_amount" ||
@@ -435,10 +437,11 @@ function DiscountsView({ onBack }) {
     return amt ? String(amt) : "—";
   };
 
-  const q = query.trim().toLowerCase();
-  const list = discounts
-    .filter((d) => d.is_active !== false)
-    .filter((d) => !q || (d.name || "").toLowerCase().includes(q));
+  const list = rankDiscounts(
+    discounts.filter((d) => d.is_active !== false),
+    query,
+    formatAmount,
+  );
 
   return (
     <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">
@@ -722,10 +725,10 @@ function AllServicesView({ onBack }) {
     return p ? `$${p.toFixed(0)}` : "Variable";
   };
 
-  const q = query.trim().toLowerCase();
-  const list = services
-    .filter((s) => !q || (s.name || "").toLowerCase().includes(q))
-    .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const cleanedQuery = cleanSearchInput(query);
+  const list = cleanedQuery
+    ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
+    : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
 
   return (
     <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">

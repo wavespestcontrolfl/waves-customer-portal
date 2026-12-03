@@ -275,16 +275,19 @@ function smsDraftItem(draft) {
 }
 
 function jobItem(job) {
-  const failing = Number(job.consecutive_failures || 0) > 0 || job.last_status === 'failed';
-  const status = job.last_status === 'running' ? 'running' : failing ? 'failed' : 'completed';
+  const interrupted = job.last_status === 'deploy_interrupted';
+  const failing = !interrupted && (Number(job.consecutive_failures || 0) > 0 || job.last_status === 'failed');
+  const status = job.last_status === 'running' ? 'running' : interrupted ? 'interrupted' : failing ? 'failed' : 'completed';
   return {
     id: `job:${job.job_name}`,
     kind: 'job',
     agent: SYSTEM_AGENT,
     title: humanize(job.job_name),
-    subtitle: failing && Number(job.consecutive_failures) > 1
-      ? `${job.consecutive_failures} consecutive failures`
-      : 'scheduled job',
+    subtitle: interrupted
+      ? 'interrupted by deploy'
+      : failing && Number(job.consecutive_failures) > 1
+        ? `${job.consecutive_failures} consecutive failures`
+        : 'scheduled job',
     status,
     startedAt: iso(job.last_started_at),
     // recordJobStart only rewrites last_started_at/last_status, so while a
@@ -295,7 +298,7 @@ function jobItem(job) {
     stepsDone: status === 'completed' ? 1 : 0,
     stepsTotal: 1,
     link: null,
-    detail: failing ? job.last_error || null : null,
+    detail: failing || interrupted ? job.last_error || null : null,
   };
 }
 
