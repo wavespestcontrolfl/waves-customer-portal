@@ -5,8 +5,10 @@ const { priceDethatching } = require('../services/pricing-engine/service-pricing
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { beforeYouBookBlock } = require('../services/estimate-before-you-book');
 const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
+const { deriveTotalsFromEstimateData } = require('../services/admin-estimate-persistence');
 const { _test: copilotTest } = require('../services/live-call-copilot');
 const cleanupMigration = require('../models/migrations/20261203043000_turf_specialties_catalog_cleanup');
+const quikproMigration = require('../models/migrations/20261203044500_deactivate_discontinued_quikpro_vendor_quote');
 
 const MEASURED = {
   homeSqFt: 2000,
@@ -42,12 +44,35 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
     const td = estimate.lineItems.find((line) => line.service === 'top_dressing');
     expect(td.requiresCustomQuote).toBe(true);
     expect(td.customQuoteReason).toBe('top_dressing_quote_only');
-    expect(td.baseEstimatePrice).toBeGreaterThan(0);
     expect(estimate.summary.oneTimeTotal).toBe(0);
     expect(estimate.summary.year1Total).toBe(0);
 
     const mapped = mapV1ToLegacyShape(estimate);
     expect(mapped.oneTime.total).toBe(0);
+
+    // Persistence (deriveTotalsFromEstimateData) must not add Top Dressing's formula back
+    // when paired with manager-approved St. Augustine dethatching (even if baseEstimatePrice is present).
+    const combined = generateEstimate({
+      ...MEASURED,
+      services: {
+        topDressing: { depth: 'eighth' },
+        dethatching: {
+          lawnSqFt: 5000,
+          grassType: 'st_augustine',
+          managerApproved: true,
+          managerApprovalReason: 'manager_override',
+        },
+      },
+    });
+    const combinedMapped = mapV1ToLegacyShape(combined);
+    const dethatchRow = combinedMapped.oneTime.items.find((row) => row.service === 'dethatching');
+    expect(dethatchRow.price).toBeGreaterThan(0);
+    const tdMappedRow = combinedMapped.oneTime.specItems.find((row) => row.service === 'top_dressing');
+    expect(tdMappedRow.price).toBeNull();
+    expect(tdMappedRow.quoteRequired).toBe(true);
+    tdMappedRow.baseEstimatePrice = 420;
+    const derived = deriveTotalsFromEstimateData({ result: combinedMapped, engineResult: combined });
+    expect(derived.onetimeTotal).toBe(dethatchRow.price);
 
     // Priced low-confidence turf services (requiresCustomQuote without quoteRequired) still sum into oneTimeTotal.
     const lowConfidenceLawnPest = generateEstimate({
@@ -280,5 +305,52 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
     ]));
 
     await expect(cleanupMigration.down(fakeKnex)).resolves.toBeUndefined();
+  });
+
+  test('discontinued QuikPro follow-up migration deactivates SKU 89149037-NLA and recalculates best price', async () => {
+    const updates = [];
+    const recalculated = [];
+    const fakeKnex = Object.assign(
+      (table) => {
+        const filters = [];
+        const chain = {
+          where(cond) {
+            filters.push(cond);
+            return chain;
+          },
+          async select() {
+            return [{ id: 'vp-1', product_id: 'prod-quikpro' }];
+          },
+          async update(payload) {
+            updates.push({ table, filters, payload });
+            return 1;
+          },
+        };
+        return chain;
+      },
+      {
+        schema: { hasTable: async () => true },
+        fn: { now: () => 'NOW()' },
+      },
+    );
+
+    await quikproMigration.up(fakeKnex, {
+      recalcBestPrice: async (productId) => { recalculated.push(productId); },
+    });
+
+    expect(updates).toEqual([
+      expect.objectContaining({
+        table: 'vendor_pricing',
+        filters: [{ vendor_sku: '89149037-NLA' }],
+        payload: expect.objectContaining({
+          is_active: false,
+          is_best_price: false,
+          availability: 'discontinued',
+          availability_status: 'out_of_stock',
+        }),
+      }),
+    ]);
+    expect(recalculated).toEqual(['prod-quikpro']);
+    await expect(quikproMigration.down(fakeKnex)).resolves.toBeUndefined();
   });
 });

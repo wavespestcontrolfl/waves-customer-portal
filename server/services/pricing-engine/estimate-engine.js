@@ -2812,7 +2812,6 @@ function generateEstimate(input) {
     // rides the existing custom-quote contract (requiresManualReview +
     // requiresCustomQuote), which every send, accept and public-quote gate
     // already reads. A turf-review reason set above stays the customQuoteReason.
-    result.baseEstimatePrice = result.price;
     result.requiresManualReview = true;
     result.manualReviewReasons = Array.from(new Set([
       ...(result.manualReviewReasons || []),
