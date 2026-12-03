@@ -224,11 +224,12 @@ const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-
 const { PLUGGING_AREA_REQUIRED_REASON, MOSQUITO_LOT_AT_RECORD_CAP_TEXT } = require('../services/pricing-engine/service-pricing');
 // customQuoteReason the engine stamps on every top dressing line (estimate-engine.js).
 const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
+const PALM_ASSESSMENT_REQUIRED_REASON = 'palm_injection_assessment_required';
 // Reasons the office prices by hand: a keyed quote-on-request product and top
 // dressing (quote-only since 2026-10-29, owner). Both reuse the existing
 // quote_on_request customer message and office notice; no new copy.
 function isPricedByTeamReason(reason) {
-  return reason === 'quote_on_request' || reason === TOP_DRESSING_QUOTE_ONLY_REASON;
+  return reason === 'quote_on_request' || reason === TOP_DRESSING_QUOTE_ONLY_REASON || reason === PALM_ASSESSMENT_REQUIRED_REASON;
 }
 const {
   isCommercialProperty,
@@ -1467,6 +1468,24 @@ function publicQuoteTreeShrubTierInput(tier) {
   return typeof tier === 'string' && tier.trim() ? tier : undefined;
 }
 
+function parsePublicQuotePalmInput(palm) {
+  const raw = palm?.palmCount;
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) {
+    return { error: 'Please enter a whole number of palms between 1 and 200 for a palm injection assessment.' };
+  }
+  const palmCount = Number(raw);
+  if (!Number.isInteger(palmCount) || palmCount < 1 || palmCount > 200) {
+    return { error: 'Please enter a whole number of palms between 1 and 200 for a palm injection assessment.' };
+  }
+  return {
+    value: {
+      palmCount,
+      ...(palm.treatmentType ? { treatmentType: palm.treatmentType } : {}),
+      assessmentOnly: true,
+    },
+  };
+}
+
 const quoteLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 10,
@@ -2196,14 +2215,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       };
     }
     if (services.palm) {
-      const palmCount = Number(services.palm.palmCount);
-      if (!palmCount || palmCount < 1) {
-        return res.status(400).json({ error: 'Palm count is required for palm injection pricing.' });
-      }
-      engineInput.services.palm = {
-        palmCount,
-        treatmentType: services.palm.treatmentType || 'nutrition',
-      };
+      const parsedPalm = parsePublicQuotePalmInput(services.palm);
+      if (parsedPalm.error) return res.status(400).json({ error: parsedPalm.error });
+      engineInput.services.palm = parsedPalm.value;
     }
     if (services.flea) {
       // Offer key is a whitelisted engine identity; anything else falls to
@@ -3554,7 +3568,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'palmPricingV2']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3570,7 +3584,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'palmPricingV2']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,

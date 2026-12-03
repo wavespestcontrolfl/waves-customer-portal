@@ -632,6 +632,10 @@ const FROZEN_RULE_STAMPS = [
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
+  ['palmPricingV2', (data) => {
+    const s = savedPalmReplaySignals(data);
+    return typeof s.palmPricingV2Replay === 'boolean' ? s.palmPricingV2Replay : undefined;
+  }],
 ];
 
 // Before a send snapshot's pricing bundle is dropped (a tier change, a relabel), freeze the rule stamps its prices were read
@@ -732,30 +736,68 @@ function findSavedPalmArtifacts(estData) {
   const saved = estData || {};
   const result = saved.result || saved;
   const palmRows = [result.lineItems, saved.engineResult?.lineItems].filter(Array.isArray).flat();
-  const palm = result.results?.injection || palmRows.find((line) => line?.service === 'palm_injection');
+  const palm = result.results?.injection
+    || palmRows.find((line) => line?.service === 'palm_injection')
+    || [].concat(result.quoteRequiredItems || []).find((item) => item?.service === 'palm_injection');
   const events = Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [];
   const palmRemoval = events.filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
   return { saved, palm, palmRemoval };
 }
+
+function readSavedPalmPricingV2(saved, palm, removedSignals) {
+  const candidates = [
+    palm?.palmPricingV2,
+    removedSignals.palmPricingV2Replay,
+    saved.pricingMetadata?.palmPricingV2,
+    saved.result?.pricingMetadata?.palmPricingV2,
+    saved.engineResult?.pricingMetadata?.palmPricingV2,
+    saved.sendSnapshot?.palmPricingV2,
+  ];
+  const explicit = candidates.find((v) => typeof v === 'boolean');
+  return explicit ?? false;
+}
+
+function isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2) {
+  if (savedV2) return false;
+  const label = String(palm?.treatmentLabel || '');
+  return palm?.treatmentType === 'nutrition'
+    || (/nutrition/i.test(label) && !/insecticide/i.test(label))
+    || savedPalmInputOptions(saved)?.treatmentType === 'nutrition'
+    || removedSignals.palmLegacyNutritionReplay === true;
+}
+
+const EMPTY_PALM_REPLAY_SIGNALS = Object.freeze({
+  palmAnnualRounding: undefined,
+  palmMinPerVisitReplay: undefined,
+  palmAppsPerYearReplay: undefined,
+  palmLegacyComboReplay: undefined,
+  palmLegacyComboPricePerPalmReplay: undefined,
+  palmPricingV2Replay: undefined,
+  palmLegacyNutritionReplay: undefined,
+});
 
 function savedPalmReplaySignals(estData) {
   // Precision, per-visit minimum, quote-time frequency, and retired combo rate are replay state:
   // prefer the mapped snapshot, falling back to the server-recorded opt-out removal event. Always
   // overwrite any input-claimed values, even when there is no saved palm evidence.
   const { saved, palm, palmRemoval } = findSavedPalmArtifacts(estData);
+  if (!palm && !palmRemoval) return { ...EMPTY_PALM_REPLAY_SIGNALS };
   const removedSignals = palmRemoval?.provenance?.floorSignals || {};
-  const hasPalm = Boolean(palm || palmRemoval);
   const palmMode = palm ? palm.annualRounding : removedSignals.palmAnnualRounding;
   const savedMinimum = Number(palm ? palm.minPerVisit : removedSignals.palmMinPerVisitReplay);
-  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : (palmRemoval ? inferRemovedPalmAppsPerYear(saved, palmRemoval) : undefined);
-  const legacyCombo = hasPalm && isSavedLegacyComboPalm(saved, palm, removedSignals);
+  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : inferRemovedPalmAppsPerYear(saved, palmRemoval);
+  const legacyCombo = isSavedLegacyComboPalm(saved, palm, removedSignals);
   const savedComboRate = Number(palm ? palm.pricePerPalm : removedSignals.palmLegacyComboPricePerPalmReplay);
+  const savedV2 = readSavedPalmPricingV2(saved, palm, removedSignals);
+  const legacyNutrition = isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2);
   return {
-    palmAnnualRounding: hasPalm ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
+    palmAnnualRounding: palmMode === 'cents' ? 'cents' : 'whole',
     palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
     palmAppsPerYearReplay: savedApps > 0 ? savedApps : undefined,
     palmLegacyComboReplay: legacyCombo ? true : undefined,
     palmLegacyComboPricePerPalmReplay: legacyCombo && savedComboRate > 0 ? savedComboRate : undefined,
+    palmPricingV2Replay: savedV2,
+    palmLegacyNutritionReplay: legacyNutrition ? true : undefined,
   };
 }
 

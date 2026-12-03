@@ -1016,6 +1016,10 @@ const PALM = {
   treatments: PALM_TREATMENTS,
   treatmentTypes: PALM_TREATMENTS,
   minPerVisit: r(75),
+  v2MinPerVisitStandalone: r(150),
+  v2MinPerVisitStacked: r(95),
+  labTestPoolFee: r(100),
+  labTestPerPalmFee: r(60),
   // WaveGuard rules: NOT a tier qualifier, flat credit only
   tierQualifier: false,
   excludeFromPctDiscount: true,

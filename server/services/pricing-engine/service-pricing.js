@@ -4461,12 +4461,14 @@ function resolvePalmCount(property = {}, options = {}) {
   }
 
   if (propertyDirect) {
+    warnings.push('palm_count_property_fallback');
+    manualReviewReasons.push('palm_count_property_fallback');
     return {
       ...propertyDirect,
       wasManualOverride: false,
       wasDefaulted: true,
       requiresMeasurement: false,
-      requiresManualReview: false,
+      requiresManualReview: true,
       manualReviewReasons: [...new Set(manualReviewReasons)],
       warnings: [...new Set(warnings)],
       servicePalmCountDiffersFromPropertyPalmCount: false,
@@ -4475,12 +4477,14 @@ function resolvePalmCount(property = {}, options = {}) {
   }
 
   if (propertyInventory) {
+    warnings.push('palm_count_property_fallback');
+    manualReviewReasons.push('palm_count_property_fallback');
     return {
       ...propertyInventory,
       wasManualOverride: false,
       wasDefaulted: true,
       requiresMeasurement: false,
-      requiresManualReview: false,
+      requiresManualReview: true,
       manualReviewReasons: [...new Set(manualReviewReasons)],
       warnings: [...new Set(warnings)],
       servicePalmCountDiffersFromPropertyPalmCount: false,
@@ -4646,6 +4650,86 @@ function resolveTierBasePrice(treatmentType, tierPrice, options) {
   return tierPrice;
 }
 
+function resolvePalmLabTest(palmPricingV2, treatmentType, palmCount, options) {
+  if (!palmPricingV2 || treatmentType !== 'lethalBronzing') return {};
+  const raw = options.labTestMode;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { labTestMode: null, labTestFee: 0 };
+  }
+  const labTestMode = String(raw).trim();
+  const fees = { pool: PALM.labTestPoolFee, individual: roundCurrency(palmCount * PALM.labTestPerPalmFee), none: 0 };
+  if (!Object.hasOwn(fees, labTestMode)) throw new Error('labTestMode must be one of: pool, individual, none');
+  return { labTestMode, labTestFee: fees[labTestMode] };
+}
+
+function resolvePalmV2Fields(palmPricingV2, options) {
+  const defaultMin = !palmPricingV2
+    ? PALM.minPerVisit
+    : (options.stackedWithScheduledVisit === true ? PALM.v2MinPerVisitStacked : PALM.v2MinPerVisitStandalone);
+  const minPerVisit = Number(options.minPerVisit) > 0 ? Number(options.minPerVisit) : defaultMin;
+  const creditFields = palmPricingV2
+    ? { flatCredit: 0, flatCreditPerPalm: 0, flatCreditMinTier: null, stackedWithScheduledVisit: options.stackedWithScheduledVisit === true }
+    : { flatCredit: PALM.flatCreditPerPalm, flatCreditPerPalm: PALM.flatCreditPerPalm, flatCreditMinTier: PALM.flatCreditMinTier };
+  return { minPerVisit, creditFields };
+}
+
+function buildV2PalmAssessmentIfRequired(palmPricingV2, treatmentType, treatment, palmCount, options) {
+  if (!palmPricingV2 || (treatmentType !== 'insecticide' && treatmentType !== 'treeAge')) return null;
+  const warnings = PALM_WARNING_TEXT[treatmentType] ? [PALM_WARNING_TEXT[treatmentType]] : [];
+  return {
+    service: 'palm_injection',
+    treatmentType,
+    treatmentLabel: treatment.label,
+    pricingType: treatment.pricingType,
+    palmCount,
+    palmSize: options.palmSize,
+    dbhInches: options.dbhInches,
+    pricePerPalm: null,
+    quoteBased: true,
+    quoteRequired: true,
+    quoteFloorApplied: false,
+    customPriceProvided: false,
+    appsPerYear: treatment.defaultAppsPerYear ?? resolveAppsPerYear(treatment),
+    intervalMonths: treatment.intervalMonths,
+    minimumProgramMonths: treatment.minimumProgramMonths,
+    rawPerVisit: null,
+    perVisit: null,
+    minPerVisit: null,
+    minimumApplied: false,
+    minimumShortfallPerVisit: 0,
+    rawAnnual: null,
+    annualBeforeCredits: null,
+    monthlyBeforeCredits: null,
+    annual: null,
+    monthly: null,
+    price: null,
+    discountable: false,
+    tierQualifier: false,
+    excludeFromPctDiscount: true,
+    flatCredit: 0,
+    flatCreditPerPalm: 0,
+    flatCreditMinTier: null,
+    palmPricingV2: true,
+    stackedWithScheduledVisit: options.stackedWithScheduledVisit === true,
+    requiresManualReview: true,
+    requiresCustomQuote: true,
+    customQuoteReason: 'palm_injection_assessment_required',
+    reason: 'palm_injection_assessment_required',
+    manualReviewReasons: ['palm_injection_assessment_required'],
+    warnings,
+  };
+}
+
+function resolvePalmPricingV2Mode(treatmentType, options) {
+  const palmPricingV2 = typeof options.palmPricingV2 === 'boolean'
+    ? options.palmPricingV2
+    : (require('../../config/feature-gates').palmPricingV2Live?.() === true);
+  if (palmPricingV2 && treatmentType === 'nutrition' && options.legacyNutritionReplay !== true) {
+    throw new Error('Palm Nutrition trunk injection is retired — use root-zone palm fertilization or Tree & Shrub care');
+  }
+  return palmPricingV2;
+}
+
 function pricePalmInjection(property, options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('Palm injection options are required');
@@ -4653,9 +4737,13 @@ function pricePalmInjection(property, options) {
 
   const { treatmentType, customPricePerPalm } = options;
   const treatment = resolvePalmTreatment(treatmentType, options.legacyComboReplay === true);
+  const palmPricingV2 = resolvePalmPricingV2Mode(treatmentType, options);
 
   const palmCount = assertPositiveInteger(options.palmCount, 'palmCount');
+  const v2Assessment = buildV2PalmAssessmentIfRequired(palmPricingV2, treatmentType, treatment, palmCount, options);
+  if (v2Assessment) return v2Assessment;
   assertCustomPriceIfPresent(customPricePerPalm);
+  const labTestFields = resolvePalmLabTest(palmPricingV2, treatmentType, palmCount, options);
 
   let palmSize;
   let dbhInches;
@@ -4759,7 +4847,7 @@ function pricePalmInjection(property, options) {
 
   // The quote-time minimum rides the saved row (minPerVisit) so a replay prices under the minimum the quote was sold
   // with, never a later Settings edit (options.minPerVisit, input.palmMinPerVisitReplay in estimate-engine.js).
-  const minPerVisit = Number(options.minPerVisit) > 0 ? Number(options.minPerVisit) : PALM.minPerVisit;
+  const { minPerVisit, creditFields } = resolvePalmV2Fields(palmPricingV2, options);
   const rawPerVisit = roundCurrency(pricePerPalm * palmCount);
   const perVisit = roundCurrency(Math.max(rawPerVisit, minPerVisit));
   const minimumApplied = perVisit > rawPerVisit;
@@ -4804,9 +4892,9 @@ function pricePalmInjection(property, options) {
     tierQualifier: PALM.tierQualifier,
     excludeFromPctDiscount: PALM.excludeFromPctDiscount,
 
-    flatCredit: PALM.flatCreditPerPalm,
-    flatCreditPerPalm: PALM.flatCreditPerPalm,
-    flatCreditMinTier: PALM.flatCreditMinTier,
+    ...creditFields,
+    palmPricingV2,
+    ...labTestFields,
 
     warnings,
   };
