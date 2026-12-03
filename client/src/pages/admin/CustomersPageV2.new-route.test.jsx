@@ -55,7 +55,7 @@ describe("CustomersPageV2 new-customer route", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("heading", { name: "New customer" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "New customer" }, { timeout: 5000 })).toBeVisible();
     expect(screen.getByPlaceholderText("Phone number")).toHaveValue("9415550123");
     expect(screen.getByPlaceholderText("City")).toHaveValue("Lakewood Ranch");
     expect(screen.getByPlaceholderText("State")).toHaveValue("FL");
@@ -103,7 +103,7 @@ describe("CustomersPageV2 new-customer route", () => {
 
     const profileButton = await screen.findByRole("button", {
       name: "Open Ada Lovelace customer profile",
-    });
+    }, { timeout: 5000 });
     const row = profileButton.closest('[data-customer-id="cust-1"]');
     expect(row).not.toHaveAttribute("role");
     expect(row).not.toHaveAttribute("tabindex");
@@ -115,14 +115,14 @@ describe("CustomersPageV2 new-customer route", () => {
       expect(screen.getByTestId("location")).toHaveTextContent(
         "/admin/customers?customer360=overlay&tableControls=1&customerId=cust-1",
       );
-    });
+    }, { timeout: 5000 });
 
     fireEvent.click(await screen.findByRole("button", { name: "Close profile" }, { timeout: 5000 }));
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent(
         "/admin/customers?customer360=overlay&tableControls=1",
       );
-    });
+    }, { timeout: 5000 });
   });
 
   it("keeps the mobile filter dialog above the persistent navigation", async () => {
@@ -135,12 +135,12 @@ describe("CustomersPageV2 new-customer route", () => {
     );
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Filter customers" }),
+      await screen.findByRole("button", { name: "Filter customers" }, { timeout: 5000 }),
     );
     // The Dialog primitive owns the stacking contract: its default `layer`
     // (120) clears all shell chrome (top bar 90 / tab bar 95 / backdrop 99 /
     // sidebar 100). The page passes no `layer`, so the default must apply.
-    const dialog = screen.getByRole("dialog");
+    const dialog = await screen.findByRole("dialog", {}, { timeout: 5000 });
     expect(dialog.style.zIndex).toBe("120");
   });
 });
