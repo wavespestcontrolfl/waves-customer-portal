@@ -557,8 +557,24 @@ function AddShiftModal({ techs, defaultTechId, onClose, onSave }) {
           ...sCard,
           maxWidth: 500,
           width: "100%",
+          maxHeight: "100%",
+          overflowY: "auto",
+          boxSizing: "border-box",
           ...(isMobile
-            ? { maxWidth: "none", height: "100%", borderRadius: 0, overflowY: "auto" }
+            ? {
+                width: "100%",
+                maxWidth: "none",
+                height: "100%",
+                maxHeight: "none",
+                borderRadius: 0,
+                marginBottom: 0,
+                boxSizing: "border-box",
+                overflowY: "auto",
+                paddingTop: "calc(20px + env(safe-area-inset-top, 0px))",
+                paddingBottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
+                paddingLeft: "calc(20px + env(safe-area-inset-left, 0px))",
+                paddingRight: "calc(20px + env(safe-area-inset-right, 0px))",
+              }
             : {}),
         }}
         onClick={(e) => e.stopPropagation()}
