@@ -1282,7 +1282,11 @@ export default function TechHomePage({ section = 'today' }) {
              above this scrim. A higher z here would bury the dialogs. */
           /* Inside Waves Admin the fixed sidebar is z-100: sit above it but below
              the shared Dialog layer (120) so confirmations still paint on top. */
-          style={{ position: 'fixed', inset: 0, zIndex: base === '/tech' ? 50 : 105, background: 'rgba(0,0,0,0.6)', overflowY: 'auto' }}
+          style={{
+            position: 'fixed', inset: 0, zIndex: base === '/tech' ? 50 : 105,
+            background: 'rgba(0,0,0,0.6)', overflowY: 'auto', boxSizing: 'border-box',
+            padding: 'env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px)',
+          }}
           onClick={closeProjectEditor}
         >
           {/* The report editor is a customer-document surface — it renders
@@ -1719,21 +1723,24 @@ export default function TechHomePage({ section = 'today' }) {
 }
 
 function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect }) {
-  return (
+  const fieldPortalClass = useFieldPortalClass();
+  return createPortal(
     <div
+      className={fieldPortalClass || undefined}
       role="dialog"
       aria-modal="true"
       style={{
         position: 'fixed', inset: 0, zIndex: 200, background: 'rgba(0,0,0,0.6)',
         display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-        overflowY: 'auto', padding: '16px 0',
+        overflowY: 'auto', boxSizing: 'border-box',
+        padding: 'calc(16px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px))',
       }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
     >
       <div style={{
-        width: '100%', maxWidth: 460, margin: '0 12px',
+        width: '100%', maxWidth: 460,
         background: FIELD.card, border: `1px solid ${FIELD.border}`,
-        borderRadius: 6, padding: 14,
+        borderRadius: 6, padding: 14, boxSizing: 'border-box',
       }}>
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -1797,7 +1804,8 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -2106,6 +2114,7 @@ function PickSwap({ label, onClick }) {
 // The 403 a technician without "Can move visits" gets when the pick option is
 // on: no time options, only the hand-off.
 function RainOutSheet({ service, stopName, onClose, onDone }) {
+  const fieldPortalClass = useFieldPortalClass();
   const [options, setOptions] = useState(null);
   const [error, setError] = useState('');
   const [reason, setReason] = useState('weather_rain');
@@ -2346,21 +2355,26 @@ function RainOutSheet({ service, stopName, onClose, onDone }) {
     color: active ? FIELD.ink : FIELD.text, cursor: 'pointer',
   });
 
-  return (
+  return createPortal(
     <div
+      className={fieldPortalClass}
       role="dialog"
       aria-modal="true"
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', zIndex: 1000,
         display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
+        boxSizing: 'border-box',
+        paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
       }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
           background: FIELD.card, borderRadius: '6px 6px 0 0', width: '100%',
-          maxWidth: 560, boxSizing: 'border-box', maxHeight: '85vh', overflowY: 'auto', padding: 20, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
+          maxWidth: 560, boxSizing: 'border-box', maxHeight: 'min(85vh, 100%)', overflowY: 'auto', padding: 20, paddingBottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
           border: `1px solid ${FIELD.border}`, borderBottom: 'none',
         }}
       >
@@ -2568,7 +2582,8 @@ function RainOutSheet({ service, stopName, onClose, onDone }) {
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

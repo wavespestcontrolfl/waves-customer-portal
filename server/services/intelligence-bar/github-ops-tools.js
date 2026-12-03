@@ -36,26 +36,31 @@ const REQUEST_TIMEOUT_MS = 15000;
 const DEFAULT_HOURS = 48;
 const MAX_HOURS = 24 * 14;
 const DEFAULT_LIMIT = 15;
-const MAX_LIMIT = 30;
-const PR_SCAN_PAGE_SIZE = 50;
-const MAX_PR_PAGES = 5;
+const MAX_LIMIT = 100;
+const PR_SCAN_PAGE_SIZE = 100;
+const MAX_PR_PAGES = 10;
+const MAX_OFFSET = PR_SCAN_PAGE_SIZE * MAX_PR_PAGES - 1;
+const MAX_COMMIT_BODY_CHARS = 1500;
+const MAX_COMMIT_FILES = 30;
 
 const GITHUB_OPS_TOOLS = [
   {
     name: 'get_recent_merged_prs',
-    description: `List recently merged pull requests on the portal repo (default last 48h): number, title, who merged it, and the merge commit SHA — cross-reference the SHA with Railway deployments to see what code is live.
-Use for: "what shipped today?", "which PRs went out this week?", "what's in the latest deploy?"`,
+    description: `List recently merged pull requests on the portal repo (default last 48h, up to 14 days): number, title, who merged it, and the merge commit SHA — cross-reference the SHA with Railway deployments to see what code is live. Supports up to ${MAX_LIMIT} per page, offset pagination to reach older merges, and an optional keyword filter across PR titles, descriptions, and labels.
+Use for: "what shipped today?", "check the last 60 merges", "which PRs went out this week?", "which PR added a gate?"`,
     input_schema: {
       type: 'object',
       properties: {
         hours: { type: 'number', description: `Merged-within window in hours (default ${DEFAULT_HOURS}, max ${MAX_HOURS})` },
-        limit: { type: 'number', description: `Max PRs to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT})` },
+        limit: { type: 'number', description: `Max PRs to return per page (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT})` },
+        offset: { type: 'number', description: `Number of newest matching merged PRs to skip for pagination (default 0, max ${MAX_OFFSET})` },
+        query: { type: 'string', description: 'Optional keyword filter (case-insensitive; all words must match PR title, body, labels, or PR number)' },
       },
     },
   },
   {
     name: 'get_commit_info',
-    description: `Look up one commit on the portal repo by SHA (full or short): message, author, date, and change size. Use to translate a Railway deployment's commit SHA into what it actually contains.
+    description: `Look up one commit on the portal repo by SHA (full or short): message, summary body, author, date, changed file paths, and change size. Use to translate a Railway deployment's commit SHA into what it actually contains or see which files and gates a merged PR touched.
 Use for: "what is commit abae45b?", "what's live right now?" (after getting the SHA from Railway)`,
     input_schema: {
       type: 'object',
@@ -190,16 +195,82 @@ async function githubPost(path, body) {
   }
 }
 
+function clampPositiveInt(value, fallback, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.min(Math.max(Math.floor(n), min), max);
+}
+
+function clampNonNegativeInt(value, max) {
+  if (value === undefined || value === null || value === '') return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(Math.floor(n), max);
+}
+
+function parseQueryTerms(raw) {
+  const trimmed = String(raw || '').trim();
+  return {
+    query: trimmed || null,
+    terms: trimmed ? trimmed.toLowerCase().split(/\s+/).filter(Boolean) : [],
+  };
+}
+
+function matchesPrQuery(pr, terms) {
+  if (!terms.length) return true;
+  const labelText = Array.isArray(pr.labels) ? pr.labels.map(l => l?.name || '').join(' ') : '';
+  const haystack = `#${pr.number || ''} ${pr.title || ''} ${pr.body || ''} ${labelText}`.toLowerCase();
+  return terms.every(term => haystack.includes(term));
+}
+
+function countStrictlyNewer(candidates, cutoffMs) {
+  let count = 0;
+  for (const c of candidates) {
+    if (new Date(c.merged_at).getTime() > cutoffMs) count += 1;
+  }
+  return count;
+}
+
+function collectPageCandidates(items, seenNumbers, since, terms, candidates) {
+  for (const p of items) {
+    const num = p?.number;
+    if (num != null) {
+      if (seenNumbers.has(num)) continue;
+      seenNumbers.add(num);
+    }
+    if (!p?.merged_at) continue;
+    if (new Date(p.merged_at).getTime() < since) continue;
+    if (matchesPrQuery(p, terms)) candidates.push(p);
+  }
+}
+
+function formatMergedPr(p) {
+  return {
+    number: p.number,
+    title: p.title,
+    author: p.user?.login || null,
+    merged_at: p.merged_at,
+    merge_commit_sha: (p.merge_commit_sha || '').slice(0, 10) || null,
+  };
+}
+
 async function getRecentMergedPrs(input) {
-  const hours = Math.min(Math.max(Number(input.hours) || DEFAULT_HOURS, 1), MAX_HOURS);
-  const limit = Math.min(Math.max(Number(input.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const hours = clampPositiveInt(input.hours, DEFAULT_HOURS, 1, MAX_HOURS);
+  const limit = clampPositiveInt(input.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const offset = clampNonNegativeInt(input.offset, MAX_OFFSET);
+  const { query, terms } = parseQueryTerms(input.query);
   const since = Date.now() - hours * 60 * 60 * 1000;
+  const needed = offset + limit;
   // Closed PRs are paginated; updated_at >= merged_at, so with updated-desc
   // ordering a page whose last item was updated before the window means no
-  // later page can hold an in-window merge.
+  // later page can hold an in-window merge. Likewise, once at least
+  // `offset + limit` matched PRs have merged_at strictly newer than the
+  // oldest updated_at on the current page, no later page can displace them.
   const candidates = [];
+  const seenNumbers = new Set();
   let scanned = 0;
   let exhaustive = true;
+  let stoppedEarly = false;
   for (let page = 1; page <= MAX_PR_PAGES; page += 1) {
     const pulls = await githubGet(`/repos/${repoPath()}/pulls`, {
       state: 'closed',
@@ -210,29 +281,65 @@ async function getRecentMergedPrs(input) {
     });
     const items = Array.isArray(pulls) ? pulls : [];
     scanned += items.length;
-    candidates.push(...items.filter(p => p.merged_at && new Date(p.merged_at).getTime() >= since));
+    collectPageCandidates(items, seenNumbers, since, terms, candidates);
     if (items.length < PR_SCAN_PAGE_SIZE) break; // last page
     const oldest = items[items.length - 1];
-    if (oldest?.updated_at && new Date(oldest.updated_at).getTime() < since) break;
-    if (page === MAX_PR_PAGES) exhaustive = false;
+    const oldestUpdatedMs = oldest?.updated_at ? new Date(oldest.updated_at).getTime() : Number.NaN;
+    if (Number.isFinite(oldestUpdatedMs) && oldestUpdatedMs < since) break;
+    if (page === MAX_PR_PAGES) {
+      exhaustive = false;
+      break;
+    }
+    if (Number.isFinite(oldestUpdatedMs) && countStrictlyNewer(candidates, oldestUpdatedMs) >= needed) {
+      stoppedEarly = true;
+      exhaustive = false;
+      break;
+    }
   }
   const merged = candidates
-    .sort((a, b) => new Date(b.merged_at) - new Date(a.merged_at))
-    .slice(0, limit)
-    .map(p => ({
-      number: p.number,
-      title: p.title,
-      author: p.user?.login || null,
-      merged_at: p.merged_at,
-      merge_commit_sha: (p.merge_commit_sha || '').slice(0, 10) || null,
-    }));
+    .sort((a, b) => (new Date(b.merged_at) - new Date(a.merged_at)) || ((b.number || 0) - (a.number || 0)))
+    .slice(offset, offset + limit)
+    .map(formatMergedPr);
+  const hasMoreBuffered = offset + merged.length < candidates.length;
+  const canPageFurther = (hasMoreBuffered || stoppedEarly) && (offset + merged.length) <= MAX_OFFSET;
+  const nextOffset = canPageFurther ? offset + merged.length : null;
   return {
     repo: repoPath(),
     window_hours: hours,
+    ...(query ? { query } : {}),
+    offset,
     merged_prs: merged,
     total: merged.length,
+    matched_in_scan: candidates.length,
+    has_more: nextOffset !== null,
+    next_offset: nextOffset,
     scanned_recent_prs: scanned,
-    scan_exhaustive: exhaustive && merged.length === candidates.length,
+    scan_exhaustive: exhaustive && offset === 0 && merged.length === candidates.length,
+  };
+}
+
+function splitCommitMessage(fullMessage) {
+  const text = fullMessage || '';
+  const newlineIdx = text.indexOf('\n');
+  const message = newlineIdx === -1 ? text : text.slice(0, newlineIdx);
+  const rawBody = newlineIdx === -1 ? '' : text.slice(newlineIdx + 1).trim();
+  if (!rawBody) return { message };
+  const bodyTruncated = rawBody.length > MAX_COMMIT_BODY_CHARS;
+  return {
+    message,
+    body: bodyTruncated ? `${rawBody.slice(0, MAX_COMMIT_BODY_CHARS)}…` : rawBody,
+    body_truncated: bodyTruncated,
+  };
+}
+
+function summarizeCommitFiles(files) {
+  if (!Array.isArray(files)) return { files_changed: null };
+  const fileNames = files.map(f => f?.filename).filter(Boolean);
+  if (!fileNames.length) return { files_changed: files.length };
+  return {
+    files_changed: files.length,
+    files: fileNames.slice(0, MAX_COMMIT_FILES),
+    files_truncated: fileNames.length > MAX_COMMIT_FILES,
   };
 }
 
@@ -243,10 +350,10 @@ async function getCommitInfo(input) {
   return {
     repo: repoPath(),
     sha: (commit.sha || '').slice(0, 10),
-    message: (commit.commit?.message || '').split('\n')[0],
+    ...splitCommitMessage(commit.commit?.message),
     author: commit.commit?.author?.name || null,
     date: commit.commit?.author?.date || null,
-    files_changed: Array.isArray(commit.files) ? commit.files.length : null,
+    ...summarizeCommitFiles(commit.files),
     additions: commit.stats?.additions ?? null,
     deletions: commit.stats?.deletions ?? null,
   };

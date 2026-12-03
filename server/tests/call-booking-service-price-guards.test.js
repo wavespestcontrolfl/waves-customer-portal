@@ -946,3 +946,111 @@ describe('PR A1: 60-minute callback price propagation (73b3b240 -> f391c6b9)', (
     expect(resolveCallBookingPrice({ quotedPrice: null, catalogRow: SERVICES[1], v2Extraction: nonFinalV2 })).toEqual({ price: null, source: null });
   });
 });
+
+describe('Call auto-booking crash regression & fail-loud alert guards', () => {
+  const CallRecordingProcessor = require('../services/call-recording-processor');
+  const { composeAdminAlert } = require('../services/admin-alert-compose');
+  const { buildUnconfirmedOneTimeQuoteNote, buildCallBookingCrashAlert } = CallRecordingProcessor._test;
+
+  const NON_FINAL_ONE_TIME_V2 = {
+    scheduling: { status: 'confirmed', caller_accepted_slot: true, agent_committed_booking: true },
+    service_request: {
+      specific_service_name: 'One-Time Pest Control Service',
+      primary_service_category: 'pest_general',
+      service_intent: 'active_infestation_treatment',
+      quoted_price_usd: null,
+      price_discussed: true,
+      price_is_final: false,
+      price_offered_by_staff: true,
+      price_accepted_by_caller: false,
+      price: { amount_usd: 199, amount_max_usd: null, unit: 'one_time', stated_by: 'agent', caller_response: 'no_response', accepted: false },
+      prices: [],
+    },
+  };
+
+  test('buildUnconfirmedOneTimeQuoteNote handles Waves Assessment and unpriced one-time bookings without throwing', () => {
+    const assessmentRow = { id: 'svc-assess', service_key: 'lawn_inspection', name: 'Waves Assessment', billing_type: 'one_time', base_price: null };
+    const oneTimeRow = { id: 'svc-ot', service_key: 'one_time_pest_control', name: 'One-Time Pest Control Service', billing_type: 'one_time', base_price: 199 };
+
+    // Assessment rows are excluded cleanly via isAssessmentServiceRow (never throws TypeError)
+    expect(buildUnconfirmedOneTimeQuoteNote({
+      bookedPriceInfo: { price: null, source: null },
+      callBookingCatalogRow: assessmentRow,
+      isReServiceBooking: false,
+      v2ApprovedExtraction: NON_FINAL_ONE_TIME_V2,
+    })).toBeNull();
+
+    // Non-assessment unpriced one-time job surfaces the spoken non-final quote in internal_notes
+    expect(buildUnconfirmedOneTimeQuoteNote({
+      bookedPriceInfo: { price: null, source: null },
+      callBookingCatalogRow: oneTimeRow,
+      isReServiceBooking: false,
+      v2ApprovedExtraction: NON_FINAL_ONE_TIME_V2,
+    })).toBe('Price quoted on call: $199.00 (unconfirmed/non-final — confirm and set visit price before completion).');
+
+    // Already-priced visits and re-services return null
+    expect(buildUnconfirmedOneTimeQuoteNote({
+      bookedPriceInfo: { price: 199, source: 'transcript' },
+      callBookingCatalogRow: oneTimeRow,
+      isReServiceBooking: false,
+      v2ApprovedExtraction: NON_FINAL_ONE_TIME_V2,
+    })).toBeNull();
+    expect(buildUnconfirmedOneTimeQuoteNote({
+      bookedPriceInfo: { price: null, source: null },
+      callBookingCatalogRow: oneTimeRow,
+      isReServiceBooking: true,
+      v2ApprovedExtraction: NON_FINAL_ONE_TIME_V2,
+    })).toBeNull();
+  });
+
+  test('processor never calls removed assessment-booking.isAssessmentCatalogRow and wires crash alert', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
+    expect(src).not.toContain('isAssessmentCatalogRow');
+    expect(src).toContain('buildUnconfirmedOneTimeQuoteNote');
+    expect(src).toContain('buildCallBookingCrashAlert');
+  });
+
+  test('buildCallBookingCrashAlert passes admin-alert-compose rules cleanly', () => {
+    const alert = buildCallBookingCrashAlert({
+      callId: '11111111-2222-3333-4444-555555555555',
+      callSid: 'CA00000000000000000000000000000001',
+      errorName: 'TypeError',
+      errorCode: 'ERR_UNEXPECTED',
+    });
+    expect(alert.category).toBe('schedule');
+    expect(alert.opts).toMatchObject({
+      bell: true,
+      dedupeKey: 'call-booking-crash:11111111-2222-3333-4444-555555555555',
+      dedupeOpenOnly: true,
+    });
+    const composed = composeAdminAlert(alert.spec);
+    expect(composed.headline).toBe('Schedule — Book confirmed call manually');
+    expect(composed.link).toBe('/admin/communications#tab=calls&call=11111111-2222-3333-4444-555555555555');
+    expect(composed.metadata).toMatchObject({
+      area: 'Schedule',
+      severity: 'needs-you',
+      subject: { type: 'call', id: '11111111-2222-3333-4444-555555555555' },
+      doneWhen: 'visit_booked_or_dismissed',
+      who: 'either',
+    });
+
+    // When the visit already committed before a post-booking failure, point staff to the visit (never ask to double-book)
+    const postBookingAlert = buildCallBookingCrashAlert({
+      callId: '11111111-2222-3333-4444-555555555555',
+      callSid: 'CA00000000000000000000000000000001',
+      scheduledServiceId: '99999999-8888-7777-6666-555555555555',
+      errorName: 'Error',
+      errorCode: 'ERR_POST_BOOKING',
+    });
+    const postComposed = composeAdminAlert(postBookingAlert.spec);
+    expect(postComposed.headline).toBe('Schedule — Check visit booked from call');
+    expect(postComposed.link).toBe('/admin/dispatch?tab=schedule&appointment=99999999-8888-7777-6666-555555555555');
+    expect(postComposed.metadata).toMatchObject({
+      area: 'Schedule',
+      severity: 'needs-you',
+      subject: { type: 'visit', id: '99999999-8888-7777-6666-555555555555' },
+      doneWhen: 'visit_reviewed_or_dismissed',
+      who: 'either',
+    });
+  });
+});

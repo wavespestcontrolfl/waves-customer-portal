@@ -81,6 +81,14 @@ const TAB_LIST = [
 // gate's own /status endpoint confirms it's on — never rendered as a dead
 // tab for a customer-visible build with the gate off.
 const SCORECARD_TAB = { key: TABS.SCORECARD, label: "Scorecard", Icon: Gauge };
+const SHELL_HEIGHT_CLASS = {
+  [TABS.BOARD]: "h-full min-h-0",
+  [TABS.SCHEDULE]: "min-h-full",
+  [TABS.PROTOCOLS]: "min-h-full",
+  [TABS.REVENUE]: "min-h-full",
+  [TABS.SCORECARD]: "min-h-full",
+  null: "min-h-full",
+};
 
 // Top-level tab → DispatchPageV2 internal activeTab. The schedule grid
 // inside DispatchPageV2 is keyed as 'board' (legacy), while every other
@@ -170,9 +178,11 @@ export default function AdminDispatchPage() {
   }
 
   return (
-    <div className="flex flex-col bg-surface-page min-h-[calc(100vh-64px)] max-w-[1300px] mx-auto">
+    <div
+      className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
+    >
       {" "}
-      <div>
+      <div className="shrink-0">
         {" "}
         <AdminCommandHeader
           title="Schedule"

@@ -73,8 +73,8 @@ describe('intelligence bar GitHub ops tools', () => {
     process.env.GITHUB_TOKEN = 'ghp_x';
     const inWindow = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     const outOfWindow = new Date(Date.now() - 100 * 60 * 60 * 1000).toISOString();
-    // Page 1: 50 items, all updated in-window (only #1 merged in-window).
-    const page1 = Array.from({ length: 50 }, (_, i) => ({
+    // Page 1: 100 items, all updated in-window (only #1 merged in-window).
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
       number: 3000 - i,
       title: `PR ${3000 - i}`,
       merged_at: i === 0 ? inWindow : null,
@@ -94,10 +94,248 @@ describe('intelligence bar GitHub ops tools', () => {
     const result = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48 });
     expect(result.error).toBeUndefined();
     expect(result.merged_prs.map(p => p.number)).toEqual([3000, 2900]);
-    expect(result.scanned_recent_prs).toBe(52);
+    expect(result.scanned_recent_prs).toBe(102);
     expect(result.scan_exhaustive).toBe(true);
     expect(global.fetch).toHaveBeenCalledTimes(2);
     expect(String(global.fetch.mock.calls[1][0])).toContain('page=2');
+  });
+
+  test('get_recent_merged_prs supports limit up to 100, clamps above 100, and pages with offset', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_x';
+    const baseMs = Date.now() - 60 * 60 * 1000;
+    const makePr = (idx) => {
+      const iso = new Date(baseMs - idx * 60 * 1000).toISOString();
+      return {
+        number: 5000 - idx,
+        title: `Synthetic PR ${5000 - idx}`,
+        merged_at: iso,
+        updated_at: iso,
+        merge_commit_sha: `sha${String(idx).padStart(7, '0')}`,
+        user: { login: 'dev' },
+      };
+    };
+    const page1 = Array.from({ length: 100 }, (_, i) => makePr(i));
+    const page2 = Array.from({ length: 30 }, (_, i) => makePr(100 + i));
+
+    global.fetch.mockResolvedValueOnce(jsonResponse(page1));
+    const first60 = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 60 });
+    expect(first60.error).toBeUndefined();
+    expect(first60.total).toBe(60);
+    expect(first60.merged_prs[0].number).toBe(5000);
+    expect(first60.merged_prs[59].number).toBe(4941);
+    expect(first60.has_more).toBe(true);
+    expect(first60.next_offset).toBe(60);
+    expect(global.fetch).toHaveBeenCalledTimes(1); // early-stopped on page 1
+
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(page1))
+      .mockResolvedValueOnce(jsonResponse(page2));
+    const second60 = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 60, offset: 60 });
+    expect(second60.total).toBe(60);
+    expect(second60.offset).toBe(60);
+    expect(second60.merged_prs[0].number).toBe(4940);
+    expect(second60.merged_prs[59].number).toBe(4881);
+    expect(second60.has_more).toBe(true);
+    expect(second60.next_offset).toBe(120);
+
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(page1))
+      .mockResolvedValueOnce(jsonResponse(page2));
+    const tail = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 250, offset: 120 });
+    expect(tail.total).toBe(10);
+    expect(tail.has_more).toBe(false);
+    expect(tail.next_offset).toBeNull();
+
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(page1))
+      .mockResolvedValueOnce(jsonResponse(page2));
+    const clamped = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 250 });
+    expect(clamped.total).toBe(100);
+    expect(clamped.has_more).toBe(true);
+    expect(clamped.next_offset).toBe(100);
+  });
+
+  test('get_recent_merged_prs does not early-stop on exact timestamp tie with oldest updated_at', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_x';
+    const tieIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      number: 4100 - i,
+      title: `PR ${4100 - i}`,
+      merged_at: i < 15 ? tieIso : null,
+      updated_at: tieIso,
+      merge_commit_sha: 'aaa111bbb2',
+      user: { login: 'dev' },
+    }));
+    const page2 = [
+      {
+        number: 4200,
+        title: 'PR 4200 merged later on tie',
+        merged_at: tieIso,
+        updated_at: tieIso,
+        merge_commit_sha: 'ccc333ddd4',
+        user: { login: 'dev' },
+      },
+    ];
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(page1))
+      .mockResolvedValueOnce(jsonResponse(page2));
+
+    const result = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 15 });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(result.merged_prs[0].number).toBe(4200);
+    expect(result.scan_exhaustive).toBe(false);
+    expect(result.has_more).toBe(true);
+    expect(result.next_offset).toBe(15);
+  });
+
+  test('get_recent_merged_prs deduplicates PRs shifted across pages during scan', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_x';
+    const iso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      number: 5100 - i,
+      title: `PR ${5100 - i}`,
+      merged_at: i === 99 ? iso : null,
+      updated_at: iso,
+      merge_commit_sha: 'abc123def456',
+      user: { login: 'dev' },
+    }));
+    const page2 = [
+      {
+        number: 5001,
+        title: 'PR 5001 duplicate',
+        merged_at: iso,
+        updated_at: iso,
+        merge_commit_sha: 'abc123def456',
+        user: { login: 'dev' },
+      },
+    ];
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(page1))
+      .mockResolvedValueOnce(jsonResponse(page2));
+
+    const result = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48 });
+    expect(result.merged_prs.map(p => p.number)).toEqual([5001]);
+    expect(result.matched_in_scan).toBe(1);
+  });
+
+  test('get_recent_merged_prs filters case-insensitively by query across title, body, labels, and PR number', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_x';
+    const iso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      number: 6000 - i,
+      title: `Unrelated change ${6000 - i}`,
+      body: 'Nothing matching',
+      labels: [],
+      merged_at: iso,
+      updated_at: iso,
+      merge_commit_sha: '1112223334',
+      user: { login: 'dev' },
+    }));
+    const page2 = [
+      {
+        number: 5890,
+        title: 'Admin closeout update',
+        body: 'Adds server-side report gate flag',
+        labels: [{ name: 'fast-complete' }],
+        merged_at: iso,
+        updated_at: iso,
+        merge_commit_sha: '9998887776',
+        user: { login: 'dev' },
+      },
+      {
+        number: 5889,
+        title: 'Admin closeout only',
+        body: 'Unrelated',
+        labels: [],
+        merged_at: iso,
+        updated_at: iso,
+        merge_commit_sha: '5554443332',
+        user: { login: 'dev' },
+      },
+    ];
+    global.fetch
+      .mockResolvedValueOnce(jsonResponse(page1))
+      .mockResolvedValueOnce(jsonResponse(page2));
+
+    const result = await executeGithubOpsTool('get_recent_merged_prs', {
+      hours: 48,
+      query: 'report fast-complete #5890',
+    });
+    expect(result.query).toBe('report fast-complete #5890');
+    expect(result.merged_prs.map(p => p.number)).toEqual([5890]);
+    expect(result.has_more).toBe(false);
+    expect(result.next_offset).toBeNull();
+  });
+
+  test('get_recent_merged_prs stops at 10-page scan cap and reports non-exhaustive with no false has_more', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_x';
+    const iso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    for (let page = 0; page < 10; page += 1) {
+      const items = Array.from({ length: 100 }, (_, i) => ({
+        number: 7000 - page * 100 - i,
+        title: `PR ${7000 - page * 100 - i}`,
+        merged_at: null,
+        updated_at: iso,
+        merge_commit_sha: null,
+        user: { login: 'dev' },
+      }));
+      global.fetch.mockResolvedValueOnce(jsonResponse(items));
+    }
+
+    const result = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48 });
+    expect(global.fetch).toHaveBeenCalledTimes(10);
+    expect(result.scanned_recent_prs).toBe(1000);
+    expect(result.total).toBe(0);
+    expect(result.scan_exhaustive).toBe(false);
+    expect(result.has_more).toBe(false);
+    expect(result.next_offset).toBeNull();
+  });
+
+  test('get_recent_merged_prs paginates all 1,000 scanned matches with default limit 15 through final offset', async () => {
+    process.env.GITHUB_TOKEN = 'ghp_x';
+    const baseMs = Date.now() - 60 * 60 * 1000;
+    const mockTenFullPages = () => {
+      for (let page = 0; page < 10; page += 1) {
+        const items = Array.from({ length: 100 }, (_, i) => {
+          const rank = page * 100 + i;
+          const iso = new Date(baseMs - rank * 1000).toISOString();
+          return {
+            number: 9000 - rank,
+            title: `PR ${9000 - rank}`,
+            merged_at: iso,
+            updated_at: iso,
+            merge_commit_sha: `sha${String(rank).padStart(7, '0')}`,
+            user: { login: 'dev' },
+          };
+        });
+        global.fetch.mockResolvedValueOnce(jsonResponse(items));
+      }
+    };
+
+    mockTenFullPages();
+    const at900 = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 15, offset: 900 });
+    expect(at900.offset).toBe(900);
+    expect(at900.total).toBe(15);
+    expect(at900.matched_in_scan).toBe(1000);
+    expect(at900.has_more).toBe(true);
+    expect(at900.next_offset).toBe(915);
+
+    mockTenFullPages();
+    const finalPage = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 15, offset: 990 });
+    expect(finalPage.offset).toBe(990);
+    expect(finalPage.total).toBe(10);
+    expect(finalPage.merged_prs[0].number).toBe(8010);
+    expect(finalPage.merged_prs[9].number).toBe(8001);
+    expect(finalPage.has_more).toBe(false);
+    expect(finalPage.next_offset).toBeNull();
+
+    mockTenFullPages();
+    const lastSingle = await executeGithubOpsTool('get_recent_merged_prs', { hours: 48, limit: 1, offset: 999 });
+    expect(lastSingle.offset).toBe(999);
+    expect(lastSingle.total).toBe(1);
+    expect(lastSingle.merged_prs[0].number).toBe(8001);
+    expect(lastSingle.has_more).toBe(false);
+    expect(lastSingle.next_offset).toBeNull();
   });
 
   test('get_commit_info validates the sha before any network call', async () => {
@@ -107,12 +345,14 @@ describe('intelligence bar GitHub ops tools', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  test('get_commit_info returns the first message line and change stats', async () => {
+  test('get_commit_info returns first message line, truncated body, and up to 30 file paths', async () => {
     process.env.GITHUB_TOKEN = 'ghp_x';
+    const longBody = 'x'.repeat(1600);
+    const files = Array.from({ length: 35 }, (_, i) => ({ filename: `server/file-${i}.js` }));
     global.fetch.mockResolvedValueOnce(jsonResponse({
       sha: '64c92ace6d1234567890',
-      commit: { message: 'Fix referral credit (#2626)\n\nLong body here', author: { name: 'Adam', date: '2026-07-11T12:00:00Z' } },
-      files: [{}, {}, {}],
+      commit: { message: `Fix referral credit (#2626)\n\n${longBody}`, author: { name: 'Adam', date: '2026-07-11T12:00:00Z' } },
+      files,
       stats: { additions: 40, deletions: 12 },
     }));
 
@@ -120,7 +360,13 @@ describe('intelligence bar GitHub ops tools', () => {
     expect(result.error).toBeUndefined();
     expect(result.sha).toBe('64c92ace6d');
     expect(result.message).toBe('Fix referral credit (#2626)');
-    expect(result.files_changed).toBe(3);
+    expect(result.body).toHaveLength(1501);
+    expect(result.body.endsWith('…')).toBe(true);
+    expect(result.body_truncated).toBe(true);
+    expect(result.files_changed).toBe(35);
+    expect(result.files).toHaveLength(30);
+    expect(result.files[0]).toBe('server/file-0.js');
+    expect(result.files_truncated).toBe(true);
     expect(result.additions).toBe(40);
   });
 
