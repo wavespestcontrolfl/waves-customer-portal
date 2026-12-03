@@ -472,6 +472,43 @@ describe('General Pest gated rules, >20k guard, replay, and client parity', () =
     expect(mixedSnapSignals.pestPlanLargeHomeBracketsReplay).toBe(true);
     expect(mixedSnapSignals.oneTimePestLargeHomeBracketsReplay).toBe(false);
 
+    // Admin V2 quote storing OT_PEST in engineRequest + result.oneTime.items (no raw lineItems) preserves
+    // its sold one-time bracket & perk stamps on an unrelated revision, while changing afterHours reprices on live rules.
+    const storedV2OneTime = {
+      inputs: { homeSqFt: 4000, stories: 1, lotSqFt: 10000 },
+      engineRequest: { selectedServices: ['OT_PEST'] },
+      result: { oneTime: { items: [{ service: 'one_time_pest', price: 222, pestLargeHomeBrackets: false, oneTimePestMemberPerkUnclamped: false }] } },
+    };
+    const v2OneTimeUnchanged = {
+      engineInputs: baseInput(4000, { oneTimePest: {}, termiteMonitoring: {} }, { recurringCustomer: true }),
+      result: {},
+    };
+    await resolveServerAuthoritativePricing({
+      estimateData: v2OneTimeUnchanged,
+      clientPreview: { annualTotal: 270, oneTimeTotal: 222 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      recurringCustomer: true,
+      storedEstimateData: storedV2OneTime,
+      storedEstimateRow,
+    });
+    expect(findLine(v2OneTimeUnchanged.engineResult, 'one_time_pest').price).toBe(222);
+
+    const v2OneTimeAfterHours = {
+      engineInputs: baseInput(4000, { oneTimePest: { afterHours: true } }, { recurringCustomer: true }),
+      result: {},
+    };
+    await resolveServerAuthoritativePricing({
+      estimateData: v2OneTimeAfterHours,
+      clientPreview: { annualTotal: 0, oneTimeTotal: 300 },
+      quoteRequired: false,
+      now: () => new Date('2026-12-02T22:00:00Z'),
+      recurringCustomer: true,
+      storedEstimateData: storedV2OneTime,
+      storedEstimateRow,
+    });
+    expect(findLine(v2OneTimeAfterHours.engineResult, 'one_time_pest').pestLargeHomeBrackets).toBe(true);
+
     // 2. CLIENT_FALLBACK refuses unverified browser-priced pest rows while gates are ON (stale $122 / 4,000 sf)
     const noInputsFallback = async () => ({ recomputed: false, reason: 'NO_INPUTS' });
     const staleBrowserPayload = {

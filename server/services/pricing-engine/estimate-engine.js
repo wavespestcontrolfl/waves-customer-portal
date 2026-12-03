@@ -1425,6 +1425,39 @@ function resolvePestGateFlags(input = {}) {
   };
 }
 
+function oneTimePestRecurringAnchor({
+  services,
+  planPestLine,
+  property,
+  input,
+  modifiers,
+  usePestLargeHomeBracketsForPlan,
+  usePestLargeHomeBracketsForOneTime,
+  pestProgramFloorArmed,
+  pestProgramFloorPerVisitResolved,
+}) {
+  if (!services.pest) return null;
+  const legacyBuf = legacyOneTimePestBuffer(input, 'one_time_pest');
+  const anchorFromLine = (line) => (line?.oneTimeAnchorPerApp ?? (legacyBuf
+    ? line?.basePrice
+    : ageFreeQuarterly(line, pestProgramFloorPerVisitResolved)));
+  if (usePestLargeHomeBracketsForOneTime === usePestLargeHomeBracketsForPlan) {
+    return anchorFromLine(planPestLine);
+  }
+  const anchorLine = pricePestControl(pestPropertyWithPhotoFacts(property, input.pestPhotoFacts), {
+    frequency: 'quarterly',
+    pricingVersion: services.pest.version || undefined,
+    roachType: services.pest.roachType || 'none',
+    modifiers,
+    legacyOneTimePestBuffer: legacyBuf,
+    legacyPestAboveTable: legacyPestAboveTable(input),
+    pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
+    pestProgramFloorArmed,
+    pestProgramFloorPerVisit: pestProgramFloorPerVisitResolved,
+  });
+  return anchorFromLine(anchorLine);
+}
+
 function generateEstimate(input) {
   const services = input.services || {};
   // Lawn cost-floor ENFORCEMENT arm state (owner ruling 2026-07-17: floors
@@ -2476,11 +2509,17 @@ function generateEstimate(input) {
         // the one-time price.
         // A one-time visit added to a plan saved before the rule anchors on the plan's age-free quarterly (the age step skipped for the
         // anchor only; the retained plan keeps its aged price). A legacy visit, and the gate's saved anchor, are the existing path.
-        recurringPestPerApp: (services.pest && usePestLargeHomeBracketsForOneTime === usePestLargeHomeBracketsForPlan)
-          ? (planPestLine?.oneTimeAnchorPerApp ?? (legacyOneTimePestBuffer(input, 'one_time_pest')
-            ? planPestLine?.basePrice
-            : ageFreeQuarterly(planPestLine, pestProgramFloorPerVisitResolved)))
-          : null,
+        recurringPestPerApp: oneTimePestRecurringAnchor({
+          services,
+          planPestLine,
+          property,
+          input,
+          modifiers,
+          usePestLargeHomeBracketsForPlan,
+          usePestLargeHomeBracketsForOneTime,
+          pestProgramFloorArmed,
+          pestProgramFloorPerVisitResolved,
+        }),
         roachType: services.oneTimePest.roachType || 'none',
         // A quote priced before the rule keeps the 2.2 multiple (the existing path, unchanged). A bedroom-band plan's one-time visit
         // is never on the new rule: it keeps the existing band-anchored path whatever the stamp says (new rule = footprint-priced only).

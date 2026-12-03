@@ -889,10 +889,30 @@ function pestLineUnchanged(pestInput, storedInputs, storedEstimateData, normaliz
   return normalizePestFrequency(priorFreq).frequency === normalizePestFrequency(pestInput.frequency).frequency;
 }
 
-function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData) {
+function normalizedOneTimePestOptions(raw = {}) {
+  const obj = raw && typeof raw === 'object' ? raw : {};
+  return {
+    urgency: String(obj.urgency || 'NONE').trim().toUpperCase(),
+    afterHours: Boolean(obj.afterHours),
+    roachType: String(obj.roachType || 'none').trim().toLowerCase(),
+  };
+}
+
+function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData, replay) {
   if (!oneTimeInput) return false;
-  if (storedInputs.services?.oneTimePest) return true;
-  return storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'one_time_pest');
+  const hadOneTime = Boolean(storedInputs.services?.oneTimePest)
+    || replay.storedRequestsOneTimePest(storedEstimateData)
+    || replay.storedPestServices(storedEstimateData).has('one_time_pest')
+    || storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'one_time_pest');
+  if (!hadOneTime) return false;
+  const priorRaw = storedInputs.services?.oneTimePest
+    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'one_time_pest')
+    || {};
+  const prior = normalizedOneTimePestOptions(priorRaw);
+  const next = normalizedOneTimePestOptions(oneTimeInput);
+  return prior.urgency === next.urgency
+    && prior.afterHours === next.afterHours
+    && prior.roachType === next.roachType;
 }
 
 function storedPestInputsForRevision(storedEstimateData, rawEngineInputs) {
@@ -914,7 +934,7 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
   if (priorFootprint == null || resolvePestFootprint(nextProp).footprint !== priorFootprint) return;
 
   const pestUnchanged = pestLineUnchanged(firstDefinedProp(services, ['pest']), storedInputs, storedEstimateData, normalizePestFrequency);
-  const oneTimeUnchanged = oneTimePestLineUnchanged(firstDefinedProp(services, ['oneTimePest', 'one_time_pest']), storedInputs, storedEstimateData);
+  const oneTimeUnchanged = oneTimePestLineUnchanged(firstDefinedProp(services, ['oneTimePest', 'one_time_pest']), storedInputs, storedEstimateData, replay);
   const priorPlanLarge = replay.pestPlanLargeHomeBracketsSignal(storedEstimateData);
   const priorOneTimeLarge = replay.oneTimePestLargeHomeBracketsSignal(storedEstimateData);
   if (pestUnchanged && typeof priorPlanLarge === 'boolean' && typeof v1Input.pestPlanLargeHomeBracketsReplay !== 'boolean') {
