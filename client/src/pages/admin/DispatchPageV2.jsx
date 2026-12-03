@@ -702,6 +702,7 @@ export default function DispatchPageV2({
   const [showNewAppt, setShowNewAppt] = useState(false);
   const [showBatchRainOut, setShowBatchRainOut] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
+  const bookLinkSeqRef = useRef(0);
   const [heldVisits, setHeldVisits] = useState([]);
   // Only the newest Book it click opens the form, and only while its day is still on
   // screen: a slower customer lookup from an earlier click, or from a day the operator
@@ -864,14 +865,22 @@ export default function DispatchPageV2({
   // Inspecting a move must never enter the completion or new-booking flows.
   useEffect(() => {
     const id = searchParams.get("appointment");
-    if (!id || loading || !data) return;
+    if (!id) return;
+    const rawDate = searchParams.get("date");
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : null;
+    if (targetDate && (date !== targetDate || viewMode !== "day")) {
+      setViewMode("day");
+      setDate(targetDate);
+      return;
+    }
+    if (loading || !data || (targetDate && data.date && data.date !== targetDate)) return;
     const next = new URLSearchParams(searchParams);
     next.delete("appointment");
     setSearchParams(next, { replace: true });
     const visit = (data.services || []).find((service) => String(service.id) === id);
     if (visit) setDetailService(visit);
     else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
-  }, [searchParams, setSearchParams, loading, data]);
+  }, [searchParams, setSearchParams, loading, data, date, viewMode]);
 
   // C4 (universal one-time services, ratified Q9): /tech deep-links typed
   // jobs here as ?completeService=<scheduledServiceId> instead of alert-
@@ -902,6 +911,8 @@ export default function DispatchPageV2({
     const linkedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : undefined;
     const rawWindow = searchParams.get("windowStart");
     const linkedWindow = /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined;
+    const linkedPropertyId = searchParams.get("propertyId") || undefined;
+    const linkedTechId = searchParams.get("techId") || undefined;
     let cancelled = false;
     (async () => {
       let customer = null;
@@ -924,8 +935,11 @@ export default function DispatchPageV2({
       }
       if (cancelled) return;
       setNewApptDefaults({
+        openKey: ++bookLinkSeqRef.current,
         ...(linkedDate ? { date: linkedDate } : {}),
         ...(linkedWindow ? { windowStart: linkedWindow } : {}),
+        ...(linkedPropertyId ? { propertyId: linkedPropertyId } : {}),
+        ...(linkedTechId ? { techId: linkedTechId } : {}),
         ...(customer ? { customer } : {}),
       });
       setShowNewAppt(true);
@@ -933,6 +947,8 @@ export default function DispatchPageV2({
       next.delete("customer");
       next.delete("book");
       next.delete("windowStart");
+      next.delete("propertyId");
+      next.delete("techId");
       setSearchParams(next, { replace: true });
     })();
     return () => {
@@ -1688,8 +1704,10 @@ export default function DispatchPageV2({
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal
+            key={newApptDefaults?.openKey || "default"}
             defaultDate={newApptDefaults?.date || date}
             defaultWindowStart={newApptDefaults?.windowStart}
+            defaultPropertyId={newApptDefaults?.propertyId}
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer || null}

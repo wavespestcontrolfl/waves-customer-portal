@@ -1585,6 +1585,10 @@ router.post('/voice', async (req, res) => {
     });
     // call_log now committed — don't release the claim on a later error.
     callLogged = true;
+    // GATE_CALL_SCREEN_POP (dark by default): fire-and-forget admin-only screen-pop on ring.
+    void require('../services/call-screen-pop')
+      .notifyInboundCallScreenPop({ callSid: CallSid, stage: 'ring' })
+      .catch((err) => logger.warn(`[call-screen-pop] ring notify skipped: ${err?.code || err?.name || 'error'}`));
 
     // Dual-write to unified messages table. Recording + transcription
     // arrive in later webhooks and update this row via twilio_sid.
@@ -3434,6 +3438,13 @@ router.post('/inbound-forward-screen', (req, res) => {
   }
 });
 
+function notifyScreenPopAfterAccept(parentCallSid) {
+  if (!parentCallSid) return;
+  void require('../services/call-screen-pop')
+    .notifyInboundCallScreenPop({ callSid: parentCallSid, stage: 'answered' })
+    .catch((err) => logger.warn(`[call-screen-pop] answer notify skipped: ${err?.code || err?.name || 'error'}`));
+}
+
 // GATE_LIVE_CALL_TRANSCRIPTION (dark; owner 2026-11-16 "ok build all"): a human
 // pressed 1 (today's ring or the conference ring), so the caller's call starts live
 // transcription (services/live-call-transcription.js). Runs after the TwiML is sent and
@@ -3487,7 +3498,10 @@ router.post('/inbound-forward-accept', async (req, res) => {
     }
 
     res.type('text/xml').send(twiml.toString());
-    if (digits === '1') startLiveTranscriptionAfterAccept(parentCallSid, callRow);
+    if (digits === '1') {
+      startLiveTranscriptionAfterAccept(parentCallSid, callRow);
+      notifyScreenPopAfterAccept(parentCallSid);
+    }
   } catch (err) {
     logger.error(`Inbound forward accept error: ${err.message}`);
     res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
@@ -4969,6 +4983,7 @@ router.post('/conference-staff-accept', async (req, res) => {
     appendStaffConference(twiml, parentSid);
     res.type('text/xml').send(twiml.toString());
     // The winning press 1, as on today's ring: live text starts on the caller's call (one start per call).
+    notifyScreenPopAfterAccept(parentSid);
     return startLiveTranscriptionAfterAccept(parentSid, callRow);
   } catch (err) {
     logger.error(`[conference] staff accept error for ${maskSid(parentSid)} (${conferencePath.errorCode(err)})`);
