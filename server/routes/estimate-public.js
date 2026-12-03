@@ -6842,7 +6842,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     return price ? Math.round((sum + price) * 100) / 100 : sum;
   }, 0);
   const billableOneTimeItems = displayableOneTimeItems.filter((it) => (
-    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true
+    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true
   ));
   const hasRealOneTime = billableOneTimeItems.length > 0;
   // #2969 SSR parity (owner 2026-07-23): the React OneTimeBreakdownCard
@@ -6894,7 +6894,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     : [];
   const realOneTimeRows = billableOneTimeItems.map((it, rowIndex) => {
     const price = oneTimeItemAmount(it);
-    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true;
+    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true;
     const rawDetail = isTermiteInstallItem(it) ? formatTermiteBaitDetail(R.tmBait, it.detail) : it.detail;
     // Plan-terms parts go and the scope stays; a pre-slab job keeps its
     // selected extended warranty (owner ruling 2026-09-27).
@@ -21844,6 +21844,8 @@ function deadAnimalBreakdownFields(item) {
   return { deadAnimalTier: tier, onSiteMinutes: minutes > 0 ? minutes : null };
 }
 
+const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
+
 function normalizeOneTimeBreakdown(estData) {
   // The authoritative container (estimate-result-container.js), the one the area add-on readers use.
   const result = storedEstimateContainer(estData);
@@ -21867,7 +21869,7 @@ function normalizeOneTimeBreakdown(estData) {
       const amount = Number.isFinite(rawPrice) && rawPrice < 0
         ? (Number.isFinite(discounted) && discounted !== 0 ? discounted : rawPrice)
         : (Number.isFinite(discounted) ? discounted : rawPrice);
-      const includedByServiceCredit = item.serviceSpecificDiscountApplied === true;
+      const includedByServiceCredit = isIncludedOneTimeRow(item);
       if (!quoteRequired && (!Number.isFinite(amount) || (amount === 0 && !includedByServiceCredit))) continue;
 
       const label = String(item.label || item.displayName || item.name || item.service || 'One-time service').trim();

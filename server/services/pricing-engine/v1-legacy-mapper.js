@@ -623,6 +623,16 @@ function termiteServiceRowExtras(tbLI) {
   };
 }
 
+function memberFreeWaspMappedFields(item) {
+  if (!item || typeof item !== 'object') return {};
+  return {
+    ...(item.memberFreeTier1WaspApplied !== undefined ? { memberFreeTier1WaspApplied: !!item.memberFreeTier1WaspApplied } : {}),
+    ...(Number.isInteger(item.memberFreeTier1WaspCap) ? { memberFreeTier1WaspCap: item.memberFreeTier1WaspCap } : {}),
+    ...(Number.isInteger(item.memberFreeTier1WaspUsedThisYear) ? { memberFreeTier1WaspUsedThisYear: item.memberFreeTier1WaspUsedThisYear } : {}),
+    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+  };
+}
+
 function mapV1ToLegacyShape(v1Result) {
   const R = {};
   const lineItems = v1Result.lineItems || [];
@@ -1332,6 +1342,7 @@ function mapV1ToLegacyShape(v1Result) {
         // unmarked $0 row (codex #3521 r15 P1).
         ...(li.serviceSpecificDiscountApplied !== undefined
           ? { serviceSpecificDiscountApplied: !!li.serviceSpecificDiscountApplied } : {}),
+        ...memberFreeWaspMappedFields(li),
         ...(li.serviceSpecificDiscounts !== undefined
           ? { serviceSpecificDiscounts: li.serviceSpecificDiscounts } : {}),
         ...(li.priceAfterDiscount !== undefined && Number.isFinite(Number(li.priceAfterDiscount))
@@ -1632,7 +1643,7 @@ function mapV1ToLegacyShape(v1Result) {
     oneTime: {
       items: v1OtItems,
       specItems: v1SpecItems
-        .filter(s => !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied))
+        .filter(s => !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.memberFreeTier1WaspApplied))
         .map(s => ({
           service: s.service,
           name: s.name,
@@ -1692,6 +1703,7 @@ function mapV1ToLegacyShape(v1Result) {
           inputSourceSummary: s.inputSourceSummary,
           addOns: s.addOns,
           serviceSpecificDiscountApplied: !!s.serviceSpecificDiscountApplied,
+          ...memberFreeWaspMappedFields(s),
           serviceSpecificDiscounts: s.serviceSpecificDiscounts || [],
           // Gross/perk fields survive the FINAL projection too (codex #3521
           // r16 P1): a member inspection's persisted row must carry its

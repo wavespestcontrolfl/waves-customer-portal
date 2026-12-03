@@ -1301,6 +1301,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   }
   // Same rule for the area add-ons' yearly-limit history: server-read or none, never the posted copy.
   require('./area-addon-limits').applyAreaAddOnHistory(v1Input, deps.areaAddOnHistory);
+  require('./member-free-wasp-usage').applyMemberFreeWaspUsage(v1Input, deps.memberFreeTier1WaspUsage);
   v1Input = await withTrustedCatalogPricing(v1Input, {
     database: deps.database,
     readRodentAdditionalCheckPriceFromCatalog: deps.readRodentAdditionalCheckPriceFromCatalog,
@@ -1519,7 +1520,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
 // client preview (so a broken engine never blocks Virginia's save) but LOUDLY:
 // every non-authoritative save is stamped CLIENT_FALLBACK (queryable column) and
 // an engine error is logged at error level.
-async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
+async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
   const recomputeFn = recompute || serverRecomputeFromEstimateData;
   const audit = {
     pricing_authority: null,
@@ -1539,7 +1540,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
 
   let result;
   try {
-    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
+    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
   } catch (error) {
     // Fail-open is for BROKEN engines only. A failClosed policy rejection
     // (gated/invalid add-on in the replay) must block the save outright —
@@ -2918,6 +2919,10 @@ async function resolveEstimateWritePayload({
     fleaRecord,
     // The add-ons' yearly-limit history, read here from the verified customer (never from the posted data).
     areaAddOnHistory: await require('./area-addon-limits').quoteAreaAddOnHistoryForSave(database, trustedEstimateData, body, { technicianId }),
+    memberFreeTier1WaspUsage: await require('./member-free-wasp-usage').resolveMemberFreeWaspUsageForSave(database, trustedEstimateData, body, {
+      priorQualifyingServices,
+      storedEstimateRow,
+    }),
     verifiedActiveMonthlyCommercialPestPlan: body?.customerId
       ? await require('./waveguard-existing-services').hasActiveMonthlyCommercialPestPlan(database, body.customerId)
       : false,
@@ -3229,6 +3234,7 @@ async function createOrReuseAdminEstimate({
         return { estimate: prior, reused: true, memberLinkageWarning };
       }
     }
+    await require('./member-free-wasp-usage').assertMemberFreeWaspAllowanceInTrx(trx, { writeFields, now: now() });
     // Moving PR B1: the move is re-checked under its row lock (a second live
     // estimate for the same move is refused) and linked after the insert.
     const lockedMove = body.moveId && moveAllowed
@@ -4446,6 +4452,7 @@ async function reviseAdminEstimate({
     await assertNoFallbackRevisionInScheduledGroup(trx, lockedPrior, writeFields);
     await assertLiveRowMayJoinGroup(trx, lockedPrior, writeFields);
     await assertMoveEstimateBinding(trx, lockedPrior, writeFields);
+    await require('./member-free-wasp-usage').assertMemberFreeWaspAllowanceInTrx(trx, { lockedPrior, writeFields, now: now() });
     // Protocol keys re-applied from the LOCKED row (codex P0, PR #3304 GH
     // r8c): writeFields.estimate_data was built from the pre-read
     // snapshot, so a delivery claim or an invalidation marker recorded

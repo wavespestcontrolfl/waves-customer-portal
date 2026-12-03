@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_MEMBER_FREE_TIER1_WASP=true (owner 2026-12-02 "all rec", $0 extra spend, dark by default: honors $0 standalone Tier-1 Paper Wasp / Mud Dauber quotes for existing active recurring pest members [priorQualifyingServices includes pest_control], capped at 2 free visits per Eastern calendar year with fail-closed usage verification; saved quotes preserve quote-time pricing via memberFreeTier1Wasp / legacyMemberFreeTier1Wasp stamps. Read at call time via memberFreeTier1WaspLive(), strict 'true'. Off = existing recurring pest members pay standard 15%-off Tier-1 rate [$127.50] on standalone quotes. Kill = unset.)
  *   GATE_FAST_COMPLETE_PHASE1=true (owner 2026-12-02 "gate them all off", $0/mo: enables Fast Complete Phase 1 closeout UI speedups [#9075: Activity No/Yes replacing 1-5 pest rating, stop clock, quick amount/note chips, collapsed wrap-up & extras, T&S mix/gallon presets], Last-Tech Handoff strip & quiet <8m short-dwell owner digest [#9094], and Spot & Flag for office lead button [#9052]. Read at call time via fastCompletePhase1Live(), strict 'true', dark by default. Off = pre-Dec-2 closeout screens with 1-5 pest rating, expanded wrap-up/extras, zero handoff DB reads, zero <8m short-dwell digests, and zero Spot & Flag UI/lead writes. Kill = unset.)
  *   GATE_FAST_COMPLETE_UNDO_SEND=true (hold fast-complete send and auto-billing 60s for Undo / Edit)
  *   GATE_PRESLAB_LARGE_RULES=true (owner 2026-12-02 "do the whole fix, lets get it accuarte": enables large-slab accuracy rules on NEW pre-slab termiticide quotes — rig-paced labor curve above 5,000 sq ft [2,200 sf/hr, 16h cap instead of 5h cap], $0.12/sf treatment floor above 5,000 sq ft [scaled proportionally by 5+/10+ builder volume discounts], and extended 5-yr warranty scaling above 2,500 sq ft [$170 + $50 per 1,000 sq ft rounded up]. Always non-blocking: large slabs never trigger manual-review locks. Read at call time via preSlabLargeRulesLive(), strict 'true', dark by default; [$0 extra spend]. Off = existing flat 5h cap and flat $170 extended warranty. Pre-gate saved/sent quotes replay byte-identically via stamped preSlabLargeRules / sendSnapshot.preSlabLargeRulesReplay. Kill = unset.)
@@ -9101,4 +9102,15 @@ function integrityProposalButtonsLive() {
 }
 // GATE_INTEGRITY_PROPOSAL_BUTTONS reader, on its own line so gate PRs never conflict.
 module.exports.integrityProposalButtonsLive = integrityProposalButtonsLive;
+
+// GATE_MEMBER_FREE_TIER1_WASP read at CALL time (owner 2026-12-02 `all rec`, dark by default): strict 'true'.
+// Honors $0 Tier-1 Paper Wasp / Mud Dauber standalone quotes for existing active recurring pest members
+// (priorQualifyingServices includes 'pest_control'), capped at 2 free visits per Eastern calendar year.
+// Preserves saved quotes via memberFreeTier1Wasp / legacyMemberFreeTier1Wasp replay stamps.
+// Off = existing recurring members pay standard 15%-off Tier-1 rate ($127.50) on standalone quotes. Kill = unset (no redeploy).
+function memberFreeTier1WaspLive() {
+  return process.env.GATE_MEMBER_FREE_TIER1_WASP === 'true';
+}
+// GATE_MEMBER_FREE_TIER1_WASP reader, on its own line so gate PRs never conflict.
+module.exports.memberFreeTier1WaspLive = memberFreeTier1WaspLive;
 module.exports.auditGateEnv = auditGateEnv;

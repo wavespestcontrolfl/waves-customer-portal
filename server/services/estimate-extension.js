@@ -561,6 +561,7 @@ async function extendEstimate({
     await stripAnchorReturningWaiverInTx(trx, {
       estimate, anchor, updates, strippedIds: strippedReturningIds, refusePriceIncrease,
     });
+    await require('./member-free-wasp-usage').assertMemberFreeWaspAllowanceForExtensionInTrx(trx, { estimate, anchor, lockedGroup, updates, now });
     const updated = await trx('estimates')
       .where({ id: estimate.id, status: estimate.status, estimate_group_id: estimate.estimate_group_id || null })
       .whereRaw(require('./proposal-bid').FIXED_BID_VALIDITY_ABSENT_SQL)
