@@ -843,8 +843,8 @@ export default function PriceCard({ frequency, waveGuardTier, waveGuardDiscountP
                 // slug → baseline list, unchanged.
                 // Scope-aware commercial interior bullets (codex #3432 r8/r9):
                 // classified off the RAW row key, not the glass slug — the
-                // slug resolves commercial_pest to pest_control while
-                // GATE_ESTIMATE_COMMERCIAL_GLASS is off, and the swap must
+                // slug resolves commercial_pest to pest_control without the
+                // commercial-glass flag, and the swap must
                 // hold on every stack (glass, residential-slug glass,
                 // baseline non-glass alike).
                 items={(() => {

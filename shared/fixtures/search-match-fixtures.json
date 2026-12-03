@@ -1,0 +1,287 @@
+{
+  "normalizationCases": [
+    {
+      "label": "strips accents and folds case",
+      "input": "  Jos\u00e9 Garc\u00eda  ",
+      "normalized": "jose garcia",
+      "tokens": ["jose", "garcia"]
+    },
+    {
+      "label": "normalizes curly apostrophe",
+      "input": "O\u2019Brien\u2019s Lawn",
+      "cleaned": "O'Brien's Lawn",
+      "normalized": "o brien s lawn",
+      "joined": "obriens lawn"
+    },
+    {
+      "label": "strips iOS invisible directional, zero-width, BOM, and NBSP chars",
+      "input": "\u202A\u200E+1\u00A0(941)\u200B 555-0199\u202C\uFEFF",
+      "cleaned": "+1 (941) 555-0199",
+      "phoneOnlyDigits": "9415550199"
+    },
+    {
+      "label": "strips isolate bidi chars around multi-word query",
+      "input": "\u2066termite\u2069  \u200Finsp\u00A0",
+      "cleaned": "termite insp",
+      "tokens": ["termite", "insp"]
+    },
+    {
+      "label": "escapes SQL LIKE wildcards",
+      "input": "10%_termite\\path",
+      "escapedLike": "10\\%\\_termite\\\\path"
+    }
+  ],
+  "phoneCases": [
+    { "input": "(941) 555-0199", "phoneOnly": true, "digits": "9415550199" },
+    { "input": "941-555-0199", "phoneOnly": true, "digits": "9415550199" },
+    { "input": "+1 (941) 555-0199", "phoneOnly": true, "digits": "9415550199" },
+    { "input": "555-0199", "phoneOnly": true, "digits": "5550199" },
+    { "input": "0199", "phoneOnly": true, "digits": "0199" },
+    { "input": "94", "phoneOnly": false, "digits": "" },
+    { "input": "smith 1450", "phoneOnly": false, "digits": "" },
+    { "input": "smith (941) 555-0199", "phoneOnly": false, "digits": "" }
+  ],
+  "catalogServices": [
+    {
+      "id": "svc-pest-q",
+      "service_key": "pest_general_quarterly",
+      "name": "Quarterly Pest Control Service",
+      "short_name": "Pest Quarterly",
+      "category": "pest_control",
+      "sort_order": 1,
+      "description": "Interior/exterior perimeter treatment targeting roaches, ants, spiders."
+    },
+    {
+      "id": "svc-pest-bi",
+      "service_key": "pest_general_bimonthly",
+      "name": "Bi-Monthly Pest Control Service",
+      "short_name": "Pest Bi-Monthly",
+      "category": "pest_control",
+      "sort_order": 5,
+      "description": "Every-other-month perimeter and interior treatment."
+    },
+    {
+      "id": "svc-lawn-m",
+      "service_key": "lawn_care_monthly",
+      "name": "Monthly Lawn Care Service",
+      "short_name": "Lawn Care",
+      "category": "lawn_care",
+      "sort_order": 8,
+      "description": "Recurring lawn care program including fertilization, pre/post-emergent weed control."
+    },
+    {
+      "id": "svc-pest-re",
+      "service_key": "pest_re_service",
+      "name": "Pest Control Re-Service",
+      "short_name": null,
+      "category": "pest_control",
+      "sort_order": 8,
+      "description": "Free callback visit between regular service intervals."
+    },
+    {
+      "id": "svc-lawn-bi",
+      "service_key": "lawn_care_recurring",
+      "name": "Bi-Monthly Lawn Care Service",
+      "short_name": "Lawn Care",
+      "category": "lawn_care",
+      "sort_order": 9,
+      "description": "Complete recurring lawn care program including fertilization and weed control."
+    },
+    {
+      "id": "svc-roach",
+      "service_key": "cockroach_control",
+      "name": "Cockroach Treatment Service",
+      "short_name": "Cockroach Treatment",
+      "category": "pest_control",
+      "sort_order": 9,
+      "description": "Two-treatment cockroach control program."
+    },
+    {
+      "id": "svc-lawn-q",
+      "service_key": "lawn_care_quarterly",
+      "name": "Quarterly Lawn Care Service",
+      "short_name": "Lawn Care",
+      "category": "lawn_care",
+      "sort_order": 11,
+      "description": "Recurring lawn care program including fertilization and weed control."
+    },
+    {
+      "id": "svc-german",
+      "service_key": "german_roach",
+      "name": "German Roach Cleanout Service",
+      "short_name": "German Roach",
+      "category": "pest_control",
+      "sort_order": 12,
+      "description": "Severity-based German cockroach cleanout."
+    },
+    {
+      "id": "svc-termite-ren",
+      "service_key": "termite_renewal",
+      "name": "Termite Warranty Renewal Service",
+      "short_name": "WDO Renewal",
+      "category": "termite",
+      "sort_order": 32,
+      "description": "Annual renewal inspection and re-treatment warranty for existing termite customers."
+    },
+    {
+      "id": "svc-termite-b10",
+      "service_key": "termite_bond_10yr",
+      "name": "Termite Bond Service (10-Year Term)",
+      "short_name": "Bond 10yr",
+      "category": "termite",
+      "sort_order": 33,
+      "description": "Quarterly-billed termite warranty bond with 10-year term. Includes annual inspection."
+    },
+    {
+      "id": "svc-termite-b5",
+      "service_key": "termite_bond_5yr",
+      "name": "Termite Bond Service (5-Year Term)",
+      "short_name": "Bond 5yr",
+      "category": "termite",
+      "sort_order": 34,
+      "description": "Quarterly-billed termite warranty bond with 5-year term. Includes annual inspection."
+    },
+    {
+      "id": "svc-termite-b1",
+      "service_key": "termite_bond_1yr",
+      "name": "Termite Bond Service (1-Year Term)",
+      "short_name": "Bond 1yr",
+      "category": "termite",
+      "sort_order": 35,
+      "description": "Quarterly-billed termite warranty bond with 1-year term. Includes annual inspection."
+    },
+    {
+      "id": "svc-termite-mon",
+      "service_key": "termite_monitoring",
+      "name": "Termite Monitoring Service",
+      "short_name": "Termite Monitor",
+      "category": "termite",
+      "sort_order": 36,
+      "description": "Quarterly inspection of in-ground monitoring stations for termite activity."
+    },
+    {
+      "id": "svc-rodent-excl",
+      "service_key": "rodent_exclusion",
+      "name": "Rodent Exclusion & Trapping Service",
+      "short_name": "Rodent",
+      "category": "rodent",
+      "sort_order": 40,
+      "description": "Full exclusion sealing of entry points, attic inspection, snap trap placement."
+    },
+    {
+      "id": "svc-rodent-insp",
+      "service_key": "rodent_inspection",
+      "name": "Rodent Inspection Service",
+      "short_name": "Rodent Insp",
+      "category": "inspection",
+      "sort_order": 40,
+      "description": "Paid diagnostic visit. Identifies entry points and remediation scope."
+    },
+    {
+      "id": "svc-wdo",
+      "service_key": "wdo_inspection",
+      "name": "WDO Inspection Service",
+      "short_name": "WDO Inspect",
+      "category": "inspection",
+      "sort_order": 60,
+      "description": "Florida Form 13645 wood-destroying organism inspection for real estate transactions."
+    },
+    {
+      "id": "svc-assess",
+      "service_key": "lawn_inspection",
+      "name": "Waves Assessment",
+      "short_name": "Waves Assess",
+      "category": "inspection",
+      "sort_order": 61,
+      "description": "Advisory walkthrough of the property to evaluate lawn and/or pest conditions."
+    },
+    {
+      "id": "svc-bed-weed",
+      "service_key": "area_addon_bed_pre_emergent",
+      "name": "Bed Pre-Emergent Weed Control",
+      "short_name": "Bed Pre-Emergent",
+      "category": "lawn_care",
+      "sort_order": 70,
+      "description": "One pre-emergent weed-control application to landscape beds."
+    },
+    {
+      "id": "svc-hardscape-weed",
+      "service_key": "area_addon_hardscape_weed",
+      "name": "Shell, Rock & Paver Weed Control",
+      "short_name": "Hardscape Weed",
+      "category": "lawn_care",
+      "sort_order": 74,
+      "description": "One weed-control application to shell, rock beds, pavers and fence lines."
+    }
+  ],
+  "servicePickerCases": [
+    {
+      "query": "termite insp",
+      "expectedKeys": ["wdo_inspection"]
+    },
+    {
+      "query": "\u202Atermite\u200B  insp ",
+      "expectedKeys": ["wdo_inspection"]
+    },
+    {
+      "query": "rodent insp",
+      "expectedKeys": ["rodent_inspection"]
+    },
+    {
+      "query": "lawn weed",
+      "expectedKeys": ["area_addon_bed_pre_emergent", "area_addon_hardscape_weed"]
+    },
+    {
+      "query": "lawn fert",
+      "expectedKeys": ["lawn_care_monthly", "lawn_care_recurring", "lawn_care_quarterly"]
+    },
+    {
+      "query": "pest quarterly",
+      "expectedKeys": ["pest_general_quarterly"]
+    },
+    {
+      "query": "bimonthly pest",
+      "expectedKeys": ["pest_general_bimonthly"]
+    },
+    {
+      "query": "reservice",
+      "expectedKeys": ["pest_re_service"]
+    },
+    {
+      "query": "wdo",
+      "expectedTopKey": "wdo_inspection"
+    },
+    {
+      "query": "roach",
+      "expectedKeys": ["german_roach", "cockroach_control"]
+    },
+    {
+      "query": "10-year termite",
+      "expectedKeys": ["termite_bond_10yr"]
+    },
+    {
+      "query": "10 year termite",
+      "expectedKeys": ["termite_bond_10yr"]
+    },
+    {
+      "query": "pest insp",
+      "expectedKeys": ["lawn_inspection"]
+    },
+    {
+      "query": "---",
+      "expectedKeys": []
+    }
+  ],
+  "serviceCatalogDescriptionCases": [
+    {
+      "query": "termite insp",
+      "expectedTopKey": "wdo_inspection",
+      "mustIncludeKeys": ["wdo_inspection", "termite_renewal", "termite_bond_10yr"]
+    },
+    {
+      "query": "rodent insp",
+      "expectedTopKey": "rodent_inspection",
+      "mustIncludeKeys": ["rodent_inspection", "rodent_exclusion"]
+    }
+  ]
+}

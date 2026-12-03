@@ -58,6 +58,9 @@ jest.mock('../services/tax-shared-bills', () => ({
   listBills: jest.fn(() => Promise.resolve([])), getHomeOffice: jest.fn(() => Promise.resolve(null)),
 }));
 
+// Jest 30 CJS sandbox cannot execute ESM archiver@8 without --experimental-vm-modules.
+jest.mock('archiver', () => require('./helpers/zip-archive-mock'));
+
 const express = require('express');
 const csv = require('../services/csv-generators');
 const { taxPackageW2LaborLive } = require('../config/feature-gates');

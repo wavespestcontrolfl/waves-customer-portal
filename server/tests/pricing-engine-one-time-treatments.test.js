@@ -353,8 +353,13 @@ describe('pricing engine one-time treatment rules', () => {
     expect(() => priceFoamDrill(0)).toThrow(/positive whole number/);
     expect(() => priceFoamDrill(21)).toThrow(/exceeds the configured 20-point maximum/);
     expect(() => priceFoamDrill('abc')).toThrow(/positive whole number/);
-    expect(() => generateEstimate(estimateInput({
+    const invalidEst = generateEstimate(estimateInput({
       services: { foam: { points: 0 } },
-    }))).toThrow(/positive whole number/);
+    }));
+    const foamLine = invalidEst.lineItems.find((i) => i.service === 'foam_drill');
+    expect(foamLine.quoteRequired).toBe(true);
+    expect(foamLine.requiresManualReview).toBe(true);
+    expect(foamLine.manualReviewReasons).toContain('foam_points_out_of_range');
+    expect(foamLine.price).toBeNull();
   });
 });

@@ -19,8 +19,7 @@
  * client falls back to the status label for a null headline). The stock "No
  * action is needed" sentence is never emitted: an empty list renders nothing.
  *
- * `sinceLast` (GATE_LAWN_SINCE_LAST) is not read off the
- * payload: its sentences are selected in report-data.js from the treatment
+ * `sinceLast` is not read off the payload: its sentences are selected in report-data.js from the treatment
  * memory and the server-internal progress block (lawn-since-last-copy.js) and
  * handed in. The key exists only when there is something to say, so a lead
  * without it is byte-identical to the lead before the field existed.

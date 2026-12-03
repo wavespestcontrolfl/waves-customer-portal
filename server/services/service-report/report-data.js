@@ -256,7 +256,7 @@ function approvedReportProductFacts(catalog = {}) {
     irrigationRequired: catalog.irrigation_required == null ? null : Boolean(catalog.irrigation_required),
     labelVerifiedAt: catalog.label_verified_at || null,
     labelVersion: catalog.label_version || null,
-    // Pest Report V2 "expectations" blocks (GATE_PEST_REPORT_EXPECTATIONS) —
+    // Pest Report V2 "expectations" blocks —
     // moa_group classifies the product's mode of action (e.g. "Group 2B") for
     // the "what to expect" copy; rainfast_minutes is carried with it.
     // Both null-safe; neither is rendered directly.
@@ -929,7 +929,7 @@ function structuredActionScope(service = {}) {
 // structuredActionScope reads), regardless of treatmentApplied — a sweep
 // action ("Swept eaves, window frames, door frames, and lanai") is
 // treatmentApplied: false but is still real completed work. Feeds the Pest
-// Report V2 spider expectation (GATE_PEST_REPORT_EXPECTATIONS): a dedicated
+// Report V2 spider expectation: a dedicated
 // list rather than reusing structuredActionScope's scope-only booleans,
 // which discard the label text this needs.
 //
@@ -5557,7 +5557,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       appliedAt: product.applied_at || product.created_at,
     };
   });
-  // Pest Report V2 "expectations" blocks (GATE_PEST_REPORT_EXPECTATIONS) —
+  // Pest Report V2 "expectations" blocks —
   // moa_group / rainfast_minutes classify the what-to-expect copy
   // (pest-report-expectations.js) but must NEVER reach the public payload
   // (codex P0 2026-09-28). Handed to the caller ONLY through this opt-in
@@ -6000,7 +6000,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   if (serviceLine === 'lawn' && lawnAssessment) {
     try {
       const snapDate = lawnAssessment.assessmentDate || service.service_date || null;
-      const expectationsLive = typeof featureGates.lawnExpectationsLive === 'function' && featureGates.lawnExpectationsLive();
       const programVisitOut = opts.programVisitOut && typeof opts.programVisitOut === 'object' ? opts.programVisitOut : null;
       const svcRaw = service.service_date;
       const svcIso = svcRaw ? (svcRaw instanceof Date ? svcRaw.toISOString().slice(0, 10) : String(svcRaw).slice(0, 10)) : '';
@@ -6072,21 +6071,17 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
           }
           return { instruction, inputsFailed, rulesUnknown, frozen, active: true };
         })(),
-        expectationsLive
-          ? resolveNitrogenApplied({
-            applications,
-            productsLoadFailed,
-            loadCatalogRows: (ids) => knex('products_catalog').whereIn('id', ids).select('id', 'analysis_n', 'category', 'product_type', 'subcategory'),
-          })
-          : Promise.resolve(null),
-        (expectationsLive || programVisitOut)
-          ? resolveProgramVisit({
-            serviceData,
-            scheduledService: scheduledServiceRow,
-            isCallback: !!service.is_callback,
-            loadProfile: (row) => require('../service-completion-profiles').resolveCompletionProfileForScheduledService(row, knex, { strict: true }),
-          })
-          : Promise.resolve(false),
+        resolveNitrogenApplied({
+          applications,
+          productsLoadFailed,
+          loadCatalogRows: (ids) => knex('products_catalog').whereIn('id', ids).select('id', 'analysis_n', 'category', 'product_type', 'subcategory'),
+        }),
+        resolveProgramVisit({
+          serviceData,
+          scheduledService: scheduledServiceRow,
+          isCallback: !!service.is_callback,
+          loadProfile: (row) => require('../service-completion-profiles').resolveCompletionProfileForScheduledService(row, knex, { strict: true }),
+        }),
         lawnNextVisitAtProperty(service, afterIso, knex, readFailures)
           .then((res) => ({ ok: true, res }))
           .catch(() => { readFailures.add('next_visit'); return { ok: false, res: null }; }),
@@ -6113,7 +6108,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
 
       let pinnedProtocolVersion = null;
       let visitRound = null;
-      if (expectationsLive && programVisit && typeof featureGates.lawnV13Live === 'function' && featureGates.lawnV13Live()) {
+      if (programVisit && typeof featureGates.lawnV13Live === 'function' && featureGates.lawnV13Live()) {
         try {
           [pinnedProtocolVersion, visitRound] = await Promise.all([
             resolveRecordedProtocolVersion(knex, service),
@@ -6464,15 +6459,15 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       if (reportV2 && lawnProgress) {
         Object.defineProperty(reportV2, 'progress', { value: lawnProgress, enumerable: false, writable: true, configurable: true });
       }
-      // GATE_LAWN_SINCE_LAST: the "Since your last visit" sentences, selected
-      // here because the progress block never leaves this process. Handed to
-      // the lead (applyLawnReportReconciliation) the same non-enumerable way,
-      // so the payload gains a key only through reportV2.lead.sinceLast.
-      // LIVE VIEWS ONLY: the PDF and static builds mount the same lead card,
-      // and their cache key does not vary on this gate, the expectation rows'
-      // approvals or the photo confidence these lines depend on, so a stored
-      // PDF never carries the block (codex P1 #5597 r1).
-      if (reportV2 && visitMemorySinceLast && opts.mode === 'live' && featureGates.lawnSinceLastLive()) {
+      // "Since your last visit" sentences, selected here because the progress
+      // block never leaves this process (always on while GATE_LAWN_VISIT_MEMORY
+      // is live). Handed to the lead (applyLawnReportReconciliation) the same
+      // non-enumerable way, so the payload gains a key only through
+      // reportV2.lead.sinceLast. LIVE VIEWS ONLY: the PDF and static builds
+      // mount the same lead card, and their cache key does not vary on the
+      // expectation rows' approvals or the photo confidence these lines depend
+      // on, so a stored PDF never carries the block (codex P1 #5597 r1).
+      if (reportV2 && visitMemorySinceLast && opts.mode === 'live' && typeof featureGates.lawnVisitMemoryLive === 'function' && featureGates.lawnVisitMemoryLive()) {
         try {
           const sinceLastCopy = buildSinceLastCopy({
             sinceLast: visitMemorySinceLast,
@@ -7122,12 +7117,10 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     // referral) STAY suppressed on callbacks; only the review returns.
     reviewRequestEligible: !service.has_left_google_review,
     // "Traced spray map or nothing" for the whole pest line (owner
-    // 2026-08-31, GATE_PEST_TRACE_OR_NOTHING, dark): with the gate on, the
-    // web schematic diagram, the PDF's drawn schematic, and the standalone
-    // map.svg all render nothing when no technician trace exists —
-    // recurring, one-time, and re-service pest visits alike.
-    pestTraceOrNothing: require('./pest-report-v2').pestTraceOrNothingGateOn()
-      && serviceLine === 'pest',
+    // 2026-08-31, always on): the web schematic diagram, the PDF's drawn
+    // schematic, and the standalone map.svg render nothing when no technician
+    // trace exists — recurring, one-time, and re-service pest visits alike.
+    pestTraceOrNothing: serviceLine === 'pest',
     hasLeftGoogleReview: !!service.has_left_google_review,
     // Canonical review office for the report CTA, resolved SERVER-side
     // (config/locations.js resolveReviewLocation: city → zip → geo → stored

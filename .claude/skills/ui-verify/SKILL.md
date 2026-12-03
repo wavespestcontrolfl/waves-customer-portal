@@ -68,6 +68,7 @@ on exercising real customer records or payment flows with live credentials.
 
 ## Additional checks
 
+- **Worst-case data check (folded from `break-ui`):** before finishing a UI edit, inspect the surface with realistic extremes — long names/addresses/emails with no spaces, empty/zero-item states, missing optional fields, `99+` or large counts, and `390px` phone width for overflow/clipping — plus error/retry states.
 - New `top:0` fixed/sticky headers, bottom bars, or full-screen overlays:
   verify safe-area padding on an iPhone-sized viewport — `viewport-fit=cover`
   is global in the standalone PWA and desktop Chrome emulation does NOT

@@ -309,7 +309,6 @@
  *   GATE_PORTAL_CHAT_RESERVICE=true (portal Waves Assistant free re-service offer (pest and lawn lines): a customer whose message this turn is an active pest report (the SMS flow's isActivePestReport, no separately priced specialty) gets a server-built button to the /reservice booking page when that page's own verdict says the pest lane is bookable and no address hold applies, a button to move an already booked pest re-service when the reschedule page would move it, and a hand-off otherwise; never under a secondary saved-property selection (the page books at the primary address). The model never decides a visit is free. Also needs GATE_RESERVICE_SELF_SERVE and GATE_RESERVICE_STREAMLINE. Off unless exactly 'true', read at call time via portalChatReserviceLive(); needs PORTAL_CHAT_SELF_SERVE live (default on); independent of the other portal chat gates. Off = byte-identical apart from portal chat's newest-first history read. Sends nothing to a customer.)
  *   GATE_PORTAL_CHAT_OPEN=true (portal Waves Assistant opened up, owner 2026-11-01 after a replay of 38 real chats: the chat answers plan levels and soil testing from owner-approved facts, files a written-quote request (request_quote: one open add-service request per customer and service, source portal_chat, one bell) and a moving request (request_move: one hand-off item) itself, stops handing off on keywords like owner, adam, cancel or refund (only lawsuit, attorney, lawyer and bbb still hand off before the model), keeps handing off complaints, money disputes, chemical or health worries, legal threats and requests for a person, may add one sanitized sentence (say) to the hand-off reply, keeps one hand-off item per chat, and names the customer on the hand-off bell. Off unless exactly 'true', read at call time via portalChatOpenLive(); needs PORTAL_CHAT_SELF_SERVE live (default on); independent of the other portal chat gates. Off = byte-identical. Sends nothing to a customer; no paid call beyond the chat's own model call.)
  *   GATE_PORTAL_AI_VOICE_PROFILE=true (owner 2026-11-13, "Use your approved texting voice for the portal AI": the portal assistant, in the Ask Waves chat and in the Messages thread's AI turn, adds the owner-approved voice profile to its instructions as style guidance only, the same profile, pin and SHADOW_VOICE_PROFILE kill switch the texting drafter reads and the same sanitized frame as the phone agent; facts still come only from the customer's account tools; no profile approved = no change; read at call time via portalAiVoiceProfileLive(), dark by default; kill = unset, no redeploy)
- *   GATE_PORTAL_YARD_CALENDAR=true ("Your yard this month" card in the logged-in portal, owner-approved 2026-10-01: the month's lawn, shrub and weed pressure from the species-catalog yard calendar, filtered to the customer's grass and plan lines, plus the same-city weather and household-pest forecast. Off unless exactly 'true', read at call time via portalYardCalendarLive(); off = GET /api/feed/yard answers {available:false} and the existing Local Conditions card renders exactly as before. Sends nothing to a customer.)
  *   GATE_PERMIT_DETAIL_SYNC=true (Manatee permit detail collection, address-match round 2 / R2-A: after the weekly report sync, a slow sequential pass reads each new-home permit's public ACA record page for conditioned and under-roof square footage, stories, bedrooms and bathrooms into construction_permit_records. Off unless exactly 'true', read at call time via permitDetailSyncLive(); independent of GATE_PERMIT_SYNC. Collects only: nothing reads it for a lookup or a price yet, nothing is sent to a customer. Kill switch: unset.)
  *   GATE_LOOKUP_LISTING_SIZE=true (address-match PR 5b, owner 2026-10-02: a commercial suite with no caller-stated size is priced off a size a public listing publishes for THAT suite. Plain code reads Google result snippets (DataForSEO; LoopNet and Crexi refuse every server fetch) and fetchable broker pages for a figure next to the typed street number and suite; a range or two different figures never count; no model reaches the number. Ranks below a caller/tech-stated size, above the DBPR license seats and the type default; draft stays yellow with the link. Off unless exactly 'true', read at call time via lookupListingSizeLive(); off = no search, no fetch, byte-identical ladder. Kill switch: unset.)
  *   GATE_LOOKUP_ADDRESS_STATUS=true (address-match PR 4: the admin estimate tool's property lookup shows one address status line from Google Address Validation, apart from the county roll's own answer: Address confirmed / Building confirmed, unit missing / Address needs confirmation / Outside the service area / Validation unavailable, with Google's business or residential classification. No scope effect: no measurement, flag, cache row or price changes. One validation call per address per 24 h, 4 s cap, fail-open to unavailable; needs ADDRESS_VALIDATION_ENABLED. Off unless exactly 'true', read at call time via lookupAddressStatusLive(); off = no call and a byte-identical response. Kill switch: unset.)
@@ -332,7 +331,6 @@
  *   GATE_ESTIMATE_SERVICE_OPT_OUT=true (customer drops one recurring service line on a sent estimate; canonical engine re-price behind a dryRun preflight, no comms, no bell — STRICT opt-in in dev too)
  *   GATE_ESTIMATE_SERVICE_ADD=true (priced add-a-service on the opt-out rail — pest/lawn/mosquito join a sent estimate behind the same dryRun preflight; STRICT opt-in, needs the opt-out gate)
  *   GATE_ESTIMATE_LEAD_SERVICE_SEND=true (send-time lead-with-one-service: the second of exactly two recurring lines on a new customer's estimate is parked as a staff opt-out event before delivery; STRICT opt-in, needs opt-out + add)
- *   GATE_ESTIMATE_RETURN_VISIT=true (estimate page returning-visitor strip: visit number + named changes since the previous visit; read-only projection, no comms; dev-open, prod dark)
  *   GATE_HERMES_WATCHDOG=true (external agent watchdog: GET /api/integrations/watchdog-worker/status serves the PII-free health snapshot to the hermes_watchdog key and the 23-min liveness cron writes an engineering fault row when the outside watchdog stops polling; off = 404 + cron no-op; kill = unset)
  *   GATE_IB_MERGE_CUSTOMERS=true (Intelligence Bar merge_customers: the confirmed duplicate-merge write is offered in admin tool lists and executes; off = the tool is not offered on either the legacy or the platform path and a forced call refuses; the admin duplicates-queue route is unaffected; kill = unset)
  *   GATE_IB_DELETE_CUSTOMER=true (Intelligence Bar delete_duplicate_customer, owner ruling 2026-10-07: an admin can ARCHIVE ONLY (soft-delete, nothing merged or moved, the other record untouched) ONE empty duplicate customer record - one that holds only the fields the unknown-caller stub creator writes, no linked rows, and that the duplicate queue lists as a confirmed same-identity duplicate of a record sharing its phone (a possible match, such as a different name, goes to merge_customers) - from a confirm card, through the customer page's own DELETE /api/admin/customers/:id handler; restorable via PATCH /api/admin/customers/:id/restore; never owner-direct; sends nothing to a customer. Strict opt-in: exactly 'true', read at call time via ibDeleteCustomerLive(). Ships DARK; off = the tool is not offered on either path and a forced call refuses; kill = unset)
@@ -379,13 +377,11 @@
  *   GATE_LAWN_WATERING_TEXT_HOURS=true (owner 2026-11-15, decision 5b A, "hours": the short lawn watering text after a visit names the watering order's evening window instead of the clock deadline: "Water about 1/4 inch tonight between 8 PM and midnight, even on an off day." (a weekday instead of "tonight" when the window falls on a later day, e.g. after a hold). The window is the first ET evening 8 PM to 11:59 PM that starts after the hold ends (else after the visit) and ends by the water-in deadline, and only when the county's restriction policy allows that whole window; a visit stamped at another address, a text that carries the rain sentence, a text that would pass 2 segments, or any failed lookup keeps today's wording, and the text still sends. Changes only the run clause; the hold, long-window and no-change sentences are unchanged. Customer text, so strict `=== 'true'`, read at call time via lawnWateringTextHoursLive(); ships DARK; needs GATE_LAWN_WATERING_SMS and GATE_LAWN_WATERING_RULE. Off = no extra reads and byte-identical texts. Kill = unset.)
  *   GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND=true (owner 2026-10-26, Rule 5E-14.105(1), F.A.C.: after the office's Mark accepted (or the Intelligence Bar accept) commits on an estimate with a termite line, and the customer has no signed FDACS-13692 on file, the consumer_notice.fdacs_13692 Document Request is issued (or the open one reused) and its signing link is sent by email and text through the Document Requests delivery; a failure rings the office bell. Read at call time via manualAcceptConsumerNoticeSendLive(), strict 1/true/on, dark by default; off = Mark accepted sends nothing new.)
  *   GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE=true (daily catch-up for the Mark accepted consumer notice send, needs GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND: the send runs detached after the accept commits, so a restart in between loses it with no bell. The 6:10 AM ET document run re-runs the same send for an office accept from the last 21 days (none before the send went live on 2026-10-26) when no email or text of a 13692 Document Request went out since the accept and the office got no bell for it. Read at call time via manualAcceptConsumerNoticeReconcileLive(), strict 1/true/on, dark by default; off = no catch-up.)
- *   GATE_LAWN_EXPECTATIONS=true (lawn report monthly program line: snapshot.seasonalNote carries one calendar-based, tier-neutral sentence about what the lawn program v13 focuses on this month (lawn-program-line.js PROGRAM_LINES_V13, claims proven against server/config/lawn-protocol-v13.json), in place of the peak/shoulder/dormant season note, and the lead layout renders it once beside the trends; recurring lawn plan visits only (one-time jobs, callbacks and unresolved service identities keep the old note), and only a visit whose plan resolved the staged v13 version with GATE_LAWN_V13 on: a visit with no recorded version or an older one keeps the old note (the retired per-grass sentences were removed, so no past report is rewritten); null in Jun-Sep when a nitrogen product may have been applied (any unresolved product counts), then the old note stays; lawn only; ships DARK, read at call time via lawnExpectationsLive(); off = byte-identical report payload and render)
  *   GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES=true (lawn report: no Lawn Coverage section when the visit's coverage zones were only the schematic defaults (no technician-marked zone) AT COMPLETION; owner 2026-10-06; the verdict is frozen once at completion by the lawn write gate into service_records.structured_notes.lawnCoverageVerdict { v: 1, defaultsOnly, frozenAt }, first writer wins, only while the gate is live and the zone / geometry reads succeeded; a render and the PDF key (':covhide=1' only for a frozen defaultsOnly true) read that frozen value and never the live zone rows; a visit with no frozen verdict, such as an older visit, renders exactly as with the gate off; ships DARK, read at call time via lawnCoverageHideDefaultZonesLive(); off = byte-identical payload)
- *   GATE_LAWN_PROGRAM_DETAIL=true (lawn report: under the v13 month sentence, the month's "Why now" line from lawn-program-line.js PROGRAM_DETAIL_V13: seasonal facts and the step by category, no product names, rates, watering advice or outcome timing; needs GATE_LAWN_EXPECTATIONS; strict 'true' only; owner 2026-10-06; ships DARK, read at call time via lawnProgramDetailLive(); off = byte-identical payload)
+ *   GATE_LAWN_PROGRAM_DETAIL=true (lawn report: under the v13 month sentence, the month's "Why now" line from lawn-program-line.js PROGRAM_DETAIL_V13: seasonal facts and the step by category, no product names, rates, watering advice or outcome timing; strict 'true' only; owner 2026-10-06; ships DARK, read at call time via lawnProgramDetailLive(); off = byte-identical payload)
  *   GATE_LAWN_VISIT_MEMORY=true (lawn report treatment memory: freezes this visit's "what we applied / what we said we would watch" entry into service_records.structured_notes.lawnVisitMemory[assessmentId], first writer wins, no migration, and attaches reportV2.sinceLast built from the PRIOR visit's frozen entry (same property, strictly earlier date); data only, no customer render yet (the progress engine and copy writer read it later); ships DARK, read at call time via lawnVisitMemoryLive(); off = no reads, no writes, byte-identical report payload; the same gate builds the server-internal progress block, in-process only and never in the payload)
  *   GATE_LAWN_RAINFAST_WATCH=true (lawn rainfast breach watch, P31, needs GATE_LAWN_VISIT_MEMORY: on the LIVE web view only, once a product's stated rainfast interval (products_catalog.rainfast_minutes; no interval = never judged) has ended plus an hour, the property's hourly weather-model rain (Open-Meteo, past hours; not a gauge) is read for the whole hours inside [completion, completion + interval]; a total of at least 0.25 inch records ONE retreatCheck item on the frozen visit memory (first writer wins, compare-and-set, never creates an entry) and adds ONE fixed sentence to the lead's Watching line; any missing hour, failed fetch or missing completion time = no item and no sentence; the PDF, static builds, SMS and email never change; sends nothing to a customer; ships DARK, read at call time via lawnRainfastWatchLive(); off = byte-identical payload, no fetch, no write)
  *   GATE_LAWN_DIAGNOSTIC_EVIDENCE=true (prospect lawn report "why we think so": GET /api/public/lawn-diagnostic/:token adds a `basis` line ("Based on 4 photos.", plus a fixed note when photo quality limited the read) and, per finding, `evidence` { why, certainty, confirm }: what the condition looks like, how sure the read is, and the on-site check that would settle it. Every string is fixed copy in lawn-diagnostic-evidence.js selected by the finding's allowlisted condition label and clamped confidence; the stored observed_evidence / inferred_context / confirmation_step free text is still never published. One extra read (a photo count) per report view while live. The lawn-assessment teaser is unchanged. Ships DARK, read at call time via lawnDiagnosticEvidenceLive(); off = byte-identical payload and page)
- *   GATE_LAWN_SINCE_LAST=true (lawn report "Since your last visit" block: the lead gains reportV2.lead.sinceLast { priorDate, lines } and the web report prints it above "What we applied today": what the last visit applied, the overall direction and at most two per-treatment states from the progress engine, and which watched topics are still on today's list. Every sentence is a fixed string selected by key in lawn-since-last-copy.js (no model, no number, no timing word), and a state is spoken only for an owner-approved expectation row; photos that cannot support a comparison say nothing. Needs GATE_LAWN_VISIT_MEMORY (the memory it reads); with it off it does nothing. Live web view only (mode 'live'): PDF and static builds never carry the key, so the PDF and its cache key are unchanged. Ships DARK, read at call time via lawnSinceLastLive(); off = byte-identical report payload and render)
  *   GATE_LAWN_SHOT_LIST=true (lawn visit photo shot list, lawn report rebuild P18: the admin Schedule lawn photo step shows eight named shots (front, back, side, canopy close-up, blade and crown, hot edge, shadiest turf, problem area) each with a one-line instruction, accepts up to 8 photos instead of 3, tags every photo with its shot key as the recorded zone, and shows a soft hint when the 4-photo minimum (front, back or side, close-up, blade and crown) is not covered yet; NOTHING blocks the technician (owner: lawn visits are quick jobs). Server side: POST /admin/lawn-assessment/assess accepts the eight shot keys and up to 8 photos (one per shot, two problem-area photos), the legacy per-photo merge weights area scores by shot (detail shots count for nothing), the report's lead photo prefers the front shot, the report payload carries up to 8 photos with a zoneLabel each and its cache signature moves with the gate. The client learns the state from GET /admin/lawn-assessment/service/:id (`shotListEnabled`). Needs no migration. Ships DARK, read at call time via gateEnvValue('GATE_LAWN_SHOT_LIST'); off = byte-identical request contract, UI, report payload and PDF)
  *   GATE_LAWN_REPORT_PHOTO_SET=true (lawn report rebuild P23: for a lawn visit captured under the photo shot list (the `photoVocabulary: 'shot_list_v1'` marker stored beside the assessment photos), the customer report shows the visit's photos as a labeled set in shot order (Front yard, Back yard, Close-up and so on, fixed customer labels from shared/lawn-photo-shots.json) in place of the swipe-one-at-a-time strip (web) and the quality-ordered gallery (PDF); each photo URL is signed fresh on every view and never frozen. A visit with no marker keeps the strip it always had. Needs no migration. Ships DARK, read at call time via lawnReportPhotoSetLive(); off = byte-identical report payload and PDF)
  *   GATE_LAWN_SCORE_SCALE_V2=true (lawn score scale 2, owner 2026-10-24 lawn scoring review: the lawn visit assessment asks the model for the four scores the technician reviews as 0-100 ratings against written anchors (turf_density, weed_control, color_health, condition) under its own prompt versions (any lawn-visit-v1 variant plus -scale2), instead of scale 1's weed share of the lawn (stored as 100 minus it, so 95-99 on almost every lawn), color 1-10 x10 and a severity-word map for Condition; the severity words are still asked and stored; the server stores the ratings as read (weed_suppression = weed_control, color_health as read, stress_damage = condition, no season multiplier; fungus_control and thatch_level still come from the severity words; a Condition the AI cannot rate stays unknown until the technician enters it) and stamps lawn_assessments.score_scale = 2 on every scale-2 read, a failed one included; property history (lawn-assessment-history.js sameScoreScale) holds one score scale, the current visit's, else a scale the caller names, else the newest row's, so everything that compares visits (the report's since-last lines, prior-visit score line, before/after and trend chart, the paired recheck and treatment memory, baseline, property score, lawn health signal, portal lawn card and the technician's Last visit row, which follows the visit's own read) starts fresh at the first scale-2 visit, like a baseline reset, and so do the treatment-outcome deltas, the ROI improvement buckets, the neighbor benchmarks (one segment per scale) and the assistant's lawn health tool; the treatment guide's weed card reads a scale-2 row's rating, never a share of the lawn. Old rows are never rewritten. No customer message. Needs GATE_LAWN_VISIT_ASSESSMENT and GATE_LAWN_PROPERTY_HISTORY also on (the reader reports off without either). Migration: lawn_assessments.score_scale (nullable smallint; NULL = scale 1). Ships DARK, read at call time via lawnScoreScaleV2Live(); off = byte-identical prompt, schema, stored run and scores)
@@ -924,8 +920,7 @@ const gates = {
   // setting (stripLiveOnlyReportProductCopy), and termite-line reports never
   // get it. This map entry is for logGateStatus only — the
   // canonical CALL-TIME reader is reportProductCopyGateOn() in
-  // server/services/service-report/report-product-copy.js, same posture as
-  // pestReportExpectationsGateOn().
+  // server/services/service-report/report-product-copy.js.
   reportProductCopy: process.env.GATE_REPORT_PRODUCT_COPY === 'true',
 
   // Report-lane completion text for a visit that DOES have a bill. The
@@ -1099,10 +1094,6 @@ const gates = {
   // Sliding-window provider circuit breaker for dispatchWithFallback: ships
   // DARK. CALL-TIME reader is llmCircuitBreakerLive() below.
   llmCircuitBreaker: process.env.GATE_LLM_CIRCUIT_BREAKER === 'true',
-
-  // Portal "Your yard this month" card. Map entry for logGateStatus only; the
-  // canonical CALL-TIME reader is portalYardCalendarLive() below.
-  portalYardCalendar: process.env.GATE_PORTAL_YARD_CALENDAR === 'true',
 
   // Voice relay (Sandy) on an OpenAI model — benchmark/sandbox only. This map
   // entry is for logGateStatus only; the canonical CALL-TIME reader is
@@ -2765,16 +2756,6 @@ const gates = {
   // Enable with GATE_ESTIMATE_MEASUREMENT_REVIEW=true.
   estimateMeasurementReview: isProd ? process.env.GATE_ESTIMATE_MEASUREMENT_REVIEW === 'true' : true,
 
-  // Returning-visitor mode on the estimate page: on the second or later
-  // VISIT (estimate_views sessionized at the engagement engine's 30-minute
-  // gap) the /data payload carries a `returnVisit` block — visit number, the
-  // previous visit's end, and the customer-visible changes since then, each
-  // named from a durable stamp (opt-out events, extension grant). Never a
-  // "price changed" inferred from updated_at. Read-only projection, no write,
-  // no comms. Dev-open, prod dark.
-  // Enable with GATE_ESTIMATE_RETURN_VISIT=true.
-  estimateReturnVisit: isProd ? process.env.GATE_ESTIMATE_RETURN_VISIT === 'true' : true,
-
   // Customer-facing service opt-out on a sent estimate: the customer drops one
   // recurring service line and the estimate re-prices through the canonical
   // engine (PUT /:token/service-opt-out, with a dryRun preflight that shows
@@ -2913,16 +2894,6 @@ const gates = {
   // GATE_WIZARD_SUPERSEDES_FORM_DRAFT: read at CALL time via
   // wizardSupersedesFormDraftLive(); this entry is for logGateStatus.
   wizardSupersedesFormDraft: process.env.GATE_WIZARD_SUPERSEDES_FORM_DRAFT === 'true',
-
-  // Commercial estimate glass parity — the customer estimate page renders an
-  // authored commercial proposal's line items INSIDE the glass layout (plus
-  // the commercial copy pack + inclusions) instead of the bare "formal
-  // proposal is ready" card, and auto-priced commercial estimates swap their
-  // residential inclusions/CTA-micro for the commercial stack. Carried to the
-  // client via cta.commercialGlass on /data (fail-closed: absent → today's
-  // rendering). Off in prod until verified on a live proposal.
-  // Kill switch: unset GATE_ESTIMATE_COMMERCIAL_GLASS.
-  estimateCommercialGlass: isProd ? process.env.GATE_ESTIMATE_COMMERCIAL_GLASS === 'true' : true,
 
   // Commercial scoped one-time auto-pricing — one-time services whose price is
   // already unit-scoped (slab sqft, linear ft, drill points, rooms, entry
@@ -3711,25 +3682,6 @@ const gates = {
   // capacity behavior. For logGateStatus only (schedulingPlanMinutesOnly()).
   schedulingPlanMinutesOnly: String(process.env.GATE_SCHEDULING_CAPACITY || '').trim().toLowerCase() === 'plan',
 
-
-  // "Traced spray map or nothing" across the whole pest line (owner
-  // 2026-08-31, generalizing the #3631 callback rule): with the gate on, a
-  // pest report with no technician trace renders NO generated schematic —
-  // web rings diagram, PDF drawn map, and /map.svg all suppress; the
-  // '-ton1' PDF key suffix re-renders cached pest documents once.
-  // Consumers re-read the env at call time via
-  // pestTraceOrNothingGateOn() (pest-report-v2.js → gateEnvValue), so a
-  // flip needs no redeploy. Kill switch: unset GATE_PEST_TRACE_OR_NOTHING.
-  pestTraceOrNothing: gateEnvValue('GATE_PEST_TRACE_OR_NOTHING'),
-
-  // Pest Report V2 "expectations" blocks (owner-approved 2026-09-27): rain +
-  // treatment, spiders (#1 callback), and a short "what to expect" list keyed
-  // to product class. OFF everywhere until Adam flips it (exact 'true' —
-  // read directly, not through gateEnvValue's looser '1'/'on' parse, by
-  // pestReportExpectationsGateOn() in pest-report-expectations.js). Kill
-  // switch: unset GATE_PEST_REPORT_EXPECTATIONS. This entry is the
-  // status/log listing only.
-  pestReportExpectations: process.env.GATE_PEST_REPORT_EXPECTATIONS === 'true',
 
   // Re-service (callback) report copy (2026-08-30): the customer report for
   // a callback visit keys off `service_records.is_callback` instead of the
@@ -4540,20 +4492,14 @@ const gates = {
   // GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE at call time via manualAcceptConsumerNoticeReconcileLive().
   manualAcceptConsumerNoticeReconcile: gateEnvValue('GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE'),
 
-
-  // Lawn report monthly program line (lawn report rebuild P9): snapshot.seasonalNote
-  // becomes the month's lawn program v13 sentence (v13 visits only). Ships DARK. This
-  // entry is for logGateStatus only: lawn-report-v2.js reads GATE_LAWN_EXPECTATIONS
-  // at call time via lawnExpectationsLive().
-  lawnExpectations: gateEnvValue('GATE_LAWN_EXPECTATIONS'),
   // GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES (owner 2026-10-06): a lawn report whose
   // coverage zones were only the schematic defaults at completion (verdict frozen
   // then, structured_notes.lawnCoverageVerdict) shows no Lawn Coverage section.
   // Ships DARK. This entry is for logGateStatus only: report-data.js and the lawn
   // write gate read it at call time via lawnCoverageHideDefaultZonesLive().
   lawnCoverageHideDefaultZones: gateEnvValue('GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES'),
-  // GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06): under the v13 month sentence
-  // (GATE_LAWN_EXPECTATIONS), the month's "Why now" line. Ships DARK. This entry is for logGateStatus only:
+  // GATE_LAWN_PROGRAM_DETAIL (owner 2026-10-06): under the v13 month sentence,
+  // the month's "Why now" line. Ships DARK. This entry is for logGateStatus only:
   // lawn-report-v2.js reads it at call time via lawnProgramDetailLive().
   lawnProgramDetail: process.env.GATE_LAWN_PROGRAM_DETAIL === 'true',
 
@@ -4586,11 +4532,6 @@ const gates = {
   // entry is for logGateStatus only: the route reads
   // GATE_LAWN_DIAGNOSTIC_EVIDENCE at call time via lawnDiagnosticEvidenceLive().
   lawnDiagnosticEvidence: gateEnvValue('GATE_LAWN_DIAGNOSTIC_EVIDENCE'),
-  // Lawn report "Since your last visit" block: the customer render of the
-  // treatment memory and the progress engine, as reportV2.lead.sinceLast.
-  // Ships DARK. This entry is for logGateStatus only: report-data.js reads
-  // GATE_LAWN_SINCE_LAST at call time via lawnSinceLastLive().
-  lawnSinceLast: gateEnvValue('GATE_LAWN_SINCE_LAST'),
   // Lawn visit photo shot list (lawn report rebuild P18): eight named shots, cap
   // 8, soft 4-photo minimum, zone-weighted legacy merge, front-first hero. Ships
   // DARK. This entry is for logGateStatus only: the lawn assessment route and
@@ -6214,15 +6155,6 @@ function manualAcceptConsumerNoticeReconcileLive() {
   return gateEnvValue('GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE');
 }
 
-// GATE_LAWN_EXPECTATIONS read at CALL time (same 1/true/on convention as
-// gateEnvValue). The one canonical reader for the lawn monthly program line:
-// buildLawnReportV2 swaps snapshot.seasonalNote for the lawn program v13 month
-// sentence (v13 visits only) while it is live. Off = the payload is
-// byte-identical to before.
-function lawnExpectationsLive() {
-  return gateEnvValue('GATE_LAWN_EXPECTATIONS');
-}
-
 // GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES read at CALL time (same 1/true/on
 // convention as the other lawn report gates). Live: the lawn write gate freezes
 // the coverage verdict at completion, and a render hides the coverage section
@@ -6233,8 +6165,8 @@ function lawnCoverageHideDefaultZonesLive() {
   return gateEnvValue('GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES');
 }
 
-// GATE_LAWN_PROGRAM_DETAIL read at CALL time. Live (with GATE_LAWN_EXPECTATIONS,
-// which supplies the month sentence it sits under): snapshot.seasonalDetail
+// GATE_LAWN_PROGRAM_DETAIL read at CALL time. Live (beside
+// the month sentence it sits under): snapshot.seasonalDetail
 // carries the month's whyNow line (lawn-program-line.js PROGRAM_DETAIL_V13).
 // Off = byte-identical payload.
 function lawnProgramDetailLive() {
@@ -6276,13 +6208,6 @@ function lawnRainfastWatchLive() {
 // GATE_LAWN_DIAGNOSTIC_EVIDENCE read at CALL time (same 1/true/on convention).
 function lawnDiagnosticEvidenceLive() {
   return gateEnvValue('GATE_LAWN_DIAGNOSTIC_EVIDENCE');
-}
-
-// GATE_LAWN_SINCE_LAST read at CALL time (same 1/true/on convention). The
-// block needs the memory it reads, so this is false unless both gates are
-// live.
-function lawnSinceLastLive() {
-  return gateEnvValue('GATE_LAWN_SINCE_LAST') && lawnVisitMemoryLive();
 }
 
 // GATE_LAWN_WATERING_SMS read at CALL time — strict `=== 'true'`, dark in every
@@ -7108,15 +7033,6 @@ function zoneRouteDaysLive() {
   return process.env.GATE_ZONE_ROUTE_DAYS === 'true';
 }
 
-// GATE_PORTAL_YARD_CALENDAR read at CALL time — ships DARK, off unless exactly
-// 'true' (owner-approved 2026-10-01). The one reader for GET /api/feed/yard
-// (routes/feed.js); the portal client learns the gate from that endpoint's
-// {available} answer, like the property-score card. Off = the endpoint answers
-// {available:false} and the Learn tab's Local Conditions card is untouched.
-function portalYardCalendarLive() {
-  return process.env.GATE_PORTAL_YARD_CALENDAR === 'true';
-}
-
 // GATE_PERMIT_DETAIL_SYNC read at CALL time — ships DARK, off unless exactly
 // 'true'. The one reader for the Manatee permit detail collector
 // (services/property-lookup/manatee-permit-detail.js): off, the weekly cron
@@ -7769,14 +7685,12 @@ module.exports.lawnWateringRuleLive = lawnWateringRuleLive;
 module.exports.lawnWateringForecastLive = lawnWateringForecastLive;
 module.exports.lawnWateringTextForecastLive = lawnWateringTextForecastLive;
 module.exports.lawnWateringTextHoursLive = lawnWateringTextHoursLive;
-module.exports.lawnExpectationsLive = lawnExpectationsLive;
 module.exports.lawnCoverageHideDefaultZonesLive = lawnCoverageHideDefaultZonesLive;
 module.exports.lawnProgramDetailLive = lawnProgramDetailLive;
 module.exports.lawnVisitMemoryLive = lawnVisitMemoryLive;
 // Own line (P19b) so concurrent gate PRs appending to the shared list never conflict.
 module.exports.lawnPairedRecheckLive = lawnPairedRecheckLive;
 module.exports.lawnDiagnosticEvidenceLive = lawnDiagnosticEvidenceLive;
-module.exports.lawnSinceLastLive = lawnSinceLastLive;
 module.exports.lawnWateringSmsLive = lawnWateringSmsLive;
 module.exports.lawnWateringEveryVisitLive = lawnWateringEveryVisitLive;
 module.exports.dunningCustomerSchedulePrereqsLive = dunningCustomerSchedulePrereqsLive;
@@ -7836,9 +7750,6 @@ module.exports.reportBlogPostLive = reportBlogPostLive;
 module.exports.reportAskAiLive = reportAskAiLive;
 module.exports.blogSearchSuggestLive = blogSearchSuggestLive;
 module.exports.kbSpeciesQaLive = kbSpeciesQaLive;
-// Exported on its own line (not in the shared list above) so concurrent gate
-// PRs appending to that one-line list never conflict with this one.
-module.exports.portalYardCalendarLive = portalYardCalendarLive;
 // GATE_PORTAL_CHAT_FACTS reader, on its own line so gate PRs never conflict.
 module.exports.portalChatFactsLive = portalChatFactsLive;
 // GATE_PORTAL_CHAT_RESERVICE reader, on its own line so gate PRs never conflict.

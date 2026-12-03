@@ -46,7 +46,7 @@ export default function DispatchBoardLayout({ left, center, right }) {
   }
 
   return (
-    <div className="flex flex-col xl:flex-row h-[calc(100vh-64px)] bg-surface-page overflow-hidden">
+    <div className="flex flex-col xl:flex-row flex-1 min-h-[360px] h-full bg-surface-page overflow-hidden">
       {/* Compact pane switcher. Hidden on xl+ where all three panes
           fit side-by-side. */}
       <div

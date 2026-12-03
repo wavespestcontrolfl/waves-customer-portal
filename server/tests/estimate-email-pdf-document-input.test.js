@@ -15,7 +15,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../config/feature-gates', () => ({
   ...jest.requireActual('../config/feature-gates'),
-  isEnabled: jest.fn((gate) => gate === 'estimateCommercialGlass' || gate === 'estimateDocPdf'),
+  isEnabled: jest.fn((gate) => gate === 'estimateDocPdf'),
   gateEnvValue: jest.fn(() => false),
   gates: {},
 }));

@@ -20,6 +20,56 @@ const {
   classifyCatalogRow,
 } = require(path.join(__dirname, '..', '..', 'server', 'config', 'completion-lane-registry.js'));
 
+async function checkGhostVisits(client, defects) {
+  // Inactive/archived services with FUTURE scheduled visits are live
+  // routing lanes no matter what the catalog flags say — the completion
+  // resolver matches by service_id/name without an is_active filter.
+  // Codex r2 P3s: mirror the resolver's service_id precedence (a visit
+  // whose service_id points elsewhere must not name-match an archived
+  // duplicate) and treat 'skipped' as terminal like completed/cancelled.
+  const { rows: ghostVisits } = await client.query(`
+    SELECT s.service_key, s.is_active, s.is_archived, count(ss.id) AS upcoming
+    FROM services s
+    JOIN scheduled_services ss ON (
+      ss.service_id = s.id
+      OR (ss.service_id IS NULL AND (
+        lower(s.name) = lower(ss.service_type)
+        OR lower(s.name) = lower(trim(regexp_replace(ss.service_type, '\\s+service$', '', 'i')))
+      ))
+    )
+    WHERE (s.is_active = false OR s.is_archived = true)
+      AND ss.status NOT IN ('completed', 'cancelled', 'skipped')
+      -- Uncommitted temporary slot holds are not committed customer visits.
+      AND NOT (ss.customer_id IS NULL AND ss.reservation_expires_at IS NOT NULL)
+      AND ss.scheduled_date >= (now() AT TIME ZONE 'America/New_York')::date
+    GROUP BY 1, 2, 3
+    ORDER BY upcoming DESC
+  `);
+  if (!ghostVisits.length) return;
+  console.log('\nINACTIVE/ARCHIVED services with upcoming scheduled visits (live lanes despite catalog flags):');
+  for (const g of ghostVisits) {
+    console.log(`  ${g.service_key} (${g.is_archived ? 'archived' : 'inactive'}): ${g.upcoming} upcoming`);
+    // A live lane is a live lane — classify it like any active service
+    // and surface its flags as real defects (Codex P2: printing without
+    // failing lets a profile-less inactive key ride the generic
+    // fall-through while the audit reports clean).
+    const { rows: [ghostRow] } = await client.query(`
+      SELECT s.service_key, s.billing_type,
+             p.completion_mode, p.project_type, p.delivery_mode,
+             p.active AS profile_active
+      FROM services s
+      LEFT JOIN service_completion_profiles p ON p.service_key = s.service_key
+      WHERE s.service_key = $1
+    `, [g.service_key]);
+    const { lane, flags } = classifyCatalogRow(ghostRow);
+    defects.push({
+      key: g.service_key,
+      lane,
+      flags: [`inactive_service_with_upcoming_visits:${g.upcoming}`, ...flags],
+    });
+  }
+}
+
 async function main() {
   const url = process.env.DATABASE_PUBLIC_URL;
   if (!url) {
@@ -85,52 +135,7 @@ async function main() {
       console.log(`\nRegistry entries absent from the catalog entirely — stale, remove or investigate:\n  ${stale.join('\n  ')}`);
     }
 
-    // Inactive/archived services with FUTURE scheduled visits are live
-    // routing lanes no matter what the catalog flags say — the completion
-    // resolver matches by service_id/name without an is_active filter.
-    // Codex r2 P3s: mirror the resolver's service_id precedence (a visit
-    // whose service_id points elsewhere must not name-match an archived
-    // duplicate) and treat 'skipped' as terminal like completed/cancelled.
-    const { rows: ghostVisits } = await client.query(`
-      SELECT s.service_key, s.is_active, s.is_archived, count(ss.id) AS upcoming
-      FROM services s
-      JOIN scheduled_services ss ON (
-        ss.service_id = s.id
-        OR (ss.service_id IS NULL AND (
-          lower(s.name) = lower(ss.service_type)
-          OR lower(s.name) = lower(trim(regexp_replace(ss.service_type, '\\s+service$', '', 'i')))
-        ))
-      )
-      WHERE (s.is_active = false OR s.is_archived = true)
-        AND ss.status NOT IN ('completed', 'cancelled', 'skipped')
-        AND ss.scheduled_date >= (now() AT TIME ZONE 'America/New_York')::date
-      GROUP BY 1, 2, 3
-      ORDER BY upcoming DESC
-    `);
-    if (ghostVisits.length) {
-      console.log('\nINACTIVE/ARCHIVED services with upcoming scheduled visits (live lanes despite catalog flags):');
-      for (const g of ghostVisits) {
-        console.log(`  ${g.service_key} (${g.is_archived ? 'archived' : 'inactive'}): ${g.upcoming} upcoming`);
-        // A live lane is a live lane — classify it like any active service
-        // and surface its flags as real defects (Codex P2: printing without
-        // failing lets a profile-less inactive key ride the generic
-        // fall-through while the audit reports clean).
-        const { rows: [ghostRow] } = await client.query(`
-          SELECT s.service_key, s.billing_type,
-                 p.completion_mode, p.project_type, p.delivery_mode,
-                 p.active AS profile_active
-          FROM services s
-          LEFT JOIN service_completion_profiles p ON p.service_key = s.service_key
-          WHERE s.service_key = $1
-        `, [g.service_key]);
-        const { lane, flags } = classifyCatalogRow(ghostRow);
-        defects.push({
-          key: g.service_key,
-          lane,
-          flags: [`inactive_service_with_upcoming_visits:${g.upcoming}`, ...flags],
-        });
-      }
-    }
+    await checkGhostVisits(client, defects);
 
     if (defects.length) {
       console.log(`\nDEFECTS (${defects.length}):`);

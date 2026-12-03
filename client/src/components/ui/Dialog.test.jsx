@@ -131,6 +131,21 @@ describe('Dialog layering', () => {
     );
     expect(screen.getByRole('dialog', { name: 'Raised layer' }).style.zIndex).toBe('1120');
   });
+
+  it('keeps direct-child <form> wrappers inside the flex column scroll chain', () => {
+    render(
+      <Dialog open onClose={() => {}} aria-label="Form scroll">
+        <form>
+          <div>Fields</div>
+        </form>
+      </Dialog>,
+    );
+    const panel = screen.getByRole('dialog', { name: 'Form scroll' }).querySelector('[data-modal-panel="true"]');
+    expect(panel.className).toContain('[&>form]:flex');
+    expect(panel.className).toContain('[&>form]:flex-col');
+    expect(panel.className).toContain('[&>form]:min-h-0');
+    expect(panel.className).toContain('[&>form]:max-h-full');
+  });
 });
 
 describe('Dialog click boundary', () => {

@@ -529,15 +529,16 @@ describe('visit access shadow: rules that need no database', () => {
     await sweep();
     const card = (await flagsService.accessFlagsFor(database, { id: home, customer_id: customerId }))[0];
     expect(card).toMatchObject({ questionId: 'dog_on_property', status: 'open' });
-    // 80 other visits use up the first-attempt budget before this one (its id sorts last) when the evidence changes
+    // 81 other visits (MAX_ASKED_VISITS + WORKERS - 1) guarantee the 80-visit
+    // budget is consumed before any worker can shift lastId under WORKERS = 2.
     const lastId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
     await database('scheduled_services').where({ id: home }).update({ id: lastId });
     await database('visit_access_states').where({ scheduled_service_id: home }).update({ scheduled_service_id: lastId });
     await database('decision_reviews').where({ subject_id: home }).update({ subject_id: lastId });
-    for (let i = 0; i < 80; i += 1) await visit();
+    for (let i = 0; i < 81; i += 1) await visit();
     await text('We have a new puppy', '2026-10-05T13:00:00Z');
     const result = await sweep();
-    expect(result).toMatchObject({ askedVisits: 80, deferred: 1 });
+    expect(result).toMatchObject({ askedVisits: 80, deferred: 2 });
     // the changed state is the newest, with no answers: no card, and the old card's id is refused
     const newest = (await database('visit_access_states').where({ scheduled_service_id: lastId }).orderBy('created_at', 'desc'))[0];
     expect(newest.id).not.toBe(card.evidenceId);

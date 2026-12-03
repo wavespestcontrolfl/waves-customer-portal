@@ -377,17 +377,16 @@ entirely whenever null/empty, never serialized as `null`):
   re-entry timing.
 
 Pest Report V2 "expectations" blocks (owner-approved 2026-09-27/28,
-`GATE_PEST_REPORT_EXPECTATIONS` — dark, off unless exactly `'true'`, read at
-call time, no redeploy to flip): on the pest-line service-report payload
+always on): on the pest-line service-report payload
 (`/api/reports/:token/data` and the PDF, which share `buildReportV1Data` /
-`reports-public.js`'s pest V2 composition), gate on adds an optional
+`reports-public.js`'s pest V2 composition), adds an optional
 `data.pestReportV2.expectations` object with up to two keys —
 `spiders`, `whatToExpect` — each present only when that block has something
-to say; gate off, or nothing to say, omits the whole `expectations` key —
+to say; when nothing applies, the whole `expectations` key is omitted —
 unlike the always-present-but-nullable `defense` / `aiSummary` / `forecast`
 siblings on `pestReportV2`, no `expectations: null` and no null child key
 is ever serialized (codex P0 #5137 round 6); server/services/service-report/
-pest-report-expectations.js is the pure builder. `pest-report-v2.js` now
+pest-report-expectations.js is the pure builder. `pest-report-v2.js`
 builds `expectations` BEFORE its own emptiness predicate and counts a
 non-null result among the fields that keep the section alive (codex P2
 2026-09-29 round 3): a sparse callback report — `suppressDefense`, with no
@@ -397,8 +396,7 @@ computed, silently discarding a recorded eave-sweeping / product
 expectation exactly where it would have been the section's ONLY content.
 Such a visit's public payload now carries a minimal `pestReportV2` object
 (status/statusSummary plus `expectations`, every other field null/empty) in
-that case; gate off is unaffected (`expectations` stays `null`, so the
-emptiness predicate is byte-identical to before this fix).
+that case.
 The `whatToExpect`
 pyrethroid barrier sentence is a TREATMENT claim (owner ruling 2026-09-28,
 revised codex P1 2026-09-29 rounds 2–3) and requires confirmed
@@ -4132,7 +4130,7 @@ portal property tab. The watering text, PDF, hero task and Ask Waves read `lines
 only. No new route, query parameter or customer message.
 Lawn reports carry `reportV2.lead` (the former `GATE_LAWN_REPORT_LEAD`, live
 since early October 2026 and removed; no gate reads or turns it off now) `{ headline, why, applied, yourPart, next }` (plus the
-optional `sinceLast` described under `GATE_LAWN_SINCE_LAST` below),
+optional `sinceLast` described below),
 LAWN reports only (never tree & shrub): `headline` is `snapshot.statusHeadline`
 (null falls back to the status label), `why` the root cause or score
 explanation, `applied` the treatment summary (never filtered), `yourPart` at most two
@@ -4266,8 +4264,7 @@ Mowing Height table (`HEIGHT_BAND_BY_GRASS`, `turf-height.js`) for the lawn's gr
 own reading, else the turf profile); null for a grass the table does not list. The live web page
 orders and trims the lawn report from the key (a lead is also needed) in the story order (`LAYOUT_ORDER`); the PDF document, static
 and SMS renders ignore it, so the lawn PDF signature carries no part for this gate.
-`GATE_LAWN_EXPECTATIONS` (dark; gate off leaves the lawn payload unchanged, key
-for key) changes the content of the existing `reportV2.snapshot.seasonalNote`
+Lawn monthly program line (always on) changes the content of the existing `reportV2.snapshot.seasonalNote`
 (lawn only, never tree & shrub; no new route, token, privacy or rate-limit
 surface): instead of the peak / shoulder / dormant note it is one calendar-based,
 tier-neutral sentence for the visit's month that says what the lawn program
@@ -4314,7 +4311,7 @@ renders a program line once as a small "This time of year" card above the
 trends, and only when `seasonalNoteSource` is `"program"`. The PDF does not
 print `seasonalNote`, so its content and cache signature are unchanged.
 `GATE_LAWN_PROGRAM_DETAIL` (dark, owner 2026-10-06; strict `'true'` only, and
-effective only while `GATE_LAWN_EXPECTATIONS` supplies the program sentence above;
+effective only when the program sentence above is present;
 only the lead layout mounts it; gate
 off leaves the lawn payload unchanged, key for key) adds one key to the lawn
 report payload: `reportV2.snapshot.seasonalDetail` = `{ whyNow }`, present only beside `seasonalNoteSource: "program"` (lawn only;
@@ -4528,10 +4525,8 @@ printable selection, so other visits keep their key. The web report and the PDF
 never in print or the browser's print of the live page. The server probe
 (`collectRenderedImageUrls`) checks the thumbnails beside the set.
 
-`GATE_LAWN_SINCE_LAST` (dark; effective only while `GATE_LAWN_VISIT_MEMORY` is
-also live; off leaves the lawn payload and render
-unchanged, key for key) adds an optional `reportV2.lead.sinceLast`
-`{ priorDate: 'YYYY-MM-DD', lines: string[] }` on LIVE views only
+`reportV2.lead.sinceLast` (always on while `GATE_LAWN_VISIT_MEMORY` is
+live) adds `{ priorDate: 'YYYY-MM-DD', lines: string[] }` on LIVE views only
 (`mode: 'live'`), and the web report prints it in the lead as "Since your last
 visit, <Mon D>" above "What we applied today". PDF and static builds mount the
 same lead card but never carry the key, so PDF content and its cache signature
@@ -4648,7 +4643,7 @@ change; no new route.
 
 Lawn lighting-aware color (owner 2026-10-04) is ONE rule, "no color
 claim between visits shot in different or unknown light", with six independent
-effects. Only effect 3 needs `GATE_LAWN_SINCE_LAST`. Every effect runs only while
+effects. Effect 3 runs on live views while `GATE_LAWN_VISIT_MEMORY` is on. Every effect runs only while
 `GATE_LAWN_VISIT_ASSESSMENT` is on: the light read
 comes only from the one-call visit assessment (`/assess` stays on the legacy
 per-photo path without it), so without that gate no run would ever store a light,
@@ -4685,7 +4680,7 @@ Every code path that reads the visit assessment gate for this rule
    recheck verdict already frozen on a visit memory is first-writer-wins and is
    never rewritten. No payload effect.
 3. `server/services/service-report/report-data.js` (the progress engine call):
-   requires `GATE_LAWN_SINCE_LAST` to matter. It only REMOVES sentences from
+   runs on live views while `GATE_LAWN_VISIT_MEMORY` is live. It only REMOVES sentences from
    `reportV2.lead.sinceLast.lines` (live views only, `mode: 'live'`; PDF and static
    builds never carry that block, so PDF content and its cache signature are
    unchanged and no signature stamp rides this gate). THE RULE: the gate may only
@@ -4722,7 +4717,7 @@ Every code path that reads the visit assessment gate for this rule
    pass no `lawnLighting` opt-in, read nothing and treat both lights as unknown;
    an unreadable run is unknown light (fewer sentences, never a claim).
 4. `server/services/service-report/report-copy-context.js` (the report WRITER's
-   grounding, independent of `GATE_LAWN_SINCE_LAST`): while the lawn writer is
+   grounding): while the lawn writer is
    generating a report's text, the "LAWN ASSESSMENT" score line's color health
    change against the prior visit ("+N vs <date>") is given to the model only when
    both visits' stored light is compatible AND the move is 8 points or more;

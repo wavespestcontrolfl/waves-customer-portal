@@ -22,6 +22,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'preSlabLargeRulesReplay',
   'trenchingTermiticidePricingKnobs',
   'boraCarePricingKnobs',
+  'foamPricingKnobs',
+  'foamRecurringPricingKnobs',
   'areaAddOnPricingKnobs',
   // Flea interior size basis a stored estimate replays under (estimate-flea-size-replay): a posted copy would pick the retired
   // ground-floor price.

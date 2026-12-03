@@ -99,6 +99,107 @@ postgres('Intelligence Bar operational flows on PostgreSQL', () => {
     expect(continuation.calls[0].transcript).toBe('x');
   });
 
+  test('search_messages and get_call_log match English stems, non-adjacent words, clean snippets, and stopword substring fallback on PostgreSQL', async () => {
+    const smsReschedule = randomUUID();
+    const smsGate = randomUUID();
+    const smsStopword = randomUUID();
+    const callStem = randomUUID();
+    const callStopword = randomUUID();
+    const now = new Date();
+
+    await mockDb('sms_log').insert([
+      {
+        id: smsReschedule, customer_id: ids.customer, direction: 'inbound', message_type: 'manual',
+        from_phone: '+15555550101', to_phone: '+15555550102',
+        message_body: 'We rescheduled the backyard perimeter spray to Thursday morning.',
+        created_at: now,
+      },
+      {
+        id: smsGate, customer_id: ids.customer, direction: 'inbound', message_type: 'manual',
+        from_phone: '+15555550101', to_phone: '+15555550102',
+        message_body: 'Updated the side gate entry code after the contractor left.',
+        created_at: now,
+      },
+      {
+        id: smsStopword, customer_id: ids.customer, direction: 'inbound', message_type: 'manual',
+        from_phone: '+15555550101', to_phone: '+15555550102',
+        message_body: 'Checking on the and is literal marker.',
+        created_at: now,
+      },
+    ]);
+
+    await mockDb('call_log').insert([
+      {
+        id: callStem, customer_id: ids.customer, direction: 'inbound',
+        from_phone: '+15555550101', to_phone: '+15555550102',
+        transcription: 'Caller asked about rescheduling the termite bait inspection because roofers are arriving Friday.',
+        created_at: now,
+      },
+      {
+        id: callStopword, customer_id: ids.customer, direction: 'inbound',
+        from_phone: '+15555550101', to_phone: '+15555550102',
+        transcription: 'Literal marker the and is for fallback test.',
+        created_at: now,
+      },
+    ]);
+
+    // Stemming + non-adjacent multi-word FTS on sms_log
+    const smsStemRes = await executeCommsTool('search_messages', { customer_id: ids.customer, search: 'rescheduling', days_back: 7 });
+    expect(smsStemRes.error).toBeUndefined();
+    expect(smsStemRes.search_mode).toBe('full_text');
+    expect(smsStemRes.messages.map(m => m.id)).toEqual([smsReschedule]);
+    expect(smsStemRes.messages[0].match_snippet).toContain('rescheduled');
+    expect(smsStemRes.messages[0].match_snippet).not.toContain('<b>');
+
+    const smsMultiRes = await executeCommsTool('search_messages', { customer_id: ids.customer, search: 'gate code', days_back: 7 });
+    expect(smsMultiRes.search_mode).toBe('full_text');
+    expect(smsMultiRes.messages.map(m => m.id)).toEqual([smsGate]);
+
+    // Stopword-only query triggers substring fallback cleanly
+    const smsFallback = await executeCommsTool('search_messages', { customer_id: ids.customer, search: 'the and is', days_back: 7 });
+    expect(smsFallback.search_mode).toBe('substring');
+    expect(smsFallback.messages.map(m => m.id)).toEqual([smsStopword]);
+
+    // Stemming + non-adjacent FTS on call_log + clean ts_headline excerpt
+    const callRes = await executeCommsTool('get_call_log', { customer_id: ids.customer, search: 'reschedule termite', days_back: 7 });
+    expect(callRes.error).toBeUndefined();
+    expect(callRes.search_mode).toBe('full_text');
+    expect(callRes.calls.map(c => c.id)).toEqual([callStem]);
+    expect(callRes.calls[0].match_excerpt).toContain('rescheduling');
+    expect(callRes.calls[0].match_excerpt).not.toContain('<b>');
+
+    // Pagination past the end of FTS stays in full_text mode (does not fall back)
+    const callPastEnd = await executeCommsTool('get_call_log', { customer_id: ids.customer, search: 'reschedule termite', days_back: 7, offset: 5 });
+    expect(callPastEnd.search_mode).toBe('full_text');
+    expect(callPastEnd.calls).toEqual([]);
+
+    // Stopword-only call search falls back to substring
+    const callFallback = await executeCommsTool('get_call_log', { customer_id: ids.customer, search: 'the and is', days_back: 7 });
+    expect(callFallback.search_mode).toBe('substring');
+    expect(callFallback.calls.map(c => c.id)).toEqual([callStopword]);
+
+    // Hidden admin SMS with "lantern" must not suppress substring fallback for a visible customer SMS with "lanternfly".
+    const adminSms = randomUUID();
+    const customerLanternfly = randomUUID();
+    await mockDb('sms_log').insert([
+      {
+        id: adminSms, customer_id: ids.customer, direction: 'outbound', message_type: 'manual',
+        from_phone: '+19415993489', to_phone: '+15555550102',
+        message_body: 'Internal test about lantern',
+        created_at: now,
+      },
+      {
+        id: customerLanternfly, customer_id: ids.customer, direction: 'inbound', message_type: 'manual',
+        from_phone: '+15555550101', to_phone: '+15555550102',
+        message_body: 'Check the lanternfly trap near the patio.',
+        created_at: now,
+      },
+    ]);
+    const lanternSearch = await executeCommsTool('search_messages', { customer_id: ids.customer, search: 'lantern', days_back: 7 });
+    expect(lanternSearch.search_mode).toBe('substring');
+    expect(lanternSearch.messages.map(m => m.id)).toEqual([customerLanternfly]);
+  });
+
   test('auto-dispatch rejects a destination changed after scoring', async () => {
     const { revalidatePlacement } = require('../services/auto-dispatch/apply');
     const scored = await mockDb('scheduled_services').where({ id: ids.template }).first();

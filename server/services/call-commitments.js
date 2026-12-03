@@ -2761,6 +2761,24 @@ async function resolveCallBack({ conn, call, after, until, phone }) {
   return inbound ? { kind: "inbound_call", record_type: "call_log", record_id: inbound.id, matched_at: inbound.created_at, strength: "association", basis: `completed_inbound_call_from_caller_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
 }
 
+function escapeLikePattern(value) {
+  return String(value || "").replace(/[\\%_]/g, "\\$&");
+}
+
+function escapeRegExp(value) {
+  return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Held Visits -> "Book it" creates a manual visit with `Call ID: <call.id>` in
+// internal_notes without stamping source_call_log_id. Verify a whole-token
+// boundary after the ID so a shorter ID never matches a longer prefix.
+function notesCarryCallId(row, callId) {
+  const id = String(callId || "").trim();
+  if (!id || !row) return false;
+  const re = new RegExp(`\\bCall ID:\\s*${escapeRegExp(id)}(?:$|[^A-Za-z0-9_-])`, "i");
+  return re.test(String(row.internal_notes || "")) || re.test(String(row.notes || ""));
+}
+
 async function resolveScheduleVisit(ctx) {
   const { conn, commitment, call, after, customerId, associated } = ctx;
   // Booked AFTER the call, like every other match: a reprocess can link
@@ -2772,6 +2790,31 @@ async function resolveScheduleVisit(ctx) {
     .orderBy("created_at", "asc")
     .first("id", "created_at", "scheduled_date", "status");
   if (direct) return { kind: "appointment_booked", record_type: "scheduled_service", record_id: direct.id, matched_at: direct.created_at, strength: "direct", basis: "visit_booked_from_this_call" };
+  // Staff clicking "Book it" on Held Visits writes `Booked from a phone call.
+  // Call ID: <call.id>.` in internal_notes instead of setting source_call_log_id.
+  // Match same-customer post-call visits carrying this exact call ID as direct
+  // proof for schedule_visit so the promise closes when booked rather than
+  // waiting behind a future appointment-slot floor.
+  if (commitment.kind === "schedule_visit" && customerId && call?.id) {
+    const notePattern = `%Call ID: ${escapeLikePattern(String(call.id).trim())}%`;
+    const noteCandidates = await conn("scheduled_services")
+      .where("customer_id", customerId)
+      .where("created_at", ">", after)
+      .whereNotIn("status", ["cancelled", "canceled"])
+      .where(function matchCallIdNotes() {
+        this.whereRaw("internal_notes ILIKE ? ESCAPE '\\'", [notePattern])
+          .orWhereRaw("notes ILIKE ? ESCAPE '\\'", [notePattern]);
+      })
+      .orderBy("created_at", "asc")
+      .limit(25)
+      .select("id", "created_at", "scheduled_date", "status", "internal_notes", "notes");
+    const manualDirect = Array.isArray(noteCandidates)
+      ? noteCandidates.find((row) => notesCarryCallId(row, call.id))
+      : null;
+    if (manualDirect) {
+      return { kind: "appointment_booked", record_type: "scheduled_service", record_id: manualDirect.id, matched_at: manualDirect.created_at, strength: "direct", basis: "visit_booked_from_this_call" };
+    }
+  }
   // An agent who MOVED an on-the-books visit kept a schedule_visit promise
   // without creating a row, so neither lookup above can witness it and the
   // watchdog reported the promise overdue (GH codex #4204 r6 P2). The
@@ -4428,6 +4471,7 @@ module.exports = {
   refreshableVerdictSql,
   withoutProactiveDraft,
   bookedVisit,
+  notesCarryCallId,
   PERSON_CONTACT_KIND,
   PERSON_CONTACT_BASIS,
   applyHumanUpdate,
