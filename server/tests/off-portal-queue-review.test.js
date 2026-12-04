@@ -208,7 +208,8 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     const res = await ownerBrief.loadOwnerExceptionBrief(mockDb, now);
     expect(res.pendingPromptFixes).toBe(2);
     expect(queries).toHaveLength(4);
-    // 1. Price query joins customers for billing_mode/active + matches Phase 3 prepaid/live-price/invoice guards
+    // 1. Price query deduplicates per visit (DISTINCT ON) + joins customers + matches Phase 3 guards
+    expect(queries[0].sql).toMatch(/SELECT DISTINCT ON \(p\.resource_id\)/);
     expect(queries[0].sql).toMatch(/JOIN customers c ON c\.id = ss\.customer_id/);
     expect(queries[0].sql).toMatch(/c\.billing_mode/);
     expect(queries[0].sql).not.toMatch(/ss\.billing_mode/);
@@ -219,8 +220,10 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     // 2. Triage query has no 14-day ceiling and requires blocking severity for commercial quotes
     expect(queries[1].sql).not.toMatch(/t\.created_at >=/);
     expect(queries[1].sql).toMatch(/COALESCE\(t\.severity, 'blocking'\) <> 'advisory'/);
-    // 3. Commitments query reuses canonical effectiveDueSql, staleAiRowSql, and due/snooze lookback
+    // 3. Commitments query reuses canonical effectiveDueSql, staleAiRowSql, quietCallSql, and due/snooze lookback
     expect(queries[2].sql).toMatch(/NOT \(cc\.human_state IS NULL AND cc\.source = 'ai'/);
+    expect(queries[2].sql).toMatch(/vendor_logged/);
+    expect(queries[2].sql).toMatch(/IS NOT TRUE/);
     expect(queries[2].sql).toMatch(/cc\.snoozed_until IS NULL OR cc\.snoozed_until <=/);
     expect(queries[2].sql).toMatch(/GREATEST\(cc\.created_at/);
   });

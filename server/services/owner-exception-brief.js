@@ -13,7 +13,7 @@
  * or descriptions (prevents gate/access codes from ever leaking into email).
  */
 const { RULE_PRICE_FIX, PENNY_ROUNDING_TOLERANCE_CENTS } = require('./data-hygiene/integrity-phase3');
-const { WAVES_KINDS, effectiveDueSql, staleAiRowSql } = require('./call-commitments');
+const { WAVES_KINDS, effectiveDueSql, staleAiRowSql, quietCallSql } = require('./call-commitments');
 const { etDateString } = require('../utils/datetime-et');
 
 const URGENT_TRIAGE_REASONS = [
@@ -116,9 +116,10 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
   const promiseLookback = new Date(nowDate.getTime() - PROMISE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
   const dueExpr = effectiveDueSql('cc', 'cl');
 
-  // 1. Live unbilled visit price fixes (matches Phase 3 visit + customer billing_mode eligibility)
+  // 1. Live unbilled visit price fixes (1 latest pending proposal per visit, matching Phase 3 eligibility)
   const priceRes = await conn.raw(`
-    SELECT p.id, p.current_value, p.proposed_value, ss.property_id
+    SELECT DISTINCT ON (p.resource_id)
+           p.id, p.resource_id, p.current_value, p.proposed_value, ss.property_id
     FROM data_hygiene_proposals p
     JOIN scheduled_services ss ON ss.id = p.resource_id
     JOIN customers c ON c.id = ss.customer_id
@@ -143,6 +144,7 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
           AND i.archived_at IS NULL
           AND COALESCE(i.status, '') NOT IN ('void', 'cancelled', 'canceled')
       )
+    ORDER BY p.resource_id, p.created_at DESC, p.id DESC
   `, [RULE_PRICE_FIX, todayEt]);
 
   // 2. Blocking commercial quotes (no age ceiling) or >24h overdue urgent triage calls
@@ -170,6 +172,7 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
       AND cc.party = 'waves'
       AND cc.kind = ANY(?::text[])
       AND NOT ${staleAiRowSql('cc')}
+      AND ${quietCallSql('cl')} IS NOT TRUE
       AND (${dueExpr}) IS NOT NULL
       AND (${dueExpr}) <= ?
       AND (cc.snoozed_until IS NULL OR cc.snoozed_until <= ?)
