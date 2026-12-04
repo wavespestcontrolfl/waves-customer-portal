@@ -669,11 +669,13 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   const snapshotWet = usingSnapshot && waterSnapshot.interpretation === 'wet_condition_watch' && effectiveWaterStatus !== 'rain_covered';
   const overwatering = !!lawnAssessment.overwateringSignal || snapshotWet;
 
+  const treatment = buildTreatment({ applications, actions });
   const categories = buildVisualDiagnosisCategories({
     scores,
     overwateringSignal: overwatering,
     waterStatus: effectiveWaterStatus,
     grassLabel,
+    treatment,
   });
 
   // ── Season-aware dormancy guard ────────────────────────────────────────────
@@ -735,7 +737,6 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   }
 
   const mowing = mapMowing(mowingHeight, grassLabel);
-  const treatment = buildTreatment({ applications, actions });
 
   // Aftercare is computed first (above) so the insight builder can reconcile
   // its damp-area advice with a label-required watering-in (codex P1 r32).
