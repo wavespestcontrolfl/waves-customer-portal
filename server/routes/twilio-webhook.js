@@ -1470,6 +1470,18 @@ router.post('/sms', async (req, res) => {
       metadata: JSON.stringify({ from: From, to: To, domain: numberConfig.domain }),
     });
 
+    // Owner 2026-12-03 ("track web sms leads"): cold unknown-sender inbound
+    // texts to hub website/GBP/paid/office lines create one deduplicated lead
+    // row (no customer shell, no outbound text). Awaited BEFORE Twilio's 200
+    // ack so graceful deploy/restart drains finish the insert (no LLM/network
+    // I/O here). Spokes & van wrap stay untouched.
+    await require('../services/sms-inbound-lead').captureHubInboundSmsLead({
+      customer, knownCallerRecord, knownCallerLookupFailed, staffSender,
+      smsReaction, courtesyOnly, isAiNumber, complianceCommand, bareYesReply,
+      fromPhone: From, toPhone: To, body: Body, mediaCount: inboundMedia.length,
+      messageSid: MessageSid, smsLogEntry, numberConfig,
+    });
+
     if (Body && !smsReaction && !staffSender) {
       void require('../services/estimate-conversion-agent').processInboundSms({
         customer,
@@ -1511,15 +1523,6 @@ router.post('/sms', async (req, res) => {
     // delivered here, so the quiet Activity row below is skipped. Ring failed or not eligible: false, the quiet row stays.
     let knownInboundNotified = await require('../services/sms-reply-alert-delivery').ringUnknownOfficeText({
       customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, message: Body, mediaCount: inboundMedia.length,
-    });
-    // Owner 2026-12-03 ("track web sms leads"): cold unknown-sender inbound
-    // texts to hub website/GBP/paid/office lines create one deduplicated lead
-    // row (no customer shell, no outbound text). Spokes & van wrap stay untouched.
-    await require('../services/sms-inbound-lead').captureHubInboundSmsLead({
-      customer, knownCallerRecord, knownCallerLookupFailed, staffSender,
-      smsReaction, courtesyOnly, isAiNumber, complianceCommand, bareYesReply,
-      fromPhone: From, toPhone: To, body: Body, mediaCount: inboundMedia.length,
-      messageSid: MessageSid, smsLogEntry, numberConfig,
     });
     if (customer && (Body || inboundMedia.length) && shouldNotifyKnownInbound && !smsReaction && !courtesyOnly) {
       try {

@@ -203,10 +203,10 @@ const LEAD_WRITERS = [
   },
   {
     file: 'services/sms-inbound-lead.js',
-    anchor: "const [lead] = await trx('leads').insert({",
+    anchor: "const [lead] = await trx('leads').insert(buildLeadInsertPayload({",
     context: 'captureHubInboundSmsLead — cold unknown-sender inbound SMS to a hub website/GBP/paid/office line (owner 2026-12-03)',
     identityResolver: 'findOpenSmsLeadByPhone',
-    note: 'per-phone advisory lock + full-number open-lead dedupe; never creates a customer row or sends outbound SMS',
+    note: 'per-phone advisory lock + country-prefix-preserving open-lead dedupe; never creates a customer row or sends outbound SMS',
   },
 ];
 

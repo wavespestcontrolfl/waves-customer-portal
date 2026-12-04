@@ -56,8 +56,13 @@ function makeFakeDb({
         whereIn: () => q,
         whereRaw: () => q,
         orderBy: () => q,
+        limit: () => q,
+        select: async () => {
+          if (table === 'leads') return existingLead ? (Array.isArray(existingLead) ? existingLead : [existingLead]) : [];
+          return [];
+        },
         first: async () => {
-          if (table === 'leads') return existingLead;
+          if (table === 'leads') return Array.isArray(existingLead) ? existingLead[0] : existingLead;
           if (table === 'lead_sources') return leadSourceRow;
           return null;
         },
@@ -265,7 +270,9 @@ describe('captureHubInboundSmsLead', () => {
   });
 
   test('reuses an existing open lead instead of creating a duplicate', async () => {
-    const { db, insertedLeads, insertedFunnelRows } = makeFakeDb({ existingLead: { id: 'open-lead-77' } });
+    const { db, insertedLeads, insertedFunnelRows } = makeFakeDb({
+      existingLead: { id: 'open-lead-77', phone: '+19415550199' },
+    });
     const res = await captureHubInboundSmsLead({
       fromPhone: '+19415550199',
       toPhone: '+19412542617',
@@ -277,6 +284,50 @@ describe('captureHubInboundSmsLead', () => {
     expect(res).toEqual({ created: false, reused: true, leadId: 'open-lead-77' });
     expect(insertedLeads).toHaveLength(0);
     expect(insertedFunnelRows).toHaveLength(0);
+  });
+
+  test('preserves country prefix so a 10-digit international number does not reuse a bare domestic lead', async () => {
+    const { db, insertedLeads } = makeFakeDb({
+      existingLead: [{ id: 'domestic-lead', phone: '4412345678' }],
+    });
+    const res = await captureHubInboundSmsLead({
+      fromPhone: '+4412345678',
+      toPhone: '+19412542617',
+      body: 'Calling from abroad about Florida property',
+      messageSid: 'SM-intl-001',
+      database: db,
+    });
+
+    expect(res.created).toBe(true);
+    expect(insertedLeads).toHaveLength(1);
+    expect(insertedLeads[0].phone).toBe('+4412345678');
+  });
+
+  test('does not log phone or message body PII when a lead insert fails', async () => {
+    const logger = require('../services/logger');
+    const failingDb = {
+      transaction: async () => {
+        const err = new Error('insert into "leads" ("phone", "transcript_summary") values (+19415550199, "Secret bug message")');
+        err.code = '23505';
+        throw err;
+      },
+    };
+    const res = await captureHubInboundSmsLead({
+      fromPhone: '+19415550199',
+      toPhone: '+19412542617',
+      body: 'Secret bug message',
+      messageSid: 'SM-fail-pii',
+      smsLogId: 991,
+      database: failingDb,
+    });
+
+    expect(res).toEqual({ created: false, skipped: 'error' });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const logged = String(logger.warn.mock.calls[0][0]);
+    expect(logged).toContain('code=23505');
+    expect(logged).toContain('smsLogId=991');
+    expect(logged).not.toContain('9415550199');
+    expect(logged).not.toContain('Secret bug message');
   });
 
   test('skips known secondary/service-contact callers, lookup failures, carrier commands, spokes, staff, reactions, and courtesy replies', async () => {
