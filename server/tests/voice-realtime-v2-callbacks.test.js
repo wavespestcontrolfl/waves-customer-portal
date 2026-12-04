@@ -90,8 +90,10 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(mockUpsertCommitments).toHaveBeenCalledWith(db, 'cl-42', [expect.objectContaining({ party: 'waves', kind: 'callback', channel: 'call' })], { generation: null, extractorVersion: 'realtime-v2' });
     expect(mockPrepareCallbackCards).toHaveBeenCalledWith(db, { callId: 'cl-42' });
     expect(res.card).toMatchObject({ status: 'pending', priority: 'booked_needs_confirm', rank: 2, lead_id: 'lead-42', outbound_ai_call: false });
-    expect(mockDefaultNotify).toHaveBeenCalledWith('lead', expect.any(String), expect.any(String), expect.objectContaining({
+    expect(mockDefaultNotify).toHaveBeenCalledWith('new_lead', expect.any(String), expect.any(String), expect.objectContaining({
+      bell: true,
       link: '/admin/leads?leadId=lead-42',
+      metadata: expect.objectContaining({ triggerKey: 'relay_unbooked_call' }),
     }));
     expect(updates.length).toBeGreaterThanOrEqual(1);
   });
@@ -136,8 +138,9 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(await sweepOverdueVoiceV2Callbacks({ db: reopenDb, notificationService: { notifyAdmin: notifyReopen }, now: new Date('2026-06-24T12:35:00Z') }))
       .toEqual({ skipped: false, checked: 1, overdue: 1, alerted: 1 });
     expect(notifyReopen).toHaveBeenCalledWith('alert', expect.stringContaining('35 biz min'), 'Reopened callback', expect.objectContaining({
+      bell: true,
       dedupeKey: expect.stringMatching(/^voice_v2_callback_overdue:CA-reopen:v\d+$/),
-      metadata: expect.objectContaining({ commitment_id: 'c-reopen' }),
+      metadata: expect.objectContaining({ commitment_id: 'c-reopen', triggerKey: 'call_commitment_overdue' }),
     }));
 
     // Staff-edited future due_at suppresses overdue bell past 30 biz min, and alerts once due_at passes
@@ -173,7 +176,9 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(buildBridgeCallbackMeta({ isProduction: true, ready: true, callbackSuppressed: false, spamClassified: false, pendingBooked: false, closeState: 'callback_owed', fromPhone: 'anonymous', callbackPhone: '+19415550199' })).toMatchObject({ callback_phone: '+19415550199', callback_eligible: true });
     expect(buildBridgeCallbackMeta({ isProduction: true, ready: true, callbackSuppressed: false, spamClassified: false, pendingBooked: false, closeState: 'callback_owed', fromPhone: '+19415550100', callbackPhone: '+19415550199' })).toMatchObject({ callback_phone: '+19415550199', callback_eligible: true });
 
-    const { callbackTargetPhone } = jest.requireActual('../services/callback-cards');
+    const { callbackTargetPhone, isRealtimeV2Call } = jest.requireActual('../services/callback-cards');
+    expect(isRealtimeV2Call({ gpt_live: { engine: 'realtime_v2' } })).toBe(true);
+    expect(isRealtimeV2Call({})).toBe(false);
     expect(callbackTargetPhone({ direction: 'inbound', from_phone: 'anonymous', metadata: { gpt_live: { callback_phone: '+19415550199' } } })).toBe('+19415550199');
     expect(callbackTargetPhone({ direction: 'inbound', from_phone: '+19415550100', to_phone: '+19415550000' })).toBe('+19415550100');
     expect(callbackTargetPhone({ direction: 'outbound', from_phone: '+19415550000', to_phone: '+19415550100' })).toBe('+19415550100');

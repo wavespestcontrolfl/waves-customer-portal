@@ -1344,7 +1344,7 @@ const ASSOCIATION_WINDOW_DAYS = 14;
 const ASSOCIATION_CANDIDATE_LIMIT = 25;
 
 function contactPhoneOf(call) {
-  return require('./callback-cards').callbackTargetPhone(call);
+  return String(call?.direction || "").startsWith("outbound") ? call?.to_phone : call?.from_phone;
 }
 
 function phoneDigits(value) {
@@ -3257,7 +3257,7 @@ async function resolveFulfillment(conn, commitment, call) {
   const resolver = RESOLVERS[commitment.kind];
   if (!resolver) return null;
   const until = windowEnd(after);
-  const phone = contactPhoneOf(call);
+  const phone = commitment.kind === 'callback' ? require('./callback-cards').callbackTargetPhone(call) : contactPhoneOf(call);
   const customerId = call?.customer_id || null;
   // `evidence` counts from the boundary (direct proof); `associated` from
   // where an association that could close the promise starts to count, up to
