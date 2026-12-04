@@ -618,6 +618,83 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(within(fieldRow('Trap actions', trapCard())).getByText('“reset and re-baited all of them”')).toBeTruthy();
   });
 
+  test('rodent trapping opens with zero chemical products pre-filled, always offers 1-tap Full form, and enforces PR #9217 trap count-out + invoiceAlreadySent', async () => {
+    const COUNT_OUT_SCHEMA = {
+      ...TRAP_SCHEMA,
+      fields: [
+        ...TRAP_SCHEMA.fields.slice(0, 4),
+        { key: 'traps_removed', label: 'Traps removed (final check)', type: 'count', detail: true },
+        {
+          key: 'trap_actions',
+          label: 'Trap actions',
+          type: 'chips',
+          detail: true,
+          options: ['Traps reset', 'Traps moved', 'Bait/lure refreshed', 'All traps removed (final check)'],
+        },
+      ],
+    };
+    const FINAL_CHECK_READ = {
+      available: true,
+      status: 'read',
+      type: 'rodent_trapping',
+      values: {
+        species: 'Roof rat',
+        trap_visit_type: 'Follow-up check',
+        traps_checked: '8',
+        captures: '1',
+        traps_removed: '8',
+        trap_actions: 'All traps removed (final check)',
+      },
+      heard: {
+        traps_removed: [{ value: '8', quote: 'removed all 8 traps' }],
+        trap_actions: [{ value: 'All traps removed (final check)', quote: 'final check, removed all 8 traps' }],
+      },
+      unclearFields: [],
+      score: { value: 1, quote: "i'd call it a 1" },
+    };
+    const onFullForm = vi.fn();
+    const request = trapRequest(FINAL_CHECK_READ);
+    await openSheet(
+      request,
+      { ...TRAPS, typedSchema: COUNT_OUT_SCHEMA, completionInvoiceAlreadySent: true },
+      { onFullForm },
+    );
+    // Always offers 1-tap Full form (for legacy pinned homes) and seeds zero chemicals.
+    expect(screen.getByRole('button', { name: 'Full form' })).toBeTruthy();
+    expect(screen.getByText('None selected')).toBeTruthy();
+
+    await generate('Final check, removed all 8 traps, 1 capture. I\'d call it a 1.');
+    expect(within(trapCard()).getByLabelText('Traps removed (final check)').value).toBe('8');
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+
+    // Setting traps_removed to 0 while final check is selected shows the count-out banner immediately and blocks Send after regenerating (PR #9217 guard).
+    fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '0' } });
+    expect(within(trapCard()).getByText(/Traps removed is 0 while "All traps removed \(final check\)" is selected/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
+    expect(screen.getByText(/Traps removed cannot be 0 when "All traps removed \(final check\)" is selected/)).toBeTruthy();
+    expect(sendButton().disabled).toBe(true);
+
+    fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(3));
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+
+    fireEvent.click(sendButton());
+    await screen.findByTestId('fast-complete-sent');
+    expect(request.bodies('/complete')[0]).toMatchObject({
+      products: [],
+      invoiceAlreadySent: true,
+      structuredFindings: {
+        type: 'rodent_trapping',
+        values: expect.objectContaining({
+          traps_removed: '8',
+          trap_actions: 'All traps removed (final check)',
+        }),
+      },
+    });
+  });
+
   test('a count the note left unclear asks for the number', async () => {
     const request = trapRequest({ ...TRAP_READ, values: { species: 'Roof rat', trap_visit_type: 'Follow-up check' }, unclearFields: ['traps_checked'] });
     await openSheet(request, TRAPS);

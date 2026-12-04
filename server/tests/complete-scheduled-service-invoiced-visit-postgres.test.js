@@ -111,6 +111,7 @@ async function cleanup(f) {
   await mockPg('notifications').whereRaw("metadata->>'customerId' = ?", [f.customerId]).del().catch(() => {});
   await mockPg('property_application_history').where({ customer_id: f.customerId }).del().catch(() => {});
   await mockPg('service_products').whereIn('service_record_id', records).del().catch(() => {});
+  await mockPg('service_activity_scores').where({ customer_id: f.customerId }).del().catch(() => {});
   await mockPg('service_completion_attempts').where('service_id', f.serviceId).del().catch(() => {});
   await mockPg('invoices').where({ customer_id: f.customerId }).update({ service_record_id: null }).catch(() => {});
   await mockPg('service_records').where({ customer_id: f.customerId }).del().catch(() => {});
@@ -119,7 +120,7 @@ async function cleanup(f) {
   await mockPg('scheduled_services').where({ customer_id: f.customerId }).del().catch(() => {});
   await mockPg('customer_properties').where({ customer_id: f.customerId }).del().catch(() => {});
   await mockPg('technicians').where({ id: f.techId }).del().catch(() => {});
-  await mockPg('services').where({ id: f.catalogId }).del().catch(() => {});
+  if (f.ownsCatalog !== false) await mockPg('services').where({ id: f.catalogId }).del().catch(() => {});
   await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
 }
 
@@ -300,6 +301,77 @@ postgres('completing a visit that is already invoiced, from a Fast Complete shee
       expect(byId[f.invoiceId]).toMatchObject({ status: 'paid', service_record_id: record.id });
       expect(byId[laterId]).toMatchObject({ status: 'draft', service_record_id: null });
       expect(textsWithPayLink()).toEqual([]);
+      expect(out.body.invoicePaymentActionRequired).toBe(false);
+      expect(chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
+    } finally {
+      if (saved === undefined) delete process.env.GATE_REPORT_AFTER_PAY; else process.env.GATE_REPORT_AFTER_PAY = saved;
+      await cleanup(f);
+    }
+  });
+
+  test('rodent trapping paid at the door: payment holds visit open for trap count-out, completion attaches record, sends one report, and creates no second invoice', async () => {
+    const saved = process.env.GATE_REPORT_AFTER_PAY;
+    process.env.GATE_REPORT_AFTER_PAY = 'true';
+    const { chargeInvoiceWithSavedCard } = require('../services/stripe');
+    chargeInvoiceWithSavedCard.mockClear();
+    let trapCatalog = await mockPg('services').where({ service_key: 'rodent_trapping' }).first('id', 'name');
+    let ownsTrapCatalog = false;
+    if (!trapCatalog) {
+      const id = randomUUID();
+      await mockPg('services').insert({ id, name: 'Rodent Trapping Service', service_key: 'rodent_trapping', is_active: true });
+      trapCatalog = { id, name: 'Rodent Trapping Service' };
+      ownsTrapCatalog = true;
+    }
+    const f = await seedInvoicedVisit({ invoiceStatus: 'paid' });
+    const oldCatalogId = f.catalogId;
+    f.catalogId = trapCatalog.id;
+    f.ownsCatalog = ownsTrapCatalog;
+    try {
+      await mockPg('scheduled_services').where({ id: f.serviceId }).update({
+        service_id: trapCatalog.id,
+        service_key_snapshot: 'rodent_trapping',
+        service_type: trapCatalog.name || 'Rodent Trapping Service',
+        estimated_price: 350,
+      });
+      await mockPg('invoices').where({ id: f.invoiceId }).update({ total: 350, subtotal: 350 });
+      await mockPg('services').where({ id: oldCatalogId }).del().catch(() => {});
+      const paidAt = await paidAtOf(f);
+      await arrive(f, new Date(paidAt.getTime() - 1800000));
+      expect(await recordHold(f)).toBe(true);
+      const out = await complete(f, {
+        invoiceAlreadySent: true,
+        products: [],
+        structuredFindings: {
+          type: 'rodent_trapping',
+          values: {
+            species: 'Roof rat',
+            trap_visit_type: 'Follow-up check',
+            traps_checked: '8',
+            captures: '1',
+            traps_removed: '8',
+            trap_actions: 'All traps removed (final check)',
+          },
+        },
+        activityScore: 1,
+        activityScoreSource: 'technician',
+      });
+      expect(out.status).toBe(200);
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      expect(record).toBeTruthy();
+      expect(record.service_data?.typedReportSnapshot).toMatchObject({
+        type: 'rodent_trapping',
+        values: expect.objectContaining({
+          traps_checked: '8',
+          captures: '1',
+          traps_removed: '8',
+          trap_actions: 'All traps removed (final check)',
+        }),
+      });
+      const invoices = await invoicesOf(f);
+      expect(invoices).toHaveLength(1);
+      expect(invoices[0]).toMatchObject({ id: f.invoiceId, status: 'paid', service_record_id: record.id });
+      expect(textsWithPayLink()).toEqual([]);
+      expect(completionTexts()).toHaveLength(1);
       expect(out.body.invoicePaymentActionRequired).toBe(false);
       expect(chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
     } finally {

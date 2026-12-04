@@ -53,26 +53,43 @@ describe('isArrivedVisitStatus', () => {
   });
 });
 
-describe('isReportAfterPayHoldSkippedService (owner 2026-12-02 close quick calls)', () => {
-  test('skips non-chemical findingsTypes (trapping, exclusion, sanitation, wildlife)', () => {
-    for (const findingsType of ['rodent_trapping', 'rodent_exclusion', 'rodent_sanitation', 'wildlife_trapping']) {
-      expect(isReportAfterPayHoldSkippedService({ findingsType, serviceKey: 'rodent_trapping' })).toBe(true);
+describe('isReportAfterPayHoldSkippedService (owner 2026-12-02 close quick calls; trapping removed 2026-12-04)', () => {
+  test('skips non-chemical non-trapping findingsTypes (exclusion, sanitation, wildlife) and holds rodent_trapping for trap count-out', () => {
+    for (const findingsType of ['rodent_exclusion', 'rodent_sanitation', 'wildlife_trapping']) {
+      expect(isReportAfterPayHoldSkippedService({ findingsType, serviceKey: findingsType })).toBe(true);
     }
+    expect(isReportAfterPayHoldSkippedService({ findingsType: 'rodent_trapping', serviceKey: 'rodent_trapping' })).toBe(false);
   });
 
-  test('skips quick-call serviceKeys (bee/wasp, mud dauber, web sweep, trapping/exclusion/sanitation) even when findingsType is null', () => {
+  test('skips quick-call serviceKeys (bee/wasp, mud dauber, web sweep, exclusion/sanitation/wildlife) even when findingsType is null', () => {
     for (const key of [
       'bee_wasp_removal',
       'mud_dauber_removal',
       'area_addon_web_sweep',
-      'rodent_trapping',
       'wildlife_trapping',
       'rodent_exclusion_only',
       'rodent_sanitation_standard',
-      'trap_only_retainer_monthly',
     ]) {
       expect(isReportAfterPayHoldSkippedService({ serviceKey: key, findingsType: null })).toBe(true);
       expect(isReportAfterPayHoldSkippedService({ serviceKey: null, findingsType: null }, { service_key_snapshot: key })).toBe(true);
+    }
+  });
+
+  test('holds all rodent trapping and trap-only retainer keys on payment so Fast Complete trap count-out runs (owner 2026-12-04)', () => {
+    for (const key of [
+      'rodent_trapping',
+      'rodent_trapping_followup',
+      'rodent_trapping_exclusion',
+      'rodent_trapping_sanitation',
+      'rodent_trapping_exclusion_sanitation',
+      'rodent_trap_check_additional',
+      'trap_only_retainer_monthly',
+      'trap_only_retainer_plus',
+      'trap_only_retainer_standard',
+    ]) {
+      expect(isReportAfterPayHoldSkippedService({ serviceKey: key, findingsType: 'rodent_trapping' })).toBe(false);
+      expect(isReportAfterPayHoldSkippedService({ serviceKey: key, findingsType: null })).toBe(false);
+      expect(isReportAfterPayHoldSkippedService({ serviceKey: null, findingsType: null }, { service_key_snapshot: key })).toBe(false);
     }
   });
 
@@ -84,7 +101,7 @@ describe('isReportAfterPayHoldSkippedService (owner 2026-12-02 close quick calls
     expect(isReportAfterPayHoldSkippedService({ serviceKey: 'pest_one_time' }, { service_type: 'Web Sweep' })).toBe(false);
   });
 
-  test('keeps overnight hold for chemical, bait, and inspection services', () => {
+  test('keeps overnight hold for chemical, bait, inspection, and rodent trapping services', () => {
     for (const [serviceKey, findingsType] of [
       ['pest_one_time', null],
       ['quarterly_pest', null],
@@ -93,6 +110,8 @@ describe('isReportAfterPayHoldSkippedService (owner 2026-12-02 close quick calls
       ['rodent_bait_station', 'rodent_bait_station'],
       ['rodent_inspection', 'rodent_inspection'],
       ['rodent_general_one_time', 'rodent_inspection'],
+      ['rodent_trapping', 'rodent_trapping'],
+      ['rodent_trapping_followup', 'rodent_trapping'],
       ['foam_drill', 'termite_treatment'],
       ['palm_injection_semiannual', 'palm_injection'],
       ['mosquito_barrier', null],
