@@ -317,23 +317,30 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     expect(provideLeadFeedback).not.toHaveBeenCalled();
   });
 
-  test('reconciles stale sending rows via Google GAQL and separates pre-submit crash recovery from uncertain API timeouts', async () => {
+  test('reconciles stale sending rows via Google GAQL and separates manual rating vs API submit recovery', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
     mockDbState.rows['lsa_lead_feedback as fb'] = [
       { id: 'fb-submitted', lsa_lead_id: 'lsa-sub', google_lead_id: 'customers/1/localServicesLeads/999', evidence: { submit_attempted: true } },
+      { id: 'fb-manual', lsa_lead_id: 'lsa-man', google_lead_id: 'customers/1/localServicesLeads/996', evidence: { scheduled_service_id: 'v-0' } },
       { id: 'fb-presend', lsa_lead_id: 'lsa-pre', google_lead_id: 'customers/1/localServicesLeads/998', evidence: { scheduled_service_id: 'v-1' } },
       { id: 'fb-uncertain', lsa_lead_id: 'lsa-unc', google_lead_id: 'customers/1/localServicesLeads/997', evidence: { scheduled_service_id: 'v-2', submit_attempted: true } },
     ];
     const query = jest.fn()
+      .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: true } }])
       .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: true } }])
       .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: false } }])
       .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn();
     await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(provideLeadFeedback).not.toHaveBeenCalled();
-    expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'sent')).toBe(true);
+    expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'sent' && u.payload.sent_at)).toBe(true);
+    expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'skipped_already_submitted' && !u.payload.sent_at)).toBe(true);
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'decided' && u.payload.evidence?.pre_submit_retries === 1)).toBe(true);
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'failed' && u.payload.error_message === 'reconciled_not_submitted')).toBe(true);
+
+    // Missing provideLeadFeedback in live mode surfaces failed: 1 for job_health.
+    const broken = await sendPendingLive({ query }, BASE_NOW, '7636809139');
+    expect(broken).toEqual({ sent: 0, skipped: 0, failed: 1 });
   });
 
   test('resolveConfirmedOutOfAreaZip uses real address-validation statuses for corrected in-area and out_of_service_area', () => {
@@ -375,9 +382,15 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
       { status: 'missing_component' },
       { zip: '33950', city: 'Punta Gorda' },
     )).toBe('33950');
+    // Excluded city paired with a served ZIP (e.g. Punta Gorda + Bradenton 34205) is rejected.
+    expect(resolveConfirmedOutOfAreaZip(
+      { invalid_reason: 'out_of_area' },
+      { status: 'missing_component' },
+      { zip: '34205', city: 'Punta Gorda', address: 'Punta Gorda, FL 34205' },
+    )).toBeNull();
   });
 
-  test('fetchPriorRelationship ignores earlier unaccepted quotes and evaluateLeadRow defers ambiguous multi-lead bookings', async () => {
+  test('fetchPriorRelationship ignores earlier unaccepted quotes and evaluateLeadRow checks owned estimates and invoice visits', async () => {
     mockDbState.first = { customers: { customer_since: null, member_since: null }, scheduled_services: null, estimates: null, invoices: null };
     await expect(fetchPriorRelationship('cust-1', BASE_NOW)).resolves.toBe(false);
 
@@ -390,9 +403,35 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
       call_log: { customer_id: 'cust-1' },
       leads: { id: 'lead-2', customer_id: 'cust-1' },
       lsa_leads: { id: 'lsa-1', lead_created_at: hoursAgo(8) },
-      scheduled_services: postVisit({ id: 'visit-1', source_call_log_id: null, estimate_id: null }),
+      scheduled_services: postVisit({ id: 'visit-1', source_call_log_id: null }),
     };
     await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toBeNull();
+
+    // Paid invoice tied to another call's visit never credits this lead even without a sibling LSA row.
+    mockDbState.first = {
+      call_log: { customer_id: 'cust-1' },
+      leads: { id: 'lead-2', customer_id: 'cust-1' },
+      lsa_leads: null,
+      invoices: { id: 'inv-other', scheduled_service_id: 'visit-other' },
+      scheduled_services: (ops) => {
+        const byId = ops.find((o) => o.op === 'where' && o.args[0] && typeof o.args[0] === 'object' && o.args[0].id === 'visit-other');
+        return byId ? { id: 'visit-other', source_call_log_id: 'call-1' } : null;
+      },
+    };
+    await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toBeNull();
+
+    // Lead's explicitly linked accepted estimate overrides an unrelated earlier accepted estimate even with a sibling lead.
+    mockDbState.first = {
+      call_log: { customer_id: 'cust-1' },
+      leads: { id: 'lead-2', customer_id: 'cust-1', estimate_id: 'est-owned' },
+      lsa_leads: { id: 'lsa-1', lead_created_at: hoursAgo(8) },
+      estimates: (ops) => {
+        if (!ops.some((o) => o.op === 'whereRaw' && String(o.args[0]).includes('>='))) return null;
+        const byId = ops.find((o) => o.op === 'where' && o.args[0] && typeof o.args[0] === 'object' && o.args[0].id === 'est-owned');
+        return byId ? { id: 'est-owned' } : { id: 'est-unrelated' };
+      },
+    };
+    await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER', evidence: { estimate_id: 'est-owned' } });
 
     // Explicit source_call_log_id matching THIS lead's call proves ownership even when an earlier visit belongs to another call.
     mockDbState.first = {

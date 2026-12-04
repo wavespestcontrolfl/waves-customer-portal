@@ -159,17 +159,34 @@ function classifyVisitAttribution(rawVisit, callId) {
   return { visit: rawVisit, explicitVisit: true };
 }
 
-function resolveBookingAttribution({ lead, callId, ownedVisit, rawVisit, estimate, invoice, siblingRow, portalLead }) {
-  const { visit, explicitVisit } = ownedVisit?.id
-    ? { visit: ownedVisit, explicitVisit: true }
-    : classifyVisitAttribution(rawVisit, callId);
-  if (!visit && !estimate && !invoice) return { booking: null, bookingAmbiguous: false };
-  const siblingExists = Boolean(siblingRow && String(siblingRow.id) !== String(lead.id));
+function resolveOwnedVisit(ownedVisit, rawVisit, callId) {
+  if (ownedVisit?.id) return { visit: ownedVisit, explicitVisit: true };
+  return classifyVisitAttribution(rawVisit, callId);
+}
+
+function resolveOwnedEstimate(ownedEstimate, estimate, portalLead) {
+  if (ownedEstimate?.id) return { effEstimate: ownedEstimate, explicitEst: true };
   const explicitEst = Boolean(estimate?.id && portalLead?.estimate_id && String(estimate.id) === String(portalLead.estimate_id));
-  if (siblingExists && !explicitVisit && !explicitEst) return { booking: null, bookingAmbiguous: true };
+  return { effEstimate: estimate, explicitEst };
+}
+
+function classifyInvoiceAttribution(invoice, invoiceVisit, callId) {
+  if (!invoice) return { invoice: null, explicitInv: false };
+  const ownerCallId = invoiceVisit?.source_call_log_id ? String(invoiceVisit.source_call_log_id) : null;
+  if (ownerCallId && (!callId || ownerCallId !== callId)) return { invoice: null, explicitInv: false };
+  return { invoice, explicitInv: Boolean(ownerCallId && callId && ownerCallId === callId) };
+}
+
+function resolveBookingAttribution({ lead, callId, ownedVisit, rawVisit, ownedEstimate, estimate, invoice, invoiceVisit, siblingRow, portalLead }) {
+  const { visit, explicitVisit } = resolveOwnedVisit(ownedVisit, rawVisit, callId);
+  const { effEstimate, explicitEst } = resolveOwnedEstimate(ownedEstimate, estimate, portalLead);
+  const { invoice: validInvoice, explicitInv } = classifyInvoiceAttribution(invoice, invoiceVisit, callId);
+  if (!visit && !effEstimate && !validInvoice) return { booking: null, bookingAmbiguous: false };
+  const siblingExists = Boolean(siblingRow && String(siblingRow.id) !== String(lead.id));
+  if (siblingExists && !explicitVisit && !explicitEst && !explicitInv) return { booking: null, bookingAmbiguous: true };
   return {
     bookingAmbiguous: false,
-    booking: { scheduledServiceId: visit?.id || null, acceptedEstimateId: estimate?.id || null, paidInvoiceId: invoice?.id || null },
+    booking: { scheduledServiceId: visit?.id || null, acceptedEstimateId: effEstimate?.id || null, paidInvoiceId: validInvoice?.id || null },
   };
 }
 
@@ -178,15 +195,19 @@ async function fetchPostLeadBooking(lead, leadCreatedAt) {
   if (!customerId) return { booking: null, bookingAmbiguous: false };
   const lookbackStart = new Date(leadCreatedAt.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
   const callId = lead.call_log_id ? String(lead.call_log_id) : null;
-  const [ownedVisit, rawVisit, estimate, invoice, siblingRow, portalLead] = await Promise.all([
+  const portalLead = lead.lead_id ? await db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('id', 'estimate_id') : null;
+  const [ownedVisit, rawVisit, ownedEstimate, estimate, invoice, siblingRow] = await Promise.all([
     callId ? db('scheduled_services').where({ customer_id: customerId, source_call_log_id: callId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'created_at') : null,
     db('scheduled_services').where({ customer_id: customerId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'created_at'),
+    portalLead?.estimate_id ? db('estimates').where({ id: portalLead.estimate_id, customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) >= ?', [leadCreatedAt]).first('id', 'created_at', 'accepted_at') : null,
     db('estimates').where({ customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'created_at', 'accepted_at'),
     db('invoices').where({ customer_id: customerId, status: 'paid' }).whereNull('archived_at').whereNotIn('status', VOIDED_INVOICE_STATUSES).whereRaw('COALESCE(paid_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'scheduled_service_id', 'created_at'),
     db('lsa_leads').where({ account_id: lead.account_id, customer_id: customerId }).whereNot('id', lead.id).where('lead_created_at', '>=', lookbackStart).first('id', 'lead_created_at'),
-    lead.lead_id ? db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('id', 'estimate_id') : null,
   ]);
-  return resolveBookingAttribution({ lead, callId, ownedVisit, rawVisit, estimate, invoice, siblingRow, portalLead });
+  const invoiceVisit = invoice?.scheduled_service_id
+    ? await db('scheduled_services').where({ id: invoice.scheduled_service_id }).first('id', 'source_call_log_id')
+    : null;
+  return resolveBookingAttribution({ lead, callId, ownedVisit, rawVisit, ownedEstimate, estimate, invoice, invoiceVisit, siblingRow, portalLead });
 }
 
 async function backfillMissingPhoneHashes(account, lookbackStart) {
@@ -254,14 +275,13 @@ function resolveConfirmedOutOfAreaZip(call, av, callLead) {
   const leadData = callLead || {};
   const leadPlace = placeFromCallLead(leadData);
   const place = confirmedAv ? placeFromConfirmedAv(confirmedAv) : leadPlace;
-  if (!place) return null;
+  if (!place || namesSharedZipWithoutCity(place) || zipToCity(place.zip)) return null;
   if (confirmedAv && leadPlace && leadPlace.zip !== place.zip) return null;
   if (confirmedAv && place.inArea === true) return null;
-  if (namesSharedZipWithoutCity(place)) return null;
   if (isExcludedZip(place.zip) || namesExcludedPlace(place)) return place.zip;
   const outSignal = (confirmedAv && place.inArea === false)
     || (call.invalid_reason === 'out_of_area' && Boolean(leadPlace));
-  return outSignal && !zipToCity(place.zip) ? place.zip : null;
+  return outSignal ? place.zip : null;
 }
 
 async function fetchCallGeoInfo(lead) {
@@ -385,7 +405,10 @@ async function reconcileStaleSending(customer, now, account) {
   for (const row of stale) {
     const fresh = await readSingleLeadState(customer, row.google_lead_id);
     if (fresh?.lead_feedback_submitted === true) {
-      await db('lsa_lead_feedback').where({ id: row.id }).update({ status: 'sent', sent_at: now, updated_at: now });
+      const ev = parseJsonObject(row.evidence);
+      const status = ev.submit_attempted ? 'sent' : 'skipped_already_submitted';
+      const patch = status === 'sent' ? { status, sent_at: now, updated_at: now } : { status, updated_at: now };
+      await db('lsa_lead_feedback').where({ id: row.id }).update(patch);
       await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
     } else if (!parseJsonObject(row.evidence).submit_attempted) {
       await requeuePreSubmitTransient(row, new Error('reconciled_pre_submit_interrupted'), now);
@@ -491,7 +514,11 @@ async function verifyAndSendOne(customer, row, now) {
 }
 
 async function sendPendingLive(customer, now, account) {
-  if (lsaLeadFeedbackMode() !== 'live' || !account || !customer?.localsLeadServices?.provideLeadFeedback) return { sent: 0, skipped: 0, failed: 0 };
+  if (lsaLeadFeedbackMode() !== 'live' || !account) return { sent: 0, skipped: 0, failed: 0 };
+  if (typeof customer?.localsLeadServices?.provideLeadFeedback !== 'function') {
+    logger.error('[google-lsa-feedback] live mode missing customer.localsLeadServices.provideLeadFeedback');
+    return { sent: 0, skipped: 0, failed: 1 };
+  }
   try {
     await reconcileStaleSending(customer, now, account);
   } catch (err) {
