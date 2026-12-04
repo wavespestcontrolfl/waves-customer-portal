@@ -5127,21 +5127,25 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // voicemail carries no workable service signal, comes from no known customer
 // and asks for no callback. Pure decision core — the caller owns the gate check, the
 // customer lookup, and the dedupe.
-function validV2Extraction(v2Result) {
-  return v2Result && v2Result.status === 'valid' && isV2Extraction(v2Result.extraction) ? v2Result.extraction : null;
+function nonAssessmentService(value) {
+  const text = concreteServiceText(value);
+  return text && !/^waves\s+assessment$/i.test(text) ? text : null;
 }
 
 function callAlertServiceLabel(extracted, v2Extraction = null) {
-  const view = v2BookingServiceView(extracted, v2Extraction) || extracted;
-  const specific = concreteServiceText(view?.specific_service_name);
-  if (specific && !/^waves\s+assessment$/i.test(specific)) return specific;
-  const v2Category = v2Extraction && isV2Extraction(v2Extraction)
-    ? (v2Extraction.service_request?.primary_service_category || null)
-    : null;
-  const familyLabel = v2Category ? concreteServiceText(v2PrimaryLabelForCategory(v2Category)) : '';
-  if (familyLabel) return familyLabel;
-  return concreteServiceText(view?.matched_service)
-    || concreteServiceText(view?.requested_service)
+  if (v2Extraction && isV2Extraction(v2Extraction)) {
+    const v2Flat = flatView(v2Extraction);
+    const v2Category = v2Extraction.service_request?.primary_service_category || null;
+    return nonAssessmentService(v2Flat.specific_service_name)
+      || (v2Category ? concreteServiceText(v2PrimaryLabelForCategory(v2Category)) : '')
+      || concreteServiceText(v2Flat.matched_service)
+      || nonAssessmentService(extracted?.matched_service)
+      || concreteServiceText(extracted?.requested_service)
+      || null;
+  }
+  return nonAssessmentService(extracted?.specific_service_name)
+    || nonAssessmentService(extracted?.matched_service)
+    || concreteServiceText(extracted?.requested_service)
     || null;
 }
 
@@ -14058,7 +14062,7 @@ const CallRecordingProcessor = {
             : await findCustomerForCallContact(vmAlertPhone, extracted).catch(() => null);
           const alertPlan = voicemailCallbackAlertPlan({
             extracted,
-            v2Extraction: validV2Extraction(v2Result),
+            v2Extraction: adoptedV2Extraction,
             voicemailChannel,
             voicemailLeadPath,
             vmPhone: vmAlertPhone,

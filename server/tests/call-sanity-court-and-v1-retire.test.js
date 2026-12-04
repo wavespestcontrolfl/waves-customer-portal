@@ -392,6 +392,10 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
           specific_service_name: 'Waves Assessment',
           call_summary: 'Rodent inspection request.',
         },
+        v2Extraction: {
+          ...v2Payload,
+          service_request: { primary_service_category: 'rodent', specific_service_name: 'Waves Assessment' },
+        },
         leadSourceId: 'ls-spoke',
         leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
         call: { twilio_call_sid: 'CA_TEST_ASSESS' },
