@@ -73,7 +73,8 @@ function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers
         }
         return [];
       },
-      first: async () => {
+      first: async (...cols) => {
+        if (table === 'customers' && cols.length) state.selectedCustomerCols = cols;
         if (table === 'messaging_audit_log as mal') {
           const matches = auditRows
             .filter((mal) => {
@@ -113,7 +114,10 @@ function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers
           return matches[0] ? { from_phone: matches[0].from_phone } : null;
         }
         if (table === 'customers') {
-          return customers.find((c) => c.id === state.filters.id) || null;
+          const found = customers.find((c) => c.id === state.filters.id);
+          if (!found) return null;
+          if (!state.selectedCustomerCols) return found;
+          return Object.fromEntries(state.selectedCustomerCols.map((col) => [col, found[col]]));
         }
         return null;
       },
@@ -200,7 +204,7 @@ describe('resolveEstimateContactPhone', () => {
     expect(out).toEqual({ smsPhone: parrish, smsPhoneDisplay: '(941) 297-2817' });
   });
 
-  test('excludes undelivered and failed texts in both estimate-audit and customer-fallback lookups', async () => {
+  test('excludes undelivered and failed texts in estimate-audit lookup and does not pull another estimate SMS', async () => {
     const sarasota = TWILIO_NUMBERS.locations.sarasota.number;
     const venice = TWILIO_NUMBERS.locations.venice.number;
     expect(FAILED_SMS_STATUSES).toEqual(expect.arrayContaining(['failed', 'undelivered']));
@@ -218,15 +222,39 @@ describe('resolveEstimateContactPhone', () => {
     const out1 = await resolveEstimateContactPhone({ id: 'est-u1', customer_id: 'cust-1' }, { database: auditDb });
     expect(out1).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
 
+    // Without an audit record for this estimate, another quote's SMS must not hijack it;
+    // falls through to the customer's staff-selected home line (selecting home_line_source).
+    const { addressKey } = require('../services/customer-property-address-keys');
+    const unmappedCustomer = {
+      id: 'cust-2',
+      address_line1: '999 Unmapped Rural Rd',
+      address_line2: '',
+      city: '',
+      zip: '',
+      latitude: null,
+      longitude: null,
+      home_line_location_id: 'venice',
+      home_line_source: 'staff',
+    };
+    unmappedCustomer.home_line_address_key = addressKey(unmappedCustomer);
     const customerDb = makeMockDb({
-      auditRows: [],
-      smsLogRows: [
-        { twilio_sid: 'SM-c-ok', customer_id: 'cust-2', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T10:00:00Z' },
-        { twilio_sid: 'SM-c-undeliv', customer_id: 'cust-2', direction: 'outbound', message_type: 'estimate_sent', status: 'undelivered', from_phone: venice, created_at: '2026-12-02T10:00:00Z' },
+      auditRows: [
+        { estimate_id: 'est-other', channel: 'sms', provider_message_id: 'SM-other', sent_at: '2026-12-02T10:00:00Z' },
       ],
+      smsLogRows: [
+        { twilio_sid: 'SM-other', customer_id: 'cust-2', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-02T10:00:00Z' },
+      ],
+      customers: [unmappedCustomer],
     });
-    const out2 = await resolveEstimateContactPhone({ id: 'est-legacy', customer_id: 'cust-2' }, { database: customerDb });
-    expect(out2).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
+    const prevGate = process.env.GATE_HOME_LINE;
+    process.env.GATE_HOME_LINE = 'true';
+    try {
+      const out2 = await resolveEstimateContactPhone({ id: 'est-no-audit', customer_id: 'cust-2' }, { database: customerDb });
+      expect(out2).toEqual({ smsPhone: venice, smsPhoneDisplay: '(941) 297-3337' });
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_HOME_LINE;
+      else process.env.GATE_HOME_LINE = prevGate;
+    }
   });
 
   test('ignores non-office/spoke/website-only lines and falls back cleanly to main line', async () => {
@@ -260,15 +288,5 @@ describe('resolveEstimateContactPhone', () => {
     });
     const outAudit = await resolveEstimateContactPhone({ id: 'est-mixed', customer_id: 'cust-1' }, { database: auditDb });
     expect(outAudit).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
-
-    const customerDb = makeMockDb({
-      auditRows: [],
-      smsLogRows: [
-        { twilio_sid: 'SM-c-office', customer_id: 'cust-9', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T10:00:00Z' },
-        { twilio_sid: 'SM-c-web', customer_id: 'cust-9', direction: 'outbound', message_type: 'estimate_updated', status: 'delivered', from_phone: '+19412542617', created_at: '2026-12-02T10:00:00Z' },
-      ],
-    });
-    const outCustomer = await resolveEstimateContactPhone({ id: 'est-legacy-2', customer_id: 'cust-9' }, { database: customerDb });
-    expect(outCustomer).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
   });
 });

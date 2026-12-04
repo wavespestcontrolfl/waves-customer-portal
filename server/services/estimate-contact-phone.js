@@ -114,23 +114,11 @@ async function findEstimateAuditSmsPhone(database, estimate, allowedDigits) {
   return row?.from_phone || null;
 }
 
-async function findCustomerEstimateSmsPhone(database, customerId, allowedDigits) {
-  if (!customerId) return null;
-  const query = database('sms_log')
-    .where({ direction: 'outbound', customer_id: customerId })
-    .whereIn('message_type', ESTIMATE_SMS_TEMPLATE_TYPES);
-  excludeFailedSms(query, 'status');
-  filterAllowedFromPhone(query, 'from_phone', allowedDigits);
-  const row = await query
-    .orderBy('created_at', 'desc')
-    .first('from_phone');
-  return row?.from_phone || null;
-}
-
 async function findCustomerHomeLine(database, customerId) {
   if (!customerId) return null;
   const cust = await database('customers').where({ id: customerId }).first(
-    'address_line1', 'address_line2', 'city', 'zip', 'latitude', 'longitude', 'home_line_location_id', 'home_line_address_key',
+    'address_line1', 'address_line2', 'city', 'zip', 'latitude', 'longitude',
+    'home_line_location_id', 'home_line_address_key', 'home_line_source',
   );
   return cust ? require('./home-line').homeLineCallerId(cust) : null;
 }
@@ -147,9 +135,6 @@ async function resolveEstimateContactPhone(estimate, { database = db } = {}) {
   try {
     const byEstimate = pick(await findEstimateAuditSmsPhone(database, estimate, allowedDigits));
     if (byEstimate) return byEstimate;
-
-    const byCustomerSms = pick(await findCustomerEstimateSmsPhone(database, estimate?.customer_id, allowedDigits));
-    if (byCustomerSms) return byCustomerSms;
 
     const byHomeLine = pick(await findCustomerHomeLine(database, estimate?.customer_id));
     if (byHomeLine) return byHomeLine;
