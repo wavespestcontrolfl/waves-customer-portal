@@ -617,8 +617,9 @@ postgres('access codes section', () => {
     test('the same code with new directions replaces the active row; the profile code stays', async () => {
       const c = await customer();
       const first = await found(c.id);
+      await trx('customer_access_codes').where({ id: first.id }).update({ source_at: new Date('2040-03-10T14:00:00Z') });
       await access.accept(trx, first.id, {});
-      await text(c.id, 'The gate code is #4821, press 2 first', { at: '2040-03-10T17:00:00Z' });
+      await text(c.id, 'The gate code is #4821, press 2 first');
       const read = stub([gateItem({ instructions: 'press 2 first', quote: 'The gate code is #4821, press 2 first' })]);
       expect(await sweep(read)).toMatchObject({ found: 1 });
       const second = (await rows(c.id)).find((r) => r.status === 'active');
@@ -1882,7 +1883,7 @@ postgres('access codes section', () => {
         value_hash: access.valueHash(null, `View your pass: ${LINK}`),
       });
       await trx('data_hygiene_source_extractions').insert({
-        source_type: 'sms', source_id: messageId, extractor_version: 'access-net-v1',
+        source_type: 'sms_log', source_id: messageId, extractor_version: 'access-net-v1',
         source_hash: require('crypto').createHash('sha256').update(`${''}:inbound:inbound:${OUR_NUMBER}:${SENDER}:${PASS_TEXT}`).digest('hex'),
         status: 'ok', proposal_count: 1, attempt_count: 1, last_attempted_at: NOW,
       });
@@ -1919,7 +1920,7 @@ postgres('access codes section', () => {
         value_hash: access.valueHash(null, `View your pass: ${LINK}`),
       });
       await trx('data_hygiene_source_extractions').insert({
-        source_type: 'sms', source_id: messageId, extractor_version: 'access-net-v1',
+        source_type: 'sms_log', source_id: messageId, extractor_version: 'access-net-v1',
         source_hash: require('crypto').createHash('sha256').update(`${''}:inbound:inbound:${OUR_NUMBER}:${SENDER}:${PASS_TEXT}`).digest('hex'),
         status: 'ok', proposal_count: 1, attempt_count: 1, last_attempted_at: NOW,
       });
