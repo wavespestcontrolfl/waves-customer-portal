@@ -269,3 +269,12 @@ test('known-customer consumed intake reply on a domain tracking line falls back 
   expect(mockOwnerAlert).toHaveBeenCalledTimes(1);
   expect(mockOwnerAlert.mock.calls[0][0]).toBe('inbound-text');
 });
+
+test('consumed intake reply on the AI assistant line stays silent (no staff bell or Activity fallback)', async () => {
+  const res = await receive('Fire ants near our porch', '+18559260203');
+
+  expect(res.body).toBe('<Response></Response>');
+  expect(mockState.smsRetypes).toContainEqual({ message_type: 'lead_intake' });
+  expect(ringSmsReplyBell).not.toHaveBeenCalled();
+  expect(mockOwnerAlert).not.toHaveBeenCalled();
+});

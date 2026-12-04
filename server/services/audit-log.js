@@ -639,13 +639,17 @@ function summarizePushDevices(results) {
 function countPushAttemptStats(stats) {
   if (Array.isArray(stats?.results)) {
     const results = stats.results;
+    const subscriptions = Number(stats.subscriptions) || results.length;
+    const skipped = results.length === 0 && stats.superseded && subscriptions > 0
+      ? subscriptions
+      : results.filter((r) => r?.skipped).length;
     return {
-      subscriptions: Number(stats.subscriptions) || results.length,
+      subscriptions,
       sent: results.filter((r) => r?.sent && !r?.deduped).length,
       deduped: results.filter((r) => r?.deduped).length,
       failed: results.filter((r) => r?.failed).length,
       expired: results.filter((r) => r?.expired).length,
-      skipped: results.filter((r) => r?.skipped).length,
+      skipped,
     };
   }
   return {
@@ -658,12 +662,13 @@ function countPushAttemptStats(stats) {
   };
 }
 
-function resolveAdminPushStatus({ stats, counts, pushFailed, enabledCount, activeAdminCount }) {
+function resolveAdminPushStatus({ stats, counts, pushFailed, inFlight, enabledCount, activeAdminCount }) {
   if (pushFailed) return 'error';
   if (enabledCount === 0) return activeAdminCount > 0 ? 'push_disabled' : 'no_devices';
   if (!stats) return 'no_devices';
   if (counts.sent > 0) return 'sent';
   if (counts.failed > 0 || counts.expired > 0) return 'failed';
+  if (inFlight) return 'push_in_flight';
   if (stats.skipped === 'superseded_before_push' || stats.superseded) return 'superseded';
   if (counts.skipped > 0) return 'skipped';
   if (counts.deduped > 0) return 'deduped';
@@ -671,13 +676,13 @@ function resolveAdminPushStatus({ stats, counts, pushFailed, enabledCount, activ
 }
 
 function buildAdminPushDeliveryMetadata({
-  triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, enabledCount, activeAdminCount, errorTag,
+  triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
 }) {
   const devices = summarizePushDevices(stats?.results);
   const safeError = normalizePushReason(errorTag || pushFailed);
   const counts = countPushAttemptStats(stats);
   const resolvedStatus = status || resolveAdminPushStatus({
-    stats, counts, pushFailed, enabledCount, activeAdminCount,
+    stats, counts, pushFailed, inFlight, enabledCount, activeAdminCount,
   });
   return {
     trigger_key: TRIGGER_KEY_RE.test(String(triggerKey || '')) ? String(triggerKey) : 'unknown',
@@ -706,6 +711,7 @@ async function auditAdminPushDelivery({
   pushOnly = false,
   stats = null,
   pushFailed = null,
+  inFlight = false,
   enabledCount = null,
   activeAdminCount = 0,
   errorTag = null,
@@ -717,7 +723,7 @@ async function auditAdminPushDelivery({
     resource_type: 'notification',
     resource_id: safeNotificationId,
     metadata: buildAdminPushDeliveryMetadata({
-      triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, enabledCount, activeAdminCount, errorTag,
+      triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
     }),
   });
 }

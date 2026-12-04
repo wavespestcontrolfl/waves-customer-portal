@@ -1336,6 +1336,7 @@ router.post('/sms', async (req, res) => {
           void ringInboundNotifications({
             customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
             To, From, MessageSid, Body, mediaCount: inboundMedia.length, smsLogEntry,
+            skipAiLine: true,
           });
           return;
         }
@@ -2210,8 +2211,9 @@ async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCo
 async function ringInboundNotifications(ctx) {
   const {
     customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig,
-    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference,
+    To, From, MessageSid, Body, mediaCount = 0, smsLogEntry, leadPreference, skipAiLine = false,
   } = ctx;
+  if (skipAiLine && isAiNumber) return;
   const hasContent = Boolean(Body || mediaCount);
   const lineType = numberConfig?.type;
   const isTrackingLeadInbound = lineType === 'domain_tracking' || lineType === 'van_tracking';

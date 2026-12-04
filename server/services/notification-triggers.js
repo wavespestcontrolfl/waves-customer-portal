@@ -2108,7 +2108,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     }
     await recordAdminPushReceipt({
       triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
-      pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed,
+      pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed, inFlight: stats.inFlight,
       enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
     });
     return stats;

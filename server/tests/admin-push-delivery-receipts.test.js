@@ -338,6 +338,38 @@ test('superseded push after subscription lookup preserves matched subscriptions 
     status: 'superseded',
     subscriptions: 2,
     sent: 0,
+    skipped: 2,
+  });
+});
+
+test('lost push lease (inFlight) records status push_in_flight instead of superseded', async () => {
+  await auditAdminPushDelivery({
+    triggerKey: 'sms_reply',
+    notificationId: BELL_UUID,
+    dispatchedAt: '2026-12-04T12:00:00.000Z',
+    inFlight: true,
+    enabledCount: 1,
+    activeAdminCount: 1,
+    stats: {
+      subscriptions: 2,
+      sent: 0,
+      failed: 0,
+      expired: 0,
+      skipped: 2,
+      superseded: true,
+      results: [
+        { subscriptionId: SUB_OK, platform: 'ios', sent: false, skipped: true, reason: 'superseded' },
+        { subscriptionId: SUB_EXPIRED, platform: 'ios', sent: false, skipped: true, reason: 'superseded' },
+      ],
+    },
+  });
+
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    status: 'push_in_flight',
+    subscriptions: 2,
+    sent: 0,
+    skipped: 2,
   });
 });
 
