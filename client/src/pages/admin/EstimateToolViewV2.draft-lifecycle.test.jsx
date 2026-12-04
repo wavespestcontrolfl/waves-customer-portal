@@ -213,3 +213,48 @@ describe('assistant estimate refresh', () => {
   });
  });
 });
+
+describe('automated draft service prefill (null inputs)', () => {
+  it('pre-checks requested services and shows Lead interest banner when reopening a web-form draft with null inputs', async () => {
+    currentSource = {
+      ...structuredClone(source),
+      inputs: null,
+      result: null,
+      engineRequest: null,
+      serviceInterest: 'Recurring Lawn Care',
+      draftRequestedServices: { svcLawn: true, customerName: 'ignored-non-svc', svcPest: false },
+    };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    expect(screen.getByText('Recurring Lawn Care')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Lawn Care', exact: true })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
+  });
+
+  it('hydrates otLawnType when reopening a one-time lawn pest automated draft', async () => {
+    currentSource = {
+      ...structuredClone(source),
+      inputs: null,
+      result: null,
+      engineRequest: null,
+      serviceInterest: 'Lawn Pest Control',
+      draftRequestedServices: { svcOnetimeLawn: true, otLawnType: 'PEST' },
+    };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    expect(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
+    expect(screen.getByDisplayValue('Lawn Pest (+30%)')).toHaveValue('PEST');
+  });
+
+  it('ignores draftRequestedServices when builder inputs were already saved', async () => {
+    currentSource = {
+      ...structuredClone(source),
+      serviceInterest: 'Recurring Lawn Care',
+      draftRequestedServices: { svcLawn: true },
+    };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Lawn Care', exact: true })).not.toBeChecked();
+  });
+});
