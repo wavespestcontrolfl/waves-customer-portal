@@ -518,8 +518,10 @@ function nonAssessmentServiceLabel(value) {
 }
 
 function preciseV2ServiceLabel(v1Specific, flatSpecific, v2CategoryLabel) {
-  if (nonAssessmentServiceLabel(v1Specific)) return null;
-  return nonAssessmentServiceLabel(flatSpecific) || v2CategoryLabel || null;
+  const v1Pick = nonAssessmentServiceLabel(v1Specific);
+  const v2Pick = nonAssessmentServiceLabel(flatSpecific);
+  if (v1Pick && v1Pick.toLowerCase() !== (v2Pick || '').toLowerCase()) return null;
+  return v2Pick || v2CategoryLabel || null;
 }
 
 function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock, callerPhone = null } = {}) {

@@ -466,6 +466,16 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       expect(conflictDual.merged.specific_service_name).toBe('Rodent Exclusion');
       expect(conflictDual.merged.matched_service).toBe('Rodent Control');
 
+      // Matching specific picks: when V1 and V2 agree, promote the agreed specific service
+      const agreeDual = adoptV2PrimaryFields(
+        { matched_service: 'Rodent Control', specific_service_name: 'Rodent Exclusion', requested_service: 'rodent exclusion' },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Exclusion' },
+        },
+      );
+      expect(agreeDual.merged.matched_service).toBe('Rodent Exclusion');
+
       // Mosquito coarse alias upgrades to specific V2 pick
       const mosquitoDual = adoptV2PrimaryFields(
         { matched_service: 'Mosquito Control', requested_service: 'misting refill' },
