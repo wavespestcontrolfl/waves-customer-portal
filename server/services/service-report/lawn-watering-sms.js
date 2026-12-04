@@ -115,13 +115,12 @@ function wateringInstructionFresh(instruction, completedAt, nowMs) {
 // (the rain checkpoint sits inside the water-in window). A plan that names it
 // carries `morningWindow`, so the send can measure the RENDERED body against
 // the purpose's segment target (renderWithinSegmentTarget).
-function shortPlan(instruction, forecastLine, morningWindow = null, conciseTimedHold = false) {
+function shortPlan(instruction, forecastLine, morningWindow = null) {
   const windowPhrase = forecastLine ? null : morningWindow;
-  const short = shortWateringText(instruction, { morningWindow: windowPhrase, conciseTimedHold });
+  const short = shortWateringText(instruction, { morningWindow: windowPhrase });
   if (!short) return null;
   const rain = forecastLine && (shortForecastSentence(instruction, forecastLine) || forecastLine);
   const plan = { send: true, templateKey: SHORT_TEMPLATE_KEY, vars: { watering_lines: [short, rain].filter(Boolean).map(smsSafe).join(' ') } };
-  if (conciseTimedHold) plan.conciseTimedHold = true;
   return windowPhrase ? { ...plan, morningWindow: windowPhrase } : plan;
 }
 
@@ -146,17 +145,15 @@ async function morningWindowFor(svc, instruction, nowMs, deps) {
   }
 }
 
-// The plan, with morning window + concise timed-hold wording when GATE_LAWN_WATERING_TEXT_HOURS is on.
+// The plan, with morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on.
 // Only a short text that will send, with no rain sentence and a plain "by <deadline>" run clause reads the home.
 async function planWithMorningWindow(planInput, svc, deps) {
-  const hoursLive = lawnWateringTextHoursLive();
-  const baseInput = hoursLive ? { ...planInput, conciseTimedHold: true } : planInput;
-  const planned = lawnWateringSmsPlan(baseInput);
+  const planned = lawnWateringSmsPlan(planInput);
   const { instruction } = planInput;
   const plainRun = ['water_in', 'hold_then_water_in'].includes(instruction?.state) && instruction.longWindow !== true;
-  if (!hoursLive || !planned.send || planned.templateKey !== SHORT_TEMPLATE_KEY || planInput.forecastLine || !plainRun) return planned;
+  if (!lawnWateringTextHoursLive() || !planned.send || planned.templateKey !== SHORT_TEMPLATE_KEY || planInput.forecastLine || !plainRun) return planned;
   const morningWindow = await morningWindowFor(svc, instruction, planInput.nowMs, deps);
-  return morningWindow ? lawnWateringSmsPlan({ ...baseInput, morningWindow }) : planned;
+  return morningWindow ? lawnWateringSmsPlan({ ...planInput, morningWindow }) : planned;
 }
 
 // The text body for a plan. A missing or inactive short row falls back to the
@@ -176,14 +173,13 @@ async function renderWateringBody(plan, planInput, record, deps) {
 }
 
 // The morning wording must keep the purpose's segment target on the body as RENDERED (the selected template or variant,
-// as staff may have edited it; GH Codex #7889 r1). A body past it renders the deadline wording instead (keeping
-// conciseTimedHold when set). Rendering only reads: a variant pick writes nothing.
+// as staff may have edited it; GH Codex #7889 r1). A body past it renders the deadline wording instead. Rendering only
+// reads: a variant pick writes nothing.
 async function renderWithinSegmentTarget(planned, planInput, record, deps) {
   const rendered = await renderWateringBody(planned, planInput, record, deps);
   if (!rendered.plan.morningWindow || !rendered.body) return rendered;
   if (countSegments(rendered.body).segmentCount <= PURPOSE_POLICY[PURPOSE].maxSegments) return rendered;
-  const fallbackInput = rendered.plan.conciseTimedHold ? { ...planInput, conciseTimedHold: true } : planInput;
-  return renderWateringBody(lawnWateringSmsPlan(fallbackInput), fallbackInput, record, deps);
+  return renderWateringBody(lawnWateringSmsPlan(planInput), planInput, record, deps);
 }
 
 function lawnWateringSmsPlan({
@@ -200,7 +196,6 @@ function lawnWateringSmsPlan({
   everyVisit,
   forecastLine,
   morningWindow,
-  conciseTimedHold,
   shortText,
   nowMs = Date.now(),
 } = {}) {
@@ -223,7 +218,7 @@ function lawnWateringSmsPlan({
   if (!lines.length) return { send: false, reason: 'no_lines' };
   if (!wateringInstructionFresh(instruction, completedAt, nowMs)) return { send: false, reason: 'stale' };
   // shortText: false is the fallback for a missing or inactive short template row.
-  const short = shortText === false ? null : shortPlan(instruction, forecastLine, morningWindow, Boolean(conciseTimedHold));
+  const short = shortText === false ? null : shortPlan(instruction, forecastLine, morningWindow);
   if (short) return short;
   // GATE_LAWN_WATERING_TEXT_FORECAST: the rain sentence frozen with the
   // instruction (both sources agreed; textForecastLine) closes the text.

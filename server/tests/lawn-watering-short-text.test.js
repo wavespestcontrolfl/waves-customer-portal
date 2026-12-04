@@ -70,19 +70,11 @@ describe('shortWateringText', () => {
     expect(text([SHORT], { headTypes: ['drip'] })).toBe('Water by Sat 7 PM, one full cycle on each zone, even on an off day.');
   });
 
-  test('a timed hold that also waits for drying keeps both conditions by default and for short holds (<6h)', () => {
+  test('a timed hold that also waits for drying keeps both conditions', () => {
     const dry2 = { mode: 'hold', hold_until: 'dry', hold_hours: 2, source: 'label' };
     expect(text([dry2])).toBe('Skip lawn watering until 10 PM tonight and the treatment is dry.');
-    expect(shortWateringText(build([dry2]), { conciseTimedHold: true })).toBe('Skip lawn watering until 10 PM tonight and the treatment is dry.');
-  });
-
-  test('conciseTimedHold drops redundant dry tail on timed holds >=6h, fails safe when completedAt is missing', () => {
     const dry24 = { mode: 'hold', hold_until: 'dry', hold_hours: 24, source: 'owner' };
-    const inst = build([dry24]);
-    expect(shortWateringText(inst)).toBe('Skip lawn watering until Sat 8 PM and the treatment is dry.');
-    expect(shortWateringText(inst, { conciseTimedHold: true })).toBe('Skip lawn watering until Sat 8 PM.');
-    const withoutCompleted = { ...inst, completedAt: null };
-    expect(shortWateringText(withoutCompleted, { conciseTimedHold: true })).toBe('Skip lawn watering until Sat 8 PM and the treatment is dry.');
+    expect(text([dry24])).toBe('Skip lawn watering until Sat 8 PM and the treatment is dry.');
   });
 
   test('an unknown or broken shape returns null (the full lines go out)', () => {
@@ -112,8 +104,8 @@ describe('shortForecastSentence', () => {
 });
 
 // GATE_LAWN_WATERING_TEXT_HOURS (owner 2026-12-03, Option 1A): only the "by <label>" phrase of the plain run clause
-// becomes the morning window, and timed holds >=6h drop the redundant dry tail. Default (no option / gate off) = legacy
-// text, byte for byte. Never recommends evening (8 PM - midnight) watering.
+// becomes the morning window; hold/drying, long-window and no-change sentences are unchanged. Default (no option / gate
+// off) = legacy text, byte for byte. Never recommends evening (8 PM - midnight) watering.
 describe('shortWateringText with the morning window', () => {
   const base = { state: 'water_in', waterInByLabel: 'Fri 12 PM', waterInInches: 0.25, amountOnly: true };
   const EARLY = { morningWindow: 'Fri morning between 12:01 and 4 AM' };
@@ -143,7 +135,7 @@ describe('shortWateringText with the morning window', () => {
     expect(shortWateringText(instruction, SIX_AM)).toBe(sixAm);
   });
 
-  test('a 24h hold with dry flag simplifies the hold and names the next morning window', () => {
+  test('a 24h hold with dry flag preserves the drying condition and names the next morning window', () => {
     const held = {
       ...base,
       state: 'hold_then_water_in',
@@ -155,10 +147,10 @@ describe('shortWateringText with the morning window', () => {
       waterInByLabel: 'Sat 3 PM',
     };
     expect(shortWateringText(held)).toBe('Skip lawn watering until Fri 3 PM and the treatment is dry. Then water about 1/4 inch by Sat 3 PM, even on an off day.');
-    expect(shortWateringText(held, { morningWindow: 'Sat morning between 12:01 and 4 AM', conciseTimedHold: true }))
-      .toBe('Skip lawn watering until Fri 3 PM. Then water about 1/4 inch Sat morning between 12:01 and 4 AM, even on an off day.');
-    expect(shortWateringText(held, { morningWindow: 'Sat morning at 6 AM', conciseTimedHold: true }))
-      .toBe('Skip lawn watering until Fri 3 PM. Then water about 1/4 inch Sat morning at 6 AM, even on an off day.');
+    expect(shortWateringText(held, { morningWindow: 'Sat morning between 12:01 and 4 AM' }))
+      .toBe('Skip lawn watering until Fri 3 PM and the treatment is dry. Then water about 1/4 inch Sat morning between 12:01 and 4 AM, even on an off day.');
+    expect(shortWateringText(held, { morningWindow: 'Sat morning at 6 AM' }))
+      .toBe('Skip lawn watering until Fri 3 PM and the treatment is dry. Then water about 1/4 inch Sat morning at 6 AM, even on an off day.');
   });
 
   test('the long window, the hold-only and the no-change texts ignore morningWindow', () => {
@@ -185,7 +177,7 @@ describe('shortWateringText with the morning window', () => {
     ];
     for (const phrase of ['Sat morning between 12:01 and 4 AM', 'Sat morning at 6 AM']) {
       shapes.forEach((shape) => {
-        const body = `Lawn watering: ${shortWateringText(shape, { morningWindow: phrase, conciseTimedHold: true })}`;
+        const body = `Lawn watering: ${shortWateringText(shape, { morningWindow: phrase })}`;
         expect(body).not.toMatch(/8 PM|midnight/i);
         const { encoding, segmentCount } = countSegments(body);
         expect(encoding).toBe('GSM_7');
@@ -197,31 +189,42 @@ describe('shortWateringText with the morning window', () => {
 
 describe('morningWindowPhrase', () => {
   const et = (s) => parseETDateTime(s).toISOString();
-  const PHASE_III = Object.freeze({ allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }], noHourRestriction: false });
-  const SIX_AM_POLICY = Object.freeze({ allowedHours: [{ start: '05:00', end: '09:00' }, { start: '20:00', end: '23:59' }], noHourRestriction: false });
-  const NO_HOUR_RESTRICTION = Object.freeze({ allowedHours: null, noHourRestriction: true });
+  const PHASE_III = Object.freeze({ maxDaysPerWeek: 1, allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }], noHourRestriction: false });
+  const SIX_AM_POLICY = Object.freeze({ maxDaysPerWeek: 2, allowedHours: [{ start: '05:00', end: '09:00' }, { start: '20:00', end: '23:59' }], noHourRestriction: false });
+  const NO_HOUR_RESTRICTION = Object.freeze({ maxDaysPerWeek: 2, allowedHours: null, noHourRestriction: true });
   const inPhaseIII = () => PHASE_III;
   const inSixAm = () => SIX_AM_POLICY;
   const inUnrestricted = () => NO_HOUR_RESTRICTION;
-  const at = (completed, deadline, hold = null) => ({
-    state: hold ? 'hold_then_water_in' : 'water_in', completedAt: et(completed), waterInBy: et(deadline), ...(hold ? { holdUntil: et(hold) } : {}),
+  const at = (completed, deadline, hold = null, extra = {}) => ({
+    state: hold ? 'hold_then_water_in' : 'water_in', completedAt: et(completed), waterInBy: et(deadline), ...(hold ? { holdUntil: et(hold) } : {}), ...extra,
   });
 
   test('Phase III picks the next early-morning 12:01-4 AM window, never evening 8 PM-midnight', () => {
     // Plain water-in: Thu 2 PM -> Fri 12 PM -> Fri morning 12:01-4 AM
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00'), inPhaseIII)).toBe('Fri morning between 12:01 and 4 AM');
-    // 24h hold ending Fri 3 PM, deadline Sat 3 PM (Ames Forbes shape) -> Sat morning 12:01-4 AM
+    // 24h hold ending Fri 3 PM followed by a Saturday water-in deadline -> Sat morning 12:01-4 AM
     expect(morningWindowPhrase(at('2026-12-03T14:04', '2026-12-05T15:00', '2026-12-04T15:00'), inPhaseIII)).toBe('Sat morning between 12:01 and 4 AM');
   });
 
-  test('when 6 AM is allowed (allowedHours covering 06:00-07:00 or noHourRestriction), picks "<Day> morning at 6 AM"', () => {
+  test('when 6 AM is allowed (06:00-08:00+ or noHourRestriction) and the prescribed cycle fits, picks "<Day> morning at 6 AM"', () => {
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00'), inSixAm)).toBe('Fri morning at 6 AM');
     expect(morningWindowPhrase(at('2026-12-03T14:04', '2026-12-05T15:00', '2026-12-04T15:00'), inUnrestricted)).toBe('Sat morning at 6 AM');
-    // Policy ending at 07:00 still fits a 6 AM run
-    const toSeven = () => ({ allowedHours: [{ start: '06:00', end: '07:00' }], noHourRestriction: false });
-    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T07:00'), toSeven)).toBe('Fri morning at 6 AM');
-    // Deadline before 07:00 does not leave 60 minutes after 6 AM -> falls back to deadline wording
-    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T06:30'), inSixAm)).toBeNull();
+    // Policy ending at 08:00 fits an 80-minute rotor zone starting at 6 AM
+    const toEight = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '06:00', end: '08:00' }], noHourRestriction: false });
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T08:00', null, { minutes: { rotor: 80 } }), toEight)).toBe('Fri morning at 6 AM');
+    // Policy ending at 07:00 cannot fit the 2-hour 6 AM floor (or an 80-min rotor zone) -> falls back to deadline wording
+    const toSeven = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '06:00', end: '07:00' }], noHourRestriction: false });
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { rotor: 80 } }), toSeven)).toBeNull();
+    // Deadline before 08:00 (or before 6 AM + prescribed cycle) falls back to deadline wording
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T07:30'), inSixAm)).toBeNull();
+    // Prescribed cycle longer than the 06:00-08:00 policy window (e.g. 150 min) falls back to deadline wording,
+    // while a wider 00:00-10:00 window accepts it
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 150 } }), toEight)).toBeNull();
+    const toTen = () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '00:00', end: '10:00' }], noHourRestriction: false });
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 150 } }), toTen)).toBe('Fri morning at 6 AM');
+    // On DST spring-forward (2027-03-14), 00:01-04:00 is only 179 elapsed minutes: a 180-min cycle does not fit
+    expect(morningWindowPhrase(at('2027-03-13T14:00', '2027-03-14T14:00', null, { minutes: { measured: 180 } }), inPhaseIII)).toBeNull();
+    expect(morningWindowPhrase(at('2027-03-13T14:00', '2027-03-14T14:00', null, { minutes: { measured: 179 } }), inPhaseIII)).toBe('Sun morning between 12:01 and 4 AM');
   });
 
   test('nowMs floor prevents naming a morning window that already started on a delayed send', () => {
@@ -252,11 +255,12 @@ describe('morningWindowPhrase', () => {
 
   test.each([
     ['no policy', () => null],
-    ['no hours on the policy', () => ({ allowedHours: null, noHourRestriction: false })],
-    ['evening window only (never recommended)', () => ({ allowedHours: [{ start: '20:00', end: '23:59' }], noHourRestriction: false })],
-    ['overnight window that ends early', () => ({ allowedHours: [{ start: '00:01', end: '03:30' }], noHourRestriction: false })],
-    ['overnight window that starts late', () => ({ allowedHours: [{ start: '01:00', end: '04:00' }], noHourRestriction: false })],
-    ['morning window that ends before 7 AM', () => ({ allowedHours: [{ start: '05:00', end: '06:30' }], noHourRestriction: false })],
+    ['zero-day watering ban', () => ({ maxDaysPerWeek: 0, allowedHours: null, noHourRestriction: true })],
+    ['no hours on the policy', () => ({ maxDaysPerWeek: 1, allowedHours: null, noHourRestriction: false })],
+    ['evening window only (never recommended)', () => ({ maxDaysPerWeek: 1, allowedHours: [{ start: '20:00', end: '23:59' }], noHourRestriction: false })],
+    ['overnight window that ends early', () => ({ maxDaysPerWeek: 1, allowedHours: [{ start: '00:01', end: '03:30' }], noHourRestriction: false })],
+    ['overnight window that starts late', () => ({ maxDaysPerWeek: 1, allowedHours: [{ start: '01:00', end: '04:00' }], noHourRestriction: false })],
+    ['morning window that ends before 8 AM', () => ({ maxDaysPerWeek: 2, allowedHours: [{ start: '05:00', end: '07:59' }], noHourRestriction: false })],
   ])('%s returns null', (_name, policyAt) => {
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00'), policyAt)).toBeNull();
   });

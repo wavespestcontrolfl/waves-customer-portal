@@ -805,7 +805,7 @@ describe('short lawn watering text', () => {
   });
 });
 
-describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window and simplifies long timed holds', () => {
+describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window', () => {
   const { loadWateringHome } = require('../services/watering-home');
   const { parseETDateTime } = require('../utils/datetime-et');
   const ENV_KEYS = ['GATE_LAWN_WATERING_SMS', 'GATE_LAWN_WATERING_RULE', 'GATE_LAWN_WATERING_TEXT_HOURS', 'IRRIGATION_RESTRICTION_POLICY'];
@@ -883,7 +883,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
     expect((await send()).body).toBe(`Lawn watering: ${SIX_AM_MORNING}`);
   });
 
-  test('gate on, 24h hold with dry flag: simplifies hold and names the next morning window', async () => {
+  test('gate on, 24h hold with dry flag: preserves drying requirement and names the next morning window', async () => {
     const out = await send({ instruction: frozen({
       state: 'hold_then_water_in',
       holdUntil: parseETDateTime('2026-11-13T18:00').toISOString(),
@@ -892,24 +892,14 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
       waterInBy: parseETDateTime('2026-11-14T18:00').toISOString(),
       waterInByLabel: 'Sat 6 PM',
     }) });
-    expect(out.lines).toBe('Skip lawn watering until Fri 6 PM. Then water about 1/4 inch Sat morning between 12:01 and 4 AM, even on an off day.');
-    expect(out.lines).not.toContain('and the treatment is dry');
+    expect(out.lines).toBe('Skip lawn watering until Fri 6 PM and the treatment is dry. Then water about 1/4 inch Sat morning between 12:01 and 4 AM, even on an off day.');
   });
 
-  test('gate off: no read of the home and legacy text (including dry tail), byte for byte', async () => {
+  test('gate off: no read of the home and legacy text, byte for byte', async () => {
     delete process.env.GATE_LAWN_WATERING_TEXT_HOURS;
     const off = await send();
     expect(off.lines).toBe(LEGACY);
     expect(loadWateringHome).not.toHaveBeenCalled();
-    const heldOff = await send({ instruction: frozen({
-      state: 'hold_then_water_in',
-      holdUntil: parseETDateTime('2026-11-13T18:00').toISOString(),
-      holdUntilLabel: 'Fri 6 PM',
-      holdUntilPlanLabel: 'Fri 6 PM and the spray has dried',
-      waterInBy: parseETDateTime('2026-11-14T18:00').toISOString(),
-      waterInByLabel: 'Sat 6 PM',
-    }) });
-    expect(heldOff.lines).toBe('Skip lawn watering until Fri 6 PM and the treatment is dry. Then water about 1/4 inch by Sat 6 PM, even on an off day.');
     process.env.GATE_LAWN_WATERING_TEXT_HOURS = '1';
     expect((await send()).lines).toBe(LEGACY);
     expect(loadWateringHome).not.toHaveBeenCalled();
@@ -969,6 +959,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
 
   test.each([
     ['no policy in force (expired)', { ...ORDER, expiresOn: '2026-11-01' }],
+    ['a zero-day watering ban even with noHourRestriction', { ...ORDER, maxDaysPerWeek: 0, allowedHours: undefined, noHourRestriction: true }],
     ['a county the order does not cover', { ...ORDER, coverage: { counties: ['Sarasota'], partial: [] } }],
     ['an order with only evening hours', { ...ORDER, allowedHours: [{ start: '20:00', end: '23:59' }] }],
     ['no allowedHours and noHourRestriction false', { ...ORDER, allowedHours: undefined, noHourRestriction: false }],

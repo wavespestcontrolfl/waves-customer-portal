@@ -106,16 +106,26 @@ describe('afterVisitMorningWindowKind: shared morning classifier', () => {
     expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '00:00', end: '04:00' }] }))).toBe('early_morning_order');
   });
 
-  test('classifies 06:00-07:00 windows or noHourRestriction as morning_6am', () => {
+  test('classifies 06:00-08:00+ windows (respecting minEnd) or noHourRestriction as morning_6am', () => {
     expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '09:00' }] }))).toBe('morning_6am');
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '07:00' }] }))).toBe('morning_6am');
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '08:00' }] }))).toBe('morning_6am');
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '08:00' }] }), { minEnd: '08:30' })).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '09:00' }] }), { minEnd: '08:30' })).toBe('morning_6am');
     expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 2, allowedHours: null, noHourRestriction: true })).toBe('morning_6am');
   });
 
-  test('evening-only, missing, or partial windows return null', () => {
+  test('zero-day, negative, or missing maxDaysPerWeek returns null even with noHourRestriction', () => {
+    expect(afterVisitMorningWindowKind(policy({ maxDaysPerWeek: 0 }))).toBeNull();
+    expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 0, allowedHours: null, noHourRestriction: true })).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ maxDaysPerWeek: -1 }))).toBeNull();
+    expect(afterVisitMorningWindowKind({ allowedHours: null, noHourRestriction: true })).toBeNull();
+  });
+
+  test('evening-only, missing, or too-short morning windows return null', () => {
     expect(afterVisitMorningWindowKind(null)).toBeNull();
     expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '20:00', end: '23:59' }] }))).toBeNull();
-    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '06:30' }] }))).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '07:00' }] }))).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '07:59' }] }))).toBeNull();
     expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 1, allowedHours: null, noHourRestriction: false })).toBeNull();
   });
 });

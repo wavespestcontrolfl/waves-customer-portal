@@ -23,7 +23,7 @@
  * Every sentence is GSM-7 (ASCII apostrophe and fractions).
  */
 
-const { formatInches, _private: { formatWhen, WEEKDAYS, DRY_HOLD_FLOOR_HOURS } } = require('./lawn-watering-instruction');
+const { formatInches, _private: { formatWhen, WEEKDAYS } } = require('./lawn-watering-instruction');
 const { afterVisitMorningWindowKind } = require('../lawn-watering-time-line');
 const { etDateString, etParts, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 
@@ -36,8 +36,7 @@ const EARLY_MORNING_START = '00:01';
 const EARLY_MORNING_END = '04:00';
 const SIX_AM_PHRASE = 'morning at 6 AM';
 const SIX_AM_START = '06:00';
-const SIX_AM_END = '07:00';
-const LONG_HOLD_DRY_REDUNDANT_MS = DRY_HOLD_FLOOR_HOURS * 3600000;
+const MIN_SIX_AM_RUN_MINUTES = 120;
 const MAX_WEEKDAY_OFFSET = 6;
 
 const ascii = (text) => text.replace(/’/g, "'").replace(/½/g, '1/2').replace(/¼/g, '1/4').replace(/¾/g, '3/4');
@@ -48,11 +47,7 @@ const posNum = (value) => {
 };
 
 // The hold sentence. `alone` = the whole text is the hold.
-// When `conciseTimedHold` is true (GATE_LAWN_WATERING_TEXT_HOURS, owner 2026-12-03),
-// a timed hold of at least DRY_HOLD_FLOOR_HOURS (6 h, e.g. a 24 h herbicide hold)
-// drops the redundant "and the treatment is dry" tail; shorter holds and records
-// with no valid completedAt keep both conditions.
-function holdSentence(instruction, alone, { conciseTimedHold = false } = {}) {
+function holdSentence(instruction, alone) {
   const until = label(instruction.holdUntilLabel);
   if (!until) return null;
   if (!instruction.holdUntil) {
@@ -61,12 +56,7 @@ function holdSentence(instruction, alone, { conciseTimedHold = false } = {}) {
     return alone ? 'Let the treatment dry before you water.' : 'Let the treatment dry first.';
   }
   const waitsForDry = typeof instruction.holdUntilPlanLabel === 'string' && instruction.holdUntilPlanLabel !== until;
-  const holdMs = Date.parse(instruction.holdUntil);
-  const completedMs = Date.parse(instruction.completedAt);
-  const longTimedHold = conciseTimedHold
-    && Number.isFinite(holdMs) && Number.isFinite(completedMs)
-    && (holdMs - completedMs) >= LONG_HOLD_DRY_REDUNDANT_MS;
-  return (waitsForDry && !longTimedHold)
+  return waitsForDry
     ? `Skip lawn watering until ${until} and the treatment is dry.`
     : `Skip lawn watering until ${until}.`;
 }
@@ -107,11 +97,9 @@ function laterSentence(instruction) {
  * @param {string|null} [opts.morningWindow]  phrase from morningWindowPhrase (e.g.
  *   'Sat morning between 12:01 and 4 AM' or 'Sat morning at 6 AM'): replaces
  *   "by <deadline>" on the plain run clause. Default null = deadline wording, byte for byte.
- * @param {boolean} [opts.conciseTimedHold]  when true, drops redundant "and the treatment
- *   is dry" on timed holds of at least DRY_HOLD_FLOOR_HOURS. Default false = legacy wording.
  * @returns {string|null}       the steps for the text, or null (send the full lines)
  */
-function shortWateringText(instruction, { morningWindow = null, conciseTimedHold = false } = {}) {
+function shortWateringText(instruction, { morningWindow = null } = {}) {
   if (!instruction || typeof instruction !== 'object') return null;
   const { state } = instruction;
   if (state === 'none') return NONE_TEXT;
@@ -119,7 +107,7 @@ function shortWateringText(instruction, { morningWindow = null, conciseTimedHold
   const parts = [];
   const hasHold = state !== 'water_in';
   if (hasHold) {
-    const hold = holdSentence(instruction, state === 'hold', { conciseTimedHold });
+    const hold = holdSentence(instruction, state === 'hold');
     if (!hold) return null;
     parts.push(hold);
   }
@@ -144,42 +132,65 @@ function shortWateringText(instruction, { morningWindow = null, conciseTimedHold
   return ascii(parts.join(' '));
 }
 
+// Minimum cycle minutes prescribed by the frozen instruction (0 when amount-only or unknown).
+// When both spray and rotor zones are printed, require at least one of each back-to-back.
+function prescribedCycleMinutes(instruction) {
+  const m = instruction && instruction.minutes;
+  if (!m || typeof m !== 'object') return 0;
+  const measured = posNum(m.measured) || 0;
+  const spray = posNum(m.spray) || 0;
+  const rotor = posNum(m.rotor) || 0;
+  return Math.max(measured, spray + rotor);
+}
+
+function hhmmAfterSixAm(minutes) {
+  const total = 6 * 60 + Math.ceil(minutes);
+  if (!Number.isFinite(total) || total >= 24 * 60) return null;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 /**
  * The morning window the short text may name (owner 2026-12-03, GATE_LAWN_WATERING_TEXT_HOURS):
  * walks up to 5 ET calendar days after the completion day (6+ days out is ambiguous as a bare
  * weekday and keeps the deadline wording) to find the first lawful morning window that starts
- * at or after `max(holdUntil || completedAt, nowMs)` and finishes by `waterInBy`.
- *   - Under a policy that allows 6:00-7:00 AM (or explicit noHourRestriction): `<Day> morning at 6 AM`
- *     (requires [06:00, 07:00] inside [floor, deadline]).
- *   - Under a water-shortage order allowing 12:01-4:00 AM (e.g. SWFWMD Modified Phase III):
- *     `<Day> morning between 12:01 and 4 AM` (requires [00:01, 04:00] inside [floor, deadline]).
- *   - Never recommends evening (8 PM - midnight) watering; same-day deadlines or unknown/expired
- *     policies return null so the text keeps its "by <deadline>" wording.
+ * at or after `max(holdUntil || completedAt, nowMs)`, fits the prescribed cycle duration, and
+ * finishes by `waterInBy`.
+ *   - Under a policy that allows 06:00 through max(08:00, 06:00 + prescribed cycle) (or explicit
+ *     noHourRestriction): `<Day> morning at 6 AM`.
+ *   - Under a water-shortage order allowing 12:01-4:00 AM (e.g. SWFWMD Modified Phase III) whose
+ *     elapsed span fits the prescribed cycle: `<Day> morning between 12:01 and 4 AM`.
+ *   - Never recommends evening (8 PM - midnight) watering; same-day deadlines, zero-day policies,
+ *     cycles that overrun the verified window, or unknown/expired policies return null so the text
+ *     keeps its "by <deadline>" wording.
  * Pure: `policyAt(instant)` returns the restriction policy in force at the candidate window start.
  * @returns {string|null}
  */
-function morningWindowPhrase(instruction, policyAt, { nowMs = null } = {}) {
+function morningWindowPhrase(instruction, policyAt, opts) {
   if (!instruction || typeof policyAt !== 'function') return null;
   const baseFloor = Date.parse(instruction.holdUntil || instruction.completedAt);
   const completed = Date.parse(instruction.completedAt);
   const deadline = Date.parse(instruction.waterInBy);
   if (![baseFloor, completed, deadline].every(Number.isFinite)) return null;
+  const nowMs = opts && opts.nowMs;
   const floor = Number.isFinite(nowMs) ? Math.max(baseFloor, nowMs) : baseFloor;
   if (floor > deadline) return null;
+  const cycleMinutes = prescribedCycleMinutes(instruction);
+  const sixAmMinutes = Math.max(MIN_SIX_AM_RUN_MINUTES, cycleMinutes);
+  const sixAmMinEnd = hhmmAfterSixAm(sixAmMinutes);
   const completedDate = new Date(completed);
   for (let offset = 0; offset < MAX_WEEKDAY_OFFSET; offset += 1) {
-    const day = etDateString(offset === 0 ? completedDate : addETDays(completedDate, offset));
+    const day = etDateString(addETDays(completedDate, offset));
     const earlyStart = parseETDateTime(`${day}T${EARLY_MORNING_START}`);
     if (earlyStart.getTime() > deadline) return null;
     const earlyEnd = parseETDateTime(`${day}T${EARLY_MORNING_END}`);
     if (earlyStart.getTime() >= floor && earlyEnd.getTime() <= deadline
-      && afterVisitMorningWindowKind(policyAt(earlyStart)) === 'early_morning_order') {
+      && cycleMinutes * 60000 <= (earlyEnd.getTime() - earlyStart.getTime())
+      && afterVisitMorningWindowKind(policyAt(earlyStart), { minEnd: sixAmMinEnd }) === 'early_morning_order') {
       return `${WEEKDAYS[etParts(earlyStart).dayOfWeek]} ${EARLY_MORNING_PHRASE}`;
     }
     const sixStart = parseETDateTime(`${day}T${SIX_AM_START}`);
-    const sixEnd = parseETDateTime(`${day}T${SIX_AM_END}`);
-    if (sixStart.getTime() >= floor && sixEnd.getTime() <= deadline
-      && afterVisitMorningWindowKind(policyAt(sixStart)) === 'morning_6am') {
+    if (sixAmMinEnd && sixStart.getTime() >= floor && sixStart.getTime() + sixAmMinutes * 60000 <= deadline
+      && afterVisitMorningWindowKind(policyAt(sixStart), { minEnd: sixAmMinEnd }) === 'morning_6am') {
       return `${WEEKDAYS[etParts(sixStart).dayOfWeek]} ${SIX_AM_PHRASE}`;
     }
   }
