@@ -377,7 +377,7 @@ function costLineFromUsage(row, areaSqFt = 0) {
 // persist one-twelfth of a case price as the catalog figure.
 const COUNT_GENERIC = /^(?:count|ct|pcs?|pieces?|each|ea|units?)$/;
 const COUNT_CONTAINER = /^(?:cases?|packs?|boxes|box|bags?|pails?|kits?)$/;
-const COUNT_ITEM = /^(?:stations?|cartridges?|traps?|tubes?|syringes?|packets?|pouches?|bottles?|cans?|vials?|boards?|blocks?|blox|briquets?|briquettes?|dunks?|tablets?|signs?|stakes?|cards?|stickers?|placements?|refills?|sachets?)$/;
+const COUNT_ITEM = /^(?:stations?|cartridges?|traps?|tubes?|syringes?|packets?|pouches?|bottles?|cans?|vials?|boards?|blocks?|blox|briquets?|briquettes?|dunks?|tablets?|signs?|stakes?|cards?|stickers?|placements?|refills?|sachets?|pairs?|suits?|plugs?|heads?)$/;
 const singularCount = (w) => ({ boxes: 'box', blox: 'block', briquettes: 'briquet', pouches: 'pouch' }[w] || w.replace(/s$/, ''));
 
 // Item count inside a measured multipack ("4 x 30 g" -> 4 each, "4 x 30g tubes" -> 4 tube,
