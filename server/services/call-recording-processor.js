@@ -5136,9 +5136,16 @@ function callAlertServiceLabel(extracted, v2Extraction = null) {
   if (v2Extraction && isV2Extraction(v2Extraction)) {
     const v2Flat = flatView(v2Extraction);
     const v2Category = v2Extraction.service_request?.primary_service_category || null;
-    return nonAssessmentService(v2Flat.specific_service_name)
-      || (v2Category ? concreteServiceText(v2PrimaryLabelForCategory(v2Category)) : '')
-      || concreteServiceText(v2Flat.matched_service)
+    const specific = nonAssessmentService(v2Flat.specific_service_name);
+    if (specific) return specific;
+    const familyLabel = v2Category ? concreteServiceText(v2PrimaryLabelForCategory(v2Category)) : '';
+    if (familyLabel) return familyLabel;
+    if (v2Category === 'termite') {
+      return hasTermiteWorkCue(extracted?.requested_service) || hasTermiteWorkCue(extracted?.matched_service)
+        ? 'Termite Service'
+        : 'Termite Inspection';
+    }
+    return concreteServiceText(v2Flat.matched_service)
       || nonAssessmentService(extracted?.matched_service)
       || concreteServiceText(extracted?.requested_service)
       || null;
@@ -7217,7 +7224,7 @@ async function reconcileFormerLeadLinkage({
 // CONTRACT: never throws — the race-mint call site sits inside the mint's
 // try/catch, where a thrown notify error would be misread as a mint failure
 // and null out a lead that DID insert.
-async function notifyNewCallLead({ leadId, phone, extracted, v2Extraction = null, leadSourceId, leadSourceRow, call }) {
+async function notifyNewCallLead({ leadId, phone, extracted, v2Extraction = null, adoptedV2Extraction = null, leadSourceId, leadSourceRow, call }) {
   const callerName = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name || '')]
     .filter(Boolean)
     .join(' ');
@@ -7244,7 +7251,7 @@ async function notifyNewCallLead({ leadId, phone, extracted, v2Extraction = null
         name: callerName || (phone ? maskPhone(phone) : null),
         source: leadSourceRow?.name || null,
         zip: extracted.zip || null,
-        service: callAlertServiceLabel(extracted, v2Extraction),
+        service: callAlertServiceLabel(extracted, v2Extraction || adoptedV2Extraction),
         phone,
         message: !!extracted.call_summary,
         leadId,
@@ -18507,7 +18514,7 @@ const CallRecordingProcessor = {
           // branches live in notifyNewCallLead (shared with the claim-race
           // recovery mint below) and never throw — a notify failure must never
           // break call processing.
-          await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, leadSourceId, leadSourceRow, call });
+          await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, adoptedV2Extraction, leadSourceId, leadSourceRow, call });
 
           // No knownSiblingId here: phoneNameConflictLeadId is the lookup's
           // NEWEST conflicting row, not an exact identification — with 2+
@@ -19529,7 +19536,7 @@ const CallRecordingProcessor = {
                 leadId = conflictFresh.id;
                 current = conflictFresh;
                 raceRecovered = true;
-                await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, leadSourceId, leadSourceRow, call });
+                await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, adoptedV2Extraction, leadSourceId, leadSourceRow, call });
                 // This mint is the shared-line duplicate case in person — the
                 // conflicting lead is the row the guarded write just bounced
                 // off. Cross-note both timelines like the lookup-miss mint
@@ -19608,7 +19615,7 @@ const CallRecordingProcessor = {
                 // closed, so this lead otherwise landed with no bell or push).
                 // notifyNewCallLead never throws, so a notify failure cannot
                 // be mistaken for a mint failure by the catch below.
-                await notifyNewCallLead({ leadId, phone: null, extracted, v2Extraction: v2ApprovedExtraction, leadSourceId, leadSourceRow, call });
+                await notifyNewCallLead({ leadId, phone: null, extracted, v2Extraction: v2ApprovedExtraction, adoptedV2Extraction, leadSourceId, leadSourceRow, call });
                 // The dropped-call suppression above was judged against the
                 // REPLACED candidate's on-file address; the recovery row
                 // carries only this call's extraction, which the detector

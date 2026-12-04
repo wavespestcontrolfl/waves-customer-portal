@@ -449,6 +449,51 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
         callbackAsked: true,
       });
       expect(vmPlan).toMatchObject({ service: 'WDO Inspection' });
+
+      // Adopted-but-unapproved V2 (v2Extraction=null, adoptedV2Extraction=WDO) still overrides stale V1 specialty
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-wdo-adopted-only',
+        phone: '+19415550196',
+        extracted: staleV1Extracted,
+        v2Extraction: null,
+        adoptedV2Extraction: v2WdoApproved,
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_WDO_ADOPTED' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'WDO Inspection',
+      }));
+
+      // Termite treatment cue preserves "Termite Service" over flatView's coarse "Termite Inspection"
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-termite-treat',
+        phone: '+19415550195',
+        extracted: {
+          first_name: null,
+          last_name: null,
+          zip: '34205',
+          is_voicemail: false,
+          matched_service: 'Termite Service',
+          requested_service: 'termite treatment around the foundation',
+          specific_service_name: null,
+          call_summary: 'Caller asked for termite treatment.',
+        },
+        v2Extraction: {
+          ...v2Payload,
+          service_request: { primary_service_category: 'termite', specific_service_name: null },
+        },
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_TERMITE' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'Termite Service',
+      }));
     } finally {
       triggerSpy.mockRestore();
     }
