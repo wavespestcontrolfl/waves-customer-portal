@@ -7496,11 +7496,17 @@ const EstimateConverter = {
             service_type: unit?.service?.name,
           });
           if (!unitKey) return undefined;
-          const match = opts.firstApplicationRowAmounts.find((r) => (
+          const matches = opts.firstApplicationRowAmounts.filter((r) => (
             RecurringAppointmentSeeder.serviceKeyFor({ service: r?.service, service_type: r?.name }) === unitKey
           ));
-          const amt = match ? Number(match.amount) : NaN;
-          return Number.isFinite(amt) && amt >= 0 ? amt : undefined;
+          if (!matches.length) return undefined;
+          let sum = 0;
+          for (const r of matches) {
+            const amt = Number(r?.amount);
+            if (!Number.isFinite(amt) || amt < 0) return undefined;
+            sum += amt;
+          }
+          return Math.round(sum * 100) / 100;
         };
         for (const unit of promotedUnits) {
           if (!reservedStart?.scheduled_date) break;

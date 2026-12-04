@@ -249,6 +249,7 @@ export default function SlotPicker({
   serviceCadences = null,
   firstVisitService,
   onFirstVisitServiceChange,
+  onMultiHourStatus,
   onFirstSlotDate = null,
   cityLabel = null,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
@@ -424,6 +425,7 @@ export default function SlotPicker({
         if (cancelled) return;
         if (body === PAGE_TOOK_REFUSAL) { setLoading(false); return; }
         if (isContactReview(body)) { setLoading(false); reportContactReview(body); return; }
+        onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : null);
         setData(body);
         setLoading(false);
       })

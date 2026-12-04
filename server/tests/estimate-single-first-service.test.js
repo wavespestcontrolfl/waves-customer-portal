@@ -124,6 +124,26 @@ describe('resolveSingleFirstVisitBilling (bill when done for pay-per-visit bundl
       reservationRow: { service_key_snapshot: 'lawn_care_9', service_type: 'Lawn Care' },
     });
     expect(zeroCredited).toMatchObject({ serviceKey: 'lawn_care', amount: 0 });
+
+    const termiteWithRental = resolveSingleFirstVisitBilling({
+      combinedCapacityLive: false,
+      treatAsOneTime: false,
+      tierBillsMonthly: false,
+      billingTerm: 'per_application',
+      firstApplicationRowAmounts: [
+        { service: 'pest_control', name: 'Pest Control', amount: 129.00 },
+        { service: 'termite_bait', name: 'Termite Bait', amount: 120.00 },
+        { service: 'termite_bait', name: 'Termite Station Rental', amount: 15.00 },
+      ],
+      acceptPlanCreditSlice: { label: 'Bundle Credit', firstVisitSlice: 25, rowSlices: [10, 12, 3] },
+      firstVisitService: 'termite_bait',
+      reservationRow: { service_key_snapshot: 'termite_bait', service_type: 'Termite Bait' },
+    });
+    expect(termiteWithRental).toMatchObject({
+      serviceKey: 'termite_bait',
+      amount: 135.00,
+      rowSlice: 15.00,
+    });
   });
 
   it('returns null when combined capacity is live, when no reservationRow exists, or for one-time/monthly/prepay', () => {

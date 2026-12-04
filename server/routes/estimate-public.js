@@ -1648,6 +1648,9 @@ function estimateFamilyKeysForAdoption(estimate, estData, { serviceMode, service
     const recurringKeys = (recurringSvcList || [])
       .map((svc) => serviceFamilyKeyForAdoption(svc))
       .filter(Boolean);
+    if (process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true' && recurringKeys.length > 1) {
+      return new Set(recurringKeys);
+    }
     const primaryRecurring = recurringKeys.includes('pest_control')
       ? 'pest_control'
       : recurringKeys[0];
@@ -4151,17 +4154,28 @@ function resolveSingleFirstVisitBilling({
   }) || '';
   const requestedKey = heldKey || (typeof firstVisitService === 'string' && firstVisitService.trim().toLowerCase()) || '';
   if (!requestedKey) return { unavailable: true };
-  const matchedIndex = rows.findIndex((r) => serviceKeyFor({ service: r.service, service_type: r.name }) === requestedKey);
-  if (matchedIndex === -1) return { unavailable: true };
-  const row = rows[matchedIndex];
-  const parsedAmount = row ? Number(row.amount) : NaN;
-  if (!row || !Number.isFinite(parsedAmount) || parsedAmount < 0) return { unavailable: true };
-  const rowSlice = acceptPlanCreditSlice ? (Number(acceptPlanCreditSlice.rowSlices?.[matchedIndex]) || 0) : 0;
+  // Sum ALL rows normalizing to requestedKey so riders (e.g., termite station rental)
+  // and their plan-credit slices fold into the physical service's visit price.
+  const matchedIndices = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    if (serviceKeyFor({ service: rows[i]?.service, service_type: rows[i]?.name }) === requestedKey) {
+      matchedIndices.push(i);
+    }
+  }
+  if (!matchedIndices.length) return { unavailable: true };
+  let totalAmount = 0;
+  let totalSlice = 0;
+  for (const idx of matchedIndices) {
+    const parsedAmount = Number(rows[idx]?.amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) return { unavailable: true };
+    totalAmount += parsedAmount;
+    if (acceptPlanCreditSlice) totalSlice += Number(acceptPlanCreditSlice.rowSlices?.[idx]) || 0;
+  }
   return {
-    serviceKey: serviceKeyFor({ service: row.service, service_type: row.name }) || requestedKey,
-    amount: parsedAmount,
-    rowSlice,
-    row,
+    serviceKey: requestedKey,
+    amount: Math.round(totalAmount * 100) / 100,
+    rowSlice: Math.round(totalSlice * 100) / 100,
+    row: rows[matchedIndices[0]],
   };
 }
 
@@ -10964,6 +10978,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         serviceMode: preflightServiceMode,
         selectedFrequency: selectedFrequencyKey,
         serviceCadences: preflightCadences,
+        ...(typeof req.body?.firstVisitService === 'string' && req.body.firstVisitService.trim()
+          ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
     if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
@@ -11229,6 +11245,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         serviceMode: treatAsOneTime ? 'one_time' : 'recurring',
         selectedFrequency: selectedFrequencyKey,
         serviceCadences: preflightCadences,
+        ...(typeof req.body?.firstVisitService === 'string' && req.body.firstVisitService.trim()
+          ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
     const multiHourOfficeSchedule = multiHourAcceptCheck.multiHourOfficeSchedule === true;

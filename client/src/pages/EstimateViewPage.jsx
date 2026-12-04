@@ -6582,6 +6582,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [selectedAddOns, setSelectedAddOns] = useState({});
   const [selectedSlotId, setSelectedSlotId] = useState(null);
   const [firstVisitService, setFirstVisitService] = useState(null);
+  const [slotMultiHourOverride, setSlotMultiHourOverride] = useState(null);
   // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request this tab just sent ({ days, window }). Nothing is stored, so a
   // reopened link shows the normal picker and the request link again.
   const [sentFirstVisitRequest, setSentFirstVisitRequest] = useState(null);
@@ -7031,7 +7032,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // linked appointment: no self-servable slots exist, so the accept CTA renders
   // WITHOUT a slot pick — the team schedules after approval.
   const commercialManualScheduleAccept = acceptance.mode === 'commercial_site_confirmation';
-  const multiHourManualScheduleAccept = acceptance.mode === 'multi_hour_office_schedule';
+  const multiHourManualScheduleAccept = acceptance.mode === 'multi_hour_office_schedule'
+    || (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling === true);
   const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
@@ -11326,9 +11328,11 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   onFirstVisitServiceChange={(svc) => {
                     if (SLOT_SELECTION_LOCKED_PHASES.has(ctaPhaseRef.current)) return;
                     setFirstVisitService(svc);
+                    setSlotMultiHourOverride(null);
                     setSelectedSlotId(null);
                     setSelectedSlotMeta(null);
                   }}
+                  onMultiHourStatus={setSlotMultiHourOverride}
                   onFirstSlotDate={setFirstSlotDate}
                   cityLabel={estimateCity}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
