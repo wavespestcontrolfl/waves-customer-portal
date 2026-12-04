@@ -65,6 +65,7 @@ function isChannelDisabled(key, preview, allowedChannels) {
 function isPreDispatchRejection(status, data) {
   if (data?.channels) return false;
   if (status === 400 || status === 422) return true;
+  if (status === 403 && data?.code === "PRODUCT_DOCS_DISABLED") return true;
   return status === 409 && data?.code !== "SEND_OUTCOME_UNCERTAIN";
 }
 
@@ -74,7 +75,11 @@ function classifySendResponse(response, parsed, isRetry) {
     return { kind: "throw", error: "The server returned an unreadable send receipt." };
   }
   if (!response.ok && !isRetry && parsed.ok && isPreDispatchRejection(response.status, data)) {
-    return { kind: "unlock", error: data.error || "Send could not be started. Review the details and try again." };
+    return {
+      kind: "unlock",
+      error: data.error || "Send could not be started. Review the details and try again.",
+      clearProductDocs: response.status === 403 && data?.code === "PRODUCT_DOCS_DISABLED",
+    };
   }
   if (!response.ok && !data.channels) {
     return { kind: "throw", error: data.error || "Send failed. Your saved estimate is retained." };
@@ -274,6 +279,7 @@ export default function EstimateSendDialog({ request, onClose }) {
         // Server rejected the original request before any provider dispatch — release
         // the attempt lock so the operator can adjust inputs and retry cleanly.
         attempt.current = null;
+        if (verdict.clearProductDocs) setSelectedProductDocs([]);
         setError(verdict.error);
         return;
       }

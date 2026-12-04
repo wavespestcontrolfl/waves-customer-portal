@@ -59,13 +59,32 @@ function isGlobalIPv4(ip) {
   return !V4_BLOCKED_CIDRS.some(({ base, mask }) => ((num & mask) >>> 0) === base);
 }
 
+function expandIPv6(ip) {
+  const clean = String(ip || '').toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!clean || clean.includes('.')) return null;
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const fill = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (halves.length === 2 ? fill < 0 : left.length !== 8) return null;
+  const parts = [...left, ...Array(fill).fill('0'), ...right];
+  if (parts.length !== 8 || parts.some((p) => !/^[0-9a-f]{1,4}$/.test(p))) return null;
+  return parts.map((p) => parseInt(p, 16));
+}
+
+function isSpecialIPv62001(h) {
+  if (h[0] !== 0x2001) return false;
+  if (h[1] === 0x0000 || h[1] === 0x0db8) return true; // Teredo (2001::/32), Documentation (2001:db8::/32)
+  if (h[1] === 0x0002 && h[2] === 0x0000) return true; // Benchmarking (2001:2::/48)
+  return h[1] >= 0x0010 && h[1] <= 0x002f; // ORCHID / ORCHIDv2
+}
+
 function isGlobalIPv6(ip) {
-  const clean = String(ip || '').toLowerCase().replace(/^\[|\]$/g, '');
-  const head = clean.split(':')[0];
-  if (!head || head.length > 4 || !/^[0-9a-f]+$/.test(head)) return false;
-  const firstHextet = parseInt(head, 16);
-  // Only global unicast (2000::/3) is permitted; rejects ::1, fe80::/10, fc00::/7, ::ffff:*, etc.
-  return (firstHextet & 0xe000) === 0x2000;
+  const h = expandIPv6(ip);
+  if (!h || (h[0] & 0xe000) !== 0x2000) return false;
+  if (h[0] === 0x2002) return false; // 6to4 (2002::/16)
+  return !isSpecialIPv62001(h);
 }
 
 function isPrivateIp(ip) {
@@ -355,13 +374,22 @@ async function validateProductDocsSelection(db, rawSelection) {
   return { ok: true, items };
 }
 
-async function resolveAndPinHost(hostname, lookupImpl) {
+async function resolveAndPinHost(hostname, lookupImpl, deadlineMs) {
   if (net.isIP(hostname)) {
     if (isPrivateIp(hostname)) throw new Error(`Blocked private IP literal (${hostname}).`);
     return { address: hostname, family: net.isIP(hostname) };
   }
+  const remainingMs = typeof deadlineMs === 'number' ? deadlineMs - Date.now() : FETCH_TIMEOUT_MS;
+  if (remainingMs <= 0) throw new Error('Product document fetch exceeded total timeout deadline.');
   const lookupFn = lookupImpl || ((host, opts) => dns.promises.lookup(host, opts));
-  const raw = await lookupFn(hostname, { all: true });
+  let timer;
+  const raw = await Promise.race([
+    Promise.resolve(lookupFn(hostname, { all: true })),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Product document fetch exceeded total timeout deadline.')), remainingMs);
+      if (typeof timer.unref === 'function') timer.unref();
+    }),
+  ]).finally(() => clearTimeout(timer));
   const results = Array.isArray(raw) ? raw : raw ? [raw] : [];
   if (!results.length || results.some((r) => !r?.address || isPrivateIp(r.address))) {
     throw new Error(`Host resolved to a private or empty address (${hostname}).`);
@@ -440,7 +468,7 @@ async function fetchRemotePdf(rawUrl, { requestImpl, lookupImpl, maxBytes = MAX_
     if (Date.now() >= deadlineMs) throw new Error('Product document fetch exceeded total timeout deadline.');
     const check = validateRemoteUrl(currentUrl);
     if (!check.ok) throw new Error(check.error);
-    const pinned = await resolveAndPinHost(check.hostname, lookupImpl);
+    const pinned = await resolveAndPinHost(check.hostname, lookupImpl, deadlineMs);
     const response = await requestRemoteOnce(check.url, check.hostname, pinned, { requestImpl, maxBytes, deadlineMs });
     if (response.redirectLocation) {
       if (hop === MAX_REDIRECT_HOPS) throw new Error('Product document exceeded maximum redirect hops.');

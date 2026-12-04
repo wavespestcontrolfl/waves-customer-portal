@@ -3336,7 +3336,13 @@ async function prepareProductDocsBeforeSend(estimate, sendMethod, productDocs, c
     await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
     throw Object.assign(new Error('Product label and SDS attachments are currently disabled.'), { statusCode: 403, code: 'PRODUCT_DOCS_DISABLED' });
   }
-  const freshForDocs = await db('estimates').where({ id: estimate.id }).first() || estimate;
+  let freshForDocs;
+  try {
+    freshForDocs = await db('estimates').where({ id: estimate.id }).first() || estimate;
+  } catch (err) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw err;
+  }
   if (!String(estimate.customer_email || '').trim() || !String(freshForDocs.customer_email || '').trim()) {
     await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
     throw Object.assign(new Error('Product label and SDS attachments require sending an email to a saved customer email address.'), { statusCode: 400, code: 'PRODUCT_DOCS_REQUIRES_EMAIL' });
@@ -7343,6 +7349,7 @@ router._internals = {
   applyEstimateSearchFilter,
   operatorFirstVisitDiscountForEditSource,
   operatorSetupFeeWaiverForEditSource,
+  prepareProductDocsBeforeSend,
 };
 
 module.exports = router;

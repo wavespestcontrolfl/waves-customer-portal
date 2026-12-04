@@ -419,4 +419,40 @@ describe('saved estimate send confirmation',()=>{
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body).not.toHaveProperty('productDocs');
  });
+
+ it('unlocks controls and clears selected productDocs after a pre-dispatch 403 PRODUCT_DOCS_DISABLED response',async()=>{
+  let posts=0;
+  const productCatalog={
+   enabled:true,
+   maxDocs:4,
+   products:[
+    {id:'11111111-1111-4111-8111-111111111111',name:'Termidor SC',epaRegNumber:'7969-210',activeIngredient:'Fipronil',hasLabel:true,hasSds:false,suggested:true},
+   ],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){
+    posts++;
+    if(posts===1) return json({code:'PRODUCT_DOCS_DISABLED',error:'Product label and SDS attachments are currently disabled.'},403);
+    return json({sent:true,channels:{email:{ok:true,real:true}}});
+   }
+   if(String(url).includes('/product-docs')) return json(productCatalog);
+   return json(preview);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(await screen.findByLabelText('Attach Termidor SC Label'));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Product label and SDS attachments are currently disabled.');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Retrying checks the same attempt');
+  expect(screen.getByText('0/4 selected')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
+  const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  expect(bodies).toHaveLength(2);
+  expect(bodies[0].productDocs).toHaveLength(1);
+  expect(bodies[1]).not.toHaveProperty('productDocs');
+  expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
+ });
 });

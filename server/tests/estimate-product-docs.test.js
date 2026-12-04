@@ -436,16 +436,17 @@ describe('estimate-product-docs service', () => {
     expect(() => _private.readLocalLabelPdf('/etc/passwd')).toThrow();
     expect(() => _private.readLocalLabelPdf('/labels/not-a-pdf.txt')).toThrow();
 
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'labels-escape-'));
-    const outsideFile = path.join(os.tmpdir(), 'outside-secret.pdf');
+    const tmpParent = fs.mkdtempSync(path.join(os.tmpdir(), 'labels-escape-parent-'));
+    const tmpRoot = path.join(tmpParent, 'allowed');
+    fs.mkdirSync(tmpRoot);
+    const outsideFile = path.join(tmpParent, 'outside-secret.pdf');
     fs.writeFileSync(outsideFile, Buffer.from('%PDF-1.4\nsecret'));
     const linkPath = path.join(tmpRoot, 'escape.pdf');
     fs.symlinkSync(outsideFile, linkPath);
     try {
       expect(() => _private.readLocalLabelPdf('/labels/escape.pdf', [tmpRoot])).toThrow(/escapes/i);
     } finally {
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
-      fs.rmSync(outsideFile, { force: true });
+      fs.rmSync(tmpParent, { recursive: true, force: true });
     }
   });
 
@@ -494,6 +495,10 @@ describe('estimate-product-docs service', () => {
       'https://[fc00::1]/a.pdf',
       'https://[fe80::1]/a.pdf',
       'https://[::ffff:127.0.0.1]/a.pdf',
+      'https://[2001::1]/a.pdf',
+      'https://[2002:7f00:1::]/a.pdf',
+      'https://[2001:db8::1]/a.pdf',
+      'https://[2001:2::1]/a.pdf',
       'https://user:pass@assets.syngentapmp.com/a.pdf',
       'https://assets.syngentapmp.com:8443/a.pdf',
     ]) {
@@ -764,5 +769,34 @@ describe('admin-estimates product docs routes', () => {
     });
     expect(deduped.statusCode).toBe(200);
     expect(deduped.body.channels.email).not.toHaveProperty('attachedProductDocs');
+  });
+
+  test('fetchRemotePdf enforces wall-clock deadline even while DNS lookup hangs', async () => {
+    const noopReq = jest.fn();
+    const hungDnsLookup = jest.fn(() => new Promise(() => {}));
+    await expect(_private.fetchRemotePdf(
+      'https://assets.syngentapmp.com/pdf/labels/termidor-sc-label.pdf',
+      { requestImpl: noopReq, lookupImpl: hungDnsLookup, timeoutMs: 25 },
+    )).rejects.toThrow(/deadline/i);
+    expect(noopReq).not.toHaveBeenCalled();
+  });
+
+  test('prepareProductDocsBeforeSend releases claimed group siblings if preflight DB read throws', async () => {
+    const dbMock = makeFakeDb();
+    db.mockImplementation((table) => {
+      const inner = dbMock(table);
+      if (table === 'estimates') {
+        inner.first = jest.fn(async () => { throw new Error('transient db outage'); });
+      }
+      return inner;
+    });
+    const sibling = { id: 'sib-1', status: 'sending', priorStatus: 'draft', updated_at: new Date('2026-12-03T12:00:00.000Z') };
+    await expect(router._internals.prepareProductDocsBeforeSend(
+      estimateRow,
+      'email',
+      [{ productId: ID_LESCO, docType: 'label' }],
+      [sibling],
+    )).rejects.toThrow('transient db outage');
+    expect(mutations.some((m) => m.table === 'estimates' && m.patch.status === 'draft')).toBe(true);
   });
 });
