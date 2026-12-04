@@ -11,6 +11,7 @@
 //   - Charts hide themselves when their inputs are missing, rather than drawing empty.
 
 import { useRef, useState, useEffect, useContext } from 'react';
+import { flushSync } from 'react-dom';
 import { formatFrameMeta, resolveProgressionSelection } from '../../../lib/lawn-slider';
 import LawnSliderControls from '../../lawn/LawnSliderControls';
 import { COLORS, FONTS } from '../../../theme-brand';
@@ -1681,11 +1682,33 @@ function ProgressionMetaFooter({ view, print }) {
   );
 }
 
+// Transient browser print lifecycle: switches synchronously on beforeprint so
+// the printed snapshot uses untouched originals, then restores the slider on afterprint.
+function useActiveBrowserPrint() {
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onBefore = () => flushSync(() => setPrinting(true));
+    const onAfter = () => setPrinting(false);
+    const mql = window.matchMedia?.('print');
+    const onMedia = (e) => setPrinting(Boolean(e.matches));
+    window.addEventListener('beforeprint', onBefore);
+    window.addEventListener('afterprint', onAfter);
+    mql?.addEventListener?.('change', onMedia);
+    return () => {
+      window.removeEventListener('beforeprint', onBefore);
+      window.removeEventListener('afterprint', onAfter);
+      mql?.removeEventListener?.('change', onMedia);
+    };
+  }, []);
+  return printing;
+}
+
 // the other. In print it falls back to a side-by-side pair (no drag in a PDF).
 export function LawnProgressionSlider({ frames = [], note = null }) {
   const printStatic = usePrint();
-  const printRequested = usePrintRequested();
-  const print = printStatic || printRequested;
+  const printActive = useActiveBrowserPrint();
+  const print = printStatic || printActive;
   const [pos, setPos] = useState(50);
   const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
   const [showLightMatched, setShowLightMatched] = useState(true);

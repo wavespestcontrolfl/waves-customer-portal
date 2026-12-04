@@ -41,12 +41,16 @@ describe('LawnProgressionSlider smart baseline and light-match toggle', () => {
     expect(screen.queryByRole('button', { name: /View original|Light-matched/ })).toBeNull();
   });
 
-  it('switches to untouched original photos when browser print is triggered on the live report', () => {
+  it('switches to untouched original photos when browser print is triggered on the live report and restores the slider afterward', () => {
     render(<LawnProgressionSlider frames={THREE_FRAMES} />);
     expect(screen.getAllByRole('img').map((el) => el.getAttribute('src'))).toEqual(['https://img/v3-lm.jpg', 'https://img/v2-lm.jpg']);
     fireEvent(window, new Event('beforeprint'));
     expect(screen.getAllByRole('img').map((el) => el.getAttribute('src'))).toEqual(['https://img/v1.jpg', 'https://img/v3.jpg']);
+    expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.queryByRole('button', { name: /View original|Light-matched/ })).toBeNull();
     fireEvent(window, new Event('afterprint'));
+    expect(screen.getByRole('slider')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View original' })).toBeTruthy();
+    expect(screen.getAllByRole('img').map((el) => el.getAttribute('src'))).toEqual(['https://img/v3-lm.jpg', 'https://img/v2-lm.jpg']);
   });
 });
