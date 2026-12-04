@@ -1795,6 +1795,7 @@ module.exports._internals = {
   dayPromiseMoveIntent,
   bookingPlacesInRoute,
   hhmm,
+  withSelfServeNotice, isUnheldMoveNoticeBlocked, assertLockedHoldState, findConcurrentHoldReplay,
 };
 // The portal's card-removal notice (billing-v2) offers a reschedule link only
 // when THIS page would honor it — one eligibility verdict, never a mirror.

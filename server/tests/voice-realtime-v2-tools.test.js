@@ -12,7 +12,12 @@ const mockRelayExecute = jest.fn(async (tool) => (tool === 'get_availability' ? 
 const mockTransferText = jest.fn(async () => 'Transferring now.');
 const mockPricingText = jest.fn(async (input) => `Quoted ${input.service}: $112.50 per application.`);
 const mockOpenEstimatesText = jest.fn(async () => 'Open estimates on this account: General Pest at $112.50 per application; Mosquito at $65.00 per treatment.');
-const mockAccountOverviewText = jest.fn(async () => 'Active recurring services: Quarterly Pest. Next appointment: December 10 for Quarterly Pest between 9 AM and 11 AM.');
+const mockAccountOverviewText = jest.fn(async () => 'Active recurring services: Quarterly Pest Control. Next appointment: December 10 for Quarterly Pest Control between 9:00 AM and 11:00 AM. Last completed visit: October 12. Open balance: $85.00 across 1 open invoice.');
+const mockVisitHoldLive = jest.fn(() => false);
+const mockRowIsHeld = jest.fn(() => false);
+const mockIsUnheldMoveNoticeBlocked = jest.fn((svc) => !mockRowIsHeld(svc) && mockInside24h(svc));
+const mockAssertLockedHoldState = jest.fn(async () => null);
+const mockFindConcurrentHoldReplay = jest.fn(async () => null);
 const mockClaimOwnedElsewhere = jest.fn(async () => false);
 const mockFindUniqueByAni = jest.fn(async () => null);
 const mockVerifyRelaySession = jest.fn(async () => ({ verified: false, attested: false }));
@@ -55,9 +60,17 @@ jest.mock('../services/service-area', () => {
   return { ...actual, isInServiceAreaBox: mockIsInServiceAreaBox };
 });
 jest.mock('../services/voice-agent/relay-money', () => ({ openEstimatesText: mockOpenEstimatesText }));
+jest.mock('../services/visit-hold', () => ({
+  visitHoldLive: mockVisitHoldLive,
+  rowIsHeld: mockRowIsHeld,
+  heldColumn: () => [],
+}));
 jest.mock('../services/voice-agent/relay-context', () => ({
   isContextEnabled: mockIsContextEnabled,
-  systemBlockSafe: (v) => String(v || '').replace(/[\r\n]+/g, ' ').trim(),
+  systemBlockSafe: (v, max = 160) => {
+    const s = String(v || '').replace(/[\r\n]+/g, ' ').trim().slice(0, max);
+    return /\$\d/.test(s) ? '' : s;
+  },
   pricingText: mockPricingText,
   accountOverviewText: mockAccountOverviewText,
   claimOwnedElsewhere: mockClaimOwnedElsewhere,
@@ -82,6 +95,9 @@ jest.mock('../routes/reschedule-public', () => ({
     buildAvailabilityForService: mockBuildAvailForSvc,
     shouldReanchor: mockShouldReanchor,
     dayPromiseMoveIntent: jest.fn(async () => ({})),
+    isUnheldMoveNoticeBlocked: mockIsUnheldMoveNoticeBlocked,
+    assertLockedHoldState: mockAssertLockedHoldState,
+    findConcurrentHoldReplay: mockFindConcurrentHoldReplay,
   },
 }));
 jest.mock('../services/call-booking-catalog', () => ({
@@ -111,6 +127,8 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     mockDayCapReached.mockResolvedValue(false);
     mockViolatesNotice.mockReturnValue(false);
     mockInside24h.mockReturnValue(false);
+    mockVisitHoldLive.mockReturnValue(false);
+    mockRowIsHeld.mockReturnValue(false);
     mockShouldReanchor.mockReturnValue(false);
     mockClaimOwnedElsewhere.mockResolvedValue(false);
   });
@@ -153,6 +171,8 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
 
     mockFindUniqueByAni.mockResolvedValueOnce({ id: 'cust-1', first_name: 'Alice', tier: 'full' });
     const full = await executeRealtimeV2Tool('get_caller_context', {}, { from: '+19415550101', callerVerified: true, attested: true, customerTier: 'full' });
+    expect(full).toContain('Open balance: $85.00 across 1 open invoice.');
+    expect(full).toContain('between 9:00 AM and 11:00 AM.');
     expect(full).toContain('$112.50 per application; Mosquito at $65.00');
     expect(mockAccountOverviewText).toHaveBeenCalledWith('cust-1', { tier: 'full', attested: true });
   });
@@ -167,7 +187,9 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     await executeRealtimeV2Tool('find_slots', { when: 'Friday afternoon', zip: '34202' }, {});
     expect(mockRelayExecute).toHaveBeenCalledWith('find_slots', { when: 'Friday afternoon', zip: '34202' }, {});
 
-    await executeRealtimeV2Tool('log_callback', {
+    mockRelayExecute.mockResolvedValueOnce('Reservice ticket saved.');
+    mockRelayExecute.mockResolvedValueOnce('Consent could not be saved right now.');
+    const optOutOutcome = await executeRealtimeV2Tool('log_callback', {
       is_reservice: true, call_summary: 'Ants returned', requested_service: 'pest control',
       do_not_contact_request: true, preferred_contact_method: 'phone', contact_preference: 'call only',
     }, { customerId: 'cust-1', callerVerified: true, customerTier: 'full' });
@@ -175,6 +197,8 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     expect(mockRelayExecute).toHaveBeenCalledWith('capture_lead', expect.objectContaining({
       do_not_contact_request: true, preferred_contact_method: 'phone', contact_preference: 'call only',
     }), expect.any(Object));
+    expect(optOutOutcome).toContain('Reservice ticket saved.');
+    expect(optOutOutcome).toContain('Consent could not be saved right now.');
   });
 
   test('P0/P1 book_visit enforces verification, shared-ZIP city check, strict geocode, duplicate vs ok, and atomic new_caller insert', async () => {
@@ -228,18 +252,52 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     expect(dupOut).toMatch(/already an active booking/i);
     expect(markBookingRequested).not.toHaveBeenCalled();
 
-    // Other-property address or mismatched accountCustomerId on full-tier caller is refused.
+    // Other-property address, unresolved multi-property account, and linked property persistence for full-tier callers.
+    const resolveLocSpy = jest.spyOn(relayBooking, 'resolveAccountBookingLocation').mockResolvedValue({ status: 'multi_property' });
+    resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
+    const multiPropOut = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'Rodent Trapping', address_confirmed: true,
+    }, {
+      from: '+19415550101', callerVerified: true, customerTier: 'full',
+      customer: { id: 'cust-1', address_line1: '100 Main St', address_line2: null, city: 'Bradenton', zip: '34205', latitude: 27.49, longitude: -82.57 },
+      resolveSlotRef: () => offer, bookingRequested: () => false,
+    });
+    expect(multiPropOut).toMatch(/multiple or unresolved service properties/i);
+
+    resolveLocSpy.mockResolvedValueOnce({
+      status: 'ok', coords: { lat: 27.45, lng: -82.45 },
+      propertyLinkage: { propertyId: 'prop-7', address: { line1: '200 Linked Oak Rd', line2: 'Unit B', city: 'Lakewood Ranch', state: 'FL', zip: '34202' } },
+    });
     commitSpy.mockClear();
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
     const otherPropOut = await executeRealtimeV2Tool('book_visit', {
       slot_ref: 'S1', service: 'Rodent Trapping', zip: '34202', address_line1: '999 Other House Ln', address_confirmed: true,
     }, {
       from: '+19415550101', callerVerified: true, customerTier: 'full',
-      customer: { id: 'cust-1', address_line1: '100 Main St', city: 'Bradenton', zip: '34205', latitude: null, longitude: null },
+      customer: { id: 'cust-1', address_line1: '100 Main St', address_line2: null, city: 'Bradenton', zip: '34205', latitude: null, longitude: null },
       resolveSlotRef: () => offer, bookingRequested: () => false,
     });
     expect(otherPropOut).toMatch(/does not match your primary account property/i);
     expect(commitSpy).not.toHaveBeenCalled();
+
+    resolveLocSpy.mockResolvedValueOnce({
+      status: 'ok', coords: { lat: 27.45, lng: -82.45 },
+      propertyLinkage: { propertyId: 'prop-7', address: { line1: '200 Linked Oak Rd', line2: 'Unit B', city: 'Lakewood Ranch', state: 'FL', zip: '34202' } },
+    });
+    commitSpy.mockClear();
+    resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
+    commitSpy.mockResolvedValueOnce({ status: 'ok', scheduledServiceId: 'ss-prop', customerId: 'cust-1', callLogId: 'call-1' });
+    await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'Rodent Trapping', address_confirmed: true,
+    }, {
+      db: prodDb, callSid: 'CA-prod-1', from: '+19415550101', callerVerified: true, customerTier: 'full', sandbox: false,
+      customer: { id: 'cust-1', address_line1: '100 Main St', address_line2: null, city: 'Bradenton', zip: '34205', latitude: 27.49, longitude: -82.57 },
+      resolveSlotRef: () => ({ ...offer, accountCustomerId: 'cust-1' }), bookingRequested: () => false, markBookingRequested,
+    });
+    expect(commitSpy).toHaveBeenCalledWith(expect.objectContaining({
+      insertData: expect.objectContaining({ property_id: 'prop-7', service_address_line1: '200 Linked Oak Rd', service_address_line2: 'Unit B' }),
+    }));
+    resolveLocSpy.mockRestore();
 
     // Production ok commits cleanly, marks call requested, and passes closeReminderWindows: true.
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
@@ -259,22 +317,55 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     reqBookingSpy.mockRestore();
   });
 
-  test('P0/P1 reschedule_visit refers series reanchors, locks customer_id + session claim, and uses customer_self_serve initiator', async () => {
-    const svc1 = { id: 'v1', customer_id: 'cust-1', service_type: 'Quarterly Pest', scheduled_date: '2026-12-10', window_start: '09:00:00', estimated_duration_minutes: 60 };
+  test('P0/P1 reschedule_visit enforces attestation, statuses/ETA, replay, hold-release, locks customer_id + session, and customer_self_serve initiator', async () => {
+    const svc1 = { id: 'v1', customer_id: 'cust-1', status: 'rescheduled', service_type: 'Quarterly Pest', scheduled_date: '2026-12-10', window_start: '09:00:00', estimated_duration_minutes: 60 };
+    const seenWhereIn = [];
     const makeVisitDb = (rows) => jest.fn(() => {
-      const q = { where: () => q, whereIn: () => q, whereNotIn: () => q, orderBy: () => q, limit: () => q, select: async () => rows };
+      const q = {
+        where: () => q,
+        whereIn: (col, vals) => { seenWhereIn.push({ col, vals }); return q; },
+        whereNotIn: () => q, orderBy: () => q, limit: () => q, select: async () => rows,
+      };
       return q;
     });
 
+    // Unattested full-tier caller cannot move an existing visit.
+    const unattestedMove = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: false, customerTier: 'full',
+      resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }),
+    });
+    expect(unattestedMove).toMatch(/attested primary account phone/i);
+    expect(mockReschedule).not.toHaveBeenCalled();
+
+    // en_route visit is included in query and routed to live ETA / inside-24h handler.
+    mockLoadById.mockResolvedValueOnce({ ...svc1, status: 'en_route', customer_active: true, customer_deleted_at: null });
+    const enRouteOut = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: true, customerTier: 'full',
+      resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }),
+    });
+    expect(seenWhereIn[0].vals).toEqual(['pending', 'confirmed', 'rescheduled', 'en_route', 'on_site']);
+    expect(enRouteOut).toMatch(/Inside 24-hour route lock/i);
+
+    // Same-slot replay returns confirmation without calling rebooker.
+    mockLoadById.mockResolvedValueOnce({ ...svc1, customer_active: true, customer_deleted_at: null });
+    const replayOut = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S1', visit_ref: 'V1' }, {
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: true, customerTier: 'full',
+      resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-10', startMinutes: 540, duration: 60 }),
+    });
+    expect(replayOut).toMatch(/already scheduled for 2026-12-10/i);
+    expect(mockReschedule).not.toHaveBeenCalled();
+
     mockShouldReanchor.mockReturnValueOnce(true);
     const seriesBlocked = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
-      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, customerTier: 'full',
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: true, customerTier: 'full',
       resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-28', startMinutes: 600, duration: 60 }),
     });
     expect(seriesBlocked).toMatch(/shifts later recurring visits/i);
     expect(mockReschedule).not.toHaveBeenCalled();
 
-    // Execute happy-path reschedule AND invoke moveGuard to verify locked ownership + session check.
+    // Execute held-visit move AND invoke moveGuard to verify releaseHold + assertLockedHoldState + ownership + session check.
+    mockVisitHoldLive.mockReturnValue(true);
+    mockRowIsHeld.mockReturnValue(true);
     const markRescheduled = jest.fn();
     mockReschedule.mockImplementationOnce(async (_id, _d, _w, _r, _i, opts) => {
       const guardTrx = jest.fn(() => ({
@@ -288,13 +379,14 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
       return { rescheduled: true };
     });
     const moved = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
-      db: makeVisitDb([svc1]), customerId: 'cust-1', callSid: 'CA-1', sessionKey: 'sk-1', callerVerified: true, customerTier: 'full',
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callSid: 'CA-1', sessionKey: 'sk-1', callerVerified: true, attested: true, customerTier: 'full',
       resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }), markRescheduled,
     });
     expect(moved).toMatch(/Visit rescheduled to 2026-12-11/i);
+    expect(mockAssertLockedHoldState).toHaveBeenCalled();
     expect(mockClaimOwnedElsewhere).toHaveBeenCalled();
     expect(mockReschedule).toHaveBeenCalledWith('v1', '2026-12-11', { start: '10:00', end: '11:00' }, 'customer_request', 'customer_self_serve', expect.objectContaining({
-      expect: expect.objectContaining({ customer_id: 'cust-1' }),
+      releaseHold: true, expect: expect.objectContaining({ customer_id: 'cust-1' }),
     }));
     expect(mockHandleReschedule).toHaveBeenCalledWith('v1', '2026-12-11T10:00', {
       sendNotification: false, expectSchedule: { date: '2026-12-11', windowStart: '10:00' },
