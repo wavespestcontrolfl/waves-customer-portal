@@ -5671,16 +5671,19 @@ async function applyPlanRateLedgerForAccept(database, {
   return { ledgerScalar, ledgerAdvisoryScalar, planRateReviewNeeded };
 }
 
-// 1c of the accept: the estimate's confirmed lawn size wins over a stored one
-// (lawn-size-sync decides). Fail-soft: a skipped or failed write never breaks
-// the acceptance.
+// 1c of the accept: the estimate's confirmed lawn size wins over a stored one,
+// and an in-bounds (500..20,000 sq ft) AI/satellite estimate fills an EMPTY
+// profile so new lawn customers never start without a lawn size (owner
+// 2026-12-03; lawn-size-sync decides and refuses to overwrite any stored size
+// with an unconfirmed figure). Fail-soft: a skipped or failed write never
+// breaks the acceptance.
 async function syncLawnSizeFromEstimate(database, {
   writesLawnSize, customerId, estimate, estimateData, estimateId,
 }) {
   try {
     if (writesLawnSize) {
       const lawnSize = await require('./lawn-size-sync').applyEstimateLawnSqft(database, {
-        customerId, estimate, estimateData, trigger: 'acceptance',
+        customerId, estimate, estimateData, trigger: 'acceptance', allowUnconfirmedWhenEmpty: true,
       });
       if (lawnSize.status === 'written') {
         logger.info?.(`[estimate-converter] lawn size ${lawnSize.before.turf_lawn_sqft ?? 'none'} -> ${lawnSize.sqft} sq ft set from estimate ${estimateId} for customer ${customerId}`);
@@ -9967,3 +9970,4 @@ module.exports.palmLabTestInvoiceLines = palmLabTestInvoiceLines;
 module.exports.mistingInstallSchedulePayload = mistingInstallSchedulePayload;
 module.exports.raiseMistingInstallBell = raiseMistingInstallBell;
 module.exports.moveFirstServiceDate = moveFirstServiceDate;
+module.exports.syncLawnSizeFromEstimate = syncLawnSizeFromEstimate;
