@@ -10,7 +10,8 @@ import {
   useBackgroundStagedHolds,
 } from './sameDrivewayFlow';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
-import { DrivewayProgressStrip, UndoSendCountdownBar } from '../../components/tech/FastCompleteSpeedParts';
+import { DrivewayProgressStrip, StagedSheetBody, UndoSendCountdownBar } from '../../components/tech/FastCompleteSpeedParts';
+import * as resumeStore from '../../lib/completion-resume-store';
 
 afterEach(() => {
   cleanup();
@@ -67,21 +68,45 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(findEarlierIncompleteStop([stopACompleted1, stopB], 'svc-3', {}, new Set([stopA.key]))).toBeNull();
     });
 
-    it('restores background Undo holds from sessionStorage and polls due holds immediately on mount', async () => {
+    it('scopes persisted holds to operatorId, clears matching IndexedDB attempt on commit, and tracks holds on stage independent of Next', async () => {
       const expired = new Date(Date.now() - 5000).toISOString();
-      window.sessionStorage.setItem('waves_tech_bg_holds_v1', JSON.stringify({
-        'svc-1': { serviceId: 'svc-1', serviceName: 'Termite Foam', stageId: 'stg-9', sendAfter: expired, status: 'pending', error: '' },
+      window.sessionStorage.setItem('waves_tech_bg_holds_v1:op-1', JSON.stringify({
+        'svc-1': { serviceId: 'svc-1', serviceName: 'Termite Foam', stageId: 'stg-9', idempotencyKey: 'key-9', sendAfter: expired, status: 'pending', error: '' },
       }));
-      const request = vi.fn().mockResolvedValue({ staged: { id: 'stg-9', status: 'committed' } });
+      const storedBody = { idempotencyKey: 'key-9', note: 'Done' };
+      const getSpy = vi.spyOn(resumeStore, 'getFastCompletionAttempt').mockResolvedValue({ available: true, attempt: { body: storedBody } });
+      const delSpy = vi.spyOn(resumeStore, 'deleteFastCompletionAttempt').mockResolvedValue(true);
+      const request = vi.fn().mockResolvedValue({ staged: { id: 'stg-9', status: 'committed', idempotencyKey: 'key-9' } });
       const onCommitted = vi.fn();
-      function HoldHarness() {
-        const { holds } = useBackgroundStagedHolds({ request, onCommitted, stops: [stopA] });
+
+      // Another operator must NOT see op-1's persisted holds
+      function HoldHarness({ operatorId }) {
+        const { holds } = useBackgroundStagedHolds({ request, onCommitted, stops: [stopA], operatorId });
         return <div data-testid="count">{holds.length}</div>;
       }
-      render(<HoldHarness />);
+      const { rerender } = render(<HoldHarness operatorId="op-2" />);
+      expect(screen.getByTestId('count').textContent).toBe('0');
+      expect(request).not.toHaveBeenCalled();
+
+      // Signed in as op-1: restores, polls, clears matching IndexedDB attempt, and calls onCommitted
+      rerender(<HoldHarness operatorId="op-1" />);
       await waitFor(() => expect(request).toHaveBeenCalledWith('/admin/dispatch/svc-1/stage-complete/status?stageId=stg-9'));
+      await waitFor(() => expect(getSpy).toHaveBeenCalledWith('svc-1', 'op-1'));
+      await waitFor(() => expect(delSpy).toHaveBeenCalledWith('svc-1', 'op-1', storedBody));
       await waitFor(() => expect(onCommitted).toHaveBeenCalledWith('svc-1'));
       await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('0'));
+
+      // StagedSheetBody notifies driveway.onStaged even if user never taps Next
+      const onStaged = vi.fn();
+      render(
+        <StagedSheetBody
+          submission={{ staged: { id: 'stg-2', status: 'pending', sendAfter: new Date(Date.now() + 50000).toISOString() }, cancelStage: vi.fn(), flushStage: vi.fn() }}
+          driveway={{ onStaged }}
+        >
+          <div />
+        </StagedSheetBody>,
+      );
+      expect(onStaged).toHaveBeenCalledWith(expect.objectContaining({ id: 'stg-2', status: 'pending' }));
     });
 
     it('extracts ONLY valid Customer home? answer from staged closeout (never chemicals or notes)', () => {

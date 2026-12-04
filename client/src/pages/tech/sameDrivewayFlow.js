@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_STATUSES } from './routeStops';
 import { CUSTOMER_HOME_CHOICES } from '../../components/tech/FastCompleteReport';
+import { deleteFastCompletionAttempt, getFastCompletionAttempt } from '../../lib/completion-resume-store';
 
 export const VALID_CUSTOMER_HOME = new Set(CUSTOMER_HOME_CHOICES.map((c) => c.value));
 
@@ -38,20 +39,32 @@ export function findEarlierIncompleteStop(stops, targetServiceId, heldById = {},
 }
 
 const BG_HOLDS_STORAGE_KEY = 'waves_tech_bg_holds_v1';
-function readStoredHolds() {
+const storageKeyFor = (operatorId) => (operatorId ? `${BG_HOLDS_STORAGE_KEY}:${String(operatorId)}` : null);
+function readStoredHolds(operatorId) {
   try {
-    const raw = typeof window !== 'undefined' ? window.sessionStorage?.getItem(BG_HOLDS_STORAGE_KEY) : null;
+    const key = storageKeyFor(operatorId);
+    const raw = key && typeof window !== 'undefined' ? window.sessionStorage?.getItem(key) : null;
     const parsed = raw ? JSON.parse(raw) : null;
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch { return {}; }
 }
-function writeStoredHolds(map) {
+function writeStoredHolds(operatorId, map) {
   try {
-    if (typeof window === 'undefined' || !window.sessionStorage) return;
-    const clean = Object.fromEntries(Object.entries(map || {}).filter(([, h]) => h?.serviceId && h?.stageId).map(([k, h]) => [k, { serviceId: h.serviceId, serviceName: h.serviceName, stageId: h.stageId, sendAfter: h.sendAfter || null, status: h.status || 'pending', error: h.error || '' }]));
-    if (Object.keys(clean).length) window.sessionStorage.setItem(BG_HOLDS_STORAGE_KEY, JSON.stringify(clean));
-    else window.sessionStorage.removeItem(BG_HOLDS_STORAGE_KEY);
+    const key = storageKeyFor(operatorId);
+    if (!key || typeof window === 'undefined' || !window.sessionStorage) return;
+    const clean = Object.fromEntries(Object.entries(map || {}).filter(([, h]) => h?.serviceId && h?.stageId).map(([k, h]) => [k, { serviceId: h.serviceId, serviceName: h.serviceName, stageId: h.stageId, idempotencyKey: h.idempotencyKey || null, sendAfter: h.sendAfter || null, status: h.status || 'pending', error: h.error || '' }]));
+    if (Object.keys(clean).length) window.sessionStorage.setItem(key, JSON.stringify(clean));
+    else window.sessionStorage.removeItem(key);
   } catch { /* ignore storage quota/privacy errors */ }
+}
+
+async function clearSettledBackgroundAttempt(serviceId, operatorId, idempotencyKey) {
+  if (!serviceId || !operatorId || !idempotencyKey) return;
+  try {
+    const { available, attempt } = await getFastCompletionAttempt(serviceId, operatorId);
+    if (!available || !attempt?.body || attempt.body.idempotencyKey !== idempotencyKey) return;
+    await deleteFastCompletionAttempt(serviceId, operatorId, attempt.body);
+  } catch { /* best-effort IndexedDB cleanup */ }
 }
 
 export const extractCustomerHomeFromStage = (staged) => (VALID_CUSTOMER_HOME.has(staged?.submittedBody?.customerInteraction) ? staged.submittedBody.customerInteraction : null);
@@ -62,18 +75,29 @@ function holdRowFromPoll(prev, next) {
   return { ...prev, status: next.status || prev.status, sendAfter: next.sendAfter || prev.sendAfter };
 }
 
-export function useBackgroundStagedHolds({ request, onCommitted, stops = [] }) {
-  const [holdsById, setHoldsById] = useState(() => readStoredHolds());
+export function useBackgroundStagedHolds({ request, onCommitted, stops = [], operatorId = null }) {
+  const [holdsById, setHoldsById] = useState(() => readStoredHolds(operatorId));
   const holdsRef = useRef(holdsById);
   holdsRef.current = holdsById;
+  const loadedOpRef = useRef(operatorId);
   const onCommittedRef = useRef(onCommitted);
   onCommittedRef.current = onCommitted;
-  useEffect(() => { writeStoredHolds(holdsById); }, [holdsById]);
+  useEffect(() => {
+    if (loadedOpRef.current !== operatorId) { loadedOpRef.current = operatorId; setHoldsById(readStoredHolds(operatorId)); return; }
+    writeStoredHolds(operatorId, holdsById);
+  }, [operatorId, holdsById]);
 
   const trackHold = useCallback((serviceRow, staged) => {
     if (!serviceRow?.id || !staged?.id) return;
     const id = String(serviceRow.id);
-    setHoldsById((prev) => ({ ...prev, [id]: { serviceId: id, serviceName: serviceLabelOf(serviceRow), stageId: staged.id, sendAfter: staged.sendAfter || null, status: staged.status || 'pending', error: '', serviceRow } }));
+    const status = staged.status || 'pending';
+    const sendAfter = staged.sendAfter || null;
+    const idempotencyKey = staged.idempotencyKey || staged.submittedBody?.idempotencyKey || null;
+    setHoldsById((prev) => {
+      const cur = prev[id];
+      if (cur && cur.stageId === staged.id && cur.status === status && cur.sendAfter === sendAfter) return prev;
+      return { ...prev, [id]: { serviceId: id, serviceName: serviceLabelOf(serviceRow), stageId: staged.id, idempotencyKey, sendAfter, status, error: '', serviceRow } };
+    });
   }, []);
 
   const clearHold = useCallback((serviceId) => {
@@ -84,7 +108,7 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [] }) {
 
   const activeKey = Object.values(holdsById).filter(isActiveBackgroundHold).map((h) => `${h.serviceId}:${h.stageId}:${h.status}`).join('|');
   useEffect(() => {
-    if (!activeKey || typeof request !== 'function') return undefined;
+    if (!activeKey || !operatorId || typeof request !== 'function') return undefined;
     let cancelled = false;
     const pollDue = async () => {
       for (const hold of Object.values(holdsRef.current).filter(isActiveBackgroundHold)) {
@@ -95,24 +119,31 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [] }) {
           if (cancelled) return;
           const next = res?.staged || null;
           const updated = holdRowFromPoll(hold, next);
-          if (!updated) { clearHold(hold.serviceId); if (next?.status === 'committed') onCommittedRef.current?.(hold.serviceId); }
-          else setHoldsById((prev) => (prev[hold.serviceId] ? { ...prev, [hold.serviceId]: updated } : prev));
-        } catch { /* transient poll error waits for next tick */ }
+          if (!updated) {
+            clearHold(hold.serviceId);
+            if (next?.status === 'committed') {
+              await clearSettledBackgroundAttempt(hold.serviceId, operatorId, next?.idempotencyKey || hold.idempotencyKey);
+              onCommittedRef.current?.(hold.serviceId);
+            }
+          } else setHoldsById((prev) => (prev[hold.serviceId] ? { ...prev, [hold.serviceId]: updated } : prev));
+        } catch (err) {
+          if (!cancelled && (err?.status === 403 || err?.status === 404)) clearHold(hold.serviceId);
+        }
       }
     };
     void pollDue();
     const iv = setInterval(() => { void pollDue(); }, 2000);
     return () => { cancelled = true; clearInterval(iv); };
-  }, [activeKey, request, clearHold]);
+  }, [activeKey, operatorId, request, clearHold]);
 
   const liveById = new Map((Array.isArray(stops) ? stops : []).flatMap((s) => (s?.services || []).map((m) => [String(m.id), m])));
   const holds = Object.values(holdsById).map((h) => ({ ...h, serviceRow: liveById.get(h.serviceId) || h.serviceRow || { id: h.serviceId, serviceType: h.serviceName } }));
   return { holdsById, holds, trackHold, clearHold };
 }
 
-export function useDrivewaySheetBridge({ stops, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
+export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
-    request, stops, onCommitted: () => fetchSchedule({ background: true }),
+    request, stops, operatorId, onCommitted: () => fetchSchedule({ background: true }),
   });
   const customerHomeByStopRef = useRef(new Map());
   const acknowledgedStopsRef = useRef(new Set());
@@ -160,6 +191,7 @@ export function useDrivewaySheetBridge({ stops, request, rawHandleEnRoute, openS
           clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });
           if (progress.nextService) openServiceReport(progress.nextService);
         },
+        onStaged: (staged) => trackHold(serviceRow, staged),
         onUndoCancelled: () => clearHold(serviceRow.id),
       },
     };

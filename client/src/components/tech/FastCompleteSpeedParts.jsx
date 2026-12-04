@@ -178,8 +178,10 @@ export function StagedSheetBody({ submission, driveway = null, children }) {
   const staged = submission?.staged || null;
   const hadStagedRef = useRef(false);
   useEffect(() => {
-    if (staged) hadStagedRef.current = true;
-    else if (hadStagedRef.current) {
+    if (staged) {
+      hadStagedRef.current = true;
+      if (staged.id && (staged.status === 'pending' || staged.status === 'committing')) driveway?.onStaged?.(staged);
+    } else if (hadStagedRef.current) {
       hadStagedRef.current = false;
       driveway?.onUndoCancelled?.();
     }

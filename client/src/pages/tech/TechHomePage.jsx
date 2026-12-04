@@ -1138,6 +1138,7 @@ export default function TechHomePage({ section = 'today' }) {
   }, [resolveTap, openLawnSheet, openTypedVisit, openPestCompletion, openUntypedVisit]);
   const drivewayBridge = useDrivewaySheetBridge({
     stops,
+    operatorId: staffIdForDevice,
     request: sheetRequest,
     rawHandleEnRoute: handleEnRoute,
     openServiceReport,
