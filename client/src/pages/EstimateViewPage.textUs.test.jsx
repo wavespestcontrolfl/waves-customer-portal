@@ -4,13 +4,19 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebsiteEstimateFlow from '../components/estimate/WebsiteEstimateFlow';
-import { EstimateTextUsBar, buildEstimateTextUsHref } from './EstimateViewPage';
+import EstimateViewPage, { EstimateTextUsBar, buildEstimateTextUsHref } from './EstimateViewPage';
+
+vi.mock('react-router-dom', () => ({ useParams: () => ({ token: 'secret_bearer_token_do_not_leak_999' }) }));
+vi.mock('../lib/stripeLoader', () => ({ loadStripeSdk: vi.fn(async () => null) }));
 
 beforeEach(() => {
   window.scrollTo = vi.fn();
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const sampleServices = [
   {
@@ -25,43 +31,65 @@ const sampleServices = [
   },
 ];
 
-describe('EstimateViewPage Text Us below Accept', () => {
-  it('points sms: to the estimate sending line with a short ref and never includes the secret token', () => {
-    const secretToken = 'secret_bearer_token_do_not_leak_999';
-    const href = buildEstimateTextUsHref('+19412972606', 'EST-A1B2C3D4');
-    expect(href).toBe('sms:+19412972606?&body=Hi%20Waves%2C%20I%20have%20a%20question%20about%20estimate%20EST-A1B2C3D4.');
-    expect(href).not.toContain(secretToken);
+function actionableEstimatePayload(extraEstimate = {}) {
+  return {
+    estimate: {
+      id: 'a1b2c3d4-e5f6-4789-abcd-ef0123456789',
+      token: 'secret_bearer_token_do_not_leak_999',
+      slug: 'EST-2026-0042',
+      referenceCode: 'EST-2026-0042',
+      smsPhone: '+19412972606',
+      smsPhoneDisplay: '(941) 297-2606',
+      customerFirstName: 'Pat',
+      address: '100 Main St, Sarasota, FL 34236',
+      serviceCategory: 'pest',
+      acceptance: { mode: 'standard_slot_pick' },
+      defaultServiceMode: 'recurring',
+      isOneTimeOnly: false,
+      showOneTimeOption: false,
+      billByInvoice: false,
+      membership: null,
+      intelligence: null,
+      acceptedServiceMode: null,
+      acceptedFrequencyKey: null,
+      ...extraEstimate,
+    },
+    pricing: { services: sampleServices, askChips: [], renderFlags: {} },
+    cta: { canAccept: true, terminalState: null, quoteRequired: false, reviewBeforeBooking: false },
+  };
+}
 
-    // Rejects arbitrary / token-shaped ref strings from entering the sms body.
+describe('EstimateViewPage Text Us below Accept', () => {
+  it('accepts EST-YYYY-NNNN slugs and legacy EST- refs while rejecting bearer tokens', () => {
+    const secretToken = 'secret_bearer_token_do_not_leak_999';
+    expect(buildEstimateTextUsHref('+19412972606', 'EST-2026-0042')).toBe(
+      'sms:+19412972606?&body=Hi%20Waves%2C%20I%20have%20a%20question%20about%20estimate%20EST-2026-0042.',
+    );
+    expect(buildEstimateTextUsHref('+19412972606', 'EST-A1B2C3D4')).toBe(
+      'sms:+19412972606?&body=Hi%20Waves%2C%20I%20have%20a%20question%20about%20estimate%20EST-A1B2C3D4.',
+    );
+
     const fallbackHref = buildEstimateTextUsHref('+19412972606', secretToken);
     expect(fallbackHref).toBe('sms:+19412972606?&body=Hi%20Waves%2C%20I%20have%20a%20question%20about%20my%20estimate.');
     expect(fallbackHref).not.toContain(secretToken);
   });
 
-  it('renders Text Us button in both configure and final review approval states', () => {
-    const { rerender } = render(
-      <EstimateTextUsBar
-        smsPhone="+19412972606"
-        smsPhoneDisplay="(941) 297-2606"
-        referenceCode="EST-1234ABCD"
-        ctaPhase="configure"
-      />,
-    );
-    expect(screen.getByTestId('estimate-text-us-link')).toHaveAttribute(
-      'href',
-      'sms:+19412972606?&body=Hi%20Waves%2C%20I%20have%20a%20question%20about%20estimate%20EST-1234ABCD.',
-    );
-    expect(screen.getByText('(941) 297-2606')).toBeInTheDocument();
+  it('mounts the real EstimateViewPage for an actionable estimate without TDZ error and renders Text Us with the estimate slug', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (String(url).includes('/slots')) {
+        return { ok: true, status: 200, json: async () => ({ slots: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => actionableEstimatePayload() };
+    }));
 
-    rerender(
-      <EstimateTextUsBar
-        smsPhone="+19412972606"
-        smsPhoneDisplay="(941) 297-2606"
-        referenceCode="EST-1234ABCD"
-        ctaPhase="review"
-      />,
+    render(<EstimateViewPage />);
+    const link = await screen.findByTestId('estimate-text-us-link');
+    expect(link).toHaveTextContent('Text Us');
+    expect(link).toHaveAttribute(
+      'href',
+      'sms:+19412972606?&body=Hi%20Waves%2C%20I%20have%20a%20question%20about%20estimate%20EST-2026-0042.',
     );
-    expect(screen.getByTestId('estimate-text-us-link')).toBeInTheDocument();
+    expect(link.getAttribute('href')).not.toContain('secret_bearer_token_do_not_leak_999');
   });
 
   it('keeps Text Us available across quote, booking, and reviewing states in WebsiteEstimateFlow without duplication', () => {
@@ -69,7 +97,7 @@ describe('EstimateViewPage Text Us below Accept', () => {
       <EstimateTextUsBar
         smsPhone="+19412972606"
         smsPhoneDisplay="(941) 297-2606"
-        referenceCode="EST-55667788"
+        referenceCode="EST-2026-0042"
         ctaPhase="configure"
       />
     );
@@ -98,15 +126,12 @@ describe('EstimateViewPage Text Us below Accept', () => {
       />,
     );
 
-    // Quote step
     expect(screen.getAllByTestId('estimate-text-us-link')).toHaveLength(1);
 
-    // Booking step
     fireEvent.click(screen.getByRole('button', { name: /Book My Service/i }));
     expect(screen.getByText('Slot Picker')).toBeInTheDocument();
     expect(screen.getAllByTestId('estimate-text-us-link')).toHaveLength(1);
 
-    // Final review / approval step
     rerender(
       <WebsiteEstimateFlow
         services={sampleServices}

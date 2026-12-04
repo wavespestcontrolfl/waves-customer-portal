@@ -4,24 +4,19 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const {
+  ESTIMATE_SMS_TEMPLATE_TYPES,
   FAILED_SMS_STATUSES,
   resolveEstimateContactPhone,
   estimateReferenceCode,
 } = require('../services/estimate-contact-phone');
 
-/**
- * In-memory query mock that faithfully applies:
- *  - messaging_audit_log JOIN sms_log on sl.twilio_sid = mal.provider_message_id
- *  - mal.estimate_id, mal.channel, sl.direction, sl.status exclusion (failed/undelivered/etc.)
- *  - ordering by COALESCE(mal.sent_at, sl.created_at) DESC
- *  - customer-level sms_log fallback with status exclusion & created_at DESC
- */
-function makeMockDb({ auditRows = [], smsLogRows = [], customers = [] } = {}) {
+function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers = [] } = {}) {
   return jest.fn((table) => {
     const state = {
       table,
       filters: {},
       inFilters: {},
+      whereNullCols: new Set(),
       excludedStatuses: new Set(),
       allowNullStatus: false,
       requireNotNullProvider: false,
@@ -47,6 +42,10 @@ function makeMockDb({ auditRows = [], smsLogRows = [], customers = [] } = {}) {
         }
         return q;
       },
+      whereNull: (col) => {
+        state.whereNullCols.add(col);
+        return q;
+      },
       whereNotNull: (col) => {
         if (col === 'mal.provider_message_id') state.requireNotNullProvider = true;
         return q;
@@ -57,11 +56,21 @@ function makeMockDb({ auditRows = [], smsLogRows = [], customers = [] } = {}) {
       },
       orderBy: () => q,
       orderByRaw: () => q,
+      select: async () => {
+        if (table === 'estimates') {
+          return estimates.filter((e) => {
+            if (state.filters.estimate_group_id && e.estimate_group_id !== state.filters.estimate_group_id) return false;
+            if (state.whereNullCols.has('archived_at') && e.archived_at != null) return false;
+            return true;
+          });
+        }
+        return [];
+      },
       first: async () => {
         if (table === 'messaging_audit_log as mal') {
           const matches = auditRows
             .filter((mal) => {
-              if (state.filters['mal.estimate_id'] && String(mal.estimate_id) !== String(state.filters['mal.estimate_id'])) return false;
+              if (state.inFilters['mal.estimate_id'] && !state.inFilters['mal.estimate_id'].includes(String(mal.estimate_id))) return false;
               if (state.filters['mal.channel'] && mal.channel !== state.filters['mal.channel']) return false;
               if (state.requireNotNullProvider && !mal.provider_message_id) return false;
               return true;
@@ -73,6 +82,7 @@ function makeMockDb({ auditRows = [], smsLogRows = [], customers = [] } = {}) {
             .filter(Boolean)
             .filter(({ sl }) => {
               if (state.filters['sl.direction'] && sl.direction !== state.filters['sl.direction']) return false;
+              if (state.inFilters['sl.message_type'] && !state.inFilters['sl.message_type'].includes(sl.message_type)) return false;
               if (sl.status != null && state.excludedStatuses.has(sl.status)) return false;
               if (sl.status == null && !state.allowNullStatus && state.excludedStatuses.size > 0) return false;
               return true;
@@ -104,9 +114,16 @@ function makeMockDb({ auditRows = [], smsLogRows = [], customers = [] } = {}) {
 }
 
 describe('estimateReferenceCode', () => {
-  test('builds a short non-secret EST- code from estimate.id and never echoes the token', () => {
-    const code = estimateReferenceCode('a1b2c3d4-e5f6-4789-abcd-ef0123456789');
-    expect(code).toBe('EST-A1B2C3D4');
+  test('prefers estimate_slug (EST-YYYY-NNNN) and falls back to short EST- id prefix for legacy rows', () => {
+    expect(estimateReferenceCode({
+      id: 'a1b2c3d4-e5f6-4789-abcd-ef0123456789',
+      estimate_slug: 'EST-2026-0042',
+    })).toBe('EST-2026-0042');
+    expect(estimateReferenceCode({
+      id: 'a1b2c3d4-e5f6-4789-abcd-ef0123456789',
+      estimate_slug: null,
+    })).toBe('EST-A1B2C3D4');
+    expect(estimateReferenceCode('a1b2c3d4-e5f6-4789-abcd-ef0123456789')).toBe('EST-A1B2C3D4');
     expect(estimateReferenceCode('')).toBe('');
   });
 });
@@ -132,18 +149,45 @@ describe('resolveEstimateContactPhone', () => {
     expect(outB).toEqual({ smsPhone: venice, smsPhoneDisplay: '(941) 297-3337' });
   });
 
-  test('resolves a lead-only estimate (customer_id: null) via messaging_audit_log -> sms_log', async () => {
-    const parrish = TWILIO_NUMBERS.locations.parrish.number;
+  test('filters out non-delivery estimate texts (e.g. extension confirmations) so they never displace the sending line', async () => {
+    const sarasota = TWILIO_NUMBERS.locations.sarasota.number;
+    const venice = TWILIO_NUMBERS.locations.venice.number;
+    expect(ESTIMATE_SMS_TEMPLATE_TYPES).toEqual(['estimate_sent', 'estimate_updated', 'estimate_sent_move']);
+
     const database = makeMockDb({
       auditRows: [
-        { estimate_id: 'est-lead-1', channel: 'sms', provider_message_id: 'SM-lead-1', sent_at: '2026-12-02T12:00:00Z' },
+        { estimate_id: 'est-ext', channel: 'sms', provider_message_id: 'SM-orig', sent_at: '2026-12-01T10:00:00Z' },
+        { estimate_id: 'est-ext', channel: 'sms', provider_message_id: 'SM-ext', sent_at: '2026-12-02T10:00:00Z' },
       ],
       smsLogRows: [
-        { twilio_sid: 'SM-lead-1', customer_id: null, direction: 'outbound', message_type: 'estimate_sent', status: 'sent', from_phone: parrish, created_at: '2026-12-02T12:00:00Z' },
+        { twilio_sid: 'SM-orig', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T10:00:00Z' },
+        { twilio_sid: 'SM-ext', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_extension_confirmation', status: 'delivered', from_phone: venice, created_at: '2026-12-02T10:00:00Z' },
       ],
     });
 
-    const out = await resolveEstimateContactPhone({ id: 'est-lead-1', customer_id: null }, { database });
+    const out = await resolveEstimateContactPhone({ id: 'est-ext', customer_id: 'cust-1' }, { database });
+    expect(out).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
+  });
+
+  test('resolves a lead-only grouped estimate sibling via the anchor estimate delivery record', async () => {
+    const parrish = TWILIO_NUMBERS.locations.parrish.number;
+    const database = makeMockDb({
+      estimates: [
+        { id: 'est-anchor', estimate_group_id: 'grp-9', archived_at: null },
+        { id: 'est-sibling', estimate_group_id: 'grp-9', archived_at: null },
+      ],
+      auditRows: [
+        { estimate_id: 'est-anchor', channel: 'sms', provider_message_id: 'SM-grp-1', sent_at: '2026-12-02T12:00:00Z' },
+      ],
+      smsLogRows: [
+        { twilio_sid: 'SM-grp-1', customer_id: null, direction: 'outbound', message_type: 'estimate_sent', status: 'sent', from_phone: parrish, created_at: '2026-12-02T12:00:00Z' },
+      ],
+    });
+
+    const out = await resolveEstimateContactPhone(
+      { id: 'est-sibling', customer_id: null, estimate_group_id: 'grp-9' },
+      { database },
+    );
     expect(out).toEqual({ smsPhone: parrish, smsPhoneDisplay: '(941) 297-2817' });
   });
 
@@ -152,7 +196,6 @@ describe('resolveEstimateContactPhone', () => {
     const venice = TWILIO_NUMBERS.locations.venice.number;
     expect(FAILED_SMS_STATUSES).toEqual(expect.arrayContaining(['failed', 'undelivered']));
 
-    // Estimate audit: newer undelivered text from Venice must NOT displace older delivered text from Sarasota
     const auditDb = makeMockDb({
       auditRows: [
         { estimate_id: 'est-u1', channel: 'sms', provider_message_id: 'SM-ok', sent_at: '2026-12-01T10:00:00Z' },
@@ -166,7 +209,6 @@ describe('resolveEstimateContactPhone', () => {
     const out1 = await resolveEstimateContactPhone({ id: 'est-u1', customer_id: 'cust-1' }, { database: auditDb });
     expect(out1).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
 
-    // Customer fallback: newer undelivered text from Venice must NOT displace older delivered text from Sarasota
     const customerDb = makeMockDb({
       auditRows: [],
       smsLogRows: [

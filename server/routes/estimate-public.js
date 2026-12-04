@@ -33746,7 +33746,7 @@ async function composeEstimateDataPayload(estimate, {
         customerPhone: contact.customerPhone,
         customerEmail: contact.customerEmail,
         ...(await resolveEstimateContactPhone(estimate)),
-        referenceCode: estimateReferenceCode(estimate.id),
+        referenceCode: estimateReferenceCode(estimate),
         address: contact.address,
         askToken: signEstimateAskToken(estimate),
         category: estimate.category || 'RESIDENTIAL',

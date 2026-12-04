@@ -6,11 +6,11 @@
  *
  * Points customer texts at the exact Waves office/main line that sent this
  * estimate (matched via messaging_audit_log.estimate_id + provider_message_id
- * -> sms_log.twilio_sid so leads and multi-estimate customers get the exact
- * sending thread), excludes terminal delivery failures (failed / undelivered /
- * blocked / canceled), never exposes internal/tech/website-only/spoke numbers,
- * and formats a short non-secret EST- reference code derived from estimate.id
- * (never estimate.token).
+ * -> sms_log.twilio_sid, including grouped estimate siblings and filtered to
+ * estimate delivery templates), excludes terminal delivery failures (failed /
+ * undelivered / blocked / canceled), never exposes internal/tech/website-only/
+ * spoke numbers, and formats a human reference preferring estimate_slug
+ * (EST-YYYY-NNNN) with a short legacy EST- fallback (never estimate.token).
  */
 
 const db = require('../models/db');
@@ -18,9 +18,15 @@ const logger = require('./logger');
 
 const ESTIMATE_SMS_TEMPLATE_TYPES = ['estimate_sent', 'estimate_updated', 'estimate_sent_move'];
 const FAILED_SMS_STATUSES = ['failed', 'undelivered', 'blocked', 'canceled', 'cancelled'];
+const VALID_SLUG_RE = /^EST-(?:\d{4}-\d{3,6}|[A-Z0-9]{4,12})$/;
 
-function estimateReferenceCode(estimateId) {
-  const clean = String(estimateId || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase();
+function estimateReferenceCode(estimateOrId) {
+  if (estimateOrId && typeof estimateOrId === 'object') {
+    const slug = String(estimateOrId.estimate_slug || estimateOrId.slug || '').trim().toUpperCase();
+    if (VALID_SLUG_RE.test(slug)) return slug;
+    return estimateReferenceCode(estimateOrId.id);
+  }
+  const clean = String(estimateOrId || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase();
   return clean ? `EST-${clean}` : '';
 }
 
@@ -51,15 +57,31 @@ function excludeFailedSms(query, statusColumn) {
   });
 }
 
-async function findEstimateAuditSmsPhone(database, estimateId) {
-  if (!estimateId) return null;
+async function resolveDeliveryEstimateIds(database, estimate) {
+  const ids = new Set();
+  if (estimate?.id) ids.add(String(estimate.id));
+  if (estimate?.estimate_group_id) {
+    const siblings = await database('estimates')
+      .where({ estimate_group_id: estimate.estimate_group_id })
+      .whereNull('archived_at')
+      .select('id');
+    if (Array.isArray(siblings)) {
+      for (const row of siblings) {
+        if (row?.id) ids.add(String(row.id));
+      }
+    }
+  }
+  return Array.from(ids);
+}
+
+async function findEstimateAuditSmsPhone(database, estimate) {
+  const estimateIds = await resolveDeliveryEstimateIds(database, estimate);
+  if (!estimateIds.length) return null;
   const query = database('messaging_audit_log as mal')
     .join('sms_log as sl', 'sl.twilio_sid', 'mal.provider_message_id')
-    .where({
-      'mal.estimate_id': String(estimateId),
-      'mal.channel': 'sms',
-      'sl.direction': 'outbound',
-    })
+    .whereIn('mal.estimate_id', estimateIds)
+    .where({ 'mal.channel': 'sms', 'sl.direction': 'outbound' })
+    .whereIn('sl.message_type', ESTIMATE_SMS_TEMPLATE_TYPES)
     .whereNotNull('mal.provider_message_id');
   excludeFailedSms(query, 'sl.status');
   const row = await query
@@ -97,7 +119,7 @@ async function resolveEstimateContactPhone(estimate, { database = db } = {}) {
     return matched ? { smsPhone: matched, smsPhoneDisplay: formatUsPhoneDisplay(matched) } : null;
   };
   try {
-    const byEstimate = pick(await findEstimateAuditSmsPhone(database, estimate?.id));
+    const byEstimate = pick(await findEstimateAuditSmsPhone(database, estimate));
     if (byEstimate) return byEstimate;
 
     const byCustomerSms = pick(await findCustomerEstimateSmsPhone(database, estimate?.customer_id));
@@ -112,6 +134,7 @@ async function resolveEstimateContactPhone(estimate, { database = db } = {}) {
 }
 
 module.exports = {
+  ESTIMATE_SMS_TEMPLATE_TYPES,
   FAILED_SMS_STATUSES,
   resolveEstimateContactPhone,
   estimateReferenceCode,

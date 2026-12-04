@@ -144,7 +144,7 @@ export function buildEstimateTextUsHref(smsPhone, referenceCode) {
   const e164 = digits.length === 11 && digits.startsWith('1')
     ? `+${digits}`
     : (digits.length === 10 ? `+1${digits}` : WAVES_PHONE_TEL);
-  const safeRef = typeof referenceCode === 'string' && /^EST-[A-Z0-9]{4,12}$/.test(referenceCode.trim())
+  const safeRef = typeof referenceCode === 'string' && /^EST-(?:\d{4}-\d{3,6}|[A-Z0-9]{4,12})$/.test(referenceCode.trim())
     ? referenceCode.trim()
     : '';
   const body = safeRef
@@ -165,7 +165,7 @@ export function EstimateTextUsBar({
   if (pdfDocumentMode || readOnlyPreview || ctaPhase === 'submitting') return null;
   const resolvedPhone = smsPhone || estimate?.smsPhone || WAVES_PHONE_TEL;
   const phoneDisplay = smsPhoneDisplay || estimate?.smsPhoneDisplay || WAVES_PHONE_DISPLAY;
-  const resolvedRef = referenceCode || estimate?.referenceCode || '';
+  const resolvedRef = referenceCode || estimate?.referenceCode || estimate?.slug || '';
   const smsHref = buildEstimateTextUsHref(resolvedPhone, resolvedRef);
   return (
     <div
@@ -10782,6 +10782,19 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     );
   }
 
+  // Below Accept (owner 2026-12-03): direct Text Us to the estimate's own
+  // sending line with only a short human ref (never the secret token).
+  // Declared before reviewContent so both review and configure paths read it
+  // cleanly without a TDZ ReferenceError.
+  const textUsBelowAccept = (
+    <EstimateTextUsBar
+      estimate={estimate}
+      pdfDocumentMode={pdfDocumentMode}
+      readOnlyPreview={readOnlyPreview}
+      ctaPhase={ctaPhase}
+    />
+  );
+
   const reviewContent = (
     <>
           {/* The booking step (with the notice card) is hidden during review: a notice asked for after the customer
@@ -11213,16 +11226,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   );
   const softExitLink = data?.softExit === true && !readOnlyPreview && !isRegulatedCertificateSurface && ctaPhase !== 'submitting'
     ? <SoftExitLink onOpen={() => setSoftExitOpen(true)} /> : null;
-  // Below Accept (owner 2026-12-03): direct Text Us to the estimate's own
-  // sending line with only a short human ref (never the secret token).
-  const textUsBelowAccept = (
-    <EstimateTextUsBar
-      estimate={estimate}
-      pdfDocumentMode={pdfDocumentMode}
-      readOnlyPreview={readOnlyPreview}
-      ctaPhase={ctaPhase}
-    />
-  );
 
   const paymentContent = (
     (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && selectedSlotId) || multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) ? (
