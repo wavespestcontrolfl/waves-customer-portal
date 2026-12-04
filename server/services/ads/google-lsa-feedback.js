@@ -159,8 +159,10 @@ function classifyVisitAttribution(rawVisit, callId) {
   return { visit: rawVisit, explicitVisit: true };
 }
 
-function resolveBookingAttribution({ lead, callId, rawVisit, estimate, invoice, siblingRow, portalLead }) {
-  const { visit, explicitVisit } = classifyVisitAttribution(rawVisit, callId);
+function resolveBookingAttribution({ lead, callId, ownedVisit, rawVisit, estimate, invoice, siblingRow, portalLead }) {
+  const { visit, explicitVisit } = ownedVisit?.id
+    ? { visit: ownedVisit, explicitVisit: true }
+    : classifyVisitAttribution(rawVisit, callId);
   if (!visit && !estimate && !invoice) return { booking: null, bookingAmbiguous: false };
   const siblingExists = Boolean(siblingRow && String(siblingRow.id) !== String(lead.id));
   const explicitEst = Boolean(estimate?.id && portalLead?.estimate_id && String(estimate.id) === String(portalLead.estimate_id));
@@ -175,15 +177,16 @@ async function fetchPostLeadBooking(lead, leadCreatedAt) {
   const customerId = lead?.customer_id;
   if (!customerId) return { booking: null, bookingAmbiguous: false };
   const lookbackStart = new Date(leadCreatedAt.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
-  const [rawVisit, estimate, invoice, siblingRow, portalLead] = await Promise.all([
-    db('scheduled_services').where({ customer_id: customerId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'estimate_id', 'created_at'),
+  const callId = lead.call_log_id ? String(lead.call_log_id) : null;
+  const [ownedVisit, rawVisit, estimate, invoice, siblingRow, portalLead] = await Promise.all([
+    callId ? db('scheduled_services').where({ customer_id: customerId, source_call_log_id: callId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'created_at') : null,
+    db('scheduled_services').where({ customer_id: customerId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'created_at'),
     db('estimates').where({ customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'created_at', 'accepted_at'),
     db('invoices').where({ customer_id: customerId, status: 'paid' }).whereNull('archived_at').whereNotIn('status', VOIDED_INVOICE_STATUSES).whereRaw('COALESCE(paid_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'scheduled_service_id', 'created_at'),
     db('lsa_leads').where({ account_id: lead.account_id, customer_id: customerId }).whereNot('id', lead.id).where('lead_created_at', '>=', lookbackStart).first('id', 'lead_created_at'),
     lead.lead_id ? db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('id', 'estimate_id') : null,
   ]);
-  const callId = lead.call_log_id ? String(lead.call_log_id) : null;
-  return resolveBookingAttribution({ lead, callId, rawVisit, estimate, invoice, siblingRow, portalLead });
+  return resolveBookingAttribution({ lead, callId, ownedVisit, rawVisit, estimate, invoice, siblingRow, portalLead });
 }
 
 async function backfillMissingPhoneHashes(account, lookbackStart) {
@@ -341,6 +344,10 @@ async function syncRowDecision(row, decision, mode, now) {
 async function evaluateAndRecordPending(account, now) {
   const since = new Date(now.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
   await backfillMissingPhoneHashes(account, new Date(since.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS));
+  await db('lsa_lead_feedback')
+    .where({ status: 'decided' })
+    .whereIn('lsa_lead_id', db('lsa_leads').where({ account_id: String(account), google_feedback_submitted: true }).select('id'))
+    .update({ status: 'skipped_already_submitted', updated_at: now });
   const candidates = await db('lsa_leads as ll').leftJoin('lsa_lead_feedback as fb', 'fb.lsa_lead_id', 'll.id')
     .where((q) => q.whereNull('fb.id').orWhere('fb.status', 'decided'))
     .where('ll.account_id', String(account)).where({ 'll.lead_type': 'calls', 'll.match_basis': 'phone_time' })
@@ -467,18 +474,18 @@ async function verifyAndSendOne(customer, row, now) {
   try {
     const ev = parseJsonObject(refreshed.row.evidence);
     await markFeedbackResult(row, { evidence: { ...ev, submit_attempted: true } }, now);
+  } catch (err) {
+    await requeuePreSubmitTransient(refreshed.row, err, now);
+    return { outcome: 'failed', stopRun: true };
+  }
+  try {
     const response = await customer.localsLeadServices.provideLeadFeedback(buildProvideLeadFeedbackRequest(refreshed.row));
     await markFeedbackResult(row, { status: 'sent', sent_at: now, credit_issuance_decision: formatCreditDecision(response?.credit_issuance_decision) }, now);
     await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
     return { outcome: 'sent', stopRun: false };
   } catch (err) {
-    // Pre-send DB error (submit_attempted not set) requeues cleanly; API timeout keeps status='sending' for reconciliation.
-    const ev = parseJsonObject(refreshed.row.evidence);
-    if (!ev.submit_attempted && err && /db|sql|connect/i.test(errorText(err))) {
-      await requeuePreSubmitTransient(refreshed.row, err, now);
-    } else {
-      await markFeedbackResult(row, { error_message: errorText(err) }, now);
-    }
+    // Submission already began; preserve status='sending' and submit_attempted=true for reconcileStaleSending.
+    await markFeedbackResult(row, { error_message: errorText(err) }, now);
     return { outcome: 'failed', stopRun: true };
   }
 }

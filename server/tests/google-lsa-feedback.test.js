@@ -37,7 +37,12 @@ function makeBuilder(table) {
   return b;
 }
 
-const postVisit = (row) => (ops) => (ops.some((o) => o.op === 'where' && o.args[0] === 'created_at' && o.args[1] === '>=') ? row : null);
+const postVisit = (row) => (ops) => {
+  if (!ops.some((o) => o.op === 'where' && o.args[0] === 'created_at' && o.args[1] === '>=')) return null;
+  const callFilter = ops.find((o) => o.op === 'where' && o.args[0] && typeof o.args[0] === 'object' && 'source_call_log_id' in o.args[0]);
+  if (callFilter && String(row.source_call_log_id || '') !== String(callFilter.args[0].source_call_log_id || '')) return null;
+  return row;
+};
 
 const mockDb = jest.fn((table) => makeBuilder(table));
 mockDb.raw = jest.fn(() => Promise.resolve(mockDbState.rawResult));
@@ -124,6 +129,7 @@ describe('GATE_LSA_LEAD_FEEDBACK modes and shadow guard', () => {
     const out = await Feedback.runLeadFeedback({ account: '7636809139', customer: { query, localsLeadServices: { provideLeadFeedback } }, now: BASE_NOW });
     expect(out).toEqual({ mode: 'shadow', evaluated: 1, decided: 1, sent: 0, skipped: 0, failed: 0 });
     expect(mockDbState.inserts.some((i) => i.table === 'lsa_lead_feedback' && i.payload.mode === 'shadow' && i.payload.status === 'decided')).toBe(true);
+    expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'skipped_already_submitted')).toBe(true);
     expect(provideLeadFeedback).not.toHaveBeenCalled();
     expect(query).not.toHaveBeenCalled();
 
@@ -299,6 +305,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
 
     const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(out).toEqual({ sent: 0, skipped: 0, failed: 1 });
+    expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.evidence?.submit_attempted === true)).toBe(true);
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.error_message === 'deadline_exceeded' && !('status' in u.payload))).toBe(true);
   });
 
@@ -387,14 +394,19 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     };
     await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toBeNull();
 
-    // Explicit source_call_log_id matching THIS lead's call proves ownership even with a sibling lead.
+    // Explicit source_call_log_id matching THIS lead's call proves ownership even when an earlier visit belongs to another call.
     mockDbState.first = {
       call_log: { customer_id: 'cust-1' },
       leads: { id: 'lead-2', customer_id: 'cust-1' },
       lsa_leads: { id: 'lsa-1', lead_created_at: hoursAgo(8) },
-      scheduled_services: postVisit({ id: 'visit-1', source_call_log_id: 'call-2', estimate_id: null }),
+      scheduled_services: (ops) => {
+        if (!ops.some((o) => o.op === 'where' && o.args[0] === 'created_at' && o.args[1] === '>=')) return null;
+        const callFilter = ops.find((o) => o.op === 'where' && o.args[0] && typeof o.args[0] === 'object' && 'source_call_log_id' in o.args[0]);
+        if (callFilter?.args[0].source_call_log_id === 'call-2') return { id: 'visit-2', source_call_log_id: 'call-2' };
+        return { id: 'visit-1', source_call_log_id: 'call-1' };
+      },
     };
-    await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER', evidence: { scheduled_service_id: 'visit-1' } });
+    await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER', evidence: { scheduled_service_id: 'visit-2' } });
   });
 
   test('evaluateLeadRow refuses mismatched or completely unlinked customer links', async () => {
