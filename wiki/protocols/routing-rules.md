@@ -13,7 +13,7 @@ Waves has **one technician today: Adam (the owner)**. Adam covers every service 
 
 When the second technician is hired, the split is **by service line, not by ZIP or territory**:
 - **Second tech:** pest control and termite work, in every served ZIP. Exceptions that stay with Adam: Aggressive Colony Surcharge stinging-insect jobs, and the exclusion line (the first rodent visit, the rodent inspection, sealing and exclusion work).
-- **Adam:** lawn care, tree & shrub, and exclusion, in every served ZIP; takes pest overflow only after the second tech's weekly target is filled and within Adam's remaining weekly capacity.
+- **Adam:** lawn care, tree & shrub, and exclusion, in every served ZIP (normal schedule Wed–Sun, open Mon–Sun for overfill when needed; owner 2026-11-28); open for all pest lanes in his route ZIPs on days he has appointments (owner 2026-11-29), and takes broader pest overflow after the second tech's weekly target is filled and within Adam's remaining weekly capacity.
 
 Do not split work between techs by ZIP cluster. Group a day's stops by geography for drive time only.
 Home and cover techs per service line live in `service_line_techs`, edited on the Time Tracking roster's Service Lines card (the territory card is a read-only ZIP view). This page only summarizes the rulings.
