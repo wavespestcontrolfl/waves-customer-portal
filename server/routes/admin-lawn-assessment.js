@@ -1646,8 +1646,18 @@ router.get('/service/:serviceId', async (req, res, next) => {
       lastVisit = undefined;
     }
     const lastVisitPart = lastVisit === undefined ? {} : { lastVisit };
+    const baselinePhotoPart = await require('../services/lawn-photo-progression').loadBaselineFrontPhotoField(
+      visit,
+      assessment?.id,
+      {
+        knex: db,
+        photoService: PhotoService,
+        propertyHistoryEnabled: require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'),
+        onError: (err) => logger.warn(`[lawn-assessment] baseline front photo lookup failed for ${req.params.serviceId}: ${err.message}`),
+      },
+    );
 
-    if (!assessment) return res.json({ ...(shotListLive() ? { shotListEnabled: true } : {}), ...(labelPickLive() ? { labelPickEnabled: true } : {}), ...lastVisitPart, assessment: null });
+    if (!assessment) return res.json({ ...(shotListLive() ? { shotListEnabled: true } : {}), ...(labelPickLive() ? { labelPickEnabled: true } : {}), ...lastVisitPart, ...baselinePhotoPart, assessment: null });
 
     const visitRun = await visitRuns.loadRun(assessment.id, db);
     const photos = await db('lawn_assessment_photos')
@@ -1662,6 +1672,7 @@ router.get('/service/:serviceId', async (req, res, next) => {
       // GATE_LAWN_PHOTO_LABEL_PICK: tells the sheet to show the label chooser (key absent when off).
       ...(labelPickLive() ? { labelPickEnabled: true } : {}),
       ...lastVisitPart,
+      ...baselinePhotoPart,
       assessment: {
         ...normalizeAssessmentRow(assessment),
         photo_records: photos,
