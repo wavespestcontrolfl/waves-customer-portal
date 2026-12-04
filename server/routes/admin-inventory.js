@@ -3553,56 +3553,88 @@ function perUnitRank(perUnit, factor, landedTotal, packCount, perItemLanded) {
   return perItemLanded ?? perUnit;
 }
 
+function validLandedParts(row) {
+  const ship = row.shipping_cost == null ? null : numberOrNull(row.shipping_cost);
+  const tax = row.tax_rate == null ? null : numberOrNull(row.tax_rate);
+  if (ship != null && ship < 0) return null;
+  if (tax != null && tax < 0) return null;
+  if (ship == null && tax == null) return null;
+  return { ship: ship || 0, tax: tax || 0 };
+}
+
+function measuredLandedPerOz(row, price, perOz) {
+  const parts = validLandedParts(row);
+  if (parts && price > 0) {
+    const landed = calcLandedCost(price, parts.ship, parts.tax);
+    if (landed > 0) {
+      const oz = quantityToOz(row.quantity);
+      if (oz > 0) return landed / oz;
+      if (perOz > 0) return perOz * (landed / price);
+    }
+  }
+  const landedCost = numberOrNull(row.landed_cost);
+  const oz = quantityToOz(row.quantity);
+  if (landedCost > 0 && oz > 0) return landedCost / oz;
+  return storedUnitCostPerOz(row.landed_unit_price, row.unit_normalized);
+}
+
+function countRowFields(row, price, perOz, catalog) {
+  const pack = perOz == null ? parsePackCount(row.quantity) : null;
+  const countable = !!(pack && catalog && price != null && countUnitsCompatible(pack.unit, catalog.unit));
+  if (!countable) return { pack, countable: false, landedTotal: null, perItemLanded: null, perUnit: null };
+  const parts = validLandedParts(row);
+  const landedTotal = parts ? calcLandedCost(price, parts.ship, parts.tax) : null;
+  const rowUnitIsCount = !!row.unit_normalized && parsePackCount(`1 ${row.unit_normalized}`) != null;
+  const rawLanded = numberOrNull(row.landed_unit_price);
+  const perItemLanded = rowUnitIsCount && rawLanded > 0 ? rawLanded : null;
+  return { pack, countable: true, landedTotal, perItemLanded, perUnit: price / pack.count };
+}
+
+function statedDeliveredFields(row, price, count, basis, landedPerOz, perOz) {
+  const stated = basis.shape === 'stated';
+  const parts = validLandedParts(row);
+  const rawLanded = stated && parts && price != null ? calcLandedCost(price, parts.ship, parts.tax) : null;
+  const statedPerOz = stated ? (landedPerOz ?? perOz) : perOz;
+  let statedPerUnit = null;
+  if (count.countable) {
+    const deliveredUnit = count.landedTotal > 0 ? count.landedTotal / count.pack.count : (count.perItemLanded ?? count.perUnit);
+    statedPerUnit = stated ? deliveredUnit : count.perUnit;
+  }
+  return { statedPerOz, statedPerUnit, statedPackTotal: rawLanded > 0 ? rawLanded : price };
+}
+
+function scoreSingleVendorRow(row, catalog) {
+  const price = numberOrNull(row.price_amount) ?? numberOrNull(row.price);
+  const perOz = vendorRowPricePerOz(row);
+  const landedPerOz = measuredLandedPerOz(row, price, perOz);
+  const count = countRowFields(row, price, perOz, catalog);
+  const basis = deliveredBasis(row, price, perOz != null || count.countable);
+  const deliveredPerOz = perOzWithDelivery(perOz, landedPerOz, basis);
+  const { statedPerOz, statedPerUnit, statedPackTotal } = statedDeliveredFields(row, price, count, basis, landedPerOz, perOz);
+  return {
+    row,
+    perOz,
+    rankPerOz: deliveredPerOz ?? landedPerOz ?? perOz,
+    deliveredPerOz,
+    statedPerOz,
+    perUnit: count.perUnit,
+    rankPerUnit: count.countable ? perUnitRank(count.perUnit, basis.factor, count.landedTotal, count.pack.count, count.perItemLanded) : null,
+    statedPerUnit,
+    statedPackTotal,
+    price,
+    shipping: basis.shipping,
+  };
+}
+
 function scoreVendorRows(rows, product) {
   const unitSizeOz = numberOrNull(product?.unit_size_oz);
   const catalog = unitSizeOz > 0 ? null : parsePackCount(product?.container_size);
-  const scored = rows.map((row) => {
-    const landedPerOz = storedUnitCostPerOz(row.landed_unit_price, row.unit_normalized);
-    const perOz = vendorRowPricePerOz(row);
-    const price = numberOrNull(row.price_amount) ?? numberOrNull(row.price);
-    const pack = perOz == null ? parsePackCount(row.quantity) : null;
-    const countable = !!(pack && catalog && price != null && countUnitsCompatible(pack.unit, catalog.unit));
-    // Landed total for a count row is REBUILT from the row's shipping / tax
-    // components against the CURRENT price (Codex #3974 r2 P1): the stored
-    // landed_cost can outlive the price it was computed from (approvals and
-    // imports replace price + pack without it), and a stale total would rank
-    // the wrong vendor and persist the wrong best_price / cost_per_unit.
-    const hasLandedParts = row.shipping_cost != null || row.tax_rate != null;
-    const landedTotal = countable && hasLandedParts ? calcLandedCost(price, row.shipping_cost, row.tax_rate) : null;
-    // The price-sync worker carries landed cost as a PER-UNIT figure
-    // (landed_unit_price, denominated in unit_normalized), not as shipping /
-    // tax columns (Codex #3974 r5 P1): for a count row it is honored when
-    // its unit is a count unit ('each' / a counted noun) — the denominator
-    // is then one item; a measured or absent unit cannot be read per item.
-    const rowUnitIsCount = !!row.unit_normalized && parsePackCount(`1 ${row.unit_normalized}`) != null;
-    const perItemLanded = countable && rowUnitIsCount && numberOrNull(row.landed_unit_price) > 0 ? numberOrNull(row.landed_unit_price) : null;
-    const perUnit = countable ? price / pack.count : null;
-    // Delivered basis (see deliveryShape): a 'silent' or 'estimate' row
-    // ranks on its CURRENT price plus shipping, per ounce or per item. A
-    // 'stated' row keeps the ranking it had before the rule.
-    const basis = deliveredBasis(row, price, perOz != null || countable);
-    const deliveredPerOz = perOzWithDelivery(perOz, landedPerOz, basis);
-    return {
-      row,
-      perOz,
-      rankPerOz: deliveredPerOz ?? landedPerOz ?? perOz,
-      // The per-ounce figure WITH delivery in it, or null when the row gives
-      // none and no shipping could be added (it is then ranked on its sticker
-      // or stored figure, and must not be reported as a delivered price).
-      deliveredPerOz,
-      perUnit,
-      rankPerUnit: countable ? perUnitRank(perUnit, basis.factor, landedTotal, pack.count, perItemLanded) : null,
-      price,
-      // The shipping this row was ranked with, or null when the row was
-      // ranked as before. basis 'estimated' is a labelled guess.
-      shipping: basis.shipping,
-    };
-  });
+  const scored = rows.map((row) => scoreSingleVendorRow(row, catalog));
   const sized = scored.filter((s) => s.perOz != null);
   const counted = sized.length ? [] : scored.filter((s) => s.perUnit != null);
   const mode = sized.length ? 'oz' : counted.length ? 'count' : 'raw';
   const pool = mode === 'oz' ? sized : mode === 'count' ? counted : scored.slice();
-  const basis = mode === 'oz' ? 'rankPerOz' : mode === 'count' ? 'rankPerUnit' : 'price';
+  const basis = mode === 'oz' ? 'rankPerOz' : mode === 'count' ? 'rankPerUnit' : 'statedPackTotal';
   pool.sort((a, b) => (a[basis] - b[basis]) || (a.price - b.price));
   for (const s of scored) s.rank = mode === 'raw' ? null : s[basis];
   const rest = scored.filter((s) => !pool.includes(s)).sort((a, b) => a.price - b.price);
@@ -3672,7 +3704,10 @@ async function recalcBestPriceLocked(productId, dbc) {
   const rows = await eligibleVendorPricing(dbc('vendor_pricing').where({ product_id: productId }))
     .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
     .select('vendor_pricing.*', 'vendors.name as vendor_name');
-  const product = await dbc('products_catalog').where({ id: productId }).select('unit_size_oz', 'best_price', 'container_size', 'cost_unit').first();
+  const product = await dbc('products_catalog')
+    .where({ id: productId })
+    .select('unit_size_oz', 'best_price', 'container_size', 'inventory_unit', 'cost_per_unit', 'cost_unit')
+    .first();
   const unitSizeOz = numberOrNull(product?.unit_size_oz);
   const cogsReset = cogsResetFor(product, unitSizeOz);
   if (!rows || !rows.length) {
@@ -3718,23 +3753,17 @@ async function recalcBestPriceLocked(productId, dbc) {
     await dbc('vendor_pricing').where({ product_id: productId }).update({ is_best_price: false });
     return;
   }
+  // Persist stated delivered cost (including explicit shipping_cost / tax_rate /
+  // stated landed_unit_price) so job COGS reflects real delivered spend instead
+  // of stripping shipping back off; unverified heuristic estimates on 'silent'
+  // rows stay ranking-only, and best_price_amount_cached stays raw sticker.
   const bestPrice = countScalable
-    ? Math.round(best.perUnit * catalogCount * 100) / 100
+    ? Math.round(best.statedPerUnit * catalogCount * 100) / 100
     : scalable
-      ? Math.round(best.perOz * unitSizeOz * 100) / 100
-      : best.price;
-  // Count-based COGS (Codex #3974 r1 P1): costLineFromUsage reads
-  // cost_per_unit FIRST and its best_price fallback needs unit_size_oz, so a
-  // count product's job/estimate cost would keep a seeded figure ($26.88/20)
-  // beside a current best price. The winning STICKER per-unit is written with
-  // the price, in the CANONICAL count unit 'each' (Codex #3974 r5 P1): the
-  // inventory conversion contract (inventory-units.js) carries count stock
-  // only as 'each', and the movement-driven COGS consumers
-  // (calculateInventoryCost, supplies-consumption) require an exact unit
-  // match — a 'station' / 'tablet' cost unit would record null actual COGS.
-  // Any other path resets COGS whose unit contradicts the catalog (above).
+      ? Math.round(best.statedPerOz * unitSizeOz * 100) / 100
+      : best.statedPackTotal;
   const countCost = countScalable
-    ? { cost_per_unit: Math.round(best.perUnit * 10000) / 10000, cost_unit: 'each' }
+    ? { cost_per_unit: Math.round(best.statedPerUnit * 10000) / 10000, cost_unit: 'each' }
     : cogsReset;
 
   // Update the control-layer backing/cache fields atomically with the winner:

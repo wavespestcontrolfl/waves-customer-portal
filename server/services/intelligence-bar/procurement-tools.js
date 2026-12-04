@@ -384,10 +384,11 @@ function rankVendorRows(rows, product) {
 const BASIS_TEXT = {
   oz: 'delivered per-oz unit cost (shipping counted: the row\'s own landed figure or shipping estimate, else the vendor\'s shipping rule; a row with no delivered_price_per_oz gave none and is ranked on its sticker price)',
   count: 'delivered per-unit cost for a count-based product (shipping and tax counted: the row\'s own, else the vendor\'s shipping rule)',
-  raw: 'raw pack price (no comparable size on the rows)',
+  raw: 'delivered pack price (no comparable size on the rows; stated shipping and tax counted)',
 };
 const basisUnit = (mode) => (mode === 'count' ? 'unit' : 'oz');
 const round4 = (n) => Math.round(n * 10000) / 10000;
+const round2 = (n) => Math.round(n * 100) / 100;
 // What a ranked row says about its delivered price (owner 2026-11-21: state the
 // price per unit with shipping in it). `delivered_price_per_oz` is a measured
 // row's per-ounce price WITH delivery in it, or null when the row gives no
@@ -397,8 +398,42 @@ const round4 = (n) => Math.round(n * 10000) / 10000;
 // guess, not a quote), or null when nothing was added.
 const deliveredFields = (mode, r) => ({
   delivered_price_per_oz: mode === 'oz' && r.deliveredPerOz != null ? round4(r.deliveredPerOz) : null,
+  ...(mode === 'raw' ? { delivered_pack_total: r.statedPackTotal != null ? round2(r.statedPackTotal) : null } : {}),
   shipping: r.shipping ? shippingLabel(r.shipping) : null,
 });
+
+function formatCompareVendorRow(mode, entry) {
+  const { row: p, perOz, perUnit, rankPerUnit, deliveredPerOz, statedPackTotal, shipping } = entry;
+  const adminInventoryRoute2 = require('../../routes/admin-inventory');
+  return {
+    vendor: p.vendor_name,
+    price: parseFloat(p.price_amount ?? p.price ?? 0),
+    quantity: p.quantity,
+    price_per_oz: perOz != null ? round4(perOz) : null,
+    price_per_unit: perUnit != null ? round4(perUnit) : null,
+    ...deliveredFields(mode, { deliveredPerOz, statedPackTotal, shipping }),
+    // Landed per-unit (shipping / tax on the current price) is what a
+    // count-mode winner was chosen on (Codex #3974 r3 P2).
+    landed_price_per_unit: rankPerUnit != null ? round4(rankPerUnit) : null,
+    landed_price_per_oz: adminInventoryRoute2.storedUnitCostPerOz(p.landed_unit_price, p.unit_normalized),
+    is_best: p.is_best_price,
+    url: p.vendor_product_url,
+    last_checked: p.last_checked_at,
+  };
+}
+
+function cheapestCompareSummary(mode, cheapest) {
+  const rawPrice = cheapest ? parseFloat(cheapest.row.price_amount ?? cheapest.row.price ?? 0) : null;
+  const rawDelivered = mode === 'raw' && cheapest?.statedPackTotal != null ? round2(cheapest.statedPackTotal) : null;
+  return {
+    cheapest_vendor: cheapest?.row.vendor_name,
+    cheapest_price: rawPrice,
+    ...(mode === 'raw' ? { cheapest_delivered_pack_total: rawDelivered } : {}),
+    cheapest_price_per_oz: cheapest?.perOz != null ? round4(cheapest.perOz) : null,
+    cheapest_price_per_unit: cheapest?.perUnit != null ? round4(cheapest.perUnit) : null,
+    cheapest_landed_price_per_unit: cheapest?.rankPerUnit != null ? round4(cheapest.rankPerUnit) : null,
+  };
+}
 
 async function compareVendorPricing(input) {
   const { product_name, product_id } = input;
@@ -432,29 +467,8 @@ async function compareVendorPricing(input) {
       current_best_price: product.best_price ? parseFloat(product.best_price) : null,
       current_best_vendor: product.best_vendor,
     },
-    vendor_prices: ranked.map(({ row: p, perOz, perUnit, rankPerUnit, deliveredPerOz, shipping }) => ({
-      vendor: p.vendor_name,
-      price: parseFloat(p.price_amount ?? p.price ?? 0),
-      quantity: p.quantity,
-      price_per_oz: perOz != null ? Math.round(perOz * 10000) / 10000 : null,
-      price_per_unit: perUnit != null ? Math.round(perUnit * 10000) / 10000 : null,
-      ...deliveredFields(mode, { deliveredPerOz, shipping }),
-      // Landed per-unit (shipping / tax on the current price) is what a
-      // count-mode winner was chosen on (Codex #3974 r3 P2).
-      landed_price_per_unit: rankPerUnit != null ? Math.round(rankPerUnit * 10000) / 10000 : null,
-      landed_price_per_oz: (() => {
-        const adminInventoryRoute2 = require('../../routes/admin-inventory');
-        return adminInventoryRoute2.storedUnitCostPerOz(p.landed_unit_price, p.unit_normalized);
-      })(),
-      is_best: p.is_best_price,
-      url: p.vendor_product_url,
-      last_checked: p.last_checked_at,
-    })),
-    cheapest_vendor: cheapest?.row.vendor_name,
-    cheapest_price: cheapest ? parseFloat(cheapest.row.price_amount ?? cheapest.row.price ?? 0) : null,
-    cheapest_price_per_oz: cheapest?.perOz != null ? Math.round(cheapest.perOz * 10000) / 10000 : null,
-    cheapest_price_per_unit: cheapest?.perUnit != null ? Math.round(cheapest.perUnit * 10000) / 10000 : null,
-    cheapest_landed_price_per_unit: cheapest?.rankPerUnit != null ? Math.round(cheapest.rankPerUnit * 10000) / 10000 : null,
+    vendor_prices: ranked.map((entry) => formatCompareVendorRow(mode, entry)),
+    ...cheapestCompareSummary(mode, cheapest),
     price_range: spread > 0 ? `$${spread.toFixed(4)}/${basisUnit(mode)} spread across ${ranked.length} vendors` : null,
     vendor_count: ranked.length,
     comparison_basis: BASIS_TEXT[mode],

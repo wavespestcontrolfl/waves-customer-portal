@@ -1010,13 +1010,13 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       ['an expired vendor quote (string date)', { vendors: [vendorRow({ expires_at: '2026-11-01T00:00:00.000Z' })] }, 'unpriced', null],
       ['an auto-approved vendor row (eligible, but not the approved row Step P corrects)', { vendors: [vendorRow({ approval_status: 'auto_approved' })] }, 'expired', null],
       ['a vendor row not priced per oz', { vendors: [vendorRow({ unit_normalized: 'count' })] }, 'expired', null],
-      ['a vendor row with shipping (the landed cost would need it)', { vendors: [vendorRow({ shipping_cost: '5.00' })] }, 'expired', null],
-      ['a vendor row with tax (the landed cost would need it)', { vendors: [vendorRow({ tax_rate: '0.07' })] }, 'expired', null],
+      ['a vendor row with shipping (the landed cost would need it)', { vendors: [vendorRow({ shipping_cost: '5.00' })] }, 'expired', null, 63.42],
+      ['a vendor row with tax (the landed cost would need it)', { vendors: [vendorRow({ tax_rate: '0.07' })] }, 'expired', null, 62.51],
       ['a vendor row with a shipping estimate', { vendors: [vendorRow({ shipping_estimate: '5.00' })] }, 'expired', null],
       // The price sync can store freight in landed_unit_price with no shipping column (pre-push audit 11).
       ['a vendor row whose landed unit price holds freight', { vendors: [vendorRow({ landed_unit_price: '0.5000' })] }, 'expired', null],
       ['a vendor row whose landed cost is not its price', { vendors: [vendorRow({ landed_cost: '63.42' })] }, 'expired', null],
-    ])('%s: the price is left alone with a warning (%s)', async (_name, overrides, outcome, offerPrice) => {
+    ])('%s: the price is left alone with a warning (%s)', async (_name, overrides, outcome, offerPrice, downPrice = 58.42) => {
       const db = world(overrides);
       const prices = () => JSON.stringify([db.vendor_pricing.map(({ expires_at: _e, is_best_price: _b, ...quote }) => quote), db.price_history]);
       const before = prices();
@@ -1052,7 +1052,7 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       expect(db.vendor_pricing[0].expires_at ?? null).toEqual(overrides.vendors[0].expires_at ?? null);
       expect(db.vendor_pricing[0].is_best_price).toBe(true);
       expect(db.products_catalog[0]).toMatchObject({ best_vendor_pricing_id: 'v1', needs_pricing: false, best_price_status: 'current' });
-      expect(Number(db.products_catalog[0].best_price)).toBe(58.42);
+      expect(Number(db.products_catalog[0].best_price)).toBe(downPrice);
       expect(db.pricing_config_audit).toEqual([]);
     });
 
@@ -1068,11 +1068,11 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
     };
     const AT_96_OZ = { unit_size_oz: '96.00', best_price: '43.82' };
     test.each([
-      ['the stale quote expires', [vendorRow({ shipping_cost: '5.00' }), UNREAD_PACK], {}, 30.9, /is expired/],
-      ['no quote offers the stale price', [vendorRow({ is_active: false }), UNREAD_PACK], {}, 30.9, /is the owner's \$30\.90 per 128 fl oz, marked needs pricing/],
+      ['the stale quote expires', [vendorRow({ shipping_cost: '5.00' }), UNREAD_PACK], {}, 30.9, /is expired/, 63.42],
+      ['no quote offers the stale price', [vendorRow({ is_active: false }), UNREAD_PACK], {}, 30.9, /is the owner's \$30\.90 per 128 fl oz, marked needs pricing/, null],
       // $30.90 x 96 / 128 = $23.175: scaled from whole cents and rounded once (pre-push audit 27).
-      ['a 96 oz catalog row at the stale $43.82 with no quote offering it', [vendorRow({ is_active: false }), UNREAD_PACK], AT_96_OZ, 23.18, /is the owner's/],
-    ])('%s, and the only current quote has a pack the inventory cannot read: the catalog holds the owner\'s price, still marked', async (_name, vendors, catalog, price, changelog) => {
+      ['a 96 oz catalog row at the stale $43.82 with no quote offering it', [vendorRow({ is_active: false }), UNREAD_PACK], AT_96_OZ, 23.18, /is the owner's/, null],
+    ])('%s, and the only current quote has a pack the inventory cannot read: the catalog holds the owner\'s price, still marked', async (_name, vendors, catalog, price, changelog, downPrice) => {
       const db = world({ vendors, catalog: [catalogRow(catalog)] });
       const knex = fakeKnex(db);
       await migration.up(knex);
@@ -1096,7 +1096,7 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       expect(later.vendor_pricing.map((quote) => quote.is_best_price)).toEqual([false, false]);
       await migration.down(knex);
       expect(db.products_catalog[0]).toMatchObject({ best_vendor_pricing_id: 'v1', needs_pricing: false, best_price_status: 'current' });
-      expect(Number(db.products_catalog[0].best_price)).toBe(Number(catalogRow(catalog).best_price));
+      expect(Number(db.products_catalog[0].best_price)).toBe(downPrice ?? Number(catalogRow(catalog).best_price));
       expect(Number(db.products_catalog[0].best_price_amount_cached)).toBe(58.42);
       expect(db.vendor_pricing.map((quote) => quote.is_best_price)).toEqual([true, false]); // the winner's flag is back with it
       expect(db.pricing_config_audit).toEqual([]);
@@ -1458,9 +1458,9 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       expect(await linkedQuotes(db)).toEqual([743, 743]);
     });
 
-    // The hold's world: Step P must leave the SiteOne row (shipping: its landed cost would need it), so its quote still offers 58.42;
+    // The hold's world: Step P must leave the SiteOne row (shipping estimate: its landed cost would need it), so its quote still offers 58.42;
     // a second vendor quotes $70.00; the Talak row as production.
-    const HELD_SITEONE = vendorRow({ shipping_cost: '5.00' });
+    const HELD_SITEONE = vendorRow({ shipping_estimate: '5.00' });
     const heldWorld = (extra = {}) => world({
       catalog: [catalogRow(), talakCatalogRow()], vendors: [HELD_SITEONE, SECOND_VENDOR, talakVendorRow()], ...extra,
     });
