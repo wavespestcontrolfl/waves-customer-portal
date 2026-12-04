@@ -583,6 +583,17 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
         { services: { pestInitialRoach: { roachType: 'regular' } } },
       ),
     ).toEqual({ svcRoach: true, roachType: 'REGULAR' });
+
+    // Compact pest_initial_roach line without roachType preserves request-derived GERMAN modifier
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Pest Control' },
+        {
+          services: { pest: { frequency: 'quarterly', roachType: 'german' } },
+          engineResult: { lineItems: [{ service: 'pest_control' }, { service: 'pest_initial_roach' }] },
+        },
+      ),
+    ).toEqual({ svcPest: true, roachModifier: 'GERMAN' });
   });
 
   test('text fallback reuses negation- and manual-scope-aware intake mapper', () => {

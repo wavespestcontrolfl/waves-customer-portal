@@ -113,15 +113,15 @@ function applyServiceSubtypes(key, val, flags) {
 
 function applyPestInitialRoach(val, flags, { fromRequestMap = false } = {}) {
   const obj = val && typeof val === 'object' ? val : {};
-  const mod = normalizedRoachModifier(obj.roachType) || 'REGULAR';
+  const explicitMod = normalizedRoachModifier(obj.roachType);
   const isStandalone = obj.standalone === true
     || (fromRequestMap && obj.standalone !== false)
     || (!fromRequestMap && obj.standalone !== false && !flags.svcPest);
   if (isStandalone) {
     flags.svcRoach = true;
-    flags.roachType = mod;
+    flags.roachType = explicitMod || flags.roachType || 'REGULAR';
   } else {
-    flags.roachModifier = mod;
+    flags.roachModifier = explicitMod || flags.roachModifier || 'REGULAR';
   }
 }
 
