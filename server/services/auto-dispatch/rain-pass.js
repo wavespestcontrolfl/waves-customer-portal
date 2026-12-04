@@ -34,6 +34,7 @@ const {
 } = require('../scheduling/rain-fit');
 const { fetchHourlyObs, liveRainAt } = require('../scheduling/work-hour-rain');
 const { etParts, etDateString, addETDays, parseETDateTime, formatETTime, dateOnlyString, etCalendarDayOf } = require('../../utils/datetime-et');
+const { addDateOnlyDays } = require('../../utils/date-only');
 
 const GATE = 'GATE_AUTO_DISPATCH_RAIN_PASS';
 const KEY_PREFIX = 'rain-pass:';
@@ -129,17 +130,23 @@ function movePctForDate(date) {
   return WET_SEASON_MONTHS.has(Number(match[1])) ? MOVE_PCT : DRY_SEASON_MOVE_PCT;
 }
 
+function hourSlotKey(date, totalMin) {
+  const dayOffset = Math.floor(totalMin / (24 * 60));
+  const hourOfDay = Math.floor((totalMin % (24 * 60)) / 60);
+  const slotDate = dayOffset === 0 ? date : addDateOnlyDays(date, dayOffset);
+  return `${slotDate}T${String(hourOfDay).padStart(2, '0')}`;
+}
+
 // The chance for every hour from `startMin` through `afterHours` (default RAIN_AFTER_HOURS) after
-// `endMin`: { peak, complete }. `complete` is false when any hour has no
-// reading, so a caller never takes an unread hour for a dry one.
+// `endMin` (including across midnight for multi-hour/24h labels): { peak, complete }.
 function spanRain(hourly, date, startMin, endMin, { afterHours = RAIN_AFTER_HOURS } = {}) {
   let peak = null;
   if (!Array.isArray(hourly)) return { peak, complete: false };
   const safeAfter = Number.isFinite(Number(afterHours)) && Number(afterHours) >= 0 ? Number(afterHours) : RAIN_AFTER_HOURS;
   let complete = true;
-  const lastMin = Math.min(24 * 60, endMin + safeAfter * 60);
+  const lastMin = endMin + safeAfter * 60;
   for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
-    const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
+    const key = hourSlotKey(date, m);
     const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
     if (!hour || !Number.isFinite(hour.rainChance)) complete = false;
     else if (peak == null || hour.rainChance > peak) peak = hour.rainChance;
@@ -150,7 +157,7 @@ function spanRain(hourly, date, startMin, endMin, { afterHours = RAIN_AFTER_HOUR
 function spanHasThunder(hourly, date, startMin, lastMin, thunderMinPct, parseThunder) {
   if (!Array.isArray(hourly)) return false;
   for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
-    const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
+    const key = hourSlotKey(date, m);
     const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
     if (!hour) continue;
     const isThunder = hour.hasThunder === true || parseThunder(hour.shortForecast);
@@ -168,7 +175,7 @@ function spanStorm(hourly, date, startMin, endMin, alerts = null, { thunderMinPc
   const { peak, complete } = spanRain(hourly, date, startMin, endMin, { afterHours: safeAfter });
   const wf = require('../weather-forecast');
   const parseThunder = typeof wf.parseHasThunder === 'function' ? wf.parseHasThunder : () => false;
-  const lastMin = Math.min(24 * 60, endMin + safeAfter * 60);
+  const lastMin = endMin + safeAfter * 60;
   const hasThunder = spanHasThunder(hourly, date, startMin, lastMin, thunderMinPct, parseThunder);
   const startH = Math.floor(startMin / 60);
   const startDt = parseETDateTime(`${date}T${String(startH).padStart(2, '0')}:00`);

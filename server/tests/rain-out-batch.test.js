@@ -3194,12 +3194,12 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
         },
       });
     } finally {
+      expect(fetchSpy).not.toHaveBeenCalled();
+      if (matrixSpy) expect(matrixSpy).not.toHaveBeenCalled();
       if (matrixSpy) matrixSpy.mockRestore();
       fetchSpy.mockRestore();
     }
 
-    expect(fetchSpy).not.toHaveBeenCalled();
-    if (matrixSpy) expect(matrixSpy).not.toHaveBeenCalled();
     expect(preview.movable[0]).toMatchObject({
       serviceId: 'svc-parrish-wet',
       planMoves: 'one_visit',
@@ -3223,5 +3223,92 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       'admin',
       expect.objectContaining({ seriesPolicy: 'single', technicianId: 'tech-matt' }),
     );
+  });
+
+  test('enforces real tech shifts, default capability checks including add-ons, excludes unassignable original tech, fails closed on null alerts, and checks >4h dry time across midnight', async () => {
+    const prevJobChecks = process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
+    try {
+      // 1) Configured shift + unassignable original tech + Pest stop with Lawn add-on blocking Adam (lawn off)
+      const pestWithLawnAddon = makeStop({
+        id: 'svc-pest-addon', technician_id: 'tech-inactive', scheduled_date: '2026-12-01',
+        window_start: '08:00:00', window_end: '09:00:00', service_type: 'Quarterly Pest Control Service',
+      });
+      const fakeCapabilitiesConn = (table) => {
+        if (table === 'technician_capabilities') {
+          const q = {
+            whereIn() { return q; },
+            where() { return q; },
+            select: async () => [{ technician_id: 'tech-adam', service_category: 'lawn' }],
+          };
+          return q;
+        }
+        return makeFakeConn()(table);
+      };
+      const shiftPreview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'full_day',
+        now: EARLY_MORNING_ET,
+        conn: fakeCapabilitiesConn,
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [pestWithLawnAddon],
+          loadStopAddons: async () => [{ scheduled_service_id: 'svc-pest-addon', service_name: 'Lawn Care Service', service_key_snapshot: 'lawn_care' }],
+          loadAssignableTechs: async () => [
+            { id: 'tech-adam', name: 'Adam', work_days: null }, // blocked by lawn add-on capability!
+            { id: 'tech-matt', name: 'Matt', work_days: null }, // shift 10:00-14:00 only!
+          ],
+          loadTechBlockedCategories: undefined, // exercise REAL defaultLoadTechBlockedCategories + featureGates.techJobTypeChecksLive
+          categoriesForServices: undefined, // exercise REAL technician-capabilities.categoriesForServices on primary + add-on
+          loadTechShifts: async () => () => ({ startMin: 10 * 60, endMin: 14 * 60 }),
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+        }),
+      });
+      // Must NOT move to inactive original tech, Adam (blocked by lawn add-on), or Matt 08:00 (outside 10:00-14:00 shift).
+      expect(shiftPreview.movable[0].target).toMatchObject({
+        date: '2026-12-02',
+        technicianId: 'tech-matt',
+        window: { start: '10:00', end: '11:00' },
+      });
+
+      // 2) Unavailable active alert feed (null) fails closed to forecast_unknown
+      const alertFailPreview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [makeStop({ id: 'svc-alert-null', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          activeAlerts: async () => null,
+        }),
+      });
+      expect(alertFailPreview.movable).toHaveLength(0);
+      expect(alertFailPreview.callList[0]).toMatchObject({ serviceId: 'svc-alert-null', reason: 'forecast_unknown' });
+
+      // 3) >4h dry time (24h Blindside Herbicide) checks overnight rain across midnight and rejects 12-01 13:00 before 12-02 02:00 rain
+      const hoursCrossMidnight = [];
+      for (let d = 1; d <= 3; d += 1) {
+        const ymd = `2026-12-0${d}`;
+        for (let h = 0; h <= 23; h += 1) {
+          const rain = (ymd === '2026-12-01' && h === 8) || (ymd === '2026-12-02' && h === 2) ? 80 : 10;
+          hoursCrossMidnight.push({ startTime: `${ymd}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance: rain });
+        }
+      }
+      const dry24Preview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [makeStop({ id: 'svc-blindside', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', service_type: 'Lawn Care Service' })],
+          resolveDryHours: async () => ({ hours: 24, source: 'last_visit_products' }),
+          hourlyRain: async () => hoursCrossMidnight,
+        }),
+      });
+      expect(dry24Preview.movable[0].target).toMatchObject({ date: '2026-12-02', dryAfterHours: 24 });
+    } finally {
+      if (prevJobChecks === undefined) delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+      else process.env.GATE_TECH_JOB_TYPE_CHECKS = prevJobChecks;
+    }
   });
 });
