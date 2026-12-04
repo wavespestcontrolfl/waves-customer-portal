@@ -16,20 +16,27 @@
 // Waves Assessment visit, and a typed visit whose findings are not the lawn
 // ones (Tree & Shrub carries the same lawn_care category).
 import { carriesAreaAddOnWork } from './areaAddOns';
+import nonChemicalLawnKeys from '../../../shared/non-chemical-lawn-keys.json';
 
 const TERMINAL_SERVICE_STATUSES = new Set(['completed', 'cancelled', 'skipped', 'no_show']);
 const OWN_LANE_SERVICE_KEYS = new Set(['lawn_re_service', 'lawn_inspection']);
+// Non-chemical mechanical and soil-test lawn jobs stay on the full form
+// instead of opening the chemical lawn program Fast Complete sheet.
+export const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(nonChemicalLawnKeys);
 // The only typed findings a lawn visit carries.
 export const LAWN_FINDINGS_TYPE = 'one_time_lawn_treatment';
 
 export function isLawnFastCompleteEligible(service) {
   const profile = service?.completionProfile;
+  const serviceKey = String(profile?.serviceKey || '');
+  const rowKeys = [serviceKey, String(service?.serviceKey || ''), String(service?.service_key_snapshot || '')];
   return service?.lawnFastCompleteEnabled === true
     && profile?.category === 'lawn_care'
     // An area add-on (lawn care by family) is generic one-time work, not a lawn visit,
     // and a visit with an add-on row has work this sheet cannot record.
     && !carriesAreaAddOnWork(service)
-    && !OWN_LANE_SERVICE_KEYS.has(String(profile?.serviceKey || ''))
+    && !OWN_LANE_SERVICE_KEYS.has(serviceKey)
+    && !rowKeys.some((key) => NON_CHEMICAL_LAWN_SERVICE_KEYS.has(key))
     && (!profile?.findingsType || profile.findingsType === LAWN_FINDINGS_TYPE)
     && !TERMINAL_SERVICE_STATUSES.has(String(service?.status || ''));
 }

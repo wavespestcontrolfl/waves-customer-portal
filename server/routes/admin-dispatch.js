@@ -5176,10 +5176,13 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
       return res.status(status).json({ error: ctx.reason, code: ctx.reason });
     }
     const { ok, ...body } = ctx;
+    const handoff = await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn');
     res.json({
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
+      ...(handoff.lastTechHandoff ? { lastTechHandoff: handoff.lastTechHandoff } : {}),
+      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
     });
   } catch (err) { next(err); }
 });

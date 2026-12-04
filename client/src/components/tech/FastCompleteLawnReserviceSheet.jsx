@@ -61,6 +61,9 @@ import {
 import {
   NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
 } from './FastCompleteVoiceFill';
+import {
+  LastTechHandoffStrip, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
+} from './FastCompleteSpeedParts';
 import { Button, ActionFeedback, Input, Select } from '../ui';
 import '../../styles/tech-workflow.css';
 
@@ -251,7 +254,7 @@ const RETRYABLE_REASONS = new Set(['catalog_unavailable', 'profile_unavailable']
 
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
-  visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, grassProductWarnings: null,
+  visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, lastTechHandoff: null, undoSend: null, grassProductWarnings: null,
 };
 
 const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
@@ -291,6 +294,8 @@ function contextFrom(data, service) {
     // The Wrap-up section is on when the server says so.
     wrapUp: data?.wrapUp === true,
     fastCompletePhase1: data?.fastCompletePhase1 === true,
+    lastTechHandoff: handoffFromContext(data),
+    undoSend: undoSendFromContext(data),
   };
 }
 
@@ -489,7 +494,9 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
   const ctx = useLawnContext({ base, request, service });
-  const submission = useFastCompleteSubmit({ base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service) });
+  const submission = useFastCompleteSubmit({
+    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'lawn', stageLoading: stageWaitingForContext(ctx, service),
+  });
   const { submitting, done } = submission;
   // A recorded dictation clip is still being taken or transcribed. The full
   // form is another page and carries nothing over, so Full form and "+ Other
@@ -509,7 +516,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
   }, [done, ctx.blockedReason, submission.failure, onClose, onCompleted]);
   const { requestClose: close, frameProps } = useFastCompleteCloseGuard({
     blocked: submitting || wrapChecking,
-    skipConfirm: Boolean(done || ctx.blockedReason || submission.failure || submission.restored),
+    skipWhen: [done, ctx.blockedReason, submission.failure, submission.restored, submission.unverified, submission.refusal, submission.staged, ctx.loading, ctx.loadError],
     onClose: performClose,
   });
   closeRef.current = close;
@@ -543,7 +550,11 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
     );
   }
   if (ctx.blockedReason) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{ctx.blockedReason}</ActionFeedback>;
-  return <LawnForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} />;
+  return (
+    <StagedSheetBody submission={submission}>
+      <LawnForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} />
+    </StagedSheetBody>
+  );
 }
 
 function LawnForm({ ctx, service, request, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled = false, onWrapChecking }) {
@@ -588,10 +599,11 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
     onPick: products.addProduct,
   });
 
-  const missingReason = withAsksHold(missingRequirement({
+  const previewGuard = usePreviewGuardCheck(ctx, locked);
+  const missingReason = previewGuard.missingReason(withAsksHold(missingRequirement({
     form, rows, ctx, dictationPending,
     voice: voice.enabled ? { filling: voice.filling, confirms: voice.confirms.length, checks: voice.checks.length } : null,
-  }), asks);
+  }), asks));
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the note and taps.
   const stockRow = !ctx.stockAdvisory && rows.find((row) => row.active && stockHolds(row.product, submittedAmount(row.totalAmount, row.amountUnit).amountUnit));
@@ -628,6 +640,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
       <div className="tech-visit-body" {...picker.coverProps}>
         <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
         <fieldset className="tech-visit-form" disabled={locked}>
+          <LastTechHandoffStrip enabled={ctx.fastCompletePhase1 === true} handoff={ctx.lastTechHandoff} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           {/* The "They told us" block, when it shows items, already leads with the booking words. */}
           {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
@@ -654,6 +667,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <FastCompleteWrapUp wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
+        {previewGuard.control}
       </div>
       <CompleteFooter
         submission={wrapUp.lock(submission)}

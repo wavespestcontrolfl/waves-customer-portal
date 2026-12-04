@@ -63,7 +63,7 @@ const CONTEXT = {
   },
 };
 
-function makeRequest({ context = CONTEXT, completeError = null, completeResponse = { success: true } } = {}) {
+function makeRequest({ context = CONTEXT, completeError = null, completeResponse = { success: true }, stageResponse = null } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
@@ -72,6 +72,17 @@ function makeRequest({ context = CONTEXT, completeError = null, completeResponse
       const answer = Array.isArray(context) ? (context.length > 1 ? context.shift() : context[0]) : context;
       if (answer instanceof Error) throw answer;
       return answer;
+    }
+    if (path.endsWith('/stage-complete')) {
+      return stageResponse || {
+        staged: {
+          id: 'stage-lawn-1',
+          scheduledServiceId: 'svc-lawn',
+          serviceLine: 'lawn',
+          status: 'pending',
+          sendAfter: new Date(Date.now() + 60000).toISOString(),
+        },
+      };
     }
     if (path.endsWith('/complete')) {
       if (completeError) throw completeError;
@@ -976,6 +987,46 @@ describe('the finished screen', () => {
     await completeBody(request);
     expect(await screen.findByRole('button', { name: 'Next stop' })).toBeTruthy();
     expect(document.querySelectorAll('.tech-visit-card .tech-visit-status--warn')).toHaveLength(0);
+  }, 20000);
+});
+
+describe('Phase 1 handoff, 60-second Undo Send, and Tech #2 30-day preview guard', () => {
+  test('shows Last-Tech Handoff alongside customer request when Phase 1 is live', async () => {
+    const request = makeRequest({
+      context: {
+        ...CONTEXT,
+        fastCompletePhase1: true,
+        lastTechHandoff: { date: 'Nov 20', techName: 'Adam', summary: 'Spot treated dollarweed along driveway.' },
+      },
+    });
+    await openSheet(request);
+    expect(screen.getByText(/Last visit \(Nov 20 · Adam\):/)).toBeTruthy();
+    expect(screen.getByText('Spot treated dollarweed along driveway.')).toBeTruthy();
+    expect(screen.getByText('“Weeds are back along the driveway.”')).toBeTruthy();
+  }, 20000);
+
+  test('holds Complete for a Tech #2 in their first 30 days until reviewed, then stages 60s Undo Send instead of immediate /complete', async () => {
+    const request = makeRequest({
+      context: {
+        ...CONTEXT,
+        fastCompletePhase1: true,
+        undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, directAllowed: false, serviceLine: 'lawn', pending: null },
+      },
+    });
+    await readyVisit(request);
+    const completeBtn = screen.getByRole('button', { name: 'Complete lawn re-service' });
+    expect(completeBtn.disabled).toBe(true);
+    expect(screen.getByText('Confirm report details reviewed above before sending.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /First 30 days: I reviewed notes, products, and amounts/i }));
+    expect(completeBtn.disabled).toBe(false);
+
+    fireEvent.click(completeBtn);
+    await screen.findByRole('status', { name: 'Undo send countdown' });
+    expect(screen.getByRole('button', { name: 'Undo / Edit' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send now' })).toBeTruthy();
+    expect(request.calls.filter((c) => c.path.endsWith('/stage-complete'))).toHaveLength(1);
+    expect(request.calls.filter((c) => c.path.endsWith('/complete'))).toHaveLength(0);
   }, 20000);
 });
 

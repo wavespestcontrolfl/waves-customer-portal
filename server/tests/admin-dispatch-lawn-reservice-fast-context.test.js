@@ -120,4 +120,64 @@ describe('GET lawn-reservice/fast-context', () => {
     expect(res.statusCode).toBe(404);
     expect(res.body).toEqual({ error: 'not_found', code: 'not_found' });
   });
+
+  test('with Phase 1 and Undo Send live, returns lastTechHandoff without overwriting customerRequest and enforces Tech #2 30-day preview guard', async () => {
+    const prevPhase1 = process.env.GATE_FAST_COMPLETE_PHASE1;
+    const prevUndo = process.env.GATE_FAST_COMPLETE_UNDO_SEND;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    process.env.GATE_FAST_COMPLETE_UNDO_SEND = 'true';
+    const handoffSpy = jest.spyOn(require('../services/closeout-handoff'), 'handoffContextField').mockResolvedValue({
+      lastTechHandoff: { date: 'Nov 20', techName: 'Adam', summary: 'Spot treated dollarweed along driveway.' },
+      customerRequest: { text: 'SHOULD NOT OVERWRITE', pests: [], quoted: true },
+    });
+    const newHireYmd = require('../utils/datetime-et').etDateString(new Date());
+    mockDbCurrent = (table) => {
+      const chain = {};
+      for (const m of ['where', 'whereIn', 'select', 'leftJoin', 'orderBy']) chain[m] = () => chain;
+      chain.first = async () => {
+        if (table === 'scheduled_services') {
+          return { id: 'visit-1', technician_id: 'tech-new', status: 'confirmed', scheduled_date: newHireYmd, service_type: 'Lawn Care Re-Service' };
+        }
+        if (table === 'technicians') {
+          return { id: 'tech-new', role: 'technician', hire_date: newHireYmd, created_at: new Date().toISOString() };
+        }
+        return null;
+      };
+      return chain;
+    };
+    const originalCustomerRequest = { text: 'Weeds back near mailbox.', pests: ['Weeds'] };
+    buildLawnReserviceFastContext.mockResolvedValue({
+      ok: true,
+      eligible: true,
+      reason: null,
+      service: { id: 'visit-1', customerId: 'cust-1', serviceType: 'Lawn Care Re-Service' },
+      customerRequest: originalCustomerRequest,
+      products: [],
+      lastVisit: null,
+    });
+    try {
+      const techRes = await invoke('get', FAST, { params, actor: { techRole: 'technician', technicianId: 'tech-new' } });
+      expect(techRes.statusCode).toBe(200);
+      expect(techRes.body.fastCompletePhase1).toBe(true);
+      expect(techRes.body.lastTechHandoff).toEqual({ date: 'Nov 20', techName: 'Adam', summary: 'Spot treated dollarweed along driveway.' });
+      expect(techRes.body.customerRequest).toEqual(originalCustomerRequest);
+      expect(techRes.body.undoSend).toEqual(expect.objectContaining({
+        enabled: true,
+        acceptNew: true,
+        holdSeconds: 60,
+        directAllowed: false,
+        serviceLine: 'lawn',
+      }));
+
+      const adminRes = await invoke('get', FAST, { params, actor: { techRole: 'admin', technicianId: 'admin-1' } });
+      expect(adminRes.statusCode).toBe(200);
+      expect(adminRes.body.undoSend.directAllowed).toBe(true);
+    } finally {
+      handoffSpy.mockRestore();
+      if (prevPhase1 === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prevPhase1;
+      if (prevUndo === undefined) delete process.env.GATE_FAST_COMPLETE_UNDO_SEND;
+      else process.env.GATE_FAST_COMPLETE_UNDO_SEND = prevUndo;
+    }
+  });
 });

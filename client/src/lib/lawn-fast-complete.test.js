@@ -63,3 +63,13 @@ describe('a visit with an area add-on row attached (Codex r6 P1)', () => {
     expect(isTreeShrubFastCompleteEligible({ ...ts, ...attached })).toBe(false);
   });
 });
+
+describe('non-chemical mechanical and soil-test lawn jobs stay on the full form', () => {
+  it('excludes dethatching, plugging, top_dressing, and lawn_soil_test by profile or row key', () => {
+    for (const serviceKey of ['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test']) {
+      expect(isLawnFastCompleteEligible(lawn({ completionProfile: { category: 'lawn_care', serviceKey, findingsType: null } }))).toBe(false);
+      expect(isLawnFastCompleteEligible(lawn({ serviceKey }))).toBe(false);
+      expect(isLawnFastCompleteEligible(lawn({ service_key_snapshot: serviceKey }))).toBe(false);
+    }
+  });
+});
