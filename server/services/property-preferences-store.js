@@ -126,7 +126,7 @@ async function readAllCustomerAccessCodeSources(conn, customerId) {
   ]);
   const sources = [];
   if (primary) sources.push(primary);
-  for (const row of overrideRows || []) {
+  for (const row of Array.isArray(overrideRows) ? overrideRows : []) {
     if (row && row.overrides && typeof row.overrides === 'object') {
       sources.push(row.overrides);
     }
