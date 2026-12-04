@@ -281,8 +281,9 @@ function faqBlock(doc, faq) {
 // button (theme-brand gold, navy text) so the guide hands the reader
 // straight back to scheduling (owner 2026-07-10: "we don't want to lose
 // them after they open the guide").
-function ctaBand(doc, estimateUrl, micro, headline = 'Ready? Pick your first visit in about a minute.') {
-  if (!estimateUrl) return;
+function ctaBand(doc, estimateUrl, micro, headline = 'Ready? Pick your first visit in about a minute.', options = {}) {
+  const targetUrl = options.ctaHref || estimateUrl;
+  if (!targetUrl) return;
   ensureRoom(doc, 118);
   doc.moveDown(0.8);
   const top = doc.y;
@@ -293,10 +294,10 @@ function ctaBand(doc, estimateUrl, micro, headline = 'Ready? Pick your first vis
   doc.font('Helvetica-Bold').fontSize(13).fillColor(NAVY)
     .text(headline, L, top + 12, { width: W, align: 'center' });
   doc.font('Helvetica').fontSize(10).fillColor(BODY)
-    .text('Search by date or time — no calling, no hold music, no back-and-forth.', L, top + 30, { width: W, align: 'center' });
+    .text(options.ctaSubtext || 'Search by date or time — no calling, no hold music, no back-and-forth.', L, top + 30, { width: W, align: 'center' });
 
   // Gold pill button, centered — the whole pill is the link target.
-  const label = 'Open your estimate & choose a time';
+  const label = options.ctaButtonLabel || 'Open your estimate & choose a time';
   doc.font('Helvetica-Bold').fontSize(11);
   const pillW = doc.widthOfString(label) + 44;
   const pillH = 26;
@@ -304,7 +305,7 @@ function ctaBand(doc, estimateUrl, micro, headline = 'Ready? Pick your first vis
   const pillY = top + 46;
   doc.roundedRect(pillX, pillY, pillW, pillH, pillH / 2).fillColor(GOLD_PILL).fill();
   doc.fillColor(NAVY).text(label, pillX, pillY + 7, { width: pillW, align: 'center' });
-  doc.link(pillX, pillY, pillW, pillH, estimateUrl);
+  doc.link(pillX, pillY, pillW, pillH, targetUrl);
 
   doc.font('Helvetica').fontSize(8.5).fillColor(MUTED)
     .text(micro || 'Month-to-month plan · Unlimited no-charge re-services for covered pests · Money-back guarantee', L, top + H - 17, { width: W, align: 'center' });
@@ -562,7 +563,8 @@ function renderServiceDetailsPdf(content) {
 
     // Keep the estimate conversation going right after the answers
     // (guides that want a single CTA place it after the full picture).
-    if (content.ctaPlacement !== 'closing_only') ctaBand(doc, content.estimateUrl, content.ctaMicro, content.ctaHeadline || undefined);
+    const ctaOpts = { ctaHref: content.ctaHref, ctaButtonLabel: content.ctaButtonLabel, ctaSubtext: content.ctaSubtext };
+    if (content.ctaPlacement !== 'closing_only') ctaBand(doc, content.estimateUrl, content.ctaMicro, content.ctaHeadline || undefined, ctaOpts);
 
     if (content.documentation) documentationSection(doc, content.documentation);
 
@@ -617,7 +619,7 @@ function renderServiceDetailsPdf(content) {
     }
 
     // Closing CTA — after the full picture (coverage, safety, products).
-    ctaBand(doc, content.estimateUrl, content.ctaMicro, content.ctaHeadline || undefined);
+    ctaBand(doc, content.estimateUrl, content.ctaMicro, content.ctaHeadline || undefined, ctaOpts);
 
     doc.moveDown(0.4);
     ensureRoom(doc, 40);

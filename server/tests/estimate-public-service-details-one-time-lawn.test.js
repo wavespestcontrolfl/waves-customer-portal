@@ -110,13 +110,20 @@ describe('estimateServiceDetailsScope', () => {
     expect(lawnScope).toBe('one_time');
   });
 
-  test('one-time work that is not a lawn line unlocks nothing', async () => {
+  test('unlisted one-time rows (one_time_pest, wdo_inspection, palm_injection) unlock nothing while termite_foam unlocks termite_foam', async () => {
     const { keys, lawnScope } = await estimateServiceDetailsScope(estimateRow(oneTime([
       { service: 'one_time_pest', label: 'One-time pest treatment', price: 150 },
-      { service: 'termite_foam', label: 'Termite foam treatment', price: 900 },
+      { service: 'wdo_inspection', label: 'WDO Inspection', price: 195 },
+      { service: 'palm_injection', label: 'Palm Injection', price: 250 },
     ])));
     expect(keys.size).toBe(0);
     expect(lawnScope).toBeNull();
+
+    const foamScope = await estimateServiceDetailsScope(estimateRow(oneTime([
+      { service: 'termite_foam', label: 'Termite foam treatment', price: 900 },
+    ])));
+    expect([...foamScope.keys]).toEqual(['termite_foam']);
+    expect(foamScope.lawnScope).toBeNull();
   });
 
   test('recurring pest + one-time plugging: lawn_care is the one-time variant; recurring keys are unchanged', async () => {
@@ -245,6 +252,23 @@ describe('GET /:token/service-details/:serviceKey/pdf', () => {
     require('../models/db').__holder.row = estimateRow(oneTime([{ service: 'one_time_pest', label: 'One-time pest treatment', price: 150 }]));
     const res = await getPdf('lawn_care');
     expect(res.status).toBe(404);
+  });
+
+  test('serves 200 PDF for specialty bora_care and 404s WDO/Palm and unpriced quoteRequired rows on GET and POST', async () => {
+    require('../models/db').__holder.row = estimateRow(oneTime([
+      { service: 'bora_care', label: 'Bora-Care Wood Treatment', price: 1200 },
+      { service: 'wdo_inspection', label: 'WDO Inspection', price: 195 },
+      { service: 'palm_injection', label: 'Palm Injection', price: 250 },
+    ]));
+    expect((await getPdf('bora_care')).status).toBe(200);
+    expect((await getPdf('wdo_inspection')).status).toBe(404);
+    expect((await getPdf('palm_injection')).status).toBe(404);
+
+    require('../models/db').__holder.row = estimateRow(oneTime([
+      { service: 'bora_care', label: 'Bora-Care Wood Treatment', amount: null, quoteRequired: true },
+    ]));
+    expect((await getPdf('bora_care')).status).toBe(404);
+    expect((await postSend('bora_care')).status).toBe(404);
   });
 });
 

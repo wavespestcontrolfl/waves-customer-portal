@@ -5742,8 +5742,11 @@ BOTH a recurring lawn line and a one-time lawn row serves the recurring guide
 unless the request carries the one-time card's hint (`?scope=one_time` on the
 GET, `scope: 'one_time'` in the send body; the texted link keeps it) — the
 hint only picks the variant when a one-time lawn row is present and never
-widens membership; no other guide
-widens for one-time rows, and the Bermuda-removal sections render only when
+widens membership; specialty service guides (`bora_care`, `termite_trenching`,
+`pre_slab_termiticide`, `commercial_proposal`, `termite_foam`, `rodent`)
+likewise unlock strictly for quotes carrying matching priced rows or an enabled
+commercial proposal (`wdo_inspection` and `palm_injection` stay 404/excluded),
+and the Bermuda-removal sections render only when
 the estimate carries the bermudaSuppression add-on with
 GATE_BERMUDA_SUPPRESSION on. The same membership rule gates
 `POST /api/estimates/:token/service-details/send` (404 `{ error: 'Estimate not found' }` when the gate is off, identical to a live unknown token, answered by `darkEstimateRoutePreGuard` before the global `/api/` limiter and this route's limiter);
