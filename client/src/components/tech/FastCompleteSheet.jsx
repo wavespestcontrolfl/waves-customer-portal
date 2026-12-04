@@ -97,6 +97,7 @@ import {
   stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
+import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
@@ -584,6 +585,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
     undoSend: undoSendFromContext(data),
+    ...treatmentAddonsContextFrom(data),
     rating: ratingFromContract(ratingContract, typedType),
   };
 }
@@ -961,7 +963,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
 
   const { reason: sheetReason, stockRow, stockNotices } = missingRequirement(form, rows, ctx.rating.allowed, busy, voice.checks.length, { confirms: voice.confirms.length, officeNoteTooLong: voice.officeNoteTooLong }, ctx.stockAdvisory, ctx.noCard === true);
   const previewGuard = usePreviewGuardCheck(ctx, formLocked);
-  const missingReason = previewGuard.missingReason(withAsksHold(sheetReason, asks));
+  const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(withAsksHold(sheetReason, asks)));
   // "Update inventory or remove it": once the stock is updated, the tech
   // re-reads it here rather than close the sheet and lose the visit.
   const [checkingStock, setCheckingStock] = useState(false);
@@ -982,11 +985,12 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
     submission.submit(
       // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
       () => ({
-        ...completionBody(form, rows, {
+        ...completionBody(addonCheck.withNote(form), rows, {
           visitIdentity: ctx.visitIdentity, ratingAllowed: ctx.rating.allowed, tipsAvailable, customerText: customerText(),
           officeNote: voice.enabled ? voice.officeNote : '',
         }),
         ...asks.field(),
+        ...addonCheck.notDoneField(),
       }),
       `${names} · ${targetsOf(form).join(', ')}`,
     );
@@ -1006,6 +1010,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           <HotspotMemoryStrip enabled={ctx.fastCompletePhase1} hotspots={ctx.hotspotMemory} />
           <CustomerRequestStrip enabled={ctx.fastCompletePhase1} suppressed={asks.shows} request={ctx.customerRequest} />
           <FastCompleteReserviceAsks asks={asks} locked={formLocked} />
+          <TreatmentAddonsSection check={addonCheck} locked={formLocked} />
           <VoiceFillReview voice={voice} locked={formLocked} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={formLocked} micInside />
           <OfficeNote voice={voice} locked={formLocked} />
@@ -2223,8 +2228,10 @@ function ReportFlowForm({
   const traceHold = tracerOpen ? 'Finish the trace first.' : '';
   useEffect(() => { onTracing?.(tracerOpen); }, [tracerOpen, onTracing]);
   useEffect(() => () => onTracing?.(false), [onTracing]);
+  const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
+  const formWithAddons = addonCheck.withNote(form);
   const promiseMarks = visitPromises.available ? promiseMarksPayload(form.promiseMarks, visitPromises.promises) : [];
-  const signature = writerSignature(form, rows, promiseMarks, visitPhotos.photos, recordState.signaturePart(record));
+  const signature = writerSignature(formWithAddons, rows, promiseMarks, visitPhotos.photos, recordState.signaturePart(record));
   const stale = !!draft && draft.signature !== signature;
   const ratingAllowed = ctx.rating.allowed;
   const action = writeAction(draft, stale, report.writeError);
@@ -2306,16 +2313,16 @@ function ReportFlowForm({
     report.write({
       buildPayload: (facts, productFill) => {
         const { heard, writerExtras } = recordState.inputs(recordState.settle(facts), facts);
-        const payload = writerPayload({ service, visit: ctx.visit, form, rows: rowsFor(facts, productFill), facts: heard, sweptEaves: sweptOf(heard), ratingAllowed, photos: visitPhotos.photos, promiseMarks, phase1 });
+        const payload = writerPayload({ service, visit: ctx.visit, form: formWithAddons, rows: rowsFor(facts, productFill), facts: heard, sweptEaves: sweptOf(heard), ratingAllowed, photos: visitPhotos.photos, promiseMarks, phase1 });
         return { ...payload, ...writerExtras };
       },
-      note: form.note,
+      note: formWithAddons.note,
       // A typed read is judged beside the record's present values.
       current: recordState.current,
       scoreSet: recordState.scoreSet,
       // A station visit's read also names the stations the sheet shows.
       stationRead: recordState.stationRead,
-      signature: (facts, productFill) => writerSignature(form, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, recordState.signaturePart(recordState.recordFor(facts))),
+      signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), promiseMarks, visitPhotos.photos, recordState.signaturePart(recordState.recordFor(facts))),
       extraRead: productVoice.read && !preFilled ? () => productVoice.read(form.note) : null,
       fresh,
     });
@@ -2331,14 +2338,15 @@ function ReportFlowForm({
   };
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
   const buildBody = () => ({ ...reportCompletionBody({
-    form, rows, draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, ratingAllowed, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
+    form: formWithAddons, rows, draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, ratingAllowed, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport,
     visitPhotos,
     phase1,
-  }), ...asks.field() });
-  // Complete also waits for every "They told us" item to be answered (the full-form hold above stays on the original).
-  const completeHeld = heldByAsks(completeMissing, asks);
+  }), ...asks.field(), ...addonCheck.notDoneField() });
+  // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
+  const baseCompleteHeld = heldByAsks(completeMissing, asks);
+  const completeHeld = { ...baseCompleteHeld, reason: addonCheck.holdReason(baseCompleteHeld.reason) };
   const submit = async () => {
     if (completeHeld.reason && !submission.hasPendingBody()) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
@@ -2461,6 +2469,7 @@ function ReportFlowForm({
   return (
     <VisitStep
       asks={asks}
+      addonCheck={addonCheck}
       wrapUp={wrapUp}
       service={service}
       ctx={ctx}
@@ -2615,7 +2624,7 @@ function VisitPromisesSlot({ show, visitPromises, marks, locked, onChange }) {
 // The visit step: talk, products, photos, activity, optional extras, promises,
 // and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
-  asks, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, visitPromises, photos, onPhotos, locked, dictationPending,
+  asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, onRate, stockNotices, trace, tracer, onTrace,
@@ -2743,6 +2752,7 @@ function VisitStep({
               photos wait until the dictation is finished. */}
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional />
+          <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <PestActivitySlot
             phase1={phase1}
