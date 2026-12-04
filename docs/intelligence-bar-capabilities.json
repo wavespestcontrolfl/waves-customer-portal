@@ -43578,6 +43578,75 @@
         "review": "Tech Field Reference -> Mix safety tab: GET /api/admin/product-mix-rules loads active tank mix rules, product picker list, and product groups. Read only; technician-or-admin staff auth; zero cost fields returned.",
         "reason": "Read-only technician safety reference lookup of owner-defined mix rules. Writes nothing, sends nothing, blocks nothing (warnings only). No Intelligence Bar tool is added."
       }
+    },
+    {
+      "id": "85203e37e28212f2147c7885",
+      "module": "Customer360ProfileV2.jsx",
+      "ui": {
+        "file": "client/src/components/admin/Customer360ProfileV2.jsx",
+        "line": 8339,
+        "handler": "handleSave"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers/:param/property-preferences",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "I2RCAzmbXfHglaVq5vUUiZeqyvh2cOnwz_QQ8KPZbh0",
+      "evidence": [
+        "client/src/pages/PortalPage.multihome-property.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #9288 multi-home Access & Preferences selector: read-only GET of customer properties and property-scoped preferences for admin Customer 360 profile UI.",
+        "reason": "Read-only admin UI fetch (adminAuthenticate + requireAdmin) for multi-home property selector and secondary-home preference display/refresh. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "b5df5f0de7a0081706611c14",
+      "module": "Customer360ProfileV2.jsx",
+      "ui": {
+        "file": "client/src/components/admin/Customer360ProfileV2.jsx",
+        "line": 8144,
+        "handler": "AccessPreferencesSection"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers/:param/properties",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "axGVlthpJpli43F7I0AlOcB1Q22ENbIJdCKwCC3ATM4",
+      "evidence": [
+        "client/src/pages/PortalPage.multihome-property.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #9288 multi-home Access & Preferences selector: read-only GET of customer properties and property-scoped preferences for admin Customer 360 profile UI.",
+        "reason": "Read-only admin UI fetch (adminAuthenticate + requireAdmin) for multi-home property selector and secondary-home preference display/refresh. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "d190156f258a5d140b04e023",
+      "module": "Customer360ProfileV2.jsx",
+      "ui": {
+        "file": "client/src/components/admin/Customer360ProfileV2.jsx",
+        "line": 8168,
+        "handler": "AccessPreferencesSection"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/customers/:param/property-preferences",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Ci53tEMfUECKsXYHUz557ioe8nkfdRvYfD_k4Jm_UDg",
+      "evidence": [
+        "client/src/pages/PortalPage.multihome-property.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #9288 multi-home Access & Preferences selector: read-only GET of customer properties and property-scoped preferences for admin Customer 360 profile UI.",
+        "reason": "Read-only admin UI fetch (adminAuthenticate + requireAdmin) for multi-home property selector and secondary-home preference display/refresh. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified."
+      }
     }
   ],
   "backend": {
