@@ -33,7 +33,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
   });
 
-  test('extractEstimateSizing reads inputs/property sources and rejects zero or out-of-bounds values', () => {
+  test('extractEstimateSizing reads inputs/property/Admin V2 engineRequest.profile and rejects invalid values', () => {
     expect(extractEstimateSizing({
       inputs: { homeSqFt: 2850, measuredTurfSf: 6400, bedArea: 720, palmCount: 3, treeCount: 2 },
       property: { atticSqFt: 1950, mosquitoTreatableSqFt: 9200 },
@@ -46,6 +46,9 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       palmCount: 3,
       treeCount: 2,
     });
+    expect(extractEstimateSizing({
+      engineRequest: { profile: { measuredTurfSf: 7400, homeSqFt: 2900 } },
+    })).toEqual({ homeSqFt: 2900, turfSqFt: 7400 });
     expect(extractEstimateSizing({ inputs: { homeSqFt: 0, measuredTurfSf: -10, palmCount: 9999 } })).toBeNull();
   });
 
@@ -110,13 +113,13 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(newVisitMinutes('Pest Re-Service', 60, { homeSqFt: 5000 })).toBe(15);
   });
 
-  test('sizingFromPropertyRow respects trust precedence and addressKey guard', () => {
+  test('sizingFromPropertyRow uses reviewedAreas validation and addressKey guard', () => {
     const prop = {
       id: 'prop-1',
       address_line1: '100 Pine Ave',
       city: 'Bradenton',
       zip: '34205',
-      property_sqft: 6200,
+      property_sqft: 7500,
       bed_sqft: 800,
       palm_count: 5,
       service_area_measurements: {},
@@ -130,13 +133,18 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
 
     const sizing = sizingFromPropertyRow(prop, 7000);
     expect(sizing).toEqual({
-      turfSqFt: 7500, // reviewed areas.lawn > turfProfile(7000) > property_sqft(6200) > estimateSizing(5000)
+      turfSqFt: 7500, // reviewed areas.lawn (matching property_sqft) > turfProfile(7000) > estimateSizing(5000)
       bedSqFt: 800, // property.bed_sqft > estimateSizing(600)
       homeSqFt: 3200,
       atticSqFt: 2100,
       palmCount: 5, // property.palm_count > estimateSizing(2)
       treeCount: 3,
     });
+
+    // Unreviewed area (missing reviewedBy) is ignored in favor of turfProfile(7000)
+    prop.property_sqft = 6200;
+    prop.service_area_measurements.areas.lawn = { sqft: 6200, source: 'field' };
+    expect(sizingFromPropertyRow(prop, 7000).turfSqFt).toBe(7000);
 
     // Stale addressKey drops estimateSizing/areas cleanly, keeping column values only
     prop.service_area_measurements.addressKey = 'wrong|key';
@@ -147,13 +155,13 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     });
   });
 
-  test('syncPropertySizingFromEstimate preserves areas/fertilizerMap and blocks address mismatch', async () => {
+  test('syncPropertySizingFromEstimate locks row, preserves areas/fertilizerMap, and rejects unit ambiguity', async () => {
     const prop = {
       id: 'prop-1',
       customer_id: 'cust-1',
       is_primary: true,
       address_line1: '100 Pine Ave',
-      address_line2: null,
+      address_line2: 'Apt A',
       city: 'Bradenton',
       state: 'FL',
       zip: '34205',
@@ -161,6 +169,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       bed_sqft: 700,
       service_area_measurements: null,
     };
+    const propUnitB = { ...prop, id: 'prop-2', is_primary: false, address_line2: 'Apt B' };
     const key = addressKey(prop);
     prop.service_area_measurements = {
       addressKey: key,
@@ -169,10 +178,13 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     };
 
     const updates = [];
+    let locks = 0;
     const mockConn = (table) => {
       const chain = {
         where: () => chain,
-        select: async () => (table === 'customer_properties' ? [prop] : []),
+        forUpdate: () => { locks += 1; return chain; },
+        first: async () => (table === 'customer_properties' ? prop : null),
+        select: async () => (table === 'customer_properties' ? [prop, propUnitB] : []),
         update: async (patch) => {
           updates.push(patch);
           prop.service_area_measurements = JSON.parse(patch.service_area_measurements);
@@ -182,6 +194,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       return chain;
     };
     mockConn.fn = { now: () => 'NOW()' };
+    mockConn.transaction = async (fn) => fn(mockConn);
 
     const estData = {
       inputs: { homeSqFt: 3400, measuredTurfSf: 8200, bedArea: 950, palmCount: 4, treeCount: 3 },
@@ -198,14 +211,24 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(mismatch).toEqual({ status: 'skipped', reason: 'address_mismatch' });
     expect(updates).toHaveLength(0);
 
-    // Matching address writes estimateSizing and preserves areas + fertilizerMap
+    // Partial street without unit skips rather than guessing between Apt A & Apt B
+    const ambiguous = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-1',
+      estimateId: 'est-1',
+      estimateData: estData,
+      estimateAddress: '100 Pine Ave',
+    });
+    expect(ambiguous).toEqual({ status: 'skipped', reason: 'address_mismatch' });
+
+    // Matching address + unit writes under row lock and preserves areas + fertilizerMap
     const ok = await syncPropertySizingFromEstimate(mockConn, {
       customerId: 'cust-1',
       estimateId: 'est-1',
       estimateData: estData,
-      estimateAddress: '100 Pine Ave, Bradenton, FL 34205',
+      estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
     });
     expect(ok.status).toBe('updated');
+    expect(locks).toBe(1);
     expect(updates).toHaveLength(1);
     expect(prop.service_area_measurements.areas).toEqual({
       beds: { sqft: 700, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 'tech-1' },
@@ -221,7 +244,6 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       treeCount: 3,
       sourceEstimateId: 'est-1',
     });
-    // Existing columns never touched
     expect(prop.property_sqft).toBe(4500);
     expect(prop.bed_sqft).toBe(700);
 
@@ -230,9 +252,73 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       customerId: 'cust-1',
       estimateId: 'est-1',
       estimateData: estData,
-      estimateAddress: '100 Pine Ave, Bradenton, FL 34205',
+      estimateAddress: '100 Pine Ave, Apt A, Bradenton, FL 34205',
     });
     expect(second).toEqual({ status: 'skipped', reason: 'already_synced', propertyId: 'prop-1' });
+  });
+
+  test('saveAreaMeasurements preserves existing same-address estimateSizing after a tech area edit', async () => {
+    const pricingAi = require('../services/customer-pricing-ai');
+    const auditLog = require('../services/audit-log');
+    const propLookup = require('../routes/property-lookup-v2');
+    const { areaVersion, saveAreaMeasurements } = require('../services/property-service-areas');
+
+    const prop = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Pine Ave',
+      city: 'Bradenton',
+      state: 'FL',
+      zip: '34205',
+      property_sqft: 4500,
+      bed_sqft: 700,
+      service_area_measurements: {},
+    };
+    const key = addressKey(prop);
+    prop.service_area_measurements = {
+      addressKey: key,
+      areas: {},
+      estimateSizing: { homeSqFt: 3400, turfSqFt: 8200, atticSqFt: 2200, palmCount: 4 },
+    };
+
+    const dbStub = (table) => {
+      const chain = {
+        where: () => chain,
+        forUpdate: () => chain,
+        first: async () => (table === 'customer_properties' ? prop : (table === 'customers' ? { id: 'cust-1', address_line1: '100 Pine Ave', city: 'Bradenton', zip: '34205' } : null)),
+        update: async (patch) => {
+          Object.assign(prop, patch);
+          return 1;
+        },
+        insert: () => ({ onConflict: () => ({ merge: async () => 1 }) }),
+      };
+      return chain;
+    };
+    dbStub.fn = { now: () => 'NOW()' };
+    dbStub.transaction = async (fn) => fn(dbStub);
+
+    const fenceSpy = jest.spyOn(pricingAi, 'withTurfProfileFence').mockImplementation((conn, cid, fn) => fn(conn));
+    const auditSpy = jest.spyOn(auditLog, 'recordAuditEvent').mockResolvedValue({});
+    const lookupSpy = jest.spyOn(propLookup, 'performPropertyLookup').mockResolvedValue({ enriched: {} });
+    try {
+      const version = areaVersion(prop, null);
+      await saveAreaMeasurements(
+        { customerId: 'cust-1', propertyId: 'prop-1' },
+        { techRole: 'admin', technicianId: 'tech-1' },
+        { version, areas: { beds: { sqft: 950, source: 'field' } } },
+        { knex: dbStub },
+      );
+      expect(prop.bed_sqft).toBe(950);
+      expect(prop.service_area_measurements.areas.beds.sqft).toBe(950);
+      expect(prop.service_area_measurements.estimateSizing).toEqual({
+        homeSqFt: 3400, turfSqFt: 8200, atticSqFt: 2200, palmCount: 4,
+      });
+    } finally {
+      fenceSpy.mockRestore();
+      auditSpy.mockRestore();
+      lookupSpy.mockRestore();
+    }
   });
 
   test('attachPropertySizing fails open inside a failing transaction savepoint', async () => {
@@ -332,6 +418,8 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
         whereNull: () => chain,
         orderBy: () => chain,
         limit: () => chain,
+        forUpdate: () => chain,
+        first: async () => prop,
         select: () => (table.startsWith('estimates') ? chain : Promise.resolve([prop])),
         update: async (patch) => {
           updateCalls += 1;
@@ -343,6 +431,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       return chain;
     };
     dbMock.fn = { now: () => 'NOW()' };
+    dbMock.transaction = async (fn) => fn(dbMock);
 
     const dry = await backfillPropertySizing(dbMock, { apply: false });
     expect(dry.wouldUpdate).toBe(1);

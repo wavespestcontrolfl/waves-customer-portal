@@ -38,7 +38,7 @@ const CUSTOMER_PREMISE_ALIASES = [{
 }];
 
 const COLUMNS = [
-  'id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
+  'id', 'customer_id', 'property_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
   'estimated_duration_minutes', 'status', 'route_order', 'created_at', 'visit_id',
   'reservation_expires_at', 'actual_end_time', 'check_out_time', 'completed_at', 'time_window',
   'service_type', 'service_id', 'source_estimate_id', 'updated_at',

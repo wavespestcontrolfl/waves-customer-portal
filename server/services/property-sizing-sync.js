@@ -12,6 +12,8 @@
 
 const logger = require('./logger');
 const { addressKey } = require('./customer-properties');
+const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
+const { reviewedAreas } = require('./property-service-areas');
 
 const BOUNDS = Object.freeze({
   homeSqFt: [200, 200000],
@@ -24,6 +26,7 @@ const BOUNDS = Object.freeze({
 });
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const errCode = (err) => err?.code || err?.name || 'error';
 
 function parseJsonObject(raw) {
   if (isObj(raw)) return raw;
@@ -54,20 +57,23 @@ function firstBoundedInt(candidates, bounds) {
 
 /**
  * Extract bounded positive property measurements from an estimate's `estimate_data`.
+ * Confirmed lawn sizes (Admin V2 / priced lines) take precedence ahead of estimates.
  * Returns null if no usable measurements exist.
  */
 function extractEstimateSizing(estimateData) {
   const data = parseJsonObject(estimateData);
   const inp = parseJsonObject(data.inputs);
   const eng = parseJsonObject(data.engineInputs);
+  const reqProf = parseJsonObject(data.engineRequest?.profile);
   const prop = parseJsonObject(data.property);
   const resProp = parseJsonObject(data.result?.property);
   const engProp = parseJsonObject(data.engineResult?.property);
   const lawnMeta = parseJsonObject(data.result?.results?.lawnMeta || data.result?.lawnMeta || data.lawnMeta);
+  const confirmedLawn = confirmedLawnSqftFromEstimate(data)?.sqft ?? null;
 
   const out = {};
   const homeSqFt = firstBoundedInt([
-    inp.homeSqFt, inp.footprint, eng.homeSqFt, eng.footprint,
+    inp.homeSqFt, inp.footprint, eng.homeSqFt, eng.footprint, reqProf.homeSqFt, reqProf.footprint,
     prop.homeSqFt, prop.livingAreaSqFt, prop.footprintSqFt, prop.footprint,
     resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
     engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
@@ -75,6 +81,7 @@ function extractEstimateSizing(estimateData) {
   if (homeSqFt !== null) out.homeSqFt = homeSqFt;
 
   const turfSqFt = firstBoundedInt([
+    confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
     inp.measuredTurfSf, inp.lawnSqFt, inp.turfSf, eng.measuredTurfSf, eng.lawnSqFt, eng.turfSf,
     prop.turfSf, prop.lawnSqFt, resProp.turfSf, resProp.lawnSqFt, engProp.turfSf, engProp.lawnSqFt,
     lawnMeta.lsf, lawnMeta.turfSf,
@@ -82,30 +89,30 @@ function extractEstimateSizing(estimateData) {
   if (turfSqFt !== null) out.turfSqFt = turfSqFt;
 
   const bedSqFt = firstBoundedInt([
-    inp.bedArea, inp.bedSqFt, inp.ornamentalBedSqFt, eng.bedArea, eng.bedSqFt,
+    inp.bedArea, inp.bedSqFt, inp.ornamentalBedSqFt, eng.bedArea, eng.bedSqFt, reqProf.bedArea,
     prop.bedArea, prop.bedSqFt, resProp.bedArea, engProp.bedArea,
   ], BOUNDS.bedSqFt);
   if (bedSqFt !== null) out.bedSqFt = bedSqFt;
 
   const atticSqFt = firstBoundedInt([
-    inp.atticSqFt, inp.atticSf, eng.atticSqFt, eng.atticSf,
+    inp.atticSqFt, inp.atticSf, eng.atticSqFt, eng.atticSf, reqProf.atticSqFt,
     prop.atticSqFt, prop.atticSf, resProp.atticSqFt, engProp.atticSqFt,
   ], BOUNDS.atticSqFt);
   if (atticSqFt !== null) out.atticSqFt = atticSqFt;
 
   const mosquitoSqFt = firstBoundedInt([
-    inp.mosquitoTreatableSqFt, inp.treatableSqFt, eng.mosquitoTreatableSqFt,
+    inp.mosquitoTreatableSqFt, inp.treatableSqFt, eng.mosquitoTreatableSqFt, reqProf.mosquitoTreatableSqFt,
     prop.mosquitoTreatableSqFt, resProp.mosquitoTreatableSqFt, engProp.mosquitoTreatableSqFt,
   ], BOUNDS.mosquitoSqFt);
   if (mosquitoSqFt !== null) out.mosquitoSqFt = mosquitoSqFt;
 
   const palmCount = firstBoundedInt([
-    inp.palmCount, eng.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
+    inp.palmCount, eng.palmCount, reqProf.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
   ], BOUNDS.palmCount);
   if (palmCount !== null) out.palmCount = palmCount;
 
   const treeCount = firstBoundedInt([
-    inp.treeCount, eng.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
+    inp.treeCount, eng.treeCount, reqProf.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
   ], BOUNDS.treeCount);
   if (treeCount !== null) out.treeCount = treeCount;
 
@@ -114,15 +121,14 @@ function extractEstimateSizing(estimateData) {
 
 /**
  * Resolve highest-trust property measurements for a `customer_properties` row.
- * Reviewed field areas & confirmed turf profile win over recorded columns,
- * which win over synced estimateSizing.
+ * Reuses `reviewedAreas` so reviewer metadata & column agreement are enforced.
  */
 function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
   if (!propertyRow || typeof propertyRow !== 'object') return null;
   const saved = parseJsonObject(propertyRow.service_area_measurements);
   const key = addressKey(propertyRow);
   const sameKey = Boolean(key && saved.addressKey === key);
-  const areas = sameKey && isObj(saved.areas) ? saved.areas : {};
+  const areas = reviewedAreas(propertyRow);
   const est = sameKey && isObj(saved.estimateSizing) ? saved.estimateSizing : {};
 
   const out = {};
@@ -156,17 +162,23 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
   return Object.keys(out).length ? out : null;
 }
 
+const normAddr = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+function partialAddressMatches(parsed, property) {
+  if (normAddr(parsed.address_line1) !== normAddr(property.address_line1)) return false;
+  const parsedUnit = normAddr(parsed.address_line2);
+  const propUnit = normAddr(property.address_line2);
+  if (parsedUnit ? parsedUnit !== propUnit : Boolean(propUnit)) return false;
+  if (parsed.city && property.city && normAddr(parsed.city) !== normAddr(property.city)) return false;
+  return !parsed.zip || !property.zip || String(parsed.zip).slice(0, 5) === String(property.zip).slice(0, 5);
+}
+
 function sameEstimateAddress(estimateAddress, property) {
   if (!estimateAddress || !String(estimateAddress).trim()) return true;
   const { parseEstimateAddress } = require('./estimate-property-linkage');
   const parsed = parseEstimateAddress(estimateAddress);
   if (!parsed || !parsed.address_line1) return false;
-  if (parsed.partial) {
-    const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-    return norm(parsed.address_line1) === norm(property.address_line1)
-      && (!parsed.city || !property.city || norm(parsed.city) === norm(property.city))
-      && (!parsed.zip || !property.zip || String(parsed.zip).slice(0, 5) === String(property.zip).slice(0, 5));
-  }
+  if (parsed.partial) return partialAddressMatches(parsed, property);
   const estKey = addressKey({
     address_line1: parsed.address_line1,
     address_line2: parsed.address_line2 || null,
@@ -182,12 +194,18 @@ function sizingValuesEqual(a, b) {
 }
 
 function resolveTargetProperty(props, { propertyId = null, estimateAddress = null } = {}) {
-  let target = propertyId ? props.find((p) => String(p.id) === String(propertyId)) : null;
-  if (!target && estimateAddress) target = props.find((p) => sameEstimateAddress(estimateAddress, p)) || null;
-  if (!target && !estimateAddress) target = props.find((p) => p.is_primary) || (props.length === 1 ? props[0] : null);
-  if (!target) return { reason: 'address_mismatch', target: null };
-  if (estimateAddress && !sameEstimateAddress(estimateAddress, target)) return { reason: 'address_mismatch', target: null };
-  return { reason: null, target };
+  if (propertyId) {
+    const byId = props.find((p) => String(p.id) === String(propertyId));
+    if (!byId) return { reason: 'address_mismatch', target: null };
+    if (estimateAddress && !sameEstimateAddress(estimateAddress, byId)) return { reason: 'address_mismatch', target: null };
+    return { reason: null, target: byId };
+  }
+  if (estimateAddress) {
+    const matches = props.filter((p) => sameEstimateAddress(estimateAddress, p));
+    return matches.length === 1 ? { reason: null, target: matches[0] } : { reason: 'address_mismatch', target: null };
+  }
+  const target = props.find((p) => p.is_primary) || (props.length === 1 ? props[0] : null);
+  return target ? { reason: null, target } : { reason: 'address_mismatch', target: null };
 }
 
 function buildSyncedMeasurements(target, sizing, estimateId) {
@@ -211,10 +229,31 @@ function buildSyncedMeasurements(target, sizing, estimateId) {
   };
 }
 
+async function lockAndMergeMeasurements(conn, { targetId, customerId, sizing, estimateId, dryRun }) {
+  const runWrite = async (trx) => {
+    let q = trx('customer_properties').where({ id: targetId, customer_id: customerId, active: true });
+    if (!dryRun && typeof q.forUpdate === 'function') q = q.forUpdate();
+    const fresh = (typeof q.first === 'function' ? await q.first('*') : (await q.select('*'))?.[0]) || null;
+    if (!fresh) return { status: 'skipped', reason: 'no_active_property' };
+    const { skipReason, nextMeasurements } = buildSyncedMeasurements(fresh, sizing, estimateId);
+    if (skipReason) return { status: 'skipped', reason: skipReason, propertyId: fresh.id };
+    if (!dryRun) {
+      await trx('customer_properties')
+        .where({ id: fresh.id })
+        .update({ service_area_measurements: JSON.stringify(nextMeasurements), updated_at: trx.fn.now() });
+    }
+    return { status: dryRun ? 'would_update' : 'updated', propertyId: fresh.id, sizing };
+  };
+  if (!dryRun && !conn.isTransaction && typeof conn.transaction === 'function') {
+    return conn.transaction(runWrite);
+  }
+  return runWrite(conn);
+}
+
 /**
  * Copy `estimateSizing` onto a matching active `customer_properties` row under
- * `service_area_measurements.estimateSizing` without touching `property_sqft`,
- * `bed_sqft`, `areas`, or `fertilizerMap`.
+ * `service_area_measurements.estimateSizing` inside a row lock without touching
+ * `property_sqft`, `bed_sqft`, `areas`, or `fertilizerMap`.
  */
 async function syncPropertySizingFromEstimate(conn, {
   customerId, propertyId = null, estimateId = null, estimateData, estimateAddress = null,
@@ -236,18 +275,12 @@ async function syncPropertySizingFromEstimate(conn, {
       return { status: 'skipped', reason: 'already_synced', propertyId: target.id };
     }
 
-    const { skipReason, nextMeasurements } = buildSyncedMeasurements(target, sizing, estimateId);
-    if (skipReason) return { status: 'skipped', reason: skipReason, propertyId: target.id };
-
-    if (!dryRun) {
-      await conn('customer_properties')
-        .where({ id: target.id })
-        .update({ service_area_measurements: JSON.stringify(nextMeasurements), updated_at: conn.fn.now() });
-    }
-    return { status: dryRun ? 'would_update' : 'updated', propertyId: target.id, sizing };
+    return await lockAndMergeMeasurements(conn, {
+      targetId: target.id, customerId, sizing, estimateId, dryRun,
+    });
   } catch (err) {
-    logger.warn(`[property-sizing-sync] sync skipped for customer ${customerId}: ${err.message}`);
-    return { status: 'error', reason: err.message };
+    logger.warn(`[property-sizing-sync] sync skipped customer=${customerId} code=${errCode(err)}`);
+    return { status: 'error', reason: errCode(err) };
   }
 }
 
@@ -315,7 +348,7 @@ async function attachPropertySizing(conn, rows) {
     const indexes = indexSizingTables(await readSizingTables(conn, customerIds));
     for (const row of rows) attachSizingToRow(row, indexes);
   } catch (err) {
-    logger.warn(`[property-sizing-sync] batch load failed (failing open): ${err.message}`);
+    logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }
   return rows;
 }
