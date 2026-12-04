@@ -11,6 +11,8 @@ const logger = require('./logger');
 const { recordAuditEvent } = require('./audit-log');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { occupiedRows } = require('./scheduling/visit-capacity');
+const { acquireOccupancyLock } = require('./scheduling/occupancy');
+const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -69,6 +71,7 @@ async function countOverlappingVisits(conn, technicianId, date, startMin, endMin
   const rows = await conn('scheduled_services')
     .where({ technician_id: technicianId, scheduled_date: date })
     .whereNotIn('status', CLOSED_VISIT_STATUSES)
+    .where(bookedVisitOrLiveHold)
     .select(
       'id', 'customer_id', 'technician_id', 'scheduled_date',
       'window_start', 'window_end', 'estimated_duration_minutes', 'reservation_service_mix',
@@ -140,39 +143,50 @@ async function createBlock({
     technicianId, date, startTime, endTime, title, notes, reminderMinutesBefore,
   });
 
-  const tech = await conn('technicians')
-    .where({ id: technicianId, active: true })
-    .first('id', 'name', 'role');
-  if (!tech) {
-    throw new ScheduleBlockError(404, 'Active staff member not found.');
-  }
+  const doCreate = async (trx) => {
+    if (typeof conn.transaction === 'function') {
+      await acquireOccupancyLock(trx, date);
+    }
+    const tech = await trx('technicians')
+      .where({ id: technicianId, active: true })
+      .first('id', 'name', 'role');
+    if (!tech) {
+      throw new ScheduleBlockError(404, 'Active staff member not found.');
+    }
 
-  const conflictCount = await countOverlappingVisits(conn, technicianId, date, startMin, endMin);
-  if (conflictCount > 0) {
-    throw new ScheduleBlockError(
-      409,
-      `${tech.name} already has ${conflictCount} scheduled ${conflictCount === 1 ? 'visit' : 'visits'} during this window. Move or reschedule first.`,
-      { code: 'OVERLAPS_SCHEDULED_VISITS', conflictCount },
-    );
-  }
+    const conflictCount = await countOverlappingVisits(trx, technicianId, date, startMin, endMin);
+    if (conflictCount > 0) {
+      throw new ScheduleBlockError(
+        409,
+        `${tech.name} already has ${conflictCount} scheduled ${conflictCount === 1 ? 'visit' : 'visits'} during this window. Move or reschedule first.`,
+        { code: 'OVERLAPS_SCHEDULED_VISITS', conflictCount },
+      );
+    }
 
-  const reminderExpr = remMins === null
-    ? null
-    : conn.raw("((?::date + ?::time) AT TIME ZONE 'America/New_York') - make_interval(mins => ?)", [date, normStart, remMins]);
+    const reminderExpr = remMins === null
+      ? null
+      : trx.raw("((?::date + ?::time) AT TIME ZONE 'America/New_York') - make_interval(mins => ?)", [date, normStart, remMins]);
 
-  const [inserted] = await conn('tech_schedule_blocks')
-    .insert({
-      technician_id: technicianId,
-      date,
-      start_time: normStart,
-      end_time: normEnd,
-      block_type: 'blocked',
-      title: cleanTitle,
-      notes: cleanNotes,
-      reminder_minutes_before: remMins,
-      reminder_at: reminderExpr,
-    })
-    .returning('*');
+    const [inserted] = await trx('tech_schedule_blocks')
+      .insert({
+        technician_id: technicianId,
+        date,
+        start_time: normStart,
+        end_time: normEnd,
+        block_type: 'blocked',
+        title: cleanTitle,
+        notes: cleanNotes,
+        reminder_minutes_before: remMins,
+        reminder_at: reminderExpr,
+      })
+      .returning('*');
+
+    return { inserted, tech };
+  };
+
+  const { inserted, tech } = typeof conn.transaction === 'function'
+    ? await conn.transaction(doCreate)
+    : await doCreate(conn);
 
   await recordAuditEvent({
     actor_type: 'admin',

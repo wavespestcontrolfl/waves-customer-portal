@@ -25,13 +25,12 @@ function makeMockDb({ tech, visits = [], insertedRow = null, deletedRow = null, 
       };
     }
     if (table === 'scheduled_services') {
-      return {
-        where: () => ({
-          whereNotIn: () => ({
-            select: async () => visits,
-          }),
-        }),
+      const chain = {
+        where: () => chain,
+        whereNotIn: () => chain,
+        select: async () => visits,
       };
+      return chain;
     }
     if (table === 'tech_schedule_blocks') {
       return {
