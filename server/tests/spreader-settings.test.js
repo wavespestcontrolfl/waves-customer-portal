@@ -1,6 +1,19 @@
 // The LESCO spreader number for a granular line (spreader-settings.js, config/spreader-settings.json): the product's row nearest
 // the line's rate, only within 3% of it; a field-tested row says so, a start number asks for a weigh test. Pure, no database.
-const { spreaderSetting, spreaderForLine, lineLbRate, lineLbPer1000, settingText, config, NO_RATE_NUMBER, NO_PRODUCT_NUMBER } = require('../services/spreader-settings');
+const {
+  spreaderSetting,
+  spreaderForLine,
+  spreaderForMixRow,
+  spreaderInfoForProduct,
+  spreaderCatalog,
+  basisLabel,
+  lineLbRate,
+  lineLbPer1000,
+  settingText,
+  config,
+  NO_RATE_NUMBER,
+  NO_PRODUCT_NUMBER,
+} = require('../services/spreader-settings');
 const protocol = require('../config/lawn-protocol-v13.json');
 
 describe('the spreader number for a rate', () => {
@@ -123,5 +136,42 @@ describe('every granular line in lawn-protocol-v13.json', () => {
     const rate = lineLbPer1000(line) ?? CATALOG_LB[name];
     const found = spreaderForLine({ productName: name, raw: line, rate, rateUnit: 'lb' });
     expect(found).toMatchObject({ setting: expect.any(Number) });
+  });
+});
+
+describe('spreader catalog, product lookup, and mix-row enrichment', () => {
+  test('spreaderCatalog returns structured rows with formatted labels and first-use / handheld rules', () => {
+    const catalog = spreaderCatalog();
+    expect(catalog.spreader).toBe('LESCO rotary');
+    expect(catalog.firstUseRule).toMatch(/weigh product in and out/i);
+    expect(catalog.handheldRule).toMatch(/1235445/);
+    const tested = catalog.rows.find((r) => r.productMatch === 'LESCO 10-0-22');
+    expect(tested).toMatchObject({ setting: 12, settingLabel: '#12', basisLabel: 'Field tested' });
+    expect(basisLabel('label_number')).toBe('Label number');
+    expect(basisLabel('label_minus_4')).toBe('Label minus 4');
+    expect(basisLabel('math_estimate')).toBe('Math estimate');
+  });
+
+  test('spreaderInfoForProduct resolves dial rows, weigh-test-only, no-number, and returns null for sprays', () => {
+    expect(spreaderInfoForProduct('Demand CS')).toBeNull();
+    const heritage = spreaderInfoForProduct('Heritage G Granular Fungicide');
+    expect(heritage.rows.map((r) => r.settingLabel)).toEqual(['#10½', '#13½', '#15½']);
+    const snapshot = spreaderInfoForProduct('Snapshot 2.5TG');
+    expect(snapshot.rows).toEqual([]);
+    expect(snapshot.weighTestOnly.reason).toMatch(/3 cups/);
+    const advion = spreaderInfoForProduct('Advion Insect Granule');
+    expect(advion.noNumber.reason).toMatch(/hand shaker/i);
+  });
+
+  test('spreaderForMixRow skips sprayed rows and enriches single-rate, multi-rate, and weigh-test granules', () => {
+    expect(spreaderForMixRow({ product: 'LESCO 10-0-22', perGallon: { amount: 1, unit: 'fl oz' } })).toBeNull();
+    expect(spreaderForMixRow({ product: 'Topchoice Granular Insecticide', dose: '2 lb per 1,000 sq ft' }))
+      .toMatchObject({ setting: 8, text: 'Spreader: LESCO #8, start number. Weigh test at first use.' });
+    expect(spreaderForMixRow({ product: 'Heritage G', dose: '2 to 4 lb per 1,000 sq ft' }))
+      .toMatchObject({ basis: 'multi_rate', text: expect.stringMatching(/#10½ at 2 lb\/1k.*#13½ at 3 lb\/1k.*#15½ at 4 lb\/1k/) });
+    expect(spreaderForMixRow({ product: 'Snapshot 2.5TG', dose: '3.45 lb per 1,000 sq ft' }))
+      .toMatchObject({ basis: 'weigh_test', text: expect.stringMatching(/3 cups/) });
+    expect(spreaderForMixRow({ product: 'Advion Insect Granule', dose: '3 lb per 1,000 sq ft' }))
+      .toMatchObject({ basis: 'no_spreader', text: expect.stringMatching(/hand shaker/i) });
   });
 });

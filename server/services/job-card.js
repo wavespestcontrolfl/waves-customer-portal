@@ -1622,10 +1622,12 @@ function enrichMixRates(rows, catalog, lines) {
   return rows.map((row) => {
     const matched = matchMixRateProduct(row, catalog);
     const labelWarning = mixRowLabelWarning(row, matched, lines);
+    const spreader = spreaderSettings.spreaderForMixRow(row);
     return {
       ...row,
       productId: matched ? matched.id : null,
       ...(labelWarning ? { labelWarning } : {}),
+      ...(spreader ? { spreader } : {}),
     };
   });
 }
