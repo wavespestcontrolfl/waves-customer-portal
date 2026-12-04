@@ -234,6 +234,16 @@ function failedUploads(table, dryRunColumn, statuses, since) {
     .select('id', 'conversion_type', 'status', 'error_message', 'updated_at');
 }
 
+// Google Ads returns CONVERSION_NOT_FOUND for adjustment attempts on CRM events
+// that were uploaded without a click ID and never matched an ad click; by itself
+// it is expected noise rather than a broken upload pipeline.
+function isActionableUploadAttention(action) {
+  if (action?.status !== 'NEEDS_ATTENTION') return false;
+  const alerts = Array.isArray(action.alerts) ? action.alerts : [];
+  if (!alerts.length) return true;
+  return alerts.some((alert) => alert?.error !== 'CONVERSION_NOT_FOUND');
+}
+
 async function readUploads(now) {
   const since = new Date(now.getTime() - UPLOAD_WINDOW_HOURS * 3600 * 1000);
   const customer = getCustomer();
@@ -243,7 +253,7 @@ async function readUploads(now) {
     customer ? Health.uploadCheckSection(customer) : null,
   ]);
   if (check?.error) throw new Error(check.error);
-  return { google, meta, attention: (check?.actions || []).filter((action) => action.status === 'NEEDS_ATTENTION') };
+  return { google, meta, attention: (check?.actions || []).filter(isActionableUploadAttention) };
 }
 
 function uploadLine(source, row) {
