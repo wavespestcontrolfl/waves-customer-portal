@@ -10,15 +10,18 @@ const {
   sms30007LinkFallbackLive,
 } = require('../config/feature-gates');
 
+const VALID_FALLBACK_SID = 'SM' + 'a'.repeat(32);
+
 function makeFakeDb({
   priorFallback = null,
   smsRow = null,
   visit = null,
+  visitSequence = null,
   arrivedText = null,
   customer = null,
   claims = new Map(),
 } = {}) {
-  const updates = [];
+  let visitReads = 0;
   const conn = (table) => {
     const state = { table, whereObj: {}, whereRawArgs: [] };
     const builder = {
@@ -45,7 +48,14 @@ function makeFakeDb({
           if (state.whereObj.message_type === 'tech_arrived') return arrivedText;
           return null;
         }
-        if (table === 'scheduled_services') return visit;
+        if (table === 'scheduled_services') {
+          if (Array.isArray(visitSequence)) {
+            const idx = Math.min(visitReads, visitSequence.length - 1);
+            visitReads += 1;
+            return visitSequence[idx];
+          }
+          return visit;
+        }
         if (table === 'customers') return customer;
         return null;
       },
@@ -63,7 +73,6 @@ function makeFakeDb({
         return insertBuilder;
       },
       async update(patch) {
-        updates.push({ table, where: state.whereObj, patch });
         if (table === 'sms_30007_fallback_claims' && state.whereObj.id) {
           for (const [k, v] of claims.entries()) {
             if (v.id === state.whereObj.id) claims.set(k, { ...v, ...patch });
@@ -75,7 +84,6 @@ function makeFakeDb({
     return builder;
   };
   conn._claims = claims;
-  conn._updates = updates;
   return conn;
 }
 
@@ -87,6 +95,7 @@ function baseFixture(overrides = {}) {
       id: 'sms-1',
       customer_id: 'cust-1',
       direction: 'outbound',
+      status: 'undelivered',
       from_phone: '+19413187612',
       to_phone: '+18625550199',
       message_type: 'tech_en_route',
@@ -94,7 +103,6 @@ function baseFixture(overrides = {}) {
       metadata: {
         template_key: 'tech_en_route',
         scheduled_service_id: 'svc-1',
-        operator_initiated: true,
       },
       created_at: new Date('2026-12-04T12:07:22.000Z'),
     },
@@ -102,6 +110,7 @@ function baseFixture(overrides = {}) {
       id: 'svc-1',
       customer_id: 'cust-1',
       status: 'en_route',
+      track_state: 'en_route',
       arrived_at: null,
       completed_at: null,
     },
@@ -110,6 +119,31 @@ function baseFixture(overrides = {}) {
       phone: '+18625550199',
       secondary_phone: null,
     },
+    ...overrides,
+  };
+}
+
+function makeSenderStub(defaultResult = { sent: true, providerMessageId: VALID_FALLBACK_SID }) {
+  return jest.fn(async (input) => {
+    if (typeof input.preProviderCheck === 'function') {
+      const verdict = await input.preProviderCheck({ channel: input.channel });
+      if (!verdict || verdict.ok === false) {
+        return { sent: false, blocked: true, code: verdict?.code || 'PRE_PROVIDER_BLOCKED', reason: verdict?.reason };
+      }
+    }
+    return defaultResult;
+  });
+}
+
+function baseDeps(fakeDb, overrides = {}) {
+  return {
+    db: fakeDb,
+    now: () => BASE_NOW,
+    getMode: () => 'true',
+    getVisitPrefs: async () => ({ tech_en_route: true, sms_enabled: true }),
+    resolveEnRouteChannel: async () => 'sms',
+    resolveIdentityTrust: async () => 'phone_matches_customer',
+    sendCustomerMessage: makeSenderStub(),
     ...overrides,
   };
 }
@@ -127,11 +161,11 @@ describe('GATE_SMS_30007_LINK_FALLBACK reader', () => {
 });
 
 describe('stripEnRouteTrackingLink', () => {
-  test('removes Track live bare portal link line and preserves greeting + ETA', () => {
+  test('removes Track live bare portal link line AND relative ETA line', () => {
     const raw = 'Hi Jordan, Tech from Waves is on the way.\n\nETA: 8 minutes.\nTrack live: portal.wavespestcontrol.com/l/mk5e6psj8z';
     expect(stripEnRouteTrackingLink(raw)).toEqual({
       changed: true,
-      body: 'Hi Jordan, Tech from Waves is on the way.\n\nETA: 8 minutes.',
+      body: 'Hi Jordan, Tech from Waves is on the way.',
     });
   });
 
@@ -169,46 +203,30 @@ describe('handleSms30007Fallback', () => {
 
   test('shadow mode claims once and logs without sending SMS', async () => {
     const fakeDb = makeFakeDb(baseFixture());
-    const sendCustomerMessage = jest.fn();
-    const res = await handleSms30007Fallback(
-      { sid: 'SMorig1', status: 'undelivered', errorCode: '30007' },
-      {
-        db: fakeDb,
-        now: () => BASE_NOW,
-        getMode: () => 'shadow',
-        getVisitPrefs: async () => ({ tech_en_route: true, sms_enabled: true }),
-        sendCustomerMessage,
-      },
-    );
+    const deps = baseDeps(fakeDb, { getMode: () => 'shadow' });
+    const res = await handleSms30007Fallback({ sid: 'SMorig1', status: 'undelivered', errorCode: '30007' }, deps);
     expect(res).toEqual({ action: 'shadow_would_send' });
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(deps.sendCustomerMessage).not.toHaveBeenCalled();
     expect(fakeDb._claims.get('SMorig1').outcome).toBe('shadow_would_send');
   });
 
-  test('live mode resends link-free via sendCustomerMessage, dedupes duplicate callbacks, and blocks loop on fallback SID', async () => {
+  test('live mode resends link-free & ETA-free via preProviderCheck without operatorInitiated, dedupes duplicates, and blocks loop on fallback SID', async () => {
     const fakeDb = makeFakeDb(baseFixture());
-    const sendCustomerMessage = jest.fn().mockResolvedValue({ sent: true, providerMessageId: 'SMfallback1' });
-    const deps = {
-      db: fakeDb,
-      now: () => BASE_NOW,
-      getMode: () => 'true',
-      getVisitPrefs: async () => ({ tech_en_route: true, sms_enabled: true }),
-      sendCustomerMessage,
-    };
+    const deps = baseDeps(fakeDb);
 
     const first = await handleSms30007Fallback({ sid: 'SMorig1', status: 'undelivered', errorCode: '30007' }, deps);
-    expect(first).toEqual({ action: 'sent', fallbackSid: 'SMfallback1' });
-    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
-    expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
+    expect(first).toEqual({ action: 'sent', fallbackSid: VALID_FALLBACK_SID });
+    expect(deps.sendCustomerMessage).toHaveBeenCalledTimes(1);
+    const sentPayload = deps.sendCustomerMessage.mock.calls[0][0];
+    expect(sentPayload).toEqual(expect.objectContaining({
       to: '+18625550199',
-      body: 'Hi Customer, Tech from Waves is on the way.\n\nETA: 8 minutes.',
+      body: 'Hi Customer, Tech from Waves is on the way.',
       channel: 'sms',
       audience: 'customer',
       purpose: 'tech_en_route',
       customerId: 'cust-1',
       appointmentId: 'svc-1',
       identityTrustLevel: 'phone_matches_customer',
-      operatorInitiated: true,
       metadata: expect.objectContaining({
         notificationEventKey: 'sms-30007-fallback:SMorig1',
         fromNumber: '+19413187612',
@@ -216,108 +234,123 @@ describe('handleSms30007Fallback', () => {
         fallback_for_twilio_sid: 'SMorig1',
       }),
     }));
+    expect(sentPayload.operatorInitiated).toBeUndefined();
+    expect(typeof sentPayload.preProviderCheck).toBe('function');
 
     // Duplicate callback for original SID -> deduped
-    const dup = await handleSms30007Fallback({ sid: 'SMorig1', status: 'undelivered', errorCode: '30007' }, deps);
-    expect(dup).toEqual({ action: 'skip_duplicate' });
-    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    expect(await handleSms30007Fallback({ sid: 'SMorig1', status: 'undelivered', errorCode: '30007' }, deps))
+      .toEqual({ action: 'skip_duplicate' });
+    expect(deps.sendCustomerMessage).toHaveBeenCalledTimes(1);
 
-    // If the fallback SID itself ever fails with 30007 -> infinite-loop guard stops it
-    const loop = await handleSms30007Fallback({ sid: 'SMfallback1', status: 'undelivered', errorCode: '30007' }, deps);
-    expect(loop).toEqual({ action: 'skip_already_fallback' });
-    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    // Failed fallback SID -> infinite-loop guard stops it
+    expect(await handleSms30007Fallback({ sid: VALID_FALLBACK_SID, status: 'undelivered', errorCode: '30007' }, deps))
+      .toEqual({ action: 'skip_already_fallback' });
+    expect(deps.sendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
-  test('does not pass operatorInitiated when original send lacked operator_initiated provenance', async () => {
+  test('records owner-silence / deliveryOutcome=not_sent as suppressed with null fallback_twilio_sid', async () => {
+    const fakeDb = makeFakeDb(baseFixture());
+    const deps = baseDeps(fakeDb, {
+      sendCustomerMessage: makeSenderStub({
+        sent: true,
+        deliveryOutcome: 'not_sent',
+        providerMessageId: 'owner-silence',
+      }),
+    });
+    const res = await handleSms30007Fallback({ sid: 'SMsilence', status: 'undelivered', errorCode: '30007' }, deps);
+    expect(res).toEqual({ action: 'suppressed', reason: 'not_sent' });
+    expect(fakeDb._claims.get('SMsilence').outcome).toBe('suppressed');
+    expect(fakeDb._claims.get('SMsilence').fallback_twilio_sid).toBeNull();
+  });
+
+  test('skips when stored sms_log.status is already delivered or read', async () => {
     const fix = baseFixture();
-    fix.smsRow.metadata = { template_key: 'tech_en_route', scheduled_service_id: 'svc-1' };
-    const fakeDb = makeFakeDb(fix);
-    const sendCustomerMessage = jest.fn().mockResolvedValue({ sent: true, providerMessageId: 'SMfb2' });
-    await handleSms30007Fallback(
-      { sid: 'SMorig2', status: 'undelivered', errorCode: '30007' },
-      {
-        db: fakeDb,
-        now: () => BASE_NOW,
-        getMode: () => 'true',
-        getVisitPrefs: async () => ({ tech_en_route: true, sms_enabled: true }),
-        sendCustomerMessage,
-      },
-    );
-    expect(sendCustomerMessage.mock.calls[0][0].operatorInitiated).toBeUndefined();
+    fix.smsRow.status = 'delivered';
+    const deps = baseDeps(makeFakeDb(fix));
+    expect(await handleSms30007Fallback({ sid: 'SMdeliv', status: 'undelivered', errorCode: '30007' }, deps))
+      .toEqual({ action: 'skip_already_delivered' });
+    expect(deps.sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('skips when en_route_channel was switched to email', async () => {
+    const deps = baseDeps(makeFakeDb(baseFixture()), { resolveEnRouteChannel: async () => 'email' });
+    expect(await handleSms30007Fallback({ sid: 'SMemail', status: 'undelivered', errorCode: '30007' }, deps))
+      .toEqual({ action: 'skip_channel_not_sms' });
+    expect(deps.sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('skips when track_state reset to scheduled even if status says en_route', async () => {
+    const fakeDb = makeFakeDb(baseFixture({
+      visit: { id: 'svc-1', customer_id: 'cust-1', status: 'en_route', track_state: 'scheduled', arrived_at: null, completed_at: null },
+    }));
+    const deps = baseDeps(fakeDb);
+    expect(await handleSms30007Fallback({ sid: 'SMreset', status: 'undelivered', errorCode: '30007' }, deps))
+      .toEqual({ action: 'skip_visit', reason: 'visit_not_en_route:en_route:scheduled' });
+    expect(deps.sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('blocks inside preProviderCheck when visit arrives after sendCustomerMessage starts', async () => {
+    const fakeDb = makeFakeDb(baseFixture({
+      visitSequence: [
+        { id: 'svc-1', customer_id: 'cust-1', status: 'en_route', track_state: 'en_route', arrived_at: null, completed_at: null },
+        { id: 'svc-1', customer_id: 'cust-1', status: 'on_site', track_state: 'on_property', arrived_at: new Date(), completed_at: null },
+      ],
+    }));
+    const deps = baseDeps(fakeDb);
+    const res = await handleSms30007Fallback({ sid: 'SMraceArrive', status: 'undelivered', errorCode: '30007' }, deps);
+    expect(res).toEqual({ action: 'suppressed', reason: 'FALLBACK_VISIT_CHANGED' });
+    expect(fakeDb._claims.get('SMraceArrive').outcome).toBe('suppressed');
+    expect(fakeDb._claims.get('SMraceArrive').fallback_twilio_sid).toBeNull();
   });
 
   test('skips stale callbacks (> 10 minutes old)', async () => {
     const fix = baseFixture();
     fix.smsRow.created_at = new Date(BASE_NOW.getTime() - MAX_AGE_MS - 1000);
-    const fakeDb = makeFakeDb(fix);
-    const sendCustomerMessage = jest.fn();
-    const res = await handleSms30007Fallback(
-      { sid: 'SMstale', status: 'undelivered', errorCode: '30007' },
-      { db: fakeDb, now: () => BASE_NOW, getMode: () => 'true', sendCustomerMessage },
-    );
-    expect(res).toEqual({ action: 'skip_stale' });
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    const deps = baseDeps(makeFakeDb(fix));
+    expect(await handleSms30007Fallback({ sid: 'SMstale', status: 'undelivered', errorCode: '30007' }, deps))
+      .toEqual({ action: 'skip_stale' });
+    expect(deps.sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('skips cancelled, arrived, completed, or tech_arrived-already-sent visits', async () => {
-    const sendCustomerMessage = jest.fn();
-    const cancelledDb = makeFakeDb(baseFixture({ visit: { id: 'svc-1', customer_id: 'cust-1', status: 'cancelled', arrived_at: null, completed_at: null } }));
-    expect(await handleSms30007Fallback(
-      { sid: 'SMc', status: 'undelivered', errorCode: '30007' },
-      { db: cancelledDb, now: () => BASE_NOW, getMode: () => 'true', sendCustomerMessage },
-    )).toEqual({ action: 'skip_visit', reason: 'visit_not_en_route:cancelled' });
+    const cancelledDeps = baseDeps(makeFakeDb(baseFixture({
+      visit: { id: 'svc-1', customer_id: 'cust-1', status: 'cancelled', track_state: 'en_route', arrived_at: null, completed_at: null },
+    })));
+    expect(await handleSms30007Fallback({ sid: 'SMc', status: 'undelivered', errorCode: '30007' }, cancelledDeps))
+      .toEqual({ action: 'skip_visit', reason: 'visit_not_en_route:cancelled:cancelled' });
+    expect(cancelledDeps.sendCustomerMessage).not.toHaveBeenCalled();
 
-    const arrivedDb = makeFakeDb(baseFixture({ arrivedText: { id: 'sms-arrived' } }));
-    expect(await handleSms30007Fallback(
-      { sid: 'SMa', status: 'undelivered', errorCode: '30007' },
-      { db: arrivedDb, now: () => BASE_NOW, getMode: () => 'true', sendCustomerMessage },
-    )).toEqual({ action: 'skip_visit', reason: 'tech_arrived_already_sent' });
-
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    const arrivedDeps = baseDeps(makeFakeDb(baseFixture({ arrivedText: { id: 'sms-arrived' } })));
+    expect(await handleSms30007Fallback({ sid: 'SMa', status: 'undelivered', errorCode: '30007' }, arrivedDeps))
+      .toEqual({ action: 'skip_visit', reason: 'tech_arrived_already_sent' });
+    expect(arrivedDeps.sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('skips non-en-route messages, disabled prefs, and unmatched phone', async () => {
-    const sendCustomerMessage = jest.fn();
-
     const nonEnRoute = baseFixture();
     nonEnRoute.smsRow.message_type = 'service_complete_annual_prepay';
     nonEnRoute.smsRow.metadata = { template_key: 'service_complete_annual_prepay' };
-    expect(await handleSms30007Fallback(
-      { sid: 'SMcomp', status: 'undelivered', errorCode: '30007' },
-      { db: makeFakeDb(nonEnRoute), now: () => BASE_NOW, getMode: () => 'true', sendCustomerMessage },
-    )).toEqual({ action: 'skip_not_en_route' });
+    const d1 = baseDeps(makeFakeDb(nonEnRoute));
+    expect(await handleSms30007Fallback({ sid: 'SMcomp', status: 'undelivered', errorCode: '30007' }, d1))
+      .toEqual({ action: 'skip_not_en_route' });
+    expect(d1.sendCustomerMessage).not.toHaveBeenCalled();
 
-    expect(await handleSms30007Fallback(
-      { sid: 'SMpref', status: 'undelivered', errorCode: '30007' },
-      {
-        db: makeFakeDb(baseFixture()),
-        now: () => BASE_NOW,
-        getMode: () => 'true',
-        getVisitPrefs: async () => ({ tech_en_route: false, sms_enabled: true }),
-        sendCustomerMessage,
-      },
-    )).toEqual({ action: 'skip_prefs_disabled' });
+    const d2 = baseDeps(makeFakeDb(baseFixture()), { getVisitPrefs: async () => ({ tech_en_route: false, sms_enabled: true }) });
+    expect(await handleSms30007Fallback({ sid: 'SMpref', status: 'undelivered', errorCode: '30007' }, d2))
+      .toEqual({ action: 'skip_prefs_disabled' });
+    expect(d2.sendCustomerMessage).not.toHaveBeenCalled();
 
-    expect(await handleSms30007Fallback(
-      { sid: 'SMphone', status: 'undelivered', errorCode: '30007' },
-      {
-        db: makeFakeDb(baseFixture()),
-        now: () => BASE_NOW,
-        getMode: () => 'true',
-        getVisitPrefs: async () => ({ tech_en_route: true, sms_enabled: true }),
-        resolveIdentityTrust: async () => null,
-        sendCustomerMessage,
-      },
-    )).toEqual({ action: 'skip_phone_unmatched' });
-
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    const d3 = baseDeps(makeFakeDb(baseFixture()), { resolveIdentityTrust: async () => null });
+    expect(await handleSms30007Fallback({ sid: 'SMphone', status: 'undelivered', errorCode: '30007' }, d3))
+      .toEqual({ action: 'skip_phone_unmatched' });
+    expect(d3.sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('schedules retry when sms_log row has not been inserted yet', async () => {
     const scheduleRetry = jest.fn();
     const res = await handleSms30007Fallback(
       { sid: 'SMrace', status: 'undelivered', errorCode: '30007' },
-      { db: makeFakeDb({ smsRow: null }), now: () => BASE_NOW, getMode: () => 'true', scheduleRetry },
+      baseDeps(makeFakeDb({ smsRow: null }), { scheduleRetry }),
     );
     expect(res).toEqual({ action: 'retry_not_logged' });
     expect(scheduleRetry).toHaveBeenCalledTimes(1);

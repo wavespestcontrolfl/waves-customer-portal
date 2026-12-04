@@ -884,7 +884,6 @@ const TwilioService = {
       if (ownsProviderHandoffReservation) to = providerCoordination.normalizeRecipient(to);
 
 const fallbackProvenanceStamp = (opts) => ({
-  ...(opts.operatorInitiated === true ? { operator_initiated: true } : {}),
   ...(opts.sms30007Fallback === true ? { sms_30007_fallback: true } : {}),
   ...(opts.fallbackForTwilioSid ? { fallback_for_twilio_sid: opts.fallbackForTwilioSid } : {}),
 });
