@@ -136,6 +136,24 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     expect((await get(other.id)).done_by).toBe('quiet-72h');
   });
 
+  test('unanswered inbound_sms and inbound_email stay open past 72h quiet fall-off, while age30 still caps them at 30 days', async () => {
+    const sms = await bell({ category: 'inbound_sms' });
+    const email = await bell({ category: 'inbound_email' });
+    const other = await bell({ category: 'schedule' });
+    expect((await run('true')).written).toBe(1);
+    expect((await get(sms.id)).done_at).toBeNull();
+    expect((await get(email.id)).done_at).toBeNull();
+    expect((await get(other.id)).done_by).toBe('quiet-72h');
+
+    // Past 30 days the nightly age30 safety ceiling still closes them (unlike money categories).
+    const oldSms = await bell({ category: 'inbound_sms', created_at: ago(31 * 24) });
+    const oldEmail = await bell({ category: 'inbound_email', created_at: ago(31 * 24) });
+    const retained = await retention.runAdminAlertRetention({ now, scope });
+    runIds.push(retained.runId);
+    expect((await get(oldSms.id)).done_by).toBe('retention');
+    expect((await get(oldEmail.id)).done_by).toBe('retention');
+  });
+
   test('a row an emitter re-raises by itself stays; one raised only by a new event falls', async () => {
     const periodic = await bell({ metadata: { dedupeKey: 'sms-draft-canary:fixture' } });
     const event = await bell({ metadata: { dedupeKey: 'stock-shortfall:fixture' } });

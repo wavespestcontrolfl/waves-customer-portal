@@ -151,14 +151,29 @@ async function claimTap(id, version, { by, action }) {
 }
 
 // The tap's record, appended to the row's `buttonTaps` (a later tap never erases an earlier one), and the claim
-// released. Best effort: the step already ran.
-async function finishTap(id, tap) {
+// released. Also writes a zero-PII audit_log event for tap measurement. Best effort: the step already ran.
+async function finishTap(id, tap, { category = null, buttonKind = null } = {}) {
   try {
     await db('notifications').where({ id, recipient_type: 'admin' }).update({
       metadata: db.raw("(COALESCE(metadata, '{}'::jsonb) - 'buttonClaim') || jsonb_build_object('buttonTaps', COALESCE(metadata->'buttonTaps', '[]'::jsonb) || jsonb_build_array(?::jsonb))", [JSON.stringify(tap)]),
     });
   } catch (err) {
     logger.warn(`[alert-buttons] tap not recorded on ${id}: ${err.message}`);
+  }
+  try {
+    const auditLog = require('./audit-log');
+    if (typeof auditLog.auditBellButtonTap === 'function') {
+      await auditLog.auditBellButtonTap({
+        actorId: tap.by,
+        notificationId: id,
+        category,
+        buttonKind,
+        actionId: tap.action,
+        outcome: tap.outcome,
+      });
+    }
+  } catch (err) {
+    logger.warn(`[alert-buttons] tap audit failed on ${id}: ${err.message}`);
   }
 }
 
@@ -181,7 +196,7 @@ const reply = (status, body) => ({ status, body });
 async function runAlertButton({ notificationId, actionId, version, technicianId, role }) {
   if (role !== 'admin' || !technicianId) return reply(403, { error: 'Admin access required' });
   const row = await db('notifications').where({ id: notificationId, recipient_type: 'admin' })
-    .first('id', 'done_at', 'metadata', db.raw(`${NotificationService._private.NOTIFICATION_VERSION_SQL} AS version`));
+    .first('id', 'category', 'done_at', 'metadata', db.raw(`${NotificationService._private.NOTIFICATION_VERSION_SQL} AS version`));
   if (!row) return reply(404, { error: 'not_found' });
   // A second tap, or a row closed meanwhile: nothing runs again.
   if (row.done_at != null) return reply(409, { error: 'done', message: 'That alert was already handled.' });
@@ -195,14 +210,15 @@ async function runAlertButton({ notificationId, actionId, version, technicianId,
   const claimedVersion = await claimTap(notificationId, version, { by, action: item.id });
   if (!claimedVersion) return lostClaim(notificationId);
   const tap = { action: item.id, by, at: new Date().toISOString() };
+  const auditCtx = { category: row.category || null, buttonKind: buttons.kind };
   let result;
   try {
     result = await KINDS[buttons.kind]().run({ row, item, technicianId, claimedVersion });
   } catch (err) {
-    await finishTap(notificationId, { ...tap, outcome: 'error' });
+    await finishTap(notificationId, { ...tap, outcome: 'error' }, auditCtx);
     throw err;
   }
-  await finishTap(notificationId, { ...tap, outcome: result.ok ? (result.keepOpen ? 'started' : 'done') : result.code });
+  await finishTap(notificationId, { ...tap, outcome: result.ok ? (result.keepOpen ? 'started' : 'done') : result.code }, auditCtx);
   // A step that leaves the row open: the bell keeps the row and reads the list again for its new version.
   if (result.ok && result.keepOpen) return reply(200, { success: true, message: result.message, open: true });
   if (result.ok) {

@@ -146,6 +146,7 @@ function stuckSpec(estimate, kind, name, why) {
     subject: { type: 'estimate', id: String(estimate.id) },
     doneWhen: 'estimate_booked_or_closed',
     who: 'person',
+    ...require('./alert-call-button').callButtonField({ customerId: estimate.customer_id }),
   };
 }
 

@@ -400,6 +400,17 @@ describe('what never raises', () => {
     expect(raised()).toHaveLength(1);
   });
 
+  test('attaches a Call button when the estimate names a UUID customer_id', async () => {
+    const CUST_UUID = '33333333-3333-4333-8333-333333333333';
+    tables.estimates = estimateRow({ ...OPEN_ROW, customer_id: CUST_UUID });
+    await stuck.noteSlotListFailed(REQ, OPEN_ROW, new Error('boom'));
+    expect(raised()).toHaveLength(1);
+    expect(raised()[0].opts.metadata.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: CUST_UUID } })],
+    });
+  });
+
   test('the refusals the page recovers from: refreshed terms, a busy retry, a taken time, a no-booking reload, cards, not found, the rate limit', async () => {
     const routine = [...stuck._private.ROUTINE_ACCEPT_CODES];
     expect(routine).toEqual(expect.arrayContaining([

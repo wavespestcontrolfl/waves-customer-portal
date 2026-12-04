@@ -212,6 +212,26 @@ function fellOffList(alerts) {
   };
 }
 
+// Unanswered customer texts and emails still open after 3 quiet days (owner 2026-12-04 "fast path":
+// inbound_sms / inbound_email no longer close via quiet-72h, so this list flags any that sat unanswered 3+ days).
+function staleContactsList(stale) {
+  const { entryLine, ENTRY_SHOWN } = require('./monday-review-fell-off');
+  const shown = (stale.entries || []).slice(0, ENTRY_SHOWN);
+  const more = stale.count - shown.length;
+  return {
+    key: 'staleContacts',
+    count: stale.count,
+    phrase: `${stale.count}${stale.capped ? '+' : ''} unanswered ${plural(stale.count, 'text or email', 'texts or emails')} open 3+ days`,
+    detail: [
+      `Unanswered customer texts and emails still open after 3 days: ${stale.count}${stale.capped ? '+' : ''}. Page: /admin/communications?needsResponse=true`,
+      ...uncheckedNote(stale),
+      ...shown.map((entry) => entryLine(entry, shortDate)),
+      ...(more > 0 ? [`   +${more} more`] : []),
+    ].join('\n'),
+    link: '/admin/communications?needsResponse=true',
+  };
+}
+
 // A reviewer's name is free text from Google: first name and last initial only
 // (letters, marks, apostrophe, hyphen, period), else "A reviewer".
 function reviewerLabel(name) {
@@ -242,9 +262,10 @@ function parkedReviewsList(parked) {
 
 // The lists with a count above zero, in the owner's order, each with the short
 // phrase for the "why" and the detail text.
-function buildLists({ alerts, promises, drafts, visits, parked }) {
+function buildLists({ alerts, staleContacts, promises, drafts, visits, parked }) {
   const lists = [];
   if (alerts?.count > 0) lists.push(fellOffList(alerts));
+  if (staleContacts?.count > 0) lists.push(staleContactsList(staleContacts));
   if (promises?.count > 0) {
     lists.push({
       key: 'promises',
@@ -326,8 +347,19 @@ async function loadFirstList(ctx) {
   }
 }
 
+// Still-open customer texts and emails idle 3+ days with no reply. Fails open like list 1.
+async function loadStaleContactsList(ctx) {
+  try {
+    return await require('./monday-review-fell-off').loadStaleOpenContacts(ctx);
+  } catch (err) {
+    logger.warn(`[monday-review] stale-open-contacts list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
+    return { kind: 'stale-open-contacts', count: 0, capped: false, unchecked: true, unread: true, entries: [] };
+  }
+}
+
 const defaultLoaders = {
   alerts: loadFirstList,
+  staleContacts: loadStaleContactsList,
   promises: loadOverduePromises,
   drafts: loadDraftOnlyVisits,
   visits: loadOpenPastVisits,
@@ -346,16 +378,18 @@ const defaultLoaders = {
 async function runMondayReview({ now = new Date(), database = db, loaders = {} } = {}) {
   const read = { ...defaultLoaders, ...loaders };
   const ctx = { now, database };
-  const [alerts, promises, drafts, visits] = [
-    await read.alerts(ctx), await read.promises(ctx), await read.drafts(ctx), await read.visits(ctx),
+  const [alerts, staleContacts, promises, drafts, visits] = [
+    await read.alerts(ctx), await read.staleContacts(ctx), await read.promises(ctx), await read.drafts(ctx), await read.visits(ctx),
   ];
   const parked = await read.parked(ctx).catch((err) => {
     logger.warn(`[monday-review] parked-reviews list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
     return null;
   });
-  const lists = buildLists({ alerts, promises, drafts, visits, parked });
+  const lists = buildLists({ alerts, staleContacts, promises, drafts, visits, parked });
   const dedupeKey = `${KEY_PREFIX}${etDateString(now)}`;
-  if (!lists.length && (parked === null || alerts?.unread || alerts?.capped)) return { count: 0, outcome: 'unknown' };
+  if (!lists.length && (parked === null || alerts?.unread || alerts?.capped || staleContacts?.unread || staleContacts?.capped)) {
+    return { count: 0, outcome: 'unknown' };
+  }
   if (!lists.length) {
     const closed = await closeReviewRows({ database, now, resolution: NOTHING, reason: 'count_zero' });
     return { count: 0, outcome: closed ? 'closed' : 'clear' };

@@ -115,6 +115,12 @@ const KEEP_UNTIL_SETTLED_CATEGORIES = [
   'payroll', // money at risk: a failed Mercury paycheck (payroll-mercury-alerts.js)
   'llm_cost', // spend: an AI spend spike must reach the owner
 ];
+// Unanswered customer texts and emails stay open past 72 quiet hours (owner ruling 2026-12-04, "fast path"):
+// they clear when answered (admin-alert-relevance.js), marked Done/Handled by a person, or at the 30-day age30 ceiling.
+const KEEP_OPEN_CONTACT_CATEGORIES = [
+  'inbound_sms',
+  'inbound_email',
+];
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };
 const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
@@ -653,7 +659,7 @@ const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff
   .whereRaw(NOT_ACTIVITY_SQL)
   .whereRaw("metadata->'claudeQueue' IS NULL")
   .whereRaw("metadata->'sentToClaude' IS NULL")
-  .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [KEEP_UNTIL_SETTLED_CATEGORIES]);
+  .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [[...KEEP_UNTIL_SETTLED_CATEGORIES, ...KEEP_OPEN_CONTACT_CATEGORIES]]);
 
 // Judge one page: tally the summary and return the rows to close. A row with a recent sign of life is kept for now,
 // a row of a periodic emitter is held.
@@ -779,6 +785,7 @@ module.exports = {
   defaultQuietIo,
   planQuietPage,
   KEEP_UNTIL_SETTLED_CATEGORIES,
+  KEEP_OPEN_CONTACT_CATEGORIES,
   QUIET_HOURS,
   QUIET_RESOLUTION,
   QUIET_BY,

@@ -134,28 +134,30 @@ Kinds today:
   desk's own save step (`saveBidUpdate` in `server/routes/admin-bid-desk.js`, behind the page's Save
   decision) with the same checks again under its row lock: still new, and a confirmed date for Bid.
   It sends nothing to a buyer or customer and moves no money.
-- `call_back` (`server/services/alert-call-button.js`, always on — gate removed 2026-12-01; owner 2026-11-02:
-  "for the voicemail, or missed call notifications, or any other related to calls, cant we add a call
-  button, where we can call them from the admin notification", and a lead's CALL reply): **Call** on a
-  row about one caller. The owner's ruling for this kind under rule 3: a tap places a call, and only
-  after the owner presses 1 on their own phone does it ring the customer. The row names one record in
-  `args`: its call (`callLogId`, or `callSid` for an urgent Sandy caller raised during the call) on a
-  missed call, a voicemail, a promise chaser, a repeat caller and a Sandy hand-off; its lead
-  (`leadId`) on a new-lead alert (owner 2026-11-02, "A Call button on new website-lead alerts"),
-  else its customer (`customerId`) on a web form whose lead row failed, a landline, a lead's
-  call-back bells, a text call-back follow-up and a lead's bare CALL text, else an unknown sender's
-  text (`smsSid`) on a new-lead alert for a text to a website number. The tap reads that record
-  again and runs the handler behind
-  `POST /api/admin/communications/call` in-process (`placeCallFromAlert`) with the body the linked
-  page's own button sends: the Call Log's "Call back" (the caller's number, else the linked customer's,
-  `source: 'call-log-callback'`, `relatedCallId`), the Leads page's Call Now (the lead's number, its
-  customer as `customerIdHint`), the customer page's Call (`customerIdHint`), or the Communications
-  thread's Call back (the sender's number). The
-  step's own refusal (a callback already ringing) is shown as it reads. The row stays open (rule 5).
-  A row that had a close button keeps it after Call (**Called back** on a missed call and a text
-  call-back follow-up, **Handled** on the CALL text); that button is the `close_note` step itself and
-  both Call and the close button are always served (`visibleItems`). A text thread row takes the buttons of the text it shows: the CALL text's
-  emission carries Call, the next text's emission drops it, and an older late text keeps the row's own.
+- `call_back` (`server/services/alert-call-button.js`, always on — gate removed 2026-12-01; owner 2026-11-02 +
+  2026-12-04 `"fast path"`): **Call** on a row about one caller or single customer/lead. The owner's ruling for
+  this kind under rule 3: a tap places a call, and only after the owner presses 1 on their own phone does it ring
+  the customer. The row names one record in `args`: its call (`callLogId`, or `callSid` for an urgent Sandy caller
+  or single-call estimator alert) on a missed call, a voicemail, a promise chaser, a repeat caller, a Sandy
+  hand-off, a single-customer overdue callback promise (`call-commitments-watchdog.js`, never multi-customer
+  summaries), and a single-lead estimator alert (`estimator-engine/index.js`); its lead (`leadId`) on a new-lead
+  or estimator alert; its customer (`customerId`) on a web form whose lead row failed, a landline, a lead's
+  call-back bells, a text call-back follow-up, a stuck-booking estimate (`estimate-stuck-alert.js`), a hot
+  multi-view estimate (`estimate-hot-view-alert.js`), a termite/high-value quote rescue alert
+  (`termite-quote-rescue-alerts.js`), or a single-customer unquoted assessment alarm
+  (`assessment-unquoted-alarm.js`, cleared on refresh if a second customer joins); or an inbound text (`smsSid`)
+  on customer text alerts (`sms_reply`, dialing the exact number that texted with fallback to `customerId`) and
+  unknown-sender new-lead texts. The tap reads that record again and runs the handler behind
+  `POST /api/admin/communications/call` in-process (`placeCallFromAlert`) with the body the linked page's own
+  button sends. The step's own refusal (a callback already ringing) is shown as it reads. The row stays open
+  (rule 5). A row that had a close button keeps it after Call (**Called back** on a missed call and a text
+  call-back follow-up, **Handled** on customer texts); that button is the `close_note` step itself and both Call
+  and the close button are always served (`visibleItems`). Admin customer text rows (`inbound_sms`) also show a
+  primary **Reply →** button (`NotificationBell.jsx`) that jumps straight to `/admin/communications?...&focus=reply`
+  and focuses the reply composer (`CommunicationsPageV2.jsx`). Every server button tap (`admin-alert-buttons.js`
+  `finishTap`) and client-only bell button tap (`POST /api/admin/notifications/:id/button-tap` for `reply_open` /
+  `voicemail_listen`, admin-only) writes a zero-PII `audit_log` row (`notification.bell_button.tapped`) so real
+  tap volume can be measured.
   **On the phone push** (owner 2026-11-02, "A Call button on the phone push notification itself"):
   a registry alert whose row carries Call pushes to admin-role logins with `apnsCategory: 'WAVES_CALL'`
   (APNs `aps.category`) and `callAction: '<row id>.<version>'` (`pushCallAction`, the version the bell
@@ -418,7 +420,11 @@ customer's message by this rule.
    `quietHoldFrom`; a quiet refresh is not news. These stay (owner ruling 2026-11-05, "A": money alerts stay until
    settled): the `billing`, `payment`, `dispute`, `refund`, `tax`, `payout`, `payroll` and `llm_cost` categories
    (`KEEP_UNTIL_SETTLED_CATEGORIES`, one line each; `payment_failed` and `bill_payment_error` both write `payment`).
-   A person marks them done; a dispute alert stays until then, which covers "until the dispute closes". Also kept:
+   A person marks them done; a dispute alert stays until then, which covers "until the dispute closes". Unanswered
+   customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`; owner ruling
+   2026-12-04 `"fast path"`) are also excluded from `quiet-72h` so they stay open until answered, closed by a
+   person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
+   bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). Also kept:
    Activity-only rows, Claude-queue rows, and the rows of an emitter that raises a fresh row by itself while its
    condition holds (the row's first `RERING` match is `periodic`: held, never closed). Recently done offers Reopen for a
    `quiet-72h` row; the Reopen stamps `metadata.quietHoldFrom`, so the row gets 72 more hours (a relevance re-arm

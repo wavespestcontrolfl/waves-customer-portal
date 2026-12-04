@@ -27,10 +27,11 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { QUIET_BY } = require('./admin-alert-retention');
+const { QUIET_BY, QUIET_HOURS, AGE_DAYS, KEEP_OPEN_CONTACT_CATEGORIES, lastActivityMs } = require('./admin-alert-retention');
 const { cutAtWord } = require('./admin-alert-compose');
 const { etDateString } = require('../utils/datetime-et');
 
+const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WINDOW_DAYS = 7;
 // The runaway bound on rows read; 7 days of quiet closes is a few dozen.
@@ -135,6 +136,47 @@ async function loadFellOffAlerts({ now = new Date(), database = db, limit = CAND
   return { kind: 'fell-off', count: entries.length, capped, unchecked: uncheckedCount > 0, uncheckedCount, entries };
 }
 
+/**
+ * Unanswered customer texts and emails still open after 72 quiet hours (owner 2026-12-04 "fast path":
+ * inbound_sms / inbound_email no longer silently drop off via quiet-72h, so Monday review catches any that
+ * sat open >72h within the 30-day window without a reply, judged through the same relevance sweep).
+ */
+async function loadStaleOpenContacts({ now = new Date(), database = db, limit = CANDIDATE_LIMIT } = {}) {
+  const { customersForAlerts } = require('./admin-alert-customer');
+  const { isInternalTestCustomerId } = require('./internal-test-customers');
+  const { bellEventAt } = require('./admin-alert-relevance');
+  const nowMs = now.getTime();
+  const quietCutoff = new Date(nowMs - QUIET_HOURS * HOUR_MS);
+  const oldestCutoff = new Date(nowMs - AGE_DAYS * DAY_MS);
+  const rows = await database('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereIn('category', KEEP_OPEN_CONTACT_CATEGORIES)
+    .where('created_at', '<', quietCutoff)
+    .where('created_at', '>=', oldestCutoff)
+    .whereRaw("COALESCE(metadata->>'feed', '') <> 'activity'")
+    .whereRaw("COALESCE(metadata->>'claudeQueue', '') = ''")
+    .whereRaw("metadata->'sentToClaude' IS NULL")
+    .orderByRaw('created_at DESC, id DESC')
+    .limit(limit)
+    .select('id', 'category', 'title', 'link', 'metadata', 'created_at');
+  const capped = rows.length >= limit;
+  if (capped) logger.warn(`[monday-review] stale-open-contacts scan stopped at ${limit} rows; the count is a floor`);
+  const stale = rows.filter((row) => nowMs - lastActivityMs(row, parseMeta(row.metadata), nowMs) > QUIET_HOURS * HOUR_MS);
+  const named = await customersForAlerts(database, stale);
+  const kept = stale.filter((row) => !isInternalTestCustomerId(named.get(String(row.id))?.id));
+  const verdicts = await judgeRows(kept, database, now);
+  const entries = kept.filter((row) => !verdicts.get(String(row.id)).handled).map((row) => ({
+    name: named.get(String(row.id))?.name || '',
+    title: String(row.title || '').trim(),
+    at: bellEventAt(row) || toDate(row.created_at) || now,
+    unchecked: verdicts.get(String(row.id)).unchecked === true,
+  }));
+  entries.sort((a, b) => b.at.getTime() - a.at.getTime());
+  const uncheckedCount = entries.filter((e) => e.unchecked).length;
+  return { kind: 'stale-open-contacts', count: entries.length, capped, unchecked: uncheckedCount > 0, uncheckedCount, entries };
+}
+
 // "Jane Doe: SMS from Jane Doe" would say the name twice, so a title that already holds the name stands alone.
 function entryLine(entry, shortDate) {
   const title = cutAtWord(entry.title || 'Customer alert', TITLE_CHARS);
@@ -144,6 +186,7 @@ function entryLine(entry, shortDate) {
 
 module.exports = {
   loadFellOffAlerts,
+  loadStaleOpenContacts,
   entryLine,
   ENTRY_SHOWN,
   WINDOW_DAYS,

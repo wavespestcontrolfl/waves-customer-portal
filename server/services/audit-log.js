@@ -706,6 +706,45 @@ async function auditHistoryOrderPolicyChange({ actor_id = null, key, before, aft
   });
 }
 
+const BELL_BUTTON_TAP_ACTION = 'notification.bell_button.tapped';
+const AUDIT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Admin tapped an action button on a bell notification row (Call, Handled,
+ * Called back, Bid, Reply, Voicemail Listen, etc.). Fire-and-forget: never
+ * blocks or fails the user action. Stores zero customer PII (no names, phone
+ * numbers, or message text) — only IDs, category, button kind, action id, and
+ * outcome so tap volume can be measured cleanly in audit_log.
+ */
+async function auditBellButtonTap({
+  actorId = null,
+  notificationId = null,
+  category = null,
+  buttonKind = null,
+  actionId,
+  outcome = 'ok',
+  ipAddress = null,
+  userAgent = null,
+} = {}) {
+  if (!actionId) return null;
+  const safeUuid = (v) => (AUDIT_UUID_RE.test(String(v || '')) ? String(v) : null);
+  return recordAuditEvent({
+    actor_type: 'admin',
+    actor_id: safeUuid(actorId),
+    action: BELL_BUTTON_TAP_ACTION,
+    resource_type: 'notification',
+    resource_id: safeUuid(notificationId),
+    metadata: {
+      category: category ? String(category) : null,
+      buttonKind: buttonKind ? String(buttonKind) : null,
+      actionId: String(actionId),
+      outcome: String(outcome || 'ok'),
+    },
+    ip_address: ipAddress,
+    user_agent: userAgent,
+  });
+}
+
 async function auditServiceDetailsPdfOpened({
   estimateId, serviceKey, scope = null, ipAddress = null, userAgent = null,
 }) {
@@ -748,6 +787,8 @@ module.exports = {
   auditInternalAdminAlertDeliveryIssue,
   auditBellPolicyMuted,
   BELL_POLICY_MUTED_ACTION,
+  auditBellButtonTap,
+  BELL_BUTTON_TAP_ACTION,
   ipFromReq,
   uaFromReq,
 };

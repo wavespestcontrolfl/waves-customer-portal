@@ -2014,6 +2014,10 @@ describe('NotificationBell voicemail Listen', () => {
       const [audioUrl, audioOptions] = global.fetch.mock.calls.find(([url]) => String(url).includes('/call-recordings/audio/'));
       expect(audioUrl).toBe(`/api/admin/call-recordings/audio/${CALL_ID}`);
       expect(audioOptions.headers.Authorization).toBe(`Bearer ${token}`);
+      const tapCall = global.fetch.mock.calls.find(([url]) => String(url).includes('/admin/notifications/vm1/button-tap'));
+      expect(tapCall).toBeTruthy();
+      expect(JSON.parse(tapCall[1].body)).toEqual({ actionId: 'voicemail_listen' });
+      expect(tapCall[1].keepalive).toBe(true);
       expect(play).toHaveBeenCalled();
       // The tap stayed on the player: the row was not opened or marked read, and the bell is still open.
       expect(global.fetch.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(false);
@@ -2034,6 +2038,92 @@ describe('NotificationBell voicemail Listen', () => {
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     await screen.findByText('Voicemail — Fixture Caller');
     expect(screen.queryByRole('button', { name: 'Listen' })).toBeNull();
+  });
+});
+
+describe('NotificationBell admin SMS Reply button and tap logging (fast path)', () => {
+  const SMS_ROW_ID = '00000000-0000-4000-8000-0000000000b1';
+  const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
+  const smsRow = (over = {}) => ({
+    id: SMS_ROW_ID,
+    category: 'inbound_sms',
+    title: 'SMS from Dana Example',
+    body: 'Can we move to Friday morning?',
+    link: '/admin/communications?thread=cust-1&message=SM11111111111111111111111111111111',
+    created_at: new Date().toISOString(),
+    read_at: null,
+    version: 'a'.repeat(32),
+    actions: [
+      { id: 'call', label: 'Call', prompt: 'Waves rings your phone first, then you press 1 to connect.' },
+      { id: 'handled', label: 'Handled' },
+    ],
+    ...over,
+  });
+
+  it('computes focused Reply links for persisted admin inbound_sms thread/message rows only', () => {
+    const { replyLinkFor } = _test;
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    expect(replyLinkFor(smsRow(), 'admin')).toBe(
+      '/admin/communications?thread=cust-1&message=SM11111111111111111111111111111111&focus=reply',
+    );
+    expect(replyLinkFor(smsRow({ link: '/admin/communications?message=SM999' }), 'admin')).toBe(
+      '/admin/communications?message=SM999&focus=reply',
+    );
+    expect(replyLinkFor(smsRow({ link: '/admin/communications' }), 'admin')).toBeNull();
+    expect(replyLinkFor(smsRow({ category: 'missed_call' }), 'admin')).toBeNull();
+    expect(replyLinkFor(smsRow({ id: 'live:sms' }), 'admin')).toBeNull();
+    expect(replyLinkFor(smsRow(), 'customer')).toBeNull();
+    localStorage.setItem('waves_admin_token', staffToken('technician'));
+    expect(replyLinkFor(smsRow(), 'admin')).toBeNull();
+  });
+
+  it.each([['desktop', 1280], ['phone', 390]])('renders primary Reply beside secondary Call/Handled and logs reply_open on tap (%s)', async (_label, width) => {
+    const previousWidth = window.innerWidth;
+    const originalLocation = window.location;
+    const hrefSetter = vi.fn();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        origin: originalLocation.origin,
+        pathname: originalLocation.pathname,
+        search: originalLocation.search,
+        hash: originalLocation.hash,
+        get href() { return originalLocation.href; },
+        set href(v) { hrefSetter(v); },
+      },
+    });
+    localStorage.setItem('waves_admin_token', staffToken('admin'));
+    global.fetch = vi.fn(async (url, options = {}) => {
+      if (String(url).includes('/button-tap')) return jsonResponse({ success: true });
+      if (options.method === 'PUT') return jsonResponse({ success: true });
+      if (String(url).includes('/unread-count')) return jsonResponse({ count: 1 });
+      return jsonResponse({ notifications: [smsRow()] });
+    });
+    try {
+      render(<NotificationBell type="admin" />);
+      fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+      const replyBtn = await screen.findByRole('button', { name: 'Reply \u2192' });
+      const callBtn = screen.getByRole('button', { name: 'Call' });
+      const handledBtn = screen.getByRole('button', { name: 'Handled' });
+      expect(replyBtn).toHaveStyle({ background: '#18181B', color: '#FFFFFF' });
+      expect(callBtn).toHaveStyle({ background: '#FFFFFF', color: '#18181B' });
+      expect(handledBtn).toHaveStyle({ background: '#FFFFFF', color: '#18181B' });
+      expect(replyBtn.style.minHeight).toBe(width === 390 ? '44px' : '');
+
+      await act(async () => { fireEvent.click(replyBtn); });
+      const tapCall = global.fetch.mock.calls.find(([url]) => String(url).includes(`/admin/notifications/${SMS_ROW_ID}/button-tap`));
+      expect(tapCall).toBeTruthy();
+      expect(JSON.parse(tapCall[1].body)).toEqual({ actionId: 'reply_open' });
+      expect(tapCall[1].keepalive).toBe(true);
+      expect(global.fetch.mock.calls.some(([url, o]) => String(url).includes(`/admin/notifications/${SMS_ROW_ID}/read`) && o?.method === 'PUT')).toBe(true);
+      expect(hrefSetter).toHaveBeenCalledWith(
+        '/admin/communications?thread=cust-1&message=SM11111111111111111111111111111111&focus=reply',
+      );
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
+      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+    }
   });
 });
 
