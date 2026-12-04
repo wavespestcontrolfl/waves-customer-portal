@@ -257,9 +257,10 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
   });
 
   test('blocks muted tests in Vitest .spec.jsx and .test.tsx client files', () => {
+    const clientRoot = 'client/src';
     resetBranch(work, 'vitest-spec-muted');
     writeAndCommit(work, {
-      'client/src/pages/Demo.spec.jsx': "import { test as t } from 'vitest'; t.only('focused', () => {});\n",
+      [`${clientRoot}/pages/Demo.spec.jsx`]: "import { test as t } from 'vitest'; t['only']('focused', () => {});\n",
     }, 'add muted spec.jsx');
     const specBlocked = pushResult(work, {}, 'HEAD:refs/heads/vitest-spec-muted');
     expect(specBlocked.ok).toBe(false);
@@ -267,7 +268,7 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
 
     resetBranch(work, 'vitest-tsx-muted');
     writeAndCommit(work, {
-      'client/src/pages/Demo.test.tsx': "test.skip('skipped tsx', () => {});\n",
+      [`${clientRoot}/pages/Demo.test.tsx`]: "test['skip']('skipped tsx', () => {});\n",
     }, 'add muted test.tsx');
     const tsxBlocked = pushResult(work, {}, 'HEAD:refs/heads/vitest-tsx-muted');
     expect(tsxBlocked.ok).toBe(false);

@@ -106,7 +106,7 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
         test.each([1, 2])('row %i', (n) => expect(n).toBeGreaterThan(0));
       `;
       expect(checkMutedTestsInSource(SAMPLE_SERVER_TEST, safe)).toEqual([]);
-      expect(checkMutedTestsInSource(path.join(REPO_ROOT, 'client/src/demo.spec.mts'), "import { test } from 'vitest'; const n: number = 1; test('ts', () => expect(n).toBe(1));")).toEqual([]);
+      expect(checkMutedTestsInSource(path.join(REPO_ROOT, `${'client/src'}/demo.spec.mts`), "import { test } from 'vitest'; const n: number = 1; test('ts', () => expect(n).toBe(1));")).toEqual([]);
     });
   });
 
