@@ -113,12 +113,20 @@ describe('specialty cleanout service-details guides (PR 2B)', () => {
     });
     expect(waspTreatmentOnly.included.join('\n')).toContain('optional add-on');
 
-    db.__rows.products = [{ id: 'p-ms', name: 'Sector Misting Concentrate', epa_reg_number: '1021-2562', active_ingredient: 'Permethrin' }];
+    db.__rows.products = [
+      { id: 'p-ms', name: 'Sector Misting Concentrate', epa_reg_number: '1021-2562', active_ingredient: 'Permethrin' },
+      { id: 'p-rp', name: 'Riposte Misting Concentrate', epa_reg_number: '1021-1871', active_ingredient: 'Pyrethrins' },
+    ];
     const botanicalMisting = await buildServiceDetailsContent('mosquito_misting', {
       estimate_data: { misting: { refill: { solution: 'natural' } }, result: { oneTime: { items: [{ service: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan', price: 199 }] } } },
     });
     expect(botanicalMisting.products).toEqual([]);
     expect(botanicalMisting.showProducts).toBe(false);
+
+    const premiumMisting = await buildServiceDetailsContent('mosquito_misting', {
+      estimate_data: { misting: { refill: { solution: 'premium' } }, result: { oneTime: { items: [{ service: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan', price: 249 }] } } },
+    });
+    expect(premiumMisting.products.map((p) => p.id)).toEqual(['p-rp']);
 
     const subcontractHeat = await buildServiceDetailsContent('bed_bug', {
       estimate_data: { result: { oneTime: { items: [{ service: 'bed_bug', label: 'Whole-Home Thermal Treatment', equipment: 'SUBCONTRACT', price: 2900 }] } } },

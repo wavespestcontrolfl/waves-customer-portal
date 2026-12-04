@@ -261,13 +261,20 @@ function applyWasp(content, rows) {
   };
 }
 
+const MISTING_PRODUCT_MATCHERS = {
+  natural: /\b(botanical|essential|rosemary|cedar|peppermint)\b/i,
+  premium: /\b(pyrethrins?|riposte|r[- ]?pro)\b/i,
+  standard: /\b(permethrin|sector)\b/i,
+};
+
 function resolveMistingSolution(rows, estData) {
   const mist = (estData && estData.misting && estData.misting.refill && estData.misting.refill.solution)
     || (estData && estData.pricingKnobs && estData.pricingKnobs.refillSolution) || '';
   const rowSol = rows.map((r) => `${rowText(r)} ${r.detail || ''} ${r.solution || ''} ${r.refillProduct || ''} ${r.formula || ''} ${(r.pricingKnobs && r.pricingKnobs.refillSolution) || ''}`).join(' ');
   const raw = `${mist} ${rowSol}`.toLowerCase();
-  if (/\b(natural|botanical|pyrethrin|essential|cedar|rosemary)\b/i.test(raw)) return 'natural';
-  if (/\b(standard|premium|permethrin|sector|riposte)\b/i.test(raw)) return 'synthetic';
+  if (/\b(natural|botanical|essential|cedar|rosemary)\b/i.test(raw)) return 'natural';
+  if (/\b(premium|pyrethrins?|riposte)\b/i.test(raw)) return 'premium';
+  if (/\b(standard|permethrin|sector)\b/i.test(raw)) return 'standard';
   return 'unknown';
 }
 
@@ -276,10 +283,8 @@ function applyMisting(content, rows, estimate) {
   const text = rows.map(rowText).join(' ');
   const install = /\binstall\b/i.test(text);
   const service = /\bservice\b|\brefill\b|\brecharge\b|\bprogram\b/i.test(text);
-  const sol = resolveMistingSolution(rows, estData);
-  const products = sol === 'natural'
-    ? (content.products || []).filter((p) => !/permethrin|sector/i.test(`${p.name || ''} ${p.active_ingredient || ''}`))
-    : (sol === 'synthetic' ? (content.products || []).filter((p) => !/botanical|rosemary|cedar/i.test(`${p.name || ''} ${p.active_ingredient || ''}`)) : []);
+  const matcher = MISTING_PRODUCT_MATCHERS[resolveMistingSolution(rows, estData)];
+  const products = matcher ? (content.products || []).filter((p) => matcher.test(`${p.name || ''} ${p.common_name || ''} ${p.active_ingredient || ''}`)) : [];
   const micro = install && !service ? 'Custom misting installation · GFCI + hose spigot needed · Dawn/dusk pollinator-aware timing' : (service && !install ? 'Scheduled misting refill & check · Follows your quoted maintenance plan · Nozzle/filter calibration' : content.ctaMicro);
   return { ...content, ctaMicro: micro, products, showProducts: products.length > 0 && content.showProducts !== false };
 }
