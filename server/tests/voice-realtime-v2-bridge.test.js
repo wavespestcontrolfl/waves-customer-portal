@@ -132,6 +132,8 @@ describe('realtime-v2-bridge & routing wiring', () => {
     });
     expect(usd).toBe(0.0824); // (500*32 + 500*4 + 1000*0.4 + 1000*64) / 1e6 = 0.0824
     expect(realtimeResponseCostUsd({ input_tokens: 0, output_tokens: 500, output_token_details: { audio_tokens: 0, text_tokens: 500 } })).toBe(0.012);
+    expect(realtimeResponseCostUsd({ input_tokens: 1000, output_tokens: 500 }, 'gpt-realtime-mini')).toBe(0.02); // (1000*10 + 500*20)/1e6
+    expect(realtimeResponseCostUsd({ input_tokens: 100, output_tokens: 50 }, 'unknown-model')).toBeNull();
     expect(realtimeResponseCostUsd(null)).toBeNull();
   });
 
@@ -189,7 +191,9 @@ describe('realtime-v2-bridge & routing wiring', () => {
     // Completed response executes uncommitted book_visit + log_callback cleanly, holds open, deduplicates response.id & call_id.
     oaiWs.emit('message', JSON.stringify({ type: 'response.output_audio_transcript.done', transcript: 'Let me save a callback for Alice.' }));
     mockExecuteTool.mockImplementationOnce(async () => 'Read back the full street address and ZIP first.');
-    mockExecuteTool.mockImplementationOnce(async (_name, _args, ctx) => { ctx.markCaptured({ id: 'lead-1' }, { holdOpen: true }); return 'Callback saved.'; });
+    mockExecuteTool.mockImplementationOnce(async (_name, _args, ctx) => {
+      ctx.markCaptured({ id: 'lead-1' }, { holdOpen: true }); ctx.noteCallSummary('Needs ant treatment Friday'); return 'Callback saved.';
+    });
     const donePayload = {
       type: 'response.done',
       response: {
@@ -228,6 +232,7 @@ describe('realtime-v2-bridge & routing wiring', () => {
     });
     expect(ledgerUpdates[0]).toMatchObject({ cost_usd: expectedUsd });
     expect(callUpdates[0].call_outcome.params).toContain('ai_handled');
+    expect(callUpdates[0].call_summary).toContain('Needs ant treatment Friday');
     const serializedMeta = JSON.stringify(callUpdates[0]);
     expect(serializedMeta).not.toContain('Alice');
     expect(serializedMeta).not.toContain('9415550101');
@@ -264,6 +269,26 @@ describe('realtime-v2-bridge & routing wiring', () => {
     expect(unSum).toMatchObject({ close_reason: 'unpriceable_usage', failed: true, usage_confirmed: false });
     expect(unSum.cost_usd).toBeUndefined();
     expect(ledUn).toHaveLength(0);
+
+    // 1b-2. Unpriced model refuses session open before connecting; incomplete response gets one bounded retry before fallback.
+    const tBadM = makeWs(), { db: dbBadM } = makeMockDb();
+    const bBadM = new RealtimeV2Bridge(tBadM, { callSid: 'CA-bm', model: 'unpriced-x' }, { db: () => dbBadM }).start();
+    tBadM.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-bm', streamSid: 'ST-bm' } }));
+    await flushMicrotasks();
+    expect(await bBadM._finalizing).toMatchObject({ close_reason: 'unpriced_model', failed: true });
+
+    const tInc = makeWs(), oInc = makeWs(), { db: dbInc } = makeMockDb();
+    const bInc = new RealtimeV2Bridge(tInc, { callSid: 'CA-inc' }, { db: () => dbInc, openaiSocketFactory: () => oInc }).start();
+    tInc.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-inc', streamSid: 'ST-inc' } }));
+    await flushMicrotasks();
+    oInc.emit('open'); oInc.emit('message', JSON.stringify({ type: 'session.updated' }));
+    const beforeInc = oInc.sent.length;
+    oInc.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'r-i1', status: 'incomplete', output: [], usage: { input_tokens: 100, output_tokens: 1200 } } }));
+    await flushMicrotasks();
+    expect(oInc.sent.length).toBe(beforeInc + 1); // 1 bounded retry
+    oInc.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'r-i2', status: 'incomplete', output: [], usage: { input_tokens: 100, output_tokens: 1200 } } }));
+    await flushMicrotasks();
+    expect(await bInc._finalizing).toMatchObject({ close_reason: 'response_incomplete', failed: true });
 
     // 1c. Speech suspends silence timer and coordinates queued slow-tool response continuation.
     let resolveSlowTool;

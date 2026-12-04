@@ -8,36 +8,40 @@ const { activeRealtimeV2Tools, executeRealtimeV2Tool, preloadCallerContext } = r
 const WS_OPEN = 1, MAX_CALL_MS = 480000, SILENCE_TIMEOUT_MS = 45000, STARTUP_DEADLINE_MS = 10000, DISCONNECT_FALLBACK_MS = 3000;
 const TRANSFER_DRAIN_MS = 1200, SUMMARY_WRITE_WAIT_MS = 2500, TOOL_CLOSE_WAIT_MS = 3000, CLOSE_WAIT_MS = 5000, PENDING_MARKS_MAX = 200;
 const MIN_RESPONSE_OUT_TOKENS = 64, MAX_RESPONSE_OUT_TOKENS = 1200, OPENAI_REALTIME_BASE_URL = 'wss://api.openai.com/v1/realtime';
-const REALTIME_TOKEN_RATES_PER_M = Object.freeze({ textIn: 4.0, textInCached: 0.4, textOut: 24.0, audioIn: 32.0, audioInCached: 0.4, audioOut: 64.0, imageIn: 5.0, imageInCached: 0.5 });
+const FLAGSHIP_RATES = Object.freeze({ textIn: 4.0, textInCached: 0.4, textOut: 24.0, audioIn: 32.0, audioInCached: 0.4, audioOut: 64.0, imageIn: 5.0, imageInCached: 0.5 });
+const MINI_RATES = Object.freeze({ textIn: 0.6, textInCached: 0.06, textOut: 2.4, audioIn: 10.0, audioInCached: 0.3, audioOut: 20.0, imageIn: 0.8, imageInCached: 0.08 });
+const REALTIME_TOKEN_RATES_PER_M = FLAGSHIP_RATES;
+const MODEL_RATES = { 'gpt-realtime-2.1': FLAGSHIP_RATES, 'gpt-realtime-1.5': FLAGSHIP_RATES, 'gpt-realtime': FLAGSHIP_RATES, 'gpt-realtime-2.1-mini': MINI_RATES, 'gpt-realtime-mini': MINI_RATES };
+const ratesForRealtimeModel = (m) => MODEL_RATES[String(m || '').trim()] || null;
 
 const errCode = (err) => String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32);
 const nnNum = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
-function computeInputTokenUsd(usage) {
+function computeInputTokenUsd(usage, rates = REALTIME_TOKEN_RATES_PER_M) {
   const inTok = nnNum(usage.input_tokens);
   if (inTok === null) return null;
   const det = usage.input_token_details;
   if (!det || typeof det !== 'object') {
     const c = Math.min(inTok, nnNum(usage.cached_tokens) || 0);
-    return ((inTok - c) * REALTIME_TOKEN_RATES_PER_M.audioIn + c * REALTIME_TOKEN_RATES_PER_M.audioInCached) / 1e6;
+    return ((inTok - c) * rates.audioIn + c * rates.audioInCached) / 1e6;
   }
   const cd = det.cached_tokens_details || {};
   const aIn = nnNum(det.audio_tokens) || 0, tIn = nnNum(det.text_tokens) || 0, iIn = nnNum(det.image_tokens) || 0;
   const ca = Math.min(aIn, nnNum(cd.audio_tokens) || 0), ct = Math.min(tIn, nnNum(cd.text_tokens) || 0), ci = Math.min(iIn, nnNum(cd.image_tokens) || 0);
   const uncachedRem = Math.max(0, inTok - aIn - tIn - iIn);
-  return ((aIn - ca + uncachedRem) * REALTIME_TOKEN_RATES_PER_M.audioIn + (tIn - ct) * REALTIME_TOKEN_RATES_PER_M.textIn
-    + (iIn - ci) * REALTIME_TOKEN_RATES_PER_M.imageIn + (ca + ct) * REALTIME_TOKEN_RATES_PER_M.audioInCached + ci * REALTIME_TOKEN_RATES_PER_M.imageInCached) / 1e6;
+  return ((aIn - ca + uncachedRem) * rates.audioIn + (tIn - ct) * rates.textIn + (iIn - ci) * rates.imageIn
+    + ca * rates.audioInCached + ct * rates.textInCached + ci * rates.imageInCached) / 1e6;
 }
 
-function realtimeResponseCostUsd(usage) {
-  if (!usage || typeof usage !== 'object') return null;
-  const inUsd = computeInputTokenUsd(usage);
-  const outTok = nnNum(usage.output_tokens);
+function realtimeResponseCostUsd(usage, model = OPENAI_VOICE_REALTIME) {
+  const rates = ratesForRealtimeModel(model);
+  if (!rates || !usage || typeof usage !== 'object') return null;
+  const inUsd = computeInputTokenUsd(usage, rates), outTok = nnNum(usage.output_tokens);
   if (inUsd === null || outTok === null) return null;
   const od = usage.output_token_details;
   const outUsd = od && typeof od === 'object'
-    ? ((nnNum(od.text_tokens) || 0) * REALTIME_TOKEN_RATES_PER_M.textOut + (Math.max(0, outTok - (nnNum(od.text_tokens) || 0))) * REALTIME_TOKEN_RATES_PER_M.audioOut) / 1e6
-    : (outTok * REALTIME_TOKEN_RATES_PER_M.audioOut) / 1e6;
+    ? ((nnNum(od.text_tokens) || 0) * rates.textOut + Math.max(0, outTok - (nnNum(od.text_tokens) || 0)) * rates.audioOut) / 1e6
+    : (outTok * rates.audioOut) / 1e6;
   return Math.max(0, Math.ceil(((inUsd + outUsd) * 10000) - 1e-9)) / 10000;
 }
 
@@ -108,14 +112,14 @@ class OpenAIRealtimeAdapter extends VoiceSessionAdapter {
 
 class RealtimeV2Bridge {
   constructor(twilioWs, params = {}, deps = {}) {
-    this.twilio = twilioWs; this.callSid = params.callSid; this.voice = params.voice || 'marin'; this.language = params.language || 'en';
+    this.twilio = twilioWs; this.callSid = params.callSid; this.model = params.model || OPENAI_VOICE_REALTIME; this.rates = ratesForRealtimeModel(this.model); this.voice = params.voice || 'marin'; this.language = params.language || 'en';
     this.isProduction = params.mode === 'production'; this.sessionKey = params.sessionKey || null; this.sessionGeneration = params.sessionGeneration || null;
     this.reserveUsd = Number(params.reservedUsd) || PER_CALL_RESERVE_USD; this.spendGuardUsd = Math.max(0.05, this.reserveUsd - 0.08);
     this.deps = { now: () => Date.now(), apiKey: () => process.env.OPENAI_API_KEY || '', admit: admitReservation, db: () => require('../../models/db'), closeWaitMs: CLOSE_WAIT_MS, summaryWriteWaitMs: SUMMARY_WRITE_WAIT_MS, startupDeadlineMs: STARTUP_DEADLINE_MS, toolCloseWaitMs: TOOL_CLOSE_WAIT_MS, ...deps };
     this.adapter = null; this.streamSid = null; this.startSeen = false; this.admitted = false; this.admissionDone = false; this.ready = false; this.startSent = false; this.failed = false;
     this.hasInFlightResponse = false; this.activeResponseId = null; this.usageConfirmed = false; this.allResponsesPriced = true; this.spentTenThousandths = 0;
     this.speechActive = false; this.pendingResponseContinue = false; this.lastInputTokens = 0; this.unbilledAudioBytes = 0; this.inFlightAudioBytes = 0;
-    this.ignoreInterruptedAudio = false; this.transferAnnouncementPending = false; this.capturedLeadId = null;
+    this.ignoreInterruptedAudio = false; this.transferAnnouncementPending = false; this.incompleteRetries = 0; this.capturedLeadId = null; this.modelSummary = null; this.toPhone = null;
     this.billedResponseIds = new Set(); this.dispatchedCallIds = new Set(); this.interruptedItemIds = new Set(); this.pendingTools = new Set(); this.pendingMarks = new Map();
     this.markSeq = 0; this.activeItemId = null; this.activeContentIndex = 0; this.itemAudioSentMs = 0; this.itemAudioPlayedMs = 0;
     this.startedAt = this.deps.now(); this.turnIndex = 0; this.outboundGainDb = null; this.callerCtx = null; this.fromPhone = null;
@@ -151,60 +155,52 @@ class RealtimeV2Bridge {
   }
 
   onTwilioMessage(raw) {
-    let msg;
-    try { msg = JSON.parse(String(raw)); } catch { return; }
+    let msg; try { msg = JSON.parse(String(raw)); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
     if (msg.event === 'start') { void this.onTwilioStart(msg.start || {}); } else if (msg.event === 'media' && msg.media) { this.onTwilioMedia(msg.media); } else if (msg.event === 'mark') { this.onTwilioMark(msg.mark); } else if (msg.event === 'stop') { void this.finalize('twilio_stop'); }
   }
-
   async onTwilioStart(start) {
     if (this.startSeen || this._closing || this._finalizing) return;
-    this.startSeen = true;
-    const streamSid = typeof start.streamSid === 'string' ? start.streamSid.trim() : '';
+    this.startSeen = true; const streamSid = typeof start.streamSid === 'string' ? start.streamSid.trim() : '';
     if (start.callSid !== this.callSid || !streamSid) { this.failed = true; void this.finalize('invalid_start'); return; }
-    this.streamSid = streamSid;
-    const ok = await this.admissionPromise;
+    this.streamSid = streamSid; const ok = await this.admissionPromise;
     if (!ok || this._closing || this._finalizing) { this.failed = true; void this.finalize('not_admitted'); return; }
     await this.openProviderSession();
   }
-
   onTwilioMedia(media) {
     if (this._closing || this._finalizing || !this.ready || typeof media.payload !== 'string') return;
     if (media.track && media.track !== 'inbound') return;
-    this.unbilledAudioBytes += Math.floor((media.payload.length * 3) / 4);
-    this.adapter?.sendAudio(media.payload);
+    this.unbilledAudioBytes += Math.floor((media.payload.length * 3) / 4); this.adapter?.sendAudio(media.payload);
   }
 
   async loadPreloadedContext() {
-    const row = await this.deps.db()('call_log').where({ twilio_call_sid: this.callSid }).first('from_phone').catch(() => null);
-    this.fromPhone = row?.from_phone || null;
-    return preloadCallerContext(this.fromPhone || '', {
-      callSid: this.callSid, sessionKey: this.sessionKey, sessionGeneration: this.sessionGeneration, practiceLine: !this.isProduction,
-    }).catch(() => ({ officeOpen: null, callerVerified: false, attested: false, customerTier: 'none', customer: null, lines: [] }));
+    const row = await this.deps.db()('call_log').where({ twilio_call_sid: this.callSid }).first('from_phone', 'to_phone').catch(() => null);
+    this.fromPhone = row?.from_phone || null; this.toPhone = row?.to_phone || null;
+    return preloadCallerContext(this.fromPhone || '', { callSid: this.callSid, sessionKey: this.sessionKey, sessionGeneration: this.sessionGeneration, practiceLine: !this.isProduction })
+      .catch(() => ({ officeOpen: null, callerVerified: false, attested: false, customerTier: 'none', customer: null, lines: [] }));
   }
 
   async openProviderSession() {
     const apiKey = this.deps.apiKey();
-    if (!apiKey) { this.failed = true; void this.finalize('no_api_key'); return; }
+    if (!apiKey || !this.rates) { this.failed = true; void this.finalize(apiKey ? 'unpriced_model' : 'no_api_key'); return; }
     this.callerCtx = await this.loadPreloadedContext();
     if (this._closing || this._finalizing) return;
     const allowlistEnabled = this.isProduction && Boolean(require('../../config/feature-gates').voiceAiAllowlistBookingLive());
     const instructions = buildRealtimeV2Instructions({ officeOpen: this.callerCtx.officeOpen, callerContextLines: this.callerCtx.lines, allowlistEnabled });
     const tools = activeRealtimeV2Tools({ officeOpen: this.callerCtx.officeOpen, practiceLine: !this.isProduction });
     const factory = this.deps.adapterFactory || ((opts) => new OpenAIRealtimeAdapter(opts));
-    this.adapter = factory({ apiKey, model: OPENAI_VOICE_REALTIME, voice: this.voice, socketFactory: this.deps.openaiSocketFactory, onEvent: (ev) => this.onProviderEvent(ev) });
+    this.adapter = factory({ apiKey, model: this.model, voice: this.voice, socketFactory: this.deps.openaiSocketFactory, onEvent: (ev) => this.onProviderEvent(ev) });
     const budget = this.nextResponseTokenBudget() || MAX_RESPONSE_OUT_TOKENS;
     try { this.adapter.connect({ instructions, tools, maxOutputTokens: budget }); }
     catch { this.failed = true; void this.finalize('adapter_connect_failed'); }
   }
 
   nextResponseTokenBudget() {
-    const remainingUsd = this.reserveUsd - this.spentUsd();
-    if (remainingUsd <= 0 || this.spentUsd() >= this.spendGuardUsd) return null;
-    const newAudioTok = Math.ceil((this.unbilledAudioBytes + this.inFlightAudioBytes) / 80);
-    const estInputUsd = ((this.lastInputTokens * REALTIME_TOKEN_RATES_PER_M.audioIn)
-      + ((this.lastInputTokens === 0 ? 2500 * REALTIME_TOKEN_RATES_PER_M.textIn : 0) + (newAudioTok + 800) * REALTIME_TOKEN_RATES_PER_M.audioIn)) / 1e6;
-    const maxOut = Math.min(MAX_RESPONSE_OUT_TOKENS, Math.floor(((remainingUsd - estInputUsd) * 1e6) / REALTIME_TOKEN_RATES_PER_M.audioOut));
+    const r = this.rates, remainingUsd = this.reserveUsd - this.spentUsd();
+    if (!r || remainingUsd <= 0 || this.spentUsd() >= this.spendGuardUsd) return null;
+    const newAudioTok = Math.ceil((this.unbilledAudioBytes + this.inFlightAudioBytes) / 800);
+    const estInputUsd = ((this.lastInputTokens * r.audioIn) + ((this.lastInputTokens === 0 ? 2500 * r.textIn : 0) + (newAudioTok + 800) * r.audioIn)) / 1e6;
+    const maxOut = Math.min(MAX_RESPONSE_OUT_TOKENS, Math.floor(((remainingUsd - estInputUsd) * 1e6) / r.audioOut));
     return maxOut >= MIN_RESPONSE_OUT_TOKENS ? maxOut : null;
   }
 
@@ -213,8 +209,9 @@ class RealtimeV2Bridge {
     void this.finalize(reason);
   }
 
+  isActive() { return !this._closing && !this._finalizing && !this.pendingHandoff; }
   tryStartNextResponse() {
-    if (this._closing || this._finalizing || this.pendingHandoff || this.hasInFlightResponse || this.speechActive || this.pendingTools.size > 0) return;
+    if (!this.isActive() || this.hasInFlightResponse || this.speechActive || this.pendingTools.size > 0) return;
     const budget = this.nextResponseTokenBudget();
     if (!budget) { this.triggerBudgetCutoff('budget_cap'); return; }
     this.pendingResponseContinue = false; this.inFlightAudioBytes = this.unbilledAudioBytes; this.unbilledAudioBytes = 0;
@@ -234,7 +231,7 @@ class RealtimeV2Bridge {
   accountResponseUsage(resp) {
     if (!resp || (resp.id && this.billedResponseIds.has(resp.id))) return true;
     if (resp.id) this.billedResponseIds.add(resp.id);
-    const cost = realtimeResponseCostUsd(resp.usage);
+    const cost = realtimeResponseCostUsd(resp.usage, this.model);
     if (cost === null) { this.allResponsesPriced = false; this.triggerBudgetCutoff('unpriceable_usage'); return false; }
     this.usageConfirmed = true; this.inFlightAudioBytes = 0;
     this.lastInputTokens = nnNum(resp.usage?.input_tokens) || this.lastInputTokens;
@@ -247,13 +244,13 @@ class RealtimeV2Bridge {
     if (!calls.length) return;
     this.resetSilenceTimer();
     for (const item of calls) {
-      if (this._closing || this._finalizing || this.pendingHandoff) break;
+      if (!this.isActive()) break;
       this.dispatchedCallIds.add(item.call_id);
       const p = this.executeSingleToolCall(item);
       this.pendingTools.add(p);
       await p.finally(() => this.pendingTools.delete(p));
     }
-    if (!this._closing && !this._finalizing && !this.pendingHandoff) this.pendingResponseContinue = true;
+    if (this.isActive()) this.pendingResponseContinue = true;
   }
 
   async onResponseDone(resp) {
@@ -261,9 +258,14 @@ class RealtimeV2Bridge {
     if (rid && this.billedResponseIds.has(rid)) return;
     if (!this.activeResponseId || !rid || rid === this.activeResponseId) { this.hasInFlightResponse = false; this.activeResponseId = null; }
     if (!this.accountResponseUsage(resp)) return;
-    if (resp && resp.status === 'failed') { this.failed = true; void this.finalize('response_failed'); return; }
-    if (this.pendingHandoff && this.transferAnnouncementPending && this.pendingMarks.size === 0) { clearTimeout(this.transferTimer); void this.finalize('transfer'); return; }
-    if (resp && resp.status === 'completed' && !this._closing && !this._finalizing && !this.pendingHandoff) await this.runResponseTools(resp.output);
+    const st = resp ? resp.status : '';
+    if (st === 'failed') { this.failed = true; void this.finalize('response_failed'); return; }
+    if (st === 'incomplete') {
+      if (this.incompleteRetries >= 1 || !this.nextResponseTokenBudget()) { this.triggerBudgetCutoff('response_incomplete'); return; }
+      this.incompleteRetries += 1; this.pendingResponseContinue = true;
+    }
+    if (this.pendingHandoff && this.transferAnnouncementPending && !this.pendingMarks.size) { clearTimeout(this.transferTimer); void this.finalize('transfer'); return; }
+    if (st === 'completed') { this.incompleteRetries = 0; if (this.isActive()) await this.runResponseTools(resp.output); }
     if (!this.nextResponseTokenBudget()) { this.triggerBudgetCutoff('budget_cap'); return; }
     if (this.pendingResponseContinue) this.tryStartNextResponse();
   }
@@ -314,7 +316,7 @@ class RealtimeV2Bridge {
 
   scheduleDisconnectFallback(reason) {
     if (this.pendingHandoff || this._closing || this._finalizing || this.disconnectTimer) return;
-    this.failed = true;
+    if (this.classifyCloseState() === 'no_action') this.failed = true;
     const delayMs = Number.isFinite(this.deps.disconnectFallbackMs) ? Math.min(DISCONNECT_FALLBACK_MS, this.deps.disconnectFallbackMs) : 0;
     this.disconnectTimer = setTimeout(() => { void this.finalize(reason || 'openai_disconnected'); }, delayMs);
     this.disconnectTimer.unref?.();
@@ -338,7 +340,7 @@ class RealtimeV2Bridge {
     const { RELAY_TERMINAL_OUTCOMES } = require('./relay-protocol'), relayTransfer = require('./relay-transfer');
     const owner = this.isProduction && this.sessionKey ? { owner: this.sessionKey } : {};
     return {
-      db, callSid: this.callSid, from: this.fromPhone || this.callerCtx?.customer?.phone || null, sessionKey: this.sessionKey, sessionGeneration: this.sessionGeneration,
+      db, callSid: this.callSid, from: this.fromPhone || this.callerCtx?.customer?.phone || null, to: this.toPhone || null, language: this.language, sessionKey: this.sessionKey, sessionGeneration: this.sessionGeneration,
       callerVerified: Boolean(this.callerCtx?.callerVerified), attested: Boolean(this.callerCtx?.attested), callerAttested: Boolean(this.callerCtx?.attested),
       customerTier: this.callerCtx?.customerTier || 'none', customer: this.callerCtx?.customer || null, customerId: this.callerCtx?.customer?.id || null,
       sandbox: !this.isProduction, practiceLine: !this.isProduction,
@@ -356,12 +358,8 @@ class RealtimeV2Bridge {
       markRescheduled: (_id, info = {}) => {
         if (info.confirmed === true) { this.rescheduledState = true; this.writeOutcomes.confirmedRescheduleAtTurn = this.turnIndex; state.confirmed = true; state.status = 'ok'; }
       },
-      markCaptured: () => { this.capturedState = true; }, transferRequested: () => this.transferDone, markTransferRequested: () => { this.transferDone = true; },
-      handoffFacts: () => ({
-        verificationTier: this.callerCtx?.callerVerified ? (this.callerCtx?.customerTier === 'full' ? 'full' : 'redacted') : 'unverified',
-        callerAttested: Boolean(this.callerCtx?.attested), from: this.fromPhone || this.callerCtx?.customer?.phone || null,
-        language: this.language, customerId: this.callerCtx?.customer?.id || null, turnCount: this.turnIndex, tools: this.toolResults,
-      }),
+      markCaptured: () => { this.capturedState = true; }, noteCallSummary: (s) => { const v = String(s == null ? '' : s).trim(); if (v) this.modelSummary = v; }, transferRequested: () => this.transferDone, markTransferRequested: () => { this.transferDone = true; },
+      handoffFacts: () => ({ verificationTier: this.callerCtx?.callerVerified ? (this.callerCtx?.customerTier === 'full' ? 'full' : 'redacted') : 'unverified', callerAttested: Boolean(this.callerCtx?.attested), from: this.fromPhone || this.callerCtx?.customer?.phone || null, language: this.language, customerId: this.callerCtx?.customer?.id || null, turnCount: this.turnIndex, tools: this.toolResults }),
       writeHandoff: (packet) => relayTransfer.writeHandoffPacket(db, { callSid: this.callSid, packet, fence, terminal: RELAY_TERMINAL_OUTCOMES }),
       writeMinimalHandoff: (packet) => relayTransfer.writeHandoffPacket(db, { callSid: this.callSid, packet, fence, terminal: RELAY_TERMINAL_OUTCOMES }),
       revertHandoff: (attempt) => relayTransfer.revertHandoffPacket(db, { callSid: this.callSid, attempt, fence }),
@@ -399,7 +397,7 @@ class RealtimeV2Bridge {
     const costUsd = !this.startSent ? 0 : this.spentUsd();
     const audit = auditRealtimeTranscript({ spokenAgentTurns: this.spokenAgentTurns, toolResults: this.toolResults, writeOutcomes: this.writeOutcomes, now: new Date(this.deps.now()) });
     return { summary: {
-      engine: 'realtime_v2', model: OPENAI_VOICE_REALTIME, voice: this.voice, close_state: this.classifyCloseState(), close_reason: reason,
+      engine: 'realtime_v2', model: this.model, voice: this.voice, close_state: this.classifyCloseState(), close_reason: reason,
       turns: this.turnIndex, usage_seconds: Math.max(0, Math.round((this.deps.now() - this.startedAt) / 1000)),
       usage_confirmed: settled && this.usageConfirmed, ...(settled ? { cost_usd: costUsd } : {}),
       audit_violation_count: audit.violations.length, failed: this.failed, ...(this.isProduction ? { mode: 'production' } : {}),
@@ -408,20 +406,20 @@ class RealtimeV2Bridge {
 
   async writeSummary(reason, summary) {
     if (!this.admitted) return;
-    const db = this.deps.db();
-    const { RELAY_TERMINAL_OUTCOMES } = require('./relay-protocol');
+    const db = this.deps.db(), { RELAY_TERMINAL_OUTCOMES } = require('./relay-protocol');
     const metaSql = this.isProduction && this.pendingHandoff
       ? db.raw("jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb) || ?::jsonb, true), '{gpt_live_handoff}', ?::jsonb, true)", [JSON.stringify(summary), JSON.stringify(this.pendingHandoff)])
       : db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb) || ?::jsonb, true)", [JSON.stringify(summary)]);
     const ph = RELAY_TERMINAL_OUTCOMES.map(() => '?').join(', ');
     const markAiHandled = this.isProduction && this.ready && !this.failed && !this.pendingHandoff && this.classifyCloseState() !== 'transferred';
+    const summaryPatch = this.modelSummary ? { call_summary: require('./relay-transcript').buildCallSummary({ modelSummary: this.modelSummary }) } : {};
     const outcomePatch = markAiHandled ? {
       call_outcome: db.raw(`CASE WHEN call_outcome IS NULL OR call_outcome NOT IN (${ph}) THEN ? ELSE call_outcome END`, [...RELAY_TERMINAL_OUTCOMES, 'ai_handled']),
       answered_by: db.raw(`CASE WHEN call_outcome IN (${ph}) THEN answered_by ELSE 'ai_agent' END`, [...RELAY_TERMINAL_OUTCOMES]),
     } : {};
     const q = db('call_log').where({ twilio_call_sid: this.callSid });
     if (this.isProduction && this.sessionKey && typeof q.whereRaw === 'function') require('./relay-segments').closeFenceSql(q, this.sessionGeneration, this.sessionKey);
-    await q.update({ metadata: metaSql, ...outcomePatch, updated_at: new Date() }).catch((err) => logger.warn(`[voice-v2] call_log summary failed: ${errCode(err)}`));
+    await q.update({ metadata: metaSql, ...summaryPatch, ...outcomePatch, updated_at: new Date() }).catch((err) => logger.warn(`[voice-v2] call_log summary failed: ${errCode(err)}`));
   }
 
   async finalize(reason) {
