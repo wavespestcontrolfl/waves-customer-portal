@@ -24,6 +24,7 @@ const ALERT_CATEGORY = 'estimate';
 const ALERT_AREA = 'Estimates';
 const STALE_DRAFT_MIN_HOURS = 24;
 const LOOKBACK_DAYS = 14;
+const STALE_DRAFT_MAX_AGE_DAYS = LOOKBACK_DAYS;
 const MIN_HOT_VIEWS = 2;
 const UNSENT_DRAFT_STATUSES = ['draft', 'scheduled', 'sending', 'send_failed'];
 const UNSENT_DRAFT_SET = new Set(UNSENT_DRAFT_STATUSES);
@@ -87,19 +88,19 @@ function isOpenUnsentDraftRow(row, nowMs) {
     && UNSENT_DRAFT_SET.has(String(row.status || '').toLowerCase());
 }
 
-function isStaleUnsentDraft(row, staleCutoffMs, nowMs) {
+function isStaleUnsentDraft(row, staleCutoffMs, nowMs, maxAgeCutoffMs = nowMs - STALE_DRAFT_MAX_AGE_DAYS * 24 * 3600 * 1000) {
   if (!isOpenUnsentDraftRow(row, nowMs)) return false;
   const status = String(row.status || '').toLowerCase();
   if (status === 'scheduled') {
     const schedMs = asMs(row.scheduled_at);
-    if (Number.isFinite(schedMs)) return schedMs <= nowMs && schedMs <= staleCutoffMs;
+    if (Number.isFinite(schedMs)) return schedMs <= nowMs && schedMs <= staleCutoffMs && schedMs >= maxAgeCutoffMs;
   }
-  if (status === 'sending') {
+  if (status === 'sending' || status === 'send_failed') {
     const attemptMs = asMs(row.updated_at || row.created_at);
-    return Number.isFinite(attemptMs) && attemptMs <= staleCutoffMs;
+    return Number.isFinite(attemptMs) && attemptMs <= staleCutoffMs && attemptMs >= maxAgeCutoffMs;
   }
   const createdMs = asMs(row.created_at);
-  return Number.isFinite(createdMs) && createdMs <= staleCutoffMs;
+  return Number.isFinite(createdMs) && createdMs <= staleCutoffMs && createdMs >= maxAgeCutoffMs;
 }
 
 function canCheckFollowUp(row) {
@@ -120,7 +121,10 @@ async function loadTermiteCandidates(conn, since, staleCutoff, now) {
     .whereIn('e.status', [...UNSENT_DRAFT_STATUSES, 'sent', 'viewed'])
     .where((exp) => exp.whereNull('e.expires_at').orWhere('e.expires_at', '>', now))
     .where((qb) => {
-      qb.where((d) => d.whereIn('e.status', UNSENT_DRAFT_STATUSES).whereNull('e.sent_at').where('e.created_at', '<=', staleCutoff))
+      const draftTsExpr = "CASE WHEN e.status = 'scheduled' AND e.scheduled_at IS NOT NULL THEN e.scheduled_at WHEN e.status IN ('sending', 'send_failed') THEN COALESCE(e.updated_at, e.created_at) ELSE e.created_at END";
+      qb.where((d) => d.whereIn('e.status', UNSENT_DRAFT_STATUSES).whereNull('e.sent_at')
+        .whereRaw(`${draftTsExpr} <= ?`, [staleCutoff])
+        .whereRaw(`${draftTsExpr} >= ?`, [since]))
         .orWhere((h) => h.whereIn('e.status', ['sent', 'viewed'])
           .whereRaw('COALESCE(e.last_viewed_at, e.viewed_at, e.sent_at, e.created_at) >= ?', [since]));
     })

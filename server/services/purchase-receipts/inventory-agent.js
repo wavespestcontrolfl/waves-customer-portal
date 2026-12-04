@@ -1240,6 +1240,7 @@ function loggedBellParts(openRequest, by) {
 // before. An FYI (a logged line with no open request) keeps its row through fyiRow. `notifyAdmin` is the
 // injected old-shape notifier (tests); none means the real one.
 async function ringBell(notifyAdmin, { lineId, emailId, status, action, why, doneWhen, severity = 'needs-you', body, link, trx }) {
+  const isFyi = severity === 'fyi';
   await raiserFor(notifyAdmin)('inventory', {
     area: 'Inventory',
     action,
@@ -1251,11 +1252,11 @@ async function ringBell(notifyAdmin, { lineId, emailId, status, action, why, don
     who: 'person',
   }, {
     bell: true,
-    fyiRow: severity === 'fyi',
+    fyiRow: isFyi,
     dedupeKey: `purchase-receipt:${lineId}`,
     trx,
     detail: body,
-    metadata: { emailId, status },
+    metadata: { emailId, status, ...(isFyi ? { feed: 'activity' } : {}) },
   });
 }
 
@@ -2247,8 +2248,8 @@ module.exports = {
   validateReading, containerAgreement, classifyDecision, extractEpaRegNumber,
   canonicalSizeText, inventoryUnitForNewProduct,
   recordAttemptFailure,
-  // The equipment bell's savepoint-isolated receipt-link read (scope PR 3).
-  equipmentBell,
+  // The equipment bell's savepoint-isolated receipt-link read (scope PR 3) + ringBell routing.
+  equipmentBell, ringBell, loggedBellParts,
   // The fixed canonical-category rules (2026-09-27 category-canonicalization
   // review) — pure, no I/O — exported so a test can assert the wording a
   // title must carry to state each category, independent of the fuller
