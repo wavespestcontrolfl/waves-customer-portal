@@ -603,21 +603,21 @@ async function raiseTerminalStalled({ due, now, conn, episodes }) {
   const stale = (await episodes.openAdminAlertKeys(conn, STALL_KEY_PREFIX)).filter((key) => n === 0 || key !== todayKey);
   await episodes.closeAdminAlertKeys(conn, stale, 'terminal_caught_up', { now, resolution: 'Cleared: no website post has waited 2 days for the terminal' });
   if (!n) return 0;
+  // Owner 2026-12-03 ("cut both"): stalled Mac blog-run is engineering/cron plumbing — route to Claude's queue (Activity-only).
   const composed = require('../admin-alert-compose').composeAdminAlert({
     area: 'Content',
     action: `blog-run left ${n} website post${n === 1 ? '' : 's'} for 2 days`,
     why: 'The terminal has not handled them in 2 days, so the 9:15 AM blog-run job on the Mac may be down.',
-    severity: 'needs-you',
+    severity: 'broken',
     link: '/admin/blog?tab=autopilot',
     subject: { type: 'check', id: 'content-terminal-stalled' },
     doneWhen: 'terminal_caught_up',
-    who: 'person',
+    who: 'claude',
   });
   await episodes.raiseAdminAlertWithReopen('content', composed.headline, composed.why, {
     link: composed.link,
-    metadata: composed.metadata,
-    // `content` is off the bell policy's default list; this item is the owner's.
-    bellDefault: true,
+    metadata: { ...composed.metadata, feed: 'activity', claudeQueue: 'content-terminal-stalled' },
+    bellDefault: false,
     dedupeKey: todayKey,
     dedupeVersion: listVersion(stalled),
     refreshOnDedupe: true,
