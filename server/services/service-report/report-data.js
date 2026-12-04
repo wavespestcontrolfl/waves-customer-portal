@@ -4226,7 +4226,7 @@ async function resolveLiveFallbackBanner({ structured, rulesKnown, products, ser
       products, service, completionTime, lawnAssessment: { waterContext: { scheduleUnconfirmed: true } }, knex, forCompletion: true, lateClose: lawnClosedLate,
     });
   }
-  if (instruction && frozenInstruction && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
+  if (instruction && frozenInstruction && rulesKnown && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
     instruction = await waterInRainInstruction(instruction, { products, service });
   }
   const banner = buildWateringBanner(instruction, null);

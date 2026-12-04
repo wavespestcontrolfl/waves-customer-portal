@@ -221,6 +221,41 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentProvenFindings: [],
     });
     expect(advisoryOnly).toBeNull();
+
+    // Ambiguous multi-zone finding omits locations rather than misassigning both pests to one zone.
+    const multiZone = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [],
+        provenFindings: [{ category: 'observation', title: 'Ant trail in kitchen, wasp nest in garage', detail: 'Treated both' }],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [],
+      currentProvenFindings: [],
+    });
+    expect(multiZone.lines).toEqual(['Last visit (Oct 10), ants and wasps activity was noted.']);
+
+    // Partial no_activity row alongside an unrecognized pest finding (fleas) never claims whole-visit all-clear.
+    const partialClear = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Ants.', detail: null }],
+        provenFindings: [],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [
+        { category: 'no_activity', title: 'Garage clear' },
+        { category: 'observation', title: 'Flea activity observed in living room', detail: 'Treated' },
+      ],
+      currentProvenFindings: [],
+    });
+    expect(partialClear.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
   });
 
   test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {
@@ -360,7 +395,10 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
             const start = state.offset || 0;
             return state.limit != null ? candidates.slice(start, start + state.limit) : candidates;
           }
-          if (table === 'service_findings') return findings;
+          if (table === 'service_findings') {
+            expect(cols).toContain('recommendation');
+            return findings;
+          }
           if (table === 'service_products') {
             expect(cols).toContain('product_category');
             expect(cols).not.toContain('category');
