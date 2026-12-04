@@ -78,8 +78,22 @@
  *      inline object literals, and `{ virtual: true }` is forbidden when the
  *      module resolves to a real module on disk (warmed Jest workers bypass it).
  *
+ *  14. no-muted-tests — unconditional `.skip`/`.only`/`.todo`, `xit`/`xtest`/
+ *      `xdescribe`/`fdescribe`/`ftest`, unshadowed `fit()`, computed `test[...]`
+ *      access, and `test`/`describe` destructuring are forbidden (zero bypass;
+ *      dynamic conditional DB/env skips like `SKIP ? describe.skip : describe`
+ *      stay allowed).
+ *
+ *  15. no-feature-gates-mock — shrink-only baseline (`server/tests/fixtures/test-guard-baselines.json`);
+ *      new test files must set `process.env.GATE_*` instead of mocking
+ *      `server/config/feature-gates`.
+ *
+ *  16. no-source-char-slice-guard — shrink-only baseline; new test files must
+ *      test behavior instead of reading production source via `readFileSync`
+ *      and slicing it with `indexOf`/`lastIndexOf`/`slice`/`substring`.
+ *
  * Scope: runtime server/ + client/src for rules 1–4 and 9–12; server/tests/
- * and client/src/ `*.test.*` for rule 13.
+ * and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -89,6 +103,14 @@
 const fs = require('fs');
 const path = require('path');
 const { parse: babelParse } = require('@babel/parser');
+const {
+  TEST_FILE_NAME_RX,
+  checkMutedTestsInSource,
+  checkFeatureGatesMockInSource,
+  checkSourceCharSliceInSource,
+  loadBaseline: loadTestGuardBaseline,
+  reportTestGuardViolations,
+} = require('./lib/test-guards');
 
 // =========================================================================
 // What to scan
@@ -625,7 +647,7 @@ function walkTests(dir, out) {
     const full = path.join(dir, e.name);
     if (/node_modules|__mocks__/.test(full)) continue;
     if (e.isDirectory()) walkTests(full, out);
-    else if (/\.test\.jsx?$/.test(e.name)) out.push(full);
+    else if (TEST_FILE_NAME_RX.test(e.name)) out.push(full);
   }
   return out;
 }
@@ -729,8 +751,9 @@ function main() {
     }
   }
 
-  // Rule 13 — inline literal options + no { virtual: true } mocks for real modules.
+  // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
+  const testBaseline = loadTestGuardBaseline();
   for (const file of testFiles) {
     const relPath = rel(file);
     const src = fs.readFileSync(file, 'utf8');
@@ -744,6 +767,7 @@ function main() {
         console.error(`    Remove { virtual: true } from jest.mock('${hit.spec}') — '${hit.spec}' resolves to a real module on disk, and warmed shared Jest workers bypass virtual mocks for real packages.\n`);
       }
     }
+    violations += reportTestGuardViolations(file, relPath, src, testBaseline);
   }
 
   // Markers Railway injects into a deployment's build, never a credential a
@@ -766,5 +790,8 @@ module.exports = {
   RULES,
   checkSource,
   checkVirtualMocksInSource,
+  checkMutedTestsInSource,
+  checkFeatureGatesMockInSource,
+  checkSourceCharSliceInSource,
   moduleExistsOnDisk,
 };
