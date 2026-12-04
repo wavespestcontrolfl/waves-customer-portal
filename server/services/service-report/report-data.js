@@ -2290,6 +2290,7 @@ function stripLiveOnlyScheduleFields(data) {
   delete data.cockroachNextTreatmentVisit;
   delete data.planSummary;
   delete data.nearYou;
+  delete data.lawnFallbackBanner;
   if (data.reportV2?.snapshot?.nextVisit) delete data.reportV2.snapshot.nextVisit;
   // The watering banner's forecast sentence and rain close-out
   // (GATE_LAWN_WATERING_FORECAST) are live-view additions: the printed record
@@ -4215,6 +4216,23 @@ function bannerSetupExtras(instruction) {
 // last line on the page); it never enters `lines`, which other readers take as
 // watering text. A visit with a mow hold and no watering claim still gets a
 // banner (state null, no lines).
+// Non-assessment lawn stops (e.g., lawn re-services): restore live watering banner without stale scores/photos (owner 2026-12-04).
+async function resolveLawnFallbackBanner({ serviceLine, lawnAssessment, reportV2, products, productsLoadFailed, structured, service, completionTime, lawnClosedLate, opts, knex }) {
+  if (serviceLine !== 'lawn' || lawnAssessment?.scores || reportV2?.banner || opts.mode !== 'live' || !featureGates.lawnWateringRuleLive()) return {};
+  try {
+    const frozenInstruction = readFrozenWateringInstruction(structured);
+    let instruction = frozenInstruction;
+    if (!instruction && !products.wateringRuleLookupFailed && !products.catalogEnrichmentFailed && !productsLoadFailed) {
+      instruction = await buildReportWateringInstruction({ products, service, completionTime, lawnAssessment: null, knex, lateClose: lawnClosedLate });
+    }
+    if (instruction && frozenInstruction && !opts.wateringInstructionOut && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
+      instruction = await waterInRainInstruction(instruction, { products, service });
+    }
+    const banner = buildWateringBanner(instruction, null);
+    return banner ? { lawnFallbackBanner: banner } : {};
+  } catch { return {}; }
+}
+
 function buildWateringBanner(instruction, weekPlan = null) {
   if (!instruction) return null;
   const mowHold = isValidMowHold(instruction.mowHold) ? instruction.mowHold : null;
@@ -6572,8 +6590,13 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     } catch {
       // Best-effort + additive: a V2 build hiccup must never break the report.
       reportV2 = null;
+      // end of lawnAssessment block
     }
   }
+
+  const lawnFallbackBanner = await resolveLawnFallbackBanner({
+    serviceLine, lawnAssessment, reportV2, products, productsLoadFailed, structured, service, completionTime, lawnClosedLate, opts, knex,
+  });
 
   // Tree & Shrub Report V2 — visual plant-health payload (unconditional, like
   // lawn: the TREE_SHRUB_REPORT_V2 env flag is retired — owner ungated
@@ -7354,6 +7377,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     ...stage1PayloadFlag(serviceLine),
     // New sod card (lawn only), built from the block frozen at completion. Absent when nothing was frozen.
     ...lawnNewSodPayload({ serviceLine, structuredNotes: service.structured_notes }),
+    ...lawnFallbackBanner,
     mapSvgUrl: `/api/reports/${token}/map.svg`,
     treatmentNarrativeRenderedSignature,
     treatmentMap: {

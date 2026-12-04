@@ -15929,6 +15929,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const tsParagraph = await freezeTreeShrubTechParagraph({ service: record, knex: db, reportToken });
         if (tsParagraph) recordStructuredNotes.treeShrubTechParagraph = { ...(recordStructuredNotes.treeShrubTechParagraph || {}), ...tsParagraph };
       } catch { /* best-effort — a miss prints no paragraph */ }
+      await require('../services/service-report/report-relevance-context').foldFrozenReportRelevance({
+        service: record,
+        scheduledService: svc,
+        structuredNotes: recordStructuredNotes,
+        knex: db,
+      });
     }
 
     // Separate lawn watering text (GATE_LAWN_WATERING_SMS, owner 2026-09-30):

@@ -376,6 +376,32 @@ entirely whenever null/empty, never serialized as `null`):
   Every stage string passes `validateCustomerCopy` and carries no fixed
   re-entry timing.
 
+Live-only SWFL seasonal context, same-home past-visit continuity, and
+non-assessment lawn watering banner (owner 2026-12-04 `"build core"`, ungated,
+`$0/mo`, `0` migrations; LIVE web report only — `GET /api/reports/:token/data`
+when `mode === 'live'`; omitted on `mode=pdf`, `static`, `sms_preview`, and
+`pdf-queue.js` so `ServiceReportDocument` and cached PDF keys stay unchanged;
+no new route, token, auth, privacy, or rate-limit surface):
+- `reportRelevance: { v: 1, seasonal?: { title, monthLabel?, body }, continuity?: { title, priorDateLabel?, lines: [string], footnote? } }`
+  (top-level optional key on `/data` when `mode === 'live'`): read from
+  completion-frozen `service_records.structured_notes.reportRelevance`
+  (`server/services/service-report/report-relevance-context.js`, first writer
+  wins, absent on legacy completed records so past reports never change; on
+  staff `preview === true`, `seasonal` only is built in memory with zero DB
+  writes). Every line passes `customerCopyViolations` and `heldAccessCode` at
+  both freeze and read time; omitted on commercial-partner reports and assessed
+  lawn visits (`lawnAssessment.scores` present); `continuity` is strictly
+  property-scoped via `resolveVisitPropertyScope` (failing closed on
+  unplaceable newer visits), excludes callbacks, suppressed/internal-only, and
+  non-performed visits, and never reads raw `technician_notes` or staff
+  handoffs.
+- `lawnFallbackBanner` (top-level optional key on `/data` when `mode === 'live'`
+  and `serviceLine === 'lawn'` without a scored `lawnAssessment` or
+  `reportV2.banner`, stripped by `stripLiveOnlyScheduleFields` on non-live
+  modes): carries the same watering banner shape as `reportV2.banner` so
+  non-assessment lawn stops (e.g., lawn re-services) keep their
+  watering/re-entry banner without showing stale scores or prior photos.
+
 Pest Report V2 "expectations" blocks (owner-approved 2026-09-27/28,
 always on): on the pest-line service-report payload
 (`/api/reports/:token/data` and the PDF, which share `buildReportV1Data` /
