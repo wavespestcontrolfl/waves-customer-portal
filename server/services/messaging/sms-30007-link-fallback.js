@@ -37,6 +37,7 @@ const logger = require('../logger');
 const { sms30007LinkFallbackMode } = require('../../config/feature-gates');
 const { phoneIdentityKey } = require('../../utils/phone');
 const { customerTrackState } = require('../track-transitions');
+const { excludeUnresolvedSendReservations } = require('./review-ask-reservation');
 
 const FAILURE_STATUSES = new Set(['failed', 'undelivered']);
 const ELIGIBLE_STORED_STATUSES = new Set(['', 'queued', 'sending', 'sent', 'accepted', 'failed', 'undelivered']);
@@ -144,11 +145,12 @@ async function validateVisitStillEnRoute(conn, scheduledServiceId, customerId, o
   if (svc.status === 'cancelled' || trackState !== 'en_route' || svc.arrived_at != null || svc.completed_at != null) {
     return { ok: false, reason: `visit_not_en_route:${svc.status}:${trackState}` };
   }
-  const arrivedText = await conn('sms_log')
-    .where({ customer_id: customerId, direction: 'outbound', message_type: 'tech_arrived' })
-    .whereRaw("metadata->>'scheduled_service_id' = ?", [String(scheduledServiceId)])
-    .where('created_at', '>=', originalCreatedAt)
-    .first('id');
+  const arrivedText = await excludeUnresolvedSendReservations(
+    conn('sms_log')
+      .where({ customer_id: customerId, direction: 'outbound', message_type: 'tech_arrived' })
+      .whereRaw("metadata->>'scheduled_service_id' = ?", [String(scheduledServiceId)])
+      .where('created_at', '>=', originalCreatedAt),
+  ).first('id');
   if (arrivedText) return { ok: false, reason: 'tech_arrived_already_sent' };
   return { ok: true };
 }
@@ -305,9 +307,9 @@ async function runFallbackFlow(event, callback, mode, deps, state) {
     .first('id');
   if (priorFallback) return { action: 'skip_already_fallback' };
 
-  const row = await conn('sms_log')
-    .where({ twilio_sid: event.sid })
-    .first('id', 'customer_id', 'direction', 'status', 'from_phone', 'to_phone', 'message_type', 'message_body', 'metadata', 'created_at');
+  const row = await excludeUnresolvedSendReservations(
+    conn('sms_log').where({ twilio_sid: event.sid }),
+  ).first('id', 'customer_id', 'direction', 'status', 'from_phone', 'to_phone', 'message_type', 'message_body', 'metadata', 'created_at');
   if (!row) {
     retryLater(callback, deps);
     return { action: 'retry_not_logged' };
