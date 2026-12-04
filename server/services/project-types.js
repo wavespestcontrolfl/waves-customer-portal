@@ -379,8 +379,9 @@ const PROJECT_TYPES = {
       { key: 'exclusion_work_completed', label: 'Work completed', type: 'chips', section: 'Work completed', options: [
         'Sealed entry point', 'Installed hardware cloth / mesh', 'Installed sealant / foam / backer',
         'Repaired screen / vent', 'Installed door sweep / seal', 'Reinforced opening',
-        'Temporary seal', 'Permanent exclusion repair', 'Inspection only',
+        'Temporary seal', 'Permanent exclusion repair', 'All traps removed (final check)', 'Inspection only',
       ] },
+      { key: 'traps_removed', detail: true, label: 'Traps removed (final check)', type: 'count', section: 'Trap count-out' },
       { key: 'exclusion_materials', label: 'Materials used', type: 'chips', section: 'Work completed', options: [
         'Hardware cloth', 'Rodent-resistant mesh', 'Sealant', 'Foam + mesh backing',
         'Sheet metal', 'Door sweep / weatherstrip', 'Vent cover', 'Concrete / mortar patch', 'Other',
@@ -517,10 +518,11 @@ const PROJECT_TYPES = {
       { key: 'trap_visit_type', label: 'This visit', type: 'select', section: 'Trap activity', internal: true, options: ['Initial setup', 'Follow-up check'] },
       { key: 'traps_checked', label: 'Traps checked', type: 'count', section: 'Trap activity' },
       { key: 'captures', label: 'Captures', type: 'count', section: 'Trap activity' },
+      { key: 'traps_removed', detail: true, label: 'Traps removed (final check)', type: 'count', section: 'Trap activity' },
       { key: 'trap_actions', detail: true, label: 'Trap actions', type: 'chips', section: 'Trap activity', options: [
         'Traps reset', 'Traps moved', 'Traps replaced', 'New traps added',
         'Bait/lure refreshed', 'Damaged or missing traps found',
-        'Exterior inspection completed',
+        'All traps removed (final check)', 'Exterior inspection completed',
       ] },
       { key: 'trap_activity_locations', detail: true, label: 'Locations with activity', type: 'text', section: 'Trap activity', placeholder: 'Attic near A/C plenum, garage corner…' },
       { key: 'sanitation_recommendations', detail: true, label: 'Sanitation recommendations', type: 'chips', section: 'Recommendations', options: [
@@ -623,12 +625,16 @@ const PROJECT_TYPES = {
     ],
   },
 
+  // Wildlife refer-out documentation (owner ruling: Waves refers non-rodent
+  // wildlife out and never traps or relocates wildlife). Legacy trap_actions /
+  // traps_checked copy-map labels remain in activity-indicators.js so stored
+  // snapshots keep rendering, while active closeouts capture referral facts only.
   wildlife_trapping: {
-    label: 'Wildlife Trapping',
-    short: 'Wildlife',
-    description: 'Wildlife trap setup, monitoring notes, access points, and required daily check plan.',
-    requiresFollowup: true,
-    photoCategories: ['trap_placement', 'entry_point', 'damage', 'yard', 'attic', 'crawlspace', 'other'],
+    label: 'Wildlife Referral (Refer Out)',
+    short: 'Wildlife Referral',
+    description: 'Non-rodent wildlife refer-out documentation. Waves does not trap or relocate wildlife.',
+    requiresFollowup: false,
+    photoCategories: ['entry_point', 'damage', 'yard', 'attic', 'crawlspace', 'other'],
     findingsFields: [
       { key: 'target_animal', label: 'Suspected species', type: 'select', section: 'Species & evidence', options: ['Raccoon', 'Opossum', 'Squirrel', 'Armadillo', 'Bat', 'Bird', 'Snake', 'Unknown'] },
       { key: 'evidence_observed', label: 'Evidence observed', type: 'chips', section: 'Species & evidence', options: [
@@ -641,13 +647,8 @@ const PROJECT_TYPES = {
         'Crawlspace openings', 'Foundation gaps', 'Dryer vents', 'Pool cage gaps',
         'Fence gaps', 'Burrow under structure', 'Tree limbs touching roof',
       ] },
-      { key: 'traps_checked', label: 'Traps checked', type: 'count', section: 'Trap activity' },
-      { key: 'captures', label: 'Captures', type: 'count', section: 'Trap activity' },
-      { key: 'trap_actions', label: 'Trap / device status', type: 'chips', section: 'Trap activity', options: [
-        'Trap installed', 'Trap checked', 'Capture removed', 'Traps reset', 'Bait/lure refreshed',
-        'One-way door installed', 'Trap removed', 'No activity at traps',
-      ] },
       { key: 'customer_recommendations', detail: true, label: 'Customer recommendations', type: 'chips', section: 'Recommendations', options: [
+        'FWC nuisance wildlife trapper referral provided',
         'Trim branches off roofline', 'Repair vent screen', 'Secure trash', 'Remove attractants',
         'Approve exclusion repair', 'Attic sanitation recommended', 'Monitor noise / odor',
       ] },

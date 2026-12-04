@@ -11,8 +11,29 @@ const APPLICATION_CATEGORIES = new Set([
 const INSPECTION_RE = /inspection|assessment|wdo|letter/i;
 const APPLICATION_RE = /pest|roach|ant|flea|bed|mosquito|termite|lawn|weed|fertili|tree|shrub|palm|fire ant|treatment|application/i;
 const PHOTO_RE = /termite|wdo|rodent|palm|tree|shrub|inspection|assessment/i;
-const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set(['bed_bug_treatment', 'bee_wasp_removal']);
+const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set([
+  'bed_bug_treatment',
+  'bee_wasp_removal',
+  'rodent_bait_quarterly',
+  'rodent_bait_setup',
+]);
 const NO_PESTICIDE_ELIGIBLE_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging/i;
+
+// Explicit per-key application-log truth (2026-12-03 full service-lane audit):
+// category/regex inference misclassified EPA rodenticide bait stations as no-log
+// and misclassified mechanical zero-chemical lawn services + rodent inspection/
+// guarantee rows as pesticide-applying. Check exact service_key first.
+const EXPLICIT_KEY_APPLICATION_LOG = Object.freeze({
+  rodent_bait_quarterly: true,
+  rodent_bait_setup: true,
+  rodent_general_one_time: false,
+  rodent_guarantee: false,
+  dethatching: false,
+  plugging: false,
+  top_dressing: false,
+  tick_control: true,
+  wildlife_trapping: false,
+});
 
 function isNoPesticideCloseoutEligible({ serviceKey, serviceType } = {}) {
   const key = String(serviceKey || '').trim().toLowerCase();
@@ -28,7 +49,11 @@ function bool(value, fallback = false) {
   return ['true', '1', 'yes'].includes(String(value).toLowerCase());
 }
 
-function inferApplicationLog({ category, serviceType }) {
+function inferApplicationLog({ serviceKey = null, category, serviceType }) {
+  const key = String(serviceKey || '').trim().toLowerCase();
+  if (key && Object.prototype.hasOwnProperty.call(EXPLICIT_KEY_APPLICATION_LOG, key)) {
+    return EXPLICIT_KEY_APPLICATION_LOG[key];
+  }
   const haystack = `${category || ''} ${serviceType || ''}`;
   if (INSPECTION_RE.test(haystack) && !/treatment|application|bond/i.test(haystack)) return false;
   return APPLICATION_CATEGORIES.has(String(category || '').toLowerCase()) || APPLICATION_RE.test(haystack);
@@ -41,7 +66,7 @@ function inferPhotoCount({ category, serviceType }) {
 function inferCloseoutDefaults(row = {}, serviceType = null) {
   const category = row.category || null;
   const label = row.name || serviceType || 'Service';
-  const applicationLog = inferApplicationLog({ category, serviceType: label });
+  const applicationLog = inferApplicationLog({ serviceKey: row.service_key || null, category, serviceType: label });
   return {
     requires_service_report: true,
     requires_application_log: applicationLog,
@@ -392,6 +417,7 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
 }
 
 module.exports = {
+  EXPLICIT_KEY_APPLICATION_LOG,
   inferCloseoutDefaults,
   normalizeRequirements,
   isNoPesticideCloseoutEligible,

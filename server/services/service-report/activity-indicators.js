@@ -322,6 +322,7 @@ const CUSTOMER_FIELD_LABELS = {
   posted_notice: 'Posted notice placed',
   evidence_observed: 'Evidence observed today',
   traps_checked: 'Traps checked',
+  traps_removed: 'Traps removed',
   captures: 'Captures',
   trap_actions: 'Trap service performed',
   trap_activity_locations: 'Areas with trap activity',
@@ -1559,48 +1560,47 @@ function joinPhrases(parts) {
 // recurring re-check). On that visit the traps are being PUT OUT, so the
 // count reads "set 8 traps" instead of "checked 8 traps", and the
 // add/reset chips fold into that setup rather than restating it.
+const TRAP_ACTION_PHRASES = [
+  ['trap installed', 'installed traps', { skipOnSetup: true }],
+  ['new traps added', 'added new traps', { skipOnSetup: true }],
+  ['traps reset', 'reset the traps', { skipOnSetup: true }],
+  ['traps moved', 'repositioned traps'],
+  ['one-way door installed', 'installed a one-way exit device'],
+  ['bait/lure refreshed', 'refreshed the bait'],
+];
+
+function trapCountPhrases(values, initialSetup) {
+  const out = [];
+  const checked = parseNonNegativeInt(values.traps_checked);
+  if (checked > 0) out.push(`${initialSetup ? 'set' : 'checked'} ${checked} trap${checked === 1 ? '' : 's'}`);
+  const captures = parseNonNegativeInt(values.captures);
+  if (captures > 0) out.push(`removed ${captures} capture${captures === 1 ? '' : 's'}`);
+  else if (captures === 0 && out.length && !initialSetup) out.push('found no new captures');
+  return out;
+}
+
+function trapRemovalPhrase(values, actions) {
+  const removed = parseNonNegativeInt(values.traps_removed);
+  if (removed > 0) return `removed ${removed} trap${removed === 1 ? '' : 's'}`;
+  if (actions.includes('all traps removed (final check)')) return 'removed all traps';
+  return actions.includes('trap removed') ? 'removed traps' : null;
+}
+
 function trapActivitySentence(values = {}, { initialSetup = false } = {}) {
-  const parts = [];
-  const checked = Number(values.traps_checked);
-  if (Number.isInteger(checked) && checked > 0) {
-    parts.push(`${initialSetup ? 'set' : 'checked'} ${checked} trap${checked === 1 ? '' : 's'}`);
+  const parts = trapCountPhrases(values, initialSetup);
+  const actions = String(values.trap_actions || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (initialSetup && !parts.length && (actions.includes('trap installed') || actions.includes('new traps added'))) {
+    parts.push('set the traps');
   }
-  const capturesRaw = values.captures;
-  const captures = Number(capturesRaw);
-  if (Number.isInteger(captures) && captures > 0) {
-    parts.push(`removed ${captures} capture${captures === 1 ? '' : 's'}`);
-  } else if (
-    capturesRaw != null && capturesRaw !== '' && captures === 0 && parts.length
-    // Traps that went out today have had no chance to catch anything —
-    // "found no new captures" on a setup visit reads as a failed check.
-    && !initialSetup
-  ) {
-    parts.push('found no new captures');
+  for (const [chip, phrase, opts] of TRAP_ACTION_PHRASES) {
+    if (actions.includes(chip) && !(opts?.skipOnSetup && initialSetup)) parts.push(phrase);
   }
-  // Both trapping vocabularies: rodent ('Traps reset', 'New traps added')
-  // and wildlife ('Trap installed', 'One-way door installed').
-  const actions = String(values.trap_actions || '')
-    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const placedTraps = actions.includes('trap installed') || actions.includes('new traps added');
-  if (initialSetup) {
-    // The count sentence already says the traps were set — the placement
-    // chips only speak when there was no count to carry them.
-    if (placedTraps && !parts.length) parts.push('set the traps');
-  } else {
-    if (actions.includes('trap installed')) parts.push('installed traps');
-    if (actions.includes('new traps added')) parts.push('added new traps');
-  }
-  if (actions.includes('traps reset') && !initialSetup) parts.push('reset the traps');
-  if (actions.includes('traps moved')) parts.push('repositioned traps');
-  if (actions.includes('one-way door installed')) parts.push('installed a one-way exit device');
-  if (actions.includes('bait/lure refreshed')) parts.push('refreshed the bait');
-  if (actions.includes('trap removed')) parts.push('removed traps');
-  // 'Exterior inspection completed' lives on trap_actions since 2026-07-23
-  // (rodent work_completed retired as a duplicate of the action chips); the
-  // work_completed read stays for completions replayed from older payloads.
-  if (actions.includes('exterior inspection completed')) parts.push('completed an exterior inspection');
+  const removedPhrase = trapRemovalPhrase(values, actions);
+  if (removedPhrase) parts.push(removedPhrase);
   const work = String(values.work_completed || '').toLowerCase();
-  if (work.includes('exterior inspection completed') && !actions.includes('exterior inspection completed')) parts.push('completed an exterior inspection');
+  if (actions.includes('exterior inspection completed') || work.includes('exterior inspection completed')) {
+    parts.push('completed an exterior inspection');
+  }
   const joined = joinPhrases(parts);
   return joined ? `We ${joined} today.` : null;
 }
@@ -2164,7 +2164,35 @@ const SETUP_INCOMPATIBLE_TRAP_ACTIONS = [
   'Traps replaced',
   'Bait/lure refreshed',
   'Damaged or missing traps found',
+  'All traps removed (final check)',
 ];
+
+function parseNonNegativeInt(raw) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+// Non-blocking count-out guard for trapping follow-ups and exclusion visits
+// (owner ruling D15a: final check / exclusion-only removes every trap).
+// Returns a plain warning string when removed < expected, or null when clean.
+function rodentTrapCountOutWarning(values = {}, { priorTrapsSet = null } = {}) {
+  const removed = parseNonNegativeInt(values?.traps_removed);
+  const checked = parseNonNegativeInt(values?.traps_checked);
+  const prior = parseNonNegativeInt(priorTrapsSet);
+  const expected = prior > 0 ? prior : (checked > 0 ? checked : null);
+  if (expected == null) return null;
+
+  const actionsText = `${values?.trap_actions || ''},${values?.exclusion_work_completed || ''}`.toLowerCase();
+  if (removed == null && actionsText.includes('all traps removed (final check)')) {
+    return `Marked all traps removed without recording traps_removed (expected ${expected}).`;
+  }
+  if (removed != null && removed < expected) {
+    const remaining = expected - removed;
+    return `Removed ${removed} of ${expected} traps — verify remaining ${remaining} trap${remaining === 1 ? '' : 's'} before leaving or keep open.`;
+  }
+  return null;
+}
 // Hoisted above the setup guards because BOTH families use them: the
 // count claims below and the noun-form re-check patterns that follow
 // share one definition of "what ends a trap noun phrase" rather than
@@ -4453,6 +4481,7 @@ module.exports = {
   withoutDarkFourSectionBody,
   isInitialRodentTrapSetup,
   setupContradictions,
+  rodentTrapCountOutWarning,
   countContradictions,
   activityLevelContradictions,
   levelBandForScore,

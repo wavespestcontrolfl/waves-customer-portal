@@ -317,7 +317,7 @@ const FORMERLY_PUBLIC_KEYS = new Set([
   'rodent_exclusion_only', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation',
   'rodent_trapping_exclusion_sanitation', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_general_one_time',
   'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy',
-  'lawn_care_recurring', 'tree_shrub_quarterly',
+  'lawn_care_recurring', 'tree_shrub_quarterly', 'wildlife_trapping',
 ]);
 
 async function publicSelectableService(serviceKey, conn = db) {
