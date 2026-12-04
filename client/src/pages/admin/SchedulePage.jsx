@@ -45,6 +45,7 @@ import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../.
 import { filterRankedProducts } from "../../lib/fast-complete-products";
 import {
   STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, parseApplicationAreas,
+  rodentTrapCountOutWarning,
   termiteRecordFromVisit, trapSetupConflicts, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from "../../lib/typed-findings-rules";
@@ -10105,6 +10106,14 @@ export function TypedFindingsSection({
         </div>
       )}
       {primaryFields.map(renderField)}
+      {(() => {
+        const trapWarning = rodentTrapCountOutWarning(schema?.type, values);
+        return trapWarning ? (
+          <div role="status" style={{ fontSize: 14, color: "#854d0e", background: "rgba(133, 77, 14, 0.1)", padding: "8px 10px", borderRadius: 6, marginBottom: 12 }}>
+            {trapWarning}
+          </div>
+        ) : null;
+      })()}
       {detailFields.length > 0 && (
         <details style={{ marginBottom: 12 }}>
           <summary
@@ -12803,8 +12812,10 @@ export function CompletionPanel({
   const [noPesticideApplied, setNoPesticideApplied] = useState(false);
   const noPesticideEligible = (() => {
     const key = String(service?.service_key_snapshot || service?.serviceKey || "").trim().toLowerCase();
-    if (key) return key === "bed_bug_treatment" || key === "bee_wasp_removal";
-    return /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging/i.test(String(service?.service_type || service?.serviceType || ""));
+    if (key) {
+      return ["bed_bug_treatment", "bee_wasp_removal", "rodent_bait_quarterly", "rodent_bait_setup"].includes(key);
+    }
+    return /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i.test(String(service?.service_type || service?.serviceType || ""));
   })();
   useEffect(() => {
     if ((selectedProducts.length > 0 || !noPesticideEligible) && noPesticideApplied) setNoPesticideApplied(false);

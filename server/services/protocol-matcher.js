@@ -37,7 +37,7 @@ const MATCH_RULES = [
     visit: 1,
     reason: 'bed_bug_inspection',
     explicitStage: true,
-    terms: ['bed bug inspection', 'bedbug inspection', 'bed bugs inspection'],
+    terms: ['inspection', 'scope'],
   },
   {
     programKey: 'bed_bug',
@@ -691,8 +691,11 @@ function ruleFor(keyRule, rules, normalized, serviceType, programKey, keyless = 
   const stage = laterReason ? stageInName(serviceType) : { own: '', later: false };
   const ownNormalized = laterReason ? normalize(stage.own) : '';
   const named = rules.find((rule) => ruleClaimsName(rule, laterReason && rule.reason === laterReason ? ownNormalized : normalized, keyless));
-  if (named?.explicitStage) return named;
   const later = stage.later ? rules.find((rule) => rule.reason === laterReason) : null;
+  // Explicit later-stage wording ("Bed Bug Inspection Follow-Up") beats an
+  // inspection stage rule, while heat/hybrid scope review always holds priority.
+  if (later && named?.reason !== 'bed_bug_heat_scope_review') return later;
+  if (named?.explicitStage) return named;
   return later || keyRule || named;
 }
 

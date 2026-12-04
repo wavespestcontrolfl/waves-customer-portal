@@ -12,6 +12,7 @@ const {
   rodentTrapCountOutWarning,
   buildTodaysResult,
   customerLabelForField,
+  validateTypedFindings,
 } = require('../services/service-report/activity-indicators');
 const { FORMERLY_PUBLIC_KEYS } = require('../services/public-services-menu');
 const migration = require('../models/migrations/20261203230000_audit_closeout_truth_and_wildlife');
@@ -99,6 +100,10 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
         .toMatchObject({ programKey: 'rodent', reason: 'rodent_followup', matchedVisit: expect.objectContaining({ visit: 4 }) });
       expect(matchServiceProtocol(protocols, 'Bed Bug Follow-Up', { serviceKey: 'bed_bug_treatment' }))
         .toMatchObject({ programKey: 'bed_bug', reason: 'bed_bug_followup', matchedVisit: expect.objectContaining({ visit: 3 }) });
+      expect(matchServiceProtocol(protocols, 'Bed Bug Heavy Inspection', { serviceKey: 'bed_bug_treatment' }))
+        .toMatchObject({ programKey: 'bed_bug', reason: 'bed_bug_inspection', matchedVisit: expect.objectContaining({ visit: 1 }) });
+      expect(matchServiceProtocol(protocols, 'Bed Bug Inspection Follow-Up', { serviceKey: 'bed_bug_treatment' }))
+        .toMatchObject({ programKey: 'bed_bug', reason: 'bed_bug_followup', matchedVisit: expect.objectContaining({ visit: 3 }) });
       expect(matchServiceProtocol(protocols, 'Palm Injection Assessment', { serviceKey: 'palm_injection' }))
         .toMatchObject({ programKey: 'palm_injection', reason: 'palm_diagnosis', matchedVisit: expect.objectContaining({ visit: 1 }) });
       expect(matchServiceProtocol(protocols, 'Lethal Bronzing Prevention', { serviceKey: 'palm_injection' }))
@@ -145,6 +150,34 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
         },
       });
       expect(res.body).toContain('removed 8 traps');
+    });
+
+    test('rodent_exclusion trap-removal-only visit does not falsely claim exclusion repairs and narrates traps_removed', () => {
+      const res = buildTodaysResult({
+        projectType: 'rodent_exclusion',
+        reportTypeLabel: 'Rodent Exclusion',
+        values: {
+          exclusion_work_completed: 'All traps removed (final check)',
+          traps_removed: 8,
+        },
+      });
+      expect(res.headline).toContain('Final trap check and removal');
+      expect(res.headline).not.toMatch(/repairs were completed/i);
+      expect(res.body).toContain('Removed 8 traps on final check.');
+    });
+
+    test('validateTypedFindings rejects positive traps_removed on Initial setup', () => {
+      const res = validateTypedFindings({
+        type: 'rodent_trapping',
+        values: {
+          species: 'Roof rat',
+          trap_visit_type: 'Initial setup',
+          traps_checked: 8,
+          traps_removed: 2,
+        },
+      });
+      expect(res.ok).toBe(false);
+      expect(res.errors.join(' ')).toMatch(/cannot record traps removed/i);
     });
   });
 

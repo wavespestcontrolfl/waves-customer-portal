@@ -1050,6 +1050,25 @@ function legacyAreasForFindingsType(type) {
   return new Set(LEGACY_COMPLETION_AREAS.categories[LEGACY_COMPLETION_AREAS.byFindingsType[type]] || []);
 }
 
+function validateRodentTrappingSetup(values, errors) {
+  const followUpOnly = String(values.trap_actions || '')
+    .split(',').map((s) => s.trim()).filter(Boolean)
+    .filter((action) => SETUP_INCOMPATIBLE_TRAP_ACTIONS.includes(action));
+  if (followUpOnly.length) {
+    errors.push(
+      `Trap actions ${followUpOnly.map((a) => `"${a}"`).join(', ')} describe traps that were already out — `
+      + 'either clear them or set this visit to "Follow-up check"'
+    );
+  }
+  const trapsPlaced = Number(values.traps_checked);
+  if (!Number.isInteger(trapsPlaced) || trapsPlaced < 1) {
+    errors.push('An initial setup must record how many traps were set — enter the count, or set this visit to "Follow-up check"');
+  }
+  if (parseNonNegativeInt(values.traps_removed) > 0) {
+    errors.push('An initial setup cannot record traps removed — clear Traps removed or set this visit to "Follow-up check"');
+  }
+}
+
 function validateTypedFindings({ type, values, expectedType, enforceRequired = false, companion = false } = {}) {
   const errors = [];
   const missing = [];
@@ -1322,24 +1341,7 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
   // not a copy nicety, and the tech resolves it by correcting whichever
   // field is wrong.
   if (type === 'rodent_trapping' && String(values.trap_visit_type || '').trim() === 'Initial setup') {
-    const followUpOnly = String(values.trap_actions || '')
-      .split(',').map((s) => s.trim()).filter(Boolean)
-      .filter((action) => SETUP_INCOMPATIBLE_TRAP_ACTIONS.includes(action));
-    if (followUpOnly.length) {
-      errors.push(
-        `Trap actions ${followUpOnly.map((a) => `"${a}"`).join(', ')} describe traps that were already out — `
-        + 'either clear them or set this visit to "Follow-up check"'
-      );
-    }
-    // A setup that placed no traps is not a setup (codex P2 on #3159).
-    // Blank or 0 published "Traps set: 0" into the immutable report while
-    // the body still promised "we return to check them". Count fields
-    // legitimately accept 0 elsewhere (a re-check can find zero captures),
-    // so this is a stage-specific floor rather than a schema change.
-    const trapsPlaced = Number(values.traps_checked);
-    if (!Number.isInteger(trapsPlaced) || trapsPlaced < 1) {
-      errors.push('An initial setup must record how many traps were set — enter the count, or set this visit to "Follow-up check"');
-    }
+    validateRodentTrappingSetup(values, errors);
   }
   // rodent_sanitation publishes "contamination was cleaned and sanitized"
   // copy — with evidence_cleaned retired (2026-07-23), the work chips are
@@ -1707,6 +1709,7 @@ const WORK_PHRASE_FIELDS = {
       'Reinforced opening': 'reinforced the vulnerable opening',
       'Temporary seal': 'placed a temporary seal',
       'Permanent exclusion repair': 'completed permanent exclusion repairs',
+      'All traps removed (final check)': 'removed all traps on final check',
       'Inspection only': 'completed an exclusion inspection',
     },
   },
@@ -3169,6 +3172,38 @@ function exclusionInspectionOnly(values = {}) {
     .split(',').map((s) => s.trim()).filter(Boolean).filter((c) => c !== 'Other');
   return chips.length > 0 && chips.every((c) => c === 'Inspection only');
 }
+function exclusionNoRepairsOnly(values = {}) {
+  const chips = String(values.exclusion_work_completed || '')
+    .split(',').map((s) => s.trim()).filter(Boolean).filter((c) => c !== 'Other');
+  return chips.length > 0 && chips.every((c) => c === 'Inspection only' || c === 'All traps removed (final check)');
+}
+function exclusionTrapRemovalOnly(values = {}) {
+  const chips = String(values.exclusion_work_completed || '')
+    .split(',').map((s) => s.trim()).filter(Boolean).filter((c) => c !== 'Other');
+  return chips.length > 0 && chips.every((c) => c === 'All traps removed (final check)');
+}
+function buildExclusionStoryParts(values, { areas, points, materials, whatWeDid }) {
+  const inspectionOnly = exclusionInspectionOnly(values);
+  const trapOnly = exclusionTrapRemovalOnly(values);
+  const removed = parseNonNegativeInt(values.traps_removed);
+  const removedSentence = removed > 0
+    ? `Removed ${removed} trap${removed === 1 ? '' : 's'} on final check.`
+    : null;
+  let headline = 'Exclusion repairs were completed to reduce rodent access and help prevent re-entry.';
+  if (inspectionOnly) headline = 'An exclusion inspection was completed to identify potential rodent access points.';
+  else if (trapOnly) headline = 'Final trap check and removal was completed today.';
+  const workNoun = inspectionOnly
+    ? 'a rodent exclusion inspection'
+    : (trapOnly ? 'a final trap check and removal' : 'rodent exclusion work');
+  const descriptive = [
+    areas.length ? `Completed ${workNoun} today around the ${joinPhrases(areas)}.` : `Completed ${workNoun} today.`,
+    points.length ? `${inspectionOnly || trapOnly ? 'Possible entry points noted' : 'Entry points addressed'} included the ${joinPhrases(points)}.` : null,
+    whatWeDid,
+    removedSentence,
+    materials.length ? `Materials used included ${joinPhrases(materials)}.` : null,
+  ].filter(Boolean);
+  return { headline, descriptive };
+}
 // The reverse contradiction for inspection-only visits: a body claiming
 // repair work was performed.
 // The ordinary close/patch/block repair verbs claim the same completed
@@ -3197,7 +3232,7 @@ function rodentStoryBodyContradiction(projectType, values = {}, text = '') {
     if (!values.exclusion_work_completed) return false;
     // strip denial phrasing first so "no repairs were completed" never
     // reads as a repairs-performed claim
-    return exclusionInspectionOnly(values)
+    return exclusionNoRepairsOnly(values)
       ? REPAIRS_DONE_CLAIM_RE.test(body.replace(new RegExp(NO_REPAIRS_CLAIM_RE.source, 'gi'), ''))
       : NO_REPAIRS_CLAIM_RE.test(body);
   }
@@ -3487,7 +3522,7 @@ function buildTodaysResult({
     // Inspection-only visits recorded NO repairs (codex r54): truthful
     // no-repairs copy is legal there, a repairs-performed claim is the
     // contradiction, and the composition must not claim completed repairs.
-    const inspectionOnlyVisit = exclusionInspectionOnly(values);
+    const storyParts = buildExclusionStoryParts(values, { areas, points, materials, whatWeDid });
     const exclusionReportBody = technicianReportBody
       && (reconcileConfirmed || !rodentStoryBodyContradiction('rodent_exclusion', values, technicianReportBody))
       ? technicianReportBody
@@ -3498,22 +3533,9 @@ function buildTodaysResult({
         : 'No remaining concerns were observed today.',
       nextStep,
     ].filter(Boolean);
-    const exclusionDescriptive = exclusionReportBody
-      ? [exclusionReportBody]
-      : [
-        areas.length
-          ? `Completed ${inspectionOnlyVisit ? 'a rodent exclusion inspection' : 'rodent exclusion work'} today around the ${joinPhrases(areas)}.`
-          : `Completed ${inspectionOnlyVisit ? 'a rodent exclusion inspection' : 'rodent exclusion work'} today.`,
-        points.length
-          ? `${inspectionOnlyVisit ? 'Possible entry points noted' : 'Entry points addressed'} included the ${joinPhrases(points)}.`
-          : null,
-        whatWeDid,
-        materials.length ? `Materials used included ${joinPhrases(materials)}.` : null,
-      ].filter(Boolean);
+    const exclusionDescriptive = exclusionReportBody ? [exclusionReportBody] : storyParts.descriptive;
     return {
-      headline: inspectionOnlyVisit
-        ? 'An exclusion inspection was completed to identify potential rodent access points.'
-        : 'Exclusion repairs were completed to reduce rodent access and help prevent re-entry.',
+      headline: storyParts.headline,
       body: [...exclusionDescriptive, ...exclusionMandated].join(' ').replace(/\s+/g, ' ').trim(),
       nextStep,
       ...(exclusionReportBody ? { bodySource: 'technician_report' } : {}),

@@ -145,7 +145,45 @@ export const SETUP_INCOMPATIBLE_TRAP_ACTIONS = [
   "Traps replaced",
   "Bait/lure refreshed",
   "Damaged or missing traps found",
+  "All traps removed (final check)",
 ];
+
+function parseOptionalCount(raw) {
+  if (raw == null || String(raw).trim() === "") return null;
+  const s = String(raw).trim();
+  return /^\d{1,4}$/.test(s) ? Number(s) : null;
+}
+
+function expectedTrapCount(values, priorTrapsSet) {
+  const prior = parseOptionalCount(priorTrapsSet);
+  if (prior > 0) return prior;
+  const checked = parseOptionalCount(values?.traps_checked);
+  return checked > 0 ? checked : null;
+}
+
+function isFinalTrapRemovalChecked(values) {
+  const joined = `${values?.trap_actions ?? ""},${values?.exclusion_work_completed ?? ""}`.toLowerCase();
+  return joined.includes("all traps removed (final check)");
+}
+
+// Non-blocking count-out warning for rodent trapping and exclusion closeouts.
+export function rodentTrapCountOutWarning(schemaType, values, { priorTrapsSet = null } = {}) {
+  if (schemaType !== "rodent_trapping" && schemaType !== "rodent_exclusion") return null;
+  if (schemaType === "rodent_trapping" && String(values?.trap_visit_type ?? "").trim() === "Initial setup") return null;
+  const expected = expectedTrapCount(values, priorTrapsSet);
+  if (expected == null) return null;
+  const removed = parseOptionalCount(values?.traps_removed);
+  if (removed == null) {
+    return isFinalTrapRemovalChecked(values)
+      ? `Marked all traps removed without recording Traps removed (expected ${expected}).`
+      : null;
+  }
+  if (removed < expected) {
+    const remaining = expected - removed;
+    return `Removed ${removed} of ${expected} traps — verify remaining ${remaining} trap${remaining === 1 ? "" : "s"} before leaving or keep open.`;
+  }
+  return null;
+}
 
 // Initial-setup constraints on rodent trapping, mirrored before submit so a
 // person gets the prompt instead of the server's 422 (codex P2 round 14 on
@@ -179,6 +217,12 @@ export function trapSetupConflicts(schemaType, values) {
   } else if (Number(countStr) < 1) {
     conflicts.push(
       'An initial setup must record how many traps were set — enter the count, or set this visit to "Follow-up check"',
+    );
+  }
+  const removedOnSetup = parseOptionalCount(values?.traps_removed);
+  if (removedOnSetup != null && removedOnSetup > 0) {
+    conflicts.push(
+      'An initial setup cannot record traps removed — clear Traps removed or set this visit to "Follow-up check"',
     );
   }
   return conflicts;
