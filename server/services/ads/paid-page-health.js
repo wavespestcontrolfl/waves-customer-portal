@@ -262,7 +262,7 @@ async function preservedUncheckedKeys(conn, alertKey, checkedUrls, prefix) {
   const rows = await require('../admin-alert-episodes').openAdminAlertMetadata(conn, alertKey);
   const matching = rows.filter((m) => m?.dedupeKey === alertKey || m?.opsKey === alertKey);
   if (!matching.length) return { keys: [], knownPrior: false };
-  const knownPrior = matching.every((m) => Array.isArray(m.itemKeys));
+  const knownPrior = matching.every((m) => Array.isArray(m.itemKeys) && (m.count == null || m.itemKeys.length >= m.count));
   const kept = new Set();
   for (const meta of matching) {
     for (const k of meta.itemKeys || []) {
@@ -358,7 +358,7 @@ async function runPaidPageHealth({
   const rechecked = new Map();
   if (failing1.length) {
     if (recheckDelayMs > 0) await sleepImpl(recheckDelayMs);
-    for (const r of await runPool(failing1.map(({ id, url, tier, source }) => ({ id, url, tier, source })), CONCURRENCY, (t) => checkUrl(t, { fetchImpl, markers }))) {
+    for (const r of await runPool(failing1.map(({ id, url, rawHasCredentials, tier, source }) => ({ id, url, rawHasCredentials, tier, source })), CONCURRENCY, (t) => checkUrl(t, { fetchImpl, markers }))) {
       rechecked.set(r.url, r);
     }
   }
