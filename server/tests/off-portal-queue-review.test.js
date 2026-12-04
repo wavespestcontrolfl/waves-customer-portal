@@ -107,8 +107,10 @@ describe('2. Comms safety guard — stale AI message draft expiry', () => {
     expect(queries[0].sql).toMatch(/s\.from_phone/);
     expect(queries[0].sql).toMatch(/human_authored/);
     expect(queries[0].sql).toMatch(/s\.status = 'delivered'/);
-    // Second query passes exact 48h cutoff
+    // Second query passes exact 48h cutoff, includes explicit AI clarify/photo-triage intents, and honors refreshed_at
     expect(queries[1].bindings[4]).toEqual(new Date('2026-12-02T10:20:00Z'));
+    expect(queries[1].sql).toMatch(/md\.intent IN \('estimate_clarify', 'photo_triage'\)/);
+    expect(queries[1].sql).toMatch(/refreshed_at/);
   });
 });
 

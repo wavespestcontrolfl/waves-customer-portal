@@ -10598,28 +10598,6 @@ function initScheduledJobs() {
   registerDeployKillRetry('promise-age-out', runPromiseAgeOutTick);
 
   // =========================================================================
-  // DAILY 1:47AM — Stale AI text draft expiry (owner 2026-12-04 "do stale
-  // cleanup"). Expires unsent pending AI text drafts older than 48h.
-  // Minute 47 of the 1am hour is unused.
-  // =========================================================================
-  const runStaleQueueExpiryTick = async () => {
-    const tickStartedAt = Date.now();
-    try {
-      const lockRes = await runExclusive('stale-queue-expiry', async () => {
-        await require('./stale-queue-expiry').runStaleQueueExpiry();
-      });
-      if (lockRes?.skipped && lockRes.reason !== 'lease_held') {
-        await recordMissedTick('stale-queue-expiry', tickStartedAt, `tick skipped: ${lockRes.reason || 'no_connection'}`).catch(() => {});
-        throw new Error(`stale queue expiry tick skipped: ${lockRes.reason || 'no_connection'}`);
-      }
-    } catch (err) {
-      logger.error(`[stale-queue-expiry] tick failed: ${err.message}`);
-    }
-  };
-  cron.schedule('47 1 * * *', runStaleQueueExpiryTick, { timezone: 'America/New_York' });
-  registerDeployKillRetry('stale-queue-expiry', runStaleQueueExpiryTick);
-
-  // =========================================================================
   // DAILY 6:55AM — Lead-to-cash invariants sweep (read-only registry over
   // existing detectors; emails contact@ only on a violation or an unrunnable
   // check). 6:55 is deliberately AFTER the 6:00 estimate conversion guard and
