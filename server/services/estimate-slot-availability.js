@@ -2733,6 +2733,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     serviceProfile.serviceMode,
     serviceProfile.selectedFrequency || 'default',
     serviceProfile.mosquitoCadence || 'noaxis',
+    serviceProfile.selectedFirstService || 'default_first',
     JSON.stringify(serviceProfile.services),
     serviceProfile.durationMinutes,
     `sizing:${serviceProfile.propertySizing ? JSON.stringify(serviceProfile.propertySizing) : 'none'}`,
