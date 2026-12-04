@@ -107,6 +107,9 @@ describe('allowedHours and noHourRestriction (owner 2026-11-14, watering-time li
     read({ allowedHours: 'midnight' });
     read({ allowedHours: 'midnight' });
     expect(logger.error).toHaveBeenCalledTimes(1);
+    // Malformed allowedHours clears noHourRestriction so hour-dependent copy stays off even if both were configured.
+    const malformedWithNoHour = read({ allowedHours: 'midnight', noHourRestriction: true });
+    expect(malformedWithNoHour).toMatchObject({ allowedHours: null, allowedHoursMalformed: true, noHourRestriction: false });
   });
 
   test('every other validation is unchanged: a bad allowedHours does not rescue an invalid policy', () => {
