@@ -277,4 +277,15 @@ describe('test records (owner 2026-11-19)', () => {
     const r = await MetaCapi.buildReadiness();
     expect(r.conversions.qualified_lead.candidates).toMatchObject({ total: 2, eligible: 1, internalTest: 1 });
   });
+
+  test('Meta CAPI still uploads call-originated qualified leads (Google web-only partition does not drop Meta calls)', async () => {
+    process.env.META_CAPI_ALLOW_UPLOADS = 'true';
+    const callLead = lead({ transactionId: 'waves_qualified_lead:CALL1', callOriginated: true });
+    expect(skipReason(callLead)).toBeNull();
+    mockCollect.mockResolvedValue([callLead]);
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve({ events_received: 1 }) }));
+    const r = await MetaCapi.uploadConversions({ conversionType: 'qualified_lead', validateOnly: false });
+    expect(r.sent).toBe(1);
+    expect(r.skipped).toEqual([]);
+  });
 });
