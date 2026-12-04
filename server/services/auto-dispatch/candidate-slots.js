@@ -40,6 +40,7 @@
 const { findAvailableSlots } = require('../scheduling/find-time');
 const { etDateString, addETDays, etParts } = require('../../utils/datetime-et');
 const { resolveGeo, driveMin, haversine, HQ } = require('./geo');
+const { clampDateWindow } = require('./package-followup-guard');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
 const { flexCandidateRules } = require('./flex-tier');
@@ -1663,11 +1664,7 @@ function searchWindow(service, ctx) {
       if (dateTo > round.end) dateTo = round.end;
     }
   }
-  const pkgBounds = ctx && ctx.packageFollowup && ctx.packageFollowup.dateBounds;
-  if (pkgBounds) {
-    if (pkgBounds.minDate && dateFrom < pkgBounds.minDate) dateFrom = pkgBounds.minDate;
-    if (pkgBounds.maxDate && dateTo > pkgBounds.maxDate) dateTo = pkgBounds.maxDate;
-  }
+  ({ dateFrom, dateTo } = clampDateWindow(dateFrom, dateTo, ctx?.packageFollowup?.dateBounds));
   return { dateFrom, dateTo };
 }
 

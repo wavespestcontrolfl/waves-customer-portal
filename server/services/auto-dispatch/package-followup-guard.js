@@ -128,11 +128,20 @@ async function checkPackageFollowupGuard(service, conn) {
   };
 }
 
+function clampDateWindow(dateFrom, dateTo, dateBounds) {
+  if (!dateBounds) return { dateFrom, dateTo };
+  return {
+    dateFrom: dateBounds.minDate && dateFrom < dateBounds.minDate ? dateBounds.minDate : dateFrom,
+    dateTo: dateBounds.maxDate && dateTo > dateBounds.maxDate ? dateBounds.maxDate : dateTo,
+  };
+}
+
 module.exports = {
   MIN_FOLLOWUP_DAYS,
   MAX_FOLLOWUP_DAYS,
   isPackageFollowupVisit,
   halfDayWindowFor,
   visitOneAnchorDate,
+  clampDateWindow,
   checkPackageFollowupGuard,
 };

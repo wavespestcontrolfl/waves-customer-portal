@@ -1411,9 +1411,12 @@ function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
 // together so evaluateServiceForRun stays within the complexity budget.
 async function checkPreDayMoveGuards(service, run) {
   const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
-  if (offSkip) return { skip: offSkip, pkgGuard: null };
+  if (offSkip) return { skip: offSkip, packageFollowup: null };
   const pkgGuard = await packageFollowupGuard.checkPackageFollowupGuard(service, db);
-  return { skip: pkgGuard.skip, pkgGuard };
+  const packageFollowup = pkgGuard.dateBounds || pkgGuard.halfDayWindow
+    ? { dateBounds: pkgGuard.dateBounds, halfDayWindow: pkgGuard.halfDayWindow }
+    : null;
+  return { skip: pkgGuard.skip, packageFollowup };
 }
 
 // Pass 1 for one visit: eligibility (with the geo self-heal), the day-move
@@ -1429,7 +1432,6 @@ async function evaluateServiceForRun(service, run) {
   if (!gate.elig.eligible) return logIneligible(run, service, gate.elig, gate.planCheck);
   const preGuard = await checkPreDayMoveGuards(service, run);
   if (preGuard.skip) return logSkip(run, service, preGuard.skip);
-  const { pkgGuard } = preGuard;
 
   // ── Day-move guard (only when a guard mode is active) ──
   const guard = dayMoveGuarded(guardMode, service)
@@ -1494,9 +1496,7 @@ async function evaluateServiceForRun(service, run) {
     ...(guard.window ? { tierWindow: guard.window, tierMeta: guard.meta } : {}),
     // PACKAGE FOLLOW-UP GUARD: date bounds + half-day lock passed separately
     // so raw customer prefs stay untouched for preferencesChanged checks.
-    ...(pkgGuard && (pkgGuard.dateBounds || pkgGuard.halfDayWindow)
-      ? { packageFollowup: { dateBounds: pkgGuard.dateBounds, halfDayWindow: pkgGuard.halfDayWindow } }
-      : {}),
+    packageFollowup: preGuard.packageFollowup,
   };
   // At most N automatic day moves per visit: decided before any candidate search.
   const limited = await moveLimitGate(service, ctx, run, run.moveCounts);
