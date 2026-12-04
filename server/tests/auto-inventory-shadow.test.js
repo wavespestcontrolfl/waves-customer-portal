@@ -137,7 +137,16 @@ function createFakeKnex(seed = {}) {
   }
 
   const knex = (t) => query(t);
-  knex.raw = (sql) => sql;
+  knex.raw = (sql, bindings) => {
+    if (bindings && typeof bindings === 'object' && 'pairs' in bindings) {
+      const rows = (seed.taurus_ledger_rows || []).filter((r) => (
+        (!bindings.yearStart || r.application_date >= bindings.yearStart)
+        && (!bindings.nextYearStart || r.application_date < bindings.nextYearStart)
+      ));
+      return Promise.resolve({ rows });
+    }
+    return sql;
+  };
   knex.schema = { hasTable: async (name) => Object.prototype.hasOwnProperty.call(tables, name) };
   knex.transaction = async (fn) => fn(knex);
   knex._tables = tables;
@@ -462,6 +471,45 @@ describe('procurement/auto-inventory-shadow', () => {
     expect(res.scorecard.actualBaseBuys).toBe(1);
     expect(res.scorecard.unresolvedTimingCount).toBe(1);
     expect(res.scorecard.readyForLive).toBe(false);
+  });
+
+  test('reconciles explicit receipts and termite purchases across garage transfers, and excludes Taurus-ineligible homes from Taurus demand', async () => {
+    const conn = createFakeKnex({
+      technicians: [{ id: TECH_1, name: 'Adam', active: true, supply_store: 'SiteOne #238' }],
+      products_catalog: [
+        { id: TAURUS_ID, name: 'Taurus SC', active: true, inventory_unit: 'fl_oz', best_price: 86.63, unit_size_oz: 78 },
+        { id: CROSSCHECK_ID, name: 'LESCO Crosscheck Plus', active: true, inventory_unit: 'fl_oz', best_price: 30.90, unit_size_oz: 128 },
+      ],
+      scheduled_services: [
+        // Completed termite job on Dec 1 explaining the 2-bottle termite purchase below
+        { id: 'v-termite', technician_id: TECH_1, scheduled_date: '2026-12-01', status: 'completed', service_type: 'Pre-Slab Termiticide Treatment' },
+        // Upcoming pest visit for customer c-maxed who already used 4 Taurus applications this year (Taurus-ineligible, Crosscheck-eligible!)
+        { id: 'v-maxed', technician_id: TECH_1, scheduled_date: '2026-12-06', customer_id: 'c-maxed', property_id: 'p-maxed', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+      ],
+      // 4 prior low-rate Taurus applications in 2026 at c-maxed / p-maxed -> yearly label cap exhausted!
+      taurus_ledger_rows: [1, 2, 3, 4].map((i) => ({
+        id: `pah-${i}`, service_record_id: `sr-${i}`, q_customer_id: 'c-maxed', q_property_id: 'p-maxed',
+        application_date: `2026-0${i}-15`, quantity_applied: 1.6, quantity_unit: 'fl_oz',
+      })),
+      product_inventory_movements: [
+        // Explicit Crosscheck receipt on TECH_1 (+1 jug) followed by garage transfer to TECH_1 -> MUST stay 1 jug (NOT 2!)
+        { id: 'm-exp', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 128, unit: 'fl_oz', created_at: '2026-11-20T14:00:00Z' },
+        { id: 'm-exp-gt', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'tech_transfer', quantity: 128, unit: 'fl_oz', created_at: '2026-11-21T14:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: null } },
+        // 2-bottle termite Taurus purchase followed by 2-bottle garage transfer to TECH_1 -> termite stream preserved, base stock stays 1.0!
+        { id: 'm-t-buy', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 156, unit: 'fl_oz', created_at: '2026-12-01T10:00:00Z', metadata: { orderNumber: 'INV-T-9' } },
+        { id: 'm-t-gt', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'tech_transfer', quantity: 156, unit: 'fl_oz', created_at: '2026-12-01T12:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: null } },
+      ],
+    });
+    const res = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:17:00Z'), notify: async () => ({ id: 'a-p2' }) });
+    const taurus = res.recommendations.find((r) => r.productId === TAURUS_ID);
+    const cross = res.recommendations.find((r) => r.productId === CROSSCHECK_ID);
+    // Explicit Crosscheck receipt + garage transfer = 1.0 base + 1.0 (NOT +2.0!) = 2.0
+    expect(cross.estimatedContainers).toBe(2.0);
+    expect(cross.projectedDemandContainers).toBeGreaterThan(0);
+    // Termite Taurus purchase + garage transfer stays out of base stock (1.0 spare only), AND Taurus-ineligible visit projects 0 demand -> 0 recommended!
+    expect(taurus.estimatedContainers).toBe(1.0);
+    expect(taurus.projectedDemandContainers).toBe(0);
+    expect(taurus.recommendedContainers).toBe(0);
   });
 
   test('buildObservedIntervalRates merges split same-day receipts and clamp alert passes admin alert rules', async () => {
