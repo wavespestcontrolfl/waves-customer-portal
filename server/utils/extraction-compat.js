@@ -496,6 +496,11 @@ function mapCallNatureToLegacy(nature) {
 //     DIFFERENT values, merged.email is nulled and BOTH raw candidates ride
 //     on merged.email_candidates for the read-back card — never picked
 //     here. Equal-normalized values, V1-only, and V2-only are unaffected.
+function nonAssessmentServiceLabel(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  return s && !/^waves\s+assessment$/i.test(s) ? s : null;
+}
+
 function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock, callerPhone = null } = {}) {
   const adoptedFields = [];
   if (!isV2Extraction(v2Extraction)) return { merged: extracted, adoptedFields };
@@ -792,11 +797,7 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // fillers alone left a V1 'General Pest Control' canonically mislabeled
   // (codex r9 P2). Cross-family V1 labels and non-concrete Waves Assessment
   // picks are still never overridden.
-  const nonAssessmentSpecific = flat.specific_service_name
-    && !/^waves\s+assessment$/i.test(String(flat.specific_service_name).trim())
-    ? flat.specific_service_name
-    : null;
-  const preciseV2Label = nonAssessmentSpecific || v2CategoryLabel || null;
+  const preciseV2Label = nonAssessmentServiceLabel(flat.specific_service_name) || v2CategoryLabel || null;
   if (preciseV2Label && coarseAlias) {
     for (const key of ['matched_service', 'requested_service']) {
       if (merged[key] === coarseAlias) adopt(key, preciseV2Label);
