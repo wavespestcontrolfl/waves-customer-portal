@@ -259,6 +259,9 @@ function exclusionReason(candidate) {
 function skipReason(candidate) {
   const excluded = exclusionReason(candidate);
   if (excluded) return excluded;
+  if (candidate.conversionType === 'qualified_lead' && candidate.callOriginated) {
+    return 'call_originated_lead';
+  }
   if (!candidate.eventTimestamp) return 'missing_event_timestamp';
   if (!candidateHasClickId(candidate) && !candidateHasUserData(candidate)) {
     // Distinguish "we stripped the identifiers for consent" from "the source
@@ -433,11 +436,35 @@ function leadIsInternalTest(row) {
   });
 }
 
+const CALL_ORIGINATED_LEAD_TYPES = new Set(['inbound_call', 'voicemail']);
+
+// Calls (120s+) already upload as Primary `Calls Conversions (Google Ads)`.
+// Keep Google's Qualified Lead Primary stream strictly web-form/quote so a
+// single phone lead never double-counts across both Primary actions.
+function isCallOriginatedLead(row) {
+  if (!row) return false;
+  if (String(row.first_contact_channel || '').trim().toLowerCase() === 'call') return true;
+  if (String(row.twilio_call_sid || '').trim()) return true;
+  return CALL_ORIGINATED_LEAD_TYPES.has(String(row.lead_type || '').trim().toLowerCase());
+}
+
+function leadMetadata(row) {
+  return {
+    leadSource: row.source_name || null,
+    sourceType: row.source_type || null,
+    channel: row.channel || null,
+    firstContactChannel: row.first_contact_channel || null,
+    leadType: row.lead_type || null,
+    status: row.status || null,
+  };
+}
+
 function mapLeadCandidate(row) {
   const eventTimestamp = toRfc3339(row.converted_at || row.first_contact_at || row.created_at);
   return {
     ...leadIdentity(row),
     internalTest: leadIsInternalTest(row),
+    callOriginated: isCallOriginatedLead(row),
     // Both name/address sources, so consent cleaning can re-pick the identity
     // if it swaps a phone. Stripped before upload; never sent.
     identitySources: leadIdentitySources(row),
@@ -470,12 +497,7 @@ function mapLeadCandidate(row) {
       { email: row.email || null, phone: row.phone || null },
       { email: row.customer_email || null, phone: row.customer_phone || null },
     ],
-    metadata: {
-      leadSource: row.source_name || null,
-      sourceType: row.source_type || null,
-      channel: row.channel || null,
-      status: row.status || null,
-    },
+    metadata: leadMetadata(row),
   };
 }
 
@@ -659,6 +681,9 @@ async function collectQualifiedLeadCandidates({ since, endDate, limit = MAX_LIMI
       'l.estimate_id',
       'l.customer_id',
       'l.first_contact_at',
+      'l.first_contact_channel',
+      'l.twilio_call_sid',
+      'l.lead_type',
       'l.converted_at',
       'l.created_at',
       'l.status',
@@ -993,6 +1018,7 @@ function summarizeCandidates(candidates, existingByTransaction = new Map()) {
     eligible: 0,
     alreadySent: 0,
     pending: 0,
+    callOriginatedLead: 0,
     missingMatchKeys: 0,
     missingConversionValue: 0,
     missingEventTimestamp: 0,
@@ -1007,6 +1033,7 @@ function summarizeCandidates(candidates, existingByTransaction = new Map()) {
     const priorReason = priorUploadSkipReason(existing);
     if (priorReason === 'already_sent') counts.alreadySent += 1;
     if (priorReason === 'upload_pending') counts.pending += 1;
+    if (reason === 'call_originated_lead') counts.callOriginatedLead += 1;
     if (reason === 'consent_suppressed') counts.consentSuppressed += 1;
     if (reason === 'missing_match_keys') counts.missingMatchKeys += 1;
     if (reason === 'missing_conversion_value') counts.missingConversionValue += 1;
@@ -1412,6 +1439,7 @@ module.exports = {
     JUNK_LEAD_STATUSES,
     googleAddressParts,
     hashedUserData,
+    isCallOriginatedLead,
     mapCompletedJobCandidate,
     mapLeadCandidate,
     matchKeys,

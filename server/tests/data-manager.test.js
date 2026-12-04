@@ -39,6 +39,7 @@ const {
   JUNK_LEAD_STATUSES,
   collectCandidates,
   hashedUserData,
+  isCallOriginatedLead,
   mapCompletedJobCandidate,
   mapLeadCandidate,
   normalizeEmail,
@@ -963,5 +964,53 @@ describe('test records and junk leads (owner 2026-11-19)', () => {
       { transactionId: 't', internalTest: true },
     ]);
     expect(kept.internalTest).toBe(true);
+  });
+
+  test('call-originated qualified leads are partitioned out of Google Qualified Lead uploads while completed jobs & web forms stay', () => {
+    expect(isCallOriginatedLead({ first_contact_channel: 'call' })).toBe(true);
+    expect(isCallOriginatedLead({ twilio_call_sid: 'CA123' })).toBe(true);
+    expect(isCallOriginatedLead({ lead_type: 'inbound_call' })).toBe(true);
+    expect(isCallOriginatedLead({ lead_type: 'voicemail' })).toBe(true);
+    expect(isCallOriginatedLead({ first_contact_channel: 'form', lead_type: 'form_submission' })).toBe(false);
+    expect(isCallOriginatedLead({ first_contact_channel: 'website_quote', lead_type: 'quote_wizard' })).toBe(false);
+    expect(isCallOriginatedLead({ first_contact_channel: 'sms', lead_type: 'inbound_sms' })).toBe(false);
+
+    const phoneLead = mapLeadCandidate({
+      ...baseLead,
+      id: 'l-call',
+      first_contact_channel: 'call',
+      twilio_call_sid: 'CA999',
+      lead_type: 'inbound_call',
+    });
+    const webLead = mapLeadCandidate({
+      ...baseLead,
+      id: 'l-web',
+      first_contact_channel: 'form',
+      lead_type: 'form_submission',
+    });
+    expect(phoneLead.callOriginated).toBe(true);
+    expect(skipReason(phoneLead)).toBe('call_originated_lead');
+    expect(webLead.callOriginated).toBe(false);
+    expect(skipReason(webLead)).toBeNull();
+
+    // Completed job revenue remains Secondary and still uploads call-sourced wins.
+    const completedCallJob = mapCompletedJobCandidate({
+      id: 'ea-call',
+      service_date: '2026-11-17',
+      invoice_total: 496,
+      lead_email: 'pat@example.com',
+      lead_phone: '9415550100',
+    });
+    completedCallJob.callOriginated = true;
+    expect(skipReason(completedCallJob)).toBeNull();
+
+    const summary = summarizeCandidates([phoneLead, webLead]);
+    expect(summary.counts).toMatchObject({
+      total: 2,
+      eligible: 1,
+      callOriginatedLead: 1,
+      skipped: 1,
+    });
+    expect(summary.rows.map((r) => r.skipReason)).toEqual(['call_originated_lead', null]);
   });
 });

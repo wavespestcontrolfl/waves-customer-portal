@@ -184,4 +184,30 @@ jest.setTimeout(30000);
     await merge(retired, kept);
     expect((await qualified())[0]).toMatchObject({ internalTest: true });
   });
+
+  test('collectCandidates returns both call and web leads for Meta while Google skipReason partitions call leads out', async () => {
+    const c = await customer();
+    const callLead = await lead(c, {
+      email: 'caller@example.com',
+      phone: '+19415550188',
+      first_contact_channel: 'call',
+      twilio_call_sid: 'CA1234567890',
+      lead_type: 'inbound_call',
+    });
+    const webLead = await lead(c, {
+      email: 'web@example.com',
+      phone: '+19415550199',
+      first_contact_channel: 'form',
+      twilio_call_sid: null,
+      lead_type: 'form_submission',
+    });
+    const out = await qualified();
+    const byId = new Map(out.map((item) => [item.leadId, item]));
+    expect(byId.has(callLead.id)).toBe(true);
+    expect(byId.has(webLead.id)).toBe(true);
+    expect(byId.get(callLead.id).callOriginated).toBe(true);
+    expect(byId.get(webLead.id).callOriginated).toBe(false);
+    expect(_private.skipReason(byId.get(callLead.id))).toBe('call_originated_lead');
+    expect(_private.skipReason(byId.get(webLead.id))).toBeNull();
+  });
 });
