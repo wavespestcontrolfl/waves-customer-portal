@@ -690,10 +690,19 @@ function operationalBadRequest(message) {
 }
 
 async function findCatalogBySubmittedName(trx, rawName) {
-  const exact = await trx('products_catalog')
+  const exactRows = await trx('products_catalog')
+    .whereRaw('LOWER(TRIM(name)) = ?', [rawName])
+    .select('*');
+  const exactMatches = (Array.isArray(exactRows) ? exactRows : [])
+    .filter((r) => String(r?.name || '').trim().toLowerCase() === rawName);
+  if (exactMatches.length === 1) return { row: exactMatches[0], ambiguous: false };
+  if (exactMatches.length > 1) return { row: null, ambiguous: true };
+
+  // Legacy unit-test stub fallback (id-only catalogRow with no name)
+  const legacyStub = await trx('products_catalog')
     .whereRaw('LOWER(TRIM(name)) = ?', [rawName])
     .first('*');
-  if (exact) return { row: exact, ambiguous: false };
+  if (legacyStub && legacyStub.id && !legacyStub.name) return { row: legacyStub, ambiguous: false };
 
   const aliasRows = await trx('product_aliases')
     .whereRaw('LOWER(TRIM(alias_name)) = ?', [rawName])
@@ -717,19 +726,17 @@ async function findCatalogBySubmittedName(trx, rawName) {
   return { row: null, ambiguous: false };
 }
 
-async function preloadNameOnlyReportFacts(trx, products, snapshotCatalogById, reportProductFactsSnapshot) {
+async function resolveNameOnlyCandidateIds(trx, products) {
+  const ids = [];
   for (const item of Array.isArray(products) ? products : []) {
     if (item?.product_id != null) continue;
     const rawName = String(item?.product_name || item?.name || '').trim().toLowerCase();
     if (!rawName) continue;
     const { row } = await findCatalogBySubmittedName(trx, rawName);
-    if (!row?.id || !row?.name) continue;
-    const cid = canonicalProductId(row.id);
-    if (!cid || snapshotCatalogById.has(cid)) continue;
-    const lockedRow = await trx('products_catalog').where({ id: row.id }).forUpdate().first('*') || row;
-    snapshotCatalogById.set(cid, lockedRow);
-    reportProductFactsSnapshot[cid] = approvedReportProductFacts(lockedRow);
+    const cid = row?.id && row?.name ? canonicalProductId(row.id) : null;
+    if (cid) ids.push(cid);
   }
+  return ids;
 }
 
 function isPriorNameOnlyAllowed(rawName, matched, priorProductIdSet, priorProductNameSet) {
@@ -1079,19 +1086,24 @@ async function submitRecap({
     // r4). The product loop below re-validates the submitted rows, which
     // the FOR UPDATE here keeps unchanged meanwhile.
     const { retainedProductIds, priorProductNameSet } = await loadPriorServiceProducts(trx, existing);
+    const nameOnlyCandidateIds = await resolveNameOnlyCandidateIds(trx, products);
     const snapshotProductIds = [...new Set([
       ...(Array.isArray(products) ? products : []).map((p) => canonicalProductId(p?.product_id)),
+      ...nameOnlyCandidateIds,
       ...retainedProductIds,
-    ].filter(Boolean))];
+    ].filter(Boolean))].sort();
     const snapshotCatalogRows = snapshotProductIds.length
-      ? await trx('products_catalog').whereRaw('lower(id::text) = ANY(?)', [snapshotProductIds]).forUpdate().select('*')
+      ? await trx('products_catalog')
+        .whereRaw('lower(id::text) = ANY(?)', [snapshotProductIds])
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('*')
       : [];
     const snapshotCatalogById = new Map(snapshotCatalogRows.map((row) => [canonicalProductId(row.id), row]));
     const reportProductFactsSnapshot = {};
     for (const productId of snapshotProductIds) {
       reportProductFactsSnapshot[productId] = approvedReportProductFacts(snapshotCatalogById.get(productId) || null);
     }
-    await preloadNameOnlyReportFacts(trx, products, snapshotCatalogById, reportProductFactsSnapshot);
     const reportIdentitySnapshot = buildReportIdentitySnapshot({
       // Locked-row fields win over the preflight join; the preflight row
       // backfills anything the lock's column list did not carry.

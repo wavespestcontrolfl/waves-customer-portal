@@ -377,6 +377,9 @@ async function loadActiveCatalogWithAliases(db) {
     .where(function activeProducts() {
       this.where({ active: true }).orWhereNull('active');
     })
+    .where(function selectableProducts() {
+      this.where('tech_selectable', true).orWhereNull('tech_selectable');
+    })
     .select(
       'id', 'name', 'category', 'formulation', 'application_method',
       'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'epa_reg_number',

@@ -372,9 +372,14 @@ const ComplianceService = {
       if (sp.product_id) {
         catalog = await k('products_catalog').where({ id: sp.product_id }).first();
       } else if (sp.product_name) {
-        catalog = await k('products_catalog')
-          .where('name', 'ilike', `%${sp.product_name}%`)
+        const needle = String(sp.product_name).trim();
+        const escaped = needle.replace(/[\\%_]/g, '\\$&');
+        const candidate = await k('products_catalog')
+          .where('name', 'ilike', `%${escaped}%`)
           .first();
+        if (candidate && String(candidate.name || '').toLowerCase().includes(needle.toLowerCase())) {
+          catalog = candidate;
+        }
       }
 
       const productId = catalog?.id || sp.product_id || null;

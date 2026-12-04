@@ -336,7 +336,11 @@ describe('recap and completion quarantine guards', () => {
     const makeNameTrx = ({ catalog = [], aliases = [] }) => (table) => ({
       whereRaw: (_sql, [val]) => ({
         first: async () => (table === 'products_catalog' ? catalog.find((c) => c.name.trim().toLowerCase() === val) || null : null),
-        select: async () => (table === 'product_aliases' ? aliases.filter((a) => a.alias_name.trim().toLowerCase() === val) : []),
+        select: async () => {
+          if (table === 'product_aliases') return aliases.filter((a) => a.alias_name.trim().toLowerCase() === val);
+          if (table === 'products_catalog') return catalog.filter((c) => c.name.trim().toLowerCase() === val);
+          return [];
+        },
       }),
       where: (arg1, _op, arg3) => ({
         first: async () => (table === 'products_catalog' && typeof arg1 === 'object' ? catalog.find((c) => c.id === arg1.id) || null : null),
@@ -377,6 +381,17 @@ describe('recap and completion quarantine guards', () => {
     // Inactive catalog product submitted by name-only -> rejected!
     const inactiveEntry = { submittedProductId: null, row: { product_name: 'Old Discontinued Spray' } };
     await expect(resolveRecapCatalogRow(ambigTrx, inactiveEntry, { priorProductNameSet: new Set(), priorProductIdSet: new Set() })).rejects.toMatchObject({ statusCode: 400 });
+
+    // Duplicate exact names (e.g. two Tekko Pro IGR rows with distinct EPA numbers) -> rejected as ambiguous!
+    const dupExactTrx = makeNameTrx({
+      catalog: [
+        { id: 'p-tekko-1', name: 'Tekko Pro IGR', active: true, tech_selectable: true },
+        { id: 'p-tekko-2', name: 'Tekko Pro IGR', active: true, tech_selectable: true },
+      ],
+    });
+    const dupEntry = { submittedProductId: null, row: { product_name: 'Tekko Pro IGR' } };
+    await expect(resolveRecapCatalogRow(dupExactTrx, dupEntry, { priorProductNameSet: new Set(), priorProductIdSet: new Set() })).rejects.toMatchObject({ statusCode: 400 });
+    expect(dupEntry.resolvedLedgerCatalogId).toBeNull();
   });
 
   test('scheduled completion inventory block and write guard both reject tech_selectable=false products', () => {
