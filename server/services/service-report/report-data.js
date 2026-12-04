@@ -2744,13 +2744,61 @@ function lawnReportClarityLive() {
   return typeof featureGates.lawnReportClarityLive === 'function' && featureGates.lawnReportClarityLive();
 }
 
-async function lawnPhotoUrl(photo) {
-  if (!photo?.s3_key || String(photo.s3_key).startsWith('pending/') || !PhotoService) return null;
+// GATE_LAWN_PHOTO_LIGHT_MATCH: read at call time; a partial feature-gates mock means off.
+function lawnPhotoLightMatchLive() {
+  return typeof featureGates.lawnPhotoLightMatchLive === 'function' && featureGates.lawnPhotoLightMatchLive();
+}
+
+async function signLawnPhotoS3Key(s3Key) {
+  if (!s3Key || String(s3Key).startsWith('pending/') || !PhotoService) return null;
   try {
-    return await PhotoService.getViewUrl(photo.s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS);
+    return await PhotoService.getViewUrl(s3Key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS);
   } catch {
     return null;
   }
+}
+
+async function lawnPhotoUrl(photo) {
+  const { preferredPhotoS3Key } = require('../lawn-photo-progression');
+  return signLawnPhotoS3Key(preferredPhotoS3Key(photo));
+}
+
+async function loadLawnProgressionFrames({ historyRows, assessment, service, propertyHistoryEnabled, knex }) {
+  if (!Array.isArray(historyRows) || historyRows.length < 2) return null;
+  const ids = [...new Set(historyRows.map((r) => r?.id).filter(Boolean))];
+  if (ids.length < 2) return null;
+  const allPhotos = await knex('lawn_assessment_photos')
+    .whereIn('assessment_id', ids)
+    .where({ customer_visible: true })
+    .orderBy('is_best_photo', 'desc')
+    .orderBy('quality_score', 'desc')
+    .orderBy('photo_order', 'asc')
+    .catch(() => []);
+  const photosByAssessment = new Map();
+  for (const p of allPhotos) {
+    const key = String(p.assessment_id);
+    if (!photosByAssessment.has(key)) photosByAssessment.set(key, []);
+    photosByAssessment.get(key).push(p);
+  }
+  let lightsByAssessment = new Map();
+  const visitAssessOn = typeof featureGates.gateEnvValue === 'function' && featureGates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
+  if (visitAssessOn) {
+    try {
+      lightsByAssessment = await require('../lawn-lighting').loadVisitLights(knex, ids, { customerId: service.customer_id });
+    } catch { /* fail-soft: unknown light falls back to Visit 1 */ }
+  }
+  const { buildProgressionFrames } = require('../lawn-photo-progression');
+  const result = await buildProgressionFrames({
+    historyRows,
+    photosByAssessment,
+    lightsByAssessment,
+    currentAssessment: assessment,
+    scoreOf: (row) => calculateLawnOverallScore(row),
+    dateOf: (row) => (propertyHistoryEnabled ? (row.visit_date || row.service_date) : row.service_date),
+    signUrl: signLawnPhotoS3Key,
+    lightMatchLive: lawnPhotoLightMatchLive(),
+  });
+  return result?.frames?.length >= 2 ? { progression: result.frames } : {};
 }
 
 // Raised when a render pins an assessment that this report cannot legitimately
@@ -3533,6 +3581,7 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
   }
 
   let beforeAfter = null;
+  let progressionPart = {};
   if (historyRows.length >= 2) {
     // The before/after slider claims "the same lawn, then vs now" — pairing the
     // best photo of each visit regardless of WHERE it was taken produced a bed
@@ -3594,6 +3643,11 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
         overall: lawnScoreDelta(calculateLawnOverallScore(assessment), calculateLawnOverallScore(initialRow)),
       },
     };
+    progressionPart = await loadLawnProgressionFrames({
+      historyRows, assessment, service, propertyHistoryEnabled, knex,
+    })
+      // read-failure-exempt: display-only photo progression slider frames
+      .catch(() => ({}));
   }
 
   const turfProfile = await knex('customer_turf_profiles')
@@ -3878,6 +3932,7 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     photos,
     ...(photoSet.length ? { photoSet } : {}),
     beforeAfter,
+    ...progressionPart,
     recommendations: parseJsonObject(assessment.recommendations),
     observations: singleVoiceObservation(assessment.observations),
     aiSummary: assessment.ai_summary || null,
