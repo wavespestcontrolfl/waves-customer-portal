@@ -2132,7 +2132,9 @@ function formatNotDoneAlertParts(req, svc) {
   const customerLabel = [firstName, lastInitial ? `${lastInitial[0]}.` : ''].filter(Boolean).join(' ') || 'customer';
   const svcLabel = String(svc.service_type || 'service').replace(/\s+Service$/i, '').trim() || 'service';
   const schedDay = dateOnlyStr(svc.scheduled_date) || '';
-  const link = schedDay ? `/admin/dispatch?date=${schedDay}&visitId=${svc.id}` : `/admin/dispatch?visitId=${svc.id}`;
+  const link = schedDay
+    ? `/admin/dispatch?tab=schedule&date=${schedDay}&appointment=${svc.id}`
+    : `/admin/dispatch?tab=schedule&appointment=${svc.id}`;
   const noteSuffix = rawReason ? ` Tech note: ${rawReason}.` : '';
   const detail = `${techFirst} flagged ${svc.service_type || 'service'} as not done today for ${customerLabel}.${noteSuffix} Visit remains open (not cancelled; no customer message sent).`;
   return { rawReason, link, detail, why: buildNotDoneWhy({ techFirst, svcLabel, customerLabel }) };

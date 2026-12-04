@@ -20,8 +20,10 @@ async function postJson(app, urlPath, body) {
 
 const {
   isSameDrivewayPair,
+  partitionSameDrivewayStops,
   syncSameDrivewaySiblings,
   resolveSameDrivewayCostShare,
+  applySameDrivewayCostShare,
 } = require('../services/same-driveway-siblings');
 
 describe('same-driveway-siblings (PR 1A)', () => {
@@ -85,18 +87,22 @@ describe('same-driveway-siblings (PR 1A)', () => {
 
       const makeQuery = (table) => {
         const isSvc = table === 'scheduled_services' || String(table).startsWith('scheduled_services');
+        let isHoldProbe = false;
         let resolvedRows = isSvc ? [{ ...sib }] : [];
         const q = {
           leftJoin() { return q; },
           where() { return q; },
           whereRaw() { return q; },
           whereNull() { return q; },
-          whereNotNull() { return q; },
+          whereNotNull() { isHoldProbe = true; return q; },
           whereNot() { return q; },
           whereIn() { return q; },
+          whereNotIn() { return q; },
+          whereExists() { isHoldProbe = true; return q; },
+          modify(fn) { fn(q); return q; },
           select() { return q; },
           forUpdate() { return q; },
-          first() { return Promise.resolve(isSvc ? { ...sib } : null); },
+          first() { return Promise.resolve(isSvc && !isHoldProbe ? { ...sib } : null); },
           update(patch) {
             if (isSvc) updates.push(patch);
             const p = Promise.resolve(1);
@@ -159,18 +165,22 @@ describe('same-driveway-siblings (PR 1A)', () => {
       const updates = [];
       const makeQuery = (table) => {
         const isSvc = table === 'scheduled_services' || String(table).startsWith('scheduled_services');
+        let isHoldProbe = false;
         const resolvedRows = isSvc ? [{ ...sib }] : [];
         const q = {
           leftJoin() { return q; },
           where() { return q; },
           whereRaw() { return q; },
           whereNull() { return q; },
-          whereNotNull() { return q; },
+          whereNotNull() { isHoldProbe = true; return q; },
           whereNot() { return q; },
           whereIn() { return q; },
+          whereNotIn() { return q; },
+          whereExists() { isHoldProbe = true; return q; },
+          modify(fn) { fn(q); return q; },
           select() { return q; },
           forUpdate() { return q; },
-          first: () => Promise.resolve(isSvc ? { ...sib } : null),
+          first: () => Promise.resolve(isSvc && !isHoldProbe ? { ...sib } : null),
           update: (patch) => {
             if (isSvc) updates.push(patch);
             const p = Promise.resolve(1);
@@ -203,6 +213,64 @@ describe('same-driveway-siblings (PR 1A)', () => {
       expect(updates[0]).not.toHaveProperty('actual_start_time');
       expect(updates[0]).not.toHaveProperty('check_in_time');
     });
+
+    it('never advances a sibling that is on customer hold (GATE_VISIT_HOLD) or outside the non-transitive stop bucket', async () => {
+      const prevGate = process.env.GATE_VISIT_HOLD;
+      process.env.GATE_VISIT_HOLD = 'true';
+      try {
+        const rowA = { ...base, id: '11111111-1111-4111-8111-111111111111', window_start: '08:00:00', status: 'completed' };
+        const rowB = { ...base, id: '22222222-2222-4222-8222-222222222222', window_start: '10:00:00', status: 'confirmed' };
+        const rowC = { ...base, id: '33333333-3333-4333-8333-333333333333', window_start: '12:00:00', status: 'confirmed', customer_confirmed: true };
+        const heldSib = { ...base, id: '44444444-4444-4444-8444-444444444444', window_start: '10:00:00', status: 'confirmed', held_at: null, customer_confirmed: true };
+
+        // Non-transitive partition matches client routeStops.js: [A, B, heldSib] and [C]
+        const buckets = partitionSameDrivewayStops([rowA, rowB, rowC]);
+        expect(buckets.map((b) => b.map((r) => r.id))).toEqual([[rowA.id, rowB.id], [rowC.id]]);
+
+        // Even if heldSib slipped past initial read (raced into hold before trx lock),
+        // rechecking visitHold.isVisitHeld under forUpdate() blocks any status/timestamp write.
+        const updates = [];
+        const makeDb = (rows) => {
+          const fn = (table) => {
+            const isSvc = table === 'scheduled_services' || String(table).startsWith('scheduled_services');
+            let heldCheck = false;
+            let streetCheck = false;
+            const q = {
+              where() { return q; },
+              whereNull() { return q; },
+              whereNotNull(col) { if (col === 'held_at') heldCheck = true; return q; },
+              whereNotIn() { return q; },
+              whereIn() { return q; },
+              whereExists() { streetCheck = true; return q; },
+              modify(cb) { cb(q); return q; },
+              forUpdate() { return q; },
+              select: () => Promise.resolve(isSvc ? rows : []),
+              first: () => {
+                if (!isSvc) return Promise.resolve(null);
+                if (streetCheck) return Promise.resolve(null);
+                if (heldCheck) return Promise.resolve({ id: heldSib.id }); // held under lock!
+                return Promise.resolve({ ...heldSib });
+              },
+              update(patch) { updates.push(patch); return Promise.resolve(1); },
+            };
+            return q;
+          };
+          fn.transaction = async (cb) => cb(fn);
+          return fn;
+        };
+
+        const out = await syncSameDrivewaySiblings(rowB, 'on_site', {
+          actorId: 'tech-1',
+          timestamp: new Date('2026-12-04T15:00:00.000Z'),
+          db: makeDb([rowA, rowB, rowC, heldSib]),
+        });
+        expect(out.siblingIds).toEqual([]);
+        expect(updates).toEqual([]);
+      } finally {
+        if (prevGate === undefined) delete process.env.GATE_VISIT_HOLD;
+        else process.env.GATE_VISIT_HOLD = prevGate;
+      }
+    });
   });
 
   describe('resolveSameDrivewayCostShare — non-double-counted labor & drive guard', () => {
@@ -216,6 +284,8 @@ describe('same-driveway-siblings (PR 1A)', () => {
           whereNotNull() { return q; },
           whereNot() { return q; },
           whereIn() { return q; },
+          whereNotIn() { return q; },
+          modify(fn) { fn(q); return q; },
           select: () => Promise.resolve(rows),
         };
         return q;
@@ -303,6 +373,21 @@ describe('same-driveway-siblings (PR 1A)', () => {
       const otherHome = { ...v1, id: '22222222-2222-4222-8222-222222222222', property_id: 'prop-2' };
       expect(await resolveSameDrivewayCostShare(dbReturning([otherHome]), v1)).toBeNull();
     });
+
+    it('keeps drive deduplication (ownsDriveCost: false) even when office overrideLaborMinutes is set', async () => {
+      const arrived = '2026-12-04T18:00:00.000Z';
+      const v1 = { ...base, id: '11111111-1111-4111-8111-111111111111', status: 'completed', arrived_at: arrived, actual_start_time: arrived, actual_end_time: '2026-12-04T18:25:00.000Z' };
+      const v2 = { ...base, id: '22222222-2222-4222-8222-222222222222', status: 'completed', arrived_at: arrived, actual_start_time: arrived, actual_end_time: '2026-12-04T18:50:00.000Z' };
+
+      const withOverride = await applySameDrivewayCostShare(dbReturning([v1]), v2, { overrideLaborMinutes: 35 });
+      expect(withOverride.ownsDriveCost).toBe(false);
+      expect(withOverride.effectiveStartTime).toBe(arrived);
+      expect(withOverride.effectiveAllocatedLabor).toBeUndefined();
+
+      const withAllocated = await applySameDrivewayCostShare(dbReturning([v1]), v2, { allocatedLaborMinutes: 18 });
+      expect(withAllocated.ownsDriveCost).toBe(false);
+      expect(withAllocated.effectiveAllocatedLabor).toBe(18);
+    });
   });
 
   describe('POST /api/tech/services/:id/not-done-alert', () => {
@@ -377,6 +462,7 @@ describe('same-driveway-siblings (PR 1A)', () => {
       expect(category).toBe('schedule');
       expect(spec.area).toBe('Schedule');
       expect(spec.severity).toBe('needs-you');
+      expect(spec.link).toBe(`/admin/dispatch?tab=schedule&date=2026-12-04&appointment=${validId}`);
       expect(spec.subject).toEqual({ type: 'visit', id: validId });
       expect(opts.bell).toBe(true);
       expect(opts.dedupeKey).toBe(`tech_not_done_visit:${validId}`);
