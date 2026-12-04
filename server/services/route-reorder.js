@@ -1123,7 +1123,7 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
         'scheduled_services.time_window',
         'scheduled_services.estimated_duration_minutes',
         'scheduled_services.auto_dispatch_locked', 'scheduled_services.auto_dispatch_excluded',
-        'scheduled_services.customer_id',
+        'scheduled_services.customer_id', 'scheduled_services.property_id', 'scheduled_services.source_estimate_id',
         'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
         'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
         { customer_address_line1: 'customers.address_line1',
@@ -1135,6 +1135,7 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
         'scheduled_services.is_callback', 'scheduled_services.followup_included',
         'scheduled_services.notes',
         'scheduled_services.route_order', 'technicians.ramp_extra_minutes as ramp_extra_minutes', ...guardedCoordSelects(trx));
+    await require('./property-sizing-sync').attachPropertySizing(trx, live);
     const num = (v) => (v == null || v === '' ? null : parseFloat(v));
     const windowSig = (s) => windowGuardSignature(s, { repairDurationFallback: !!repair });
     const snapshot = new Map(techStops.map((s) => [s.id, {
@@ -1497,7 +1498,7 @@ async function runRouteReorder(opts = {}, conn = db) {
           includeTechRamp: true,
           select: [
             'scheduled_services.id', 'scheduled_services.technician_id',
-            'scheduled_services.customer_id',
+            'scheduled_services.customer_id', 'scheduled_services.property_id', 'scheduled_services.source_estimate_id',
             // Stamped street line: two units in one building share a parcel
             // centroid, so coordinates alone must not collapse them into one
             // physical stop (Codex #4435 r1 P1 — see isCoVisitPair).

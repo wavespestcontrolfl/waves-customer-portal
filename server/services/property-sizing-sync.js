@@ -85,6 +85,7 @@ function extractEstimateSizing(estimateData) {
   const data = parseJsonObject(estimateData);
   const inp = parseJsonObject(data.inputs);
   const eng = parseJsonObject(data.engineInputs);
+  const engSingle = parseJsonObject(data.engineInput);
   const reqProf = parseJsonObject(data.engineRequest?.profile);
   const prop = parseJsonObject(data.property);
   const resProp = parseJsonObject(data.result?.property);
@@ -94,7 +95,8 @@ function extractEstimateSizing(estimateData) {
 
   const out = {};
   const homeSqFt = firstBoundedInt([
-    inp.homeSqFt, inp.footprint, eng.homeSqFt, eng.footprint, reqProf.homeSqFt, reqProf.footprint,
+    inp.homeSqFt, inp.footprint, eng.homeSqFt, eng.footprint, engSingle.homeSqFt, engSingle.footprint,
+    reqProf.homeSqFt, reqProf.footprint,
     prop.homeSqFt, prop.livingAreaSqFt, prop.footprintSqFt, prop.footprint,
     resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
     engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
@@ -104,13 +106,15 @@ function extractEstimateSizing(estimateData) {
   const turfSqFt = firstBoundedInt([
     confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
     inp.measuredTurfSf, inp.lawnSqFt, inp.turfSf, eng.measuredTurfSf, eng.lawnSqFt, eng.turfSf,
+    engSingle.measuredTurfSf, engSingle.lawnSqFt,
     prop.turfSf, prop.lawnSqFt, resProp.turfSf, resProp.lawnSqFt, engProp.turfSf, engProp.lawnSqFt,
     lawnMeta.lsf, lawnMeta.turfSf,
   ], BOUNDS.turfSqFt);
   if (turfSqFt !== null) out.turfSqFt = turfSqFt;
 
   const bedSqFt = firstBoundedInt([
-    inp.bedArea, inp.bedSqFt, inp.ornamentalBedSqFt, eng.bedArea, eng.bedSqFt, reqProf.bedArea,
+    inp.bedArea, inp.bedSqFt, inp.ornamentalBedSqFt, eng.bedArea, eng.bedSqFt,
+    engSingle.bedArea, engSingle.bedSqFt, reqProf.bedArea, reqProf.estimatedBedAreaSf,
     prop.bedArea, prop.bedSqFt, resProp.bedArea, engProp.bedArea,
   ], BOUNDS.bedSqFt);
   if (bedSqFt !== null) out.bedSqFt = bedSqFt;
@@ -352,17 +356,24 @@ async function syncPropertySizingFromEstimate(conn, {
     const sizing = extractEstimateSizing(estimateData);
     if (!sizing) return { status: 'skipped', reason: 'no_measurements' };
 
-    const props = await conn('customer_properties')
-      .where({ customer_id: customerId, active: true })
-      .select('id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'state', 'zip', 'service_area_measurements');
-    if (!props.length) return { status: 'skipped', reason: 'no_active_property' };
+    const runSync = async (c) => {
+      const props = await c('customer_properties')
+        .where({ customer_id: customerId, active: true })
+        .select('id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'state', 'zip', 'service_area_measurements');
+      if (!props.length) return { status: 'skipped', reason: 'no_active_property' };
 
-    const { reason, target } = resolveTargetProperty(props, { propertyId, estimateAddress });
-    if (!target) return { status: 'skipped', reason };
+      const { reason, target } = resolveTargetProperty(props, { propertyId, estimateAddress });
+      if (!target) return { status: 'skipped', reason };
 
-    return await applyTargetSizing(conn, {
-      target, customerId, sizing, estimateId, dryRun, skipPropertyIds, preferExistingFields, seenFieldsByProperty,
-    });
+      return applyTargetSizing(c, {
+        target, customerId, sizing, estimateId, dryRun, skipPropertyIds, preferExistingFields, seenFieldsByProperty,
+      });
+    };
+
+    if (conn.isTransaction && typeof conn.transaction === 'function') {
+      return await conn.transaction((sp) => runSync(sp));
+    }
+    return await runSync(conn);
   } catch (err) {
     logger.warn(`[property-sizing-sync] sync skipped customer=${customerId} code=${errCode(err)}`);
     return { status: 'error', reason: errCode(err) };

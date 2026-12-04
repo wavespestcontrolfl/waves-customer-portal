@@ -1441,4 +1441,32 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(plannedWorkMinutes(matchedAccepted)).toBe(62); // NOT 25m!
     expect(mismatchedAccepted.property_sizing).toBeUndefined();
   });
+
+  test('extractEstimateSizing reads wizard engineInput and Admin V2 estimatedBedAreaSf, and syncPropertySizingFromEstimate isolates errors in a nested savepoint', async () => {
+    expect(extractEstimateSizing({
+      engineInput: { homeSqFt: 3800, measuredTurfSf: 6500 },
+      engineRequest: { profile: { estimatedBedAreaSf: 1100 } },
+    })).toEqual({
+      homeSqFt: 3800,
+      turfSqFt: 6500,
+      bedSqFt: 1100,
+    });
+
+    let savepointCalls = 0;
+    const trx = () => {
+      throw Object.assign(new Error('relation missing'), { code: '42P01' });
+    };
+    trx.isTransaction = true;
+    trx.transaction = async (fn) => {
+      savepointCalls += 1;
+      return fn(trx);
+    };
+
+    const res = await syncPropertySizingFromEstimate(trx, {
+      customerId: 'cust-1',
+      estimateData: { engineInput: { homeSqFt: 3800 } },
+    });
+    expect(savepointCalls).toBe(1);
+    expect(res).toEqual({ status: 'error', reason: '42P01' });
+  });
 });
