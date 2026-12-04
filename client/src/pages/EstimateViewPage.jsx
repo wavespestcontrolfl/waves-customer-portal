@@ -5419,7 +5419,7 @@ function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview
           <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: COLORS.navy }}>
             What to expect &amp; how to prepare
           </summary>
-          <ul style={{ margin: '8px 0 2px', paddingLeft: 18, fontSize: 13.5, color: ESTIMATE_BODY, lineHeight: 1.45 }}>
+          <ul style={{ margin: '8px 0 2px', paddingLeft: 18, fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.45 }}>
             {bullets.map((line) => (
               <li key={line} style={{ marginBottom: 4 }}>{line}</li>
             ))}
