@@ -22,7 +22,6 @@ const {
   costLineFromUsage,
   countUnitsCompatible,
   normalizeQuantityToOz,
-  packageMeasureClash,
   parsePackCount,
   parsePackSize,
   unitPriceBreakdown,
@@ -3573,6 +3572,9 @@ function measuredLandedPerOz(row, price, perOz) {
       if (perOz > 0) return perOz * (landed / price);
     }
   }
+  const landedCost = numberOrNull(row.landed_cost);
+  const oz = quantityToOz(row.quantity);
+  if (landedCost > 0 && oz > 0) return landedCost / oz;
   return storedUnitCostPerOz(row.landed_unit_price, row.unit_normalized);
 }
 
@@ -3690,19 +3692,6 @@ function invalidatePricingCacheAfterCommit(trx) {
   invalidate();
 }
 
-function measuredCostUpdate(product, statedPerOz, cogsReset) {
-  if (Object.keys(cogsReset).length) return cogsReset;
-  if (numberOrNull(product?.cost_per_unit) == null) return {};
-  if (product?.cost_unit && packageMeasureClash(product, product.cost_unit)) {
-    return { cost_per_unit: null, cost_unit: null };
-  }
-  const ozPerCostUnit = product?.cost_unit ? convertToOz(1, product.cost_unit) : null;
-  if (ozPerCostUnit > 0) {
-    return { cost_per_unit: Math.round(statedPerOz * ozPerCostUnit * 10000) / 10000 };
-  }
-  return { cost_per_unit: null, cost_unit: null };
-}
-
 async function recalcBestPriceLocked(productId, dbc) {
   // Eligibility mirrors the control-layer contract (see the review-queue
   // approve path): only active, approved/auto-approved, unexpired rows may
@@ -3775,9 +3764,7 @@ async function recalcBestPriceLocked(productId, dbc) {
       : best.statedPackTotal;
   const countCost = countScalable
     ? { cost_per_unit: Math.round(best.statedPerUnit * 10000) / 10000, cost_unit: 'each' }
-    : scalable
-      ? measuredCostUpdate(product, best.statedPerOz, cogsReset)
-      : cogsReset;
+    : cogsReset;
 
   // Update the control-layer backing/cache fields atomically with the winner:
   // the pricing-engine DB bridge only trusts best_price when

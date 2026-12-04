@@ -498,9 +498,7 @@ describe('recalcBestPrice', () => {
     expect(catalogUpdates[0].best_price).toBe(50);
   });
 
-  test('DELIVERED persistence (measured existing cost_per_unit): refreshes compatible measured cost_per_unit so job costing includes shipping', async () => {
-    // Solutions: $196 / 2.5 gal (320 oz) + $15 shipping = $211 / 320 oz = $0.659375/oz.
-    // Catalog previously held sticker cost_per_unit = $0.6125/oz; recalculation must refresh it.
+  test('DELIVERED persistence (measured existing cost_per_unit): preserves admin-owned compatible cost_per_unit while updating best_price with shipping', async () => {
     const { catalogUpdates } = wireBestPrice({
       rows: [
         { id: 'vp-sol', vendor_id: 'v-sol', price: 196, quantity: '2.5 gal', shipping_cost: 15, vendor_name: 'Solutions Pest & Lawn' },
@@ -509,33 +507,19 @@ describe('recalcBestPrice', () => {
     });
     await recalcBestPrice('prod-1');
     expect(catalogUpdates[0].best_price).toBe(84.4);
-    expect(catalogUpdates[0].cost_per_unit).toBe(0.6594);
+    expect(catalogUpdates[0]).not.toHaveProperty('cost_per_unit');
     expect(catalogUpdates[0]).not.toHaveProperty('cost_unit');
   });
 
-  test('DELIVERED persistence (measured dimension clash): gallon package or fl_oz-stocked bare-oz package with existing lb cost_unit clears cost_per_unit', async () => {
+  test('DELIVERED persistence (stale landed_unit_price when landed_cost is current): uses current landed_cost instead of stale landed_unit_price', async () => {
     const { catalogUpdates } = wireBestPrice({
       rows: [
-        { id: 'vp-sol', vendor_id: 'v-sol', price: 100, quantity: '1 gal', shipping_cost: 20, vendor_name: 'Solutions Pest & Lawn' },
+        { id: 'vp-s1', vendor_id: 'v-s1', price: 30.9, landed_cost: 30.9, quantity: '1 gal', normalized_unit_price: 0.2414, landed_unit_price: 0.4564, unit_normalized: 'oz', vendor_name: 'SiteOne' },
       ],
-      product: { unit_size_oz: 128, container_size: '1 gal', cost_per_unit: 12, cost_unit: 'lb' },
+      product: { unit_size_oz: 128 },
     });
     await recalcBestPrice('prod-1');
-    expect(catalogUpdates[0].best_price).toBe(120);
-    expect(catalogUpdates[0].cost_per_unit).toBeNull();
-    expect(catalogUpdates[0].cost_unit).toBeNull();
-
-    // Bare "64 oz" container relies on inventory_unit ('fl_oz') to detect the volume-vs-lb clash.
-    const bareOz = wireBestPrice({
-      rows: [
-        { id: 'vp-sol', vendor_id: 'v-sol', price: 64, quantity: '64 oz', shipping_cost: 16, vendor_name: 'Solutions Pest & Lawn' },
-      ],
-      product: { unit_size_oz: 64, container_size: '64 oz', inventory_unit: 'fl_oz', cost_per_unit: 12, cost_unit: 'lb' },
-    });
-    await recalcBestPrice('prod-1');
-    expect(bareOz.catalogUpdates[0].best_price).toBe(80);
-    expect(bareOz.catalogUpdates[0].cost_per_unit).toBeNull();
-    expect(bareOz.catalogUpdates[0].cost_unit).toBeNull();
+    expect(catalogUpdates[0].best_price).toBe(30.9);
   });
 
   test('DELIVERED persistence (normalized-only freight): unparseable quantity scales normalized sticker price by landed/sticker ratio for both ranking and persistence', async () => {
