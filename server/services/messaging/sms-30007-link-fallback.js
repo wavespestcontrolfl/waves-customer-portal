@@ -39,13 +39,13 @@ const { phoneIdentityKey } = require('../../utils/phone');
 const { customerTrackState } = require('../track-transitions');
 
 const FAILURE_STATUSES = new Set(['failed', 'undelivered']);
-const DELIVERED_STATUSES = new Set(['delivered', 'read']);
+const ELIGIBLE_STORED_STATUSES = new Set(['', 'queued', 'sending', 'sent', 'accepted', 'failed', 'undelivered']);
 const SMS_CHANNELS = new Set(['sms', 'both']);
 const MAX_AGE_MS = 10 * 60 * 1000;
 const RETRY_DELAYS_MS = [15 * 1000, 60 * 1000];
 const PORTAL_HOST_RE = /portal\.wavespestcontrol\.com/i;
 const ETA_LINE_RE = /^\s*eta\s*:/i;
-const ANY_URL_RE = /https?:\/\/|\bportal\.wavespestcontrol\.com\b/i;
+const ANY_URL_RE = /(?:https?:\/\/|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?)/i;
 const REAL_TWILIO_SID_RE = /^SM[a-f0-9]{32}$/i;
 
 function parseMeta(raw) {
@@ -95,7 +95,9 @@ async function resolveEnRouteChannel(customerId, prefs, customer, deps) {
     return deps.resolveEnRouteChannel(customerId, prefs, customer);
   }
   const AppointmentReminders = require('../appointment-reminders');
+  const { prefsUnavailable } = require('../customer-contact');
   const channelRow = await AppointmentReminders.resolveChannelPrefsRow(customerId, prefs, customer);
+  if (prefsUnavailable(channelRow)) return null;
   return AppointmentReminders.apptChannel(channelRow?.en_route_channel);
 }
 
@@ -153,7 +155,7 @@ async function validateVisitStillEnRoute(conn, scheduledServiceId, customerId, o
 
 function validateEligibleSmsRow(row, now) {
   const storedStatus = String(row.status || '').trim().toLowerCase();
-  if (DELIVERED_STATUSES.has(storedStatus)) return { ok: false, action: 'skip_already_delivered' };
+  if (!ELIGIBLE_STORED_STATUSES.has(storedStatus)) return { ok: false, action: 'skip_terminal_status' };
 
   const meta = parseMeta(row.metadata);
   const isEnRoute = row.message_type === 'tech_en_route' || meta.template_key === 'tech_en_route';
@@ -296,7 +298,7 @@ async function dispatchFallbackResend(conn, claimId, ctx, deps) {
   return settleSendOutcome(conn, claimId, scheduledServiceId, sendResult);
 }
 
-async function runFallbackFlow(event, callback, mode, deps) {
+async function runFallbackFlow(event, callback, mode, deps, state) {
   const conn = deps.db || db;
   const priorFallback = await conn('sms_30007_fallback_claims')
     .where({ fallback_twilio_sid: event.sid })
@@ -330,6 +332,7 @@ async function runFallbackFlow(event, callback, mode, deps) {
     mode,
   });
   if (!claimId) return { action: 'skip_duplicate' };
+  state.claimed = true;
 
   return dispatchFallbackResend(conn, claimId, {
     sid: event.sid,
@@ -342,15 +345,17 @@ async function runFallbackFlow(event, callback, mode, deps) {
 }
 
 async function handleSms30007Fallback(callback = {}, deps = {}) {
+  const state = { claimed: false };
   try {
     const event = parseCallbackEvent(callback);
     if (!event) return { action: 'ignore' };
     const mode = (deps.getMode || sms30007LinkFallbackMode)();
     if (mode === 'off') return { action: 'gate_off' };
-    return await runFallbackFlow(event, callback, mode, deps);
+    return await runFallbackFlow(event, callback, mode, deps, state);
   } catch (err) {
     const code = (err && (err.code || err.name)) || 'error';
     logger.error(`[sms-30007-fallback] handler error: ${code}`);
+    if (!state.claimed) retryLater(callback, deps);
     return { action: 'error' };
   }
 }

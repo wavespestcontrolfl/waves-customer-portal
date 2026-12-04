@@ -177,12 +177,16 @@ describe('stripEnRouteTrackingLink', () => {
     });
   });
 
-  test('returns changed:false when no portal link is present or another URL remains', () => {
+  test('returns changed:false when no portal link is present or another bare/https URL remains', () => {
     expect(stripEnRouteTrackingLink('Hi Jordan, Tech from Waves is on the way.')).toEqual({
       changed: false,
       body: '',
     });
     expect(stripEnRouteTrackingLink('Hi Jordan, see https://example.com\nTrack live: portal.wavespestcontrol.com/l/abc')).toEqual({
+      changed: false,
+      body: '',
+    });
+    expect(stripEnRouteTrackingLink('Hi Jordan, see example.com/help\nTrack live: portal.wavespestcontrol.com/l/abc')).toEqual({
       changed: false,
       body: '',
     });
@@ -263,13 +267,29 @@ describe('handleSms30007Fallback', () => {
     expect(fakeDb._claims.get('SMsilence').fallback_twilio_sid).toBeNull();
   });
 
-  test('skips when stored sms_log.status is already delivered or read', async () => {
-    const fix = baseFixture();
-    fix.smsRow.status = 'delivered';
-    const deps = baseDeps(makeFakeDb(fix));
-    expect(await handleSms30007Fallback({ sid: 'SMdeliv', status: 'undelivered', errorCode: '30007' }, deps))
-      .toEqual({ action: 'skip_already_delivered' });
-    expect(deps.sendCustomerMessage).not.toHaveBeenCalled();
+  test('skips when stored sms_log.status is already delivered, read, canceled, or partially_delivered', async () => {
+    for (const terminal of ['delivered', 'read', 'canceled', 'partially_delivered']) {
+      const fix = baseFixture();
+      fix.smsRow.status = terminal;
+      const deps = baseDeps(makeFakeDb(fix));
+      expect(await handleSms30007Fallback({ sid: `SM-${terminal}`, status: 'undelivered', errorCode: '30007' }, deps))
+        .toEqual({ action: 'skip_terminal_status' });
+      expect(deps.sendCustomerMessage).not.toHaveBeenCalled();
+    }
+  });
+
+  test('schedules bounded retry on pre-claim DB error', async () => {
+    const scheduleRetry = jest.fn();
+    const failingDb = () => ({
+      where() { return this; },
+      first() { return Promise.reject(new Error('ECONNRESET')); },
+    });
+    const res = await handleSms30007Fallback(
+      { sid: 'SMdberr', status: 'undelivered', errorCode: '30007' },
+      baseDeps(failingDb, { scheduleRetry }),
+    );
+    expect(res).toEqual({ action: 'error' });
+    expect(scheduleRetry).toHaveBeenCalledTimes(1);
   });
 
   test('skips when en_route_channel was switched to email', async () => {
