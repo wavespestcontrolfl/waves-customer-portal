@@ -27,7 +27,15 @@ const { lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = r
 const { isReserviceVisit } = require('../services/reservice-asks');
 const { percentageDiscountDollars, stackGroupConflict: discountStackGroupConflict } = require('../services/discount-stack');
 const { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } = require('../../shared/legacy-visit-money-submission.cjs');
-const { completeScheduledServiceInsert } = require('../services/booking/create-scheduled-service');
+const { completeScheduledServiceInsert, createScheduledService } = require('../services/booking/create-scheduled-service');
+const {
+  resolveMultiServiceSplitDecision,
+  guardSplitAgainstInspectionCreditInTx,
+  applySplitBookingPrimaryIfActive,
+  writeAddonsOrSplitSiblingsInTx,
+  registerSplitReminders,
+  splitAppointmentsResponseField,
+} = require('../services/multi-service-booking-split');
 const { collectiveMoveGateOn, movesAsSeries, singleMoveStamp } = require('../services/rebooker');
 const { stampedDivergesSql, stampedLine2Sql } = require('../services/stamped-address');
 const { dayStopsQuery, guardedCoordSelects } = require('../services/scheduling/day-stops');
@@ -10375,9 +10383,21 @@ async function scheduleCreateHandler(req, res, next) {
     const appointmentDiscountType = pricing.appointmentDiscount?.discountType || null;
     const appointmentDiscountAmount = pricing.appointmentDiscount?.discountAmount ?? null;
     const createdAppointments = [];
+    const splitAppointments = [];
     // Every row this booking inserts (parent, children, boosters), for assertApprovedBooking.
     const approvalRows = [];
     let svc;
+    let multiServiceSplit = await resolveMultiServiceSplitDecision({
+      db, customerId, pricing, isRecurring, memberSeriesCovered, zeroCallbackPrice, approvedBooking,
+      prepaid: req.body.prepaid, linkedEstimateId, resolvedIsCallback, boosterMonths,
+      serviceRecord, primaryServiceKey: pricing.primaryServiceKey, reqBody: req.body,
+      windowStart,
+      bookedDurationMinutes: duration,
+      discountStackingEnabled: discountStackingLive(),
+      isPercentExcluded: lineExcludedFromPercentDiscount,
+      isWdoInspectionService,
+      addonRecursAfterAnchor,
+    });
 
     const cols = await db('scheduled_services').columnInfo();
     const addonCols = pricing.addonLines.length > 0
@@ -10562,6 +10582,7 @@ async function scheduleCreateHandler(req, res, next) {
           throw approvedBookingChanged('An inspection-credit offer is now open for this customer.');
         }
       }
+      multiServiceSplit = await guardSplitAgainstInspectionCreditInTx(trx, customerId, multiServiceSplit);
       // Phone-agent double-booking backstop: the call pipeline inserts its
       // booking under this same customer lock, so re-checking here — not
       // only in the preflight above, before the slow pricing reads — sees
@@ -10878,6 +10899,9 @@ async function scheduleCreateHandler(req, res, next) {
       // (legacyCatalogName cadence map → serviceNameCandidates → unique
       // live row); a stamped identity is never overridden. Pricing, locks,
       // comms and children stay here.
+      multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
+        stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
+      });
       const adminCreateInsert = await completeScheduledServiceInsert(insertData, {
         trx, cols, source: { sourceAction: 'admin_manual' },
       });
@@ -10891,7 +10915,13 @@ async function scheduleCreateHandler(req, res, next) {
           description: `Series ${svc.id}; reviewed series ${separateProgram.existingSeriesIds.join(', ')}. Reason: ${separateProgram.reason.trim()}`,
         });
       }
-      await insertScheduledServiceAddons(trx, svc.id, pricing.addonLines, addonCols);
+      await writeAddonsOrSplitSiblingsInTx({
+        trx, svc, splitDecision: multiServiceSplit, pricing, addonCols, cols, insertData,
+        reqAdminUserId: req.technicianId, scheduledDate, splitAppointments,
+        insertScheduledServiceAddons, createScheduledService, copyStampedServiceAddressFields,
+        stampPricingRegimeMarker, stampTermiteBaitPctExclusion,
+        discountStackingEnabled: discountStackingLive(),
+      });
       // The sold area (scope) of the linked estimate's area add-ons, rebuilt from the estimate on the server (never from the
       // posted lines) and written by the same writer the customer's accept uses: without it the job card withholds the rate.
       await require('../services/area-addon-visit-rows').writeStaffBookedAreaAddOnScopes(trx, {
@@ -11655,6 +11685,7 @@ async function scheduleCreateHandler(req, res, next) {
           logger.error(`Appointment reminder registration failed for ${appt.id}: ${e.message}`);
         }
       }
+      await registerSplitReminders(AppointmentReminders, { splitAppointments, customerId, windowStart });
     } catch (e) { logger.error(`Appointment reminder registration failed: ${e.message}`); }
 
     // Inspection credit (dark behind GATE_INSPECTION_CREDIT). The durable
@@ -11699,6 +11730,7 @@ async function scheduleCreateHandler(req, res, next) {
       annualPrepay: annualPrepayResult,
       warnings: bookingWarnings,
       ...(autoAssign ? { autoAssign } : {}),
+      ...splitAppointmentsResponseField(splitAppointments),
     });
 
     // ── Post-commit side-effects (fire-and-forget; never fail the request) ──
