@@ -953,7 +953,8 @@ async function readEmails(conn, { customerId, asOf, customerEmail }, unread) {
   // received_at is Gmail's time; a backfill stores an old mail later, so the
   // row's own created_at is bounded too (Codex #6258 r5).
   const live = (query) => query.where('received_at', '<', asOf).where('created_at', '<', asOf).whereNull('quarantined_at')
-    .whereRaw("COALESCE(classification, '') <> 'spam'");
+    .whereRaw("COALESCE(classification, '') <> 'spam'")
+    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)");
   // The mail sync also links an inbound mail by the sender's display name
   // alone (email-actions.js), and a display name is whatever the sender
   // typed. Only a mail FROM the customer's own address is the customer's
@@ -1112,8 +1113,25 @@ async function readPropertyNotes(conn, { customerId, asOf }, unread) {
 // staff-appended timing instruction stays `from: 'staff'`.
 const SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE = /^Treatment 2 of 2\s*[—–-]\s*included in the package price;\s*booked \d+ days? after the initial visit\.?$/i;
 
+// Exact mechanical format written by silent ops move scripts (e.g.
+// "[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. No text sent.").
+// Checks raw text before clean() folds newlines and excludes any extra
+// free-form clauses (including cadence or pinned-sibling notes) so potential
+// customer timing rules always stay `from: 'staff'`.
+const INTERNAL_SILENT_MOVE_NOTE_RE = /^\[20\d\d-\d\d-\d\d\]\s*(?:Owner|Admin|Ops):\s+[a-z0-9 &/-]{1,40}\s+moved\s+from\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\s+to\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\.\s+No\s+(?:confirmation\s+)?text\s+sent\.?$/i;
+
 function isSystemPackageFollowupNote(text) {
   return SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE.test(clean(text));
+}
+
+function isInternalSilentMoveNote(text) {
+  const raw = String(text || '').trim();
+  if (!raw || /[\r\n]/.test(raw)) return false;
+  return INTERNAL_SILENT_MOVE_NOTE_RE.test(raw);
+}
+
+function isSystemVisitNote(text) {
+  return isSystemPackageFollowupNote(text) || isInternalSilentMoveNote(text);
 }
 
 // The customer's file notes and the notes on the visit and its series. A
@@ -1146,9 +1164,20 @@ async function readUndatedNotes(conn, args, unread) {
   const series = await conn('scheduled_services')
     .whereIn('id', [...new Set([...parentIds, ...unit.map((row) => row.id)])])
     .select('notes', 'internal_notes');
-  const texts = new Set();
-  for (const row of series) for (const text of [row.notes, row.internal_notes]) if (clean(text)) texts.add(clean(text));
-  return out.concat([...texts].map((text) => entry('visit_note', isSystemPackageFollowupNote(text) ? 'system' : 'staff', null, text)));
+  const rawTexts = new Map();
+  for (const row of series) {
+    for (const raw of [row.notes, row.internal_notes]) {
+      const normalized = clean(raw);
+      if (!normalized) continue;
+      // Preserve raw text (including newlines) so multi-paragraph notes cannot
+      // be misclassified as single-line silent ops move logs. If two columns
+      // fold to the same text, keep the staff-classified raw copy if any.
+      if (!rawTexts.has(normalized) || (isSystemVisitNote(rawTexts.get(normalized)) && !isSystemVisitNote(raw))) {
+        rawTexts.set(normalized, raw);
+      }
+    }
+  }
+  return out.concat([...rawTexts.entries()].map(([normalized, raw]) => entry('visit_note', isSystemVisitNote(raw) ? 'system' : 'staff', null, normalized)));
 }
 
 const SOURCES = [

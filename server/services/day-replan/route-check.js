@@ -563,7 +563,7 @@ async function decideSlotRule({ now, dates, crew, todayWhole = true }) {
   const todayAsk = listed ? { techs: todayCrew, whole: todayWhole } : null;
   for (const zone of zones) asked.push(await zoneAnswer(zone, { now, today, todayAsk, dates, crew }));
   const anySlot = asked.some((z) => Object.values(z.byDate).some((n) => n > 0));
-  const unread = asked.some((z) => z.error || Object.values(z.byDate).includes(null));
+  const unread = asked.some((z) => z.error || z.floorKept || Object.values(z.byDate).includes(null));
   const mode = anySlot ? 'full' : (unread ? 'unknown' : 'floor');
   return {
     mode, service: STANDARD_SERVICE_KEY, ...(capacityEnabled() ? { travel: 'modeled' } : {}), dates: counted, ...todayRecord,
@@ -577,9 +577,12 @@ async function decideSlotRule({ now, dates, crew, todayWhole = true }) {
  * other's answer standing, as any slot is full. byDate: a date's start count, null when that date has no answer;
  * first: the zone's first slot, the dates in order.
  */
+const FLOOR_KEPT_ERROR = 'route check: floor_kept';
+
 async function zoneAnswer(zone, { now, today, todayAsk, dates, crew }) {
   const byDate = {};
   const errors = [];
+  let floorKept = false;
   let first = null;
   const record = (day, starts) => {
     byDate[day] = starts ? starts.length : null;
@@ -622,11 +625,18 @@ async function zoneAnswer(zone, { now, today, todayAsk, dates, crew }) {
     } catch (err) {
       // A failed ask leaves the next days with no answer (null), never the crew's provisional zeros. (The own-pool ask
       // runs only when the crew's counted no slot there.)
+      // `route check: floor_kept` is normal booking-floor capacity (every slot in that zone is full), not a broken
+      // read — keep byDate null (so decideSlotRule never treats it as 0-slot floor) without marking the run errored.
       for (const day of dates) byDate[day] = null;
-      errors.push(String(err.message));
+      if (String(err.message) === FLOOR_KEPT_ERROR) floorKept = true;
+      else errors.push(String(err.message));
     }
   }
-  return { zone: zone.zone_name, byDate, first, ...(errors.length ? { error: [...new Set(errors)].join('; ').slice(0, 200) } : {}) };
+  return {
+    zone: zone.zone_name, byDate, first,
+    ...(floorKept ? { floorKept: true } : {}),
+    ...(errors.length ? { error: [...new Set(errors)].join('; ').slice(0, 200) } : {}),
+  };
 }
 
 /**
@@ -746,7 +756,14 @@ async function runRouteCheck({ now = new Date() } = {}) {
       return { mode: 'unknown', error: String(err.message).slice(0, 200) };
     });
     run.ad.decision = decision;
-    if (decision.mode === 'unknown' || decision.zones?.some((z) => z.error)) run.status = 'completed_with_errors';
+    const todayKey = decision.sameDay && decision.sameDay.box !== 'off' ? decision.sameDay.date : null;
+    const zoneFloorOnly = (z) => !z.error
+      && (!todayKey || z.byDate?.[todayKey] !== null)
+      && (z.floorKept || !Object.values(z.byDate || {}).includes(null));
+    const hasZoneError = Boolean(decision.zones?.some((z) => z.error));
+    const unknownNotFloorOnly = decision.mode === 'unknown'
+      && (!Array.isArray(decision.zones) || !decision.zones.length || !decision.zones.every(zoneFloorOnly));
+    if (decision.error || hasZoneError || unknownNotFloorOnly) run.status = 'completed_with_errors';
   }
   const written = await db(TABLE).insert({
     run_at: now, service_date: today, run_hour: hour, status: run.status,

@@ -920,8 +920,12 @@ function initScheduledJobs() {
           // apply run can still raise them with the cron off, so they close
           // by the same rule as in a run: all of them only when the
           // proofreader's own gate is off.
-          const moveCheckClosed = await require('./auto-dispatch/proofreader/nightly').closeNotices(new Date(), { enabled: getAutoDispatchConfig().proofreaderEnabled === true });
+          const moveCheck = require('./auto-dispatch/proofreader/nightly');
+          const proofreaderOn = getAutoDispatchConfig().proofreaderEnabled === true;
+          const moveCheckClosed = await moveCheck.closeNotices(new Date(), { enabled: proofreaderOn });
           if (!moveCheckClosed) failures.push(new Error('move-check notice close failed'));
+          const stuckRes = await moveCheck.escalateRepeatedHolds(null, { enabled: proofreaderOn, nowDate: new Date() });
+          if (stuckRes && stuckRes.failed) failures.push(new Error('repeated move-hold notice upkeep failed'));
           // The move-check-down notice by the same rule: it closes when the
           // check is off; with no run, nothing else changes it.
           const checkDown = await require('./auto-dispatch/check-down-notice').noteRun(null, { enabled: getAutoDispatchConfig().proofreaderEnabled === true, nowDate: new Date() });
