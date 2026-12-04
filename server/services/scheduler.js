@@ -1366,7 +1366,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 5 MIN — overdue Realtime V2 staff callback cards (>30 business min ET; zero AI outbound calls).
+  // EVERY 5 MIN — reconcile missed Realtime V2 staff callback cards/commitments (call-commitments-watchdog owns the 30-biz-min overdue bell).
   cron.schedule('*/5 * * * *', async () => {
     try {
       if (!require('../config/feature-gates').voiceRealtimeV2Live()) return;
@@ -1374,7 +1374,7 @@ function initScheduledJobs() {
         await require('./voice-agent/realtime-v2-callbacks').sweepOverdueVoiceV2Callbacks();
       });
     } catch (err) {
-      logger.error(`[voice-v2-callbacks] overdue sweep failed: ${err.message}`);
+      logger.error(`[voice-v2-callbacks] reconcile sweep failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

@@ -2285,7 +2285,7 @@ async function handleLiveCompleteWebhook(req, res) {
   const row = callSid
     ? await withDeadline(
       db('call_log').where('twilio_call_sid', callSid)
-        .first('id', 'source', 'status', 'answered_by', 'call_outcome', 'metadata', 'to_phone', 'from_phone', 'call_summary')
+        .first('id', 'customer_id', 'source', 'status', 'answered_by', 'call_outcome', 'metadata', 'to_phone', 'from_phone', 'call_summary')
         .then((r) => r || false),
       STAMP_DEADLINE_MS,
       null,
