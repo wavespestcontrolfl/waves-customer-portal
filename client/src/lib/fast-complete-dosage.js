@@ -11,7 +11,7 @@ const fmtNum = (value) => String(round1(value));
 const fmtSqft = (sqft) => `${Math.round(sqft).toLocaleString('en-US')} sq ft`;
 
 const HOUSE_FOUR_GAL = [
-  { match: /^taurus\s*sc\b/i, four: 1.6, six: 2.4 },
+  { match: /^taurus\s*sc\b/i, four: 1.6, six: 2.4, isTaurus: true },
   { match: /^lesco\s*cross-?check\s*plus\b/i, four: 2.5, six: 3.75 },
   { match: /^lesco\s*90\s*\/?\s*10\b/i, four: 0.25, six: 0.375 },
 ];
@@ -64,6 +64,10 @@ const rowFlOz = (row) => (
   row.amountUnit === 'tsp' ? submittedAmount(row.totalAmount, 'tsp').totalAmount : Number(row.totalAmount)
 );
 
+const taurusAtStandardRate = ({ spec, row }) => (
+  !spec.isTaurus || row.rateInput == null || Math.abs(Number(row.rateInput) - 0.4) < 0.01
+);
+
 export function largeHomePestChip(rows, homeSqft) {
   const sqft = Number(homeSqft);
   if (!(sqft > 3500) || !Array.isArray(rows) || !rows.length) return null;
@@ -71,7 +75,7 @@ export function largeHomePestChip(rows, homeSqft) {
     const row = rows.find((candidate) => spec.match.test(String(candidate?.name || '').trim()));
     return row ? { spec, row } : null;
   });
-  if (matched.some((item) => !item || !item.row.active)) return null;
+  if (matched.some((item) => !item || !item.row.active || !taurusAtStandardRate(item))) return null;
 
   const isScaled = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.six) < 0.01);
   const isBase = matched.every(({ spec, row }) => Math.abs(rowFlOz(row) - spec.four) < 0.01);
@@ -82,7 +86,8 @@ export function largeHomePestChip(rows, homeSqft) {
     matched.map(({ spec, row }) => {
       const targetOz = targetScaled ? spec.six : spec.four;
       const totalAmount = String(row.amountUnit === 'tsp' ? Math.round(targetOz * TSP_PER_FL_OZ * 100) / 100 : targetOz);
-      return [row.productId, { totalAmount }];
+      const taurusPatch = spec.isTaurus ? { rateInput: targetScaled ? '0.4' : null, rateMethod: null } : {};
+      return [row.productId, { totalAmount, ...taurusPatch }];
     }),
   );
   return {
@@ -108,6 +113,20 @@ function palmTotals(palmCount, palmLarge, lastPalms) {
   return null;
 }
 
+const PALM_GRANULAR_NAME_RE = /\b(?:8-0-12|8-2-12|palm\s*(?:special|fert(?:ilizer)?|&\s*tropical)|lesco.*palm)\b/i;
+const PALM_NON_GRANULAR_NAME_RE = /\b(?:jet|inject|liquid|micro)\b/i;
+
+export function isGranularPalmFertilizer(row) {
+  const name = String(row?.name || '').trim();
+  if (!PALM_GRANULAR_NAME_RE.test(name) || PALM_NON_GRANULAR_NAME_RE.test(name)) return false;
+  if (row?.dimension && row.dimension !== 'weight') return false;
+  if (row?.method === 'trunk_injection') return false;
+  const meta = row?.product ?? row;
+  const cat = String(meta?.category || '').toLowerCase();
+  const form = String(meta?.formulation || '').toLowerCase();
+  return (!cat || /fert/.test(cat)) && (!form || /gran/.test(form));
+}
+
 export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, lastPalms } = {}) {
   const name = String(row?.name || '').trim();
   if (!name) return null;
@@ -119,10 +138,12 @@ export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, las
   if (/\b13-0-13\b/i.test(name)) {
     const sqft = Number(row?.areaValue) > 0 ? Number(row.areaValue) : Number(bedSqft);
     if (!(sqft > 0)) return null;
-    const amount = Math.max(0.1, round1((sqft / 100) * 0.75));
-    return { amount: fmtNum(amount), unit: 'lb', label: `0.75 lb/100 sq ft max · ${fmtSqft(sqft)}` };
+    // Floor to 2 decimals so suggested cap doses never exceed 0.75 lb/100 sq ft (7.5 lb/1k).
+    const maxDose = Math.floor(((sqft / 100) * 0.75) * 100 + 1e-9) / 100;
+    if (!(maxDose > 0)) return null;
+    return { amount: String(maxDose), unit: 'lb', label: `0.75 lb/100 sq ft max · ${fmtSqft(sqft)}` };
   }
-  if (/\b(8-0-12|palm)\b/i.test(name)) {
+  if (isGranularPalmFertilizer(row)) {
     const counts = palmTotals(palmCount, palmLarge, lastPalms);
     if (!counts) return null;
     const std = Math.max(0, counts.total - counts.large);

@@ -75,7 +75,7 @@ import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
-import { suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
+import { isGranularPalmFertilizer, suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -1440,7 +1440,7 @@ function ProductTile({ row, locked, onClick }) {
 function PalmDoseHelper({ row, form, setField, locked }) {
   const countId = useId();
   const largeId = useId();
-  if (!setField || !/\b(8-0-12|palm)\b/i.test(String(row?.name || ''))) return null;
+  if (!setField || !isGranularPalmFertilizer(row)) return null;
   const digits = (v) => v.replace(/\D/g, '').slice(0, 4);
   return (
     <div className="tech-product-editor-actions">

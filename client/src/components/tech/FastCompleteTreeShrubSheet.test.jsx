@@ -45,6 +45,7 @@ const CATALOG = [
   { id: 'orn', name: 'LESCO 13-0-13 60% PolyPlus Landscape', category: 'fertilizer', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
   { id: 'snapshot', name: 'Snapshot 2.5 TG', category: 'herbicide', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
   { id: 'palm812', name: 'LESCO 8-0-12 Palm & Tropical', category: 'fertilizer', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
+  { id: 'palmjet', name: 'Arborjet Palm-Jet Palm Nutrition', category: 'micronutrient', formulation: 'liquid', rate_unit: 'fl_oz/gal', tsFlags: {} },
   { id: 'drench', name: 'Imidacloprid Drench', category: 'insecticide', inventory_unit: 'fl_oz', inventory_on_hand: '0.0000', tsFlags: {} },
   { id: 'nutriroot', name: 'Arborjet NUTRIROOT 1 gal', category: 'fertilizer', formulation: 'liquid', rate_unit: 'fl_oz', tsFlags: {
     nutriRoot: true,
@@ -1290,5 +1291,12 @@ describe('optional Palms block (owner 2026-10-23)', () => {
     fireEvent.change(within(palmGroup).getByLabelText('Palm dose large count'), { target: { value: '2' } });
     fireEvent.click(within(palmGroup).getByRole('button', { name: 'Use 10.5 lb · 5 palms (1.5 lb std / 3 lb lg)' }));
     expect(within(palmGroup).getByLabelText('How much?').value).toBe('10.5');
+
+    // Non-granular liquid palm products (Palm-Jet) never get granular lb chips or PalmDoseHelper.
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Palm-Jet' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /Arborjet Palm-Jet Palm Nutrition/ }));
+    const palmJetGroup = screen.getByRole('group', { name: 'Arborjet Palm-Jet Palm Nutrition' });
+    expect(within(palmJetGroup).queryByLabelText('Palm dose total count')).toBeNull();
+    expect(within(palmJetGroup).queryByRole('button', { name: /10\.5 lb/ })).toBeNull();
   });
 });

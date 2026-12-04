@@ -25,7 +25,7 @@ const PRODUCTS = [
 
 function mockSheetRequest({
   service, defaultProducts = { source: 'none', products: [] }, dosageHints = null,
-  lane = null, typedType = null, registry = null, eligible = true,
+  lane = null, typedType = null, typedValues = {}, registry = null, eligible = true, onComplete = null,
 } = {}) {
   return vi.fn(async (path) => {
     const clean = path.split('?')[0];
@@ -51,11 +51,12 @@ function mockSheetRequest({
     if (clean.endsWith('/treatment-zone')) return { enabled: false, treatmentZone: null };
     if (clean.endsWith('/property-map') && registry) return registry;
     if (clean.endsWith('/typed-facts')) {
-      return { available: true, status: 'read', type: typedType, heard: {}, unclearFields: [], values: {}, stationRead: 'read', stationExceptions: [] };
+      return { available: true, status: 'read', type: typedType, heard: {}, unclearFields: [], values: typedValues, stationRead: 'read', stationExceptions: [] };
     }
     if (clean === '/admin/schedule/generate-report') {
       return { report: 'WHAT WE FOUND\nStations checked.\n\nWHAT WE DID AND WHY\nService complete.' };
     }
+    if (clean.endsWith('/complete') && onComplete) return onComplete();
     return {};
   });
 }
@@ -142,11 +143,13 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
     expect(screen.getByLabelText('Taurus SC').value).toBe('2.4');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('3.75');
     expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('2.25');
 
     fireEvent.click(screen.getByRole('button', { name: 'Using 6 gal (1.5x · 3,900 sq ft) — tap for 4 gal' }));
     expect(screen.getByLabelText('Taurus SC').value).toBe('1.6');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.5');
   });
 
@@ -181,6 +184,31 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(within(dialog).getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  test('explicitly blank cardStartRate leaves seeded and picker tank rate blank instead of catalog band floor', async () => {
+    const svc = {
+      id: 'svc-bb', customerName: 'Pat Jones', serviceType: 'Bed Bug Treatment', serviceKey: 'bed_bug_treatment',
+      reportFlow: true, laneFlow: true, laneKey: 'bed_bug', typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      lane: 'bed_bug',
+      eligible: false,
+      defaultProducts: {
+        programKey: 'bed_bug',
+        matchedVisit: { visit: 1, reason: 'bed_bug' },
+        source: 'protocol_visit',
+        products: [{ id: 'antapex', name: 'Atticus Antapex WSG', completionApplicationMethod: 'spot_treatment' }],
+        cardRates: [{ id: 'antapex', cardStartRate: '', completionApplicationMethod: 'spot_treatment' }],
+        pickerProducts: [{ id: 'delta', name: 'Delta Dust', cardStartRate: '' }],
+      },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    await screen.findByLabelText('Atticus Antapex WSG');
+    expect(screen.getByLabelText('Atticus Antapex WSG rate').value).toBe('');
+  });
+
   test('Bait station auto-adds stationBait once on serviced/activity and respects manual removal', async () => {
     const TERMITE_SCHEMA = {
       type: 'termite_bait_station',
@@ -197,14 +225,17 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
       stationsFlow: true, status: 'confirmed',
     };
     const station = (n) => ({ id: `st-${n}`, number: n, program: 'termite', label: null, geometryImage: { type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 }, staleMark: false });
+    let rejectComplete;
     const request = mockSheetRequest({
       service: svc,
       typedType: 'termite_bait_station',
+      typedValues: { termite_activity: 'None observed', bait_consumption: 'None — bait intact' },
       eligible: false,
       dosageHints: {
         stationBait: { productId: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', perStation: 2, unit: 'each', label: '2 cartridges / serviced station' },
       },
       registry: { available: true, stationsLoaded: true, stations: [station(1), station(2)] },
+      onComplete: () => new Promise((_, reject) => { rejectComplete = reject; }),
     });
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
@@ -226,6 +257,18 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(baitInput.value).toBe('');
     fireEvent.click(within(baitRegion).getByRole('button', { name: 'Use 2 each · 1 serviced/active × 2' }));
     expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').value).toBe('2');
+
+    // Locking the submission disables Bait used amount/unit/chip/Remove controls.
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await waitFor(() => expect(within(baitRegion).getByRole('button', { name: 'Remove' }).disabled).toBe(true));
+    expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').disabled).toBe(true);
+    expect(within(baitRegion).getByLabelText('Unit for Trelona Compressed Termite Bait Cartridges').disabled).toBe(true);
+    expect(within(baitRegion).getByRole('button', { name: 'Use 2 each · 1 serviced/active × 2' }).disabled).toBe(true);
+
+    rejectComplete(Object.assign(new Error('Validation error'), { status: 422 }));
+    await waitFor(() => expect(within(baitRegion).getByRole('button', { name: 'Remove' }).disabled).toBe(false));
 
     // Removing the bait row keeps it removed even if Station 2 is also flagged.
     fireEvent.click(within(baitRegion).getByRole('button', { name: 'Remove' }));

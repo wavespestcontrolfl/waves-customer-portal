@@ -516,7 +516,7 @@ function initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serv
     return {
       ...baseRow,
       ...(rated.applicationMethodOverride && { methodInput: rated.applicationMethodOverride }),
-      ...(rated.startRate != null && rated.startRate !== '' && { rateInput: String(rated.startRate) }),
+      ...(rated.startRate != null && { rateInput: String(rated.startRate), rateMethod: null }),
     };
   });
 }
@@ -818,14 +818,14 @@ function useProductRows(ctx, serviceType, lane = null) {
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
     const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
     if (!product) return;
-    const rate = pickerItem.cardStartRate != null && pickerItem.cardStartRate !== '' ? String(pickerItem.cardStartRate) : null;
+    const rate = pickerItem?.cardStartRate != null ? String(pickerItem.cardStartRate) : null;
     const method = pickerItem.completionApplicationMethod || null;
     setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [
       ...prev,
       {
         ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
         ...(method && { methodInput: method }),
-        ...(rate != null && { rateInput: rate }),
+        ...(rate != null && { rateInput: rate, rateMethod: null }),
       },
     ]));
     setEditingId(product.id);
@@ -2096,13 +2096,16 @@ function ReportStationBaitCard({ rows, stationBait, stationServicedCount, locked
           Remove
         </Button>
       </div>
-      <AmountRow
-        row={baitRow}
-        rate={rowRate(baitRow, DEFAULT_METHOD)}
-        quickAmounts={quickAmounts}
-        suggestedDose={suggestedStationBaitDose(baitRow, stationBait, stationServicedCount)}
-        onChange={(patch) => onUpdate(baitRow.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(baitRow, DEFAULT_METHOD) } : patch)}
-      />
+      <fieldset className="tech-visit-form" disabled={locked}>
+        <AmountRow
+          row={baitRow}
+          rate={rowRate(baitRow, DEFAULT_METHOD)}
+          quickAmounts={quickAmounts}
+          disabled={locked}
+          suggestedDose={suggestedStationBaitDose(baitRow, stationBait, stationServicedCount)}
+          onChange={(patch) => onUpdate(baitRow.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(baitRow, DEFAULT_METHOD) } : patch)}
+        />
+      </fieldset>
     </section>
   );
 }

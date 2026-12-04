@@ -48,12 +48,12 @@ describe('largeHomePestChip', () => {
     { productId: '3', name: 'LESCO 90/10 Nonionic Surfactant', totalAmount: '0.25', active: true },
   ];
 
-  it('stays hidden <= 3,500 sf and toggles cleanly between 4-gal and 6-gal 1.5x above 3,500 sf', () => {
+  it('stays hidden <= 3,500 sf and toggles cleanly between 4-gal and 6-gal 1.5x above 3,500 sf while preserving Taurus 0.4 rate', () => {
     expect(largeHomePestChip(baseRows, 3500)).toBeNull();
     const scaleUp = largeHomePestChip(baseRows, 3850);
     expect(scaleUp.isScaled).toBe(false);
     expect(scaleUp.patches).toEqual({
-      1: { totalAmount: '2.4' },
+      1: { totalAmount: '2.4', rateInput: '0.4', rateMethod: null },
       2: { totalAmount: '3.75' },
       3: { totalAmount: '0.375' },
     });
@@ -61,7 +61,7 @@ describe('largeHomePestChip', () => {
     const scaledRows = baseRows.map((r) => ({ ...r, ...scaleUp.patches[r.productId] }));
     const scaleBack = largeHomePestChip(scaledRows, 3850);
     expect(scaleBack.isScaled).toBe(true);
-    expect(scaleBack.patches['1'].totalAmount).toBe('1.6');
+    expect(scaleBack.patches['1']).toEqual({ totalAmount: '1.6', rateInput: null, rateMethod: null });
   });
 });
 
@@ -72,9 +72,18 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
 
     expect(suggestedTreeShrubDose({ name: 'LESCO 13-0-13 60% PolyPlus', areaValue: '800' }, { bedSqft: 2000 }))
       .toEqual({ amount: '6', unit: 'lb', label: '0.75 lb/100 sq ft max · 800 sq ft' });
+    // Rounds down at 0.01 lb precision so suggestions never exceed 0.75 lb/100 sq ft.
+    expect(suggestedTreeShrubDose({ name: 'LESCO 13-0-13 60% PolyPlus', areaValue: '500' }, { bedSqft: 2000 }))
+      .toEqual({ amount: '3.75', unit: 'lb', label: '0.75 lb/100 sq ft max · 500 sq ft' });
+    expect(suggestedTreeShrubDose({ name: 'LESCO 13-0-13 60% PolyPlus', areaValue: '50' }, { bedSqft: 2000 }))
+      .toEqual({ amount: '0.37', unit: 'lb', label: '0.75 lb/100 sq ft max · 50 sq ft' });
+    expect(suggestedTreeShrubDose({ name: 'LESCO 13-0-13 60% PolyPlus', areaValue: '1' }, { bedSqft: 2000 }))
+      .toBeNull();
 
-    expect(suggestedTreeShrubDose({ name: 'LESCO 8-0-12 Palm & Tropical' }, { palmCount: '5', palmLarge: '2' }))
+    expect(suggestedTreeShrubDose({ name: 'LESCO 8-0-12 Palm & Tropical', dimension: 'weight', product: { category: 'fertilizer', formulation: 'granular' } }, { palmCount: '5', palmLarge: '2' }))
       .toEqual({ amount: '10.5', unit: 'lb', label: '5 palms (1.5 lb std / 3 lb lg)' });
+    expect(suggestedTreeShrubDose({ name: 'Arborjet Palm-Jet Palm Nutrition', dimension: 'liquid', product: { category: 'micronutrient', formulation: 'liquid' } }, { palmCount: '5', palmLarge: '2' }))
+      .toBeNull();
 
     expect(suggestedTreeShrubDose({ name: 'LESCO 8-0-12 Palm & Tropical' }, { lastPalms: { count: 3, large: 1 } }))
       .toEqual({ amount: '6', unit: 'lb', label: '3 palms (1.5 lb std / 3 lb lg)' });

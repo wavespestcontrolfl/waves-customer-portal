@@ -523,7 +523,7 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
 // "Edit amounts": every product's amount in its own measure's units, and
 // its rate. A label rate in mL is neither shown nor recorded (owner ruling
 // 2026-09-27): rowRate leaves such a row without a rate unit.
-export function AmountRow({ row, rate, onChange, quickAmounts = false, suggestedDose = null }) {
+export function AmountRow({ row, rate, onChange, quickAmounts = false, suggestedDose = null, disabled = false }) {
   const inputId = useId();
   const rateId = useId();
   const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
@@ -538,6 +538,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
           inputMode="decimal"
           min="0"
           step="any"
+          disabled={disabled}
           value={row.totalAmount ?? ''}
           // amountPicked: the tech's own entry, even when it equals the seeded amount
           onChange={(e) => onChange({ totalAmount: e.target.value, amountPicked: true })}
@@ -545,17 +546,19 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
         <select
           className="ui-control tech-visit-control"
           aria-label={`Unit for ${row.name}`}
+          disabled={disabled}
           value={row.amountUnit}
           onChange={(e) => onChange({ amountUnit: e.target.value, amountPicked: true })}
         >
           {UNIT_CHOICES[row.dimension].map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
       </div>
-      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={disabled} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
       <SuggestedDoseChip
         suggestedDose={suggestedDose}
         value={row.totalAmount}
         amountUnit={row.amountUnit}
+        disabled={disabled}
         onPick={(patch) => onChange({ ...patch, amountPicked: true })}
       />
       {rate.rateUnit ? (
@@ -568,6 +571,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
             inputMode="decimal"
             min="0"
             step="any"
+            disabled={disabled}
             value={rate.rate ?? ''}
             onChange={(e) => onChange({ rateInput: e.target.value })}
           />
