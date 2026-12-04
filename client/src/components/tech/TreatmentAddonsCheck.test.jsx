@@ -67,6 +67,7 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
     expect(screen.getByTestId('hold').textContent).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
     expect(captured).toHaveBeenCalledWith({
+      treatmentAddonCheckEnforced: true,
       treatmentAddonOutcomes: [
         { id: 'a1', serviceName: 'Termite Bait Station', status: 'done', note: '14 stations OK' },
         { id: 'a2', serviceName: 'Rodent Bait Station', status: 'not_done', reason: 'Gate locked' },
@@ -106,7 +107,8 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
             onClick={() => {
               const structured = check.applyToCompletionBody({ aiReportUsed: true, technicianNotes: 'WHAT WE FOUND\nClear.\n\nWHAT WE DID\nTreated.' });
               const raw = check.applyToCompletionBody({ aiReportUsed: false, technicianNotes: 'Perimeter done.' });
-              captured({ structured, raw, aiInput: check.appendTo('Base notes.') });
+              const quick = check.applyToCompletionBody({ aiReportUsed: false, technicianNotes: 'Quick.' }, { quickComplete: true });
+              captured({ structured, raw, quick, aiInput: check.appendTo('Base notes.') });
             }}
           >
             Apply
@@ -123,10 +125,12 @@ describe('Required Treatment Add-On Check (Same-Driveway PR 1C)', () => {
     expect(screen.getByTestId('panel-hold').textContent).toBe('');
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    const { structured, raw, aiInput } = captured.mock.calls[0][0];
+    const { structured, raw, quick, aiInput } = captured.mock.calls[0][0];
     expect(structured.technicianNotes).toBe('WHAT WE FOUND\nClear.\n\nWHAT WE DID\nTreated.');
+    expect(structured.treatmentAddonCheckEnforced).toBe(true);
     expect(structured.treatmentAddonOutcomes).toHaveLength(1);
     expect(raw.technicianNotes).toBe('Perimeter done.\nTermite Bait Station: 12 stations checked');
+    expect(quick).toEqual({ aiReportUsed: false, technicianNotes: 'Quick.' });
     expect(aiInput).toBe('Base notes.\nTermite Bait Station: 12 stations checked');
   });
 });

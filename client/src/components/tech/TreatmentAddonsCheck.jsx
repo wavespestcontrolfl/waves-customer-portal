@@ -47,7 +47,7 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
   const holdReason = useCallback((existingReason) => existingReason || treatmentAddonsHoldReason(list, answers, unavailable), [list, answers, unavailable]);
   const withNote = useCallback((form) => (list.length ? { ...form, note: appendTreatmentAddonsToNote(form.note, list, answers) } : form), [list, answers]);
   const notDoneField = useCallback(() => {
-    if (!list.length) return {};
+    if (!list.length) return { treatmentAddonCheckEnforced: true };
     const treatmentAddonOutcomes = list.map((addon) => {
       const ans = answers[addonKeyOf(addon)];
       if (!ans || (ans.status !== 'done' && ans.status !== 'not_done')) return null;
@@ -63,6 +63,7 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
       .filter((o) => o.status === 'not_done')
       .map(({ id, serviceName, reason }) => ({ id, serviceName, ...(reason ? { reason } : {}) }));
     return {
+      treatmentAddonCheckEnforced: true,
       ...(treatmentAddonOutcomes.length ? { treatmentAddonOutcomes } : {}),
       ...(notDoneTreatmentAddons.length ? { notDoneTreatmentAddons } : {}),
     };
@@ -71,10 +72,12 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
   const completionPanelHold = useCallback(({ quickComplete = false, isIncompleteVisit = false } = {}) => (
     (quickComplete || isIncompleteVisit) ? '' : treatmentAddonsHoldReason(list, answers, unavailable)
   ), [list, answers, unavailable]);
-  const applyToCompletionBody = useCallback((body) => {
-    if (!body || !list.length) return body;
-    const structured = body.aiReportUsed === true || STRUCTURED_REPORT_HEADING_RE.test(String(body.technicianNotes || ''));
-    if (!structured) body.technicianNotes = appendTreatmentAddonsToNote(body.technicianNotes, list, answers);
+  const applyToCompletionBody = useCallback((body, { quickComplete = false, isIncompleteVisit = false } = {}) => {
+    if (!body || quickComplete || isIncompleteVisit) return body;
+    if (list.length) {
+      const structured = body.aiReportUsed === true || STRUCTURED_REPORT_HEADING_RE.test(String(body.technicianNotes || ''));
+      if (!structured) body.technicianNotes = appendTreatmentAddonsToNote(body.technicianNotes, list, answers);
+    }
     Object.assign(body, notDoneField());
     return body;
   }, [list, answers, notDoneField]);

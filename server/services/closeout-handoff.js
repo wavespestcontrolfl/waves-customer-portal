@@ -354,10 +354,15 @@ function normalizeSubmittedEntry(item, { forcedStatus = null } = {}) {
   return status ? { id, status, note, reason } : null;
 }
 
+const hasTreatmentAddonCheckSignal = (body) => Boolean(
+  body && (body.treatmentAddonCheckEnforced === true || body.treatmentAddonOutcomes !== undefined || body.notDoneTreatmentAddons !== undefined),
+);
+
 function treatmentAddonOutcomesNotesField(body) {
   const outcomes = Array.isArray(body?.treatmentAddonOutcomes) ? body.treatmentAddonOutcomes : [];
   const notDone = Array.isArray(body?.notDoneTreatmentAddons) ? body.notDoneTreatmentAddons : [];
   return {
+    ...(body?.treatmentAddonCheckEnforced === true ? { treatmentAddonCheckEnforced: true } : {}),
     ...(outcomes.length ? { treatmentAddonOutcomes: outcomes.slice(0, 50) } : {}),
     ...(notDone.length ? { notDoneTreatmentAddons: notDone.slice(0, 50) } : {}),
   };
@@ -404,7 +409,7 @@ function partitionTreatmentAddonOutcomes(treatmentRows, body) {
 
 function resolvedOutcomeBody(completionInput, record) {
   const body = completionInput?.body;
-  if (Array.isArray(body?.treatmentAddonOutcomes) || Array.isArray(body?.notDoneTreatmentAddons)) return body;
+  if (hasTreatmentAddonCheckSignal(body)) return body;
   let notes = record?.structured_notes;
   if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { notes = null; } }
   return notes && typeof notes === 'object' ? notes : body;
@@ -416,7 +421,8 @@ async function evaluateAddOnBillingReview({
   const findings = lawnWarningFindings.length ? lawnWarningFindings : savedFindings;
   const chemicalHold = Boolean(Array.isArray(findings) && findings.some((f) => f && f.code === applicationRequiredCode));
   const empty = { hold: chemicalHold, chemicalHold, treatmentAddonHold: false, lookupFailed: false, skippedRows: [], missingRows: [] };
-  if (!serviceId || skipTreatmentCheck) return empty;
+  const outcomeBody = resolvedOutcomeBody(completionInput, record);
+  if (!serviceId || skipTreatmentCheck || !hasTreatmentAddonCheckSignal(outcomeBody)) return empty;
   let rows;
   try {
     rows = await knex('scheduled_service_addons').where({ scheduled_service_id: serviceId }).select('id', 'service_name', 'service_key_snapshot');
@@ -426,7 +432,7 @@ async function evaluateAddOnBillingReview({
   }
   const treatmentRows = (Array.isArray(rows) ? rows : []).filter(isTreatmentAddon);
   if (!treatmentRows.length) return empty;
-  const { skippedRows, missingRows } = partitionTreatmentAddonOutcomes(treatmentRows, resolvedOutcomeBody(completionInput, record));
+  const { skippedRows, missingRows } = partitionTreatmentAddonOutcomes(treatmentRows, outcomeBody);
   const treatmentAddonHold = skippedRows.length > 0 || missingRows.length > 0;
   return { ...empty, hold: chemicalHold || treatmentAddonHold, treatmentAddonHold, skippedRows, missingRows };
 }
@@ -582,17 +588,12 @@ module.exports = {
   HANDOFF_MAX_CHARS,
   SHORT_DWELL_MINUTES,
   detectServiceLine,
-  isTreatmentAddon,
   loadLastTechHandoff,
   phase1ContextField,
   handoffContextField,
-  treatmentAddonsContextField,
-  treatmentAddonOutcomesNotesField,
-  evaluateAddOnBillingReview,
-  buildAddOnBillingHoldAlertInput,
-  alertNotDoneTreatmentAddonsIfNeeded,
-  ensureSkippedAddonFollowupAlert,
   flagShortDwellIfNeeded,
   computeDwellMinutes,
   summarizeHandoffNote,
+  isTreatmentAddon, treatmentAddonsContextField, treatmentAddonOutcomesNotesField,
+  evaluateAddOnBillingReview, buildAddOnBillingHoldAlertInput, alertNotDoneTreatmentAddonsIfNeeded, ensureSkippedAddonFollowupAlert,
 };

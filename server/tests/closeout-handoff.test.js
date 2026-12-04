@@ -396,7 +396,15 @@ describe('treatmentAddonsContextField, evaluateAddOnBillingReview, buildAddOnBil
       { id: 'a1', service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' },
       { id: 'a2', service_key_snapshot: 'termite_bait_station', service_name: 'termite_bait_station' },
     ];
-    const missing = await evaluateAddOnBillingReview({ knex: fakeKnex(rows), serviceId: 'svc-1', completionInput: { body: {} } });
+    // Legacy/automated closeouts that do not carry the interactive add-on check signal preserve existing billing
+    const legacy = await evaluateAddOnBillingReview({ knex: fakeKnex(rows), serviceId: 'svc-1', completionInput: { body: {} } });
+    expect(legacy.hold).toBe(false);
+    expect(legacy.treatmentAddonHold).toBe(false);
+
+    // Interactive closeouts carrying treatmentAddonCheckEnforced hold when scheduled add-ons are unconfirmed
+    const missing = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1', completionInput: { body: { treatmentAddonCheckEnforced: true } },
+    });
     expect(missing.hold).toBe(true);
     expect(missing.treatmentAddonHold).toBe(true);
     expect(missing.missingRows).toHaveLength(1);
@@ -473,7 +481,9 @@ describe('treatmentAddonsContextField, evaluateAddOnBillingReview, buildAddOnBil
     expect(billingOnly.skippedRows).toEqual([]);
 
     const failingKnex = () => ({ where() { return this; }, select: async () => { throw new Error('db down'); } });
-    const dbErr = await evaluateAddOnBillingReview({ knex: failingKnex, serviceId: 'svc-1', completionInput: { body: {} } });
+    const dbErr = await evaluateAddOnBillingReview({
+      knex: failingKnex, serviceId: 'svc-1', completionInput: { body: { treatmentAddonCheckEnforced: true } },
+    });
     expect(dbErr.hold).toBe(true);
     expect(dbErr.lookupFailed).toBe(true);
   });

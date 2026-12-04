@@ -7993,12 +7993,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
           lateCloseReviewKept = lateCloseChoiceKept({ lateCloseEligible, requestReview, reviewAskAllowed, reviewSuppression });
           if (isBackfillCompletion && !lateCloseEligible) reviewFirstAskLock = null;
           const structuredNotes = {
-            ...require('./closeout-handoff').treatmentAddonOutcomesNotesField(completionInput?.body),
             ...(propertyAreaSnapshot ? { propertyServiceArea: propertyAreaSnapshot } : {}),
             // Frozen with the record itself, so no reader (recap-delivery's
             // video-recap refusal) can ever see this visit's record without
             // the fixed-text marker: the record and the marker commit together.
             ...(reserviceFixedRecap ? { completionSmsRecapMode: ReserviceFixedRecap.MODE } : {}),
+            ...require('./closeout-handoff').treatmentAddonOutcomesNotesField(completionInput?.body),
             // Durable across a post-commit effects resume. This is the
             // original completed visit, not whatever the mutable schedule
             // row may describe when a failed photo upload is retried.

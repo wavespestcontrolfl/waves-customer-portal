@@ -19226,7 +19226,7 @@ export function CompletionPanel({
       // The invoice fields of the body: the Fast Complete sheets build theirs
       // with the same helper (lib/completion-invoice-fields.js).
       Object.assign(body, completionInvoiceFields(service));
-      addonCheck.applyToCompletionBody(body);
+      addonCheck.applyToCompletionBody(body, { quickComplete, isIncompleteVisit: visitOutcome === "incomplete" });
       // Once the completion is KNOWN COMMITTED, every submit — automatic
       // retry or the manual one after give-up — replays the committed body
       // byte-for-byte through replayCommittedCompletion above; a fresh build
