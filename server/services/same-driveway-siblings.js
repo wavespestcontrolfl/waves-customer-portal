@@ -171,22 +171,21 @@ const arrivalMsOf = (row) => finiteMs(row?.actual_start_time) ?? finiteMs(row?.c
 const completionMsOf = (row) => finiteMs(row?.actual_end_time) ?? finiteMs(row?.check_out_time) ?? finiteMs(row?.completed_at);
 
 /**
- * Partition completed driveway-bucket rows into deterministic shared-arrival
- * clusters (single-linkage <=15m on arrival-sorted rows) so every member of
- * the bucket sees the exact same cluster, drive owner, and labor spans.
+ * Partition completed driveway-bucket rows into deterministic, monotonic
+ * shared-arrival clusters. Rows are processed in completion order and matched
+ * to the first cluster whose anchor (earliest-completed member) arrived within
+ * MAX_SHARED_ARRIVAL_DIFF_MS, so later completions never bridge or invalidate
+ * earlier persisted drive/labor allocations.
  */
 function partitionSharedArrivalGroups(rows) {
   const timed = rows
     .filter((row) => arrivalMsOf(row) != null && completionMsOf(row) != null)
-    .sort((a, b) => arrivalMsOf(a) - arrivalMsOf(b) || String(a.id).localeCompare(String(b.id)));
+    .sort((a, b) => completionMsOf(a) - completionMsOf(b) || String(a.id).localeCompare(String(b.id)));
   const clusters = [];
   for (const row of timed) {
-    const prevCluster = clusters[clusters.length - 1];
-    if (prevCluster && arrivalMsOf(row) - arrivalMsOf(prevCluster[prevCluster.length - 1]) <= MAX_SHARED_ARRIVAL_DIFF_MS) {
-      prevCluster.push(row);
-    } else {
-      clusters.push([row]);
-    }
+    const match = clusters.find((cluster) => Math.abs(arrivalMsOf(row) - arrivalMsOf(cluster[0])) <= MAX_SHARED_ARRIVAL_DIFF_MS);
+    if (match) match.push(row);
+    else clusters.push([row]);
   }
   return clusters;
 }

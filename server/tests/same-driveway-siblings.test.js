@@ -220,20 +220,31 @@ describe('same-driveway-siblings (PR 1A)', () => {
       expect(share2.effectiveStartTime.toISOString()).toBe('2026-12-04T18:25:00.000Z');
     });
 
-    it('partitions 3 staggered arrivals consistently so only 1 member owns drive and labor sums to exact 50m stop union', async () => {
+    it('partitions 3 staggered arrivals monotonically without bridging earlier completed clusters', async () => {
       const a = { ...base, id: '11111111-1111-4111-8111-111111111111', status: 'completed', actual_start_time: '2026-12-04T18:00:00.000Z', actual_end_time: '2026-12-04T18:30:00.000Z' };
-      const b = { ...base, id: '22222222-2222-4222-8222-222222222222', status: 'completed', actual_start_time: '2026-12-04T18:10:00.000Z', actual_end_time: '2026-12-04T18:50:00.000Z' };
-      const c = { ...base, id: '33333333-3333-4333-8333-333333333333', status: 'completed', actual_start_time: '2026-12-04T18:20:00.000Z', actual_end_time: '2026-12-04T18:40:00.000Z' };
+      const b = { ...base, id: '22222222-2222-4222-8222-222222222222', status: 'completed', actual_start_time: '2026-12-04T18:05:00.000Z', actual_end_time: '2026-12-04T18:50:00.000Z' };
+      const c = { ...base, id: '33333333-3333-4333-8333-333333333333', status: 'completed', actual_start_time: '2026-12-04T18:12:00.000Z', actual_end_time: '2026-12-04T18:40:00.000Z' };
 
-      expect(partitionSharedArrivalGroups([c, a, b]).map((g) => g.map((r) => r.id))).toEqual([[a.id, b.id, c.id]]);
+      // All within 15m of anchor A (18:00) -> single cluster in completion order [A, C, B]
+      expect(partitionSharedArrivalGroups([c, a, b]).map((g) => g.map((r) => r.id))).toEqual([[a.id, c.id, b.id]]);
       const sA = await resolveSameDrivewayCostShare(dbReturning([a, b, c]), a);
       const sB = await resolveSameDrivewayCostShare(dbReturning([a, b, c]), b);
       const sC = await resolveSameDrivewayCostShare(dbReturning([a, b, c]), c);
-
-      // Completion order: A (18:30), C (18:40), B (18:50) -> 1 drive total (A) + 30m + 10m + 10m = 50m
       expect([sA.ownsDriveCost, sB.ownsDriveCost, sC.ownsDriveCost]).toEqual([true, false, false]);
       expect(sC.allocatedLaborMinutes).toBe(10);
       expect(sB.allocatedLaborMinutes).toBe(10);
+
+      // Bridging check: A (18:00->18:30), C (18:20->18:40, >15m after A), B (18:10->18:50).
+      // When B completes third, it joins A without bridging C into A's cluster, so C's prior persisted cost stays unchanged.
+      const cLate = { ...c, actual_start_time: '2026-12-04T18:20:00.000Z', actual_end_time: '2026-12-04T18:40:00.000Z' };
+      const bBridge = { ...b, actual_start_time: '2026-12-04T18:10:00.000Z', actual_end_time: '2026-12-04T18:50:00.000Z' };
+      const beforeB = await resolveSameDrivewayCostShare(dbReturning([a, cLate]), cLate);
+      const afterB = await resolveSameDrivewayCostShare(dbReturning([a, cLate, bBridge]), cLate);
+      expect(beforeB).toBeNull();
+      expect(afterB).toBeNull();
+      const sBridge = await resolveSameDrivewayCostShare(dbReturning([a, cLate, bBridge]), bBridge);
+      expect(sBridge.ownsDriveCost).toBe(false);
+      expect(sBridge.allocatedLaborMinutes).toBe(20);
     });
 
     it('preserves early labor span when a later arrival finishes first (18:00-18:50 + 18:10-18:30 = 20m + 30m = 50m)', async () => {
