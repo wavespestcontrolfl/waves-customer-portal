@@ -185,3 +185,19 @@ it('shows assigned-sprayer calibration and spray warnings on Tree & Shrub field-
   expect(screen.getByText(/exceeding the 0\.37 fl oz per 1,000 sq ft one-spray limit/)).toBeVisible();
   expect(screen.getByText(/Rain forecast within 48 hours/)).toBeVisible();
 });
+
+it('hides the product-checks button on non-chemical stops (hideTank + hideSprayCheck with zero products) and keeps it when products exist', () => {
+  const inspectionCard = {
+    ...card,
+    planBlocks: [],
+    hideTank: true,
+    hideSprayCheck: true,
+    products: [],
+    protocol: { procedure, addons: [] },
+  };
+  const { rerender } = render(<VisitProtocol card={inspectionCard} D={D} onJobCard={() => {}} />);
+  expect(screen.queryByRole('button', { name: 'View product checks and mixing amounts' })).not.toBeInTheDocument();
+
+  rerender(<VisitProtocol card={{ ...inspectionCard, products: [{ id: 'p1', name: 'Taurus SC', verdict: 'ok' }] }} D={D} onJobCard={() => {}} />);
+  expect(screen.getByRole('button', { name: 'View product checks and mixing amounts' })).toBeVisible();
+});

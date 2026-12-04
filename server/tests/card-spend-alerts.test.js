@@ -251,4 +251,20 @@ describe('card-spend-alerts runners', () => {
       created_at: firstSeen,
     });
   });
+
+  test('redactSensitiveText preserves masked card suffix plus ISO date while still masking real phone numbers next to ISO dates', () => {
+    const { redactSensitiveText } = require('../services/notification-triggers').__private;
+    expect(redactSensitiveText('CHEMICAL SUPPLY charged $271.89 on ••6646 (2026-12-04).'))
+      .toBe('CHEMICAL SUPPLY charged $271.89 on ••6646 (2026-12-04).');
+    expect(redactSensitiveText('Two identical $11.17 charges at CLOUD HOST on ••6646 (2026-12-04 & 2026-12-04).'))
+      .toBe('Two identical $11.17 charges at CLOUD HOST on ••6646 (2026-12-04 & 2026-12-04).');
+    expect(redactSensitiveText('Call 941-555-0142 (2026-12-04)'))
+      .toBe('Call ***0142 (2026-12-04)');
+    expect(redactSensitiveText('2026-12-04 941-555-0142'))
+      .toBe('2026-12-04 ***0142');
+    expect(redactSensitiveText('Call +55 11 2026-12-04'))
+      .toBe('Call ***1204');
+    expect(redactSensitiveText('Call +1 (941) 555-0142 ext 4'))
+      .toBe('Call ***0142');
+  });
 });

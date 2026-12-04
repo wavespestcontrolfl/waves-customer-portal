@@ -953,7 +953,8 @@ async function readEmails(conn, { customerId, asOf, customerEmail }, unread) {
   // received_at is Gmail's time; a backfill stores an old mail later, so the
   // row's own created_at is bounded too (Codex #6258 r5).
   const live = (query) => query.where('received_at', '<', asOf).where('created_at', '<', asOf).whereNull('quarantined_at')
-    .whereRaw("COALESCE(classification, '') <> 'spam'");
+    .whereRaw("COALESCE(classification, '') <> 'spam'")
+    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)");
   // The mail sync also links an inbound mail by the sender's display name
   // alone (email-actions.js), and a display name is whatever the sender
   // typed. Only a mail FROM the customer's own address is the customer's
@@ -994,12 +995,13 @@ async function readEmails(conn, { customerId, asOf, customerEmail }, unread) {
 }
 
 async function readCalls(conn, { customerId, asOf }, unread) {
+  const { CALL_EXTRACTION_MAX_ATTEMPTS } = require('../../../config/call-extraction-retry');
   const rows = await conn('call_log')
     .where({ customer_id: customerId })
     .where('created_at', '<', asOf)
     // A sandbox test call is nobody's words (relay-protocol.js).
     .modify((qb) => whereNotSandboxCall(qb))
-    .select('direction', 'transcription', 'recording_sid', 'created_at', 'updated_at', 'call_outcome', 'processing_status', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status');
+    .select('direction', 'transcription', 'recording_sid', 'created_at', 'updated_at', 'call_outcome', 'processing_status', 'extraction_attempts', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status');
   const ours = rows.filter((row) => !NOT_THIS_CUSTOMER_OUTCOMES.includes(row.call_outcome) && !contextAggregator.isExcludedCall(row));
   return ours.map((row) => {
     // The transcript is written, and can be replaced or purged, after the
@@ -1007,7 +1009,18 @@ async function readCalls(conn, { customerId, asOf }, unread) {
     if (revisedLater(row, asOf, 'call', unread)) return [];
     const said = entry('call', 'both', row.created_at, row.transcription);
     // A recording nobody has turned into words yet: the record is incomplete.
-    if (!said.length && row.recording_sid) unread.push({ channel: 'call', at: eastern(row.created_at), reason: 'not_transcribed' });
+    // Exception: a retry-exhausted terminal `no_transcription` call older than
+    // 24h must not freeze future moves forever; recent (<24h), pending, or
+    // still-retryable calls stay fail-closed.
+    const STALE_NO_TRANSCRIPTION_MS = 24 * 60 * 60 * 1000;
+    const retriesExhausted = Number(row.extraction_attempts || 0) >= Number(CALL_EXTRACTION_MAX_ATTEMPTS);
+    const isStaleTerminalNoTranscription = row.processing_status === 'no_transcription'
+      && retriesExhausted
+      && row.created_at
+      && (asOf.getTime() - new Date(row.created_at).getTime()) >= STALE_NO_TRANSCRIPTION_MS;
+    if (!said.length && row.recording_sid && !isStaleTerminalNoTranscription) {
+      unread.push({ channel: 'call', at: eastern(row.created_at), reason: 'not_transcribed' });
+    }
     return said;
   });
 }
@@ -1106,6 +1119,33 @@ async function readPropertyNotes(conn, { customerId, asOf }, unread) {
   return PROPERTY_NOTE_FIELDS.map((field) => entry('property_note', 'customer', null, clean(row[field]) ? `${field.replace(/_/g, ' ')}: ${row[field]}` : ''));
 }
 
+// System-generated package follow-up note written by package-followup-booking.js
+// (owner 2026-12-03: 2nd treatments for flea, cockroach, etc. may be moved by
+// auto-dispatch). Only the exact standalone template counts as system text; any
+// staff-appended timing instruction stays `from: 'staff'`.
+const SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE = /^Treatment 2 of 2\s*[—–-]\s*included in the package price;\s*booked \d+ days? after the initial visit\.?$/i;
+
+// Exact mechanical format written by silent ops move scripts (e.g.
+// "[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. No text sent.").
+// Checks raw text before clean() folds newlines and excludes any extra
+// free-form clauses (including cadence or pinned-sibling notes) so potential
+// customer timing rules always stay `from: 'staff'`.
+const INTERNAL_SILENT_MOVE_NOTE_RE = /^\[20\d\d-\d\d-\d\d\]\s*(?:Owner|Admin|Ops):\s+[a-z0-9 &/-]{1,40}\s+moved\s+from\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\s+to\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\.\s+No\s+(?:confirmation\s+)?text\s+sent\.?$/i;
+
+function isSystemPackageFollowupNote(text) {
+  return SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE.test(clean(text));
+}
+
+function isInternalSilentMoveNote(text) {
+  const raw = String(text || '').trim();
+  if (!raw || /[\r\n]/.test(raw)) return false;
+  return INTERNAL_SILENT_MOVE_NOTE_RE.test(raw);
+}
+
+function isSystemVisitNote(text) {
+  return isSystemPackageFollowupNote(text) || isInternalSilentMoveNote(text);
+}
+
 // The customer's file notes and the notes on the visit and its series. A
 // visit that is not given, or is gone (a replay of a move whose visit was
 // deleted since), has notes nobody can read: the record says so (r3).
@@ -1136,9 +1176,20 @@ async function readUndatedNotes(conn, args, unread) {
   const series = await conn('scheduled_services')
     .whereIn('id', [...new Set([...parentIds, ...unit.map((row) => row.id)])])
     .select('notes', 'internal_notes');
-  const texts = new Set();
-  for (const row of series) for (const text of [row.notes, row.internal_notes]) if (clean(text)) texts.add(clean(text));
-  return out.concat([...texts].map((text) => entry('visit_note', 'staff', null, text)));
+  const rawTexts = new Map();
+  for (const row of series) {
+    for (const raw of [row.notes, row.internal_notes]) {
+      const normalized = clean(raw);
+      if (!normalized) continue;
+      // Preserve raw text (including newlines) so multi-paragraph notes cannot
+      // be misclassified as single-line silent ops move logs. If two columns
+      // fold to the same text, keep the staff-classified raw copy if any.
+      if (!rawTexts.has(normalized) || (isSystemVisitNote(rawTexts.get(normalized)) && !isSystemVisitNote(raw))) {
+        rawTexts.set(normalized, raw);
+      }
+    }
+  }
+  return out.concat([...rawTexts.entries()].map(([normalized, raw]) => entry('visit_note', isSystemVisitNote(raw) ? 'system' : 'staff', null, normalized)));
 }
 
 const SOURCES = [
@@ -1240,5 +1291,5 @@ async function buildCustomerRecord(conn, { customerId, serviceId = null, asOf = 
 }
 
 module.exports = {
-  buildCustomerRecord, MAX_ENTRY_CHARS, MAX_RECORD_CHARS, _internals: { maskHidTime, nearMasks },
+  buildCustomerRecord, MAX_ENTRY_CHARS, MAX_RECORD_CHARS, _internals: { maskHidTime, nearMasks, readCalls },
 };

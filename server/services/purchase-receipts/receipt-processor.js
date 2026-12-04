@@ -93,9 +93,20 @@ const { resolveSiteOneTechnician } = require('./siteone-tech-attribution');
 // person exactly as before this lane existed.
 const AGENT_GATE = 'GATE_INVENTORY_AGENT';
 const AGENT_HANDOFF_STATUSES = ['unmatched', 'needs_size', 'size_mismatch'];
+// Only Amazon and SiteOne hand unresolved lines to the paid inventory agent;
+// additional vendors stay deterministic + manual review ($0 extra API spend).
+const AGENT_HANDOFF_VENDORS = new Set(['amazon', 'siteone']);
 
 // Vendor -> the product_inventory_movements.metadata.source its restocks carry.
-const SOURCES = { amazon: 'amazon_delivery', siteone: 'siteone_invoice' };
+const SOURCES = {
+  amazon: 'amazon_delivery',
+  siteone: 'siteone_invoice',
+  domyown: 'domyown_shipment',
+  gemplers: 'gemplers_shipment',
+  homedepot: 'homedepot_delivery',
+  stickermule: 'stickermule_delivery',
+  tipco: 'tipco_delivery',
+};
 const DUPLICATE_RESTOCK_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const UNKNOWN_ORDER = 'unknown';
 const HANDED_TO_PERSON = Object.freeze({ skipped: true, reason: 'asked_to_log_by_hand' });
@@ -378,7 +389,9 @@ async function processReceiptLine({ vendor, email, orderNumber, shipmentKey, ite
     await lockShipment(trx, vendor, shipmentKey);
     if (await shipmentHandedOff(trx, vendor, shipmentKey, email.id)) return { ...HANDED_TO_PERSON };
     const found = forcedStatus ? { status: forcedStatus, productId: null, product: null } : await classifyUnderLock(item, trx);
-    const classified = lineDisposition(found, { forcedStatus, holdAs }, { agentOn: gateEnvValue(AGENT_GATE) });
+    const classified = lineDisposition(found, { forcedStatus, holdAs }, {
+      agentOn: gateEnvValue(AGENT_GATE) && AGENT_HANDOFF_VENDORS.has(vendor),
+    });
     const claim = await claimLine(trx, {
       ...key, email_id: email.id, raw_title: item.title, quantity: item.quantity, product_id: classified.productId,
       received_qty: classified.receivedQty ?? null, received_unit: classified.receivedUnit ?? null, status: classified.status,

@@ -114,7 +114,6 @@ describe('admin estimate email delivery', () => {
       payload: expect.objectContaining({
         first_name: 'Taylor',
         estimate_url: 'https://portal.wavespestcontrol.com/estimate/sample',
-        price_summary: '$89/month',
         next_step_summary: expect.any(String),
       }),
     }));
@@ -162,7 +161,8 @@ describe('admin estimate email delivery', () => {
       await send(estimateOf({ category: 'COMMERCIAL' }));
       expect(sent().templateKey).toBe('estimate.delivery');
       expect(sent().payload).not.toHaveProperty('estimate_no_visit_line');
-      expect(sent().payload).toEqual(expect.objectContaining({ first_name: 'Taylor', price_summary: '$89/month' }));
+      expect(sent().payload).not.toHaveProperty('price_summary');
+      expect(sent().payload).toEqual(expect.objectContaining({ first_name: 'Taylor' }));
     });
 
     test('a residential row whose estimate data is commercial gets no line', async () => {
@@ -535,7 +535,7 @@ describe('admin estimate email delivery', () => {
     });
     expect(est.html).toContain('Hi Sam &lt;img src=x&gt;');
     expect(est.html).not.toContain('<img src=x>');
-    expect(est.html).toContain('$129/visit &lt;script&gt;1&lt;/script&gt;');
+    expect(est.html).not.toContain('$129/visit');
     expect(est.html).not.toContain('<script>1</script>');
     expect(est.html).toContain('href="https://portal.wavespestcontrol.com/e/1?a=1&amp;b=&quot;2&quot;"');
     expect(est.text).toContain('Hi Sam <img src=x>,');

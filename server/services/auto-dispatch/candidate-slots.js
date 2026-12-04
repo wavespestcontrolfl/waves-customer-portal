@@ -39,7 +39,8 @@
  */
 const { findAvailableSlots } = require('../scheduling/find-time');
 const { etDateString, addETDays, etParts } = require('../../utils/datetime-et');
-const { resolveGeo, driveMin, HQ } = require('./geo');
+const { resolveGeo, driveMin, haversine, HQ } = require('./geo');
+const { clampDateWindow } = require('./package-followup-guard');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
 const { flexCandidateRules } = require('./flex-tier');
@@ -109,6 +110,8 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.visit_id',
   'scheduled_services.customer_id',
   'scheduled_services.property_id',
+  'scheduled_services.source_estimate_id',
+  'scheduled_services.recurring_parent_id',
   'scheduled_services.route_order',
   'scheduled_services.created_at',
   'scheduled_services.reservation_policy_version',
@@ -171,6 +174,10 @@ function rowToDayStop(r) {
     // premise under the canonical column names.
     lat: geo ? geo.lat : null,
     lng: geo ? geo.lng : null,
+    svc_lat: r.svc_lat !== undefined ? r.svc_lat : (r.lat ?? null),
+    svc_lng: r.svc_lng !== undefined ? r.svc_lng : (r.lng ?? null),
+    customer_latitude: r.customer_latitude ?? null,
+    customer_longitude: r.customer_longitude ?? null,
     service_address_line1: r.service_address_line1,
     service_address_line2: r.service_address_line2,
     service_address_city: r.service_address_city,
@@ -193,6 +200,8 @@ function rowToDayStop(r) {
     followup_included: r.followup_included,
     notes: r.notes,
     estimated_duration_minutes: r.estimated_duration_minutes,
+    ...(r.property_sizing ? { property_sizing: r.property_sizing } : {}),
+    ...(r.is_new_visit === true ? { is_new_visit: true } : {}),
   };
 }
 
@@ -217,6 +226,8 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     followup_included: service.followup_included,
     notes: service.notes,
     estimated_duration_minutes: service.estimated_duration_minutes,
+    ...(service.property_sizing ? { property_sizing: service.property_sizing } : {}),
+    ...(service.is_new_visit === true ? { is_new_visit: true } : {}),
     window_start: service.window_start,
     window_end: service.window_end,
     preserveCapacity: preservesCapacity(service),
@@ -282,6 +293,7 @@ async function loadDayStopRows(db, { technicianIds, dates, excludeIds }) {
     .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id');
   if (ids.length) query.whereNotIn('scheduled_services.id', ids);
   const rows = await query.select(...DAY_STOP_COLUMNS, ...DAY_STOP_KEY_COLUMNS);
+  await require('../property-sizing-sync').attachPropertySizing(db, rows);
   return rows
     .map((r) => ({ ...rowToDayStop(r), scheduled_date: r.scheduled_date, dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
     .filter(isActiveRouteStop);
@@ -374,25 +386,39 @@ function skipEvaluation(code, message, cause) {
 // the tapped row — so the evaluation is abandoned (GROUP_CONTEXT_UNAVAILABLE,
 // which the orchestrator records as a no-change skip).
 const GROUP_CONTEXT_UNAVAILABLE = 'GROUP_CONTEXT_UNAVAILABLE';
+async function attachUnitSizing(db, service, siblings) {
+  if (!db || !service) return;
+  await require('../property-sizing-sync').attachPropertySizing(db, [service, ...(siblings || [])]);
+}
+
 async function loadGroupContext(db, service) {
   const selfId = String(service.id);
   const standalone = { excludeIds: new Set([selfId]), siblings: [], visitWindowStart: null };
-  if (!service.visit_id) return standalone;
+  if (!service.visit_id) {
+    await attachUnitSizing(db, service, []);
+    return standalone;
+  }
   try {
     const { openMembers } = require('../visit-groups');
     const members = await openMembers(db, service.visit_id);
     const excludeIds = new Set([selfId, ...(members || []).map((m) => String(m.id))]);
     const siblingIds = [...excludeIds].filter((id) => id !== selfId);
-    if (!siblingIds.length) return { ...standalone, excludeIds };
+    if (!siblingIds.length) {
+      await attachUnitSizing(db, service, []);
+      return { ...standalone, excludeIds };
+    }
     const [siblings, visit] = await Promise.all([
       db('scheduled_services')
         .whereIn('id', siblingIds)
         .select(
-          'id', 'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
+          'id', 'customer_id', 'property_id', 'source_estimate_id', 'recurring_parent_id',
+          'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+          'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
           'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
         ),
       db('service_visits').where({ id: service.visit_id }).first('window_start'),
     ]);
+    await attachUnitSizing(db, service, siblings);
     return {
       excludeIds,
       siblings: siblings.map((sib) => ({ ...sib, preserveCapacity: preservesCapacity(sib) })),
@@ -835,6 +861,100 @@ function hasSameHourSameTechCoVisit(service, geo, techId, startTime, stops) {
     && sameCoords(stop.geo, geo));
 }
 
+const NEARBY_MULTI_PROPERTY_MAX_MILES = 2.0;
+
+function nearbyMultiPropertyMiles(a, b) {
+  if (!a || !b) return null;
+  const latA = Number(a.lat);
+  const lngA = Number(a.lng);
+  const latB = Number(b.lat);
+  const lngB = Number(b.lng);
+  if (!Number.isFinite(latA) || !Number.isFinite(lngA) || !Number.isFinite(latB) || !Number.isFinite(lngB)) return null;
+  return haversine(latA, lngA, latB, lngB);
+}
+
+function haveDistinctPremises(a, b) {
+  if (a.property_id && b.property_id) return String(a.property_id) !== String(b.property_id);
+  if (!String(a?.service_address_line1 || '').trim() || !String(b?.service_address_line1 || '').trim()) return false;
+  const { premiseStampConflicts } = require('../stamped-address');
+  return premiseStampConflicts(a, b);
+}
+
+function parseFiniteCoords(lat, lng) {
+  if (lat == null || lng == null || lat === '' || lng === '') return null;
+  const la = Number(lat);
+  const ln = Number(lng);
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
+  return { lat: la, lng: ln };
+}
+
+// Property-attributable coordinates only: a service's own stored lat/lng, or
+// customer primary coords ONLY when service_address_line1, customer_address_line1,
+// and unit (explicit line2 or unit embedded in line1) are all consistent.
+function attributablePropertyGeo(row) {
+  if (!row) return null;
+  const hasAliasedSvc = row.svc_lat !== undefined || row.svc_lng !== undefined;
+  const svcLat = hasAliasedSvc ? row.svc_lat : row.lat;
+  const svcLng = hasAliasedSvc ? row.svc_lng : row.lng;
+  // Never fall back to customer coords (or let resolveGeo mix halves) on partial service coords.
+  if ((svcLat != null && svcLat !== '') || (svcLng != null && svcLng !== '')) {
+    return parseFiniteCoords(svcLat, svcLng);
+  }
+  const stampedStreet = String(row.service_address_line1 || '').trim();
+  const customerStreet = String(row.customer_address_line1 || '').trim();
+  if (!stampedStreet || !customerStreet) return null;
+  const { stampedAddressDiverges } = require('../stamped-address');
+  if (stampedAddressDiverges(row)) return null;
+  const { unitKey, streetEmbeddedUnitKey } = require('../customer-properties');
+  const svcUnits = [unitKey(row.service_address_line2), streetEmbeddedUnitKey(row.service_address_line1)].filter(Boolean);
+  const custUnits = [unitKey(row.customer_address_line2), streetEmbeddedUnitKey(row.customer_address_line1)].filter(Boolean);
+  const allUnits = new Set([...svcUnits, ...custUnits]);
+  if (allUnits.size > 1 || (svcUnits.length > 0) !== (custUnits.length > 0)) return null;
+  return parseFiniteCoords(
+    row.customer_latitude ?? row.cust_lat,
+    row.customer_longitude ?? row.cust_lng,
+  );
+}
+
+// Same-customer, same-technician stop at a DIFFERENT property within
+// NEARBY_MULTI_PROPERTY_MAX_MILES (owner 2026-12-02: line up close sister
+// homes on the same day back-to-back in adjacent hours, never same-hour).
+function isNearbyMultiPropertyPartner(service, techId, stop) {
+  if (!service?.customer_id || !techId || !stop || stop.technician_id == null) return false;
+  if (String(stop.technician_id) !== String(techId)) return false;
+  if (String(stop.customer_id || '') !== String(service.customer_id)) return false;
+  if (!haveDistinctPremises(stop, service)) return false;
+  const dist = nearbyMultiPropertyMiles(attributablePropertyGeo(service), attributablePropertyGeo(stop));
+  return dist != null && dist <= NEARBY_MULTI_PROPERTY_MAX_MILES;
+}
+
+function hasNearbyMultiProperty(service, techId, stops) {
+  if (!service?.customer_id || !techId || !Array.isArray(stops) || !stops.length) return false;
+  return stops.some((stop) => isNearbyMultiPropertyPartner(service, techId, stop));
+}
+
+function isConsecutiveHour(stop, visit) {
+  const stopMin = Number.isFinite(Number(stop?.startMin)) ? Number(stop.startMin) : hhmmToMin(stop?.window_start);
+  const visitMin = Number.isFinite(Number(visit?.startMin)) ? Number(visit.startMin) : hhmmToMin(visit?.window_start);
+  return stopMin != null && visitMin != null && Math.abs(stopMin - visitMin) === 60;
+}
+
+function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
+  if (!visit || !attributablePropertyGeo(service)) return false;
+  const adjacentPartnerIds = new Set();
+  for (const stop of (stops || [])) {
+    if (stop && stop.id != null
+      && isConsecutiveHour(stop, visit)
+      && isNearbyMultiPropertyPartner(service, techId, stop)) {
+      adjacentPartnerIds.add(String(stop.id));
+    }
+  }
+  if (!adjacentPartnerIds.size) return false;
+  const { prevIds, nextIds } = adjacentRouteStopIds(stops, visit);
+  return prevIds.some((id) => adjacentPartnerIds.has(String(id)))
+    || nextIds.some((id) => adjacentPartnerIds.has(String(id)));
+}
+
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0) {
   const moved = movedSiblings(siblings, placement, cand);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
@@ -853,6 +973,9 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     && hasAdjacentSameTechCoVisit(service, cand.technician_id, stops, visitStop, cost);
   const sameHourCoVisit = adjacentCoVisit
     && hasSameHourSameTechCoVisit(service, geo, cand.technician_id, cand.start_time, stops);
+  const nearbyMultiProperty = hasNearbyMultiProperty(service, cand.technician_id, stops);
+  const adjacentNearbyMultiProperty = nearbyMultiProperty
+    && hasAdjacentNearbyMultiProperty(service, cand.technician_id, stops, visitStop);
   const { route_order_ids: _ignoredOrder, ...candBase } = cand;
   return {
     ...candBase,
@@ -865,6 +988,8 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
     same_tech_co_visit: sameTechCoVisit,
     adjacent_same_tech_co_visit: adjacentCoVisit,
     same_hour_co_visit: sameHourCoVisit,
+    nearby_multi_property: nearbyMultiProperty,
+    adjacent_nearby_multi_property: adjacentNearbyMultiProperty,
     model: 'shared_v1',
     [ROAD_LEGS]: roadLegsOf(cost, cand.date, hhmmToMin(cand.start_time)),
   };
@@ -1071,8 +1196,8 @@ function violatesPreferredDay(dateStr, prefs) {
 // slot's start falls outside it. Uses preferred_time_window (the EXPLICIT pref),
 // NOT effective/default — the service-type default window is soft scoring only.
 // Boundary semantics mirror scoring.js: [startMin, endMin).
-function violatesPreferredTime(startTime, prefs) {
-  const win = prefs.preferred_time_window;
+function violatesPreferredTime(startTime, prefs, ctx) {
+  const win = prefs.preferred_time_window || (ctx && ctx.packageFollowup && ctx.packageFollowup.halfDayWindow);
   if (!win) return false;
   const startMin = hhmmToMin(startTime);
   if (startMin == null) return false; // unparseable start → don't hard-drop
@@ -1221,6 +1346,7 @@ async function sharedModelCurrentPlacement(service, geo, ctx, dateStr, category)
       same_area_share: clusterShare(stops, geo),
       // An unassigned visit (technician_id null) is not yet paired with any tech's stop.
       same_tech_co_visit: service.technician_id ? hasSameTechCoVisit(service, service.technician_id, stops) : false,
+      nearby_multi_property: service.technician_id ? hasNearbyMultiProperty(service, service.technician_id, stops) : false,
       model: 'shared_v1',
       [ROAD_LEGS]: roadLegsOf(cost, dateStr, startMin),
       ...(service.technician_id ? {} : { day_technician_id: dayTech }),
@@ -1291,7 +1417,7 @@ const HARD_FILTERS = [
   ['sibling', (slot, h) => h.siblingDates.has(slot.date)],
   ['weekend', (slot, h) => h.service.skip_weekends === true && isWeekendDay(slot.date)],
   ['preferred_day', (slot, h) => violatesPreferredDay(slot.date, h.prefs)],
-  ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs)],
+  ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs, h.ctx)],
   ['mowing_day', (slot, h) => mowingDays.blocksDay(slot.date, h.mowing)],
   ['south_day_kept', (slot, h) => southDayKept.blocks(slot.date, h.south, slotTechId(slot))],
   ['other_tech', (slot, h) => h.ctx.keepTech === true && !!h.service.technician_id && String(slotTechId(slot)) !== String(h.service.technician_id)],
@@ -1559,6 +1685,7 @@ function searchWindow(service, ctx) {
       if (dateTo > round.end) dateTo = round.end;
     }
   }
+  ({ dateFrom, dateTo } = clampDateWindow(dateFrom, dateTo, ctx?.packageFollowup?.dateBounds));
   return { dateFrom, dateTo };
 }
 
@@ -1877,7 +2004,7 @@ module.exports = {
   violatesPreferredTime,
   _internals: {
     candidateFromSlot, unitTerritory, dropCoverWhenOwnerHas, NO_SINGLE_TERRITORY, searchWindow, hhmmToMin, weekdayOf, isSaturday, isWeekendDay, loadDayStops, loadDayStopRows, loadGroupContext,
-    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, evaluateSlotOccupancy, coVisitSameHourFit, coVisitPartnerStartSlots, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, hasSameHourSameTechCoVisit, sameCoords, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
+    filterAndScoreSharedModelCandidates, loadDateOccupiedSpans, loadOccupiedSpansByDate, stopsForTechDay, slotTaken, evaluateSlotOccupancy, coVisitSameHourFit, coVisitPartnerStartSlots, canPlaceInRoute, rowToDayStop, serviceToRouteStop, planUnitPlacement, movedSiblings, candidateRouteOrder, isSamePlacement, isSameTechCoVisitPartner, hasSameTechCoVisit, hasAdjacentSameTechCoVisit, hasSameHourSameTechCoVisit, NEARBY_MULTI_PROPERTY_MAX_MILES, attributablePropertyGeo, isNearbyMultiPropertyPartner, hasNearbyMultiProperty, hasAdjacentNearbyMultiProperty, sameCoords, scoreOnSharedModel, readCurrentConflict, loadStartPoints, loadAllStartPoints, homeFor, scoredStartPoint, legacyCap, movingUnitIds, dropSlotsTheUnitCannotTake,
   },
 };
 // Own lines: the day-replan job reads the same open/close bounds the after_hours filter uses.

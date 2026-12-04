@@ -821,7 +821,7 @@ async function ensureTable() {
       { config_key: 'ts_monthly_floors', name: 'T&S Monthly Floor Prices', category: 'tree_shrub', sort_order: 2, data: JSON.stringify({ light: 22, standard: 35, note: 'Backstops, not expected prices — the v4.6 formula prices nearly all real properties above these. Keep light <= 2/3 of standard so a floored Light never exceeds Standard per month.' }) },
 
       // Palm
-      { config_key: 'palm_pricing', name: 'Palm Injection Protocol Pricing', category: 'palm', sort_order: 1, data: JSON.stringify({ nutrition: 35, insecticide_small: 45, insecticide_medium: 55, insecticide_large: 75, fungal_floor: 50, lethal_bronzing_floor: 125, tree_age_floor: 65, min_per_visit: 75, nutrition_default_apps_per_year: 1, nutrition_allowed_apps_per_year: [1, 2], flat_credit_per_palm: 10, flat_credit_min_tier: 'gold', tier_qualifier: false, exclude_from_pct_discount: true }) },
+      { config_key: 'palm_pricing', name: 'Palm Injection Protocol Pricing', category: 'palm', sort_order: 1, data: JSON.stringify({ nutrition: 35, insecticide_small: 45, insecticide_medium: 55, insecticide_large: 75, fungal_floor: 50, lethal_bronzing_floor: 125, tree_age_floor: 65, min_per_visit: 75, v2_min_per_visit_standalone: 150, v2_min_per_visit_stacked: 95, lab_test_pool_fee: 100, lab_test_per_palm_fee: 60, nutrition_default_apps_per_year: 1, nutrition_allowed_apps_per_year: [1, 2], flat_credit_per_palm: 10, flat_credit_min_tier: 'gold', tier_qualifier: false, exclude_from_pct_discount: true }) },
 
       // Mosquito
       { config_key: 'mosquito_lot_sizes', name: 'Mosquito Treatable Area Categories', category: 'mosquito', sort_order: 1, data: JSON.stringify({ SMALL: { max_sqft: 7999 }, QUARTER: { max_sqft: 11999 }, THIRD: { max_sqft: 17999 }, HALF: { max_sqft: 34999 }, ACRE: { max_sqft: 999999 } }) },
@@ -1432,13 +1432,17 @@ const { gateEnvValue: gateEnvOn, termiteAnnualPlanSelectionEnabled } = require('
 // read that carries bermudaSuppression whether the add-ons are offered and
 // which ones, so the screen never hardcodes the table. `items` is the pricer's
 // own table (areaAddOnCatalog); `enabled` false means hide the whole section.
+const TURF_PRICING_V2_AREA_ADDON_KEYS = new Set(['fire_ant_yard', 'web_sweep']);
 function areaAddOnsAvailability() {
+  const full = gateEnvOn('GATE_AREA_ADDONS');
+  const turfV2 = require('../config/feature-gates').turfPricingV2Live?.() === true;
+  const allItems = require('../services/pricing-engine/service-pricing').areaAddOnCatalog();
   return {
-    enabled: gateEnvOn('GATE_AREA_ADDONS'),
+    enabled: full || turfV2,
     // The values of the ONE group-level options.areaAddOnVisit (the visit is
     // chosen once for all selected add-ons, never per add-on).
     visitContexts: ['standalone', 'sameTripAddOn'],
-    items: require('../services/pricing-engine/service-pricing').areaAddOnCatalog(),
+    items: full || !turfV2 ? allItems : allItems.filter((item) => TURF_PRICING_V2_AREA_ADDON_KEYS.has(item.key)),
   };
 }
 
@@ -1718,7 +1722,7 @@ router.put('/:key', requireAdmin, async (req, res, next) => {
 });
 
 async function resolvePricingQuoteInput(body) {
-  const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
+  const { sanitizeClientIdentityFields, applyAuthoritativeRecurringCustomer } = require('../services/estimate-client-identity-fields');
   const input = sanitizeClientIdentityFields({ ...(body || {}) });
   // These calculators mint NEW quotes: only a currently-sold T&S program is
   // accepted (4x Light retired 2026-09-24). Absent means the engine default.
@@ -1742,7 +1746,10 @@ async function resolvePricingQuoteInput(body) {
     delete input.services.treeShrub.tier;
   }
   const customerId = input.existingCustomerId || input.customerId;
-  if (!customerId) return input;
+  if (!customerId) {
+    applyAuthoritativeRecurringCustomer(input, { recurringCustomer: false });
+    return input;
+  }
   const { resolveCustomerQualifyingEvidence, isActivePlanCustomer } = require('../services/waveguard-existing-services');
   try {
     const evidence = await resolveCustomerQualifyingEvidence(db, {
@@ -1752,7 +1759,10 @@ async function resolvePricingQuoteInput(body) {
     });
     input.priorQualifyingServices = evidence.tierKeys;
     input.setupWaiverPriorQualifyingServices = evidence.setupWaiverKeys;
-    if (await isActivePlanCustomer(db, customerId, { strict: true })) input.recurringCustomer = true;
+    applyAuthoritativeRecurringCustomer(input, {
+      recurringCustomer: await isActivePlanCustomer(db, customerId, { strict: true }),
+      priorQualifyingServices: evidence.tierKeys,
+    });
     return input;
   } catch {
     const err = new Error('Could not confirm this customer\'s existing services. Retry the quote.');
@@ -1812,3 +1822,4 @@ module.exports.validatePricingConfigData = validatePricingConfigData;
 module.exports.validatePricingConfigFor = validatePricingConfigFor;
 module.exports.normalizeIncomingConfigData = normalizeIncomingConfigData;
 module.exports.parseConfigData = parseConfigData;
+module.exports.areaAddOnsAvailability = areaAddOnsAvailability;

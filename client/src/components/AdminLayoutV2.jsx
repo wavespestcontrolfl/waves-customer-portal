@@ -16,7 +16,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * touching this component.
  */
 import { useEffect, useRef, useCallback } from "react";
-import { Outlet, useNavigate, useLocation, Link } from "react-router-dom";
+import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
 import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
@@ -39,6 +39,7 @@ import NotificationBell from "./NotificationBell";
 import useUnreadConversations from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
+import CallScreenPop from "./admin/CallScreenPop";
 import { clearEmailDrafts } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
@@ -46,6 +47,7 @@ import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
 import { useTechNavigationLock } from "./tech/TechNavigationLock";
 import useStaffSession from "../hooks/useStaffSession";
+import { CustomerSmsProvider } from "./admin/customer360/CustomerSmsPanel";
 
 
 // Alert red (owner ruling 2026-09-07, DECISIONS.md): an unread inbound text is
@@ -162,9 +164,20 @@ function MobileTabLinks({ role, location, navigate, unreadConversations }) {
   });
 }
 
+function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
+  if (!sessionReady || user?.role !== "admin" || user?.callScreenPopEnabled !== true) return null;
+  return <CallScreenPop isMobile={isMobile} />;
+}
+
+function staffSmsSession(sessionReady, user) {
+  const isAdmin = Boolean(sessionReady && user?.role === "admin");
+  return { isAdmin, markReadOnOpen: isAdmin, userId: sessionReady ? (user?.id ?? null) : null };
+}
+
 export default function AdminLayoutV2() {
   const navigate = useNavigate();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const isMobile = useIsMobile();
   // Field navigation lock (TechNavigationLock, mounted in App outside the
   // router): while a visit action is in flight on /admin/today, the field
@@ -320,9 +333,20 @@ export default function AdminLayoutV2() {
   const canRenderRoute = sessionReady
     && (user?.role === "admin" || !isPathAdminOnly(location.pathname));
 
+  const smsSession = staffSmsSession(sessionReady, user);
+  const routeKey = `${location.pathname}${location.search}${location.hash}`;
+
   return (
     <IntelligenceBarPageDataProvider open={openPalette}>
     <AdminNavigationProvider key={user?.id || 'unverified'} user={user} enabled={sessionReady} agentEstimateEnabled={agentEstimateEnabled}>
+    <CustomerSmsProvider
+      isAdmin={smsSession.isAdmin}
+      markReadOnOpen={smsSession.markReadOnOpen}
+      userId={smsSession.userId}
+      routePathname={location.pathname}
+      routeKey={routeKey}
+      navigationType={navigationType}
+    >
     <div
       className="admin-shell-v2"
       style={{
@@ -472,7 +496,10 @@ export default function AdminLayoutV2() {
       <GlobalCommandPalette ref={paletteRef} user={user} />
       {/* One Waves mic on every staff text box with none of its own. */}
       {sessionReady ? <FocusedBoxMic /> : null}
+      {/* Global admin-only inbound call screen-pop (GATE_CALL_SCREEN_POP, dark by default; never technicians). */}
+      <AdminCallScreenPopSlot sessionReady={sessionReady} user={user} isMobile={isMobile} />
     </div>
+    </CustomerSmsProvider>
     </AdminNavigationProvider>
     </IntelligenceBarPageDataProvider>
   );

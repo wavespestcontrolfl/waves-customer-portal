@@ -74,7 +74,8 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
       default_rate numeric, default_unit text, rate_unit text, default_rate_per_1000 numeric,
       max_label_rate_per_1000 numeric, application_method text,
       display_name varchar(80), inventory_unit varchar(20), inventory_on_hand numeric(12, 4),
-      formulation varchar(50), epa_reg_number varchar(50), active boolean DEFAULT true
+      formulation varchar(50), epa_reg_number varchar(50), active boolean DEFAULT true,
+      tech_selectable boolean NOT NULL DEFAULT true
     )`);
     await db.raw(`CREATE TABLE service_records (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

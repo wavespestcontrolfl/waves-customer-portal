@@ -3,7 +3,6 @@ import { Phone, MessageSquare, X } from "lucide-react";
 import {
   Badge,
   Button,
-  buttonStyles,
   Checkbox,
   Card,
   Dialog,
@@ -25,6 +24,7 @@ import {
   Textarea,
 } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -404,10 +404,9 @@ export function decisionLine(seq, sequencesEnabled) {
   const label =
     DECISION_LABELS[d.reason] ||
     (d.reason ? String(d.reason).replace(/_/g, " ") : "Scheduled");
-  // nextRunAt is when the row becomes ELIGIBLE; the worker runs at :14/:44
-  // (every 5 minutes with GATE_REVIEW_SENDER_EVERY_5_MIN),
-  // so the planned send is the next tick the server computes
-  // (nextSendTickAt) — a 4:30 PM row cannot text before 4:44 (codex #4140 r4).
+  // nextRunAt is when the row becomes ELIGIBLE; the worker runs every 5 minutes
+  // on its offset (:04 ... :59), so the planned send is the next tick the
+  // server computes (nextSendTickAt) — codex #4140 r4.
   const when =
     seq.nextSendTickAt || seq.nextRunAt || d.plannedAt || d.nextEvalAt;
   // An ask step that swaps channel at send time lands on the other channel's
@@ -1628,6 +1627,7 @@ function Pipeline({
   setBatchModal,
 }) {
   const [confirmSendId, setConfirmSendId] = useState(null);
+  const openMessages = useCustomerSms();
   const confirmSendCust = confirmSendId
     ? customers.find((c) => c.id === confirmSendId) || null
     : null;
@@ -1883,19 +1883,22 @@ function Pipeline({
                         </Button>
                       )}
                       {c.phone && (
-                        <a
-                          href={`/admin/communications?phone=${encodeURIComponent(c.phone)}`}
-                          onClick={(e) => e.stopPropagation()}
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openMessages?.(
+                              { id: c.id, firstName: c.name, lastName: "", phone: c.phone },
+                              { layout: "sheet" },
+                            );
+                          }}
                           aria-label="SMS"
                           title={`SMS ${c.phoneF || c.phone}`}
-                          className={buttonStyles({
-                            variant: "secondary",
-                            density: "comfortable",
-                            className: "h-11 w-11 px-0 sm:h-9 sm:w-9",
-                          })}
+                          className="h-11 w-11 px-0 sm:h-9 sm:w-9"
                         >
                           <MessageSquare size={12} strokeWidth={1.75} />
-                        </a>
+                        </Button>
                       )}
                       {/* Send review now — disabled with the reason when the
                           customer isn't eligible (opted out, at cap, cooldown,

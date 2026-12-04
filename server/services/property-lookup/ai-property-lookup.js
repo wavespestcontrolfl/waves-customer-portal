@@ -49,8 +49,10 @@ const SARASOTA_PAO_BASE = 'https://www.sarasotapropertyappraiser.gov';
 const SARASOTA_PAO_SEARCH_URL = `${SARASOTA_PAO_BASE}/propertysearch/Result`;
 const SARASOTA_PAO_DETAIL_URL = `${SARASOTA_PAO_BASE}/propertysearch/parcel/details`;
 const CHARLOTTE_PAO_BASE = 'https://www.ccappraiser.com';
-const CHARLOTTE_GIS_ADDRESS_URL = 'https://agis3.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGISLayers/MapServer/0/query';
-const CHARLOTTE_GIS_OWNERSHIP_URL = 'https://agis3.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGISLayers/MapServer/27/query';
+// Switched 2026-12-04 from agis3 CCGISLayers (MapServer/0, /27) to Charlotte's
+// live CCGIS_Web_Layers2022 service on agis (MapServer/1, /17).
+const CHARLOTTE_GIS_ADDRESS_URL = 'https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/1/query';
+const CHARLOTTE_GIS_OWNERSHIP_URL = 'https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query';
 const CHARLOTTE_PAO_RECORD_URL = `${CHARLOTTE_PAO_BASE}/Show_Parcel.asp`;
 // Hillsborough (HCPA) — the property-search SPA's own JSON backend (no auth,
 // live-probed 2026-08-05). BasicSearch resolves an address (or folio) to the
@@ -1637,13 +1639,13 @@ async function lookupPropertyFromAI(address) {
     // default 2x-3x cost/latency multiplier on transient errors (degrades to null).
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 });
 
-    const resp = await client.messages.create({
+    const resp = await ledgerCall('anthropic', MODELS.WORKHORSE, () => client.messages.create({
       model: MODELS.WORKHORSE,
-      // 8192, not 1536: WORKHORSE resolves to models with adaptive thinking on
+      // 8192 ceiling via anthropicMaxTokens(MODELS.WORKHORSE, 1536): WORKHORSE resolves to models with adaptive thinking on
       // by default, and max_tokens caps thinking + text TOGETHER. At 1536 the
       // thinking spend across 5 web searches exhausted the budget before the
       // JSON was written ("no text block in response", live 2026-07-27).
-      max_tokens: 8192,
+      max_tokens: anthropicMaxTokens(MODELS.WORKHORSE, 1536),
       tools: [{
         type: 'web_search_20250305',
         name: 'web_search',
@@ -1653,11 +1655,12 @@ async function lookupPropertyFromAI(address) {
         role: 'user',
         content: buildPropertyPrompt(address),
       }],
-    }, { timeout: timeoutMs });
+    }, { timeout: timeoutMs }), { laneId: 'property_trio' });
 
     const elapsedMs = Date.now() - t0;
     const textBlock = (resp.content || []).filter((b) => b.type === 'text').pop();
     if (!textBlock?.text) {
+      ledgerCallRejected(resp, 'empty_text');
       logger.warn('[ai-property] no text block in response', {
         elapsedMs,
         blockTypes: (resp.content || []).map((b) => b.type),
@@ -1667,6 +1670,7 @@ async function lookupPropertyFromAI(address) {
 
     const parsed = parsePropertyJSON(textBlock.text);
     if (!parsed) {
+      ledgerCallRejected(resp, 'invalid_json');
       logger.warn('[ai-property] could not parse JSON', {
         elapsedMs,
         textLength: textBlock.text.length,
@@ -2928,11 +2932,14 @@ async function fetchCharlotteAddressCandidates(candidate, timeoutMs) {
   params.set('where', `STANDARD = '${escapeArcgisSqlLiteral(candidate)}'`);
   params.set('outFields', 'NUMBER,STREET,STANDARD,ZIPCODE,POSTOFFICE,ACCOUNT,ACTIVE');
   params.set('returnGeometry', 'false');
-  return fetchCountyJson(`${CHARLOTTE_GIS_ADDRESS_URL}?${params.toString()}`, timeoutMs, {
+  const data = await fetchCountyJson(`${CHARLOTTE_GIS_ADDRESS_URL}?${params.toString()}`, timeoutMs, {
     headers: {
       Referer: 'https://agis.charlottecountyfl.gov/ccgis/',
     },
   });
+  const gisErr = arcgisErrorMessage(data);
+  if (gisErr) throw new Error(`Charlotte address GIS error: ${gisErr}`);
+  return data;
 }
 
 async function fetchCharlotteOwnership(parcelId, timeoutMs) {
@@ -2957,6 +2964,8 @@ async function fetchCharlotteOwnership(parcelId, timeoutMs) {
       Referer: 'https://agis.charlottecountyfl.gov/ccgis/',
     },
   });
+  const gisErr = arcgisErrorMessage(data);
+  if (gisErr) throw new Error(`Charlotte ownership GIS error: ${gisErr}`);
   return data?.features?.[0] || null;
 }
 
@@ -3005,6 +3014,17 @@ async function fetchCountyText(url, timeoutMs, init = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function arcgisErrorMessage(data) {
+  if (data?.error) {
+    return data.error.message || (data.error.code != null ? String(data.error.code) : 'ArcGIS error');
+  }
+  if (data?.status === 'error') {
+    const msg = Array.isArray(data.messages) ? data.messages.filter(Boolean).join('; ') : '';
+    return msg || 'ArcGIS server error';
+  }
+  return null;
 }
 
 async function fetchCountyJson(url, timeoutMs, init = {}) {

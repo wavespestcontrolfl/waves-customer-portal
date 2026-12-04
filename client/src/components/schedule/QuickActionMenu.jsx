@@ -1,73 +1,209 @@
-import { useRef, useEffect } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarDays, XCircle, DollarSign } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CalendarDays, ClipboardList, CreditCard, FileText, Link2, MessageSquare, Phone, Star, XCircle } from 'lucide-react';
+import useModalFocus from '../../hooks/useModalFocus';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import { callViaBridge } from '../admin/CallBridgeLink';
+import { LINK_CHANNELS } from '../../lib/composerLinks';
+import { customerMessageHref, stopPhone } from './customerMessageHref';
+import { stopSubtitle } from './timeWindow';
+import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
 
-export default function QuickActionMenu({ service, onReschedule, onCancel, onMarkPrepaid, onClose, isMobile = false }) {
-  const ref = useRef(null);
+// A row acts only on a press that began inside the open menu after it settled, so the long-press finger or a quick
+// second tap on ⋯ never lands on a row. Keyboard presses (click detail 0) act at once.
+export const MENU_SETTLE_MS = 350;
 
+const rowClass = 'flex items-center gap-3 w-full min-h-[48px] text-left px-4 py-3 text-14 text-zinc-900 bg-white border-0 no-underline hover:bg-zinc-50 active:bg-zinc-100 u-focus-ring';
+const iconProps = { size: 18, strokeWidth: 1.5, className: 'text-zinc-500', 'aria-hidden': true };
+// Office Quick links: each one mints a link for this visit's customer and opens the message sheet with it in the
+// draft (useStopQuickLinks). The /customer-link route is office-only.
+const QUICK_LINKS = [
+  { kind: 'pay_balance', label: 'Pay balance link', Icon: CreditCard },
+  { kind: 'review_request', label: 'Review request', Icon: Star, channels: true },
+  { kind: 'service_report', label: 'Service report link', Icon: FileText },
+  { kind: 'prep_guide', label: 'Visit prep guide', Icon: ClipboardList },
+];
+const pendingLabel = (label, channel) => {
+  if (channel === 'email') return 'Sending review email…';
+  return channel ? 'Getting review link…' : `Getting ${label.toLowerCase()}…`;
+};
+
+// Review request asks Text / Email / Both first (owner ruling 2026-09-03), as Communications' Insert Link does. Those
+// rows settle from when they appear, like the menu itself; Email sends the review email at once, and its row says so.
+function QuickLinksGroup({ service, href, settled, settledSince, onQuickLink, linkPending, linkError, linkNotice, onAllLinks }) {
+  const [channelsOpen, setChannelsOpen] = useState(false);
+  const [channel, setChannel] = useState(null);
+  const channelsOpenedAt = useRef(0);
+  const pick = (kind, value) => {
+    setChannel(value);
+    setChannelsOpen(false);
+    onQuickLink(service, kind, value);
+  };
+  return (
+    <div role="group" aria-labelledby="stop-menu-quick-links" className="border-0 border-t-hairline border-b-hairline border-solid border-zinc-200">
+      <div id="stop-menu-quick-links" className="px-4 pt-3 pb-1 text-14 font-medium text-zinc-500">Quick links</div>
+      {QUICK_LINKS.map(({ kind, label, Icon, channels }) => (
+        <Fragment key={kind}>
+          <button
+            type="button"
+            className={`${rowClass} disabled:text-zinc-500`}
+            disabled={Boolean(linkPending)}
+            aria-expanded={channels ? channelsOpen : undefined}
+            onClick={(event) => {
+              if (!settled(event)) return;
+              if (!channels) {
+                pick(kind);
+                return;
+              }
+              channelsOpenedAt.current = Date.now();
+              setChannelsOpen((open) => !open);
+            }}
+          >
+            <Icon {...iconProps} />
+            {linkPending === kind ? pendingLabel(label, channel) : label}
+          </button>
+          {channels && channelsOpen && LINK_CHANNELS.map(([value, name, hint]) => (
+            <button
+              key={value}
+              type="button"
+              className={`${rowClass} pl-12`}
+              disabled={Boolean(linkPending)}
+              onClick={(event) => { if (settledSince(event, channelsOpenedAt.current)) pick(kind, value); }}
+            >
+              <span className="flex flex-col">
+                <span>{name}</span>{' '}
+                <span className="text-14 text-zinc-500">{hint}</span>
+              </span>
+            </button>
+          ))}
+        </Fragment>
+      ))}
+      <Link to={href} className={rowClass} onClick={onAllLinks}>
+        <Link2 {...iconProps} />
+        All quick links{' '}
+        <span className="ml-auto text-14 text-zinc-500">in Communications</span>
+      </Link>
+      {linkNotice && <div role="status" className="px-4 pb-3 text-14 text-zinc-700">{linkNotice}</div>}
+      {linkError && <div role="alert" className="px-4 pb-3 text-14 text-alert-fg">{linkError}</div>}
+    </div>
+  );
+}
+
+// The ⋯ stop menu on phone schedule cards (owner 2026-12-03), open while `service` is set. Each row closes it and
+// opens a screen a person finishes (message sheet, Waves-line call confirm or dialer, move window, cancel panel):
+// the menu never texts, calls or changes a visit. The one send is a Review request by Email, picked by name on a
+// second tap. `office` = verified admin login; others get technician rows. A Quick link row keeps the menu open
+// while its link is made (`linkPending`, `linkError`, `linkNotice`); the page closes it.
+export default function QuickActionMenu({ service, office, onMessage, onQuickLink, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
+  const openedAt = useRef(0);
+  const pressStartedAt = useRef(0);
+  const dialogRef = useModalFocus(Boolean(service), onClose);
+  useLockBodyScroll(Boolean(service));
   useEffect(() => {
-    const handle = (e) => {
-      if (ref.current && !ref.current.contains(e.target)) onClose();
-    };
-    document.addEventListener('pointerdown', handle, true);
-    return () => document.removeEventListener('pointerdown', handle, true);
-  }, [onClose]);
+    openedAt.current = Date.now();
+    pressStartedAt.current = 0;
+  }, [service]);
+  if (!service) return null;
 
-  useEffect(() => {
-    const handle = (e) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', handle);
-    return () => document.removeEventListener('keydown', handle);
-  }, [onClose]);
+  const name = String(service.customerName || '').trim();
+  const phone = stopPhone(service);
+  const subtitle = stopSubtitle(service);
+  const showMessage = Boolean(customerMessageHref(service, { requireCustomerId: !office }));
+  const allLinksHref = office ? customerMessageHref(service, { requireCustomerId: true }) : null;
+  const showReschedule = Boolean(office && canRescheduleVisit(service));
+  const { canCancelVisit } = cancelPermissionsFor(service, office);
 
-  const btnClass = 'flex items-center gap-3 w-full text-left px-4 py-3 text-14 text-zinc-900 hover:bg-zinc-50 active:bg-zinc-100';
+  const settledSince = (event, since) => event.detail === 0 || pressStartedAt.current - since >= MENU_SETTLE_MS;
+  const settled = (event) => settledSince(event, openedAt.current);
+  const rowAction = (run) => (event) => {
+    if (!settled(event)) {
+      event.preventDefault();
+      return;
+    }
+    onClose();
+    if (run) run();
+  };
 
-  const content = (
-    <div ref={ref}>
-      {isMobile && (
-        <div className="fixed inset-0 bg-black/30 z-[9998]" onClick={onClose} />
-      )}
+  return createPortal(
+    <div onPointerDown={() => { pressStartedAt.current = Date.now(); }}>
       <div
-        className={
-          isMobile
-            ? 'fixed bottom-0 left-0 right-0 bg-white rounded-t-xl z-[9999] pb-safe'
-            : 'absolute bg-white border-hairline border-zinc-300 rounded-sm shadow-lg z-[9999] min-w-[200px]'
-        }
-        style={isMobile ? { paddingBottom: 'max(16px, env(safe-area-inset-bottom))' } : {}}
+        aria-hidden
+        data-testid="stop-menu-backdrop"
+        className="fixed inset-0 bg-black/30 z-[9998]"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (pressStartedAt.current) onClose();
+        }}
+      />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={name ? `Actions for ${name}` : 'Stop actions'}
+        className="fixed bottom-0 left-0 right-0 max-h-[85dvh] overflow-y-auto bg-white rounded-t-xl z-[9999]"
+        style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
       >
-        {isMobile && (
-          <div className="flex justify-center pt-2 pb-1">
-            <div className="w-10 h-1 rounded-full bg-zinc-300" />
-          </div>
-        )}
-        <div className="px-4 py-2 text-12 text-zinc-500 uppercase tracking-label font-medium border-b border-hairline border-zinc-100">
-          {service?.customerName || 'Appointment'}
+        <div className="flex justify-center pt-2 pb-1">
+          <div className="w-10 h-1 rounded-full bg-zinc-300" />
         </div>
-        {onReschedule && (
-          <button type="button" className={btnClass} onClick={() => { onReschedule(service); onClose(); }}>
-            <CalendarDays size={18} strokeWidth={1.5} className="text-zinc-500" />
+        <div className="px-4 pb-3 border-0 border-b-hairline border-solid border-zinc-200">
+          <div className="text-16 font-bold text-zinc-900 truncate">{name || 'Appointment'}</div>
+          {subtitle && <div className="text-14 text-zinc-500 truncate">{subtitle}</div>}
+        </div>
+        {showMessage && (
+          <button type="button" className={rowClass} onClick={rowAction(() => onMessage(service))}>
+            <MessageSquare {...iconProps} />
+            Message
+          </button>
+        )}
+        {phone && (office ? (
+          // After the menu closes: the bridge's own confirm is the tap that places (and pays for) the call.
+          <button type="button" className={rowClass} onClick={rowAction(() => setTimeout(() => callViaBridge(phone, name, undefined, service.customerId), 0))}>
+            <Phone {...iconProps} />
+            Call
+          </button>
+        ) : (
+          <a href={`tel:${phone}`} className={rowClass} onClick={rowAction()}>
+            <Phone {...iconProps} />
+            Call
+          </a>
+        ))}
+        {allLinksHref && (
+          <QuickLinksGroup
+            service={service}
+            href={allLinksHref}
+            settled={settled}
+            settledSince={settledSince}
+            onQuickLink={onQuickLink}
+            linkPending={linkPending}
+            linkError={linkError}
+            linkNotice={linkNotice}
+            onAllLinks={rowAction()}
+          />
+        )}
+        {showReschedule && (
+          <button type="button" className={rowClass} onClick={rowAction(() => onReschedule(service))}>
+            <CalendarDays {...iconProps} />
             Reschedule
           </button>
         )}
-        {onCancel && service?.status !== 'completed' && service?.status !== 'cancelled' && (
-          <button type="button" className={btnClass} onClick={() => { onCancel(service); onClose(); }}>
-            <XCircle size={18} strokeWidth={1.5} className="text-zinc-500" />
+        {canCancelVisit && (
+          <button type="button" className={rowClass} onClick={rowAction(() => onCancel(service))}>
+            <XCircle {...iconProps} />
             Cancel appointment
           </button>
         )}
-        {onMarkPrepaid && (!service?.prepaidAmount || Number(service.prepaidAmount) <= 0) && (
-          <button type="button" className={btnClass} onClick={() => { onMarkPrepaid(service); onClose(); }}>
-            <DollarSign size={18} strokeWidth={1.5} className="text-zinc-500" />
-            Mark prepaid
-          </button>
-        )}
-        {isMobile && (
-          <button type="button" className="w-full text-center py-3 text-14 text-zinc-500 font-medium border-t border-hairline border-zinc-200" onClick={onClose}>
-            Cancel
-          </button>
-        )}
+        <button
+          type="button"
+          className="w-full min-h-[48px] text-center py-3 text-14 text-zinc-700 font-medium bg-white border-0 border-t-hairline border-solid border-zinc-200 u-focus-ring"
+          onClick={onClose}
+        >
+          Close
+        </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
-
-  return isMobile ? createPortal(content, document.body) : content;
 }

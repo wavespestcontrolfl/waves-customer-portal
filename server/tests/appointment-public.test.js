@@ -466,12 +466,11 @@ describe('grouped confirm + calendar guards (codex #3609 r12)', () => {
     expect(confirmedRowStillShown(cur, svc, {})).toBe(false);
   });
 
-  test('a FROZEN lone-live-member visit does not advertise the reschedule CTA (codex r26 P1 follow-up): the page keys the token on the shared frozen verdict', () => {
+  test('reschedule CTA keeps inactive-account and unreviewed-dispatch guards without grouped-visit blocking', () => {
     const src = require('fs').readFileSync(require.resolve('../routes/appointment-public'), 'utf8');
     const tokenExpr = src.slice(src.indexOf('rescheduleToken: ('), src.indexOf('? null : svc.reschedule_token'));
-    expect(tokenExpr).toMatch(/visitInfo\.visit\b/);
-    expect(tokenExpr).toMatch(/frozenVisitVerdict\(db, svc\.visit_id\)/);
-    expect(tokenExpr).toMatch(/!visitInfo\.visitUnknown/);
+    expect(tokenExpr).not.toMatch(/visitInfo\.visit\b/);
+    expect(tokenExpr).not.toMatch(/frozenVisitVerdict/);
     // Cancelled/inactive accounts get no CTA either (codex GH #3671 r8 P2).
     expect(tokenExpr).toMatch(/svc\.customer_active !== true/);
     expect(tokenExpr).toMatch(/dispatchOwnedUnreviewed\(svc\)/);

@@ -1730,6 +1730,7 @@ async function makeDueStaffRecords() {
 const FIRST_DAYS_ITEMS = [
   { key: 'driving_record', label: 'Driving record copy', inBell: 'the driving record copy' },
   { key: 'license', label: "Driver's license check", inBell: "the driver's license check" },
+  { key: 'fdacs_id_card', label: 'FDACS pest control ID card', inBell: 'the FDACS ID card', note: 'Apply with FDACS; required on the technician before any solo pest work.' },
   // Owner 2026-11-24 *fix checklist*: no workers' comp policy for the first technician (workers-comp skip ruling),
   // so that item is gone; a mark stored under it stays in job_offers.checklist and no longer shows. Form W-4 (none on
   // file withholds as single) and the signed pay method form are due before the first day. The form records the
@@ -1737,6 +1738,7 @@ const FIRST_DAYS_ITEMS = [
   // payroll also pays, so the item is done either way.
   { key: 'w4', label: 'Form W-4', inBell: 'Form W-4' },
   { key: 'pay_method', label: 'Pay method form (direct deposit or check)', inBell: 'the pay method form' },
+  { key: 'simple_ira', label: 'SIMPLE IRA election form (2% plan)', inBell: 'the SIMPLE IRA election', note: 'Give Form 5 + Form 6; enter in Payroll (even at 0% deferral) so Waves pays 2%.' },
   { key: 'i9', label: 'Form I-9', inBell: 'Form I-9', afterStart: true },
 ];
 // The hire's login (owner 2026-11-22 "press"): a person turns it on with the Team tab's Hired button, on a row with a

@@ -360,6 +360,7 @@ export default function useUndoSendStage({
       setStaged(null);
       stagedInSessionRef.current = false;
       onCancelledRef.current?.({ staged: { ...cancelTarget, ...(res?.staged || {}) }, reopened });
+      return true;
     } catch (err) {
       if (!isSamePollScope(scopeRef, target)) return;
       if (err?.code === 'already_committed') await pollStatus();

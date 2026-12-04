@@ -22,8 +22,11 @@ import { isMlUnit } from '../lib/measure-units';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../lib/product-rate-prefill';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../lib/pest-default-mix';
 import { applyTaurusYearlyLimit, taurusYearlyNote, taurusYearlyOf } from '../lib/taurus-yearly-limit';
+import { useZeroChemPrompt } from '../lib/closeout-zero-chem-prompt';
+import ZeroChemPromptBanner from './ZeroChemPromptBanner';
 import useServiceRecapDraft, { recapSubmitError, recapVisitIdentity } from '../hooks/useServiceRecapDraft';
 import { RecapDraftPanel, RecapMissingSelections } from './ServiceRecapDraftPanel';
+import { Visit1TrappingExclusionPrompt } from './tech/FastCompleteWrapUp';
 import { UiSurface, Button, Field, Input, Textarea, Checkbox, ActionFeedback, cn } from './ui';
 import '../styles/tech-workflow.css';
 
@@ -141,6 +144,11 @@ export default function ServiceRecapModal({
   const [includeComms, setIncludeComms] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const zeroChem = useZeroChemPrompt({
+    service,
+    ctx,
+    productCount: selected.size,
+  });
   // Synchronous re-entrancy guard: a fast double-tap can fire handleSubmit
   // twice before `submitting` re-renders the disabled button. The server is
   // idempotent regardless, but this avoids the redundant second request.
@@ -379,8 +387,9 @@ export default function ServiceRecapModal({
     }
   }, [base, note, includeComms, request, selected, productById]);
 
-  const handleSubmit = useCallback(async () => {
+  const handleSubmit = useCallback(async (bypassZeroChem = false) => {
     if (submitInFlight.current || draft.submitBlocked) return;
+    if (zeroChem.shouldPrompt(bypassZeroChem === true)) return;
     const willSend = sendText && !!message.trim() && !!ctx?.service?.hasPhone;
     if (willSend) {
       const name = ctx?.service?.customerName || 'the customer';
@@ -454,7 +463,7 @@ export default function ServiceRecapModal({
       setSubmitting(false);
       submitInFlight.current = false;
     }
-  }, [base, ctx, draft, message, note, onCompleted, productById, rates, request, selected, sendText]);
+  }, [base, ctx, draft, message, note, onCompleted, productById, rates, request, selected, sendText, zeroChem]);
 
   const timeline = (ctx?.timeline || []).filter((t) => t.to_status !== 'pending');
   const willSend = sendText && !!message.trim() && !!ctx?.service?.hasPhone;
@@ -524,16 +533,22 @@ export default function ServiceRecapModal({
                   includeComms={includeComms} setIncludeComms={setIncludeComms} sendText={sendText} setSendText={setSendText}
                   hasPhone={!!ctx?.service?.hasPhone}
                 />
+                <Visit1TrappingExclusionPrompt service={service} />
                 {submitting && <ActionFeedback className="tech-visit-feedback">Saving completion… Keep this visit open.</ActionFeedback>}
               </fieldset>
             </div>
             <footer className="tech-visit-footer">
+              <ZeroChemPromptBanner
+                open={zeroChem.open}
+                onConfirmNoneUsed={() => handleSubmit(true)}
+                disabled={draft.submitBlocked}
+              />
               {error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{error}</ActionFeedback>}
               <div className="tech-visit-actions">
                 <Button variant="secondary" className="tech-visit-action" onClick={close} disabled={submitting}>Cancel</Button>
                 <Button
                   className="tech-visit-action tech-visit-complete"
-                  onClick={handleSubmit}
+                  onClick={() => handleSubmit(false)}
                   loading={submitting}
                   disabled={draft.submitBlocked}
                 >

@@ -13,12 +13,20 @@ function fakeDb(tables) {
   function pick(row, cols) {
     if (!cols.length) return { ...row };
     const out = {};
-    cols.forEach((col) => { out[col] = row[col]; });
+    cols.forEach((col) => {
+      if (typeof col !== 'string') return;
+      const key = col.includes('.') ? col.split('.').pop() : col;
+      out[key] = row[key];
+    });
     return out;
   }
-  return function db(table) {
-    let rows = [...(tables[table] || [])];
+  function db(table) {
+    const baseTable = String(table).split(/\s+as\s+/i)[0];
+    let rows = [...(tables[baseTable] || [])];
     const builder = {
+      leftJoin() {
+        return builder;
+      },
       where(cond) {
         if (typeof cond === 'function') {
           const collected = {};
@@ -35,7 +43,10 @@ function fakeDb(tables) {
           });
           return builder;
         }
-        rows = rows.filter((row) => Object.entries(cond).every(([k, v]) => row[k] === v));
+        rows = rows.filter((row) => Object.entries(cond).every(([k, v]) => {
+          const col = k.includes('.') ? k.split('.').pop() : k;
+          return row[col] === v;
+        }));
         return builder;
       },
       whereIn(col, values) {
@@ -46,7 +57,9 @@ function fakeDb(tables) {
       select(...cols) { return Promise.resolve(rows.map((row) => pick(row, cols))); },
     };
     return builder;
-  };
+  }
+  db.raw = (sql) => sql;
+  return db;
 }
 
 // ---- pure precedence resolution (resolveCompletionDefaultProductNames) ----
@@ -408,8 +421,8 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     }
   });
 
-  test('the native (exterior-species) roach knockdown routes to the exterior visit and prefills nothing', () => {
-    // German interior products (gel bait, IGR, crack & crevice) must not
+  test('the native (exterior-species) roach knockdown routes to the exterior visit and prefills exterior products only', () => {
+    // German interior products (gel bait, IGR, Antapex) must not
     // seed an American / smoky brown / palmetto knockdown.
     for (const args of [
       { serviceType: 'Initial Native Roach Knockdown Service' },
@@ -418,8 +431,12 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
       const result = resolveCompletionDefaultProductNames({ protocols: realProtocols, ...args });
       expect(result.programKey).toBe('cockroach');
       expect(result.matchedVisit.visit).toBe(2);
-      expect(result.source).toBe('none');
-      expect(result.names).toEqual([]);
+      expect(result.source).toBe('protocol_visit');
+      expect(result.names).toEqual(['LESCO Crosscheck Plus', 'Advion Insect Granule']);
+      expect(result.methodsByName).toEqual({
+        'lesco crosscheck plus': 'spot_treatment',
+        'advion insect granule': 'granular_broadcast',
+      });
     }
   });
 
@@ -457,9 +474,49 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     for (const retired of ['Scion Insecticide', 'Tekko Trio']) expect(names).not.toContain(retired);
   });
 
-  test('other curated-less programs (pest visit 1, termite) carry no field yet', () => {
-    for (const visit of realProtocols.termite.visits) expect(visit.completionDefaultProducts).toBeUndefined();
+  test('pest visit 3 (trailing ants), visit 4 (tick), visit 5 (fire ant) and termite treatments carry curated defaults while inspections stay empty', () => {
+    const ants = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Ant Treatment' });
+    expect([ants.programKey, ants.matchedVisit.visit, ants.names]).toEqual(['pest', 3, ['Atticus Antapex WSG', 'Advion Ant Gel']]);
+    expect(ants.methodsByName).toEqual({ 'atticus antapex wsg': 'spot_treatment', 'advion ant gel': 'bait_placement' });
+
+    const tick = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Tick Control Service' });
+    expect([tick.programKey, tick.matchedVisit.visit, tick.names]).toEqual(['pest', 4, ['LESCO Crosscheck Plus', 'Tekko Pro IGR']]);
+    expect(tick.methodsByName).toEqual({ 'lesco crosscheck plus': 'spot_treatment', 'tekko pro igr': 'spot_treatment' });
+
+    const fireAnt = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Fire Ant Treatment', serviceKey: 'fire_ant' });
+    expect([fireAnt.programKey, fireAnt.matchedVisit.visit, fireAnt.names]).toEqual(['pest', 5, ['Topchoice Granular Insecticide']]);
+    expect(fireAnt.methodsByName).toEqual({ 'topchoice granular insecticide': 'granular_broadcast' });
+
+    for (const vNum of [1, 2, 6, 7, 8]) {
+      expect(realProtocols.termite.visits.find((v) => v.visit === vNum).completionDefaultProducts).toBeUndefined();
+    }
+    expect(realProtocols.termite.visits.find((v) => v.visit === 3).completionDefaultProducts).toEqual(['Termidor SC']);
+    expect(realProtocols.termite.visits.find((v) => v.visit === 4).completionDefaultProducts).toEqual(['Termidor Foam']);
+    expect(realProtocols.termite.visits.find((v) => v.visit === 5).completionDefaultProducts).toEqual(['Bora-Care']);
     expect(realProtocols.pest.visits.find((v) => v.visit === 1).completionDefaultProducts).toBeUndefined();
+  });
+
+  test('bee_wasp keeps products empty and resolves mixRates into pickerProducts in orchestrator', async () => {
+    const tables = {
+      products_catalog: [
+        { id: 'delta', name: 'Delta Dust', category: 'insecticide', active: true, default_rate: null, default_unit: 'oz', epa_reg_number: '101563-6' },
+        { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', active: true, default_rate: '10-30', default_unit: 'g/gal', epa_reg_number: '91234-401' },
+        { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: '0.25-1', default_unit: 'fl_oz/gal', epa_reg_number: '10404-120' },
+        { id: 'tau', name: 'Taurus SC', category: 'insecticide', active: true, default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', epa_reg_number: '53883-279' },
+      ],
+      product_aliases: [],
+      scheduled_service_addons: [],
+      scheduled_services: [{ id: 'svc-bw', service_id: null, service_type: 'Bee / Wasp Nest Removal Service', service_key_snapshot: 'bee_wasp_removal', scheduled_date: '2026-10-01' }],
+    };
+    const res = await resolveCompletionProductDefaults({ db: fakeDb(tables), serviceId: 'svc-bw', protocols: realProtocols });
+    expect(res.programKey).toBe('bee_wasp');
+    expect(res.source).toBe('none');
+    expect(res.products).toEqual([]);
+    expect(res.pickerProducts.map((p) => p.name)).toEqual(['Delta Dust', 'Atticus Antapex WSG', 'LESCO Crosscheck Plus', 'Taurus SC']);
+    expect(res.pickerProducts.find((p) => p.name === 'Atticus Antapex WSG')).toMatchObject({
+      completionApplicationMethod: 'spot_treatment',
+      cardStartRate: 30,
+    });
   });
 });
 

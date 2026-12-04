@@ -23,7 +23,7 @@ jest.setTimeout(60000);
 
 const GOOD_RULE = 'When the facts do not list an arrival window, say you will confirm it instead of naming one.';
 const NOW = new Date('2026-10-26T15:00:00Z');
-const ENV_NAMES = ['GATE_SMS_REAL_ANSWERS', 'GATE_SMS_PROMPT_AUTOPROMOTE', 'GATE_SMS_AGENT_COMPLAINTS', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'GATE_SMS_AGENT_LEGAL', 'GATE_SMS_OFFERS_SCHEDULER'];
+const ENV_NAMES = ['GATE_SMS_REAL_ANSWERS', 'GATE_SMS_PROMPT_AUTOPROMOTE', 'GATE_SMS_OFFERS_SCHEDULER'];
 
 (SKIP ? describe.skip : describe)('SMS prompt patches on PostgreSQL', () => {
   let database;

@@ -16,7 +16,6 @@ const {
   replyQuotesUngroundedAmount,
   PROMPT_VERSION,
   REAL_ANSWERS_PROMPT_VERSION,
-  REAL_ANSWERS_HANDOFF_CATEGORIES,
 } = require('../services/sms-shadow-drafter');
 const { buildVerifierSystemPrompt } = require('../services/sms-draft-verifier');
 const { requiredFactMarkers, forbiddenFactMarkers, itemCompatibleWith } = require('../services/sms-sealed-eval');
@@ -38,7 +37,6 @@ const NOW = new Date('2026-06-10T15:00:00Z');
 
 afterEach(() => {
   delete process.env[GATE];
-  for (const c of REAL_ANSWERS_HANDOFF_CATEGORIES) delete process.env[c.gate];
 });
 
 describe('gate off — byte-identical to before COMPANY FACTS', () => {
@@ -97,7 +95,6 @@ describe('gate on', () => {
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers_cf');
     expect(currentPromptVersion()).not.toBe('house_voice_v12_real_answers2');
-    for (const c of REAL_ANSWERS_HANDOFF_CATEGORIES) process.env[c.gate] = 'true';
     const all = currentPromptVersion();
     expect(all.startsWith('house_voice_v12')).toBe(true);
     expect(all.startsWith(`${REAL_ANSWERS_PROMPT_VERSION}+`)).toBe(true);
@@ -302,7 +299,6 @@ describe('referral amounts are ungrounded (referral moved to a follow-up PR)', (
 describe('no re-service app-booking line (moved to the re-service PR)', () => {
   test('COMPANY FACTS never mentions app booking, and eligible lanes add nothing to the block', () => {
     process.env[GATE] = 'true';
-    process.env.GATE_SMS_AGENT_COMPLAINTS = 'true';
     try {
       expect(COMPANY_FACTS.join('\n')).not.toMatch(/Waves app|free re-service/i);
       const b = buildFactsBlock(context, { now: NOW, reserviceLanes: ['pest'] });
@@ -310,7 +306,6 @@ describe('no re-service app-booking line (moved to the re-service PR)', () => {
       expect(b).not.toContain('RE-SERVICE BOOKING:');
       expect(b).not.toContain('Waves app');
     } finally {
-      delete process.env.GATE_SMS_AGENT_COMPLAINTS;
       delete process.env[GATE];
     }
   });

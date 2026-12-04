@@ -87,6 +87,7 @@ const PURCHASE_GATED_ROWS = Object.freeze({
   // audit P1), and the cache signature reads the gate values.
   mosquito_misting_install: 'GATE_MOSQUITO_MISTING',
   mosquito_misting_plan: 'GATE_MOSQUITO_MISTING',
+  rodent_dead_animal_removal: 'GATE_DEAD_ANIMAL_REMOVAL',
 });
 function purchaseGateOn(key) {
   return ['1', 'true', 'on'].includes(String(process.env[PURCHASE_GATED_ROWS[key]] || '').toLowerCase());
@@ -104,6 +105,43 @@ function recurringLawnTracks() {
 // Every price in the WDO size table (all tiers, all construction columns).
 function wdoTableValues() {
   return constants.SPECIALTY.wdo.sizeTable.tiers.flatMap((tier) => [tier.block, tier.frame, tier.crawl]);
+}
+
+function buildPalmInjectionRangeRow() {
+  if (require('../../config/feature-gates').palmPricingV2Live?.() === true) {
+    return rangeRow({
+      key: 'palm_injection',
+      name: 'Palm Injection',
+      unit: 'per palm, per treatment',
+      values: sweepValues(
+        [1, 3, 5, 10].map((palmCount) => ({
+          treatmentType: 'lethalBronzing',
+          palmStatus: 'healthy_preventive',
+          palmCount,
+        })),
+        (opts) => sp.pricePalmInjection({}, opts),
+        (r, { palmCount }) => r.perVisit / palmCount,
+      ),
+      notes: 'Preventive Lethal Bronzing trunk injections (quarterly; standalone treatment minimum applies to single-palm treatments, optional UF IFAS lab test pass-through). Insecticide, TREE-age, and fungal trunk treatments are quoted after on-site assessment; routine palm fertilization is handled through granular Tree & Shrub care.',
+    });
+  }
+  return rangeRow({
+    key: 'palm_injection',
+    name: 'Palm Injection',
+    unit: 'per palm, per treatment',
+    values: sweepValues(
+      [
+        ...['small', 'medium', 'large'].map((palmSize) => ({ treatmentType: 'insecticide', palmSize })),
+        { treatmentType: 'nutrition' },
+        { treatmentType: 'treeAge', dbhInches: 8 },
+        { treatmentType: 'treeAge', dbhInches: 16 },
+      ].flatMap((opts) => [3, 5, 10].map((palmCount) => ({ ...opts, palmCount }))),
+      (opts) => sp.pricePalmInjection({}, opts),
+      // Actually-charged per palm per treatment — the per-visit minimum
+      // raises small palm counts above the raw catalog rate.
+      (r, { palmCount }) => r.perVisit / palmCount),
+    notes: 'Nutrition, insecticide, and TREE-age treatments (quoted separately per product labels). Larger or older palms and smaller palm counts price higher per palm. Fungal and lethal-bronzing work is diagnosed and quoted on site.',
+  });
 }
 
 function buildRows() {
@@ -235,7 +273,7 @@ function buildRows() {
       TYPICAL_LOTS.flatMap((lotSqFt) => MOSQUITO_PROFILES.map((features) => ({ lotSqFt, features }))),
       ({ lotSqFt, features }) => sp.priceMosquito({ footprint: MEDIAN_FOOTPRINT, lotSqFt, features }),
       (r) => (r.tiers || []).map((t) => t.perVisit)),
-    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%. Optional add-ons bill annually per unit: mosquito stations $${Math.round(constants.MOSQUITO.addOns.in2CareStation.price)} each, Bti dunks $${Math.round(constants.MOSQUITO.addOns.dunkTablet.price)} each.`,
+    notes: `Seasonal (${Number((constants.MOSQUITO.tierVisits || {}).seasonal9) || 9} applications/yr) or monthly (${Number((constants.MOSQUITO.tierVisits || {}).monthly12) || 12} applications/yr) program; priced by treatable area and mosquito pressure — larger lots and heavier pressure (trees, pool, waterfront) price higher. WaveGuard bundle tiers discount up to ${maxWaveGuardPct}%.`,
   }));
 
   add('wasp_hornet_removal', () => rangeRow({
@@ -348,8 +386,23 @@ function buildRows() {
       .concat(sweepValues(TYPICAL_HOMES,
         (homeSqFt) => sp.priceExclusion({ homeSqFt, stories: 1 }),
         (r) => (r.customRecommended || r.requiresCustomQuote ? NaN : r.price))),
-    notes: `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100)}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; the rodent inspection fee is included. ${rodentBundleTerms}`,
+    notes: `Scope set by inspection findings; components price per unit (standard point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.standard)}, advanced/roof point $${Math.round(constants.RODENT.exclusionV2.wireMeshPoints.advancedRoofHigh)}, plus ${Math.round((constants.RODENT.exclusionV2.modifiers.twoStory - 1) * 100)}% on a two-story home, soft mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.softRatePerLF)}/LF, concrete mesh $${Math.round(constants.RODENT.exclusionV2.linearMesh.hardRatePerLF)}/LF), so larger scopes price higher at those rates; $${Math.round(constants.RODENT.inspection.fee)} inspection fee waived when standalone work is $${Math.round(constants.RODENT.inspection.waiveIfApprovedTotalOver)}+, for active WaveGuard members, or when bundled with rodent service. ${rodentBundleTerms}`,
   }));
+
+  if (purchaseGateOn('rodent_dead_animal_removal')) {
+    const reachPrice = sp.priceDeadAnimalRemoval({ tier: 'reachable' }).price;
+    const atticPrice = sp.priceDeadAnimalRemoval({ tier: 'attic' }).price;
+    add('rodent_dead_animal_removal', () => rangeRow({
+      key: 'rodent_dead_animal_removal',
+      name: 'Dead Rodent Removal & Odor Treatment',
+      unit: 'per job',
+      values: sweepValues(
+        ['reachable', 'attic'],
+        (tier) => sp.priceDeadAnimalRemoval({ tier }),
+        (r) => (r && Number.isFinite(r.price) ? r.price : NaN)),
+      notes: `Fixed tier pricing for reachable ($${Math.round(reachPrice)}) or attic search ($${Math.round(atticPrice)}) removal and odor treatment; inside-wall removals require a custom quote.`,
+    }));
+  }
 
   // Bare and complex-perimeter/structural profiles — a typical home's
   // structural complexity range.
@@ -579,19 +632,31 @@ function buildRows() {
     notes: `Priced by treatable area — larger properties price higher by area increment. One-time add-ons per unit: mosquito stations $${Math.round(constants.ONE_TIME.mosquito.stationAddOn)} each, Bti dunks $${Math.round(constants.ONE_TIME.mosquito.dunkAddOn)} each. A recurring mosquito plan prices lower.`,
   }));
 
-  add('lawn_plugging', () => rangeRow({
-    key: 'lawn_plugging',
-    name: 'Lawn Plugging Service',
-    unit: 'per sq ft',
-    decimals: 2,
-    // Effective per-sq-ft rate varies with treated area because of the job
-    // floor, so areas are swept alongside spacing (standard scheduling).
-    values: sweepValues(
-      [500, 1000, 3000].flatMap((area) => [6, 9, 12].map((spacing) => ({ area, spacing }))),
-      ({ area, spacing }) => sp.pricePlugging(area, spacing),
-      (r) => r.perSf),
-    notes: 'Rate depends on plug spacing (6", 9", or 12") and treated area; small jobs carry a minimum.',
-  }));
+  add('lawn_plugging', () => {
+    const { turfPricingV2Live } = require('../../config/feature-gates');
+    const v2 = Boolean(turfPricingV2Live && turfPricingV2Live());
+    return rangeRow({
+      key: 'lawn_plugging',
+      name: 'Lawn Plugging Service',
+      unit: 'per sq ft',
+      decimals: 2,
+      // Effective per-sq-ft rate varies with treated area because of the job
+      // floor / whole-tray rounding. Under GATE_TURF_PRICING_V2, plugging is
+      // 12"-only up to 4 trays (256 sq ft), removing 6"/9" ($6.31-$14.17/sf).
+      values: v2
+        ? sweepValues(
+          [64, 128, 192, 256],
+          (area) => sp.pricePlugging(area, 12, { pluggingV2: true }),
+          (r) => r.perSf)
+        : sweepValues(
+          [500, 1000, 3000].flatMap((area) => [6, 9, 12].map((spacing) => ({ area, spacing }))),
+          ({ area, spacing }) => sp.pricePlugging(area, spacing, { pluggingV2: false }),
+          (r) => r.perSf),
+      notes: v2
+        ? `12" plug spacing in whole 64-plug trays up to 4 trays (256 sq ft); full-tray per-sq-ft range shown (partial-tray patches still purchase 1 whole tray, $${sp.pricePlugging(1, 12, { pluggingV2: true }).price} minimum). Larger areas are custom-quoted (sod is usually more cost-effective above 256 sq ft).`
+        : 'Rate depends on plug spacing (6", 9", or 12") and treated area; small jobs carry a minimum.',
+    });
+  });
 
   // top_dressing is deliberately NOT published (owner 2026-10-29): the engine
   // formula is a floor that loses money on larger lawns, so every top dressing
@@ -668,7 +733,7 @@ function buildRows() {
     name: 'Rodent Inspection',
     unit: 'per inspection',
     values: [sp.priceRodentInspection({}).price].filter((v) => Number.isFinite(v) && v > 0),
-    notes: `Creditable toward remediation work within ${sp.priceRodentInspection({}).creditableWithinDays} days.`,
+    notes: `FREE standalone assessment for active WaveGuard members; $${sp.priceRodentInspection({}).price} for non-members (creditable toward remediation work within ${sp.priceRodentInspection({}).creditableWithinDays} days).`,
   }));
 
   add('rodent_guarantee', () => rangeRow({
@@ -729,23 +794,7 @@ function buildRows() {
     notes: 'Tiered by drill-point count; standard scheduling.',
   }));
 
-  add('palm_injection', () => rangeRow({
-    key: 'palm_injection',
-    name: 'Palm Injection',
-    unit: 'per palm, per treatment',
-    values: sweepValues(
-      [
-        ...['small', 'medium', 'large'].map((palmSize) => ({ treatmentType: 'insecticide', palmSize })),
-        { treatmentType: 'nutrition' },
-        { treatmentType: 'treeAge', dbhInches: 8 },
-        { treatmentType: 'treeAge', dbhInches: 16 },
-      ].flatMap((opts) => [3, 5, 10].map((palmCount) => ({ ...opts, palmCount }))),
-      (opts) => sp.pricePalmInjection({}, opts),
-      // Actually-charged per palm per treatment — the per-visit minimum
-      // raises small palm counts above the raw catalog rate.
-      (r, { palmCount }) => r.perVisit / palmCount),
-    notes: 'Nutrition, insecticide, and TREE-age treatments (quoted separately per product labels). Larger or older palms and smaller palm counts price higher per palm. Fungal and lethal-bronzing work is diagnosed and quoted on site.',
-  }));
+  add('palm_injection', buildPalmInjectionRangeRow);
 
   return { rows, errors };
 }
@@ -766,7 +815,16 @@ function lastComputeUnstable() {
 }
 
 function gateSignature() {
-  return [getLastSyncAt(), ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''), String(require('../../config/feature-gates').lawnV13Live?.() === true)].join('|');
+  const fg = require('../../config/feature-gates');
+  return [
+    getLastSyncAt(),
+    ...Object.values(PURCHASE_GATED_ROWS).map((gate) => process.env[gate] || ''),
+    String(fg.lawnV13Live?.() === true),
+    String(fg.pestLargeHomeBracketsLive?.() === true),
+    String(fg.oneTimePestMemberPerkUnclampLive?.() === true),
+    String(fg.turfPricingV2Live?.() === true),
+    String(fg.palmPricingV2Live?.() === true),
+  ].join('|');
 }
 
 function computePublicPricingRanges({ refresh = false } = {}) {

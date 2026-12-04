@@ -30,6 +30,7 @@ jest.mock('../services/pricing-engine/trusted-catalog-pricing', () => ({
 // A new street: no existing services there, so a pest-only quote carries the $99.
 jest.mock('../services/waveguard-existing-services', () => ({
   ...jest.requireActual('../services/waveguard-existing-services'),
+  isActivePlanCustomer: jest.fn(async () => false),
   resolveCustomerQualifyingEvidence: jest.fn(async () => ({
     tierKeys: [], setupWaiverKeys: [], groupedEstimate: true, perPropertyStreetScope: null,
   })),

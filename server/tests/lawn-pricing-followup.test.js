@@ -842,17 +842,17 @@ describe('lawn pricing production follow-up', () => {
     const bermuda = priceLawnCare(property, { track: 'bermuda', lawnFreq: 9, useLawnCostFloor: true });
     const zoysia = priceLawnCare(property, { track: 'zoysia', lawnFreq: 9, useLawnCostFloor: true });
 
-    expect(stAug.selected.perApp).toBe(70);
+    expect(stAug.selected.perApp).toBe(72);
     expect(stAug.selected.costFloorApplied).toBe(true);
-    expect(bermuda.selected.perApp).toBe(70);
+    expect(bermuda.selected.perApp).toBe(73);
     expect(bermuda.selected.costFloorApplied).toBe(true);
-    expect(zoysia.selected.perApp).toBe(75);
+    expect(zoysia.selected.perApp).toBe(78);
     expect(zoysia.selected.costFloorApplied).toBe(true);
 
     // Per-grass-type V13 budgets, not a flat $/K: three distinct floor dollars.
-    expect(stAug.selected.costFloorAnnual).toBeCloseTo(621.18, 2);
-    expect(bermuda.selected.costFloorAnnual).toBeCloseTo(628.86, 2);
-    expect(zoysia.selected.costFloorAnnual).toBeCloseTo(674.93, 2);
+    expect(stAug.selected.costFloorAnnual).toBeCloseTo(642.68, 2);
+    expect(bermuda.selected.costFloorAnnual).toBeCloseTo(650.36, 2);
+    expect(zoysia.selected.costFloorAnnual).toBeCloseTo(696.43, 2);
   });
 
   test('dense route St. Augustine enhanced sells the market price with V13 reporting floor', () => {
@@ -860,19 +860,19 @@ describe('lawn pricing production follow-up', () => {
     const lawn = priceLawnCare(property, { track: 'st_augustine', lawnFreq: 9 });
 
     // Owner 2026-07-17 ("forget all pricing floors"): the $576/yr market
-    // cell IS the customer price ($64/app, $48/mo). Under Lawn V13
-    // ($22.87/1k/yr whole-lawn + $0.75/1k/visit spot reserve = $31.87/1k/yr),
-    // the reporting floor (~$486.20 minimum-collected, costs ~$316.03) sits
-    // cleanly below the $576 market price (45% margin).
+    // cell IS the customer price ($64/app, $48/mo). Under Lawn V13 9x
+    // ($20.35/1k/yr whole-lawn + $0.75/1k/visit spot reserve -> $122 at 4.5k),
+    // the reporting floor (~$506.54 minimum-collected, costs ~$329.25) sits
+    // cleanly below the $576 market price (42.8% margin).
     expect(lawn.selected.perApp).toBe(64);
     expect(lawn.annual).toBe(576);
     expect(lawn.monthly).toBe(48);
     expect(lawn.selected.costFloorApplied).toBe(false);
-    expect(lawn.costs.total).toBeGreaterThanOrEqual(316);
-    expect(lawn.costs.total).toBeLessThan(317);
-    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(486);
-    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(487);
-    expect(lawn.margin).toBeCloseTo(0.451, 2);
+    expect(lawn.costs.total).toBeGreaterThanOrEqual(329);
+    expect(lawn.costs.total).toBeLessThan(330);
+    expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(506);
+    expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(507);
+    expect(lawn.margin).toBeCloseTo(0.428, 2);
     expect(lawn.pricingBasis).toBe('TABLE_INTERPOLATION');
     expect(lawn.pricingSource).toBe('MARKET_TABLE');
     expect(lawn.selected.marketAnnual).toBe(576);
@@ -1082,13 +1082,13 @@ describe('lawn pricing production follow-up', () => {
   });
 
   test('re-armed: monthly CEILs when the WaveGuard lawn margin floor binds (never rebuilds a cent under the floor)', () => {
-    // Complex 4,500 sqft: margin floor $621.63/yr. 621.63/12 = 51.8025 —
-    // nearest-cent rounding gives $51.80/mo which rebuilds $621.60/yr, under
+    // Complex 4,495 sqft: margin floor $642.86/yr. 642.86/12 = 53.5716... —
+    // nearest-cent rounding gives $53.57/mo which rebuilds $642.84/yr, under
     // the protected floor. The public ladder ceils this case
-    // (clampLawnLadderEntry), so the engine must emit $51.81 to stay
+    // (clampLawnLadderEntry), so the engine must emit $53.58 to stay
     // cent-identical with what the customer sees and accepts.
     const estimate = generateEstimate(baseInput({
-      measuredTurfSf: 4500,
+      measuredTurfSf: 4495,
       features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       useLawnCostFloor: true,
       services: {

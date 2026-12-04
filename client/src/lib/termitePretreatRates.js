@@ -42,11 +42,19 @@ export const PRETREAT_PRODUCT_RATES = {
     label: 'Termidor SC',
     kind: 'soil_liquid',
     concentrationPct: '0.060',
+    concentrateOzPerGal: 0.8,
+  },
+  'taurus sc': {
+    label: 'Taurus SC',
+    kind: 'soil_liquid',
+    concentrationPct: '0.060',
+    concentrateOzPerGal: 0.8,
   },
   'talstar p': {
     label: 'Talstar P',
     kind: 'soil_liquid',
     concentrationPct: '0.060',
+    concentrateOzPerGal: 1.0,
   },
   // The house bifenthrin since owner 2026-11-18 (EPA 10404-120). Label pages 29-32: a 0.06% dilution for subterranean
   // termites, 1 gal per 10 sq ft horizontal and 4 gal per 10 linear ft per foot of depth.
@@ -54,10 +62,11 @@ export const PRETREAT_PRODUCT_RATES = {
     label: 'LESCO Crosscheck Plus',
     kind: 'soil_liquid',
     concentrationPct: '0.060',
+    concentrateOzPerGal: 1.0,
     // Label page 31, Volume Adjustment Chart: the 0.12% dilution goes on at half the labeled volume (0.5 gal per 10 sq ft
     // horizontal, 2 gal per 10 linear ft vertical), the same active ingredient as the 0.06% volume. The pricing engine
     // halves its 0.12% trench the same way (server/services/pricing-engine/constants.js labelHalfVolumeOzPerFinishedGallon).
-    volumeAdjustment: { concentrationPct: 0.12, label: '0.12%', volumeFactor: 0.5 },
+    volumeAdjustment: { concentrationPct: 0.12, label: '0.12%', volumeFactor: 0.5, concentrateOzPerGal: 2.0 },
   },
   'premise 2': {
     label: 'Premise 2',
@@ -148,6 +157,20 @@ function formatGallons(value) {
  *       Adjustment Chart, `volumeAdjusted` is true and the gallons are the
  *       chart's reduced volume.
  */
+function computeConcentrateInfo(product, gallons, volumeAdjusted, concentrationPct) {
+  const enteredPct = parsePercent(concentrationPct);
+  const standardPct = parsePercent(product.concentrationPct);
+  let ozPerGal = null;
+  if (volumeAdjusted) {
+    ozPerGal = product.volumeAdjustment?.concentrateOzPerGal ?? null;
+  } else if (enteredPct == null || enteredPct === standardPct) {
+    ozPerGal = product.concentrateOzPerGal ?? null;
+  }
+  const concentrateOz = gallons != null && ozPerGal > 0 ? roundGallons(gallons * ozPerGal) : null;
+  const concentrateNote = concentrateOz != null ? `~${formatGallons(concentrateOz)} fl oz concentrate at ${ozPerGal} fl oz/gal` : null;
+  return { concentrateOz, concentrateNote };
+}
+
 export function computePretreatChemistry({ productName, squareFootage, linearFeet, trenchDepthFt, concentrationPct } = {}) {
   const product = lookupPretreatProduct(productName);
   if (!product) return { status: 'unknown_product' };
@@ -159,16 +182,15 @@ export function computePretreatChemistry({ productName, squareFootage, linearFee
   const lf = parseMeasure(linearFeet);
   const depth = parseDepthFt(trenchDepthFt);
   const assumedDepth = Boolean(lf && !depth);
-  const effectiveDepth = depth || DEFAULT_TRENCH_DEPTH_FT;
   const adjustment = product.volumeAdjustment;
   const volumeAdjusted = adjustment?.concentrationPct === parsePercent(concentrationPct);
   const volumeFactor = volumeAdjusted ? adjustment.volumeFactor : 1;
   const chartNote = volumeAdjusted ? `, the label's ${adjustment.label} volume adjustment` : '';
 
   const horizontalGallons = sqFt ? roundGallons(sqFt * HORIZONTAL_GAL_PER_SQFT * volumeFactor) : 0;
-  const verticalGallons = lf ? roundGallons(lf * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * effectiveDepth * volumeFactor) : 0;
-  const total = horizontalGallons + verticalGallons;
-  const gallons = sqFt || lf ? roundGallons(total) : null;
+  const verticalGallons = lf ? roundGallons(lf * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * (depth || DEFAULT_TRENCH_DEPTH_FT) * volumeFactor) : 0;
+  const gallons = sqFt || lf ? roundGallons(horizontalGallons + verticalGallons) : null;
+  const { concentrateOz, concentrateNote } = computeConcentrateInfo(product, gallons, volumeAdjusted, concentrationPct);
 
   const noteParts = [];
   if (sqFt) {
@@ -179,16 +201,21 @@ export function computePretreatChemistry({ productName, squareFootage, linearFee
       `${formatGallons(verticalGallons)} gal vertical (${formatGallons(10 * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * volumeFactor)} gal / 10 LF per ft of depth${chartNote}${assumedDepth ? ', assuming the 0.5 ft label-standard depth' : ''})`,
     );
   }
+  const baseNote = noteParts.join(' + ');
+  const gallonsAutoNote = baseNote ? (concentrateNote ? `${baseNote}. (${concentrateNote})` : `${baseNote}.`) : '';
 
   return {
     status: 'ok',
     concentrationPct: product.concentrationPct,
     gallons,
     gallonsText: gallons == null ? '' : formatGallons(gallons),
+    concentrateOz,
+    concentrateNote,
+    gallonsAutoNote,
     horizontalGallons,
     verticalGallons,
     assumedDepth,
     volumeAdjusted,
-    note: noteParts.join(' + '),
+    note: baseNote,
   };
 }

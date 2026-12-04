@@ -35,8 +35,8 @@ jest.mock('../services/content-astro/github-client', () => ({
 // benign corpus so the pipeline tests reach the publisher behavior under test.
 // (The planner is an instance — mutate the actual module rather than
 // spreading it, so its prototype methods stay spy-able below.)
-jest.mock('../services/content/internal-link-planner', () => {
-  const actual = jest.requireActual('../services/content/internal-link-planner');
+jest.mock('../services/content/astro-corpus-loader', () => {
+  const actual = jest.requireActual('../services/content/astro-corpus-loader');
   actual.loadAstroCorpusFromGitHub = jest.fn().mockResolvedValue([{
     file: 'src/content/blog/quokka-habitat-notes.md',
     url: '/quokka-habitat-notes/',
@@ -734,6 +734,10 @@ describe('blog Astro frontmatter validation', () => {
 
   test('normalizes raw autonomous blog frontmatter before schema validation', async () => {
     jest.clearAllMocks();
+    const fg = require('../config/feature-gates');
+    const realIsEnabled = fg.isEnabled;
+    const gateSpy = jest.spyOn(fg, 'isEnabled').mockImplementation((g) => (g === 'namedCompetitorAutopublish' ? true : realIsEnabled(g)));
+    try {
     gh.createBranch.mockResolvedValue({});
     gh.getFile.mockResolvedValue(null);
     gh.putFile.mockResolvedValue({ commit: { sha: 'file-sha' } });
@@ -782,6 +786,9 @@ describe('blog Astro frontmatter validation', () => {
     expect(parsed.data).not.toHaveProperty('page_type');
     expect(parsed.data).not.toHaveProperty('service');
     expect(parsed.data).not.toHaveProperty('operator_brief_id');
+    } finally {
+      gateSpy.mockRestore();
+    }
   });
 
   test('stamps a missing autonomous canonical from the emitted slug', async () => {
@@ -3327,138 +3334,6 @@ describe('publishRefresh fact-check (refreshed blog bodies)', () => {
   });
 });
 
-describe('post-merge internal-link planning', () => {
-  const planner = require('../services/content/internal-link-planner');
-  const linkExecutor = require('../services/content/internal-link-pr-executor');
-  const { planInternalLinksForMergedPost, queueInternalLinkPlanning } = AstroPublisher._internals;
-
-  const post = {
-    id: 'post-1',
-    slug: 'venice-dollar-spot-guide',
-    title: 'Dollar Spot in Venice',
-    keyword: 'venice dollar spot',
-    city: 'Venice',
-    target_sites: null,
-  };
-
-  beforeEach(() => jest.clearAllMocks());
-  afterEach(() => {
-    jest.restoreAllMocks();
-    delete process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE;
-  });
-
-  function mockTaskInsert(returnedIds) {
-    const returning = jest.fn().mockResolvedValue(returnedIds.map((id) => ({ id })));
-    const ignore = jest.fn().mockReturnValue({ returning });
-    const onConflict = jest.fn().mockReturnValue({ ignore });
-    const insert = jest.fn().mockReturnValue({ onConflict });
-    db.mockImplementation((table) => {
-      if (table === 'content_internal_link_tasks') return { insert };
-      return chain();
-    });
-    return { insert, onConflict };
-  }
-
-  test('plans, queues, and dry-runs internal links for the merged hub URL', async () => {
-    jest.spyOn(planner, 'loadAstroCorpusFromGitHub').mockResolvedValue([
-      { file: 'src/content/blog/post-a.md', body: 'corpus page', url: '/blog/post-a/' },
-    ]);
-    const planSpy = jest.spyOn(planner, 'planForTarget').mockReturnValue([
-      {
-        source_file: 'src/content/blog/post-a.md',
-        target_url: '/venice-dollar-spot-guide/',
-        target_file: 'src/content/blog/venice-dollar-spot-guide.md',
-        anchor_text: 'venice dollar spot',
-      },
-    ]);
-    const dryRunSpy = jest.spyOn(linkExecutor, 'runDryRun').mockResolvedValue({
-      results: [{ status: 'patch_candidate' }],
-    });
-    const { insert, onConflict } = mockTaskInsert(['task-1']);
-
-    const result = await planInternalLinksForMergedPost(post);
-
-    expect(planSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        url: expect.stringContaining('/venice-dollar-spot-guide/'),
-        keyword: 'venice dollar spot',
-        city: 'Venice',
-      }),
-      expect.objectContaining({ corpus: expect.any(Array) }),
-    );
-    expect(insert).toHaveBeenCalledTimes(1);
-    expect(onConflict).toHaveBeenCalledWith(['source_file', 'target_url', 'anchor_text']);
-    expect(dryRunSpy).toHaveBeenCalledWith({ taskIds: ['task-1'], limit: 1 });
-    expect(result).toEqual(expect.objectContaining({ queued: 1, candidates: 1 }));
-  });
-
-  test('target_sites cannot move blog internal-link planning off the hub', async () => {
-    jest.spyOn(planner, 'loadAstroCorpusFromGitHub').mockResolvedValue([
-      { file: 'src/content/blog/post-a.md', body: 'Lawns with venice dollar spot rings need fungicide.', url: '/blog/post-a/' },
-    ]);
-    const planSpy = jest.spyOn(planner, 'planForTarget');
-    const dryRunSpy = jest.spyOn(linkExecutor, 'runDryRun').mockResolvedValue({ results: [] });
-    const { insert } = mockTaskInsert(['task-1']);
-
-    const result = await planInternalLinksForMergedPost({
-      ...post,
-      target_sites: ['veniceflpestcontrol.com'],
-    });
-
-    expect(planSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ url: 'https://www.wavespestcontrol.com/venice-dollar-spot-guide/' }),
-      expect.objectContaining({ corpus: expect.any(Array) }),
-    );
-    expect(insert).toHaveBeenCalledTimes(1);
-    expect(dryRunSpy).toHaveBeenCalledWith({ taskIds: ['task-1'], limit: 1 });
-    expect(result).toEqual(expect.objectContaining({ queued: 1 }));
-  });
-
-  test('INTERNAL_LINK_PLAN_ON_BLOG_MERGE=false disables post-merge planning', async () => {
-    process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE = 'false';
-    const corpusSpy = jest.spyOn(planner, 'loadAstroCorpusFromGitHub');
-    const planSpy = jest.spyOn(planner, 'planForTarget');
-
-    queueInternalLinkPlanning(post);
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(corpusSpy).not.toHaveBeenCalled();
-    expect(planSpy).not.toHaveBeenCalled();
-  });
-
-  test('kill switch honors normalized falsy values (0/no/off), not just the literal "false"', async () => {
-    const { internalLinkPlanningDisabled } = AstroPublisher._internals;
-
-    for (const value of ['false', 'FALSE', '0', 'no', 'off', ' Off ']) {
-      process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE = value;
-      expect(internalLinkPlanningDisabled()).toBe(true);
-    }
-    for (const value of ['', 'true', '1', 'yes', 'on']) {
-      process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE = value;
-      expect(internalLinkPlanningDisabled()).toBe(false);
-    }
-    delete process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE;
-    expect(internalLinkPlanningDisabled()).toBe(false);
-
-    process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE = '0';
-    const corpusSpy = jest.spyOn(planner, 'loadAstroCorpusFromGitHub');
-    queueInternalLinkPlanning(post);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(corpusSpy).not.toHaveBeenCalled();
-  });
-
-  test('a planner failure is swallowed (never fails the merge)', async () => {
-    // Once: mergeAstro's topic-targeting recheck loads this corpus in later tests.
-    jest.spyOn(planner, 'loadAstroCorpusFromGitHub').mockRejectedValueOnce(new Error('github down'));
-
-    queueInternalLinkPlanning(post);
-    await new Promise((resolve) => setImmediate(resolve));
-
-    const logger = require('../services/logger');
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('internal-link planning failed'));
-  });
-});
-
 // ── publishMetadataRewrite casing-aware meta fields ──────────────────
 //
 // Bug: the rewrite unconditionally wrote `title` + `meta_description`.
@@ -4054,20 +3929,6 @@ describe('mergeAstro re-runs the topic-targeting gate on the branch frontmatter 
       expect(stamps.some((p) => p.astro_retire_pr_number === null)).toBe(true);
     });
 
-    test('a merge discovered during retirement queues internal-link planning like the mergeAstro merge paths (codex r26 P2)', async () => {
-      const logger = require('../services/logger');
-      process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE = 'true';
-      const stamps = [];
-      reconcileDb([owedRow()], stamps);
-      gh.getPr.mockResolvedValue({ number: 43, state: 'closed', merged: true, merged_at: '2026-08-28T09:00:00Z', merge_commit_sha: 'm1', head: { ref: 'content/blog-ant-trails' } });
-      try {
-        await AstroPublisher.reconcileTopicBlockedPostPrs();
-        for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
-        const lines = [...logger.info.mock.calls, ...logger.warn.mock.calls].map((c) => String(c[0]));
-        expect(lines.some((l) => /internal-link planning/.test(l))).toBe(true);
-      } finally { process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE = 'false'; }
-    });
-
     test('a row republished while GitHub was awaited (current PR #44) is NOT overwritten with the old merged PR #43 (codex r21 P1)', async () => {
       const stamps = [];
       reconcileDb([owedRow()], stamps, { current: owedRow({ astro_pr_number: 44, astro_branch_name: 'content/blog-ant-trails-v2', astro_status: 'pr_open' }) });
@@ -4129,8 +3990,8 @@ describe('mergeAstro re-runs the topic-targeting gate on the branch frontmatter 
     expect((await AstroPublisher.mergeAstro('post-gate-1')).merged).toBe(true);
 
     jest.clearAllMocks();
-    const planner = require('../services/content/internal-link-planner');
-    planner.loadAstroCorpusFromGitHub.mockRejectedValueOnce(new Error('github_down'));
+    const loader = require('../services/content/astro-corpus-loader');
+    loader.loadAstroCorpusFromGitHub.mockRejectedValueOnce(new Error('github_down'));
     const q2 = [chain({ first: jest.fn().mockResolvedValue(prOpenPost({ astro_live_url: 'https://www.wavespestcontrol.com/ant-trails-bradenton/' })) })];
     db.mockImplementation(() => q2.shift() || chain());
     cleanReview();
@@ -4612,9 +4473,9 @@ describe('body-image reference scanning, dHash distinctness, licensed-photo pins
   beforeEach(() => {
     gh.listDir.mockReset();
     gh.listDir.mockResolvedValue([]);
-    const planner = require('../services/content/internal-link-planner');
-    planner.loadAstroCorpusFromGitHub.mockReset();
-    planner.loadAstroCorpusFromGitHub.mockResolvedValue([{
+    const loader = require('../services/content/astro-corpus-loader');
+    loader.loadAstroCorpusFromGitHub.mockReset();
+    loader.loadAstroCorpusFromGitHub.mockResolvedValue([{
       file: 'src/content/blog/quokka-habitat-notes.md',
       url: '/quokka-habitat-notes/',
       body: '---\ntitle: Quokka Habitat Notes\nslug: /quokka-habitat-notes/\nprimary_keyword: quokka habitat\n---\n\n## Quokka basics\n',

@@ -95,6 +95,16 @@ postgres('estimate proposal delivery subject migration (PostgreSQL)', () => {
     library = jest.requireActual('../services/email-template-library');
     publicTemplate = await admin('email_templates').where({ template_key: KEY }).first();
     if (!publicTemplate) throw new Error(`Template ${KEY} is not in the migrated public schema`);
+    const noPrice = (await admin('email_template_versions').where({ template_id: publicTemplate.id }))
+      .find((v) => v.validation_snapshot?.source === 'migration:20261204033000');
+    if (noPrice?.validation_snapshot) {
+      publicTemplate = {
+        ...publicTemplate,
+        allowed_variables: noPrice.validation_snapshot.prior_allowed ?? publicTemplate.allowed_variables,
+        optional_variables: noPrice.validation_snapshot.prior_optional ?? publicTemplate.optional_variables,
+        required_variables: noPrice.validation_snapshot.prior_required ?? publicTemplate.required_variables,
+      };
+    }
   }, 60000);
 
   afterAll(async () => {

@@ -16,6 +16,7 @@ const { DELIVERY_CLAIM_NOT_LIVE_SQL, callSideBlockForEstimateData, callSideBlock
 const smsTemplatesRouter = require('./admin-sms-templates');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
+const { applyListSearch } = require('../services/list-search-sql');
 // Real handoffs kept in deliveryState.deliveredAt (oldest dropped first).
 const DELIVERY_HISTORY_MAX = 25;
 const { shortenOrPassthrough } = require('../services/short-url');
@@ -74,6 +75,7 @@ const {
   inferEstimateServiceInterest,
   inferEstimateServiceLines,
 } = require('../services/estimate-service-lines');
+const { buildEstimateScopeSummary, sanitizeEmailServiceSummary } = require('../services/estimate-email-scope');
 const { normalizeProposal, computeProposalTotals, isCommercialProposalData, carryMistingIdentity } = require('../services/estimate-proposal');
 const { programRevenueIssue } = require('../../shared/proposal-bid.cjs');
 const { proposalExpiry, groupLinkViewableThrough, hasFixedBidValidity, assertBidSendDate, assertBidScheduleDate, earliestScheduledDelivery, latestReachableSchedule, validateBidFields, normalizeProjectCosting, FIXED_BID_VALIDITY_ABSENT_SQL } = require('../services/proposal-bid');
@@ -291,7 +293,7 @@ function estimateEmailIdempotencyKey(estimate, explicitAttemptKey = null) {
   return `estimate.delivery:${crypto.createHash('sha256').update(rawKey).digest('hex')}`;
 }
 
-const REVIEW_STALE_MESSAGE = 'The saved offer, its wording, its PDF copy or its monthly average changed before delivery. Review the current version; nothing was sent.';
+const REVIEW_STALE_MESSAGE = 'The saved offer, its wording, or its PDF copy changed before delivery. Review the current version; nothing was sent.';
 // For the one check that runs after the text may have gone out (the email build): it speaks of the email only.
 const REVIEWED_EMAIL_LINE_STALE_MESSAGE = 'The estimate changed after its email was reviewed, so the email was not sent. Review the current version, then send the email.';
 
@@ -337,28 +339,24 @@ const PROPOSAL_NEXT_STEP_SUMMARY = 'To get started, reply to this email or call 
 // preview, the verdict check and the send all use these).
 const emailPdfCopy = () => require('../services/estimate-email-pdf');
 
-function estimateEmailPayload({ estimate, firstName, viewUrl, priceLine, proposalMode = false, pdfNote = '', average = null, noVisitLine: decidedNoVisitLine }) {
-  const serviceSummary = inferEstimateServiceInterest({
+function estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode = false, pdfNote = '', noVisitLine: decidedNoVisitLine }) {
+  const serviceSummary = sanitizeEmailServiceSummary(inferEstimateServiceInterest({
     ...estimate,
     estimateData: estimate.estimate_data,
-  });
+  }, { preferStructured: true }), estimate);
+  const scopeSummary = buildEstimateScopeSummary(estimate);
   // The send passes the line it decided (for a reviewed send, the reviewed one: noVisitLineForSend), and the
   // preview passes '' to render the email without it. With no decision the row decides.
   const noVisitLine = decidedNoVisitLine ?? require('../services/estimate-no-visit-line').noVisitLineFor(estimate, { proposalMode });
   return {
     first_name: firstName,
     estimate_url: viewUrl,
-    price_summary: !proposalMode && average?.priceLine
-      ? moneySummary(estimate, { average })
-      : (priceLine || moneySummary(estimate, { allowTotals: proposalMode })),
     service_summary: serviceSummary || '',
     property_address: estimate.address || '',
-    // Monthly average: the "Averaged over the year ..." line rides
-    // in front of the next-step paragraph (the template has no block for it, and
-    // a template publish is not needed). Absent average = the sentence as before.
+    scope_summary: scopeSummary || '',
     next_step_summary: proposalMode
       ? PROPOSAL_NEXT_STEP_SUMMARY
-      : `${average?.note ? `${average.note} ` : ''}When you are ready, open the estimate and accept it online. We will collect the final setup details after that.`,
+      : 'When you are ready, open the estimate and accept it online. We will collect the final setup details after that.',
     // Only present when the PDF copy rides along:
     // an absent key renders no block, so a send without it is unchanged.
     ...(pdfNote ? { estimate_pdf_note: pdfNote } : {}),
@@ -673,13 +671,204 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
-function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, priorAttempts, scheduledAtIso }) {
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, attachServiceGuideKey = '', productDocs = [], customSmsText = null, priorAttempts, scheduledAtIso }) {
   if (idempotencyKey) return idempotencyKey;
   const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
-  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc) {
+  const hadPriorSlotPdf = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso
+    && (entry.scheduleReview?.attachPdf === true || entry.scheduleReview?.reviewedMessages?.email?.pdfCopy === true));
+  const hadPriorSlotGuide = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.attachServiceGuideKey);
+  const hadPriorSlotDocs = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.productDocs?.length > 0);
+  const hadPriorSlotCustomSms = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.customSmsText);
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs || !!customSmsText || hadPriorSlotCustomSms) {
     return crypto.randomUUID();
   }
   return null;
+}
+
+const CUSTOM_ESTIMATE_SMS_MAX_LENGTH = 480;
+
+// Validate an optional operator-edited SMS body on POST /api/admin/estimates/:id/send.
+// Keeps the estimate link mandatory so a customer never gets a linkless estimate text,
+// and caps length at 480 chars (<= 3 GSM-7 segments) to avoid runaway SMS spend.
+function parseCustomEstimateSms(rawCustomSms, sendMethod, estimate) {
+  if (rawCustomSms === undefined || rawCustomSms === null || sendMethod === 'email') {
+    return { ok: true, customSmsText: null, customSmsField: {}, binding: [] };
+  }
+  if (typeof rawCustomSms !== 'string') {
+    return { ok: false, status: 400, code: 'INVALID_CUSTOM_SMS', error: 'Custom text message must be plain text.' };
+  }
+  const text = rawCustomSms.trim();
+  if (!text) {
+    return { ok: false, status: 400, code: 'INVALID_CUSTOM_SMS', error: 'Custom text message cannot be empty.' };
+  }
+  if (text.length > CUSTOM_ESTIMATE_SMS_MAX_LENGTH) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_TOO_LONG',
+      error: `Custom text message must be ${CUSTOM_ESTIMATE_SMS_MAX_LENGTH} characters or fewer.`,
+    };
+  }
+  const longUrl = `https://portal.wavespestcontrol.com/estimate/${estimate.token}`;
+  const bareUrl = stripSmsUrlScheme(longUrl);
+  if (!text.includes(bareUrl) && !text.includes(longUrl)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_MISSING_LINK',
+      error: 'Custom text message must keep the estimate link so the customer can open it.',
+    };
+  }
+  if (!/\breply\s+stop\b/i.test(text)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_MISSING_OPT_OUT',
+      error: 'Custom text message must keep the "Reply STOP to opt out." disclosure.',
+    };
+  }
+  const { reentrySafetyClaimFinding } = require('../services/content/content-guardrails');
+  const complianceFinding = reentrySafetyClaimFinding(text);
+  if (complianceFinding) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'CUSTOM_SMS_COMPLIANCE_BLOCKED',
+      error: complianceFinding.message || 'Custom text message contains prohibited treatment or safety wording.',
+    };
+  }
+  return { ok: true, customSmsText: text, customSmsField: { customSmsText: text }, binding: [{ customSmsText: text }] };
+}
+
+function assertValidCustomEstimateSms(body, sendMethod, estimate) {
+  const parsed = parseCustomEstimateSms(body?.customSmsText, sendMethod, estimate);
+  if (!parsed.ok) {
+    throw Object.assign(new Error(parsed.error), { statusCode: parsed.status, code: parsed.code });
+  }
+  return parsed;
+}
+
+function resolveEstimateSmsBody(options, { longUrl, smsViewUrl, currentSmsBody }) {
+  if (options.customSmsText) {
+    return String(options.customSmsText)
+      .split(longUrl).join(stripSmsUrlScheme(smsViewUrl))
+      .split(stripSmsUrlScheme(longUrl)).join(stripSmsUrlScheme(smsViewUrl));
+  }
+  return options.reviewedMessages
+    ? options.reviewedMessages.sms?.split(stripSmsUrlScheme(longUrl)).join(stripSmsUrlScheme(smsViewUrl))
+    : currentSmsBody;
+}
+
+async function resolveAvailableServiceGuides(estimate) {
+  if (process.env.GATE_SERVICE_DETAILS_PDF === 'false') return [];
+  if (!estimate || normalizeProposal(estimate).enabled) return [];
+  if (!String(estimate.customer_email || '').trim()) return [];
+  try {
+    return await require('./estimate-public').availableServiceGuidesForEstimate(estimate);
+  } catch (err) {
+    logger.warn(`[admin-estimates] available service guides lookup failed for ${estimate?.id}: ${err.message}`);
+    return [];
+  }
+}
+
+async function validateServiceGuideSelection(rawKey, sendMethod, estimate) {
+  const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (!key) return { ok: true, key: '' };
+  if (process.env.GATE_SERVICE_DETAILS_PDF === 'false') {
+    return { ok: false, status: 403, code: 'SERVICE_GUIDE_DISABLED', error: 'Service Guide PDF attachments are currently disabled.' };
+  }
+  if (sendMethod === 'sms' || !String(estimate?.customer_email || '').trim()) {
+    return { ok: false, status: 400, code: 'SERVICE_GUIDE_REQUIRES_EMAIL', error: 'Service Guide PDF attachment requires sending an email to a saved customer email address.' };
+  }
+  if (normalizeProposal(estimate).enabled) {
+    return { ok: false, status: 400, code: 'INVALID_SERVICE_GUIDE', error: 'Commercial proposals attach the proposal PDF automatically instead of a Service Guide PDF.' };
+  }
+  const available = await resolveAvailableServiceGuides(estimate);
+  const match = available.find((g) => g.key === key);
+  if (!match) {
+    return { ok: false, status: 400, code: 'INVALID_SERVICE_GUIDE', error: 'Selected Service Guide PDF is not available for this estimate.' };
+  }
+  return { ok: true, key: match.key, scope: match.scope || null };
+}
+
+function stripDeliveryClaimData(row) {
+  const data = row && parseEstimateData(row.estimate_data);
+  if (!data) return row;
+  const nextData = { ...data };
+  delete nextData.leadServiceHandoffAttempt;
+  delete nextData.leadServiceHandoffAt;
+  delete nextData.leadServiceHandoffParkId;
+  if (nextData.estimatorEngine) {
+    const { delivering_at: _da, delivering_token: _dt, ...restEngine } = nextData.estimatorEngine;
+    if (Object.keys(restEngine).length) nextData.estimatorEngine = restEngine;
+    else delete nextData.estimatorEngine;
+  }
+  return { ...row, estimate_data: nextData };
+}
+
+function serviceGuideInputsMatch(a, b) {
+  if (!a || !b) return false;
+  const norm = (v) => String(v || '').trim();
+  return norm(a.customer_email).toLowerCase() === norm(b.customer_email).toLowerCase()
+    && ['customer_phone', 'customer_name', 'address', 'token'].every((k) => norm(a[k]) === norm(b[k]))
+    && estimateOfferVersion(stripDeliveryClaimData(a)) === estimateOfferVersion(stripDeliveryClaimData(b));
+}
+
+async function prepareServiceGuideBeforeSend(estimate, sendMethod, rawKey, claimedGroupSiblings) {
+  const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (sendMethod === 'sms' || !key || normalizeProposal(estimate).enabled) return { attachments: [], key: '', snapshot: null };
+  let preCheckErr = null;
+  try {
+    const freshForGuide = (estimate?.id && await db('estimates').where({ id: estimate.id }).first()) || estimate;
+    if (!serviceGuideInputsMatch(freshForGuide, estimate)) {
+      preCheckErr = Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
+      throw preCheckErr;
+    }
+    const validated = await validateServiceGuideSelection(key, sendMethod, freshForGuide);
+    if (!validated.ok) {
+      preCheckErr = Object.assign(new Error(validated.error), { statusCode: validated.status, code: validated.code });
+      throw preCheckErr;
+    }
+    const { buildServiceDetailsContent } = require('../services/estimate-service-details');
+    const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
+    const { estimateServiceDetailsScope } = require('./estimate-public');
+    const detailsScope = await estimateServiceDetailsScope(freshForGuide, { preferOneTime: validated.scope === 'one_time' });
+    const { serviceDetailsBuildOpts } = require('../services/estimate-service-details-specialty');
+    const content = await buildServiceDetailsContent(validated.key, freshForGuide, serviceDetailsBuildOpts(validated.key, detailsScope));
+    const buffer = await renderServiceDetailsPdf(content);
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('Empty service guide PDF buffer');
+    return {
+      key: validated.key,
+      snapshot: freshForGuide,
+      attachments: [{ filename: `Waves_${validated.key}_guide.pdf`, content: buffer.toString('base64'), type: 'application/pdf', disposition: 'attachment' }],
+    };
+  } catch (err) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw preCheckErr || Object.assign(new Error('Could not generate the Service Guide PDF. Uncheck it or try again.'), { statusCode: 422, code: 'SERVICE_GUIDE_PDF_FAILED', cause: err });
+  }
+}
+
+function parseProductDocsBinding(rawProductDocs) {
+  const { parseSelectionShapes } = require('../services/estimate-product-docs');
+  const parsed = parseSelectionShapes(rawProductDocs);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+  return { ok: true, items: parsed.entries.map(({ productId, docType }) => ({ productId, docType })) };
+}
+
+async function resolveProductDocsForHandler(rawProductDocs, sendMethod, customerEmail) {
+  const hasNonEmptyInput = rawProductDocs != null && !(Array.isArray(rawProductDocs) && rawProductDocs.length === 0);
+  if (!hasNonEmptyInput) return { ok: true, items: [] };
+  const { estimateProductDocsLive } = require('../config/feature-gates');
+  if (!estimateProductDocsLive()) {
+    return { ok: false, status: 403, code: 'PRODUCT_DOCS_DISABLED', error: 'Product label and SDS attachments are currently disabled.' };
+  }
+  if (Array.isArray(rawProductDocs) && (sendMethod === 'sms' || !String(customerEmail || '').trim())) {
+    return { ok: false, status: 400, code: 'PRODUCT_DOCS_REQUIRES_EMAIL', error: 'Product label and SDS attachments require sending an email to a saved customer email address.' };
+  }
+  const { validateProductDocsSelection } = require('../services/estimate-product-docs');
+  const validated = await validateProductDocsSelection(db, rawProductDocs);
+  if (!validated.ok) return { ok: false, status: 400, code: 'INVALID_PRODUCT_DOCS', error: validated.error };
+  return { ok: true, items: validated.items.map(({ productId, docType }) => ({ productId, docType })) };
 }
 
 // The palm options for a row the send pipeline already claimed or scheduled.
@@ -963,6 +1152,20 @@ function mergeSnapshotBooleanStamp(target, key, value) {
   target.sendSnapshot = { ...(target.sendSnapshot || {}), [key]: value };
 }
 
+function preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, finalSendSnapshot = null) {
+  const replay = require('../services/estimate-floor-signal-replay');
+  const stamps = {
+    pestLargeHomeBrackets: replay.pestLargeHomeBracketsSignal(estimateData),
+    pestPlanLargeHomeBrackets: replay.pestPlanLargeHomeBracketsSignal(estimateData),
+    oneTimePestLargeHomeBrackets: replay.oneTimePestLargeHomeBracketsSignal(estimateData),
+    oneTimePestMemberPerkUnclamped: replay.oneTimePestMemberPerkUnclampSignal(estimateData),
+  };
+  for (const [key, value] of Object.entries(stamps)) {
+    mergeSnapshotBooleanStamp(estimateDataForBundle, key, value);
+    if (finalSendSnapshot && typeof value === 'boolean') finalSendSnapshot[key] = value;
+  }
+}
+
 async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { delivered = true, deliveredAt = null } = {}) {
   const estimateData = parseEstimateData(estimate.estimate_data) || {};
   const estimateDataForBundle = { ...estimateData };
@@ -977,6 +1180,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   // resend alike, so the email total, the link and a failed-build readback all show the price staff saved.
   const priorTwoStory = require('../services/estimate-floor-signal-replay').savedLegacyTwoStoryRoofSignal(estimateData).legacyTwoStoryRoof;
   if (typeof priorTwoStory === 'boolean') estimateDataForBundle.sendSnapshot = { ...(estimateDataForBundle.sendSnapshot || {}), legacyTwoStoryRoof: priorTwoStory };
+  require('../services/estimate-floor-signal-replay').attachRodentAudit1202Snapshot(estimateDataForBundle, estimateData);
   // The same for the specialty prices (bed bug added rooms, mosquito above 2 acres, wasp level 2; 2026-11-26): ONE stamp, read before the
   // snapshot is dropped. An unstamped estimate that kept only its inputs and asks for one of the three is a quote saved before them.
   const priorSpecialty = require('../services/estimate-floor-signal-replay').savedLegacySpecialty1126Signal(estimateData).legacySpecialty1126;
@@ -1008,6 +1212,12 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyLawnMinRaiseList', priorLawnMinRaise);
   const priorMosquitoWaterFlat = require('../services/estimate-floor-signal-replay').savedLegacyMosquitoWaterFlatSignal(estimateData).legacyMosquitoWaterFlat;
   mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyMosquitoWaterFlat', priorMosquitoWaterFlat);
+  const priorBedBugSubcontractFloor = require('../services/estimate-floor-signal-replay').savedLegacyBedBugSubcontractFloorSignal(estimateData).legacyBedBugSubcontractFloor;
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyBedBugSubcontractFloor', priorBedBugSubcontractFloor);
+  const priorMemberWasp = require('../services/estimate-floor-signal-replay').savedMemberFreeTier1WaspSignal(estimateData);
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'memberFreeTier1Wasp', priorMemberWasp.memberFreeTier1Wasp);
+  mergeSnapshotBooleanStamp(estimateDataForBundle, 'legacyMemberFreeTier1Wasp', priorMemberWasp.legacyMemberFreeTier1Wasp);
+  preservePestGateSnapshotStamps(estimateData, estimateDataForBundle);
   // The one-time pest evidence a prior send froze (the resolved choice, the band verdict, the per-service rule): a snapshot-only quote
   // has no rows to recompute it from, so it rides the rebuild and is never replaced by an absent value. When rows exist the rebuild
   // recomputes them from those rows and its own answer stands.
@@ -1064,6 +1274,7 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     // live only in the snapshot and replays them under these rules. No evidence on the estimate = current rules (false).
     sendSnapshot.legacyPricingRules = priorRules === true;
     sendSnapshot.legacyTwoStoryRoof = priorTwoStory === true;
+    Object.assign(sendSnapshot, require('../services/estimate-floor-signal-replay').freezeRodentAudit1202Snapshot(estimateData, { forceBoolean: true }));
     sendSnapshot.legacyWdoFlat = priorWdoFlat === true;
     sendSnapshot.legacySpecialty1126 = priorSpecialty === true;
     if (priorSpecialtyCurrent.length) sendSnapshot.specialty1126CurrentServices = priorSpecialtyCurrent;
@@ -1075,6 +1286,9 @@ async function buildEstimateSendSnapshot(estimate, now = () => new Date(), { del
     sendSnapshot.legacyTermiteBaitPercentDiscount = priorTermiteBaitPct === true;
     sendSnapshot.legacyLawnMinRaiseList = priorLawnMinRaise === true;
     sendSnapshot.legacyMosquitoWaterFlat = priorMosquitoWaterFlat === true;
+    sendSnapshot.legacyBedBugSubcontractFloor = priorBedBugSubcontractFloor === true;
+    Object.assign(sendSnapshot, require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(priorMemberWasp, ['memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']));
+    preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, sendSnapshot);
     // Carry the frozen one-time pest evidence onto the new bundle when there were no rows to recompute it from (never frozen -> absent).
     if (!rebuildHasPestRows) {
       for (const [key, value] of Object.entries(priorMarkers)) {
@@ -1119,13 +1333,12 @@ function escEmailHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
-function estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, updated = false }) {
+function estimateSmtpContent({ firstName, viewUrl, proposalMode, updated = false }) {
   const isUpdated = updated === true && !proposalMode;
   const ready = isUpdated ? 'Your updated Waves estimate is ready' : 'Your Waves estimate is ready';
   const heading = proposalMode ? 'Your Waves proposal is ready' : ready;
   const firstHtml = escEmailHtml(firstName);
   const viewUrlHtml = escEmailHtml(viewUrl);
-  const priceLineHtml = escEmailHtml(priceLine);
   const intro = proposalMode
     ? `${proposalFallbackIntro(firstHtml)} ${PROPOSAL_NEXT_STEP_SUMMARY}`
     : (isUpdated
@@ -1134,7 +1347,7 @@ function estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, upda
   const html = wrapEmail({
     preheader: proposalMode
       ? 'Your proposal is attached. Here is how to get started.'
-      : (priceLine && priceLine.startsWith('$') ? `${ready} — ${priceLineHtml}.` : `${ready} to review.`),
+      : (isUpdated ? 'Review your updated estimate, what is included, and the next step.' : 'Review your service estimate, what is included, and the next step.'),
     heading,
     intro,
     ctaHref: viewUrlHtml,
@@ -1183,26 +1396,7 @@ async function currentQuoteMoneySummary(estimate) {
   }
 }
 
-async function currentEstimateEmailPriceLine(estimate) {
-  if (normalizeProposal(estimate).enabled) return estimateEmailPriceLine(estimate);
-  return currentQuoteMoneySummary(estimate);
-}
 
-function estimateEmailPriceLine(estimate) {
-  if (!normalizeProposal(estimate).enabled) return moneySummary(estimate);
-  // This is the same first-year/recurring/one-time breakdown printed by
-  // the proposal PDF. It formats canonical totals; it never prices a quote.
-  const pt = computeProposalTotals(normalizeProposal(estimate));
-  const centsMoney = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return [
-    pt.monthlyEquivalent > 0 && `${centsMoney(pt.monthlyEquivalent)}/mo`,
-    pt.annualRecurring > 0 && `${centsMoney(pt.annualRecurring)}/yr recurring`,
-    pt.oneTime > 0 && `${centsMoney(pt.oneTime)} one-time`,
-    // The first-year total includes tax; say so the way the PDF's tax row does.
-    pt.hasTax && `${centsMoney(pt.totalTax)} tax (${(pt.taxRate * 100).toFixed(2)}%)`,
-    pt.firstYearTotal > 0 && `first-year total ${centsMoney(pt.firstYearTotal)}`,
-  ].filter(Boolean).join(' · ');
-}
 
 // Uses the same template renderers as delivery, without minting tracked links,
 // auditing a template issue, or calling a transport. Only the link is shortened
@@ -1288,16 +1482,46 @@ async function reviewedUpdatedWordingStale(reviewedMessages, sendMethod) {
     && !updatedWording.updatedEmailTemplateUsable(await EmailTemplateLibrary.loadTemplateByKey(updatedWording.UPDATED_EMAIL_TEMPLATE_KEY));
 }
 
-async function buildEstimateSendPreview(estimate) {
+// Rejects any reviewed/scheduled email preview whose rendered copy is now stale
+// (e.g. pre-deploy one-time, commercial, or monthly-average previews containing
+// prices that current open-estimate templates omit) before any channel sends.
+async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMethod, attachPdf }) {
+  const email = reviewedMessages?.email;
+  if (sendMethod === 'sms' || !email) return false;
+  if (email.monthlyAverage) return true;
+  const proposalMode = normalizeProposal(estimateRow).enabled;
+  const firstName = await estimateGreetingFirstName(db, estimateRow);
+  const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimateRow.token}`;
+  if (email.provider === 'smtp' && email.contentHash) {
+    const content = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated: email.updated === true });
+    return crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex') !== email.contentHash;
+  }
+  if (email.provider === 'sendgrid' && email.versionId && typeof email.text === 'string') {
+    const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimateRow, db, { attachPdf });
+    const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
+    const noVisit = require('../services/estimate-no-visit-line');
+    const noVisitLine = noVisit.noVisitLineForSend(
+      reviewedMessages,
+      noVisit.noVisitLineFor(estimateRow, { proposalMode }),
+    );
+    try {
+      const rendered = await EmailTemplateLibrary.renderVersion(
+        email.versionId,
+        estimateEmailPayload({ estimate: estimateRow, firstName, viewUrl, proposalMode, pdfNote, noVisitLine }),
+      );
+      if (rendered.text !== email.text) return true;
+      if (email.subject != null && rendered.subject !== email.subject) return true;
+    } catch {
+      return true;
+    }
+  }
+  return typeof email.text === 'string' && /\$/.test(email.text);
+}
+
+async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const firstName = await estimateGreetingFirstName(db, estimate);
   const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimate.token}`;
   const proposalMode = normalizeProposal(estimate).enabled;
-  const priceLine = await currentEstimateEmailPriceLine(estimate);
-  // Null when no average applies, so the email is unchanged.
-  const average = proposalMode ? null : await require('../services/estimate-monthly-average').emailAverageParts(estimate);
-  // The reviewed average copy is recorded with the review (and with a schedule built from it) so the send can
-  // refuse a changed one; absent = none (like pdfCopy, present only when there is one).
-  const averageText = require('../services/estimate-monthly-average').averageText(average);
   // The "no visit needed" line of this email. The review records it when it changes the email (below), and the
   // send refuses a reviewed line that no longer fits the estimate (estimate-no-visit-line.js). Absent = none.
   const noVisitLine = require('../services/estimate-no-visit-line').noVisitLineFor(estimate, { proposalMode });
@@ -1309,41 +1533,31 @@ async function buildEstimateSendPreview(estimate) {
   let email = null;
   const delivery = await deliveryEmailLibrary(proposalMode, updated);
   const library = delivery.library;
-  // The reviewed PDF decision, recorded on SendGrid AND SMTP-fallback previews
-  // (the SMTP email has no note line, but the file rides along the same way): a
-  // review or schedule without it means "no PDF" at send time.
-  const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimate);
+  // Standard first-send delivery defaults to link-only (attachPdf = false) so
+  // customers click through to see pricing. Operators can opt in via attachPdf.
+  const canAttachPdf = !proposalMode
+    && !!String(estimate.customer_email || '').trim()
+    && await emailPdfCopy().canAttachDeliveryPdf(estimate);
+  const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimate, db, { attachPdf: attachPdf === true });
   if (library?.activeVersion) {
-    // The reviewer sees the PDF line the customer
-    // gets when the copy is attached. The note is a payload variable, not
-    // template text, so the reviewed contentHash (a template-version hash)
-    // is unaffected; the messageVersion covers the previewed text, and the
-    // send re-runs this same builder, so a review and its send agree.
+    // The reviewer sees the PDF line the customer gets when the copy is attached.
     const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
     const renderWith = (line) => EmailTemplateLibrary.renderTemplate({
       template: library.template, version: library.activeVersion,
-      payload: estimateEmailPayload({ estimate, firstName, viewUrl, priceLine, proposalMode, pdfNote, average, noVisitLine: line }),
+      payload: estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode, pdfNote, noVisitLine: line }),
     });
     const rendered = renderWith(noVisitLine);
-    // The review keeps the "no visit needed" line only when the value changes this email: the same render without
-    // it reads differently in its subject, preview text, text or HTML. The updated-estimate email, a template an
-    // admin rewrote, and a row the renderer drops show nothing of it. A record there would let a later change of
-    // the estimate refuse a send whose reviewed email never had the sentence.
     const emailParts = ({ subject, previewText, text, html }) => JSON.stringify([subject, previewText, text, html]);
     const reviewedNoVisitLine = noVisitLine && emailParts(rendered) !== emailParts(renderWith('')) ? noVisitLine : '';
-    // `pdfCopy` is the reviewed PDF decision, kept with the review (and with a
-    // schedule built from it). Present only when true, so a send with no PDF
-    // keeps its review byte-identical to before; a review without it means "no
-    // PDF" (sendEstimateNowInner).
-    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(averageText ? { monthlyAverage: averageText } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}) };
+    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}) };
   } else if (smtpFallbackAllowed()) {
-    const rendered = estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, updated });
-    // The content hash is of the SMTP content alone (no note), so it is unchanged.
+    const rendered = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated });
     email = { provider: 'smtp', subject: rendered.subject, text: rendered.text, contentHash: crypto.createHash('sha256').update(JSON.stringify(rendered)).digest('hex'), ...(pdfCopy ? { pdfCopy: true } : {}), ...(updated ? { updated: true } : {}) };
   }
   const messages = { sms: smsChoice.body || null, email, ...smsChoice.marker };
   const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
   const uncertain = (Array.isArray(attempts) ? attempts : []).some((entry) => entry.startedAt && !entry.result);
+  const availableServiceGuides = await resolveAvailableServiceGuides(estimate);
   return {
     id: estimate.id, status: estimate.status, editVersion: estimateEditVersion(estimate),
     customerName: estimate.customer_name, customerPhone: estimate.customer_phone,
@@ -1351,6 +1565,10 @@ async function buildEstimateSendPreview(estimate) {
     smsBlockReason: estimateSmsPhoneProblem(estimate),
     updatedAt: estimate.updated_at,
     uncertainAttempt: uncertain,
+    proposalMode: !!proposalMode,
+    canAttachPdf: !!canAttachPdf,
+    attachPdf: !!(attachPdf && pdfCopy),
+    availableServiceGuides,
     groupVersions: estimate.estimate_group_id ? Object.fromEntries((await db('estimates')
       .where({ estimate_group_id: estimate.estimate_group_id }).whereNull('archived_at').orderBy('id').select('*'))
       .map((row) => [row.id, estimateOfferVersion(row)])) : null,
@@ -1423,16 +1641,29 @@ function normalizeSendCcList(cc, toEmail) {
 
 // updated (GATE_ESTIMATE_UPDATED_WORDING): send the updated-estimate email (template estimate.updated_delivery, or the
 // SMTP copy that says "updated"). The caller sets it only when that template can send, or from the review.
-async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idempotencyKey, attachments = [], pdf, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, average = null, updated = false, noVisitLine, cc }) {
+async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, noVisitLine, cc }) {
   const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
   const templateKey = deliveryTemplateKey(proposalMode, updated);
   const isUpdated = templateKey === updatedWording.UPDATED_EMAIL_TEMPLATE_KEY;
   // The delivery PDF copy's note, fence and veto handling (estimate-email-pdf.js).
   const pdfPieces = emailPdfCopy().deliverySendPieces(pdf);
+  const assertServiceGuideSnapshot = async (database) => {
+    if (!serviceGuideSnapshot) return;
+    let freshRow;
+    try { freshRow = await (database || db)('estimates').where({ id: estimate.id }).first(); } catch (err) { throw Object.assign(new Error(err.message), { providerBoundaryCheckFailed: true }); }
+    if (!freshRow || !serviceGuideInputsMatch(freshRow, serviceGuideSnapshot)) throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { providerBoundaryBlocked: true });
+  };
+  const baseHandoff = pdfPieces.templateOptions.withProviderHandoff;
+  const templateFenceOptions = serviceGuideSnapshot ? {
+    withProviderHandoff: (dispatch) => {
+      const wrapped = (database, baseCheck) => dispatch(database, async () => { if (baseCheck) await baseCheck(); await assertServiceGuideSnapshot(database); });
+      return baseHandoff ? baseHandoff(wrapped) : wrapped(db, null);
+    },
+  } : pdfPieces.templateOptions;
   if (reviewedProvider && reviewedProvider !== provider) return { ok: false, error: 'The reviewed email provider changed. Review the message again before sending.' };
   if (reviewedProvider === 'smtp') {
-    const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, priceLine, proposalMode, updated: isUpdated });
+    const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, proposalMode, updated: isUpdated });
     if (crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex') !== expectedContentHash) return { ok: false, error: 'The reviewed email content changed. Review the message again before sending.' };
   }
   if (provider === 'sendgrid') {
@@ -1443,7 +1674,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
         ...(expectedContentHash ? { expectedContentHash } : {}),
         to: estimate.customer_email,
         ...ccField,
-        payload: estimateEmailPayload({ estimate, firstName, viewUrl, priceLine, proposalMode, pdfNote: pdfPieces.note, average, noVisitLine }),
+        payload: estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode, pdfNote: pdfPieces.note, noVisitLine }),
         recipientType: estimate.customer_id ? 'customer' : 'lead',
         recipientId: estimate.customer_id || null,
         triggerEventId: `estimate_delivery:${estimate.id}`,
@@ -1451,7 +1682,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
         categories: ['estimate_delivery'],
         attachments: Array.isArray(attachments) ? attachments : [],
         // The delivery fence runs at the provider boundary (with the file or without it).
-        ...pdfPieces.templateOptions,
+        ...templateFenceOptions,
         onQueued: onDispatch,
         estimateId: estimate.id,
         ...(estimateIds ? { estimateIds } : {}),
@@ -1491,7 +1722,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
       pass: process.env.GOOGLE_SMTP_PASSWORD,
     },
   });
-  const { html, text, subject: smtpSubject } = estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, updated: isUpdated });
+  const { html, text, subject: smtpSubject } = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated: isUpdated });
   // Convert SendGrid-shaped attachments ({ content: base64, type }) to
   // nodemailer's shape ({ content: Buffer, contentType }) for the SMTP path.
   const smtpAttachments = (Array.isArray(attachments) ? attachments : []).map((a) => ({
@@ -1519,8 +1750,9 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
   } catch (err) {
     return { ok: false, providerAttempted: false, error: err.message, provider: 'smtp_fallback' };
   }
-  // The same final fence for the attached PDF copy on the SMTP path.
+  // The same final fence for the attached PDF copy / service guide on the SMTP path.
   await pdfPieces.assertSmtpFence();
+  await assertServiceGuideSnapshot(db);
   onDispatch?.();
   await transporter.sendMail({
     from: '"Waves Pest Control, LLC" <contact@wavespestcontrol.com>',
@@ -1871,9 +2103,8 @@ router.get('/:id/edit-source', async (req, res, next) => {
           }).eligible === true || OfferTiers.offerTiersMarkedPestOnlyState(estData);
         } catch (_) { return false; }
       })(),
-      // GATE_CAGE_TWO_SIZES, read LIVE (never from the stored result): the Pool Cage
-      // Size box offers two sizes on a reopened estimate. Present only while the gate is on.
-      ...(require('../config/feature-gates').cageTwoSizesLive?.() === true ? { poolCageTwoSizes: true } : {}),
+      // Live estimator feature flags (GATE_CAGE_TWO_SIZES, GATE_PALM_PRICING_V2, etc.), read LIVE (never from the stored result).
+      ...require('../config/feature-gates').lawnV2FeatureFlags(),
       billByInvoice: !!estimate.bill_by_invoice,
       satelliteUrl: estimate.satellite_url,
       propertyId: estimate.property_id || null,
@@ -1942,13 +2173,26 @@ router.get('/:id/group', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/estimates/:id/product-docs — catalog product labels & SDS picker
+router.get('/:id/product-docs', productDocsHandler);
+async function productDocsHandler(req, res, next) {
+  try {
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    const { listCatalogProductDocs } = require('../services/estimate-product-docs');
+    const payload = await listCatalogProductDocs(db, estimate);
+    res.set('Cache-Control', 'private, no-store').json(payload);
+  } catch (err) { next(err); }
+}
+
 // POST /api/admin/estimates/:id/send — send via SMS and/or email (immediate or scheduled)
 router.get('/:id/send-preview', sendPreviewHandler);
 async function sendPreviewHandler(req, res, next) {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
-    const preview = await buildEstimateSendPreview(estimate);
+    const attachPdf = req.query?.attachPdf === 'true' || req.query?.attachPdf === '1';
+    const preview = await buildEstimateSendPreview(estimate, { attachPdf });
     try {
       assertEstimateSendable(estimate, { palmCountCleared: true });
       await assertMoveEstimateSendable(db, estimate);
@@ -1977,9 +2221,18 @@ async function sendEstimateHandler(req, res, next) {
     // The admin's own palm count from the aerial photo (satellite palm gate);
     // the gate reads only a whole number, anything else counts as not typed.
     const confirmedPalmCount = req.body?.confirmedPalmCount;
+    const attachPdf = req.body?.attachPdf === true && sendMethod !== 'sms';
+    const rawGuideKey = req.body?.attachServiceGuideKey;
+    const attachServiceGuideKey = typeof rawGuideKey === 'string' ? rawGuideKey.trim() : '';
 
     if (!['sms', 'email', 'both'].includes(sendMethod)) {
       return res.status(400).json({ error: 'Invalid sendMethod' });
+    }
+    if (attachPdf && attachServiceGuideKey) {
+      return res.status(400).json({
+        error: 'Choose either the Estimate PDF or one Service Guide PDF on the first email (max 1 attachment).',
+        code: 'MULTIPLE_FIRST_SEND_PDFS',
+      });
     }
     if (idempotencyKey && !/^[A-Za-z0-9_.:-]{1,120}$/.test(idempotencyKey)) {
       return res.status(400).json({ error: 'Invalid send attempt identifier' });
@@ -1990,7 +2243,13 @@ async function sendEstimateHandler(req, res, next) {
       sendMethod,
       customerEmail: estimate.customer_email,
     });
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...ccBinding]);
+    const parsedDocsBinding = parseProductDocsBinding(req.body?.productDocs);
+    if (!parsedDocsBinding.ok) {
+      return res.status(400).json({ error: parsedDocsBinding.error, code: 'INVALID_PRODUCT_DOCS' });
+    }
+    const bindingDocs = parsedDocsBinding.items;
+    const { customSmsText, customSmsField, binding: customSmsBinding } = assertValidCustomEstimateSms(req.body, sendMethod, estimate);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...customSmsBinding, ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2006,6 +2265,15 @@ async function sendEstimateHandler(req, res, next) {
       if (receipt) return res.status(receipt.sent || receipt.scheduled ? 200 : 422).json({ ...receipt, replayed: true });
       return res.status(409).json({ error: 'The earlier send may have reached a provider. Check its channel outcome before starting a new send.', code: 'SEND_OUTCOME_UNCERTAIN', channels: previousAttempt.channels || {} });
     }
+    const productDocsResult = await resolveProductDocsForHandler(req.body?.productDocs, sendMethod, estimate.customer_email);
+    if (!productDocsResult.ok) {
+      return res.status(productDocsResult.status).json({ error: productDocsResult.error, code: productDocsResult.code });
+    }
+    const productDocs = productDocsResult.items;
+    const guideSelection = await validateServiceGuideSelection(attachServiceGuideKey, sendMethod, estimate);
+    if (!guideSelection.ok) {
+      return res.status(guideSelection.status).json({ error: guideSelection.error, code: guideSelection.code });
+    }
     if ((Array.isArray(attempts) ? attempts : []).some((entry) => entry.startedAt && !entry.result) && req.body?.acknowledgeUncertainSend !== true) {
       return res.status(409).json({ error: 'An earlier send has an uncertain outcome. Check delivery records before authorizing a deliberate resend.', code: 'SEND_OUTCOME_UNCERTAIN' });
     }
@@ -2014,7 +2282,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     let reviewedMessages = null;
     if (req.body?.messageVersion) {
-      const preview = await buildEstimateSendPreview(estimate);
+      const preview = await buildEstimateSendPreview(estimate, { attachPdf });
       if (preview.messageVersion !== req.body.messageVersion) return res.status(409).json({ error: 'The delivery message changed. Close this dialog and review it again.', code: 'ESTIMATE_REVIEW_STALE' });
       reviewedMessages = preview.messages;
     }
@@ -2032,6 +2300,12 @@ async function sendEstimateHandler(req, res, next) {
       const smsProblem = estimateSmsPhoneProblem(estimate);
       if (smsProblem) return res.status(400).json({ error: smsProblem, code: 'INVALID_SMS_PHONE' });
     }
+    if (attachPdf && !String(estimate.customer_email || '').trim()) {
+      return res.status(400).json({
+        error: 'Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".',
+        code: 'PDF_REQUIRES_EMAIL',
+      });
+    }
 
     if (scheduledAt) {
       const scheduledTime = new Date(scheduledAt);
@@ -2041,7 +2315,7 @@ async function sendEstimateHandler(req, res, next) {
       if (scheduledTime <= new Date()) {
         return res.status(400).json({ error: 'scheduledAt must be in the future' });
       }
-      const scheduleMessages = reviewedMessages || (await buildEstimateSendPreview(estimate)).messages;
+      const scheduleMessages = reviewedMessages || (await buildEstimateSendPreview(estimate, { attachPdf })).messages;
       const requestedChannels = sendMethod === 'both' ? ['sms', 'email'] : [sendMethod];
       const unavailableChannels = requestedChannels.filter((channel) => !scheduleMessages[channel]);
       if (unavailableChannels.length) {
@@ -2091,10 +2365,20 @@ async function sendEstimateHandler(req, res, next) {
         // The typed palm count must match the row this schedule locks, not
         // only the pre-read (a revision may have landed in between).
         assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount });
+        if (attachPdf && !normalizeProposal(lockedRow).enabled
+          && !(await emailPdfCopy().deliveryPdfCopyDecision(lockedRow, trx, { attachPdf: true }))) {
+          return { pdfUnavailable: true };
+        }
+        if (productDocs.length > 0 && !String(lockedRow?.customer_email || '').trim()) {
+          return { productDocsRequiresEmail: true };
+        }
+        if (attachServiceGuideKey && !String(lockedRow?.customer_email || '').trim()) {
+          return { serviceGuideRequiresEmail: true };
+        }
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
-          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
         });
         const receipt = effectiveAttemptKey ? {
           key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
@@ -2105,9 +2389,14 @@ async function sendEstimateHandler(req, res, next) {
             reviewedGroupVersions: req.body?.groupVersions || null,
             acknowledgedUncertainAttemptKeys,
             confirmedPalmCount: pinnedPalmCount,
+            ...(attachPdf ? { attachPdf: true } : {}),
+            ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
+            ...(productDocs.length ? { productDocs } : {}),
+            ...customSmsField,
             ...ccField,
           },
         } : null;
+        await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [lockedRow]);
         const claimed = await trx('estimates')
           .where({ id: estimate.id })
           // Same observed-membership pin as the immediate claim (GH codex
@@ -2151,6 +2440,21 @@ async function sendEstimateHandler(req, res, next) {
         return { claimed };
       });
       if (scheduleOutcome.stale) return res.status(409).json({ error: 'The saved estimate changed before scheduling. Review the current offer.', code: 'ESTIMATE_REVIEW_STALE' });
+      if (scheduleOutcome.pdfUnavailable) {
+        return res.status(422).json({
+          code: 'ESTIMATE_PDF_FAILED',
+          error: 'Could not attach the estimate PDF copy (this estimate may be in a multi-property group or PDF generation is disabled). Uncheck "Attach estimate PDF copy".',
+        });
+      }
+      if (scheduleOutcome.productDocsRequiresEmail) {
+        return res.status(400).json({
+          code: 'PRODUCT_DOCS_REQUIRES_EMAIL',
+          error: 'Product label and SDS attachments require sending an email to a saved customer email address.',
+        });
+      }
+      if (scheduleOutcome.serviceGuideRequiresEmail) {
+        return res.status(400).json({ code: 'SERVICE_GUIDE_REQUIRES_EMAIL', error: 'Service Guide PDF attachment requires sending an email to a saved customer email address.' });
+      }
       if (scheduleOutcome.blockingSibling) {
         const { blockingSibling } = scheduleOutcome;
         return res.status(blockingSibling.statusCode).json({
@@ -2237,11 +2541,12 @@ async function sendEstimateHandler(req, res, next) {
     // records whether THIS request won it, so a losing request never resets
     // a concurrent winner's in-flight claim (codex #3248 r5).
     const claimState = { anchorClaimed: !estimate.estimate_group_id };
-    const releaseSendClaim = (failed = false) => (claimState.anchorClaimed
+    const releaseSendClaim = (failed = false, { restoreUpdatedAt = false } = {}) => (claimState.anchorClaimed
       ? db('estimates')
         .where({ id: estimate.id, status: 'sending' })
         .update({ status: failed && idempotencyKey && estimate.status === 'scheduled' ? 'send_failed' : estimate.status,
-          ...(failed && idempotencyKey && estimate.status === 'scheduled' ? { scheduled_at: null } : {}), updated_at: db.fn.now() })
+          ...(failed && idempotencyKey && estimate.status === 'scheduled' ? { scheduled_at: null } : {}),
+          updated_at: restoreUpdatedAt && estimate.updated_at ? estimate.updated_at : db.fn.now() })
         .catch((e) => logger.warn(`[admin-estimates] failed to release send claim for estimate ${estimate.id}: ${e.message}`))
       : Promise.resolve());
 
@@ -2257,11 +2562,16 @@ async function sendEstimateHandler(req, res, next) {
           reviewedOffer: req.body?.expectedEditVersion ? estimateOfferVersion(estimate) : null,
           reviewedEditVersion: req.body?.expectedEditVersion || null,
           reviewedGroupVersions: req.body?.groupVersions || null,
+          ...(attachPdf ? { attachPdf: true } : {}),
+          ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
+          ...(productDocs.length ? { productDocs } : {}),
+          ...customSmsField,
           ...ccField,
         },
       );
     } catch (e) {
-      await releaseSendClaim(true);
+      const preDispatchCleanAbort = ['ESTIMATE_PDF_FAILED', 'PDF_REQUIRES_EMAIL', 'SERVICE_GUIDE_PDF_FAILED', 'SERVICE_GUIDE_DISABLED', 'SERVICE_GUIDE_REQUIRES_EMAIL', 'INVALID_SERVICE_GUIDE', 'ESTIMATE_PRODUCT_DOCS_FAILED', 'PRODUCT_DOCS_DISABLED', 'PRODUCT_DOCS_REQUIRES_EMAIL', 'INVALID_PRODUCT_DOCS'].includes(e?.code);
+      await releaseSendClaim(!preDispatchCleanAbort && e?.statusCode !== 422, { restoreUpdatedAt: preDispatchCleanAbort });
       throw e;
     }
     if (!result.sent) {
@@ -2857,13 +3167,16 @@ async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false
 // Hand claimed siblings back to their pre-claim status. Scoped to rows still
 // 'sending' so a sibling a concurrent accept moved off the claim keeps its
 // terminal state.
-async function releaseGroupSiblingClaims(claimedSiblings = []) {
+async function releaseGroupSiblingClaims(claimedSiblings = [], { restoreUpdatedAt = false } = {}) {
   for (const sibling of claimedSiblings) {
     try {
       const restored = await db('estimates')
         .where({ id: sibling.id, status: 'sending' })
         .whereRaw(REPRICE_PENDING_ABSENT_SQL)
-        .update({ status: sibling.status, updated_at: db.fn.now() });
+        .update({
+          status: sibling.status,
+          updated_at: restoreUpdatedAt && sibling.updated_at ? sibling.updated_at : db.fn.now(),
+        });
       // A sibling HELD while claimed (a clarify reply stamps the hold on a
       // 'sending' row by design, past the reach of the reply's own
       // unschedule, which touches 'scheduled' rows only) goes back as an
@@ -3221,6 +3534,35 @@ async function recordTerminalSiblingDelivery(sibling, snapshot, { delivered, sen
   }
 }
 
+async function prepareProductDocsBeforeSend(estimate, sendMethod, productDocs, claimedGroupSiblings) {
+  if (sendMethod === 'sms' || !Array.isArray(productDocs) || productDocs.length === 0) {
+    return { attachments: [], summary: [] };
+  }
+  const { estimateProductDocsLive } = require('../config/feature-gates');
+  if (!estimateProductDocsLive()) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error('Product label and SDS attachments are currently disabled.'), { statusCode: 403, code: 'PRODUCT_DOCS_DISABLED' });
+  }
+  let freshForDocs;
+  try {
+    freshForDocs = await db('estimates').where({ id: estimate.id }).first() || estimate;
+  } catch (err) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw err;
+  }
+  if (!String(estimate.customer_email || '').trim() || !String(freshForDocs.customer_email || '').trim()) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error('Product label and SDS attachments require sending an email to a saved customer email address.'), { statusCode: 400, code: 'PRODUCT_DOCS_REQUIRES_EMAIL' });
+  }
+  try {
+    const { fetchProductDocAttachments } = require('../services/estimate-product-docs');
+    return await fetchProductDocAttachments(db, productDocs);
+  } catch (err) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error(err?.message || 'Could not attach selected product documents.'), { statusCode: 422, code: 'ESTIMATE_PRODUCT_DOCS_FAILED' });
+  }
+}
+
 async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaimToken) {
   if (!['sms', 'email', 'both'].includes(sendMethod)) {
     const err = new Error('Invalid sendMethod');
@@ -3331,6 +3673,44 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     for (const row of published) linkVisibleGroupIds.push(row.id);
   }
 
+  // When the operator explicitly opted into attaching the first-send PDF copy,
+  // build and verify it BEFORE stamping startedAt or sending SMS so a render failure
+  // aborts cleanly with 422 and never leaves an orphaned SMS or uncertain attempt.
+  const nowClock = typeof options.now === 'function' ? options.now : () => new Date();
+  const attachPdfEffective = options.attachPdf === true || options.reviewedMessages?.email?.pdfCopy === true;
+  let preBuiltDeliveryPdf = null;
+  let preBuildValidThrough = null;
+  if (sendMethod !== 'sms' && options.attachPdf === true && !normalizeProposal(estimate).enabled) {
+    const outboundEmail = String(estimate.customer_email || '').trim();
+    const freshForPdf = await db('estimates').where({ id: estimate.id }).first() || estimate;
+    const freshEmail = String(freshForPdf.customer_email || '').trim();
+    if (!outboundEmail || !freshEmail) {
+      await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+      throw Object.assign(
+        new Error('Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".'),
+        { statusCode: 400, code: 'PDF_REQUIRES_EMAIL' },
+      );
+    }
+    preBuildValidThrough = estimateExpiresAt(nowClock, freshForPdf);
+    preBuiltDeliveryPdf = await emailPdfCopy().prepareDeliveryPdfCopy({
+      freshEstimate: freshForPdf,
+      sendTo: outboundEmail,
+      validThrough: preBuildValidThrough,
+      reviewedMessages: options.reviewedMessages,
+      proposalMode: false,
+      attachPdf: true,
+    });
+    if (preBuiltDeliveryPdf.requiredFailed) {
+      await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+      throw Object.assign(
+        new Error('Could not generate the estimate PDF copy. Uncheck "Attach estimate PDF copy" or try again.'),
+        { statusCode: 422, code: 'ESTIMATE_PDF_FAILED' },
+      );
+    }
+  }
+  const preBuiltProductDocs = await prepareProductDocsBeforeSend(estimate, sendMethod, options.productDocs, claimedGroupSiblings);
+  const preBuiltServiceGuide = await prepareServiceGuideBeforeSend(estimate, sendMethod, options.attachServiceGuideKey, claimedGroupSiblings);
+
   // FINAL pre-delivery verdict re-read (codex P0, PR #3304): a linkage
   // invalidation can archive the row after this send claimed it — the
   // in-memory estimate still carries the FORMER lead's recipient and
@@ -3338,23 +3718,14 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // archived (or marked invalidated) since the claim releases back to
   // send_failed and aborts before any provider call.
   {
-    // FOR UPDATE inside a short transaction (codex P0, PR #3304 r19/r20):
-    // the same locked transaction that reads the verdict also STAMPS the
-    // delivery claim (estimatorEngine.delivering_at + delivering_token),
-    // making verdict-and-claim atomic. The reconciler and the identity
-    // quarantine refuse to commit an invalidation while the claim is fresh
-    // (deliveryClaimFresh in admin-estimate-persistence.js), so no marker
-    // can slip in between this lock releasing and the provider handoff —
-    // the lock itself is never held across provider calls.
-    // Monthly average: the reviewed average copy must still be what this send would carry
-    // (a price edit since the review or schedule). Resolved BEFORE the claim transaction because
-    // it reads billing state on other connections; a mismatch refuses the whole send below, before any channel.
     const reviewedWordingStale = await reviewedUpdatedWordingStale(options.reviewedMessages, sendMethod);
-    const reviewedAverageStale = sendMethod !== 'sms'
-      && await require('../services/estimate-monthly-average').reviewedAverageStale(
-        options.reviewedMessages,
-        async () => (await db('estimates').where({ id: estimate.id }).first()) || estimate,
-      );
+    const freshForReview = sendMethod !== 'sms' && options.reviewedMessages?.email
+      ? (await db('estimates').where({ id: estimate.id }).first() || estimate)
+      : estimate;
+    const reviewedEmailStale = await reviewedEmailContentStale(options.reviewedMessages, freshForReview, {
+      sendMethod,
+      attachPdf: attachPdfEffective,
+    });
     const invalidatedNow = await db.transaction(async (trx) => {
       // Group advisory lock BEFORE any row lock when siblings are claimed
       // below (pre-push audit P1 after r42): two grouped sends / extensions
@@ -3372,11 +3743,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       if (options.reviewedOffer && estimateOfferVersion(verdictRow) !== options.reviewedOffer) {
         return 'saved_offer_changed';
       }
-      // The reviewed PDF decision must still hold (a gate flip, or the estimate
-      // joining a group, since the review or schedule): never silently add or
-      // drop the file. Reviews that carry no decision mean "no PDF" and are not
-      // stale (codex #6343 r6).
-      if (reviewedAverageStale || reviewedWordingStale) return 'saved_offer_changed';
+      if (reviewedWordingStale || reviewedEmailStale) return 'saved_offer_changed';
       // The reviewed "no visit needed" line must still fit the row as locked here: an estimate made commercial after
       // the review (an edit the saved offer does not cover) never gets the home-and-yard sentence. A mismatch
       // refuses the send before any channel. A review with no line is never stale on this.
@@ -3386,8 +3753,16 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           return 'saved_offer_changed';
         }
       }
-      if (sendMethod !== 'sms' && emailPdfCopy().reviewedPdfDecisionStale(options.reviewedMessages, await emailPdfCopy().deliveryPdfCopyDecision(verdictRow, trx))) {
+      if (sendMethod !== 'sms' && emailPdfCopy().reviewedPdfDecisionStale(options.reviewedMessages, await emailPdfCopy().deliveryPdfCopyDecision(verdictRow, trx, { attachPdf: attachPdfEffective }))) {
         return 'saved_offer_changed';
+      }
+      if (preBuiltServiceGuide.key && sendMethod !== 'sms') {
+        if (process.env.GATE_SERVICE_DETAILS_PDF === 'false'
+          || !String(verdictRow.customer_email || '').trim()
+          || normalizeProposal(verdictRow).enabled
+          || !serviceGuideInputsMatch(verdictRow, preBuiltServiceGuide.snapshot)) {
+          return 'saved_offer_changed';
+        }
       }
       let data;
       try {
@@ -3411,6 +3786,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       // the very reconcile meant to stop this send.
       const staleLinkage = await estimateLinkageBlockReason(trx, data, { estimateStatus: verdictRow.status });
       if (staleLinkage) return staleLinkage;
+      await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [verdictRow, ...claimedGroupSiblings]);
       // Unparseable estimate_data: verdict passes (matches the prior
       // read-only behavior) but no claim is stamped — a blind rewrite
       // would clobber whatever is in the column.
@@ -3465,6 +3841,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     });
     if (invalidatedNow) {
       if (invalidatedNow === 'saved_offer_changed') {
+        await releaseGroupSiblingClaims(claimedGroupSiblings);
         throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
       }
       await db('estimates')
@@ -3506,7 +3883,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // This row's OWN offer deadline, never widened by a sibling (owner ruling
   // 2026-09-11 on #4309 round 7). Group entry access is a separate concept
   // and is recorded separately, below.
-  const nextExpiresAt = estimateExpiresAt(now, estimate);
+  const nextExpiresAt = preBuildValidThrough || estimateExpiresAt(now, estimate);
   // Group ENTRY access is independent of the anchor's own price eligibility:
   // whether the anchor is ordinary or carries a shorter fixed hold, its token
   // must outlive every published sibling's offer, whether a fixed date or
@@ -3553,11 +3930,6 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ? await shortenOrPassthrough(longUrl, { ...linkMeta, channel: 'email' })
     : longUrl;
   const firstName = await estimateGreetingFirstName(db, estimate);
-  // Residential sends use the compliant summary (codex 2642 r1: the old
-  // "$X/mo · $Y/yr" priceLine bypassed moneySummary's residential branch).
-  // Commercial proposals rebuild their own totals line below (freshPriceLine).
-  // The amount is the one the link shows (current membership), not the stored one.
-  const priceLine = await currentQuoteMoneySummary(estimate);
   // GATE_ESTIMATE_UPDATED_WORDING: a reviewed send delivers what was reviewed (its text body, and its email's
   // `updated` flag picks the template the review rendered). An unreviewed send (auto-send, a schedule built without
   // a review) decides here, from the row it delivers, before this delivery restamps the scope.
@@ -3613,9 +3985,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           // (estimate_updated, estimate_sent_move or estimate_sent), never to another template's.
           const smsTemplateKey = reviewedUpdatedText ? updatedWording.UPDATED_SMS_TEMPLATE_KEY : (unreviewedSms?.key || smsTemplate.key);
           if (!reviewedUpdatedText && !currentSmsBody) throw new Error(`SMS template ${smsTemplateKey} is missing or inactive`);
-          const smsBody = options.reviewedMessages
-            ? options.reviewedMessages.sms?.split(stripSmsUrlScheme(longUrl)).join(stripSmsUrlScheme(smsViewUrl))
-            : currentSmsBody;
+          const smsBody = resolveEstimateSmsBody(options, { longUrl, smsViewUrl, currentSmsBody });
           if (!smsBody) throw new Error('The reviewed text message is unavailable; nothing was sent');
           // EVERY claimed member of a grouped send, not only the anchor: a
           // county warning landing on a sibling before the provider call
@@ -3731,9 +4101,10 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
         // email exactly as before (no PDF, no note) with a warning on the
         // channel result. The same validThrough pin as the proposal path keeps
         // the PDF's date equal to the link's.
-        const pdfCopy = await emailPdfCopy().prepareDeliveryPdfCopy({
+        const pdfCopy = preBuiltDeliveryPdf || await emailPdfCopy().prepareDeliveryPdfCopy({
           freshEstimate, sendTo: estimate.customer_email, validThrough: nextExpiresAt,
           reviewedMessages: options.reviewedMessages, proposalMode,
+          attachPdf: options.attachPdf === true,
         });
         if (proposalPdfFailed) {
           // The proposal email + template promise an attached PDF, and the
@@ -3741,10 +4112,6 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           // nothing attached — fail the channel and let the operator retry.
           channels.email = { ok: false, error: 'Proposal PDF generation failed; proposal email not sent' };
         } else {
-          // Render the email from the fresh row when it's a proposal, so the
-          // SendGrid price summary / details match the attached PDF if totals
-          // changed mid-send. The PDF was built from freshEstimate above.
-          const freshPriceLine = estimateEmailPriceLine(freshEstimate);
           // EVERY claimed member of a grouped send, not only the anchor: a
           // county warning landing on a sibling before the provider call
           // aborts the shared handoff (codex #4667 r20 P1).
@@ -3754,41 +4121,31 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             }
           }
           if (options.reviewedMessages && !options.reviewedMessages.email) throw new Error('The reviewed email template was unavailable. Review a new message before sending.');
-          // Monthly average: resolved from the row read just
-          // before this send (freshEstimate), not the row the request started
-          // with, so a price edit that landed during the send never ships a
-          // stale average. The review preview resolves from the row it read.
-          // Null for a commercial proposal.
-          const averageService = require('../services/estimate-monthly-average');
-          const average = proposalMode ? null : await averageService.emailAverageParts(freshEstimate);
-          // The early check (before the claim) stops the text too; this one covers an edit that landed between
-          // it and this build: the copy handed to the provider must be the copy the office reviewed. A mismatch
-          // fails the email channel (operator-visible, nothing dispatched, so not uncertain).
-          if (averageService.averageDiffersFromReview(options.reviewedMessages, average)) {
-            throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
-          }
           // The "no visit needed" line, from the same fresh row. The check in the claim stops both channels; this one
           // covers an edit that landed between it and this build. The text may have gone out by now, so the
           // message speaks of the email only. Nothing was dispatched, so the failure is not uncertain.
           const noVisit = require('../services/estimate-no-visit-line');
           const noVisitNow = noVisit.noVisitLineFor(freshEstimate, { proposalMode });
           if (noVisit.noVisitLineStale(options.reviewedMessages, noVisitNow)) throw new Error(REVIEWED_EMAIL_LINE_STALE_MESSAGE);
+          if (preBuiltServiceGuide.key && !serviceGuideInputsMatch(freshEstimate, preBuiltServiceGuide.snapshot)) {
+            throw new Error(REVIEW_STALE_MESSAGE);
+          }
           // The updated email: the reviewed choice, or for an unreviewed update the updated template when it can send
           // (the SMTP copy always can). A proposal never takes it.
           const emailUpdated = options.reviewedMessages
             ? options.reviewedMessages.email?.updated === true
             : (updatedSend && !proposalMode && (!sendgrid.isConfigured() || (await deliveryEmailLibrary(proposalMode, true)).updated));
+          const baseAttachments = pdfCopy.attachment ? [pdfCopy.attachment] : proposalAttachments;
           const result = await sendEstimateEmail({
             estimate: proposalMode ? freshEstimate : estimate,
             firstName,
             viewUrl: emailViewUrl,
-            priceLine: proposalMode ? freshPriceLine : priceLine,
-            average,
             // The reviewed line for a reviewed or scheduled send; else the line of the row read just before this send.
             noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
             idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
-            attachments: pdfCopy.attachment ? [pdfCopy.attachment] : proposalAttachments,
+            attachments: [...baseAttachments, ...preBuiltServiceGuide.attachments, ...preBuiltProductDocs.attachments],
             pdf: pdfCopy,
+            serviceGuideSnapshot: preBuiltServiceGuide.snapshot,
             proposalMode,
             versionId: options.reviewedMessages?.email?.versionId || null,
             expectedContentHash: options.reviewedMessages?.email?.contentHash || null,
@@ -3799,7 +4156,14 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             ...ccSpread(options.ccEmails),
           });
           channels.email = result.ok
-            ? { ok: true, providerAttempted: result.providerAttempted, providerAccepted: result.providerAccepted, provider: result.template || result.provider || 'email', ...ccSpread(result.cc) }
+            ? {
+                ok: true,
+                providerAttempted: result.providerAttempted,
+                providerAccepted: result.providerAccepted,
+                provider: result.template || result.provider || 'email',
+                ...(result.providerAccepted === true && preBuiltProductDocs.summary.length ? { attachedProductDocs: preBuiltProductDocs.summary } : {}),
+                ...ccSpread(result.cc),
+              }
             : { ok: false, error: result.error || 'Email send failed' };
           pdfCopy.annotate(channels.email, result);
           if (result.ok && result.providerAccepted) {
@@ -4475,11 +4839,15 @@ router.get('/source-performance', async (req, res, next) => {
 // address alike — 500'd instead of returning rows. Qualify anything added
 // here, even when the column is unique on `estimates` today.
 function applyEstimateSearchFilter(query, search) {
-  const s = `%${search}%`;
-  return query.where(function () {
-    this.whereILike('estimates.customer_name', s)
-      .orWhereILike('estimates.customer_phone', s)
-      .orWhereILike('estimates.address', s);
+  return applyListSearch(query, search, {
+    nameExprs: ['estimates.customer_name'],
+    textExprs: [
+      'estimates.customer_name',
+      'estimates.customer_phone',
+      'estimates.customer_email',
+      'estimates.address',
+    ],
+    phoneExprs: ['estimates.customer_phone'],
   });
 }
 
@@ -6292,12 +6660,15 @@ router.post('/:id/unarchive', async (req, res, next) => {
       block = await db.transaction(async (trx) => {
         await lockCustomerComms(trx, estimate.customer_id);
         const reason = await planQuotes.lineageUnarchiveBlock(trx, estimate);
-        if (!reason) [updated] = await writeUnarchive(trx, { customer_id: estimate.customer_id });
+        if (!reason) {
+          await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [estimate]);
+          [updated] = await writeUnarchive(trx, { customer_id: estimate.customer_id });
+        }
         return reason;
       });
       if (block === 'replaced') return res.status(409).json({ error: replacedMessage });
     } else {
-      [updated] = await writeUnarchive(db);
+      [updated] = await require('../services/member-free-wasp-usage').runUnarchiveWithMemberWaspGuard(db, estimate, writeUnarchive);
     }
     if (!updated) {
       // Zero rows: either a linkage marker (permanent) or a concurrent
@@ -7197,6 +7568,9 @@ router._internals = {
   applyEstimateSearchFilter,
   operatorFirstVisitDiscountForEditSource,
   operatorSetupFeeWaiverForEditSource,
+  prepareProductDocsBeforeSend,
+  parseCustomEstimateSms,
+  CUSTOM_ESTIMATE_SMS_MAX_LENGTH,
 };
 
 module.exports = router;

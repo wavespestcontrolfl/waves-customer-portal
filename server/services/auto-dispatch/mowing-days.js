@@ -1,13 +1,14 @@
 /**
  * MOWING DAYS — keep a Lawn Care Service visit off the customer's mowing day
- * (owner 2026-11-02: no lawn application right before or right after a cut).
+ * and the day before it (owner 2026-12-03: day before and mowing day only; the
+ * day after mowing is fine, superseding the 2026-11-02 day-after block).
  * Always on since the GATE_AUTO_DISPATCH_MOWING_DAYS removal (2026-11-23).
  *
  * The customer saves the days they mow in the portal
  * (property_preferences.mowing_days, 'Mon'..'Sun'; parsed by
  * utils/mowing-schedule.js parseDays, which also reads a legacy JSON string).
- * A blocked weekday is each saved mowing day, the day before it and the day
- * after it. A weekday the customer chose as their preferred day
+ * A blocked weekday is each saved mowing day and the day before it (not the
+ * day after). A weekday the customer chose as their preferred day
  * (preferred_day_indexes) is never blocked: the customer's own choice wins.
  * Day level only: mowing_time_of_day and mowing_notes are not read here.
  *
@@ -44,13 +45,14 @@ function isLawnCareService(serviceType) {
 }
 
 // Weekdays (0=Sun..6=Sat, ascending) the rule blocks: each mowing day and
-// the day on each side, minus the customer's preferred days.
+// the day before it (owner 2026-12-03: day after is fine), minus the
+// customer's preferred days.
 function blockedWeekdays(mowingDays, preferredDayIndexes) {
   const keep = new Set(preferredDayIndexes || []);
   const blocked = new Set();
   for (const day of parseDays(mowingDays)) {
     const i = DAY_INDEX[day];
-    [i + 6, i, i + 1].forEach((d) => blocked.add(d % 7));
+    [i + 6, i].forEach((d) => blocked.add(d % 7));
   }
   return [...blocked].filter((d) => !keep.has(d)).sort((a, b) => a - b);
 }
@@ -93,7 +95,7 @@ async function assertDestinationClear(trx, service, dateStr, refuse, serviceType
   const row = await trx('property_preferences').where('customer_id', service.customer_id).forShare().first('preferred_day', 'mowing_days');
   const { normalizePreferences } = require('./preferences');
   const rule = ruleFor(row, normalizePreferences(row, service.service_type).preferred_day_indexes);
-  if (blocksDay(dateStr, rule)) throw refuse(service.id, `would land on ${dateStr}, on or next to the customer's mowing day`);
+  if (blocksDay(dateStr, rule)) throw refuse(service.id, `would land on ${dateStr}, on or the day before the customer's mowing day`);
 }
 
 /**

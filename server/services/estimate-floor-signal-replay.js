@@ -286,6 +286,89 @@ function savedLegacyTwoStoryRoofSignal(rawEstData) {
   return { legacyTwoStoryRoof: flag };
 }
 
+const RODENT_AUDIT_1202_SERVICE_KEYS = new Set(['rodent_exclusion', 'exclusion', 'rodent_inspection', 'rodent_bait_setup']);
+function storedRequestsRodentAudit1202(rawEstData) {
+  const data = normalizeStored(rawEstData);
+  if (!data || typeof data !== 'object') return false;
+  if (storedRequestsExclusion(data)) return true;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => ['RODENT_INSPECTION', 'RODENT_EXCLUSION', 'EXCLUSION', 'RODENT_BAIT', 'COMMERCIAL_RODENT_BAIT', 'RODENT_BAIT_SETUP'].includes(String(key || '').toUpperCase()))) return true;
+  const hasInputs = [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcRodentInspection === true
+      || carrier.svcRodentBait === true
+      || (carrier.services && typeof carrier.services === 'object' && (!!carrier.services.rodentInspection || !!carrier.services.rodentBait))
+    ));
+  if (hasInputs) return true;
+  return rodentAudit1202RuleRows(container).length > 0;
+}
+
+function rodentAudit1202RuleRows(container) {
+  if (!container || typeof container !== 'object') return [];
+  const rows = [];
+  const add = (row) => {
+    if (row && typeof row === 'object' && RODENT_AUDIT_1202_SERVICE_KEYS.has(row.service)) {
+      rows.push({
+        service: row.service,
+        flag: typeof row.legacyRodentAudit1202 === 'boolean' ? row.legacyRodentAudit1202 : undefined,
+      });
+    }
+  };
+  for (const l of [].concat(container.lineItems || [])) add(l);
+  add(container.results?.exclusion);
+  const nested = container.results?.oneTime;
+  for (const list of [container.oneTime?.items, container.oneTime?.specItems, Array.isArray(nested) ? nested : nested?.items, nested?.specItems]) {
+    for (const row of [].concat(list || [])) add(row);
+  }
+  return rows;
+}
+
+function frozenRodentAudit1202CurrentServices(estData) {
+  const snapshot = estData?.sendSnapshot && typeof estData.sendSnapshot === 'object' ? estData.sendSnapshot : null;
+  const list = snapshot?.rodentAudit1202CurrentServices ?? snapshot?.pricingBundle?.rodentAudit1202CurrentServices;
+  return Array.isArray(list) ? list.filter((k) => RODENT_AUDIT_1202_SERVICE_KEYS.has(k)) : [];
+}
+
+function savedRodentAudit1202CurrentServices(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container } = readRuleStamp(estData, 'legacyRodentAudit1202');
+  const listed = [container?.pricingMetadata, container?.routingMetadata, estData?.pricingMetadata]
+    .flatMap((holder) => (Array.isArray(holder?.rodentAudit1202CurrentServices) ? holder.rodentAudit1202CurrentServices : []))
+    .filter((k) => RODENT_AUDIT_1202_SERVICE_KEYS.has(k));
+  return [...new Set([
+    ...listed,
+    ...rodentAudit1202RuleRows(container).filter((r) => r.flag === false).map((r) => r.service),
+    ...frozenRodentAudit1202CurrentServices(estData),
+  ])];
+}
+
+function savedLegacyRodentAudit1202Signal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag, from } = readRuleStamp(estData, 'legacyRodentAudit1202');
+  if (from === 'lines' && rodentAudit1202RuleRows(container).some((r) => r.flag !== false)) {
+    return { legacyRodentAudit1202: true };
+  }
+  if (flag === undefined && storedRequestsRodentAudit1202(estData)) return { legacyRodentAudit1202: true };
+  return { legacyRodentAudit1202: flag };
+}
+
+function freezeRodentAudit1202Snapshot(estimateData, { forceBoolean = false } = {}) {
+  const flag = savedLegacyRodentAudit1202Signal(estimateData).legacyRodentAudit1202;
+  const current = savedRodentAudit1202CurrentServices(estimateData);
+  const patch = {};
+  if (forceBoolean || typeof flag === 'boolean') patch.legacyRodentAudit1202 = flag === true;
+  if (current.length) patch.rodentAudit1202CurrentServices = current;
+  return patch;
+}
+
+function attachRodentAudit1202Snapshot(bundleCarrier, estimateData) {
+  const patch = freezeRodentAudit1202Snapshot(estimateData);
+  if (!Object.keys(patch).length) return;
+  bundleCarrier.sendSnapshot = Object.assign(bundleCarrier.sendSnapshot || {}, patch);
+}
+
 // WDO inspection by home size and construction (owner 2026-11-26, $150 to $275, new quotes only). Its own stamp, read by the same
 // reader: true = priced before the rule (the $250 flat price), false = priced under it. An estimate with priced lines and no stamp
 // predates the rule; one with no priced lines pins nothing. An estimate that kept only its inputs but still asks for a WDO
@@ -357,6 +440,98 @@ function savedLegacySpecialty1126Signal(rawEstData) {
   }
   if (flag === undefined && storedRequestsSpecialty1126(estData)) return { legacySpecialty1126: true };
   return { legacySpecialty1126: flag };
+}
+
+function storedRequestsPestService(estData, token, inputKey) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => String(key || '').toUpperCase() === token)) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && carrier.services && typeof carrier.services === 'object'
+      && !!carrier.services[inputKey]);
+}
+
+function storedRequestsOneTimePest(estData) {
+  return storedRequestsPestService(estData, 'OT_PEST', 'oneTimePest');
+}
+
+function storedRequestsPestPlan(estData) {
+  return storedRequestsPestService(estData, 'PEST', 'pest');
+}
+
+function oneTimePestRowsOf(src) {
+  const nested = src.results?.oneTime;
+  return [
+    ...(src.oneTime?.items || []),
+    ...(src.oneTime?.specItems || []),
+    ...(Array.isArray(nested) ? nested : [...(nested?.items || []), ...(nested?.specItems || [])]),
+  ].filter((row) => row && row.service === 'one_time_pest');
+}
+
+function pestLineStamps(estData, key, services) {
+  const bundle = estData?.sendSnapshot?.pricingBundle;
+  const src = require('./estimate-result-container').storedEstimateContainer(estData)
+    || (bundle && typeof bundle === 'object' ? bundle : estData);
+  if (!src || typeof src !== 'object') return [];
+  const includePlan = services.includes('pest_control');
+  const includeOneTime = services.includes('one_time_pest');
+  const rows = [
+    ...[].concat(src.lineItems || []).filter((line) => line && services.includes(line.service)),
+    ...(includePlan && src.results?.pest ? [src.results.pest] : []),
+    ...(includeOneTime ? oneTimePestRowsOf(src) : []),
+    ...(services.includes(src.service) ? [src] : []),
+  ];
+  return rows.map((row) => row?.[key]).filter((flag) => typeof flag === 'boolean');
+}
+
+function pestServiceLargeHomeBracketsSignal(rawEstData, serviceKey, snapshotKey, hasRequest) {
+  const estData = normalizeStored(rawEstData);
+  const lineFlags = pestLineStamps(estData, 'pestLargeHomeBrackets', [serviceKey]);
+  if (lineFlags.length > 0) return lineFlags.some((flag) => flag === true);
+  if (typeof estData?.sendSnapshot?.[snapshotKey] === 'boolean') return estData.sendSnapshot[snapshotKey];
+  if (hasRequest(estData) || storedPestServices(estData).has(serviceKey)) {
+    return typeof estData?.sendSnapshot?.pestLargeHomeBrackets === 'boolean'
+      ? estData.sendSnapshot.pestLargeHomeBrackets
+      : false;
+  }
+  return null;
+}
+
+function pestPlanLargeHomeBracketsSignal(rawEstData) {
+  return pestServiceLargeHomeBracketsSignal(rawEstData, 'pest_control', 'pestPlanLargeHomeBrackets', storedRequestsPestPlan);
+}
+
+function oneTimePestLargeHomeBracketsSignal(rawEstData) {
+  return pestServiceLargeHomeBracketsSignal(rawEstData, 'one_time_pest', 'oneTimePestLargeHomeBrackets', storedRequestsOneTimePest);
+}
+
+// Tri-state replay pin for GATE_PEST_LARGE_HOME_BRACKETS (owner 2026-12-02):
+// returns boolean when pest/one-time-pest rows exist or snapshotted; null when unrelated so non-pest snapshots are untouched.
+function pestLargeHomeBracketsSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const lineFlags = pestLineStamps(estData, 'pestLargeHomeBrackets', ['pest_control', 'one_time_pest']);
+  if (lineFlags.length > 0) return lineFlags.some((flag) => flag === true);
+  if (typeof estData?.sendSnapshot?.pestLargeHomeBrackets === 'boolean') {
+    return estData.sendSnapshot.pestLargeHomeBrackets;
+  }
+  if (storedRequestsPest(estData) || storedPestServices(estData).size > 0) return false;
+  return null;
+}
+
+// Tri-state replay pin for GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP (owner 2026-12-02):
+// returns boolean when one_time_pest rows exist or snapshotted; null otherwise.
+function oneTimePestMemberPerkUnclampSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const lineFlags = pestLineStamps(estData, 'oneTimePestMemberPerkUnclamped', ['one_time_pest']);
+  if (lineFlags.length > 0) return lineFlags.some((flag) => flag === true);
+  if (typeof estData?.sendSnapshot?.oneTimePestMemberPerkUnclamped === 'boolean') {
+    return estData.sendSnapshot.oneTimePestMemberPerkUnclamped;
+  }
+  if (storedRequestsOneTimePest(estData) || storedPestServices(estData).has('one_time_pest')) return false;
+  return null;
 }
 
 // One-time pest for NEW quotes (owner 2026-11-26, "only new estimtes": 1.8x, a 10% minimum over the first visit of a plan, no
@@ -516,6 +691,87 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
   return { legacyMosquitoWaterFlat: flag };
 }
 
+// Bed bug subcontract 1.25x vendor floor rule (new quotes only, 2026-12-02): saved quotes
+// priced before the floor replay their exact original price through pricingMetadata.legacyBedBugSubcontractFloor.
+function storedRequestsBedBug(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const container = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const request = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (request && Array.isArray(request.selectedServices)
+    && request.selectedServices.some((key) => ['BEDBUG', 'BED_BUG'].includes(String(key || '').toUpperCase()))) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, container && container.inputs, request && request.inputs]
+    .some((carrier) => carrier && typeof carrier === 'object' && (
+      carrier.svcBedbug === true
+      || carrier.svcBedBug === true
+      || (carrier.services && typeof carrier.services === 'object' && !!(carrier.services.bedBug || carrier.services.bed_bug))));
+}
+
+const isBedBugRow = (line) => !!line && typeof line === 'object' && (
+  line.service === 'bed_bug'
+  || /bed[\s_-]?bug/i.test(String(line.label || line.displayName || line.name || ''))
+);
+
+function snapshotHasBedBug(estData) {
+  const items = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items;
+  return Array.isArray(items) && items.some(isBedBugRow);
+}
+
+function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag, from } = readRuleStamp(estData, 'legacyBedBugSubcontractFloor');
+  const nestedOneTime = container.results?.oneTime;
+  const bbLines = [].concat(
+    container.lineItems || [],
+    container.specItems || [],
+    container.oneTime?.items || [],
+    container.oneTime?.specItems || [],
+    Array.isArray(nestedOneTime) ? nestedOneTime : [].concat(nestedOneTime?.items || [], nestedOneTime?.specItems || []),
+  ).filter(isBedBugRow);
+  if (bbLines.some((line) => line.legacyBedBugSubcontractFloor === false)) {
+    return { legacyBedBugSubcontractFloor: false };
+  }
+  if (from === 'priced') {
+    const hasBedBugEvidence = bbLines.length > 0 || storedRequestsBedBug(estData) || snapshotHasBedBug(estData);
+    return { legacyBedBugSubcontractFloor: hasBedBugEvidence ? true : undefined };
+  }
+  return { legacyBedBugSubcontractFloor: flag };
+}
+
+// Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber (GATE_MEMBER_FREE_TIER1_WASP, 2026-12-02).
+const isStingingRow = (l) => !!l && typeof l === 'object' && (
+  l.service === 'stinging_insect' || l.service === 'stinging_insect_v2'
+  || /stinging[\s_-]?insect|paper\s+wasp|mud\s+dauber|yellow[\s_-]?jacket|hornet|honey\s?bee/i.test(String(l.label || l.displayName || l.name || ''))
+);
+function storedRequestsStinging(estData) {
+  const data = normalizeStored(estData);
+  if (!data || typeof data !== 'object') return false;
+  const c = require('./estimate-result-container').storedEstimateContainer(data) || null;
+  const req = data.engineRequest && typeof data.engineRequest === 'object' ? data.engineRequest : null;
+  if (Array.isArray(req?.selectedServices) && req.selectedServices.some((k) => ['STING', 'STINGING', 'WASP'].includes(String(k || '').toUpperCase()))) return true;
+  return [data.engineInputs, data.inputs, data.engineInput, c?.inputs, req?.inputs]
+    .some((x) => x && typeof x === 'object' && (x.svcSting === true || x.svcWasp === true || !!x.services?.stinging));
+}
+function stingingRowsInContainer(c) {
+  const n = c?.results?.oneTime;
+  return [].concat(c?.lineItems || [], c?.specItems || [], c?.oneTime?.items || [], c?.oneTime?.specItems || [],
+    Array.isArray(n) ? n : [].concat(n?.items || [], n?.specItems || [])).filter(isStingingRow);
+}
+function savedMemberFreeTier1WaspSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { container, flag, from } = readRuleStamp(estData, 'memberFreeTier1Wasp');
+  if (from === 'metadata' || from === 'lines' || from === 'snapshot') return { memberFreeTier1Wasp: flag === true };
+  const stingLines = stingingRowsInContainer(container);
+  const lineStamp = stingLines.map((l) => l.memberFreeTier1Wasp).find((v) => typeof v === 'boolean');
+  if (typeof lineStamp === 'boolean') return { memberFreeTier1Wasp: lineStamp };
+  if (stingLines.some((l) => l.memberFreeTier1WaspApplied === true)) return { memberFreeTier1Wasp: true };
+  const legacyRead = readRuleStamp(estData, 'legacyMemberFreeTier1Wasp');
+  if (legacyRead.from !== 'priced') return { legacyMemberFreeTier1Wasp: legacyRead.flag === true };
+  const snapItems = estData?.sendSnapshot?.pricingBundle?.oneTimeBreakdown?.items;
+  const hasEvidence = stingLines.length > 0 || storedRequestsStinging(estData) || (Array.isArray(snapItems) && snapItems.some(isStingingRow));
+  return hasEvidence ? { legacyMemberFreeTier1Wasp: true } : {};
+}
+
 // Which pest services a stored estimate priced (or asked for), from EVERY shape the estimate page's choice and breakdown readers read
 // (routes/estimate-public.js: oneTimePestChoiceAmountFromResultStats / FromRecurringServices / FromBreakdown, normalizeOneTimeBreakdown,
 // recurringServicesWithSupplements). One list of shapes, kept here so the stamp reader and the page cannot drift (a table test names each).
@@ -622,6 +878,7 @@ function savedOneTimePestRuleLegacy(rawEstData) {
 const FROZEN_RULE_STAMPS = [
   ['legacyPricingRules', (data) => readRuleStamp(data, 'legacyPricingRules').flag],
   ['legacyTwoStoryRoof', (data) => savedLegacyTwoStoryRoofSignal(data).legacyTwoStoryRoof],
+  ['legacyRodentAudit1202', (data) => savedLegacyRodentAudit1202Signal(data).legacyRodentAudit1202],
   ['legacyWdoFlat', (data) => savedLegacyWdoFlatSignal(data).legacyWdoFlat],
   ['legacyOneTimePestBuffer', (data) => savedLegacyOneTimePestBufferSignal(data).legacyOneTimePestBuffer],
   ['legacyPestAboveTable', (data) => savedLegacyPestAboveTableSignal(data).legacyPestAboveTable],
@@ -631,7 +888,18 @@ const FROZEN_RULE_STAMPS = [
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
   ['legacyMosquitoWaterFlat', (data) => savedLegacyMosquitoWaterFlatSignal(data).legacyMosquitoWaterFlat],
+  ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
+  ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
+  ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
+  ['palmPricingV2', (data) => {
+    const s = savedPalmReplaySignals(data);
+    return typeof s.palmPricingV2Replay === 'boolean' ? s.palmPricingV2Replay : undefined;
+  }],
+  ['pestLargeHomeBrackets', (data) => pestLargeHomeBracketsSignal(data)],
+  ['pestPlanLargeHomeBrackets', (data) => pestPlanLargeHomeBracketsSignal(data)],
+  ['oneTimePestLargeHomeBrackets', (data) => oneTimePestLargeHomeBracketsSignal(data)],
+  ['oneTimePestMemberPerkUnclamped', (data) => oneTimePestMemberPerkUnclampSignal(data)],
 ];
 
 // Before a send snapshot's pricing bundle is dropped (a tier change, a relabel), freeze the rule stamps its prices were read
@@ -646,20 +914,22 @@ function freezeSnapshotRuleStamps(estData) {
     const flag = read(estData);
     if (typeof flag === 'boolean') frozen[key] = flag;
   }
-  // The per-service one-time pest rule rides the bundle; keep it on the snapshot itself when the bundle goes.
-  // The services of the specialty rule that a revision priced under it: the list rides the snapshot itself once the bundle goes.
-  if (estData.sendSnapshot.pricingBundle && !Array.isArray(estData.sendSnapshot.specialty1126CurrentServices)) {
-    const currentSpecialty = savedSpecialty1126CurrentServices(estData);
-    if (currentSpecialty.length) frozen.specialty1126CurrentServices = currentSpecialty;
+  // The per-service rules ride the bundle; keep each current-services list on the snapshot when the bundle goes.
+  if (estData.sendSnapshot.pricingBundle) {
+    for (const [key, reader] of [
+      ['specialty1126CurrentServices', savedSpecialty1126CurrentServices],
+      ['oneTimePestCurrentServices', savedOneTimePestCurrentServices],
+      ['rodentAudit1202CurrentServices', savedRodentAudit1202CurrentServices],
+    ]) {
+      if (Array.isArray(estData.sendSnapshot[key])) continue;
+      const list = reader(estData);
+      if (list.length) frozen[key] = list;
+    }
   }
   const bundledChoice = estData.sendSnapshot.pricingBundle?.oneTimePestChoice;
   if (bundledChoice && !estData.sendSnapshot.oneTimePestChoice) frozen.oneTimePestChoice = bundledChoice;
   // The bedroom-band verdict rides the bundle the same way.
   if (estData.sendSnapshot.pricingBundle?.bandPricedPest === true && estData.sendSnapshot.bandPricedPest !== true) frozen.bandPricedPest = true;
-  if (estData.sendSnapshot.pricingBundle && !Array.isArray(estData.sendSnapshot.oneTimePestCurrentServices)) {
-    const current = savedOneTimePestCurrentServices(estData);
-    if (current.length) frozen.oneTimePestCurrentServices = current;
-  }
   if (Object.keys(frozen).length) estData.sendSnapshot = { ...estData.sendSnapshot, ...frozen };
 }
 
@@ -732,30 +1002,127 @@ function findSavedPalmArtifacts(estData) {
   const saved = estData || {};
   const result = saved.result || saved;
   const palmRows = [result.lineItems, saved.engineResult?.lineItems].filter(Array.isArray).flat();
-  const palm = result.results?.injection || palmRows.find((line) => line?.service === 'palm_injection');
+  const palm = result.results?.injection
+    || palmRows.find((line) => line?.service === 'palm_injection')
+    || [].concat(result.quoteRequiredItems || []).find((item) => item?.service === 'palm_injection');
   const events = Array.isArray(saved.serviceOptOut?.events) ? saved.serviceOptOut.events : [];
   const palmRemoval = events.filter((event) => event?.serviceKey === 'palm_injection' && event.included === false).pop();
   return { saved, palm, palmRemoval };
 }
+
+function readSavedPalmPricingV2(saved, palm, removedSignals) {
+  const candidates = [
+    palm?.palmPricingV2,
+    removedSignals.palmPricingV2Replay,
+    saved.pricingMetadata?.palmPricingV2,
+    saved.result?.pricingMetadata?.palmPricingV2,
+    saved.engineResult?.pricingMetadata?.palmPricingV2,
+    saved.sendSnapshot?.palmPricingV2,
+  ];
+  const explicit = candidates.find((v) => typeof v === 'boolean');
+  return explicit ?? false;
+}
+
+function isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2) {
+  if (savedV2) return false;
+  const label = String(palm?.treatmentLabel || '');
+  return palm?.treatmentType === 'nutrition'
+    || (/nutrition/i.test(label) && !/insecticide/i.test(label))
+    || savedPalmInputOptions(saved)?.treatmentType === 'nutrition'
+    || removedSignals.palmLegacyNutritionReplay === true;
+}
+
+function findSavedPalmLabTestLine(saved) {
+  const result = (saved && saved.result) || saved || {};
+  const lists = [
+    result.lineItems,
+    saved && saved.engineResult ? saved.engineResult.lineItems : null,
+    result.oneTime ? result.oneTime.items : null,
+  ];
+  return lists.filter(Array.isArray).flat().find((item) => item && item.service === 'palm_lethal_bronzing_lab_test') || {};
+}
+
+function readExplicitNonNegativeFee(...candidates) {
+  for (const value of candidates) {
+    if (value === undefined || value === null || value === '') continue;
+    const n = Number(value);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return null;
+}
+
+function findSavedPalmLabTestArtifact(saved, palm) {
+  const p = palm || {};
+  const l = findSavedPalmLabTestLine(saved);
+  const rawMode = p.labTestMode || l.labTestMode;
+  const mode = rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined;
+  const fee = readExplicitNonNegativeFee(p.labTestFee, l.price, l.priceAfterDiscount);
+  if (fee === null || (!mode && fee === 0)) return null;
+  const rawCount = Number(p.palmCount || p.palms || l.palmCount);
+  return {
+    fee,
+    mode,
+    palmCount: Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined,
+  };
+}
+
+function readSavedPalmLabTestReplay(saved, palm, removedSignals) {
+  const labArtifact = findSavedPalmLabTestArtifact(saved, palm);
+  const fee = labArtifact ? labArtifact.fee : readExplicitNonNegativeFee(removedSignals.palmLabTestFeeReplay);
+  if (fee === null) {
+    return { palmLabTestFeeReplay: undefined, palmLabTestModeReplay: undefined, palmLabTestPalmCountReplay: undefined };
+  }
+  const rawMode = labArtifact ? labArtifact.mode : removedSignals.palmLabTestModeReplay;
+  const mode = rawMode === 'pool' || rawMode === 'individual' ? rawMode : undefined;
+  if (!mode && fee === 0) {
+    return { palmLabTestFeeReplay: undefined, palmLabTestModeReplay: undefined, palmLabTestPalmCountReplay: undefined };
+  }
+  const rawCount = labArtifact ? labArtifact.palmCount : Number(removedSignals.palmLabTestPalmCountReplay);
+  const palmCount = Number.isInteger(rawCount) && rawCount > 0 ? rawCount : undefined;
+  return {
+    palmLabTestFeeReplay: fee,
+    palmLabTestModeReplay: mode,
+    palmLabTestPalmCountReplay: palmCount,
+  };
+}
+
+const EMPTY_PALM_REPLAY_SIGNALS = Object.freeze({
+  palmAnnualRounding: undefined,
+  palmMinPerVisitReplay: undefined,
+  palmAppsPerYearReplay: undefined,
+  palmLegacyComboReplay: undefined,
+  palmLegacyComboPricePerPalmReplay: undefined,
+  palmPricingV2Replay: undefined,
+  palmLegacyNutritionReplay: undefined,
+  palmLabTestFeeReplay: undefined,
+  palmLabTestModeReplay: undefined,
+  palmLabTestPalmCountReplay: undefined,
+});
 
 function savedPalmReplaySignals(estData) {
   // Precision, per-visit minimum, quote-time frequency, and retired combo rate are replay state:
   // prefer the mapped snapshot, falling back to the server-recorded opt-out removal event. Always
   // overwrite any input-claimed values, even when there is no saved palm evidence.
   const { saved, palm, palmRemoval } = findSavedPalmArtifacts(estData);
+  if (!palm && !palmRemoval) return { ...EMPTY_PALM_REPLAY_SIGNALS };
   const removedSignals = palmRemoval?.provenance?.floorSignals || {};
-  const hasPalm = Boolean(palm || palmRemoval);
   const palmMode = palm ? palm.annualRounding : removedSignals.palmAnnualRounding;
   const savedMinimum = Number(palm ? palm.minPerVisit : removedSignals.palmMinPerVisitReplay);
-  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : (palmRemoval ? inferRemovedPalmAppsPerYear(saved, palmRemoval) : undefined);
-  const legacyCombo = hasPalm && isSavedLegacyComboPalm(saved, palm, removedSignals);
+  const savedApps = palm ? inferSavedPalmAppsPerYear(palm) : inferRemovedPalmAppsPerYear(saved, palmRemoval);
+  const legacyCombo = isSavedLegacyComboPalm(saved, palm, removedSignals);
   const savedComboRate = Number(palm ? palm.pricePerPalm : removedSignals.palmLegacyComboPricePerPalmReplay);
+  const savedV2 = readSavedPalmPricingV2(saved, palm, removedSignals);
+  const legacyNutrition = isSavedLegacyNutritionPalm(saved, palm, removedSignals, savedV2);
+  const labReplay = readSavedPalmLabTestReplay(saved, palm, removedSignals);
   return {
-    palmAnnualRounding: hasPalm ? (palmMode === 'cents' ? 'cents' : 'whole') : undefined,
+    palmAnnualRounding: palmMode === 'cents' ? 'cents' : 'whole',
     palmMinPerVisitReplay: savedMinimum > 0 ? savedMinimum : undefined,
     palmAppsPerYearReplay: savedApps > 0 ? savedApps : undefined,
     palmLegacyComboReplay: legacyCombo ? true : undefined,
     palmLegacyComboPricePerPalmReplay: legacyCombo && savedComboRate > 0 ? savedComboRate : undefined,
+    palmPricingV2Replay: savedV2,
+    palmLegacyNutritionReplay: legacyNutrition ? true : undefined,
+    ...labReplay,
   };
 }
 
@@ -770,6 +1137,9 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLawnMinimumAfterDiscountSignal(estData));
   Object.assign(signals, savedLegacyPricingRulesSignal(estData));
   Object.assign(signals, savedLegacyTwoStoryRoofSignal(estData));
+  Object.assign(signals, savedLegacyRodentAudit1202Signal(estData));
+  const currentRodentAudit = savedRodentAudit1202CurrentServices(estData);
+  if (currentRodentAudit.length) signals.rodentAudit1202CurrentServices = currentRodentAudit;
   Object.assign(signals, savedLegacyWdoFlatSignal(estData));
   Object.assign(signals, savedLegacyOneTimePestBufferSignal(estData));
   Object.assign(signals, savedLegacyPestAboveTableSignal(estData));
@@ -779,6 +1149,8 @@ function savedFloorReplaySignals(estData) {
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData));
+  Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
+  Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
   // Only when a saved line carries the evidence; a posted copy in the stored inputs is stripped by the identity fields.
@@ -792,6 +1164,14 @@ function savedFloorReplaySignals(estData) {
   const pest = estimatePestFloorSignal(estData);
   if (typeof pest.armed === 'boolean') signals.pestProgramFloorArmed = pest.armed;
   if (pest.perVisit != null) signals.pestProgramFloorPerVisit = pest.perVisit;
+  const pestLargeBrackets = pestLargeHomeBracketsSignal(estData);
+  signals.pestLargeHomeBracketsReplay = typeof pestLargeBrackets === 'boolean' ? pestLargeBrackets : undefined;
+  const pestPlanLargeBrackets = pestPlanLargeHomeBracketsSignal(estData);
+  signals.pestPlanLargeHomeBracketsReplay = typeof pestPlanLargeBrackets === 'boolean' ? pestPlanLargeBrackets : undefined;
+  const oneTimeLargeBrackets = oneTimePestLargeHomeBracketsSignal(estData);
+  signals.oneTimePestLargeHomeBracketsReplay = typeof oneTimeLargeBrackets === 'boolean' ? oneTimeLargeBrackets : undefined;
+  const memberPerkUnclamp = oneTimePestMemberPerkUnclampSignal(estData);
+  signals.oneTimePestMemberPerkUnclampedReplay = typeof memberPerkUnclamp === 'boolean' ? memberPerkUnclamp : undefined;
   Object.assign(signals, savedYear1PrepayNoPercentSignal(estData));
   return signals;
 }
@@ -815,6 +1195,10 @@ module.exports = {
   savedLawnMinimumAfterDiscountSignal,
   savedLegacyPricingRulesSignal,
   savedLegacyTwoStoryRoofSignal,
+  savedLegacyRodentAudit1202Signal,
+  savedRodentAudit1202CurrentServices,
+  freezeRodentAudit1202Snapshot,
+  attachRodentAudit1202Snapshot,
   savedLegacyWdoFlatSignal,
   savedLegacyOneTimePestBufferSignal,
   savedLegacyPestAboveTableSignal,
@@ -824,11 +1208,20 @@ module.exports = {
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
   savedLegacyMosquitoWaterFlatSignal,
+  savedLegacyBedBugSubcontractFloorSignal,
+  savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,
   savedOneTimePestCurrentServices,
   savedYear1PrepayNoPercentSignal,
+  pestLargeHomeBracketsSignal,
+  pestPlanLargeHomeBracketsSignal,
+  oneTimePestLargeHomeBracketsSignal,
+  oneTimePestMemberPerkUnclampSignal,
+  storedRequestsPest,
+  storedRequestsOneTimePest,
   storedPestServices,
   freezeSnapshotRuleStamps,
+  savedPalmReplaySignals,
   savedFloorReplaySignals,
 };

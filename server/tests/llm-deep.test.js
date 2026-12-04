@@ -405,6 +405,24 @@ describe('createDeepMessage', () => {
     await expect(createDeepMessage({ messages: { create } }, { max_tokens: 100, messages: [] }))
       .rejects.toThrow('api 529');
   });
+
+  test('options.noFallback runs a terminal Anthropic DEEP leg without retrying OpenAI on error or refusal', async () => {
+    const errCreate = jest.fn().mockRejectedValueOnce(new Error('api 529'));
+    await expect(
+      createDeepMessage({ messages: { create: errCreate } }, { max_tokens: 4096, messages: [] }, { noFallback: true, timeoutMs: 12000 }),
+    ).rejects.toThrow('api 529');
+    expect(mockCallOpenAI).not.toHaveBeenCalled();
+    expect(errCreate.mock.calls[0][1]).toEqual({ timeout: 12000, maxRetries: 0 });
+
+    const refusalCreate = jest.fn().mockResolvedValueOnce({
+      stop_reason: 'refusal',
+      content: [{ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: 'cannot comply' }],
+    });
+    const resp = await createDeepMessage({ messages: { create: refusalCreate } }, { max_tokens: 4096, messages: [] }, { noFallback: true });
+    expect(resp.stop_reason).toBe('refusal');
+    expect(resp.content).toEqual([{ type: 'text', text: 'cannot comply' }]);
+    expect(mockCallOpenAI).not.toHaveBeenCalled();
+  });
 });
 
 describe('stripThinkingBlocks', () => {

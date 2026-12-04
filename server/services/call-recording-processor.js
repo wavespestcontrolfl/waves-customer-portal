@@ -16,7 +16,6 @@ const logger = require('./logger');
 const { heardAboutFromCallReferral } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
-const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const twilio = require('twilio');
 
 // Delegates to the shared robust title-caser (Mc/Mac/O'/particles/hyphens) so
@@ -32,7 +31,7 @@ const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
-const { callStartedAt } = require('../utils/call-timeline');
+const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
 const { isInDesotoExclusion, isServedSouthHillsboroughTown } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
@@ -112,7 +111,7 @@ const { normalizeExtractionV2 } = require('../utils/normalize-extraction-v2');
 const { scrubPansDetailed, scrubSegments } = require('../utils/pan-scrub');
 const { buildExtractionPrompt, buildExtractionPromptParts, buildPriorCallBlock, extractionPromptVersion, PROMPT_HASH } = require('./prompts/call-extraction-v1');
 const { appointmentConfirmedRules } = require('./prompts/appointment-confirmed-rules');
-const { dispatchWithFallback, anthropicText } = require('./llm/call');
+const { dispatchWithFallback } = require('./llm/call');
 const { writeLegacyShadowRouteDecision } = require('./call-route-decisions');
 const { stageCustomerFieldCandidates } = require('./call-field-candidates');
 const modelOutputSchema = require('../schemas/call-extraction.model-output.schema.json');
@@ -259,7 +258,7 @@ const { stampInvalidReason } = require('./call-invalid-reason');
 const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
-const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, resolveCallBookingCatalogService, resolveCallBookingPrice, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
+const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
 const { validateAddress, SERVICE_STATE } = require('./address-validation');
@@ -1726,11 +1725,32 @@ async function reopenParentOnCallbackCorrected(call, { callSid = null, procGener
 // customer just did, so it keeps the send-window hold (Fable review on
 // #5466). No call start = cannot prove freshness = fenced.
 const INBOUND_REPLY_MAX_CALL_AGE_MS = 24 * 60 * 60 * 1000;
+const CARD_ADD_CALL_END_WINDOW_MS = 10 * 60 * 1000;
 function isFreshInboundCall(call = {}, now = Date.now()) {
   if (isOutboundCall(call)) return false;
   const at = callStartedAt(call) || (call.created_at ? new Date(call.created_at) : null);
   const ms = at ? now - new Date(at).getTime() : Number.NaN;
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
+}
+
+// Quiet-hours bypass for after-hours card-add links (owner ruling 2026-12-04 "build 10 min"):
+// only inbound calls whose call end is within 10 minutes bypass 8 AM–8 PM ET quiet hours.
+function isWithinCardAddCallWindow(call = {}, now = Date.now(), maxAgeMs = CARD_ADD_CALL_END_WINDOW_MS) {
+  if (!String(call.direction || '').toLowerCase().startsWith('inbound')) return false;
+  const rawEnd = callMetadataObject(call)?.ended_at;
+  const hasValidEndStamp = typeof rawEnd === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(rawEnd) && Number.isFinite(Date.parse(rawEnd));
+  if (!hasValidEndStamp && callDurationSeconds(call) <= 0) return false;
+  const endedAt = callEndedAt(call);
+  if (!endedAt) return false;
+  const ageMs = now - endedAt.getTime();
+  return Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= maxAgeMs;
+}
+
+function cardAddCustomerInitiated(call = {}, now = Date.now()) {
+  if (require('../config/feature-gates').unifiedCardAddTriggerLive()) {
+    return isWithinCardAddCallWindow(call, now);
+  }
+  return isFreshInboundCall(call, now);
 }
 
 // Single source of truth for whether implied SMS/email consent may apply to
@@ -7223,7 +7243,9 @@ async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadS
         name: callerName || (phone ? maskPhone(phone) : null),
         source: leadSourceRow?.name || null,
         zip: extracted.zip || null,
-        service: extracted.matched_service || extracted.requested_service || null,
+        service: concreteServiceText(extracted.matched_service)
+          || concreteServiceText(extracted.requested_service)
+          || null,
         phone,
         message: !!extracted.call_summary,
         leadId,
@@ -11165,26 +11187,9 @@ async function resolveLeadSynopsis(transcription, { currentCustomer = false, fac
   return generateLeadSynopsis(transcription, facts);
 }
 
-// ── Lead Synopsis via Claude (Sales Strategist prompt) ──
+// ── Lead Synopsis (Sales Strategist prompt; OpenAI primary + Claude ROUTINE fallback) ──
 async function generateLeadSynopsis(transcription, facts = {}) {
-  if (!Anthropic || !process.env.ANTHROPIC_API_KEY) return null;
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
-  try {
-    // BOUNDED, like every other provider call this pass makes. On the SDK's
-    // defaults this one could hang on an open socket indefinitely, and a pass
-    // that hangs keeps its heartbeat beating — which is what made a wedged
-    // claim unreclaimable and drove several attempts at a reclaim ceiling
-    // that could steal live work. With every call bounded, a stuck pass
-    // FAILS, releases and stops beating, and the heartbeat rule alone is
-    // enough.
-    const response = await ledgerCall('anthropic', MODELS.ROUTINE, () => client.messages.create({
-      model: MODELS.ROUTINE,
-      ...anthropicEffortConfig(MODELS.ROUTINE, MODELS.ROUTINE_EFFORT),
-      max_tokens: anthropicMaxTokens(MODELS.ROUTINE, 1200),
-      messages: [{
-        role: 'user',
-        content: `Role:
+  const prompt = `Role:
 You are a Sales Strategist and Customer Experience Analyst for Waves Pest Control, a family-owned company serving Southwest Florida (Manatee, Sarasota, and Charlotte counties). You think like a local business owner — direct, practical, no corporate fluff.
 
 Analyze the following lead interaction (call transcription or SMS thread):
@@ -11220,22 +11225,21 @@ C. Office Follow-Up Action
 One specific, concrete step Virginia or the office should take within the next 2 hours to keep this lead warm. Not generic ("follow up") — specific.
 
 Formatting:
-Use markdown headers (##) for sections. Use bullet points. Keep the entire output under 400 words. Write like you're handing a cheat sheet to a technician sitting in the truck.`,
-      }],
-      // maxRetries: 0 — the SDK defaults to 2 and applies the timeout PER
-      // ATTEMPT, so a bounded call could still hold the claim for three
-      // intervals and trip the stall watchdog on a healthy pass (codex P2).
-      // The pipeline has its own retry lanes; a claim-holding pass does not
-      // need a second one inside it.
-    }, { timeout: PROVIDER_FETCH_TIMEOUTS_MS.extraction, maxRetries: 0 }), { laneId: 'lead_synopsis' });
+Use markdown headers (##) for sections. Use bullet points. Keep the entire output under 400 words. Write like you're handing a cheat sheet to a technician sitting in the truck.`;
 
-    // A refusal's text is the model's explanation, never a synopsis.
-    if (response?.stop_reason === 'refusal') {
-      logger.warn('[call-proc] Synopsis generation refused by the model');
+  try {
+    // Bounded via shared wall-clock budget split across both legs so a stuck
+    // pass cannot wedge its claim. Both legs run with maxRetries: 0.
+    const res = await dispatchWithFallback(
+      MODELS.TEXT_POLICIES.leadSynopsis,
+      { laneId: 'lead_synopsis', text: prompt, jsonMode: false, maxTokens: 1200, timeoutMs: PROVIDER_FETCH_TIMEOUTS_MS.extraction, cacheTtl: 'none' },
+      { reserveFallbackBudget: true },
+    );
+    if (!res.ok) {
+      logger.warn(`[call-proc] Synopsis generation unavailable (${res.reason})`);
       return null;
     }
-    // First TEXT block — a thinking block leads the content on Opus 5.5.
-    return anthropicText(response).trim() || null;
+    return String(res.text || '').trim() || null;
   } catch (err) {
     logger.error(`[call-proc] Synopsis generation failed: ${err.message}`);
     return null;
@@ -21728,17 +21732,13 @@ const CallRecordingProcessor = {
                   // A pending office-review primary is not a booking yet: it
                   // gets no package child here (office-confirm booking is a
                   // follow-up change), so this writer keeps the pending shape.
-                  const packageFollowUp = require('../config/feature-gates').packageFollowupAutobookLive()
-                    && fresh
-                    && primaryIsPackage
-                    // isUnreviewedDispatchOwned, not only the pending shape: a
-                    // voice booking the rebooker moved stays 'confirmed' with
-                    // customer_confirmed false and is still unreviewed.
-                    && !require('./call-booking-source-actions').isUnreviewedDispatchOwned(primaryRow);
+                  const unreviewedPrimary = require('./call-booking-source-actions').isUnreviewedDispatchOwned(primaryRow);
+                  const splitEligible = fresh && primaryIsPackage && !unreviewedPrimary;
+                  const packageFollowUp = require('../config/feature-gates').packageFollowupAutobookLive() && splitEligible;
                   // …and a visit 2 nobody discussed is not written at all
                   // until then: a pending child still arms reminders through
                   // the sweep, for a treatment the office has not approved.
-                  if (callFollowUpPlan.packageOnly && require('./call-booking-source-actions').isUnreviewedDispatchOwned(primaryRow)) return null;
+                  if (callFollowUpPlan.packageOnly && unreviewedPrimary) return null;
                   const primaryActualDate = callBookingDateOnly(primaryRow.scheduled_date);
                   if (primaryActualDate && primaryActualDate !== scheduledDate) {
                     fuPlan = resolveCallFollowUpPlan({
@@ -21779,6 +21779,13 @@ const CallRecordingProcessor = {
                     const endMin = Math.min(fuH * 60 + fuM + blockMin, 23 * 60 + 59);
                     fuWindowEnd = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
                   }
+                  const splitInstallment = resolveTwoVisitSplitInstallment({
+                    totalPrice: priceInfo.price,
+                    priceSource: priceInfo.source,
+                    catalogRow: callBookingCatalogRow,
+                    v2Extraction: v2ApprovedExtraction,
+                    hasFollowUpPlan: fresh && primaryIsPackage && require('../config/feature-gates').callSplitInstallmentLive() === true,
+                  });
                   try {
                     return await trx.transaction(async (sp) => {
                       // The follow-up inherits the primary's tech; if that tech
@@ -21912,7 +21919,7 @@ const CallRecordingProcessor = {
                           // on visit 1 covers both treatments, and
                           // followup_included is what stops its completion
                           // from owing a third visit.
-                          ...callFollowUpBillingShape(packageFollowUp ? 0 : priceInfo.price),
+                          ...callFollowUpBillingShape(packageFollowUp ? 0 : priceInfo.price, { splitInstallment }),
                           followup_source_service_id: primaryRow.id,
                           estimated_duration_minutes: fuDurationMin,
                           // Customer-safe only: once dispatch confirms this row
@@ -21924,14 +21931,19 @@ const CallRecordingProcessor = {
                           // so the child needs no marker in notes.
                           notes: [
                             'Follow-up treatment (visit 2) booked from your phone call.',
-                            priceInfo.price != null || packageFollowUp ? 'Included in the package price on the initial visit.' : null,
+                            splitInstallment
+                              ? `Second $${splitInstallment.visit2Price.toFixed(2)} installment of your $${splitInstallment.totalPrice.toFixed(2)} two-treatment package.`
+                              : (priceInfo.price != null || packageFollowUp ? 'Included in the package price on the initial visit.' : null),
                           ].filter(Boolean).join(' '),
                           internal_notes: [
                             packageFollowUp
                               ? 'Treatment 2 of a two-treatment package, booked from the phone call at the same time as visit 1. The customer gets reminders and can reschedule.'
                               : 'Booked from phone call — confirm exact time with the customer before dispatch.',
+                            splitInstallment
+                              ? `${require('./call-booking-catalog').SPLIT_INSTALLMENT_VISIT2_MARKER} ($${splitInstallment.visit2Price.toFixed(2)} of $${splitInstallment.totalPrice.toFixed(2)}).`
+                              : null,
                             `Call SID: ${callSid}.`,
-                          ].join(' '),
+                          ].filter(Boolean).join(' '),
                           booking_source: 'phone_call',
                           source_call_log_id: call.id,
                           source_action: packageFollowUp
@@ -21948,6 +21960,15 @@ const CallRecordingProcessor = {
                         .onConflict('idempotency_key')
                         .ignore()
                         .returning('*');
+                      if (fuRow && splitInstallment) {
+                        const v1Patch = require('./call-booking-catalog').buildSplitVisit1Patch(primaryRow, splitInstallment);
+                        await sp('scheduled_services').where({ id: primaryRow.id }).update(v1Patch);
+                        Object.assign(primaryRow, {
+                          estimated_price: v1Patch.estimated_price,
+                          notes: v1Patch.notes,
+                          internal_notes: v1Patch.internal_notes,
+                        });
+                      }
                       return fuRow || null;
                     });
                   } catch (fuErr) {
@@ -22325,7 +22346,23 @@ const CallRecordingProcessor = {
                 // The price the visit is saved with: the call's own (a price
                 // agreed on the call, else the catalog's), or a WDO
                 // inspection's table price when this is the home it was read at.
-                const bookedPriceInfo = wdoCallPriceForBooking(priceInfo, wdoTableBefore, propertyLinkage);
+                const rawBookedPriceInfo = wdoCallPriceForBooking(priceInfo, wdoTableBefore, propertyLinkage);
+                const gates = require('../config/feature-gates');
+                const preInsertSplit = (!streetLevelPending
+                  && Boolean(callFollowUpPlan)
+                  && (!callFollowUpPlan.packageOnly || gates.packageFollowupAutobookLive() === true)
+                  && gates.callSplitInstallmentLive() === true)
+                  ? resolveTwoVisitSplitInstallment({
+                    totalPrice: rawBookedPriceInfo.price,
+                    priceSource: rawBookedPriceInfo.source,
+                    catalogRow: callBookingCatalogRow,
+                    v2Extraction: v2ApprovedExtraction,
+                    hasFollowUpPlan: true,
+                  })
+                  : null;
+                const bookedPriceInfo = preInsertSplit
+                  ? { ...rawBookedPriceInfo, price: preInsertSplit.totalPrice }
+                  : rawBookedPriceInfo;
                 // codex P1: resolveCallBookingPropertyLinkage returns a null
                 // address with holdReason set when the on-file proof was
                 // rejected (computed against a different customer than
@@ -24086,9 +24123,15 @@ const CallRecordingProcessor = {
                       conflictBits.push(`outside ${callBookingHourLabel(CALL_BOOKING_DAY_START_MIN)}–${callBookingHourLabel(resolvedDayEndMinutes)}`);
                     }
                     if (timeSanityFlags.includes('weekend')) conflictBits.push('on a weekend');
+                    // Owner 2026-12-03 ("cut both"): outside-normal-hours-only notes stay in Activity;
+                    // real schedule overlaps continue ringing the owner bell.
+                    const bookingAlertVariant = [
+                      { title: 'Call booking outside normal hours', extraMeta: { feed: 'activity', quiet: true } },
+                      { title: 'Call booking overlaps the schedule', extraMeta: {} },
+                    ][Number(bookingTimeConflicts.length > 0)];
                     await require('./notification-service').notifyAdmin(
                       'schedule',
-                      bookingTimeConflicts.length ? 'Call booking overlaps the schedule' : 'Call booking outside normal hours',
+                      bookingAlertVariant.title,
                       `Phone-booked ${svc.service_type || 'visit'} on ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`,
                       {
                         link: '/admin/dispatch',
@@ -24100,6 +24143,7 @@ const CallRecordingProcessor = {
                           time_sanity_flags: timeSanityFlags,
                           fence_primary: bookingFence ? bookingFence.acquired : null,
                           fence_follow_up: followUpCreated ? (followUpFence ? followUpFence.acquired : null) : null,
+                          ...bookingAlertVariant.extraMeta,
                         },
                       },
                     );
@@ -24313,10 +24357,9 @@ const CallRecordingProcessor = {
                 scheduledServiceId,
                 trigger: 'ai_call_pipeline',
                 recipientPhone: smsRecipient || null,
-                // Owner ruling 2026-09-30: the caller just phoned us, so the
-                // card ask answering that call goes out now, not at 8 AM.
-                // Outbound dials and stale reprocessed calls stay fenced.
-                customerInitiated: isFreshInboundCall(call),
+                // Owner ruling 2026-09-30 / 2026-12-04: inbound calls bypass 8 AM quiet hours,
+                // tightened to <= 10 min from call end once GATE_UNIFIED_CARD_ADD_TRIGGER is live.
+                customerInitiated: cardAddCustomerInitiated(call),
               });
             } catch (cardErr) {
               logger.warn(`[call-proc] card-request funnel failed for visit ${scheduledServiceId}: ${cardErr.message}`);
@@ -27277,7 +27320,6 @@ const CallRecordingProcessor = {
     };
   },
 };
-const { ledgerCall } = require('./llm-dispatch-metrics');
 
 // Named production export for the first-touch resume lane (2026-07-30): the
 // held newsletter subscribe is re-driven from lead-first-touch-resume once
@@ -27483,6 +27525,7 @@ function legacyDisputeServiceIntent(extracted) {
 }
 
 CallRecordingProcessor._test = {
+  notifyNewCallLead,
   eitherSpellingSuppressed,
   callMakeupStep,
   fileNameSpellingCard,
@@ -27665,6 +27708,7 @@ CallRecordingProcessor._test = {
   resolveCallSecondaryContacts,
   withoutAnsweringStaffName,
   isFreshInboundCall,
+  isWithinCardAddCallWindow,
   shouldWarnOwnershipLost,
   resolveCallBillingPayer,
   persistCallSecondaryContact,
@@ -27816,5 +27860,7 @@ CallRecordingProcessor.reconcileCorrectedCallbackVerdicts = reconcileCorrectedCa
 CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
 
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
+CallRecordingProcessor.isWithinCardAddCallWindow = isWithinCardAddCallWindow;
+CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;
 module.exports = CallRecordingProcessor;
 // Pure decision helper, exported for its unit test.

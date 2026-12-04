@@ -160,7 +160,7 @@ async function raiseOne(item, raiseAdminAlert, subject) {
 // (index.js settleConflicts), so a person's same-day fix closes the notice.
 // A visit whose read failed keeps its notice, and so does every visit of a
 // run whose guard reads failed (Codex #6253 r1 P2).
-async function closeResolved(bucket, { nowDate, clearedIds }) {
+async function closeResolved(bucket, { nowDate, clearedIds, conn = null }) {
   try {
     const audit = require('./audit');
     const cleared = [...clearedIds].filter((id) => ![...bucket.values()].some((item) => item.id === id));
@@ -176,7 +176,7 @@ async function closeResolved(bucket, { nowDate, clearedIds }) {
       resolvedTitle: RESOLVED_TITLE,
       resolution: 'The visit no longer needs a person to place it',
       body: 'This visit moved, was fixed or is no longer on that date.',
-    }, nowDate);
+    }, nowDate, ...(conn ? [conn] : []));
   } catch (err) {
     logger.error(`[auto-dispatch] needs-a-person notice close failed: ${err.message}`);
   }
@@ -396,6 +396,70 @@ async function ringNear(nearItems, nowDate) {
   return { rang, persisted };
 }
 
+// Same silent-conflict set as index.js settleConflicts: these never keep a
+// needs-a-person overlap notice open.
+const SILENT_CONFLICTS = new Set(['mowing_day', 'preferred_day']);
+
+function parseNoticeMeta(raw) {
+  if (typeof raw !== 'string') return raw || null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+async function standingIdsForDates(db, dateSet) {
+  if (!dateSet.size) return [];
+  const openRows = await db('notifications')
+    .where({ recipient_type: 'admin', category: 'schedule_conflict' })
+    .whereNot('title', RESOLVED_TITLE)
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${KEY_PREFIX}%`])
+    .select('metadata');
+  const ids = new Set();
+  for (const row of openRows || []) {
+    const meta = parseNoticeMeta(row.metadata);
+    const date = meta && toDateStr(meta.scheduledDate);
+    if (!meta || !meta.scheduledServiceId || !date) continue;
+    if (dateSet.has(date)) ids.add(String(meta.scheduledServiceId));
+  }
+  return [...ids];
+}
+
+async function clearedVisitIds(db, visitIds, readConflict) {
+  const clearedIds = new Set();
+  if (!visitIds.length) return clearedIds;
+  const check = readConflict || ((svc) => require('./candidate-slots')._internals.readCurrentConflict(svc, { db, conflictMoves: true }));
+  const visits = await db('scheduled_services')
+    .whereIn('id', visitIds)
+    .whereIn('status', ['pending', 'confirmed'])
+    .whereNotNull('window_start')
+    .select('*');
+  for (const visit of visits || []) {
+    try {
+      const conflict = await check(visit);
+      if (!conflict || SILENT_CONFLICTS.has(conflict.kind)) clearedIds.add(String(visit.id));
+    } catch (err) {
+      logger.warn(`[auto-dispatch] post-change conflict recheck failed for ${visit.id}: ${err.message}`);
+    }
+  }
+  return clearedIds;
+}
+
+// Post-change cleanup (called by scheduling/quality-after-change.js after a
+// schedule move or cancellation): retires date-changed/cancelled overlap notices
+// AND verifies standing overlap notices on the affected dates so same-day
+// time moves that clear a double-booking close their notice immediately instead
+// of waiting for the 4:10 AM nightly pass. Fail-closed on any conflict read error.
+async function retireResolvedAfterChange({ dates = [], nowDate = new Date(), conn = null, readConflict = null } = {}) {
+  try {
+    const db = conn || require('../../models/db');
+    const dateSet = new Set((dates || []).map(toDateStr).filter(Boolean));
+    const checkIds = await standingIdsForDates(db, dateSet);
+    const clearedIds = await clearedVisitIds(db, checkIds, readConflict);
+    await closeResolved(new Map(), { nowDate, clearedIds, conn: db });
+  } catch (err) {
+    logger.warn(`[auto-dispatch] post-change overlap notice retirement failed: ${err.message}`);
+  }
+}
+
 module.exports = {
-  RESOLVED_TITLE, noticeKey, FAR_DAYS, FAR_DIGEST_KEY, collect, collectUnmoved, raiseNotices, standingVisitIds, farListedVisitIds,
+  RESOLVED_TITLE, noticeKey, FAR_DAYS, FAR_DIGEST_KEY, collect, collectUnmoved, closeResolved, retireResolvedAfterChange, raiseNotices, standingVisitIds, farListedVisitIds,
 };

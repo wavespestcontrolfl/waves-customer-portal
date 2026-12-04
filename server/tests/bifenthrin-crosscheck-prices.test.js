@@ -52,7 +52,10 @@ describe('LESCO Crosscheck Plus bifenthrin cost', () => {
   test('mosquito prices do not move: only cost and margin follow the bifenthrin figure', () => {
     const lots = [6000, 12000, 25000, 50000];
     const run = () => lots.flatMap((lot) => ['seasonal9', 'monthly12'].map((tier) => priceMosquito({ lotSqFt: lot, homeSqFt: 2000 }, { tier })));
-    const strip = (r) => JSON.stringify(r, (k, v) => (['costs', 'margin', 'marginFloorOk'].includes(k) ? undefined : v));
+    const strip = (r) => JSON.stringify(
+      r,
+      (k, v) => (['costs', 'margin', 'marginFloorOk', 'diagnosticAnnualCost', 'diagnosticMargin', 'diagnosticMarginFloorOk'].includes(k) ? undefined : v),
+    );
     const after = run();
     const original = constants.MOSQUITO.productCosts.bifenthrinOz;
     constants.MOSQUITO.productCosts.bifenthrinOz = 41.57 / 96;
@@ -65,7 +68,7 @@ describe('LESCO Crosscheck Plus bifenthrin cost', () => {
   test('pest control prices do not move: only the per-visit chemical cost and margin follow', () => {
     const quarterly = pricePestControl({ homeSqFt: 2500, lotSqFt: 9000 }, { frequency: 'quarterly' });
     expect([quarterly.perApp, quarterly.annual, quarterly.monthly]).toEqual([115, 460, 38.33]);
-    expect(quarterly.costs.materialPerVisit).toBe(6.34); // bifenthrin 0.97 + taurus 4.87 + surfactant 0.50 (was 6.67)
+    expect(quarterly.costs.materialPerVisit).toBe(6.75); // Crosscheck 0.60 + Taurus 1.95 + Surfactant 0.07 + Antapex 2.81 + sign kit 1.32 (2026-12-02 audit)
     const monthly = pricePestControl({ homeSqFt: 4000, lotSqFt: 9000 }, { frequency: 'monthly' });
     expect([monthly.perApp, monthly.annual, monthly.monthly]).toEqual([95.16, 1141.92, 95.16]);
     const bimonthly = pricePestControl({ homeSqFt: 1500, lotSqFt: 9000 }, { frequency: 'bimonthly' });

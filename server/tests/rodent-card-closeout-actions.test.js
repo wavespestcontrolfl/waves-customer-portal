@@ -23,7 +23,8 @@ describe('rodent card close-out actions', () => {
   });
 
   test('the pest program keeps no rodent card of its own: rodent work is the rodent program\'s', () => {
-    expect(protocols.pest.visits.find((v) => v.visit === 5)).toBeUndefined();
+    expect(protocols.pest.visits.every((v) => !/rodent|rat|mice|bait station/i.test(String(v.visit_type || '')))).toBe(true);
+    expect(protocols.pest.visits.find((v) => v.visit === 5)?.visit_type).toBe('Fire Ant Yard Treatment');
     expect(JSON.stringify(protocols.pest)).not.toMatch(/Contrac|Tomcat|bromethalin/i);
   });
 

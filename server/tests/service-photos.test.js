@@ -524,6 +524,19 @@ describe('service photo uploads', () => {
       code: 'photo_caption_banned_copy',
       isOperational: true,
     });
+
+    let accessError;
+    try {
+      sanitizeCustomerFacingPhotoCaption('Back patio — gate code 4471');
+    } catch (err) {
+      accessError = err;
+    }
+    expect(accessError).toMatchObject({
+      statusCode: 422,
+      code: 'photo_caption_banned_copy',
+      isOperational: true,
+    });
+    expect(accessError.violations).toContain('access_code');
   });
 
   test('recovers staged rows after completion and appends them to an existing chain', async () => {

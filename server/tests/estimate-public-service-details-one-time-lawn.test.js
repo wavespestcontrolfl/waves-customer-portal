@@ -21,6 +21,9 @@ jest.mock('../services/estimate-service-details', () => ({
 jest.mock('../services/pdf/service-details-pdf', () => ({
   renderServiceDetailsPdf: jest.fn(async () => Buffer.from('%PDF-1.4 test')),
 }));
+jest.mock('../services/audit-log', () => ({
+  auditServiceDetailsPdfOpened: jest.fn(async () => {}),
+}));
 
 const express = require('express');
 
@@ -107,13 +110,20 @@ describe('estimateServiceDetailsScope', () => {
     expect(lawnScope).toBe('one_time');
   });
 
-  test('one-time work that is not a lawn line unlocks nothing', async () => {
+  test('unlisted one-time rows (one_time_pest, wdo_inspection, palm_injection) unlock nothing while termite_foam unlocks termite_foam', async () => {
     const { keys, lawnScope } = await estimateServiceDetailsScope(estimateRow(oneTime([
       { service: 'one_time_pest', label: 'One-time pest treatment', price: 150 },
-      { service: 'termite_foam', label: 'Termite foam treatment', price: 900 },
+      { service: 'wdo_inspection', label: 'WDO Inspection', price: 195 },
+      { service: 'palm_injection', label: 'Palm Injection', price: 250 },
     ])));
     expect(keys.size).toBe(0);
     expect(lawnScope).toBeNull();
+
+    const foamScope = await estimateServiceDetailsScope(estimateRow(oneTime([
+      { service: 'termite_foam', label: 'Termite foam treatment', price: 900 },
+    ])));
+    expect([...foamScope.keys]).toEqual(['termite_foam']);
+    expect(foamScope.lawnScope).toBeNull();
   });
 
   test('recurring pest + one-time plugging: lawn_care is the one-time variant; recurring keys are unchanged', async () => {
@@ -185,12 +195,49 @@ describe('estimateServiceDetailsScope', () => {
 
 describe('GET /:token/service-details/:serviceKey/pdf', () => {
   test('serves the lawn_care guide for a one-time-lawn-only estimate', async () => {
-    require('../models/db').__holder.row = estimateRow(oneTime([LAWN_ROW('top_dressing', 'Lawn top dressing')]));
+    const rowWithSentAt = { ...estimateRow(oneTime([LAWN_ROW('top_dressing', 'Lawn top dressing')])), sent_at: '2026-01-01T12:00:00.000Z' };
+    require('../models/db').__holder.row = rowWithSentAt;
     const res = await getPdf('lawn_care');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/pdf');
     const { buildServiceDetailsContent } = require('../services/estimate-service-details');
     expect(buildServiceDetailsContent).toHaveBeenCalledWith('lawn_care', expect.objectContaining({ token: TOKEN }), { lawnScope: 'one_time', mechanicalOnly: true });
+    const { auditServiceDetailsPdfOpened } = require('../services/audit-log');
+    expect(auditServiceDetailsPdfOpened).toHaveBeenCalledWith(expect.objectContaining({
+      estimateId: expect.stringMatching(/^est-one-time-lawn-/),
+      serviceKey: 'lawn_care',
+      scope: 'one_time',
+    }));
+  });
+
+  test('records scope: null when a non-lawn guide is opened on a mixed estimate', async () => {
+    const mixedRow = {
+      ...estimateRow({
+        result: {
+          recurring: { services: [{ service: 'pest_control', mo: 60 }, { service: 'lawn_care', mo: 60 }] },
+          oneTime: { items: [LAWN_ROW('one_time_lawn', 'One-Time Lawn Treatment')] },
+        },
+      }),
+      sent_at: '2026-01-01T12:00:00.000Z',
+    };
+    require('../models/db').__holder.row = mixedRow;
+    const res = await getPdf('pest_control');
+    expect(res.status).toBe(200);
+    const { auditServiceDetailsPdfOpened } = require('../services/audit-log');
+    expect(auditServiceDetailsPdfOpened).toHaveBeenCalledWith(expect.objectContaining({
+      estimateId: mixedRow.id,
+      serviceKey: 'pest_control',
+      scope: null,
+    }));
+  });
+
+  test('does not record an open audit event for HEAD requests', async () => {
+    const rowWithSentAt = { ...estimateRow(oneTime([LAWN_ROW('one_time_lawn', 'One-Time Lawn Treatment')])), sent_at: '2026-01-01T12:00:00.000Z' };
+    require('../models/db').__holder.row = rowWithSentAt;
+    const res = await fetch(`${base}/api/estimates/${TOKEN}/service-details/lawn_care/pdf`, { method: 'HEAD' });
+    expect(res.status).toBe(200);
+    const { auditServiceDetailsPdfOpened } = require('../services/audit-log');
+    expect(auditServiceDetailsPdfOpened).not.toHaveBeenCalled();
   });
 
   test('still 404s every guide the estimate does not carry', async () => {
@@ -205,6 +252,23 @@ describe('GET /:token/service-details/:serviceKey/pdf', () => {
     require('../models/db').__holder.row = estimateRow(oneTime([{ service: 'one_time_pest', label: 'One-time pest treatment', price: 150 }]));
     const res = await getPdf('lawn_care');
     expect(res.status).toBe(404);
+  });
+
+  test('serves 200 PDF for specialty bora_care and 404s WDO/Palm and unpriced quoteRequired rows on GET and POST', async () => {
+    require('../models/db').__holder.row = estimateRow(oneTime([
+      { service: 'bora_care', label: 'Bora-Care Wood Treatment', price: 1200 },
+      { service: 'wdo_inspection', label: 'WDO Inspection', price: 195 },
+      { service: 'palm_injection', label: 'Palm Injection', price: 250 },
+    ]));
+    expect((await getPdf('bora_care')).status).toBe(200);
+    expect((await getPdf('wdo_inspection')).status).toBe(404);
+    expect((await getPdf('palm_injection')).status).toBe(404);
+
+    require('../models/db').__holder.row = estimateRow(oneTime([
+      { service: 'bora_care', label: 'Bora-Care Wood Treatment', amount: null, quoteRequired: true },
+    ]));
+    expect((await getPdf('bora_care')).status).toBe(404);
+    expect((await postSend('bora_care')).status).toBe(404);
   });
 });
 

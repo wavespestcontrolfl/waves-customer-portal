@@ -53,6 +53,11 @@ function savedFertilizerMap(property) {
   return saved?.addressKey === addressKey(property) ? saved.fertilizerMap || null : null;
 }
 
+function savedEstimateSizing(property) {
+  const saved = property.service_area_measurements;
+  return saved?.addressKey === addressKey(property) ? saved.estimateSizing || null : null;
+}
+
 function fertilizerMapView(property) {
   return { propertyId: property.id, version: areaVersion(property), map: savedFertilizerMap(property) };
 }
@@ -243,9 +248,11 @@ async function saveAreaMeasurements(scope, req, input, { knex = db } = {}) {
     const reviewedAt = new Date().toISOString();
     for (const [key, value] of Object.entries(changes)) next[key] = { ...value, reviewedAt, reviewedBy: req.technicianId };
     const feedingPlan = savedFertilizerMap(property);
+    const estimateSizing = savedEstimateSizing(property);
     await trx('customer_properties').where({ id: property.id }).update({
       service_area_measurements: { addressKey: addressKey(property), areas: next,
-        ...(feedingPlan && { fertilizerMap: feedingPlan }) },
+        ...(feedingPlan && { fertilizerMap: feedingPlan }),
+        ...(estimateSizing && { estimateSizing }) },
       ...(changes.beds ? { bed_sqft: changes.beds.sqft } : {}),
       ...(changes.lawn ? { property_sqft: changes.lawn.sqft } : {}), updated_at: trx.fn.now(),
     });

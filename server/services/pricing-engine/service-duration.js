@@ -17,9 +17,6 @@ const LAWN_BASE_MINUTES = 12;
 const LAWN_MINUTES_PER_1K_UNDER_20K = 2.5;
 const LAWN_MINUTES_PER_1K_OVER_20K = 1.25;
 
-const MOSQUITO_LIFT_THRESHOLD_SQFT = 15000;
-const MOSQUITO_ROUTINE_MINUTES = 30;
-
 const SANITATION_TIER_FALLBACK_MINUTES = Object.freeze({
   light: 120,
   standard: 240,
@@ -177,8 +174,8 @@ function pestOnSiteMinutes(line = {}, property = {}) {
     ?? positiveNumber(property.homeSqFt)
     ?? positiveNumber(property.livingAreaSqFt)
     ?? positiveNumber(property.footprint);
-  if (homeSqFt && homeSqFt > 4000) {
-    return Math.round(25 + ((homeSqFt - 4000) / 1000) * 7);
+  if (homeSqFt) {
+    return Math.round(25 + Math.max(0, homeSqFt - 2500) / 1000 * 5);
   }
   return line._syntheticOneTimePrimary === true ? 25 : null;
 }
@@ -193,8 +190,7 @@ function mosquitoOnSiteMinutes(line = {}, property = {}) {
     ?? positiveNumber(property.mosquitoTreatableSqFt)
     ?? positiveNumber(property.lotSqFt);
   if (!treatableSqFt) return stamped ? Math.round(stamped) : null;
-  if (treatableSqFt <= MOSQUITO_LIFT_THRESHOLD_SQFT) return MOSQUITO_ROUTINE_MINUTES;
-  return Math.round(25 + (treatableSqFt / 1000) * 1.5);
+  return Math.max(15, Math.round(15 + (treatableSqFt / 1000) * 1.5));
 }
 
 function mosquitoMistingInstallMinutes(line = {}) {
@@ -817,11 +813,14 @@ function filterPestOnlyRecurringChoice(rows, { estimateRow, estData, showOneTime
   return rows;
 }
 
-function selectRecurringVisitRows(rows, { combinedVisits, estimateRow, estData, showOneTimeOption } = {}) {
+function selectRecurringVisitRows(rows, { combinedVisits, estimateRow, estData, showOneTimeOption, firstVisitService } = {}) {
   const scoped = filterPestOnlyRecurringChoice(rows, { estimateRow, estData, showOneTimeOption });
   const combined = combinedVisits ?? (process.env.GATE_VISIT_COMBINED_CAPACITY === 'true');
   if (combined || scoped.length <= 1) return scoped;
-  const primary = scoped.find((row) => inferCanonicalServiceKey(row) === 'pest_control') || scoped[0];
+  const preferred = typeof firstVisitService === 'string' ? firstVisitService.trim().toLowerCase() : '';
+  const primary = (preferred && scoped.find((row) => inferCanonicalServiceKey(row) === preferred))
+    || scoped.find((row) => inferCanonicalServiceKey(row) === 'pest_control')
+    || scoped[0];
   return primary ? [primary] : [];
 }
 
@@ -837,6 +836,7 @@ function estimateVisitDurationSummary(estimateOrData = {}, options = {}) {
       estimateRow,
       estData,
       showOneTimeOption,
+      firstVisitService: options.firstVisitService,
     });
   const { totalMinutes, maxLineMinutes, lines } = summarizeDurationRows(rows, property, {
     isOneTime: serviceMode === 'one_time',
@@ -922,6 +922,7 @@ function evaluateMultiHourOfficeSchedule(estimate = {}, estDataOverride = null, 
     serviceMode: options.serviceMode === 'one_time' ? 'one_time' : 'recurring',
     selectedFrequency: options.selectedFrequency,
     serviceCadences: options.serviceCadences,
+    firstVisitService: options.firstVisitService,
     pricingAuthority,
     showOneTimeOption,
     estimate,

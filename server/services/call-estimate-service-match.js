@@ -38,8 +38,8 @@ const LINE_BY_KEY = {
 // (bundled_waveguard, inspection_only, other, unknown values) = no
 // claim about a line: a bundle spans lines, the others name none.
 const LINE_BY_V2_CATEGORY = {
-  pest_general: 'pest', stinging_insect: 'pest', bed_bug: 'pest', flea_tick: 'pest', fire_ant: 'pest',
-  lawn_care: 'lawn',
+  pest_general: 'pest', stinging_insect: 'pest', bed_bug: 'pest', flea_tick: 'pest',
+  lawn_care: 'lawn', fire_ant: 'lawn',
   mosquito: 'mosquito',
   palm_injection: 'tree_shrub', tree_shrub: 'tree_shrub', tree_and_shrub: 'tree_shrub',
   rodent: 'rodent', exclusion: 'rodent',

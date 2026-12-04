@@ -120,7 +120,8 @@ describe('an admin', () => {
     expect(sql).toMatch(/INSERT INTO product_mix_rules \(product_a_id, product_b_id, group_b, verdict,/);
     expect(sql).toMatch(/ON CONFLICT \(product_a_id, product_b_id\) WHERE product_b_id IS NOT NULL\s+DO UPDATE SET/);
     expect(bindings.slice(0, 4)).toEqual([A, B, null, 'caution']);
-    expect(mockAudit).toEqual([expect.objectContaining({ action: 'product_mix_rules.created', critical: true, trx: expect.objectContaining({ isTestTrx: true }) })]);
+    expect(mockAudit).toEqual([expect.objectContaining({ action: 'product_mix_rules.created', critical: true, trx: expect.any(Function) })]);
+    expect(mockAudit[0].trx.isTestTrx).toBe(true);
   });
 
   test('Add rule on a pair with an active rule is a 409 with that rule; nothing is written', async () => {

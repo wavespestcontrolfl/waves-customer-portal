@@ -43,7 +43,7 @@ import {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { createPortal } from "react-dom";
-import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import {
   DispatchOfflineBanner,
   blockOfflineEnRoute,
@@ -55,7 +55,9 @@ import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
-import { navigateToCustomerMessages } from "../../components/schedule/customerMessageHref";
+import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
+import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
+import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import {
   ViewModeSelectorV2,
@@ -67,6 +69,8 @@ import TimeGridDays from "../../components/schedule/TimeGridDays";
 import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
+import QuickActionMenu from "../../components/schedule/QuickActionMenu";
+import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
@@ -76,6 +80,7 @@ import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBa
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip from "../../components/schedule/CalendarRemindersStrip";
+import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
@@ -373,6 +378,15 @@ function useDispatchVisitStepReloadHold(values) {
   }, [open]);
 }
 
+function ScheduleBlockButton({ verifiedRole, onClick }) {
+  if (verifiedRole !== "admin") return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={onClick}>
+      Block Time
+    </Button>
+  );
+}
+
 function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
   if (verifiedRole !== "admin" || enabled !== true || activeTab !== "board" || viewMode !== "day") return null;
   return (
@@ -395,17 +409,36 @@ function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose
   );
 }
 
+export { buildScheduleMessageTarget };
+
+function ScheduleMessageSheet({ target, isAdmin, onClose }) {
+  const quickReplies = useMemo(
+    () => (target ? buildScheduleQuickReplies(target.greetingFirstName) : null),
+    [target],
+  );
+  if (!target) return null;
+  return (
+    <CustomerSmsPanel
+      key={target.customer.id || target.customer.phone}
+      customer={target.customer}
+      subtitle={target.subtitle}
+      quickReplies={quickReplies}
+      link={target.link}
+      layout="sheet"
+      isAdmin={isAdmin}
+      markReadOnOpen={isAdmin}
+      open
+      onClose={onClose}
+    />
+  );
+}
+
 export default function DispatchPageV2({
   activeTab: controlledActiveTab,
   setOpenCreateHandler,
 } = {}) {
   const isMobile = useIsMobile();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const openCustomerMessages = useCallback(
-    (svc) => navigateToCustomerMessages(navigate, svc),
-    [navigate],
-  );
   const feedbackRetryEnabled = searchParams.get("feedback") === "1";
   // Controlled mode: when AdminDispatchPage drives the active sub-tab via
   // the top-level pill, the internal tab strip + mobile pills + More sheet
@@ -501,6 +534,14 @@ export default function DispatchPageV2({
   // cache write can leave it missing or stale), as fastCompleteOperatorOf reads.
   const verifiedRole = (outlet?.user?.id ? outlet.user : getAdminUser())?.role || null;
   const isAdminRole = verifiedRole === "admin";
+  const [messageTarget, setMessageTarget] = useState(null);
+  const openCustomerMessages = useCallback(
+    (svc) => {
+      setMessageTarget((prev) => buildScheduleMessageTarget(svc, isAdminRole) || prev);
+    },
+    [isAdminRole],
+  );
+  const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
   const scheduleTabs = SCHEDULE_TABS.filter((t) => !t.adminOnly || isAdminRole);
   const [closingVisitId, setClosingVisitId] = useState(null);
   const [projectService, setProjectService] = useState(null);
@@ -594,6 +635,23 @@ export default function DispatchPageV2({
   const [rescheduleService, setRescheduleService] = useState(null);
   const [editingService, setEditingService] = useState(null);
   const [detailService, setDetailService] = useState(null);
+  // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
+  const [stopMenuService, setStopMenuService] = useState(null);
+  // A Quick link from the stop menu opens the message sheet with the link in the draft (useStopQuickLinks).
+  const openLinkedMessage = useCallback((target) => {
+    setStopMenuService(null);
+    setMessageTarget(target);
+  }, []);
+  const { pending: linkPending, error: linkError, notice: linkNotice, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
+  const closeStopMenu = useCallback(() => {
+    resetQuickLinks();
+    setStopMenuService(null);
+  }, [resetQuickLinks]);
+  // Its Cancel row opens Details on that row's cancel panel once; closing Details or opening another row drops it.
+  const [cancelPanelFor, setCancelPanelFor] = useState(null);
+  useEffect(() => {
+    setCancelPanelFor((row) => (row === detailService ? row : null));
+  }, [detailService]);
   // Edit appointment reads /admin/payers and saves through PUT /:id/update-details,
   // both office-only: a technician who opens a visit on the desktop grids,
   // the list or the sidebar gets its Details sheet instead.
@@ -701,7 +759,9 @@ export default function DispatchPageV2({
   });
   const [showNewAppt, setShowNewAppt] = useState(false);
   const [showBatchRainOut, setShowBatchRainOut] = useState(false);
+  const [showBlockModal, setShowBlockModal] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
+  const bookLinkSeqRef = useRef(0);
   const [heldVisits, setHeldVisits] = useState([]);
   // Only the newest Book it click opens the form, and only while its day is still on
   // screen: a slower customer lookup from an earlier click, or from a day the operator
@@ -864,14 +924,22 @@ export default function DispatchPageV2({
   // Inspecting a move must never enter the completion or new-booking flows.
   useEffect(() => {
     const id = searchParams.get("appointment");
-    if (!id || loading || !data) return;
+    if (!id) return;
+    const rawDate = searchParams.get("date");
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : null;
+    if (targetDate && (date !== targetDate || viewMode !== "day")) {
+      setViewMode("day");
+      setDate(targetDate);
+      return;
+    }
+    if (loading || !data || (targetDate && data.date && data.date !== targetDate)) return;
     const next = new URLSearchParams(searchParams);
     next.delete("appointment");
     setSearchParams(next, { replace: true });
     const visit = (data.services || []).find((service) => String(service.id) === id);
     if (visit) setDetailService(visit);
     else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
-  }, [searchParams, setSearchParams, loading, data]);
+  }, [searchParams, setSearchParams, loading, data, date, viewMode]);
 
   // C4 (universal one-time services, ratified Q9): /tech deep-links typed
   // jobs here as ?completeService=<scheduledServiceId> instead of alert-
@@ -902,6 +970,8 @@ export default function DispatchPageV2({
     const linkedDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : undefined;
     const rawWindow = searchParams.get("windowStart");
     const linkedWindow = /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined;
+    const linkedPropertyId = searchParams.get("propertyId") || undefined;
+    const linkedTechId = searchParams.get("techId") || undefined;
     let cancelled = false;
     (async () => {
       let customer = null;
@@ -924,8 +994,11 @@ export default function DispatchPageV2({
       }
       if (cancelled) return;
       setNewApptDefaults({
+        openKey: ++bookLinkSeqRef.current,
         ...(linkedDate ? { date: linkedDate } : {}),
         ...(linkedWindow ? { windowStart: linkedWindow } : {}),
+        ...(linkedPropertyId ? { propertyId: linkedPropertyId } : {}),
+        ...(linkedTechId ? { techId: linkedTechId } : {}),
         ...(customer ? { customer } : {}),
       });
       setShowNewAppt(true);
@@ -933,6 +1006,8 @@ export default function DispatchPageV2({
       next.delete("customer");
       next.delete("book");
       next.delete("windowStart");
+      next.delete("propertyId");
+      next.delete("techId");
       setSearchParams(next, { replace: true });
     })();
     return () => {
@@ -1627,6 +1702,7 @@ export default function DispatchPageV2({
           viewMode={viewMode}
           onClick={() => setShowBatchRainOut(true)}
         />
+        <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />
       </div>
       {/* Client search — find a customer's upcoming appointments from any
           view and jump to that day. Board tab only. */}
@@ -1688,8 +1764,10 @@ export default function DispatchPageV2({
       {showNewAppt && (
         <Suspense fallback={null}>
           <CreateAppointmentModal
+            key={newApptDefaults?.openKey || "default"}
             defaultDate={newApptDefaults?.date || date}
             defaultWindowStart={newApptDefaults?.windowStart}
+            defaultPropertyId={newApptDefaults?.propertyId}
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer || null}
@@ -1699,6 +1777,16 @@ export default function DispatchPageV2({
             // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.
             newCallerBooking={safeData.newCallerBooking === true}
             requireTimeChoice={newApptDefaults?.requireTimeChoice === true}
+            reminderConfig={{
+              isAdmin: isAdminRole,
+              currentUserId: fastCompleteOperatorId,
+              request: adminFetch,
+              onCreated: () => {
+                setShowNewAppt(false);
+                setNewApptDefaults(null);
+                setScheduleRefreshKey((k) => k + 1);
+              },
+            }}
             onClose={() => {
               setShowNewAppt(false);
               setNewApptDefaults(null);
@@ -1735,6 +1823,13 @@ export default function DispatchPageV2({
           setScheduleRefreshKey((k) => k + 1);
         }}
       />
+      <ScheduleBlockModal
+        open={showBlockModal}
+        onClose={() => setShowBlockModal(false)}
+        defaultDate={date}
+        technicians={technicians}
+        apiUrl={API_BASE}
+      />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
@@ -1755,6 +1850,7 @@ export default function DispatchPageV2({
           }}
           onEnRoute={handleEnRoute}
           onMessage={openCustomerMessages}
+          onOpenStopMenu={setStopMenuService}
           // The week list's Protocol button opens the panel (its Plan tab holds the lawn plan).
           onProtocol={(svc) => setProtocolService(svc)}
           // Open-hour rows book; POST /admin/schedule is admin-only.
@@ -2053,7 +2149,15 @@ export default function DispatchPageV2({
               technicianId: row.technicianId, estimatedDuration: row.estimatedDuration, heldAt: row.heldAt,
             })} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
-          <CalendarRemindersStrip date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch} refreshKey={scheduleRefreshKey} />
+          <CalendarRemindersStrip
+            date={date}
+            isAdmin={isAdminRole}
+            currentUserId={fastCompleteOperatorId}
+            request={adminFetch}
+            refreshKey={scheduleRefreshKey}
+            allowCreate={!isAdminRole}
+            hideWhenEmpty={isAdminRole}
+          />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
               so dispatchers can drag jobs between tech lanes and create a
               slot pre-bound to a specific tech — the core same-day
@@ -2130,6 +2234,7 @@ export default function DispatchPageV2({
               }}
               onEnRoute={handleEnRoute}
               onMessage={openCustomerMessages}
+              onOpenStopMenu={setStopMenuService}
               onProtocol={(svc) => setProtocolService(svc)}
               onViewAudit={(svc) =>
                 setAuditContext({
@@ -2649,6 +2754,7 @@ export default function DispatchPageV2({
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"}
+          openCancelPanel={cancelPanelFor === detailService}
           onClose={() => setDetailService(null)}
           onMessage={(svc) => {
             closeFastSheetsBehindDetails();
@@ -3077,6 +3183,26 @@ export default function DispatchPageV2({
         />
       )}
       </Suspense>
+      <ScheduleMessageSheet
+        target={messageTarget}
+        isAdmin={isAdminRole}
+        onClose={closeCustomerMessages}
+      />
+      <QuickActionMenu
+        service={stopMenuService}
+        office={isAdminRole}
+        onMessage={openCustomerMessages}
+        onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}
+        linkPending={linkPending}
+        linkError={linkError}
+        linkNotice={linkNotice}
+        onReschedule={setRescheduleService}
+        onCancel={(svc) => {
+          setCancelPanelFor(svc);
+          setDetailService(svc);
+        }}
+        onClose={closeStopMenu}
+      />
     </div>
   );
 }

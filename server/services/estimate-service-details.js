@@ -21,6 +21,11 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const {
+  SPECIALTY_DETAILS_COPY,
+  SPECIALTY_CATALOG_PATTERNS,
+  customizeSpecialtyContent,
+} = require('./estimate-service-details-specialty');
 
 // Registry `service_product_usage.service_type` values are human labels
 // ("Quarterly Pest Control", "Mosquito Treatment - Essential Barrier") —
@@ -992,6 +997,7 @@ const SERVICE_DETAILS_COPY = {
     },
     ctaMicro: 'Plant-specific program · Covered callbacks per your program terms · Every visit documented',
   },
+  ...SPECIALTY_DETAILS_COPY,
 };
 
 // (941) 297-5749-style display for the guide meta block; passes through
@@ -1007,13 +1013,37 @@ function formatGuidePhone(raw) {
   return raw ? String(raw) : null;
 }
 
+const SERVICE_DETAILS_LABELS = {
+  pest_control: 'Pest Protection',
+  lawn_care: 'Lawn Care',
+  mosquito: 'Mosquito Defense',
+  tree_shrub: 'Tree & Shrub',
+  termite_bait: 'Termite Defense',
+  bora_care: 'Bora-Care Wood Treatment',
+  termite_trenching: 'Termite Trenching',
+  pre_slab_termiticide: 'Pre-Slab Termite',
+  commercial_proposal: 'Commercial Service',
+  termite_foam: 'Termite Foam Treatment',
+  rodent: 'Rodent Remediation',
+  german_roach: 'German Roach Cleanout',
+  bed_bug: 'Bed Bug Treatment',
+  flea: 'Flea Treatment',
+  wasp: 'Wasp & Hornet',
+  mosquito_misting: 'Mosquito Misting',
+};
+
+function serviceGuideLabel(serviceKey) {
+  return SERVICE_DETAILS_LABELS[String(serviceKey || '')] || 'Service';
+}
+
 function serviceDetailsAvailable(serviceKey) {
   return Object.prototype.hasOwnProperty.call(SERVICE_DETAILS_COPY, serviceKey);
 }
 
 async function fetchRegistryProducts(serviceKey) {
   const pattern = REGISTRY_PATTERNS[serviceKey];
-  if (!pattern) return [];
+  const fallbackPattern = SPECIALTY_CATALOG_PATTERNS[serviceKey];
+  if (!pattern && !fallbackPattern) return [];
   try {
     const products = await db('products_catalog')
       .where({
@@ -1029,13 +1059,20 @@ async function fetchRegistryProducts(serviceKey) {
       )
       .orderBy('name');
     if (!products.length) return [];
-    const usage = await db('service_product_usage')
-      .whereIn('product_id', products.map((p) => p.id))
-      .select('product_id', 'service_type');
-    const matching = new Set(
-      usage.filter((u) => pattern.test(String(u.service_type || ''))).map((u) => u.product_id),
-    );
-    return products.filter((p) => matching.has(p.id));
+    if (pattern) {
+      const usage = await db('service_product_usage')
+        .whereIn('product_id', products.map((p) => p.id))
+        .select('product_id', 'service_type');
+      const matching = new Set(
+        usage.filter((u) => pattern.test(String(u.service_type || ''))).map((u) => u.product_id),
+      );
+      const matched = products.filter((p) => matching.has(p.id));
+      if (matched.length || !fallbackPattern) return matched;
+    }
+    if (fallbackPattern) {
+      return products.filter((p) => fallbackPattern.test(`${p.name || ''} ${p.common_name || ''} ${p.epa_reg_number || ''}`));
+    }
+    return [];
   } catch (err) {
     // The packet must never 500 a customer request over a registry hiccup —
     // it renders with the "current product list on request" note instead.
@@ -1174,7 +1211,7 @@ async function buildServiceDetailsContent(serviceKey, estimate = {}, options = {
       ? [...DOCUMENTATION_SECTION.bullets, LAWN_DOCUMENTATION_EXTRA]
       : DOCUMENTATION_SECTION.bullets,
   };
-  return {
+  const built = {
     serviceKey,
     title: copy.title,
     tagline: copy.tagline || null,
@@ -1255,12 +1292,18 @@ async function buildServiceDetailsContent(serviceKey, estimate = {}, options = {
     ctaPlacement: copy.ctaPlacement || 'closing_only',
     ctaMicro: copy.ctaMicro || null,
     ctaHeadline: copy.ctaHeadline || null,
+    ctaHref: copy.ctaHref,
+    ctaButtonLabel: copy.ctaButtonLabel,
+    ctaSubtext: copy.ctaSubtext,
     products,
   };
+  return customizeSpecialtyContent(serviceKey, built, estimate, options);
 }
 
 module.exports = {
   SERVICE_DETAILS_COPY,
+  SERVICE_DETAILS_LABELS,
+  serviceGuideLabel,
   serviceDetailsAvailable,
   buildServiceDetailsContent,
 };

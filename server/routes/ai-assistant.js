@@ -10,6 +10,8 @@ const { authenticate } = require('../middleware/auth');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const WavesAssistant = require('../services/ai-assistant/assistant');
 const { portalConversationIdentifier, runPortalTurn } = require('../services/ai-assistant/portal-turn');
+const { applyListSearch } = require('../services/list-search-sql');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const logger = require('../services/logger');
 const { resolveSessionScope, isSecondarySelection } = require('../services/account-properties');
 const assistantTools = require('../services/ai-assistant/tools');
@@ -476,7 +478,7 @@ router.post('/admin/conversations/:id/reply', adminAuthenticate, requireAdmin, a
 router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, next) => {
   try {
     const { days = 30, limit = 50, search, id } = req.query;
-    const searchTerm = typeof search === 'string' ? search.trim() : '';
+    const searchTerm = typeof search === 'string' ? cleanSearchInput(search) : '';
     const sort = req.query.sort === 'source' ? 'source' : 'received';
     const order = String(req.query.order || '').toLowerCase() === 'asc' ? 'asc' : 'desc';
     // Exact-id read (the Owed queue deep link pins a call that is outside the
@@ -512,15 +514,24 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
       const since = new Date(Date.now() - parseInt(days) * 86400000);
       q = q.where('cl.created_at', '>', since);
     } else {
-      const like = `%${searchTerm}%`;
-      q = q.where(b => b
-        .where('c.first_name', 'ilike', like)
-        .orWhere('c.last_name', 'ilike', like)
-        .orWhereRaw("(c.first_name || ' ' || c.last_name) ILIKE ?", [like])
-        .orWhere('cl.from_phone', 'ilike', like)
-        .orWhere('cl.to_phone', 'ilike', like)
-        .orWhere('cl.transcription', 'ilike', like)
-      );
+      q = applyListSearch(q, searchTerm, {
+        nameExprs: [
+          'c.first_name',
+          'c.last_name',
+          'c.company_name',
+        ],
+        textExprs: [
+          'c.first_name',
+          'c.last_name',
+          'c.company_name',
+          "CONCAT_WS(' ', c.first_name, c.last_name)",
+          'cl.from_phone',
+          'cl.to_phone',
+          'c.phone',
+          'cl.transcription',
+        ],
+        phoneExprs: ['cl.from_phone', 'cl.to_phone', 'c.phone'],
+      });
     }
 
     const effectiveLimit = exactId ? 1 : searchTerm ? Math.max(parseInt(limit), 1000) : parseInt(limit);

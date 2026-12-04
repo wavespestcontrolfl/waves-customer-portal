@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
@@ -572,6 +573,163 @@ async function auditBellPolicyMuted({ category, triggerKey = null, title = '', m
   return 1;
 }
 
+const ADMIN_PUSH_DELIVERY_ACTION = 'notification.admin_push.delivery';
+const AUDIT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_PUSH_RECEIPT_DEVICES = 16;
+const KNOWN_PUSH_STATUS_CODE_RE = /^(?:apns|fcm)_status_\d{3}$/;
+const TRIGGER_KEY_RE = /^[a-z][a-z0-9_:-]{0,63}$/i;
+const KNOWN_PUSH_PLATFORMS = new Set(['ios', 'android', 'web']);
+const KNOWN_PUSH_REASONS = new Set([
+  'BadDeviceToken', 'Unregistered', 'DeviceTokenNotForTopic', 'ExpiredProviderToken',
+  'InvalidProviderToken', 'TopicDisallowed', 'BadCertificate', 'BadCertificateEnvironment',
+  'PayloadTooLarge', 'TooManyRequests', 'TooManyProviderTokenUpdates', 'InternalServerError',
+  'ServiceUnavailable', 'Shutdown', 'IdleTimeout', 'MissingDeviceToken', 'MissingTopic',
+  'BadTopic', 'BadExpirationDate', 'BadMessageId', 'BadPath', 'MethodNotAllowed', 'ExpiredToken',
+  'UNREGISTERED', 'INVALID_ARGUMENT', 'SENDER_ID_MISMATCH', 'QUOTA_EXCEEDED',
+  'UNAVAILABLE', 'INTERNAL', 'THIRD_PARTY_AUTH_ERROR', 'NOT_FOUND', 'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED',
+  'unregistered', 'apns_not_configured', 'missing_device_token', 'apns_timeout', 'apns_sign_failed',
+  'fcm_not_configured', 'fcm_token_unavailable', 'fcm_auth_failed', 'pre_send_check_blocked',
+  'android_channel_disabled', 'push_not_configured', 'subscription_expired', 'send_window_closed',
+  'provider_failure', 'provider_error', 'superseded', 'superseded_before_push', 'push_in_flight',
+  'preferences_unavailable', 'push_disabled', 'subscription_lookup_failed',
+  'recipient_lookup', 'before_handoff', 'push_dispatch',
+]);
+
+function normalizePushReason(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (KNOWN_PUSH_REASONS.has(trimmed) || KNOWN_PUSH_STATUS_CODE_RE.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('apns_sign_failed:')) return 'apns_sign_failed';
+  if (trimmed.startsWith('fcm_auth_failed:')) return 'fcm_auth_failed';
+  return 'provider_error';
+}
+
+function hashPushKey(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16);
+}
+
+function deviceLegOutcome(leg) {
+  if (leg?.deduped) return 'deduped';
+  if (leg?.sent) return 'sent';
+  if (leg?.expired) return 'expired';
+  if (leg?.failed) return 'failed';
+  return 'skipped';
+}
+
+function summarizePushDevices(results) {
+  if (!Array.isArray(results) || results.length === 0) return [];
+  return results.slice(0, MAX_PUSH_RECEIPT_DEVICES).map((leg) => {
+    const reason = normalizePushReason(leg?.reason);
+    const platform = KNOWN_PUSH_PLATFORMS.has(leg?.platform) ? leg.platform : 'unknown';
+    return {
+      ...(leg?.subscriptionId ? { sub: String(leg.subscriptionId).slice(0, 8) } : {}),
+      platform,
+      outcome: deviceLegOutcome(leg),
+      ...(reason ? { reason } : {}),
+    };
+  });
+}
+
+function countPushAttemptStats(stats) {
+  if (Array.isArray(stats?.results)) {
+    const results = stats.results;
+    const subscriptions = Number(stats.subscriptions) || results.length;
+    const skipped = results.length === 0 && stats.superseded && subscriptions > 0
+      ? subscriptions
+      : results.filter((r) => r?.skipped).length;
+    return {
+      subscriptions,
+      sent: results.filter((r) => r?.sent && !r?.deduped).length,
+      deduped: results.filter((r) => r?.deduped).length,
+      failed: results.filter((r) => r?.failed).length,
+      expired: results.filter((r) => r?.expired).length,
+      skipped,
+    };
+  }
+  return {
+    subscriptions: Number(stats?.subscriptions) || 0,
+    sent: Number(stats?.sent) || 0,
+    deduped: 0,
+    failed: Number(stats?.failed) || 0,
+    expired: Number(stats?.expired) || 0,
+    skipped: typeof stats?.skipped === 'number' ? stats.skipped : 0,
+  };
+}
+
+function resolveAdminPushStatus({ stats, counts, pushFailed, inFlight, enabledCount, activeAdminCount }) {
+  if (pushFailed) return 'error';
+  if (enabledCount === 0) return activeAdminCount > 0 ? 'push_disabled' : 'no_devices';
+  if (!stats) return 'no_devices';
+  if (counts.sent > 0) return 'sent';
+  if (counts.failed > 0 || counts.expired > 0) return 'failed';
+  if (inFlight) return 'push_in_flight';
+  if (stats.skipped === 'superseded_before_push' || stats.superseded) return 'superseded';
+  if (counts.skipped > 0) return 'skipped';
+  if (counts.deduped > 0) return 'deduped';
+  return counts.subscriptions > 0 ? 'failed' : 'no_devices';
+}
+
+function buildAdminPushDeliveryMetadata({
+  triggerKey, dedupeKey, messageSid, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
+}) {
+  const devices = summarizePushDevices(stats?.results);
+  const safeError = normalizePushReason(errorTag || pushFailed);
+  const counts = countPushAttemptStats(stats);
+  const dedupeHash = hashPushKey(dedupeKey);
+  const sidHash = hashPushKey(messageSid);
+  const resolvedStatus = status || resolveAdminPushStatus({
+    stats, counts, pushFailed, inFlight, enabledCount, activeAdminCount,
+  });
+  return {
+    trigger_key: TRIGGER_KEY_RE.test(String(triggerKey || '')) ? String(triggerKey) : 'unknown',
+    ...(dedupeHash ? { dedupe_key_hash: dedupeHash } : {}),
+    ...(sidHash ? { message_sid_hash: sidHash } : {}),
+    dispatched_at: dispatchedAt || new Date().toISOString(),
+    status: resolvedStatus,
+    push_only: Boolean(pushOnly),
+    ...counts,
+    ...(devices.length ? { devices } : {}),
+    ...(safeError ? { error_tag: safeError } : {}),
+  };
+}
+
+/**
+ * Append-only delivery receipt for an admin/staff push dispatch
+ * (notification-triggers.js). Stored in audit_log instead of notifications.metadata
+ * so receipts survive Railway deploys, cover pushOnly reminders (null bellRowId),
+ * and never disturb notification version hashes, refreshOnDedupe diffs, or sweep fences.
+ */
+async function auditAdminPushDelivery({
+  triggerKey,
+  notificationId = null,
+  dedupeKey = null,
+  messageSid = null,
+  dispatchedAt,
+  status = null,
+  pushOnly = false,
+  stats = null,
+  pushFailed = null,
+  inFlight = false,
+  enabledCount = null,
+  activeAdminCount = 0,
+  errorTag = null,
+}) {
+  const safeNotificationId = AUDIT_UUID_RE.test(String(notificationId || '')) ? String(notificationId) : null;
+  return recordAuditEvent({
+    actor_type: 'system',
+    action: ADMIN_PUSH_DELIVERY_ACTION,
+    resource_type: 'notification',
+    resource_id: safeNotificationId,
+    metadata: buildAdminPushDeliveryMetadata({
+      triggerKey, dedupeKey, messageSid, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
+    }),
+  });
+}
+
 function ipFromReq(req) {
   return (req.headers?.['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || null;
 }
@@ -706,6 +864,59 @@ async function auditHistoryOrderPolicyChange({ actor_id = null, key, before, aft
   });
 }
 
+const BELL_BUTTON_TAP_ACTION = 'notification.bell_button.tapped';
+
+/**
+ * Admin tapped an action button on a bell notification row (Call, Handled,
+ * Called back, Bid, Reply, Voicemail Listen, etc.). Fire-and-forget: never
+ * blocks or fails the user action. Stores zero customer PII (no names, phone
+ * numbers, or message text) — only IDs, category, button kind, action id, and
+ * outcome so tap volume can be measured cleanly in audit_log.
+ */
+async function auditBellButtonTap({
+  actorId = null,
+  notificationId = null,
+  category = null,
+  buttonKind = null,
+  actionId,
+  outcome = 'ok',
+  ipAddress = null,
+  userAgent = null,
+} = {}) {
+  if (!actionId) return null;
+  const safeUuid = (v) => (AUDIT_UUID_RE.test(String(v || '')) ? String(v) : null);
+  return recordAuditEvent({
+    actor_type: 'admin',
+    actor_id: safeUuid(actorId),
+    action: BELL_BUTTON_TAP_ACTION,
+    resource_type: 'notification',
+    resource_id: safeUuid(notificationId),
+    metadata: {
+      category: category ? String(category) : null,
+      buttonKind: buttonKind ? String(buttonKind) : null,
+      actionId: String(actionId),
+      outcome: String(outcome || 'ok'),
+    },
+    ip_address: ipAddress,
+    user_agent: userAgent,
+  });
+}
+
+async function auditServiceDetailsPdfOpened({
+  estimateId, serviceKey, scope = null, ipAddress = null, userAgent = null,
+}) {
+  if (!estimateId || !serviceKey) return;
+  return recordAuditEvent({
+    actor_type: 'customer',
+    action: 'estimate.service_details_pdf_opened',
+    resource_type: 'estimate',
+    resource_id: String(estimateId),
+    metadata: { service_key: String(serviceKey), ...(scope ? { scope: String(scope) } : {}) },
+    ip_address: ipAddress,
+    user_agent: userAgent,
+  });
+}
+
 module.exports = {
   recordAuditEvent,
   auditPestFrequencyChange,
@@ -716,6 +927,7 @@ module.exports = {
   auditVendorOrder,
   auditHistoryOrderPolicyChange,
   auditTerminalHandoffMint,
+  auditServiceDetailsPdfOpened,
   auditTerminalHandoffRateLimited,
   auditTerminalHandoffValidate,
   auditPaymentReconcile,
@@ -732,6 +944,10 @@ module.exports = {
   auditInternalAdminAlertDeliveryIssue,
   auditBellPolicyMuted,
   BELL_POLICY_MUTED_ACTION,
+  auditAdminPushDelivery,
+  ADMIN_PUSH_DELIVERY_ACTION,
+  auditBellButtonTap,
+  BELL_BUTTON_TAP_ACTION,
   ipFromReq,
   uaFromReq,
 };

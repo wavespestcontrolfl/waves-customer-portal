@@ -277,4 +277,300 @@ describe('saved estimate send confirmation',()=>{
   expect(bodies[1].ccEmails).toEqual(['fixed@example.com']);
   expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
  });
+
+ it('defaults email sends to link-only, lets operator opt into attaching the PDF copy, and disables submit while refetching preview',async()=>{
+  let resolveSecondPreview;
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{email:{ok:true,real:true}}});
+   if(url.includes('attachPdf=1')) return new Promise(resolve=>{resolveSecondPreview=resolve;});
+   return json({...preview,canAttachPdf:true,attachPdf:false,proposalMode:false});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  const checkbox=screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i});
+  expect(checkbox).not.toBeChecked();
+
+  fireEvent.click(checkbox);
+  expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
+  resolveSecondPreview({ok:true,status:200,json:async()=>({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-v2'})});
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body).toMatchObject({sendMethod:'email',attachPdf:true,messageVersion:'message-v2'});
+ });
+
+ it('shows proposal PDF note instead of opt-in checkbox when proposalMode is true',async()=>{
+  vi.stubGlobal('fetch',vi.fn(()=>json({...preview,canAttachPdf:false,proposalMode:true})));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  expect(screen.queryByRole('checkbox',{name:/Attach estimate PDF copy/i})).not.toBeInTheDocument();
+  expect(screen.getByText('Proposal PDF attaches automatically.')).toBeInTheDocument();
+ });
+
+ it('refreshes preview back to message-v1 when switching from PDF email to SMS and omits attachPdf',async()=>{
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{sms:{ok:true,real:true}}});
+   if(url.includes('attachPdf=1')) return json({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-pdf-v2'});
+   return json({...preview,canAttachPdf:true,attachPdf:false,messageVersion:'message-v1'});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([u])=>String(u).includes('attachPdf=1'))).toBe(true));
+
+  fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body).toMatchObject({sendMethod:'sms',messageVersion:'message-v1'});
+  expect(body).not.toHaveProperty('attachPdf');
+ });
+
+ it('keeps confirm disabled when a PDF preview refresh fails and allows retrying the preview',async()=>{
+  let failPdfPreview=true;
+  const fetcher=vi.fn((url)=>{
+   if(url.includes('attachPdf=1')){
+    if(failPdfPreview) return Promise.resolve({ok:false,status:500,json:async()=>({error:'Preview refresh failed'})});
+    return json({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-pdf-retried'});
+   }
+   return json({...preview,canAttachPdf:true,attachPdf:false,messageVersion:'message-v1'});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled();
+
+  fireEvent.click(screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i}));
+  await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Preview refresh failed'));
+  expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
+
+  failPdfPreview=false;
+  fireEvent.click(screen.getByRole('button',{name:'Retry preview'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+ });
+
+ it('shows suggested product label/SDS picker for email, caps at 4, and sends selected productDocs',async()=>{
+  const productCatalog={
+   enabled:true,
+   maxDocs:4,
+   products:[
+    {id:'11111111-1111-4111-8111-111111111111',name:'Termidor SC',epaRegNumber:'7969-210',activeIngredient:'Fipronil',hasLabel:true,hasSds:true,suggested:true},
+    {id:'22222222-2222-4222-8222-222222222222',name:'LESCO 0-0-16',epaRegNumber:null,activeIngredient:'Potash',hasLabel:true,hasSds:true,suggested:false},
+    {id:'33333333-3333-4333-8333-333333333333',name:'Snapshot 2.5TG',epaRegNumber:'62719-175',activeIngredient:'Isoxaben',hasLabel:true,hasSds:false,suggested:false},
+   ],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){
+    return json({sent:true,channels:{email:{ok:true,real:true,attachedProductDocs:[{name:'Termidor SC',docType:'label'}]}}});
+   }
+   if(String(url).includes('/product-docs')) return json(productCatalog);
+   return json(preview);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  expect(await screen.findByText('Suggested')).toBeInTheDocument();
+  expect(screen.getByText('0/4 selected')).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Filter products by name or EPA #'),{target:{value:'7969'}});
+  expect(screen.getByText('Termidor SC')).toBeInTheDocument();
+  expect(screen.queryByText('LESCO 0-0-16')).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Filter products by name or EPA #'),{target:{value:''}});
+  fireEvent.click(screen.getByLabelText('Attach Termidor SC Label'));
+  fireEvent.click(screen.getByLabelText('Attach Termidor SC SDS'));
+  fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 Label'));
+  fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 SDS'));
+  expect(screen.getByText('4/4 selected')).toBeInTheDocument();
+  expect(screen.getByLabelText('Attach Snapshot 2.5TG Label')).toBeDisabled();
+
+  fireEvent.click(screen.getByLabelText('Remove LESCO 0-0-16 (SDS)'));
+  fireEvent.click(screen.getByLabelText('Attach Termidor SC SDS'));
+  fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 Label'));
+  expect(screen.getByText('1/4 selected')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.productDocs).toEqual([{productId:'11111111-1111-4111-8111-111111111111',docType:'label'}]);
+  expect(await screen.findByText(/with Termidor SC LABEL/)).toBeInTheDocument();
+ });
+
+ it('hides product docs picker when gate is disabled and omits productDocs on SMS-only sends',async()=>{
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{sms:{ok:true,real:true}}});
+   if(String(url).includes('/product-docs')) return json({enabled:false,maxDocs:4,products:[]});
+   return json(preview);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([u])=>String(u).includes('/product-docs'))).toBe(true));
+  expect(screen.queryByText(/Product labels & SDS/i)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body).not.toHaveProperty('productDocs');
+ });
+
+ it('unlocks controls and clears selected productDocs after a pre-dispatch 403 PRODUCT_DOCS_DISABLED response',async()=>{
+  let posts=0;
+  const productCatalog={
+   enabled:true,
+   maxDocs:4,
+   products:[
+    {id:'11111111-1111-4111-8111-111111111111',name:'Termidor SC',epaRegNumber:'7969-210',activeIngredient:'Fipronil',hasLabel:true,hasSds:false,suggested:true},
+   ],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){
+    posts++;
+    if(posts===1) return json({code:'PRODUCT_DOCS_DISABLED',error:'Product label and SDS attachments are currently disabled.'},403);
+    return json({sent:true,channels:{email:{ok:true,real:true}}});
+   }
+   if(String(url).includes('/product-docs')) return json(productCatalog);
+   return json(preview);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(await screen.findByLabelText('Attach Termidor SC Label'));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Product label and SDS attachments are currently disabled.');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Retrying checks the same attempt');
+  expect(screen.getByText('0/4 selected')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
+  const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  expect(bodies).toHaveLength(2);
+  expect(bodies[0].productDocs).toHaveLength(1);
+  expect(bodies[1]).not.toHaveProperty('productDocs');
+  expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
+ });
+
+ it('offers unchecked Service Guide PDF toggle, enforces max 1 attachment with Estimate PDF, and sends attachServiceGuideKey on email',async()=>{
+  const previewWithGuides={
+   ...preview,
+   canAttachPdf:true,
+   availableServiceGuides:[
+    {key:'pest_control',label:'Pest Protection'},
+    {key:'lawn_care',label:'Lawn Care'},
+   ],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{email:{ok:true,real:true}}});
+   return json(previewWithGuides);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+
+  const estBox=screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i});
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Service Guide PDF \(no estimate total\)/i});
+  expect(estBox).not.toBeChecked();
+  expect(guideBox).not.toBeChecked();
+  expect(screen.getByText(/Choose either the Estimate PDF or one Service Guide PDF/i)).toBeInTheDocument();
+
+  fireEvent.click(estBox);
+  expect(estBox).toBeChecked();
+  fireEvent.click(guideBox);
+  expect(guideBox).toBeChecked();
+  expect(estBox).not.toBeChecked();
+
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText('Select Service Guide PDF'),{target:{value:'lawn_care'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.attachServiceGuideKey).toBe('lawn_care');
+  expect(body).not.toHaveProperty('attachPdf');
+ });
+
+ it('unlocks controls and clears attachServiceGuideKey after a pre-dispatch 403 SERVICE_GUIDE_DISABLED response',async()=>{
+  let posts=0;
+  const previewWithGuides={
+   ...preview,
+   canAttachPdf:true,
+   availableServiceGuides:[{key:'pest_control',label:'Pest Protection'}],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){
+    posts++;
+    if(posts===1) return json({code:'SERVICE_GUIDE_DISABLED',error:'Service Guide PDF attachments are currently disabled.'},403);
+    return json({sent:true,channels:{email:{ok:true,real:true}}});
+   }
+   return json(previewWithGuides);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Pest Protection Guide PDF \(no estimate total\)/i});
+  fireEvent.click(guideBox);
+  expect(guideBox).toBeChecked();
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Service Guide PDF attachments are currently disabled.');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Retrying checks the same attempt');
+  expect(guideBox).not.toBeChecked();
+
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
+  const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  expect(bodies).toHaveLength(2);
+  expect(bodies[0].attachServiceGuideKey).toBe('pest_control');
+  expect(bodies[1]).not.toHaveProperty('attachServiceGuideKey');
+  expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
+ });
+
+ it('lets staff edit the estimate SMS, blocks removing the estimate link, and resets cleanly to default',async()=>{
+  const previewWithUrl={
+   ...preview,
+   customerUrl:'https://portal.wavespestcontrol.com/estimate/trish-123',
+   messages:{
+    ...preview.messages,
+    sms:'Hi Trish, your Waves estimate is ready: portal.wavespestcontrol.com/estimate/trish-123\n\nReply STOP to opt out.',
+   },
+  };
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'
+   ? json({sent:true,channels:{sms:{ok:true,real:true}}})
+   : json(previewWithUrl));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
+  const smsBox=screen.getByRole('textbox',{name:'Text message'});
+  expect(smsBox).toHaveValue(previewWithUrl.messages.sms);
+
+  // Removing the estimate link blocks before any POST
+  fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay!\n\nReply STOP to opt out.'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Keep the estimate link in the text message');
+  expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
+
+  // Removing the opt-out disclosure blocks before any POST
+  fireEvent.change(smsBox,{target:{value:'Hi Trish, sorry for the delay! portal.wavespestcontrol.com/estimate/trish-123'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reply STOP to opt out.');
+  expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
+
+  // Reset restores default and omits customSmsText
+  fireEvent.click(screen.getByRole('button',{name:'Reset to default'}));
+  expect(smsBox).toHaveValue(previewWithUrl.messages.sms);
+
+  // Editing while keeping the link sends customSmsText
+  const customBody='Hi Trish, sorry for the delay! Here is your quote: portal.wavespestcontrol.com/estimate/trish-123\n\nReply STOP to opt out.';
+  fireEvent.change(smsBox,{target:{value:customBody}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.customSmsText).toBe(customBody);
+ });
 });

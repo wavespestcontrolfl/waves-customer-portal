@@ -158,7 +158,7 @@ describe('the provider-boundary fence on a PDF-bearing send', () => {
       // The fence rides every prepared send, with the file or without it. The
       // follow-up composes it into its handoff chain (the final-send check goes last).
       expect(src).toMatch(file === 'estimate-follow-up.js'
-        ? /: pdfCopy\.withProviderHandoff;[\s\S]*withProviderHandoff: checkoutProviderHandoff\(est, outcome, innerHandoff, \{ stage: followupStage, quotedExpiresAt \}\)/
+        ? /const innerHandoff = pdfCopy\.withProviderHandoff;[\s\S]*withProviderHandoff: checkoutProviderHandoff\(est, outcome, innerHandoff, \{ stage: followupStage, quotedExpiresAt \}\)/
         : /withProviderHandoff: pdfCopy\.withProviderHandoff/);
     }
   });
@@ -385,7 +385,7 @@ describe('the document\'s own input is the fence (codex #6343 r14)', () => {
 describe('prepareDeliveryPdfCopy: the delivery send\'s whole PDF step (codex #6343 r8)', () => {
   let build;
   const fresh = (extra = {}) => row({ status: 'sending', ...extra });
-  const prepare = (input = {}) => emailPdf.prepareDeliveryPdfCopy({ freshEstimate: fresh(), sendTo: 'lead@example.com', validThrough: new Date('2099-01-01T00:00:00Z'), ...input });
+  const prepare = (input = {}) => emailPdf.prepareDeliveryPdfCopy({ freshEstimate: fresh(), sendTo: 'lead@example.com', validThrough: new Date('2099-01-01T00:00:00Z'), reviewedMessages: { email: { pdfCopy: true } }, ...input });
   beforeEach(() => {
     jest.clearAllMocks();
     db.mockReset();
@@ -400,8 +400,15 @@ describe('prepareDeliveryPdfCopy: the delivery send\'s whole PDF step (codex #63
   });
   afterEach(() => build.mockRestore());
 
-  test('gate on, plain estimate: attachment, the delivery note, a fence, no warning', async () => {
-    const out = await prepare();
+  test('default (no attachPdf opt-in): link-only, carries recipient fence without PDF', async () => {
+    const out = await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: fresh(), sendTo: 'lead@example.com', validThrough: new Date('2099-01-01T00:00:00Z') });
+    expect(out).toMatchObject({ expected: false, attachment: null, note: '' });
+    expect(out.fence.withProviderHandoff).toEqual(expect.any(Function));
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  test('gate on, opt-in attachPdf: attachment, the delivery note, a fence, no warning', async () => {
+    const out = await prepare({ attachPdf: true, reviewedMessages: null });
     expect(out).toMatchObject({ expected: true, attachment: ATTACHMENT, note: pdf.ESTIMATE_EMAIL_PDF_NOTES.delivery, warning: null });
     expect(out.fence.withProviderHandoff).toEqual(expect.any(Function));
     expect(build).toHaveBeenCalledWith(expect.objectContaining({ id: ID }), { validThrough: new Date('2099-01-01T00:00:00Z') });
@@ -409,8 +416,9 @@ describe('prepareDeliveryPdfCopy: the delivery send\'s whole PDF step (codex #63
 
   test('a commercial proposal, the gate off, or a review with no stored decision: nothing expected, nothing built', async () => {
     const proposalRow = fresh({ estimate_data: { proposal: { enabled: true, buildings: [{ name: 'x', lineItems: [{ id: 'a', description: 'a', quantity: 1, unit: 'acre', unitPrice: 1, frequency: 'one_time' }] }] } } });
-    for (const input of [{ proposalMode: true }, { freshEstimate: proposalRow }, { reviewedMessages: { email: { provider: 'sendgrid' } } }]) {
-      expect(await prepare(input)).toMatchObject({ expected: false, attachment: null, fence: null });
+    expect(await prepare({ proposalMode: true })).toMatchObject({ expected: false, attachment: null, fence: null });
+    for (const input of [{ freshEstimate: proposalRow }, { reviewedMessages: { email: { provider: 'sendgrid' } } }]) {
+      expect(await prepare(input)).toMatchObject({ expected: false, attachment: null });
     }
     setGates(false);
     expect(await prepare()).toMatchObject({ expected: false, attachment: null });
@@ -641,9 +649,9 @@ describe('a render that produces nothing keeps the provider-boundary fence (code
     expect(await emailPdf.openEstimateEmailPdf({ estimateId: ID, templateKey: 'estimate.viewed_followup' })).toEqual({ attachments: [], payload: {} });
   });
 
-  test('delivery: expected but no file keeps the claimed-state / address / call-side fence', async () => {
+  test('delivery: reviewed-pdf expected but no file keeps the claimed-state / address / call-side fence', async () => {
     const draft = (extra = {}) => row({ status: 'sending', ...extra });
-    const copy = await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft(), sendTo: 'lead@example.com', validThrough: new Date('2099-01-01T00:00:00Z') });
+    const copy = await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft(), sendTo: 'lead@example.com', validThrough: new Date('2099-01-01T00:00:00Z'), reviewedMessages: { email: { pdfCopy: true } } });
     expect(copy).toMatchObject({ expected: true, attachment: null, note: '' });
     const check = async (current) => { readsRow(current); return (await fenceOf(copy.fence))({ database: db }); };
     await expect(check(draft())).resolves.toEqual({ ok: true });
@@ -654,12 +662,33 @@ describe('a render that produces nothing keeps the provider-boundary fence (code
     await expect(check(draft())).rejects.toMatchObject({ reason: 'call_side_call_draft_block' });
   });
 
-  test('delivery: a proposal, a gate-off send, and a review without the decision still get no fence at all', async () => {
+  test('delivery: explicit attachPdf=true marks requiredFailed=true when render returns null or throws', async () => {
     const draft = row({ status: 'sending' });
-    expect((await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft, sendTo: 'lead@example.com', proposalMode: true })).fence).toBeNull();
-    expect((await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft, sendTo: 'lead@example.com', reviewedMessages: { email: { provider: 'sendgrid' } } })).fence).toBeNull();
+    const failed = await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft, sendTo: 'lead@example.com', attachPdf: true });
+    expect(failed).toMatchObject({ expected: true, attachment: null, requiredFailed: true });
+  });
+
+  test('delivery: proposal gets no fence; default no-opt-in, gate-off, and review without decision keep the recipient/state fence', async () => {
+    const draft = (extra = {}) => row({ status: 'sending', ...extra });
+    expect((await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft(), sendTo: 'lead@example.com', proposalMode: true })).fence).toBeNull();
+    for (const opts of [
+      {},
+      { reviewedMessages: { email: { provider: 'sendgrid' } } },
+    ]) {
+      setGates(true);
+      const copy = await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft(), sendTo: 'lead@example.com', ...opts });
+      expect(copy.expected).toBe(false);
+      const check = await fenceOf(copy.fence);
+      readsRow(draft({ customer_email: 'corrected@example.com' }));
+      await expect(check({ database: db })).rejects.toMatchObject({ providerBoundaryBlocked: true, reason: 'recipient_changed' });
+    }
     setGates(false);
-    expect((await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft, sendTo: 'lead@example.com' })).fence).toBeNull();
+    const gateOffDefault = await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft(), sendTo: 'lead@example.com' });
+    expect(gateOffDefault.expected).toBe(false);
+    readsRow(draft({ status: 'declined' }));
+    await expect((await fenceOf(gateOffDefault.fence))({ database: db })).rejects.toMatchObject({ providerBoundaryBlocked: true, reason: 'estimate_not_open' });
+    const gateOffExplicit = await emailPdf.prepareDeliveryPdfCopy({ freshEstimate: draft(), sendTo: 'lead@example.com', attachPdf: true });
+    expect(gateOffExplicit).toMatchObject({ expected: true, requiredFailed: true, attachment: null });
   });
 });
 

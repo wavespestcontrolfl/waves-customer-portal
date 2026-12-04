@@ -459,6 +459,9 @@ async function createRequestLocked(conn, p, asOf = new Date()) {
 
 async function sweepProduct(ctx, p) {
   const { conn, result } = ctx;
+  const { fullAutoInventoryLive } = require('../../config/feature-gates');
+  const { isTrackedBaseSku } = require('./auto-inventory-shadow');
+  if (fullAutoInventoryLive() && isTrackedBaseSku(p.name)) return;
   // A live request comes FIRST: it carries its own quantity and unit, so a
   // reorder quantity cleared after it was raised must not stop its bell
   // from being retried (Codex r14 P2). Creation-only configuration is

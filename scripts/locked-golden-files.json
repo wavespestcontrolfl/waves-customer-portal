@@ -1,0 +1,19 @@
+{
+  "description": "Owner-locked pricing baselines and core golden safety files (owner 2026-12-04). Edits require ALLOW_GOLDEN_EDIT=1, which guard-bash blocks agents from setting.",
+  "files": [
+    "scripts/locked-golden-files.json",
+    "server/tests/billing-rule-home-ratchet.test.js",
+    "server/tests/fixtures/lawn-pricing-golden-master.json",
+    "server/tests/invoice-amount-owed-ratchet.test.js",
+    "server/tests/lawn-pricing-golden-master.test.js",
+    "server/tests/pricing-engine-v1-adapter.baseline.json",
+    "server/tests/pricing-engine-v1-adapter.local-baseline.json",
+    "server/tests/pricing-engine-v1-adapter.regression.test.js",
+    "server/tests/pricing-engine.baseline.json",
+    "server/tests/pricing-engine.local-baseline.json",
+    "server/tests/pricing-engine.regression.test.js",
+    "server/tests/public-route-allowlist.test.js",
+    "server/tests/qa-journey-coverage-grid.test.js",
+    "server/tests/specialty-pricing-configs-ratchet.test.js"
+  ]
+}

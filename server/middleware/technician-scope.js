@@ -97,6 +97,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // the technician's own route/customers; reset-baseline is requireAdmin).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/customers$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/(assess|confirm)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/photos\/[^/]+\/original$/ },
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/(service|history|baseline|latest)\/[^/]+$/ },
   // Consultation outcome on a visit (the router pins it to the assigned tech).
   { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/consultations\/[^/]+\/outcome$/ },

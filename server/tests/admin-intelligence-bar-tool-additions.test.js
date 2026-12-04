@@ -10,7 +10,6 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 process.env.ANTHROPIC_API_KEY = 'test-key';
 process.env.GATE_IB_PLATFORM = 'true';
-process.env.GATE_IB_TOOL_SEARCH = 'true';
 process.env.MODEL_FLAGSHIP = 'claude-opus-5-5';
 
 const mockMessagesCreate = jest.fn();
@@ -30,13 +29,18 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
 // The platform path starts a durable task per request; keep it off the database.
-jest.mock('../services/intelligence-bar/tasks', () => ({
-  begin: jest.fn(async () => ({ task: { id: 'task-1', state: 'running', checkpoint: [] }, created: true })),
-  checkpoint: jest.fn(async () => undefined),
-  claimResume: jest.fn(), get: jest.fn(), list: jest.fn(), snapshot: jest.fn(async () => ({ state: 'done' })),
-  requestStartedAt: jest.fn(() => new Date()),
-  purgeExpiredTasks: jest.fn(),
-}));
+jest.mock('../services/intelligence-bar/tasks', () => {
+  const actual = jest.requireActual('../services/intelligence-bar/tasks');
+  return {
+    begin: jest.fn(async () => ({ task: { id: 'task-1', state: 'running', checkpoint: [] }, created: true })),
+    checkpoint: jest.fn(async () => undefined),
+    claimResume: jest.fn(), get: jest.fn(), list: jest.fn(), snapshot: jest.fn(async () => ({ state: 'done' })),
+    requestStartedAt: jest.fn(() => new Date()),
+    purgeExpiredTasks: jest.fn(),
+    stripLegacySearchBlocks: actual.stripLegacySearchBlocks,
+    legacySearchReferencedNames: actual.legacySearchReferencedNames,
+  };
+});
 jest.mock('../services/intelligence-bar/task-context', () => ({
   resolve: jest.fn(async () => ({ target: null, targets: [] })),
   prepareReadInput: jest.fn(async (input) => ({ input })),

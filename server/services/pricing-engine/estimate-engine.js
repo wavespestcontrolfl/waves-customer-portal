@@ -3,7 +3,7 @@
 // Combines property calculation, service pricing, and discounts
 // into a complete customer estimate
 // ============================================================
-const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE } = require('./constants');
+const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE, PALM } = require('./constants');
 const { termiteAnnualPlanSelectionEnabled } = require('../../config/feature-gates');
 const { resolveLawnCostPlusBasis } = require('./lawn-cost-plus-knobs');
 
@@ -337,6 +337,54 @@ const { resolveCommercialCadence, resolveCommercialPestCadenceOverride, resolveC
 
 // Every top dressing line is quote-only: the office prices it by hand (owner 2026-10-29).
 const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
+
+function isUnpricedQuoteOnlyLine(item) {
+  if (!item) return false;
+  if (item.quoteRequired === true) return true;
+  return item.service === 'top_dressing' && item.requiresCustomQuote === true;
+}
+
+function shouldShareFireAntVisitCharges(input) {
+  return !(input && input.areaAddOnPricingKnobs && input.areaAddOnPricingKnobs.shareFireAntVisitCharges === false);
+}
+
+function fireAntVisitContextForEstimate(faOpts, services, input) {
+  const replayedCtx = input?.areaAddOnPricingKnobs?.standaloneFireAntVisitContext;
+  if (replayedCtx === 'sameTripAddOn') return services.lawn ? 'sameTripAddOn' : 'standalone';
+  if (replayedCtx === 'standalone') return 'standalone';
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  if (turfPricingV2Live && turfPricingV2Live() && services.lawn && faOpts.visitContext === 'sameTripAddOn' && input?.savedEstimateReplay !== true) {
+    return 'sameTripAddOn';
+  }
+  return 'standalone';
+}
+
+function buildPluggingEstimateLine(services, input) {
+  const plugArea = services.plugging.area;
+  const plugAreaEntered = plugArea !== undefined && plugArea !== null && plugArea !== '' && Number(plugArea) !== 0;
+  const plugSpacing = services.plugging.spacing || 12;
+  const pluggingV2 = typeof input.pluggingV2Replay === 'boolean' ? input.pluggingV2Replay : undefined;
+  const pluggingPricingKnobs = input.pluggingPricingKnobs;
+  return plugAreaEntered
+    ? pricePlugging(plugArea, plugSpacing, {
+      urgency: services.plugging.urgency || 'ROUTINE',
+      afterHours: services.plugging.afterHours || false,
+      legacyUrgency: legacyPricingRules(input),
+      ...(typeof pluggingV2 === 'boolean' ? { pluggingV2 } : {}),
+      ...(pluggingPricingKnobs ? { pluggingPricingKnobs } : {}),
+    })
+    : pluggingAreaRequiredLine(plugSpacing, typeof pluggingV2 === 'boolean' ? { pluggingV2 } : {});
+}
+
+function fireAntCarriedCharges(input, result) {
+  if (!shouldShareFireAntVisitCharges(input) || !result) {
+    return { driveAlreadyCarried: false, adminAlreadyCarried: false };
+  }
+  return {
+    driveAlreadyCarried: Boolean(result.carriesVisitDrive),
+    adminAlreadyCarried: Boolean(result.carriesJobAdmin),
+  };
+}
 
 function serviceSelected(value) {
   if (value === true) return true;
@@ -975,6 +1023,24 @@ function stripBedBugInternalPricing(result) {
 // A stored estimate re-priced as sold also restores its quote-time minimum and renewal price (input
 // .wholeHomeSealReplay, read from the saved priced rows by estimate-whole-home-replay.js and honored only on a
 // replay): a Settings change never moves a quoted price. A NEW quote reads the live Settings table.
+function twoStoryWholeHomeFootprint(exclusion, property, input, stories, rawLivingSqFt) {
+  if (legacyRodentAudit1202(input, 'rodent_exclusion') || stories < 2) return rawLivingSqFt;
+  if (Number(exclusion.footprint) > 0) return Number(exclusion.footprint);
+  const explicitPropFp = Number(input?.footprintSqFt ?? input?.footprint ?? 0);
+  if (explicitPropFp > 0 && property.footprintUnknown !== true && input.footprintUnknown !== true) {
+    return explicitPropFp;
+  }
+  const basisLiving = Number(exclusion.homeSqFt) > 0 ? Number(exclusion.homeSqFt) : Number(rawLivingSqFt || 0);
+  return basisLiving > 0 ? Math.max(1, Math.round(basisLiving / stories)) : rawLivingSqFt;
+}
+
+function twoStoryWholeHomeGuaranteeArea(exclusion, property, input, stories, rawLivingSqFt, selectedFootprint) {
+  if (legacyRodentAudit1202(input, 'rodent_exclusion') || stories < 2) return rawLivingSqFt;
+  if (Number(exclusion.homeSqFt) > 0 || Number(property.homeSqFt) > 0) return rawLivingSqFt;
+  const fp = Number(selectedFootprint) > 0 ? Number(selectedFootprint) : Number(property.footprint || 0);
+  return fp > 0 ? Math.round(fp * stories) : rawLivingSqFt;
+}
+
 function wholeHomeSealInputs(exclusion, property, input) {
   if (exclusion.sealScope !== 'whole_home') return null;
   const replay = input.savedEstimateReplay === true;
@@ -985,10 +1051,14 @@ function wholeHomeSealInputs(exclusion, property, input) {
     throw wholeHomeInputError('A whole-home seal needs the per-point exclusion (pricingVersion v2). Choose Spot seal or reprice from the estimate tool.', 'EXCLUSION_WHOLE_HOME_INCOMPATIBLE');
   }
   const frozen = replay ? input.wholeHomeSealReplay : null;
+  const stories = Number(exclusion.stories || property.stories || 1) || 1;
+  const rawLivingSqFt = exclusion.homeSqFt || property.homeSqFt || property.footprint || 0;
+  const selectedFootprint = twoStoryWholeHomeFootprint(exclusion, property, input, stories, rawLivingSqFt);
   return {
     sealScope: 'whole_home',
-    homeSqFt: exclusion.homeSqFt || property.homeSqFt || property.footprint || 0,
-    stories: exclusion.stories || property.stories || 1,
+    homeSqFt: selectedFootprint,
+    guaranteeHomeSqFt: twoStoryWholeHomeGuaranteeArea(exclusion, property, input, stories, rawLivingSqFt, selectedFootprint),
+    stories,
     roofType: exclusion.roofType || property.roofType || 'shingle',
     ...(frozen ? { frozenMinimum: frozen.minimum, frozenRenewal: frozen.renewal } : {}),
   };
@@ -1127,6 +1197,47 @@ function legacyTwoStoryRoof(input, serviceKey = null) {
     && !(serviceKey && [input.addedServiceKeys, input.currentRulesServices].some((list) => Array.isArray(list) && list.includes(serviceKey)));
 }
 
+// Rodent full-suite audit cleanup (owner 2026-12-02, new quotes only):
+// two-story whole-home exclusion footprint sizing, $995 standalone inspection waiver,
+// and free WaveGuard member rodent assessment ($0 inspection / exclusion inspect fee).
+const RODENT_AUDIT_1202_SERVICES = new Set(['rodent_exclusion', 'exclusion', 'rodent_inspection', 'rodent_bait_setup']);
+function legacyRodentAudit1202(input, serviceKey = null) {
+  const keysToCheck = serviceKey === 'rodent_bait_setup'
+    ? ['rodent_bait_setup', 'rodent_bait', 'commercial_rodent_bait']
+    : (serviceKey ? [serviceKey] : []);
+  return input?.legacyRodentAudit1202 === true
+    && !(keysToCheck.length && [input.addedServiceKeys, input.rodentAudit1202CurrentServices].some((list) => Array.isArray(list) && keysToCheck.some((k) => list.includes(k))));
+}
+
+function rodentAudit1202MetadataFields(input) {
+  const legacy = legacyRodentAudit1202(input);
+  return {
+    legacyRodentAudit1202: legacy,
+    ...(legacy ? { rodentAudit1202CurrentServices: [...new Set([...(input.rodentAudit1202CurrentServices || []), ...(input.addedServiceKeys || [])])] } : {}),
+  };
+}
+
+function stampRodentAudit1202OnLine(line, input) {
+  if (line && RODENT_AUDIT_1202_SERVICES.has(line.service)) {
+    line.legacyRodentAudit1202 = legacyRodentAudit1202(input, line.service);
+  }
+}
+
+function isNonBaitWaveGuardMember(activeServiceKeys, priorQualifyingServices, setupWaiverPriorQualifyingServices, propertyIsCommercial) {
+  if (propertyIsCommercial) return false;
+  const otherQualifiers = [...new Set([...activeServiceKeys, ...priorQualifyingServices, ...setupWaiverPriorQualifyingServices])]
+    .filter((key) => key !== 'rodent_bait');
+  return determineWaveGuardTier(otherQualifiers).qualifyingCount > 0;
+}
+
+function pushBaitSetupIfOwed(lineItems, rodentPriced, isWaveGuardMember, propertyIsCommercial, property, commercialSubtype, input) {
+  if (!rodentPriced || isWaveGuardMember) return;
+  const setup = priceBaitSetup({ waived: false });
+  if (setup.price <= 0) return;
+  const markCommercialTaxable = propertyIsCommercial && !legacyRodentAudit1202(input, 'rodent_bait_setup');
+  lineItems.push(markCommercialTaxable ? markCommercialOneTimeLine(setup, property, { commercialSubtype }) : setup);
+}
+
 // WDO inspection by home size and construction (owner 2026-11-26: $150 to $275, new quotes only). It rides the same replay
 // mechanism with its own stamp (pricingMetadata.legacyWdoFlat): input.legacyWdoFlat is derived from the estimate's own stamp
 // (estimate-floor-signal-replay.js savedLegacyWdoFlatSignal), a priced estimate with no stamp (or inputs asking for a WDO
@@ -1163,6 +1274,8 @@ function legacyPestAboveTable(input) {
 }
 
 function resolveNewServicesV1ReplayState(input, newServicesV1Live) {
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  const turfV2Live = Boolean(turfPricingV2Live && turfPricingV2Live());
   const isAdded = (key) => Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes(key);
   const replayAllows = (key, requireExplicitKey = false) => {
     if (input?.savedEstimateReplay !== true) return false;
@@ -1172,6 +1285,7 @@ function resolveNewServicesV1ReplayState(input, newServicesV1Live) {
     return !requireExplicitKey;
   };
   const fireAntAllowed = newServicesV1Live
+    || turfV2Live
     || (!isAdded('area_addon_fire_ant_yard') && replayAllows('area_addon_fire_ant_yard'));
   const legacyPrice = Number(input?.savedStandaloneFireAntPrice);
   const legacyFireAntPriceReplay = input?.savedEstimateReplay === true
@@ -1305,9 +1419,39 @@ function legacySpecialty1126(input, serviceKey = null) {
 // quotes and applies a flat +10% when water touches the yard (ON_PROPERTY / ADJACENT / county dock /
 // manual override). Quotes priced before 2026-12-01 replay their exact original price through
 // pricingMetadata.legacyMosquitoWaterFlat (true = legacy graduated water + irrigation, false = flat 10).
+const memberWaspOutcome = (overrides = {}) => ({ eligible: false, capReached: false, usageUnavailable: false, stamp: false, legacy: false, ...overrides });
+function liveMemberFreeWaspDecision(input, activeServiceKeys, isCommercial = false) {
+  const gateOn = require('../../config/feature-gates').memberFreeTier1WaspLive?.() === true;
+  const hasExistingPest = !activeServiceKeys.includes('pest_control') && !isCommercial
+    && Array.isArray(input?.priorQualifyingServices) && input.priorQualifyingServices.includes('pest_control');
+  if (!gateOn || !hasExistingPest) return memberWaspOutcome();
+  const usage = input?.memberFreeTier1WaspUsage;
+  if (!usage || usage.available !== true || !Number.isInteger(usage.usedCount)) return memberWaspOutcome({ usageUnavailable: usage?.available === false });
+  const cap = Number.isInteger(usage.cap) && usage.cap > 0 ? usage.cap : 2;
+  if (usage.usedCount >= cap) return memberWaspOutcome({ capReached: true, usage });
+  return memberWaspOutcome({ eligible: true, stamp: true, usage });
+}
+function resolveMemberFreeTier1WaspDecision(input, activeServiceKeys = [], isCommercial = false) {
+  if (isCommercial) return memberWaspOutcome();
+  const addedStinging = Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('stinging_insect');
+  if (!addedStinging && input?.legacyMemberFreeTier1Wasp === true) return memberWaspOutcome({ legacy: true });
+  if (!addedStinging && typeof input?.memberFreeTier1Wasp === 'boolean') return memberWaspOutcome({ eligible: input.memberFreeTier1Wasp, stamp: input.memberFreeTier1Wasp });
+  return liveMemberFreeWaspDecision(input, activeServiceKeys, isCommercial);
+}
+function stampMemberWaspMetadata(result, pricingMetadata, decision) {
+  const applied = result.memberFreeTier1WaspApplied === true;
+  result.memberFreeTier1Wasp = applied; result.legacyMemberFreeTier1Wasp = decision.legacy;
+  pricingMetadata.memberFreeTier1Wasp = applied; pricingMetadata.legacyMemberFreeTier1Wasp = decision.legacy;
+}
+
 function legacyMosquitoWaterFlat(input, serviceKey = null) {
   return input?.legacyMosquitoWaterFlat === true
     && !(serviceKey === 'mosquito' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('mosquito'));
+}
+
+function legacyBedBugSubcontractFloor(input, serviceKey = null) {
+  return input?.legacyBedBugSubcontractFloor === true
+    && !(serviceKey === 'bed_bug' && Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('bed_bug'));
 }
 
 function stampMosquitoWaterFlatOnLine(line, input) {
@@ -1340,9 +1484,140 @@ function mosquitoTwoAcreProperty(property, base) {
   });
 }
 
-function palmReplayOverridesFor(input) {
+function resolvePalmPricingV2(input) {
+  const live = require('../../config/feature-gates').palmPricingV2Live?.() === true;
   if (Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('palm_injection')) {
-    return { minPerVisit: undefined, legacyComboReplay: false, legacyComboPricePerPalmReplay: undefined, appsPerYearReplay: undefined };
+    return live;
+  }
+  if (typeof input?.palmPricingV2Replay === 'boolean') return input.palmPricingV2Replay;
+  return live;
+}
+
+function resolveTermiteBaitService(services) {
+  return services?.termite || services?.termiteBait || services?.termite_bait || null;
+}
+
+function resolveMistingService(services) {
+  const { isMistingSelection } = require('../../utils/mosquito-misting-system');
+  return [services?.mosquitoMisting, services?.mosquito_misting].find(isMistingSelection) || null;
+}
+
+function resolveFoamRecurringService(services) {
+  return services?.foamRecurring || services?.foam_recurring || null;
+}
+
+function isPalmStackedWithScheduledVisit(services) {
+  const s = services && typeof services === 'object' ? services : {};
+  const hasMisting = Boolean(
+    resolveMistingService(s) && require('../../config/feature-gates').mosquitoMistingLive?.() === true
+  );
+  return Boolean(
+    s.pest
+    || serviceSelected(s.commercialPest)
+    || s.lawn
+    || serviceSelected(s.commercialLawn)
+    || s.treeShrub
+    || s.mosquito
+    || resolveTermiteBaitService(s)
+    || s.rodentBait
+    || resolveFoamRecurringService(s)
+    || hasMisting
+  );
+}
+
+function buildPalmLabTestLine(palmLine) {
+  const fee = Number(palmLine?.labTestFee || 0);
+  if (!(fee > 0)) return null;
+  const labelMode = palmLine.labTestMode === 'pool' ? 'Pool' : `${palmLine.palmCount} palms`;
+  const perPalmRate = palmLine.labTestMode === 'individual' && Number(palmLine.palmCount) > 0
+    ? roundMoney(fee / Number(palmLine.palmCount))
+    : PALM.labTestPerPalmFee;
+  return {
+    service: 'palm_lethal_bronzing_lab_test',
+    name: `UF Lethal Bronzing Lab Test (${labelMode})`,
+    label: 'UF Lethal Bronzing Lab Test',
+    price: fee,
+    priceBeforeDiscount: fee,
+    priceAfterDiscount: fee,
+    discountable: false,
+    tierDiscountable: false,
+    countsTowardWaveGuardTier: false,
+    taxable: false,
+    labTestMode: palmLine.labTestMode,
+    palmCount: palmLine.palmCount,
+    detail: palmLine.labTestMode === 'pool' ? 'Pooled sample pass-through' : `${palmLine.palmCount} × $${perPalmRate}/palm UF IFAS sample`,
+  };
+}
+
+function priceEstimatePalmLine(property, input, services, palmService) {
+  const palmOptions = serviceOptions(palmService);
+  const palmCountResolution = resolvePalmCount(property, palmOptions);
+  if (!Number.isInteger(palmCountResolution.palmCount) || palmCountResolution.palmCount <= 0) {
+    throw buildPalmCountError(palmCountResolution);
+  }
+  const palmPricingV2 = resolvePalmPricingV2(input);
+  if (palmOptions.assessmentOnly === true) {
+    const result = {
+      service: 'palm_injection',
+      treatmentType: palmOptions.treatmentType || null,
+      treatmentLabel: 'Palm Injection Assessment',
+      palmCount: palmCountResolution.palmCount,
+      annual: null,
+      monthly: null,
+      perVisit: null,
+      price: null,
+      quoteBased: true,
+      quoteRequired: true,
+      requiresCustomQuote: true,
+      requiresManualReview: true,
+      customQuoteReason: 'palm_injection_assessment_required',
+      reason: 'palm_injection_assessment_required',
+      manualReviewReasons: ['palm_injection_assessment_required'],
+      discountable: false,
+      tierQualifier: false,
+      excludeFromPctDiscount: true,
+      palmPricingV2,
+      warnings: [],
+    };
+    return [attachPalmCountMetadata(result, palmCountResolution)];
+  }
+  const result = pricePalmInjection(property, {
+    ...palmOptions,
+    // Do not default palmCount to 1. Service-level count prices the number of
+    // palms treated for this line; property-level count is only a resolver fallback.
+    palmCount: palmCountResolution.palmCount,
+    stackedWithScheduledVisit: isPalmStackedWithScheduledVisit(services),
+    // Replay preserves the quote-time per-visit minimum, frequency, and retired combo
+    // pricing on persisted estimates (never set on fresh quotes or newly added palm lines).
+    ...palmReplayOverridesFor(input),
+  });
+  attachPalmCountMetadata(result, palmCountResolution);
+  if (result.quoteRequired === true || result.annual == null) return [result];
+  // Historical quotes rounded this annualized value to whole dollars.
+  // Replay derives that mode from saved output; fresh quotes retain cents.
+  result.annualRounding = input.palmAnnualRounding === 'whole' ? 'whole' : 'cents';
+  result.annual = result.annualRounding === 'whole' ? Math.round(result.annual) : roundMoney(result.annual);
+  result.monthly = Math.round(result.annual / 12 * 100) / 100;
+  result.annualBeforeCredits = result.annual;
+  result.monthlyBeforeCredits = result.monthly;
+  const labLine = buildPalmLabTestLine(result);
+  return labLine ? [result, labLine] : [result];
+}
+
+function palmReplayOverridesFor(input) {
+  const palmPricingV2 = resolvePalmPricingV2(input);
+  if (Array.isArray(input?.addedServiceKeys) && input.addedServiceKeys.includes('palm_injection')) {
+    return {
+      minPerVisit: undefined,
+      legacyComboReplay: false,
+      legacyComboPricePerPalmReplay: undefined,
+      appsPerYearReplay: undefined,
+      legacyNutritionReplay: false,
+      labTestFeeReplay: undefined,
+      labTestModeReplay: undefined,
+      labTestPalmCountReplay: undefined,
+      palmPricingV2,
+    };
   }
   const legacyComboReplay = input?.palmLegacyComboReplay === true;
   return {
@@ -1350,6 +1625,11 @@ function palmReplayOverridesFor(input) {
     legacyComboReplay,
     ...(legacyComboReplay ? { treatmentType: 'combo', legacyComboPricePerPalmReplay: input?.palmLegacyComboPricePerPalmReplay } : {}),
     appsPerYearReplay: input?.palmAppsPerYearReplay,
+    ...(input?.palmLegacyNutritionReplay === true ? { legacyNutritionReplay: true } : {}),
+    labTestFeeReplay: input?.palmLabTestFeeReplay,
+    labTestModeReplay: input?.palmLabTestModeReplay,
+    labTestPalmCountReplay: input?.palmLabTestPalmCountReplay,
+    palmPricingV2,
   };
 }
 
@@ -1380,6 +1660,171 @@ function buildTermiteBaitPricingArgs(termiteOptions, input, modifiers, gates) {
     modifiers,
     knobs: replayed,
   };
+}
+
+function resolvePestGateFlags(input = {}) {
+  const fg = require('../../config/feature-gates');
+  const liveLarge = Boolean(fg.pestLargeHomeBracketsLive?.());
+  const livePerk = Boolean(fg.oneTimePestMemberPerkUnclampLive?.());
+  const added = new Set(Array.isArray(input.addedServiceKeys) ? input.addedServiceKeys : []);
+  const sharedLarge = typeof input.pestLargeHomeBracketsReplay === 'boolean'
+    ? input.pestLargeHomeBracketsReplay
+    : liveLarge;
+  return {
+    usePestLargeHomeBracketsForPlan: added.has('pest_control')
+      ? liveLarge
+      : (typeof input.pestPlanLargeHomeBracketsReplay === 'boolean'
+        ? input.pestPlanLargeHomeBracketsReplay
+        : sharedLarge),
+    usePestLargeHomeBracketsForOneTime: added.has('one_time_pest')
+      ? liveLarge
+      : (typeof input.oneTimePestLargeHomeBracketsReplay === 'boolean'
+        ? input.oneTimePestLargeHomeBracketsReplay
+        : sharedLarge),
+    unclampOneTimePestMemberPerk: added.has('one_time_pest')
+      ? livePerk
+      : (typeof input.oneTimePestMemberPerkUnclampedReplay === 'boolean'
+        ? input.oneTimePestMemberPerkUnclampedReplay
+        : livePerk),
+  };
+}
+
+function oneTimePestRecurringAnchor({
+  services,
+  planPestLine,
+  property,
+  input,
+  modifiers,
+  usePestLargeHomeBracketsForPlan,
+  usePestLargeHomeBracketsForOneTime,
+  pestProgramFloorArmed,
+  pestProgramFloorPerVisitResolved,
+}) {
+  if (!services.pest) return null;
+  const legacyBuf = legacyOneTimePestBuffer(input, 'one_time_pest');
+  const anchorFromLine = (line) => (line?.oneTimeAnchorPerApp ?? (legacyBuf
+    ? line?.basePrice
+    : ageFreeQuarterly(line, pestProgramFloorPerVisitResolved)));
+  if (usePestLargeHomeBracketsForOneTime === usePestLargeHomeBracketsForPlan) {
+    return anchorFromLine(planPestLine);
+  }
+  const anchorLine = pricePestControl(pestPropertyWithPhotoFacts(property, input.pestPhotoFacts), {
+    frequency: 'quarterly',
+    pricingVersion: services.pest.version || undefined,
+    roachType: services.pest.roachType || 'none',
+    modifiers,
+    legacyOneTimePestBuffer: legacyBuf,
+    legacyPestAboveTable: legacyPestAboveTable(input),
+    pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
+    pestProgramFloorArmed,
+    pestProgramFloorPerVisit: pestProgramFloorPerVisitResolved,
+  });
+  return anchorFromLine(anchorLine);
+}
+
+const COMMERCIAL_MANUAL_RECURRING_SPECS = Object.freeze({
+  commercial_pest: {
+    name: 'Commercial Pest Control',
+    originalRequestedService: 'pest_control',
+    taxable: true,
+    taxCategory: 'nonresidential_pest_control',
+    reason: 'Commercial pest control requires a manual proposal.',
+  },
+  commercial_lawn: {
+    name: 'Commercial Lawn Care',
+    originalRequestedService: 'lawn_care',
+    taxable: false,
+    taxCategory: 'lawn_spraying_or_treatment',
+    reason: 'Commercial lawn care requires a manual proposal.',
+  },
+  commercial_tree_shrub: {
+    name: 'Commercial Tree & Shrub',
+    originalRequestedService: 'tree_shrub',
+    taxable: false,
+    taxCategory: 'lawn_spraying_or_treatment',
+    reason: 'Commercial tree & shrub care requires a manual proposal.',
+  },
+  commercial_mosquito: {
+    name: 'Commercial Mosquito Control',
+    originalRequestedService: 'mosquito',
+    taxable: true,
+    taxCategory: 'nonresidential_pest_control',
+    reason: 'Commercial mosquito control requires a manual proposal.',
+  },
+  commercial_termite_bait: {
+    name: 'Commercial Termite Bait Monitoring',
+    originalRequestedService: 'termite_bait',
+    taxable: true,
+    taxCategory: 'nonresidential_pest_control',
+    reason: 'Commercial termite bait monitoring requires a manual proposal.',
+  },
+  commercial_rodent_bait: {
+    name: 'Commercial Rodent Bait Stations',
+    originalRequestedService: 'rodent_bait',
+    taxable: true,
+    taxCategory: 'nonresidential_pest_control',
+    reason: 'Commercial rodent bait stations require a manual proposal.',
+  },
+});
+
+function buildCommercialManualRecurringLine(service, property, commercialSubtype) {
+  const spec = COMMERCIAL_MANUAL_RECURRING_SPECS[service];
+  return {
+    service,
+    name: spec.name,
+    originalRequestedService: spec.originalRequestedService,
+    propertyType: 'commercial',
+    isCommercial: true,
+    commercialSubtype: commercialSubtype || property.commercialSubtype || null,
+    commercialPricingMode: 'manual_quote',
+    commercialManualScope: 'recurring',
+    estimatedPricing: false,
+    discountable: false,
+    excludeFromPctDiscount: true,
+    quoteRequired: true,
+    requiresManualReview: true,
+    autoQuoteRequiresAdminApproval: true,
+    manualReviewReasons: ['commercial_property_manual_quote_required'],
+    reason: spec.reason,
+    detail: spec.reason,
+    taxable: spec.taxable,
+    taxCategory: spec.taxCategory,
+    price: null,
+    monthly: null,
+    annual: null,
+    perApp: null,
+    pricingConfidence: 'LOW',
+  };
+}
+
+function addCommercialRecurringResult({
+  service,
+  lineItems,
+  activeServiceKeys,
+  property,
+  commercialSubtype,
+  manualOnly,
+  priceFn,
+  onManualPestFallback,
+}) {
+  if (manualOnly) {
+    const manualExists = (line) => line.service === service
+      && line.quoteRequired === true
+      && line.commercialManualScope === 'recurring';
+    if (!lineItems.some(manualExists)) {
+      lineItems.push(buildCommercialManualRecurringLine(service, property, commercialSubtype));
+    }
+    return;
+  }
+  const result = priceFn();
+  if (result.quoteRequired && onManualPestFallback) {
+    onManualPestFallback();
+    return;
+  }
+  if (!lineItems.some((line) => line.service === result.service)) {
+    lineItems.push(result);
+    if (!result.quoteRequired) activeServiceKeys.push(result.service);
+  }
 }
 
 function generateEstimate(input) {
@@ -1631,6 +2076,9 @@ function generateEstimate(input) {
     legacyPricingRules: legacyPricingRules(input),
     // Two-story roof-point stamp (see legacyTwoStoryRoof above): true = priced before the rule, no factor.
     legacyTwoStoryRoof: legacyTwoStoryRoof(input),
+    ...rodentAudit1202MetadataFields(input),
+    // Standalone Fire Ant + Area Add-On shared visit-charge stamp: true = priced with shared drive/admin.
+    shareFireAntVisitCharges: shouldShareFireAntVisitCharges(input),
     // WDO size + construction stamp (see legacyWdoFlat above): true = priced before the rule, the $250 flat price.
     legacyWdoFlat: legacyWdoFlat(input, 'wdo_inspection'),
     // One-time pest stamp (see legacyOneTimePestBuffer above): true = priced before the rule (2.2 multiple, plan age step).
@@ -1650,6 +2098,9 @@ function generateEstimate(input) {
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
     legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input),
+    // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
+    legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input),
+    palmPricingV2: resolvePalmPricingV2(input),
     ...year1PrepayStamp(input),
     // On an estimate priced before the specialty prices: the services of the three priced under them (added by this or an earlier
     // revision), so the next revision and replay keep them there while the older lines keep theirs.
@@ -1695,6 +2146,11 @@ function generateEstimate(input) {
       pricingMetadata.skippedReason = skipped.skippedReason;
     }
   };
+  const {
+    usePestLargeHomeBracketsForPlan,
+    usePestLargeHomeBracketsForOneTime,
+    unclampOneTimePestMemberPerk,
+  } = resolvePestGateFlags(input);
   let recurringPestRoachType = 'none';
   if (profileIsCommercial) property.isCommercial = true;
   else if (hasExplicitCommercialFlag) property.isCommercial = inputIsCommercial;
@@ -1731,6 +2187,8 @@ function generateEstimate(input) {
     // silently dropped while the estimate still looks priced.
     const alreadyHasManual = lineItems.some(
       (line) => line.service === result.service && line.quoteRequired === true
+        // Keep separately requested one-time manual lines distinct from gated recurring manual lines.
+        && line.commercialManualScope !== 'recurring'
         // A misting manual row shares commercial_pest's shape but is a different request: it neither hides nor is hidden by one.
         && (line.originalRequestedService === 'mosquito_misting') === (result.originalRequestedService === 'mosquito_misting')
     );
@@ -1748,6 +2206,15 @@ function generateEstimate(input) {
   // residential line. Gate off → exactly today's manual-quote behavior.
   const commercialScopedOneTimeArmed = propertyIsCommercial
     && require('../../config/feature-gates').gateEnvValue('GATE_COMMERCIAL_ONETIME_SCOPED');
+  const commercialAutoPricedSet = new Set(
+    Array.isArray(input.legacyCommercialAutoPriceServices)
+      ? input.legacyCommercialAutoPriceServices
+      : [],
+  );
+  const commercialManualOnlyFlag = propertyIsCommercial
+    && require('../../config/feature-gates').commercialManualOnlyLive?.() === true;
+  const commercialManualOnlyFor = (serviceKey) => commercialManualOnlyFlag
+    && !commercialAutoPricedSet.has(serviceKey);
   const useCommercialManualQuote = (selected, service = 'pest_control', opts = {}) => {
     if (!selected) return false;
     if (!propertyIsCommercial) return false;
@@ -1759,40 +2226,24 @@ function generateEstimate(input) {
   // Pest Control
   if (services.pest || serviceSelected(services.commercialPest)) {
     if (propertyIsCommercial) {
-      // Commercial auto-pricing (owner directive 2026-06-29: ALL commercial
-      // pricing is auto). Commercial pest is priced via the cost-buildup pricer
-      // (interior + exterior barrier, monthly baseline) and shown instantly with
-      // the "estimated, confirmed on site" disclaimer. FL-taxed. No size cap, no
-      // manual-quote fallback. (One-time commercial pest stays manual below.)
-      const result = priceCommercialPest(property, {
+      addCommercialRecurringResult({
+        service: 'commercial_pest',
+        lineItems,
+        activeServiceKeys,
+        property,
         commercialSubtype,
-        // Public quotes set this false when the building size is the synthetic
-        // confirm-step default (no measured building) — pest can't auto-price
-        // off it. Undefined (admin / measured) → auto-price as usual.
-        buildingSizeMeasured: input.buildingSizeMeasured,
-        // A commercial suite sized off the business-type default is NOT a
-        // measured building (buildingSizeMeasured stays false for every
-        // measured-only guard); recurring commercial pest alone may still
-        // price off it, graded LOW below.
-        allowEstimatedFootprint: input.footprintSizeEstimated === true,
-        // Risk-type cadence override (null → program default 12).
-        pestVisits: commercialPestVisits,
-        // Interior service selection ('excluded' → exterior-only base price;
-        // anything else keeps interior included, the default).
-        interiorService: input.commercialInteriorService,
-        floorsArmed: commercialFloorArmedFor('commercial_pest'),
-        // An estimate priced before interior-on-total-area (2026-11-26) keeps the footprint basis on replay.
-        legacyInteriorFootprint: legacyPricingRules(input, 'pest_control'),
+        manualOnly: commercialManualOnlyFor('commercial_pest'),
+        onManualPestFallback: () => addCommercialManualQuote('pest_control'),
+        priceFn: () => priceCommercialPest(property, {
+          commercialSubtype,
+          buildingSizeMeasured: input.buildingSizeMeasured,
+          allowEstimatedFootprint: input.footprintSizeEstimated === true,
+          pestVisits: commercialPestVisits,
+          interiorService: input.commercialInteriorService,
+          floorsArmed: commercialFloorArmedFor('commercial_pest'),
+          legacyInteriorFootprint: legacyPricingRules(input, 'pest_control'),
+        }),
       });
-      if (result.quoteRequired) {
-        // No real building footprint to size interior treatment — priceCommercialPest
-        // returns a manual quote. Route through the canonical manual path so it
-        // surfaces as a quote-required spec item (not a priced/active service).
-        addCommercialManualQuote('pest_control');
-      } else if (!lineItems.some((line) => line.service === result.service)) {
-        lineItems.push(result);
-        activeServiceKeys.push('commercial_pest');
-      }
     } else {
       // Residential-unit bedroom band (GATE_UNIT_BAND_PRICING): the
       // estimator engine resolved the band row into the input, so the
@@ -1830,6 +2281,7 @@ function generateEstimate(input) {
         // A quote priced before the one-time pest rule keeps the home-age step it was sold with.
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'pest_control'),
         legacyPestAboveTable: legacyPestAboveTable(input),
+        pestLargeHomeBrackets: usePestLargeHomeBracketsForPlan,
         pestProgramFloorArmed,
         pestProgramFloorPerVisit: pestProgramFloorPerVisitResolved,
       });
@@ -1885,22 +2337,19 @@ function generateEstimate(input) {
   // Lawn Care
   if (services.lawn || serviceSelected(services.commercialLawn)) {
     if (propertyIsCommercial) {
-      // Commercial auto-pricing (owner directive 2026-06-28): all commercial
-      // turf is auto-priced via the cost-buildup pricer and shown to the lead
-      // instantly with an "estimated, confirmed on site" disclaimer. No size
-      // cap, no manual-quote fallback for lawn.
-      const result = priceCommercialLawn(property, {
+      addCommercialRecurringResult({
+        service: 'commercial_lawn',
+        lineItems,
+        activeServiceKeys,
+        property,
         commercialSubtype,
-        // Admin apps/year override (null → program default 8).
-        lawnVisits: commercialLawnVisits,
-        // Saved-estimate replay only (savedFloorReplayOverrides): re-arms the
-        // disarmed commercial minimum so a pre-disarm quote keeps its price.
-        floorsArmed: commercialFloorArmedFor('commercial_lawn'),
+        manualOnly: commercialManualOnlyFor('commercial_lawn'),
+        priceFn: () => priceCommercialLawn(property, {
+          commercialSubtype,
+          lawnVisits: commercialLawnVisits,
+          floorsArmed: commercialFloorArmedFor('commercial_lawn'),
+        }),
       });
-      if (!lineItems.some((line) => line.service === result.service)) {
-        lineItems.push(result);
-        activeServiceKeys.push('commercial_lawn');
-      }
     } else {
       const result = priceLawnCare(property, {
         track: services.lawn.track || 'st_augustine',
@@ -1947,34 +2396,29 @@ function generateEstimate(input) {
   // Tree & Shrub
   if (services.treeShrub) {
     if (propertyIsCommercial) {
-      // Commercial auto-pricing — priced ornamental program (shrub/tree fert +
-      // insect + bed weed control). Replaces the old lawn-adjacent manual quote.
-      // The commercial ornamental pricer has no palm concept and this lane
-      // does not reprice commercial: stated palms keep their PRE-SPLIT
-      // classification here (counted as plants in treeCount) so a
-      // commercial caller stating palms is never priced as zero plants.
-      const commercialTreeCount = [services.treeShrub.treeCount, services.treeShrub.palmCount]
-        .map(Number)
-        .filter((n) => Number.isFinite(n) && n > 0)
-        .reduce((sum, n) => sum + n, 0);
-      const result = priceCommercialTreeShrub(property, {
+      addCommercialRecurringResult({
+        service: 'commercial_tree_shrub',
+        lineItems,
+        activeServiceKeys,
+        property,
         commercialSubtype,
-        treeCount: commercialTreeCount > 0 ? commercialTreeCount : services.treeShrub.treeCount,
-        // Rep-set plant-density multiplier (very_high → manual); admin-set.
-        treeShrubDensity: input.treeShrubDensity,
-        floorsArmed: commercialFloorArmedFor('commercial_tree_shrub'),
-        // Replayed lot-based bed basis (see the residential `knobs` below and
-        // calculatePropertyProfile above, which computed the bed on it).
-        lotBedBasis: input.treeShrubPricingKnobs && typeof input.treeShrubPricingKnobs === 'object'
-          ? input.treeShrubPricingKnobs.lotBedBasis
-          : undefined,
+        manualOnly: commercialManualOnlyFor('commercial_tree_shrub'),
+        priceFn: () => {
+          const commercialTreeCount = [services.treeShrub.treeCount, services.treeShrub.palmCount]
+            .map(Number)
+            .filter((n) => Number.isFinite(n) && n > 0)
+            .reduce((sum, n) => sum + n, 0);
+          return priceCommercialTreeShrub(property, {
+            commercialSubtype,
+            treeCount: commercialTreeCount > 0 ? commercialTreeCount : services.treeShrub.treeCount,
+            treeShrubDensity: input.treeShrubDensity,
+            floorsArmed: commercialFloorArmedFor('commercial_tree_shrub'),
+            lotBedBasis: input.treeShrubPricingKnobs && typeof input.treeShrubPricingKnobs === 'object'
+              ? input.treeShrubPricingKnobs.lotBedBasis
+              : undefined,
+          });
+        },
       });
-      if (!lineItems.some((line) => line.service === result.service)) {
-        lineItems.push(result);
-        // very_high density returns a quote-required manual line — don't mark it
-        // active/priced (mirrors the pest/mosquito/termite/rodent branches).
-        if (!result.quoteRequired) activeServiceKeys.push('commercial_tree_shrub');
-      }
     } else {
       const result = priceTreeShrub(property, {
         tier: services.treeShrub.tier,
@@ -2018,59 +2462,27 @@ function generateEstimate(input) {
   // (commercial identity dropped), which can seed the residential semiannual
   // auto-schedule on accept (codex #3594 P1).
   if (palmService && !useCommercialManualQuote(palmService, 'lawn_care')) {
-    const palmOptions = serviceOptions(palmService);
-    const palmCountResolution = resolvePalmCount(property, palmOptions);
-    if (!Number.isInteger(palmCountResolution.palmCount) || palmCountResolution.palmCount <= 0) {
-      throw buildPalmCountError(palmCountResolution);
-    }
-    const result = pricePalmInjection(property, {
-      ...palmOptions,
-      // Do not default palmCount to 1. Service-level count prices the number of
-      // palms treated for this line; property-level count is only a resolver fallback.
-      palmCount: palmCountResolution.palmCount,
-      // Replay preserves the quote-time per-visit minimum, frequency, and retired combo
-      // pricing on persisted estimates (never set on fresh quotes or newly added palm lines).
-      ...palmReplayOverridesFor(input),
-    });
-    attachPalmCountMetadata(result, palmCountResolution);
-    // Historical quotes rounded this annualized value to whole dollars.
-    // Replay derives that mode from saved output; fresh quotes retain cents.
-    result.annualRounding = input.palmAnnualRounding === 'whole' ? 'whole' : 'cents';
-    result.annual = result.annualRounding === 'whole' ? Math.round(result.annual) : roundMoney(result.annual);
-    result.monthly = Math.round(result.annual / 12 * 100) / 100;
-    result.annualBeforeCredits = result.annual;
-    result.monthlyBeforeCredits = result.monthly;
-    lineItems.push(result);
+    lineItems.push(...priceEstimatePalmLine(property, input, services, palmService));
     // Palm does NOT add to activeServiceKeys for tier determination
   }
 
   // Mosquito
   if (services.mosquito) {
     if (propertyIsCommercial) {
-      // Commercial auto-pricing (owner directive: ALL commercial auto). Treatable
-      // area is usually lot-derivable, so commercial mosquito prices instantly;
-      // with NO outdoor-area data at all (no lot/treatable area, no lot category)
-      // it falls back to a manual quote rather than auto-pricing off 0 sqft. FL-taxed.
-      const result = priceCommercialMosquito(property, {
+      addCommercialRecurringResult({
+        service: 'commercial_mosquito',
+        lineItems,
+        activeServiceKeys,
+        property,
         commercialSubtype,
-        // Public quotes set this false when the lot is the synthetic sqft×4
-        // default (no real parcel) — mosquito can't auto-price a fabricated
-        // treatable area. Undefined (admin / measured) → auto-price as usual.
-        lotSizeMeasured: input.lotSizeMeasured,
-        // Rep-set mosquito-pressure multiplier (severe → manual); admin-set.
-        mosquitoPressure: input.mosquitoPressure,
-        floorsArmed: commercialFloorArmedFor('commercial_mosquito'),
+        manualOnly: commercialManualOnlyFor('commercial_mosquito'),
+        priceFn: () => priceCommercialMosquito(property, {
+          commercialSubtype,
+          lotSizeMeasured: input.lotSizeMeasured,
+          mosquitoPressure: input.mosquitoPressure,
+          floorsArmed: commercialFloorArmedFor('commercial_mosquito'),
+        }),
       });
-      // Push the pricer's OWN line — priced or its service-specific manual quote.
-      // The manual line keeps service=commercial_mosquito / originalRequestedService=
-      // mosquito and the missing-area review reason; routing it through
-      // addCommercialManualQuote('pest_control') would collapse it to a generic
-      // commercial_pest quote (the v1 mapper flows any unpriced commercial_* line
-      // through the manual/specialty path). Only a PRICED line is an active service.
-      if (!lineItems.some((line) => line.service === result.service)) {
-        lineItems.push(result);
-        if (!result.quoteRequired) activeServiceKeys.push('commercial_mosquito');
-      }
     } else {
       const result = priceMosquito(property, {
         tier: normalizeMosquitoProgram(services.mosquito.tier || services.mosquito.program),
@@ -2098,32 +2510,28 @@ function generateEstimate(input) {
   }
 
   // Termite Bait
-  const termiteBaitService = services.termite || services.termiteBait || services.termite_bait;
+  const termiteBaitService = resolveTermiteBaitService(services);
   if (termiteBaitService) {
     if (propertyIsCommercial) {
-      // Commercial termite bait MONITORING auto-prices off the building
-      // perimeter; with no real building size it falls back to a manual quote.
-      // Admin-entered termite measurements (services.termite.measurements →
-      // footprintSqFt / perimeterLF) override the property-derived building size
-      // so a measured lot-only estimate auto-prices off the operator's numbers.
-      const termiteMeasurements = serviceOptions(termiteBaitService).measurements || {};
-      const result = priceCommercialTermiteBait(property, {
+      addCommercialRecurringResult({
+        service: 'commercial_termite_bait',
+        lineItems,
+        activeServiceKeys,
+        property,
         commercialSubtype,
-        buildingSizeMeasured: input.buildingSizeMeasured,
-        footprintSqFt: termiteMeasurements.footprintSqFt,
-        perimeterLF: termiteMeasurements.perimeterLF,
-        // Liability scope-split (bond/warranty/install → manual quote); admin-set.
-        termiteScope: serviceOptions(termiteBaitService).scope,
-        floorsArmed: commercialFloorArmedFor('commercial_termite_bait'),
+        manualOnly: commercialManualOnlyFor('commercial_termite_bait'),
+        priceFn: () => {
+          const termiteMeasurements = serviceOptions(termiteBaitService).measurements || {};
+          return priceCommercialTermiteBait(property, {
+            commercialSubtype,
+            buildingSizeMeasured: input.buildingSizeMeasured,
+            footprintSqFt: termiteMeasurements.footprintSqFt,
+            perimeterLF: termiteMeasurements.perimeterLF,
+            termiteScope: serviceOptions(termiteBaitService).scope,
+            floorsArmed: commercialFloorArmedFor('commercial_termite_bait'),
+          });
+        },
       });
-      // Push the pricer's own line — priced or its service-specific manual quote
-      // (keeps service=commercial_termite_bait / originalRequestedService=
-      // termite_bait + the missing-building reason rather than collapsing to a
-      // generic commercial_pest quote). Only a PRICED line is an active service.
-      if (!lineItems.some((line) => line.service === result.service)) {
-        lineItems.push(result);
-        if (!result.quoteRequired) activeServiceKeys.push('commercial_termite_bait');
-      }
     } else {
       const termiteOptions = serviceOptions(termiteBaitService);
       const result = priceTermiteBait(
@@ -2198,11 +2606,8 @@ function generateEstimate(input) {
         // gate is off).
         const bondGateOn = result.plan !== 'annual_protection' && result.plan !== 'annual_monitoring' && ['1', 'true', 'on'].includes(String(process.env.GATE_TERMITE_BOND_OPTION || '').toLowerCase());
         if (bondGateOn) {
-          const bondTerm = termiteOptions.bondTerm;
-          if (bondTerm) {
-            const bond = priceTermiteBond(bondTerm);
-            if (bond) lineItems.push(bond);
-          }
+          const bond = termiteOptions.bondTerm ? priceTermiteBond(termiteOptions.bondTerm) : null;
+          if (bond) lineItems.push(bond);
           // Quote-time snapshot of ALL bond options (rates locked when the
           // estimate is priced) — the customer-facing selector renders and
           // re-prices from these, never from live constants.
@@ -2230,8 +2635,7 @@ function generateEstimate(input) {
   // line.installation.price into installationTotal / year1Total below.
   // ONE selection rule with the stored-estimate guards (isMistingSelection): only `true` or a plain object selects the system,
   // so a truthy string / number / list is neither priced here nor carried by the guard.
-  const { isMistingSelection } = require('../../utils/mosquito-misting-system');
-  const mistingService = [services.mosquitoMisting, services.mosquito_misting].find(isMistingSelection) || null;
+  const mistingService = resolveMistingService(services);
   const mistingReplayKnobs = input.mistingPricingKnobs && typeof input.mistingPricingKnobs === 'object' ? input.mistingPricingKnobs : null;
   if (mistingService && !require('../../config/feature-gates').mosquitoMistingLive() && mistingReplayKnobs) {
     // A STORED misting quote (the server-derived replay stamp rides only a replay) re-entering the engine while the gate is
@@ -2267,7 +2671,7 @@ function generateEstimate(input) {
     ? input.rodentBaitLegacyReplay
     : null;
   if (services.rodentBait) {
-    if (propertyIsCommercial && Number(rodentLegacyPin?.commercialAnnual) > 0) {
+    if (propertyIsCommercial && !commercialManualOnlyFor('commercial_rodent_bait') && Number(rodentLegacyPin?.commercialAnnual) > 0) {
       const annual = Math.round(Number(rodentLegacyPin.commercialAnnual) * 100) / 100;
       const visits = Number(rodentLegacyPin.commercialVisits) > 0 ? Number(rodentLegacyPin.commercialVisits) : 4;
       lineItems.push({
@@ -2316,23 +2720,20 @@ function generateEstimate(input) {
         tierQualifier: false,
       });
     } else if (propertyIsCommercial) {
-      // Commercial rodent bait stations auto-price off the building footprint;
-      // with no real building size it falls back to a manual quote.
-      const result = priceCommercialRodentBait(property, {
+      addCommercialRecurringResult({
+        service: 'commercial_rodent_bait',
+        lineItems,
+        activeServiceKeys,
+        property,
         commercialSubtype,
-        buildingSizeMeasured: input.buildingSizeMeasured,
-        // Risk-type cadence override (null → program default 4).
-        rodentVisits: commercialRodentVisits,
-        floorsArmed: commercialFloorArmedFor('commercial_rodent_bait'),
+        manualOnly: commercialManualOnlyFor('commercial_rodent_bait'),
+        priceFn: () => priceCommercialRodentBait(property, {
+          commercialSubtype,
+          buildingSizeMeasured: input.buildingSizeMeasured,
+          rodentVisits: commercialRodentVisits,
+          floorsArmed: commercialFloorArmedFor('commercial_rodent_bait'),
+        }),
       });
-      // Push the pricer's own line — priced or its service-specific manual quote
-      // (keeps service=commercial_rodent_bait / originalRequestedService=
-      // rodent_bait + the missing-building reason rather than collapsing to a
-      // generic commercial_pest quote). Only a PRICED line is an active service.
-      if (!lineItems.some((line) => line.service === result.service)) {
-        lineItems.push(result);
-        if (!result.quoteRequired) activeServiceKeys.push('commercial_rodent_bait');
-      }
     } else {
       const result = priceRodentBait(property, { modifiers });
       // Saved-replay posture freeze (codex #3591 r43 P1): the stored
@@ -2382,7 +2783,10 @@ function generateEstimate(input) {
   // recurringCustomer:false (e.g. a one-time-only estimate for an existing
   // member still earns the recurring-customer one-time perk). With no prior
   // services, the explicit flag / auto-derivation behave exactly as before.
-  const isRecurringCustomer = priorQualifyingServices.length > 0
+  const isExistingRecurringMember = priorQualifyingServices.length > 0
+    || input.recurringCustomer === true
+    || input.isRecurringCustomer === true;
+  const isRecurringCustomer = isExistingRecurringMember
     ? true
     : input.recurringCustomer !== undefined
       ? !!input.recurringCustomer
@@ -2414,22 +2818,31 @@ function generateEstimate(input) {
         urgency: services.oneTimePest.urgency || 'NONE',
         afterHours: services.oneTimePest.afterHours || false,
         isRecurringCustomer,
+        isExistingRecurringMember,
         // Anchor on the QUARTERLY rate (basePrice), never the selected-frequency
         // perApp — a monthly/bimonthly perApp is discounted and would understate
         // the one-time price.
         // A one-time visit added to a plan saved before the rule anchors on the plan's age-free quarterly (the age step skipped for the
         // anchor only; the retained plan keeps its aged price). A legacy visit, and the gate's saved anchor, are the existing path.
-        recurringPestPerApp: services.pest
-          ? (planPestLine?.oneTimeAnchorPerApp ?? (legacyOneTimePestBuffer(input, 'one_time_pest')
-            ? planPestLine?.basePrice
-            : ageFreeQuarterly(planPestLine, pestProgramFloorPerVisitResolved)))
-          : null,
+        recurringPestPerApp: oneTimePestRecurringAnchor({
+          services,
+          planPestLine,
+          property,
+          input,
+          modifiers,
+          usePestLargeHomeBracketsForPlan,
+          usePestLargeHomeBracketsForOneTime,
+          pestProgramFloorArmed,
+          pestProgramFloorPerVisitResolved,
+        }),
         roachType: services.oneTimePest.roachType || 'none',
         // A quote priced before the rule keeps the 2.2 multiple (the existing path, unchanged). A bedroom-band plan's one-time visit
         // is never on the new rule: it keeps the existing band-anchored path whatever the stamp says (new rule = footprint-priced only).
         legacyOneTimePestBuffer: legacyOneTimePestBuffer(input, 'one_time_pest') || planPestLine?.pricingBasis === 'caller_stated_bedroom_count',
         // Only read when the visit prices its own quarterly baseline (no plan on the quote); with a plan it anchors on the plan line.
         legacyPestAboveTable: legacyPestAboveTable(input),
+        pestLargeHomeBrackets: usePestLargeHomeBracketsForOneTime,
+        oneTimePestMemberPerkUnclamped: unclampOneTimePestMemberPerk,
       });
       lineItems.push(result);
     }
@@ -2518,7 +2931,7 @@ function generateEstimate(input) {
   }
   if (services.trenching && !useCommercialManualQuote(services.trenching, 'pest_control', { scopedOneTime: true })) {
     // A replayed trench quote keeps its stored product surcharge (input.trenchingTermiticidePricingKnobs, server-owned).
-    const result = priceTrenching(property, serviceOptions(services.trenching), input.trenchingTermiticidePricingKnobs);
+    const result = priceTrenching(property, serviceOptions(services.trenching), input.trenchingTermiticidePricingKnobs, input.trenchingRenewalReplay);
     lineItems.push(result);
   }
   const newServicesV1Live = require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true;
@@ -2615,11 +3028,13 @@ function generateEstimate(input) {
       'DUPLICATE_FIRE_ANT_SELECTION',
     );
   }
-  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'pest_control')) {
+  let fireAntVisitCarry = { driveAlreadyCarried: false, adminAlreadyCarried: false };
+  if (services.fireAnt && !useCommercialManualQuote(services.fireAnt, 'lawn_care')) {
     const faOpts = serviceOptions(services.fireAnt);
     const explicitArea = Math.max(0, Number(faOpts.areaSqFt) || 0);
     const result = priceFireAntYardStandalone(property, {
       ...faOpts,
+      visitContext: fireAntVisitContextForEstimate(faOpts, services, input),
       history: services.areaAddOnHistory,
       pricingKnobs: input.areaAddOnPricingKnobs,
       legacyPriceReplay: newServicesV1Replay.legacyFireAntPriceReplay,
@@ -2630,8 +3045,11 @@ function generateEstimate(input) {
       result.requiresManualReview = true;
       result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), 'low_confidence_turf_requires_field_verification']);
       result.requiresCustomQuote = true;
+      result.carriesVisitDrive = false;
+      result.carriesJobAdmin = false;
       if (!result.customQuoteReason) result.customQuoteReason = 'low_confidence_turf_requires_field_verification';
     }
+    fireAntVisitCarry = fireAntCarriedCharges(input, result);
     lineItems.push(result);
   }
   if (services.tickControl && !useCommercialManualQuote(services.tickControl, 'pest_control')) {
@@ -2691,7 +3109,9 @@ function generateEstimate(input) {
       isInternal: includeInternalPricing,
       // A quote priced before the specialty prices keeps the per-room cost curve it was sold with.
       legacySpecialty1126: legacySpecialty1126(input, 'bed_bug'),
+      legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input, 'bed_bug'),
     });
+    result.legacyBedBugSubcontractFloor = legacyBedBugSubcontractFloor(input, 'bed_bug');
     lineItems.push(includeInternalPricing ? result : stripBedBugInternalPricing(result));
   }
   // WDO stays commercial-manual: priceWDO brackets off resolvePestFootprint
@@ -2834,6 +3254,7 @@ function generateEstimate(input) {
     history: services.areaAddOnHistory,
     // A stored estimate replays the price knobs it was priced with (server-derived, estimate-area-addon-knob-replay).
     pricingKnobs: input.areaAddOnPricingKnobs,
+    ...fireAntVisitCarry,
   });
   areaAddOns.lines.forEach((line) => {
     line.manualReviewReasons.forEach(addManualReviewReason);
@@ -2841,18 +3262,8 @@ function generateEstimate(input) {
   });
   if (services.plugging && !useCommercialManualQuote(services.plugging, 'lawn_care')) {
     // Priced only from the entered area to plug, never the whole lawn (owner
-    // 2026-10-31). Blank or zero means not entered; any other value goes to
-    // pricePlugging, which still rejects an invalid one.
-    const plugArea = services.plugging.area;
-    const plugAreaEntered = plugArea !== undefined && plugArea !== null && plugArea !== '' && Number(plugArea) !== 0;
-    const plugSpacing = services.plugging.spacing || 12;
-    lineItems.push(plugAreaEntered
-      ? pricePlugging(plugArea, plugSpacing, {
-        urgency: services.plugging.urgency || 'ROUTINE',
-        afterHours: services.plugging.afterHours || false,
-        legacyUrgency: legacyPricingRules(input),
-      })
-      : pluggingAreaRequiredLine(plugSpacing));
+    // 2026-10-31). Under GATE_TURF_PRICING_V2, 12"-only whole 64-plug trays up to 4 trays (256 sq ft).
+    lineItems.push(buildPluggingEstimateLine(services, input));
   }
   // Commercial bypass only with a POSITIVE explicit point count (pre-audit of
   // the codex #3594 r4 pattern): priceFoamDrill defaults to 5 points when the
@@ -2910,7 +3321,7 @@ function generateEstimate(input) {
   // to a manual quote via the safety gate), recurring foam is auto-priced at the
   // cadence rate for commercial too — the feature was requested by commercial
   // clients, so it bypasses useCommercialManualQuote intentionally.
-  const foamRecurringService = services.foamRecurring || services.foam_recurring;
+  const foamRecurringService = resolveFoamRecurringService(services);
   if (foamRecurringService) {
     const foamRecOptions = serviceOptions(foamRecurringService);
     const hasFoamRecPointsKey = Object.prototype.hasOwnProperty.call(foamRecOptions, 'points');
@@ -2922,6 +3333,7 @@ function generateEstimate(input) {
     // foam_recurring does NOT add to activeServiceKeys for tier determination
   }
   if (services.stinging && !useCommercialManualQuote(services.stinging, 'pest_control', { scopedOneTime: true })) {
+    const memberWaspDecision = resolveMemberFreeTier1WaspDecision(input, activeServiceKeys, propertyIsCommercial);
     const result = priceStingingInsect({
       species: services.stinging.species || 'PAPER_WASP',
       tier: services.stinging.tier || 2,
@@ -2932,10 +3344,15 @@ function generateEstimate(input) {
       urgency: services.stinging.urgency || 'ROUTINE',
       afterHours: services.stinging.afterHours || false,
       hasRecurringPest: activeServiceKeys.includes('pest_control'),
+      memberFreeTier1WaspEligible: memberWaspDecision.eligible,
+      memberFreeTier1WaspCapReached: memberWaspDecision.capReached,
+      memberFreeTier1WaspUsageUnavailable: memberWaspDecision.usageUnavailable,
+      memberFreeTier1WaspUsage: memberWaspDecision.usage,
       legacyUrgentRemoval: legacyPricingRules(input),
       // A quote priced before the specialty prices keeps the $250 second level (and its species names).
       legacySpecialty1126: legacySpecialty1126(input, 'stinging_insect'),
     });
+    stampMemberWaspMetadata(result, pricingMetadata, memberWaspDecision);
     lineItems.push(result);
   }
   // V2 exclusion summary — the guarantee block below needs the aggregate
@@ -2947,6 +3364,15 @@ function generateEstimate(input) {
   // The technician's confirmed roof style beats the lookup's roof type for the rodent guarantee tier (whole-home renewal and
   // the separate guarantee line only). The legacy exclusion pricers and the guarantee combo keep reading the lookup, as before.
   const exclusionRoofType = (lookupRoofType) => effectiveExclusionRoofType(lookupRoofType, roofStyle?.roofStyle);
+  // Only verified property-scoped active WaveGuard coverage qualifies for the $0 member assessment /
+  // small exclusion inspection waiver — never unpurchased services on the current quote and never
+  // cross-property/unenrolled setupWaiverPriorQualifyingServices.
+  const hasRodentWaveGuardMember = isNonBaitWaveGuardMember(
+    [],
+    priorQualifyingServices,
+    [],
+    propertyIsCommercial,
+  );
   if (services.exclusion && !useCommercialManualQuote(services.exclusion, 'pest_control', {
     // Only the V2 shape is unit-scoped (per point + per LF, no home-sqft
     // floors) — this is the LIVE producer shape (property-lookup-v2 sends
@@ -2981,6 +3407,7 @@ function generateEstimate(input) {
         meshConcreteLF: services.exclusion.meshConcreteLF || 0,
         waiveInspection: services.exclusion.waiveInspection || false,
         hasServiceOptIn: hasRodentServiceOptIn,
+        waveGuardMember: hasRodentWaveGuardMember,
         approvedTotalForWaiver: services.exclusion.approvedTotal || 0,
         urgency: services.exclusion.urgency || 'ROUTINE',
         afterHours: services.exclusion.afterHours || false,
@@ -2988,6 +3415,7 @@ function generateEstimate(input) {
         // priced before the rule (input.legacyTwoStoryRoof, derived from the estimate's own stamp).
         stories: services.exclusion.stories || property.stories || 1,
         legacyTwoStory: legacyTwoStoryRoof(input, 'rodent_exclusion'),
+        legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_exclusion'),
         ...wholeHomeSeal,
         ...(wholeHomeSeal ? { roofType: exclusionRoofType(wholeHomeSeal.roofType) } : {}),
         ...roofStyle,
@@ -3017,10 +3445,12 @@ function generateEstimate(input) {
           || property.constructionMaterial || 'block',
         waiveInspection: services.exclusion.waiveInspection || false,
         hasServiceOptIn: hasRodentServiceOptIn,
+        waveGuardMember: hasRodentWaveGuardMember,
         approvedTotalForWaiver: services.exclusion.approvedTotal || 0,
         urgency: services.exclusion.urgency || 'ROUTINE',
         afterHours: services.exclusion.afterHours || false,
         legacyUrgency: legacyPricingRules(input),
+        legacyRodentAudit1202: legacyRodentAudit1202(input, 'exclusion'),
       });
       // The legacy-shaped exclusion takes a barrel pick too: the same hold when no eave footage was entered.
       const barrelUnmeasured = roofStyle?.roofStyle === 'barrel_tile' && !(roofStyle.barrelEaveFt > 0)
@@ -3098,9 +3528,12 @@ function generateEstimate(input) {
     if (result) lineItems.push(result);
   }
 
-  // Standalone rodent inspection (paid diagnostic, creditable)
+  // Standalone rodent inspection (paid diagnostic, creditable; free for active WaveGuard members)
   if (services.rodentInspection && !useCommercialManualQuote(services.rodentInspection, 'pest_control', { scopedOneTime: true })) {
-    lineItems.push(priceRodentInspection());
+    lineItems.push(priceRodentInspection({
+      waveGuardMember: hasRodentWaveGuardMember,
+      legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_inspection'),
+    }));
   }
 
   if (services.trapOnlyRetainer && !useCommercialManualQuote(services.trapOnlyRetainer, 'pest_control')) {
@@ -3118,19 +3551,13 @@ function generateEstimate(input) {
   if (services.rodentBait && !rodentLegacyPin) {
     const rodentLine = lineItems.find((i) => i.service === 'rodent_bait' || i.service === 'commercial_rodent_bait');
     const rodentPriced = !!rodentLine && !rodentLine.quoteRequired;
-    const otherQualifiers = [...new Set([...activeServiceKeys, ...priorQualifyingServices, ...setupWaiverPriorQualifyingServices])]
-      .filter((key) => key !== 'rodent_bait');
-    // COMMERCIAL bait is ALWAYS setup-bearing (codex #3591 r56 local P0):
-    // commercial coverage is never a WaveGuard member, so an account's
-    // residential families must not waive the commercial program's setup —
-    // the shared resolver and the coverage helpers already refuse this
-    // waiver, and the estimate must price the same money.
-    const isWaveGuardMember = !propertyIsCommercial
-      && determineWaveGuardTier(otherQualifiers).qualifyingCount > 0;
-    if (rodentPriced && !isWaveGuardMember) {
-      const setup = priceBaitSetup({ waived: false });
-      if (setup.price > 0) lineItems.push(setup);
-    }
+    const isWaveGuardMember = isNonBaitWaveGuardMember(
+      activeServiceKeys,
+      priorQualifyingServices,
+      setupWaiverPriorQualifyingServices,
+      propertyIsCommercial,
+    );
+    pushBaitSetupIfOwed(lineItems, rodentPriced, isWaveGuardMember, propertyIsCommercial, property, commercialSubtype, input);
   }
 
   // Rodent guarantee — gated. Caller must pass eligibility flags explicitly;
@@ -3311,15 +3738,25 @@ function generateEstimate(input) {
 
     if (item.discountHandledByPricingFunction) {
       const rate = Number(item.recurringCustomerDiscountRate || 0);
+      const undiscounted = item.subtotalBeforeRecurringCustomerDiscount ?? item.price ?? item.total ?? 0;
+      const actualOff = Number.isFinite(Number(item.recurringCustomerDiscountAmount))
+        ? Number(item.recurringCustomerDiscountAmount)
+        : Math.max(0, undiscounted - (item.price ?? item.total ?? 0));
+      let effectiveRate = 0;
+      if (rate > 0 && actualOff > 0) {
+        effectiveRate = item.floorAppliedAfterDiscount
+          ? Math.round((actualOff / undiscounted) * 10000) / 10000
+          : rate;
+      }
       item.discount = {
         serviceKey,
         waveGuardTier: waveGuardTier.tier,
-        appliedDiscounts: rate > 0 ? [{
+        appliedDiscounts: effectiveRate > 0 ? [{
           type: 'recurring_customer_one_time_perk',
-          amount: rate,
+          amount: effectiveRate,
         }] : [],
-        effectiveDiscount: rate,
-        totalDiscount: rate,
+        effectiveDiscount: effectiveRate,
+        totalDiscount: effectiveRate,
       };
       if (item.price) {
         item.priceBeforeDiscount = item.subtotalBeforeRecurringCustomerDiscount ?? item.price;
@@ -3367,7 +3804,7 @@ function generateEstimate(input) {
         item.monthlyAfterDiscount = Number(item.monthly) > 0
           ? Math.round(Number(item.monthly) * 100) / 100
           : Math.round(item.annual / 12 * 100) / 100;
-      } else if (item.price) {
+      } else if (item.price !== undefined && item.price !== null) {
         item.priceBeforeDiscount = item.price;
         item.priceAfterDiscount = item.price;
       } else if (item.total) {
@@ -3387,6 +3824,8 @@ function generateEstimate(input) {
         ? item.appsPerYear
         : undefined,
       palmMinPerVisit: item.service === 'palm_injection' ? item.minPerVisit : undefined,
+      palmPricingV2: item.service === 'palm_injection' ? item.palmPricingV2 : undefined,
+      legacyPalmCreditReplay: item.service === 'palm_injection' && item.palmPricingV2 === false ? true : undefined,
       // Frozen-ELIGIBLE rodent posture with the live map since flipped to
       // excluded (codex #3591 r44 P1): the sent quote's % holds.
       ...(item.service === 'rodent_bait'
@@ -3543,8 +3982,9 @@ function generateEstimate(input) {
   // staff credits, so it is priced on what each component actually costs.
   applyRodentPackage(lineItems, { commercial: propertyIsCommercial });
   const recurringItems = lineItems.filter(i => i.annual);
-  const oneTimeItems = lineItems.filter(i => i.price && !i.annual && !i.total);
-  const specialtyItems = lineItems.filter(i => i.total && !i.annual);
+  const pricedNonRecurringItems = lineItems.filter(i => !i.annual && !isUnpricedQuoteOnlyLine(i));
+  const oneTimeItems = pricedNonRecurringItems.filter(i => i.price && !i.total);
+  const specialtyItems = pricedNonRecurringItems.filter(i => i.total);
 
   let recurringAnnualBefore = recurringItems.reduce((sum, i) => sum + (i.annualBeforeDiscount || 0), 0);
   let recurringAnnualAfterWG = recurringItems.reduce((sum, i) => sum + (i.annualAfterDiscount || i.annual || 0), 0);
@@ -3989,6 +4429,7 @@ function generateEstimate(input) {
   // the rules that priced them.
   for (const line of lineItems) {
     if (line && TWO_STORY_ROOF_SERVICES.has(line.service)) line.legacyTwoStoryRoof = legacyTwoStoryRoof(input, line.service);
+    stampRodentAudit1202OnLine(line, input);
     if (line && WDO_FLAT_SERVICES.has(line.service)) line.legacyWdoFlat = legacyWdoFlat(input, line.service);
     if (line && SPECIALTY_1126_SERVICES.has(line.service)) line.legacySpecialty1126 = legacySpecialty1126(input, line.service);
     if (line && ONE_TIME_PEST_RULE_SERVICES.has(line.service)) line.legacyOneTimePestBuffer = legacyOneTimePestBuffer(input, line.service);

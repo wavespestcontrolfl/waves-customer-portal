@@ -183,7 +183,7 @@ jest.mock('../services/short-url', () => ({
 // Controllable gates: either autonomous reply lane arms the shared claim
 // interlock and reservation row. Both stay OFF by default for existing tests.
 const mockGates = { smsAutoSend: false, smsGratitudeReplies: false };
-jest.mock('../config/feature-gates', () => ({ reviewAskAfterReportLive: () => false,
+jest.mock('../config/feature-gates', () => ({
   isEnabled: (gate) => (Object.hasOwn(mockGates, gate) ? mockGates[gate] : true),
   gateEnvTimestamp: () => mockGates.gratitudeActivatedAt || null,
   homeLineLive: () => mockGates.homeLine === true,
@@ -2810,7 +2810,10 @@ describe('admin communications SMS route', () => {
       const conversationSearch = builder.clone.mock.results[0].value;
 
       expect(res.status).toBe(200);
-      expect(conversationSearch.orWhere).toHaveBeenCalledWith('messages.body', 'ilike', '%estimate%');
+      expect(conversationSearch.orWhereRaw).toHaveBeenCalledWith(
+        expect.stringContaining('messages.body'),
+        ['%estimate%'],
+      );
       expect(builder.whereIn).toHaveBeenCalledWith(expect.anything(), conversationSearch);
       expect(body.messages.map((message) => message.id)).toEqual(['pending-message', 'older-match']);
       expect(body.messages.map((message) => message.responseNeedsResponse)).toEqual([true, false]);

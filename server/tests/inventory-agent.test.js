@@ -1531,3 +1531,24 @@ describe('createCatalogProduct — the EPA number default and the optional label
     expect(filled).not.toHaveProperty('label_verified_at');
   });
 });
+
+describe('ringBell + loggedBellParts Activity-only routing for FYI purchase logs', () => {
+  test('FYI logged-purchase bell routes to Activity feed while needs-you restock/held bells keep ringing', async () => {
+    const { ringBell, loggedBellParts } = require('../services/purchase-receipts/inventory-agent');
+    const notify = jest.fn(async () => ({ id: 'notif-1' }));
+
+    const fyiParts = loggedBellParts(false, 'agent');
+    expect(fyiParts.severity).toBe('fyi');
+    await ringBell(notify, { lineId: 'line-fyi', emailId: 'email-1', status: 'logged', body: 'detail', ...fyiParts });
+    expect(notify.mock.calls[0][3]).toMatchObject({
+      bell: true,
+      dedupeKey: 'purchase-receipt:line-fyi',
+      metadata: { emailId: 'email-1', status: 'logged', feed: 'activity', severity: 'fyi' },
+    });
+
+    const askParts = loggedBellParts(true, 'agent');
+    expect(askParts.severity).toBe('needs-you');
+    await ringBell(notify, { lineId: 'line-ask', emailId: 'email-2', status: 'logged', body: 'detail', ...askParts });
+    expect(notify.mock.calls[1][3].metadata.feed).toBeUndefined();
+  });
+});

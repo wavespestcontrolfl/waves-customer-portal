@@ -8,7 +8,6 @@ const { ringTargetForLine } = require('../services/tech-line');
 const conferencePath = require('../services/call-conference-path');
 const callHold = require('../services/call-hold');
 const holdScript = require('../services/call-hold-script');
-const ringFact = require('../services/call-ring-fact');
 const twilio = require('twilio');
 const VoiceResponse = twilio.twiml.VoiceResponse;
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
@@ -225,18 +224,14 @@ function appendForwardScreen(twiml, action) {
 // hold can step out without ending it. The staff <Dial> has no action: the room's end ends the call.
 const CONFERENCE_RINGBACK_URL = '/audio/ringback-us.wav';
 
-// Ring fact (GATE_CALL_RING_FACT, services/call-ring-fact.js): the arm `fact` points the wait at POST
-// /conference-wait, which says one fact and then plays the ringback. The arm `ring`, and the gate off
-// (ringFactChoice null), is today's waitUrl and waitMethod, byte for byte.
-function appendCallerConference(twiml, callSid, ringFactChoice = null) {
-  const factArm = ringFactChoice?.arm === 'fact' && ringFact.parseFactIndex(String(ringFactChoice.fact)) !== null;
+function appendCallerConference(twiml, callSid) {
   const dial = twiml.dial({ action: '/api/webhooks/twilio/call-complete?conf=1' });
   dial.conference({
     startConferenceOnEnter: false,
     endConferenceOnExit: true,
     beep: 'false',
-    waitUrl: factArm ? `/api/webhooks/twilio/conference-wait?fact=${ringFactChoice.fact}` : CONFERENCE_RINGBACK_URL,
-    waitMethod: factArm ? 'POST' : 'GET',
+    waitUrl: CONFERENCE_RINGBACK_URL,
+    waitMethod: 'GET',
     participantLabel: 'caller',
   }, conferencePath.roomFor(callSid));
   return dial;
@@ -1585,6 +1580,10 @@ router.post('/voice', async (req, res) => {
     });
     // call_log now committed — don't release the claim on a later error.
     callLogged = true;
+    // GATE_CALL_SCREEN_POP (dark by default): fire-and-forget admin-only screen-pop on ring.
+    void require('../services/call-screen-pop')
+      .notifyInboundCallScreenPop({ callSid: CallSid, stage: 'ring' })
+      .catch((err) => logger.warn(`[call-screen-pop] ring notify skipped: ${err?.code || err?.name || 'error'}`));
 
     // Dual-write to unified messages table. Recording + transcription
     // arrive in later webhooks and update this row via twilio_sid.
@@ -2286,7 +2285,7 @@ async function handleLiveCompleteWebhook(req, res) {
   const row = callSid
     ? await withDeadline(
       db('call_log').where('twilio_call_sid', callSid)
-        .first('source', 'status', 'answered_by', 'call_outcome', 'metadata', 'to_phone')
+        .first('id', 'customer_id', 'source', 'status', 'answered_by', 'call_outcome', 'metadata', 'to_phone', 'from_phone', 'call_summary')
         .then((r) => r || false),
       STAMP_DEADLINE_MS,
       null,
@@ -2316,6 +2315,7 @@ async function handleLiveCompleteWebhook(req, res) {
     return res.type('text/xml').send(twiml.toString());
   }
 
+  void require('../services/voice-agent/realtime-v2-callbacks').maybeCreateFromLiveComplete({ db, callSid, liveMeta, row, body });
   if (callSid) queueVoiceMessageSync(callSid);
   return res.type('text/xml').send(twiml.toString());
 }
@@ -2896,6 +2896,9 @@ function resolveSandboxAnswerMode(req) {
     if (relayCell || queryCell === '99') return { kind: 'relay_cell', cell: relayCell };
   }
   if (process.env.VOICE_SANDBOX_MENU_DEFAULT === 'true') return { kind: 'gather' };
+  if (process.env.VOICE_SANDBOX_V2_DEFAULT === 'true' && require('../config/feature-gates').voiceRealtimeV2Live()) {
+    return { kind: 'gpt_live', liveCell: { cell: '73', voice: 'marin', engine: 'realtime_v2' } };
+  }
   return { kind: 'gpt_live', liveCell: GPT_LIVE_DEFAULT_CELL };
 }
 
@@ -3021,7 +3024,7 @@ router.post('/relay-sandbox', async (req, res) => {
 // the per-call token ride as path segments of /ws/voice-live/.
 // =========================================================================
 const GPT_LIVE_COMPLETE_ACTION = '/api/webhooks/twilio/relay-sandbox/live-complete';
-const GPT_LIVE_CELLS = new Map([['71', 'marin'], ['72', 'delta']]);
+const GPT_LIVE_CELLS = new Map([['71', 'marin'], ['72', 'delta'], ['73', 'marin']]);
 const GPT_LIVE_DEFAULT_CELL = Object.freeze({ cell: '71', voice: 'marin' });
 const GPT_LIVE_TIME_LIMIT_S = 600;
 const GPT_LIVE_DEFAULT_MAX_USD = 5; // the owner's spend yes, 2026-11-19: $5 of OpenAI charges in all
@@ -3043,7 +3046,9 @@ const GPT_LIVE_UNCLAIMED_SQL = "(metadata->'gpt_live') IS NULL";
 
 function gptLiveCellFor(digits) {
   if (!GPT_LIVE_CELLS.has(digits)) return null;
-  if (!require('../config/feature-gates').voiceGptLiveTestLive()) return null;
+  const gates = require('../config/feature-gates');
+  if (!gates.voiceGptLiveTestLive()) return null;
+  if (digits === '73') return gates.voiceRealtimeV2Live() ? { cell: '73', voice: 'marin', engine: 'realtime_v2' } : null;
   return { cell: digits, voice: GPT_LIVE_CELLS.get(digits) };
 }
 
@@ -3078,7 +3083,7 @@ function gptLiveProdMonthlyMaxUsd() {
 // reservation. Returns false when the
 // reservation does not fit under the cap; a database error, or a call already
 // claimed, throws and the caller refuses the call (fail closed).
-async function reserveGptLiveCall(callSid, { cell, voice, token }) {
+async function reserveGptLiveCall(callSid, { cell, voice, engine = null, token }) {
   const { callTokenDigest } = require('../services/voice-agent/relay-protocol');
   const { PER_CALL_RESERVE_USD } = require('../services/voice-agent/live-bridge');
   return db.transaction(async (trx) => {
@@ -3102,7 +3107,7 @@ async function reserveGptLiveCall(callSid, { cell, voice, token }) {
       .returning('call_sid');
     if (!claimed || !claimed.length) throw new Error('call already claimed a GPT-Live reservation');
     // stream_token_sha256 binds the reservation to the one token issued here.
-    const stamp = { gpt_live: { cell, voice, started_at: new Date().toISOString(), reserved_usd: PER_CALL_RESERVE_USD, stream_token_sha256: callTokenDigest(token) } };
+    const stamp = { gpt_live: { cell, voice, ...(engine ? { engine } : {}), started_at: new Date().toISOString(), reserved_usd: PER_CALL_RESERVE_USD, stream_token_sha256: callTokenDigest(token) } };
     const updated = await trx('call_log')
       .where({ twilio_call_sid: callSid })
       .whereRaw(GPT_LIVE_UNCLAIMED_SQL)
@@ -3156,7 +3161,7 @@ async function claimOrReuseProductionLedgerRow(trx, { callSid, maxUsd, reserveUs
 // the initial <Gather> already reserved this CallSid), reuses an existing
 // unadmitted/unsettled reservation and rotates its stream token atomically.
 async function reserveGptLiveProductionCall(callSid, {
-  voice = 'marin', token, language = null, resetStatus = false, reuseUnadmitted = false,
+  voice = 'marin', engine = null, token, language = null, resetStatus = false, reuseUnadmitted = false,
 }) {
   const { callTokenDigest, INTERNAL_CALL_SOURCES } = require('../services/voice-agent/relay-protocol');
   const { PER_CALL_RESERVE_USD } = require('../services/voice-agent/live-bridge');
@@ -3174,6 +3179,7 @@ async function reserveGptLiveProductionCall(callSid, {
         started_at: new Date().toISOString(),
         reserved_usd: PER_CALL_RESERVE_USD,
         stream_token_sha256: callTokenDigest(token),
+        ...(engine ? { engine } : {}),
         ...(language ? { language } : {}),
       },
       ...(language === 'es' ? { caller_language: 'es' } : {}),
@@ -3214,7 +3220,8 @@ async function tryStartProductionGptLive({
   const { mintCallToken, LIVE_PROD_TOKEN_AUDIENCE } = require('../services/voice-agent/relay-protocol');
   const token = mintCallToken(callSid, { audience: LIVE_PROD_TOKEN_AUDIENCE });
   if (!token) return { ok: false, reason: 'no_token' };
-  const reservePromise = reserveGptLiveProductionCall(callSid, { voice: 'marin', token, language, resetStatus, reuseUnadmitted })
+  const engine = require('../config/feature-gates').voiceRealtimeV2Live() ? 'realtime_v2' : null;
+  const reservePromise = reserveGptLiveProductionCall(callSid, { voice: 'marin', engine, token, language, resetStatus, reuseUnadmitted })
     .catch((err) => {
       logger.warn(`[gpt-live-prod] reservation failed for ${maskSid(callSid)} code=${String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32)}`);
       return false;
@@ -3294,7 +3301,7 @@ function gptLiveStreamXml(req, callSid, token, recordingXml = '') {
   return twiml.toString().replace('<Connect', `${recordingXml}<Connect`);
 }
 
-async function respondGptLiveCell(req, res, callSid, { cell, voice }, recordingXml = '') {
+async function respondGptLiveCell(req, res, callSid, { cell, voice, engine = null }, recordingXml = '') {
   if (!isRelayAttached()) {
     logger.warn(`[gpt-live] relay not attached — hanging up ${maskSid(callSid)}`);
     return gptLiveSayAndHangup(res, 'The voice relay is not attached on this deploy. Goodbye.');
@@ -3304,7 +3311,7 @@ async function respondGptLiveCell(req, res, callSid, { cell, voice }, recordingX
     const { mintCallToken, LIVE_TOKEN_AUDIENCE } = require('../services/voice-agent/relay-protocol');
     const token = mintCallToken(callSid, { audience: LIVE_TOKEN_AUDIENCE });
     if (!token) throw new Error('no call token (VOICE_RELAY_WS_SECRET unset)');
-    if (!(await reserveGptLiveCall(callSid, { cell, voice, token }))) {
+    if (!(await reserveGptLiveCall(callSid, { cell, voice, engine, token }))) {
       logger.warn(`[gpt-live] budget used up — refused ${maskSid(callSid)} cell ${cell}`);
       return gptLiveSayAndHangup(res, 'The GPT-Live test budget is used up. Goodbye.');
     }
@@ -3434,6 +3441,13 @@ router.post('/inbound-forward-screen', (req, res) => {
   }
 });
 
+function notifyScreenPopAfterAccept(parentCallSid) {
+  if (!parentCallSid) return;
+  void require('../services/call-screen-pop')
+    .notifyInboundCallScreenPop({ callSid: parentCallSid, stage: 'answered' })
+    .catch((err) => logger.warn(`[call-screen-pop] answer notify skipped: ${err?.code || err?.name || 'error'}`));
+}
+
 // GATE_LIVE_CALL_TRANSCRIPTION (dark; owner 2026-11-16 "ok build all"): a human
 // pressed 1 (today's ring or the conference ring), so the caller's call starts live
 // transcription (services/live-call-transcription.js). Runs after the TwiML is sent and
@@ -3487,7 +3501,10 @@ router.post('/inbound-forward-accept', async (req, res) => {
     }
 
     res.type('text/xml').send(twiml.toString());
-    if (digits === '1') startLiveTranscriptionAfterAccept(parentCallSid, callRow);
+    if (digits === '1') {
+      startLiveTranscriptionAfterAccept(parentCallSid, callRow);
+      notifyScreenPopAfterAccept(parentCallSid);
+    }
   } catch (err) {
     logger.error(`Inbound forward accept error: ${err.message}`);
     res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
@@ -4813,26 +4830,6 @@ router.post('/call-status', async (req, res) => {
 // Conference ring (GATE_CALL_CONFERENCE_PATH) — services/call-conference-path.js has the whole flow.
 // =========================================================================
 
-// GATE_CALL_RING_FACT: null with the gate off (and on any error), else { arm, fact } from the CallSid.
-function chooseRingFact(callSid) {
-  try {
-    return ringFact.live() ? ringFact.choose(callSid) : null;
-  } catch (err) {
-    logger.warn(`[conference] ring fact choice failed for ${maskSid(callSid)} (${conferencePath.errorCode(err)})`);
-    return null;
-  }
-}
-
-// Best effort: a stamp that fails is logged by code only and changes nothing in the ring.
-async function stampRingFact(callSid, choice) {
-  if (!choice) return;
-  try {
-    await conferencePath.updateState(callSid, [[['ring_fact'], ringFact.stampFor(choice)]]);
-  } catch (err) {
-    logger.warn(`[conference] ring fact stamp failed for ${maskSid(callSid)} (${conferencePath.errorCode(err)})`);
-  }
-}
-
 // POST /conference-enter — the caller leg, after the greeting (/voice <Redirect>). Rings every staff
 // number by REST and puts the caller in the room. Any failure before a leg rings = today's <Dial>.
 router.post('/conference-enter', async (req, res) => {
@@ -4849,12 +4846,10 @@ router.post('/conference-enter', async (req, res) => {
     // The gate is read again: a call still in its greeting when the gate goes off takes today's ring.
     if (!conferencePath.admitsConferencePath({ from: From })) throw Object.assign(new Error('gate off'), { code: 'gate_off' });
     const { claim, state } = await conferencePath.claimStart(CallSid, { legCount: forwardNumbers.length, ringTimeoutSec });
-    // GATE_CALL_RING_FACT: the arm comes from the CallSid alone, so a redelivered request gets the first one's.
-    const ringFactChoice = chooseRingFact(CallSid);
     if (claim === 'retry' && state?.fallback !== 'classic_ring') {
       // A redelivered request: the legs already ring. The backstop is one claim, so a second is safe.
       conferencePath.scheduleNoAnswerBackstop(CallSid, ringTimeoutSec);
-      appendCallerConference(twiml, CallSid, ringFactChoice);
+      appendCallerConference(twiml, CallSid);
       return res.type('text/xml').send(twiml.toString());
     }
     if (claim !== 'claimed') throw Object.assign(new Error('no claim'), { code: `claim_${claim}` });
@@ -4871,8 +4866,7 @@ router.post('/conference-enter', async (req, res) => {
       throw Object.assign(new Error('no leg'), { code: 'no_leg_placed' });
     }
     conferencePath.scheduleNoAnswerBackstop(CallSid, ringTimeoutSec);
-    await stampRingFact(CallSid, ringFactChoice);
-    appendCallerConference(twiml, CallSid, ringFactChoice);
+    appendCallerConference(twiml, CallSid);
     return res.type('text/xml').send(twiml.toString());
   } catch (err) {
     logger.error(`[conference] ${maskSid(CallSid)} takes the classic ring (${conferencePath.errorCode(err)})`);
@@ -4882,37 +4876,15 @@ router.post('/conference-enter', async (req, res) => {
   }
 });
 
-// POST /conference-wait — the caller's waitUrl on the arm `fact` (GATE_CALL_RING_FACT): one fact, then the
-// ringback. What the Twilio docs say (https://www.twilio.com/docs/voice/twiml/conference, "waitUrl"): the URL
-// may return a TwiML document; only Say, Play, Pause and Redirect are allowed there (error 13238:
-// https://www.twilio.com/docs/api/errors/13238); when the document runs out of verbs, silence plays, and a
-// Redirect loops it; if the waitUrl request fails the conference is not fully established. <Play loop="0">
-// repeats until the call ends (<Say> documents loop 0 as "until hung up or 1,000 iterations":
-// https://www.twilio.com/docs/voice/twiml/say), so the ringback keeps playing until the staff start the room.
-// A <Redirect> to this route without a fact follows it, so the ringback resumes even if Twilio ever stops a
-// looping <Play>, and the fact is never said twice. The fact is read from the owner-approved FACTS list by
-// index; a bad or missing index, the gate off or any error answers the plain ringback.
+// Temporary drain handler for any in-flight Twilio conference whose waitUrl
+// pointed at /conference-wait across deploy; returns plain ringback TwiML.
 const WAIT_ROUTE = '/api/webhooks/twilio/conference-wait';
 router.post('/conference-wait', (req, res) => {
   const twiml = new VoiceResponse();
-  try {
-    const index = ringFact.live() ? ringFact.parseFactIndex(req.query?.fact) : null;
-    if (index !== null) twiml.say({ voice: SAY_VOICE }, holdScript.FACTS[index]);
-  } catch (err) {
-    logger.warn(`[conference] ring fact wait failed (${conferencePath.errorCode(err)})`);
-    return sendTwiml(res, ringbackOnlyTwiml());
-  }
   twiml.play({ loop: 0 }, CONFERENCE_RINGBACK_URL);
   twiml.redirect({ method: 'POST' }, WAIT_ROUTE);
   return sendTwiml(res, twiml);
 });
-
-function ringbackOnlyTwiml() {
-  const twiml = new VoiceResponse();
-  twiml.play({ loop: 0 }, CONFERENCE_RINGBACK_URL);
-  twiml.redirect({ method: 'POST' }, WAIT_ROUTE);
-  return twiml;
-}
 
 // POST /conference-staff-screen — a staff leg answered: the same press-1 screen as today's legs.
 router.post('/conference-staff-screen', (req, res) => {
@@ -4969,6 +4941,7 @@ router.post('/conference-staff-accept', async (req, res) => {
     appendStaffConference(twiml, parentSid);
     res.type('text/xml').send(twiml.toString());
     // The winning press 1, as on today's ring: live text starts on the caller's call (one start per call).
+    notifyScreenPopAfterAccept(parentSid);
     return startLiveTranscriptionAfterAccept(parentSid, callRow);
   } catch (err) {
     logger.error(`[conference] staff accept error for ${maskSid(parentSid)} (${conferencePath.errorCode(err)})`);
@@ -5432,6 +5405,8 @@ router._test = {
   isLiveEndpoint,
   gptLiveProdMonthlyMaxUsd,
   reserveGptLiveProductionCall,
+  gptLiveCellFor,
+  resolveSandboxAnswerMode,
 };
 
 module.exports = router;

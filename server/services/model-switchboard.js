@@ -62,10 +62,10 @@ const ROUTINE_ALLOWED_IDS = Object.freeze(Object.entries(MODEL_CATALOG || {})
 
 const SELECTORS = [
   // General reasoning callers may include images; keep a vision-capable tier.
-  { key: 'FLAGSHIP', env: 'MODEL_FLAGSHIP', description: 'Best general reasoning', accepts: { providers: ['anthropic'], cap: 'vision' } },
+  { key: 'FLAGSHIP', env: 'MODEL_FLAGSHIP', description: 'Best general reasoning', accepts: { providers: ['anthropic'], cap: 'vision', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'DEEP', env: 'MODEL_DEEP', description: 'Verifiers, judges, gates (via llm/deep.js)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'EXTREME', env: 'MODEL_EXTREME', description: 'Explicit deep-audit opt-in; never automatic', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
-  { key: 'WORKHORSE', env: 'MODEL_WORKHORSE', description: 'Drafting and content', accepts: { providers: ['anthropic'], cap: 'text' } },
+  { key: 'WORKHORSE', env: 'MODEL_WORKHORSE', description: 'Drafting and content', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   // deep: true — every call site reads past thinking blocks and floors
   // max_tokens (llm/call.js#dispatch for the routineAnswer policy;
   // anthropicMaxTokens + anthropicText at the two direct sites), so the
@@ -74,10 +74,10 @@ const SELECTORS = [
   // catalogOnly + allowedIds: the picker offers catalog models only and never
   // Fable / Mythos (ROUTINE_ALLOWED_IDS above); models.js refuses those ids too.
   { key: 'ROUTINE', env: 'MODEL_ROUTINE', description: 'Routine internal lanes moved off the flagship (owner 2026-10-04); the wiki compiler, voice profile and KB audit moved off DEEP (owner 2026-10-25)', accepts: { providers: ['anthropic'], cap: 'vision', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
-  { key: 'FAST', env: 'MODEL_FAST', description: 'Claude leg of the fast lanes', accepts: { providers: ['anthropic'], cap: 'text' } },
+  { key: 'FAST', env: 'MODEL_FAST', description: 'Claude leg of the fast lanes', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'VOICE', env: 'MODEL_VOICE', description: 'Spoken voice relay + Ask Waves fallback', accepts: { providers: ['anthropic'], cap: 'text' } },
-  { key: 'VISION', env: 'MODEL_VISION', description: 'Claude photo scoring', accepts: { providers: ['anthropic'], cap: 'vision' } },
-  { key: 'LAWN_CHALLENGE', env: 'MODEL_LAWN_CHALLENGE', description: 'Lawn diagnostic adversarial challenge', accepts: { providers: ['anthropic'], cap: 'text' } },
+  { key: 'VISION', env: 'MODEL_VISION', description: 'Claude photo scoring', accepts: { providers: ['anthropic'], cap: 'vision', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
+  { key: 'LAWN_CHALLENGE', env: 'MODEL_LAWN_CHALLENGE', description: 'Lawn diagnostic adversarial challenge', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'LIVE_CALL', env: 'MODEL_LIVE_CALL', description: 'Live-call upset-caller check (owner 2026-11-16: Haiku 5.5; dark behind GATE_LIVE_CALL_UPSET_ALERT)', accepts: { providers: ['anthropic'], cap: 'text' } },
   { key: 'DEAL_END_DATE', env: 'MODEL_DEAL_END_DATE', description: 'SiteOne deals bell offer end date (owner 2026-11-19: Haiku 5.5; dark behind GATE_SITEONE_DEAL_AI_END_DATE)', accepts: { providers: ['anthropic'], cap: 'text' } },
   // deep: true — its only call site (email/email-classifier.js, TEXT_POLICIES.emailClassify) goes through llm/call.js.
@@ -117,7 +117,7 @@ const SELECTORS = [
   // models and reads past thinking blocks; its default (Fable 5.1) is itself a
   // requires:'deep' catalog model.
   { key: 'ADS_ADVISOR', env: 'MODEL_ADS_ADVISOR', description: 'Weekly Google Ads advisor (owner 2026-10-01; weekly 2026-11-27: Fable 5.1, effort high)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
-  { key: 'SMS_SONNET', env: 'MODEL_SMS_SONNET', description: 'Every SMS draft route', accepts: { providers: ['anthropic'], cap: 'text' } },
+  { key: 'SMS_SONNET', env: 'MODEL_SMS_SONNET', description: 'Every SMS draft route', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'CALL_EXTRACTION_ANTHROPIC', env: 'MODEL_CALL_EXTRACTION_ANTHROPIC', description: 'Call extraction Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 25-call bake-off route; run a new bake-off to move it' } },
   { key: 'CALL_RESEARCH_ANTHROPIC', env: 'MODEL_CALL_RESEARCH_ANTHROPIC', description: 'Call-research miner Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 7-arm bake-off route' } },
   { key: 'OPENAI_REPORT_WRITER', env: 'MODEL_OPENAI_REPORT_WRITER', description: 'Reports + high-stakes backup (Sol)', accepts: { providers: ['openai'], cap: 'text' } },
@@ -129,7 +129,14 @@ const SELECTORS = [
   { key: 'OPENAI_LAWN_ASSESSMENT', env: 'MODEL_OPENAI_LAWN_ASSESSMENT', description: 'Lawn visit assessment backup leg (Sol)', accepts: { providers: ['openai'], cap: 'vision' } },
   { key: 'OPENAI_FAST', env: 'MODEL_OPENAI_FAST', description: 'Cheap structured classification (Luna)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_FAST_INTERACTIVE', env: 'MODEL_OPENAI_FAST_INTERACTIVE', description: 'Fast Complete fact readers a technician waits on (Luna; does not follow OPENAI_FAST)', accepts: { providers: ['openai'], cap: 'text' } },
-  { key: 'OPENAI_SMS_DRAFT', env: 'MODEL_OPENAI_SMS_DRAFT', description: 'Sealed-eval Luna leg (follows OPENAI_FAST unless set)', derivesFrom: 'OPENAI_FAST', accepts: { providers: ['openai'], cap: 'text' }, lock: { kind: 'measurement', label: 'Measurement probe', detail: 'frozen exam leg; changing it invalidates the sealed-eval ranking' } },
+  { key: 'OPENAI_SMS_DRAFT', env: 'MODEL_OPENAI_SMS_DRAFT', description: 'Sealed-eval Luna leg (pinned to Luna off OPENAI_FAST unless MODEL_OPENAI_SMS_DRAFT is set)', accepts: { providers: ['openai'], cap: 'text' }, lock: { kind: 'measurement', label: 'Measurement probe', detail: 'frozen exam leg; changing it invalidates the sealed-eval ranking' } },
+  { key: 'OPENAI_EVENTS_INGEST', env: 'MODEL_EVENTS_INGEST', description: 'Community events ingestion primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_EVENTS_EDITORIAL', env: 'MODEL_EVENTS_EDITORIAL', description: 'Community events normalizing primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_CSR_COACH', env: 'MODEL_CSR_COACH', description: 'CSR call coaching primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_SMS_VERIFIER', env: 'MODEL_SMS_VERIFIER', description: 'SMS draft cross-family fact-check verifier primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_INTENT_COMPOSER', env: 'MODEL_INTENT_COMPOSER', description: 'Estimator intent composer primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_ALERT_CLEAR', env: 'MODEL_OPENAI_ALERT_CLEAR', description: 'Alert clear-up agent primary (Path 1 rebalance; follows OPENAI_BALANCED unless set; shadow behind GATE_ALERT_CLEAR_AGENT)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
+  { key: 'OPENAI_LEAD_SYNOPSIS', env: 'MODEL_LEAD_SYNOPSIS', description: 'Lead synopsis primary (Path 1 rebalance; follows OPENAI_FAST unless set)', derivesFrom: 'OPENAI_FAST', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'GEMINI_VISION_BEST', env: 'MODEL_GEMINI_VISION', description: 'Gemini leg of the photo lanes', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_PHOTO_ID_PEST', env: 'MODEL_GEMINI_PHOTO_ID_PEST', description: 'App Photo ID pest engine (Gemini-only, owner 2026-10-01)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_LAWN_ASSESSMENT', env: 'MODEL_GEMINI_LAWN_ASSESSMENT', description: 'Lawn visit assessment + paired recheck Gemini leg (owner 2026-10-24: Flash, off the shared photo-lane model)', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -203,6 +210,13 @@ const POLICY_SELECTOR = {
   voiceJudge: { primary: 'VOICE_JUDGE', fallback: 'OPENAI_REPORT_WRITER' },
   newsletterWriter: { primary: 'NEWSLETTER', fallback: 'OPENAI_BALANCED' },
   websiteContent: { primary: 'CONTENT', fallback: 'OPENAI_BALANCED' },
+  eventsIngest: { primary: 'OPENAI_EVENTS_INGEST', fallback: 'WORKHORSE' },
+  eventsEditorial: { primary: 'OPENAI_EVENTS_EDITORIAL', fallback: 'WORKHORSE' },
+  csrCoach: { primary: 'OPENAI_CSR_COACH', fallback: 'FLAGSHIP' },
+  smsVerifier: { primary: 'OPENAI_SMS_VERIFIER', fallback: 'DEEP' },
+  intentComposer: { primary: 'OPENAI_INTENT_COMPOSER', fallback: 'DEEP' },
+  alertClear: { primary: 'OPENAI_ALERT_CLEAR', fallback: 'ALERT_CLEAR' },
+  leadSynopsis: { primary: 'OPENAI_LEAD_SYNOPSIS', fallback: 'ROUTINE' },
 };
 
 // ── Lane refs ─────────────────────────────────────────────────────────
@@ -412,15 +426,15 @@ const LANES = [
   L('prospect_score', 'Backlink prospect scoring', 'seo/prospect-scorer.js', 'fastText', T('FAST')),
   L('signup_classifier', 'Backlink signup classifier', 'seo/signup-classifier.js', 'fastText', E('MODEL_SIGNUP_CLASSIFIER', T('FAST'))),
   L('mentions_sentiment', 'LLM-mention sentiment classification', 'seo/llm-mention-prober.js', 'fastText', T('FAST')),
-  L('events', 'Community events ingestion', 'event-ingestion.js', 'fastText', T('WORKHORSE')),
+  L('events', 'Community events ingestion', 'event-ingestion.js', 'fastText', P('eventsIngest', 'primary'), P('eventsIngest', 'fallback')),
   // Split from the old combined 'events_editorial' lane (2026-09-27):
   // curation now runs its own laneId ('events_curation') on the newsletter
   // writer policy (owner ruling — Opus 5.5 max, stop starving the weekly
-  // issue at 0 approved events); normalizing stays on contentDraft. Two
+  // issue at 0 approved events); normalizing moved to eventsEditorial (Path 1). Two
   // laneIds means two lane rows, matching hero_alt/image_screen's precedent
   // for one file's two policies.
   L('events_curation', 'Community events curation (scoring)', 'event-curation.js', 'fastText', P('newsletterWriter', 'primary'), P('newsletterWriter', 'fallback'), { note: "newsletterWriter's model at effort 'high' (owner 2026-10-05; the newsletter writer stays at 'max')" }),
-  L('events_editorial', 'Community events normalizing (venue/type cleanup)', 'event-normalizer.js', 'fastText', P('contentDraft', 'primary'), P('contentDraft', 'fallback')),
+  L('events_editorial', 'Community events normalizing (venue/type cleanup)', 'event-normalizer.js', 'fastText', P('eventsEditorial', 'primary'), P('eventsEditorial', 'fallback')),
   L('expense_categorize', 'Expense categorization', 'expense-categorizer.js', 'fastText', P('highStakes', 'primary'), P('highStakes', 'fallback'), { note: 'flagship: Sonnet 5.5 filed equipment as Depreciation in the 2026-10-04 bake-off (owner kept it on Opus)' }),
 
   // ── Multimodal ──
@@ -561,7 +575,6 @@ const LANES = [
   L('wiki_qa_staff', 'Wiki Q&A · staff callers (tech field lookup, admin)', 'knowledge/wiki-qa.js', 'qa', P('routineAnswer', 'primary'), P('routineAnswer', 'fallback')),
   L('wdo_history', 'WDO history lookup', 'property-lookup/wdo-history-lookup.js', 'qa', T('WORKHORSE'), null, { inbound: true }),
   L('link_investigator', 'Internal-link path investigation', 'seo/link-path-investigator.js', 'qa', T('WORKHORSE')),
-  L('internal_link_judge', 'Internal-link reader check before auto-merge', 'content/internal-link-judge.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('seo_advisor', 'SEO weekly advisor + action drafts', 'seo/seo-advisor.js, seo/seo-action-generator.js', 'qa', P('highStakes', 'primary'), P('highStakes', 'fallback')),
   L('ads_advisor', 'Ads campaign advisor (weekly)', 'ads/campaign-advisor.js', 'qa', P('adsAdvisor', 'primary'), P('adsAdvisor', 'fallback')),
   L('chart_builder_image', 'AI chart builder · image intent read', 'ai-chart-builder.js', 'qa', T('GEMINI_VISION_BEST'), T('FLAGSHIP'), { note: 'image-backed charts only; stage 1 of 2' }),
@@ -573,10 +586,10 @@ const LANES = [
   L('ib_tools', 'IB email / SMS / procurement tools', 'intelligence-bar/email-tools.js, intelligence-bar/comms-tools.js, intelligence-bar/procurement-tools.js', 'reason', T('FLAGSHIP')),
   L('commercial_proposal', 'Commercial proposal brief', 'estimator-engine/commercial-proposal.js', 'reason', P('highStakes', 'primary'), P('highStakes', 'fallback')),
   L('tax_advisor', 'Tax advisor weekly report', 'tax-advisor.js', 'reason', T('FLAGSHIP')),
-  L('csr_coach', 'CSR call coaching', 'csr/csr-coach.js', 'reason', P('highStakes', 'primary'), P('highStakes', 'fallback')),
+  L('csr_coach', 'CSR call coaching', 'csr/csr-coach.js', 'reason', P('csrCoach', 'primary'), P('csrCoach', 'fallback')),
   L('live_call_spoken_notes', 'Live call · spoken notes and reminders', 'live-call-spoken-notes.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('inventory_research', 'Inventory vendor mapping + price research', 'routes/admin-inventory.js', 'reason', T('FLAGSHIP'), null, { note: 'Anthropic web_search tool' }),
-  L('lead_synopsis', 'Lead synopsis from call', 'call-recording-processor.js', 'reason', T('ROUTINE'), null, { inbound: true }),
+  L('lead_synopsis', 'Lead synopsis from call', 'call-recording-processor.js', 'reason', P('leadSynopsis', 'primary'), P('leadSynopsis', 'fallback'), { inbound: true }),
   L('live_call_upset', 'Live call · upset caller check', 'live-call-upset-alert.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('call_commitments', 'Call commitments from transcript', 'call-commitments.js', 'reason', T('FLAGSHIP'), null, { inbound: true }),
   L('codex_remediation', 'Content finding auto-fix', 'content/codex-remediation.js', 'reason', T('CONTENT')),
@@ -585,9 +598,9 @@ const LANES = [
   L('form_filler', 'Backlink browser form filler (vision)', 'seo/browser-form-filler.js', 'reason', E('MODEL_SIGNUP_FILLER', T('FLAGSHIP'))),
 
   // ── Deep audit ──
-  L('sms_verifier', 'SMS draft fact-check verifier', 'sms-draft-verifier.js, sms-shadow-drafter.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
+  L('sms_verifier', 'SMS draft fact-check verifier', 'sms-draft-verifier.js, sms-shadow-drafter.js', 'deep', P('smsVerifier', 'primary'), P('smsVerifier', 'fallback'), { inbound: true }),
   L('shadow_judge', 'SMS shadow judge', 'sms-shadow-judge.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
-  L('intent_composer', 'Estimator intent composer', 'estimator-engine/intent-composer.js', 'deep', E('ESTIMATOR_ENGINE_MODEL', T('DEEP'), { live: true }), P('deepAnalysis', 'fallback'), { inbound: true, note: 'prompt carries the call transcript, SMS thread and customer profile' }),
+  L('intent_composer', 'Estimator intent composer', 'estimator-engine/intent-composer.js', 'deep', E('ESTIMATOR_ENGINE_MODEL', P('intentComposer', 'primary'), { live: true, parse: (v) => String(v || '').trim() }), P('intentComposer', 'fallback'), { inbound: true, oppositeFallback: P('deepAnalysis', 'fallback'), note: 'prompt carries the call transcript, SMS thread and customer profile' }),
   L('editorial_review', 'Editorial evidence review', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('editorial_repair', 'Editorial draft repair', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('editorial_plan_review', 'Editorial answer plan review', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
@@ -597,7 +610,7 @@ const LANES = [
   L('kb_audit', 'Knowledge-base nightly audit', 'knowledge-base.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('wiki_compiler', 'Wiki compiler + agronomic wiki', 'knowledge/wiki-compiler.js, agronomic-wiki.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('quarantine_arbiter', 'Contact quarantine arbiter', 'contact-quarantine-arbiter.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
-  L('alert_clear_agent', 'Alert clear-up agent (shadow)', 'alert-clear-agent.js', 'fastText', T('ALERT_CLEAR'), null, { inbound: true, note: 'GATE_ALERT_CLEAR_AGENT=shadow; the proof the model names is checked in code' }),
+  L('alert_clear_agent', 'Alert clear-up agent (shadow)', 'alert-clear-agent.js', 'fastText', P('alertClear', 'primary'), P('alertClear', 'fallback'), { inbound: true, note: 'GATE_ALERT_CLEAR_AGENT=shadow; the proof the model names is checked in code' }),
   L('live_call_early_summary', 'Live call · summary from the live text', 'live-call-early-summary.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('call_self_audit', 'Call self-audit', 'call-self-audit.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
   L('call_incidents', 'Call self-audit second reader', 'call-incidents.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, note: 'one leg per call: the provider the audit did NOT answer on (usually the OpenAI primary; the Anthropic fallback when the audit fell back to OpenAI); GATE_CALL_INCIDENTS' }),
@@ -610,10 +623,9 @@ const LANES = [
   // ── Managed agents (Anthropic only) ──
   L('agent_bi', 'Weekly BI briefing agent', 'bi-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
   L('agent_lead', 'Lead response agent', 'lead-response-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
-  L('agent_content', 'Content, blog writer, refresh agents', 'content/content-agent-config.js, content/agents/writer-agent-config.js, content/agents/refresh-agent-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
+  L('agent_content', 'Content, blog writer, refresh agents', 'content/agents/writer-agent-config.js, content/agents/refresh-agent-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
   L('agent_meta', 'Meta rewriter agent', 'content/agents/meta-rewriter-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
   L('agent_backlink', 'Backlink strategy agent', 'seo/backlink-strategy-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
-  L('agent_assistant', 'Customer assistant (managed)', 'ai-assistant/managed-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
 
   // ── Specialized / locked ──
   L('call_extraction', 'Call extraction V2', 'call-recording-processor.js', 'locked',
@@ -805,7 +817,6 @@ const LANE_AREA = {
   form_filler: 'content',
   signup_worker: 'content',
   link_investigator: 'content',
-  internal_link_judge: 'content',
   mentions_prober: 'content',
   mentions_sentiment: 'content',
   image_gen: 'content',
@@ -835,7 +846,6 @@ const LANE_AREA = {
   agent_content: 'agents',
   agent_meta: 'agents',
   agent_backlink: 'agents',
-  agent_assistant: 'agents',
   expense_categorize: 'office',
   tax_advisor: 'office',
   inventory_research: 'office',
@@ -981,7 +991,6 @@ const LANE_DESCRIBE = {
   form_filler: 'Fills signup forms from a screenshot',
   signup_worker: 'Works through backlink signups',
   link_investigator: 'Investigates internal link paths',
-  internal_link_judge: 'Checks each automatic internal link reads right',
   mentions_prober: 'Asks each AI engine whether it mentions Waves',
   mentions_sentiment: 'Scores those mentions',
   image_gen: 'Generates blog images',
@@ -1011,7 +1020,6 @@ const LANE_DESCRIBE = {
   agent_content: 'Content, blog writer and refresh',
   agent_meta: 'Rewrites page meta',
   agent_backlink: 'Backlink strategy',
-  agent_assistant: 'Customer assistant',
   expense_categorize: 'Categorises expenses',
   tax_advisor: 'Weekly tax advice',
   inventory_research: 'Matches vendors and researches prices',
@@ -1066,7 +1074,7 @@ function resolveSelectors() {
       codeDefault: MODELS.DEFAULTS[sel.key] || null,
       unpinnedModel: overrideEnv ? afterUnpin || MODELS.DEFAULTS[sel.key] || null : null,
       // `derivesFrom`: config/models.js defaults this selector to another one
-      // (OPENAI_SMS_DRAFT = MODEL_OPENAI_SMS_DRAFT || OPENAI_FAST), so while
+      // (OPENAI_EVENTS_INGEST = MODEL_EVENTS_INGEST || OPENAI_BALANCED), so while
       // it is not set in env, a change to the parent moves it too.
       derivesFrom: sel.derivesFrom || null,
       derived: !!sel.derivesFrom && !overrideEnv,
@@ -1192,13 +1200,21 @@ function resolveSwitch(ref) {
   return { primary: tag(primary), fallback: fallback ? tag(fallback) : null };
 }
 
+function resolveLaneLegs(lane) {
+  if (lane.primary.kind === 'switch') return resolveSwitch(lane.primary);
+  const primary = resolveRef(lane.primary);
+  const baseFallback = resolveRef(lane.fallback);
+  const fallback = lane.oppositeFallback && baseFallback && providerOf(primary?.model) === providerOf(baseFallback.model)
+    ? resolveRef(lane.oppositeFallback)
+    : baseFallback;
+  return { primary, fallback };
+}
+
 function getSwitchboard() {
   const selectors = resolveSelectors();
   const byKey = Object.fromEntries(selectors.map((s) => [s.key, s]));
   const lanes = LANES.map((lane) => {
-    const legs = lane.primary.kind === 'switch'
-      ? resolveSwitch(lane.primary)
-      : { primary: resolveRef(lane.primary), fallback: resolveRef(lane.fallback) };
+    const legs = resolveLaneLegs(lane);
     const primary = withProvider(legs.primary);
     let fallback = withProvider(legs.fallback);
     let retry = withProvider(resolveRef(lane.retry));
@@ -1257,8 +1273,27 @@ function getSwitchboard() {
   };
 }
 
+function warnUncataloguedModels(log = console) {
+  try {
+    const { lanes } = getSwitchboard();
+    const missing = new Set();
+    for (const lane of lanes) {
+      if (lane.policy === 'locked') continue;
+      for (const leg of [lane.primary, lane.fallback, lane.retry, ...(lane.also || [])]) {
+        if (leg?.model && !MODEL_CATALOG[leg.model]) missing.add(`${lane.id}:${leg.model}`);
+      }
+    }
+    if (missing.size) {
+      log.warn(`[model-switchboard] WARN resolved model(s) missing from MODEL_CATALOG: ${[...missing].join(', ')}`);
+    }
+  } catch (err) {
+    log.warn(`[model-switchboard] catalog boot check failed: ${err.message}`);
+  }
+}
+
 module.exports = {
   getSwitchboard,
+  warnUncataloguedModels,
   resolveRef,
   providerOf,
   // exported for the drift test

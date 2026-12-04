@@ -62,8 +62,8 @@
 // estimate_has_no_confirmed_size exactly as before, with the guess and its basis
 // still shown in guess_sqft / guess_basis, and has_any_size says whether the
 // customer has any size on file. The audit row records the basis and trigger
-// backfill_unconfirmed. ESTIMATE ACCEPTANCE IS NOT CHANGED BY THIS: acceptance
-// still writes confirmed sizes only.
+// backfill_unconfirmed. Since owner 2026-12-03, estimate acceptance also passes
+// allowUnconfirmedWhenEmpty so new empty lawn profiles fill automatically.
 //
 // --set-size <customerId>=<sqft> --set-reason "<text>" (owner ruling 2026-10-04,
 // a customer whose service started with no accepted estimate): runs INSTEAD of

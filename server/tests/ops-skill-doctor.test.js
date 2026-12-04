@@ -119,11 +119,15 @@ describe('run + clusterFindings', () => {
     expect(rule.ruleExists).toBe(true);
   });
 
-  test('home heuristic: commit-message findings go to waves-ship, migrations to waves-db, public routes to the contracts doc', () => {
+  test('home heuristic: commit-message findings go to waves-ship, migrations to waves-db, public routes to the contracts doc, and IB write findings to waves-ib', () => {
     const [pii, pub] = [COMMENTS[1][0], COMMENTS[1][1]].map((c) => _internals.parseFinding(c, PRS[0]));
     expect(_internals.candidateHome(pii)).toBe('waves-ship');
     expect(_internals.candidateHome(pub)).toBe('docs/public-route-contracts.md');
     expect(_internals.candidateHome(_internals.parseFinding(COMMENTS[2][1], PRS[1]))).toBe('waves-db');
+    const ibWrite = _internals.parseFinding(codexComment({ pr: 10, sev: 'P1', title: 'Register write tool', path: 'server/services/intelligence-bar/schedule-tools.js', line: 5, body: 'confirm card missing' }), PRS[0]);
+    expect(_internals.candidateHome(ibWrite)).toBe('waves-ib');
+    const legacyCite = _internals.parseFinding(codexComment({ pr: 11, sev: 'P1', title: 'Legacy ib-write-tools cite', path: 'server/services/intelligence-bar/tools.js', line: 9, body: 'see ib-write-tools' }), PRS[0]);
+    expect(_internals.candidateHome(legacyCite)).toBe('waves-ib');
   });
 
   test('cited findings never double as uncited phrase classes; unfetchable head AGENTS.md leaves the cite unresolved', () => {

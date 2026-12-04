@@ -38,6 +38,8 @@ const ONE_TIME_SERVICES = new Set([
   // Auto-fired by estimate-engine when recurring pest carries roachType !== 'none'.
   // Surfaces in the customer-facing estimate's first-visit-fees stack.
   'pest_initial_roach',
+  // Optional UF IFAS Lethal Bronzing lab fee pass-through paired with a palm plan.
+  'palm_lethal_bronzing_lab_test',
 ]);
 
 const CAP = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
@@ -235,11 +237,23 @@ function areaAddOnFields(li = {}) {
   };
 }
 
+function pluggingMetadataFields(li) {
+  if (!li || li.service !== 'plugging') return {};
+  return {
+    ...(li.pluggingV2 === true ? { pluggingV2: true } : {}),
+    ...(li.pricingKnobs && typeof li.pricingKnobs === 'object' ? { pricingKnobs: li.pricingKnobs } : {}),
+    ...(Number(li.lawnSqFt) > 0 ? { lawnSqFt: Number(li.lawnSqFt) } : {}),
+    ...(Number(li.trays) > 0 ? { trays: Number(li.trays) } : {}),
+    ...(li.sodWarning === true ? { sodWarning: true } : {}),
+  };
+}
+
 function standaloneFireAntSpecFields(li = {}) {
   const fields = {};
   if (Number(li.tierSqFt) > 0) fields.tierSqFt = Number(li.tierSqFt);
   if (li.service === 'area_addon_fire_ant_yard') {
     if (li.discountable === false) fields.discountable = false;
+    if (li.visitContext) fields.visitContext = li.visitContext;
     if (li.pricingKnobs && typeof li.pricingKnobs === 'object') fields.pricingKnobs = li.pricingKnobs;
   }
   return fields;
@@ -473,6 +487,7 @@ const TERMITICIDE_METADATA_FIELDS = [
   'driveCost',
   'includeDriveCost',
   'certificateOfComplianceRequired',
+  'annualRenewalOffer',
   'addOns',
 ];
 
@@ -515,6 +530,7 @@ function boraCarePushFields(li = {}) {
   return {
     ...(li.atticSqFt !== undefined ? { atticSqFt: Number(li.atticSqFt) > 0 ? Number(li.atticSqFt) : null } : {}),
     ...(li.surfaceSqFt !== undefined ? { surfaceSqFt: Number(li.surfaceSqFt) > 0 ? Number(li.surfaceSqFt) : null } : {}),
+    ...(li.annualRenewalOffer ? { annualRenewalOffer: li.annualRenewalOffer } : {}),
     ...(li.pricingKnobs && typeof li.pricingKnobs === 'object' ? { pricingKnobs: li.pricingKnobs } : {}),
   };
 }
@@ -623,6 +639,131 @@ function termiteServiceRowExtras(tbLI) {
   };
 }
 
+function memberFreeWaspMappedFields(item) {
+  if (!item || typeof item !== 'object') return {};
+  return {
+    ...(item.memberFreeTier1WaspApplied !== undefined ? { memberFreeTier1WaspApplied: !!item.memberFreeTier1WaspApplied } : {}),
+    ...(Number.isInteger(item.memberFreeTier1WaspCap) ? { memberFreeTier1WaspCap: item.memberFreeTier1WaspCap } : {}),
+    ...(Number.isInteger(item.memberFreeTier1WaspUsedThisYear) ? { memberFreeTier1WaspUsedThisYear: item.memberFreeTier1WaspUsedThisYear } : {}),
+    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+  };
+}
+
+function findPricedPalmLine(lineItems) {
+  const anyPalm = lineItems.find((l) => l.service === 'palm_injection');
+  return anyPalm && !anyPalm.quoteRequired ? anyPalm : null;
+}
+
+function palmInjectionLegacyExtras(palmLI) {
+  const hasLabSelection = palmLI.labTestMode === 'pool' || palmLI.labTestMode === 'individual';
+  return {
+    palmPricingV2: !!palmLI.palmPricingV2,
+    ...(hasLabSelection ? { labTestFee: Number(palmLI.labTestFee) || 0, labTestMode: palmLI.labTestMode } : {}),
+  };
+}
+
+function palmQuoteRequiredMeta(li) {
+  return li?.service === 'palm_injection' && typeof li.palmPricingV2 === 'boolean'
+    ? { palmPricingV2: li.palmPricingV2 }
+    : {};
+}
+function waivedLineFields(row) {
+  if (!row || row.waived !== true) return {};
+  return { waived: true, ...(row.waiveReason ? { waiveReason: row.waiveReason } : {}) };
+}
+
+function isDisplayableSpecItem(s) {
+  return !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.memberFreeTier1WaspApplied || s.waived === true);
+}
+
+function specItemFlags(s) {
+  return {
+    ...(s.warrantyEligible !== undefined ? { warrantyEligible: s.warrantyEligible === true } : {}),
+    ...(s.nestRemovalSelected !== undefined ? { nestRemovalSelected: s.nestRemovalSelected === true } : {}),
+    ...(s.debrisRemovalIncluded !== undefined ? { debrisRemovalIncluded: s.debrisRemovalIncluded === true } : {}),
+    ...(Number(s.creditableWithinDays) > 0 ? { creditableWithinDays: Number(s.creditableWithinDays) } : {}),
+    ...waivedLineFields(s),
+    ...(s.includesScreening !== undefined ? { includesScreening: s.includesScreening === true } : {}),
+    ...includedReentryGuaranteeFields(s),
+    ...(hasIncludedReentryGuarantee(s) && Number(s.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(s.wholeHomeMinimum) } : {}),
+    ...roofStyleRowFields(s),
+    ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
+    ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
+    ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
+    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacyBedBugSubcontractFloor']),
+    ...(s.retainerBilling ? { retainerBilling: s.retainerBilling } : {}),
+  };
+}
+
+function specItemPriceFields(s) {
+  return {
+    ...(!s.quoteRequired && Number.isFinite(Number(s.manualFinalOneTime))
+      ? { manualFinalOneTime: Number(s.manualFinalOneTime) } : {}),
+    ...(Number.isFinite(Number(s.priceBeforeDiscount))
+      ? { priceBeforeDiscount: Number(s.priceBeforeDiscount) } : {}),
+    ...(Number(s.recurringCustomerDiscountRate) > 0
+      ? { recurringCustomerDiscountRate: Number(s.recurringCustomerDiscountRate) } : {}),
+    ...(s.priceAfterDiscount !== undefined && Number.isFinite(Number(s.priceAfterDiscount))
+      ? { priceAfterDiscount: Number(s.priceAfterDiscount) } : {}),
+  };
+}
+
+function mapSpecItemForLegacyOneTime(s) {
+  return {
+    service: s.service,
+    name: s.name,
+    price: s.quoteRequired ? null : s.price,
+    detail: s.det,
+    exteriorDetail: s.exteriorDetail,
+    warning: s.warning,
+    warnings: s.warnings,
+    quoteRequired: !!s.quoteRequired,
+    reason: s.reason,
+    commercialPricingMode: s.commercialPricingMode,
+    isCommercial: !!s.isCommercial,
+    commercialSubtype: s.commercialSubtype || null,
+    originalRequestedService: s.originalRequestedService || null,
+    requiresManualReview: !!s.requiresManualReview,
+    autoQuoteRequiresAdminApproval: !!s.autoQuoteRequiresAdminApproval,
+    manualReviewReasons: Array.isArray(s.manualReviewReasons) ? s.manualReviewReasons : [],
+    taxable: s.taxable,
+    taxCategory: s.taxCategory || null,
+    pricingConfidence: s.pricingConfidence || null,
+    requiresCustomQuote: !!s.requiresCustomQuote,
+    customQuoteReason: s.customQuoteReason,
+    fleaExteriorZones: s.fleaExteriorZones,
+    ...specItemFlags(s),
+    ...boraCareRowFields(s),
+    source: s.source,
+    pricingModel: s.pricingModel,
+    legacyPricingModel: s.legacyPricingModel,
+    visits: s.visits,
+    setupCharge: s.setupCharge,
+    total: s.total,
+    noRecurringDiscount: s.noRecurringDiscount,
+    standalone: s.standalone,
+    autoFiredFromRecurringPest: s.autoFiredFromRecurringPest,
+    requestedRoachType: s.requestedRoachType,
+    roachType: s.roachType,
+    severity: s.severity,
+    measurements: s.measurements,
+    measurementWarnings: s.measurementWarnings,
+    requiresMeasurement: !!s.requiresMeasurement,
+    inputSourceSummary: s.inputSourceSummary,
+    addOns: s.addOns,
+    serviceSpecificDiscountApplied: !!s.serviceSpecificDiscountApplied,
+    ...memberFreeWaspMappedFields(s),
+    serviceSpecificDiscounts: s.serviceSpecificDiscounts || [],
+    ...specItemPriceFields(s),
+    warrantyExtendedSelected: s.warrantyExtendedSelected,
+    warrantyExtendedPrice: s.warrantyExtendedPrice,
+    ...areaAddOnFields(s),
+    ...measurementMetadataFields(s),
+    ...termiticideMetadataFields(s),
+    ...require('./service-duration').mappedBigJobDurationFields(s),
+  };
+}
+
 function mapV1ToLegacyShape(v1Result) {
   const R = {};
   const lineItems = v1Result.lineItems || [];
@@ -641,7 +782,7 @@ function mapV1ToLegacyShape(v1Result) {
   const pestLI = lineItems.find(l => l.service === 'pest_control');
   const lawnLI = lineItems.find(l => l.service === 'lawn_care');
   const tsLI = lineItems.find(l => l.service === 'tree_shrub');
-  const palmLI = lineItems.find(l => l.service === 'palm_injection');
+  const palmLI = findPricedPalmLine(lineItems);
   const mqLI = lineItems.find(l => l.service === 'mosquito');
   const tbLI = lineItems.find(l => l.service === 'termite_bait');
   const mmAnyLI = lineItems.find(l => l.service === 'mosquito_misting');
@@ -697,7 +838,7 @@ function mapV1ToLegacyShape(v1Result) {
       finalMargin: pestLI.finalMargin ?? null,
       // Which one-time pest rule priced this plan (new quotes only, 2026-11-26): the mapped result drops the raw lines, so the
       // per-service stamp rides the row, and a replay of the mapped result reads it (estimate-floor-signal-replay.js).
-      ...(typeof pestLI.legacyOneTimePestBuffer === 'boolean' ? { legacyOneTimePestBuffer: pestLI.legacyOneTimePestBuffer } : {}),
+      ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(pestLI, ['legacyOneTimePestBuffer', 'pestLargeHomeBrackets']),
       // The home-age step a plan saved before the rule carries: a one-time visit added to it anchors on the age-free rate.
       ...(Number(pestLI.pestAgeAdj) > 0 ? { pestAgeAdj: Number(pestLI.pestAgeAdj) } : {}),
     };
@@ -845,6 +986,7 @@ function mapV1ToLegacyShape(v1Result) {
       requiresMeasurement: !!palmLI.requiresMeasurement,
       requiresManualReview: !!palmLI.requiresManualReview,
       manualReviewReasons: palmLI.manualReviewReasons || [],
+      ...palmInjectionLegacyExtras(palmLI),
       detail: parts.join(' · '),
     };
   }
@@ -1253,6 +1395,7 @@ function mapV1ToLegacyShape(v1Result) {
           customQuoteReason: li.customQuoteReason || null,
           requiresMeasurement: !!li.requiresMeasurement,
           ...areaAddOnFields(li),
+          ...pluggingMetadataFields(li),
           ...measurementMetadataFields(li),
           ...termiticideMetadataFields(li),
           ...commercialManualQuoteFields(li),
@@ -1268,6 +1411,7 @@ function mapV1ToLegacyShape(v1Result) {
         price,
         detail: mappedDetail,
         ...areaAddOnFields(li),
+        ...pluggingMetadataFields(li),
         ...measurementMetadataFields(li),
         ...termiticideMetadataFields(li),
         // Commercial identity (isCommercial / commercialPricingMode / tax
@@ -1280,7 +1424,13 @@ function mapV1ToLegacyShape(v1Result) {
       // Treatment-visit count (pest_initial_roach display config) — the
       // public estimate view reads it off the persisted item to render
       // "Includes N treatment visits" on the fee card.
-      if (li.service === 'one_time_pest' && typeof li.legacyOneTimePestBuffer === 'boolean') item.legacyOneTimePestBuffer = li.legacyOneTimePestBuffer;
+      if (li.service === 'one_time_pest') {
+        Object.assign(item, require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, [
+          'legacyOneTimePestBuffer',
+          'pestLargeHomeBrackets',
+          'oneTimePestMemberPerkUnclamped',
+        ]));
+      }
       if (li.treatments !== undefined) item.treatments = li.treatments;
       if (li.spacing !== undefined) item.spacing = li.spacing;
       if (li.lawnType !== undefined) item.lawnType = li.lawnType;
@@ -1332,6 +1482,8 @@ function mapV1ToLegacyShape(v1Result) {
         // unmarked $0 row (codex #3521 r15 P1).
         ...(li.serviceSpecificDiscountApplied !== undefined
           ? { serviceSpecificDiscountApplied: !!li.serviceSpecificDiscountApplied } : {}),
+        ...memberFreeWaspMappedFields(li),
+        ...waivedLineFields(li),
         ...(li.serviceSpecificDiscounts !== undefined
           ? { serviceSpecificDiscounts: li.serviceSpecificDiscounts } : {}),
         ...(li.priceAfterDiscount !== undefined && Number.isFinite(Number(li.priceAfterDiscount))
@@ -1349,6 +1501,7 @@ function mapV1ToLegacyShape(v1Result) {
         visits: li.visits,
         warrantyType: li.warrantyType,
         warrantyLabel: li.warrantyLabel,
+        ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, ['legacyBedBugSubcontractFloor']),
         guaranteeScope: li.guaranteeScope,
         guaranteeStatus: li.guaranteeStatus,
         guaranteeExclusions: li.guaranteeExclusions || [],
@@ -1502,6 +1655,7 @@ function mapV1ToLegacyShape(v1Result) {
       ...measurementMetadataFields(li),
       ...termiticideMetadataFields(li),
       ...commercialManualQuoteFields(li),
+      ...palmQuoteRequiredMeta(li),
       quoteRequired: true,
     }));
   const quoteRequired = quoteRequiredItems.length > 0;
@@ -1631,82 +1785,8 @@ function mapV1ToLegacyShape(v1Result) {
     oneTime: {
       items: v1OtItems,
       specItems: v1SpecItems
-        .filter(s => !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied))
-        .map(s => ({
-          service: s.service,
-          name: s.name,
-          price: s.quoteRequired ? null : s.price,
-          // Accepted NET rides with the gross price (never for a
-          // quote-required row, which has no accepted amount yet).
-          ...(!s.quoteRequired && Number.isFinite(Number(s.manualFinalOneTime))
-            ? { manualFinalOneTime: Number(s.manualFinalOneTime) } : {}),
-          detail: s.det,
-          exteriorDetail: s.exteriorDetail,
-          warning: s.warning,
-          warnings: s.warnings,
-          quoteRequired: !!s.quoteRequired,
-          reason: s.reason,
-          commercialPricingMode: s.commercialPricingMode,
-          isCommercial: !!s.isCommercial,
-          commercialSubtype: s.commercialSubtype || null,
-          originalRequestedService: s.originalRequestedService || null,
-          requiresManualReview: !!s.requiresManualReview,
-          autoQuoteRequiresAdminApproval: !!s.autoQuoteRequiresAdminApproval,
-          manualReviewReasons: Array.isArray(s.manualReviewReasons) ? s.manualReviewReasons : [],
-          taxable: s.taxable,
-          taxCategory: s.taxCategory || null,
-          pricingConfidence: s.pricingConfidence || null,
-          requiresCustomQuote: !!s.requiresCustomQuote,
-          customQuoteReason: s.customQuoteReason,
-          fleaExteriorZones: s.fleaExteriorZones,
-          ...(s.warrantyEligible !== undefined ? { warrantyEligible: s.warrantyEligible === true } : {}),
-          ...(s.nestRemovalSelected !== undefined ? { nestRemovalSelected: s.nestRemovalSelected === true } : {}),
-          ...(s.debrisRemovalIncluded !== undefined ? { debrisRemovalIncluded: s.debrisRemovalIncluded === true } : {}),
-          ...(Number(s.creditableWithinDays) > 0 ? { creditableWithinDays: Number(s.creditableWithinDays) } : {}),
-          ...(s.includesScreening !== undefined ? { includesScreening: s.includesScreening === true } : {}),
-          ...includedReentryGuaranteeFields(s),
-          ...(hasIncludedReentryGuarantee(s) && Number(s.wholeHomeMinimum) > 0 ? { wholeHomeMinimum: Number(s.wholeHomeMinimum) } : {}),
-          ...roofStyleRowFields(s),
-          ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
-          ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
-          ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
-          ...(s.retainerBilling ? { retainerBilling: s.retainerBilling } : {}),
-          ...boraCareRowFields(s),
-          source: s.source,
-          pricingModel: s.pricingModel,
-          legacyPricingModel: s.legacyPricingModel,
-          visits: s.visits,
-          setupCharge: s.setupCharge,
-          total: s.total,
-          noRecurringDiscount: s.noRecurringDiscount,
-          standalone: s.standalone,
-          autoFiredFromRecurringPest: s.autoFiredFromRecurringPest,
-          requestedRoachType: s.requestedRoachType,
-          roachType: s.roachType,
-          severity: s.severity,
-          measurements: s.measurements,
-          measurementWarnings: s.measurementWarnings,
-          requiresMeasurement: !!s.requiresMeasurement,
-          inputSourceSummary: s.inputSourceSummary,
-          addOns: s.addOns,
-          serviceSpecificDiscountApplied: !!s.serviceSpecificDiscountApplied,
-          serviceSpecificDiscounts: s.serviceSpecificDiscounts || [],
-          // Gross/perk fields survive the FINAL projection too (codex #3521
-          // r16 P1): a member inspection's persisted row must carry its
-          // face and rate so closeout never depends on audit reconstruction.
-          ...(Number.isFinite(Number(s.priceBeforeDiscount))
-            ? { priceBeforeDiscount: Number(s.priceBeforeDiscount) } : {}),
-          ...(Number(s.recurringCustomerDiscountRate) > 0
-            ? { recurringCustomerDiscountRate: Number(s.recurringCustomerDiscountRate) } : {}),
-          ...(s.priceAfterDiscount !== undefined && Number.isFinite(Number(s.priceAfterDiscount))
-            ? { priceAfterDiscount: Number(s.priceAfterDiscount) } : {}),
-          warrantyExtendedSelected: s.warrantyExtendedSelected,
-          warrantyExtendedPrice: s.warrantyExtendedPrice,
-          ...areaAddOnFields(s),
-          ...measurementMetadataFields(s),
-          ...termiticideMetadataFields(s),
-          ...require('./service-duration').mappedBigJobDurationFields(s),
-        })),
+        .filter(isDisplayableSpecItem)
+        .map(mapSpecItemForLegacyOneTime),
       total: oneTimeTotal,
       tmInstall,
       // Kept out of items[] by legacy v2 convention, but surfaced
@@ -1978,9 +2058,34 @@ function estimateMistingInstallUnresolved(estimateDataRaw, options) {
 // kill). The caller fails closed with AREA_ADDONS_GATED in the status family
 // its Bermuda guard uses at that boundary.
 const AREA_ADDONS_GATED_CODE = 'AREA_ADDONS_GATED';
+const TURF_PRICING_V2_AREA_ADDON_KEYS = new Set(['fire_ant_yard', 'web_sweep']);
+function isTurfV2ProposalAddOn(line) {
+  return TURF_PRICING_V2_AREA_ADDON_KEYS.has(line?.addOnKey)
+    || (!line?.addOnKey && (line?.service === 'area_addon_fire_ant_yard' || line?.service === 'area_addon_web_sweep'));
+}
+function areaAddOnsOnlyTurfV2(estimateDataRaw, { pricingAuthority = null } = {}) {
+  const d = parseEstimateJson(estimateDataRaw);
+  if (!d) return false;
+  if (proposalIsAuthoritative(d) && proposalIsItemized(d.proposal)) {
+    const lines = [
+      ...(d.proposal.buildings || []).flatMap((b) => b?.lineItems || []),
+      ...(d.proposal.programs || []), ...(d.proposal.correctiveWork || []),
+    ].filter((l) => typeof l?.addOnKey === 'string' || l?.service === 'area_addon' || l?.priceUnit === AREA_ADDON_PRICE_UNIT);
+    return lines.length > 0 && lines.every(isTurfV2ProposalAddOn);
+  }
+  const lists = [d.engineInputs, d.engineInput, d.inputs, d.engineRequest?.options]
+    .filter((s) => s && typeof s === 'object')
+    .flatMap((s) => [s.services?.areaAddOns, s === d.engineRequest?.options ? s.areaAddOns : undefined])
+    .filter((v) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0));
+  if (lists.some((v) => !Array.isArray(v) || v.some((e) => !TURF_PRICING_V2_AREA_ADDON_KEYS.has(e?.key)))) return false;
+  const rows = storedAreaAddOnRows(d, { pricingAuthority });
+  return (lists.length > 0 || rows.length > 0) && rows.every((r) => TURF_PRICING_V2_AREA_ADDON_KEYS.has(r.addOnKey));
+}
 function estimateAreaAddOnsGated(estimateDataRaw, options) {
-  return estimateDataCarriesAreaAddOns(estimateDataRaw, options)
-    && !require('../../config/feature-gates').gateEnvValue('GATE_AREA_ADDONS');
+  if (!estimateDataCarriesAreaAddOns(estimateDataRaw, options)) return false;
+  const gates = require('../../config/feature-gates');
+  if (gates.gateEnvValue('GATE_AREA_ADDONS')) return false;
+  return !(gates.turfPricingV2Live?.() === true && areaAddOnsOnlyTurfV2(estimateDataRaw, options));
 }
 // Staff-facing message ("sending", "accepting", "booking from it"...).
 function areaAddOnsGatedStaffMessage(action) {
@@ -1995,7 +2100,8 @@ function parseEstimateJson(raw) {
   try { const p = JSON.parse(raw); return p && typeof p === 'object' ? p : null; } catch { return null; }
 }
 function estimateNewServicesV1Gated(estimateDataRaw, options) {
-  if (require('../../config/feature-gates').estimatorNewServicesV1Live?.() === true) return false;
+  const gates = require('../../config/feature-gates');
+  if (gates.estimatorNewServicesV1Live?.() === true) return false;
   const data = parseEstimateJson(estimateDataRaw);
   if (!data) return false;
   const container = require('../estimate-result-container');
@@ -2008,7 +2114,9 @@ function estimateNewServicesV1Gated(estimateDataRaw, options) {
   const rows = proposalRows.length > 0
     ? proposalRows
     : [auth.oneTime?.items, auth.oneTime?.specItems, auth.specItems, auth.results?.oneTime?.items, auth.results?.oneTime?.specItems, auth.lineItems].filter(Array.isArray).flat();
-  return rows.some((r) => r && r.service !== 'area_addon' && NEW_SERVICES_V1_KEYS.has(r.service));
+  const turfV2Live = gates.turfPricingV2Live?.() === true;
+  return rows.some((r) => r && r.service !== 'area_addon' && NEW_SERVICES_V1_KEYS.has(r.service)
+    && !(turfV2Live && r.service === 'area_addon_fire_ant_yard'));
 }
 
 function gatedAddOnStaffRefusal(estimateDataRaw, action, options) {

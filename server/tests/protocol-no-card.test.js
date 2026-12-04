@@ -67,29 +67,29 @@ beforeEach(() => {
 describe('the matcher: a service no rule claims has no card', () => {
   // Each active catalog service that still has no card (D18) keeps no_protocol.
   test.each([
-    ['Mud Dauber Nest Removal Service', 'mud_dauber_removal'],
-    ['Roof-Entry Cover / Bird Box Service', 'rodent_bird_box'],
     ['WaveGuard Initial Setup Service', 'waveguard_initial_setup'],
     ['WaveGuard Membership', 'waveguard_membership'],
-    ['Web Sweep', 'area_addon_web_sweep'],
     ['One-Time Service', null],
   ])('%s gets no card', (name, key) => {
     expect(match(name, key)).toEqual(NO_CARD);
     expect(matchServiceProtocol(protocols, name, { serviceKey: key }).program).toBeNull();
   });
 
-  test('wildlife trapping no longer gets rodent bait, and a bare "Barrier Treatment" no mosquito card', () => {
-    expect(match('Wildlife Trapping Service', 'wildlife_trapping')).toEqual(NO_CARD);
-    expect(match('Wildlife Trapping')).toEqual(NO_CARD);
+  test('mud dauber, web sweep, wildlife refer-out, and bird box now route to their own steps-only cards (zero products)', () => {
+    expect(match('Mud Dauber Nest Removal Service', 'mud_dauber_removal')).toEqual(['field_nonchemical', 1, 'mud_dauber_removal', true]);
+    expect(match('Web Sweep', 'area_addon_web_sweep')).toEqual(['field_nonchemical', 2, 'area_addon_web_sweep', true]);
+    expect(match('Wildlife Trapping Service', 'wildlife_trapping')).toEqual(['field_nonchemical', 3, 'wildlife_trapping', true]);
+    expect(match('Wildlife Trapping')).toEqual(['field_nonchemical', 3, 'wildlife_trapping', true]);
+    expect(match('Roof-Entry Cover / Bird Box Service', 'rodent_bird_box')).toEqual(['rodent', 10, 'rodent_bird_box', true]);
+    // Bare "Barrier Treatment" still has no mosquito card; named mosquito/rodent jobs keep their programs.
     expect(match('Barrier Treatment')).toEqual(NO_CARD);
-    // A named mosquito barrier and a named rodent job keep their own programs.
     expect(match('Mosquito Barrier Treatment')).toEqual(['mosquito', 1, 'mosquito_barrier', true]);
     expect(match('Rodent Trapping Service', 'rodent_trapping').slice(0, 1)).toEqual(['rodent']);
   });
 
   test('the pest program holds no copy of another program\'s card, and every rule points at a card that exists', () => {
-    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4]);
-    expect(MATCH_RULES.filter((rule) => rule.programKey === 'pest').map((rule) => rule.reason)).toEqual(['ant_service', 'tick_service', 'general_pest']);
+    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4, 5]);
+    expect(MATCH_RULES.filter((rule) => rule.programKey === 'pest').map((rule) => rule.reason)).toEqual(['fire_ant_service', 'ant_service', 'tick_service', 'general_pest']);
     for (const rule of MATCH_RULES) {
       expect([rule.reason, (protocols[rule.programKey]?.visits || []).some((visit) => Number(visit.visit) === Number(rule.visit))]).toEqual([rule.reason, true]);
     }
@@ -119,15 +119,15 @@ describe('the matcher: a service no rule claims has no card', () => {
     expect(match('Lawn Care Re-Service', 'lawn_re_service').slice(0, 1)).toEqual(['lawn']);
     expect(match('Termite Re-Service').slice(0, 1)).toEqual(['termite']);
     expect(match('Mosquito Callback').slice(0, 1)).toEqual(['mosquito']);
-    expect(match('Service Visit', 'mud_dauber_removal')).toEqual(NO_CARD);
+    expect(match('Service Visit', 'waveguard_initial_setup')).toEqual(NO_CARD);
     // The bare-name words count only with no catalog key: a keyed service no rule claims keeps no card.
-    expect(match('Wildlife Trapping Re-Service', 'wildlife_trapping')).toEqual(NO_CARD);
+    expect(match('Beetle Trapping Re-Service', 'unclaimed_service')).toEqual(NO_CARD);
     // With no key, the WHOLE name must be the bare word: a longer name keeps no card.
-    expect(match('Wildlife Trapping Re-Service')).toEqual(NO_CARD);
-    expect(match('Mud Dauber Nest Removal Callback')).toEqual(NO_CARD);
+    expect(match('Beetle Trapping Re-Service')).toEqual(NO_CARD);
+    expect(match('WaveGuard Setup Callback')).toEqual(NO_CARD);
     expect(match('Re-Service Visit')).toEqual(['pest', 1, 'general_pest', true]);
-    expect(match('Re-Service', 'mud_dauber_removal')).toEqual(NO_CARD);
-    expect(match('Callback', 'bird_box_install')).toEqual(NO_CARD);
+    expect(match('Re-Service', 'waveguard_initial_setup')).toEqual(NO_CARD);
+    expect(match('Callback', 'waveguard_membership')).toEqual(NO_CARD);
     // A general pest key keeps the card under these names.
     expect(match('Re-Service', 'pest_re_service')).toEqual(['pest', 1, 'general_pest', true]);
     expect(match('Service Visit')).toEqual(NO_CARD);
@@ -140,7 +140,7 @@ describe('the matcher: a service no rule claims has no card', () => {
   });
 
   test('a follow-up of a service with no card has no card either', () => {
-    expect(followupVisitMatch(matchServiceProtocol(protocols, 'Mud Dauber Nest Removal Service', { serviceKey: 'mud_dauber_removal' }), true)).toMatchObject({ program: null, matchedVisit: null, reason: 'no_protocol' });
+    expect(followupVisitMatch(matchServiceProtocol(protocols, 'WaveGuard Initial Setup Service', { serviceKey: 'waveguard_initial_setup' }), true)).toMatchObject({ program: null, matchedVisit: null, reason: 'no_protocol' });
   });
 });
 
@@ -219,15 +219,35 @@ describe('a pest control row no rule claims has no card on the job card either',
 
 describe('a service with no card on the schedule panel and the close-out', () => {
   test('/match answers with no program and the note, not a failed read', async () => {
-    const { status, body } = await call('/match', { serviceType: 'Mud Dauber Nest Removal Service' });
+    const { status, body } = await call('/match', { serviceType: 'WaveGuard Initial Setup Service' });
     expect(status).toBe(200);
-    expect(body).toEqual({ serviceType: 'Mud Dauber Nest Removal Service', programKey: null, program: null, matchedVisit: null, matched: false, reason: 'no_protocol', note: NOTE });
+    expect(body).toEqual({ serviceType: 'WaveGuard Initial Setup Service', programKey: null, program: null, matchedVisit: null, matched: false, reason: 'no_protocol', note: NOTE });
   });
 
   test('/completion-actions answers with no action and the note', async () => {
-    const { status, body } = await call('/completion-actions', { serviceType: 'Wildlife Trapping Service' });
+    const { status, body } = await call('/completion-actions', { serviceType: 'WaveGuard Initial Setup Service' });
     expect(status).toBe(200);
-    expect(body).toEqual({ serviceType: 'Wildlife Trapping Service', programKey: null, programName: null, visit: null, actions: [], noProtocol: true, note: NOTE });
+    expect(body).toEqual({ serviceType: 'WaveGuard Initial Setup Service', programKey: null, programName: null, visit: null, actions: [], noProtocol: true, note: NOTE });
+  });
+
+  test('the newly covered steps-only cards (mud dauber, web sweep, wildlife refer-out, bird box, sanitation, dead animal) emit steps with zero treatmentApplied or prefilled products', async () => {
+    for (const [serviceType, serviceKey, programKey, visitNum] of [
+      ['Mud Dauber Nest Removal Service', 'mud_dauber_removal', 'field_nonchemical', 1],
+      ['Web Sweep', 'area_addon_web_sweep', 'field_nonchemical', 2],
+      ['Wildlife Trapping Service', 'wildlife_trapping', 'field_nonchemical', 3],
+      ['Rodent Sanitation Service — Heavy', 'rodent_sanitation_heavy', 'rodent', 8],
+      ['Dead Rodent Removal & Odor Treatment', 'rodent_dead_animal_removal', 'rodent', 9],
+      ['Roof-Entry Cover / Bird Box Service', 'rodent_bird_box', 'rodent', 10],
+      ['Rodent Trapping, Exclusion & Sanitation Service', 'rodent_trapping_exclusion_sanitation', 'rodent', 11],
+    ]) {
+      bookedAs(serviceKey);
+      const { status, body } = await call('/completion-actions', { serviceType, visitId: VISIT });
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ programKey, visit: { visit: visitNum } });
+      expect(body.actions.length).toBeGreaterThanOrEqual(4);
+      expect(body.actions.some((a) => a.treatmentApplied || a.product)).toBe(false);
+      expect(resolveCompletionDefaultProductNames({ protocols, serviceType, serviceKey })).toMatchObject({ programKey, source: 'none', entries: [] });
+    }
   });
 
   test('the Waves Assessment gets its card\'s steps as actions, none a treatment', async () => {
@@ -270,8 +290,71 @@ describe('a service with no card on the schedule panel and the close-out', () =>
   });
 
   test('the close-out seeds no product for a service with no card', () => {
-    expect(resolveCompletionDefaultProductNames({ protocols, serviceType: 'Mud Dauber Nest Removal Service', serviceKey: 'mud_dauber_removal' }))
+    expect(resolveCompletionDefaultProductNames({ protocols, serviceType: 'WaveGuard Initial Setup Service', serviceKey: 'waveguard_initial_setup' }))
       .toMatchObject({ programKey: null, source: 'none', entries: [] });
+  });
+});
+
+describe('protocol gaps fix (2026-12-03): unblocked inspections, split Member Termite vs Paid WDO, safety rules, billing notes, and mixRates', () => {
+  const resolveCard = (facts) => jobCard.resolveVisitLines({
+    facts: { isLawn: false, scheduledDate: '2026-12-03', addons: [], ...facts },
+    protocols,
+    catalog: [
+      { id: 'tau', name: 'Taurus SC', epa_reg_number: '53883-279', label_verified_at: '2026-12-01' },
+      { id: 'cross', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', label_verified_at: '2026-07-12' },
+    ],
+    dbh: () => ({}),
+  });
+
+  test('Paid WDO Inspection, on-request Member Termite Inspection, and Rodent Inspection unblock under category=inspection with zero products', async () => {
+    const wdo = await resolveCard({ serviceType: 'WDO Inspection Service', serviceCategory: 'inspection', serviceKey: 'wdo_inspection' });
+    expect([wdo.visit.visit, wdo.lines]).toEqual([1, []]);
+    expect(wdo.procedure.title).toMatch(/FDACS-13645/);
+    expect(wdo.procedure.safety.length).toBeGreaterThan(0);
+
+    const member = await resolveCard({ serviceType: 'Termite Inspection Service', serviceCategory: 'inspection', serviceKey: 'termite_inspection' });
+    expect([member.visit.visit, member.lines]).toEqual([8, []]);
+    expect(member.procedure.title).toMatch(/Annual Member Termite Inspection/i);
+    expect(member.procedure.visitNotes.join(' ')).not.toMatch(/once complete and paid/i);
+    expect(member.procedure.safety.length).toBeGreaterThan(0);
+
+    const rodentInsp = await resolveCard({ serviceType: 'Rodent Inspection Service', serviceCategory: 'inspection', serviceKey: 'rodent_inspection' });
+    expect([rodentInsp.visit.visit, rodentInsp.lines]).toEqual([1, []]);
+    expect(rodentInsp.procedure.steps[0]).toMatch(/Rodent Inspection/);
+    expect(rodentInsp.procedure.safety.join(' ')).toMatch(/P100/);
+  });
+
+  test('Rodent wire mesh, sanitation, dead animal removal, bird box, and trapping+sanitation resolve their steps-only cards with zero rodenticide lines', async () => {
+    const wire = await resolveCard({ serviceType: 'Rodent Wire Mesh Exclusion Service', serviceCategory: 'rodent', serviceKey: 'rodent_wire_mesh' });
+    expect([wire.visit.visit, wire.lines]).toEqual([3, []]);
+
+    const san = await resolveCard({ serviceType: 'Rodent Sanitation Service — Heavy', serviceCategory: 'rodent', serviceKey: 'rodent_sanitation_heavy' });
+    expect([san.visit.visit, san.lines]).toEqual([8, []]);
+    expect(san.procedure.steps.join(' ')).toMatch(/P100.*1 part bleach to 9 parts water/s);
+
+    const dead = await resolveCard({ serviceType: 'Dead Rodent Removal & Odor Treatment', serviceCategory: 'rodent', serviceKey: 'rodent_dead_animal_removal' });
+    expect([dead.visit.visit, dead.lines]).toEqual([9, []]);
+    expect(dead.procedure.conditional.join(' ')).toMatch(/14-day recheck/i);
+
+    const bird = await resolveCard({ serviceType: 'Roof-Entry Cover / Bird Box Service', serviceCategory: 'rodent', serviceKey: 'rodent_bird_box' });
+    expect([bird.visit.visit, bird.lines]).toEqual([10, []]);
+    expect(bird.procedure.steps.join(' ')).toMatch(/Apr 15 to Aug 15/);
+
+    const combo = await resolveCard({ serviceType: 'Rodent Trapping, Exclusion & Sanitation Service', serviceCategory: 'rodent', serviceKey: 'rodent_trapping_exclusion_sanitation' });
+    expect([combo.visit.visit, combo.lines]).toEqual([11, []]);
+    expect(combo.procedure.steps.join(' ')).toMatch(/P100/);
+  });
+
+  test('General Pest shows verified 25 ft Crosscheck setback & Trelona safety rules inline; billing-only rows get a clean non-error label', async () => {
+    const pest = await resolveCard({ serviceType: 'Quarterly Pest Control Service', serviceCategory: 'pest_control', serviceKey: 'pest_general_quarterly' });
+    expect(pest.procedure.safety.join(' ')).toMatch(/25 ft water setback/);
+    expect(pest.procedure.safety.join(' ')).toMatch(/Trelona termite bait stations/);
+
+    const wg = await resolveCard({ serviceType: 'WaveGuard Membership', serviceCategory: 'specialty', serviceKey: 'waveguard_membership' });
+    expect([wg.visit, wg.lines, wg.note]).toEqual([null, [], 'Plan or warranty item — no field protocol']);
+
+    const guar = await resolveCard({ serviceType: 'Rodent Guarantee Service', serviceCategory: 'rodent', serviceKey: 'rodent_guarantee' });
+    expect([guar.visit, guar.lines, guar.note]).toEqual([null, [], 'Plan or warranty item — no field protocol']);
   });
 });
 
@@ -319,6 +402,46 @@ describe('a card line that forbids work is not a treatment', () => {
     const visit = visitOf('pest', 3);
     const treated = buildCompletionActions({ lines: parseProtocolLines(visit.primary, 'base'), products: [], programKey: 'pest', visit }).filter((action) => action.treatmentApplied);
     expect(treated.length).toBeGreaterThan(0);
+  });
+
+  test('every stepsOnly visit preserves raw instructional labels and never assigns chemical kinds or products', () => {
+    const CHEMICAL_KINDS = new Set(['pre_emergent', 'post_emergent', 'slow_release_fertilizer', 'fungicide', 'insecticide', 'bait']);
+    const catalog = [{ id: 'tau', name: 'Taurus SC', category: 'insecticide', active: true }];
+    let checked = 0;
+    for (const [programKey, program] of Object.entries(protocols)) {
+      for (const visit of program.visits || []) {
+        if (!visit.stepsOnly) continue;
+        checked += 1;
+        const lines = [...parseProtocolLines(visit.primary, 'base'), ...parseProtocolLines(visit.secondary, 'conditional')];
+        for (const action of buildCompletionActions({ lines, products: catalog, programKey, visit })) {
+          expect(action.label).toBe(String(action.raw).trim());
+          expect(action.note).toBe(String(action.raw).trim());
+          expect(CHEMICAL_KINDS.has(action.kind)).toBe(false);
+          expect(action.treatmentApplied).toBe(false);
+          expect(action.product).toBeNull();
+        }
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(8);
+    // Explicitly verify Web Sweep insect-lighting line never becomes "Applied insect control".
+    const webSweep = visitOf('field_nonchemical', 2);
+    const lightingLine = actionOf('field_nonchemical', webSweep, 'Note heavy conducive lighting or moisture attracting insects for the customer');
+    expect(lightingLine.label).toBe('Note heavy conducive lighting or moisture attracting insects for the customer');
+    expect(lightingLine.kind).toBe('service_action');
+  });
+
+  test('Termidor Foam requires plugging injection holes and rodent bait dosing specifies species and block size', () => {
+    const foam = visitOf('termite', 4).mixRates.find((r) => r.product === 'Termidor Foam');
+    expect(foam.dose).toMatch(/commonly occupied areas/i);
+    expect(foam.dose).toMatch(/precipitation/i);
+    const contrac = visitOf('rodent', 5).mixRates.find((r) => r.product === 'Contrac Blox');
+    expect(contrac.dose).toMatch(/28 g/i);
+    expect(contrac.dose).toMatch(/mice/i);
+    expect(contrac.dose).toMatch(/3 to 16/i);
+    const tomcat = visitOf('rodent', 5).mixRates.find((r) => r.product === 'Tomcat Bait Chunx with Bromethalin');
+    expect(tomcat.dose).toMatch(/28 g/i);
+    expect(tomcat.dose).toMatch(/mice/i);
+    expect(tomcat.dose).toMatch(/1 to 6/i);
   });
 });
 

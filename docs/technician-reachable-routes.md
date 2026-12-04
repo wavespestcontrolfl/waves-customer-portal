@@ -183,6 +183,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/lawn-assessment/customers` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/history/:customerId` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/latest/:customerId` | admin-lawn-assessment |
+| POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
 | GET | `/api/admin/messenger/summary` | admin-messenger |
 | GET | `/api/admin/messenger/threads` | admin-messenger |
@@ -347,6 +348,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/services/:id/dictation/availability` | tech-track |
 | POST | `/api/tech/services/:id/en-route` | tech-track |
 | GET | `/api/tech/services/:id/geocode` | tech-track |
+| POST | `/api/tech/services/:id/not-done-alert` | tech-track |
 | POST | `/api/tech/services/:id/on-site` | tech-track |
 | GET | `/api/tech/services/:id/photo-marks` | tech-track |
 | PUT | `/api/tech/services/:id/photo-marks` | tech-track |

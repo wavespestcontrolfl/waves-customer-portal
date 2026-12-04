@@ -106,8 +106,14 @@ test.each(['Jamie Example', '(941) 555-0101'])('search %s shares row/count crite
   const [count, rows] = queries.filter(q => q.sql.includes('from "leads"'));
   const condition = q => q.sql.split(' where ')[1].split(' order by ')[0].split(' limit ')[0];
   expect(condition(rows)).toBe(condition(count));
-  expect(rows.sql).toContain("CONCAT_WS(' '"); expect(rows.bindings).toContain(`%${search}%`);
-  if (search.includes('941')) expect(rows.bindings).toContain('%9415550101%');
+  expect(rows.sql).toContain("CONCAT_WS(' '");
+  if (search.includes('941')) {
+    expect(rows.bindings).toContain(`%${search}%`);
+    expect(rows.bindings).toContain('%9415550101%');
+  } else {
+    expect(rows.bindings).toContain('%Jamie%');
+    expect(rows.bindings).toContain('%Example%');
+  }
 });
 describe('GET /analytics/lost counts unresponsive leads', () => {
   test('unresponsive leads are counted too, so no_response shows as a reason', async () => {

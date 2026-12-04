@@ -496,4 +496,25 @@ describe('ceo-brief service and route', () => {
     prefRows = [{ trigger_key: 'category:system', bell_enabled: false }];
     expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bellDefault: opts.bellDefault } })).toBe(false);
   });
+
+  test('includes yesterday phone-bell total and open count in brief and detailText', async () => {
+    jest.dontMock('../services/ceo-brief');
+    jest.resetModules();
+    const { buildCeoBrief } = require('../services/ceo-brief');
+    const now = new Date('2026-12-02T12:10:00.000Z'); // Dec 2 7:10 AM ET -> yesterday = 2026-12-01
+    const database = jest.fn((table) => {
+      if (table === 'notifications') {
+        return makeChain([
+          { id: 'n-1', done_at: null },
+          { id: 'n-2', done_at: '2026-12-01T19:00:00Z' },
+          { id: 'n-3', done_at: null },
+        ]);
+      }
+      return makeChain([]);
+    });
+
+    const brief = await buildCeoBrief({ database, now });
+    expect(brief.bellCount).toEqual({ date: '2026-12-01', total: 3, open: 2 });
+    expect(brief.detailText).toContain('Yesterday phone bells: 3 (2 still open).');
+  });
 });

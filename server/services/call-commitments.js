@@ -39,9 +39,11 @@ const crypto = require('crypto');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens } = require('./llm/anthropic-wire');
+const { levenshtein } = require('./intelligence-bar/name-match');
+const { extractEmailAddresses } = require('./email/email-customer-link');
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
-const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
+const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, linesOfServiceName, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
 const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
 
 // A due time typed by the office arrives either as an ISO instant (the
@@ -879,7 +881,7 @@ async function extractCommitmentsWithModel(transcript, { callStartedAt = null, c
       const grounded = groundModelCommitments(parsed.commitments, transcript, callStartedAt ? new Date(callStartedAt) : null);
       if (parsed.commitments.length && !grounded.kept.length) {
         lastRejection = { code: 'all_dropped', model: route.model, grounded };
-        return 'invalid_output';
+        return 'all_dropped';
       }
       accepted = grounded;
       return null;
@@ -891,7 +893,7 @@ async function extractCommitmentsWithModel(transcript, { callStartedAt = null, c
     // Every leg dropped all its claims: an answer with nothing usable, as before.
     // Only when EVERY leg answered and dropped everything; a provider, parse
     // or schema failure on any leg keeps the failure (Codex #6346 r4).
-    const everyLegAnswered = (result.failures || []).every((f) => f.reason === 'invalid_output');
+    const everyLegAnswered = (result.failures || []).every((f) => f.reason === 'all_dropped' || f.reason === 'invalid_output');
     if (lastRejection?.code === 'all_dropped' && everyLegAnswered) return commitmentsResult(lastRejection.grounded, lastRejection.model, startedAt);
     if (lastRejection && lastRejection.code !== 'all_dropped') {
       const { code, ...detail } = lastRejection;
@@ -2538,6 +2540,316 @@ async function reusedLeadEstimate({ conn, call, commitment, leadIds, associated 
   return null;
 }
 
+const FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com',
+  'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'comcast.net',
+  'verizon.net', 'att.net', 'sbcglobal.net', 'bellsouth.net', 'cox.net', 'charter.net',
+  'proton.me', 'protonmail.com',
+]);
+
+// Parse JSON arrays (e.g. email_messages.cc_email_snapshot), JS arrays, or RFC 5322 strings
+// into normalized lowercase mailbox addresses.
+function parseEmailSnapshotAddresses(value) {
+  if (value == null) return [];
+  if (Array.isArray(value)) return [...new Set(value.flatMap(extractEmailAddresses))];
+  const raw = String(value).trim();
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return [...new Set(parsed.flatMap(extractEmailAddresses))];
+    } catch { /* fall through to RFC 5322 parser */ }
+  }
+  return extractEmailAddresses(raw);
+}
+
+// True when two email addresses match exactly, OR share a non-freemail domain with
+// local parts >= 5 chars at Levenshtein distance <= 1 (1-letter transcription typo on a
+// corporate domain, never across free webmail domains).
+function matchesEmailAddressForQuote(callerEmail, targetEmail) {
+  const a = String(callerEmail || '').trim().toLowerCase();
+  const b = String(targetEmail || '').trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const aAt = a.lastIndexOf('@');
+  const bAt = b.lastIndexOf('@');
+  if (aAt <= 0 || bAt <= 0) return false;
+  const aLocal = a.slice(0, aAt);
+  const bLocal = b.slice(0, bAt);
+  const aDomain = a.slice(aAt + 1);
+  const bDomain = b.slice(bAt + 1);
+  if (!aDomain || aDomain !== bDomain || FREE_EMAIL_DOMAINS.has(aDomain)) return false;
+  if (aLocal.length < 5 || bLocal.length < 5) return false;
+  return levenshtein(aLocal, bLocal) <= 1;
+}
+
+function sanitizeLookupError(label, err) {
+  const safe = new Error(`${label} (${err?.code || err?.name || 'error'})`);
+  if (err?.code) safe.code = err.code;
+  return safe;
+}
+
+function pushCallerEmails(confirmedByEmail, raw, confirmed) {
+  for (const email of extractEmailAddresses(raw)) {
+    if (confirmed || !confirmedByEmail.has(email)) confirmedByEmail.set(email, confirmed);
+  }
+}
+
+async function collectCallerEmails(conn, { customerId, call, leadIds = [] }) {
+  try {
+    const confirmedByEmail = new Map();
+    if (customerId) {
+      const cust = await conn("customers").where({ id: customerId }).whereNull("deleted_at").first("email");
+      if (cust?.email) pushCallerEmails(confirmedByEmail, cust.email, true);
+    }
+    const sid = call?.twilio_call_sid || null;
+    if (sid || leadIds.length) {
+      const leads = await conn("leads")
+        .whereNull("deleted_at")
+        .whereNotNull("email")
+        .where(function scope() {
+          if (sid) this.orWhere("twilio_call_sid", sid);
+          if (leadIds.length) this.orWhereIn("id", leadIds);
+        })
+        .select("email", "twilio_call_sid", "created_at");
+      const callStartedAt = call?.created_at || null;
+      for (const l of leads) {
+        if (!l?.email) continue;
+        const confirmed = Boolean(sid && l.twilio_call_sid === sid && mintedByCall(l, { callStartedAt }));
+        pushCallerEmails(confirmedByEmail, l.email, confirmed);
+      }
+    }
+    return [...confirmedByEmail.entries()].map(([email, confirmed]) => ({ email, confirmed }));
+  } catch (err) {
+    throw sanitizeLookupError('caller email lookup failed', err);
+  }
+}
+
+function matchMessageRecipients(callerEntries, msg) {
+  const channels = [
+    ['to', parseEmailSnapshotAddresses(msg.recipient_email_snapshot)],
+    ['cc', parseEmailSnapshotAddresses(msg.cc_email_snapshot)],
+  ];
+  const matches = [];
+  for (const [channel, addrs] of channels) {
+    for (const target of addrs) {
+      for (const entry of callerEntries) {
+        if (matchesEmailAddressForQuote(entry.email, target)) {
+          matches.push({ channel, addr: target, fuzzy: entry.email !== target, confirmed: entry.confirmed });
+        }
+      }
+    }
+  }
+  return matches;
+}
+
+const WEBHOOK_DELIVERED_EVENTS = new Set(['delivered', 'open', 'click']);
+const WEBHOOK_BOUNCED_EVENTS = new Set(['bounce', 'blocked', 'dropped', 'spamreport']);
+const EMAIL_DELIVERED_STATUSES = new Set(['delivered', 'opened', 'clicked']);
+const EMAIL_BOUNCED_STATUSES = new Set(['bounced', 'bounce', 'dropped', 'blocked']);
+const EMAIL_PRE_SEND_STATUSES = new Set(['draft', 'queued', 'cancelled', 'suppressed']);
+
+function isVerifiedRecipientDelivery(msg, m, eventsByMsgEmail) {
+  const pid = msg.provider_message_id;
+  const ev = pid ? eventsByMsgEmail.get(`${pid}|${m.addr}`) : null;
+  if (ev?.bounced) return false;
+  if (m.channel === 'cc') return Boolean(pid && ev?.delivered);
+  const msgStatus = String(msg.status || '').toLowerCase();
+  if (EMAIL_BOUNCED_STATUSES.has(msgStatus)) return false;
+  return Boolean((pid && ev?.delivered) || EMAIL_DELIVERED_STATUSES.has(msgStatus));
+}
+
+function pickBestVerifiedMatch(msg, matches, eventsByMsgEmail) {
+  let best = null;
+  for (const m of matches) {
+    if (!isVerifiedRecipientDelivery(msg, m, eventsByMsgEmail)) continue;
+    const hintOnly = Boolean(m.fuzzy || !m.confirmed);
+    if (!best || (best.hintOnly && !hintOnly) || (best.hintOnly === hintOnly && best.match.channel === 'cc' && m.channel === 'to')) {
+      best = { msg, match: m, hintOnly };
+    }
+  }
+  return best;
+}
+
+async function filterVerifiedEmailMatches(conn, candidates) {
+  const providerIds = [...new Set(candidates.map((c) => c.msg.provider_message_id).filter(Boolean))];
+  const eventsByMsgEmail = new Map();
+  if (providerIds.length) {
+    let evRows;
+    try {
+      evRows = await conn("sendgrid_webhook_events")
+        .whereIn("message_id", providerIds)
+        .whereIn("event_type", [...WEBHOOK_DELIVERED_EVENTS, ...WEBHOOK_BOUNCED_EVENTS])
+        .select("message_id", "email", "event_type");
+    } catch (err) {
+      throw sanitizeLookupError('sendgrid webhook lookup failed', err);
+    }
+    for (const ev of evRows || []) {
+      const k = `${ev.message_id}|${String(ev.email || '').trim().toLowerCase()}`;
+      const cur = eventsByMsgEmail.get(k) || { delivered: false, bounced: false };
+      if (WEBHOOK_DELIVERED_EVENTS.has(ev.event_type)) cur.delivered = true;
+      if (WEBHOOK_BOUNCED_EVENTS.has(ev.event_type)) cur.bounced = true;
+      eventsByMsgEmail.set(k, cur);
+    }
+  }
+  return candidates.map(({ msg, matches }) => pickBestVerifiedMatch(msg, matches, eventsByMsgEmail)).filter(Boolean);
+}
+
+const EMAIL_CANDIDATE_PAGE = 200;
+const MAX_EMAIL_CANDIDATE_PAGES = 25;
+
+async function fetchQuoteEmailPage(conn, templateKeys, prefilterTokens, { after, until, cursor }) {
+  try {
+    return await conn("email_messages")
+      .whereIn("template_key", templateKeys)
+      .whereNotNull("status")
+      .whereNotIn("status", [...EMAIL_PRE_SEND_STATUSES])
+      .whereNotNull("estimate_id")
+      .where("sent_at", ">", after)
+      .modify((b) => { if (until) b.where("sent_at", "<=", until); })
+      .where(function recipientFilter() {
+        for (const token of prefilterTokens) {
+          this.orWhereRaw("strpos(LOWER(COALESCE(recipient_email_snapshot, '') || ' ' || COALESCE(cc_email_snapshot::text, '')), ?) > 0", [token]);
+        }
+      })
+      .modify((b) => {
+        if (cursor) b.whereRaw("(sent_at, id) > (?::timestamptz, ?::uuid)", [cursor.at, cursor.id]);
+      })
+      .orderBy([{ column: "sent_at", order: "asc" }, { column: "id", order: "asc" }])
+      .limit(EMAIL_CANDIDATE_PAGE)
+      .select("id", "estimate_id", "sent_at", "status", "provider_message_id", "recipient_email_snapshot", "cc_email_snapshot", "payload_snapshot", "text_snapshot");
+  } catch (err) {
+    throw sanitizeLookupError('quote email lookup failed', err);
+  }
+}
+
+async function loadMatchedQuoteEmails(conn, callerEntries, { after, until }) {
+  const prefilterTokens = [...new Set(callerEntries.map(({ email: e }) => {
+    const domain = e.slice(e.lastIndexOf('@') + 1);
+    return FREE_EMAIL_DOMAINS.has(domain) ? e : `@${domain}`;
+  }).filter(Boolean))];
+  if (!prefilterTokens.length) return [];
+  const templateKeys = require('./estimate-emailed-service-name').DELIVERY_TEMPLATE_KEYS();
+  const verified = [];
+  let cursor = null;
+  for (let p = 0; p < MAX_EMAIL_CANDIDATE_PAGES; p += 1) {
+    const page = await fetchQuoteEmailPage(conn, templateKeys, prefilterTokens, { after, until, cursor });
+    const pageCandidates = [];
+    for (const msg of page) {
+      const matches = matchMessageRecipients(callerEntries, msg);
+      if (matches.length) pageCandidates.push({ msg, matches });
+    }
+    if (pageCandidates.length) {
+      verified.push(...(await filterVerifiedEmailMatches(conn, pageCandidates)));
+    }
+    if (page.length < EMAIL_CANDIDATE_PAGE) break;
+    const last = page[page.length - 1];
+    cursor = { at: new Date(last.sent_at).toISOString(), id: last.id };
+  }
+  return verified;
+}
+
+function emailedServiceSummary(msg) {
+  let payload = msg?.payload_snapshot;
+  if (typeof payload === 'string') {
+    try { payload = JSON.parse(payload); } catch { payload = null; }
+  }
+  const stored = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.service_summary : null;
+  if (typeof stored === 'string' && stored.trim()) return stored.trim();
+  if (typeof msg?.text_snapshot === 'string') {
+    for (const line of msg.text_snapshot.split('\n')) {
+      const m = /^\s*Service:\s*(.+)$/i.exec(line);
+      if (m && m[1].trim()) return m[1].trim();
+    }
+  }
+  return null;
+}
+
+function vetRowForEmailHit(v, est, requireSendTimeService) {
+  const summary = emailedServiceSummary(v.msg);
+  const hasSendTimeService = Boolean(summary && linesOfServiceName(summary).length > 0);
+  if (hasSendTimeService) {
+    return { ...est, _hit: v, _uncertainService: false, service_interest: summary, estimate_data: null };
+  }
+  return { ...est, _hit: v, _uncertainService: Boolean(requireSendTimeService) };
+}
+
+function selectCoveringEmailHit(items, estById, accept, requireSendTimeService = false) {
+  const orderedRows = [];
+  for (const v of items) {
+    const est = estById.get(String(v.msg.estimate_id));
+    if (est) orderedRows.push(vetRowForEmailHit(v, est, requireSendTimeService));
+  }
+  if (!orderedRows.length) return null;
+  const chosen = accept
+    ? (typeof accept === "function" ? orderedRows.find(accept) : accept.selectCovering(orderedRows))
+    : orderedRows[0];
+  return chosen ? { id: chosen.id, at: chosen._hit.msg.sent_at } : null;
+}
+
+async function loadSharedCustomerMailboxes(conn, emails) {
+  const unique = [...new Set((emails || []).filter(Boolean))];
+  if (!unique.length) return new Set();
+  try {
+    const rows = await conn("customers")
+      .whereNull("deleted_at")
+      .whereNotNull("email")
+      .where(function matchEmails() {
+        for (const e of unique) this.orWhereRaw("LOWER(TRIM(email)) = ?", [e]);
+      })
+      .select("id", "email");
+    const byEmail = new Map();
+    for (const r of rows || []) {
+      for (const addr of extractEmailAddresses(r.email)) {
+        if (!unique.includes(addr)) continue;
+        let ids = byEmail.get(addr);
+        if (!ids) { ids = new Set(); byEmail.set(addr, ids); }
+        if (r.id != null) ids.add(String(r.id));
+      }
+    }
+    return new Set([...byEmail.entries()].filter(([, ids]) => ids.size > 1).map(([addr]) => addr));
+  } catch (err) {
+    throw sanitizeLookupError('shared mailbox lookup failed', err);
+  }
+}
+
+function isVerifiedExactEmailHit(v, est, { customerId, sharedMailboxes, requireSendTimeService }) {
+  if (!est || v.hintOnly) return false;
+  if (est.customer_id && (!customerId || String(est.customer_id) !== String(customerId))) return false;
+  if (!est.customer_id && sharedMailboxes.has(v.match.addr)) return false;
+  if (requireSendTimeService) {
+    const summary = emailedServiceSummary(v.msg);
+    if (!summary || linesOfServiceName(summary).length === 0) return false;
+  }
+  return true;
+}
+
+// Delivered estimate email (To or CC) matching the caller's email on file (including
+// a 1-char local-part typo on a corporate domain, returned as hint_only), vetted against
+// the promise's asked service lines at send time.
+async function estimateEmailDeliveredTo(conn, { call, customerId, leadIds, associated }, accept = null) {
+  const { after, until } = associated;
+  const callerEntries = await collectCallerEmails(conn, { customerId, call, leadIds });
+  if (!callerEntries.length) return null;
+  const verified = await loadMatchedQuoteEmails(conn, callerEntries, { after, until });
+  if (!verified.length) return null;
+  const estIds = [...new Set(verified.map((v) => String(v.msg.estimate_id)))];
+  const estRows = await conn("estimates")
+    .whereIn("id", estIds)
+    .select(...HANDOFF_COLS(conn), "customer_id", "service_interest", "estimate_data");
+  const estById = new Map(estRows.map((r) => [String(r.id), r]));
+  const unownedExactEmails = verified
+    .filter((v) => !v.hintOnly && estById.get(String(v.msg.estimate_id))?.customer_id == null)
+    .map((v) => v.match.addr);
+  const sharedMailboxes = await loadSharedCustomerMailboxes(conn, unownedExactEmails);
+  const requireSendTimeService = Boolean(accept);
+  const exactItems = verified.filter((v) => isVerifiedExactEmailHit(v, estById.get(String(v.msg.estimate_id)), { customerId, sharedMailboxes, requireSendTimeService }));
+  const exact = selectCoveringEmailHit(exactItems, estById, accept, requireSendTimeService);
+  if (exact) return { ...exact, hintOnly: false };
+  const hinted = selectCoveringEmailHit(verified, estById, accept, requireSendTimeService);
+  return hinted ? { ...hinted, hintOnly: true } : null;
+}
+
 async function resolveSendEstimate(ctx) {
   const { conn, call, commitment, after, phone, customerId, associated } = ctx;
   let asked;
@@ -2584,6 +2896,10 @@ async function resolveSendEstimate(ctx) {
     async () => {
       const est = await estimateSentTo(conn, associated, await vet());
       return est ? { kind: "estimate_sent", record_type: "estimate", record_id: est.id, matched_at: est.at, strength: "association", basis: customerId ? `estimate_sent_to_same_customer_within_${ASSOCIATION_WINDOW_DAYS}_days` : `estimate_sent_to_caller_phone_within_${ASSOCIATION_WINDOW_DAYS}_days` } : null;
+    },
+    async () => {
+      const est = await estimateEmailDeliveredTo(conn, ctx, await vet());
+      return est ? { kind: "estimate_sent", record_type: "estimate", record_id: est.id, matched_at: est.at, strength: "association", basis: `estimate_email_or_cc_delivered_within_${ASSOCIATION_WINDOW_DAYS}_days`, ...(est.hintOnly ? { hint_only: true } : {}) } : null;
     },
   ]);
 }
@@ -2941,7 +3257,7 @@ async function resolveFulfillment(conn, commitment, call) {
   const resolver = RESOLVERS[commitment.kind];
   if (!resolver) return null;
   const until = windowEnd(after);
-  const phone = contactPhoneOf(call);
+  const phone = commitment.kind === 'callback' ? require('./callback-cards').callbackTargetPhone(call) : contactPhoneOf(call);
   const customerId = call?.customer_id || null;
   // `evidence` counts from the boundary (direct proof); `associated` from
   // where an association that could close the promise starts to count, up to
@@ -3752,6 +4068,7 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
     .select(
       'cc.*',
       'cl.twilio_call_sid', 'cl.created_at as call_started_at', 'cl.direction', 'cl.from_phone', 'cl.to_phone',
+      conn.raw("NULLIF(cl.metadata->'gpt_live'->>'callback_phone', '') as phone"),
       'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name',
       conn.raw(`${quietCallSql('cl')} as quiet_call`),
     );
@@ -4511,4 +4828,6 @@ module.exports = {
   listAutoClosedCommitments,
   deriveRelayCommitments,
   recordRelayCommitments,
+  matchesEmailAddressForQuote,
+  parseEmailSnapshotAddresses,
 };

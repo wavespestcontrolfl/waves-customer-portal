@@ -104,6 +104,14 @@ const RETIRED_POLICIES = new Set(['visitBrief', 'jobCardParagraph']);
 //                           only while Gemini refuses (2026-10-24..31)
 const BACKUP_ONLY_POLICIES = new Set(['callExtractionV1Backup']);
 
+// On-demand policies have no scheduled daily caller — they run only when a
+// human triggers a draft/brief, so silence is normal and must not alarm as
+// "may have stopped running". Failures and fallback spikes still report.
+//   contentDraft  events_editorial moved to eventsEditorial in #9178 (2026-12-02),
+//                 leaving only manual/on-demand callers (content-scheduler,
+//                 admin-automations, text-only wdo_project_brief).
+const ON_DEMAND_POLICIES = new Set(['contentDraft']);
+
 // Event-driven policies run only when their trigger happens, so a zero day is
 // normal even after a busy week. They never get the one-zero-day alarm; they
 // alarm only after SILENT_CONSECUTIVE_DAYS silent days, like a bursty lane.
@@ -125,9 +133,9 @@ const BACKUP_ONLY_POLICIES = new Set(['callExtractionV1Backup']);
 // techSnapId: runs only when a technician snaps a field photo, so quiet days are normal.
 const EVENT_DRIVEN_POLICIES = new Set(['imageScreen', 'visionAnalysis', 'callExtraction', 'callResearch', 'smsOperationalActions', 'techSnapId']);
 
-// Silence is expected for both lists above; absence detection reads them as
+// Silence is expected for all three lists above; absence detection reads them as
 // one set.
-const SILENCE_EXPECTED_POLICIES = new Set([...RETIRED_POLICIES, ...BACKUP_ONLY_POLICIES]);
+const SILENCE_EXPECTED_POLICIES = new Set([...RETIRED_POLICIES, ...BACKUP_ONLY_POLICIES, ...ON_DEMAND_POLICIES]);
 
 // Policies whose only daily callers are behind a gate that can be paused by
 // the owner. While that gate is off, silence is intentional (day_agreement
@@ -243,27 +251,45 @@ function contextColumns(ctx) {
  * hot path: never throws, never blocks, logs at debug on insert failure so a
  * DB blip can't cascade into the LLM call it was only supposed to observe.
  */
+function isNonOutageAllDropped(result, failures) {
+  return !result?.ok
+    && failures.length > 0
+    && failures.every((f) => f?.validator === true && f?.reason === 'all_dropped');
+}
+
+function rowErrorClass(effectiveOk, result, failures) {
+  if (effectiveOk) return null;
+  const primaryFailure = failures.find((f) => f?.reason !== 'circuit_open') || failures[0];
+  return classifyFailure(primaryFailure?.reason || result?.reason || 'error', { validator: primaryFailure?.validator === true });
+}
+
+function rowServedIdentity(result, failures, nonOutageDiscard) {
+  if (result?.ok) return { provider: result.provider || null, model: result.model || null };
+  if (nonOutageDiscard) return { provider: failures[0]?.provider || null, model: failures[0]?.model || null };
+  return { provider: null, model: null };
+}
+
 function buildRow(policy, result, rowKind = 'chain') {
   const failures = Array.isArray(result?.failures) ? result.failures : [];
   const ctx = agentContext.current();
+  const nonOutageDiscard = isNonOutageAllDropped(result, failures);
+  const effectiveOk = Boolean(result?.ok || nonOutageDiscard);
+  const { provider, model } = rowServedIdentity(result, failures, nonOutageDiscard);
   return {
     ...contextColumns(ctx),
     row_kind: rowKind,
     policy: recordedPolicyLabel(policy).slice(0, 120),
-    ok: !!result?.ok,
+    ok: effectiveOk,
     // WHY the chain failed, from the first attempted leg's code (skipping
     // circuit_open short-circuits so an attempted backup's timeout or quality
     // failure is never masked by the skipped primary) — the class the alert
     // rules and eval selection key on; null on success. A rejection from the
     // caller's validate hook keeps that provenance (its codes are the
     // lane's own vocabulary — model-quality, not plumbing).
-    error_class: result?.ok ? null : (() => {
-      const primaryFailure = failures.find((f) => f?.reason !== 'circuit_open') || failures[0];
-      return classifyFailure(primaryFailure?.reason || result?.reason || 'error', { validator: primaryFailure?.validator === true });
-    })(),
-    provider: result?.ok ? result.provider || null : null,
-    model: result?.ok ? result.model || null : null,
-    fallback_used: !!result?.fallbackUsed,
+    error_class: rowErrorClass(effectiveOk, result, failures),
+    provider,
+    model,
+    fallback_used: nonOutageDiscard ? false : !!result?.fallbackUsed,
     failure_reasons: failures.length
       ? JSON.stringify(failures.map((f) => ({
         provider: f.provider,
@@ -1461,6 +1487,7 @@ module.exports = {
   DAILY_CADENCE_MIN_CALLS_PER_DAY,
   RETIRED_POLICIES,
   BACKUP_ONLY_POLICIES,
+  ON_DEMAND_POLICIES,
   EVENT_DRIVEN_POLICIES,
   SILENT_CONSECUTIVE_DAYS,
   _private: { loadStats, emailExceptions, missedDigestDays, pausedByGatePolicies, DIGEST_BOOKMARK_KEY, MAX_BACKFILL_DAYS },

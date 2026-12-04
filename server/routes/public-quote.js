@@ -224,11 +224,12 @@ const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-
 const { PLUGGING_AREA_REQUIRED_REASON, MOSQUITO_LOT_AT_RECORD_CAP_TEXT } = require('../services/pricing-engine/service-pricing');
 // customQuoteReason the engine stamps on every top dressing line (estimate-engine.js).
 const TOP_DRESSING_QUOTE_ONLY_REASON = 'top_dressing_quote_only';
+const PALM_ASSESSMENT_REQUIRED_REASON = 'palm_injection_assessment_required';
 // Reasons the office prices by hand: a keyed quote-on-request product and top
 // dressing (quote-only since 2026-10-29, owner). Both reuse the existing
 // quote_on_request customer message and office notice; no new copy.
 function isPricedByTeamReason(reason) {
-  return reason === 'quote_on_request' || reason === TOP_DRESSING_QUOTE_ONLY_REASON;
+  return reason === 'quote_on_request' || reason === TOP_DRESSING_QUOTE_ONLY_REASON || reason === PALM_ASSESSMENT_REQUIRED_REASON;
 }
 const {
   isCommercialProperty,
@@ -1091,6 +1092,9 @@ const NO_SELF_BOOK_LINE_SERVICES = new Set([
   // rule as bed_bug, the other TWO_TREATMENT_PACKAGE_KEYS member: instant
   // price, the owner books the first visit (codex #3842 r1 P1).
   'pest_initial_roach',
+  // Fire Ant Yard Treatment & Area Add-Ons (GATE_TURF_PRICING_V2): instant quote only; office schedules.
+  'area_addon_fire_ant_yard',
+  'area_addon',
 ]);
 function estimateBlocksSelfBookLink(estimate) {
   return estimateBlocksBookingHandoff(estimate)
@@ -1212,36 +1216,31 @@ function keyedLeadLabel(keyedService, services = {}) {
   return keyedService.name;
 }
 
+const SIMPLE_PUBLIC_QUOTE_LABELS = Object.entries({
+  oneTimePest: 'One-Time Pest Treatment', lawn: 'Recurring Lawn Care', mosquito: 'Recurring Mosquito Control',
+  termite: 'Termite Monitoring', rodentBait: 'Rodent Bait Stations', treeShrub: 'Tree & Shrub Care',
+  palm: 'Palm Injections', flea: 'Flea Treatment', stinging: 'Wasp & Hornet Control',
+  rodentTrapping: 'Rodent Trapping', exclusion: 'Rodent Exclusion', sanitation: 'Rodent Sanitation',
+  trenching: 'Termite Trenching', preSlab: 'Pre-Slab Termite Treatment', oneTimeLawn: 'One-Time Lawn Treatment',
+  dethatching: 'Lawn Dethatching Service', plugging: 'Lawn Plugging Service', topDressing: 'Lawn Top Dressing Service',
+  lawnPestControl: 'Lawn Pest Control', oneTimeMosquito: 'One-Time Mosquito Treatment',
+  bedBug: 'Bed Bug Treatment Service', rodentInspection: 'Rodent Inspection Service', fireAnt: 'Fire Ant Yard Treatment',
+});
+
 function buildPublicQuoteServiceInterest(services = {}) {
-  return [
-    services.pest ? publicQuotePestLabel(services.pest) : null,
-    services.oneTimePest ? 'One-Time Pest Treatment' : null,
-    services.lawn ? 'Recurring Lawn Care' : null,
-    services.mosquito ? 'Recurring Mosquito Control' : null,
-    services.termite ? 'Termite Monitoring' : null,
-    services.rodentBait ? 'Rodent Bait Stations' : null,
-    services.treeShrub ? 'Tree & Shrub Care' : null,
-    services.palm ? 'Palm Injections' : null,
-    services.flea ? 'Flea Treatment' : null,
-    services.stinging ? 'Wasp & Hornet Control' : null,
-    services.rodentTrapping ? 'Rodent Trapping' : null,
-    services.exclusion ? 'Rodent Exclusion' : null,
-    services.sanitation ? 'Rodent Sanitation' : null,
-    services.trenching ? 'Termite Trenching' : null,
-    services.preSlab ? 'Pre-Slab Termite Treatment' : null,
-    services.oneTimeLawn ? 'One-Time Lawn Treatment' : null,
-    services.dethatching ? 'Lawn Dethatching Service' : null,
-    services.plugging ? 'Lawn Plugging Service' : null,
-    services.topDressing ? 'Lawn Top Dressing Service' : null,
-    services.lawnPestControl ? 'Lawn Pest Control' : null,
-    services.oneTimeMosquito ? 'One-Time Mosquito Treatment' : null,
-    // Standalone package: the engine prices AND renders the regular_standalone
-    // scale, so the lead label reads that scale's configured name (pre-push
-    // codex P1 — the two names are admin-editable independently).
-    services.pestInitialRoach ? publicQuoteRoachDisplayName('regular_standalone') : null,
-    services.bedBug ? 'Bed Bug Treatment Service' : null,
-    services.rodentInspection ? 'Rodent Inspection Service' : null,
-  ].filter(Boolean).join(' + ');
+  const parts = [];
+  if (services.pest) parts.push(publicQuotePestLabel(services.pest));
+  for (const [key, label] of SIMPLE_PUBLIC_QUOTE_LABELS) {
+    if (services[key]) parts.push(label);
+  }
+  // Standalone package: the engine prices AND renders the regular_standalone
+  // scale, so the lead label reads that scale's configured name (pre-push
+  // codex P1 — the two names are admin-editable independently).
+  if (services.pestInitialRoach) parts.push(publicQuoteRoachDisplayName('regular_standalone'));
+  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
+    parts.push('Web Sweep');
+  }
+  return parts.join(' + ');
 }
 
 // Updates for an EXISTING customers row matched by the public quote wizard.
@@ -1370,6 +1369,7 @@ async function sendQuoteRequestEmail({
 const RESIDENTIAL_VERIFICATION_REASONS = new Set([
   'lot_size_requires_verification',
   'home_size_above_public_limit',
+  'flea_home_over_4000_sqft_review',
   // A home above the pest footprint table whose story count no record confirms (the engine's own review reason).
   'stories_estimated',
   'mosquito_treatable_area_unverified',
@@ -1418,7 +1418,28 @@ const PUBLIC_QUOTE_SERVICE_KEYS = [
 // package, and only the keyed path runs those checks
 // (publicSelectableService → requestMatchesCatalogRow). A direct body is
 // stripped of them before anything reads `services` (pre-push codex P0).
-const KEYED_ONLY_SERVICE_KEYS = ['pestInitialRoach'];
+const KEYED_ONLY_SERVICE_KEYS = ['pestInitialRoach', 'fireAnt', 'areaAddOns'];
+
+function publicDraftExtraLineFields(item) {
+  const preserveKnobs = item?.pricingKnobs
+    && (item.service === 'plugging' || item.service === 'area_addon' || item.service === 'area_addon_fire_ant_yard');
+  return {
+    ...(item?.addOnKey ? { addOnKey: item.addOnKey } : {}),
+    ...(item?.visitContext ? { visitContext: item.visitContext } : {}),
+    ...(item?.pluggingV2 === true ? { pluggingV2: true } : {}),
+    ...(preserveKnobs ? { pricingKnobs: item.pricingKnobs } : {}),
+  };
+}
+
+function applyTurfV2KeyedServices(engineInput, services) {
+  if (services.fireAnt) {
+    engineInput.services.fireAnt = {};
+  }
+  if (Array.isArray(services.areaAddOns) && services.areaAddOns.some((e) => e?.key === 'web_sweep')) {
+    engineInput.services.areaAddOns = [{ key: 'web_sweep' }];
+    engineInput.services.areaAddOnVisit = 'standalone';
+  }
+}
 function dropKeyedOnlyServices(bodyServices) {
   if (!bodyServices || typeof bodyServices !== 'object') return bodyServices;
   if (!KEYED_ONLY_SERVICE_KEYS.some((k) => k in bodyServices)) return bodyServices;
@@ -1465,6 +1486,24 @@ function publicQuoteTreeShrubTierRejection(tier) {
 // `Unknown T&S tier` — a server error instead of Standard (codex r17 P2).
 function publicQuoteTreeShrubTierInput(tier) {
   return typeof tier === 'string' && tier.trim() ? tier : undefined;
+}
+
+function parsePublicQuotePalmInput(palm) {
+  const raw = palm?.palmCount;
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || raw.trim() === '')) {
+    return { error: 'Please enter a whole number of palms between 1 and 200 for a palm injection assessment.' };
+  }
+  const palmCount = Number(raw);
+  if (!Number.isInteger(palmCount) || palmCount < 1 || palmCount > 200) {
+    return { error: 'Please enter a whole number of palms between 1 and 200 for a palm injection assessment.' };
+  }
+  return {
+    value: {
+      palmCount,
+      ...(palm.treatmentType ? { treatmentType: palm.treatmentType } : {}),
+      assessmentOnly: true,
+    },
+  };
 }
 
 const quoteLimiter = rateLimit({
@@ -2196,14 +2235,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       };
     }
     if (services.palm) {
-      const palmCount = Number(services.palm.palmCount);
-      if (!palmCount || palmCount < 1) {
-        return res.status(400).json({ error: 'Palm count is required for palm injection pricing.' });
-      }
-      engineInput.services.palm = {
-        palmCount,
-        treatmentType: services.palm.treatmentType || 'nutrition',
-      };
+      const parsedPalm = parsePublicQuotePalmInput(services.palm);
+      if (parsedPalm.error) return res.status(400).json({ error: parsedPalm.error });
+      engineInput.services.palm = parsedPalm.value;
     }
     if (services.flea) {
       // Offer key is a whitelisted engine identity; anything else falls to
@@ -2316,6 +2350,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         catalogServiceKey: keyedService.service_key,
       };
     }
+    applyTurfV2KeyedServices(engineInput, services);
     if (services.bedBug) {
       engineInput.services.bedBug = publicQuoteBedBugInput(services.bedBug);
     }
@@ -2489,11 +2524,11 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       || manualQuoteLine?.customQuoteReason
       || (heldPestLine && homeSizeAbovePublicLimit ? 'home_size_above_public_limit' : null)
       || (heldPestLine && manualQuoteLine.manualReviewReasons?.includes('stories_estimated') ? 'stories_estimated' : null)
+      || (homeAbovePublicLimit ? 'home_size_above_public_limit' : null)
       || manualQuoteLine?.manualReviewReasons?.[0]
       || (lowConfidenceForcesSiteQuote ? 'commercial_low_confidence_site_confirmation' : null)
       || (unitOnMultiUnitParcel ? 'unit_in_multi_unit_building' : null)
-      || (lotFlagForcesSiteQuote ? 'lot_size_requires_verification' : null)
-      || (homeAbovePublicLimit ? 'home_size_above_public_limit' : null);
+      || (lotFlagForcesSiteQuote ? 'lot_size_requires_verification' : null);
     const quoteIsPricedByTeam = isPricedByTeamReason(quoteRequiredReason);
     const monthly = quoteRequired ? 0 : Number(estimate?.summary?.recurringMonthlyAfterDiscount || 0);
     const annual = quoteRequired ? 0 : Number(estimate?.summary?.recurringAnnualAfterDiscount || 0);
@@ -3554,7 +3589,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               // Termite bait % discount exclusion (new quotes only, owner 2026-11-28): its own stamp.
-              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
+              ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
               // Year-1 no-5% annual prepay stamp (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27).
               ...require('../services/estimate-floor-signal-replay').savedYear1PrepayNoPercentSignal({ pricingMetadata: estimate.pricingMetadata }),
             } }
@@ -3570,7 +3605,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
             ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
             ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat']),
+            ...require('../services/estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyRodentAudit1202', 'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'palmPricingV2', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
             annual: item.annualAfterDiscount ?? item.annual ?? null,
             monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
             price: item.priceAfterDiscount ?? item.price ?? null,
@@ -3608,6 +3643,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
             ...((item.service === 'tree_shrub' || item.service === 'commercial_tree_shrub') && item.pricingKnobs
               ? { pricingKnobs: item.pricingKnobs }
               : {}),
+            ...publicDraftExtraLineFields(item),
             // Mosquito rows name their program via selectedProgram/tier and
             // carry station/dunk addOns — both feed the audit's COGS
             // overrides (GH codex on #3628).
@@ -4695,7 +4731,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
           ? 'Your grass type needs a quick look from our team before we finalize lawn pricing — we\'ll send your exact price shortly.'
           : (quoteRequiredReason === 'lot_size_requires_verification' || quoteRequiredReason === 'mosquito_treatable_area_unverified')
           ? 'Your property\'s outdoor area needs a quick confirmation before we price this service — the Waves team will follow up with your exact price.'
-          : (quoteRequiredReason === 'home_size_above_public_limit' || quoteRequiredReason === 'stories_estimated')
+          : (quoteRequiredReason === 'home_size_above_public_limit' || quoteRequiredReason === 'stories_estimated' || quoteRequiredReason === 'flea_home_over_4000_sqft_review')
           ? 'A home this size is priced by our team — we\'ll review it and send your exact price shortly.'
           : quoteRequiredReason === 'mosquito_lot_above_2_acres'
           ? 'Mosquito control for a property this size is priced by our team — we\'ll review your lot and send your exact price shortly.'

@@ -33,6 +33,7 @@ const DRAFTS = { count: 22, total: 2442, oldestId: 'inv-1', oldestNumber: 'WPC-1
 const VISITS = { count: 38, priced: 3617, oldestDate: '2026-09-12' };
 const loaders = (over = {}) => ({
   alerts: jest.fn(async () => ALERTS),
+  staleContacts: jest.fn(async () => ({ kind: 'stale-open-contacts', count: 0, capped: false, entries: [] })),
   promises: jest.fn(async () => PROMISES),
   drafts: jest.fn(async () => DRAFTS),
   visits: jest.fn(async () => VISITS),
@@ -41,6 +42,7 @@ const loaders = (over = {}) => ({
 });
 const ZERO = {
   alerts: async () => ({ kind: 'fell-off', count: 0, entries: [] }),
+  staleContacts: async () => ({ kind: 'stale-open-contacts', count: 0, entries: [] }),
   promises: async () => ({ count: 0 }),
   drafts: async () => ({ count: 0, total: 0 }),
   visits: async () => ({ count: 0, priced: 0 }),
@@ -331,6 +333,154 @@ describe('assembly', () => {
     expect(reviewerLabel('  ')).toBe('A reviewer');
     expect(reviewerLabel(null)).toBe('A reviewer');
     expect(reviewerLabel('1234 \u{1F600}')).toBe('A reviewer');
+  });
+
+  test('stale unanswered texts/emails open 3+ days routes SMS, email-only, and mixed lists to the right inbox and honors unknown on unread/capped', async () => {
+    const mixed = {
+      kind: 'stale-open-contacts',
+      count: 2,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_sms', name: 'Customer Three', title: 'SMS from Customer Three', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [only] = buildLists({ staleContacts: mixed });
+    expect(only).toMatchObject({
+      key: 'staleContacts',
+      count: 2,
+      phrase: '2 unanswered texts or emails open 3+ days',
+      link: '/admin/communications?needsResponse=true',
+    });
+    expect(only.detail).toContain('Pages: /admin/communications?needsResponse=true (texts) and /admin/communications#tab=email (emails)');
+    expect(only.detail).toContain('SMS from Customer Three (Oct 29)');
+    expect(composeReview([only]).spec.link).toBe('/admin/communications?needsResponse=true');
+
+    const emailOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [emailList] = buildLists({ staleContacts: emailOnly });
+    expect(emailList.link).toBe('/admin/communications#tab=email');
+    expect(emailList.detail).toContain('Page: /admin/communications#tab=email');
+    expect(composeReview([emailList]).spec.link).toBe('/admin/communications#tab=email');
+
+    const leadOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', name: 'Prospect One', title: 'New call lead', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [leadList] = buildLists({ staleContacts: leadOnly });
+    expect(leadList).toMatchObject({
+      key: 'staleContacts',
+      count: 1,
+      phrase: '1 unworked lead open 3+ days',
+      link: '/admin/leads',
+    });
+    expect(leadList.detail).toContain('Page: /admin/leads');
+    expect(composeReview([leadList]).spec.link).toBe('/admin/leads');
+
+    const mixedWithLead = {
+      kind: 'stale-open-contacts',
+      count: 2,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_sms', name: 'Customer Three', title: 'SMS from Customer Three', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
+        { category: 'new_lead', name: 'Prospect One', title: 'New call lead', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [mixedLeadList] = buildLists({ staleContacts: mixedWithLead });
+    expect(mixedLeadList.phrase).toBe('2 unanswered contacts or leads open 3+ days');
+    expect(mixedLeadList.link).toBe('/admin/communications?needsResponse=true');
+    expect(mixedLeadList.detail).toContain('/admin/leads (leads)');
+    expect(() => require('../services/admin-alert-compose').composeAdminAlert(composeReview([mixedLeadList]).spec)).not.toThrow();
+
+    // Emails + leads with zero SMS must open the email tab, never the empty SMS queue.
+    const emailAndLead = {
+      kind: 'stale-open-contacts',
+      count: 2,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
+        { category: 'new_lead', classKey: 'new_lead', name: 'Prospect One', title: 'New call lead', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [emailLeadList] = buildLists({ staleContacts: emailAndLead });
+    expect(emailLeadList.link).toBe('/admin/communications#tab=email');
+    expect(emailLeadList.detail).toContain('/admin/communications#tab=email (emails) and /admin/leads (leads)');
+    expect(composeReview([emailLeadList]).spec.link).toBe('/admin/communications#tab=email');
+
+    // Tracking-line texts carry category new_lead with classKey tracking_text: route to SMS, not Leads.
+    const trackingOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', classKey: 'tracking_text', name: '', title: 'Text on website line', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [trackingList] = buildLists({ staleContacts: trackingOnly });
+    expect(trackingList).toMatchObject({
+      key: 'staleContacts',
+      count: 1,
+      phrase: '1 unanswered text or email open 3+ days',
+      link: '/admin/communications?needsResponse=true',
+    });
+    expect(trackingList.detail).toContain('Page: /admin/communications?needsResponse=true');
+    expect(trackingList.detail).not.toContain('/admin/leads');
+
+    // Email-origin new_lead alerts preserve their destination (/admin/estimates or /admin/email -> email tab).
+    const emailDraftOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', link: '/admin/estimates?estimateId=e-1', name: 'Prospect Two', title: 'Email follow-up — draft estimate ready', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [draftList] = buildLists({ staleContacts: emailDraftOnly });
+    expect(draftList).toMatchObject({
+      key: 'staleContacts',
+      count: 1,
+      phrase: '1 draft estimate open 3+ days',
+      link: '/admin/estimates',
+    });
+    expect(draftList.detail).toContain('Page: /admin/estimates');
+
+    const emailLeadOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', link: '/admin/email', name: 'Prospect Three', title: 'New lead from email: Prospect Three', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [emailOriginList] = buildLists({ staleContacts: emailLeadOnly });
+    expect(emailOriginList.link).toBe('/admin/communications#tab=email');
+    expect(emailOriginList.detail).toContain('Page: /admin/communications#tab=email');
+
+    episodes.openAdminAlertKeys.mockResolvedValue(['monday-review:2026-11-02']);
+    const unknownOut = await review.runMondayReview({
+      now: MONDAY,
+      loaders: { ...ZERO, staleContacts: async () => ({ kind: 'stale-open-contacts', count: 0, unread: true, entries: [] }) },
+    });
+    expect(unknownOut).toEqual({ count: 0, outcome: 'unknown' });
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 
   test('no list, no alert', () => {

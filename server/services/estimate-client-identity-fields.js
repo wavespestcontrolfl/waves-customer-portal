@@ -15,12 +15,14 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'setupWaiverPriorQualifyingServices',
   'recurringCustomer',
   'isRecurringCustomer',
+  'noInCartRecurringPerk',
   'treeShrubPricingKnobs',
   'termitePricingKnobs',
   'mistingPricingKnobs',
   'preSlabTermiticidePricingKnobs',
   'preSlabLargeRulesReplay',
   'trenchingTermiticidePricingKnobs',
+  'trenchingRenewalReplay',
   'boraCarePricingKnobs',
   'foamPricingKnobs',
   'foamRecurringPricingKnobs',
@@ -34,11 +36,17 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'palmAnnualRounding',
   'commercialFloorsArmedServices',
   'commercialFloorsArmed',
+  'legacyCommercialAutoPrice',
+  'legacyCommercialAutoPriceServices',
   'rodentBaitLegacyReplay',
   'rodentWaveguardPostureReplay',
   'wholeHomeSealReplay',
   'roofStyleReplay',
   'oneTimePestNoHomeAgeReplay',
+  'pestLargeHomeBracketsReplay',
+  'pestPlanLargeHomeBracketsReplay',
+  'oneTimePestLargeHomeBracketsReplay',
+  'oneTimePestMemberPerkUnclampedReplay',
   'catalogPricing',
   // The GATE_LAWN_V13 bahia review exemption and GATE_ESTIMATOR_NEW_SERVICES_V1 saved-quote replay:
   // a stored estimate replayed as sold (savedEstimateReplay), minus the service lines that same replay ADDS
@@ -61,6 +69,9 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyPricingRules',
   // Two-story roof-point stamp (rodent exclusion, 2026-11-26): server-derived from its own stamp, same rule.
   'legacyTwoStoryRoof',
+  // Rodent suite audit cleanup stamp (2026-12-02): server-derived from its own stamp, same rule.
+  'legacyRodentAudit1202',
+  'rodentAudit1202CurrentServices',
   // WDO size + construction stamp (2026-11-26): server-derived from its own stamp, same rule.
   'legacyWdoFlat',
   // One-time pest rule (new quotes only, 2026-11-26): server-derived from its own stamp, same rule.
@@ -81,6 +92,11 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'palmAppsPerYearReplay',
   'palmLegacyComboReplay',
   'palmLegacyComboPricePerPalmReplay',
+  'palmPricingV2Replay',
+  'palmLegacyNutritionReplay',
+  'palmLabTestFeeReplay',
+  'palmLabTestModeReplay',
+  'palmLabTestPalmCountReplay',
   // The services a legacy estimate priced under the current rules (added by a revision): server-derived from its stamp.
   'currentRulesServices',
   // Year-1 no-5% annual prepay policy (GATE_NO_YEAR1_PREPAY_DISCOUNT, 2026-11-27): server-derived from the gate or saved stamp.
@@ -91,9 +107,20 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyLawnMinRaiseList',
   // Mosquito flat +10% yard-touching water rule (new quotes only, owner 2026-12-01): server-derived from its own stamp, same rule.
   'legacyMosquitoWaterFlat',
+  // Lawn Plugging V2 replay state (GATE_TURF_PRICING_V2, owner 2026-12-02): server-derived from stored rows only.
+  'pluggingV2Replay',
+  'pluggingPricingKnobs',
+  // Bed bug subcontract 1.25x vendor floor after size modifiers (new quotes only, 2026-12-02): server-derived from its own stamp.
+  'legacyBedBugSubcontractFloor',
+  // Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber (GATE_MEMBER_FREE_TIER1_WASP, 2026-12-02): server-derived stamps & usage only.
+  'memberFreeTier1Wasp',
+  'legacyMemberFreeTier1Wasp',
+  'memberFreeTier1WaspUsage',
 ]);
 
 const PRE_SLAB_SERVICE_KEYS = ['preSlabTermiticide', 'pre_slab_termiticide', 'preSlab', 'preSlabTermidor', 'pre_slab_termidor'];
+const PALM_SERVICE_KEYS = ['palm', 'palmInjection', 'palm_injection'];
+const PALM_SERVER_FIELDS = ['palmPricingV2', 'legacyNutritionReplay', 'legacyPalmCreditReplay', 'assessmentOnly', 'stackedWithScheduledVisit', 'labTestFeeReplay', 'labTestModeReplay', 'labTestPalmCountReplay'];
 
 // Deletes every server-owned field from `obj` IN PLACE (plain objects only;
 // arrays and primitives pass through untouched) and returns it.
@@ -112,8 +139,85 @@ function sanitizeClientIdentityFields(obj) {
         obj.services = { ...obj.services, [key]: cleanSvc };
       }
     }
+    if (obj.services.plugging && typeof obj.services.plugging === 'object'
+      && ('pluggingV2' in obj.services.plugging || 'pluggingPricingKnobs' in obj.services.plugging || 'pricingKnobs' in obj.services.plugging)) {
+      const { pluggingV2: _pv2, pluggingPricingKnobs: _pk, pricingKnobs: _k, ...cleanPlugging } = obj.services.plugging;
+      obj.services = { ...obj.services, plugging: cleanPlugging };
+    }
+    for (const key of PALM_SERVICE_KEYS) {
+      const svc = obj.services[key];
+      if (svc && typeof svc === 'object' && PALM_SERVER_FIELDS.some((f) => f in svc)) {
+        const cleanSvc = { ...svc };
+        for (const f of PALM_SERVER_FIELDS) delete cleanSvc[f];
+        obj.services = { ...obj.services, [key]: cleanSvc };
+      }
+    }
   }
   return obj;
 }
 
-module.exports = { CLIENT_IDENTITY_FIELDS, sanitizeClientIdentityFields };
+// Stamps the server-verified recurring-customer status onto a sanitized V1
+// engine input. Verified active-plan members (or customers with prior
+// qualifying services) get true; verified non-members on new saves get explicit
+// false so generateEstimate does not fall back to in-cart
+// activeServiceKeys.length > 0 and silently grant the 15% one-time perk.
+// Replays of already-saved quotes (replaySavedPricingKnobs: true) enforce
+// explicit false iff the quote was server-stamped with noInCartRecurringPerk
+// (including when reconciliation omits recurringCustomer), while preserving
+// grandfathered cart-derived pricing on older unstamped quotes (including
+// Intelligence Bar quotes that persist engineResult without a mapped result).
+function applyAuthoritativeRecurringCustomer(v1Input, {
+  recurringCustomer,
+  priorQualifyingServices = [],
+  replaySavedPricingKnobs = false,
+  estimateData,
+} = {}) {
+  if (recurringCustomer === true || priorQualifyingServices.length > 0) {
+    v1Input.recurringCustomer = true;
+    return;
+  }
+  if (replaySavedPricingKnobs === true) {
+    if (estimateData?.noInCartRecurringPerk === true) {
+      v1Input.recurringCustomer = false;
+    }
+    return;
+  }
+  if (recurringCustomer === false) {
+    v1Input.recurringCustomer = false;
+  }
+}
+
+// Persists the server-owned noInCartRecurringPerk stamp onto saved estimate_data
+// for every newly server-priced quote (active membership overrides it while
+// active, and if membership later lapses, reconciliation keeps the non-member
+// rule). Fallback revisions preserve any stamp already stored on the row while
+// stripping any client-posted value from unstamped quotes.
+function stampStoredRecurringCustomerPolicy(trustedEstimateData, {
+  repricedAtServer = false,
+  storedEstimateData = null,
+} = {}) {
+  if (!trustedEstimateData || typeof trustedEstimateData !== 'object') return;
+  delete trustedEstimateData.noInCartRecurringPerk;
+  if (repricedAtServer || storedEstimateData?.noInCartRecurringPerk === true) {
+    trustedEstimateData.noInCartRecurringPerk = true;
+  }
+}
+
+// Preserves explicit non-member status during public-page and revision-draft
+// replays on newly saved quotes stamped with noInCartRecurringPerk: true,
+// while leaving older unstamped quotes and verified members untouched.
+function preserveStoredNonMemberRecurringFlag(engineInputs, estData) {
+  if (engineInputs.recurringCustomer !== undefined || engineInputs.isRecurringCustomer !== undefined) return;
+  if (Array.isArray(engineInputs.priorQualifyingServices) && engineInputs.priorQualifyingServices.length) return;
+  if (estData?.noInCartRecurringPerk === true) {
+    engineInputs.recurringCustomer = false;
+  }
+}
+
+module.exports = {
+  CLIENT_IDENTITY_FIELDS,
+  sanitizeClientIdentityFields,
+  applyAuthoritativeRecurringCustomer,
+  stampStoredRecurringCustomerPolicy,
+  preserveStoredNonMemberRecurringFlag,
+};

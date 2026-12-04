@@ -2,12 +2,16 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const TWILIO_NUMBERS = require('../../config/twilio-numbers');
 const { parseETDateTime, etDateString, addETDays, formatETTime } = require('../../utils/datetime-et');
+const { callStartedAt } = require('../../utils/call-timeline');
 // The retry horizon bounding the phone-linkage snapshot — shared with the
 // processor's own in-flight test so the two can't drift apart.
 const { CALL_EXTRACTION_RETRY_WINDOW_MS } = require('../../utils/estimate-claim-sql');
 
 const GOOGLE_ADS_BRIDGE_SOURCE_NAME = 'Google Ads - Call Reporting Bridge';
 const GOOGLE_ADS_BRIDGE_LOCATION_ID = 'bradenton';
+const PAID_GOOGLE_PEST_BRIDGE_START_ET = '2026-11-19';
+// Nov 19 ET sits in standard time (-05:00); keep static so partial datetime-et mocks never throw on load.
+const PAID_GOOGLE_PEST_BRIDGE_CUTOVER_MS = Date.parse(`${PAID_GOOGLE_PEST_BRIDGE_START_ET}T00:00:00-05:00`);
 const LEAD_MATCH_WINDOW_HOURS = 6;
 const MIN_AUTO_BRIDGE_CONFIDENCE = 70;
 // Score gap within which a runner-up is "equally plausible" — the ambiguity
@@ -26,6 +30,24 @@ function mainLine() {
     throw new Error(`Google Ads call bridge target is not configured: TWILIO_NUMBERS.locations.${GOOGLE_ADS_BRIDGE_LOCATION_ID}`);
   }
   return line;
+}
+
+function bridgeTargetsForDate(startAt = null) {
+  const primary = mainLine();
+  const targets = [{ number: primary.number, reason: 'dialed main 7612 line' }];
+  const paidNumber = TWILIO_NUMBERS.paidTracking?.googleAdsPest?.number;
+  if (paidNumber && (!startAt || etDateString(startAt) >= PAID_GOOGLE_PEST_BRIDGE_START_ET)) {
+    targets.push({ number: paidNumber, reason: 'dialed paid Google line' });
+  }
+  return targets;
+}
+
+function allBridgeTargetVariants() {
+  const variants = new Set();
+  for (const target of bridgeTargetsForDate(null)) {
+    for (const variant of phoneVariants(target.number)) variants.add(variant);
+  }
+  return [...variants];
 }
 
 function phoneDigits(value) {
@@ -143,51 +165,92 @@ function statusLooksCompatible(googleStatus, crmStatus) {
   return true;
 }
 
+function isPaidGooglePestNumber(phone) {
+  return !!(phone && PAID_GOOGLE_PEST_VARIANTS && PAID_GOOGLE_PEST_VARIANTS.has(phone) && !isBridgeTargetNumber(phone));
+}
+
+function matchNeedsBridgeLeadSource(match) {
+  return (match.status === 'ready' || shouldRetryLeadAttribution(match))
+    && Boolean(match.callLog?.id)
+    && !isPaidGooglePestNumber(match.callLog?.toPhone);
+}
+
+function scoreBridgeTargetLine(googleCall, callLog, targetNumber) {
+  const primaryVariants = phoneVariants(targetNumber);
+  if (primaryVariants.includes(callLog.to_phone)) return 'dialed main 7612 line';
+  if (PAID_GOOGLE_PEST_VARIANTS && PAID_GOOGLE_PEST_VARIANTS.has(callLog.to_phone) && !primaryVariants.includes(PAID_GOOGLE_PEST_NUMBER)) {
+    const googleMs = googleCall.startAt instanceof Date
+      ? googleCall.startAt.getTime()
+      : (googleCall.startAt ? new Date(googleCall.startAt).getTime() : NaN);
+    if (Number.isFinite(googleMs) && googleMs >= PAID_GOOGLE_PEST_BRIDGE_CUTOVER_MS) {
+      return 'dialed paid Google line';
+    }
+  }
+  return null;
+}
+
+const TIME_SCORE_BANDS = [
+  [120, 35, 'start time within 2 minutes'],
+  [300, 25, 'start time within 5 minutes'],
+  [600, 10, 'start time within 10 minutes'],
+];
+const DURATION_SCORE_BANDS = [
+  [15, 25, 'duration within 15 seconds'],
+  [30, 15, 'duration within 30 seconds'],
+  [60, 5, 'duration within 60 seconds'],
+];
+
+const PAID_GOOGLE_PEST_NUMBER = TWILIO_NUMBERS.paidTracking?.googleAdsPest?.number || null;
+const PAID_GOOGLE_PEST_VARIANTS = PAID_GOOGLE_PEST_NUMBER ? new Set(phoneVariants(PAID_GOOGLE_PEST_NUMBER)) : null;
+
+function isPreCutoverPaidLinePair(googleCall, callLog) {
+  if (!PAID_GOOGLE_PEST_VARIANTS || !PAID_GOOGLE_PEST_VARIANTS.has(callLog.to_phone)) return false;
+  const googleMs = googleCall.startAt instanceof Date
+    ? googleCall.startAt.getTime()
+    : (googleCall.startAt ? new Date(googleCall.startAt).getTime() : NaN);
+  const startedAt = callStartedAt(callLog);
+  const crmMs = startedAt ? startedAt.getTime() : NaN;
+  return !Number.isFinite(googleMs)
+    || googleMs < PAID_GOOGLE_PEST_BRIDGE_CUTOVER_MS
+    || !Number.isFinite(crmMs)
+    || crmMs < PAID_GOOGLE_PEST_BRIDGE_CUTOVER_MS;
+}
+
 function scoreCallMatch(googleCall, callLog, targetNumber = mainLine().number) {
+  if (isPreCutoverPaidLinePair(googleCall, callLog)) {
+    return {
+      score: 0,
+      timeDiffSeconds: null,
+      ineligible: true,
+      reasons: ['paid Google line call is before cutover'],
+    };
+  }
   const reasons = [];
   let score = 0;
 
-  const targetVariants = phoneVariants(targetNumber);
-  if (targetVariants.includes(callLog.to_phone)) {
+  const lineReason = scoreBridgeTargetLine(googleCall, callLog, targetNumber);
+  if (lineReason) {
     score += 25;
-    reasons.push('dialed main 7612 line');
+    reasons.push(lineReason);
   }
 
-  const timeDiffSeconds = secondsBetween(googleCall.startAt, callLog.created_at);
+  const timeDiffSeconds = secondsBetween(googleCall.startAt, callStartedAt(callLog) || callLog.created_at);
   if (timeDiffSeconds != null) {
-    if (timeDiffSeconds <= 120) {
-      score += 35;
-      reasons.push('start time within 2 minutes');
-    } else if (timeDiffSeconds <= 300) {
-      score += 25;
-      reasons.push('start time within 5 minutes');
-    } else if (timeDiffSeconds <= 600) {
-      score += 10;
-      reasons.push('start time within 10 minutes');
-    } else {
-      score -= 20;
-      reasons.push('start time is outside the preferred window');
-    }
+    const [, delta, reason] = TIME_SCORE_BANDS.find(([max]) => timeDiffSeconds <= max)
+      || [null, -20, 'start time is outside the preferred window'];
+    score += delta;
+    reasons.push(reason);
   }
 
   const googleDuration = Number(googleCall.durationSeconds || 0);
   const crmDuration = Number(callLog.duration_seconds || 0);
   if (googleDuration > 0 && crmDuration > 0) {
     const durationDiff = Math.abs(googleDuration - crmDuration);
-    if (durationDiff <= 15) {
-      score += 25;
-      reasons.push('duration within 15 seconds');
-    } else if (durationDiff <= 30) {
-      score += 15;
-      reasons.push('duration within 30 seconds');
-    } else if (durationDiff <= 60) {
-      score += 5;
-      reasons.push('duration within 60 seconds');
-    } else {
-      score -= 10;
-      reasons.push('duration differs by more than 60 seconds');
-    }
-  } else if (googleDuration === 0 || crmDuration === 0) {
+    const [, delta, reason] = DURATION_SCORE_BANDS.find(([max]) => durationDiff <= max)
+      || [null, -10, 'duration differs by more than 60 seconds'];
+    score += delta;
+    reasons.push(reason);
+  } else {
     score += 5;
     reasons.push('duration unavailable on one side');
   }
@@ -390,59 +453,113 @@ function shapeGoogleCall(row) {
   };
 }
 
-function buildMatches(googleCalls, crmCalls, targetNumber = mainLine().number) {
-  const usedCallIds = new Set();
-  const matches = [];
-
-  for (const googleCall of googleCalls) {
-    const scored = crmCalls
-      .map((call) => ({
-        call,
-        ...scoreCallMatch(googleCall, call, targetNumber),
-      }))
-      .filter((candidate) => candidate.timeDiffSeconds == null
-        || candidate.timeDiffSeconds <= MAX_MATCH_WINDOW_MINUTES * 60)
-      .sort((a, b) => b.score - a.score);
-
-    const best = scored[0] || null;
-    const second = scored[1] || null;
-    const alreadyBridged = !!(best?.call?.google_ads_call_resource_name);
-    const ambiguous = !!(best && second && best.score - second.score < AMBIGUITY_SCORE_MARGIN && second.score >= MIN_AUTO_BRIDGE_CONFIDENCE);
-    // EVERY equally-plausible candidate, untruncated (codex P1 r23):
-    // `alternatives` below is a display preview capped at two, and the
-    // organic sweep built its exclusion set from it — so a fourth
-    // candidate inside the ambiguity margin was omitted and its lead took
-    // the irreversible organic fallback while the bridge still considered
-    // the match ambiguous. Correctness reads this list; the UI keeps the
-    // preview.
-    const ambiguousCandidates = ambiguous
-      ? scored
-        .filter((c) => c === best
-          || (c.score >= MIN_AUTO_BRIDGE_CONFIDENCE && best.score - c.score < AMBIGUITY_SCORE_MARGIN))
-        .map((c) => shapeCallLog(c.call))
-      : [];
-    const ready = !!(best && best.score >= MIN_AUTO_BRIDGE_CONFIDENCE && !ambiguous && !usedCallIds.has(best.call.id));
-
-    if (ready) usedCallIds.add(best.call.id);
-
-    matches.push({
-      status: ready
-        ? (alreadyBridged ? 'already_bridged' : 'ready')
-        : (ambiguous ? 'ambiguous' : 'unmatched'),
-      googleCall: shapeGoogleCall(googleCall),
-      callLog: best ? shapeCallLog(best.call) : null,
-      confidence: best?.score || 0,
-      reasons: best?.reasons || [],
-      alternatives: scored.slice(1, 3).map((candidate) => ({
-        callLog: shapeCallLog(candidate.call),
-        confidence: candidate.score,
-        reasons: candidate.reasons,
-      })),
-      ambiguousCandidates,
-    });
+function buildClaimedResourceMap(crmCalls) {
+  const map = new Map();
+  for (const call of crmCalls) {
+    const res = call && call.google_ads_call_resource_name;
+    if (!res) continue;
+    if (!map.has(res)) map.set(res, []);
+    map.get(res).push(call);
   }
+  return map;
+}
 
-  return matches;
+function buildMatchAlternatives(scored) {
+  return scored.slice(1, 3).map((candidate) => ({
+    callLog: shapeCallLog(candidate.call),
+    confidence: candidate.score,
+    reasons: candidate.reasons,
+  }));
+}
+
+function scoreGoogleCallCandidates(googleCall, crmCalls, targetNumber) {
+  return crmCalls
+    .map((call) => ({
+      call,
+      ...scoreCallMatch(googleCall, call, targetNumber),
+    }))
+    .filter((candidate) => !candidate.ineligible
+      && (candidate.timeDiffSeconds == null
+        || candidate.timeDiffSeconds <= MAX_MATCH_WINDOW_MINUTES * 60))
+    .sort((a, b) => b.score - a.score);
+}
+
+function isCallAlreadyBridged(best) {
+  return Boolean(best && best.call && best.call.google_ads_call_resource_name);
+}
+
+function isAmbiguousTopPair(best, second) {
+  return Boolean(
+    best && second
+    && best.score - second.score < AMBIGUITY_SCORE_MARGIN
+    && second.score >= MIN_AUTO_BRIDGE_CONFIDENCE,
+  );
+}
+
+function isReadyCandidate(best, ambiguous, usedCallIds) {
+  return Boolean(
+    best
+    && best.score >= MIN_AUTO_BRIDGE_CONFIDENCE
+    && !ambiguous
+    && !usedCallIds.has(best.call.id),
+  );
+}
+
+function formatScoredMatch(googleCall, best, scored, status, ambiguousCandidates) {
+  return {
+    status,
+    googleCall: shapeGoogleCall(googleCall),
+    callLog: best ? shapeCallLog(best.call) : null,
+    confidence: (best && best.score) || 0,
+    reasons: (best && best.reasons) || [],
+    alternatives: buildMatchAlternatives(scored),
+    ambiguousCandidates,
+  };
+}
+
+function candidatePoolForGoogleCall(googleCall, crmCalls, claimedByResource, unclaimedCalls) {
+  const existingClaims = googleCall && googleCall.resourceName
+    ? claimedByResource.get(googleCall.resourceName) || []
+    : [];
+  return existingClaims.length ? existingClaims : unclaimedCalls;
+}
+
+function scoreSingleGoogleCall(googleCall, crmCalls, targetNumber, claimedByResource, unclaimedCalls, usedCallIds) {
+  const pool = candidatePoolForGoogleCall(googleCall, crmCalls, claimedByResource, unclaimedCalls);
+  const scored = scoreGoogleCallCandidates(googleCall, pool, targetNumber);
+  const best = scored[0] || null;
+  const second = scored[1] || null;
+  const alreadyBridged = isCallAlreadyBridged(best);
+  const ambiguous = isAmbiguousTopPair(best, second);
+  // EVERY equally-plausible candidate, untruncated (codex P1 r23):
+  // `alternatives` below is a display preview capped at two, and the
+  // organic sweep built its exclusion set from it — so a fourth
+  // candidate inside the ambiguity margin was omitted and its lead took
+  // the irreversible organic fallback while the bridge still considered
+  // the match ambiguous. Correctness reads this list; the UI keeps the
+  // preview.
+  const ambiguousCandidates = ambiguous
+    ? scored
+      .filter((c) => c === best
+        || (c.score >= MIN_AUTO_BRIDGE_CONFIDENCE && best.score - c.score < AMBIGUITY_SCORE_MARGIN))
+      .map((c) => shapeCallLog(c.call))
+    : [];
+  const ready = isReadyCandidate(best, ambiguous, usedCallIds);
+
+  if (ready) usedCallIds.add(best.call.id);
+
+  let status = ambiguous ? 'ambiguous' : 'unmatched';
+  if (ready) status = alreadyBridged ? 'already_bridged' : 'ready';
+  return formatScoredMatch(googleCall, best, scored, status, ambiguousCandidates);
+}
+
+function buildMatches(googleCalls, crmCalls, targetNumber = mainLine().number) {
+  const claimedByResource = buildClaimedResourceMap(crmCalls);
+  const unclaimedCalls = crmCalls.filter((call) => !(call && call.google_ads_call_resource_name));
+  const usedCallIds = new Set();
+  return googleCalls.map((googleCall) => (
+    scoreSingleGoogleCall(googleCall, crmCalls, targetNumber, claimedByResource, unclaimedCalls, usedCallIds)
+  ));
 }
 
 // The CRM-side fetch cap — FIXED, independent of the Google-side `limit`
@@ -455,7 +572,6 @@ const CRM_FETCH_LIMIT = 500;
 async function fetchCrmCalls(days = 30) {
   const safeDays = Math.min(Math.max(parseInt(days, 10) || 30, 1), 90);
   const since = addETDays(new Date(), -safeDays);
-  const target = mainLine();
 
   // The 500-call bound stays INSIDE Postgres (codex P2, PR #3275). Capping
   // in JS made the cron/admin bridge materialize every call in the window
@@ -463,13 +579,22 @@ async function fetchCrmCalls(days = 30) {
   // latency growing with 90 days of history to keep 500 rows. This subquery
   // has no joins, so its LIMIT counts DISTINCT calls; the join below then
   // adds at most the stale-stamp twin for each of them.
+  const primaryNumber = mainLine().number;
+  const paidNumber = TWILIO_NUMBERS.paidTracking?.googleAdsPest?.number || null;
+  const paidCutoverAt = paidNumber ? parseETDateTime(`${PAID_GOOGLE_PEST_BRIDGE_START_ET}T00:00:00`) : null;
+
   const newestCallIds = db('call_log')
     .select('id')
     .where('direction', 'inbound')
     // The voice-agent sandbox number IS a tracking number: its test calls
     // must never bridge as ad conversions.
     .modify((qb) => require('../voice-agent/relay-protocol').whereNotSandboxCall(qb))
-    .whereIn('to_phone', phoneVariants(target.number))
+    .where((qb) => {
+      qb.whereIn('to_phone', phoneVariants(primaryNumber));
+      if (paidNumber && paidCutoverAt) {
+        qb.orWhere((q2) => q2.whereIn('to_phone', phoneVariants(paidNumber)).where('created_at', '>=', paidCutoverAt));
+      }
+    })
     .where('created_at', '>=', since)
     .orderBy('created_at', 'desc')
     .limit(CRM_FETCH_LIMIT);
@@ -852,7 +977,8 @@ async function attributeResolvedLead(callLog, bridgeSource, now, trx, { noPlanFa
         // the lead is actually claimed.
         customerId: lockedLead.customer_id || null,
       };
-      if (await updateLeadAttribution(joined, bridgeSource, now, { linkageCallId: callLog.id, dbc: trx })) {
+      const preserveLeadSource = isPaidGooglePestNumber(callLog.toPhone);
+      if (await updateLeadAttribution(joined, bridgeSource, now, { linkageCallId: callLog.id, dbc: trx, preserveLeadSource })) {
         return { match: joined };
       }
     }
@@ -937,7 +1063,7 @@ async function attributeResolvedLead(callLog, bridgeSource, now, trx, { noPlanFa
   if (!planned?.leadId) {
     return { match: null, reason: joinedWentStale ? 'lead_not_live' : 'lead_not_found' };
   }
-  if (!await updateLeadAttribution(planned, bridgeSource, now, { dbc: trx })) {
+  if (!await updateLeadAttribution(planned, bridgeSource, now, { dbc: trx, preserveLeadSource: isPaidGooglePestNumber(callLog.toPhone) })) {
     return { match: null, reason: 'lead_not_live' };
   }
   // The landed update holds the row exclusively for the rest of this
@@ -1013,7 +1139,7 @@ async function reconcileMovedCallAttribution(trx, callLogId, recordedLeadId, new
   );
 }
 
-async function updateLeadAttribution(leadMatch, bridgeSource, now, { linkageCallId = null, dbc = db } = {}) {
+async function updateLeadAttribution(leadMatch, bridgeSource, now, { linkageCallId = null, dbc = db, preserveLeadSource = false } = {}) {
   if (!leadMatch?.leadId) return false;
   // Live-lead check happens HERE, at write time, not only in the fetch join
   // (codex P2, PR #3275): previewBridge awaits the Google Ads scan between
@@ -1034,11 +1160,42 @@ async function updateLeadAttribution(leadMatch, bridgeSource, now, { linkageCall
     .whereNull('deleted_at');
   if (linkageCallId) query = whereCallStillLinked(query, linkageCallId);
   else if (leadMatch.strategy && leadMatch.strategy !== 'joined_lead') query = applyLeadPlanPredicates(query, leadMatch);
-  const updated = await query.update({
-    lead_source_id: bridgeSource.id,
-    updated_at: now,
-  });
+  // Dedicated paid tracking calls already carry their specific tracking
+  // lead_source_id (e.g. Google Ads - Pest) — keep populated sources intact
+  // and atomically fill missing ones from the dedicated tracking source.
+  const dedicatedFallbackId = (bridgeSource && bridgeSource.dedicatedId) || (bridgeSource && bridgeSource.id) || null;
+  const patch = preserveLeadSource
+    ? (dedicatedFallbackId
+      ? { lead_source_id: db.raw('COALESCE(lead_source_id, ?)', [dedicatedFallbackId]), updated_at: now }
+      : { updated_at: now })
+    : { lead_source_id: bridgeSource.id, updated_at: now };
+  const updated = await query.update(patch);
   return !!updated;
+}
+
+async function findDedicatedPaidLeadSourceId() {
+  if (!PAID_GOOGLE_PEST_NUMBER) return null;
+  const row = await db('lead_sources')
+    .whereIn('twilio_phone_number', phoneVariants(PAID_GOOGLE_PEST_NUMBER))
+    .where({ is_active: true })
+    .first('id');
+  return row?.id || null;
+}
+
+async function resolveBridgeLeadSourcesForApply(matches) {
+  const needsShared = matches.some(matchNeedsBridgeLeadSource);
+  const needsDedicated = matches.some((m) => (
+    (m.status === 'ready' || shouldRetryLeadAttribution(m))
+    && Boolean(m.callLog?.id)
+    && isPaidGooglePestNumber(m.callLog?.toPhone)
+  ));
+  if (!needsShared && !needsDedicated) return null;
+  const shared = needsShared ? await ensureBridgeLeadSource() : null;
+  const dedicatedId = needsDedicated ? await findDedicatedPaidLeadSourceId() : null;
+  if (shared) return { ...shared, dedicatedId };
+  if (dedicatedId) return { id: null, dedicatedId };
+  const fallback = await ensureBridgeLeadSource();
+  return { ...fallback, dedicatedId: null };
 }
 
 function summarize(matches, crmCalls) {
@@ -1063,6 +1220,7 @@ async function previewBridge(options = {}) {
   const googleAds = getGoogleAds();
   const configured = googleAds.isConfigured();
   const target = mainLine();
+  const targetNumbers = bridgeTargetsForDate(null).map((t) => t.number);
   const crmCalls = await fetchCrmCalls(days);
   // strict fetch: an API failure must surface as scanFailed, not as an empty
   // call list — the cron's unclaimed→organic fallback treats "bridge saw
@@ -1087,11 +1245,104 @@ async function previewBridge(options = {}) {
     scanFailed,
     period: { days, limit },
     targetNumber: target,
+    targetNumbers,
     sourceName: GOOGLE_ADS_BRIDGE_SOURCE_NAME,
     summary: summarize(matches, crmCalls),
     matches,
     recentMainLineCalls: crmCalls.slice(0, 20).map(shapeCallLog),
   };
+}
+
+function isSharedBridgeCandidate(c) {
+  return Boolean(c) && (!c.toPhone || isBridgeTargetNumber(c.toPhone));
+}
+
+function recordReadyClaimResult(claimResult, match, applied, skipped) {
+  if (claimResult && claimResult.alreadyClaimed) {
+    skipped.push({ ...match, skipReason: 'already_bridged' });
+    return;
+  }
+  applied.push(match);
+}
+
+class BridgeClaimLostError extends Error {
+  constructor() {
+    super('Bridge claim lost to concurrent update');
+    this.isBridgeClaimLost = true;
+  }
+}
+
+async function applyReadyBridgeTransaction(match, bridgeSource, now, bridgePayload, writeCallPpcAttribution) {
+  try {
+    await db.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`google_call_bridge:${match.googleCall.resourceName}`]);
+      const existingClaim = await trx('call_log')
+        .where({ google_ads_call_resource_name: match.googleCall.resourceName })
+        .first('id');
+      if (existingClaim) throw new BridgeClaimLostError();
+
+      // A terminal no-attribution verdict skips lead attribution and the
+      // funnel entirely (codex P1, PR #3303) — the google call itself
+      // still bridges, so the ads-side record stays accurate.
+      const { match: attributed } = match.callLog?.noAttribution
+        ? { match: null }
+        : await attributeResolvedLead(match.callLog, bridgeSource, now, trx);
+      if (attributed) {
+        bridgePayload.leadMatch = redactedLeadMatch(attributed);
+        bridgePayload.leadAttributedAt = now.toISOString();
+      }
+      const updatedCall = await trx('call_log')
+        .where({ id: match.callLog.id })
+        .whereNull('google_ads_call_resource_name')
+        .update({
+          source: 'google_ads',
+          google_ads_call_resource_name: match.googleCall.resourceName,
+          google_ads_call_started_at: match.googleCall.startAt,
+          google_ads_call_duration_seconds: match.googleCall.durationSeconds,
+          google_ads_call_status: match.googleCall.callStatus,
+          google_ads_bridge_confidence: match.confidence,
+          google_ads_bridged_at: now,
+          metadata: bridgeMetadataPatch(bridgePayload),
+          updated_at: now,
+        });
+      // Roll back the lead update if another Google resource claimed this call
+      // concurrently — throwing lets applyBridge mark write_failed so ambiguity
+      // resolution and organic sweep treat this scan as untrusted.
+      if (!updatedCall) {
+        throw new Error('CRM call claimed concurrently by another Google Ads call');
+      }
+      // Surface this confirmed Google Ads call in the PPC funnel
+      // (ad_service_attribution), tagged with the campaign Google
+      // reported, so phone leads stop being invisible to PPC ROI.
+      // Idempotent; best-effort (the wrapper swallows its own errors).
+      // Only an ATTRIBUTED lead reaches the funnel row (pre-push P1 r1):
+      // the snapshot leadId could belong to a lead whose update just
+      // wrote zero rows — a permanent funnel row for a deleted lead that
+      // later double-counts when retry finds the live replacement. The
+      // call's own customer link stands on its own either way. Written
+      // while the lead lock is still held, on the SAME connection
+      // (pre-push P1 r3/r4): the verified linkage cannot be cleared
+      // before the row lands, and the FK check's FOR KEY SHARE on the
+      // locked lead must not come from a second connection. A funnel
+      // SQL failure rolls this bridge write back to write_failed and
+      // the next run re-applies it.
+      // The customer is the match's own resolved owner — never the
+      // call's customer link (codex P1, PR #3303 r2): an UNCLAIMED
+      // joined lead stays customer-less and the write declines; the
+      // unclaimed sweep / claim-time backfill attribute it once the
+      // lead is actually claimed.
+      await writeCallPpcAttribution(
+        match,
+        attributed?.customerId || null,
+        attributed?.leadId || null,
+        trx,
+      );
+    });
+    return { alreadyClaimed: false };
+  } catch (err) {
+    if (err && err.isBridgeClaimLost) return { alreadyClaimed: true };
+    throw err;
+  }
 }
 
 async function applyBridge(options = {}) {
@@ -1102,10 +1353,7 @@ async function applyBridge(options = {}) {
   const scanStartedAt = (await db.raw('SELECT now() AS db_now')).rows[0].db_now;
   const preview = await previewBridge(options);
   const now = new Date();
-  const sourceNeeded = preview.matches.some((match) => (
-    (match.status === 'ready' || shouldRetryLeadAttribution(match)) && match.callLog?.id
-  ));
-  const bridgeSource = sourceNeeded ? await ensureBridgeLeadSource() : null;
+  const bridgeSource = await resolveBridgeLeadSourcesForApply(preview.matches);
   const applied = [];
   const skipped = [];
 
@@ -1454,59 +1702,8 @@ async function applyBridge(options = {}) {
       // r1/r2) — a lead soft-deleted or unlinked between fetch and apply
       // writes zero rows and is NEVER recorded, and stamp reconciliation
       // cannot interleave between the lead write and the call record.
-      await db.transaction(async (trx) => {
-        // A terminal no-attribution verdict skips lead attribution and the
-        // funnel entirely (codex P1, PR #3303) — the google call itself
-        // still bridges, so the ads-side record stays accurate.
-        const { match: attributed } = match.callLog?.noAttribution
-          ? { match: null }
-          : await attributeResolvedLead(match.callLog, bridgeSource, now, trx);
-        if (attributed) {
-          bridgePayload.leadMatch = redactedLeadMatch(attributed);
-          bridgePayload.leadAttributedAt = now.toISOString();
-        }
-        await trx('call_log')
-          .where({ id: match.callLog.id })
-          .update({
-            source: 'google_ads',
-            google_ads_call_resource_name: match.googleCall.resourceName,
-            google_ads_call_started_at: match.googleCall.startAt,
-            google_ads_call_duration_seconds: match.googleCall.durationSeconds,
-            google_ads_call_status: match.googleCall.callStatus,
-            google_ads_bridge_confidence: match.confidence,
-            google_ads_bridged_at: now,
-            metadata: bridgeMetadataPatch(bridgePayload),
-            updated_at: now,
-          });
-        // Surface this confirmed Google Ads call in the PPC funnel
-        // (ad_service_attribution), tagged with the campaign Google
-        // reported, so phone leads stop being invisible to PPC ROI.
-        // Idempotent; best-effort (the wrapper swallows its own errors).
-        // Only an ATTRIBUTED lead reaches the funnel row (pre-push P1 r1):
-        // the snapshot leadId could belong to a lead whose update just
-        // wrote zero rows — a permanent funnel row for a deleted lead that
-        // later double-counts when retry finds the live replacement. The
-        // call's own customer link stands on its own either way. Written
-        // while the lead lock is still held, on the SAME connection
-        // (pre-push P1 r3/r4): the verified linkage cannot be cleared
-        // before the row lands, and the FK check's FOR KEY SHARE on the
-        // locked lead must not come from a second connection. A funnel
-        // SQL failure rolls this bridge write back to write_failed and
-        // the next run re-applies it.
-        // The customer is the match's own resolved owner — never the
-        // call's customer link (codex P1, PR #3303 r2): an UNCLAIMED
-        // joined lead stays customer-less and the write declines; the
-        // unclaimed sweep / claim-time backfill attribute it once the
-        // lead is actually claimed.
-        await writeCallPpcAttribution(
-          match,
-          attributed?.customerId || null,
-          attributed?.leadId || null,
-          trx,
-        );
-      });
-
-      applied.push(match);
+      const claimResult = await applyReadyBridgeTransaction(match, bridgeSource, now, bridgePayload, writeCallPpcAttribution);
+      recordReadyClaimResult(claimResult, match, applied, skipped);
     } catch (err) {
       logger.error(`[google-call-bridge] Failed to bridge ${match.googleCall.resourceName}: ${err.message}`);
       skipped.push({ ...match, skipReason: 'write_failed', error: err.message });
@@ -1530,7 +1727,7 @@ async function applyBridge(options = {}) {
     .flatMap((m) => ((m.ambiguousCandidates || []).length
       ? m.ambiguousCandidates
       : [m.callLog, ...(m.alternatives || []).map((a) => a?.callLog)]))
-    .filter(Boolean);
+    .filter(isSharedBridgeCandidate);
   await recordAmbiguousBridgeCalls(ambiguousCandidates);
   const ambiguousCandidateCallIds = [...new Set(ambiguousCandidates.map((c) => c.id).filter(Boolean).map(String))];
 
@@ -1630,6 +1827,8 @@ async function recordAmbiguousBridgeCalls(candidates = []) {
   const byId = new Map();
   for (const c of candidates) {
     if (!c?.id) continue;
+    // Dedicated paid-line calls already carry authoritative paid attribution; never hold or retire them as shared-line organic ambiguity.
+    if (c.toPhone && !isBridgeTargetNumber(c.toPhone)) continue;
     if (!byId.has(String(c.id))) {
       byId.set(String(c.id), {
         call_log_id: c.id,
@@ -1930,17 +2129,98 @@ async function openAmbiguousCallExclusions() {
   };
 }
 
+async function fetchUnbridgedDedicatedCallIds(conn, sinceAt) {
+  if (!PAID_GOOGLE_PEST_VARIANTS) return [];
+  const rows = await conn('call_log as cl')
+    .modify((qb) => require('../voice-agent/relay-protocol').whereNotSandboxCall(qb))
+    .join('leads as l', function joinDedicatedCallLead() {
+      this.on('cl.twilio_call_sid', 'l.twilio_call_sid')
+        .orOn(db.raw("cl.metadata->>'lead_id' = l.id::text"));
+    })
+    .whereNull('l.deleted_at')
+    .where('cl.direction', 'inbound')
+    .whereIn('cl.to_phone', [...PAID_GOOGLE_PEST_VARIANTS])
+    .whereNull('cl.google_ads_bridged_at')
+    .whereNull('cl.processing_token')
+    .whereRaw("LOWER(COALESCE(cl.processing_status, '')) IN ('processed', '')")
+    .whereRaw("COALESCE(cl.metadata->>'no_attribution', 'false') <> 'true'")
+    .whereNotExists(function hasResolvedAttribution() {
+      this.select(1)
+        .from('ad_service_attribution as asa_linked')
+        .whereRaw('asa_linked.source_call_id = cl.id')
+        .andWhere(function resolvedArm() {
+          this.whereNotNull('asa_linked.campaign_id')
+            .orWhereRaw("COALESCE(asa_linked.lead_source, 'google_ads') <> 'google_ads'");
+        });
+    })
+    .where('cl.created_at', '>=', sinceAt)
+    .select('cl.id');
+  return (rows || []).map((r) => String(r.id)).filter(Boolean);
+}
+
+async function alertUnlinkedPaidCalls({ days = 7, now = new Date(), conn = db, alertFn = null, scanFailed = false } = {}) {
+  if (scanFailed) return { unlinkedCount: 0, alerted: false, skipped: 'scan_failed' };
+  const safeDays = Math.min(Math.max(parseInt(days, 10) || 7, 1), 90);
+  const sinceDay = etDateString(addETDays(now, -(safeDays - 1)));
+  const sinceAt = parseETDateTime(`${sinceDay}T00:00:00`);
+  const todayEt = etDateString(now);
+  try {
+    const [attrRows, dedicatedCallIds] = await Promise.all([
+      conn('ad_service_attribution as asa')
+        .join('leads as l', 'asa.lead_id', 'l.id')
+        .whereNull('l.deleted_at')
+        .where('asa.lead_source', 'google_ads')
+        .whereNull('asa.campaign_id')
+        .whereNotNull('asa.source_call_id')
+        .where('asa.lead_date', '>=', sinceDay)
+        .select('asa.id', 'asa.source_call_id'),
+      fetchUnbridgedDedicatedCallIds(conn, sinceAt),
+    ]);
+    const unlinkedCallIds = new Set([
+      ...(attrRows || []).map((r) => String(r.source_call_id || r.id)).filter(Boolean),
+      ...dedicatedCallIds,
+    ]);
+    const unlinkedCount = unlinkedCallIds.size;
+    if (!unlinkedCount) return { unlinkedCount: 0, alerted: false };
+    const raise = alertFn || require('../admin-alert-compose').raiseAdminAlert;
+    const res = await raise('Leads', {
+      area: 'Leads',
+      severity: 'fyi',
+      action: 'Check unlinked Google Ads calls',
+      why: `${unlinkedCount} paid Google Ads call(s) in the last ${safeDays} days have no campaign link yet.`,
+      subject: { type: 'check', id: 'google-call-bridge-unlinked-paid' },
+      doneWhen: 'review_ads_calls',
+      who: 'person',
+      link: '/admin/ads',
+    }, { dedupeKey: `google-call-bridge:unlinked-paid:${todayEt}`, fyiRow: true });
+    const alerted = Boolean(res && !res.suppressed && !res.deduped);
+    return { unlinkedCount, alerted };
+  } catch (err) {
+    logger.warn(`[google-call-bridge] unlinked paid-call alert failed: ${err.message}`);
+    return { unlinkedCount: 0, alerted: false, error: err.message };
+  }
+}
+
+async function runApplyBridge(options = {}) {
+  const result = await applyBridge(options);
+  await alertUnlinkedPaidCalls({ scanFailed: result.scanFailed });
+  return result;
+}
+
 module.exports = {
   previewBridge,
-  applyBridge,
+  applyBridge: runApplyBridge,
+  alertUnlinkedPaidCalls,
   isBridgeTargetNumber,
   recordAmbiguousBridgeCalls,
   resolveAmbiguousBridgeCalls,
   openAmbiguousCallExclusions,
   _private: {
     areaCode,
+    allBridgeTargetVariants,
     attributeResolvedLead,
     whereCallStillLinked,
+    bridgeTargetsForDate,
     buildMatches,
     callStillAttributable,
     dedupeCrmCallRows,

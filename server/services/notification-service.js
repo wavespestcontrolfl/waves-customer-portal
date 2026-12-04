@@ -12,7 +12,7 @@ function safeErrorSummary(err) {
 }
 const { qualifyNotificationLink } = require('./notification-links');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
+const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
 
 const CUSTOMER_PREFERENCE_KEYS = new Set([
   'appointment_confirmation',
@@ -458,11 +458,14 @@ function mergeRefreshMetadata(existingMeta, metadata, shouldRing) {
       ...('feed' in metadata && metadata.feed != null ? { feed: metadata.feed } : {}),
     };
   }
-  // A row routed to Claude's queue (admin-alert-routing.js) is Activity-only whether or not this refresh
-  // rings: never let a stale quiet flag or the owner-bell correction above put it back in the bell, and
-  // move a row first written into the bell off it. Moving off the bell is not a ring.
-  const { quiet: _routedQuiet, ...rest } = merged;
-  return { ...rest, feed: 'activity' };
+  // A row routed to Claude's queue (admin-alert-routing.js) keeps Activity-only when its class/kind stays
+  // off the bell (never let a stale quiet flag or the owner-bell correction put it back in the bell). A
+  // bell-visible ops-job ask (owner 2026-12-04 "main bell") drops stale feed:'activity' (e.g. fyi -> ask)
+  // and stale quiet so it surfaces in the main bell.
+  const { quiet: _routedQuiet, feed: _routedFeed, ...rest } = merged;
+  return isActivityOnlyClaudeQueue({ className: metadata.claudeQueue, severity: metadata.severity, feed: metadata.feed })
+    ? { ...rest, feed: 'activity' }
+    : rest;
 }
 
 function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing) {
@@ -548,6 +551,11 @@ async function lockOpenStandingRow(trx, existing, emissionMeta) {
   return { existing: current, existingMeta, useMeta: keepSentToClaude(current, existingMeta, emissionMeta) };
 }
 
+// An ops-job row moving from Activity-only (fyi or explicit feed:'activity') into the main bell is news to the owner.
+const entersBellFromActivity = (existingMeta, useMeta) => Boolean(useMeta.claudeQueue)
+  && existingMeta.feed === 'activity'
+  && !isActivityOnlyClaudeQueue({ className: useMeta.claudeQueue, severity: useMeta.severity, feed: useMeta.feed });
+
 // notifyAdmin's refresh of a standing keyed row (the refreshOnDedupe branch): decides the ring, merges the
 // metadata and rewrites the row, returning the write's result. refreshOnlyOpen (opt-in, with dedupeOpenOnly): the
 // rewrite lands only while the row is still open (done_at IS NULL). A person's Done between the probe and this
@@ -566,7 +574,7 @@ async function refreshStandingRow(trx, ctx) {
   // Likewise a row that leaves Claude's queue for the bell is news to the owner: it rings back in,
   // unless the emission itself asked for a quiet refresh.
   const leftClaudeQueue = Boolean(existingMeta.claudeQueue) && !useMeta.claudeQueue;
-  const shouldRing = adjusted?.quiet ? false : (enteredOwner || leftClaudeQueue || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
+  const shouldRing = adjusted?.quiet ? false : (enteredOwner || leftClaudeQueue || entersBellFromActivity(existingMeta, useMeta) || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
   const mergedMetadata = mergeRefreshMetadata(existingMeta, useMeta, shouldRing);
   const bump = shouldRing && bumpOnRefresh;
   const refreshed = { title: nextTitle, body: nextBody, ...(detailChanged || sameText ? { detail: nextDetail } : {}), link: nextLink,
@@ -833,9 +841,10 @@ const NotificationService = {
           // by an emission that no longer routes (a Claude-to-person transition) is a change, never an identical repeat.
           const routingChanged = ROUTING_METADATA_KEYS.some((k) => Object.prototype.hasOwnProperty.call(useMeta, k)
             && (existingMeta[k] ?? null) !== (useMeta[k] ?? null))
-            // A routed emission also changes the row when the assignment or its severity moves under the same class
-            // (an opsKind fyi -> ask reminder with identical text): who and severity are compared, only when routed.
-            || (Boolean(useMeta.claudeQueue) && ['claudeQueue', 'who', 'severity'].some((k) => (existingMeta[k] ?? null) !== (useMeta[k] ?? null)))
+            // A routed emission also changes the row when the assignment, severity or bell visibility moves under
+            // the same class (an opsKind fyi <-> ask reminder, or a quieted ops-job ask returning to the bell):
+            // who, severity and feed are compared, only when routed.
+            || (Boolean(useMeta.claudeQueue) && ['claudeQueue', 'who', 'severity', 'feed'].some((k) => (existingMeta[k] ?? null) !== (useMeta[k] ?? null)))
             || (existingMeta.claudeQueue ?? null) !== (useMeta.claudeQueue ?? null);
           // Ring-only-on-change stamps are content too (admin-alerts-ring-v2
           // follow-up): count/newCount growing, or itemKeys naming a
@@ -1162,6 +1171,7 @@ const NotificationService = {
       const restore = {
         ...(typeof was.who === 'string' ? { who: was.who } : {}),
         ...(typeof was.severity === 'string' ? { severity: was.severity } : {}),
+        ...(was.claudeQueue === 'ops-job' ? { claudeQueue: 'ops-job' } : {}),
         unsentFromClaude: { at: new Date().toISOString(), by },
       };
       return fenced().update({

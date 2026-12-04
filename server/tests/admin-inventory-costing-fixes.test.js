@@ -424,7 +424,7 @@ describe('recalcBestPrice', () => {
     expect(catalogUpdates[0].cost_unit).toBe('each');
   });
 
-  test('COUNT-BASED product: rows rank by LANDED per-unit — a $10/10 pack with $20 shipping does not beat a delivered $20/10 pack; the sticker per-unit is what persists', async () => {
+  test('COUNT-BASED product: rows rank by LANDED per-unit — a $10/10 pack with $20 shipping does not beat a delivered $20/10 pack', async () => {
     const { catalogUpdates } = wireBestPrice({
       rows: [
         // landed is REBUILT from shipping/tax on the current price (r2 P1): a stale stored landed_cost must not decide
@@ -436,6 +436,143 @@ describe('recalcBestPrice', () => {
     await recalcBestPrice('prod-1');
     expect(catalogUpdates[0].best_vendor).toBe('Delivered');
     expect(catalogUpdates[0].best_price).toBe(2);
+  });
+
+  test('DELIVERED persistence (measured): a winning row with stated shipping_cost persists delivered best_price while keeping raw sticker cached', async () => {
+    // Solutions: $196 for 2.5 gal (320 oz) + $15 shipping = $211 delivered -> scaled to 1 gal (128 oz) = $84.40.
+    // Even if landed_unit_price is null/stale, shipping_cost is rebuilt from the current price.
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-sol', vendor_id: 'v-sol', price: 196, quantity: '2.5 gal', shipping_cost: 15, landed_unit_price: null, normalized_unit_price: null, price_per_oz: null, vendor_name: 'Solutions Pest & Lawn' },
+        { id: 'vp-s1', vendor_id: 'v-s1', price: 240, quantity: '2.5 gal', shipping_cost: 0, landed_unit_price: null, normalized_unit_price: null, price_per_oz: null, vendor_name: 'SiteOne' },
+      ],
+      product: { unit_size_oz: 128 },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_vendor).toBe('Solutions Pest & Lawn');
+    expect(catalogUpdates[0].best_price).toBe(84.4);
+    expect(catalogUpdates[0].best_price_amount_cached).toBe(196);
+  });
+
+  test('DELIVERED persistence (count): a winning row with stated shipping_cost persists delivered best_price and cost_per_unit while keeping raw sticker cached', async () => {
+    // Gemplers: $13.39 / 25 each + $10.99 shipping = $24.38 delivered ($0.9752/each).
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-gem', vendor_id: 'v-gem', price: 13.39, quantity: '25 each', shipping_cost: 10.99, landed_cost: 24.38, normalized_unit_price: null, price_per_oz: null, vendor_name: 'Gemplers' },
+      ],
+      product: { unit_size_oz: null, best_price: null, container_size: '25 each', cost_unit: null },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_vendor).toBe('Gemplers');
+    expect(catalogUpdates[0].best_price).toBe(24.38);
+    expect(catalogUpdates[0].cost_per_unit).toBe(0.9752);
+    expect(catalogUpdates[0].cost_unit).toBe('each');
+    expect(catalogUpdates[0].best_price_amount_cached).toBe(13.39);
+  });
+
+  test('DELIVERED persistence (stale landed_unit_price guard): measured row with explicit shipping_cost rebuilds landed per-oz instead of trusting a stale stored landed_unit_price', async () => {
+    // Vendor A sticker $50/64 oz + $30 shipping -> true landed $1.25/oz; stale landed_unit_price says $0.80/oz.
+    // Vendor B $60/64 oz free shipping -> $0.9375/oz. Rebuilt landed makes B win.
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-a', vendor_id: 'v-a', price: 50, quantity: '64 oz', shipping_cost: 30, landed_unit_price: 0.8, unit_normalized: 'oz', vendor_name: 'Vendor A' },
+        { id: 'vp-b', vendor_id: 'v-b', price: 60, quantity: '64 oz', shipping_cost: 0, landed_unit_price: 0.9375, unit_normalized: 'oz', vendor_name: 'Vendor B' },
+      ],
+      product: { unit_size_oz: 64 },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_vendor).toBe('Vendor B');
+    expect(catalogUpdates[0].best_price).toBe(60);
+  });
+
+  test('DELIVERED persistence (silent estimate guard): a silent vendor winning despite heuristic shipping does NOT write guessed freight into best_price', async () => {
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-sol', vendor_id: 'v-sol', price: 50, quantity: '1 gal', vendor_name: 'Solutions Pest & Lawn', vendor_product_url: 'https://www.solutionsstores.com/x' },
+        { id: 'vp-s1', vendor_id: 'v-s1', price: 120, quantity: '1 gal', vendor_name: 'SiteOne', vendor_product_url: 'https://www.siteone.com/en/x/p/1' },
+      ],
+      product: { unit_size_oz: 128 },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_vendor).toBe('Solutions Pest & Lawn');
+    expect(catalogUpdates[0].best_price).toBe(50);
+  });
+
+  test('DELIVERED persistence (measured existing cost_per_unit): preserves admin-owned compatible cost_per_unit while updating best_price with shipping', async () => {
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-sol', vendor_id: 'v-sol', price: 196, quantity: '2.5 gal', shipping_cost: 15, vendor_name: 'Solutions Pest & Lawn' },
+      ],
+      product: { unit_size_oz: 128, cost_per_unit: 0.6125, cost_unit: 'oz' },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_price).toBe(84.4);
+    expect(catalogUpdates[0]).not.toHaveProperty('cost_per_unit');
+    expect(catalogUpdates[0]).not.toHaveProperty('cost_unit');
+  });
+
+  test('DELIVERED persistence (stale landed_unit_price when landed_cost is current): uses current landed_cost instead of stale landed_unit_price', async () => {
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-s1', vendor_id: 'v-s1', price: 30.9, landed_cost: 30.9, quantity: '1 gal', normalized_unit_price: 0.2414, landed_unit_price: 0.4564, unit_normalized: 'oz', vendor_name: 'SiteOne' },
+      ],
+      product: { unit_size_oz: 128 },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_price).toBe(30.9);
+  });
+
+  test('DELIVERED persistence (normalized-only freight): unparseable quantity scales normalized sticker price by landed/sticker ratio for both ranking and persistence', async () => {
+    // Vendor A: $100 sticker, unparseable qty, normalized $1/oz, $20 shipping -> $1.20/oz delivered.
+    // Vendor B: $110 sticker, unparseable qty, normalized $1.10/oz, $0 shipping -> $1.10/oz delivered. B wins.
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-a', vendor_id: 'v-a', price: 100, quantity: null, normalized_unit_price: 1, unit_normalized: 'oz', shipping_cost: 20, landed_unit_price: null, vendor_name: 'Vendor A' },
+        { id: 'vp-b', vendor_id: 'v-b', price: 110, quantity: null, normalized_unit_price: 1.1, unit_normalized: 'oz', shipping_cost: 0, landed_unit_price: null, vendor_name: 'Vendor B' },
+      ],
+      product: { unit_size_oz: 100 },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_vendor).toBe('Vendor B');
+    expect(catalogUpdates[0].best_price).toBe(110);
+
+    // When the normalized-only row with shipping IS the sole winner, it persists $120 (not $100).
+    const sole = wireBestPrice({
+      rows: [
+        { id: 'vp-a', vendor_id: 'v-a', price: 100, quantity: null, normalized_unit_price: 1, unit_normalized: 'oz', shipping_cost: 20, landed_unit_price: null, vendor_name: 'Vendor A' },
+      ],
+      product: { unit_size_oz: 100 },
+    });
+    await recalcBestPrice('prod-1');
+    expect(sole.catalogUpdates[0].best_price).toBe(120);
+    expect(sole.catalogUpdates[0].best_price_amount_cached).toBe(100);
+  });
+
+  test('DELIVERED persistence (raw mode): unscalable rows rank by statedPackTotal so $10+$30 shipping loses to $20 delivered', async () => {
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-ship', vendor_id: 'v-ship', price: 10, quantity: 'mystery kit', shipping_cost: 30, vendor_name: 'Heavy Freight' },
+        { id: 'vp-free', vendor_id: 'v-free', price: 20, quantity: 'mystery kit', shipping_cost: 0, vendor_name: 'Delivered' },
+      ],
+      product: { unit_size_oz: null, best_price: null, container_size: 'mystery kit', cost_unit: null },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_vendor).toBe('Delivered');
+    expect(catalogUpdates[0].best_price).toBe(20);
+    expect(catalogUpdates[0].best_price_amount_cached).toBe(20);
+  });
+
+  test('COUNT-BASED supply units (pair, suit, plugs, head) scale cleanly instead of falling back to raw mode', async () => {
+    const { catalogUpdates } = wireBestPrice({
+      rows: [
+        { id: 'vp-amz', vendor_id: 'v-amz', price: 14.99, quantity: '2 pair', shipping_cost: 0, vendor_name: 'Amazon' },
+      ],
+      product: { unit_size_oz: null, best_price: 14.99, container_size: '1 pair', cost_unit: null },
+    });
+    await recalcBestPrice('prod-1');
+    expect(catalogUpdates[0].best_price).toBe(7.5);
+    expect(catalogUpdates[0].cost_per_unit).toBe(7.495);
+    expect(catalogUpdates[0].cost_unit).toBe('each');
   });
 
   test('COUNT-BASED product whose catalog noun is a container ("1 case") never scales against a generic count ("12 count") — the r19 stale guard stays', async () => {
@@ -746,6 +883,10 @@ describe('recalcBestPrice', () => {
     expect(parsePackCount('20 count')).toEqual({ count: 20, unit: 'each' });
     expect(parsePackCount('10 stations')).toEqual({ count: 10, unit: 'station' });
     expect(parsePackCount('1 trap')).toEqual({ count: 1, unit: 'trap' });
+    expect(parsePackCount('2 pair')).toEqual({ count: 2, unit: 'pair' });
+    expect(parsePackCount('1 suit')).toEqual({ count: 1, unit: 'suit' });
+    expect(parsePackCount('64 plugs')).toEqual({ count: 64, unit: 'plug' });
+    expect(parsePackCount('1 head')).toEqual({ count: 1, unit: 'head' });
     expect(parsePackCount('12 ct')).toEqual({ count: 12, unit: 'each' });
     expect(parsePackCount('25')).toEqual({ count: 25, unit: 'each' });
     expect(parsePackCount('100 case')).toEqual({ count: 100, unit: 'case' });

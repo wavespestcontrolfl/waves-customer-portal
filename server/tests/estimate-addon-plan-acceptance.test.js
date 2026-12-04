@@ -470,43 +470,56 @@ describe('family-scoped existing-appointment adoption', () => {
         },
       },
     };
-    const keys = estimateFamilyKeysForAdoption({}, pestPlusTree, { serviceMode: 'recurring' });
-    expect([...keys]).toEqual(['pest_control']);
-    // The add-on family's visit must not be restamped — the reserved-row
-    // path never schedules the remaining services, so the primary pest work
-    // would be lost.
-    expect(appointmentMatchesEstimateFamily(
-      { service_type: 'Bi-Monthly Tree & Shrub Care Service' },
-      keys,
-    )).toBe(false);
-    expect(appointmentMatchesEstimateFamily(
-      { service_type: 'Quarterly Pest Control Service' },
-      keys,
-    )).toBe(true);
-    // Pest is primary regardless of list order — the reservation writer
-    // prefers pest_control anywhere in the profile (codex r15).
-    const treeFirst = {
-      result: {
-        recurring: {
-          services: [
-            {
-              name: 'Bi-Monthly Tree & Shrub Care Service',
-              service: 'tree_shrub',
-              selected: true,
-              isSelected: true,
-            },
-            {
-              name: 'Quarterly Pest Control Service',
-              service: 'pest_control',
-              selected: true,
-              isSelected: true,
-            },
-          ],
+    const prevCombined = process.env.GATE_VISIT_COMBINED_CAPACITY;
+    try {
+      process.env.GATE_VISIT_COMBINED_CAPACITY = 'true';
+      const keys = estimateFamilyKeysForAdoption({}, pestPlusTree, { serviceMode: 'recurring' });
+      expect([...keys]).toEqual(['pest_control']);
+      // The add-on family's visit must not be restamped — the reserved-row
+      // path never schedules the remaining services, so the primary pest work
+      // would be lost.
+      expect(appointmentMatchesEstimateFamily(
+        { service_type: 'Bi-Monthly Tree & Shrub Care Service' },
+        keys,
+      )).toBe(false);
+      expect(appointmentMatchesEstimateFamily(
+        { service_type: 'Quarterly Pest Control Service' },
+        keys,
+      )).toBe(true);
+      // Pest is primary regardless of list order — the reservation writer
+      // prefers pest_control anywhere in the profile (codex r15).
+      const treeFirst = {
+        result: {
+          recurring: {
+            services: [
+              {
+                name: 'Bi-Monthly Tree & Shrub Care Service',
+                service: 'tree_shrub',
+                selected: true,
+                isSelected: true,
+              },
+              {
+                name: 'Quarterly Pest Control Service',
+                service: 'pest_control',
+                selected: true,
+                isSelected: true,
+              },
+            ],
+          },
         },
-      },
-    };
-    expect([...estimateFamilyKeysForAdoption({}, treeFirst, { serviceMode: 'recurring' })])
-      .toEqual(['pest_control']);
+      };
+      expect([...estimateFamilyKeysForAdoption({}, treeFirst, { serviceMode: 'recurring' })])
+        .toEqual(['pest_control']);
+
+      // When single-service first-visit chooser is active (no combined double visit),
+      // any recurring service family on the bundle can be the held first visit.
+      process.env.GATE_VISIT_COMBINED_CAPACITY = 'false';
+      expect([...estimateFamilyKeysForAdoption({}, pestPlusTree, { serviceMode: 'recurring' })])
+        .toEqual(['pest_control', 'tree_shrub']);
+    } finally {
+      if (prevCombined === undefined) delete process.env.GATE_VISIT_COMBINED_CAPACITY;
+      else process.env.GATE_VISIT_COMBINED_CAPACITY = prevCombined;
+    }
   });
 
   test('Bora-Care never adopts a trenching visit (codex r13)', () => {

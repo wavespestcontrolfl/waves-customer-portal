@@ -126,6 +126,11 @@ const PEST = {
   aboveTablePer1000: 8,
   // Where that premium starts: a code constant too, never read from the table, so a Settings edit of the last bracket cannot move it.
   aboveTableStartSqFt: 5500,
+  // Gated large-home bracket raise (GATE_PEST_LARGE_HOME_BRACKETS, owner 2026-12-02 "all rec"):
+  // raises 3,000 / 4,000 / 5,500 sq ft brackets from +6/+10/+16 to +12/+20/+32 ($124/$132/$144 quarterly at $112 base).
+  largeHomeFootprintOverrides: Object.freeze({ 3000: r(12), 4000: r(20), 5500: r(32) }),
+  // Residential building footprints above this threshold require manual review / low confidence (caught 58k HOA leak).
+  maxResidentialFootprintSqFt: 20000,
   additionalAdjustments: {
     indoor: r(15),              // NEW. Interior treatment adds 10-15 min + $3-5 in product.
     shrubs_light: -r(5),        // Light shrubs = sparser perimeter, less spray time. Already on the admin Pricing Logic panel; pricer was missing the branch (drift bug).
@@ -1016,6 +1021,10 @@ const PALM = {
   treatments: PALM_TREATMENTS,
   treatmentTypes: PALM_TREATMENTS,
   minPerVisit: r(75),
+  v2MinPerVisitStandalone: r(150),
+  v2MinPerVisitStacked: r(95),
+  labTestPoolFee: r(100),
+  labTestPerPalmFee: r(60),
   // WaveGuard rules: NOT a tier qualifier, flat credit only
   tierQualifier: false,
   excludeFromPctDiscount: true,
@@ -1888,6 +1897,17 @@ const SPECIALTY = {
     laborPerPlugs: 150, // plugs per labor unit
     marginDivisor: 0.55,  // 45% target margin
     floor: 250,
+    // Turf Pricing V2 (GATE_TURF_PRICING_V2, owner 2026-12-02): 12"-only spacing, whole 64-plug trays
+    // ($109.76/tray) + drive/setup + 80 plugs/hr, auto-quote up to 4 trays (256 sq ft).
+    v2: {
+      spacing: 12,
+      plugsPerTray: 64,
+      trayCost: 109.76,
+      laborPerPlugs: 80,
+      setupMin: 15,
+      maxAutoQuoteTrays: 4,
+      maxAutoQuoteSqFt: 256,
+    },
   },
   topDressing: {
     eighth: { formula: 'standard', floor: r(250), marginDivisor: 0.40, sandRate: 4.09, deliveryRate: 2.62 },  // 60% target margin
@@ -1935,6 +1955,7 @@ const SPECIALTY = {
     concretePerLF: r(14),
     floor: r(600),
     renewal: r(325),
+    optInRenewalGated: 249,
     concretePctBase: 0.25,
     concretePctCage: 0.35,
     concretePctPool: 0.30,
@@ -2117,6 +2138,7 @@ const SPECIALTY = {
     coverage: 275,  // sqft/gal
     equipCost: 17.50,
     marginDivisor: 0.45,  // 55% target margin
+    optInRenewalGated: 249,
     defaultSurfaceHeightFt: 8,  // measurement default for surface treatment (linear ft × height → sqft)
     // Surface-treatment (linear-ft) jobs — walls, foundation, framing, block —
     // have no attic-access overhead, so they skip the 3-gallon / 2-hour attic
@@ -2315,6 +2337,7 @@ const SPECIALTY = {
       { maxPoints: 20, cans: 4, laborHrs: 3.0, label: 'Full Perimeter' },
     ],
     floor: 0,             // Owner directive 2026-06-25: $250 minimum removed for foam (one-time + recurring); true tiered cost flows through
+    spotFloorGated: 225,  // DARK behind GATE_FOAM_SPOT_FLOOR_225 (one-time Spot Termite Foam floor only)
     marginDivisor: 0.45,  // 55% target margin
   },
   // Recurring spot-foam termite program (owner directive 2026-06-25). Per-visit
@@ -2597,7 +2620,7 @@ const BED_BUG = {
         product: 'TBD',
         disabledUntilLabelVerified: true,
         notes: [
-          'Do not assume Distance IGR is valid for indoor bed bug use unless internal label verification confirms it.',
+          'Use only an EPA-labeled indoor bed bug IGR (e.g., Gentrol/NyGuard); verify label before application.',
         ],
       },
       roomMaterialAllowance: 50.42,

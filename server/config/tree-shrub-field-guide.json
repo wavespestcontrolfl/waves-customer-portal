@@ -4,7 +4,7 @@
       "kind": "Weed prevention · granules",
       "targetTitle": "Weed targets",
       "targets": "Annual grasses and broadleaf weeds, before germination. Full species list on the label.",
-      "apply": "Remove existing weeds. Spread evenly with a calibrated drop or rotary spreader around established, listed ornamentals. Water in at least ½ inch within 24 hours.",
+      "apply": "Remove existing weeds. Spread evenly with a calibrated drop or rotary spreader around established, listed ornamentals, or measure bed area and weigh the dose (1 lb = 0.75 qt = 3 cups) for two crossing passes with the LESCO 5 lb handheld. Water in at least ½ inch within 24 hours.",
       "rates": [
         [
           "2.3 lb / 1,000 sq ft",
@@ -37,7 +37,7 @@
           "product": "Snapshot 2.5TG",
           "where": "Planting beds, before weeds germinate",
           "dose": "2.3, 3.45 or 4.6 lb per 1,000 sq ft, by weed (see Label rates)",
-          "note": "Granular: spread by hand (LESCO handheld) or with the LESCO push spreader. No tank.",
+          "note": "Granular: spread by hand (LESCO 5 lb handheld 1235445) or with the LESCO push spreader. No LESCO rotary dial number on label; 1 lb = 3 cups — weigh bed dose and apply in two crossing passes. No tank.",
           "epa": "62719-175",
           "limit": "No more than 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months. At 150 lb per acre (3.45 lb per 1,000) or more, repeat no sooner than 60 days. Water in."
         }
@@ -545,26 +545,32 @@
       "equipment": [
         "soil"
       ],
-      "equipmentNote": "Measure finished solution in quarts or gallons. Calculate product dose from trunk diameter or shrub height.",
+      "equipmentNote": "Calibrated bucket drench or FlowZone soil injector kit only — never the 110-gal tank. Measure finished solution in quarts or gallons and calculate product dose from trunk diameter or shrub height.",
       "targets": "Listed soft and armored scales, whiteflies, royal palm bug, and specified borers. Match the species to the label table.",
-      "apply": "Dose by trunk diameter at 4½ ft above ground, or by shrub height. Soil injection: low pressure, at least four holes per plant; keep moist 7–10 days.",
+      "apply": "Dose by trunk diameter at 4½ ft above ground (DBH), or by shrub height. Soil drench: pull back plastic barriers and mulch; mix in at least 10 gal of water per 1,000 sq ft around the trunk base and root zone. Soil injection: low pressure, at least 4 holes per plant on a 2.5 ft grid, circle, or basal pattern; keep soil moist 7–10 days.",
       "rates": [
         [
           "0.1–0.2 fl oz / inch of trunk diameter or foot of shrub height",
-          "Soft scales, whiteflies, royal palm bug, and other pests in the first group."
+          "Trees under 15 in DBH and shrubs: soft scales, whiteflies, royal palm bug, and other pests in the first group."
         ],
         [
           "0.2 fl oz / inch or foot",
-          "Armored scales and specified borers. Trees ≥15 inches DBH have separate borer directions."
+          "Trees under 15 in DBH and shrubs: armored scales and specified borers."
+        ],
+        [
+          "0.1–0.4 fl oz / inch of trunk diameter (trees ≥15 in DBH)",
+          "Large trees 15 in DBH or larger (0.3–0.4 fl oz/in for severe borers, per EPA 101563-60 / 432-1312 label)."
         ]
       ],
       "limits": [
-        "Maximum 1.6 pt/acre/year.",
-        "Do not treat saturated soil or any Tilia species.",
-        "Follow the flowering and pollinator restrictions."
+        "Maximum 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft across the whole property, counting lawn imidacloprid).",
+        "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed systemic insecticides from the 110-gal tank.",
+        "Do not treat blooming plants or before petal fall (palms, bottlebrush), edible fruit trees, coconut palms, saturated soil, or any Tilia/linden/basswood species.",
+        "Florida sandy-soil groundwater advisory: do not apply to saturated soil or ahead of heavy rain.",
+        "Follow all flowering and pollinator restrictions."
       ],
-      "program": "Use the owned FlowZone soil injector kit with the 4-gal backpack. Tank capacity alone cannot determine the dose; plant measurements are required.",
-      "source": "Envu · Merit 2F · 2025 specimen · pp. 12–13",
+      "program": "Use a calibrated bucket drench or the owned FlowZone soil injector kit with the 4-gal backpack (never the 110-gal rig). Tank capacity alone cannot determine the dose; plant measurements are required.",
+      "source": "Envu · Merit 2F · EPA 101563-60 / 432-1312 · 2025 specimen · pp. 12–13",
       "url": "https://www.domyown.com/msds/Envu_Merit_2F_Insecticide_Label_2025.pdf",
       "name": "Merit 2F",
       "generic": "LESCO Bandit 2F",
@@ -574,10 +580,10 @@
           "product": "Merit 2F",
           "generic": "LESCO Bandit 2F",
           "where": "Soil drench, FlowZone soil injector",
-          "dose": "0.1 to 0.2 fl oz per inch of trunk diameter, or per foot of shrub height. Armored scales and listed borers: 0.2 fl oz per inch or foot.",
-          "note": "Measure the finished solution in qt or gal. Trees 15 inches across or more have separate borer directions on the label.",
+          "dose": "0.1 to 0.2 fl oz per inch of trunk diameter, or per foot of shrub height (under 15 in DBH; armored scales and borers: 0.2 fl oz). Trees 15 in DBH or larger: 0.1 to 0.4 fl oz per inch DBH (0.3 to 0.4 fl oz for severe borers).",
+          "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). Soil drench: at least 10 gal water per 1,000 sq ft around trunk base. Soil injection: at least 4 holes on a 2.5 ft grid/circle/basal pattern, low pressure; keep moist 7 to 10 days. Trees 15 inches across or more have separate borer directions on the label.",
           "epa": "432-1312",
-          "limit": "No more than 1.6 pints per acre per year."
+          "limit": "Max 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft property-wide, counting lawn imidacloprid). No blooming plants, edible fruit/coconut palms, or Tilia; FL sandy-soil groundwater advisory."
         }
       ]
     },
@@ -743,7 +749,7 @@
       "kind": "Insects · foliar spray or soil drench",
       "targetTitle": "Pest targets",
       "targets": "Listed soft and armored scales, whiteflies, mealybugs, lace bugs, and other ornamental insects. Aphids and certain thrips: suppression only.",
-      "apply": "Thorough coverage before populations build. Foliar: 100 gal of mix per 20,000 sq ft. Soil drench: dose by plant height (see Label rates), never by the tank amount. Label: soil applications early in the growing cycle; drench at the spring flush, a later drench is a rescue. Pull back mulch, rock or gravel so the mix pools at the base. Mix the dose in at least 1 quart of water per foot of height; pour evenly around the base, on moist soil. Less water: irrigate 1/2 inch right after. Keep the soil moist 7 days. Bark applications: separate instructions.",
+      "apply": "Thorough coverage before populations build. Foliar: 100 gal of mix per 20,000 sq ft. Soil drench: dose by plant height (shrubs/sagos) or trunk DBH (trees) (see Label rates), never by the tank amount. Label: soil applications early in the growing cycle; drench at the spring flush, a later drench is a rescue. Use a calibrated bucket or FlowZone soil injector kit only — never the 110-gal tank. Pull back mulch, rock or gravel so the mix pools at the base. Mix the dose in at least 1 quart of water per foot of height (or per inch of trunk DBH on trees); pour evenly around the base, on moist soil. Less water: irrigate 1/2 inch right after. Keep the soil moist 7 days. Bark applications: separate instructions.",
       "rates": [
         [
           "7.25–16 fl oz / 100 gal",
@@ -752,6 +758,14 @@
         [
           "0.18–0.4 fl oz per ft of height",
           "Soil drench, shrubs and sagos. Measure a sago from the soil to the frond tip."
+        ],
+        [
+          "0.18–0.8 fl oz per inch DBH (trees <24 in DBH)",
+          "Soil drench, ornamental trees under 24 in trunk diameter at 4½ ft (multi-stem: sum all stems)."
+        ],
+        [
+          "0.4–0.8 fl oz per inch DBH (trees ≥24 in DBH)",
+          "Soil drench, large ornamental trees 24 in DBH or larger (multi-stem: sum all stems)."
         ]
       ],
       "limits": [
@@ -759,7 +773,10 @@
         "No more than three applications per growing season, sprays and drenches together.",
         "Rate a sago as a shrub by height. Never by trunk diameter: that is 3 to 5 times the dose.",
         "Single plants only. Never drench a hedge with Zylam.",
+        "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed soil drenches from the 110-gal tank.",
+        "Do not apply to edible fruit trees or food-bearing/coconut palms.",
         "Drench only on moist soil: not dry, saturated or frozen.",
+        "Florida sandy-soil groundwater advisory: do not apply ahead of heavy rain.",
         "After a soil drench, do not follow with a foliar Zylam spray or another neonicotinoid (label resistance direction).",
         "Yearly limit: 78.9 fl oz per acre, which is 1.81 fl oz per 1,000 sq ft of bed area, sprays and drenches together.",
         "Follow Group 4A rotation restrictions and keep others out until dry."
@@ -770,7 +787,8 @@
       "equipment": [
         "bg",
         "flowzone",
-        "rig"
+        "rig",
+        "soil"
       ],
       "mix": [
         0.0725,
@@ -799,7 +817,16 @@
           "product": "Zylam Liquid",
           "where": "Soil drench, shrubs and sagos",
           "dose": "0.18 to 0.4 fl oz per foot of height (a sago from the soil to the frond tip)",
+          "note": "Single plants only, never hedges. Calibrated bucket or FlowZone soil injector only (never 110-gal tank); at least 1 qt water/ft on moist soil.",
           "epa": "2217-937"
+        },
+        {
+          "product": "Zylam Liquid",
+          "where": "Soil drench, ornamental trees (DBH)",
+          "dose": "Trees under 24 in DBH: 0.18 to 0.8 fl oz per inch DBH. Trees 24 in DBH or larger: 0.4 to 0.8 fl oz per inch DBH (multi-stem: sum all stems).",
+          "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). Pull back mulch, pour on moist soil, keep moist 7 days.",
+          "epa": "2217-937",
+          "limit": "Max 78.9 fl oz/acre/year (about 1.81 fl oz/1,000 sq ft) and max 3 apps total across sprays and drenches. No edible fruit/palms or blooming plants."
         }
       ]
     },
@@ -897,7 +924,7 @@
           "product": "LESCO 13-0-13",
           "where": "Beds, trees and larger shrubs",
           "dose": "Beds: 0.75 lb per 100 sq ft (Waves rate, under the bag's 1 to 1½ lb, for the 1 lb nitrogen limit). Trees and larger shrubs: ½ lb per inch of trunk diameter.",
-          "note": "Granular: spread by hand (LESCO handheld) or with the LESCO push spreader. No tank.",
+          "note": "Granular: spread by hand (LESCO handheld) or with the LESCO push spreader (#16 start number at 0.75 lb/100 sq ft; weigh test at first use). No tank.",
           "limit": "Never more than 0.75 lb per 100 sq ft of the area under a tree or shrub."
         }
       ]
@@ -906,7 +933,7 @@
       "kind": "Plant nutrition · iron",
       "targetTitle": "Symptoms",
       "targets": "Iron chlorosis: yellow new leaves with green veins, as on ixora and gardenia in high-pH soil near slabs and walks. Not a routine feeding.",
-      "apply": "Dissolve in water and pour at the root zone, or broadcast dry on the soil. Irrigate in after.",
+      "apply": "Dissolve in water in a dedicated bucket or watering can and pour at the root zone, or broadcast dry on the soil. Irrigate in the SAME DAY because sunlight breaks down EDDHA iron. Never load in the 110-gal Tank #2 (iron stains concrete, pavers, and stucco red on subsequent stops).",
       "rates": [
         [
           "Small shrubs: 2 oz each",
@@ -914,7 +941,7 @@
         ],
         [
           "Large shrubs and trees: up to 2 oz / inch of trunk diameter",
-          "Per plant."
+          "Per plant (citrus and fruit trees: maximum 1 lb per tree)."
         ],
         [
           "Beds and groundcovers: up to 2 oz / 100 sq ft",
@@ -923,7 +950,10 @@
       ],
       "limits": [
         "Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
-        "Never tank-mix with oil. The label also bars mixing it with miticides in foliar sprays on trees."
+        "Never tank-mix with oil. The label also bars mixing it with miticides in foliar sprays on trees.",
+        "0-0-0 iron chelate (no N or P): allowed during the June 1 to Sept. 30 fertilizer blackout.",
+        "Drench and irrigate in the same day (sunlight degrades EDDHA).",
+        "Stains concrete, pavers, and stucco red: mix in a dedicated bucket or watering can only, never in 110-gal Tank #2, and rinse spills immediately."
       ],
       "program": "Waves uses this only when iron chlorosis shows. It is not a routine line.",
       "source": "BRANDT Sequestar 6% Fe EDDHA · specimen label · F76",
@@ -935,7 +965,8 @@
         {
           "product": "Sequestar 6% Fe EDDHA",
           "where": "Iron chlorosis only: root zone, then irrigate in",
-          "dose": "Small shrubs: 2 oz each. Large shrubs and trees: up to 2 oz per inch of trunk diameter. Beds and groundcovers: up to 2 oz per 100 sq ft.",
+          "dose": "Small shrubs: 2 oz each. Large shrubs and trees: up to 2 oz per inch of trunk diameter (citrus/fruit max 1 lb/tree). Beds and groundcovers: up to 2 oz per 100 sq ft.",
+          "note": "0-0-0 allowed in Jun-Sep blackout. Dedicated bucket or watering can only — stains concrete/pavers/stucco red; never put in 110-gal Tank #2. Irrigate in same day.",
           "limit": "Never tank-mix with oil. No miticides in foliar sprays on trees."
         }
       ]
@@ -966,13 +997,59 @@
           "labelRateMissing": true
         }
       ]
+    },
+    "nutriroot": {
+      "kind": "Plant nutrition · soil drench or deep root injection (non-routine)",
+      "targetTitle": "Nutrients & use",
+      "targets": "2-2-3 liquid fertilizer with sea kelp, humic acid, and soil surfactant for stressed or newly transplanted trees and shrubs. Not a routine Tree & Shrub program line.",
+      "apply": "Soil drench: mix 1.25–1.5 fl oz per gal water (1 gal per 70–100 gal large tank, up to 3,000 sq ft) and apply 0.5–1 gal finished solution per inch DBH (trees) or per foot of canopy diameter (shrubs) across the root zone. Deep root injection (FlowZone soil injector kit or Green Garde root feeder on Tank #2): mix 16 fl oz per gal water alone (8 fl oz/gal when tank-mixed), inject 6–8 in deep starting 18–36 in from trunk on an 18 in on-center grid to the drip edge.",
+      "rates": [
+        [
+          "Soil drench: 1.25–1.5 fl oz / gal water",
+          "Apply 0.5–1 gal finished mix per inch DBH (trees) or per ft of canopy diameter (shrubs). Large tank: 1 gal NUTRIROOT per 70–100 gal water (up to 3,000 sq ft)."
+        ],
+        [
+          "Deep root injection: 16 fl oz / gal alone (8 fl oz / gal tank-mixed)",
+          "Inject 6–8 in deep on an 18 in on-center grid from 18–36 in out from trunk to the drip edge (FlowZone soil injector or Green Garde root feeder)."
+        ]
+      ],
+      "limits": [
+        "BLACKOUT BAN (June 1 to Sept. 30): contains 2% water-soluble nitrogen and 2% phosphorus — prohibited during the June 1 to Sept. 30 blackout in Sarasota and Manatee Counties for all landscape plants by every method.",
+        "Sarasota/Venice and North Port require at least 50% slow-release nitrogen; NUTRIROOT nitrogen is all water-soluble.",
+        "In Manatee/Parrish outside June 1 to Sept. 30: allowed only when a filed soil test documents phosphorus-deficient soil.",
+        "Not a routine program line; office approval required before quoting or applying."
+      ],
+      "program": "Reference entry for approved off-program root feeding only. Never add to routine monthly Tree & Shrub cards.",
+      "source": "Arborjet NUTRIROOT 2-2-3 · 2025 manufacturer specimen label",
+      "name": "Arborjet NUTRIROOT 2-2-3",
+      "equipment": [
+        "soil",
+        "root_feeder"
+      ],
+      "summary": "Drench 1.25–1.5 fl oz/gal · Injection 16 fl oz/gal alone (8 tank-mixed)",
+      "mixRates": [
+        {
+          "product": "Arborjet NUTRIROOT 2-2-3",
+          "where": "Soil drench (approved non-routine root stress, outside blackout & county N/P limits)",
+          "dose": "1.25 to 1.5 fl oz per gal water (1 gal per 70 to 100 gal tank, up to 3,000 sq ft); apply 0.5 to 1 gal finished mix per inch DBH (trees) or per ft canopy diameter (shrubs).",
+          "note": "2-2-3 water-soluble N and P: prohibited June 1 to Sept. 30 in Sarasota and Manatee Counties, and subject to slow-release N and P soil-test rules.",
+          "limit": "Not a routine Tree & Shrub recommendation; verify county ordinance and office approval first."
+        },
+        {
+          "product": "Arborjet NUTRIROOT 2-2-3",
+          "where": "Deep root injection (FlowZone soil injector or Green Garde root feeder on Tank #2)",
+          "dose": "16 fl oz per gal water alone (8 fl oz/gal when tank-mixed), injected 6 to 8 in deep on an 18 in on-center grid from 18 to 36 in out from trunk to the drip edge.",
+          "note": "Green Garde root feeder is for nutrients/biostimulants only (never insecticide DBH dosing; never Sequestar iron in Tank #2).",
+          "limit": "Prohibited June 1 to Sept. 30 in Sarasota and Manatee Counties; subject to slow-release N and P soil-test rules."
+        }
+      ]
     }
   },
   "equipment": {
     "hand": {
       "name": "LESCO handheld · 5 lb",
       "model": "1235445",
-      "detail": "Hand crank · 5 lb hopper"
+      "detail": "Hand crank · 5 lb hopper · 1–5 dial never maps to 0–24 push dial; weigh dose for bed area and apply in two crossing passes"
     },
     "push": {
       "name": "LESCO push · 50 lb",
@@ -996,6 +1073,11 @@
     "soil": {
       "name": "FlowZone soil injector kit",
       "detail": "Attachment for the FlowZone 4-gal backpack · measure delivery in qt or gal"
+    },
+    "root_feeder": {
+      "name": "Green Garde root feeder",
+      "model": "38919 + 4-hole tip 38901",
+      "detail": "Deep root probe on Tank #2 for nutrients and root biostimulants only (2–3 ft grid inside drip line, 4–8 in deep, low pressure). Never insecticide DBH dosing; never Sequestar iron in Tank #2."
     }
   },
   "palmChart": [

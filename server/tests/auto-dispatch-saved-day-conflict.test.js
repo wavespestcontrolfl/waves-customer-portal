@@ -73,11 +73,13 @@ describe('preferred_day conflict (current-conflict.js)', () => {
   });
 
   test('a closed day, an overlap and a mowing day come first', async () => {
-    const pref = { preferred_day: 'wednesday', mowing_days: ['Sun'] };
+    const pref = { preferred_day: 'wednesday', mowing_days: ['Tue'] };
     blackout.isBlackoutDate.mockResolvedValue(true);
     expect(await currentConflict(SERVICE, CTX(pref))).toEqual({ kind: 'closed_day', date: MON });
     blackout.isBlackoutDate.mockResolvedValue(false);
     expect(await currentConflict({ ...SERVICE, service_type: LAWN }, CTX(pref))).toMatchObject({ kind: 'mowing_day' });
+    // Day after Sunday mowing (Monday) is no longer blocked by mowing, so preferred_day applies instead.
+    expect(await currentConflict({ ...SERVICE, service_type: LAWN }, CTX({ preferred_day: 'wednesday', mowing_days: ['Sun'] }))).toMatchObject({ kind: 'preferred_day' });
     rebooker.probeMoveConflicts.mockResolvedValue({
       rows: [{ id: 'o1', customer_id: 'c2', technician_id: 't1', window_start: '09:00', window_end: '10:00', estimated_duration_minutes: 60 }],
     });

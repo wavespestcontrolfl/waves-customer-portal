@@ -56,13 +56,16 @@ describe('public pricing ranges', () => {
     // expected-key assertions don't depend on the ambient environment.
     const priorBond = process.env.GATE_TERMITE_BOND_OPTION;
     const priorRental = process.env.GATE_TERMITE_STATION_RENTAL;
+    const priorDead = process.env.GATE_DEAD_ANIMAL_REMOVAL;
     delete process.env.GATE_TERMITE_BOND_OPTION;
     delete process.env.GATE_TERMITE_STATION_RENTAL;
+    delete process.env.GATE_DEAD_ANIMAL_REMOVAL;
     try {
       payload = computePublicPricingRanges();
     } finally {
       if (priorBond !== undefined) process.env.GATE_TERMITE_BOND_OPTION = priorBond;
       if (priorRental !== undefined) process.env.GATE_TERMITE_STATION_RENTAL = priorRental;
+      if (priorDead !== undefined) process.env.GATE_DEAD_ANIMAL_REMOVAL = priorDead;
     }
   });
 
@@ -243,8 +246,10 @@ describe('public pricing ranges', () => {
     // the baseline, so an ambient gate value can't change the cache key.
     const priorBond = process.env.GATE_TERMITE_BOND_OPTION;
     const priorRental = process.env.GATE_TERMITE_STATION_RENTAL;
+    const priorDead = process.env.GATE_DEAD_ANIMAL_REMOVAL;
     delete process.env.GATE_TERMITE_BOND_OPTION;
     delete process.env.GATE_TERMITE_STATION_RENTAL;
+    delete process.env.GATE_DEAD_ANIMAL_REMOVAL;
     try {
       const a = computePublicPricingRanges();
       const b = computePublicPricingRanges();
@@ -255,6 +260,7 @@ describe('public pricing ranges', () => {
     } finally {
       if (priorBond !== undefined) process.env.GATE_TERMITE_BOND_OPTION = priorBond;
       if (priorRental !== undefined) process.env.GATE_TERMITE_STATION_RENTAL = priorRental;
+      if (priorDead !== undefined) process.env.GATE_DEAD_ANIMAL_REMOVAL = priorDead;
     }
   });
 
@@ -298,6 +304,32 @@ describe('public pricing ranges', () => {
       expect(rental.unit).toBe('per application');
       expect(gated.errors).toEqual([]);
     });
+  });
+
+  test('dead animal removal publishes only while GATE_DEAD_ANIMAL_REMOVAL is on', () => {
+    withGate('GATE_DEAD_ANIMAL_REMOVAL', undefined, () => {
+      const ungated = computePublicPricingRanges();
+      expect(ungated.services.find((s) => s.key === 'rodent_dead_animal_removal')).toBeUndefined();
+    });
+    withGate('GATE_DEAD_ANIMAL_REMOVAL', 'true', () => {
+      const gated = computePublicPricingRanges();
+      const dead = gated.services.find((s) => s.key === 'rodent_dead_animal_removal');
+      expect(dead).toBeDefined();
+      expect(dead.unit).toBe('per job');
+      expect(dead.low).toBe(199);
+      expect(dead.high).toBe(299);
+      expect(dead.notes).toContain('reachable ($199)');
+      expect(dead.notes).toContain('attic search ($299)');
+      expect(gated.errors).toEqual([]);
+    });
+  });
+
+  test('rodent inspection and exclusion notes reflect member free assessment and $995 waiver', () => {
+    const insp = payload.services.find((s) => s.key === 'rodent_inspection');
+    const excl = payload.services.find((s) => s.key === 'rodent_exclusion');
+    expect(insp.notes).toMatch(/FREE standalone assessment for active WaveGuard members/i);
+    expect(excl.notes).toMatch(/\$995\+/);
+    expect(excl.notes).toMatch(/active WaveGuard members/i);
   });
 
   test('buildRows exposes sweep errors instead of throwing', () => {

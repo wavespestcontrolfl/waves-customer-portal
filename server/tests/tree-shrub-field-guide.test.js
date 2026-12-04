@@ -54,6 +54,8 @@ test('Zylam carries the soil-drench dose by plant height, kept out of the per-ga
   expect(zylam.rates).toEqual([
     ['7.25–16 fl oz / 100 gal', 'Ornamental foliar application.'],
     ['0.18–0.4 fl oz per ft of height', 'Soil drench, shrubs and sagos. Measure a sago from the soil to the frond tip.'],
+    ['0.18–0.8 fl oz per inch DBH (trees <24 in DBH)', 'Soil drench, ornamental trees under 24 in trunk diameter at 4½ ft (multi-stem: sum all stems).'],
+    ['0.4–0.8 fl oz per inch DBH (trees ≥24 in DBH)', 'Soil drench, large ornamental trees 24 in DBH or larger (multi-stem: sum all stems).'],
   ]);
   expect(zylam.limits).toEqual(expect.arrayContaining([
     'Rate a sago as a shrub by height. Never by trunk diameter: that is 3 to 5 times the dose.',
@@ -474,5 +476,48 @@ describe('palm-type table (owner 2026-10-23; every fact from UF/IFAS)', () => {
       if (row.fieldGuide.palm) { withPalm += 1; expect(guide.palmTypes).toBe(palmTypes); } else expect(guide.palmTypes).toBeNull();
     }
     expect(withPalm).toBeGreaterThan(0);
+  });
+});
+
+describe('soil drench, Green Garde root feeder, and NUTRIROOT reference rates', () => {
+  const guide = require('../config/tree-shrub-field-guide.json');
+
+  test('Merit 2F carries >=15 in DBH large-tree rate, bucket/FlowZone-only rule, and FL groundwater guard', () => {
+    const { merit } = guide.products;
+    expect(merit.rates.map(([r]) => r)).toContain('0.1–0.4 fl oz / inch of trunk diameter (trees ≥15 in DBH)');
+    expect(merit.apply).toMatch(/10 gal of water per 1,000 sq ft/);
+    expect(merit.limits.join(' ')).toMatch(/0\.59 fl oz per 1,000 sq ft/);
+    expect(merit.limits.join(' ')).toMatch(/never apply DBH-dosed systemic insecticides from the 110-gal tank/i);
+    expect(merit.limits.join(' ')).toMatch(/Florida sandy-soil groundwater advisory/i);
+  });
+
+  test('Zylam Liquid carries <24 in and >=24 in DBH tree drench rows and bucket/FlowZone-only guard', () => {
+    const { zylam } = guide.products;
+    expect(zylam.equipment).toContain('soil');
+    expect(zylam.mixRates.find((r) => /ornamental trees/i.test(r.where))).toMatchObject({
+      epa: '2217-937',
+      dose: expect.stringMatching(/0\.18 to 0\.8 fl oz per inch DBH.*0\.4 to 0\.8 fl oz per inch DBH/),
+    });
+    expect(zylam.limits.join(' ')).toMatch(/never apply DBH-dosed soil drenches from the 110-gal tank/i);
+  });
+
+  test('Sequestar 6% Fe EDDHA carries same-day irrigation, blackout allowance, and red-stain bucket-only rule', () => {
+    const { sequestar } = guide.products;
+    expect(sequestar.apply).toMatch(/SAME DAY/i);
+    expect(sequestar.limits.join(' ')).toMatch(/0-0-0 iron chelate.*June 1 to Sept\. 30/i);
+    expect(sequestar.limits.join(' ')).toMatch(/never in 110-gal Tank #2/i);
+  });
+
+  test('Green Garde root feeder and NUTRIROOT carry verified rates plus June 1-Sept 30 blackout ban without entering monthly visits', () => {
+    expect(guide.equipment.root_feeder).toMatchObject({
+      model: '38919 + 4-hole tip 38901',
+      detail: expect.stringMatching(/nutrients and root biostimulants only/i),
+    });
+    const { nutriroot } = guide.products;
+    expect(nutriroot.equipment).toEqual(['soil', 'root_feeder']);
+    expect(nutriroot.mixRates.every((r) => !r.perGallon && typeof r.dose === 'string')).toBe(true);
+    expect(nutriroot.mixRates[1].dose).toMatch(/16 fl oz per gal water alone \(8 fl oz\/gal when tank-mixed\).*18 in on-center grid/i);
+    expect(nutriroot.limits.join(' ')).toMatch(/June 1 to Sept\. 30/);
+    expect(JSON.stringify(program.visits)).not.toMatch(/nutriroot/i);
   });
 });

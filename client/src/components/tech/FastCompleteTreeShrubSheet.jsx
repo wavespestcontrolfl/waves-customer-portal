@@ -71,10 +71,12 @@ import {
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, LastTechHandoffStrip, StagedSheetBody, fastCompletePhase1FromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
+import { isGranularPalmFertilizer, suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -405,7 +407,10 @@ function contextFrom(data, service) {
     lastVisit,
     fastCompletePhase1: fastCompletePhase1FromContext(data),
     lastTechHandoff: handoffFromContext(data),
+    hotspotMemory: hotspotMemoryFromContext(data),
+    customerRequest: customerRequestFromContext(data),
     undoSend: undoSendFromContext(data),
+    ...treatmentAddonsContextFrom(data),
     lastPalms: lastPalmsFrom(data),
     lastVisitPhotos: lastPhotosFrom(data?.lastVisitPhotos),
     warnings: normalizedContextWarnings(data),
@@ -778,7 +783,8 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
   }
   if (stop) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   return (
-    <StagedSheetBody submission={submission}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway}>
+      <DrivewayProgressStrip driveway={service?.driveway} />
       <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );
@@ -814,7 +820,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     sprayGallons: '',
     // Optional palm facts: counts as typed digits, chips as sets.
     palmCount: '', palmLarge: '', palmTypes: new Set(), palmSymptoms: new Set(),
-    customerHome: DEFAULT_CUSTOMER_HOME,
+    customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
   }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
@@ -845,7 +851,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   // Yearly neonicotinoid cap: no ctx.neonicCap (not loaded, or the read failed) = no line and no warning. Warning only — /complete does not refuse.
   const neonicCap = useMemo(() => evaluateNeonicCap(ctx.neonicCap, rows), [ctx.neonicCap, rows]);
   const previewGuard = usePreviewGuardCheck(ctx, locked);
-  const missingReason = previewGuard.missingReason(missingRequirement({ form, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending }));
+  const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ form, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
   const advisoryWarnings = closeoutWarnings({ form, rows, slots: photos.slots, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
@@ -868,7 +875,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
     submission.submit(
-      () => withPestCheck(completionBody({ form, rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, watchChoices, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), pestCheck.payload),
+      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, watchChoices, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), pestCheck.payload), ...addonCheck.notDoneField() }),
       `${names || 'Inspection'} · ${inOptionOrder(PLANT_GROUP_OPTIONS, form.plantGroups)}`,
     );
   };
@@ -891,6 +898,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
         )}
         <fieldset className="tech-visit-form" disabled={locked}>
           <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
+          <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
+          <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
@@ -907,7 +916,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
             />
           )}
           <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />
-          <ProductsSection ctx={ctx} products={products} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
+          <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {hasLiquidApplication(rows) && (
             <SprayGallonsSection value={form.sprayGallons} locked={locked} showPresets={phase1} onChange={(value) => setField('sprayGallons', value)} />
           )}
@@ -958,7 +967,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
             ))}
           </ChoiceSection>
           <LandscapeConditionSlot show={!phase1} condition={form.condition} suggested={suggested} locked={locked} onSelect={(label) => setField('condition', label)} />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
+          <TreatmentAddonsSection check={addonCheck} locked={locked} />
+          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CollapsibleExtras enabled={phase1} title="Tip for the customer" summary="Optional tip" activeValues={[form.tipId, form.customTip]} locked={locked} busy={dictationPending}>
             {tipsAvailable && (
               <TipSection
@@ -1353,7 +1363,7 @@ function mixRowSummary(row) {
   return hasAmount(row) ? `${row.name} (${amountText(row.totalAmount, row.amountUnit)})` : row.name;
 }
 
-function ProductsSection({ ctx, products, neonicLines, locked, other, popover, inlineSearch }) {
+function ProductsSection({ ctx, products, form, setField, neonicLines, locked, other, popover, inlineSearch }) {
   const { rows, updateRow, removeRow } = products;
   const phase1 = ctx.fastCompletePhase1 === true;
   const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
@@ -1389,6 +1399,14 @@ function ProductsSection({ ctx, products, neonicLines, locked, other, popover, i
         <ProductEditor
           key={row.productId}
           row={row}
+          suggestedDose={suggestedTreeShrubDose(row, {
+            bedSqft: ctx.bedSqft,
+            palmCount: form?.palmCount,
+            palmLarge: form?.palmLarge,
+            lastPalms: ctx.lastPalms,
+          })}
+          form={form}
+          setField={setField}
           warnings={ctx.warnings.filter((warning) => warning.productId != null && String(warning.productId) === String(row.productId))}
           neonicLine={neonicLines[row.productId]}
           heldLine={heldLine(row, ctx.monthProductHolds)}
@@ -1424,9 +1442,48 @@ function ProductTile({ row, locked, onClick }) {
   );
 }
 
+function PalmDoseHelper({ row, form, setField, locked }) {
+  const countId = useId();
+  const largeId = useId();
+  if (!setField || !isGranularPalmFertilizer(row)) return null;
+  const digits = (v) => v.replace(/\D/g, '').slice(0, 4);
+  return (
+    <div className="tech-product-editor-actions">
+      <div>
+        <label htmlFor={countId} className="tech-product-editor-label">Palms</label>
+        <Input
+          id={countId}
+          className="tech-visit-control"
+          type="text"
+          inputMode="numeric"
+          placeholder="Total"
+          aria-label="Palm dose total count"
+          disabled={locked}
+          value={form?.palmCount || ''}
+          onChange={(e) => setField('palmCount', digits(e.target.value))}
+        />
+      </div>
+      <div>
+        <label htmlFor={largeId} className="tech-product-editor-label">Large</label>
+        <Input
+          id={largeId}
+          className="tech-visit-control"
+          type="text"
+          inputMode="numeric"
+          placeholder="Large"
+          aria-label="Palm dose large count"
+          disabled={locked}
+          value={form?.palmLarge || ''}
+          onChange={(e) => setField('palmLarge', digits(e.target.value))}
+        />
+      </div>
+    </div>
+  );
+}
+
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.
-function ProductEditor({ row, warnings, neonicLine, heldLine, locked, quickAmounts = false, onChange, onRemove }) {
+function ProductEditor({ row, suggestedDose = null, form = null, setField = null, warnings, neonicLine, heldLine, locked, quickAmounts = false, onChange, onRemove }) {
   const nameId = useId();
   const amountId = useId();
   const areaId = useId();
@@ -1440,7 +1497,8 @@ function ProductEditor({ row, warnings, neonicLine, heldLine, locked, quickAmoun
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'this month'].filter(Boolean).join(' · ')}</span>
       </div>
-      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
+      <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
+      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       {row.needsArea && (
         <div>
           <label className="tech-product-editor-label" htmlFor={areaId}>Treated square feet</label>

@@ -11,6 +11,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const { isTechnicianRequest, technicianServicesCustomer, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { resolveLocation } = require('../config/locations');
+const { applyListSearch } = require('../services/list-search-sql');
 const logger = require('../services/logger');
 const { respellRecordName } = require('../utils/name-spelling');
 const MODELS = require('../config/models');
@@ -714,7 +715,7 @@ async function sendSmsHandler(req, res, next) {
     // texted us on within 30 days, else their home line, else main
     // (services/home-line.js staffTextSender). Off: the old derivation.
     const resolveStaffSender = async (customerId) => (homeLineLive()
-      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId })).fromNumber
+      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) })).fromNumber
       : TwilioService.deriveOutboundNumber({ customerId }));
     let providerCoordinationFromNumber = null;
     let providerCoordinationCustomerId = trustedCustomerId || null;
@@ -2143,7 +2144,7 @@ router.get('/sender', async (req, res, next) => {
       const ownKey = phoneIdentityKey(owner?.phone);
       if (!ownKey || ownKey !== phoneIdentityKey(phone)) return res.json({ fromNumber: null });
     }
-    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId });
+    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) });
     const line = TWILIO_NUMBERS.findByNumber(fromNumber);
     // replaceableLines: the composer applies fromNumber only while its own
     // line is empty or one of these, so a recruiting / tech / tracking line
@@ -2164,6 +2165,16 @@ function technicianAllowedFromNumber(req, fromNumber) {
     req.technician?.twilio_number,
   ].filter(Boolean).map((n) => normalizePhone(n));
   return allowed.includes(normalizePhone(fromNumber)) ? fromNumber : undefined;
+}
+
+async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId) {
+  const contactColumns = relatedCommitmentId ? require('../utils/known-caller-phone').KNOWN_CALLER_PHONE_COLS : ['phone'];
+  if (contactColumns.some((column) => normalizedTo === normalizePhone(customer[column]))) return true;
+  if (!relatedCommitmentId) return false;
+  const original = await db('call_log as cl').where({ 'cl.customer_id': customer.id })
+    .whereIn('cl.id', db('call_commitments').select('call_log_id').where({ id: relatedCommitmentId, kind: 'callback', party: 'waves', status: 'open' }))
+    .first('cl.direction', 'cl.from_phone', 'cl.to_phone', 'cl.metadata');
+  return Boolean(original && normalizedTo === normalizePhone(require('../services/callback-cards').callbackTargetPhone(original)));
 }
 
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
@@ -2250,8 +2261,7 @@ async function callHandler(req, res, next) {
         .first();
       if (!customer) return res.status(404).json({ error: 'customerId not found' });
       const normalizedTo = normalizePhone(to);
-      const contactColumns = relatedCommitmentId ? require('../utils/known-caller-phone').KNOWN_CALLER_PHONE_COLS : ['phone'];
-      if (!normalizedTo || !contactColumns.some((column) => normalizedTo === normalizePhone(customer[column]))) {
+      if (!normalizedTo || !(await matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId))) {
         return res.status(400).json({ error: 'to must match the selected customer phone' });
       }
     } else if (!relatedCommitmentId) {
@@ -2311,7 +2321,7 @@ async function callHandler(req, res, next) {
         .where({ id: relatedCommitmentId, kind: 'callback', party: 'waves' })).forUpdate('cl').first('cl.*');
       const promise = original ? await trx('call_commitments as cc').where({ 'cc.id': relatedCommitmentId })
         .whereRaw(`NOT ${require('../services/call-commitments').staleAiRowSql('cc')}`).forUpdate('cc').first('cc.*') : null;
-      const target = String(original?.direction || '').startsWith('outbound') ? original.to_phone : original?.from_phone;
+      const target = require('../services/callback-cards').callbackTargetPhone(original);
       if (!promise || promise.status !== 'open' || !original || normalizePhone(target) !== normalizePhone(to)
         || (original.customer_id || null) !== (customer?.id || null)) {
         throw Object.assign(new Error('This callback changed. Refresh before calling.'), { status: 409 });
@@ -2517,16 +2527,29 @@ router.get('/log', async (req, res, next) => {
 
     const searchTerm = typeof search === 'string' ? search.trim() : '';
     if (searchTerm) {
-      const like = `%${searchTerm}%`;
-      const matchingMessages = (needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query).where(b => b
-        .where('customers.first_name', 'ilike', like)
-        .orWhere('customers.last_name', 'ilike', like)
-        .orWhereRaw("(customers.first_name || ' ' || customers.last_name) ILIKE ?", [like])
-        .orWhereRaw(`${addressProjection.contactPhoneSql} ILIKE ?`, [like])
-        .orWhereRaw(`${addressProjection.endpointSql} ILIKE ?`, [like])
-        .orWhere('customers.phone', 'ilike', like)
-        .orWhere('messages.body', 'ilike', like)
-      );
+      const targetQuery = needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query;
+      const matchingMessages = applyListSearch(targetQuery, searchTerm, {
+        nameExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+        ],
+        textExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+          "CONCAT_WS(' ', customers.first_name, customers.last_name)",
+          addressProjection.contactPhoneSql,
+          addressProjection.endpointSql,
+          'customers.phone',
+          'messages.body',
+        ],
+        phoneExprs: [
+          addressProjection.contactPhoneSql,
+          addressProjection.endpointSql,
+          'customers.phone',
+        ],
+      });
       if (needsResponse === 'true') {
         // Reuse every visibility/filter constraint when selecting peers. Return
         // their history, including pending rows whose body did not match search.
@@ -3754,7 +3777,10 @@ const REVIEW_LINK_CHANNELS = ['sms', 'email', 'both'];
 // owner must be unambiguous — resolveLinkOwner's emailSend).
 const EMAIL_SEND_CHANNELS = ['email', 'both'];
 
-// POST /api/admin/communications/customer-link  { phone, customerId?, kind }
+// POST /api/admin/communications/customer-link  { phone, customerId?, kind, serviceId? }
+// serviceId: the schedule's stop menu names the tapped visit (owner 2026-12-03).
+// It must come with its customerId and be that customer's visit, else refuse
+// before anything is built or sent; prep_guide then links that visit or none.
 // The Insert Link sheet's other per-customer links — kind ∈ review_request |
 // pay_balance | estimate | referral | autopay_setup | appointment |
 // card_request | prep_guide | service_report | contract | statement |
@@ -3817,7 +3843,7 @@ async function statementLinkInsert(builders, last10, bodyCustomerId) {
 // number — which must sit on ONE account (cross-account 409). Same fail-
 // closed contract as /reschedule-link. Returns { customerIds } or
 // { status, error }.
-async function resolveComposerRecipient(customerId, last10) {
+async function resolveComposerRecipient(customerId, last10, serviceId = null) {
   if (customerId && UUID_RE.test(String(customerId))) {
     const customer = await db('customers')
       .where({ id: customerId })
@@ -3825,6 +3851,9 @@ async function resolveComposerRecipient(customerId, last10) {
       .first('id', 'phone', 'account_id');
     if (!customer) return { status: 404, error: 'Customer not found' };
     if (fullPhoneLast10(customer.phone) !== last10) return { status: 400, error: 'phone must match the selected customer' };
+    if (serviceId && !(await db('scheduled_services').where({ id: serviceId, customer_id: customer.id }).first('id'))) {
+      return { status: 409, error: 'That visit is not on this customer\'s record. Reopen the schedule and try again.' };
+    }
     const customerIds = await customerIdsForAccount(customer.account_id || customer.id);
     return customerIds.length ? { customerIds } : { status: 404, error: 'No customer found for that number' };
   }
@@ -3878,7 +3907,7 @@ function composerLinkBuilders(body = {}) {
     // the visit pick is the phone owner's row — never an account sibling's
     // (a sibling's visit would insert a link the send then refuses; pre-
     // push Codex P1). STRICT_OWNER_KINDS below.
-    prep_guide: (ids, primaryId) => builders.buildPrepGuideLink([primaryId]),
+    prep_guide: (ids, primaryId) => builders.buildPrepGuideLink([primaryId], body.serviceId || undefined),
     service_report: (ids) => builders.buildServiceReportLink(ids),
     // Bearer credentials for a payment-adjacent page (card request) or a
     // signable document (contract) are per customer ROW — the phone's
@@ -4084,7 +4113,11 @@ function customerLinkRequest(body, builderByKind) {
   if (!last10) return { status: 400, error: 'Enter a full 10-digit phone number first' };
   const channel = kind === 'review_request' ? String(body.channel || 'sms') : undefined;
   if (channel && !REVIEW_LINK_CHANNELS.includes(channel)) return { status: 400, error: 'channel must be one of sms, email, both' };
-  return { kind, last10, channel };
+  const serviceId = body.serviceId ? String(body.serviceId) : null;
+  if (serviceId && !(UUID_RE.test(serviceId) && UUID_RE.test(String(body.customerId || '')))) {
+    return { status: 400, error: 'serviceId must be a valid visit id, sent with its customerId' };
+  }
+  return { kind, last10, channel, serviceId };
 }
 
 async function customerLinkHandler(req, res) {
@@ -4093,14 +4126,14 @@ async function customerLinkHandler(req, res) {
     const builderByKind = composerLinkBuilders(body);
     const request = customerLinkRequest(body, builderByKind);
     if (request.error) return res.status(request.status).json({ error: request.error });
-    const { kind, last10, channel } = request;
+    const { kind, last10, channel, serviceId } = request;
     if (kind === 'statement') {
       const answer = await statementLinkInsert(require('../services/composer-customer-links'), last10, body.customerId);
       return res.status(answer.status).json(answer.body);
     }
 
     const { customerId } = body;
-    const recipient = await resolveComposerRecipient(customerId, last10);
+    const recipient = await resolveComposerRecipient(customerId, last10, serviceId);
     if (recipient.error) {
       // Lead-only fallback only when NO customer was selected (Codex #4709
       // r14 P1): a selected customer that went stale is reported as such,

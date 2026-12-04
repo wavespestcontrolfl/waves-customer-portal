@@ -53,6 +53,7 @@ const rainTerm = require('./rain-term');
 const twoStopClear = require('./two-stop-clear');
 const twoWaySwap = require('./two-way-swap');
 const fullDayRepack = require('./full-day-repack');
+const packageFollowupGuard = require('./package-followup-guard');
 const { applyAutoDispatchFullDayRepack } = require('./full-day-repack-apply');
 
 // Self-heal MISSING_GEO: geocode the customer (fills customers.latitude/longitude
@@ -434,6 +435,24 @@ async function settleConflicts(run) {
   }
 }
 
+function emptySlotNoChange({
+  service, prefs, current, dryShadowCandidates, scoreCtx, threshold, config,
+  drops, skipped, search, lockBoundary, ctx, mowing, prefsSnapshot,
+}) {
+  const emptyShadow = current && dryShadowCandidates.length
+    ? dryTimeShadowBest({ service, prefs, current, candidates: dryShadowCandidates, scoreCtx, threshold, config })
+    : null;
+  const reason = staleAnchorReason(noSlotReason(drops, skipped), ctx.tierMeta);
+  return {
+    kind: 'no_change',
+    reason_code: reason.code,
+    reason_description: reason.description,
+    conflict: (current && current.conflict) || null,
+    current: current || null,
+    audit: { prefsSnapshot, constraints: { blackout: prefs.blackout, lock_boundary: lockBoundary, preferred_day_indexes: prefs.preferred_day_indexes, preferred_time_window: prefs.preferred_time_window, drops, ...(search ? { search } : {}), model: modelLabelFor(current), ...(ctx.tierMeta ? { route_tiers: ctx.tierMeta } : {}), ...conflictOf(current), ...dryTimeConstraint(prefs, { service, current, candidates: dryShadowCandidates, shadow: emptyShadow }), ...mowingDays.auditNote(mowing, { current }) } },
+  };
+}
+
 async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
   const {
     current, candidates, drops, skipped, search, shadow_candidates: dryShadowCandidates = [], mowing,
@@ -450,17 +469,10 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
     // 'shadow': the dry-window starts can exist when today's search found none
     // (the flex freeze can keep the morning and admit the afternoon), so the
     // shadow pick is still recorded (Codex pre-push #7371 P1).
-    const emptyShadow = current && dryShadowCandidates.length
-      ? dryTimeShadowBest({ service, prefs, current, candidates: dryShadowCandidates, scoreCtx, threshold, config })
-      : null;
-    const reason = staleAnchorReason(noSlotReason(drops, skipped), ctx.tierMeta);
-    return {
-      kind: 'no_change',
-      reason_code: reason.code,
-      reason_description: reason.description,
-      conflict: (current && current.conflict) || null,
-      audit: { prefsSnapshot, constraints: { blackout: prefs.blackout, lock_boundary: lockBoundary, preferred_day_indexes: prefs.preferred_day_indexes, preferred_time_window: prefs.preferred_time_window, drops, ...(search ? { search } : {}), model: modelLabelFor(current), ...(ctx.tierMeta ? { route_tiers: ctx.tierMeta } : {}), ...conflictOf(current), ...dryTimeConstraint(prefs, { service, current, candidates: dryShadowCandidates, shadow: emptyShadow }), ...mowingDays.auditNote(mowing, { current }) } },
-    };
+    return emptySlotNoChange({
+      service, prefs, current, dryShadowCandidates, scoreCtx, threshold, config,
+      drops, skipped, search, lockBoundary, ctx, mowing, prefsSnapshot,
+    });
   }
 
   const currentScore = scoreAppointmentPlacement(current, prefs, scoreCtx);
@@ -479,7 +491,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
   // ordinary move only): it can drop a slot, never add one.
   const ranked = await roadCheck.confirmOnRoads(moveRules.rankCandidates({
     service, current, currentScore, scored, threshold, config, recentLeftDates: ctx.recentLeftDates,
-  }), { service, current, config, travel: ctx.roadTravel });
+  }), { service, current, config, travel: ctx.roadTravel, deferred: ctx.roadDeferred === true });
   const { best } = ranked;
 
   const {
@@ -508,7 +520,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
 
   if (!ranked.qualifies) {
     return {
-      kind: 'no_change', ...withSouthNote(noMoveReason(ranked, improvement, threshold, routeMetrics, config), drops), conflict: current.conflict || null, audit: auditCtx,
+      kind: 'no_change', ...withSouthNote(noMoveReason(ranked, improvement, threshold, routeMetrics, config), drops), conflict: current.conflict || null, current, pairProtected: ranked.pairProtected === true, audit: auditCtx,
     };
   }
   return {
@@ -526,6 +538,9 @@ function minutesRuleNote({ service, current, currentScore, cand, candScore, thre
   if (!config || !cand || !current || !candScore || moveRules.mustMove(service, current)) return {};
   if (cand.co_visit_pairing_applied === true) {
     return { co_visit_pairing: { saving_floor_minutes: 0, ...(cand.same_hour_co_visit === true ? { same_hour: true } : {}) } };
+  }
+  if (cand.nearby_multi_property_pairing_applied === true) {
+    return { nearby_multi_property_pairing: { saving_floor_minutes: 0, max_miles: 2 } };
   }
   const gain = moveRules.moveGain({ service, current, currentScore, cand, candScore });
   if (gain >= threshold || !moveRules.minutesRuleOk({ service, current, cand, currentScore, candScore, gain, config })) return {};
@@ -626,6 +641,7 @@ function ordinaryMoveOf(ranked, { current, prefsSnapshot, ...rest }) {
   } = buildPlacementAudit({ ...rest, current: clear, candidate: ranked.normalBest, candidateScore: ranked.normalBestScore });
   // The projected slot may qualify on minutes alone (move-rules.js normalBestOf): the row says so.
   if (ranked.normalBestByCoVisitPairing) constraints.co_visit_pairing = { saving_floor_minutes: 0 };
+  else if (ranked.normalBestByNearbyMultiProperty) constraints.nearby_multi_property_pairing = { saving_floor_minutes: 0, max_miles: 2 };
   else if (ranked.normalBestMinutesFloor) constraints.minutes_rule = { saving_floor_minutes: ranked.normalBestMinutesFloor };
   return { improvement, best: ranked.normalBest, current: clear, audit: { newPlacement, scores, prefsSnapshot, routeMetrics, constraints } };
 }
@@ -732,6 +748,12 @@ function noMoveReason(ranked, improvement, threshold, routeMetrics, config) {
     };
   }
   if (ranked.pairProtected) {
+    if (ranked.pairProtectedReason === 'nearby_multi_property') {
+      return {
+        reason_code: 'NEARBY_MULTI_PROPERTY_PAIR_KEPT',
+        reason_description: 'Kept on the same route day as another nearby property for the same customer and technician',
+      };
+    }
     return {
       reason_code: 'SAME_TECH_CO_VISIT_KEPT',
       reason_description: 'Kept on the same route day as another visit at this property for the same technician',
@@ -813,7 +835,9 @@ function withMinutesRule(built, { service, evaluation, cand, candScore }) {
     service, current: evaluation.current, currentScore: evaluation.currentScore, cand, candScore,
     threshold: evaluation.threshold, config: evaluation.minutesRuleConfig,
   });
-  return note.minutes_rule || note.co_visit_pairing ? { ...built, constraints: { ...built.constraints, ...note } } : built;
+  return note.minutes_rule || note.co_visit_pairing || note.nearby_multi_property_pairing
+    ? { ...built, constraints: { ...built.constraints, ...note } }
+    : built;
 }
 
 // The `scheduled_date` floor loadEligibleServices() queries with. ROUTE-TIERS
@@ -1365,13 +1389,16 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
   return { elig: res.recheck, planCheck };
 }
 
+const SECONDARY_SKIP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
+
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
-  const pairOk = twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const skipSecondary = Boolean(ctx?.packageFollowup || SECONDARY_SKIP_REASONS.has(noChange?.reason_code));
+  const pairOk = !skipSecondary && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
-  const swapOk = twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
-  const repackOk = fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
+  const swapOk = !skipSecondary && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  const repackOk = !skipSecondary && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
   if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
   if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
   if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });
@@ -1380,6 +1407,18 @@ function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   return audit.logDecision(run.runId, {
     action: 'no_change', service, reason_code: noChange.reason_code, reason_description: noChange.reason_description, ...evalResult.audit,
   });
+}
+
+// Reminders-off lock + package follow-up guard (owner 2026-12-04): kept
+// together so evaluateServiceForRun stays within the complexity budget.
+async function checkPreDayMoveGuards(service, run) {
+  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
+  if (offSkip) return { skip: offSkip, packageFollowup: null };
+  const pkgGuard = await packageFollowupGuard.checkPackageFollowupGuard(service, db);
+  const packageFollowup = pkgGuard.dateBounds || pkgGuard.halfDayWindow
+    ? { dateBounds: pkgGuard.dateBounds, halfDayWindow: pkgGuard.halfDayWindow }
+    : null;
+  return { skip: pkgGuard.skip, packageFollowup };
 }
 
 // Pass 1 for one visit: eligibility (with the geo self-heal), the day-move
@@ -1393,9 +1432,8 @@ async function evaluateServiceForRun(service, run) {
   if (gate.skip) return logLapsedPlanSkip(run, service, gate.skip);
   notePinOk(run, service, gate.elig);
   if (!gate.elig.eligible) return logIneligible(run, service, gate.elig, gate.planCheck);
-  // REMINDERS-OFF LOCK: a visit whose 24-hour reminder will not go out never moves (reminder-off.js).
-  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
-  if (offSkip) return logSkip(run, service, offSkip);
+  const preGuard = await checkPreDayMoveGuards(service, run);
+  if (preGuard.skip) return logSkip(run, service, preGuard.skip);
 
   // ── Day-move guard (only when a guard mode is active) ──
   const guard = dayMoveGuarded(guardMode, service)
@@ -1411,7 +1449,7 @@ async function evaluateServiceForRun(service, run) {
   if (personPlaced.degraded) run.guardReadDegraded = true;
   if (personPlaced.placed) return logSkip(run, service, personPlaced);
 
-  const prefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
+  const prefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot, propertyId: service.property_id || null });
   if (config.requirePortalPreferences && !prefs.has_explicit_prefs) {
     return logSkip(run, service, { reason_code: 'NO_PORTAL_PREFERENCES', reason_description: 'Customer has no explicit scheduling preferences' });
   }
@@ -1436,6 +1474,7 @@ async function evaluateServiceForRun(service, run) {
     // GATE_AUTO_DISPATCH_ROAD_CHECK: the run's one road-time reader (null = off).
     // Null here in apply mode; pass 2 sets it (holdBeforeRoadCheck).
     roadTravel: roadCheck.pass1Travel(config, run.roadTravel),
+    roadDeferred: roadCheck.deferredToApply(config),
     // GATE_AUTO_DISPATCH_ARRIVAL_SEARCH='true': the candidate search uses
     // find-time's arrival-window engine (candidate-slots.js); pass 2 reuses
     // this ctx, so the re-check before a move searches the same way.
@@ -1457,6 +1496,9 @@ async function evaluateServiceForRun(service, run) {
     // ROUTE-TIERS: pre-intersected candidate window (null/absent when the
     // gate is off — candidate-slots then runs its legacy window math).
     ...(guard.window ? { tierWindow: guard.window, tierMeta: guard.meta } : {}),
+    // PACKAGE FOLLOW-UP GUARD: date bounds + half-day lock passed separately
+    // so raw customer prefs stay untouched for preferencesChanged checks.
+    packageFollowup: preGuard.packageFollowup,
   };
   // At most N automatic day moves per visit: decided before any candidate search.
   const limited = await moveLimitGate(service, ctx, run, run.moveCounts);
@@ -1617,6 +1659,7 @@ async function holdBeforeRoadCheck(pm, run) {
   if (!roadCheck.deferredToApply(config)) return false;
   if (totals.changed < config.maxChangesPerRun) {
     pm.ctx.roadTravel = run.roadTravel;
+    pm.ctx.roadDeferred = false;
     return false;
   }
   const unitSize = await unitMoveSize(pm.service, pm.result.best);
@@ -1779,7 +1822,7 @@ async function recordApplyFailure(pm, fresh, applyErr, run) {
 // The customer's scheduling preferences as they stand now differ from the
 // ones this move was scored on. A read error throws: the move fails closed.
 async function preferencesChanged(pm, conn = db) {
-  const now = await getCustomerSchedulingPreferences(pm.service.customer_id, pm.service.service_type, conn, { serviceId: pm.service.service_id, serviceKey: pm.service.service_key_snapshot });
+  const now = await getCustomerSchedulingPreferences(pm.service.customer_id, pm.service.service_type, conn, { serviceId: pm.service.service_id, serviceKey: pm.service.service_key_snapshot, propertyId: pm.service.property_id || null });
   return moveCheck.preferencesPrint(now) !== moveCheck.preferencesPrint(pm.prefs);
 }
 
@@ -2504,15 +2547,19 @@ async function runAutoDispatch(opts = {}) {
   await raiseMissingGeoNotices(run);
   await closeMissingGeoNotices(run);
   const noticesClosed = await moveCheck.closeNotices(run.nowDate, { enabled: config.proofreaderEnabled === true });
+  const stuckClosed = await moveCheck.closeStuckNotices(run.nowDate, { enabled: config.proofreaderEnabled === true });
   await settleConflicts(run);
   await needsPerson.raiseNotices(run.needsPerson, {
     nowDate: run.nowDate, clearedIds: run.clearedIds, scanComplete: !runError && run.conflictScanComplete === true,
+  });
+  const holdsUpkeep = await moveCheck.escalateRepeatedHolds(run.proofreader, {
+    enabled: config.proofreaderEnabled === true, nowDate: run.nowDate, retire: false,
   });
   // Every check of the night broke: one notice that the tool is stopped, and
   // why (owner audit 2026-10-22, finding 1). Best-effort; never throws.
   await checkDown.noteRun(run.proofreader, { enabled: config.proofreaderEnabled === true, nowDate: run.nowDate });
   await rainTerm.finish(run.rainTerm, run);
-  runStatus = moveCheck.statusAfterNotices(runStatus, noticesClosed);
+  runStatus = moveCheck.statusAfterNotices(runStatus, noticesClosed, holdsUpkeep, stuckClosed);
   try {
     await audit.completeRun(runId, { status: runStatus, totals, error: runError });
   } finally {
@@ -2528,4 +2575,4 @@ async function runAutoDispatch(opts = {}) {
   return { runId, status: runStatus, geocoded: run.geo.geocoded, geocode_attempts: run.geo.attempts, ...totals };
 }
 
-module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError } };
+module.exports = { runAutoDispatch, loadEligibleServices, _internals: { loadCapabilityMap, makeCapabilityFn, evaluatePlacement, recordPassOneNoChange, noteArrivalShadow, describeGuardRule, standingConflict, freezeReadArgs, conflictsToSettle, unloadedLiveVisitIds, recordPairCommitFailure, recordPairError, minutesRuleNote, noMoveReason } };

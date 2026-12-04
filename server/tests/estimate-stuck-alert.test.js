@@ -400,6 +400,17 @@ describe('what never raises', () => {
     expect(raised()).toHaveLength(1);
   });
 
+  test('attaches a Call button when the estimate names a UUID customer_id', async () => {
+    const CUST_UUID = '33333333-3333-4333-8333-333333333333';
+    tables.estimates = estimateRow({ ...OPEN_ROW, customer_id: CUST_UUID });
+    await stuck.noteSlotListFailed(REQ, OPEN_ROW, new Error('boom'));
+    expect(raised()).toHaveLength(1);
+    expect(raised()[0].opts.metadata.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: CUST_UUID } })],
+    });
+  });
+
   test('the refusals the page recovers from: refreshed terms, a busy retry, a taken time, a no-booking reload, cards, not found, the rate limit', async () => {
     const routine = [...stuck._private.ROUTINE_ACCEPT_CODES];
     expect(routine).toEqual(expect.arrayContaining([
@@ -573,5 +584,57 @@ describe('closeSettledStuckAlerts', () => {
     episodes.openAdminAlertKeys.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'ECONNRESET' }));
     expect(await stuck.closeSettledStuckAlerts({ now: NOW, conn: fakeConn().conn })).toEqual({ ran: true, open: 0, closed: 0 });
     expect(logger.warn).toHaveBeenCalledWith('[estimate-stuck] settle pass failed: ECONNRESET');
+  });
+
+  test('closes an expired-return stuck alert once the estimate is extended into the future, while leaving booking-stuck alerts open', async () => {
+    const EXTENDED = '77777777-7777-4777-8777-777777777777';
+    const BOOKING_STUCK = '88888888-8888-4888-8888-888888888888';
+    const estRows = {
+      [EXTENDED]: { id: EXTENDED, status: 'sent', archived_at: null, expires_at: '2026-11-12T20:00:00Z' },
+      [BOOKING_STUCK]: { id: BOOKING_STUCK, status: 'viewed', archived_at: null, expires_at: '2026-11-12T20:00:00Z' },
+    };
+    const notifRows = [
+      { dedupe_key: key(EXTENDED), stuck_reason: 'expired' },
+      { dedupe_key: key(BOOKING_STUCK), stuck_reason: 'stuck' },
+    ];
+    episodes.openAdminAlertKeys.mockResolvedValue([key(EXTENDED), key(BOOKING_STUCK)]);
+    const trx = jest.fn((table) => {
+      let whereObj = {};
+      let rawBinds = null;
+      const q = {
+        where: jest.fn((w) => { if (w && typeof w === 'object') whereObj = { ...whereObj, ...w }; return q; }),
+        whereNull: jest.fn(() => q),
+        whereRaw: jest.fn((_sql, binds) => { rawBinds = binds; return q; }),
+        first: jest.fn(async () => (table === 'estimates' ? estRows[whereObj.id] : null)),
+        select: jest.fn(async () => {
+          if (table !== 'notifications') return [];
+          const wanted = Array.isArray(rawBinds?.[0]) ? new Set(rawBinds[0]) : null;
+          return wanted ? notifRows.filter((r) => wanted.has(r.dedupe_key)) : notifRows;
+        }),
+      };
+      return q;
+    });
+    trx.raw = jest.fn(async () => {});
+    const conn = jest.fn((table) => {
+      const q = {
+        where: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereIn: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        select: jest.fn(async () => (table === 'notifications' ? notifRows : Object.values(estRows))),
+      };
+      return q;
+    });
+    conn.raw = jest.fn((s) => s);
+    conn.transaction = jest.fn(async (fn) => fn(trx));
+
+    const out = await stuck.closeSettledStuckAlerts({ now: NOW, conn });
+    expect(out).toEqual({ ran: true, open: 2, closed: 1 });
+    expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
+      trx,
+      [key(EXTENDED)],
+      'estimate extended',
+      expect.objectContaining({ now: NOW, resolution: 'Estimate extended' }),
+    );
   });
 });

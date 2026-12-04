@@ -27,6 +27,8 @@ const RULE_PRICE_FIX = 'integrity.visit_base_price_fix';
 const RULE_VERSION = 'v1';
 const PHASE3_SOURCE = 'cross-record-backfill';
 const INTEGRITY_PHASE3_RULES = new Set([RULE_PRICE_FIX]);
+// Owner 2026-12-04: suppress <= $0.05 rounding noise on visit base-price comparisons.
+const PENNY_ROUNDING_TOLERANCE_CENTS = 5;
 
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'skipped', 'no_show', 'rescheduled', 'completed'];
 const MULTI_PRODUCT_FAMILIES = new Set(['rodent', 'termite_bond']);
@@ -765,7 +767,10 @@ async function processVisitPriceFix(visit, { estByCust, invByCust, serviceIndex,
   const resolved = resolveVisitPriceProof(visit, estByCust, invByCust, serviceIndex, { parentById });
   if (!resolved || !(resolved.proof.amount > 0)) return 'skip';
   const currentPrice = money(visit.estimated_price);
-  if (currentPrice != null && Math.round(currentPrice * 100) === Math.round(resolved.proof.amount * 100)) return 'skip';
+  if (
+    currentPrice != null
+    && Math.abs(Math.round(currentPrice * 100) - Math.round(resolved.proof.amount * 100)) <= PENNY_ROUNDING_TOLERANCE_CENTS
+  ) return 'skip';
 
   const proposalInput = {
     rule_id: RULE_PRICE_FIX,
@@ -1424,6 +1429,7 @@ async function applyIntegrityPriceFixProposal({ trx, proposal, reviewerId, now =
 
 module.exports = {
   RULE_PRICE_FIX,
+  PENNY_ROUNDING_TOLERANCE_CENTS,
   INTEGRITY_PHASE3_RULES,
   live,
   canApplyIntegrityPhase3,
@@ -1432,6 +1438,7 @@ module.exports = {
   extractProvenBasePrice,
   serviceFamilyOf,
   lockLinkedParentEstimateId,
+  processVisitPriceFix,
   scanBasePriceFixProposals,
   runIntegrityPhase3Scan,
   applyIntegrityPriceFixProposal,

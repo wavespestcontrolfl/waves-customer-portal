@@ -38,6 +38,11 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 // Group 1 isolates the phone itself so the masked suffix ("***1234") is
 // derived from the phone's last four digits, never the extension's.
 const PHONE_CANDIDATE_RE = /(?<![A-Za-z0-9])(\+?\d[\d\s().-]{6,}\d)(?:\s*(?:extension|ext\.?|x)\s*\d{1,6})?(?![A-Za-z0-9])/gi;
+// Calendar ISO dates at the start of a candidate ("2026-12-04 941-555-0142") or
+// directly after "(" ("••6646 (2026-12-04)" / "••6646 (2026-12-04 & 2026-12-04)")
+// must not merge with a 4-digit card suffix into a fake phone number, while
+// formatted phone numbers with date-shaped suffixes ("+55 11 2026-12-04") still mask.
+const ISO_DATE_SPLIT_RE = /((?:^|(?<=\())(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d))/;
 // URL-encoded E.164 ("phone=%2B19415551212") starts its digit run right after
 // the alphanumeric "B", which the identifier lookbehind above would skip —
 // handle the encoded form first, before the boundary logic runs.
@@ -61,6 +66,12 @@ function maskEmail(value) {
 }
 
 function redactPhoneCandidate(match, phonePart) {
+  if (!match.startsWith('+') && ISO_DATE_SPLIT_RE.test(match)) {
+    return match
+      .split(ISO_DATE_SPLIT_RE)
+      .map((part, idx) => (idx % 2 === 1 ? part : part.replace(PHONE_CANDIDATE_RE, redactPhoneCandidate)))
+      .join('');
+  }
   const digits = String(phonePart || '').replace(/\D/g, '');
   return digits.length >= 10 ? maskPhone(phonePart) : match;
 }
@@ -318,7 +329,7 @@ const TRIGGER_REGISTRY = {
       return {
         title: p.title || 'New lead',
         body: bodyParts.join(' - '),
-        link: p.leadId ? `/admin/leads?lead=${p.leadId}` : (p.link || '/admin/leads'),
+        link: p.link || (p.leadId ? `/admin/leads?lead=${p.leadId}` : '/admin/leads'),
         // Call: the Leads page's Call Now for the lead, else the customer page's Call (a web form whose lead row
         // failed sends the customer id as leadId) (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
         ...callButtonAlert({ leadId: p.leadId === p.customerId ? null : p.leadId, customerId: p.customerId }),
@@ -532,12 +543,17 @@ const TRIGGER_REGISTRY = {
       link: p.threadId
         ? `/admin/communications?thread=${p.threadId}${p.twilioSid ? `&message=${encodeURIComponent(p.twilioSid)}` : ''}`
         : (p.twilioSid ? `/admin/communications?message=${encodeURIComponent(p.twilioSid)}` : '/admin/communications'),
-      // Handled: the bell's own Done with that note (admin-alert-buttons.js). No reply.
-      // A lead's bare CALL reply also gets Call first, for the text that carried it: the next text's emission sets
-      // the row's buttons again (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
-      alert: { buttons: p.leadPreference === 'call' && p.threadId
-        ? require('./alert-call-button').callButtons({ customerId: p.threadId, close: 'handled' })
-        : require('./admin-alert-buttons').closeNoteButtons('handled') },
+      // Call + Handled on every customer text alert (owner 2026-12-04 "fast path"):
+      // prefer smsSid when valid so Call dials the exact number that texted (including
+      // unknown senders or a customer texting from a secondary phone), falling back to
+      // customerId, and to Handled-only (close_note) when neither valid id is present.
+      alert: {
+        buttons: require('./alert-call-button').callButtons(
+          /^(?:SM|MM)[0-9a-f]{32}$/i.test(String(p.twilioSid || ''))
+            ? { smsSid: p.twilioSid, close: 'handled' }
+            : { customerId: p.threadId, close: 'handled' },
+        ),
+      },
     }),
   },
   // Written directly by messenger-inbox.js ringBell (raiseAdminAlert with a per-thread dedupeKey and bell: true):
@@ -1649,7 +1665,9 @@ async function writeRescuedFault({ trigger, triggerKey, payload, bellMetadata, w
   return { bellWritten, push: { sent: 0, skipped: 'claude_queue' }, policySilenced: true, claudeQueue: true };
 }
 
-async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false } = {}) {
+const optionalFeedMeta = (feed) => (feed ? { feed } : {});
+
+async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
   try {
     const trigger = TRIGGER_REGISTRY[triggerKey];
     if (!trigger) {
@@ -1675,12 +1693,17 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // every admin as opted in to bell + push — an explicit opt-out was
     // silently overridden whenever the query blipped. FAIL CLOSED: no prefs,
     // no delivery to anyone.
+    const pushDispatchedAt = new Date().toISOString();
     let prefs = [];
     try {
       prefs = await db('notification_preferences')
         .where({ trigger_key: triggerKey });
     } catch (e) {
       logger.error(`[notification-triggers] preferences lookup failed for '${triggerKey}' — delivering to nobody (fail closed): ${e.message}`);
+      await recordAdminPushReceipt({
+        triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+        messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'preferences_unavailable',
+      });
       return { bellWritten: false, push: null, prefsUnavailable: true };
     }
 
@@ -1736,7 +1759,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     } catch (e) {
       logger.warn(`[notification-triggers] technicians query failed: ${e.message}`);
       pushFailed = 'recipient_lookup';
-      if (dedupeKey) return { bellWritten: false, push: null, retryable: true };
+      if (dedupeKey) {
+        await recordAdminPushReceipt({
+          triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+          messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'recipient_lookup',
+        });
+        return { bellWritten: false, push: null, retryable: true };
+      }
     }
 
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
@@ -1803,6 +1832,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       priority: trigger.priority,
       payload: safePayload,
       ...(trigger.ownerOnly ? { ownerOnly: true } : {}),
+      ...optionalFeedMeta(feed),
     };
     const writeBell = (metadata) => NotificationService.notifyAdmin(
       trigger.category,
@@ -1834,7 +1864,16 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
             }
             const merged = { ...payload, ...r.payload };
             const rebuilt = sanitizeBuiltNotification(trigger.build(merged), trigger);
-            return { title: rebuilt.title, body: rebuilt.body, link: rebuilt.link, detail: rebuilt.detail, metadata: { payload: sanitizeNotificationPayload(triggerKey, merged) } };
+            return {
+              title: rebuilt.title,
+              body: rebuilt.body,
+              link: rebuilt.link,
+              detail: rebuilt.detail,
+              metadata: {
+                payload: sanitizeNotificationPayload(triggerKey, merged),
+                ...(rebuilt.alert?.buttons !== undefined ? { buttons: rebuilt.alert.buttons } : {}),
+              },
+            };
           },
         } : {}),
         ...(shouldContinue ? { shouldContinue } : {}),
@@ -1909,6 +1948,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // Push: send to all admin/technician subscriptions whose user has push enabled.
     let pushLease = null;
     const subPersistPromises = [];
+    let receiptPushStats = null;
     try {
       const enabledUserIds = pushEnabledIds;
 
@@ -1918,6 +1958,11 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         const stillWanted = await Promise.resolve(beforePush({ dispatching: false })).catch(() => true);
         if (stillWanted === false) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
+          await recordAdminPushReceipt({
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, stats: stats.push,
+            enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
           return stats;
         }
       }
@@ -1927,7 +1972,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           triggerKey, dedupeKey, payload, refreshOnDedupe, pushOnly, pushOnDedupe, deliveredSubscriptionIds, enabledUserIds,
         });
         const leaseResult = leaseNonAcquiredResult(lease, stats);
-        if (leaseResult) return leaseResult;
+        if (leaseResult) {
+          await recordInFlightLeaseReceipt(leaseResult, {
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
+          return leaseResult;
+        }
         pushLease = lease.key ? lease : null;
         const newlyDeliveredIds = [];
         const confirmedSubIds = new Set();
@@ -2071,6 +2122,8 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           newlyDeliveredIds, persistedSubIds, confirmedSubIds, subPersistPromises,
           leaseLost: leaseGuard.isLost(), lookupFailed: leaseGuard.isLookupFailed(),
         });
+        // Preserve raw transport results for audit before normalizing the caller-facing sentinel.
+        receiptPushStats = stats.push;
         // Stopped before any device: nothing went. A fan-out beforeHandoff stopped part way keeps its count.
         if (stats.push?.superseded && !stats.push.sent && !leaseGuard.isAborted()) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
@@ -2085,6 +2138,11 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       // subscription lookup) must not read as a delivered push.
       if (dedupeKey) { stats.push = null; stats.retryable = true; stats.error = e.message; }
     }
+    await recordAdminPushReceipt({
+      triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+      dispatchedAt: pushDispatchedAt, pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed,
+      inFlight: stats.inFlight, enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
+    });
     return stats;
   } catch (err) {
     logger.error(`[notification-triggers] dispatch failed for ${triggerKey}: ${err.message}`);
@@ -2235,6 +2293,19 @@ async function markKeyedPushDeliveredSafe(pushLease) {
     await markPushDedupeDelivered(pushLease.key, pushLease.ownerToken, db);
   } catch (err) {
     logger.warn(`[notification-triggers] failed to mark keyed push delivered: ${err?.code || err?.message || 'error'}`);
+  }
+}
+
+async function recordInFlightLeaseReceipt(leaseResult, entry) {
+  if (!leaseResult?.inFlight) return;
+  await recordAdminPushReceipt({ ...entry, status: 'push_in_flight', inFlight: true });
+}
+
+async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
+  try {
+    await require('./audit-log').auditAdminPushDelivery({ ...rest, notificationId: bellRowId || alertRowId || null });
+  } catch (err) {
+    logger.warn(`[notification-triggers] push receipt audit failed (${err.code || err.name || 'error'})`);
   }
 }
 

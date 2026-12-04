@@ -14,6 +14,7 @@ const {
   stripOwnerOnlyProtocolCostFields,
 } = require('../services/protocol-reader');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/inventory-units');
+const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -88,7 +89,36 @@ function formatVisitLabelFacts(facts) {
   return Object.values(out).some(Boolean) ? out : null;
 }
 
+function formatVisitMixRates(mixRates) {
+  if (!Array.isArray(mixRates) || !mixRates.length) return [];
+  return mixRates
+    .filter((row) => row && clean(row.product))
+    .map((row) => {
+      const pg = row.perGallon && !isMlUnit(row.perGallon.unit) && Number(row.perGallon.amount) > 0
+        ? {
+          amount: Number(row.perGallon.amount),
+          ...(Number(row.perGallon.amountMax) > Number(row.perGallon.amount) ? { amountMax: Number(row.perGallon.amountMax) } : {}),
+          unit: clean(row.perGallon.unit),
+        }
+        : null;
+      const spreader = spreaderForMixRow(row);
+      return {
+        product: clean(row.product),
+        ...(clean(row.generic) ? { generic: clean(row.generic) } : {}),
+        ...(clean(row.where) ? { where: clean(row.where) } : {}),
+        ...(pg ? { perGallon: pg } : {}),
+        ...(Array.isArray(row.sprayers) && row.sprayers.length ? { sprayers: row.sprayers.map(clean).filter(Boolean) } : {}),
+        ...(clean(row.dose) ? { dose: withoutMlLabelRate(clean(row.dose)) } : {}),
+        ...(spreader ? { spreader } : {}),
+        ...(clean(row.sprayVolume) ? { sprayVolume: withoutMlLabelRate(clean(row.sprayVolume)) } : {}),
+        ...(clean(row.limit) ? { limit: clean(row.limit) } : {}),
+        ...(clean(row.epa) ? { epa: clean(row.epa) } : {}),
+      };
+    });
+}
+
 function formatProtocolVisit(v) {
+  const mixRates = formatVisitMixRates(v.mixRates);
   return {
     visit: v.visit,
     month: v.month || null,
@@ -99,6 +129,7 @@ function formatProtocolVisit(v) {
     secondary: withoutMlLabelRate(v.secondary || ''),
     notes: withoutMlLabelRate(v.notes || ''),
     labelFacts: formatVisitLabelFacts(v.labelFacts),
+    ...(mixRates.length ? { mixRates } : {}),
   };
 }
 
@@ -124,9 +155,10 @@ function walkProtocolTree(node, keyPath, acc) {
 
 function visitSearchBlob(v) {
   const lf = v.labelFacts || {};
+  const mix = (v.mixRates || []).map((r) => [r.product, r.generic, r.where, r.dose, r.sprayVolume, r.limit, r.epa].filter(Boolean).join(' ')).join(' ');
   return [
     v.visitType, v.mainGoal, (v.productHints || []).join(' '),
-    v.primary, v.secondary, v.notes,
+    v.primary, v.secondary, v.notes, mix,
     lf.rate, lf.area, lf.limit, lf.safety,
   ].filter(Boolean).join(' ');
 }
@@ -165,6 +197,7 @@ function productRateFields(p) {
 
 function formatReferenceProduct(p) {
   const rainfastMins = p.rainfast_minutes != null && p.rainfast_minutes !== '' ? Number(p.rainfast_minutes) : null;
+  const spreader = spreaderInfoForProduct(p.name);
   return {
     id: String(p.id),
     name: technicianText(clean(p.name)),
@@ -174,6 +207,7 @@ function formatReferenceProduct(p) {
     formulation: p.formulation || null,
     signalWord: p.signal_word || null,
     ...productRateFields(p),
+    ...(spreader ? { spreader } : {}),
     reiHours: p.rei_hours > 0 ? p.rei_hours : null,
     reentry: p.reentry_text || p.reentry_summary || null,
     rainfastMinutes: Number.isFinite(rainfastMins) && rainfastMins > 0 ? rainfastMins : null,
@@ -203,7 +237,15 @@ async function loadReferenceProducts(query) {
     .filter((p) => p && clean(p.name))
     .map(formatReferenceProduct)
     .filter((item) => matchesQuery([
-      item.name, item.category, item.activeIngredient, item.moaGroup, item.signalWord,
+      item.name,
+      item.category,
+      item.activeIngredient,
+      item.moaGroup,
+      item.signalWord,
+      item.spreader ? 'spreader dial' : null,
+      ...(item.spreader?.rows || []).map((r) => `${r.settingLabel} ${r.lbPer1000} lb ${r.basisLabel}`),
+      item.spreader?.weighTestOnly?.reason,
+      item.spreader?.noNumber?.reason,
     ], query));
 }
 

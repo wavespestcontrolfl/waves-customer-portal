@@ -609,8 +609,8 @@ async function getHourlyRainOutlook(lat, lng, { budgetMs = TOTAL_BUDGET_MS, nwsB
 // else one NWS read (joining a read already running for the same grid key); null when NWS fails. A backup answer another
 // reader cached is not used, and no backup read is made. An NWS answer is cached for the other readers.
 // `cacheOnly` returns the fresh cached NWS answer or null and makes no read.
-// `fetchTimeoutMs` (the ads rain-mode record, 2026-11-24): a cron with no one waiting lets each NWS fetch run longer than
-// the 2.5 s default; its first prod ticks lost 4 of 6 areas to that timeout at the busy top of the hour.
+// `fetchTimeoutMs`: a background cron with no one waiting lets each NWS fetch run longer than
+// the 2.5 s default; early prod ticks lost 4 of 6 areas to that timeout at the busy top of the hour.
 async function getNwsHourlyRain(lat, lng, { fetchTimeoutMs: askedMs, cacheOnly = false } = {}) {
   // Only ever longer than the default: a shorter wait would cut a read other callers share.
   const fetchTimeoutMs = Math.max(FETCH_TIMEOUT_MS, Number(askedMs) || 0);
@@ -692,7 +692,7 @@ async function nwsHourly(latNum, lngNum, deadlineAt, fetchTimeoutMs = FETCH_TIME
   return hours.length === 0 ? null : hours;
 }
 
-// Patient hourly read for background rain jobs (rain-pass, schedule rain record, rain-term, ads rain-mode):
+// Patient hourly read for background rain jobs (rain-pass, schedule rain record, rain-term):
 // NWS stays primary (10 s timeout + one retry). When NWS fails both attempts, falls back to the already-paid
 // Open-Meteo Standard backup (getOpenMeteoHourlyBackup) so an NWS outage does not blind rain automation.
 // Callers injecting a custom `read` in unit tests stay isolated unless they also pass `backup`.

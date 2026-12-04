@@ -15,6 +15,7 @@ const { detectServiceLine } = require('./service-report/service-line-configs');
 const { PROPERTY_SCOPE_COLUMNS } = require('./service-report/same-line-visit');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-report/visit-property-scope');
 const { dateOnlyString, formatDateOnly } = require('../utils/date-only');
+const { loadPhase2VisitContext } = require('./closeout-hotspots');
 
 const HANDOFF_MAX_CHARS = 140;
 const SHORT_DWELL_MINUTES = 8;
@@ -87,7 +88,7 @@ async function loadHandoffCandidatePage({ knex, customerId, serviceLine, exclude
     .orderBy('sr.id', 'desc');
   if (offset > 0 && typeof ordered.offset === 'function') ordered.offset(offset);
   if (typeof ordered.limit === 'function') ordered.limit(CANDIDATE_PAGE_SIZE);
-  return ordered.select('sr.id', 'sr.service_date', 'sr.technician_notes', 'sr.service_type', 'sr.service_line', 't.name as tech_name', ...ssColumns);
+  return ordered.select('sr.id', 'sr.service_date', 'sr.technician_notes', 'sr.structured_notes', 'sr.service_type', 'sr.service_line', 't.name as tech_name', ...ssColumns);
 }
 
 async function scanHandoffPages({ knex, currentScope, caches, customerId, serviceLine, serviceType, excludeServiceId, beforeDate }) {
@@ -294,16 +295,293 @@ async function handoffContextField(knex, contextOrService, explicitServiceLine =
   const service = isContextWrapper ? contextOrService.service : contextOrService;
   if (!service?.customerId) return {};
   const serviceLine = explicitServiceLine || detectServiceLine(service.serviceType || '');
-  const handoff = await loadLastTechHandoff({
-    knex,
-    customerId: service.customerId,
-    propertyId: service.propertyId || null,
-    serviceLine,
-    serviceType: service.serviceType || null,
-    excludeServiceId: service.id || null,
-    beforeDate: service.scheduledDate || null,
-  });
-  return handoff ? { lastTechHandoff: handoff } : {};
+  try {
+    return await loadPhase2VisitContext(knex, service, serviceLine, {
+      loadPage: loadHandoffCandidatePage,
+      matchesLine: matchesHandoffServiceLine,
+      summarize: summarizeHandoffNote,
+      shortDate: formatShortDate,
+      loadHandoff: loadLastTechHandoff,
+    });
+  } catch (err) {
+    logger.warn(`[closeout-handoff] unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
+    return {};
+  }
+}
+
+const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard\s+(?:membership|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
+
+function isTreatmentAddon(row) {
+  const key = String(row?.service_key_snapshot || row?.serviceKey || '').trim();
+  const name = String(row?.service_name || row?.serviceName || '').trim();
+  return Boolean(key || name) && !NON_TREATMENT_ADDON_RE.test(key) && !NON_TREATMENT_ADDON_RE.test(name);
+}
+
+async function treatmentAddonsContextField(knex, serviceId) {
+  if (!knex || !serviceId) return {};
+  try {
+    const rows = await knex('scheduled_service_addons').where({ scheduled_service_id: serviceId }).orderBy('id', 'asc')
+      .select('id', 'service_id', 'service_name', 'service_key_snapshot');
+    const treatmentAddons = (Array.isArray(rows) ? rows : []).filter(isTreatmentAddon).map((r) => ({
+      id: r.id, serviceId: r.service_id || null, serviceKey: r.service_key_snapshot || null,
+      serviceName: String(r.service_name || '').trim() || 'Additional treatment',
+    }));
+    return treatmentAddons.length > 0 ? { treatmentAddons } : {};
+  } catch (err) {
+    logger.warn(`[closeout-handoff] treatment add-on lookup failed for ${serviceId}: ${err?.message || err}`);
+    return { treatmentAddonsUnavailable: true };
+  }
+}
+
+function localDateOnly(val) {
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
+  }
+  return dateOnlyString(val) || '';
+}
+
+function normalizeSubmittedEntry(item, { forcedStatus = null } = {}) {
+  if (!item || typeof item !== 'object') return null;
+  const id = item.id != null ? String(item.id).trim() : '';
+  if (!id) return null;
+  const note = typeof item.note === 'string' ? item.note.trim() : '';
+  const reason = typeof item.reason === 'string' ? item.reason.trim() : '';
+  if (forcedStatus) {
+    if (item.status && item.status !== forcedStatus) return { id, status: 'conflict', note: '', reason: '' };
+    return { id, status: forcedStatus, note, reason };
+  }
+  const status = item.status === 'done' || item.status === 'not_done' ? item.status : null;
+  return status ? { id, status, note, reason } : null;
+}
+
+const hasTreatmentAddonCheckSignal = (body) => Boolean(
+  body && (body.treatmentAddonCheckEnforced === true || body.treatmentAddonOutcomes !== undefined || body.notDoneTreatmentAddons !== undefined),
+);
+
+function treatmentAddonOutcomesNotesField(body) {
+  const outcomes = Array.isArray(body?.treatmentAddonOutcomes) ? body.treatmentAddonOutcomes : [];
+  const notDone = Array.isArray(body?.notDoneTreatmentAddons) ? body.notDoneTreatmentAddons : [];
+  return {
+    ...(body?.treatmentAddonCheckEnforced === true ? { treatmentAddonCheckEnforced: true } : {}),
+    ...(outcomes.length ? { treatmentAddonOutcomes: outcomes.slice(0, 50) } : {}),
+    ...(notDone.length ? { notDoneTreatmentAddons: notDone.slice(0, 50) } : {}),
+  };
+}
+
+function indexSubmittedAddonOutcomes(body) {
+  const byId = new Map();
+  const recordEntry = (item, opts) => {
+    const norm = normalizeSubmittedEntry(item, opts);
+    if (!norm) return;
+    const prev = byId.get(norm.id);
+    if (norm.status === 'conflict' || (prev && (prev.status !== norm.status || prev.note !== norm.note || prev.reason !== norm.reason))) {
+      byId.set(norm.id, { status: 'conflict', reason: '', note: '' });
+      return;
+    }
+    byId.set(norm.id, { status: norm.status, reason: norm.reason, note: norm.note });
+  };
+  for (const item of Array.isArray(body?.treatmentAddonOutcomes) ? body.treatmentAddonOutcomes : []) recordEntry(item);
+  for (const item of Array.isArray(body?.notDoneTreatmentAddons) ? body.notDoneTreatmentAddons : []) recordEntry(item, { forcedStatus: 'not_done' });
+  return byId;
+}
+
+function formatVerifiedAddonLabel(row, reason = '') {
+  const safeName = sanitizeAlertSegment(row?.service_name, 'Additional treatment');
+  const safeReason = sanitizeAlertSegment(reason, '');
+  return safeReason ? `${safeName} (${safeReason.slice(0, 140)})` : safeName;
+}
+
+function partitionTreatmentAddonOutcomes(treatmentRows, body) {
+  const byId = indexSubmittedAddonOutcomes(body);
+  const skippedRows = [];
+  const missingRows = [];
+  for (const row of treatmentRows) {
+    const rowId = row.id != null ? String(row.id) : null;
+    const match = rowId ? byId.get(rowId) : null;
+    if (!match || match.status === 'conflict' || (match.status === 'done' && !match.note)) {
+      missingRows.push({ id: rowId, serviceName: row.service_name, label: formatVerifiedAddonLabel(row) });
+    } else if (match.status === 'not_done') {
+      skippedRows.push({ id: rowId, serviceName: row.service_name, reason: match.reason, label: formatVerifiedAddonLabel(row, match.reason) });
+    }
+  }
+  return { skippedRows, missingRows };
+}
+
+function resolvedOutcomeBody(completionInput, record) {
+  const body = completionInput?.body;
+  if (hasTreatmentAddonCheckSignal(body)) return body;
+  let notes = record?.structured_notes;
+  if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { notes = null; } }
+  return notes && typeof notes === 'object' ? notes : body;
+}
+
+async function evaluateAddOnBillingReview({
+  lawnWarningFindings = [], savedFindings = [], applicationRequiredCode, knex = db, serviceId, completionInput = null, record = null, skipTreatmentCheck = false,
+} = {}) {
+  const findings = lawnWarningFindings.length ? lawnWarningFindings : savedFindings;
+  const chemicalHold = Boolean(Array.isArray(findings) && findings.some((f) => f && f.code === applicationRequiredCode));
+  const empty = { hold: chemicalHold, chemicalHold, treatmentAddonHold: false, lookupFailed: false, skippedRows: [], missingRows: [] };
+  const outcomeBody = resolvedOutcomeBody(completionInput, record);
+  if (!serviceId || skipTreatmentCheck || !hasTreatmentAddonCheckSignal(outcomeBody)) return empty;
+  let rows;
+  try {
+    rows = await knex('scheduled_service_addons').where({ scheduled_service_id: serviceId }).select('id', 'service_name', 'service_key_snapshot');
+  } catch (err) {
+    logger.warn(`[closeout-handoff] treatment add-on billing-hold check failed for ${serviceId} (failing closed): ${err?.message || err}`);
+    return { ...empty, hold: true, treatmentAddonHold: true, lookupFailed: true };
+  }
+  const treatmentRows = (Array.isArray(rows) ? rows : []).filter(isTreatmentAddon);
+  if (!treatmentRows.length) return empty;
+  const { skippedRows, missingRows } = partitionTreatmentAddonOutcomes(treatmentRows, outcomeBody);
+  const treatmentAddonHold = skippedRows.length > 0 || missingRows.length > 0;
+  return { ...empty, hold: chemicalHold || treatmentAddonHold, treatmentAddonHold, skippedRows, missingRows };
+}
+
+function buildChemicalHoldAlertInput({ svc, baseMeta, unpaidExistingOnChemicalHold, applicationRequiredCode }) {
+  return {
+    spec: {
+      area: 'Billing', action: 'review held invoice for unverified chemical add-on', severity: 'needs-you', who: 'person',
+      why: unpaidExistingOnChemicalHold
+        ? 'A chemical area add-on had no recorded application, so collection on the open invoice was held.'
+        : 'A chemical area add-on was completed without a recorded product application, so automatic invoicing was held.',
+      link: `/admin/customers?customerId=${svc.customer_id}`, subject: { type: 'visit', id: String(svc.id) }, doneWhen: 'invoice_reviewed',
+    },
+    options: {
+      bell: true, dedupeKey: `unrecorded_chemical_addon_billing:${svc.id}`,
+      detail: `Visit ${svc.id} (${svc.service_type || 'service'}) completed with a chemical add-on warning (no product application recorded). Confirm with the technician whether the add-on was applied before issuing or collecting the invoice.`,
+      metadata: { ...baseMeta, reason: applicationRequiredCode },
+    },
+  };
+}
+
+function treatmentHoldCopy(review, unpaidExistingOnChemicalHold) {
+  const skippedLabels = (review?.skippedRows || []).map((r) => r.label);
+  const missingLabels = (review?.missingRows || []).map((r) => r.label);
+  const hasSkipped = skippedLabels.length > 0;
+  const verb = unpaidExistingOnChemicalHold ? 'collection on the open invoice was held' : 'automatic invoicing was held';
+  if (review?.lookupFailed) {
+    return {
+      skippedLabels, missingLabels, reasonCode: 'treatment_addon_lookup_failed',
+      action: 'review held invoice for unconfirmed add-on',
+      why: `Could not verify scheduled add-on treatments at closeout, so ${verb}.`,
+    };
+  }
+  return {
+    skippedLabels, missingLabels,
+    reasonCode: hasSkipped ? 'treatment_addon_not_done' : 'treatment_addon_unconfirmed',
+    action: hasSkipped ? 'review held invoice for skipped add-on' : 'review held invoice for unconfirmed add-on',
+    why: hasSkipped ? `A scheduled add-on treatment was marked not done, so ${verb}.` : `A scheduled add-on treatment was not confirmed at closeout, so ${verb}.`,
+  };
+}
+
+function buildAddOnBillingHoldAlertInput({
+  svc, record, review, unpaidExistingOnChemicalHold, heldInvoiceId = null, applicationRequiredCode,
+}) {
+  const baseMeta = { scheduledServiceId: svc.id, serviceRecordId: record?.id || null, customerId: svc.customer_id, heldInvoiceId };
+  if (review?.chemicalHold && !review?.treatmentAddonHold) {
+    return buildChemicalHoldAlertInput({ svc, baseMeta, unpaidExistingOnChemicalHold, applicationRequiredCode });
+  }
+  const { skippedLabels, missingLabels, reasonCode, action, why } = treatmentHoldCopy(review, unpaidExistingOnChemicalHold);
+  const detailParts = [
+    skippedLabels.length ? `Not done: ${skippedLabels.join('; ')}.` : null,
+    missingLabels.length ? `Unconfirmed: ${missingLabels.join('; ')}.` : null,
+    review?.chemicalHold ? 'Chemical area add-on also had no recorded product application.' : null,
+  ].filter(Boolean).join(' ');
+  return {
+    spec: {
+      area: 'Billing', action, severity: 'needs-you', who: 'person', why,
+      link: `/admin/customers?customerId=${svc.customer_id}`, subject: { type: 'visit', id: String(svc.id) }, doneWhen: 'invoice_reviewed',
+    },
+    options: {
+      bell: true, dedupeKey: `treatment_addon_billing_hold:${svc.id}`,
+      detail: `Visit ${svc.id} (${svc.service_type || 'service'}) held for billing review. ${detailParts || 'Verify add-on completion before billing.'}`,
+      metadata: { ...baseMeta, reason: reasonCode, skippedAddons: skippedLabels, unconfirmedAddons: missingLabels, chemicalHold: Boolean(review?.chemicalHold) },
+    },
+  };
+}
+
+function addonOutcomeBillingLine({ billingHeld, confirmedCovered }) {
+  if (billingHeld) return 'Automatic invoicing was held for office review.';
+  if (confirmedCovered) return 'Visit was already paid or covered; follow up to reschedule or adjust billing if needed.';
+  return 'Follow up to reschedule and verify whether billing adjustment is needed.';
+}
+
+function buildAddonFollowupCopy(review, { techName, customerName }) {
+  const skippedLabels = (review?.skippedRows || []).map((r) => r.label);
+  const missingLabels = (review?.missingRows || []).map((r) => r.label);
+  const hasSkipped = skippedLabels.length > 0;
+  const action = hasSkipped ? 'follow up on skipped add-on treatment' : 'verify unconfirmed add-on treatment';
+  const rawWhy = hasSkipped
+    ? cutAtWord(`${techName} skipped ${skippedLabels.length} add-on treatment${skippedLabels.length > 1 ? 's' : ''} for ${customerName}`, 110)
+    : cutAtWord(`${customerName} closed with unconfirmed add-on treatment${missingLabels.length > 1 ? 's' : ''}`, 110);
+  const detailItems = [
+    skippedLabels.length ? `Not done: ${skippedLabels.join('; ')}.` : null,
+    missingLabels.length ? `Unconfirmed: ${missingLabels.join('; ')}.` : null,
+    review?.lookupFailed ? 'Scheduled add-on check could not be verified at closeout.' : null,
+  ].filter(Boolean).join(' ');
+  return { skippedLabels, missingLabels, action, why: breaksAlertRules(rawWhy) ? 'Follow up on an unconfirmed or skipped add-on treatment.' : rawWhy, detailItems };
+}
+
+function buildNotDoneAddonAlertParts(svc, review, actor, { billingHeld = false, confirmedCovered = false } = {}) {
+  const schedDay = localDateOnly(svc.scheduled_date) || 'undated';
+  const windowTag = String(svc.window_start || '').trim().slice(0, 5) || 'any';
+  const customerName = sanitizeAlertSegment([svc.customer_first_name, svc.customer_last_name].filter(Boolean).join(' ') || svc.customer_name, 'Customer');
+  const techName = sanitizeAlertSegment(actor?.technician?.name || svc.tech_name, 'Technician');
+  const serviceLabel = sanitizeAlertSegment(svc.service_type, 'service');
+  const datePart = schedDay !== 'undated' ? `&date=${encodeURIComponent(schedDay)}` : '';
+  const { skippedLabels, missingLabels, action, why, detailItems } = buildAddonFollowupCopy(review, { techName, customerName });
+  return {
+    facts: {
+      area: 'Schedule', action, severity: 'needs-you', why,
+      link: `/admin/dispatch?tab=schedule${datePart}&appointment=${encodeURIComponent(svc.id)}`,
+      subject: { type: 'visit', id: String(svc.id) }, doneWhen: 'visit_rescheduled_or_resolved', who: 'person',
+    },
+    options: {
+      bell: true, dedupeKey: `tech_not_done_addon:${svc.id}:${schedDay}:${windowTag}`,
+      detail: `${techName} completed ${serviceLabel} for ${customerName}. ${detailItems} ${addonOutcomeBillingLine({ billingHeld, confirmedCovered })}`,
+      metadata: { serviceId: svc.id, customerId: svc.customer_id || null, technicianId: svc.technician_id || null, items: skippedLabels, unconfirmedItems: missingLabels, lookupFailed: Boolean(review?.lookupFailed), billingHeld, confirmedCovered },
+    },
+  };
+}
+
+function needsAddonFollowupAlert(review, billingAlertSent) {
+  const hasSkipped = Array.isArray(review?.skippedRows) && review.skippedRows.length > 0;
+  const hasUnconfirmed = Boolean(review?.lookupFailed || (Array.isArray(review?.missingRows) && review.missingRows.length > 0));
+  return hasSkipped || (!billingAlertSent && hasUnconfirmed);
+}
+
+async function alertNotDoneTreatmentAddonsIfNeeded({
+  svc, review = null, actor = null, billingHeld = false, confirmedCovered = false, billingAlertSent = false, completionInput = null, raiseAlert = null,
+} = {}) {
+  if (!svc?.id || !needsAddonFollowupAlert(review, billingAlertSent)) return { flagged: false, required: false };
+  try {
+    const raise = raiseAlert || require('./admin-alert-compose').raiseAdminAlert;
+    const { facts, options } = buildNotDoneAddonAlertParts(svc, review, actor || completionInput?.actor, { billingHeld, confirmedCovered });
+    const result = await raise('schedule', facts, options);
+    return { flagged: Boolean(result), required: true };
+  } catch (err) {
+    logger.warn(`[closeout-handoff] not-done add-on alert failed for ${svc?.id}: ${err?.message || err}`);
+    return { flagged: false, required: true, error: err };
+  }
+}
+
+function skippedAddonAlertFailureResponse(record, released, staleMs = 300000) {
+  const retryMin = Math.ceil(staleMs / 60000);
+  const error = released
+    ? 'The office follow-up alert for the skipped add-on treatment could not be saved — the closeout is saved but NOT finalized. Retry the closeout in a moment.'
+    : `The office follow-up alert for the skipped add-on treatment could not be saved — the closeout is saved but NOT finalized. Retry in about ${retryMin} minutes.`;
+  return { status: 503, body: { error, code: 'skipped_addon_alert_failed', ...(released ? {} : { retryAfterMs: staleMs }), serviceRecordId: record?.id || null } };
+}
+
+async function ensureSkippedAddonFollowupAlert({
+  svc, record, review, billingHeld = false, confirmedCovered = false, billingAlertSent = false, completionInput = null, completionAttempt = null, CompletionAttempts = null, raiseAlert = null,
+} = {}) {
+  const res = await alertNotDoneTreatmentAddonsIfNeeded({ svc, review, billingHeld, confirmedCovered, billingAlertSent, completionInput, raiseAlert });
+  if (!res.required || res.flagged) return null;
+  const err = res.error || new Error('skipped_addon_alert_not_recorded');
+  logger.error(`[closeout-handoff] skipped_addon_alert_failed for visit ${svc?.id} — closeout NOT finalized: ${err.message}`);
+  const released = completionAttempt && CompletionAttempts ? await CompletionAttempts.releaseCompletionAttemptForResume(completionAttempt, err) : false;
+  return skippedAddonAlertFailureResponse(record, released, CompletionAttempts?.STALE_SIDE_EFFECTS_MS || 300000);
 }
 
 module.exports = {
@@ -316,4 +594,6 @@ module.exports = {
   flagShortDwellIfNeeded,
   computeDwellMinutes,
   summarizeHandoffNote,
+  isTreatmentAddon, treatmentAddonsContextField, treatmentAddonOutcomesNotesField,
+  evaluateAddOnBillingReview, buildAddOnBillingHoldAlertInput, alertNotDoneTreatmentAddonsIfNeeded, ensureSkippedAddonFollowupAlert,
 };

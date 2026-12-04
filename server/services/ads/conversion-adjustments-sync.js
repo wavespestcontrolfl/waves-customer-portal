@@ -27,6 +27,14 @@ const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 2000;
 const RESTATEMENT_MIN_DELTA = 0.5;
 const DEFAULT_CURRENCY = 'USD';
+const CONVERSION_NOT_FOUND_SETTLE_MS = 24 * 60 * 60 * 1000;
+const TERMINAL_ADJUSTMENT_STATUSES = new Set(['conversion_not_found', 'already_retracted', 'expired']);
+const TERMINAL_ADJUSTMENT_ERROR_CODES = new Map([
+  [4, 'CONVERSION_ALREADY_RETRACTED'],
+  [5, 'CONVERSION_NOT_FOUND'],
+  [6, 'CONVERSION_EXPIRED'],
+]);
+const NON_SURCHARGE_PAYMENT_STATUSES = new Set(['failed', 'canceled', 'cancelled']);
 
 const RETRACTED_INVOICE_STATUSES = new Set(['void', 'refunded', 'canceled', 'cancelled']);
 // `handled` means a /book "Can't find a time?" lead closed itself because the
@@ -143,9 +151,16 @@ function collectMatchedPayments(inv, byCharge, byPi) {
   return matched;
 }
 
+function paymentSurchargeAmount(payment, pStatus) {
+  if (NON_SURCHARGE_PAYMENT_STATUSES.has(pStatus)) return 0;
+  const surPaidCents = parseFiniteNumber(payment.surcharge_amount_cents);
+  return Number.isFinite(surPaidCents) && surPaidCents > 0 ? surPaidCents / 100 : 0;
+}
+
 function summarizePaymentRefunds(matched) {
   let fullyRefunded = false;
   let partialRefundAmount = 0;
+  let surchargeAmount = 0;
   let refundedAt = null;
   for (const p of matched) {
     const pStatus = String(p.status || '').trim().toLowerCase();
@@ -161,12 +176,19 @@ function summarizePaymentRefunds(matched) {
     if (isFull) fullyRefunded = true;
     else if (baseRefund > 0) partialRefundAmount += baseRefund;
 
+    surchargeAmount += paymentSurchargeAmount(p, pStatus);
+
     const ts = (isFull || rawRefund > 0) ? (p.refunded_at || p.updated_at || null) : null;
     if (ts && (!refundedAt || new Date(ts) > new Date(refundedAt))) {
       refundedAt = ts;
     }
   }
-  return { fullyRefunded, partialRefundAmount, refundedAt };
+  return {
+    fullyRefunded,
+    partialRefundAmount,
+    surchargeAmount: Math.round(surchargeAmount * 100) / 100,
+    refundedAt,
+  };
 }
 
 async function loadRefundSignalsForInvoices(knex, invoicesById) {
@@ -189,6 +211,7 @@ async function loadRefundSignalsForInvoices(knex, invoicesById) {
       'status',
       'refund_status',
       'refund_amount',
+      'surcharge_amount_cents',
       'refunded_surcharge_cents',
       'stripe_charge_id',
       'stripe_payment_intent_id',
@@ -231,6 +254,8 @@ function buildRetractionCandidate(row, { payloadSummary, adjustmentDateTime, rea
     leadId: row.lead_id || null,
     reason,
     payloadSummary,
+    sentAt: row.sent_at || null,
+    eventTimestamp: row.event_timestamp || null,
   };
 }
 
@@ -258,6 +283,14 @@ function restatementBaseline(row, lastAdjustment) {
   return parseFiniteNumber(isPriorRestatement ? lastAdjustment.adjustedValue : row.conversion_value);
 }
 
+function isSurchargeOnlyDelta(currentValue, baselineValue, refundSignal) {
+  const surchargeAmount = refundSignal?.surchargeAmount || 0;
+  const partialRefund = refundSignal?.partialRefundAmount || 0;
+  if (partialRefund !== 0 || !(surchargeAmount > 0)) return false;
+  const baseWithoutSurcharge = Math.round((currentValue - surchargeAmount) * 100) / 100;
+  return Math.abs(baseWithoutSurcharge - baselineValue) < RESTATEMENT_MIN_DELTA;
+}
+
 function evaluateCompletedJobRow(row, payloadSummary, lastAdjustment, { invoicesById, refundSignalsByInvoiceId, nowDate }) {
   if (!row.invoice_id) return null;
   const invId = String(row.invoice_id);
@@ -278,8 +311,21 @@ function evaluateCompletedJobRow(row, payloadSummary, lastAdjustment, { invoices
     return buildRetractionCandidate(row, { payloadSummary, adjustmentDateTime, reason: 'invoice_zero_or_negative' });
   }
 
+  // Year-1 ACV uploads reflect recurring contract value rather than the single
+  // invoice total; never restate them down to an invoice-level amount.
+  if (payloadSummary?.valueSource === 'recurring_year1_acv') {
+    return null;
+  }
+
   const baselineValue = restatementBaseline(row, lastAdjustment);
   if (!Number.isFinite(baselineValue) || Math.abs(currentValue - baselineValue) < RESTATEMENT_MIN_DELTA) {
+    return null;
+  }
+
+  // Stripe card surcharge pass-through writes the 2.9% fee into invoices.total
+  // after payment; when the initial upload ran before payment, skip restatement
+  // if removing the surcharge matches the uploaded baseline.
+  if (isSurchargeOnlyDelta(currentValue, baselineValue, refundSignal)) {
     return null;
   }
 
@@ -298,6 +344,8 @@ function evaluateCompletedJobRow(row, payloadSummary, lastAdjustment, { invoices
     leadId: row.lead_id || null,
     reason: 'invoice_value_changed',
     payloadSummary,
+    sentAt: row.sent_at || null,
+    eventTimestamp: row.event_timestamp || null,
   };
 }
 
@@ -323,6 +371,10 @@ function evaluateSentUploadRow(row, context) {
   if (!row || !row.transaction_id) return null;
   const payloadSummary = parseJsonObject(row.payload_summary);
   const lastAdjustment = payloadSummary.lastAdjustment || null;
+
+  if (TERMINAL_ADJUSTMENT_STATUSES.has(lastAdjustment?.status)) {
+    return null;
+  }
 
   if (
     lastAdjustment?.adjustmentType === adjustments.ADJUSTMENT_TYPES.RETRACTION
@@ -454,7 +506,7 @@ function summarizeCounts(candidates) {
 }
 
 function toPublicCandidate(candidate) {
-  const { payloadSummary: _ignored, ...publicFields } = candidate;
+  const { payloadSummary: _ignored, sentAt: _sentAt, eventTimestamp: _eventTimestamp, ...publicFields } = candidate;
   return publicFields;
 }
 
@@ -484,24 +536,99 @@ function decodeDetailErrors(detail) {
   }
 }
 
+function extractPartialErrors(partialFailureError) {
+  if (!partialFailureError) return [];
+  if (Array.isArray(partialFailureError.errors)) return partialFailureError.errors;
+  if (Array.isArray(partialFailureError.details)) {
+    return partialFailureError.details.flatMap(decodeDetailErrors);
+  }
+  return [];
+}
+
+function extractAdjustmentIndexes(err) {
+  const indexes = [];
+  const elements = err?.location?.field_path_elements || err?.location?.fieldPathElements || [];
+  for (const el of elements) {
+    if ((el?.field_name === 'conversion_adjustments' || el?.fieldName === 'conversion_adjustments') && el?.index != null) {
+      indexes.push(Number(el.index));
+    }
+  }
+  return indexes;
+}
+
 function extractFailedIndexes(partialFailureError) {
   const failedIndexes = new Set();
-  if (!partialFailureError) return failedIndexes;
-  const errors = Array.isArray(partialFailureError.errors)
-    ? partialFailureError.errors
-    : (Array.isArray(partialFailureError.details)
-      ? partialFailureError.details.flatMap(decodeDetailErrors)
-      : []);
-
-  for (const err of errors) {
-    const elements = err?.location?.field_path_elements || err?.location?.fieldPathElements || [];
-    for (const el of elements) {
-      if ((el?.field_name === 'conversion_adjustments' || el?.fieldName === 'conversion_adjustments') && el?.index != null) {
-        failedIndexes.add(Number(el.index));
-      }
+  for (const err of extractPartialErrors(partialFailureError)) {
+    for (const idx of extractAdjustmentIndexes(err)) {
+      failedIndexes.add(idx);
     }
   }
   return failedIndexes;
+}
+
+function resolveAdjustmentErrorCode(err) {
+  const raw = err?.error_code?.conversion_adjustment_upload_error
+    ?? err?.errorCode?.conversionAdjustmentUploadError;
+  if (raw == null) return null;
+  if (typeof raw === 'string') return raw.trim().toUpperCase() || null;
+  if (typeof raw === 'number') {
+    try {
+      const { errors: googleAdsErrors } = require('google-ads-api');
+      const enumMap = googleAdsErrors?.ConversionAdjustmentUploadErrorEnum?.ConversionAdjustmentUploadError;
+      if (enumMap && enumMap[raw]) return String(enumMap[raw]);
+    } catch {
+      // Fall back to static map if google-ads-api fails to load.
+    }
+    return TERMINAL_ADJUSTMENT_ERROR_CODES.get(raw) || null;
+  }
+  return null;
+}
+
+function extractPerIndexErrorCodes(partialFailureError) {
+  const byIndex = new Map();
+  for (const err of extractPartialErrors(partialFailureError)) {
+    const code = resolveAdjustmentErrorCode(err);
+    if (!code) continue;
+    for (const idx of extractAdjustmentIndexes(err)) {
+      if (!byIndex.has(idx)) byIndex.set(idx, new Set());
+      byIndex.get(idx).add(code);
+    }
+  }
+  return byIndex;
+}
+
+function terminalOutcomeForErrorCodes(errorCodes, candidate, nowDate) {
+  if (!errorCodes || !errorCodes.size) return null;
+  if (errorCodes.has('CONVERSION_ALREADY_RETRACTED')) {
+    return { status: 'already_retracted', errorCode: 'CONVERSION_ALREADY_RETRACTED' };
+  }
+  if (errorCodes.has('CONVERSION_EXPIRED')) {
+    return { status: 'expired', errorCode: 'CONVERSION_EXPIRED' };
+  }
+  if (errorCodes.has('CONVERSION_NOT_FOUND')) {
+    const refTs = candidate.sentAt || candidate.eventTimestamp;
+    const refMs = refTs ? new Date(refTs).getTime() : NaN;
+    if (Number.isFinite(refMs) && (nowDate.getTime() - refMs) >= CONVERSION_NOT_FOUND_SETTLE_MS) {
+      return { status: 'conversion_not_found', errorCode: 'CONVERSION_NOT_FOUND' };
+    }
+  }
+  return null;
+}
+
+function selectTerminalErrorCandidates(uploadableCandidates, uploadResult, nowDate) {
+  if (!uploadResult || uploadResult.dryRun || uploadResult.skipped || uploadResult.reason === 'not_configured') {
+    return [];
+  }
+  if (!uploadResult.partialFailureError) return [];
+  const perIndex = extractPerIndexErrorCodes(uploadResult.partialFailureError);
+  if (!perIndex.size) return [];
+
+  const terminal = [];
+  uploadableCandidates.forEach((candidate, idx) => {
+    const outcome = terminalOutcomeForErrorCodes(perIndex.get(idx), candidate, nowDate);
+    if (outcome) terminal.push({ candidate, ...outcome });
+  });
+  return terminal;
 }
 
 function isConfirmedResultRow(resRow, candidate) {
@@ -543,6 +670,34 @@ async function stampLastAdjustments(knex, confirmedCandidates, sentAtIso) {
       adjustmentDateTime: candidate.adjustmentDateTime,
       status: 'sent',
       sentAt: sentAtIso,
+    };
+    const nextSummary = {
+      ...candidate.payloadSummary,
+      lastAdjustment,
+    };
+    await knex('google_ads_conversion_uploads')
+      .where({ id: candidate.uploadId, status: 'sent' })
+      .update({
+        payload_summary: JSON.stringify(nextSummary),
+        updated_at: knex.fn.now(),
+      });
+    stamped += 1;
+  }
+  return stamped;
+}
+
+async function stampTerminalAdjustments(knex, terminalEntries, recordedAtIso) {
+  let stamped = 0;
+  for (const { candidate, status, errorCode } of terminalEntries) {
+    const lastAdjustment = {
+      adjustmentType: candidate.adjustmentType,
+      ...(candidate.adjustmentType === adjustments.ADJUSTMENT_TYPES.RESTATEMENT
+        ? { adjustedValue: candidate.adjustedValue }
+        : {}),
+      adjustmentDateTime: candidate.adjustmentDateTime,
+      status,
+      errorCode,
+      recordedAt: recordedAtIso,
     };
     const nextSummary = {
       ...candidate.payloadSummary,
@@ -605,6 +760,7 @@ function emptySyncResponse({ gateLive, configured, dryRun, skipped, reason, coun
     appliedCount: 0,
     failedCount: 0,
     stampedCount: 0,
+    terminalStampedCount: 0,
     counts,
     candidates,
     skippedItems,
@@ -670,8 +826,13 @@ async function runDailyConversionAdjustmentsSync({
   });
 
   const confirmed = selectConfirmedCandidates(uploadableCandidates, uploadResult);
+  const nowIso = nowDate.toISOString();
   const stampedCount = confirmed.length
-    ? await stampLastAdjustments(knex, confirmed, nowDate.toISOString())
+    ? await stampLastAdjustments(knex, confirmed, nowIso)
+    : 0;
+  const terminalEntries = selectTerminalErrorCandidates(uploadableCandidates, uploadResult, nowDate);
+  const terminalStampedCount = terminalEntries.length
+    ? await stampTerminalAdjustments(knex, terminalEntries, nowIso)
     : 0;
 
   return {
@@ -685,6 +846,7 @@ async function runDailyConversionAdjustmentsSync({
     appliedCount: uploadResult.appliedCount || 0,
     failedCount: uploadResult.failedCount || 0,
     stampedCount,
+    terminalStampedCount,
     counts,
     candidates: publicCandidates,
     skippedItems,
@@ -699,11 +861,16 @@ module.exports = {
   _private: {
     LOOKBACK_DAYS,
     RESTATEMENT_MIN_DELTA,
+    CONVERSION_NOT_FOUND_SETTLE_MS,
+    TERMINAL_ADJUSTMENT_STATUSES,
     RETRACTED_INVOICE_STATUSES,
     JUNK_LEAD_STATUSES,
     conversionActionIdForType,
     evaluateSentUploadRow,
     extractFailedIndexes,
+    extractPerIndexErrorCodes,
+    resolveAdjustmentErrorCode,
     selectConfirmedCandidates,
+    selectTerminalErrorCandidates,
   },
 };

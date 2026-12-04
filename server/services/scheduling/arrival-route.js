@@ -38,7 +38,7 @@ const CUSTOMER_PREMISE_ALIASES = [{
 }];
 
 const COLUMNS = [
-  'id', 'customer_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
+  'id', 'customer_id', 'property_id', 'technician_id', 'scheduled_date', 'window_start', 'window_end',
   'estimated_duration_minutes', 'status', 'route_order', 'created_at', 'visit_id',
   'reservation_expires_at', 'actual_end_time', 'check_out_time', 'completed_at', 'time_window',
   'service_type', 'service_id', 'source_estimate_id', 'updated_at',
@@ -47,7 +47,7 @@ const COLUMNS = [
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
   'reservation_service_mix', 'reservation_policy_version',
   // Planning-minute inputs (planning-minutes.js), with service_type above.
-  'is_recurring', 'is_callback', 'followup_included', 'notes',
+  'recurring_parent_id', 'is_recurring', 'is_callback', 'followup_included', 'notes',
 ];
 
 function arrivalWindowRoutingEnabled() {
@@ -162,6 +162,7 @@ async function loadVisitSiblings(conn, target, serviceId) {
     .whereNot('scheduled_services.id', serviceId)
     .whereNotIn('scheduled_services.status', TERMINAL_ROW_STATUSES)
     .select(...COLUMNS.map(c => `scheduled_services.${c}`), ...serviceLocationSelects(conn), ...CUSTOMER_PREMISE_ALIASES);
+  await require('../property-sizing-sync').attachPropertySizing(conn, rows);
   return Promise.all(rows.map(async (row) => {
     const location = await resolveServiceLocation(row, undefined, { cacheOnly: conn.isTransaction === true });
     return { ...row, lat: location.lat, lng: location.lng };
@@ -302,6 +303,8 @@ async function loadArrivalRouteContext({
   // `alone`: the caller is about to split this service off its visit and
   // move only it ("Separate" in Edit appointment), so it is an ordinary
   // single visit for this check. Same gate; off, a grouped row is unverified.
+  const { attachPropertySizing } = require('../property-sizing-sync');
+  await attachPropertySizing(conn, [target, ...rows]);
   const movedTarget = hasLiveSibling && !prospective
     ? await resolveMovedVisitTarget(conn, { target, stored, serviceId, unit, alone }) : null;
   const grouped = hasLiveSibling && !movedTarget;
@@ -1847,7 +1850,7 @@ async function pickedShiftEnd(context, { conn = db, date, windowStart, windowEnd
 }
 
 async function checkArrivalPlacement({
-  windowStart, windowEnd, durationMinutes, roads = false, roadSpender = null, pickerBudget = null, detail = false, lateDays = false, ...options
+  windowStart, windowEnd, durationMinutes, roads = false, roadSpender = null, pickerBudget = null, detail = false, lateDays = false, waterCrossingCalibration = false, ...options
 }) {
   const live = pickerRoadCheckLive();
   const loadContext = options.conn?.isTransaction && roads !== true ? loadSavedRouteContext : loadArrivalRouteContext;
@@ -1873,6 +1876,7 @@ async function checkArrivalPlacement({
       await context.travel.preload(legs);
     }
   }
+  require('./water-crossing').attachOffRoadWaterCalibration(context, waterCrossingCalibration);
   // A staff save's own check words its failure; every other caller keeps the sentence.
   return evaluateArrivalPlacement(context, detail === true ? { ...placement, detail: true } : placement);
 }

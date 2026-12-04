@@ -21,11 +21,12 @@ describe('models registry — cross-provider routing', () => {
 
   test('cross-provider defaults (env or fallback)', () => {
     const M = require('../config/models');
-    expect(M.OPENAI_BALANCED).toBe(process.env.MODEL_OPENAI_BALANCED || process.env.MODEL_OPENAI_BEST || 'gpt-5.6-terra');
+    expect(M.OPENAI_BALANCED).toBe(process.env.MODEL_OPENAI_BALANCED || process.env.MODEL_OPENAI_BEST || 'gpt-6.2-sol');
     expect(M.OPENAI_BEST).toBe(M.OPENAI_BALANCED);
-    expect(M.OPENAI_FAST).toBe(process.env.MODEL_OPENAI_FAST || 'gpt-5.6-luna');
+    expect(M.OPENAI_FAST).toBe(process.env.MODEL_OPENAI_FAST || 'gpt-6.2-sol');
     expect(M.OPENAI_REPORT_WRITER).toBe(process.env.MODEL_OPENAI_REPORT_WRITER || 'gpt-5.6-sol');
     expect(M.GEMINI_VISION_BEST).toBe(process.env.MODEL_GEMINI_VISION || 'gemini-3.8-flash');
+    expect(M.MODEL_CATALOG['claude-haiku-5-5']).toEqual({ label: 'Claude Haiku 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' });
   });
 
   test('MODEL_OPENAI_BEST env override flows into OPENAI_BEST + ROUTES', () => {
@@ -125,7 +126,7 @@ describe('models registry — cross-provider routing', () => {
     const M = require('../config/models');
     expect(M.TEXT_POLICIES.lawnVisitAssessment.primary).toEqual({ provider: 'gemini', model: M.GEMINI_LAWN_ASSESSMENT });
     expect(M.TEXT_POLICIES.lawnVisitAssessment.fallback).toEqual({ provider: 'openai', model: M.OPENAI_LAWN_ASSESSMENT });
-    expect(M.OPENAI_LAWN_ASSESSMENT).toBe(process.env.MODEL_OPENAI_LAWN_ASSESSMENT || 'gpt-6-sol');
+    expect(M.OPENAI_LAWN_ASSESSMENT).toBe(process.env.MODEL_OPENAI_LAWN_ASSESSMENT || 'gpt-6.2-sol');
     // The pest identifier's Astra second look is untouched.
     expect(M.TEXT_POLICIES.photoIdVision.fallback).toEqual({ provider: 'openai', model: M.OPENAI_FRONTIER });
   });
@@ -233,6 +234,75 @@ describe('models registry — cross-provider routing', () => {
     } finally {
       if (prev === undefined) delete process.env.GEMINI_VISION_MODEL;
       else process.env.GEMINI_VISION_MODEL = prev;
+    }
+  });
+
+  test('Path 1 overflow policies default to OpenAI balanced/fast with Claude fallback and honor per-lane env overrides', () => {
+    const M = require('../config/models');
+    expect(M.MODEL_CATALOG['gpt-6.2-sol']).toEqual({ label: 'GPT-6.2 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' });
+    expect(M.TEXT_POLICIES.eventsIngest).toEqual({
+      name: 'eventsIngest',
+      primary: { provider: 'openai', model: M.OPENAI_EVENTS_INGEST },
+      fallback: { provider: 'anthropic', model: M.WORKHORSE },
+    });
+    expect(M.TEXT_POLICIES.eventsEditorial).toEqual({
+      name: 'eventsEditorial',
+      primary: { provider: 'openai', model: M.OPENAI_EVENTS_EDITORIAL },
+      fallback: { provider: 'anthropic', model: M.WORKHORSE },
+    });
+    expect(M.TEXT_POLICIES.csrCoach).toEqual({
+      name: 'csrCoach',
+      primary: { provider: 'openai', model: M.OPENAI_CSR_COACH },
+      fallback: { provider: 'anthropic', model: M.FLAGSHIP },
+    });
+    expect(M.TEXT_POLICIES.smsVerifier).toEqual({
+      name: 'smsVerifier',
+      primary: { provider: 'openai', model: M.OPENAI_SMS_VERIFIER },
+      fallback: { provider: 'anthropic', model: M.DEEP, effort: 'medium', deep: true },
+    });
+    expect(M.TEXT_POLICIES.intentComposer).toEqual({
+      name: 'intentComposer',
+      primary: { provider: 'openai', model: M.OPENAI_INTENT_COMPOSER },
+      fallback: { provider: 'anthropic', model: M.DEEP, deep: true },
+    });
+    expect(M.TEXT_POLICIES.alertClear).toEqual({
+      name: 'alertClear',
+      primary: { provider: 'openai', model: M.OPENAI_ALERT_CLEAR },
+      fallback: { provider: 'anthropic', model: M.ALERT_CLEAR },
+    });
+    expect(M.TEXT_POLICIES.leadSynopsis.primary).toEqual({ provider: 'openai', model: M.OPENAI_LEAD_SYNOPSIS });
+    expect(M.TEXT_POLICIES.leadSynopsis.fallback.provider).toBe('anthropic');
+    expect(M.TEXT_POLICIES.leadSynopsis.fallback.model).toBe(M.ROUTINE);
+
+    const saved = {
+      MODEL_OPENAI_BALANCED: process.env.MODEL_OPENAI_BALANCED,
+      MODEL_EVENTS_INGEST: process.env.MODEL_EVENTS_INGEST,
+      MODEL_SMS_VERIFIER: process.env.MODEL_SMS_VERIFIER,
+      MODEL_OPENAI_ALERT_CLEAR: process.env.MODEL_OPENAI_ALERT_CLEAR,
+      MODEL_LEAD_SYNOPSIS: process.env.MODEL_LEAD_SYNOPSIS,
+    };
+    try {
+      process.env.MODEL_OPENAI_BALANCED = 'gpt-6.2-sol';
+      process.env.MODEL_EVENTS_INGEST = 'gpt-events-pin';
+      process.env.MODEL_SMS_VERIFIER = 'gpt-verifier-pin';
+      process.env.MODEL_OPENAI_ALERT_CLEAR = 'gpt-alert-pin';
+      process.env.MODEL_LEAD_SYNOPSIS = 'gpt-synopsis-pin';
+      jest.isolateModules(() => {
+        const N = require('../config/models');
+        expect(N.OPENAI_EVENTS_INGEST).toBe('gpt-events-pin');
+        expect(N.OPENAI_EVENTS_EDITORIAL).toBe('gpt-6.2-sol');
+        expect(N.OPENAI_CSR_COACH).toBe('gpt-6.2-sol');
+        expect(N.OPENAI_SMS_VERIFIER).toBe('gpt-verifier-pin');
+        expect(N.OPENAI_INTENT_COMPOSER).toBe('gpt-6.2-sol');
+        expect(N.OPENAI_ALERT_CLEAR).toBe('gpt-alert-pin');
+        expect(N.OPENAI_LEAD_SYNOPSIS).toBe('gpt-synopsis-pin');
+        // Setting MODEL_OPENAI_ALERT_CLEAR never mutates the Anthropic fallback selector.
+        expect(N.ALERT_CLEAR).toBe(N.DEFAULTS.ALERT_CLEAR);
+      });
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
     }
   });
 });

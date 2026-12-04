@@ -5326,8 +5326,11 @@ function areaAddOnInputError(message, code = 'AREA_ADDON_INPUT_INVALID') {
   err.failClosed = true;
   return err;
 }
-function requireAreaAddOnsGate() {
-  if (require('../config/feature-gates').gateEnvValue('GATE_AREA_ADDONS')) return;
+function requireAreaAddOnsGate(raw) {
+  const gates = require('../config/feature-gates');
+  if (gates.gateEnvValue('GATE_AREA_ADDONS')) return;
+  if (gates.turfPricingV2Live?.() && Array.isArray(raw)
+    && raw.every((e) => e && (e.key === 'fire_ant_yard' || e.key === 'web_sweep'))) return;
   throw areaAddOnInputError('Area add-on treatments are not enabled on this environment (GATE_AREA_ADDONS) - remove the add-ons or flip the gate.', 'AREA_ADDONS_GATED');
 }
 // `track` is the estimate's grass track; `grassChosen` says the operator
@@ -5341,7 +5344,7 @@ function areaAddOnsFromOptions(options, { track, grassChosen }) {
   if (raw === undefined || raw === null) return undefined;
   if (!Array.isArray(raw)) throw areaAddOnInputError('areaAddOns must be a list of { key, areaSqFt }.');
   if (raw.length === 0) return undefined;
-  requireAreaAddOnsGate();
+  requireAreaAddOnsGate(raw);
   const { AREA_ADDONS } = require('../services/pricing-engine/constants');
   return raw.map((entry, index) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
@@ -5455,6 +5458,10 @@ function buildTermiteServiceInput(o, measurements) {
     ...(o.termiteScope ? { scope: o.termiteScope } : {}),
     measurements,
   };
+}
+
+function pickDefinedCount(primary, fallback) {
+  return primary !== undefined ? primary : fallback;
 }
 
 function translateV2CallToV1Input(profile, selectedServices, options) {
@@ -5827,6 +5834,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       diagnosisConfirmed: !!(palmRequest.diagnosisConfirmed ?? o.palmDiagnosisConfirmed),
       selectedProduct: palmRequest.selectedProduct || o.palmSelectedProduct,
       palmStatus: palmRequest.palmStatus || o.palmStatus,
+      labTestMode: measurementValue(palmRequest.labTestMode, o.palmLabTestMode),
       dbhInches: measurementValue(palmRequest.dbhInches, o.palmDbhInches),
       product: palmRequest.product || o.palmProduct,
       licensedApplicator: !!(palmRequest.licensedApplicator ?? o.palmLicensedApplicator),
@@ -5860,8 +5868,8 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   }
   if (sel.has('OT_MOSQUITO')) {
     services.oneTimeMosquito = {
-      stationCount: o.mosquitoStationCount,
-      dunkCount: o.mosquitoDunkCount,
+      stationCount: pickDefinedCount(o.oneTimeMosquitoStationCount, o.mosquitoStationCount),
+      dunkCount: pickDefinedCount(o.oneTimeMosquitoDunkCount, o.mosquitoDunkCount),
     };
   }
 
@@ -6391,13 +6399,15 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
 // Same shared resolver as admin-estimate-persistence, fed the same signals
 // the save body carries (address + group anchor) — never a client key list.
 async function resolveCalculateQualifyingEvidence(options = {}, resolver = null) {
-  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [] };
-  const customerId = options?.existingCustomerId;
-  if (customerId == null || String(customerId).trim() === '') return empty;
+  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [], recurringCustomer: false };
+  const customerId = String(options?.existingCustomerId ?? '').trim();
+  if (!customerId) return empty;
   const resolve = resolver || (async (id, scope) => {
     const db = require('../models/db');
-    const { resolveCustomerQualifyingEvidence } = require('../services/waveguard-existing-services');
-    return resolveCustomerQualifyingEvidence(db, { customerId: id, ...scope, logger });
+    const { resolveCustomerQualifyingEvidence, isActivePlanCustomer } = require('../services/waveguard-existing-services');
+    const res = await resolveCustomerQualifyingEvidence(db, { customerId: id, ...scope, logger });
+    const recurringCustomer = await isActivePlanCustomer(db, id, { strict: true });
+    return { ...res, recurringCustomer };
   });
   const evidence = await resolve(String(customerId), {
     address: typeof options.address === 'string' && options.address.trim() ? options.address.trim() : null,
@@ -6407,6 +6417,7 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   return {
     priorQualifyingServices: clean(evidence?.tierKeys),
     setupWaiverPriorQualifyingServices: clean(evidence?.setupWaiverKeys),
+    recurringCustomer: evidence?.recurringCustomer === true,
     // The property scope the save's membership snapshot uses — the tick
     // list below must list exactly the rows a save would freeze.
     groupedEstimate: evidence?.groupedEstimate === true,
@@ -6502,6 +6513,7 @@ router.post('/calculate-estimate', async (req, res) => {
       evidence = await resolveCalculateQualifyingEvidence(options || {});
       v1Input.priorQualifyingServices = evidence.priorQualifyingServices;
       v1Input.setupWaiverPriorQualifyingServices = evidence.setupWaiverPriorQualifyingServices;
+      require('../services/estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, evidence);
       if (v1Input.isCommercial && v1Input.services?.germanRoach && options?.existingCustomerId) {
         const { hasActiveMonthlyCommercialPestPlan } = require('../services/waveguard-existing-services');
         v1Input.verifiedActiveMonthlyCommercialPestPlan = await hasActiveMonthlyCommercialPestPlan(
@@ -6541,6 +6553,8 @@ router.post('/calculate-estimate', async (req, res) => {
     }
     // The add-ons' yearly-limit history of the matched customer's property (read here; the engine never queries).
     v1Input = await require('../services/area-addon-limits').attachQuoteAreaAddOnHistory(require('../models/db'), v1Input, options, { requesterRole: req.techRole });
+    // Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber yearly usage (GATE_MEMBER_FREE_TIER1_WASP).
+    v1Input = await require('../services/member-free-wasp-usage').attachMemberFreeWaspUsageForQuote(require('../models/db'), v1Input, options, req.techRole);
     v1Input = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(v1Input);
     // Reopened estimate (admin only): the save keeps a retained flea line of a DELIVERED estimate as sent unless the operator changed
@@ -6557,6 +6571,7 @@ router.post('/calculate-estimate', async (req, res) => {
           fleaRecord = require('../services/estimate-flea-size-replay').fleaPriceRecord(storedRow, storedBlob, { translate: translateV2CallToV1Input, nextAddress: options?.address });
           v1Input.year1PrepayNoPercent = require('../services/estimate-converter').estimateHasNoYear1PrepayPercent(storedBlob);
           require('../services/estimate-tree-shrub-knob-replay').applyUnchangedRevisionPricingKnobs(v1Input, storedBlob, storedRow);
+          require('../services/commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, storedBlob);
         }
       }
     }

@@ -13,6 +13,7 @@ describe('shared protocol reader', () => {
       'bed_bug',
       'bee_wasp',
       'cockroach',
+      'field_nonchemical',
       'flea',
       'lawn',
       'mosquito',

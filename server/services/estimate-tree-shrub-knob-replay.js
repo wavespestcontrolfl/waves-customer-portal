@@ -396,6 +396,18 @@ function trenchingKnobSignalForReplay(estData = {}) {
   return null;
 }
 
+function trenchingRenewalSignalForReplay(estData = {}) {
+  const { storedTrenchingRows } = require('./estimate-result-container');
+  for (const row of storedTrenchingRows(estData)) {
+    const renewalPrice = positiveOrNull(row.annualRenewalOffer?.annualPrice);
+    return {
+      annualRenewalOptIn: Boolean(row.annualRenewalOffer),
+      ...(renewalPrice ? { annualRenewalPrice: renewalPrice } : {}),
+    };
+  }
+  return null;
+}
+
 // Bora-Care quote-time knobs (owner 2026-11-27): wiring the DB's snake_case
 // Bora-Care settings (`bc_gal`, `bc_cov`, `bc_equip`, `margin_divisor`,
 // `min_job_price`, `surface_labor_sqft_per_hr`) changes live Bora-Care prices.
@@ -410,6 +422,7 @@ const PRE_SNAKE_CASE_BORACARE_KNOBS = Object.freeze({
   minJobPrice: 150,
   surfaceLaborSqFtPerHour: 640,
   laborRate: 35,
+  annualRenewalOptIn: false,
 });
 
 const positiveOrNull = (v) => {
@@ -534,10 +547,14 @@ function validFoamStamp(k) {
 
 function foamKnobSignalForReplay(estData = {}) {
   const { storedFoamDrillRows } = require('./estimate-result-container');
-  for (const row of storedFoamDrillRows(estData)) {
+  const rows = storedFoamDrillRows(estData);
+  for (const row of rows) {
     const stamp = validFoamStamp(row.pricingKnobs);
     if (stamp) return stamp;
   }
+  // Legacy unstamped Spot Foam rows predate GATE_FOAM_SPOT_FLOOR_225 (had floor: 0).
+  // Pin the historical $0 floor on replay so enabling the gate never shifts a saved $182 quote to $225.
+  if (rows.length > 0) return { floor: 0 };
   return null;
 }
 
@@ -550,11 +567,30 @@ function foamRecurringKnobSignalForReplay(estData = {}) {
   return null;
 }
 
+// Lawn Plugging V2 era + knob stamp (GATE_TURF_PRICING_V2, owner 2026-12-02):
+// tri-state contract — true (+ stamped knobs) when stored plugging rows carry pluggingV2: true,
+// false when stored plugging rows predate V2, null when the estimate holds no plugging row so
+// a newly added plugging line follows the live gate.
+function pluggingReplayOverrides(estData = {}) {
+  const { storedPluggingRows } = require('./estimate-result-container');
+  const rows = storedPluggingRows(estData);
+  if (!rows.length) {
+    return { pluggingV2Replay: undefined, pluggingPricingKnobs: undefined };
+  }
+  const v2Row = rows.find((row) => row.pluggingV2 === true);
+  if (!v2Row) {
+    return { pluggingV2Replay: false, pluggingPricingKnobs: undefined };
+  }
+  const knobs = v2Row.pricingKnobs && typeof v2Row.pricingKnobs === 'object' ? { ...v2Row.pricingKnobs } : undefined;
+  return { pluggingV2Replay: true, pluggingPricingKnobs: knobs };
+}
+
 // Termiticide and wood-treatment pins as engine-input overrides: only the ones the stored rows carry, so Object.assign adds nothing else.
 function termiticideReplayOverrides(estData = {}) {
   const preSlab = preSlabTermiticideKnobSignalForReplay(estData);
   const preSlabLargeRules = preSlabLargeRulesSignalForReplay(estData);
   const trenching = trenchingKnobSignalForReplay(estData);
+  const trenchingRenewal = trenchingRenewalSignalForReplay(estData);
   const boraCare = boraCareKnobSignalForReplay(estData);
   const foam = foamKnobSignalForReplay(estData);
   const foamRecurring = foamRecurringKnobSignalForReplay(estData);
@@ -562,6 +598,7 @@ function termiticideReplayOverrides(estData = {}) {
     ...(preSlab ? { preSlabTermiticidePricingKnobs: preSlab } : {}),
     ...(typeof preSlabLargeRules === 'boolean' ? { preSlabLargeRulesReplay: preSlabLargeRules } : {}),
     ...(trenching ? { trenchingTermiticidePricingKnobs: trenching } : {}),
+    ...(trenchingRenewal ? { trenchingRenewalReplay: trenchingRenewal } : {}),
     ...(boraCare ? { boraCarePricingKnobs: boraCare } : {}),
     // Always explicit (even undefined) so unstamped rows clear any browser-supplied copy.
     foamPricingKnobs: foam || undefined,
@@ -838,8 +875,10 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
   const { storedFoamDrillRows, storedFoamRecurringRows } = require('./estimate-result-container');
   const fmPts = submittedFoamPoints(services.foam);
   const fmRows = fmPts ? storedFoamDrillRows(storedEstimateData) : [];
-  const fmFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamPoints) || null;
-  const fmMatch = fmRows.some((r) => validFoamStamp(r.pricingKnobs) && (Number(r.points) || fmFallbackPts) === fmPts);
+  const fmFallbackPts = Number(storedEstimateData?.engineRequest?.options?.foamPoints)
+    || Number(storedEstimateData?.inputs?.foamPoints)
+    || null;
+  const fmMatch = fmRows.some((r) => (Number(r.points) || fmFallbackPts) === fmPts);
   v1Input.foamPricingKnobs = fmMatch ? foamKnobSignalForReplay(storedEstimateData) : undefined;
 
   const foamRecInput = firstDefinedProp(services, ['foamRecurring', 'foam_recurring']);
@@ -853,13 +892,206 @@ function applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData) 
   v1Input.foamRecurringPricingKnobs = frMatch ? foamRecurringKnobSignalForReplay(storedEstimateData) : undefined;
 }
 
+function applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateData) {
+  if (!services.trenching) return;
+  if (!v1Input.trenchingTermiticidePricingKnobs) {
+    const trKnobs = trenchingKnobSignalForReplay(storedEstimateData);
+    if (trKnobs) v1Input.trenchingTermiticidePricingKnobs = trKnobs;
+  }
+  if (!v1Input.trenchingRenewalReplay) {
+    const trRenewal = trenchingRenewalSignalForReplay(storedEstimateData);
+    if (trRenewal) v1Input.trenchingRenewalReplay = trRenewal;
+  }
+}
+
+function applyUnchangedPluggingRevisionKnobs(v1Input, services, storedEstimateData) {
+  if (!services.plugging || typeof v1Input.pluggingV2Replay === 'boolean') return;
+  const { storedPluggingRows } = require('./estimate-result-container');
+  const rows = storedPluggingRows(storedEstimateData);
+  if (!rows.length) return;
+  const reqArea = Number(services.plugging.area);
+  const reqSpacing = Number(services.plugging.spacing) || 12;
+  const fallbackArea = Number(
+    storedEstimateData?.engineInputs?.services?.plugging?.area
+    ?? storedEstimateData?.engineRequest?.options?.plugArea
+    ?? storedEstimateData?.inputs?.plugArea,
+  );
+  const matched = rows.some((row) => {
+    const savedSpacing = Number(row.plugSpacing ?? parseFloat(row.spacing)) || 12;
+    if (savedSpacing !== reqSpacing) return false;
+    const rowArea = Number(row.lawnSqFt ?? row.plugArea);
+    const savedArea = Number.isFinite(rowArea) && rowArea > 0 ? rowArea : fallbackArea;
+    if (!(Number.isFinite(savedArea) && savedArea > 0 && Number.isFinite(reqArea) && reqArea > 0)) return false;
+    return savedArea === reqArea;
+  });
+  if (matched) Object.assign(v1Input, pluggingReplayOverrides(storedEstimateData));
+}
+
+const PALM_ERA_REPLAY_KEYS = [
+  'palmAnnualRounding',
+  'palmPricingV2Replay',
+];
+const PALM_TREATMENT_REPLAY_KEYS = [
+  'palmMinPerVisitReplay',
+  'palmAppsPerYearReplay',
+  'palmLegacyComboReplay',
+  'palmLegacyComboPricePerPalmReplay',
+  'palmLegacyNutritionReplay',
+  'palmLabTestFeeReplay',
+  'palmLabTestModeReplay',
+  'palmLabTestPalmCountReplay',
+];
+const PALM_REVISION_REPLAY_KEYS = [...PALM_ERA_REPLAY_KEYS, ...PALM_TREATMENT_REPLAY_KEYS];
+
+function clearPalmRevisionReplaySignals(v1Input) {
+  for (const key of PALM_REVISION_REPLAY_KEYS) delete v1Input[key];
+}
+
+function savedPalmTreatmentFromInputs(saved) {
+  const reqOpts = saved.engineRequest ? saved.engineRequest.options : null;
+  if (reqOpts && reqOpts.palmInjection && reqOpts.palmInjection.treatmentType) {
+    return reqOpts.palmInjection.treatmentType;
+  }
+  const inp = saved.engineInputs || saved.inputs || {};
+  const svcPalm = inp.services ? (inp.services.palm || inp.services.palmInjection) : null;
+  return (svcPalm && svcPalm.treatmentType) || inp.palmTreatmentType || null;
+}
+
+function savedPalmTreatmentType(storedEstimateData) {
+  const saved = storedEstimateData || {};
+  const result = saved.result || saved;
+  const engineItems = saved.engineResult ? saved.engineResult.lineItems : null;
+  const rows = [result.lineItems, engineItems].filter(Array.isArray).flat();
+  const palmRow = (result.results ? result.results.injection : null)
+    || rows.find((l) => l && l.service === 'palm_injection');
+  if (palmRow && palmRow.treatmentType) return palmRow.treatmentType;
+  return savedPalmTreatmentFromInputs(saved);
+}
+
+function applySavedPalmRevisionSignals(v1Input, services, storedEstimateData) {
+  const palmInput = firstDefinedProp(services, ['palm', 'palmInjection']);
+  if (!palmInput) return;
+  const signals = require('./estimate-floor-signal-replay').savedPalmReplaySignals(storedEstimateData);
+  const savedType = savedPalmTreatmentType(storedEstimateData);
+  const submittedType = typeof palmInput === 'object' ? palmInput.treatmentType : null;
+  const keys = savedType && submittedType && savedType === submittedType
+    ? PALM_REVISION_REPLAY_KEYS
+    : PALM_ERA_REPLAY_KEYS;
+  for (const key of keys) {
+    if (signals[key] !== undefined) v1Input[key] = signals[key];
+  }
+}
+
+function storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint) {
+  const storedProp = { ...storedInputs, ...(storedInputs.property || {}) };
+  const resolved = resolvePestFootprint(storedProp);
+  if (!resolved.wasDefaulted && Number(resolved.footprint) > 0) return resolved.footprint;
+  const storedRow = storedResultOf(storedEstimateData).results?.pest
+    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control' || r?.service === 'one_time_pest');
+  const rowFp = Number(storedRow?.footprintUsed);
+  return Number.isFinite(rowFp) && rowFp > 0 ? rowFp : null;
+}
+
+const APPS_TO_PEST_FREQ = Object.freeze({ 12: 'monthly', 6: 'bimonthly', 4: 'quarterly' });
+
+function storedPestFrequencyForRevision(storedInputs, storedEstimateData, storedPest) {
+  const opts = storedEstimateData?.engineRequest?.options || {};
+  const rawLine = storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'pest_control');
+  const candidates = [
+    storedInputs.services?.pest?.frequency,
+    opts.pestTier,
+    opts.pestFrequency,
+    storedPest?.frequency,
+    rawLine?.frequency,
+    storedPest?.label,
+  ];
+  const direct = candidates.find(Boolean);
+  return direct || APPS_TO_PEST_FREQ[Number(storedPest?.apps)] || null;
+}
+
+function pestLineUnchanged(pestInput, storedInputs, storedEstimateData, normalizePestFrequency) {
+  if (!pestInput) return false;
+  const storedPest = storedResultOf(storedEstimateData).results?.pest;
+  if (!storedInputs.services?.pest && !storedPest && !storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'pest_control')) return false;
+  const priorFreq = storedPestFrequencyForRevision(storedInputs, storedEstimateData, storedPest);
+  if (!priorFreq) return false;
+  return normalizePestFrequency(priorFreq).frequency === normalizePestFrequency(pestInput.frequency).frequency;
+}
+
+function normalizedOneTimePestOptions(raw = {}) {
+  const obj = raw && typeof raw === 'object' ? raw : {};
+  const rawUrg = String(obj.urgency || 'NONE').trim().toUpperCase();
+  return {
+    urgency: rawUrg === 'ROUTINE' ? 'NONE' : rawUrg,
+    afterHours: Boolean(obj.afterHours),
+    roachType: String(obj.roachType || 'none').trim().toLowerCase(),
+  };
+}
+
+function oneTimePestLineUnchanged(oneTimeInput, storedInputs, storedEstimateData, replay) {
+  if (!oneTimeInput) return false;
+  const hadOneTime = Boolean(storedInputs.services?.oneTimePest)
+    || replay.storedRequestsOneTimePest(storedEstimateData)
+    || replay.storedPestServices(storedEstimateData).has('one_time_pest')
+    || storedLineItemsOf(storedEstimateData).some((r) => r?.service === 'one_time_pest');
+  if (!hadOneTime) return false;
+  const reqOpts = storedEstimateData?.engineRequest?.options;
+  const priorRaw = storedInputs.services?.oneTimePest
+    || (reqOpts && typeof reqOpts === 'object'
+      ? { urgency: reqOpts.urgency, afterHours: reqOpts.afterHours }
+      : null)
+    || storedLineItemsOf(storedEstimateData).find((r) => r?.service === 'one_time_pest')
+    || {};
+  const prior = normalizedOneTimePestOptions(priorRaw);
+  const next = normalizedOneTimePestOptions(oneTimeInput);
+  return prior.urgency === next.urgency
+    && prior.afterHours === next.afterHours
+    && prior.roachType === next.roachType;
+}
+
+function storedPestInputsForRevision(storedEstimateData, rawEngineInputs) {
+  const candidates = [
+    rawEngineInputs(storedEstimateData),
+    storedEstimateData?.engineInput,
+    storedEstimateData?.engineRequest?.inputs,
+  ];
+  return candidates.find((c) => c && typeof c === 'object') || {};
+}
+
+function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
+  if (!services || typeof services !== 'object') return;
+  const { resolvePestFootprint, normalizePestFrequency } = require('./pricing-engine/service-pricing');
+  const replay = require('./estimate-floor-signal-replay');
+  const storedInputs = storedPestInputsForRevision(storedEstimateData, replay.rawEngineInputs);
+  const priorFootprint = storedPestFootprintForRevision(storedEstimateData, storedInputs, resolvePestFootprint);
+  const nextProp = { ...v1Input, ...(v1Input.property || {}) };
+  if (priorFootprint == null || resolvePestFootprint(nextProp).footprint !== priorFootprint) return;
+
+  const pestUnchanged = pestLineUnchanged(firstDefinedProp(services, ['pest']), storedInputs, storedEstimateData, normalizePestFrequency);
+  const oneTimeUnchanged = oneTimePestLineUnchanged(firstDefinedProp(services, ['oneTimePest', 'one_time_pest']), storedInputs, storedEstimateData, replay);
+  const priorPlanLarge = replay.pestPlanLargeHomeBracketsSignal(storedEstimateData);
+  const priorOneTimeLarge = replay.oneTimePestLargeHomeBracketsSignal(storedEstimateData);
+  if (pestUnchanged && typeof priorPlanLarge === 'boolean' && typeof v1Input.pestPlanLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.pestPlanLargeHomeBracketsReplay = priorPlanLarge;
+  }
+  if (oneTimeUnchanged && typeof priorOneTimeLarge === 'boolean' && typeof v1Input.oneTimePestLargeHomeBracketsReplay !== 'boolean') {
+    v1Input.oneTimePestLargeHomeBracketsReplay = priorOneTimeLarge;
+  }
+  const priorPerk = replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData);
+  if (oneTimeUnchanged && typeof priorPerk === 'boolean' && typeof v1Input.oneTimePestMemberPerkUnclampedReplay !== 'boolean') {
+    v1Input.oneTimePestMemberPerkUnclampedReplay = priorPerk;
+  }
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
-// unchanged Bora-Care, mosquito misting, and termite trenching lines from the
-// trusted stored estimate on both revision preview and save.
+// unchanged Bora-Care, mosquito misting, termite trenching, and saved palm rules
+// from the trusted stored estimate on both revision preview and save.
 function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedEstimateRow = null) {
   if (v1Input && typeof v1Input === 'object') {
     v1Input.foamPricingKnobs = undefined;
     v1Input.foamRecurringPricingKnobs = undefined;
+    v1Input.trenchingRenewalReplay = undefined;
+    clearPalmRevisionReplaySignals(v1Input);
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;
   if (!storedRowTrustedForRevisionReuse(storedEstimateRow)) return v1Input;
@@ -881,12 +1113,12 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
       v1Input.boraCarePricingKnobs = bcKnobs;
     }
   }
-  if (services.trenching && !v1Input.trenchingTermiticidePricingKnobs) {
-    const trKnobs = trenchingKnobSignalForReplay(storedEstimateData);
-    if (trKnobs) v1Input.trenchingTermiticidePricingKnobs = trKnobs;
-  }
+  applyUnchangedTrenchingRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedFoamRevisionKnobs(v1Input, services, storedEstimateData);
   applyUnchangedPreSlabKnobs(v1Input, services, storedEstimateData, storedPreSlabTermiticideRows);
+  applyUnchangedPluggingRevisionKnobs(v1Input, services, storedEstimateData);
+  applySavedPalmRevisionSignals(v1Input, services, storedEstimateData);
+  applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData);
   return v1Input;
 }
 
@@ -900,6 +1132,7 @@ module.exports = {
   foamKnobSignalForReplay,
   foamRecurringKnobSignalForReplay,
   termiticideReplayOverrides,
+  pluggingReplayOverrides,
   applyUnchangedRevisionPricingKnobs,
   PRE_STAMP_TERMITE_STATION_COST,
   treeShrubKnobSignalForReplay,

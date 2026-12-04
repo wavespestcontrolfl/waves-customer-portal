@@ -1157,80 +1157,8 @@ router.delete('/schedule/:id', async (req, res, next) => {
 });
 
 // =========================================================================
-// CONTENT AGENT — Managed Agent autonomous content production
+// CONTENT AGENT — Run History (legacy /agent/run & /agent/batch removed)
 // =========================================================================
-
-// POST /api/admin/content/agent/run — run the content agent for a single topic
-router.post('/agent/run', async (req, res, next) => {
-  try {
-    const ContentAgent = require('../services/content/content-agent');
-    const { topic, city, angle, publishDraft, distributeSocial } = req.body;
-
-    if (!topic) return res.status(400).json({ error: 'topic is required' });
-
-    // Run async — return immediately with session tracking
-    const runPromise = ContentAgent.run({
-      topic,
-      city: city || null,
-      angle: angle || null,
-      publishDraft: publishDraft !== false,
-      distributeSocial: distributeSocial !== false,
-    });
-
-    // If the client wants to wait for completion (long-running)
-    if (req.query.wait === 'true') {
-      const result = await runPromise;
-      return res.json(result);
-    }
-
-    // Otherwise fire-and-forget, return immediately
-    runPromise
-      .then(result => logger.info(`[content-agent] Completed: "${result.title}" (${result.durationSeconds}s)`))
-      .catch(err => logger.error(`[content-agent] Failed: ${err.message}`));
-
-    res.json({
-      status: 'started',
-      topic,
-      city,
-      message: 'Content agent is running. Check /api/admin/content/agent/runs for results.',
-    });
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/content/agent/batch — run the content agent for multiple topics
-router.post('/agent/batch', async (req, res, next) => {
-  try {
-    const ContentAgent = require('../services/content/content-agent');
-    const { topics, publishDraft, distributeSocial } = req.body;
-
-    if (!topics || !Array.isArray(topics) || topics.length === 0) {
-      return res.status(400).json({ error: 'topics array is required' });
-    }
-
-    if (topics.length > 10) {
-      return res.status(400).json({ error: 'Max 10 topics per batch' });
-    }
-
-    // Fire-and-forget
-    const batchPromise = ContentAgent.runBatch(topics, {
-      publishDraft: publishDraft !== false,
-      distributeSocial: distributeSocial !== false,
-    });
-
-    batchPromise
-      .then(results => {
-        const success = results.filter(r => r.success).length;
-        logger.info(`[content-agent] Batch complete: ${success}/${results.length} succeeded`);
-      })
-      .catch(err => logger.error(`[content-agent] Batch failed: ${err.message}`));
-
-    res.json({
-      status: 'started',
-      count: topics.length,
-      message: 'Content agent batch running. Check /api/admin/content/agent/runs for results.',
-    });
-  } catch (err) { next(err); }
-});
 
 // GET /api/admin/content/agent/runs — get content agent run history
 router.get('/agent/runs', async (req, res, next) => {

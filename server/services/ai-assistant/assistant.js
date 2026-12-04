@@ -32,6 +32,19 @@ async function escalationCustomer(customerId, executor = db) {
   return customerId ? executor('customers').where('id', customerId).first() : null;
 }
 
+const ASSISTANT_MAX_ROUNDS = 5;
+const ASSISTANT_FINAL_ROUND_NOTE = '[Tool step limit reached. Do not call any tool. Answer concisely using only verified tool results already returned. State clearly what completed and what still needs our office to follow up; never claim an unfinished action is done.]';
+
+function appendFinalRoundNote(messages, active = true) {
+  if (!active) return messages;
+  const last = messages[messages.length - 1];
+  if (!last || last.role !== 'user') return messages;
+  const content = Array.isArray(last.content)
+    ? [...last.content, { type: 'text', text: ASSISTANT_FINAL_ROUND_NOTE }]
+    : [{ type: 'text', text: String(last.content || '') }, { type: 'text', text: ASSISTANT_FINAL_ROUND_NOTE }];
+  return [...messages.slice(0, -1), { ...last, content }];
+}
+
 function escalationPriority(customerMessage) {
   const lower = String(customerMessage || '').toLowerCase();
   if (['cancel', 'lawsuit', 'bbb', 'complaint', 'not happy', 'refund']
@@ -442,7 +455,7 @@ WHAT YOU MUST ESCALATE (use the escalate tool):
 - A visit that cannot be moved online
 - Complaints about service quality or technician behavior
 - Billing disputes or refund requests
-- Changes to the account: email, phone, address, gate code, pets, adding a service
+- Changes to the account: email, phone, address, pets, adding a service (for gate, garage, or lockbox codes, call update_access_code instead)
 - Requests to speak with a manager or the owner
 - Anything you are uncertain about
 
@@ -549,7 +562,7 @@ WHAT YOU MUST ESCALATE (use the escalate tool):`);
 function withEmailChange(prompt) {
   return prompt
     .replace('- Hand the conversation to the Waves team (escalate)', '- Send a confirmed email change to the Waves team (request_email_change)\n- Hand the conversation to the Waves team (escalate)')
-    .replace('- Changes to the account: email, phone, address, gate code, pets, adding a service', '- Changes to the account: phone, address, gate code, pets, adding a service')
+    .replace('- Changes to the account: email, phone, address, pets, adding a service (for gate, garage, or lockbox codes, call update_access_code instead)', '- Changes to the account: phone, address, pets, adding a service (for gate, garage, or lockbox codes, call update_access_code instead)')
     .replace('WHAT YOU MUST ESCALATE (use the escalate tool):', `EMAIL CHANGE:
 When the customer asks to change the email on their account, you cannot change it; the team does. If they have not typed the new address, ask for it. Then call request_email_change with the address exactly as they typed it and customer_confirmed false, and read the address back as it tells you. Only when the customer's next message confirms that address, call request_email_change again with customer_confirmed true: that sends it to the team. If they correct the address, start again with the corrected one. Never say the email has been changed, and never state or guess the email currently on the account.
 
@@ -881,23 +894,25 @@ class WavesAssistant {
     // Tool-use loop — Claude may call multiple tools before responding
     let lastResponse = null;
     let loopExhausted = true;
-    for (let round = 0; round < 5; round++) {
+    for (let round = 0; round < ASSISTANT_MAX_ROUNDS; round++) {
+      const finalRound = round === ASSISTANT_MAX_ROUNDS - 1;
       execution.assertActive('model round');
+      const roundMessages = appendFinalRoundNote(messages, finalRound);
       const response = await ledgerCall('anthropic', MODEL, () => anthropic.messages.create({
         model: MODEL,
         ...anthropicEffortConfig(MODEL),
         max_tokens: anthropicMaxTokens(MODEL, 800),
         system,
         tools: lane.tools,
-        messages: withCacheBreakpoint(messages),
+        ...(finalRound ? { tool_choice: { type: 'none' } } : {}),
+        messages: withCacheBreakpoint(roundMessages),
       }, execution.providerOptions()), { laneId: 'portal_assistant' });
       execution.assertActive('model response');
 
       // Cache-hit visibility: cache_read > 0 on later rounds / follow-up
       // customer turns is the prod verification signal.
-      const u = response.usage || {};
       const [inputTokens, cacheWrite, cacheRead, outputTokens] =
-        ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].map((key) => u[key] ?? 0);
+        ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].map((key) => response.usage?.[key] ?? 0);
       logger.info(
         `[ai-assistant] usage turn=${round} in=${inputTokens} ` +
         `cache_write=${cacheWrite} cache_read=${cacheRead} out=${outputTokens}`
@@ -921,6 +936,7 @@ class WavesAssistant {
         break;
       }
       lastResponse = response;
+      if (finalRound) break;
 
       // Execute tool calls
       const toolResults = [];

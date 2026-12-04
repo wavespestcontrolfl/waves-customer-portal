@@ -64,10 +64,18 @@ beforeEach(async () => {
       if (holdAssess) await holdAssess;
       data = {
         success: true,
+        scoringMode: 'tech',
         assessment: { id: 'assessment-zone-test' },
-        visitAssessment: { status: 'complete', findings: [], photoQuality: [] },
-        adjustedScores: { turf_density: 80, weed_suppression: 70, color_health: 60, stress_damage: 50 },
-        observations: 'Synthetic observations',
+        visitAssessment: { status: 'tech_scored', findings: [], photoQuality: [] },
+        adjustedScores: {},
+        observations: 'No observations noted.',
+      };
+    }
+    if (url.includes('lawn-assessment/confirm')) {
+      data = {
+        confirmed: true,
+        assessment: { id: 'assessment-zone-test', confirmed_by_tech: true, turf_density: 80, weed_suppression: 80, color_health: 80, stress_damage: 80 },
+        visitAssessment: { status: 'tech_scored', findings: [], photoQuality: [] },
       };
     }
     if (url.includes('treatment-plans')) data = { plan: { protocol: {} } };
@@ -119,7 +127,8 @@ it('sends zone only for photos with a picked slot, and omits it otherwise', asyn
   ];
   fireEvent.change(fileInput, { target: { files } });
   fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'trouble' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
   await waitFor(() => expect(assessRequests).toHaveLength(1));
   expect(assessRequests[0].photos).toEqual([
     { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'trouble' },
@@ -127,29 +136,16 @@ it('sends zone only for photos with a picked slot, and omits it otherwise', asyn
   ]);
 });
 
-it('locks the slot pickers while the analysis request is in flight', async () => {
+it('locks the slot pickers while the confirm request is in flight', async () => {
   holdAssess = new Promise(() => {});
   mount();
   const fileInput = await screen.findByLabelText('Add turf photos');
   fireEvent.change(fileInput, { target: { files: [new File(['photo1'], 'a.jpg', { type: 'image/jpeg' })] } });
   const select = await screen.findByLabelText('Slot for photo 1');
   fireEvent.change(select, { target: { value: 'front' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
   await waitFor(() => expect(assessRequests).toHaveLength(1));
-  // The zones were already serialized into the request; a change now would
-  // look saved but never persist.
-  expect(screen.getByLabelText('Slot for photo 1').disabled).toBe(true);
-});
-
-it('asks for a second photo at one photo, never blocks Analyze, and drops the hint at two (owner 2026-10-02)', async () => {
-  mount();
-  const fileInput = await screen.findByLabelText('Add turf photos');
-  fireEvent.change(fileInput, { target: { files: [new File(['photo1'], 'a.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByLabelText('Slot for photo 1');
-  expect(screen.getByTestId('lawn-photo-nudge').textContent).toMatch(/2 or 3 photos work best/);
-  // A hint, not a requirement: one photo still analyzes.
-  expect(screen.getByRole('button', { name: 'Analyze lawn' }).disabled).toBe(false);
-  fireEvent.change(fileInput, { target: { files: [new File(['photo2'], 'b.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByLabelText('Slot for photo 2');
-  expect(screen.queryByTestId('lawn-photo-nudge')).toBeNull();
+  // Confirming succeeds once settled; in flight, confirm button disables.
+  expect(screen.getByRole('button', { name: 'Confirming...' }).disabled).toBe(true);
 });

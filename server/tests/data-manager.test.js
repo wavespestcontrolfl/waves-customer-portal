@@ -39,6 +39,7 @@ const {
   JUNK_LEAD_STATUSES,
   collectCandidates,
   hashedUserData,
+  isCallOriginatedLead,
   mapCompletedJobCandidate,
   mapLeadCandidate,
   normalizeEmail,
@@ -51,6 +52,8 @@ const {
   uploadLogStatusForIngest,
   uploadStatusFromRequestStatus,
   uploadValidateOnly,
+  updateUploadLogsForRequestStatus,
+  upsertUploadLog,
 } = DataManager._private;
 
 describe('Google Data Manager upload helpers', () => {
@@ -125,6 +128,7 @@ describe('Google Data Manager upload helpers', () => {
     expect(event.userData.userIdentifiers).toHaveLength(2);
     expect(JSON.stringify(summary)).not.toContain('customer@example.com');
     expect(JSON.stringify(summary)).not.toContain('9415550100');
+    expect(summary.valueSource).toBeUndefined();
     expect(summary.matchKeys).toEqual(expect.objectContaining({
       gclid: true,
       wbraid: true,
@@ -132,6 +136,9 @@ describe('Google Data Manager upload helpers', () => {
       phone: true,
       userIdentifiers: 2,
     }));
+
+    const acvSummary = redactedEventSummary({ ...candidate, metadata: { valueSource: 'recurring_year1_acv' } }, event);
+    expect(acvSummary.valueSource).toBe('recurring_year1_acv');
   });
 
   test('parses Google Ads account and conversion action IDs from common inputs', () => {
@@ -959,5 +966,117 @@ describe('test records and junk leads (owner 2026-11-19)', () => {
       { transactionId: 't', internalTest: true },
     ]);
     expect(kept.internalTest).toBe(true);
+  });
+
+  test('call-originated qualified leads are partitioned out of Google Qualified Lead uploads while completed jobs & web forms stay', () => {
+    expect(isCallOriginatedLead({ first_contact_channel: 'call' })).toBe(true);
+    expect(isCallOriginatedLead({ twilio_call_sid: 'CA123' })).toBe(true);
+    expect(isCallOriginatedLead({ lead_type: 'inbound_call' })).toBe(true);
+    expect(isCallOriginatedLead({ lead_type: 'voicemail' })).toBe(true);
+    expect(isCallOriginatedLead({ first_contact_channel: 'form', lead_type: 'form_submission' })).toBe(false);
+    expect(isCallOriginatedLead({ first_contact_channel: 'website_quote', lead_type: 'quote_wizard' })).toBe(false);
+    expect(isCallOriginatedLead({ first_contact_channel: 'sms', lead_type: 'inbound_sms' })).toBe(false);
+
+    const phoneLead = mapLeadCandidate({
+      ...baseLead,
+      id: 'l-call',
+      first_contact_channel: 'call',
+      twilio_call_sid: 'CA999',
+      lead_type: 'inbound_call',
+    });
+    const webLead = mapLeadCandidate({
+      ...baseLead,
+      id: 'l-web',
+      first_contact_channel: 'form',
+      lead_type: 'form_submission',
+    });
+    expect(phoneLead.callOriginated).toBe(true);
+    expect(skipReason(phoneLead)).toBe('call_originated_lead');
+    expect(webLead.callOriginated).toBe(false);
+    expect(skipReason(webLead)).toBeNull();
+
+    // Completed job revenue remains Secondary and still uploads call-sourced wins.
+    const completedCallJob = mapCompletedJobCandidate({
+      id: 'ea-call',
+      service_date: '2026-11-17',
+      invoice_total: 496,
+      lead_email: 'pat@example.com',
+      lead_phone: '9415550100',
+    });
+    completedCallJob.callOriginated = true;
+    expect(skipReason(completedCallJob)).toBeNull();
+
+    const summary = summarizeCandidates([phoneLead, webLead]);
+    expect(summary.counts).toMatchObject({
+      total: 2,
+      eligible: 1,
+      callOriginatedLead: 1,
+      skipped: 1,
+    });
+    expect(summary.rows.map((r) => r.skipReason)).toEqual(['call_originated_lead', null]);
+  });
+
+  test('upsertUploadLog tracks payload_summary.liveAttemptedAt on live attempts only and reconciliation leaves payload_summary intact', async () => {
+    const mergeCalls = [];
+    const insertCalls = [];
+    const updateCalls = [];
+    dbMock.mockImplementation((table) => {
+      if (table !== 'google_ads_conversion_uploads') return {};
+      const q = {
+        insert: jest.fn((row) => {
+          insertCalls.push(row);
+          return {
+            onConflict: jest.fn(() => ({
+              merge: jest.fn(async (merged) => { mergeCalls.push(merged); }),
+            })),
+          };
+        }),
+        where: jest.fn(() => q),
+        andWhere: jest.fn(() => q),
+        update: jest.fn(async (patch) => {
+          updateCalls.push(patch);
+          return 1;
+        }),
+      };
+      return q;
+    });
+
+    const candidate = {
+      conversionType: 'completed_job_revenue',
+      transactionId: 'waves_completed_job:sr-1',
+      eventName: 'Waves - Completed Job Revenue',
+      eventTimestamp: '2026-12-02T00:00:00.000Z',
+      conversionValue: 350,
+      currency: 'USD',
+      sourceTable: 'estimate_actuals',
+      sourceId: 'ea-1',
+      email: 'pat@example.com',
+      phone: '9415550100',
+    };
+
+    await upsertUploadLog(candidate, {
+      status: 'validated',
+      validateOnly: true,
+      requestId: 'req-val',
+      attemptedAt: '2026-12-01T11:40:00.000Z',
+    });
+    expect(JSON.parse(insertCalls[0].payload_summary).liveAttemptedAt).toBeUndefined();
+    expect(JSON.parse(mergeCalls[0].payload_summary).liveAttemptedAt).toBeUndefined();
+
+    await upsertUploadLog(candidate, {
+      status: 'pending',
+      validateOnly: false,
+      requestId: 'req-live',
+      attemptedAt: '2026-12-02T11:40:00.000Z',
+    });
+    expect(JSON.parse(insertCalls[1].payload_summary).liveAttemptedAt).toBe('2026-12-02T11:40:00.000Z');
+    expect(JSON.parse(mergeCalls[1].payload_summary).liveAttemptedAt).toBe('2026-12-02T11:40:00.000Z');
+
+    const res = await updateUploadLogsForRequestStatus('req-live', {
+      requestStatusPerDestination: [{ requestStatus: 'SUCCESS' }],
+    });
+    expect(res).toEqual({ status: 'sent', updated: 1 });
+    expect(updateCalls[0]).toMatchObject({ status: 'sent', error_message: null, sent_at: 'NOW()', updated_at: 'NOW()' });
+    expect(updateCalls[0]).not.toHaveProperty('payload_summary');
   });
 });

@@ -292,6 +292,42 @@ jest.setTimeout(120000);
       const { body } = await get(`/admin/schedule/list?from=${futureDate(0)}`);
       expect(body).not.toHaveProperty('approximateCount');
     });
+
+    test('short surname prefix excludes address/service false hits and still suggests sound-alike when one recurring customer has 3+ visits', async () => {
+      const [carver, crandall, halstead] = await db('customers').insert([
+        { first_name: 'Jorenx', last_name: 'Carver', phone: '+19415550141', address_line1: '101 Synthetic Pine Way', city: 'Fixtureville', zip: '00001' },
+        { first_name: 'Jorenx', last_name: 'Crandall', phone: '+19415550142', address_line1: '202 Synthetic Oak Rd', city: 'Fixtureville', zip: '00002' },
+        { first_name: 'Jorenx', last_name: 'Halstead', phone: '+19415550143', address_line1: '303 Synthetic Creek Pl', city: 'Fixtureville', zip: '00003' },
+      ]).returning(['id']);
+      await db('scheduled_services').insert([
+        { customer_id: carver.id, technician_id: techId, scheduled_date: futureDate(2), service_type: 'Every 6 Weeks Lawn Care Service', status: 'confirmed' },
+        { customer_id: crandall.id, technician_id: techId, scheduled_date: futureDate(3), service_type: 'Quarterly Pest Control Service', status: 'confirmed' },
+        { customer_id: crandall.id, technician_id: techId, scheduled_date: futureDate(4), service_type: 'Quarterly Pest Control Service', status: 'confirmed' },
+        { customer_id: crandall.id, technician_id: techId, scheduled_date: futureDate(5), service_type: 'Quarterly Pest Control Service', status: 'confirmed' },
+        { customer_id: halstead.id, technician_id: techId, scheduled_date: futureDate(6), service_type: 'Quarterly Pest Control Service', status: 'confirmed' },
+      ]);
+      resetNameIndexCache();
+      try {
+        // "Jorenx c" must NOT match Halstead via "Pest Control" or "Creek"
+        const byInit = await get(`/admin/schedule/list?search=Jorenx%20c&from=${futureDate(0)}&suggest=1`);
+        const exactInitNames = [...new Set(byInit.body.services.filter((r) => !r.approximate).map((r) => r.customerName))].sort();
+        expect(exactInitNames).toEqual(['Jorenx Carver', 'Jorenx Crandall']);
+
+        // "Jorenx cr" must NOT match Halstead ("Synthetic Creek Pl"), and even though
+        // Crandall has 3 upcoming visits (1 distinct customer < 3), sound-alike
+        // still suggests Carver under Did you mean.
+        const byCr = await get(`/admin/schedule/list?search=Jorenx%20cr&from=${futureDate(0)}&suggest=1`);
+        const exactCrNames = [...new Set(byCr.body.services.filter((r) => !r.approximate).map((r) => r.customerName))];
+        const approxCrNames = [...new Set(byCr.body.services.filter((r) => r.approximate).map((r) => r.customerName))];
+        expect(exactCrNames).toEqual(['Jorenx Crandall']);
+        expect(approxCrNames).toContain('Jorenx Carver');
+        expect(byCr.body.services.map((r) => r.customerName)).not.toContain('Jorenx Halstead');
+      } finally {
+        await db('scheduled_services').whereIn('customer_id', [carver.id, crandall.id, halstead.id]).del();
+        await db('customers').whereIn('id', [carver.id, crandall.id, halstead.id]).del();
+        resetNameIndexCache();
+      }
+    });
   });
 
   describe('large-book candidate budget, shared name index, and 20,000-customer performance', () => {

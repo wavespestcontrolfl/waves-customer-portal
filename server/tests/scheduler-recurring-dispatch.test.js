@@ -21,7 +21,10 @@ jest.mock('../services/analytics/ga4-crons', () => ({ initGA4Crons: jest.fn() })
 jest.mock('../services/intelligence-bar/threads', () => ({ purgeExpiredThreads: jest.fn().mockResolvedValue({ deleted: 0 }) }));
 jest.mock('../services/intelligence-bar/tasks', () => ({ purgeExpiredTasks: jest.fn().mockResolvedValue(1) }));
 // The move-check notices' upkeep on the gate-off path: closed by the same rules as in a run.
-jest.mock('../services/auto-dispatch/proofreader/nightly', () => ({ closeNotices: jest.fn(async () => true) }));
+jest.mock('../services/auto-dispatch/proofreader/nightly', () => ({
+  closeNotices: jest.fn(async () => true),
+  escalateRepeatedHolds: jest.fn(async () => ({ escalated: 0 })),
+}));
 jest.mock('../services/auto-dispatch/check-down-notice', () => ({ noteRun: jest.fn(async () => ({ action: 'none' })) }));
 
 const cron = require('../utils/scheduled-cron');
@@ -54,6 +57,10 @@ test('the existing daily tick maintains handoff alerts with autoDispatch disable
   expect(flagUnplacedVisits).toHaveBeenCalledTimes(1);
   // No placement run on a gate-off night: pin notices are still kept current (Codex #6208 r17 P2).
   expect(maintainMissingGeoNotices).toHaveBeenCalledTimes(1);
+  expect(require('../services/auto-dispatch/proofreader/nightly').escalateRepeatedHolds).toHaveBeenCalledWith(
+    null,
+    expect.objectContaining({ enabled: false, nowDate: expect.any(Date) }),
+  );
   expect(runAutoDispatch).not.toHaveBeenCalled();
 });
 

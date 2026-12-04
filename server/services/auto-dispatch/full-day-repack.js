@@ -33,6 +33,7 @@ const { addDateOnlyDays } = require('../../utils/date-only');
 const { toDateStr } = require('./dates');
 const { HQ, resolveGeo } = require('./geo');
 const flexTier = require('./flex-tier');
+const { neighborMovesRespectPackageHalfDay } = require('./package-followup-guard');
 const routeTiers = require('./route-tiers');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
@@ -105,6 +106,8 @@ function isEnabled(config) {
 
 function isEligibleEntry(service, evalResult, ctx) {
   if (!service || !evalResult || evalResult.kind !== 'no_change' || evalResult.conflict) return false;
+  if (evalResult.pairProtected === true) return false;
+  if (evalResult.current && (evalResult.current.same_tech_co_visit === true || evalResult.current.nearby_multi_property === true)) return false;
   if (service.visit_id != null || !service.technician_id || !service.scheduled_date || !service.window_start) return false;
   if (!resolveGeo(service)) return false;
   return Boolean(ctx && ctx.tierWindow && ctx.tierMeta && ctx.tierMeta.mode === 'flex');
@@ -678,6 +681,7 @@ async function evaluateDestOption({
   if (!cert.ok) return null;
 
   const neighborMoves = buildNeighborMoves(destWith.groups, destWith.slots);
+  if (!neighborMovesRespectPackageHalfDay(neighborMoves, destBase.allRows)) return null;
   const width = durationMinutesOf(service);
   const targetSlot = {
     date: destDate,

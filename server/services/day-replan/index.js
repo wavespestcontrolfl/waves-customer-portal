@@ -143,6 +143,7 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
       'scheduled_services.visit_id', 'scheduled_services.status',
       'scheduled_services.window_start', 'scheduled_services.window_end', 'scheduled_services.time_window',
       'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_type', 'scheduled_services.source_action',
+      'scheduled_services.followup_source_service_id', 'scheduled_services.service_key_snapshot',
       'scheduled_services.is_recurring', 'scheduled_services.is_callback',
       'scheduled_services.followup_included', 'scheduled_services.notes',
       // The told lock (first_or_one_time) and the close-gaps replay (a series visit made from a plan is not a new
@@ -158,7 +159,7 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
       // Apply mode's version hash reads these (the shadow plan ignores them).
       'scheduled_services.scheduled_date', 'scheduled_services.customer_confirmed', 'scheduled_services.updated_at',
       // The columns the move's CAS pins (apply mode): the stored location, not the guarded pin the planner reads.
-      'scheduled_services.property_id', 'scheduled_services.service_address_state', 'scheduled_services.recurring_dispatch_due_date',
+      'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_state', 'scheduled_services.recurring_dispatch_due_date',
       conn.raw('scheduled_services.lat AS raw_lat'), conn.raw('scheduled_services.lng AS raw_lng'),
       ...guardedCoordSelects(conn),
       ...TOLD_LOCK_SELECT,
@@ -168,6 +169,7 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
   const rows = await (makeRoomWriteProof
     ? query.where(bookedVisitOrLiveHold)
     : query.whereRaw(_internals.LIVE_HOLD_SQL));
+  await require('../property-sizing-sync').attachPropertySizing(conn, rows);
   return annotateRowRamps(conn, rows);
 }
 
@@ -498,7 +500,9 @@ function dryWindowPref(info) {
 /** The stop's time window and its origin ('customer' explicit preference vs soft 'dry_time' rain preference). */
 async function loadPrefWithSource(conn, row) {
   if (row.customer_id == null) return { pref: null, source: null };
-  const prefs = await getCustomerSchedulingPreferences(row.customer_id, row.service_type, conn);
+  const prefs = await getCustomerSchedulingPreferences(row.customer_id, row.service_type, conn, {
+    propertyId: row.property_id || null,
+  });
   const window = prefs && prefs.preferred_time_window;
   if (window) return { pref: { startMin: window.startMin, endMin: window.endMin }, source: 'customer' };
   const dry = dryWindowPref(prefs && prefs.dry_time);

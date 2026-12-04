@@ -32,6 +32,8 @@ import {
   SPOT_FLAG_NOTE_MAX,
   adjustedTimeProblem,
   customTimeProblem,
+  exclusionQuoteHref,
+  isVisit1RodentTrapping,
   previewRecheckWanted,
   reviewTimeMissingProblem,
   wrapUpBilling,
@@ -161,6 +163,9 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       willInvoice: billing.willInvoice && !noPayLink,
       spotFlagEnabled: spotFlagOn,
       payerBanner: billing.payerBanner,
+      visit1TrappingPrompt: isVisit1RodentTrapping(service)
+        ? { href: exclusionQuoteHref(service), isAdmin }
+        : null,
     },
   };
 }
@@ -277,7 +282,7 @@ function SpotFlagBlock({ spotFlag, onChange }) {
         </Button>
       ) : (
         <>
-          <p className="tech-visit-muted">Creates an office lead only. Nothing is sent to the customer and no price is shown.</p>
+          <p className="tech-visit-muted">Sends to the office — eligible services also get an office review draft (no price shown or sent to the customer).</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {SPOT_FLAG_CHOICES.map((option) => {
               const active = selectedKey === option.key;
@@ -325,15 +330,48 @@ function SpotFlagBlock({ spotFlag, onChange }) {
   );
 }
 
+function Visit1TrappingPrompt({ prompt }) {
+  if (!prompt) return null;
+  return (
+    <div className="tech-wrapup-block" role="region" aria-label="Same-day exclusion prompt">
+      <span className="tech-product-editor-label">Same-day exclusion follow-up</span>
+      <p className="tech-visit-muted">
+        Visit-1 trapping complete — quote or flag same-day rodent exclusion while on site so traps are not reset next month.
+      </p>
+      {prompt.isAdmin && (
+        <a
+          className="ui-btn ui-btn-secondary tech-visit-action"
+          href={prompt.href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Quote Exclusion
+        </a>
+      )}
+    </div>
+  );
+}
+
+export function Visit1TrappingExclusionPrompt({ service }) {
+  if (!isVisit1RodentTrapping(service)) return null;
+  const isAdmin = getAdminUser()?.role === 'admin';
+  return (
+    <Visit1TrappingPrompt
+      prompt={{ href: exclusionQuoteHref(service), isAdmin }}
+    />
+  );
+}
+
 export default function FastCompleteWrapUp({ wrapUp }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, willInvoice, payerBanner, spotFlagEnabled, visit1TrappingPrompt } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Wrap-up</h3>
       </div>
       {payerBanner && <p className="tech-visit-status--warn" role="status">{payerBanner}</p>}
+      <Visit1TrappingPrompt prompt={visit1TrappingPrompt} />
       {wrapUp.isAdmin && <AdjustTimeRow value={choice.adjusted} onChange={set('adjusted')} />}
       <ReentryBlock stepper={stepper} />
       <Toggle checked={choice.sendSms} onChange={set('sendSms')}>Send completion text</Toggle>

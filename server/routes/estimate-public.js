@@ -69,6 +69,7 @@ const {
   collapseMirroredRows,
   hasPurchasedTrenchingWarranty,
   includedReentryGuaranteeFields,
+  optInTermiteRenewalFields,
   isPreSlabTreatmentItem,
   matchingTrenchingWarrantyRow,
   preSlabExtendedWarrantySelected,
@@ -1647,6 +1648,9 @@ function estimateFamilyKeysForAdoption(estimate, estData, { serviceMode, service
     const recurringKeys = (recurringSvcList || [])
       .map((svc) => serviceFamilyKeyForAdoption(svc))
       .filter(Boolean);
+    if (process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true' && recurringKeys.length > 1) {
+      return new Set(recurringKeys);
+    }
     const primaryRecurring = recurringKeys.includes('pest_control')
       ? 'pest_control'
       : recurringKeys[0];
@@ -2574,6 +2578,9 @@ function buildEstimateInvoiceModeDraft({
   // EstimateConverter.frozenMistingInstall, null when none): the invoice-mode draft bills it beside the first application as a
   // MARKED line (misting_installation) so every per-visit divider excludes it. Never on a one-time acceptance.
   mistingInstall = null,
+  // Frozen UF Lethal Bronzing lab test pass-through ({ amount, description } from
+  // EstimateConverter.frozenPalmLabTestFee, null when none): billed beside the first application on recurring invoice-mode drafts.
+  palmLabTest = null,
 } = {}) {
   if (treatAsOneTime) {
     const amount = roundInvoiceAmount(effectiveOneTimeTotal);
@@ -2688,13 +2695,22 @@ function buildEstimateInvoiceModeDraft({
     recurringLineItems.push(...require('../utils/mosquito-misting-system').mistingInstallInvoiceLines(mistingInstall));
   }
 
+  const labTestAmount = palmLabTest && Number(palmLabTest.amount) > 0 ? roundInvoiceAmount(palmLabTest.amount) : 0;
+  if (labTestAmount > 0) {
+    recurringLineItems.push(...require('../services/estimate-converter').palmLabTestInvoiceLines(palmLabTest));
+  }
+
   return {
     invoiceKind: 'recurring_first_visit',
     serviceLabel: svcType,
-    amount: Math.round((amount + setupAmount + installAmount) * 100) / 100,
+    amount: Math.round((amount + setupAmount + installAmount + labTestAmount) * 100) / 100,
     title: installAmount > 0
       ? `${svcType} — first ${visitNoun} + misting system installation`
-      : (setupAmount > 0 ? `${svcType} — first ${visitNoun} + bait station setup` : `${svcType} — first ${visitNoun}`),
+      : setupAmount > 0
+        ? `${svcType} — first ${visitNoun} + bait station setup`
+        : labTestAmount > 0
+          ? `${svcType} — first ${visitNoun} + UF lab test`
+          : `${svcType} — first ${visitNoun}`,
     lineItems: recurringLineItems,
     notes: `Auto-generated from accepted estimate #${estimate.id || 'unknown'} (invoice-mode recurring). Monthly equivalent: $${monthly.toFixed(2)}/mo.`,
   };
@@ -3039,6 +3055,7 @@ function areaAddOnRowFields(item = {}) {
     priceUnit: require('../services/pricing-engine/v1-legacy-mapper').AREA_ADDON_PRICE_UNIT,
   };
 }
+const pluggingV2Fields = (item) => (item?.pluggingV2 === true ? { pluggingV2: true } : {});
 // " per application" after a one-time row's price when the row is priced per application.
 const ONE_TIME_PER_APPLICATION_SUFFIX = ' per application';
 function oneTimePriceUnitSuffix(item = {}) {
@@ -4108,6 +4125,58 @@ function sameDayVisitRowAmounts(frequency = {}, opts = {}) {
     out.push({ row, amount, baseAmount });
   }
   return out.length ? out : null;
+}
+
+function resolveSingleFirstVisitBilling({
+  combinedCapacityLive,
+  treatAsOneTime,
+  tierBillsMonthly,
+  billingTerm,
+  recurringServiceCount = 0,
+  firstApplicationRowAmounts,
+  acceptPlanCreditSlice,
+  firstVisitService,
+  reservationRow,
+}) {
+  if (combinedCapacityLive || treatAsOneTime || tierBillsMonthly || billingTerm === 'prepay_annual') return null;
+  if (!reservationRow) return null;
+  if (require('../services/combined-visit-capacity').capacityFromReservation(reservationRow)) return null;
+  const rows = Array.isArray(firstApplicationRowAmounts) ? firstApplicationRowAmounts : [];
+  const isMultiService = rows.length > 1 || recurringServiceCount > 1;
+  if (!isMultiService) return null;
+  if (rows.length <= 1) return { unavailable: true };
+  const { serviceKeyFor } = require('../services/recurring-appointment-seeder');
+  // Always trust the held/adopted appointment's joined catalog key or snapshot over req.body
+  // so a conflicting request body can never stamp the wrong price on an existing appointment.
+  const heldKey = serviceKeyFor({
+    service_key: reservationRow.catalog_service_key || reservationRow.service_key_snapshot,
+    service_type: reservationRow.service_type,
+  }) || '';
+  const requestedKey = heldKey || (typeof firstVisitService === 'string' && firstVisitService.trim().toLowerCase()) || '';
+  if (!requestedKey) return { unavailable: true };
+  // Sum ALL rows normalizing to requestedKey so riders (e.g., termite station rental)
+  // and their plan-credit slices fold into the physical service's visit price.
+  const matchedIndices = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    if (serviceKeyFor({ service: rows[i]?.service, service_type: rows[i]?.name }) === requestedKey) {
+      matchedIndices.push(i);
+    }
+  }
+  if (!matchedIndices.length) return { unavailable: true };
+  let totalAmount = 0;
+  let totalSlice = 0;
+  for (const idx of matchedIndices) {
+    const parsedAmount = Number(rows[idx]?.amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) return { unavailable: true };
+    totalAmount += parsedAmount;
+    if (acceptPlanCreditSlice) totalSlice += Number(acceptPlanCreditSlice.rowSlices?.[idx]) || 0;
+  }
+  return {
+    serviceKey: requestedKey,
+    amount: Math.round(totalAmount * 100) / 100,
+    rowSlice: Math.round(totalSlice * 100) / 100,
+    row: rows[matchedIndices[0]],
+  };
 }
 
 function sameDayVisitTotalForPricingFrequency(frequency = {}, opts = {}) {
@@ -6347,11 +6416,14 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // through the same frozen-lines helper the accept and the prepay quote use.
   const dueTodayOneTimeLines = !locked
     ? require('../services/estimate-converter').frozenPrepayOneTimeLines(estData)
-    : { rodentSetup: 0, mistingInstall: 0, mistingInstallDescription: null, total: 0 };
+    : { rodentSetup: 0, mistingInstall: 0, mistingInstallDescription: null, palmLabTest: 0, palmLabTestDescription: null, total: 0 };
   const rodentSetupDueToday = dueTodayOneTimeLines.rodentSetup;
   const mistingInstallDueToday = dueTodayOneTimeLines.mistingInstall || 0;
   const mistingInstallDueLabel = dueTodayOneTimeLines.mistingInstallDescription || 'Mosquito Misting System Installation';
+  const palmLabTestDueToday = dueTodayOneTimeLines.palmLabTest || 0;
+  const palmLabTestDueLabel = dueTodayOneTimeLines.palmLabTestDescription || 'UF Lethal Bronzing Lab Test';
   const standardSetupDue = Math.round((setupDueToday + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const standardDueWithPalmLab = Math.round((standardSetupDue + palmLabTestDueToday) * 100) / 100;
   const standardBaseSetupLabel = setupDueToday > 0 && rodentSetupDueToday > 0
     ? 'WaveGuard + bait station setup'
     : (rodentSetupDueToday > 0 ? 'bait station setup' : 'WaveGuard setup');
@@ -6377,10 +6449,11 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     && setupDueToday > 0
     && rodentSetupDueToday <= 0
     && !(mistingInstallDueToday > 0)
+    && !(palmLabTestDueToday > 0)
     && !(standardInvoiceFirstApplicationAmount > 0)
     && monthlyTierVisitCountsResolvable(pricingFrequenciesForView);
   const standardInvoiceCopy = buildStandardPayPerApplicationInvoiceCopy({
-    setupAmount: standardSetupDue,
+    setupAmount: standardDueWithPalmLab,
     setupLabel: standardSetupLabel,
     firstApplicationAmount: standardInvoiceFirstApplicationAmount,
     fallbackNoPaymentCopy: pageCopy.noPaymentCopy,
@@ -6397,8 +6470,8 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   );
   const standardInvoiceTotal = Math.max(0, Math.round((standardInvoiceSubtotal - standardFirstVisitDiscountApplied) * 100) / 100);
   const standardFvdAttr = ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : '';
-  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</span>`;
-  const standardSetupNetLabel = standardFirstVisitDiscountApplied > 0 ? fmtMoney(standardInvoiceTotal) : fmtMoney(standardSetupDue);
+  const standardInvoiceDynamicTotalHtml = `<span data-standard-invoice-copy-total data-standard-setup-due="${Number(standardDueWithPalmLab || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</span>`;
+  const standardSetupNetLabel = standardFirstVisitDiscountApplied > 0 ? fmtMoney(standardInvoiceTotal) : fmtMoney(standardDueWithPalmLab);
   const standardInvoiceBillingSmallHtml = standardInvoiceCopy.hasSetup && standardInvoiceCopy.hasFirstApplication
     ? (payAfterFirstVisitCopy
       ? `No payment is charged on this page. The setup plus first application, totaling ${standardInvoiceDynamicTotalHtml}, is billed at your first visit.`
@@ -6443,7 +6516,12 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   const prepayRefreshRate = annualPrepayWaivesMembership ? 0 : prepayComponents.discountRate;
   // The setup attr is emitted only when a setup is due, so the attribute
   // shape of every non-rodent page stays byte-identical.
-  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${(rodentSetupDueToday + mistingInstallDueToday) > 0 ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"` : ''}${ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : ''}`;
+  const prepaySetupDueAttr = palmLabTestDueToday > 0
+    ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday) + Number(palmLabTestDueToday)) * 100) / 100}"`
+    : ((rodentSetupDueToday + mistingInstallDueToday) > 0
+      ? ` data-prepay-setup-due="${Math.round((Number(rodentSetupDueToday) + Number(mistingInstallDueToday)) * 100) / 100}"`
+      : '');
+  const prepayRefreshAttrs = `data-prepay-protected-floor="${prepayRefreshFloor}" data-prepay-configured-rate="${prepayRefreshRate}"${prepaySetupDueAttr}${ssrFirstVisitDiscountAmount > 0 ? ` data-first-visit-discount="${ssrFirstVisitDiscountAmount}"` : ''}`;
   // Effective rate can drop below 1% when the lawn program minimum (or the
   // non-discountable margin floor) protects most of the base — show one
   // decimal there so the copy never reads "save 0%".
@@ -6466,9 +6544,10 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
   // total includes it (codex #3591 r9 P1); on a taxable commercial prepay
   // the setup line is taxed with the rest (converter r7), so it joins the
   // subtotal BEFORE tax.
-  const prepayGrossBase = annualPrepayWaivesMembership
+  const prepayGrossBaseWithoutLab = annualPrepayWaivesMembership
     ? Math.round((annualTotal + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100
     : Math.round((Math.max(0, prepayResolved.amount) + rodentSetupDueToday + mistingInstallDueToday) * 100) / 100;
+  const prepayGrossBase = Math.round((prepayGrossBaseWithoutLab + palmLabTestDueToday) * 100) / 100;
   const prepayFirstVisitDiscountApplied = FirstVisitDiscount.appliedFirstVisitDiscountAmount(
     ssrFirstVisitDiscount,
     prepayGrossBase,
@@ -6550,9 +6629,10 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${membershipSetupWaivedForExistingCustomer && !locked ? `<div class="payment-summary-row discount"><span>WaveGuard Membership Setup</span><strong><s>${fmtMoney(membershipFee)}</s> $0.00</strong></div>` : ''}
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong data-rodent-setup-due="${Number(rodentSetupDueToday)}">${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong data-misting-install-due="${Number(mistingInstallDueToday)}">${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
+          ${palmLabTestDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(palmLabTestDueLabel)}</span><strong data-palm-lab-test-due="${Number(palmLabTestDueToday)}">${fmtMoney(palmLabTestDueToday)}</strong></div>` : ''}
           <div class="payment-summary-row"><span>First service visit</span>${firstServiceVisitTotal != null ? `<strong data-first-visit-total data-first-visit-amount="${Number(firstServiceVisitTotal || 0)}">${fmtMoney(firstServiceVisitTotal)}</strong>` : '<strong>After completion</strong>'}</div>
           ${standardFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)}</span><strong>−${fmtMoney(standardFirstVisitDiscountApplied)}</strong></div>` : ''}
-          ${(standardInvoiceTotal > 0 || standardFirstVisitDiscountApplied > 0) && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardSetupDue || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
+          ${(standardInvoiceTotal > 0 || standardFirstVisitDiscountApplied > 0) && !payAfterSetupFeeCopy ? `<div class="payment-summary-row payment-summary-total"><span>Invoice total</span><strong data-standard-invoice-total data-standard-setup-due="${Number(standardDueWithPalmLab || 0)}"${standardFvdAttr}>${fmtMoney(standardInvoiceTotal)}</strong></div>` : ''}
         </div>
         ${standardFirstVisitDiscountApplied > 0 ? `<p class="billing-small">Applies to your first bill only; ongoing visits are at the regular rate.</p>` : ''}
         ${membershipSetupWaivedForExistingCustomer && !locked ? `<p class="billing-small">Setup waived &mdash; you're already a Waves customer.</p>` : ''}
@@ -6574,6 +6654,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
           ${prepayMembershipSummaryHtml}
           ${rodentSetupDueToday > 0 ? `<div class="payment-summary-row"><span>Bait Station Setup</span><strong>${fmtMoney(rodentSetupDueToday)}</strong></div>` : ''}
           ${mistingInstallDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(mistingInstallDueLabel)}</span><strong>${fmtMoney(mistingInstallDueToday)}</strong></div>` : ''}
+          ${palmLabTestDueToday > 0 ? `<div class="payment-summary-row"><span>${escapeHtml(palmLabTestDueLabel)}</span><strong>${fmtMoney(palmLabTestDueToday)}</strong></div>` : ''}
           ${prepayFirstVisitDiscountApplied > 0 ? `<div class="payment-summary-row discount"><span>${escapeHtml(ssrFirstVisitDiscount.label)} (Year 1)</span><strong>−${fmtMoney(prepayFirstVisitDiscountApplied)}</strong></div>` : ''}
           <div class="payment-summary-row payment-summary-total"><span>Prepay invoice total</span><strong data-prepay-invoice-total ${prepayRefreshAttrs}>${fmtMoney(prepayInvoiceTotal)}</strong></div>
         </div>
@@ -6693,7 +6774,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     return it.quoteRequired !== true && oneTimeItemAmount(it) > 0;
   });
   const ssrAvgOneTime = ssrMonthlyAverage
-    && ((showMembershipFee && membershipFee > 0 && !membershipSetupWaivedForExistingCustomer) || rodentSetupDueToday > 0 || mistingInstallDueToday > 0 || ssrAvgAdditiveOneTime);
+    && ((showMembershipFee && membershipFee > 0 && !membershipSetupWaivedForExistingCustomer) || rodentSetupDueToday > 0 || mistingInstallDueToday > 0 || palmLabTestDueToday > 0 || ssrAvgAdditiveOneTime);
   const ssrAvgContext = `${monthlyAverageShared.CONTEXT_LINE}${ssrAvgOneTime ? ' One-time charges are not in the average.' : ''}`;
   const ssrAvgSummaryHtml = !ssrMonthlyAverage ? '' : (ssrMonthlyAverage.showPlan ? `
       <div ${ssrAvgAttrs} data-mode-only="recurring" style="margin-top:16px;padding:14px 16px;border:1px solid #D9D3C4;border-radius:12px;background:#F2EEE0;font-size:16px;color:#1B2C5B;max-width:900px">
@@ -6842,7 +6923,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     return price ? Math.round((sum + price) * 100) / 100 : sum;
   }, 0);
   const billableOneTimeItems = displayableOneTimeItems.filter((it) => (
-    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true
+    oneTimeItemAmount(it) > 0 || it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true || (it.waived === true && oneTimeItemAmount(it) === 0)
   ));
   const hasRealOneTime = billableOneTimeItems.length > 0;
   // #2969 SSR parity (owner 2026-07-23): the React OneTimeBreakdownCard
@@ -6894,7 +6975,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
     : [];
   const realOneTimeRows = billableOneTimeItems.map((it, rowIndex) => {
     const price = oneTimeItemAmount(it);
-    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true;
+    const includedByServiceCredit = it.serviceSpecificDiscountApplied === true || it.memberFreeTier1WaspApplied === true || (it.waived === true && price === 0);
     const rawDetail = isTermiteInstallItem(it) ? formatTermiteBaitDetail(R.tmBait, it.detail) : it.detail;
     // Plan-terms parts go and the scope stays; a pre-slab job keeps its
     // selected extended warranty (owner ruling 2026-09-27).
@@ -9617,6 +9698,7 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
     // membership lapse deliberately reprices at non-member tier.
     const reprice = await serverRecomputeFromEstimateData(estData, {
       replaySavedPricingKnobs: true,
+      recurringCustomer: Boolean(activeMember),
       ...(verifiedWaiverKeys ? { setupWaiverPriorQualifyingServices: verifiedWaiverKeys } : {}),
     });
     if (reprice.recomputed) {
@@ -10897,6 +10979,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         serviceMode: preflightServiceMode,
         selectedFrequency: selectedFrequencyKey,
         serviceCadences: preflightCadences,
+        ...(typeof req.body?.firstVisitService === 'string' && req.body.firstVisitService.trim()
+          ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
     if (slotId && preflightMultiHour.multiHourOfficeSchedule) {
@@ -11162,6 +11246,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         serviceMode: treatAsOneTime ? 'one_time' : 'recurring',
         selectedFrequency: selectedFrequencyKey,
         serviceCadences: preflightCadences,
+        ...(typeof req.body?.firstVisitService === 'string' && req.body.firstVisitService.trim()
+          ? { firstVisitService: req.body.firstVisitService.trim().toLowerCase() } : {}),
       })
       : { multiHourOfficeSchedule: false, onSiteMinutes: null, slotMinutes: null, multiDay: false };
     const multiHourOfficeSchedule = multiHourAcceptCheck.multiHourOfficeSchedule === true;
@@ -12163,10 +12249,30 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         409,
       );
     }
+    const singleFirstVisitBillingResult = resolveSingleFirstVisitBilling({
+      combinedCapacityLive: process.env.GATE_VISIT_COMBINED_CAPACITY === 'true',
+      treatAsOneTime,
+      tierBillsMonthly: selectedServiceTierBillsMonthly,
+      billingTerm,
+      recurringServiceCount: Array.isArray(recurringSvcList) ? recurringSvcList.length : 0,
+      firstApplicationRowAmounts,
+      acceptPlanCreditSlice,
+      firstVisitService: req.body?.firstVisitService,
+      reservationRow: reservationRow || existingAppointmentRow,
+    });
+    if (singleFirstVisitBillingResult?.unavailable) {
+      throw estimateAcceptError(
+        'This estimate\'s per-service pricing needs a quick refresh — please reload the page and try again, or call us and we\'ll book it for you.',
+        409,
+      );
+    }
+    const singleFirstVisitBilling = singleFirstVisitBillingResult;
     const firstApplicationInvoiceAmount = !treatAsOneTime && !selectedServiceTierBillsMonthly && billingTerm !== 'prepay_annual'
-      ? (acceptPlanCreditSlice && sameDayVisitTotal
-        ? Math.round((sameDayVisitTotal - acceptPlanCreditSlice.firstVisitSlice) * 100) / 100
-        : (sameDayVisitTotal || recurringFirstVisitAmount || null))
+      ? (singleFirstVisitBilling
+        ? singleFirstVisitBilling.amount
+        : (acceptPlanCreditSlice && sameDayVisitTotal
+          ? Math.round((sameDayVisitTotal - acceptPlanCreditSlice.firstVisitSlice) * 100) / 100
+          : (sameDayVisitTotal || recurringFirstVisitAmount || null)))
       : null;
     // Manual-discount itemization for the accept-generated invoice (owner
     // 2026-07-11: the labeled credit the estimate promised follows onto the
@@ -12190,6 +12296,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // ambiguity codex #3128 retired. perApplication carries the FIRST-VISIT
       // slice — the one number the netted amount actually subtracts.
       if (Array.isArray(recurringSvcList) && recurringSvcList.length > 1) {
+        if (singleFirstVisitBilling) {
+          return acceptPlanCreditSlice && singleFirstVisitBilling.rowSlice > 0
+            ? { label: acceptPlanCreditSlice.label, recurringAnnual: 0, perApplication: singleFirstVisitBilling.rowSlice }
+            : null;
+        }
         return acceptPlanCreditSlice
           ? { label: acceptPlanCreditSlice.label, recurringAnnual: 0, perApplication: acceptPlanCreditSlice.firstVisitSlice }
           : null;
@@ -13335,6 +13446,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             serviceMode: treatAsOneTime ? 'one_time' : serviceMode,
             selectedFrequency: acceptedSchedulingFrequencyKey,
             serviceCadences,
+            ...(singleFirstVisitBilling?.serviceKey ? { firstVisitService: singleFirstVisitBilling.serviceKey } : {}),
             // Rung 1 was pre-acquired on this key at the top of this txn —
             // commitReservation re-checks the hold still sits on it.
             preLockedDate: acceptPreLockedDate,
@@ -13407,6 +13519,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               serviceMode: treatAsOneTime ? 'one_time' : serviceMode,
               selectedFrequency: acceptedSchedulingFrequencyKey,
               serviceCadences,
+              ...(singleFirstVisitBilling?.serviceKey ? { firstVisitService: singleFirstVisitBilling.serviceKey } : {}),
               // Rung 1 was pre-acquired on this key at the top of this txn —
               // commitReservation re-checks the hold still sits on it.
               preLockedDate: acceptPreLockedDate,
@@ -13558,6 +13671,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           };
           if (visitEstimatedPrice != null && Number.isFinite(Number(visitEstimatedPrice))) {
             updates.estimated_price = Number(visitEstimatedPrice);
+            require('../services/member-free-wasp-usage').stampCommittedVisitPrice(updates, visitEstimatedPrice, estimate);
           } else if (!treatAsOneTime) {
             // Unresolved (or prepay-covered) recurring acceptance: the adopted
             // row must not keep a price unrelated to THIS estimate — a stale
@@ -13725,9 +13839,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // price the visit row carries (acceptVisitEstimatedPrice) and let
           // the draft refuse when even that is unresolved, instead of the
           // draft's old fallback to the monthly display rate (pre-push P0).
-          recurringFirstVisitAmount: (acceptPlanCreditSlice
-            ? (firstApplicationInvoiceAmount ?? recurringFirstVisitAmount)
-            : recurringFirstVisitAmount) ?? visitEstimatedPrice,
+          recurringFirstVisitAmount: (singleFirstVisitBilling
+            ? singleFirstVisitBilling.amount
+            : (acceptPlanCreditSlice
+              ? (firstApplicationInvoiceAmount ?? recurringFirstVisitAmount)
+              : recurringFirstVisitAmount)) ?? visitEstimatedPrice,
           effectiveBillingCadence,
           selectedFrequency,
           manualDiscountItemization: acceptManualDiscountItemization,
@@ -13737,6 +13853,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           mistingInstall: treatAsOneTime
             ? null
             : require('../services/estimate-converter').frozenMistingInstall(acceptedEstDataForPricing),
+          palmLabTest: treatAsOneTime
+            ? null
+            : require('../services/estimate-converter').frozenPalmLabTestFee(acceptedEstDataForPricing),
         });
         // Acceptance deposit credits this first invoice through create()'s
         // depositCredit param — create() caps the request against its own
@@ -13970,6 +14089,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // converter honors it only for that same row while its lane is
           // still unstamped (see holdsExistingMembership).
           createdCustomerId: customerCreatedThisAccept ? customerId : null,
+          ...(process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true' ? { separateFirstVisitServices: true } : {}),
           skipAutoSchedule: true,
           // The prepay invoice the converter mints bills the misting install: raise the install office bell (misting PR 2a).
           mistingInstallBilled: true,
@@ -14185,6 +14305,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // still unstamped (see holdsExistingMembership).
           createdCustomerId: customerCreatedThisAccept ? customerId : null,
           firstApplicationRowAmounts: firstApplicationRowAmounts.length ? firstApplicationRowAmounts : null,
+          ...(singleFirstVisitBilling ? { singleFirstVisitBilling: true } : {}),
+          ...(process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true' ? { separateFirstVisitServices: true } : {}),
           // The converter's own STANDARD draft-invoice branch runs on the
           // GLOBAL pool (its internal db.transaction + ledger reads), which
           // cannot see this transaction's uncommitted customer/appointment
@@ -14314,6 +14436,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // selection schedules no misting plan, so the recurring conversion path is the only one that owes it.
           const acceptedMistingInstall = treatAsOneTime ? null : EstimateConverter.frozenMistingInstall(conversionEstData);
           const acceptedMistingInstallAmount = acceptedMistingInstall ? acceptedMistingInstall.amount : 0;
+          const acceptedPalmLabTest = treatAsOneTime ? null : EstimateConverter.frozenPalmLabTestFee(conversionEstData);
+          const acceptedPalmLabTestAmount = acceptedPalmLabTest ? acceptedPalmLabTest.amount : 0;
           // Pay after the first visit — monthly-tier (setup-only) shape. On the
           // card rail with GATE_PAF_SETUP_FEE live, a pure WaveGuard setup fee
           // (no first-application line, no rodent bait-station setup) is not
@@ -14330,6 +14454,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           let deferSetupFeeStamp = null;
           const deferShapeEligible = !!(shouldCreateStandardDraftInvoice && setupFeeApplies && !includesFirstApplicationLine
             && !(acceptedRodentSetupAmount > 0)
+            && !(acceptedPalmLabTestAmount > 0)
             && !(acceptedMistingInstallAmount > 0)
             && require('../config/feature-gates').pafSetupFeeLive()
             && RecurringCards.payAfterFirstVisitSetupFeeRail(recurringCardPolicy)
@@ -14469,7 +14594,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           if (deferSetupFeeStamp) {
             setupFeeDeferredToFirstVisit = true;
             logger.info(`[estimate-accept] setup fee $${deferSetupFeeStamp.amount.toFixed(2)} for estimate ${estimate.id} stamped on series ${deferSetupFeeStamp.parentId} — billed with the first performed visit, no accept-time invoice`);
-          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0)) {
+          } else if (shouldCreateStandardDraftInvoice && (setupFeeApplies || includesFirstApplicationLine || acceptedPalmLabTestAmount > 0 || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0)) {
             const InvoiceService = require('../services/invoice');
             const lineItems = [];
             // Frozen-disclosure resolver — bill (and narrate) exactly what
@@ -14499,6 +14624,9 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             }
             if (acceptedMistingInstallAmount > 0) {
               lineItems.push(...require('../utils/mosquito-misting-system').mistingInstallInvoiceLines(acceptedMistingInstall));
+            }
+            if (acceptedPalmLabTestAmount > 0) {
+              lineItems.push(...EstimateConverter.palmLabTestInvoiceLines(acceptedPalmLabTest));
             }
             if (includesFirstApplicationLine) {
               // With a resolvable manual discount, the line grosses up by the
@@ -14543,10 +14671,12 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 lines: applicationLines,
               }, trx));
             }
-            const anySetupLine = setupFeeApplies || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0;
+            const anySetupLine = setupFeeApplies || acceptedRodentSetupAmount > 0 || acceptedMistingInstallAmount > 0 || acceptedPalmLabTestAmount > 0;
             const setupTitleWord = acceptedMistingInstallAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0)
               ? 'Mosquito Misting System Installation'
-              : (setupFeeApplies ? 'WaveGuard Membership Setup' : 'Bait Station Setup');
+              : acceptedPalmLabTestAmount > 0 && !setupFeeApplies && !(acceptedRodentSetupAmount > 0) && !(acceptedMistingInstallAmount > 0)
+                ? (acceptedPalmLabTest?.description || 'UF Lethal Bronzing Lab Test')
+                : (setupFeeApplies ? 'WaveGuard Membership Setup' : 'Bait Station Setup');
             const invoiceTitle = anySetupLine && includesFirstApplicationLine
               ? `${setupTitleWord} + First Application`
               : (anySetupLine ? setupTitleWord : 'First Service Application');
@@ -14554,6 +14684,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               setupFeeApplies ? `$${acceptSetupFeeAmount.toFixed(2)} setup fee` : null,
               acceptedRodentSetupAmount > 0 ? `$${acceptedRodentSetupAmount.toFixed(2)} bait-station setup` : null,
               acceptedMistingInstallAmount > 0 ? `$${acceptedMistingInstallAmount.toFixed(2)} system installation` : null,
+              acceptedPalmLabTestAmount > 0 ? `$${acceptedPalmLabTestAmount.toFixed(2)} UF lab test` : null,
             ].filter(Boolean);
             const invoiceNotes = anySetupLine && includesFirstApplicationLine
               ? `Auto-generated from accepted estimate #${estimate.id}. Customer selected pay per application — ${setupNotesParts.join(' plus ')} plus first application.`
@@ -17281,7 +17412,9 @@ function acceptVisitEstimatedPrice({
 } = {}) {
   if (treatAsOneTime) return oneTimeTotal;
   if (billingTerm === 'prepay_annual') return null;
-  if (firstApplicationInvoiceAmount) return firstApplicationInvoiceAmount;
+  if (firstApplicationInvoiceAmount != null && Number.isFinite(Number(firstApplicationInvoiceAmount)) && Number(firstApplicationInvoiceAmount) >= 0) {
+    return Number(firstApplicationInvoiceAmount);
+  }
   if (tierBillsMonthly) return Number(tierPerApplicationPrice) > 0 ? tierPerApplicationPrice : null;
   return cadenceInferred ? cadenceAmount : null;
 }
@@ -20932,6 +21065,7 @@ function extractEngineInputs(estData) {
   if (Array.isArray(estData.priorQualifyingServices) && estData.priorQualifyingServices.length) {
     out.priorQualifyingServices = estData.priorQualifyingServices;
   }
+  require('../services/estimate-client-identity-fields').preserveStoredNonMemberRecurringFlag(out, estData);
   // Account-wide setup-waiver evidence (codex #3591 r34 P1): persisted
   // separately from the property-scoped tier list, same server-only
   // round-trip rule — a grouped/secondary-property rodent quote must not
@@ -21029,8 +21163,9 @@ function savedFloorReplayOverrides(estData) {
   // estimate tool prices today's bottle. An estimate that kept only its engine inputs has no stored row, so no pin: it prices
   // today's bottle, as the termite station, misting and tree and shrub pins above do without their stored rows. On 2026-11-19 no
   // open sent or viewed estimate held a slab or trench service (migration 20261119020000).
-  Object.assign(overrides, { preSlabTermiticidePricingKnobs: undefined, preSlabLargeRulesReplay: undefined, trenchingTermiticidePricingKnobs: undefined, boraCarePricingKnobs: undefined, foamPricingKnobs: undefined, foamRecurringPricingKnobs: undefined },
-    require('../services/estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estData));
+  Object.assign(overrides, { preSlabTermiticidePricingKnobs: undefined, preSlabLargeRulesReplay: undefined, trenchingTermiticidePricingKnobs: undefined, trenchingRenewalReplay: undefined, boraCarePricingKnobs: undefined, foamPricingKnobs: undefined, foamRecurringPricingKnobs: undefined },
+    require('../services/estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estData),
+    require('../services/estimate-tree-shrub-knob-replay').pluggingReplayOverrides(estData));
   // Whole-home exclusion quote-time minimum and renewal price (GATE_EXCLUSION_WHOLE_HOME): set even when EMPTY
   // (undefined), like the pins below, so a value stored inside the browser-controlled inputs is neutralized.
   overrides.wholeHomeSealReplay = require('../services/estimate-whole-home-replay').wholeHomeSealReplaySignal(estData) || undefined;
@@ -21045,9 +21180,7 @@ function savedFloorReplayOverrides(estData) {
   // overrides spread neutralizes any value persisted inside the stored
   // inputs themselves — this flag is server-derived on every replay, never
   // trusted from a stored blob (mirrors the sanitizer on the save path).
-  const { commercialFloorBoundServices } = require('../services/commercial-floor-replay');
-  const commercialArmed = commercialFloorBoundServices(estData);
-  overrides.commercialFloorsArmedServices = commercialArmed.length ? commercialArmed : undefined;
+  require('../services/commercial-floor-replay').applyCommercialReplayPins(overrides, estData, { clearEmpty: true });
   // Saved rodent-bait pricing pin (codex #3591 r2 P0) — shared with the
   // authoritative recompute (admin-estimate-persistence), see the module.
   const { rodentBaitLegacyReplaySignal } = require('../services/rodent-bait-legacy-replay');
@@ -21275,6 +21408,7 @@ function oneTimeItemsForRender(estResult, estData) {
     reason: row.reason || null,
     customQuoteReason: row.customQuoteReason || null,
     ...(row.kind === 'included' ? { serviceSpecificDiscountApplied: true } : {}),
+    ...(row.waived === true ? { waived: true } : {}),
     // Sold-scope metadata the one-time copy pack reads (codex #3823 pre-push
     // P1): without it an engine-backed estimate's SSR page under-describes
     // purchased scope (exterior flea, wasp removal, guarantees).
@@ -21298,6 +21432,7 @@ function oneTimeItemsForRender(estResult, estData) {
     includesScreening: row.includesScreening === true,
     // Whole-home exclusion's included 1-year re-entry guarantee (GATE_EXCLUSION_WHOLE_HOME); {} unless flagged.
     ...includedReentryGuaranteeFields(row),
+    ...optInTermiteRenewalFields(row),
     // Trapping allowance (owner ruling 2026-09-26): the copy pack renders
     // the saved count; dropping these made every quote read as legacy
     // unlimited callbacks (codex #4932 pre-push P1).
@@ -21308,6 +21443,7 @@ function oneTimeItemsForRender(estResult, estData) {
     retainerBilling: row.retainerBilling || null,
     atticSqFt: row.atticSqFt ?? null,
     surfaceSqFt: row.surfaceSqFt ?? null,
+    ...pluggingV2Fields(row),
     ...areaAddOnRowFields(row),
   }));
 }
@@ -21699,6 +21835,7 @@ function preservedOneTimeAddOnRowsFromBreakdown(breakdown = {}, manualDiscount =
       price: Math.round(amount * 100) / 100,
       detail: item.detail || null,
       ...areaAddOnRowFields(item),
+      ...optInTermiteRenewalFields(item),
     };
   }).filter(Boolean);
   return applyManualOneTimeDiscountToChoiceRows(rows, manualDiscount);
@@ -21766,6 +21903,7 @@ function oneTimeChoiceBreakdownForEstimate(estimate = {}, estData = {}, pricingB
     detail: item.detail || 'Single treatment',
     kind: 'charge',
     ...areaAddOnRowFields(item),
+    ...optInTermiteRenewalFields(item),
   }));
   const total = items.reduce((sum, item) => sum + Number(item.amount || 0), 0);
   return {
@@ -21844,6 +21982,8 @@ function deadAnimalBreakdownFields(item) {
   return { deadAnimalTier: tier, onSiteMinutes: minutes > 0 ? minutes : null };
 }
 
+const isIncludedOneTimeRow = (row) => row?.serviceSpecificDiscountApplied === true || row?.memberFreeTier1WaspApplied === true;
+
 function normalizeOneTimeBreakdown(estData) {
   // The authoritative container (estimate-result-container.js), the one the area add-on readers use.
   const result = storedEstimateContainer(estData);
@@ -21867,8 +22007,9 @@ function normalizeOneTimeBreakdown(estData) {
       const amount = Number.isFinite(rawPrice) && rawPrice < 0
         ? (Number.isFinite(discounted) && discounted !== 0 ? discounted : rawPrice)
         : (Number.isFinite(discounted) ? discounted : rawPrice);
-      const includedByServiceCredit = item.serviceSpecificDiscountApplied === true;
-      if (!quoteRequired && (!Number.isFinite(amount) || (amount === 0 && !includedByServiceCredit))) continue;
+      const includedByServiceCredit = isIncludedOneTimeRow(item);
+      const explicitlyWaived = item.waived === true && amount === 0;
+      if (!quoteRequired && (!Number.isFinite(amount) || (amount === 0 && !includedByServiceCredit && !explicitlyWaived))) continue;
 
       const label = String(item.label || item.displayName || item.name || item.service || 'One-time service').trim();
       const service = item.service || (ROACH_NAME_RX.test(label) ? 'pest_initial_roach' : null);
@@ -21885,7 +22026,9 @@ function normalizeOneTimeBreakdown(estData) {
         label,
         amount: quoteRequired ? null : Math.round(amount * 100) / 100,
         detail,
-        kind: quoteRequired ? 'quote_required' : (includedByServiceCredit ? 'included' : (amount < 0 ? 'discount' : 'charge')),
+        kind: quoteRequired ? 'quote_required' : ((includedByServiceCredit || explicitlyWaived) ? 'included' : (amount < 0 ? 'discount' : 'charge')),
+        ...(explicitlyWaived ? { waived: true } : {}),
+        ...(item.memberFreeTier1WaspApplied === true ? { memberFreeTier1WaspApplied: true } : {}),
         quoteRequired,
         reason: rawQuoteRequiredReason(item),
         customQuoteReason: item.customQuoteReason || null,
@@ -21943,6 +22086,7 @@ function normalizeOneTimeBreakdown(estData) {
         creditableWithinDays: Number(item.creditableWithinDays) > 0 ? Number(item.creditableWithinDays) : null,
         includesScreening: item.includesScreening === true || /\+screening\b/.test(String(item.detail || item.det || '')),
         ...includedReentryGuaranteeFields(item),
+        ...optInTermiteRenewalFields(item),
         // Trapping allowance the copy pack renders (codex #4932 pre-push P1).
         // Keep every other service's public item shape byte-compatible.
         ...(service === 'rodent_trapping' ? {
@@ -21955,6 +22099,7 @@ function normalizeOneTimeBreakdown(estData) {
         retainerBilling: item.retainerBilling || item.trapOnlyRetainerBilling || null,
         atticSqFt: Number(item.atticSqFt) > 0 ? Number(item.atticSqFt) : null,
         surfaceSqFt: Number(item.surfaceSqFt) > 0 ? Number(item.surfaceSqFt) : null,
+        ...pluggingV2Fields(item),
         ...areaAddOnRowFields(item),
       });
     }
@@ -22634,11 +22779,12 @@ function isStructuralOneTimeOnlyEstimate(estData, estimate = {}) {
     estimate.annualTotal,
   ].some((value) => Number(value || 0) > 0) || recurringRowsHaveDollarAmount;
   const oneTimeBreakdown = normalizeOneTimeBreakdown(estData);
+  const hasExplicitlyWaivedOneTime = oneTimeBreakdown.items.some((item) => item?.waived === true || item?.memberFreeTier1WaspApplied === true);
 
   return !recurringRowsRequireQuote
     && !hasRecurringAmount
     && oneTimeBreakdown.items.length > 0
-    && Number(oneTimeBreakdown.total || 0) > 0;
+    && (Number(oneTimeBreakdown.total || 0) > 0 || hasExplicitlyWaivedOneTime);
 }
 
 // The annual rodent guarantee ($199/$249/$299, 12-month re-entry warranty) is
@@ -23821,28 +23967,46 @@ async function fireBundleQuoteRequestedNotification({ estimate, suggestedService
 // bell's detail. `adminDoneWhen` is set only where a person has a real next step (the row is
 // needs-you); an accept with "nothing to do" carries none and is raised as an FYI row. adminTitle stays as the long-form title for any reader of the payload.
 // Where the accepted price differs from the price first sent, the why labels it "originally quoted".
+function oneTimeAcceptPlanLabels(serviceLabel, customerName) {
+  const names = require('../services/admin-alert-names');
+  const { cutAtWord, MAX_HEADLINE_CHARS } = require('../services/admin-alert-compose');
+  const cleanLabel = names.tidyName(serviceLabel);
+  const cleanName = names.tidyName(customerName || 'A customer');
+  const maxLabelRoom = MAX_HEADLINE_CHARS - 'Estimates — '.length - cleanName.length - ' accepted '.length;
+  const labels = [cleanLabel];
+  const withoutService = cleanLabel.replace(/\s+Service$/i, '').trim();
+  if (withoutService && withoutService !== cleanLabel) labels.push(withoutService);
+  if (maxLabelRoom >= 12 && cleanLabel.length > maxLabelRoom) {
+    const shortened = cutAtWord(cleanLabel, maxLabelRoom);
+    if (shortened && !labels.includes(shortened)) labels.push(shortened);
+  }
+  labels.push('a one-time quote');
+  return labels;
+}
+
+function acceptPlanLabels(args, monthlyText) {
+  const tier = args.waveguardTier || 'Bronze';
+  if (args.invoiceKind === 'annual_prepay_deferred') return ['the termite plan'];
+  if (args.treatAsOneTime) return oneTimeAcceptPlanLabels(args.serviceLabel || 'One-time service', args.customerName || '');
+  if (String(tier).trim().toLowerCase() === 'commercial') return [`commercial ${monthlyText}`, 'a commercial plan'];
+  const isSelfPayPrepay = args.billingTerm === 'prepay_annual' && !args.payerBilled && !args.invoiceSettledByCredit && !args.billByInvoice;
+  if (isSelfPayPrepay) {
+    const withAmt = args.annualPrepayAmount != null ? ` ${fmtMoney(args.annualPrepayAmount)}` : '';
+    return [`${tier} annual prepay${withAmt}`, `${tier} annual prepay`];
+  }
+  return [`${tier} ${monthlyText}`, `${tier}`];
+}
+
 function buildAcceptNotificationPayload(args = {}) {
   const copy = buildAcceptNotificationCopy(args);
-  const {
-    customerName = '', waveguardTier = 'Bronze', monthlyTotal = 0, proposedMonthlyTotal = null,
-    serviceLabel = 'One-time service', treatAsOneTime = false, billByInvoice = false, billingTerm = 'standard',
-    annualPrepayAmount = null, invoiceKind = null, payerBilled = false, invoiceSettledByCredit = false,
-  } = args;
-  const { monthlyText, proposedNote } = acceptedMonthlyDisplay(monthlyTotal, proposedMonthlyTotal);
-  const commercial = !treatAsOneTime && String(waveguardTier || '').trim().toLowerCase() === 'commercial';
-  const plans = [];
-  if (invoiceKind === 'annual_prepay_deferred') plans.push('the termite plan');
-  else if (treatAsOneTime) plans.push(require('../services/admin-alert-names').tidyName(serviceLabel));
-  else if (commercial) plans.push(`commercial ${monthlyText}`, 'a commercial plan');
-  else if (billingTerm === 'prepay_annual' && !payerBilled && !invoiceSettledByCredit && !billByInvoice) {
-    plans.push(`${waveguardTier} annual prepay${annualPrepayAmount != null ? ` ${fmtMoney(annualPrepayAmount)}` : ''}`, `${waveguardTier} annual prepay`);
-  } else plans.push(`${waveguardTier} ${monthlyText}`, `${waveguardTier}`);
+  const { monthlyText, proposedNote } = acceptedMonthlyDisplay(args.monthlyTotal || 0, args.proposedMonthlyTotal ?? null);
   const names = require('../services/admin-alert-names');
-  const adminAction = names.fitAction('Estimates', customerName || 'A customer', plans.map((plan) => (name) => `${name} accepted ${plan}`));
-  // Only a recurring plan carries a monthly price to compare.
-  const quoted = proposedNote && !treatAsOneTime && invoiceKind !== 'annual_prepay_deferred' && billingTerm !== 'prepay_annual'
-    ? `; originally quoted ${fmtMoney(proposedMonthlyTotal)}/mo` : '';
   const { cutAtWord, MAX_WHY_CHARS } = require('../services/admin-alert-compose');
+  const plans = acceptPlanLabels(args, monthlyText);
+  const adminAction = names.fitAction('Estimates', args.customerName || 'A customer', plans.map((plan) => (name) => `${name} accepted ${plan}`));
+  // Only a recurring plan carries a monthly price to compare.
+  const isRecurringCompare = proposedNote && !args.treatAsOneTime && args.invoiceKind !== 'annual_prepay_deferred' && args.billingTerm !== 'prepay_annual';
+  const quoted = isRecurringCompare ? `; originally quoted ${fmtMoney(args.proposedMonthlyTotal)}/mo` : '';
   const next = copy.adminNext || 'Open the estimate';
   const adminWhy = `${next}${quoted}.`.length <= MAX_WHY_CHARS ? `${next}${quoted}.` : cutAtWord(`${next}.`, MAX_WHY_CHARS);
   return { ...copy, adminAction, adminWhy };
@@ -25015,7 +25179,7 @@ function servedPriceIsAllListed(pricingBundle = {}) {
   const oneTimeRows = [
     ...read.rows(pricingBundle?.oneTimeBreakdown?.items), ...read.rows(pricingBundle?.oneTimeBreakdown?.quoteRequiredItems),
     ...read.rows(pricingBundle?.quoteRequiredItems), ...read.rows(pricingBundle?.firstVisitFees),
-    ...read.row(pricingBundle?.setupFee), ...read.row(pricingBundle?.rodentBaitSetupFee), ...read.row(pricingBundle?.mistingInstallFee),
+    ...read.row(pricingBundle?.setupFee), ...read.row(pricingBundle?.rodentBaitSetupFee), ...read.row(pricingBundle?.mistingInstallFee), ...read.row(pricingBundle?.palmLabTestFee),
     ...sections.flatMap((section) => [...read.rows(section.oneTimeContribution?.items), ...read.row(section.setupFee)]),
   ];
   return read.allReadable()
@@ -29131,7 +29295,7 @@ function attachPublicPricingContract(payload = {}, estimate = {}, estData = {}) 
           const copies = resolveOneTimeRowCopies(copyInputs, { guaranteeScope: contractGuaranteeScope });
           return labeled.map((row, i) => {
             if (!copies[i]) return row;
-            const returned = { ...row, copy: copies[i] };
+            const returned = { ...row, ...optInTermiteRenewalFields(copyInputs[i]), copy: copies[i] };
             if (trenchingServiceIdentity(row) === 'termite_trenching') {
               delete returned.warrantyTier;
               delete returned.warrantyAdder;
@@ -30675,6 +30839,7 @@ function stripInternalMarginFieldsDeep(value, depth = 0) {
     // An area add-on row's price knobs include the target margin: internal, like the margin floor.
     if (key === 'pricingKnobs' && value.service === 'area_addon') continue;
     if (key === 'pricingKnobs' && value.service === 'area_addon_fire_ant_yard') continue;
+    if (key === 'pricingKnobs' && value.service === 'plugging') continue;
     out[key] = stripInternalMarginFieldsDeep(nested, depth + 1);
   }
   return out;
@@ -31014,6 +31179,16 @@ async function buildPricingBundleInner(estimate) {
       },
     }
     : {};
+  const palmLabTestFeeField = previewOneTimeLines.palmLabTest > 0
+    ? {
+      palmLabTestFee: {
+        service: 'palm_lethal_bronzing_lab_test',
+        amount: previewOneTimeLines.palmLabTest,
+        label: previewOneTimeLines.palmLabTestDescription || 'UF Lethal Bronzing Lab Test',
+        waivedWithPrepay: false,
+      },
+    }
+    : {};
   const withManualDiscount = (payload = {}) => {
     const manual = normalizeManualDiscountSummary(estData);
     if (!manual) return payload;
@@ -31084,6 +31259,7 @@ async function buildPricingBundleInner(estimate) {
       // bills the install: attach it from the same frozen lines the fresh path uses. No misting: {} (the snapshot is untouched).
       ...mistingInstallFeeField,
       source: snapshotBundle.source || 'send_snapshot',
+      ...palmLabTestFeeField,
       snapshotHit: true,
     })), estimate, estData), treeShrubPalmCountForEstData(estData) ?? stampedTreeShrubPalmCountInBundle(snapshotBundle));
   }
@@ -31314,6 +31490,7 @@ async function buildPricingBundleInner(estimate) {
       firstVisitFees,
       ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
       oneTimeBreakdown: storedOneTimeBreakdown,
       ...(serviceCadenceCombos && serviceCadenceCombos.length ? { serviceCadenceCombos } : {}),
       source: 'v1_engine_shape',
@@ -31377,6 +31554,7 @@ async function buildPricingBundleInner(estimate) {
       firstVisitFees: fallbackFirstVisitFees,
       ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
       oneTimeBreakdown: storedOneTimeBreakdown,
       fallback: 'no_engine_inputs',
     }), estimate, estData), treeShrubPalmCountForEstData(estData));
@@ -31582,6 +31760,7 @@ async function buildPricingBundleInner(estimate) {
     firstVisitFees: engineFirstVisitFees,
     ...rodentBaitSetupFeeField,
       ...mistingInstallFeeField,
+      ...palmLabTestFeeField,
     source: 'engine_invocation',
   }), estimate, estData, { anchorEngineResult }), treeShrubPalmCountForEstData(estData, anchorEngineResult));
   setEstimatePricingCache(estimate, payload);
@@ -31754,26 +31933,49 @@ const MECHANICAL_LAWN_GUIDE_SERVICES = new Set(['plugging', 'dethatching', 'top_
 async function estimateServiceDetailsScope(estimate, { preferOneTime = false } = {}) {
   const estData = parseEstimateDataSafe(estimate);
   const estResult = estData?.result || estData?.engineResult || estData || {};
-  const keys = new Set(
-    recurringServicesWithSupplements(estResult).map(recurringServiceKey).filter(Boolean),
-  );
+  const recurring = recurringServicesWithSupplements(estResult);
+  const { SPECIALTY_GUIDE_KEYS, specialtyKeysForEstimateData, collectActivePricedRows } = require('../services/estimate-service-details-specialty');
+  const keys = new Set(recurring.map(recurringServiceKey).filter((k) => k && !SPECIALTY_GUIDE_KEYS.has(k)));
   const recurringLawn = keys.has('lawn_care');
-  if (recurringLawn && !preferOneTime) return { keys, lawnScope: 'recurring', mechanicalOnly: false };
-  let lawnRows = [];
+  let breakdown = null;
+  let bundle = null;
   try {
-    let breakdown = null;
-    try {
-      breakdown = (await buildPricingBundle(estimate))?.oneTimeBreakdown || null;
-    } catch { /* replay failed: fall back to the stored breakdown */ }
-    if (!breakdown) breakdown = normalizeOneTimeBreakdown(estData);
-    const items = Array.isArray(breakdown?.items) ? breakdown.items : [];
-    lawnRows = items.filter((item) => ONE_TIME_LAWN_GUIDE_SERVICES.has(item?.service));
-  } catch { /* malformed one-time data: no widening (fail closed) */ }
+    try { bundle = await buildPricingBundle(estimate); } catch { /* replay failed: fall back to the stored breakdown */ }
+    const rawBd = bundle?.oneTimeBreakdown || normalizeOneTimeBreakdown(estData);
+    breakdown = rawBd?.items?.length
+      ? (attachPublicPricingContract(bundle || { oneTimeBreakdown: rawBd }, estimate, estData)?.oneTimeBreakdown || rawBd)
+      : rawBd;
+  } catch { /* malformed one-time data: fail closed */ }
+  for (const k of specialtyKeysForEstimateData(estData, breakdown, recurring, estimate)) keys.add(k);
+  const pricedRows = collectActivePricedRows(estData, breakdown, recurring, estimate);
+  const { normalizeProposal } = require('../services/estimate-proposal');
+  const pestRecurringOnly = estData?.proposal?.enabled === true
+    ? proposalPestRecurringOnly(normalizeProposal(estimate), estimate)
+    : undefined;
+  if (recurringLawn && !preferOneTime) return { keys, lawnScope: 'recurring', mechanicalOnly: false, pricedRows, pestRecurringOnly };
+  const items = Array.isArray(breakdown?.items) ? breakdown.items : [];
+  const lawnRows = items.filter((item) => ONE_TIME_LAWN_GUIDE_SERVICES.has(item?.service));
   if (lawnRows.length) {
     keys.add('lawn_care');
-    return { keys, lawnScope: 'one_time', mechanicalOnly: lawnRows.every((item) => MECHANICAL_LAWN_GUIDE_SERVICES.has(item.service)) };
+    return { keys, lawnScope: 'one_time', mechanicalOnly: lawnRows.every((item) => MECHANICAL_LAWN_GUIDE_SERVICES.has(item.service)), pricedRows, pestRecurringOnly };
   }
-  return { keys, lawnScope: recurringLawn ? 'recurring' : null, mechanicalOnly: false };
+  return { keys, lawnScope: recurringLawn ? 'recurring' : null, mechanicalOnly: false, pricedRows, pestRecurringOnly };
+}
+
+async function availableServiceGuidesForEstimate(estimate) {
+  if (!estimate) return [];
+  const { serviceDetailsAvailable, serviceGuideLabel } = require('../services/estimate-service-details');
+  const detailsScope = await estimateServiceDetailsScope(estimate);
+  const guides = [];
+  for (const key of detailsScope.keys) {
+    if (!serviceDetailsAvailable(key)) continue;
+    guides.push({
+      key,
+      label: serviceGuideLabel(key),
+      ...(key === 'lawn_care' && detailsScope.lawnScope === 'one_time' ? { scope: 'one_time' } : {}),
+    });
+  }
+  return guides;
 }
 
 router.get('/:token/service-details/:serviceKey/pdf', dataLimiter, async (req, res, next) => {
@@ -31804,9 +32006,19 @@ router.get('/:token/service-details/:serviceKey/pdf', dataLimiter, async (req, r
     if (!detailsScope || !detailsScope.keys.has(serviceKey)) {
       return res.status(404).json({ error: 'Not found' });
     }
-    const content = await buildServiceDetailsContent(serviceKey, estimate, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
+    const { serviceDetailsBuildOpts } = require('../services/estimate-service-details-specialty');
+    const content = await buildServiceDetailsContent(serviceKey, estimate, serviceDetailsBuildOpts(serviceKey, detailsScope));
     const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
     const buffer = await renderServiceDetailsPdf(content);
+    if (req.method === 'GET' && shouldCountView(req, clientIp(req), estimate)) {
+      require('../services/audit-log').auditServiceDetailsPdfOpened({
+        estimateId: estimate.id,
+        serviceKey,
+        scope: serviceKey === 'lawn_care' ? detailsScope.lawnScope : null,
+        ipAddress: clientIp(req),
+        userAgent: requestUserAgent(req),
+      }).catch(() => {});
+    }
     res.set('Content-Type', 'application/pdf');
     res.set('Content-Disposition', `inline; filename="Waves_${serviceKey}_details.pdf"`);
     res.send(buffer);
@@ -31941,7 +32153,8 @@ router.post('/:token/service-details/send', serviceDetailsSendLimiter, async (re
 
     if (channel === 'email') {
       if (!contact.customerEmail) return res.status(400).json({ error: 'No email on this estimate' });
-      const content = await buildServiceDetailsContent(serviceKey, estimate, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
+      const { serviceDetailsBuildOpts } = require('../services/estimate-service-details-specialty');
+      const content = await buildServiceDetailsContent(serviceKey, estimate, serviceDetailsBuildOpts(serviceKey, detailsScope));
       const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
       const buffer = await renderServiceDetailsPdf(content);
       if (!(await stillOnCustomerSurface())) return res.status(404).json({ error: 'Estimate not found' });
@@ -32512,7 +32725,7 @@ function whatYouPayFirstBillIsPlain({ estimate, estData, pricingBundle, frequenc
   if (rowAmounts.some((entry) => centsOfWyp(entry.amount) !== centsOfWyp(entry.baseAmount))) return false;
   if (services.length > 1 && planCreditFirstVisitSlice(frequency, { preferences: prefs, services })) return false;
   const EstimateConverter = require('../services/estimate-converter');
-  if (EstimateConverter.frozenRodentBaitSetupAmount(estData) > 0 || EstimateConverter.frozenMistingInstall(estData)) return false;
+  if (EstimateConverter.frozenRodentBaitSetupAmount(estData) > 0 || EstimateConverter.frozenMistingInstall(estData) || EstimateConverter.frozenPalmLabTestFee(estData)) return false;
   const fees = Array.isArray(pricingBundle?.firstVisitFees) ? pricingBundle.firstVisitFees : [];
   if (fees.some((fee) => fee?.service !== 'waveguard_setup' && Number(fee?.amount) > 0)) return false;
   // Only the setup row (read through the setup fee path) and, with a one-time option, the ALTERNATE one-time
@@ -32666,6 +32879,8 @@ function whatYouPayForData(input = {}) {
     return null;
   }
 }
+
+const { resolveEstimateContactPhone, estimateReferenceCode } = require('../services/estimate-contact-phone');
 
 async function composeEstimateDataPayload(estimate, {
   adminDraftPreview = false,
@@ -33219,6 +33434,10 @@ async function composeEstimateDataPayload(estimate, {
               includes: work.includes,
             })),
           } : {}),
+          ...(proposalForView.enabled === true ? (() => {
+            const gk = [...require('../services/estimate-service-details-specialty').specialtyKeysForEstimateData({ proposal: proposalForView }, null, [], estimate)];
+            return gk.length ? { guideKeys: gk } : {};
+          })() : {}),
           ...(proposalForView.customerResponsibilities
             ? { customerResponsibilities: proposalForView.customerResponsibilities } : {}),
           ...(proposalForView.commercialTerms ? {
@@ -33677,6 +33896,8 @@ async function composeEstimateDataPayload(estimate, {
         customerName: contact.customerName,
         customerPhone: contact.customerPhone,
         customerEmail: contact.customerEmail,
+        ...(await resolveEstimateContactPhone(estimate)),
+        referenceCode: estimateReferenceCode(estimate),
         address: contact.address,
         askToken: signEstimateAskToken(estimate),
         category: estimate.category || 'RESIDENTIAL',
@@ -34552,6 +34773,8 @@ module.exports._resetPerApplicationColumnsProbeForTests = resetPerApplicationCol
 module.exports.buildWaveGuardIntelligencePayload = buildWaveGuardIntelligencePayload;
 module.exports.buildShowYourWork = buildShowYourWork;
 module.exports.deriveServiceCategory = deriveServiceCategory;
+module.exports.resolveEstimateContactPhone = resolveEstimateContactPhone;
+module.exports.estimateReferenceCode = estimateReferenceCode;
 module.exports.hasRegulatedCertificateServiceMix = hasRegulatedCertificateServiceMix;
 module.exports.glassCategoryEligible = glassCategoryEligible;
 module.exports.detectPestRecurring = detectPestRecurring;
@@ -34570,6 +34793,7 @@ module.exports.snapshotTierDiscount = snapshotTierDiscount;
 module.exports.manualDiscountForRecurringBase = manualDiscountForRecurringBase;
 module.exports.applyManualOneTimeDiscountToChoiceRows = applyManualOneTimeDiscountToChoiceRows;
 module.exports.sameDayVisitTotalForPricingFrequency = sameDayVisitTotalForPricingFrequency;
+module.exports.resolveSingleFirstVisitBilling = resolveSingleFirstVisitBilling;
 module.exports.isGeneralPestOneTimeItem = isGeneralPestOneTimeItem;
 module.exports.detectPestOneTime = detectPestOneTime;
 module.exports.isGermanRoachCleanoutOneTimeItem = isGermanRoachCleanoutOneTimeItem;
@@ -34746,6 +34970,7 @@ module.exports.transferGroupFollowupOwnership = transferGroupFollowupOwnership;
 module.exports.groupFollowupOwnerId = groupFollowupOwnerId;
 module.exports.buildPricingServices = buildPricingServices;
 module.exports.estimateServiceDetailsScope = estimateServiceDetailsScope;
+module.exports.availableServiceGuidesForEstimate = availableServiceGuidesForEstimate;
 // Test hook (owner ruling 2026-08-03): per-service manual-discount slices on
 // split multi-service plans.
 module.exports.stampPerServiceManualDiscountSlices = stampPerServiceManualDiscountSlices;

@@ -118,14 +118,15 @@ const INPUT = {
     homeSqFt: { value: 2000, source: 'county', confidence: 'high' },
     'services.pest.frequency': { value: 'quarterly', source: 'operator_confirmation', confidence: 'high' },
   },
-  // The pest card has 3 visits: its rodent bait and mosquito visits were copies of the cards the rodent and mosquito
-  // programs own (PR #8672), so the rodent baits are reviewed under the rodent program, not here.
-  protocolReview: [{ serviceKey: 'pest', programKey: 'pest', visitCount: 3 }],
+  // The pest card has 4 visits ([1, 3, 4, 5]); rodent bait and mosquito visits live under their own programs.
+  protocolReview: [{ serviceKey: 'pest', programKey: 'pest', visitCount: 4 }],
   inventoryReview: [
     { serviceKey: 'pest', productName: 'LESCO Crosscheck Plus', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Atticus Antapex WSG', status: 'in_stock', onHand: 8 },
-    { serviceKey: 'pest', productName: 'Advion WDG Granular', status: 'in_stock', onHand: 8 },
+    { serviceKey: 'pest', productName: 'Advion Insect Granule', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Advion Ant Gel', status: 'in_stock', onHand: 8 },
+    { serviceKey: 'pest', productName: 'Tekko Pro IGR', status: 'in_stock', onHand: 8 },
+    { serviceKey: 'pest', productName: 'Topchoice Granular Insecticide', status: 'in_stock', onHand: 8 },
   ],
 };
 
@@ -438,7 +439,7 @@ describe('Agent Estimate draft tool', () => {
       monthly_total: 54.17,
       annual_total: 650,
     }));
-    expect(mockGenerateEstimate).toHaveBeenCalledWith(INPUT.engineInputs);
+    expect(mockGenerateEstimate).toHaveBeenCalledWith({ ...INPUT.engineInputs, recurringCustomer: false });
     const insert = writes.find((write) => write.table === 'estimates' && write.op === 'insert').payload;
     expect(insert.source).toBe('estimator_engine');
     expect(insert.status).toBe('draft');
@@ -447,7 +448,7 @@ describe('Agent Estimate draft tool', () => {
 
     const stored = JSON.parse(insert.estimate_data);
     expect(Object.keys(stored).sort()).toEqual([
-      'agentDraft', 'engineInputs', 'engineResult', 'estimatorEngine', 'lead_id',
+      'agentDraft', 'engineInputs', 'engineResult', 'estimatorEngine', 'lead_id', 'noInCartRecurringPerk',
     ].sort());
     expect(stored.engineInputs).toEqual(INPUT.engineInputs);
     expect(stored.engineResult).toEqual(ENGINE_RESULT);
@@ -601,7 +602,7 @@ describe('Agent Estimate draft tool', () => {
     const result = await executeEstimateTool('create_agent_estimate_draft', INPUT, { confirmed: true });
 
     expect(result.success).toBe(true);
-    expect(mockGenerateEstimate).toHaveBeenCalledWith(INPUT.engineInputs);
+    expect(mockGenerateEstimate).toHaveBeenCalledWith({ ...INPUT.engineInputs, recurringCustomer: false });
     expect(writes.find((write) => write.table === 'estimates').payload.customer_id).toBe('customer-phone-match');
   });
 
@@ -721,7 +722,7 @@ describe('Agent Estimate draft tool', () => {
 
     expect(result.lane_reasons).toEqual(expect.arrayContaining([
       'inventory review for pest is missing protocol product: Atticus Antapex WSG',
-      'inventory review for pest is missing protocol product: Advion WDG Granular',
+      'inventory review for pest is missing protocol product: Advion Insect Granule',
     ]));
   });
 

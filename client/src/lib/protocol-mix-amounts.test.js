@@ -36,8 +36,13 @@ describe("protocol mix amounts", () => {
     expect(amounts("pest", 1, "Atticus Antapex WSG").bg_1_gal).toBe("10 g");
     expect(amounts("cockroach", 1, "Tekko Pro IGR").flowzone_4_gal).toBe("8 fl oz");
     expect(amounts("flea", 1, "Tekko Pro IGR").flowzone_4_gal).toBe("2.64 fl oz");
+    expect(amounts("mosquito", 1, "Suspend Polyzone").mist_blower_3_gal).toBe("3.3 fl oz");
     expect(amounts("mosquito", 1, "Suspend Polyzone").flowzone_4_gal).toBe("4.4 fl oz");
     expect(amounts("mosquito", 1, "Suspend Polyzone").bg_1_gal).toBeUndefined();
+    expect(amounts("mosquito", 1, "Tekko Pro IGR").mist_blower_3_gal).toBe("3 fl oz");
+    expect(amounts("mosquito", 4, "LESCO Crosscheck Plus").mist_blower_3_gal).toBe("0.99 fl oz (29.3 mL)");
+    expect(amounts("area_addon", 5, "Roundup QuikPro SC").bg_1_gal).toBe("16 fl oz");
+    expect(amounts("area_addon", 5, "Roundup QuikPro SC").flowzone_4_gal).toBe("64 fl oz");
     expect(amounts("flea", 1, "Tekko Pro IGR").bg_1_gal).toBe("0.66 fl oz (19.5 mL)");
     // The Termidor label prints its own 100-gallon batch (78 fl oz), so the termite rows carry no computed rig column.
     expect(amounts("termite", 3, "Termidor SC").rig_100_gal).toBeUndefined();

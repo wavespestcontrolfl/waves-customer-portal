@@ -669,11 +669,13 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   const snapshotWet = usingSnapshot && waterSnapshot.interpretation === 'wet_condition_watch' && effectiveWaterStatus !== 'rain_covered';
   const overwatering = !!lawnAssessment.overwateringSignal || snapshotWet;
 
+  const treatment = buildTreatment({ applications, actions });
   const categories = buildVisualDiagnosisCategories({
     scores,
     overwateringSignal: overwatering,
     waterStatus: effectiveWaterStatus,
     grassLabel,
+    treatment,
   });
 
   // ── Season-aware dormancy guard ────────────────────────────────────────────
@@ -735,7 +737,6 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   }
 
   const mowing = mapMowing(mowingHeight, grassLabel);
-  const treatment = buildTreatment({ applications, actions });
 
   // Aftercare is computed first (above) so the insight builder can reconcile
   // its damp-area advice with a label-required watering-in (codex P1 r32).
@@ -872,15 +873,12 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   const trendSeasonNote = trendRows.length >= 2
     ? crossSeasonNoteFromSeasons(trendRows[0].season, trendRows[trendRows.length - 1].season)
     : null;
-  // Chronological progression frames for the swipeable slider. Currently the two
-  // dated captures we can back (before + current); extends to N when a per-visit
-  // photo history is wired. Oldest → newest.
-  const progression = beforeAfter
-    ? [
-      { label: beforeAfter.before.label, url: beforeAfter.before.url, score: beforeAfter.before.score },
-      { label: beforeAfter.after.label, url: beforeAfter.after.url, score: beforeAfter.after.score },
-    ]
-    : null;
+  // Chronological progression frames for the swipeable slider. Uses the multi-visit
+  // smart same-light frames from report-data when available, else falls back to the
+  // two-frame before/after pair. Oldest → newest.
+  const progression = require('../lawn-photo-progression').formatReportV2Progression(
+    lawnAssessment, beforeAfter, { monthLabel, num },
+  );
   // Reconcile watering-in with the water story: when the weekly total is already
   // above target the report tells the customer to EASE BACK on irrigation, and a
   // bare "give the lawn a normal watering" instruction two cards later reads like a

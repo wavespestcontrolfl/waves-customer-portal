@@ -247,6 +247,46 @@ describe('admin communications voice route', () => {
       expect(mockCallCreate).not.toHaveBeenCalled();
     });
 
+    test('relatedCommitmentId with customerId accepts Realtime V2 alternate callback_phone and refuses unrelated numbers', async () => {
+      const commitId = '22222222-2222-4222-8222-222222222222';
+      const expectedAt = '2026-06-24T12:00:00.000Z';
+      const origCall = { id: 'cl-orig', customer_id: 'cust-1', direction: 'inbound', from_phone: '+15550000001', to_phone: MAIN, metadata: { gpt_live: { callback_phone: '+15559876543' } } };
+      const qx = (opts) => { const r = query(opts); ['select', 'forUpdate', 'del', 'whereNotIn', 'orWhere'].forEach((m) => { r[m] = jest.fn(() => r); }); return r; };
+      db.raw = (sql, params) => ({ sql, params });
+      db.transaction = async (fn) => fn(db);
+      db.mockImplementation((table) => {
+        if (table === 'technicians') return qx({ result: { id: 'admin-1', phone: '+19415993489' } });
+        if (table === 'customers') return qx({ result: { ...parrishCustomer, id: 'cust-1', phone: '+15550000001' } });
+        if (table === 'call_log as cl') return qx({ result: origCall });
+        if (table === 'call_log') return qx({ result: null, returning: [{ id: 'call-log-cb' }] });
+        if (table === 'call_commitments as cc') return qx({ result: { id: commitId, call_log_id: 'cl-orig', status: 'open', human_state: 'confirmed', updated_at: expectedAt } });
+        if (table === 'call_commitments') return qx({ result: [] });
+        if (table === 'sms_send_claims') return qx({ result: [] });
+        if (table === 'audit_log') return qx({ result: [], returning: [{ id: 'audit-1' }] });
+        throw new Error(`Unexpected table ${table}`);
+      });
+      await withServer(async (baseUrl) => {
+        const badRes = await fetch(`${baseUrl}/admin/communications/call`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ to: '+15551112222', customerId: 'cust-1', relatedCommitmentId: commitId, expected_at: expectedAt }),
+        });
+        expect(badRes.status).toBe(400);
+        expect((await badRes.json()).error).toBe('to must match the selected customer phone');
+
+        mockCallCreate.mockResolvedValueOnce({ sid: 'CA_alt_cb' });
+        const origRaw = db.raw;
+        db.raw = jest.fn((sql) => (sql.includes('sms_send_claims') ? { rows: [{ id: 1 }] } : origRaw(sql)));
+        const okRes = await fetch(`${baseUrl}/admin/communications/call`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ to: '+15559876543', customerId: 'cust-1', relatedCommitmentId: commitId, expected_at: expectedAt }),
+        });
+        expect(okRes.status).toBe(200);
+      });
+      expect(mockCallCreate).toHaveBeenCalledTimes(1);
+    });
+
     test('customerIdHint (Leads): linked when the number is that customer\'s', async () => {
       homeLineLive.mockReturnValue(true);
       db.mockImplementation((table) => {

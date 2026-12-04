@@ -1,6 +1,6 @@
 const db = require('../models/db');
 const logger = require('./logger');
-const { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS, LEE_ZIPS, COLLIER_ZIPS, DESOTO_ZIPS } = require('../config/county-zips');
+const { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS, LEE_ZIPS, COLLIER_ZIPS, DESOTO_ZIPS, HILLSBOROUGH_ZIPS } = require('../config/county-zips');
 const { slabHomeNoTaxLive, buildingUseTaxLive, taxServiceCountyLive, slabBusinessSiteTaxLive } = require('../config/feature-gates');
 
 // Waves operates in ET. Use ET calendar date regardless of server TZ (Railway=UTC).
@@ -9,13 +9,28 @@ function todayET() {
 }
 
 const CANONICAL_COUNTY_KEYS = new Map(
-  ['Manatee', 'Sarasota', 'Charlotte', 'Lee', 'Collier', 'DeSoto'].map((county) => [county.toLowerCase(), county]),
+  ['Manatee', 'Sarasota', 'Charlotte', 'Lee', 'Collier', 'DeSoto', 'Hillsborough'].map((county) => [county.toLowerCase(), county]),
 );
 
 // isGroundsTreatment's vocabulary: lawn and landscape work, and the building
 // pest work (or mosquito work) that keeps a service taxable.
 const GROUNDS_TERMS = /\b(?:lawns?|turf|sod|trees?|shrubs?|palms?|weeds?|fertili[sz]\w*|pre-?emergent|fire\s?ants?|dethatch\w*|top-?dress\w*|plugging|aerat\w*)\b/i;
 const BUILDING_PEST_TERMS = /\b(?:pests?|termites?|rodents?|rats?|mice|mouse|(?:cock)?roach(?:es)?|palmetto|bed\s?bugs?|fleas?|ticks?|bees?|wasps?|hornets?|ants?|spiders?|silverfish|scorpions?|crickets?|wdo|mosquito(?:es)?|misting)\b/i;
+
+// Canonical service_taxability keys for mosquito & misting invoice/line names
+// that carry varying wording (e.g. "Monthly Mosquito Control Service",
+// "Standard system (55-gallon) Installation", "Mosquito Misting System Refill - ...").
+function canonicalTaxServiceKey(serviceType) {
+  const raw = String(serviceType || '').trim();
+  if (!raw) return null;
+  const key = raw.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_');
+  if (key === 'mosquito_misting_refill' || /misting.*refill/i.test(raw)) return 'mosquito_misting_refill';
+  if (key === 'mosquito_misting_install' || /misting.*install/i.test(raw) || /^(?:standard|compact)\s+system\b.*\binstallation\b/i.test(raw)) return 'mosquito_misting_install';
+  if (key === 'mosquito_misting_service' || /misting.*(?:service|plan|system)/i.test(raw)) return 'mosquito_misting_service';
+  if (key === 'mosquito_one_time' || key === 'one_time_mosquito' || /one[\s_-]*time.*mosquito/i.test(raw)) return 'mosquito_onetime';
+  if (key === 'mosquito_monthly' || key === 'mosquito_seasonal' || /\bmosquito\b/i.test(raw)) return 'mosquito_recurring';
+  return null;
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -28,6 +43,7 @@ const NEIGHBOR_COUNTY_RATES_2026 = Object.freeze({
   Lee: Object.freeze({ state: 0.06, surtax: 0.005, combined: 0.065 }),
   Collier: Object.freeze({ state: 0.06, surtax: 0, combined: 0.06 }),
   DeSoto: Object.freeze({ state: 0.06, surtax: 0.015, combined: 0.075 }),
+  Hillsborough: Object.freeze({ state: 0.06, surtax: 0.015, combined: 0.075 }),
 });
 
 // A rate as a percent for the reason text: 0.005 -> "0.5", 0.01 -> "1".
@@ -199,9 +215,12 @@ const TaxCalculator = {
 
     // Normalize service type to key format
     const serviceKey = serviceType.toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_');
+    const canonicalKey = canonicalTaxServiceKey(serviceType);
+    const lookupKey = canonicalKey || serviceKey;
     const taxability = await conn('service_taxability')
       .where(function () {
-        this.where('service_key', serviceKey)
+        this.where('service_key', lookupKey)
+          .orWhere('service_key', serviceKey)
           .orWhere('service_key', 'ilike', `%${serviceKey}%`)
           .orWhere('service_label', 'ilike', `%${serviceType}%`);
       })
@@ -324,6 +343,7 @@ const TaxCalculator = {
     if (LEE_ZIPS.includes(z)) return 'Lee';
     if (COLLIER_ZIPS.includes(z)) return 'Collier';
     if (DESOTO_ZIPS.includes(z) && taxServiceCountyLive()) return 'DeSoto';
+    if (HILLSBOROUGH_ZIPS.includes(z) && taxServiceCountyLive()) return 'Hillsborough';
     return null;
   },
 };

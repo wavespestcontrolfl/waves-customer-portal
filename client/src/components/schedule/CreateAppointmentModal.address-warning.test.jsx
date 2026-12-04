@@ -829,6 +829,14 @@ describe('CreateAppointmentModal submit cancellation', () => {
 });
 
 
+async function openAppointmentDiscountPicker() {
+  const existing = screen.queryByLabelText('Appointment discount');
+  if (existing) return existing;
+  const toggle = await screen.findByRole('button', { name: '+ Stack appointment discount' });
+  fireEvent.click(toggle);
+  return screen.findByLabelText('Appointment discount');
+}
+
 describe('appointment discount submission eligibility', () => {
   it('requires removing an unmatched scoped discount before booking', async () => {
     vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: true, known: true, retry: vi.fn() });
@@ -838,7 +846,7 @@ describe('appointment discount submission eligibility', () => {
     }] });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'termite-only' } });
     await screen.findByText('This appointment discount does not match any selected service. Change or remove it before saving.');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
@@ -869,7 +877,7 @@ describe('appointment discount submission eligibility', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText('Military Discount: -$10.00');
     fireEvent.click(await screen.findByRole('button', { name: /Annual prepay — invoices/ }));
@@ -893,7 +901,7 @@ describe('recurring prepay preview scoping (Codex pre-push audit P1, round 2)', 
     }] });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText('Military Discount: -$10.00');
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '3' } });
@@ -929,7 +937,7 @@ describe('appointment discount stale-gate retry (Codex pre-push audit P1)', () =
     }] });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     const submit = await screen.findByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
@@ -1060,7 +1068,7 @@ describe('appointment discount gate-drift protection (Codex pre-push audit P1, r
     }] });
     const booking = renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText('Military Discount: -$10.00');
 
@@ -1267,12 +1275,12 @@ describe('GitHub review round 1 on PR #4656', () => {
     // Silver goes on the SECOND line — its own (second) submit group.
     fireEvent.focus(screen.getByPlaceholderText('Search discounts for Second seasonal service...'));
     fireEvent.click(await screen.findByRole('button', { name: /Silver/ }));
+    const picker = await openAppointmentDiscountPicker();
     await screen.findByText('Silver - 10%');
     // Gold is scoped to svc_second (the SECOND group) and shares Silver's
     // non-stackable tier group — it must be EXCLUDED from the appointment
     // picker's options. Checked against a fixed group[0] (First, no picks),
     // the pre-fix code found no conflict and wrongly offered it.
-    const picker = await screen.findByLabelText('Appointment discount');
     const optionNames = Array.from(picker.querySelectorAll('option')).map((o) => o.textContent);
     expect(optionNames.some((t) => t.startsWith('Gold'))).toBe(false);
   });
@@ -1312,7 +1320,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     }] });
     renderBooking();
     const submit = await addTwoSeasonalServices();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     // GitHub round 4 item 2 (Codex, blocked push 2): a discount pick
     // starts a new debounced server-preview verification round; Submit is
@@ -1357,7 +1365,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     });
     const booking = renderBooking();
     const submit = await addTwoSeasonalServices();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
@@ -1407,7 +1415,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     vi.spyOn(window, 'prompt').mockReturnValue('Infinity');
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'custom-amt' } });
     // Rejected outright — never applied, never shown as a "free visit".
     expect(picker.value).toBe('');
@@ -1443,7 +1451,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'ten-pct' } });
     await screen.findByText('Could not confirm which services this percentage discount excludes — retry before saving.');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
@@ -1477,7 +1485,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'ten-pct' } });
     await screen.findByText('This appointment discount does not match any selected service. Change or remove it before saving.');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
@@ -1503,7 +1511,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     });
     const booking = renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'silver' } });
     await screen.findByText('Silver - 10%');
 
@@ -1540,7 +1548,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     });
     renderBooking();
     const submit = await addTwoSeasonalServices();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
@@ -1593,7 +1601,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
 
     // Silver rides the seasonal group (its own catalog scope).
-    const apptPicker = await screen.findByLabelText('Appointment discount');
+    const apptPicker = await openAppointmentDiscountPicker();
     fireEvent.change(apptPicker, { target: { value: 'silver' } });
     await screen.findByText('Silver - 10%');
 
@@ -1642,7 +1650,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
     fireEvent.click(await screen.findByRole('button', { name: /Half Off/ }));
 
-    const apptPicker = await screen.findByLabelText('Appointment discount');
+    const apptPicker = await openAppointmentDiscountPicker();
     fireEvent.change(apptPicker, { target: { value: 'credit' } });
 
     // $142.47 (server, monthly-first stacking order) — never $142.48 (the
@@ -1675,7 +1683,7 @@ describe('GitHub review round 2 follow-up on PR #4656 (P0 :2571, P1 :4483)', () 
     });
     renderBooking();
     const submit = await addTwoSeasonalServices();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
@@ -1727,7 +1735,7 @@ describe('GitHub review round 2 follow-up on PR #4656 (P0 :2571, P1 :4483)', () 
     });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText('Military Discount: -$10.00');
 
@@ -1778,7 +1786,7 @@ describe('GitHub review round 3 on PR #4656', () => {
     });
     const booking = renderBooking();
     const submit = await addTwoSeasonalServices();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
@@ -1843,7 +1851,7 @@ describe('GitHub review round 3 on PR #4656', () => {
     });
     const booking = renderBooking();
     const submit = await addTwoSeasonalServices();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
@@ -1901,7 +1909,7 @@ describe('GitHub review round 3 P1 :2116 on PR #4656', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'bronze' } });
     expect(promptSpy).not.toHaveBeenCalled();
     expect(screen.queryByText(/WaveGuard Bronze: -\$/)).toBeNull();
@@ -2076,7 +2084,7 @@ describe('GitHub review round 4 on PR #4656', () => {
     // percentage, compound-ordered) actually changes the total by regime.
     fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
     fireEvent.click(await screen.findByRole('button', { name: /Half Off/ }));
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'credit' } });
 
     // Compound (stacking ON): the $10.03 fixed credit comes off First's
@@ -2152,7 +2160,7 @@ describe('GitHub round 4 item 2: the preview request matches the real POST body 
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
     fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
     fireEvent.click(await screen.findByRole('button', { name: /Half Off/ }));
-    const apptPicker = await screen.findByLabelText('Appointment discount');
+    const apptPicker = await openAppointmentDiscountPicker();
     fireEvent.change(apptPicker, { target: { value: 'credit' } });
     await screen.findByText((_, node) => node?.textContent === 'Total: $142.47');
 
@@ -2296,7 +2304,7 @@ describe('GitHub round 4 item 3 follow-up (Codex, blocked push 3 on PR #4656)', 
     });
     const booking = renderBooking();
     const submit = await addTwoSeasonalServices();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'credit' } });
     // Second group's OWN, unrelated line discount.
     fireEvent.focus(screen.getByPlaceholderText('Search discounts for Second seasonal service...'));
@@ -3107,7 +3115,7 @@ describe('GitHub round 7 P2 :5372 (Codex, blocked push 11 on PR #4656) — appoi
     });
     renderBooking();
     await addOneSeasonalService();
-    const picker = await screen.findByLabelText('Appointment discount');
+    const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText(
       "Couldn't confirm today's price (not eligible for this customer) — retry before saving.",

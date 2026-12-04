@@ -3,6 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, BookMarked, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
+import { SPRAYERS } from '../../lib/protocol-mix-amounts';
+import { formatGenericTag } from '../../lib/approved-product-generics';
+import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -42,6 +45,7 @@ function flattenReference(data) {
         v.primary,
         v.secondary,
         v.notes,
+        ...(v.mixRates || []).map((r) => [r.product, r.generic, r.where, r.dose, r.sprayVolume, r.limit, r.epa].filter(Boolean).join(' ')),
         v.labelFacts?.rate,
         v.labelFacts?.limit,
         v.labelFacts?.safety,
@@ -55,7 +59,17 @@ function flattenReference(data) {
     badge: item.restrictedUse ? 'RUP' : (item.signalWord || 'Product'),
     title: item.name,
     subtitle: [item.activeIngredient, item.moaGroup ? `MOA ${item.moaGroup}` : null].filter(Boolean).join(' · '),
-    searchText: [item.name, item.category, item.activeIngredient, item.moaGroup, item.signalWord].join(' ').toLowerCase(),
+    searchText: [
+      item.name,
+      item.category,
+      item.activeIngredient,
+      item.moaGroup,
+      item.signalWord,
+      item.spreader ? 'spreader dial' : null,
+      ...(item.spreader?.rows || []).map((r) => `${r.settingLabel} ${r.lbPer1000} lb ${r.basisLabel}`),
+      item.spreader?.weighTestOnly?.reason,
+      item.spreader?.noNumber?.reason,
+    ].filter(Boolean).join(' ').toLowerCase(),
     data: item,
   }));
   const species = (data.species || []).map((item) => ({
@@ -68,6 +82,30 @@ function flattenReference(data) {
     data: item,
   }));
   return { articles, protocols, products, species, all: [...articles, ...protocols, ...products, ...species] };
+}
+
+function ProductSpreaderBlock({ spreader }) {
+  if (!spreader) return null;
+  const hasUntested = (spreader.rows || []).some((r) => r.basis !== 'tested' && r.basis !== 'field_tested');
+  return (
+    <div style={{ padding: '8px 10px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4, display: 'grid', gap: 6 }}>
+      <strong>Spreader Dial Settings ({spreader.spreader})</strong>
+      {(spreader.rows || []).map((row, idx) => (
+        <div key={`${row.lbPer1000}-${idx}`} style={{ display: 'grid', gap: 2 }}>
+          <div>
+            <strong>{row.settingLabel}</strong> at {row.lbPer1000} lb / 1,000 sq ft{' '}
+            <span className="tf-tag">{row.basisLabel}</span>
+            {row.testedBy ? <span className="tf-muted"> · Tested by {row.testedBy}</span> : null}
+          </div>
+          {row.note && <div className="tf-muted">{row.note}</div>}
+        </div>
+      ))}
+      {spreader.weighTestOnly && <div>{spreader.weighTestOnly.reason}</div>}
+      {spreader.noNumber && <div>{spreader.noNumber.reason}</div>}
+      {hasUntested && spreader.firstUseRule && <div className="tf-muted">{spreader.firstUseRule}</div>}
+      {spreader.handheldRule && <div className="tf-muted">{spreader.handheldRule}</div>}
+    </div>
+  );
 }
 
 function ProductBody({ product }) {
@@ -87,6 +125,7 @@ function ProductBody({ product }) {
           {product.rateNote || 'Check product label for current application rate.'}
         </div>
       )}
+      <ProductSpreaderBlock spreader={product.spreader} />
       {product.formulation && <div><strong>Formulation:</strong> {product.formulation}</div>}
       {product.reentry && <div><strong>Re-entry:</strong> {product.reentry}</div>}
       {product.reiHours && <div><strong>REI:</strong> {product.reiHours} hrs</div>}
@@ -112,6 +151,42 @@ function ProductBody({ product }) {
   );
 }
 
+function formatRefMixAmount(amount, unit, amountMax) {
+  const trim = (n) => String(Number(n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : n >= 1 ? 2 : 3)));
+  const hi = amountMax > amount ? amountMax : amount;
+  const div = (unit === 'g' && hi >= 1000) ? 1000 : (unit === 'fl oz' && hi >= 128) ? 128 : 1;
+  const outUnit = (unit === 'g' && div === 1000) ? 'kg' : (unit === 'fl oz' && div === 128) ? 'gal' : unit;
+  return amountMax > amount ? `${trim(amount / div)} to ${trim(amountMax / div)} ${outUnit}` : `${trim(amount / div)} ${outUnit}`;
+}
+
+function ReferenceMixList({ mixRates }) {
+  if (!Array.isArray(mixRates) || !mixRates.length) return null;
+  return (
+    <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
+      <strong>Mix &amp; Dosing</strong>
+      {mixRates.map((row, idx) => {
+        const tankAmounts = row.perGallon?.amount > 0 && row.perGallon?.unit && Array.isArray(row.sprayers)
+          ? SPRAYERS.filter((s) => row.sprayers.includes(s.key)).map((s) => `${s.label}: ${formatRefMixAmount(row.perGallon.amount * s.gallons, row.perGallon.unit, row.perGallon.amountMax ? row.perGallon.amountMax * s.gallons : 0)}`)
+          : [];
+        return (
+          <div key={`${row.product}-${idx}`} style={{ padding: '6px 8px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4 }}>
+            <div>
+              <strong>{row.product}</strong>
+              {row.generic ? <span className="tf-muted">{formatGenericTag(row.generic)}</span> : null}
+            </div>
+            {row.where && <div className="tf-muted">{row.where}</div>}
+            {tankAmounts.length > 0 && <div>{tankAmounts.join(' · ')}</div>}
+            {row.dose && <div>Dose: {row.dose}</div>}
+            {row.spreader?.text && <div style={{ fontWeight: 500 }}>{row.spreader.text}</div>}
+            {row.sprayVolume && <div className="tf-muted">{row.sprayVolume}</div>}
+            {row.limit && <div className="tf-muted">{row.limit}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function ProtocolVisitBlock({ visit }) {
   const facts = visit.labelFacts;
   return (
@@ -127,6 +202,7 @@ function ProtocolVisitBlock({ visit }) {
       {visit.mainGoal && <div className="tf-muted">{visit.mainGoal}</div>}
       {visit.primary && <div style={{ whiteSpace: 'pre-wrap' }}>{visit.primary}</div>}
       {visit.secondary && <div className="tf-muted" style={{ whiteSpace: 'pre-wrap' }}>{visit.secondary}</div>}
+      <ReferenceMixList mixRates={visit.mixRates} />
       {facts?.rate && <div><strong>Label rate:</strong> {facts.rate}</div>}
       {facts?.limit && <div><strong>Limit:</strong> {facts.limit}</div>}
       {facts?.safety && (
@@ -346,10 +422,26 @@ export default function TechFieldReferencePage() {
             </button>
           );
         })}
+        <button
+          type="button"
+          aria-pressed={section === 'mix-safety'}
+          onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
+          className="tf-button"
+          style={{
+            minHeight: 40,
+            padding: '6px 12px',
+            fontWeight: section === 'mix-safety' ? 600 : 400,
+            background: section === 'mix-safety' ? 'var(--tfx-accent, #1c1917)' : undefined,
+            color: section === 'mix-safety' ? 'var(--tfx-on-accent, #ffffff)' : undefined,
+          }}
+        >
+          Mix safety
+        </button>
       </div>
 
-      {loading && <div className="tf-card" style={{ padding: 16 }}>Loading field reference…</div>}
-      {error && (
+      {section === 'mix-safety' && <TechMixSafetySection query={query} />}
+      {section !== 'mix-safety' && loading && <div className="tf-card" style={{ padding: 16 }}>Loading field reference…</div>}
+      {section !== 'mix-safety' && error && (
         <div role="alert" className="tf-alert tf-error">
           <div>Could not load field reference: {error}</div>
           <button type="button" className="tf-button" onClick={() => setRetryKey((k) => k + 1)}>
@@ -358,7 +450,7 @@ export default function TechFieldReferencePage() {
         </div>
       )}
 
-      {!loading && !error && visibleItems.length === 0 && (
+      {section !== 'mix-safety' && !loading && !error && visibleItems.length === 0 && (
         <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
           {query.trim()
             ? 'No matching field reference items.'
@@ -366,7 +458,7 @@ export default function TechFieldReferencePage() {
         </div>
       )}
 
-      {!loading && !error && visibleItems.length > 0 && (
+      {section !== 'mix-safety' && !loading && !error && visibleItems.length > 0 && (
         <div style={{ display: 'grid', gap: 10 }}>
           {visibleItems.map((item) => (
             <ReferenceItemCard

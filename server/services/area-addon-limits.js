@@ -49,7 +49,10 @@ const configOf = (key) => (Object.prototype.hasOwnProperty.call(AREA_ADDONS.item
 const limitedKeys = (keys) => [...new Set(keys || [])].filter((key) => addOnLimit(configOf(key)));
 const dayOf = (value) => (value ? etCalendarDayOf(value) : null);
 const gateOn = () => require('../config/feature-gates').gateEnvValue('GATE_AREA_ADDONS');
-const standaloneFireAntGateOn = () => require('../config/feature-gates').estimatorNewServicesV1Live?.() === true;
+const standaloneFireAntGateOn = () => {
+  const gates = require('../config/feature-gates');
+  return gates.estimatorNewServicesV1Live?.() === true || gates.turfPricingV2Live?.() === true;
+};
 const activeLimitedKeys = (keys) => limitedKeys(keys).filter((key) => gateOn() || (key === 'fire_ant_yard' && standaloneFireAntGateOn()));
 
 // The catalog rows each limited add-on reads its history for, as a Map of key to ids: every row of the add-on's governed

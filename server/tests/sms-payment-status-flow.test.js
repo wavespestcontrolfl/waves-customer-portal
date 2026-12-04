@@ -46,6 +46,9 @@ function load(replies) {
   jest.doMock('../services/call-booking-catalog', () => ({ loadBookableCallServices: async () => [] }));
   jest.doMock('../services/llm/call', () => ({
     dispatchWithFallback: jest.fn(async (policy, payload) => {
+      if (policy?.name === 'smsVerifier') {
+        return { ok: true, text: JSON.stringify({ supported: true, violations: [] }), model: policy.primary.model, servedModel: policy.primary.model };
+      }
       dispatched.push(payload.text);
       const reply = queue.length > 1 ? queue.shift() : queue[0];
       return { ok: true, text: JSON.stringify({ reply, intended_actions: [], missing_info: null }), model: 'fixture-model' };
@@ -165,7 +168,11 @@ describe('draftShadowReply persists the payment_status_snapshot where every send
     jest.doMock('../services/context-aggregator', () => ({ getContextForCustomer: jest.fn(async () => contextWith()), authorizedDuesCents: jest.fn(() => []) }));
     jest.doMock('../services/voice-profile-distiller', () => ({ getApprovedVoiceProfile: jest.fn(async () => null) }));
     jest.doMock('../services/llm/call', () => ({
-      dispatchWithFallback: jest.fn(async () => ({ ok: true, text: JSON.stringify({ reply, intended_actions: [], missing_info: null }), model: 'fixture-model' })),
+      dispatchWithFallback: jest.fn(async (policy) => (
+        policy?.name === 'smsVerifier'
+          ? { ok: true, text: JSON.stringify({ supported: true, violations: [] }), model: policy.primary.model, servedModel: policy.primary.model }
+          : { ok: true, text: JSON.stringify({ reply, intended_actions: [], missing_info: null }), model: 'fixture-model' }
+      )),
     }));
     jest.doMock('../services/llm/deep', () => ({ createDeepMessage: jest.fn(async () => ({ model: 'v', content: [{ text: JSON.stringify({ supported: true, violations: [] }) }] })) }));
     jest.doMock('@anthropic-ai/sdk', () => jest.fn(() => ({ messages: { create: jest.fn() } })));

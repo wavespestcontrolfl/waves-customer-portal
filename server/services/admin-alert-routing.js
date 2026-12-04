@@ -12,10 +12,12 @@
 //      2026-11-02, "yes": not the owner's to-do), and the list of website posts that wait for a terminal
 //      draft (owner 2026-11-02, "A": the 9:15 AM blog-run job on the Mac writes them).
 //
-// A routed row is written Activity-only (metadata.feed = 'activity', the marker
-// NotificationService.excludeActivityOnlyFromBell reads), so it never rings or counts in the bell, and
-// is stamped who = 'claude', so `needs-me --who claude` lists it. NotificationService.create and
-// notifyAdmin call stampClaudeQueue; the Mac code and the emitters are not touched.
+// A routed row is stamped who = 'claude' and claudeQueue = <class>, so `needs-me --who claude` and
+// the Mac dispatcher list it. Engineering faults, FYIs, explicit Activity-only jobs (metadata.feed = 'activity'),
+// and the automated-list classes are written Activity-only (metadata.feed = 'activity', read by
+// NotificationService.excludeActivityOnlyFromBell). Non-FYI ops-job asks stay visible in the main admin bell
+// unless the caller explicitly passed feed = 'activity' (owner 2026-12-04, "main bell"). NotificationService.create
+// and notifyAdmin call stampClaudeQueue.
 //
 // This module is pure except for the gate read. It never contacts a customer.
 const logger = require('./logger');
@@ -167,11 +169,29 @@ function classifyClaudeFault({ category, triggerKey, metadata, payload } = {}) {
   return className ? { className, severity: 'broken' } : null;
 }
 
+// Whether a Claude-queue row stays Activity-only (off the owner's main bell).
+// Owner 2026-12-04 ("main bell"): non-FYI ops-job asks stay visible in the main bell unless the emitter explicitly
+// set feed: 'activity' (e.g. Dec 3 quieted daily jobs like appt-sweep-ask). Every fyi ops-job and every other
+// Claude-queue class (faults, sent-to-claude, typed-decisions-review, content-terminal-due) stays Activity-only.
+function isActivityOnlyClaudeQueue({ className, severity, feed } = {}) {
+  if (className !== 'ops-job') return true;
+  return severity === 'fyi' || feed === 'activity';
+}
+
 // The fields a routed row carries. `claudeQueue` names the class (audit, and the marker the refresh merge reads).
-const claudeQueuePatch = ({ className, severity }) => ({ feed: 'activity', who: 'claude', severity, claudeQueue: className });
+const claudeQueuePatch = ({ className, severity }, meta = null) => ({
+  ...(isActivityOnlyClaudeQueue({ className, severity, feed: metaOf(meta).feed }) ? { feed: 'activity' } : {}),
+  who: 'claude',
+  severity,
+  claudeQueue: className,
+});
 
 // Already stamped by an earlier step of the same write (notifyAdmin, then create).
-const isStamped = (meta) => Boolean(meta && meta.claudeQueue && meta.feed === 'activity');
+const isStamped = (meta) => Boolean(meta && meta.claudeQueue && (
+  meta.feed === 'activity'
+  || (meta.who === 'claude' && meta.severity === 'needs-you'
+    && !isActivityOnlyClaudeQueue({ className: meta.claudeQueue, severity: meta.severity, feed: meta.feed }))
+));
 
 // A bell row the owner sent to Claude with the bell's "Send to Claude" (
 // services/admin-alert-send-to-claude.js) carries this class, and `sentToClaude` says when, by whom and about whom.
@@ -196,7 +216,7 @@ function stampClaudeQueue({ category, metadata, dedupeKey }) {
     const verdict = classifyClaudeQueue({ category, metadata, dedupeKey });
     if (!verdict) return metadata;
     logger.info('[claude-queue] routed', { category, className: verdict.className });
-    return { ...metadata, ...claudeQueuePatch(verdict) };
+    return { ...metadata, ...claudeQueuePatch(verdict, metadata) };
   } catch { return metadata; }
 }
 
@@ -245,7 +265,7 @@ async function rerouteOpenRows(conn, { execute = false, onlyIds = null } = {}) {
       byClass[verdict.className] = (byClass[verdict.className] || 0) + 1;
       (samples[verdict.className] = samples[verdict.className] || []);
       if (samples[verdict.className].length < SAMPLE) samples[verdict.className].push({ id: row.id, title: String(row.title).slice(0, 80) });
-      planned.push({ id: row.id, patch: JSON.stringify(claudeQueuePatch(verdict)), snapshot: JSON.stringify(row.metadata ?? null) });
+      planned.push({ id: row.id, patch: JSON.stringify(claudeQueuePatch(verdict, row.metadata)), snapshot: JSON.stringify(row.metadata ?? null) });
     }
     if (page.length < PAGE) break;
     after = page[page.length - 1].id;
@@ -276,6 +296,7 @@ module.exports = {
   CLAUDE_FAULT_CATEGORIES,
   SENT_TO_CLAUDE_CLASS,
   keepSentToClaude,
+  isActivityOnlyClaudeQueue,
   classifyClaudeQueue,
   classifyClaudeFault,
   stampClaudeQueue,

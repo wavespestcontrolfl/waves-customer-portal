@@ -18,6 +18,7 @@ import {
   applyServerPalmPricingConfig,
   applyServerBoraCarePricingConfig,
   applyServerTermiteAnnualPlanPricingConfig,
+  applyServerTermitePricingGates,
   oneTimePestNewRuleChoice,
   applyServerRodentWaveguardPricingConfig,
   collectMarginReviewNotes,
@@ -35,6 +36,7 @@ import {
   normalizeTrenchingProductKey,
   normalizeTrenchingRate,
   pickedServiceCanReadTreeDensity,
+  recommendClientMosquitoProgram,
 } from "../../lib/estimateEngine";
 import { useNavigate } from "react-router-dom";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -351,6 +353,43 @@ const PALM_TREATMENT_OPTIONS = [
   { value: "treeAge", label: "Tree-Age Specialty Injection" },
 ];
 
+// GATE_PALM_PRICING_V2 (owner 2026-12-02): retires trunk nutrition on fresh quotes while
+// keeping pre-V2 legacy nutrition estimates editable.
+export function palmTreatmentOptions(palmPricingV2, allowLegacyNutrition) {
+  if (!palmPricingV2 || allowLegacyNutrition) return PALM_TREATMENT_OPTIONS;
+  return PALM_TREATMENT_OPTIONS.filter((o) => o.value !== "nutrition");
+}
+
+function savedPalmInjectionType(source, seeded, savedInjection) {
+  if (savedInjection && savedInjection.treatmentType) return savedInjection.treatmentType;
+  const reqOpts = source && source.engineRequest ? source.engineRequest.options : null;
+  if (reqOpts && reqOpts.palmInjection && reqOpts.palmInjection.treatmentType) return reqOpts.palmInjection.treatmentType;
+  if (!seeded || !seeded.svcInjection) return null;
+  const srcInputs = source && source.inputs ? source.inputs : null;
+  return (srcInputs && srcInputs.palmTreatmentType) || seeded.palmTreatmentType || null;
+}
+
+function savedPalmV2StampFromEditSource(source, seeded) {
+  const result = source && source.result ? source.result : {};
+  const savedInjection = result.results ? result.results.injection : null;
+  const reqOpts = source && source.engineRequest ? source.engineRequest.options : null;
+  const hasSavedPalm = Boolean(savedInjection || (seeded && seeded.svcInjection) || (reqOpts && reqOpts.palmInjection));
+  if (!hasSavedPalm) return null;
+  if (savedInjection && typeof savedInjection.palmPricingV2 === "boolean") return savedInjection.palmPricingV2;
+  if (result.pricingMetadata && typeof result.pricingMetadata.palmPricingV2 === "boolean") return result.pricingMetadata.palmPricingV2;
+  return false;
+}
+
+function isLegacyPalmNutritionEditSource(source, seeded) {
+  const result = source && source.result ? source.result : {};
+  const savedInjection = result.results ? result.results.injection : null;
+  if (result.pricingMetadata && result.pricingMetadata.palmPricingV2 === true) return false;
+  if (savedInjection && savedInjection.palmPricingV2 === true) return false;
+  if (savedPalmInjectionType(source, seeded, savedInjection) === "nutrition") return true;
+  const savedLabel = String((savedInjection && savedInjection.treatmentLabel) || "");
+  return /nutrition/i.test(savedLabel) && !/insecticide/i.test(savedLabel);
+}
+
 const PALM_SIZE_OPTIONS = [
   { value: "small", label: "Small" },
   { value: "medium", label: "Medium" },
@@ -365,6 +404,88 @@ const PALM_STATUS_OPTIONS = [
   { value: "tested_positive", label: "Tested positive" },
   { value: "infected", label: "Infected" },
 ];
+
+const PALM_LAB_TEST_OPTIONS = [
+  { value: "none", label: "None (no UF lab test)" },
+  { value: "pool", label: "Pooled sample (UF IFAS pass-through)" },
+  { value: "individual", label: "Individual palm samples (per-palm UF IFAS pass-through)" },
+];
+
+function hydratedPalmLabTestMode(d) {
+  const inp = d && d.inputs ? d.inputs.palmLabTestMode : null;
+  const reqOpts = d && d.engineRequest ? d.engineRequest.options : null;
+  const reqMode = reqOpts && reqOpts.palmInjection ? reqOpts.palmInjection.labTestMode : null;
+  const resInj = d && d.result && d.result.results ? d.result.results.injection : null;
+  const mode = inp || reqMode || (resInj ? resInj.labTestMode : null);
+  return mode === "pool" || mode === "individual" || mode === "none" ? mode : "none";
+}
+
+function palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available) {
+  if (treatmentType === "nutrition") {
+    return { appsPerYear: parsePositiveInteger(form.palmAppsPerYear) || 1 };
+  }
+  if (treatmentType === "fungal") {
+    return {
+      diagnosisConfirmed: !!form.palmDiagnosisConfirmed,
+      selectedProduct: form.palmSelectedProduct || "PHOSPHO-Jet",
+      intervalMonths: parsePositiveNumber(form.palmIntervalMonths),
+    };
+  }
+  if (treatmentType === "lethalBronzing") {
+    const hasLab = palmPricingV2Available || (form.palmLabTestMode && form.palmLabTestMode !== "none");
+    return {
+      palmStatus: form.palmStatus || "healthy_preventive",
+      ...(hasLab ? { labTestMode: form.palmLabTestMode || "none" } : {}),
+    };
+  }
+  if (treatmentType === "treeAge") {
+    return {
+      dbhInches: parsePositiveNumber(form.palmDbhInches),
+      product: form.palmProduct || "Tree-Age G-4",
+      licensedApplicator: !!form.palmLicensedApplicator,
+    };
+  }
+  if (treatmentType === "insecticide") {
+    return {
+      highDose: !!form.palmHighDose,
+      largeDiameter: !!form.palmLargeDiameter,
+      nonstandardProduct: !!form.palmNonstandardProduct,
+    };
+  }
+  return {};
+}
+
+function buildPalmInjectionRequestOption(form, palmTreatmentCount, palmPricingV2Available) {
+  const treatmentType = form.palmTreatmentType || "insecticide";
+  const customPrice = parsePositiveNumber(form.palmCustomPricePerPalm);
+  return {
+    selected: true,
+    treatmentType,
+    // Keep property-derived palmCount separate until staff confirms how many palms need treatment.
+    ...(palmTreatmentCount
+      ? { palmCount: palmTreatmentCount, measurements: { palmCount: palmTreatmentCount } }
+      : {}),
+    palmSize: form.palmSize || "medium",
+    ...palmTreatmentSpecificFields(form, treatmentType, palmPricingV2Available),
+    ...(customPrice ? { customPricePerPalm: customPrice } : {}),
+  };
+}
+
+function LethalBronzingFields({ palmPricingV2Available, palmLabTestMode }) {
+  const showLabSelector = palmPricingV2Available || (palmLabTestMode && palmLabTestMode !== "none");
+  return (
+    <div className={showLabSelector ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : undefined}>
+      <Field label="Palm status" id="estimate-palmStatus" className="mb-4">
+        <SelectV2 k="palmStatus" options={PALM_STATUS_OPTIONS} />
+      </Field>
+      {showLabSelector && (
+        <Field label="UF Lethal Bronzing Lab Test" id="estimate-palmLabTestMode" className="mb-4">
+          <SelectV2 k="palmLabTestMode" options={PALM_LAB_TEST_OPTIONS} />
+        </Field>
+      )}
+    </div>
+  );
+}
 
 function fleaExteriorSourceLabel(source) {
   return FLEA_EXTERIOR_SOURCE_OPTIONS.find((option) => option.value === source)?.label || "Unknown";
@@ -1016,62 +1137,132 @@ const MOSQUITO_PROTOCOL_STEPS = [
   "Document inaccessible water, wind/rain constraints, customer source-reduction notes, and any reinspection trigger on the service record.",
 ];
 
-function buildMosquitoRecommendations(form) {
+function parsePositiveCount(value) {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function oneTimeMosquitoAddonCount(form, field) {
+  return form.svcOnetimeMosquito ? parsePositiveCount(form[field]) : 0;
+}
+
+function buildMosquitoGenerateOptions(form, isRevising = false) {
+  const preserveLegacyRecurring = isRevising && !!form.svcMosquito;
+  return {
+    mosquitoProgram: form.mosquitoProgram || "monthly12",
+    mosquitoStationCount: preserveLegacyRecurring ? parsePositiveCount(form._legacyRecurringMosquitoStationCount) : 0,
+    mosquitoDunkCount: preserveLegacyRecurring ? parsePositiveCount(form._legacyRecurringMosquitoDunkCount) : 0,
+    oneTimeMosquitoStationCount: oneTimeMosquitoAddonCount(form, "mosquitoStationCount"),
+    oneTimeMosquitoDunkCount: oneTimeMosquitoAddonCount(form, "mosquitoDunkCount"),
+  };
+}
+
+function normalizeRecommendedMosquitoProgram(raw) {
+  const val = String(raw || "").trim().toLowerCase();
+  if (val === "monthly12" || val === "monthly") return "monthly12";
+  if (val === "seasonal9" || val === "seasonal") return "seasonal9";
+  return null;
+}
+
+function mosquitoMonthlyRecommendationDetail(reasons = []) {
+  const labels = [
+    [reasons.includes("heavy_trees"), "heavy tree cover"],
+    [reasons.includes("pressure_at_or_above_1_30"), "elevated mosquito pressure (1.3x+)"],
+    [reasons.includes("water_multiplier_at_or_above_1_20"), "water adjacency pressure"],
+  ].filter(([on]) => on).map(([, text]) => text);
+  if (labels.length > 0) return `Recommended for ${labels.join(" and ")}.`;
+  return "Recommended by the mosquito pricer for this property.";
+}
+
+function confirmedOutdoorMosquitoArea(profile, form) {
+  if (!profile || profile.turfObservation !== "unobservable") return 0;
+  const raw = form && form.measuredTurfSf !== undefined && String(form.measuredTurfSf).trim() !== ""
+    ? form.measuredTurfSf
+    : profile.measuredTurfSf;
+  const turfRaw = raw !== undefined && raw !== null && String(raw).trim() !== "" ? Number(raw) : NaN;
+  if (!Number.isFinite(turfRaw) || turfRaw < 0) return 0;
+  const bedRaw = Number(profile.estimatedBedAreaSf);
+  return turfRaw + (Number.isFinite(bedRaw) && bedRaw > 0 ? bedRaw : 0);
+}
+
+function resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile) {
+  const serverMeta = estimate?.results?.mqMeta;
+  const serverRecommended = normalizeRecommendedMosquitoProgram(serverMeta?.recommendedProgram);
+  if (serverRecommended) {
+    return {
+      recommendedProgram: serverRecommended,
+      reasons: Array.isArray(serverMeta?.recommendationReasons) ? serverMeta.recommendationReasons : [],
+    };
+  }
+  const reqProfile = buildTurfRequestProfile(enrichedProfile || {}, form);
+  const confirmedArea = confirmedOutdoorMosquitoArea(reqProfile, form);
+  return recommendClientMosquitoProgram({
+    lotSqFt: Number(reqProfile.lotSqFt) || 0,
+    homeSqFt: Number(reqProfile.homeSqFt) || 0,
+    stories: Number(reqProfile.stories) || 1,
+    footprint: Number(reqProfile.footprint) || 0,
+    mosquitoTreatableSqFt: confirmedArea > 0 ? confirmedArea : undefined,
+    propertyType: reqProfile.propertyType,
+    treeDensity: reqProfile.treeDensity || "MODERATE",
+    landscapeComplexity: reqProfile.landscapeComplexity || "MODERATE",
+    hasPool: reqProfile.pool === "YES",
+    hasPoolCage: reqProfile.poolCage === "YES",
+    nearWater: reqProfile.nearWater === "YES",
+    nearWaterManualOverride: reqProfile.nearWaterManualOverride === true,
+    hasDock: reqProfile.hasDock === true,
+    waterDistance: reqProfile.waterDistance,
+    waterProximity: reqProfile.waterProximity,
+  });
+}
+
+function buildMosquitoRecommendations(form, estimate = null, enrichedProfile = null) {
   const isMosquitoSelected = !!form.svcMosquito || !!form.svcOnetimeMosquito;
   if (!isMosquitoSelected) return [];
 
-  const heavyVegetation =
-    form.treeDensity === "HEAVY" ||
-    form.shrubDensity === "HEAVY" ||
-    form.landscapeComplexity === "COMPLEX";
   const waterPressure = form.nearWater === "YES";
   const poolPressure = form.hasPool === "YES" || form.hasPoolCage === "YES";
-  const lotPressure = Number(form.lotSqFt || 0) >= 12000;
   const recommendations = [];
 
   if (
     form.svcMosquito &&
     form.mosquitoProgram !== "monthly12" &&
-    (heavyVegetation || waterPressure || poolPressure || lotPressure)
+    !isCommercialEstimateInput(form)
   ) {
-    const reasons = [
-      heavyVegetation ? "heavy landscape pressure" : null,
-      waterPressure ? "water adjacency" : null,
-      poolPressure ? "pool or cage edges" : null,
-      lotPressure ? "larger treatable area" : null,
-    ].filter(Boolean);
-    recommendations.push({
-      key: "monthly12",
-      label: "Use monthly mosquito program",
-      detail: `Recommended for ${reasons.join(", ")}.`,
-      apply: { mosquitoProgram: "monthly12" },
-    });
+    const pricerRec = resolveMosquitoPricerRecommendation(form, estimate, enrichedProfile);
+    if (pricerRec.recommendedProgram === "monthly12") {
+      recommendations.push({
+        key: "monthly12",
+        label: "Use monthly mosquito program",
+        detail: mosquitoMonthlyRecommendationDetail(pricerRec.reasons),
+        apply: { mosquitoProgram: "monthly12" },
+      });
+    }
   }
 
-  if (
-    (waterPressure || poolPressure) &&
-    Number(form.mosquitoStationCount || 0) < 2
-  ) {
-    recommendations.push({
-      key: "stations",
-      label: "Add 2 mosquito stations",
-      detail: "Use when breeding sources cannot be fully removed or accessed.",
-      apply: { mosquitoStationCount: "2" },
-    });
-  }
-
-  if (waterPressure && Number(form.mosquitoDunkCount || 0) < 4) {
-    recommendations.push({
-      key: "dunks",
-      label: "Add 4 Bti dunk tablets",
-      detail:
-        "Use for drains, planters, or non-potable standing water where labeled.",
-      apply: { mosquitoDunkCount: "4" },
-    });
+  if (form.svcOnetimeMosquito) {
+    if ((waterPressure || poolPressure) && Number(form.mosquitoStationCount || 0) < 2) {
+      recommendations.push({
+        key: "stations",
+        label: "Add 2 mosquito stations",
+        detail: "Use when breeding sources cannot be fully removed or accessed.",
+        apply: { mosquitoStationCount: "2" },
+      });
+    }
+    if (waterPressure && Number(form.mosquitoDunkCount || 0) < 4) {
+      recommendations.push({
+        key: "dunks",
+        label: "Add 4 Bti dunk tablets",
+        detail:
+          "Use for drains, planters, or non-potable standing water where labeled.",
+        apply: { mosquitoDunkCount: "4" },
+      });
+    }
   }
 
   return recommendations;
 }
+
+export { buildMosquitoRecommendations, buildMosquitoGenerateOptions, hydratedRecurringMosquitoAddonFields };
 
 // deferInvoiceTotals: the commercial-proposal handoff saves a manual-quote
 // draft whose totals are zero until the proposal line items are authored —
@@ -2026,6 +2217,51 @@ function hydratedTermitePlanFields(d) {
   return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
 }
 
+function savedRecurringAddonCount(opts, mqAddOns, inputs, field, flatMetaKey, nestedMetaKey) {
+  const fromOpts = opts[field];
+  if (fromOpts !== undefined && fromOpts !== null) return parsePositiveCount(fromOpts);
+  const fromFlatMeta = mqAddOns[flatMetaKey];
+  if (fromFlatMeta !== undefined && fromFlatMeta !== null) return parsePositiveCount(fromFlatMeta);
+  const fromNestedMeta = mqAddOns[nestedMetaKey]?.count;
+  if (fromNestedMeta !== undefined && fromNestedMeta !== null) return parsePositiveCount(fromNestedMeta);
+  return inputs.svcMosquito ? parsePositiveCount(inputs[field]) : 0;
+}
+
+function savedQuoteIncludedRecurringMosquito(d) {
+  const selected = d && d.engineRequest && d.engineRequest.selectedServices;
+  if (Array.isArray(selected)) return selected.includes("MOSQUITO");
+  const results = d && d.result && d.result.results;
+  if (results && (results.mqMeta || Array.isArray(results.mq))) return true;
+  return Boolean(d && d.inputs && d.inputs.svcMosquito);
+}
+
+function savedQuoteIncludedOneTimeMosquito(d) {
+  const selected = d && d.engineRequest && d.engineRequest.selectedServices;
+  if (Array.isArray(selected)) return selected.includes("OT_MOSQUITO");
+  return Boolean(d && d.inputs && d.inputs.svcOnetimeMosquito);
+}
+
+function hydratedRecurringMosquitoAddonFields(d) {
+  const clearOneTime = !savedQuoteIncludedOneTimeMosquito(d)
+    ? { mosquitoStationCount: "0", mosquitoDunkCount: "0" }
+    : {};
+  if (!savedQuoteIncludedRecurringMosquito(d)) {
+    return {
+      ...clearOneTime,
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
+    };
+  }
+  const opts = (d && d.engineRequest && d.engineRequest.options) || {};
+  const mqAddOns = (d && d.result && d.result.results && d.result.results.mqMeta && d.result.results.mqMeta.addOns) || {};
+  const inputs = (d && d.inputs) || {};
+  return {
+    ...clearOneTime,
+    _legacyRecurringMosquitoStationCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoStationCount", "stationCount", "stations"),
+    _legacyRecurringMosquitoDunkCount: savedRecurringAddonCount(opts, mqAddOns, inputs, "mosquitoDunkCount", "dunkCount", "dunks"),
+  };
+}
+
 function buildTermiteGenerateOptions(form, termiteRentalAvailable) {
   const isComm = isCommercialEstimateInput(form);
   const plan = !isComm ? (form.termitePlan || "annual_monitoring") : undefined;
@@ -2143,6 +2379,62 @@ const applyBoraCareRowIfActive = (active, row) => {
   if (row?.ok) applyServerBoraCarePricingConfig(row.data, row.effective, row.boraCareAtticV2);
   else applyServerBoraCarePricingConfig(null, null, false);
 };
+
+function trenchingRenewalTierDisplay(item) {
+  if (item?.annualRenewalOffer?.annualPrice) {
+    return {
+      detail: "Optional annual retreatment warranty (not in total)",
+      price: `$${item.annualRenewalOffer.annualPrice}/yr`,
+    };
+  }
+  return { detail: "Annual warranty", price: `$${item?.renewal || 325}/yr` };
+}
+
+const PLUG_SPACING_LEGACY_OPTIONS = [
+  { value: "12", label: '12" Economy' },
+  { value: "9", label: '9" Standard' },
+  { value: "6", label: '6" Premium' },
+];
+function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
+  if (!turfPricingV2Available) return PLUG_SPACING_LEGACY_OPTIONS;
+  const current = String(currentSpacing || '');
+  return [
+    { value: "12", label: '12" Spacing (whole 64-plug trays, max 4 trays)' },
+    ...(current === "9" ? [{ value: "9", label: '9" Standard (legacy)' }] : []),
+    ...(current === "6" ? [{ value: "6", label: '6" Premium (legacy)' }] : []),
+  ];
+}
+
+function NewYardServicesFields({ form, estimatorNewServicesV1Available, turfPricingV2Available }) {
+  return (
+    <>
+      {(estimatorNewServicesV1Available || turfPricingV2Available) && (
+        <>
+          <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
+          {form.svcFireAnt && (
+            <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+              <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
+                <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+              </Field>
+            </div>
+          )}
+        </>
+      )}
+      {estimatorNewServicesV1Available && (
+        <>
+          <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
+          {form.svcTickControl && (
+            <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+              <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
+                <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
+              </Field>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
 
 export default function EstimateToolViewV2({
   initialLeadId = "",
@@ -2312,6 +2604,7 @@ export default function EstimateToolViewV2({
     palmDiagnosisConfirmed: false,
     palmSelectedProduct: "PHOSPHO-Jet",
     palmStatus: "healthy_preventive",
+    palmLabTestMode: "none",
     palmDbhInches: "",
     palmProduct: "Tree-Age G-4",
     palmLicensedApplicator: false,
@@ -2359,6 +2652,8 @@ export default function EstimateToolViewV2({
     mosquitoProgram: "monthly12",
     mosquitoStationCount: "0",
     mosquitoDunkCount: "0",
+    _legacyRecurringMosquitoStationCount: 0,
+    _legacyRecurringMosquitoDunkCount: 0,
     otLawnType: "FERT",
     exclStandardWireMesh: "0",
     exclAdvancedWireMesh: "0",
@@ -2501,6 +2796,8 @@ export default function EstimateToolViewV2({
       ...EMPTY_PROPERTY_MEASUREMENTS,
       ...Object.fromEntries(PROPERTY_FORM_FIELDS.map((field) => [field, defaults[field] ?? ""])),
       propertyId: "", _manualFields: [], _unitCountEdited: false,
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
       // The seal scope and checked points belong to the property they were picked for.
       ...exclusionScopeReset(),
       ...roofStyleReset(),
@@ -2843,6 +3140,9 @@ export default function EstimateToolViewV2({
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
           ...hydratedTermitePlanFields(d),
+          // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
+          ...hydratedRecurringMosquitoAddonFields(d),
+          palmLabTestMode: hydratedPalmLabTestMode(d),
           // A saved retired T&S program (4x light) is seeded as 6x so the
           // Program picker shows exactly what will be submitted.
           ...(d.inputs && d.inputs.tsTier !== undefined
@@ -3132,6 +3432,9 @@ export default function EstimateToolViewV2({
         // The edit source's LIVE gate value for the Pool Cage Size box (never the stored result's).
         setCageTwoSizes(d.poolCageTwoSizes === true);
         setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
+        setPalmPricingV2Available(d.palmPricingV2 === true);
+        setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(d, seeded));
+        setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(d, seeded));
         setEstimate(d.result && !stale
           ? {
             ...d.result,
@@ -3247,6 +3550,8 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     setForm(buildDefaultEstimateForm());
     setLoadedCageSize("");
+    setLoadedSavedPalmV2(null);
+    setLoadedLegacyPalmNutrition(false);
     setEnrichedProfile(null);
     forgetScopeAnswer();
     setSatelliteData(null);
@@ -3324,9 +3629,6 @@ export default function EstimateToolViewV2({
         next.boracareSqft = "";
         next._boracareSqftAuto = false;
       }
-      if (key === "palmCount" && String(f.palmTreatmentCount || "").trim() === "") {
-        next.palmTreatmentCount = val;
-      }
       return next;
     });
     if (SEND_FIELDS.has(key)) return;
@@ -3355,9 +3657,6 @@ export default function EstimateToolViewV2({
       // without fresh verification.
       if (key === "svcLawn" && f.svcLawn) {
         next.bermudaSuppression = false;
-      }
-      if (key === "svcInjection" && !f.svcInjection && String(f.palmTreatmentCount || "").trim() === "") {
-        next.palmTreatmentCount = f.palmCount || "";
       }
       // Auto-enable "Offer one-time option" only when the bundle is pest-only
       // (svcPest + svcOnetimePest with no other recurring service selected) —
@@ -3445,10 +3744,6 @@ export default function EstimateToolViewV2({
     setSavedViewUrl(null);
   }, []);
 
-  const mosquitoRecommendations = useMemo(
-    () => buildMosquitoRecommendations(form),
-    [form],
-  );
   const applyMosquitoRecommendation = useCallback((recommendation) => {
     setForm((f) => ({ ...f, ...(recommendation?.apply || {}) }));
     setEstimate(null);
@@ -3568,6 +3863,10 @@ export default function EstimateToolViewV2({
   }, [customerSearch, token]);
 
   const [enrichedProfile, setEnrichedProfile] = useState(null);
+  const mosquitoRecommendations = useMemo(
+    () => buildMosquitoRecommendations(form, estimate, enrichedProfile),
+    [form, estimate, enrichedProfile],
+  );
   useAutoPropertyLookup({
     editMode,
     address: form.address,
@@ -4228,6 +4527,13 @@ export default function EstimateToolViewV2({
   // Read from the same lawn_pricing_v2 startup fetch and updated from /calculate-estimate.
   const [preSlabLargeRulesAvailable, setPreSlabLargeRulesAvailable] = useState(false);
   const [estimatorNewServicesV1Available, setEstimatorNewServicesV1Available] = useState(false);
+  const [turfPricingV2Available, setTurfPricingV2Available] = useState(false);
+  // GATE_PALM_PRICING_V2 (owner 2026-12-02): hides retired trunk nutrition on fresh quotes
+  // while preserving pre-V2 legacy nutrition estimates when reopened for editing.
+  const [palmPricingV2Available, setPalmPricingV2Available] = useState(false);
+  const [loadedSavedPalmV2, setLoadedSavedPalmV2] = useState(null);
+  const [loadedLegacyPalmNutrition, setLoadedLegacyPalmNutrition] = useState(false);
+  const effectivePalmPricingV2 = typeof loadedSavedPalmV2 === "boolean" ? loadedSavedPalmV2 : palmPricingV2Available;
   // Area add-on catalog + availability, read from the same lawn_pricing_v2 row.
   // Fail closed: enabled false (or a missing field) hides the whole group.
   const [areaAddOnCatalog, setAreaAddOnCatalog] = useState({ enabled: false, items: [] });
@@ -4250,18 +4556,25 @@ export default function EstimateToolViewV2({
   const [lawnStandardSold, setLawnStandardSold] = useState(() => isLawnStandardSold());
   useEffect(() => {
     let active = true;
+    applyServerTermitePricingGates(null);
     (async () => {
       try {
         const r = await adminFetch("/admin/pricing-config/lawn_pricing_v2");
-        if (!r.ok) return;
+        if (!r.ok) {
+          if (active) applyServerTermitePricingGates(null);
+          return;
+        }
         const row = await r.json();
         if (active) {
           // The same row carries the pest cage gate (GATE_CAGE_TWO_SIZES): only ever sets true here;
           // the lookup, calculate and reopen responses keep setting the exact value.
           if (row?.poolCageTwoSizes === true) setCageTwoSizes(true);
           setBoraCareAtticV2Available(row?.boraCareAtticV2 === true);
+          applyServerTermitePricingGates(row);
           if (row?.preSlabLargeRules === true) setPreSlabLargeRulesAvailable(true);
           if (row?.estimatorNewServicesV1 === true) setEstimatorNewServicesV1Available(true);
+          setTurfPricingV2Available(row?.turfPricingV2 === true);
+          if (row?.palmPricingV2 === true) setPalmPricingV2Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
           setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
@@ -4270,13 +4583,21 @@ export default function EstimateToolViewV2({
           setLawnStandardSold(applyServerLawnTierConfig(row?.data));
         }
       } catch {
-        /* ignore — stays unavailable */
+        if (active) applyServerTermitePricingGates(null);
       }
     })();
     return () => {
       active = false;
     };
   }, []);
+  // GATE_PALM_PRICING_V2: if the gate becomes active on a fresh quote after the operator
+  // picked retired nutrition (before the startup read finished), switch off nutrition so submit never fails.
+  useEffect(() => {
+    if (effectivePalmPricingV2 && !loadedLegacyPalmNutrition && form.palmTreatmentType === "nutrition") {
+      setForm((f) => (f.palmTreatmentType === "nutrition" ? { ...f, palmTreatmentType: "insecticide" } : f));
+    }
+  }, [effectivePalmPricingV2, loadedLegacyPalmNutrition, form.palmTreatmentType]);
+
   // GATE_CAGE_TWO_SIZES: once the gate is known, a size that was not loaded from an existing estimate
   // moves to its two-size reading, visibly. A size the lookup filled (not an operator pick) reads from
   // that lookup when it was a four-size lookup: a 750 sq ft Large and a 950 sq ft Oversized both read
@@ -4515,6 +4836,8 @@ export default function EstimateToolViewV2({
     setEditLoadError(null);
     // The previous estimate's saved cage size no longer applies to this new property.
     setLoadedCageSize("");
+    setLoadedSavedPalmV2(null);
+    setLoadedLegacyPalmNutrition(false);
     const multiHome = discountPresets.find((x) => x.discount_key === "multi_home");
     setForm((f) => ({
       ...buildDefaultEstimateForm({
@@ -4846,9 +5169,6 @@ export default function EstimateToolViewV2({
           String(f.boracareSurfaceLinearFt || "").trim() === "" ? atticNumber : undefined,
         );
         applyTermiteEstimate("preslabSqft", "_preslabSqftAuto", slabNumber);
-        if (upd.palmCount && String(f.palmTreatmentCount || "").trim() === "") {
-          next.palmTreatmentCount = upd.palmCount;
-        }
         if (upd.palmCount !== undefined) {
           next._palmCountAuto = true;
         } else if (f._palmCountAuto && String(f.palmCount || "").trim() !== "") {
@@ -5127,7 +5447,8 @@ export default function EstimateToolViewV2({
       const preslabSqft = parsePositiveNumber(form.preslabSqft);
       const propertyPalmCount = parsePositiveInteger(form.palmCount);
       const palmTreatmentCountBlank = String(form.palmTreatmentCount || "").trim() === "";
-      const palmTreatmentCount = parsePositiveInteger(form.palmTreatmentCount)
+      const explicitPalmTreatmentCount = parsePositiveInteger(form.palmTreatmentCount);
+      const palmTreatmentCount = explicitPalmTreatmentCount
         ?? (palmTreatmentCountBlank ? propertyPalmCount : undefined);
       // Tree & Shrub prices the PROPERTY palm count too (routine palm-care
       // reserve). A malformed entry is silently dropped by
@@ -5272,9 +5593,7 @@ export default function EstimateToolViewV2({
           ? { standaloneRoachPriceOverride: standaloneRoachFeeOverride }
           : {}),
         ...(linePriceOverrides ? { linePriceOverrides } : {}),
-        mosquitoProgram: form.mosquitoProgram || "monthly12",
-        mosquitoStationCount: parseInt(form.mosquitoStationCount, 10) || 0,
-        mosquitoDunkCount: parseInt(form.mosquitoDunkCount, 10) || 0,
+        ...buildMosquitoGenerateOptions(form, Boolean(editMode?.id)),
         urgency: form.urgency || "ROUTINE",
         afterHours: form.isAfterHours === "YES",
         recurringCustomer: form.isRecurringCustomer === "YES",
@@ -5427,35 +5746,7 @@ export default function EstimateToolViewV2({
         });
       }
       if (form.svcInjection) {
-        options.palmInjection = {
-          selected: true,
-          treatmentType: form.palmTreatmentType || "insecticide",
-          palmCount: palmTreatmentCount,
-          measurements: { palmCount: palmTreatmentCount },
-          palmSize: form.palmSize || "medium",
-          ...(form.palmTreatmentType === "nutrition" ? { appsPerYear: parsePositiveInteger(form.palmAppsPerYear) || 1 } : {}),
-          ...(form.palmTreatmentType === "fungal" ? {
-            diagnosisConfirmed: !!form.palmDiagnosisConfirmed,
-            selectedProduct: form.palmSelectedProduct || "PHOSPHO-Jet",
-            intervalMonths: parsePositiveNumber(form.palmIntervalMonths),
-          } : {}),
-          ...(form.palmTreatmentType === "lethalBronzing" ? {
-            palmStatus: form.palmStatus || "healthy_preventive",
-          } : {}),
-          ...(form.palmTreatmentType === "treeAge" ? {
-            dbhInches: parsePositiveNumber(form.palmDbhInches),
-            product: form.palmProduct || "Tree-Age G-4",
-            licensedApplicator: !!form.palmLicensedApplicator,
-          } : {}),
-          ...(form.palmTreatmentType === "insecticide" ? {
-            highDose: !!form.palmHighDose,
-            largeDiameter: !!form.palmLargeDiameter,
-            nonstandardProduct: !!form.palmNonstandardProduct,
-          } : {}),
-          ...(parsePositiveNumber(form.palmCustomPricePerPalm)
-            ? { customPricePerPalm: parsePositiveNumber(form.palmCustomPricePerPalm) }
-            : {}),
-        };
+        options.palmInjection = buildPalmInjectionRequestOption(form, explicitPalmTreatmentCount, effectivePalmPricingV2);
       }
 
       const optionalNumber = (value) => {
@@ -5687,6 +5978,8 @@ export default function EstimateToolViewV2({
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
       setPreSlabLargeRulesAvailable(Boolean(result.preSlabLargeRules));
+      applyServerTermitePricingGates(result);
+      setPalmPricingV2Available(Boolean(result.palmPricingV2));
 
       // Stash the exact engine request so the server can replay it on save and
       // be the authority on the persisted price (Decision #2). This is the same
@@ -6025,6 +6318,8 @@ export default function EstimateToolViewV2({
     setGroupAnchorId(null);
     // The previous estimate's saved cage size no longer applies to the next estimate.
     setLoadedCageSize("");
+    setLoadedSavedPalmV2(null);
+    setLoadedLegacyPalmNutrition(false);
     // The last roof read belongs to the last estimate.
     setRoofReadEpoch((n) => n + 1);
     setForm((f) => ({
@@ -6069,6 +6364,7 @@ export default function EstimateToolViewV2({
       palmDiagnosisConfirmed: false,
       palmSelectedProduct: "PHOSPHO-Jet",
       palmStatus: "healthy_preventive",
+      palmLabTestMode: "none",
       palmDbhInches: "",
       palmProduct: "Tree-Age G-4",
       palmLicensedApplicator: false,
@@ -6077,6 +6373,10 @@ export default function EstimateToolViewV2({
       tsAccess: "easy",
       measuredTurfSf: "",
       topDressArea: "",
+      mosquitoStationCount: "0",
+      mosquitoDunkCount: "0",
+      _legacyRecurringMosquitoStationCount: 0,
+      _legacyRecurringMosquitoDunkCount: 0,
       // Per-estimate dollar overrides never carry into the next customer's
       // quote (codex P2 #3223) — services stay selected, custom fees do not.
       roachFeeOverride: "",
@@ -6221,6 +6521,9 @@ export default function EstimateToolViewV2({
       // flag, so the Good / Better / Best checkbox survives the post-send refresh.
       setCageTwoSizes(source.poolCageTwoSizes === true);
       setLoadedCageSize(String(seeded.poolCageSize || "").toUpperCase());
+      setPalmPricingV2Available(source.palmPricingV2 === true);
+      setLoadedSavedPalmV2(savedPalmV2StampFromEditSource(source, seeded));
+      setLoadedLegacyPalmNutrition(isLegacyPalmNutritionEditSource(source, seeded));
       setEstimate(source.result && !stale
         ? { ...source.result, engineRequest: source.engineRequest, ...(source.offerTiersAvailable === true ? { offerTiersAvailable: true } : {}) }
         : null);
@@ -6877,6 +7180,7 @@ export default function EstimateToolViewV2({
                       palmDiagnosisConfirmed: false,
                       palmSelectedProduct: "PHOSPHO-Jet",
                       palmStatus: "healthy_preventive",
+                      palmLabTestMode: "none",
                       palmDbhInches: "",
                       palmProduct: "Tree-Age G-4",
                       palmLicensedApplicator: false,
@@ -7937,7 +8241,10 @@ export default function EstimateToolViewV2({
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <Field label="Treatment Type" id="estimate-palmTreatmentType" className="mb-4">
-                      <SelectV2 k="palmTreatmentType" options={PALM_TREATMENT_OPTIONS} />
+                      <SelectV2
+                        k="palmTreatmentType"
+                        options={palmTreatmentOptions(effectivePalmPricingV2, loadedLegacyPalmNutrition)}
+                      />
                     </Field>
                     <Field label="Palms to treat" id="estimate-palmTreatmentCount" className="mb-4">
                       <InputV2 k="palmTreatmentCount" type="number" placeholder={form.palmCount || "Required"} />
@@ -7984,9 +8291,10 @@ export default function EstimateToolViewV2({
                     </div>
                   )}
                   {form.palmTreatmentType === "lethalBronzing" && (
-                    <Field label="Palm status" id="estimate-palmStatus" className="mb-4">
-                      <SelectV2 k="palmStatus" options={PALM_STATUS_OPTIONS} />
-                    </Field>
+                    <LethalBronzingFields
+                      palmPricingV2Available={effectivePalmPricingV2}
+                      palmLabTestMode={form.palmLabTestMode}
+                    />
                   )}
                   {form.palmTreatmentType === "treeAge" && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -8025,7 +8333,7 @@ export default function EstimateToolViewV2({
                     Mosquito estimate
                   </div>{" "}
                   <div
-                    className={`grid ${form.svcMosquito ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-2"} gap-3`}
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-3"
                   >
                     {form.svcMosquito && (
                       <Field label="Program" id="estimate-mosquitoProgram" className="mb-4">
@@ -8044,22 +8352,26 @@ export default function EstimateToolViewV2({
                         />
                       </Field>
                     )}
-                    <Field label="Mosquito Stations" id="estimate-mosquitoStationCount" className="mb-4">
-                      <InputV2
-                        k="mosquitoStationCount"
-                        type="number"
-                        min="0"
-                        placeholder="0"
-                      />
-                    </Field>{" "}
-                    <Field label="Bti Dunk Tablets" id="estimate-mosquitoDunkCount" className="mb-4">
-                      <InputV2
-                        k="mosquitoDunkCount"
-                        type="number"
-                        min="0"
-                        placeholder="0"
-                      />
-                    </Field>{" "}
+                    {form.svcOnetimeMosquito && (
+                      <>
+                        <Field label="Mosquito Stations" id="estimate-mosquitoStationCount" className="mb-4">
+                          <InputV2
+                            k="mosquitoStationCount"
+                            type="number"
+                            min="0"
+                            placeholder="0"
+                          />
+                        </Field>{" "}
+                        <Field label="Bti Dunk Tablets" id="estimate-mosquitoDunkCount" className="mb-4">
+                          <InputV2
+                            k="mosquitoDunkCount"
+                            type="number"
+                            min="0"
+                            placeholder="0"
+                          />
+                        </Field>{" "}
+                      </>
+                    )}
                   </div>
                   {form.svcMosquito && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-14 text-ink-secondary">
@@ -8069,8 +8381,7 @@ export default function EstimateToolViewV2({
                         <div className="text-14 font-medium text-zinc-900 mb-1">
                           Seasonal Program
                         </div>
-                        9 applications during mosquito season, roughly every 21
-                        days while pressure is active.
+                        9 monthly applications during mosquito season (February–October).
                       </div>{" "}
                       <div className="bg-white border-hairline border-zinc-200 rounded-xs p-3">
                         {" "}
@@ -8290,11 +8601,7 @@ export default function EstimateToolViewV2({
                     <Field label="Spacing" id="estimate-plugSpacing" className="mb-4">
                       <SelectV2
                         k="plugSpacing"
-                        options={[
-                          { value: "12", label: '12" Economy' },
-                          { value: "9", label: '9" Standard' },
-                          { value: "6", label: '6" Premium' },
-                        ]}
+                        options={pluggingSpacingOptions(turfPricingV2Available, form.plugSpacing)}
                       />
                     </Field>{" "}
                   </div>{" "}
@@ -8787,26 +9094,11 @@ export default function EstimateToolViewV2({
               </div>
               <SubGroupLabel className="mt-3">Pest</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimePest" label="One-Time Pest Control Service" />{" "}
-              {estimatorNewServicesV1Available && (
-                <>
-                  <CheckboxV2 k="svcFireAnt" label="Fire Ant Yard Treatment (Standalone)" />
-                  {form.svcFireAnt && (
-                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                      <Field label="Treatable Yard Sq Ft" id="estimate-fireAntAreaSqFt" className="mb-0">
-                        <InputV2 k="fireAntAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
-                      </Field>
-                    </div>
-                  )}
-                  <CheckboxV2 k="svcTickControl" label="Tick Control Yard Treatment" />
-                  {form.svcTickControl && (
-                    <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                      <Field label="Treatable Yard Sq Ft" id="estimate-tickAreaSqFt" className="mb-0">
-                        <InputV2 k="tickAreaSqFt" type="number" min={1} placeholder="Blank = property lawn sq ft" />
-                      </Field>
-                    </div>
-                  )}
-                </>
-              )}
+              <NewYardServicesFields
+                form={form}
+                estimatorNewServicesV1Available={estimatorNewServicesV1Available}
+                turfPricingV2Available={turfPricingV2Available}
+              />
               <CheckboxV2 k="svcOnetimeMosquito" label="One-Time Mosquito Control Service" />{" "}
               <CheckboxV2 k="svcFlea" label="Flea Control Service" />{" "}
               {form.svcFlea && (
@@ -9092,7 +9384,6 @@ export default function EstimateToolViewV2({
                   <SelectV2 k="stingRemoval" options={[
                   { value: "NONE", label: "No removal" }, { value: "SMALL", label: "Small nest" },
                   { value: "LARGE", label: "Large comb" }, { value: "HONEYCOMB", label: "Honeycomb extraction" },
-                  { value: "RELOCATE", label: "Live bee relocation" },
                 ]} />
                 </Field>
                 <Field label="Aggressiveness" id="estimate-stingAggressive" className="mb-4">
@@ -10370,8 +10661,7 @@ export default function EstimateToolViewV2({
                                   )}
                                   <TierRowV2
                                     name="Renewal"
-                                    detail="Annual warranty"
-                                    price="$325/yr"
+                                    {...trenchingRenewalTierDisplay(item)}
                                     dimmed
                                   />{" "}
                                 </TierGridV2>{" "}

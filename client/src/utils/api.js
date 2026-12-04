@@ -998,8 +998,9 @@ export class ApiClient {
   }
 
   // ---- Property Preferences ----
-  getPropertyPreferences() {
-    return this.request('/property/preferences');
+  getPropertyPreferences(propertyId = null) {
+    const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
+    return this.request(`/property/preferences${qs}`);
   }
 
   getPetNameAsk() {
@@ -1043,10 +1044,11 @@ export class ApiClient {
     });
   }
 
-  updatePropertyPreferences(data) {
+  updatePropertyPreferences(data, propertyId = null) {
+    const payload = propertyId ? { ...data, propertyId } : data;
     return this.request('/property/preferences', {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     });
   }
 

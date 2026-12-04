@@ -34,8 +34,16 @@ const MATCH_RULES = [
   },
   {
     programKey: 'bed_bug',
+    visit: 1,
+    reason: 'bed_bug_inspection',
+    explicitStage: true,
+    terms: ['inspection', 'scope'],
+  },
+  {
+    programKey: 'bed_bug',
     visit: 2,
     reason: 'bed_bug_treatment',
+    serviceKeys: ['bed_bug_treatment'],
     terms: ['chemical bed bug', 'bed bug chemical', 'bed bug treatment'],
   },
   {
@@ -110,6 +118,7 @@ const MATCH_RULES = [
     programKey: 'cockroach',
     visit: 1,
     reason: 'german_roach_cleanout',
+    serviceKeys: ['german_roach'],
     terms: ['german roach', 'german cockroach', 'roach cleanout'],
   },
   {
@@ -152,9 +161,10 @@ const MATCH_RULES = [
     programKey: 'rodent',
     visit: 4,
     reason: 'rodent_followup',
+    explicitStage: true,
     // A visit booked as a follow-up (it carries the source visit's name) gets this card only after a trapping visit: a follow-up of a
     // bait-station service or an exclusion keeps its own card (no attic traps to reset).
-    followupOf: ['rodent_trapping_baiting', 'rodent_exclusion_trapping', 'rodent_followup'],
+    followupOf: ['rodent_trapping_baiting', 'rodent_exclusion_trapping', 'rodent_trapping_sanitation', 'rodent_followup'],
     serviceKeys: [
       'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'rodent_trap_check_additional',
       'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
@@ -178,20 +188,50 @@ const MATCH_RULES = [
     followupOf: ['rodent_exclusion'],
     terms: ['rodent exclusion follow up', 'rodent exclusion followup', 'exclusion follow up', 'exclusion followup'],
   },
+  // Combined trapping + sanitation (and exclusion + sanitation): gets visit 11 with full biohazard PPE/bleach steps.
+  {
+    programKey: 'rodent',
+    visit: 11,
+    reason: 'rodent_trapping_sanitation',
+    serviceKeys: ['rodent_trapping_exclusion_sanitation', 'rodent_trapping_sanitation'],
+    terms: ['trapping & sanitation', 'trapping and sanitation', 'exclusion & sanitation', 'exclusion and sanitation'],
+  },
+  {
+    programKey: 'rodent',
+    visit: 8,
+    reason: 'rodent_sanitation',
+    serviceKeys: ['rodent_sanitation_light', 'rodent_sanitation_medium', 'rodent_sanitation_standard', 'rodent_sanitation_heavy'],
+    terms: ['rodent sanitation', 'attic sanitation', 'rodent cleanup'],
+  },
+  {
+    programKey: 'rodent',
+    visit: 9,
+    reason: 'rodent_dead_animal_removal',
+    serviceKeys: ['rodent_dead_animal_removal'],
+    terms: ['dead rodent', 'dead animal', 'odor treatment'],
+  },
+  {
+    programKey: 'rodent',
+    visit: 10,
+    reason: 'rodent_bird_box',
+    serviceKeys: ['rodent_bird_box'],
+    terms: ['bird box', 'roof entry cover', 'roof-entry cover'],
+  },
   // The combined service ("Rodent Exclusion & Trapping Service", key rodent_exclusion) seals, then traps the rats left inside: its
   // own card, and a follow-up of it is a trap check (above), never the exclusion re-inspection.
   {
     programKey: 'rodent',
     visit: 6,
     reason: 'rodent_exclusion_trapping',
-    serviceKeys: ['rodent_exclusion', 'rodent_trapping_exclusion', 'rodent_trapping_exclusion_sanitation'],
+    serviceKeys: ['rodent_exclusion', 'rodent_trapping_exclusion'],
     terms: ['exclusion & trapping', 'exclusion and trapping', 'trapping & exclusion', 'trapping and exclusion', 'trapping + exclusion'],
   },
   {
     programKey: 'rodent',
     visit: 3,
     reason: 'rodent_exclusion',
-    terms: ['exclusion', 'seal up', 'seal-up', 'entry point', 'entry points'],
+    serviceKeys: ['rodent_exclusion_only', 'rodent_wire_mesh'],
+    terms: ['exclusion', 'seal up', 'seal-up', 'entry point', 'entry points', 'wire mesh'],
   },
   // Outdoor bait stations: their own card (Tomcat Bromethalin at homes, Contrac at commercial sites; owner 2026-11-25, D15b), never the
   // attic trapping card and its Victor trap default.
@@ -206,12 +246,14 @@ const MATCH_RULES = [
     programKey: 'rodent',
     visit: 2,
     reason: 'rodent_trapping_baiting',
+    serviceKeys: ['rodent_trapping'],
     terms: ['rodent trap', 'rat trap', 'mouse trap'],
   },
   {
     programKey: 'rodent',
     visit: 1,
     reason: 'rodent_inspection',
+    serviceKeys: ['rodent_inspection', 'rodent_general_one_time'],
     terms: ['rodent', 'rat', 'mouse', 'mice', 'droppings'],
   },
   // A mosquito callback (a re-service booked from a finished visit, or named so): inspection and larvicide; the only spray is
@@ -261,6 +303,7 @@ const MATCH_RULES = [
     programKey: 'palm_injection',
     visit: 3,
     reason: 'palm_followup',
+    explicitStage: true,
     // Only palm rules are read for a palm name, so the bare stage words are enough ("Lethal Bronzing Follow Up").
     terms: ['palm injection follow', 'palm injection follow up', 'palm injection recheck', 'palm follow', 'palm recheck', 'injection follow', 'follow up', 'followup', 'follow-up', 'recheck'],
   },
@@ -268,6 +311,7 @@ const MATCH_RULES = [
     programKey: 'palm_injection',
     visit: 1,
     reason: 'palm_diagnosis',
+    explicitStage: true,
     terms: ['palm injection assessment', 'palm injection diagnosis', 'manganese injection', 'magnesium injection', 'assessment', 'diagnosis', 'sample', 'sampling', 'test', 'testing', 'inspection', 'inspect', 'evaluation'],
   },
   // Lethal bronzing prevention, the main palm service (owner 2026-11-25, D8): its own Arbor-OTC card when the booking names it. After the
@@ -276,25 +320,28 @@ const MATCH_RULES = [
     programKey: 'palm_injection',
     visit: 4,
     reason: 'palm_lethal_bronzing',
+    explicitStage: true,
     terms: ['lethal bronzing', 'bronzing', 'arbor otc', 'arbor-otc', 'oxytetracycline'],
   },
   {
     programKey: 'palm_injection',
     visit: 2,
     reason: 'palm_injection_application',
+    serviceKeys: ['palm_injection', 'palm_injection_semiannual'],
     terms: ['palm injection', 'palm tree injection', 'palm tree injections', 'palm-jet', 'palm jet', 'mn-jet', 'mn jet', 'ima-jet', 'ima jet'],
   },
   {
     programKey: 'termite',
     visit: 4,
     reason: 'foam_drill',
-    serviceKeys: ['termite_spot_treatment'],
+    serviceKeys: ['termite_spot_treatment', 'foam_drill', 'foam_recurring'],
     terms: ['foam', 'drill', 'void', 'localized'],
   },
   {
     programKey: 'termite',
     visit: 5,
     reason: 'wood_treatment',
+    serviceKeys: ['bora_care'],
     terms: ['bora', 'boracare', 'bora-care', 'wood treatment', 'borate'],
   },
   {
@@ -327,9 +374,16 @@ const MATCH_RULES = [
   },
   {
     programKey: 'termite',
+    visit: 8,
+    reason: 'member_termite_inspection',
+    serviceKeys: ['termite_inspection'],
+    terms: ['annual termite inspection', 'member termite inspection', 'waveguard termite inspection'],
+  },
+  {
+    programKey: 'termite',
     visit: 1,
     reason: 'termite_inspection',
-    serviceKeys: ['termite_inspection'],
+    serviceKeys: ['wdo_inspection'],
     terms: ['termite', 'wdo', 'wood destroying', 'swarmer', 'swarm'],
   },
   // The Waves Assessment (catalog key lawn_inspection since its 2026-06 rename): a free walk of the property, no product.
@@ -343,9 +397,16 @@ const MATCH_RULES = [
   },
   {
     programKey: 'pest',
+    visit: 5,
+    reason: 'fire_ant_service',
+    serviceKeys: ['fire_ant'],
+    terms: ['fire ant', 'fire ants'],
+  },
+  {
+    programKey: 'pest',
     visit: 3,
     reason: 'ant_service',
-    terms: ['ant', 'ants', 'ghost ant', 'ghost ants', 'fire ant', 'fire ants', 'carpenter ant', 'carpenter ants'],
+    terms: ['ant', 'ants', 'ghost ant', 'ghost ants', 'carpenter ant', 'carpenter ants'],
   },
   // Ticks keep the pest visit-4 card. Flea has its own program (below, 2026-11-25); flea_tick is the
   // flea-only "Flea Control Service" since the 2026-07 rebrand and ticks are tick_control, so their match
@@ -354,6 +415,7 @@ const MATCH_RULES = [
     programKey: 'pest',
     visit: 4,
     reason: 'tick_service',
+    serviceKeys: ['tick_control'],
     terms: ['tick', 'ticks'],
   },
   {
@@ -391,6 +453,10 @@ const MATCH_RULES = [
   { programKey: 'area_addon', visit: 3, reason: 'area_addon_fire_ant_yard', serviceKeys: ['area_addon_fire_ant_yard'], terms: [] },
   { programKey: 'area_addon', visit: 4, reason: 'area_addon_lawn_insect_preventive', serviceKeys: ['area_addon_lawn_insect_preventive'], terms: [] },
   { programKey: 'area_addon', visit: 5, reason: 'area_addon_hardscape_weed', serviceKeys: ['area_addon_hardscape_weed'], terms: [] },
+  // Non-chemical field procedures (steps-only, zero chemical products prefilled).
+  { programKey: 'field_nonchemical', visit: 1, reason: 'mud_dauber_removal', serviceKeys: ['mud_dauber_removal'], terms: ['mud dauber', 'mud daubers'] },
+  { programKey: 'field_nonchemical', visit: 2, reason: 'area_addon_web_sweep', serviceKeys: ['area_addon_web_sweep'], terms: ['web sweep', 'cobweb sweep'] },
+  { programKey: 'field_nonchemical', visit: 3, reason: 'wildlife_trapping', serviceKeys: ['wildlife_trapping'], terms: ['wildlife trapping', 'wildlife removal', 'wildlife'] },
   // The converted mosquito misting system (misting PR 2a): routed by catalog service key, and by the system's own plan phrase
   // for a keyless row. Bare "misting" (the barrier program's 21-day cycle wording) never reaches these.
   { programKey: 'mosquito_misting', visit: 1, reason: 'misting_system_service', serviceKeys: ['mosquito_misting_service'], terms: ['misting service plan'] },
@@ -454,8 +520,15 @@ const BEE_WASP_TOKENS = [
   'yellowjacket', 'yellowjackets', 'honeybee', 'honeybees', 'honeycomb',
 ];
 const BEE_WASP_PHRASES = ['yellow jacket', 'stinging insect', 'comb removal', 'comb out'];
+const FIELD_NONCHEMICAL_PHRASES = ['mud dauber', 'web sweep', 'cobweb sweep'];
+const RODENT_TOKENS = ['rodent', 'rat', 'rats', 'mouse', 'mice', 'exclusion'];
+// A keyless trap-only retainer ("Standard Trap-Only Retainer Service") names no rodent.
+const RODENT_PHRASES = ['seal up', 'entry point', 'bird box', 'roof entry cover', 'dead animal', 'trap only retainer'];
 
 function defaultPestProgram(normalized) {
+  if (FIELD_NONCHEMICAL_PHRASES.some((phrase) => normalized.includes(phrase)) || hasToken(normalized, 'wildlife')) {
+    return 'field_nonchemical';
+  }
   const isBeeWasp = BEE_WASP_TOKENS.some((token) => hasToken(normalized, token))
     || BEE_WASP_PHRASES.some((phrase) => normalized.includes(phrase));
   return isBeeWasp ? 'bee_wasp' : 'pest';
@@ -474,16 +547,8 @@ function programKeyForService(serviceType) {
   const named = pestOrFleaProgram(normalized);
   if (named) return named;
   if (
-    hasToken(normalized, 'rodent') ||
-    hasToken(normalized, 'rat') ||
-    hasToken(normalized, 'rats') ||
-    hasToken(normalized, 'mouse') ||
-    hasToken(normalized, 'mice') ||
-    hasToken(normalized, 'exclusion') ||
-    normalized.includes('seal up') ||
-    normalized.includes('entry point') ||
-    // A keyless trap-only retainer ("Standard Trap-Only Retainer Service") names no rodent.
-    normalized.includes('trap only retainer')
+    RODENT_TOKENS.some((token) => hasToken(normalized, token)) ||
+    RODENT_PHRASES.some((phrase) => normalized.includes(phrase))
   ) return 'rodent';
   if (normalized.includes('mosquito') || normalized.includes('misting') || normalized.includes('no see um')) return 'mosquito';
   if (
@@ -626,8 +691,15 @@ function ruleFor(keyRule, rules, normalized, serviceType, programKey, keyless = 
   const stage = laterReason ? stageInName(serviceType) : { own: '', later: false };
   const ownNormalized = laterReason ? normalize(stage.own) : '';
   const named = rules.find((rule) => ruleClaimsName(rule, laterReason && rule.reason === laterReason ? ownNormalized : normalized, keyless));
-  if (named?.explicitStage) return named;
   const later = stage.later ? rules.find((rule) => rule.reason === laterReason) : null;
+  // Explicit later-stage wording ("Bed Bug Inspection Follow-Up") beats an
+  // inspection stage rule, while heat/hybrid scope review always holds priority.
+  if (later && named?.reason !== 'bed_bug_heat_scope_review') return later;
+  // A rule with `followupOf` (e.g. rodent_followup) may only override an explicit
+  // catalog key that belongs to its follow-up chain — never rodent_bait_* or exclusion_only.
+  const explicitAllowed = named?.explicitStage
+    && (!named.followupOf || !keyRule || named.followupOf.includes(keyRule.reason));
+  if (explicitAllowed) return named;
   return later || keyRule || named;
 }
 

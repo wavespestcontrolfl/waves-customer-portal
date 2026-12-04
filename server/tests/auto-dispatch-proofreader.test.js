@@ -175,8 +175,9 @@ describe('the customer record', () => {
     // customer, or to nobody (a mixed thread, an internal forward), is not.
     // m2 is HTML only: the whole body is read, not Gmail's short snippet.
     expect(staffMail).toEqual(['We will keep you on Wednesdays.']);
-    // Only sent mail is a candidate: never a draft.
+    // Only sent mail is a candidate: never a draft, and Gmail SPAM labels are excluded.
     expect(emailCalls.some(([, method, sql]) => method === 'whereRaw' && sql === 'SENT_ONLY(emails)')).toBe(true);
+    expect(emailCalls.some(([, method, sql]) => method === 'whereRaw' && /jsonb_exists\(label_ids::jsonb,\s*'SPAM'\)/.test(sql))).toBe(true);
     expect(record.unread.filter((u) => u.channel === 'email')).toEqual([]);
   });
 
@@ -339,6 +340,52 @@ describe('the customer record', () => {
     // Another occurrence's note is about that visit: the series' other rows are never read.
     expect(conn.calls.some(([t, method, col]) => t === 'scheduled_services' && method === 'orWhereIn' && col === 'recurring_parent_id')).toBe(false);
     expect(record.entries.filter((e) => e.channel === 'note').map((e) => e.text)).toContain('Afternoons only');
+  });
+
+  test('auto-generated 2nd-treatment package follow-up notes are labeled system; staff-edited follow-up notes stay staff (owner 2026-12-03)', async () => {
+    const sysNote = 'Treatment 2 of 2 — included in the package price; booked 14 days after the initial visit.';
+    const staffNote = `${sysNote} Customer asked for Friday morning.`;
+    const connSys = fakeConn({ ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Flea Control Service', notes: sysNote, internal_notes: null }] });
+    const recSys = await buildCustomerRecord(connSys, { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recSys.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'system', text: sysNote }),
+    ]);
+
+    const connStaff = fakeConn({ ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Cockroach Treatment Service', notes: staffNote, internal_notes: null }] });
+    const recStaff = await buildCustomerRecord(connStaff, { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recStaff.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'staff', text: staffNote }),
+    ]);
+    expect(SYSTEM_PROMPT).toContain('2nd treatments in a package may move normally');
+  });
+
+  test('pure mechanical silent move-log notes are labeled system; cadence, pinned-sibling, embedded, and multi-line notes stay staff', async () => {
+    const silentMove = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. No text sent.';
+    const cadenceNote = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00 to keep monthly first-Tuesday cadence (Aug 4, Sep 1, Oct 6, Nov 3). Tree & shrub stays 2026-11-27. No text sent.';
+    const embeddedRule = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. Customer requires every Tuesday. No text sent.';
+    const multilineNote = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. No text sent.\nTuesdays only.';
+    const ongoingRule = '[2026-09-24] Owner: quarterly pest $136 ongoing; first visit Sat 9/26 (weekend by owner request), later visits weekdays. Monthly plan retired. No confirmation text sent.';
+
+    const recSilent = await buildCustomerRecord(fakeConn({
+      ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Monthly Lawn Care Service', notes: null, internal_notes: silentMove }],
+    }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recSilent.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'system', text: silentMove }),
+    ]);
+
+    for (const staffText of [cadenceNote, embeddedRule, multilineNote, ongoingRule]) {
+      const recStaff = await buildCustomerRecord(fakeConn({
+        ...TABLES,
+        scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Monthly Lawn Care Service', notes: null, internal_notes: staffText }],
+      }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+      expect(recStaff.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+        expect.objectContaining({ from: 'staff' }),
+      ]);
+    }
+    expect(SYSTEM_PROMPT).toContain('internal ops move-log note');
   });
 
   test('what the customer told the portal assistant is in the record', async () => {

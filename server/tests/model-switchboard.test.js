@@ -200,12 +200,17 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('models the registry alias: OPENAI_SMS_DRAFT follows OPENAI_FAST until set', () => {
+  it('keeps OPENAI_SMS_DRAFT pinned to Luna off OPENAI_FAST and tracks derived selectors like OPENAI_EVENTS_INGEST', () => {
     const { selectors } = sb.getSwitchboard();
     const smsDraft = selectors.find((s) => s.key === 'OPENAI_SMS_DRAFT');
-    expect(smsDraft.derivesFrom).toBe('OPENAI_FAST');
-    expect(smsDraft.derived).toBe(!process.env.MODEL_OPENAI_SMS_DRAFT);
-    expect(MODELS.OPENAI_SMS_DRAFT).toBe(process.env.MODEL_OPENAI_SMS_DRAFT || MODELS.OPENAI_FAST);
+    expect(smsDraft.derivesFrom).toBeNull();
+    expect(smsDraft.derived).toBe(false);
+    expect(MODELS.OPENAI_SMS_DRAFT).toBe(process.env.MODEL_OPENAI_SMS_DRAFT || 'gpt-5.6-luna');
+
+    const ingest = selectors.find((s) => s.key === 'OPENAI_EVENTS_INGEST');
+    expect(ingest.derivesFrom).toBe('OPENAI_BALANCED');
+    expect(ingest.derived).toBe(!process.env.MODEL_EVENTS_INGEST);
+    expect(MODELS.OPENAI_EVENTS_INGEST).toBe(process.env.MODEL_EVENTS_INGEST || MODELS.OPENAI_BALANCED);
   });
 
   it('call extraction follows CALL_EXTRACTION_PROVIDER like the processor does (fallback flips)', () => {
@@ -544,13 +549,49 @@ describe('model-switchboard', () => {
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // ALERT_CLEAR: its default (Sonnet 5.5) is a requires:'deep' model; its one direct site floors max_tokens and reads the first text block.
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'ALERT_CLEAR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'LAWN_ASSESSMENT_REFEREE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'ALERT_CLEAR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'VISION', 'WORKHORSE']);
+    for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
+      const sel = selectors.find((s) => s.key === tierKey);
+      expect(sel.accepts.catalogOnly).toBe(true);
+      expect(sel.accepts.allowedIds).toContain(MODELS.DEFAULTS[tierKey]);
+      expect(sel.accepts.allowedIds.some((id) => /^claude-(fable|mythos)/.test(id))).toBe(false);
+    }
     // Low effort rides the always-thinking default only; an Opus 4.8 rollback sends none.
     expect(MODELS.ROUTINE_EFFORT).toBe(MODELS.anthropicThinkingAlwaysOn(MODELS.ROUTINE) ? 'low' : undefined);
     const routineLeg = { provider: 'anthropic', model: MODELS.ROUTINE, ...(MODELS.ROUTINE_EFFORT ? { effort: MODELS.ROUTINE_EFFORT } : {}) };
     expect(MODELS.TEXT_POLICIES.routineAnswer.primary).toEqual(routineLeg);
-    for (const id of ['wiki_qa_staff', 'invoice_pdf', 'lead_synopsis']) {
+    for (const id of ['wiki_qa_staff', 'invoice_pdf']) {
       expect(lanes.find((l) => l.id === id).primary.selector).toBe('ROUTINE');
+    }
+    // Path 1 overflow rebalance (owner 2026-12-01): OpenAI primary + Claude fallback.
+    expect(sb.MODEL_CATALOG['gpt-6.2-sol']).toMatchObject({ provider: 'openai', caps: ['text', 'vision'], status: 'current' });
+    for (const [id, primarySel, fallbackSel] of [
+      ['events', 'OPENAI_EVENTS_INGEST', 'WORKHORSE'],
+      ['events_editorial', 'OPENAI_EVENTS_EDITORIAL', 'WORKHORSE'],
+      ['csr_coach', 'OPENAI_CSR_COACH', 'FLAGSHIP'],
+      ['sms_verifier', 'OPENAI_SMS_VERIFIER', 'DEEP'],
+      ['intent_composer', 'OPENAI_INTENT_COMPOSER', 'DEEP'],
+      ['alert_clear_agent', 'OPENAI_ALERT_CLEAR', 'ALERT_CLEAR'],
+      ['lead_synopsis', 'OPENAI_LEAD_SYNOPSIS', 'ROUTINE'],
+    ]) {
+      const lane = lanes.find((l) => l.id === id);
+      expect(lane.primary.selector).toBe(primarySel);
+      expect(lane.primary.provider).toBe('openai');
+      expect(lane.fallback.selector).toBe(fallbackSel);
+      expect(lane.fallback.provider).toBe('anthropic');
+    }
+    // Claude rollback on ESTIMATOR_ENGINE_MODEL flips intent_composer's displayed fallback to OpenAI.
+    const prevEst = process.env.ESTIMATOR_ENGINE_MODEL;
+    process.env.ESTIMATOR_ENGINE_MODEL = 'claude-opus-5-5';
+    try {
+      const rollbackLane = sb.getSwitchboard().lanes.find((l) => l.id === 'intent_composer');
+      expect(rollbackLane.primary.model).toBe('claude-opus-5-5');
+      expect(rollbackLane.primary.provider).toBe('anthropic');
+      expect(rollbackLane.fallback.provider).toBe('openai');
+      expect(rollbackLane.fallback.model).toBe(MODELS.TEXT_POLICIES.deepAnalysis.fallback.model);
+    } finally {
+      if (prevEst === undefined) delete process.env.ESTIMATOR_ENGINE_MODEL;
+      else process.env.ESTIMATOR_ENGINE_MODEL = prevEst;
     }
     // The ROUTINE picker never offers Fable / Mythos, and the registry refuses a hand-set one.
     const routineAccepts = selectors.find((s) => s.key === 'ROUTINE').accepts;
@@ -583,9 +624,12 @@ describe('model-switchboard', () => {
     for (const id of Object.keys(sb.MODEL_CATALOG).filter((k) => /fable|mythos/.test(k))) {
       expect(sb.MODEL_CATALOG[id].requires).toBe('deep');
     }
-    // A pin on a DEEP lane inherits the deep-safe accepts; a FLAGSHIP pin does not.
+    // A pin on a DEEP lane allows Fable; a FLAGSHIP pin keeps Fable/Mythos out via allowedIds while a VOICE selector has no deep access.
     expect(lanes.find((l) => l.id === 'fact_check_gate').primary.accepts.deep).toBe(true);
-    expect(lanes.find((l) => l.id === 'ib_admin').primary.accepts.deep).toBeUndefined();
+    const ibAccepts = lanes.find((l) => l.id === 'ib_admin').primary.accepts;
+    expect(ibAccepts.catalogOnly).toBe(true);
+    expect(ibAccepts.allowedIds.some((id) => /^claude-(fable|mythos)/.test(id))).toBe(false);
+    expect(selectors.find((s) => s.key === 'VOICE').accepts.deep).toBeUndefined();
     // intent_composer: the prompt carries the transcript, SMS thread and
     // customer profile, so a pinned ESTIMATOR_ENGINE_MODEL needs per-lane review.
     for (const id of ['sms_draft', 'call_extraction', 'pest_id', 'ask_waves', 'intent_composer']) {
@@ -838,6 +882,26 @@ describe('voice_relay — picker vs runtime allowlist, and blast-radius attribut
     } finally {
       if (savedGate === undefined) delete process.env.GATE_CALL_EXTRACTION_SYSTEM_PROMPT;
       else process.env.GATE_CALL_EXTRACTION_SYSTEM_PROMPT = savedGate;
+    }
+  });
+
+  it('warnUncataloguedModels is silent on defaults and warns once for an uncatalogued non-locked model', () => {
+    const cleanLog = { warn: jest.fn() };
+    jest.resetModules();
+    require('../services/model-switchboard').warnUncataloguedModels(cleanLog);
+    expect(cleanLog.warn).not.toHaveBeenCalled();
+
+    const prevFlagship = process.env.MODEL_FLAGSHIP;
+    process.env.MODEL_FLAGSHIP = 'claude-uncatalogued-99';
+    try {
+      jest.resetModules();
+      const warnLog = { warn: jest.fn() };
+      require('../services/model-switchboard').warnUncataloguedModels(warnLog);
+      expect(warnLog.warn).toHaveBeenCalledTimes(1);
+      expect(warnLog.warn.mock.calls[0][0]).toContain('claude-uncatalogued-99');
+    } finally {
+      if (prevFlagship === undefined) delete process.env.MODEL_FLAGSHIP;
+      else process.env.MODEL_FLAGSHIP = prevFlagship;
     }
   });
 });

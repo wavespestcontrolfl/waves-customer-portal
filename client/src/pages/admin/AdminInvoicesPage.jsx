@@ -80,6 +80,11 @@ import {
 // - alert-fg discipline: spec reserves red for overdue / failed /
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
+import { cleanSearchInput } from "@search-query";
+import {
+  ServicePickerSubtitle,
+  TermiteInspectionHint,
+} from "../../components/schedule/ServiceSearchResults";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import { Link, useSearchParams } from "react-router-dom";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
@@ -6886,7 +6891,8 @@ function CreateInvoice({
     let alive = true;
     setCustomerSearchError("");
     setCustomers([]);
-    if (customerQuery.length < 2) {
+    const cleanedQuery = cleanSearchInput(customerQuery);
+    if (cleanedQuery.length < 2) {
       setCustomerSearchLoading(false);
       return;
     }
@@ -6894,7 +6900,7 @@ function CreateInvoice({
     const timer = setTimeout(() => {
       adminFetch(
         "/admin/invoices/customers/search?q=" +
-          encodeURIComponent(customerQuery),
+          encodeURIComponent(cleanedQuery),
       )
         .then((data) => {
           if (alive) setCustomers(data.customers || []);
@@ -7009,7 +7015,7 @@ function CreateInvoice({
     const query =
       serviceSearchIdx === null
         ? ""
-        : lineItems[serviceSearchIdx]?.description || "";
+        : cleanSearchInput(lineItems[serviceSearchIdx]?.description || "");
     if (query.length < 2) {
       setServiceSearchLoading(false);
       return;
@@ -7019,7 +7025,7 @@ function CreateInvoice({
       adminFetch(
         "/admin/services?search=" +
           encodeURIComponent(query) +
-          "&is_active=true&limit=10",
+          "&is_active=true&picker=1&limit=10",
       )
         .then((data) => {
           if (alive) setServiceResults(data.services || []);
@@ -8711,7 +8717,7 @@ function CreateInvoice({
                   />
                 </Field>
                 {serviceSearchIdx === i &&
-                  (lineItems[i]?.description || "").length >= 2 && (
+                  cleanSearchInput(item.description).length >= 2 && (
                     <div
                       style={{
                         position: "absolute",
@@ -8795,6 +8801,11 @@ function CreateInvoice({
                               >
                                 {svc.name}
                               </div>
+                              <ServicePickerSubtitle
+                                service={svc}
+                                className="text-ink-secondary"
+                                style={{ marginTop: 2 }}
+                              />
                               {svc.short_name &&
                                 svc.short_name !== svc.name && (
                                   <div
@@ -8821,6 +8832,17 @@ function CreateInvoice({
                           </Button>
                         ))
                       )}
+                      <TermiteInspectionHint
+                        query={item.description}
+                        loading={serviceSearchLoading}
+                        error={serviceSearchError}
+                        style={{
+                          marginTop: 0,
+                          border: "none",
+                          borderTop: "1px solid #E4E4E7",
+                          borderRadius: 0,
+                        }}
+                      />
                     </div>
                   )}
                 {customerProperties.length >= 2 &&

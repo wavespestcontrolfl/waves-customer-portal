@@ -49,6 +49,63 @@ function roundRatio(value) {
   return Math.round((Number(value) || 0) * 1000) / 1000;
 }
 
+function effectivePestFootprintBrackets(brackets, useLargeHomeBrackets) {
+  if (useLargeHomeBrackets !== true) return brackets;
+  const overrides = PEST.largeHomeFootprintOverrides || {};
+  return (brackets || []).map((b) => {
+    if (!b || !Object.prototype.hasOwnProperty.call(overrides, b.sqft)) return b;
+    return { ...b, adj: Math.max(Number(b.adj) || 0, Number(overrides[b.sqft]) || 0) };
+  });
+}
+
+function resolvePestGateOption(optionValue, readerName) {
+  return typeof optionValue === 'boolean'
+    ? optionValue
+    : Boolean(require('../../config/feature-gates')[readerName]?.());
+}
+
+function pestMaxFootprintMeta(footprint) {
+  const limit = Number(PEST.maxResidentialFootprintSqFt) || 20000;
+  if (!(footprint > limit)) return { overLimit: false, reasons: [], warnings: [] };
+  return {
+    overLimit: true,
+    reasons: ['residential_pest_footprint_over_20000'],
+    warnings: ['Residential building footprint exceeds 20,000 sq ft — confirm footprint and review quote manually.'],
+  };
+}
+
+function applyOneTimeMemberPerkClamp({ price, recurringVisitOneCost, isRecurringCustomer, isExistingRecurringMember, memberPerkUnclamped }) {
+  const existingMember = typeof isExistingRecurringMember === 'boolean'
+    ? isExistingRecurringMember
+    : isRecurringCustomer === true;
+  const skipClampForMemberPerk = existingMember && memberPerkUnclamped === true;
+  const clamped = !skipClampForMemberPerk && price <= recurringVisitOneCost;
+  return { price: clamped ? recurringVisitOneCost + 1 : price, recurringIncentiveClampApplied: clamped };
+}
+
+function pestConfidenceAndReviewMeta(footprintResolution, productionDiagnostics, maxFootprintGuard) {
+  const diagnosticsReasons = productionDiagnostics?.manualReviewReasons || productionDiagnostics?.reviewReasons || [];
+  const mappedDiagnosticsReasons = diagnosticsReasons.map(mapPestProductionReason);
+  const lowConfidenceReasons = uniqueList([
+    ...(productionDiagnostics?.lowConfidenceReasons || []),
+    ...maxFootprintGuard.reasons,
+  ]);
+  const forceLow = footprintResolution.requiresManualReview || maxFootprintGuard.overLimit;
+  const pricingConfidence = forceLow
+    ? lowerConfidence('low', productionDiagnostics?.pricingConfidence || 'high')
+    : (productionDiagnostics?.pricingConfidence || 'high');
+  const requiresManualReview = !!(
+    forceLow || productionDiagnostics?.manualReview || pricingConfidence === 'medium' || pricingConfidence === 'low'
+  );
+  const manualReviewReasons = combineManualReviewMetadata(
+    footprintResolution.manualReviewReasons,
+    maxFootprintGuard.reasons,
+    diagnosticsReasons,
+    mappedDiagnosticsReasons,
+  );
+  return { lowConfidenceReasons, pricingConfidence, requiresManualReview, manualReviewReasons };
+}
+
 // Pest footprint step. The footprint table is live as on main (Settings edits move its prices). Above 5,500 sq ft a NEW quote adds a
 // premium on top of the table price (owner 2026-11-26): +$8 per visit at quarterly for each 1,000 sq ft above the start point,
 // pro-rated to the square foot, no cap. The start point and the rate are CODE constants (PEST.aboveTableStartSqFt,
@@ -1510,21 +1567,33 @@ function normalizeMosquitoAddOnCount(value, key) {
 // PEST CONTROL
 // ============================================================
 // Per-visit cost model shared by the footprint pricer and the bedroom-band
-// pricer — fully allocated (on-site + drive time + chemicals).
-function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0 } = {}) {
+// pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
+// Keeps LESCO 90/10 Nonionic Surfactant 0.25 fl oz per 2026-11-19 ruling; adds 7.8% callback reserve
+// and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
+function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
-  const chemCost = { bifenthrin: 0.97, taurus: 4.87, surfactant: 0.50 }; // per service; bifenthrin = 4 fl oz of LESCO Crosscheck Plus @ $30.90/gal (owner 2026-11-18)
-  const materialPerVisit = (roachType === 'german' ? 15 : roachType === 'regular' ? 10 : chemCost.bifenthrin + chemCost.taurus + chemCost.surfactant);
-  const onSiteMin = frequency === 'monthly'
+  // Real house chemical costs: Taurus SC ($1.95 @ 1.6 fl oz) is assigned only on quarterly visits (SPU recipe + 4x/yr label cap);
+  // bi-monthly & monthly visits use Crosscheck + Surfactant + Antapex + sign kit ($4.80).
+  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 2.81, signKit: 1.32 };
+  const taurusPerVisit = frequency === 'quarterly' ? chemCost.taurus : 0;
+  const baseMaterial = roachType === 'german'
+    ? 15
+    : roachType === 'regular'
+      ? 10
+      : roundMoney(chemCost.bifenthrin + taurusPerVisit + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
+  const materialPerVisit = roundMoney(baseMaterial + (indoor ? 4.00 : 0));
+  const onSiteMin = (frequency === 'monthly'
     ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
-    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes;
+    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes) + (indoor ? 12 : 0);
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
-  const fullyAllocatedCost = directServiceCost + driveLaborCost; // includes drive
+  const baseFullyAllocated = directServiceCost + driveLaborCost;
+  const callbackReservePerVisit = baseFullyAllocated * 0.078; // 7.8% callback reserve
+  const fullyAllocatedCost = baseFullyAllocated + callbackReservePerVisit;
   const annualCost = fullyAllocatedCost * visitsPerYear + GLOBAL.ADMIN_ANNUAL;
   const margin = annual > 0 ? (annual - annualCost) / annual : 0;
-  return { materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost, fullyAllocatedCost, annualCost, margin };
+  return { materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost, callbackReservePerVisit, fullyAllocatedCost, annualCost, margin };
 }
 
 function pricePestControl(property, options = {}) {
@@ -1573,6 +1642,8 @@ function pricePestControl(property, options = {}) {
   const attachedGarageAdj = hasAttachedGarageForPest({ ...property, features: normalizedFeatures })
     ? (PEST.additionalAdjustments.attachedGarage || 0)
     : 0;
+  const useLargeHomeBrackets = resolvePestGateOption(options.pestLargeHomeBrackets, 'pestLargeHomeBracketsLive');
+  const maxFootprintGuard = pestMaxFootprintMeta(footprint);
   const warningList = uniqueList([
     ...footprintResolution.warnings,
     ...frequencyMeta.frequencyWarnings,
@@ -1582,10 +1653,11 @@ function pricePestControl(property, options = {}) {
     ...featureWarnings,
     ...pestAgeMeta.pestAgeAdjWarnings,
     ...poolCageMeta.warnings,
+    ...maxFootprintGuard.warnings,
   ]);
   const footprintAdj = pestFootprintAdjustment(
     footprint,
-    PEST.footprintBrackets.map(b => [b.sqft, b.adj]),
+    effectivePestFootprintBrackets(PEST.footprintBrackets, useLargeHomeBrackets).map(b => [b.sqft, b.adj]),
     options.legacyPestAboveTable === true
   );
 
@@ -1625,11 +1697,11 @@ function pricePestControl(property, options = {}) {
   const annual = Math.round(perApp * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
 
-  // Cost estimate — fully allocated (on-site + drive time + chemicals)
+  // Cost estimate — fully allocated (on-site + drive time + real house chemicals + 7.8% callback reserve)
   const {
     materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost,
-    fullyAllocatedCost, annualCost, margin,
-  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual });
+    callbackReservePerVisit, fullyAllocatedCost, annualCost, margin,
+  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor) });
 
   // ── Tier array: quarterly / bimonthly / monthly pre-priced ──
   // Consumed by property-lookup-v2 /calculate-estimate and future tier UIs.
@@ -1675,23 +1747,12 @@ function pricePestControl(property, options = {}) {
     features: normalizedFeatures,
   };
   const productionDiagnostics = calculatePestProductionDiagnostics(diagnosticsProperty);
-  const diagnosticsReasons = productionDiagnostics?.manualReviewReasons || productionDiagnostics?.reviewReasons || [];
-  const mappedDiagnosticsReasons = diagnosticsReasons.map(mapPestProductionReason);
-  const lowConfidenceReasons = productionDiagnostics?.lowConfidenceReasons || [];
-  const pricingConfidence = footprintResolution.requiresManualReview
-    ? lowerConfidence('low', productionDiagnostics?.pricingConfidence || 'high')
-    : (productionDiagnostics?.pricingConfidence || 'high');
-  const requiresManualReview = !!(
-    footprintResolution.requiresManualReview ||
-    productionDiagnostics?.manualReview ||
-    pricingConfidence === 'medium' ||
-    pricingConfidence === 'low'
-  );
-  const manualReviewReasons = combineManualReviewMetadata(
-    footprintResolution.manualReviewReasons,
-    diagnosticsReasons,
-    mappedDiagnosticsReasons
-  );
+  const {
+    lowConfidenceReasons,
+    pricingConfidence,
+    requiresManualReview,
+    manualReviewReasons,
+  } = pestConfidenceAndReviewMeta(footprintResolution, productionDiagnostics, maxFootprintGuard);
   const diagnosticEstimatedMinutes = productionDiagnostics?.estimatedMinutes;
   const diagnosticOnSiteLaborCost = Number.isFinite(Number(diagnosticEstimatedMinutes))
     ? GLOBAL.LABOR_RATE * Number(diagnosticEstimatedMinutes) / 60
@@ -1733,6 +1794,7 @@ function pricePestControl(property, options = {}) {
       onSiteLaborCost: Math.round(onSiteLaborCost * 100) / 100,
       driveLaborCost: Math.round(driveLaborCost * 100) / 100,
       directServiceCost: Math.round(directServiceCost * 100) / 100,
+      callbackReservePerVisit: Math.round(callbackReservePerVisit * 100) / 100,
       fullyAllocatedCost: Math.round(fullyAllocatedCost * 100) / 100,
       annualCost: Math.round(annualCost),
     },
@@ -1753,6 +1815,7 @@ function pricePestControl(property, options = {}) {
     diagnosticMargin,
     diagnosticMarginFloorOk: diagnosticMargin === null ? null : diagnosticMargin >= GLOBAL.MARGIN_FLOOR,
     diagnosticPricingMode: 'shadow_only',
+    pestLargeHomeBrackets: useLargeHomeBrackets,
   };
 }
 
@@ -1770,6 +1833,75 @@ function pricePestControl(property, options = {}) {
 // The dedicated `priceGermanRoach` ($450+ multi-visit cleanout) is
 // still available for severe colonies; this is the auto-fire for the
 // everyday "I saw one or two" case.
+// Real house roach COGS helper (owner 2026-12-02 "all rec"):
+// Advion 1 tube ($7.46) + Antapex 10g ($2.81) + 4 glue boards ($1.00) = $11.27/visit + Tekko Pro IGR ($5.50 once per package).
+function roachInitialCostModel({ roachType, standalone, treatments, price }) {
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+  const isGerman = roachType === 'german';
+  const visits = Math.max(1, Number(treatments) || 1);
+  const followUps = Math.max(0, visits - 1);
+  const followUpMin = isGerman ? SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes : SERVICE_TIME_STANDARDS.cockroachFollowUp.workMinutes;
+  const driveMinPerVisit = reportingDriveMinutes();
+  const perVisitChem = isGerman ? 11.27 : 13.89; // native standalone includes $2.62 exterior perimeter
+  const igrOnce = 5.50;
+  if (standalone) {
+    const firstMin = isGerman ? SERVICE_TIME_STANDARDS.germanRoach.workMinutes : SERVICE_TIME_STANDARDS.cockroach.workMinutes;
+    const totalOnSiteMin = firstMin + followUps * followUpMin;
+    const totalDriveMin = visits * driveMinPerVisit;
+    const materialCost = roundMoney(visits * perVisitChem + igrOnce);
+    const onSiteLaborCost = GLOBAL.LABOR_RATE * totalOnSiteMin / 60;
+    const driveLaborCost = GLOBAL.LABOR_RATE * totalDriveMin / 60;
+    const totalCost = roundMoney(materialCost + onSiteLaborCost + driveLaborCost);
+    const margin = price > 0 ? (price - totalCost) / price : 0;
+    return {
+      costs: {
+        extraMaterial: materialCost,
+        extraLaborMin: totalOnSiteMin,
+        driveLaborMin: totalDriveMin,
+        onSiteLaborCost: roundMoney(onSiteLaborCost),
+        driveLaborCost: roundMoney(driveLaborCost),
+        treatments: visits,
+        incrementalCost: totalCost,
+        totalCost,
+      },
+      margin,
+    };
+  }
+  const extraOnSiteMin = (isGerman ? 25 : 15) + followUps * followUpMin;
+  const followUpDriveMin = followUps * driveMinPerVisit;
+  const extraMaterial = roundMoney(visits * 11.27 + igrOnce);
+  const extraLabor = GLOBAL.LABOR_RATE * (extraOnSiteMin + followUpDriveMin) / 60;
+  const incrementalCost = roundMoney(extraMaterial + extraLabor);
+  const margin = price > 0 ? (price - incrementalCost) / price : 0;
+  return {
+    costs: {
+      extraMaterial,
+      extraLaborMin: extraOnSiteMin,
+      ...(followUpDriveMin > 0 ? { driveLaborMin: followUpDriveMin } : {}),
+      treatments: visits,
+      incrementalCost,
+    },
+    margin,
+  };
+}
+
+function germanRoachCleanoutCostModel(visits, price) {
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+  const count = Math.max(1, Number(visits) || 1);
+  const totalOnSiteMin = SERVICE_TIME_STANDARDS.germanRoach.workMinutes
+    + Math.max(0, count - 1) * SERVICE_TIME_STANDARDS.germanRoachFollowUp.workMinutes;
+  const totalDriveMin = count * reportingDriveMinutes();
+  const materialCost = roundMoney(count * 11.27 + 5.50); // Advion $7.46 + Antapex $2.81 + boards $1.00 per visit + Tekko Pro $5.50 once
+  const onSiteLaborCost = roundMoney(GLOBAL.LABOR_RATE * totalOnSiteMin / 60);
+  const driveLaborCost = roundMoney(GLOBAL.LABOR_RATE * totalDriveMin / 60);
+  const totalCost = roundMoney(materialCost + onSiteLaborCost + driveLaborCost);
+  const margin = price > 0 ? roundRatio((price - totalCost) / price) : 0;
+  return {
+    costs: { materialCost, onSiteLaborCost, driveLaborCost, totalCost, totalOnSiteMin, totalDriveMin, visits: count },
+    margin,
+  };
+}
+
 function pricePestInitialRoach(property, options = {}) {
   const {
     roachType: requestedRoachTypeInput = 'none',
@@ -1824,15 +1956,6 @@ function pricePestInitialRoach(property, options = {}) {
   const overrideValid = Number.isFinite(overrideValue) && overrideValue > 0 && overrideRounded >= 0.01;
   const price = overrideValid ? overrideRounded : bracketPrice;
 
-  // Cost detail mirrors pricePestControl's costing block so the margin
-  // panel can reason about the fee. Visit-1 burden estimate: heavier
-  // chemical rotation + extra on-site labor at GLOBAL.LABOR_RATE.
-  const extraMaterial = roachType === 'german' ? 25 : 20;
-  const extraOnSiteMin = roachType === 'german' ? 25 : 15;
-  const extraLabor = GLOBAL.LABOR_RATE * extraOnSiteMin / 60;
-  const incrementalCost = extraMaterial + extraLabor;
-  const margin = price > 0 ? (price - incrementalCost) / price : 0;
-
   const isGerman = roachType === 'german';
   const unmeasuredFootprint = buildingSizeMeasured === false;
   const manualReviewReasons = uniqueList([
@@ -1871,6 +1994,7 @@ function pricePestInitialRoach(property, options = {}) {
   const baseDetail = isGerman
     ? 'Heavier treatment for German roaches (the small indoor / kitchen kind) — interior spray, gel bait at hot spots, and a growth regulator to break the breeding cycle.'
     : 'Heavier treatment for SWFL native roaches (American / palmetto, smoky brown, Australian, Florida woods) — interior spray, bait at hot spots, and perimeter granular.';
+  const roachCosting = roachInitialCostModel({ roachType, standalone, treatments, price });
   return {
     service: 'pest_initial_roach',
     label,
@@ -1903,12 +2027,8 @@ function pricePestInitialRoach(property, options = {}) {
     requiresManualReview: footprintResolution.requiresManualReview || manualReviewReasons.length > 0,
     manualReviewReasons,
     warnings,
-    costs: {
-      extraMaterial,
-      extraLaborMin: extraOnSiteMin,
-      incrementalCost: Math.round(incrementalCost * 100) / 100,
-    },
-    margin: Math.round(margin * 1000) / 1000,
+    costs: roachCosting.costs,
+    margin: Math.round(roachCosting.margin * 1000) / 1000,
   };
 }
 
@@ -4461,12 +4581,14 @@ function resolvePalmCount(property = {}, options = {}) {
   }
 
   if (propertyDirect) {
+    warnings.push('palm_count_property_fallback');
+    manualReviewReasons.push('palm_count_property_fallback');
     return {
       ...propertyDirect,
       wasManualOverride: false,
       wasDefaulted: true,
       requiresMeasurement: false,
-      requiresManualReview: false,
+      requiresManualReview: true,
       manualReviewReasons: [...new Set(manualReviewReasons)],
       warnings: [...new Set(warnings)],
       servicePalmCountDiffersFromPropertyPalmCount: false,
@@ -4475,12 +4597,14 @@ function resolvePalmCount(property = {}, options = {}) {
   }
 
   if (propertyInventory) {
+    warnings.push('palm_count_property_fallback');
+    manualReviewReasons.push('palm_count_property_fallback');
     return {
       ...propertyInventory,
       wasManualOverride: false,
       wasDefaulted: true,
       requiresMeasurement: false,
-      requiresManualReview: false,
+      requiresManualReview: true,
       manualReviewReasons: [...new Set(manualReviewReasons)],
       warnings: [...new Set(warnings)],
       servicePalmCountDiffersFromPropertyPalmCount: false,
@@ -4646,6 +4770,99 @@ function resolveTierBasePrice(treatmentType, tierPrice, options) {
   return tierPrice;
 }
 
+function resolveReplayedPalmLabTestFee(labTestMode, palmCount, options) {
+  if (labTestMode === 'none') return null;
+  if (options.labTestFeeReplay === undefined || options.labTestFeeReplay === null) return null;
+  const savedFee = Number(options.labTestFeeReplay);
+  if (!Number.isFinite(savedFee) || savedFee < 0) return null;
+  if (options.labTestModeReplay && options.labTestModeReplay !== labTestMode) return null;
+  if (labTestMode === 'individual' && Number.isInteger(options.labTestPalmCountReplay) && options.labTestPalmCountReplay !== palmCount) {
+    return null;
+  }
+  return roundCurrency(savedFee);
+}
+
+function resolvePalmLabTest(palmPricingV2, treatmentType, palmCount, options) {
+  if (!palmPricingV2 || treatmentType !== 'lethalBronzing') return {};
+  const raw = options.labTestMode;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { labTestMode: null, labTestFee: 0 };
+  }
+  const labTestMode = String(raw).trim();
+  const fees = { pool: PALM.labTestPoolFee, individual: roundCurrency(palmCount * PALM.labTestPerPalmFee), none: 0 };
+  if (!Object.hasOwn(fees, labTestMode)) throw new Error('labTestMode must be one of: pool, individual, none');
+  const replayedFee = resolveReplayedPalmLabTestFee(labTestMode, palmCount, options);
+  return { labTestMode, labTestFee: replayedFee ?? fees[labTestMode] };
+}
+
+function resolvePalmV2Fields(palmPricingV2, options) {
+  const defaultMin = !palmPricingV2
+    ? PALM.minPerVisit
+    : (options.stackedWithScheduledVisit === true ? PALM.v2MinPerVisitStacked : PALM.v2MinPerVisitStandalone);
+  const minPerVisit = Number(options.minPerVisit) > 0 ? Number(options.minPerVisit) : defaultMin;
+  const creditFields = palmPricingV2
+    ? { flatCredit: 0, flatCreditPerPalm: 0, flatCreditMinTier: null, stackedWithScheduledVisit: options.stackedWithScheduledVisit === true }
+    : { flatCredit: PALM.flatCreditPerPalm, flatCreditPerPalm: PALM.flatCreditPerPalm, flatCreditMinTier: PALM.flatCreditMinTier };
+  return { minPerVisit, creditFields };
+}
+
+function buildV2PalmAssessmentIfRequired(palmPricingV2, treatmentType, treatment, palmCount, options) {
+  if (!palmPricingV2 || (treatmentType !== 'insecticide' && treatmentType !== 'treeAge')) return null;
+  const warnings = PALM_WARNING_TEXT[treatmentType] ? [PALM_WARNING_TEXT[treatmentType]] : [];
+  return {
+    service: 'palm_injection',
+    treatmentType,
+    treatmentLabel: treatment.label,
+    pricingType: treatment.pricingType,
+    palmCount,
+    palmSize: options.palmSize,
+    dbhInches: options.dbhInches,
+    pricePerPalm: null,
+    quoteBased: true,
+    quoteRequired: true,
+    quoteFloorApplied: false,
+    customPriceProvided: false,
+    appsPerYear: treatment.defaultAppsPerYear ?? resolveAppsPerYear(treatment),
+    intervalMonths: treatment.intervalMonths,
+    minimumProgramMonths: treatment.minimumProgramMonths,
+    rawPerVisit: null,
+    perVisit: null,
+    minPerVisit: null,
+    minimumApplied: false,
+    minimumShortfallPerVisit: 0,
+    rawAnnual: null,
+    annualBeforeCredits: null,
+    monthlyBeforeCredits: null,
+    annual: null,
+    monthly: null,
+    price: null,
+    discountable: false,
+    tierQualifier: false,
+    excludeFromPctDiscount: true,
+    flatCredit: 0,
+    flatCreditPerPalm: 0,
+    flatCreditMinTier: null,
+    palmPricingV2: true,
+    stackedWithScheduledVisit: options.stackedWithScheduledVisit === true,
+    requiresManualReview: true,
+    requiresCustomQuote: true,
+    customQuoteReason: 'palm_injection_assessment_required',
+    reason: 'palm_injection_assessment_required',
+    manualReviewReasons: ['palm_injection_assessment_required'],
+    warnings,
+  };
+}
+
+function resolvePalmPricingV2Mode(treatmentType, options) {
+  const palmPricingV2 = typeof options.palmPricingV2 === 'boolean'
+    ? options.palmPricingV2
+    : (require('../../config/feature-gates').palmPricingV2Live?.() === true);
+  if (palmPricingV2 && treatmentType === 'nutrition' && options.legacyNutritionReplay !== true) {
+    throw new Error('Palm Nutrition trunk injection is retired — use root-zone palm fertilization or Tree & Shrub care');
+  }
+  return palmPricingV2;
+}
+
 function pricePalmInjection(property, options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('Palm injection options are required');
@@ -4653,9 +4870,13 @@ function pricePalmInjection(property, options) {
 
   const { treatmentType, customPricePerPalm } = options;
   const treatment = resolvePalmTreatment(treatmentType, options.legacyComboReplay === true);
+  const palmPricingV2 = resolvePalmPricingV2Mode(treatmentType, options);
 
   const palmCount = assertPositiveInteger(options.palmCount, 'palmCount');
+  const v2Assessment = buildV2PalmAssessmentIfRequired(palmPricingV2, treatmentType, treatment, palmCount, options);
+  if (v2Assessment) return v2Assessment;
   assertCustomPriceIfPresent(customPricePerPalm);
+  const labTestFields = resolvePalmLabTest(palmPricingV2, treatmentType, palmCount, options);
 
   let palmSize;
   let dbhInches;
@@ -4759,7 +4980,7 @@ function pricePalmInjection(property, options) {
 
   // The quote-time minimum rides the saved row (minPerVisit) so a replay prices under the minimum the quote was sold
   // with, never a later Settings edit (options.minPerVisit, input.palmMinPerVisitReplay in estimate-engine.js).
-  const minPerVisit = Number(options.minPerVisit) > 0 ? Number(options.minPerVisit) : PALM.minPerVisit;
+  const { minPerVisit, creditFields } = resolvePalmV2Fields(palmPricingV2, options);
   const rawPerVisit = roundCurrency(pricePerPalm * palmCount);
   const perVisit = roundCurrency(Math.max(rawPerVisit, minPerVisit));
   const minimumApplied = perVisit > rawPerVisit;
@@ -4804,9 +5025,9 @@ function pricePalmInjection(property, options) {
     tierQualifier: PALM.tierQualifier,
     excludeFromPctDiscount: PALM.excludeFromPctDiscount,
 
-    flatCredit: PALM.flatCreditPerPalm,
-    flatCreditPerPalm: PALM.flatCreditPerPalm,
-    flatCreditMinTier: PALM.flatCreditMinTier,
+    ...creditFields,
+    palmPricingV2,
+    ...labTestFields,
 
     warnings,
   };
@@ -4959,6 +5180,18 @@ function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modi
   };
 }
 
+function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
+  const laborPerVisitCost = laborCost(minutes);
+  const annualCostRaw = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
+  const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
+  return {
+    laborPerVisitCost,
+    annualCost: Math.round(annualCostRaw),
+    margin: Math.round(margin * 1000) / 1000,
+    marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
+  };
+}
+
 function priceMosquito(property, options = {}) {
   const {
     tier = null,
@@ -4970,7 +5203,7 @@ function priceMosquito(property, options = {}) {
   property = property || {};
   const areaResolution = resolveMosquitoTreatableArea(property);
   const categoryResolution = resolveMosquitoLotCategory(property, areaResolution);
-  const lotCategory = categoryResolution.lotCategory;
+  const lotCategory = categoryResolution.lotCategory || (property.mosquitoLotCategory ? null : 'SMALL');
   const basePrices = MOSQUITO.basePrices[lotCategory];
   if (!basePrices) throw new Error(`Unknown lot category: ${lotCategory}`);
   // Interpolate on treatable sf, floored at the resolved category's lower
@@ -5030,7 +5263,7 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let perVisitForProgram = null;
+  let resolveTierPerVisit = (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
@@ -5043,14 +5276,14 @@ function priceMosquito(property, options = {}) {
     const twoAcrePv = Object.fromEntries(atTwoAcres.tiers.map((t) => [t.tier, t.perVisit]));
     const seasonalName = MOSQUITO.programs[seasonalIndex];
     const seasonalAbove = twoAcrePv[seasonalName] + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
-    perVisitForProgram = (programIndex) => {
+    resolveTierPerVisit = (programIndex) => {
       const name = MOSQUITO.programs[programIndex];
       if (programIndex === seasonalIndex || !(twoAcrePv[seasonalName] > 0)) return Math.round(seasonalAbove);
       return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv[seasonalName]));
     };
   }
 
-  const perVisit = perVisitForProgram ? perVisitForProgram(tierIndex) : Math.round(basePrice * pressure);
+  const perVisit = resolveTierPerVisit(tierIndex);
   const visits = MOSQUITO.tierVisits[selectedProgram];
   const stationMeta = normalizeMosquitoAddOnCount(stationCount, 'station');
   const dunkMeta = normalizeMosquitoAddOnCount(dunkCount, 'dunk');
@@ -5071,13 +5304,21 @@ function priceMosquito(property, options = {}) {
   const igrCost = usage.tekkoProOz * costs.tekkoProOz;
   const materialPerVisit = Math.round((adulticideCost + igrCost) * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const laborPerVisitCost = laborCost(30);
-  const annualCost = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
-  const margin = annual > 0 ? (annual - annualCost) / annual : 0;
-  const marginFloorOk = margin >= GLOBAL.MARGIN_FLOOR;
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: 30, visits, addOnCost, annual });
+  const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
+    { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
+    property,
+  );
+  const diagCosting = computeMosquitoAnnualAndMargin({
+    materialPerVisit,
+    minutes: estimatedOnSiteMinutes,
+    visits,
+    addOnCost,
+    annual,
+  });
 
   const tiers = MOSQUITO.programs.map((name, idx) => {
-    const pv = perVisitForProgram ? perVisitForProgram(idx) : Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+    const pv = resolveTierPerVisit(idx);
     const v = MOSQUITO.tierVisits[name];
     const ann = pv * v + annualAddOns;
     return {
@@ -5108,7 +5349,7 @@ function priceMosquito(property, options = {}) {
     // priceOneTimeMosquito; owner ruling 2026-09-03).
     options.lotSizeMeasured === false ? 'mosquito_treatable_area_unverified' : null,
     pressureBeforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
-    marginFloorOk ? null : 'margin_below_floor',
+    prodCosting.marginFloorOk ? null : 'margin_below_floor',
     stationQty >= 6 ? 'high_station_count' : null,
     dunkQty >= 10 ? 'high_dunk_count' : null,
     lotCategory === 'ACRE' ? 'acre_or_larger_property' : null,
@@ -5165,16 +5406,18 @@ function priceMosquito(property, options = {}) {
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
-      laborPerVisit: Math.round(laborPerVisitCost * 100) / 100,
-      annualCost: Math.round(annualCost),
+      laborPerVisit: Math.round(prodCosting.laborPerVisitCost * 100) / 100,
+      annualCost: prodCosting.annualCost,
     },
-    margin: Math.round(margin * 1000) / 1000,
-    marginFloorOk,
-    // Read-only calibrated duration (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
-    estimatedOnSiteMinutes: require('./service-duration')._internals.mosquitoOnSiteMinutes(
-      { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
-      property,
-    ),
+    margin: prodCosting.margin,
+    marginFloorOk: prodCosting.marginFloorOk,
+    // Read-only calibrated duration & shadow diagnostic margin (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
+    estimatedOnSiteMinutes,
+    diagnosticEstimatedMinutes: estimatedOnSiteMinutes,
+    diagnosticLaborPerVisit: Math.round(diagCosting.laborPerVisitCost * 100) / 100,
+    diagnosticAnnualCost: diagCosting.annualCost,
+    diagnosticMargin: diagCosting.margin,
+    diagnosticMarginFloorOk: diagCosting.marginFloorOk,
     requiresManualReview: manualReviewReasons.length > 0,
     manualReviewReasons,
     warnings,
@@ -6638,7 +6881,7 @@ function priceDeadAnimalRemoval(options = {}) {
 // a line. Flat fee: excluded from the recurring-customer one-time perk and
 // every percentage discount.
 function priceBaitSetup(options = {}) {
-  const { waived = true } = options;
+  const { waived = true, isCommercial = false } = options;
   return {
     service: 'rodent_bait_setup',
     name: 'Bait Station Setup',
@@ -6647,6 +6890,14 @@ function priceBaitSetup(options = {}) {
     discountable: false,
     discountEligible: false,
     excludeFromPctDiscount: true,
+    ...(isCommercial
+      ? {
+          propertyType: 'commercial',
+          isCommercial: true,
+          taxable: true,
+          taxCategory: 'nonresidential_pest_control',
+        }
+      : {}),
     // Copy names the actual rule (codex #3591 r21 P2): the rodent line alone
     // makes a Bronze member, yet the setup still applies — only ANOTHER
     // qualifying recurring service (on the estimate or already active)
@@ -6670,6 +6921,8 @@ function priceOneTimePest(property, options = {}) {
   } = options;
   // A quote saved before the new rule (legacyOneTimePestBuffer stamp) runs the existing multiplier path below unchanged.
   const legacy = options.legacyOneTimePestBuffer === true;
+  const useLargeHomeBrackets = resolvePestGateOption(options.pestLargeHomeBrackets, 'pestLargeHomeBracketsLive');
+  const memberPerkUnclamped = resolvePestGateOption(options.oneTimePestMemberPerkUnclamped, 'oneTimePestMemberPerkUnclampLive');
 
   const roachMeta = normalizeRoachType(requestedRoachTypeInput);
   const footprintResolution = resolvePestFootprint(property);
@@ -6698,6 +6951,7 @@ function priceOneTimePest(property, options = {}) {
       legacyOneTimePestBuffer: legacy,
       // A quote saved before the above-table rule keeps the flat footprint step for its own baseline too.
       legacyPestAboveTable: options.legacyPestAboveTable === true,
+      pestLargeHomeBrackets: useLargeHomeBrackets,
     });
     base = baselinePest.basePrice;
     baseSource = 'computed_quarterly_baseline';
@@ -6738,8 +6992,17 @@ function priceOneTimePest(property, options = {}) {
   // customers on small homes with no urgency surcharge; for everyone else the
   // multiple already clears it (guaranteed by the db-bridge invariant).
   const recurringVisitOneCost = Math.round((base + (PEST.initialFee || 0)) * 100) / 100;
-  const recurringIncentiveClampApplied = price <= recurringVisitOneCost;
-  if (recurringIncentiveClampApplied) price = recurringVisitOneCost + 1;
+  // Existing WaveGuard recurring members do not pay the $99 setup fee, so when GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP
+  // is on they receive their full 15% perk down to the $199 one-time floor instead of being clamped at Visit 1 + $1.
+  const clamped = applyOneTimeMemberPerkClamp({
+    price,
+    recurringVisitOneCost,
+    isRecurringCustomer,
+    isExistingRecurringMember: options.isExistingRecurringMember,
+    memberPerkUnclamped,
+  });
+  price = clamped.price;
+  const recurringIncentiveClampApplied = clamped.recurringIncentiveClampApplied;
 
   return {
     service: 'one_time_pest',
@@ -6753,6 +7016,8 @@ function priceOneTimePest(property, options = {}) {
     ...(newRule ? { firstVisitBufferPct: newRule.bufferPct, firstVisitBufferPrice: newRule.bufferPrice } : {}),
     recurringVisitOneCost,
     recurringIncentiveClampApplied,
+    oneTimePestMemberPerkUnclamped: memberPerkUnclamped,
+    pestLargeHomeBrackets: useLargeHomeBrackets,
     baseSource,
     baselinePestBasePrice: baselinePest?.basePrice ?? null,
     selectedFloor: otFloor,
@@ -6845,7 +7110,13 @@ function pricePestControlUnitBand(property, options = {}) {
   const perApp = Math.round(perVisit * 100) / 100;
   const annual = Math.round(perApp * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
-  const costs = pestVisitCostModel({ roachType: 'none', frequency, visitsPerYear, annual });
+  const costs = pestVisitCostModel({
+    roachType: 'none',
+    frequency,
+    visitsPerYear,
+    annual,
+    indoor: /^interior_/i.test(String(band.includedScope || '')),
+  });
   const tiers = UNIT_BAND_TIER_FREQUENCIES.map((freqKey) => {
     const v = PEST.frequencies[freqKey];
     const ann = Math.round(perApp * v * 100) / 100;
@@ -7490,7 +7761,39 @@ function trenchingClampWarnings(measurements) {
     : [];
 }
 
-function priceTrenching(property = {}, options = {}, replay) {
+function resolveTermiteTreatmentRenewalOffer(knobs, annualPrice = 249) {
+  const k = knobs && typeof knobs === 'object' && !Array.isArray(knobs) ? knobs : null;
+  const hasStamp = k && Object.prototype.hasOwnProperty.call(k, 'annualRenewalOptIn');
+  const enabled = hasStamp
+    ? k.annualRenewalOptIn === true
+    : require('../../config/feature-gates').termiteTreatmentRenewal249Live?.() === true;
+  if (!enabled) return null;
+  const price = Number.isFinite(Number(k?.annualRenewalPrice)) && Number(k?.annualRenewalPrice) > 0
+    ? Math.round(Number(k.annualRenewalPrice))
+    : Math.round(annualPrice);
+  return {
+    available: true,
+    optIn: true,
+    includedInTotal: false,
+    annualPrice: price,
+    type: 'retreatment_only',
+    label: `Optional Annual Retreatment Warranty Renewal ($${price}/yr)`,
+  };
+}
+
+function trenchingRenewalMeta(cfg, replay, warrantyQuoteRequired) {
+  const offer = warrantyQuoteRequired
+    ? null
+    : resolveTermiteTreatmentRenewalOffer(replay, cfg.optInRenewalGated || 249);
+  return {
+    renewal: offer ? offer.annualPrice : cfg.renewal,
+    renewalFrequency: 'annual',
+    renewalLabel: offer ? offer.label : 'Annual trenching renewal',
+    annualRenewalOffer: offer,
+  };
+}
+
+function priceTrenching(property = {}, options = {}, replay, renewalReplay) {
   const measurements = resolveTrenchingMeasurements(property || {}, options || {});
   const cfg = SPECIALTY.trenching;
   const hasExplicitTrenchingOptions = [
@@ -7703,6 +8006,7 @@ function priceTrenching(property = {}, options = {}, replay) {
     renewal: cfg.renewal,
     renewalFrequency: 'annual',
     renewalLabel: 'Annual trenching renewal',
+    annualRenewalOffer: null,
   };
 
   if (measurements.requiresMeasurement) {
@@ -7804,6 +8108,7 @@ function priceTrenching(property = {}, options = {}, replay) {
     price,
     quoteRequired: warrantyQuoteRequired,
     manualReviewReasons: finalManualReviewReasons,
+    ...trenchingRenewalMeta(cfg, renewalReplay, warrantyQuoteRequired),
   };
 }
 
@@ -7851,6 +8156,10 @@ function normalizeBoraCareAtticV2Options(options = {}) {
   return { treatmentType, atticHeight, atticDifficulty, warnings, manualReviewReasons };
 }
 
+function boraCareRenewalOffer(knobs) {
+  return resolveTermiteTreatmentRenewalOffer(knobs, SPECIALTY.boraCare.optInRenewalGated || 249);
+}
+
 function resolveBoraCareBasis(options) {
   const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
   const pick = (key, live, allowZero = false) => {
@@ -7867,6 +8176,7 @@ function resolveBoraCareBasis(options) {
     : (typeof options?.atticV2 === 'boolean'
       ? options.atticV2
       : require('../../config/feature-gates').boraCareAtticV2Live?.() === true);
+  const renewalOffer = boraCareRenewalOffer(k);
   const base = {
     galCost: pick('galCost', SPECIALTY.boraCare.galCost),
     coverage: pick('coverage', SPECIALTY.boraCare.coverage),
@@ -7875,6 +8185,8 @@ function resolveBoraCareBasis(options) {
     minJobPrice: pick('minJobPrice', SPECIALTY.boraCare.minJobPrice, true),
     surfaceLaborSqFtPerHour: pick('surfaceLaborSqFtPerHour', SPECIALTY.boraCare.surfaceLaborSqFtPerHour),
     laborRate: pick('laborRate', GLOBAL.LABOR_RATE),
+    annualRenewalOptIn: Boolean(renewalOffer),
+    ...(renewalOffer ? { annualRenewalPrice: renewalOffer.annualPrice } : {}),
   };
   if (!atticV2) return base;
   return {
@@ -8084,6 +8396,7 @@ function priceBoraCare(input, options = {}) {
       cost: Math.round(v2.cost),
       price,
       quoteRequired: false,
+      annualRenewalOffer: boraCareRenewalOffer(pricingKnobs),
       pricingKnobs,
     };
   }
@@ -8111,6 +8424,7 @@ function priceBoraCare(input, options = {}) {
     cost: Math.round(cost),
     price,
     quoteRequired: false,
+    annualRenewalOffer: boraCareRenewalOffer(pricingKnobs),
     pricingKnobs,
   };
 }
@@ -8451,18 +8765,33 @@ function pricePreSlabTermidor(input, volumeDiscount = 'none', extraOptions = {})
 }
 
 function priceCommercialGermanRoach(property = {}, options = {}) {
-  const sqFt = Math.max(0, Math.round(Number(options.sqFt ?? property.homeSqFt ?? property.buildingSqFt) || 0));
+  const rawSqFt = [
+    options.sqFt,
+    property.homeSqFt,
+    property.buildingSqFt,
+    property.footprint,
+    property.footprintSqFt,
+  ].map(Number).find((n) => Number.isFinite(n) && n > 0) || 0;
+  const sqFt = Math.round(rawSqFt);
   const buildingMeasured = options.buildingSizeMeasured !== undefined
     ? options.buildingSizeMeasured !== false
     : property.buildingSizeMeasured !== false;
+  const commercialBase = {
+    propertyType: 'commercial',
+    isCommercial: true,
+    discountable: false,
+    excludeFromPctDiscount: true,
+    taxable: true,
+    taxCategory: 'nonresidential_pest_control',
+  };
   if (sqFt <= 0 || !buildingMeasured) {
     return {
+      ...commercialBase,
       service: 'german_roach',
       label: 'Commercial German Roach Cleanout — Custom Quote',
       price: null,
       total: null,
       visits: 4,
-      isCommercial: true,
       commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       quoteRequired: true,
@@ -8474,12 +8803,12 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
   }
   if (sqFt > 10000) {
     return {
+      ...commercialBase,
       service: 'german_roach',
       label: 'Commercial German Roach Cleanout — Custom Quote',
       price: null,
       total: null,
       visits: 4,
-      isCommercial: true,
       commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       quoteRequired: true,
@@ -8492,6 +8821,7 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
   const price = 650 + extraSteps * 100;
   if (!options.hasActiveCommercialPestPlan) {
     return {
+      ...commercialBase,
       service: 'german_roach',
       label: 'Commercial German Roach Cleanout — Staff Review Required',
       price: null,
@@ -8499,7 +8829,6 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
       estimatedPrice: price,
       visits: 4,
       sqFt,
-      isCommercial: true,
       commercialPricingMode: 'manual_quote',
       requiresMonthlyPestPlan: true,
       requiresManualReview: true,
@@ -8511,13 +8840,13 @@ function priceCommercialGermanRoach(property = {}, options = {}) {
     };
   }
   return {
+    ...commercialBase,
     service: 'german_roach',
     label: 'Commercial German Roach Cleanout — 4 Visit Kitchen Program',
     price,
     total: price,
     visits: 4,
     sqFt,
-    isCommercial: true,
     commercialPricingMode: 'auto_estimate',
     requiresMonthlyPestPlan: true,
     noRecurringDiscount: true,
@@ -8585,9 +8914,10 @@ function buildStandaloneFireAntLine(area, options, catalogServiceKey, addonCfg) 
   if (Number.isFinite(legacyPriceReplay) && legacyPriceReplay > 0 && area <= 20000) {
     return replayLegacyStandaloneFireAntRow(area, legacyPriceReplay, addonCfg, catalogServiceKey, options.history);
   }
+  const visitContext = options.visitContext === 'sameTripAddOn' ? 'sameTripAddOn' : 'standalone';
   const line = priceAreaAddOn('fire_ant_yard', {
     areaSqFt: area,
-    visitContext: 'standalone',
+    visitContext,
     history: options.history,
     pricingKnobs: options.pricingKnobs,
     [BYPASS_AREA_ADDON_GATE]: true,
@@ -8724,6 +9054,7 @@ function priceGermanRoach(property, options = {}) {
   const tier = cfg.tiers[tierKey];
   const price = tier.price;
   const visits = tier.visits;
+  const { costs, margin } = germanRoachCleanoutCostModel(visits, price);
 
   return {
     service: 'german_roach',
@@ -8739,6 +9070,9 @@ function priceGermanRoach(property, options = {}) {
     setupCharge: 0,
     total: price,
     visits,
+    costs,
+    margin,
+    marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
     warnings: uniqueList([...severityMeta.warnings]),
   };
 }
@@ -9028,6 +9362,32 @@ function getBedBugMultipliers(normalized, footprintRules) {
   };
 }
 
+// Keep subcontract heat above the rounded-up 1.25x vendor markup even on <1,200 sf (0.95x) homes.
+function applySubcontractHeatFloor(price, normalized, vendorBasedPrice, legacySubcontractFloor, residualAddonPrice = 0) {
+  if (legacySubcontractFloor || normalized.equipment !== 'SUBCONTRACT' || vendorBasedPrice === undefined) {
+    return price;
+  }
+  const vendorFloor = Math.ceil(roundCurrency(vendorBasedPrice)) + residualAddonPrice;
+  return Math.max(price, vendorFloor);
+}
+
+const EPRO_600_CAPACITY_REASON = 'bed_bug_heat_exceeds_single_unit_600sqft';
+const EPRO_600_CAPACITY_WARNING =
+  'In-house GreenTech ePro 600 heater covers up to 600 sq ft (66A across circuits); confirm multi-stage heat plan or subcontract before sending.';
+
+// GreenTech ePro 600 covers up to 600 sq ft per event; multi-stage whole-home >600 sf or 3+ rooms need review.
+function applyBedBugHeatUnitCapacityReview(normalized, result, defaultFootprint) {
+  if ((normalized.method !== 'HEAT' && normalized.method !== 'HYBRID') || normalized.equipment !== 'INHOUSE') {
+    return;
+  }
+  const effectiveHeatArea = Number(result.heatAreaSqFt ?? defaultFootprint);
+  const exceedsWholeHome = normalized.heatScope === 'WHOLE_HOME' && Number.isFinite(effectiveHeatArea) && effectiveHeatArea > 600;
+  if (!exceedsWholeHome && normalized.rooms < 3) return;
+  result.requiresManualReview = true;
+  result.manualReviewReasons = combineManualReviewMetadata(result.manualReviewReasons, [EPRO_600_CAPACITY_REASON]);
+  result.warnings = uniqueWarnings(result.warnings, [EPRO_600_CAPACITY_WARNING]);
+}
+
 function applyBedBugMultipliers(basePrice, multipliers) {
   return basePrice
     * multipliers.footprint
@@ -9270,7 +9630,7 @@ function getHeatRoomRate(rooms) {
 }
 
 function resolveHeatPrice(property, normalized, options = {}) {
-  const { applyCommonModifiers = true } = options;
+  const { applyCommonModifiers = true, legacySubcontractFloor = false } = options;
   const heat = BED_BUG.heat;
   const rooms = normalized.rooms;
   const extraRooms = rooms - 1;
@@ -9301,7 +9661,12 @@ function resolveHeatPrice(property, normalized, options = {}) {
 
   const multipliers = getBedBugMultipliers(normalized, heat.sizeModifiers);
   const price = applyCommonModifiers
-    ? roundPrice(applyBedBugMultipliers(baseHeatPrice, multipliers))
+    ? applySubcontractHeatFloor(
+      roundPrice(applyBedBugMultipliers(baseHeatPrice, multipliers)),
+      normalized,
+      vendorBasedPrice,
+      legacySubcontractFloor,
+    )
     : roundCurrency(baseHeatPrice);
   const warnings = uniqueWarnings(heat.warnings);
   const protocol = buildBedBugHeatProtocol();
@@ -9344,14 +9709,22 @@ function resolveHeatPrice(property, normalized, options = {}) {
   return bedBugCommonResult(normalized, result);
 }
 
-function resolveHybridPrice(property, normalized) {
+function resolveHybridPrice(property, normalized, options = {}) {
+  const { legacySubcontractFloor = false } = options;
   const heatBase = resolveHeatPrice(property, normalized, { applyCommonModifiers: false });
   const residualAddOnBase =
     BED_BUG.hybrid.residualAddOn.base
     + BED_BUG.hybrid.residualAddOn.perRoom * normalized.rooms;
   const combinedBase = heatBase.basePrice + residualAddOnBase;
   const multipliers = getBedBugMultipliers(normalized, BED_BUG.heat.sizeModifiers);
-  const price = roundPrice(applyBedBugMultipliers(combinedBase, multipliers));
+  const residualAddonScaled = roundPrice(applyBedBugMultipliers(residualAddOnBase, multipliers));
+  const price = applySubcontractHeatFloor(
+    roundPrice(applyBedBugMultipliers(combinedBase, multipliers)),
+    normalized,
+    heatBase.extra.vendorBasedPrice,
+    legacySubcontractFloor,
+    residualAddonScaled,
+  );
   const warnings = uniqueWarnings(BED_BUG.heat.warnings, BED_BUG.hybrid.warnings);
   const note = 'Hybrid is heat plus targeted residual protection, not a duplicate full chemical program.';
   const protocol = buildBedBugHybridProtocol(heatBase.treatmentLines[0].protocol);
@@ -9448,9 +9821,10 @@ function priceBedBugTreatment(property, options) {
   }
 
   let result;
+  const legacySubcontractFloor = options.legacyBedBugSubcontractFloor === true;
   if (normalized.method === 'CHEMICAL') result = resolveChemicalPrice(normalized, { legacyRoomRate: options.legacySpecialty1126 === true });
-  else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized);
-  else result = resolveHybridPrice(property, normalized);
+  else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized, { legacySubcontractFloor });
+  else result = resolveHybridPrice(property, normalized, { legacySubcontractFloor });
 
   if (normalized.includeInternalCostBasis && normalized.isInternal) {
     result.internalCostBasis = BED_BUG.internalCostBasis;
@@ -9463,6 +9837,7 @@ function priceBedBugTreatment(property, options) {
   result.requiresManualReview = footprintResolution.requiresManualReview;
   result.manualReviewReasons = footprintResolution.manualReviewReasons;
   result.warnings = uniqueWarnings(result.warnings, footprintResolution.warnings);
+  applyBedBugHeatUnitCapacityReview(normalized, result, footprintResolution.footprint);
   return result;
 }
 
@@ -9847,6 +10222,21 @@ function wholeHomeSizeSourceUnclear(property, resolution) {
       || (resolution.source === 'homeSqFt' && Number(property.buildingSqFt) > 0 && Number(property.homeSqFt) === Number(property.buildingSqFt)));
 }
 
+const FLEA_LARGE_HOME_CAP_SQFT = 4000;
+const FLEA_LARGE_HOME_REVIEW_REASON = 'flea_home_over_4000_sqft_review';
+const FLEA_LARGE_HOME_WARNING =
+  'Home size exceeds the 4,000 sq ft flea pricing table cap; confirm labor and product volume before sending.';
+
+// Flea footprint adjustments plateau flat at $525 above 4,000 sq ft; flag oversized homes for office check.
+function applyFleaLargeHomeReview(result) {
+  if (!(result.footprintUsed > FLEA_LARGE_HOME_CAP_SQFT)) return result;
+  result.requiresManualReview = true;
+  result.manualReviewReasons = uniqueList([...result.manualReviewReasons, FLEA_LARGE_HOME_REVIEW_REASON]);
+  result.warnings = uniqueList([...result.warnings, FLEA_LARGE_HOME_WARNING]);
+  result.warning = result.warnings[0] || null;
+  return result;
+}
+
 function priceFlea(property = {}) {
   const cfg = SPECIALTY.flea;
   const services = property.services || {};
@@ -9991,7 +10381,7 @@ function priceFlea(property = {}) {
   // so a display-only name rendered the row as "One-Time Pest Control".
   const packageName = 'Flea Elimination Package — 2 visits';
 
-  return {
+  return applyFleaLargeHomeReview({
     service: offer.service,
     name: packageName,
     serviceKey: 'flea',
@@ -10057,7 +10447,7 @@ function priceFlea(property = {}) {
     recurringCustomerDiscountRate: discounted.rate,
     subtotalBeforeRecurringCustomerDiscount: rawTotal,
     discountedStandard,
-  };
+  });
 }
 
 function priceTopDressing(lawnSqFt, depth = 'eighth', _hasRecurringLawn = false) {
@@ -10193,7 +10583,46 @@ function priceDethatching(lawnSqFt, options = {}) {
   const debrisRemovalRequested = optionBooleanTrue(options.debrisRemovalIncluded);
   const cleanupLevel = cleanupChoice.key === 'none' && debrisRemovalRequested ? 'light' : cleanupChoice.key;
   const cleanup = cfg.cleanup[cleanupLevel] || cfg.cleanup.none;
+  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
+  const manuallyEnteredLawnSqFt = options.manuallyEnteredLawnSqFt ?? null;
+  const equipmentMetadata = {
+    ...(cfg.equipment || {}),
+    internalOnly: true,
+  };
   const grass = normalizeDethatchingGrassType(options);
+  if (lawnEst <= 0) {
+    return {
+      service: 'dethatching',
+      lawnSqFt: 0,
+      manuallyEnteredLawnSqFt,
+      price: null,
+      estimatedPrice: null,
+      basePrice: null,
+      cleanupLevel,
+      requestedCleanupLevel: cleanupChoice.key,
+      cleanupLabel: cleanup.label,
+      debrisRemovalIncluded,
+      access: accessChoice.key,
+      grassType: grass.grassType,
+      requestedGrassType: grass.requestedGrassType,
+      requiresManualReview: true,
+      manualReviewReasons: ['missing_dethatching_area_sqft'],
+      quoteRequired: true,
+      requiresMeasurement: true,
+      requiresCustomQuote: true,
+      autoQuoteRequiresAdminApproval: true,
+      customQuoteReason: 'missing_dethatching_area_sqft',
+      reason: 'Lawn sq ft is required to price dethatching.',
+      warnings: uniqueList([
+        cleanupChoice.warning,
+        accessChoice.warning,
+        'missing_dethatching_area_sqft',
+        ...grass.warnings,
+      ]),
+      equipmentMetadata,
+      detail: 'Lawn sq ft required',
+    };
+  }
   const probe = resolveDethatchingProbe(options);
   const timeModel = cfg.timeModel || {};
   const basePrimaryMin = lawnEst / (timeModel.primaryPassSqFtPerMin || 100);
@@ -10209,7 +10638,6 @@ function priceDethatching(lawnSqFt, options = {}) {
   const rawCost = laborCostVal + materialCost + equipmentCost;
   const basePrice = Math.max(cfg.floor, Math.round(rawCost / cfg.marginDivisor));
   const calculatedPrice = Math.round(basePrice + cleanupPriceAdder);
-  const debrisRemovalIncluded = debrisRemovalRequested || cleanupLevel !== 'none';
   const managerApproved = optionBooleanTrue(options.managerApproved);
   const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(options.managerApprovalReason);
   const requiresManagerApproval = !!(cfg.manualReview?.stAugustineRequiresApproval && grass.isStAugustine);
@@ -10280,10 +10708,11 @@ function priceDethatching(lawnSqFt, options = {}) {
     approvalBlocked ? 'manager approval required' : null,
   ].filter(Boolean);
 
+  const blockReason = approvalBlockReason || manualReviewBlockReason;
   return {
     service: 'dethatching',
     lawnSqFt: lawnEst,
-    manuallyEnteredLawnSqFt: options.manuallyEnteredLawnSqFt ?? null,
+    manuallyEnteredLawnSqFt,
     price: quoteRequired ? null : calculatedPrice,
     estimatedPrice: calculatedPrice,
     basePrice,
@@ -10313,8 +10742,8 @@ function priceDethatching(lawnSqFt, options = {}) {
     quoteRequired,
     requiresCustomQuote: quoteRequired,
     autoQuoteRequiresAdminApproval: quoteRequired,
-    customQuoteReason: approvalBlockReason || manualReviewBlockReason,
-    reason: approvalBlockReason || manualReviewBlockReason,
+    customQuoteReason: blockReason,
+    reason: blockReason,
     requiresManagerApproval,
     managerApproved,
     managerApprovalSatisfied,
@@ -10324,10 +10753,7 @@ function priceDethatching(lawnSqFt, options = {}) {
     warning: requiresManagerApproval
       ? 'Dethatching St. Augustine / Floratam can damage stolons. Manager approval required.'
       : null,
-    equipmentMetadata: {
-      ...(cfg.equipment || {}),
-      internalOnly: true,
-    },
+    equipmentMetadata,
     detail: detailParts.join(' | '),
   };
 }
@@ -10432,8 +10858,19 @@ function normalizeAreaAddOnInput(addOnKey, options = {}) {
 // `carriesDrive: false` prices an own-visit add-on that rides the drive of
 // another add-on on the same visit (the visit is chosen once for the whole
 // group, see priceAreaAddOnList).
+function isTurfPricingV2UnblockedAddOn(addOnKey, pricingKnobs = null) {
+  if (addOnKey !== 'fire_ant_yard' && addOnKey !== 'web_sweep') return false;
+  if (pricingKnobs && typeof pricingKnobs === 'object' && pricingKnobs.items && pricingKnobs.items[addOnKey]) {
+    return true;
+  }
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  return Boolean(turfPricingV2Live && turfPricingV2Live());
+}
+
 function priceAreaAddOn(addOnKey, options = {}) {
-  if (!options || !options[BYPASS_AREA_ADDON_GATE]) assertAreaAddOnsEnabled();
+  if ((!options || !options[BYPASS_AREA_ADDON_GATE]) && !isTurfPricingV2UnblockedAddOn(addOnKey, options?.pricingKnobs)) {
+    assertAreaAddOnsEnabled();
+  }
   const {
     cfg, visitContext, areaSqFt, tierSqFt, grassTrack,
   } = normalizeAreaAddOnInput(addOnKey, options);
@@ -10575,7 +11012,7 @@ function normalizeAreaAddOnVisit(visit) {
 // the first priced add-on the same way, on either visit: a second add-on does
 // not cost a second booking.
 // Returns the priced lines, the normalized requests and the visit (for the host check).
-function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuote, visit, history, pricingKnobs } = {}) {
+function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuote, visit, history, pricingKnobs, driveAlreadyCarried = false, adminAlreadyCarried = false } = {}) {
   // The estimate's grass: the first source (lawn service, request, property)
   // that names one, by `track` then `grassType`.
   const grassType = grassSources
@@ -10586,7 +11023,9 @@ function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuot
   if (!Array.isArray(entries)) {
     throw buildPricingError('services.areaAddOns must be an array of { key, areaSqFt }', { field: 'areaAddOns' });
   }
-  if (entries.length > 0) assertAreaAddOnsEnabled();
+  if (entries.length > 0 && !entries.every((e) => e && isTurfPricingV2UnblockedAddOn(e.key, pricingKnobs))) {
+    assertAreaAddOnsEnabled();
+  }
   const seenKeys = new Set();
   const requests = entries.map((entry, index) => {
     if (!isPlainAreaAddOnObject(entry)) {
@@ -10602,8 +11041,8 @@ function priceAreaAddOnList(entries, { grassSources = [], isCommercialManualQuot
     seenKeys.add(normalized.addOnKey);
     return { entry, options, normalized };
   });
-  let driveCarried = false;
-  let adminCarried = false;
+  let driveCarried = Boolean(driveAlreadyCarried);
+  let adminCarried = Boolean(adminAlreadyCarried);
   const lines = requests
     .filter(({ entry, normalized }) => !isCommercialManualQuote?.(entry, normalized.addOnKey === 'web_sweep' ? 'pest_control' : 'lawn_care'))
     .map(({ options, normalized }) => {
@@ -10677,12 +11116,80 @@ function assertAreaAddOnHostVisit({ visit, requests }, lineItems) {
 // ============================================================
 // Urgency handling matches v2 applyOT (urgency multiplier only — rc discount
 // is applied downstream by the discount engine for one-time services).
+const PLUGGING_OVER_4_TRAYS_REASON = 'plugging_over_4_trays_suggest_sod';
+
+function isPluggingV2Active(options = {}) {
+  if (typeof options.pluggingV2 === 'boolean') return options.pluggingV2;
+  const { turfPricingV2Live } = require('../../config/feature-gates');
+  return Boolean(turfPricingV2Live && turfPricingV2Live());
+}
+
+function resolvePluggingV2Knobs(cfg, stored) {
+  const v2 = cfg.v2 || {};
+  const k = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  const pos = (val, fallback) => (Number.isFinite(Number(val)) && Number(val) > 0 ? Number(val) : fallback);
+  const nonNeg = (val, fallback) => (Number.isFinite(Number(val)) && Number(val) >= 0 ? Number(val) : fallback);
+  const margin = Number(k.marginDivisor);
+  const plugsPerTray = pos(k.plugsPerTray, v2.plugsPerTray || cfg.plugsPerTray || 64);
+  const liveTrayCost = roundMoney(plugsPerTray * cfg.costPerPlug);
+  return {
+    version: 2,
+    plugsPerTray,
+    trayCost: pos(k.trayCost, liveTrayCost || v2.trayCost),
+    laborPerPlugs: pos(k.laborPerPlugs, cfg.v2LaborPerPlugs || v2.laborPerPlugs || 80),
+    setupMin: nonNeg(k.setupMin, v2.setupMin ?? 15),
+    driveMinutes: nonNeg(k.driveMinutes, GLOBAL.DRIVE_TIME),
+    laborRate: pos(k.laborRate, GLOBAL.LABOR_RATE),
+    marginDivisor: Number.isFinite(margin) && margin > 0 && margin < 1 ? margin : cfg.marginDivisor,
+    floor: nonNeg(k.floor, cfg.floor),
+    maxAutoQuoteTrays: pos(k.maxAutoQuoteTrays, v2.maxAutoQuoteTrays || 4),
+  };
+}
+
+function pricePluggingV2(lawnSqFt, spacing, options, cfg) {
+  assertEnum(spacing, [12], 'pluggingSpacing');
+  const { urgency = 'ROUTINE', afterHours = false } = options;
+  const knobs = resolvePluggingV2Knobs(cfg, options.pluggingPricingKnobs);
+  const totalPlugs = Math.ceil(lawnSqFt * 1.0);
+  const trays = Math.ceil(totalPlugs / knobs.plugsPerTray);
+  const maxSqFt = knobs.maxAutoQuoteTrays * knobs.plugsPerTray;
+  const label = '12" Spacing';
+  if (trays > knobs.maxAutoQuoteTrays) {
+    return {
+      service: 'plugging', name: 'Lawn Plugging Service', price: null,
+      quoteRequired: true, requiresCustomQuote: true, requiresManualReview: true,
+      customQuoteReason: PLUGGING_OVER_4_TRAYS_REASON, manualReviewReasons: [PLUGGING_OVER_4_TRAYS_REASON],
+      warnings: [PLUGGING_OVER_4_TRAYS_REASON],
+      detail: `${label} | ${lawnSqFt.toLocaleString()} sf | ${trays} trays — over ${knobs.maxAutoQuoteTrays} trays (${maxSqFt} sq ft); sod is usually more cost-effective (custom quote required)`,
+      lawnSqFt, spacing: 12, totalPlugs, trays, perSf: null, label,
+      sodWarning: true, pluggingV2: true, pricingKnobs: knobs,
+    };
+  }
+  const materialCost = roundMoney(trays * knobs.trayCost);
+  const installMin = (totalPlugs / knobs.laborPerPlugs) * 60;
+  const laborCost = ((installMin + knobs.setupMin + knobs.driveMinutes) / 60) * knobs.laborRate;
+  let price = Math.max(knobs.floor, Math.round((materialCost + laborCost) / knobs.marginDivisor));
+  price = applyUrgency(price, urgency, afterHours, options.legacyUrgency === true);
+  const perSf = Math.round((price / Math.max(1, lawnSqFt)) * 100) / 100;
+  const estimatedOnSiteMinutes = Math.round(installMin + knobs.setupMin);
+  return {
+    service: 'plugging', name: 'Lawn Plugging Service', price,
+    detail: `${label} | ${lawnSqFt.toLocaleString()} sf | ${trays} tray${trays === 1 ? '' : 's'} (${totalPlugs.toLocaleString()} plugs) | $${perSf}/sf`,
+    lawnSqFt, spacing: 12, totalPlugs, trays, perSf, label, materialCost, estimatedOnSiteMinutes,
+    ...(estimatedOnSiteMinutes > 480 ? { multiDay: true } : {}),
+    sodWarning: false, pluggingV2: true, pricingKnobs: knobs,
+  };
+}
+
 function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
   lawnSqFt = assertNonNegativeQuantity(lawnSqFt, 'pluggingArea');
   spacing = assertNonNegativeQuantity(spacing, 'pluggingSpacing');
+  const cfg = SPECIALTY.plugging;
+  if (isPluggingV2Active(options)) {
+    return pricePluggingV2(lawnSqFt, spacing, options, cfg);
+  }
   assertEnum(spacing, [6, 9, 12], 'pluggingSpacing');
   const { urgency = 'ROUTINE', afterHours = false } = options;
-  const cfg = SPECIALTY.plugging;
   const ppsf = cfg.spacingRates[`${spacing}inch`] || cfg.spacingRates['12inch'];
   const label = spacing === 6 ? '6" Premium' : spacing === 9 ? '9" Standard' : '12" Economy';
   const totalPlugs = Math.ceil(lawnSqFt * ppsf);
@@ -10714,10 +11221,11 @@ function pricePlugging(lawnSqFt, spacing = 12, options = {}) {
 // pre-slab job with no slab sq ft, so every send, accept and public-quote gate
 // holds it until someone enters the area.
 const PLUGGING_AREA_REQUIRED_REASON = 'missing_plugging_area_sqft';
-function pluggingAreaRequiredLine(spacing = 12) {
+function pluggingAreaRequiredLine(spacing = 12, options = {}) {
   spacing = assertNonNegativeQuantity(spacing, 'pluggingSpacing');
-  assertEnum(spacing, [6, 9, 12], 'pluggingSpacing');
-  const label = spacing === 6 ? '6" Premium' : spacing === 9 ? '9" Standard' : '12" Economy';
+  const v2 = isPluggingV2Active(options);
+  assertEnum(spacing, v2 ? [12] : [6, 9, 12], 'pluggingSpacing');
+  const label = v2 ? '12" Spacing' : (spacing === 6 ? '6" Premium' : spacing === 9 ? '9" Standard' : '12" Economy');
   return {
     service: 'plugging',
     name: 'Lawn Plugging Service',
@@ -10729,7 +11237,8 @@ function pluggingAreaRequiredLine(spacing = 12) {
     warnings: [PLUGGING_AREA_REQUIRED_REASON],
     detail: `${label} | area to plug not entered`,
     lawnSqFt: null, spacing, totalPlugs: null, trays: null, perSf: null, label,
-    sodWarning: spacing === 6,
+    sodWarning: !v2 && spacing === 6,
+    ...(v2 ? { pluggingV2: true } : {}),
   };
 }
 
@@ -10774,6 +11283,15 @@ function resolveFoamCadenceFields(k, cadence, rec) {
   };
 }
 
+function resolveOneTimeFoamFloor(k, cfg, cadence) {
+  if (cadence !== null) return 0;
+  if (k && Object.prototype.hasOwnProperty.call(k, 'floor')) {
+    return foamKnobNum(k, 'floor', 0, true);
+  }
+  const gated = require('../../config/feature-gates').foamSpotFloor225Live?.() === true;
+  return gated ? Math.max(cfg.floor || 0, cfg.spotFloorGated || 225) : foamKnobNum(k, 'floor', cfg.floor, true);
+}
+
 function resolveFoamBasis(options = {}, cadence = null) {
   const cfg = SPECIALTY.foamDrill;
   const rec = SPECIALTY.foamDrillRecurring;
@@ -10782,7 +11300,7 @@ function resolveFoamBasis(options = {}, cadence = null) {
   const basis = {
     canCost: foamKnobNum(k, 'canCost', cfg.canCost),
     bitsCost: foamKnobNum(k, 'bitsCost', cfg.bitsCost, true),
-    floor: foamKnobNum(k, 'floor', cfg.floor, true),
+    floor: resolveOneTimeFoamFloor(k, cfg, cadence),
     marginDivisor: Number.isFinite(marginRaw) && marginRaw > 0 && marginRaw < 1 ? marginRaw : cfg.marginDivisor,
     laborRate: foamKnobNum(k, 'laborRate', GLOBAL.LABOR_RATE),
   };
@@ -10875,6 +11393,21 @@ function priceRecurringFoam(points = 5, options = {}) {
 // ============================================================
 // STINGING INSECT (wasps, hornets, bees)
 // ============================================================
+const FREE_TIER1_WASP_SPECIES = new Set(['', 'PAPER_WASP', 'PAPER_WASPS', 'MUD_DAUBER', 'MUD_DAUBERS']);
+
+function resolveFreeWaspBundleApplied({
+  freeWithRecurringPest,
+  hasRecurringPest,
+  safeTierIndex,
+  highRiskRemovalSelected,
+  species,
+}) {
+  if (!freeWithRecurringPest || !hasRecurringPest || safeTierIndex !== 0 || highRiskRemovalSelected) {
+    return false;
+  }
+  return FREE_TIER1_WASP_SPECIES.has(normalizeToken(species).toUpperCase());
+}
+
 function priceWasp(property = {}, options = {}) {
   const cfg = SPECIALTY.wasp;
   const rawTier = options.baseTier ?? options.tier ?? 2;
@@ -10933,12 +11466,13 @@ function priceWasp(property = {}, options = {}) {
   const hasRecurringPest = !!(options.hasRecurringPest ?? property.hasRecurringPest);
   const freeWithRecurringPest = options.freeWithRecurringPest ?? cfg.freeWithRecurringPest;
   const highRiskRemovalSelected = removalPrice > 0 || addOns.length > 0;
-  const freeWithRecurringPestApplied = !!(
-    freeWithRecurringPest &&
-    hasRecurringPest &&
-    safeTierIndex === 0 &&
-    !highRiskRemovalSelected
-  );
+  const freeWithRecurringPestApplied = resolveFreeWaspBundleApplied({
+    freeWithRecurringPest,
+    hasRecurringPest,
+    safeTierIndex,
+    highRiskRemovalSelected,
+    species: options.species,
+  });
   if (freeWithRecurringPest && hasRecurringPest && highRiskRemovalSelected) {
     warnings.push('wasp_bundle_not_applied_to_high_risk_removal');
   }
@@ -10963,6 +11497,34 @@ function priceWasp(property = {}, options = {}) {
   };
 }
 
+function resolveMemberWaspWarnings(perkEnabled, highRisk, hasPestOrEligible, eligibleStandalone, capReached, unavailable) {
+  const warnings = [];
+  if (perkEnabled && hasPestOrEligible && highRisk) warnings.push('wasp_bundle_not_applied_to_high_risk_removal');
+  if (eligibleStandalone && capReached) warnings.push('member_free_wasp_yearly_cap_reached');
+  if (eligibleStandalone && unavailable) warnings.push('member_free_wasp_usage_unavailable');
+  return warnings;
+}
+
+function resolveMemberWaspPricing(params) {
+  const { cfg, species, tierNumber, highRiskRemovalSelected, hasRecurringPest, memberFreeTier1WaspEligible, memberFreeTier1WaspUsage, total } = params;
+  const perkEnabled = Boolean(cfg.freeWithRecurringPest);
+  const qualifiesTier1 = perkEnabled && ['PAPER_WASP', 'MUD_DAUBER'].includes(species) && tierNumber <= 1 && !highRiskRemovalSelected;
+  const includedOnProgram = qualifiesTier1 && Boolean(hasRecurringPest);
+  const memberFreeTier1WaspApplied = !includedOnProgram && qualifiesTier1 && Boolean(memberFreeTier1WaspEligible);
+  const warnings = resolveMemberWaspWarnings(
+    perkEnabled, highRiskRemovalSelected, Boolean(hasRecurringPest || memberFreeTier1WaspEligible),
+    !includedOnProgram && qualifiesTier1, params.memberFreeTier1WaspCapReached, params.memberFreeTier1WaspUsageUnavailable,
+  );
+  return {
+    includedOnProgram,
+    memberFreeTier1WaspApplied,
+    warnings,
+    price: (includedOnProgram || memberFreeTier1WaspApplied) ? 0 : total,
+    usedCount: Number.isInteger(memberFreeTier1WaspUsage?.usedCount) ? memberFreeTier1WaspUsage.usedCount : undefined,
+    cap: Number.isInteger(memberFreeTier1WaspUsage?.cap) ? memberFreeTier1WaspUsage.cap : 2,
+  };
+}
+
 function priceStingingInsect(options = {}) {
   const {
     species = 'PAPER_WASP', tier = 2, removal = 'NONE',
@@ -10980,9 +11542,8 @@ function priceStingingInsect(options = {}) {
     HONEYBEE_NEW: 'Honeybees (new)', HONEYBEE_EST: 'Honeybees (established)',
     CARPENTER: 'Carpenter Bees', BALDFACED: 'Baldfaced Hornets',
     AFRICANIZED: 'Africanized Bees',
-    // The estimator's call/Intelligence Bar intent names the species YELLOW_JACKET; it had no name here, so the line read
-    // "Stinging Insect - YELLOW_JACKET". It prices through the same levels as every species (the species only names the line).
-    ...(legacySpecialty ? {} : { YELLOW_JACKET: 'Yellow Jackets' }),
+    // The estimator's call/Intelligence Bar intent names YELLOW_JACKET, HORNET, and HONEY_BEE; legacy quotes keep raw tokens.
+    ...(legacySpecialty ? {} : { YELLOW_JACKET: 'Yellow Jackets', HORNET: 'Hornets', HONEY_BEE: 'Honeybees' }),
   };
 
   const tierNumber = assertPositiveInteger(assertNonNegativeQuantity(tier, 'stingingTier'), 'stingingTier');
@@ -11025,23 +11586,35 @@ function priceStingingInsect(options = {}) {
 
   const total = price + removalPrice;
   const highRiskRemovalSelected = removalPrice > 0 || mods.length > 0;
-  const includedOnProgram = cfg.freeWithRecurringPest && hasRecurringPest
-    && (species === 'PAPER_WASP' || species === 'MUD_DAUBER') && tier <= 1
-    && !highRiskRemovalSelected;
-  const warnings = cfg.freeWithRecurringPest && hasRecurringPest && highRiskRemovalSelected
-    ? ['wasp_bundle_not_applied_to_high_risk_removal']
-    : [];
+  const waspPerk = resolveMemberWaspPricing({
+    cfg, species, tierNumber, highRiskRemovalSelected, hasRecurringPest, total,
+    memberFreeTier1WaspEligible: options.memberFreeTier1WaspEligible === true,
+    memberFreeTier1WaspCapReached: options.memberFreeTier1WaspCapReached === true,
+    memberFreeTier1WaspUsageUnavailable: options.memberFreeTier1WaspUsageUnavailable === true,
+    memberFreeTier1WaspUsage: options.memberFreeTier1WaspUsage || null,
+  });
+  const detailSuffix = waspPerk.memberFreeTier1WaspApplied ? ' | Included (Recurring Pest Member, 2/yr limit)' : '';
 
   return {
     service: 'stinging_insect',
     name: `Stinging Insect — ${speciesNames[species] || species}`,
-    price: includedOnProgram ? 0 : total,
-    detail: `Tier ${tier} — ${speciesNames[species] || species}${mods.length ? ' | ' + mods.join(', ') : ''}`,
+    price: waspPerk.price,
+    ...(waspPerk.memberFreeTier1WaspApplied ? {
+      priceBeforeDiscount: total,
+      priceAfterDiscount: 0,
+      subtotalBeforeRecurringCustomerDiscount: total,
+      recurringCustomerDiscountRate: 0,
+      discountHandledByPricingFunction: true,
+      memberFreeTier1WaspCap: waspPerk.cap,
+      ...(waspPerk.usedCount !== undefined ? { memberFreeTier1WaspUsedThisYear: waspPerk.usedCount } : {}),
+    } : {}),
+    detail: `Tier ${tier} — ${speciesNames[species] || species}${mods.length ? ' | ' + mods.join(', ') : ''}${detailSuffix}`,
     species, tier, mods,
     removal: removalPrice > 0 ? { name: removalLabel, price: removalPrice } : null,
-    includedOnProgram,
-    freeWithRecurringPestApplied: includedOnProgram,
-    warnings,
+    includedOnProgram: waspPerk.includedOnProgram,
+    freeWithRecurringPestApplied: waspPerk.includedOnProgram || waspPerk.memberFreeTier1WaspApplied,
+    memberFreeTier1WaspApplied: waspPerk.memberFreeTier1WaspApplied,
+    warnings: waspPerk.warnings,
   };
 }
 
@@ -11065,6 +11638,13 @@ function priceStingingInsect(options = {}) {
 //   hasServiceOptIn:           legacy auto-waive (any rodent service)
 //   approvedTotalForWaiver:    waive if total approved work exceeds $995
 //   urgency / afterHours:      passed to applyUrgency
+function isExclusionInspectionWaived(options, workSubtotal, ins) {
+  if (options.waiveInspection || options.hasServiceOptIn) return true;
+  if (Number(options.approvedTotalForWaiver || 0) >= ins.waiveIfApprovedTotalOver) return true;
+  if (options.legacyRodentAudit1202 === true) return false;
+  return options.waveGuardMember === true || workSubtotal >= ins.waiveIfApprovedTotalOver;
+}
+
 function priceExclusion(options = {}) {
   const {
     simple = 0,
@@ -11076,9 +11656,6 @@ function priceExclusion(options = {}) {
     stories = 1,
     roofType = 'shingle',
     constructionType = 'block',
-    waiveInspection = false,
-    hasServiceOptIn = false,
-    approvedTotalForWaiver = 0,
     urgency = 'ROUTINE', afterHours = false,
   } = options;
 
@@ -11111,11 +11688,8 @@ function priceExclusion(options = {}) {
   const subtotalWithUrgency = applyUrgency(epSubtotal, urgency, afterHours, options.legacyUrgency === true);
 
   // Inspection waiver: explicit waive, OR any-rodent-service opt-in (legacy),
-  // OR approved-total over the waiver threshold.
-  const inspectionWaived =
-    waiveInspection ||
-    hasServiceOptIn ||
-    (approvedTotalForWaiver >= ins.waiveIfApprovedTotalOver);
+  // OR active WaveGuard member, OR approved total / standalone install >= $995.
+  const inspectionWaived = isExclusionInspectionWaived(options, subtotalWithUrgency, ins);
   const insp = inspectionWaived ? 0 : ins.fee;
 
   const total = subtotalWithUrgency + insp;
@@ -11161,7 +11735,13 @@ function wholeHomeSealTerms(options = {}) {
   const frozen = Number(options.frozenMinimum) > 0 ? Number(options.frozenMinimum) : null;
   const minimum = frozen ?? _bracketLookup(sqFt, SPECIALTY.exclusion.minimumsByHomeSqFt, 'maxSqFt').minimum;
   return {
-    minimum, homeSqFt: sqFt, sized, stories: options.stories, roofType: options.roofType, frozenRenewal: options.frozenRenewal,
+    minimum,
+    homeSqFt: sqFt,
+    guaranteeHomeSqFt: Number(options.guaranteeHomeSqFt) > 0 ? Number(options.guaranteeHomeSqFt) : sqFt,
+    sized,
+    stories: options.stories,
+    roofType: options.roofType,
+    frozenRenewal: options.frozenRenewal,
   };
 }
 
@@ -11184,7 +11764,7 @@ function wholeHomeGuaranteeFields(wholeHome, equivalentExclusionPoints, totalLin
     reentryGuaranteeMonths: RODENT.exclusionV2.wholeHomeReentryGuaranteeMonths,
     // The renewal price the quote carried (frozenRenewal) beats the live tier price.
     guaranteeRenewalPrice: Number(wholeHome.frozenRenewal) > 0 ? Number(wholeHome.frozenRenewal) : priceRodentGuarantee({
-      homeSqFt: wholeHome.homeSqFt,
+      homeSqFt: wholeHome.guaranteeHomeSqFt || wholeHome.homeSqFt,
       stories: wholeHome.stories,
       roofType: wholeHome.roofType,
       equivalentExclusionPoints,
@@ -11272,9 +11852,6 @@ function priceRodentExclusionV2(options = {}) {
     customBirdBoxes = 0,
     meshSoftLF = 0,
     meshConcreteLF = 0,
-    waiveInspection = false,
-    hasServiceOptIn = false,
-    approvedTotalForWaiver = 0,
     urgency = 'ROUTINE',
     afterHours = false,
   } = options;
@@ -11332,10 +11909,7 @@ function priceRodentExclusionV2(options = {}) {
   const installPrice = Math.max(floor, Math.round(rawInstall));
   const installWithUrgency = applyUrgency(installPrice, urgency, afterHours, options.legacyUrgency === true);
 
-  const inspectionWaived =
-    waiveInspection ||
-    hasServiceOptIn ||
-    (approvedTotalForWaiver >= ins.waiveIfApprovedTotalOver);
+  const inspectionWaived = isExclusionInspectionWaived(options, installWithUrgency, ins);
   const inspectionFee = inspectionWaived ? 0 : ins.fee;
 
   const total = installWithUrgency + inspectionFee;
@@ -11564,8 +12138,22 @@ function priceRodentExclusionV2(options = {}) {
 // Creditable toward exclusion or full remediation when approved within 14
 // days. Used when a customer wants a paid inspection without committing to
 // remediation work upfront.
-function priceRodentInspection() {
+function priceRodentInspection(options = {}) {
   const ins = RODENT.inspection;
+  const legacy = options && options.legacyRodentAudit1202 === true;
+  if (!legacy && options && options.waveGuardMember === true) {
+    return {
+      service: 'rodent_inspection',
+      name: 'Rodent Inspection',
+      price: 0,
+      waived: true,
+      waiveReason: 'waveguard_member_free_assessment',
+      discountable: false,
+      excludeFromPctDiscount: true,
+      creditableWithinDays: ins.creditableWithinDays,
+      detail: 'FREE Rodent Assessment — included for active WaveGuard members',
+    };
+  }
   return {
     service: 'rodent_inspection',
     name: 'Rodent Inspection',

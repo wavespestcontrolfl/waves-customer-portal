@@ -135,27 +135,114 @@ function TopOffTab() {
   );
 }
 
-function SpreaderAndTsTab() {
+const FALLBACK_SPREADER_CATALOG = {
+  spreader: 'LESCO rotary',
+  firstUseRule: 'First-use weigh test: weigh product in and out over a known area (4,000+ sq ft) at normal pace; adjust by (target - measured) / 0.6 notches, rounded down. Never re-treat a lean Atrazine lawn.',
+  handheldRule: 'LESCO 5 lb handheld (model 1235445) uses a 1-5 dial that never maps to the 0-24 push-spreader scale. Weigh the exact dose and spread in two crossing passes.',
+  rows: [{ productMatch: 'LESCO 10-0-22', lbPer1000: 4.5, setting: 12, settingLabel: '#12', basis: 'tested', basisLabel: 'Field tested' }],
+  weighTestOnly: [],
+  noNumber: [],
+};
+
+function buildSpreaderOptions(catalog) {
+  const map = new Map();
+  for (const row of catalog.rows || []) {
+    const entry = map.get(row.productMatch) || { key: row.productMatch, rows: [], weighTestOnly: null, noNumber: null };
+    entry.rows.push(row);
+    map.set(row.productMatch, entry);
+  }
+  for (const item of catalog.weighTestOnly || []) {
+    const entry = map.get(item.productMatch) || { key: item.productMatch, rows: [], weighTestOnly: null, noNumber: null };
+    entry.weighTestOnly = item;
+    map.set(item.productMatch, entry);
+  }
+  for (const item of catalog.noNumber || []) {
+    const entry = map.get(item.productMatch) || { key: item.productMatch, rows: [], weighTestOnly: null, noNumber: null };
+    entry.noNumber = item;
+    map.set(item.productMatch, entry);
+  }
+  return [...map.values()];
+}
+
+function matchSpreaderRowForRate(rows, rate) {
+  const num = Number(rate);
+  if (!(num > 0) || !rows.length) return null;
+  return rows
+    .map((row) => ({ row, off: Math.abs(row.lbPer1000 - num) / row.lbPer1000 }))
+    .filter(({ off }) => off <= 0.03 + 1e-9)
+    .sort((a, b) => a.off - b.off)[0]?.row || null;
+}
+
+function formatSpreaderSummary({ matchedRow, picked, rateLb }) {
+  if (matchedRow) {
+    const weighSuffix = matchedRow.basis !== 'tested' && matchedRow.basis !== 'field_tested'
+      ? ' — weigh test at first use.'
+      : '.';
+    const noteSuffix = matchedRow.note ? ` ${matchedRow.note}` : '';
+    return `LESCO ${matchedRow.settingLabel} (${matchedRow.basisLabel.toLowerCase()}) for ${matchedRow.productMatch} at ${matchedRow.lbPer1000} lb/1,000${weighSuffix}${noteSuffix}`;
+  }
+  if (picked?.noNumber) return picked.noNumber.reason;
+  if (picked?.weighTestOnly && !picked.rows.length) return picked.weighTestOnly.reason;
+  if (picked?.rows?.length) {
+    const listed = picked.rows.map((r) => `${r.settingLabel} at ${r.lbPer1000} lb (${r.basisLabel})`).join(', ');
+    return `No dial number at ${rateLb || 'this'} lb/1,000 — weigh test. Listed rates for ${picked.key}: ${listed}.`;
+  }
+  return 'LESCO #12 is field-tested for 10-0-22 at 4.5 lb/1,000; weigh-test other settings.';
+}
+
+function SpreaderAndTsTab({ plan }) {
+  const catalog = plan?.calculators?.spreaderCatalog || FALLBACK_SPREADER_CATALOG;
+  const options = buildSpreaderOptions(catalog);
+  const [selectedProduct, setSelectedProduct] = useState('LESCO 10-0-22');
   const [lawnSqft, setLawnSqft] = useState('30000');
   const [rateLb, setRateLb] = useState('4.5');
   const [canopyFt, setCanopyFt] = useState('12');
   const [bedSqft, setBedSqft] = useState('400');
 
+  const picked = options.find((o) => o.key === selectedProduct) || null;
+  const matchedRow = picked ? matchSpreaderRowForRate(picked.rows, rateLb) : null;
   const totalLb = Math.round(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0) * 100) / 100;
   const bags = Math.ceil(totalLb / 50) || 0;
   const palmLb = Number(canopyFt) > 0 ? floorTenth((Number(canopyFt) * Number(canopyFt)) / 105) : 0;
   const bed13013 = Math.round(((Number(bedSqft) || 0) / 100) * 0.75 * 100) / 100;
   const bed8012 = Math.round(((Number(bedSqft) || 0) / 100) * 1.25 * 100) / 100;
+  const dialSummary = formatSpreaderSummary({ matchedRow, picked, rateLb });
+
+  function handleProductChange(nextKey) {
+    setSelectedProduct(nextKey);
+    const entry = options.find((o) => o.key === nextKey);
+    if (entry?.rows?.length === 1) {
+      setRateLb(String(entry.rows[0].lbPer1000));
+    }
+  }
 
   return (
     <div className="tf-stack">
       <div className="tf-card tf-card-main">
         <h3>Lawn Spreader (50-lb Bags)</h3>
         <div className="tf-calc-grid">
+          <label>
+            Granular product
+            <select
+              aria-label="Granular product"
+              className="tf-input"
+              value={selectedProduct}
+              onChange={(e) => handleProductChange(e.target.value)}
+            >
+              <option value="">Custom rate only</option>
+              {options.map((opt) => (
+                <option key={opt.key} value={opt.key}>{opt.key}</option>
+              ))}
+            </select>
+          </label>
           <label>Total sq ft<input type="number" className="tf-input" value={lawnSqft} onChange={(e) => setLawnSqft(e.target.value)} /></label>
           <label>Rate (lb / 1,000)<input type="number" step="0.1" className="tf-input" value={rateLb} onChange={(e) => setRateLb(e.target.value)} /></label>
         </div>
-        <p className="tf-alert"><strong>{totalLb} lb total → {bags} whole 50-lb bag(s).</strong> LESCO #12 is field-tested for 10-0-22 at 4.5 lb/1,000; weigh-test other settings.</p>
+        <p className="tf-alert">
+          <strong>{totalLb} lb total → {bags} whole 50-lb bag(s).</strong> {dialSummary}
+        </p>
+        {catalog.firstUseRule && <p className="tf-muted">{catalog.firstUseRule}</p>}
+        {catalog.handheldRule && <p className="tf-muted">{catalog.handheldRule}</p>}
       </div>
 
       <div className="tf-card tf-card-main">
@@ -293,7 +380,7 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
           </div>
           {tab === 'route' && <RouteTab plan={plan} loading={loading} />}
           {tab === 'topoff' && <TopOffTab />}
-          {tab === 'spreader' && <SpreaderAndTsTab />}
+          {tab === 'spreader' && <SpreaderAndTsTab plan={plan} />}
           {tab === 'flag' && <FlagTipTab serviceId={serviceId} />}
         </div>
       </div>

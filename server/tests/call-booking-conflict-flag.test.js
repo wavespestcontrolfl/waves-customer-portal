@@ -664,4 +664,14 @@ describe('booking conflict wiring (source-level — behavior needs a live DB)', 
     expect(buildTriageItem({ callLogId: 'c1', flag: 'booking_time_conflict' }).category).toBe('time_ambiguous');
     expect(buildTriageItem({ callLogId: 'c1', flag: 'booking_out_of_hours' }).category).toBe('time_ambiguous');
   });
+
+  test('owner ruling 2026-12-03: outside-normal-hours-only notes stay in Activity while schedule overlaps still ring the bell', () => {
+    const notifyIdx = src.indexOf('const bookingAlertVariant = [');
+    expect(notifyIdx).toBeGreaterThan(-1);
+    const block = src.slice(notifyIdx, notifyIdx + 1800);
+    expect(block).toContain("{ title: 'Call booking outside normal hours', extraMeta: { feed: 'activity', quiet: true } }");
+    expect(block).toContain("{ title: 'Call booking overlaps the schedule', extraMeta: {} }");
+    expect(block).toContain('[Number(bookingTimeConflicts.length > 0)]');
+    expect(block).toContain('...bookingAlertVariant.extraMeta');
+  });
 });

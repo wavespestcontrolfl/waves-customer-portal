@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { isDeepStrictEqual } = require("node:util");
 const db = require("../models/db");
+const { applyListSearch } = require("./list-search-sql");
 const logger = require("./logger");
 const TaxCalculator = require("./tax-calculator");
 const { REPLAY_HOLD_CODES, isReplayHold, billingLegDeliveryState, billingLegContactTime, previouslySettledBillingLegs } = require("./messaging/billing-channel-routing");
@@ -11313,18 +11314,23 @@ const InvoiceService = {
 
       const term = String(search || "").trim();
       if (term) {
-        const like = `%${term}%`;
-        q.andWhere(function () {
-          this.whereRaw("invoices.invoice_number ILIKE ?", [like])
-            .orWhereRaw("COALESCE(invoices.title, '') ILIKE ?", [like])
-            .orWhereRaw("COALESCE(customers.first_name, '') ILIKE ?", [like])
-            .orWhereRaw("COALESCE(customers.last_name, '') ILIKE ?", [like])
-            .orWhereRaw("COALESCE(customers.phone, '') ILIKE ?", [like])
-            .orWhereRaw("COALESCE(customers.email, '') ILIKE ?", [like])
-            .orWhereRaw(
-              "CONCAT_WS(' ', customers.first_name, customers.last_name) ILIKE ?",
-              [like],
-            );
+        applyListSearch(q, term, {
+          nameExprs: [
+            "customers.first_name",
+            "customers.last_name",
+            "customers.company_name",
+          ],
+          textExprs: [
+            "invoices.invoice_number",
+            "invoices.title",
+            "customers.first_name",
+            "customers.last_name",
+            "customers.company_name",
+            "CONCAT_WS(' ', customers.first_name, customers.last_name)",
+            "customers.phone",
+            "customers.email",
+          ],
+          phoneExprs: ["customers.phone"],
         });
       }
 

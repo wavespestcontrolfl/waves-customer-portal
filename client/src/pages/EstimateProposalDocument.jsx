@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { WAVES_FL_LICENSE_LINE, WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } from '../constants/business';
 import { fmtMoney, fmtMoneySigned } from '../lib/money';
 import { RATE_REVIEW_TERMS_LINE, copyAllowedInScope, guaranteeScope, serviceGuaranteeScope, withoutClaimsOutsideScope } from '@estimate-copy-claims';
-import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
+import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, retainOptInRenewalInTerms, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
 import { CONTEXT_LINE as MONTHLY_AVERAGE_CONTEXT, monthlyText, buildMonthlyAverage, applicationMonthsBreakdown, planLabel as monthlyAveragePlanLabel } from '@estimate-monthly-average';
 import {
   glassCtaMicroForKeys,
@@ -212,7 +212,7 @@ function filterOneTimeDocCopy(copy, item, rowScope) {
   const outcome = copy.outcome && copyAllowedInScope(copy.outcome, rowScope) ? copy.outcome : null;
   const terms = copy.terms && (copyAllowedInScope(copy.terms, rowScope) || (reentryTerms && copy.terms === reentryTerms))
     ? copy.terms
-    : (copy.terms ? withoutClaimsOutsideScope(copy.terms, rowScope) : null);
+    : retainOptInRenewalInTerms(copy.terms, item, (t) => withoutClaimsOutsideScope(t, rowScope));
   return { outcome, items, terms };
 }
 

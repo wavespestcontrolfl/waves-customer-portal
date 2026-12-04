@@ -99,15 +99,15 @@ describe('measured products: delivered price per ounce', () => {
   // The allow-list: each of these rows states something about its delivered price, so it gets NO vendor rule and
   // ranks exactly as it did before the rule existed (stored landed per ounce, else sticker per ounce).
   test.each([
-    ['an entered shipping cost, with the landed figure the manual route stores for it', { price: 80, shipping_cost: 20, normalized_unit_price: 0.625, landed_unit_price: 0.7813, unit_normalized: 'oz' }, 0.7813],
-    ['an entered shipping of 0 (free shipping)', { price: 91.98, shipping_cost: 0, ...manualPair(0.7186) }, 0.7186],
+    ['an entered shipping cost, rebuilt from current price + shipping', { price: 80, shipping_cost: 20, normalized_unit_price: 0.625, landed_unit_price: 0.7813, unit_normalized: 'oz' }, 100 / 128],
+    ['an entered shipping of 0 (free shipping)', { price: 91.98, shipping_cost: 0, ...manualPair(0.7186) }, 91.98 / 128],
     ['a negative entered shipping', { price: 91.98, shipping_cost: -1 }, 91.98 / 128],
     ['a negative shipping estimate', { price: 91.98, shipping_estimate: '-1.00' }, 91.98 / 128],
     ['a shipping estimate beside a landed figure that already holds it', { price: 80, shipping_estimate: '20.00', normalized_unit_price: 0.625, landed_unit_price: 0.7813, unit_normalized: 'oz' }, 0.7813],
-    ['a shipping estimate beside a tax rate', { price: 91.98, shipping_estimate: '5.00', tax_rate: '0.0700' }, 91.98 / 128],
+    ['a shipping estimate beside a tax rate (rebuilt from tax rate)', { price: 91.98, shipping_estimate: '5.00', tax_rate: '0.0700' }, 98.42 / 128],
     ['a recorded hazmat fee', { price: 91.98, hazmat_fee_estimate: '12.00' }, 91.98 / 128],
     ['a recorded rebate', { price: 91.98, rebate_estimate: '3.00' }, 91.98 / 128],
-    ['a tax rate, with the landed figure the manual route stores for it', { price: 100, tax_rate: '0.0700', normalized_unit_price: 0.7813, landed_unit_price: 0.8359, unit_normalized: 'oz' }, 0.8359],
+    ['a tax rate, rebuilt from current price + tax rate', { price: 100, tax_rate: '0.0700', normalized_unit_price: 0.7813, landed_unit_price: 0.8359, unit_normalized: 'oz' }, 107 / 128],
     ['a landed figure that differs from its sticker', { price: 100, normalized_unit_price: 0.7813, landed_unit_price: 0.9, unit_normalized: 'oz' }, 0.9],
     ['a landed figure with no stored sticker to compare', { price: 100, landed_unit_price: 0.7813, unit_normalized: 'oz' }, 0.7813],
     ['a reported price whose landed quote equals the sticker (ships free)', { price: 91.98, ...manualPair(0.7186), source_type: 'hermes_price_report', price_type: 'account' }, 0.7186],

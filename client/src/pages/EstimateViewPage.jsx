@@ -73,7 +73,7 @@ import useIsMobile from '../hooks/useIsMobile';
 import DocumentActionBar from '../components/DocumentActionBar';
 import EstimateGlassTheme, { fireGlassConfetti } from '../components/estimate/glass/EstimateGlassTheme';
 import { useWavesShell } from '../components/brand/WavesShellContext';
-import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, preSlabSelectedWarrantyPart, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
+import { hasPurchasedTrenchingWarranty, hasIncludedReentryGuarantee, includedReentryTerms, retainOptInRenewalInTerms, preSlabSelectedWarrantyPart, INCLUDED_REENTRY_GUARANTEE_BULLET, PURCHASED_TRENCHING_WARRANTY_BULLET } from '@estimate-purchased-warranty';
 
 // Payment Element renders inside Stripe's iframe, so the glass theme can't
 // restyle it via CSS — when the theme is mounted the modals pass brand-tuned
@@ -133,6 +133,90 @@ const FONT_BODY = DOC_FONT; // the one customer body stack (theme-doc alias)
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const WAVES_PHONE_DISPLAY = '(941) 297-5749';
 const WAVES_PHONE_TEL = '+19412975749';
+
+/**
+ * Build a safe `sms:` link for the EstimateView "Text Us" CTA.
+ * Uses the estimate's own sending Waves line (avoiding split threads) and
+ * includes only a short non-secret reference code — NEVER the bearer token.
+ */
+export function buildEstimateTextUsHref(smsPhone, referenceCode) {
+  const digits = String(smsPhone || '').replace(/\D/g, '');
+  const e164 = digits.length === 11 && digits.startsWith('1')
+    ? `+${digits}`
+    : (digits.length === 10 ? `+1${digits}` : WAVES_PHONE_TEL);
+  const safeRef = typeof referenceCode === 'string' && /^EST-(?:\d{4}-\d{3,6}|[A-Z0-9]{4,12})$/.test(referenceCode.trim())
+    ? referenceCode.trim()
+    : '';
+  const body = safeRef
+    ? `Hi Waves, I have a question about estimate ${safeRef}.`
+    : 'Hi Waves, I have a question about my estimate.';
+  return `sms:${e164}?&body=${encodeURIComponent(body)}`;
+}
+
+export function EstimateTextUsBar(props) {
+  const {
+    smsPhone, smsPhoneDisplay, referenceCode, estimate,
+    pdfDocumentMode, readOnlyPreview, ctaPhase,
+    inlineConfirmBusy, replacingPaymentMethod, staleQuoteNote,
+  } = props;
+  if ([pdfDocumentMode, readOnlyPreview, inlineConfirmBusy, replacingPaymentMethod, staleQuoteNote].some(Boolean) || ctaPhase === 'submitting') {
+    return null;
+  }
+  const est = estimate || {};
+  const resolvedPhone = smsPhone || est.smsPhone || WAVES_PHONE_TEL;
+  const phoneDisplay = smsPhoneDisplay || est.smsPhoneDisplay || WAVES_PHONE_DISPLAY;
+  const resolvedRef = referenceCode || est.referenceCode || est.slug || '';
+  const smsHref = buildEstimateTextUsHref(resolvedPhone, resolvedRef);
+  return (
+    <div
+      data-testid="estimate-text-us-bar"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 8,
+        margin: '12px 0 18px',
+        padding: '14px 16px',
+        borderRadius: 12,
+        background: '#F8FAFC',
+        border: `1px solid ${ESTIMATE_BORDER}`,
+        textAlign: 'center',
+      }}
+    >
+      <div style={{ fontSize: 14, color: ESTIMATE_BODY, fontWeight: 500 }}>
+        Have a quick question before approving?
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+        <a
+          href={smsHref}
+          data-testid="estimate-text-us-link"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxSizing: 'border-box',
+            minHeight: 44,
+            minWidth: 116,
+            padding: '10px 22px',
+            borderRadius: 10,
+            border: `1.5px solid ${ESTIMATE_BUTTON_BG}`,
+            background: COLORS.white,
+            color: ESTIMATE_BUTTON_BG,
+            fontSize: 15,
+            lineHeight: 1.2,
+            fontWeight: 700,
+            textDecoration: 'none',
+          }}
+        >
+          Text Us
+        </a>
+        <span style={{ fontSize: 14, color: ESTIMATE_MUTED }}>
+          or call/text <strong style={{ color: ESTIMATE_TEXT }}>{phoneDisplay}</strong>
+        </span>
+      </div>
+    </div>
+  );
+}
 const ESTIMATE_BG = CUSTOMER_SURFACE.page;
 const ESTIMATE_BORDER = CUSTOMER_SURFACE.border;
 // muted was gray-500 #6B7280 here while the portal used slate-600 #475569 —
@@ -1627,7 +1711,7 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   // P1) — PPB previews it via extraInvoiceRows, so it is not an "after
   // completion" extra either.
   const setup = (Array.isArray(breakdown?.items) ? breakdown.items : [])
-    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row))
+    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row) || isPalmLabTestBreakdownRow(row))
     .reduce((sum, row) => sum + (Number(row.amount ?? row.price ?? row.total) || 0), 0);
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
@@ -1636,6 +1720,11 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
 // extraInvoiceRows), so it is not an "after completion" extra either.
 export function isMistingInstallBreakdownRow(item = {}) {
   return String(item?.service || '').toLowerCase() === 'mosquito_misting_installation';
+}
+
+// The Lethal Bronzing UF lab test pass-through is invoiced up front with the accept (PPB previews it via extraInvoiceRows).
+export function isPalmLabTestBreakdownRow(item = {}) {
+  return String(item?.service || '').toLowerCase() === 'palm_lethal_bronzing_lab_test';
 }
 
 export function isRodentBaitSetupBreakdownRow(item = {}) {
@@ -2146,7 +2235,7 @@ function oneTimeCopyWithoutGuarantee(copy, item = {}, scope = 'none') {
       : [],
     assurance: scope !== 'none' && copyAllowedInScope(copy.assurance, scope) ? copy.assurance : null,
     terms: copyAllowedInScope(copy.terms, scope) || (reentryTerms && copy.terms === reentryTerms)
-      ? copy.terms : withoutClaimsOutsideScope(copy.terms, scope),
+      ? copy.terms : retainOptInRenewalInTerms(copy.terms, item, (t) => withoutClaimsOutsideScope(t, scope)),
   };
 }
 
@@ -2331,17 +2420,7 @@ export function OneTimeBreakdownCard({ breakdown, excludeServices = [], prepayWa
           section renders these rows, so the section's own row never shows).
           Only when the caller opted in — callers skip it when a recurring
           lawn section already carries the row. */}
-      {serviceDetailsRequest && oneTimeLawnGuideOffered({ items }) ? (
-        <ServiceDetailsRequestRow
-          token={serviceDetailsRequest.token}
-          serviceKey="lawn_care"
-          customerEmail={serviceDetailsRequest.customerEmail}
-          customerPhone={serviceDetailsRequest.customerPhone}
-          disabled={serviceDetailsRequest.disabled === true}
-          preview={serviceDetailsRequest.preview === true}
-          scope="one_time"
-        />
-      ) : null}
+      <OneTimeGuideRows items={items} serviceDetailsRequest={serviceDetailsRequest} />
     </div>
   );
 }
@@ -5232,11 +5311,109 @@ const SERVICE_CARD_HEADLINES = {
 // send to the contact info ALREADY on the estimate — the destination is
 // never chosen client-side. Only services with a packet defined server-side
 // render the row (SERVICE_DETAILS_KEYS mirrors SERVICE_DETAILS_COPY).
-const SERVICE_DETAILS_KEYS = new Set(['pest_control', 'mosquito', 'termite_bait', 'lawn_care', 'tree_shrub']);
+const SERVICE_DETAILS_KEYS = new Set([
+  'pest_control', 'mosquito', 'termite_bait', 'lawn_care', 'tree_shrub',
+  'bora_care', 'termite_trenching', 'pre_slab_termiticide', 'commercial_proposal', 'termite_foam', 'rodent',
+  'german_roach', 'bed_bug', 'flea', 'wasp', 'mosquito_misting',
+]);
 
-// Universally-recognized icons for the details-packet actions (inline SVG,
-// currentColor — same pattern as QuestionsEscapeHatch's ChatIcon). The pills
-// are icon-ONLY (owner 2026-07-11) — the label lives in aria-label/title.
+const ONE_TIME_SPECIALTY_GUIDE_MAP = {
+  bora_care: 'bora_care', boracare: 'bora_care',
+  termite_trenching: 'termite_trenching', trenching: 'termite_trenching',
+  pre_slab_termiticide: 'pre_slab_termiticide', pre_slab_termidor: 'pre_slab_termiticide', termite_slab_pretreat: 'pre_slab_termiticide',
+  termite_foam: 'termite_foam', foam_drill: 'termite_foam',
+  rodent: 'rodent', rodent_exclusion: 'rodent', exclusion: 'rodent', exclusion_v2: 'rodent',
+  rodent_trapping: 'rodent', trap_only: 'rodent', trap_only_retainer: 'rodent',
+  rodent_sanitation: 'rodent', rodent_inspection: 'rodent',
+  rodent_dead_animal_removal: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent', rodent_monitoring: 'rodent',
+  rodent_guarantee: 'rodent', rodent_guarantee_combo: 'rodent',
+  rodent_plugging: 'rodent', rodent_wire_mesh: 'rodent', rodent_bird_box: 'rodent',
+  german_roach: 'german_roach', roach_cleanout: 'german_roach', german_cockroach: 'german_roach',
+  roach_2_visit: 'german_roach', roach_4_visit: 'german_roach', commercial_roach: 'german_roach',
+  bed_bug: 'bed_bug', bedbug: 'bed_bug', bed_bug_heat: 'bed_bug', bed_bug_chemical: 'bed_bug', bed_bug_hybrid: 'bed_bug', bed_bugs: 'bed_bug',
+  flea: 'flea', flea_treatment: 'flea', flea_cleanout: 'flea', flea_interior: 'flea', flea_yard: 'flea', flea_tick: 'flea', flea_package: 'flea',
+  wasp: 'wasp', wasp_nest: 'wasp', wasp_hornet: 'wasp', hornet: 'wasp', yellow_jacket: 'wasp', yellowjacket: 'wasp', stinging_insect: 'wasp', stinging_insect_v2: 'wasp',
+  mosquito_misting: 'mosquito_misting', mosquito_misting_install: 'mosquito_misting', mosquito_misting_installation: 'mosquito_misting', mosquito_misting_service: 'mosquito_misting',
+  mosquito_misting_refill: 'mosquito_misting', mosquito_misting_system: 'mosquito_misting', misting_system: 'mosquito_misting',
+  misting_install: 'mosquito_misting', misting_service: 'mosquito_misting',
+};
+
+const SPECIALTY_GUIDE_META = {
+  bora_care: { label: 'Bora-Care Wood Treatment', bullets: ['Applies glycol-borate treatment only to bare, accessible wood framing scoped on your estimate (painted or sealed surfaces cannot absorb borate).', 'Clear boxes and stored items from attic hatches and treatment areas before arrival.', 'Keep people and pets off treated surfaces until dry — carries no retreatment warranty or damage repair unless stated in writing.'] },
+  termite_trenching: { label: 'Termite Trenching', bullets: ['Excavates and treats a continuous soil barrier around exterior foundation walls plus scoped slab joints and drill points.', 'Move hoses, planters, and items away from the foundation and disclose buried irrigation, utility, or pool lines before arrival.', 'Confirmed by phone ((941) 297-5749) prior to scheduling; retreatment applies only if a separate written bond is active.'], warrantyBullets: ['Excavates and treats a continuous soil barrier around exterior foundation walls plus scoped slab joints and drill points.', 'Move hoses, planters, and items away from the foundation and disclose buried irrigation, utility, or pool lines before arrival.', 'Confirmed by phone ((941) 297-5749) prior to scheduling; includes the termite retreatment warranty tier on your quote (retreatment only; no damage repair).'] },
+  pre_slab_termiticide: { label: 'Pre-Slab Termite', bullets: ['Building pad must be compacted, leveled, dry, and clear of vapor barrier ahead of horizontal soil pretreatment under Florida Rule 5E-14.106.', 'Any heavy rain washout or soil disturbance before concrete pour requires re-evaluation before placing the slab.', 'Governed by your signed New Construction Termite Warranty, F.S. 482.226(5) site posting, and FDACS-13692 (Rule 5E-14.105).'] },
+  commercial_proposal: {
+    label: 'Commercial Service',
+    bullets: ['Work covers only the commercial services, scoped areas, and corrective steps outlined in your commercial proposal.', 'Delivers audit-ready digital service logs recording findings, corrective notes, and exact EPA-registered products after every visit.', 'Service cadence, billing terms, and cancellation rules follow your signed Commercial Service Agreement.'],
+    pestRecurringBullets: ['Covers the exterior barrier, IPM monitoring, and interior sensitive zones outlined in your commercial proposal.', 'Delivers audit-ready digital service logs recording findings, corrective notes, and exact EPA-registered products after every visit.', 'Service cadence, billing terms, and cancellation rules follow your signed Commercial Service Agreement.'],
+  },
+  termite_foam: { label: 'Termite Foam Treatment', bullets: ['Injects expanding termiticide foam into accessible drywood termite galleries and framing voids without tenting.', 'Move furniture, storage boxes, and wall items away from scoped trim, framing, or walls ahead of arrival.', 'Treats accessible galleries only (no warranty or damage repair; widespread hidden activity refers to a fumigation company).'] },
+  rodent: {
+    label: 'Rodent Remediation',
+    bullets: ['Work covers only the trapping, exclusion sealing, sanitation, or odor steps listed on your estimate.', 'Provide clear attic-hatch and perimeter access, and keep pets clear of traps and active work areas.', 'Trapping-only and spot sealing carry no 1-year re-entry guarantee unless explicitly included on your quote.'],
+    reentryBullets: ['Covers the trapping, structural exclusion sealing, and cleanup steps listed on your estimate, with photo-documented closures.', 'Provide clear attic-hatch and perimeter access, trim roofline branches where accessible, and keep pets indoors during service.', 'Includes a 1-year re-entry guarantee covering up to 4 callback visits within 12 months on sealed points.'],
+  },
+  german_roach: { label: 'German Roach Cleanout', bullets: ['Applies targeted gel bait, IGR, and non-repellent crack-and-crevice treatments across kitchens, baths, and harborages.', 'Clear sink cabinets and pull light appliances away from walls before arrival; avoid household sprays over treated baits.', 'Visit 2 follows ~14 days later to inspect monitors and treat newly hatched nymphs.'] },
+  bed_bug: { label: 'Bed Bug Treatment', bullets: ['Delivers thermal and/or residual treatment scoped to affected bedrooms, furniture seams, and harborages.', 'Finish bagging, hot-water laundering, and floor clearance before arrival.', 'Keep people and pets clear during treatment; 10–14 day egg-hatch verification follows where quoted.'] },
+  flea: { label: 'Flea Treatment', bullets: ['Breaks the flea egg cycle using interior IGR/adulticide and shaded yard harborage treatment when quoted.', 'Treat pets with vet-approved flea control on or before service day, wash bedding hot, and clear/mow yard areas if included.', 'Vacuum daily for 10–14 days after drying to trigger cocooned pupae emergence into the treated surface residual.'] },
+  wasp: { label: 'Wasp & Hornet', bullets: ['Knocks down active nests on eaves, shrubs, or ground harborages and removes reachable spent comb when quoted.', 'Keep people and pets indoors during treatment; stays within extension-pole reach without opening siding or masonry.', 'Honeybee colonies are referred to a licensed local beekeeper for live relocation.'] },
+  mosquito_misting: { label: 'Mosquito Misting', bullets: ['Installs perimeter nozzle lines and tank or performs concentrate recharge and nozzle/filter calibration as quoted.', 'New installations require a nearby outdoor GFCI outlet and accessible exterior hose spigot.', 'Cycles run primarily at dawn/dusk with nozzles aimed away from pools, koi ponds, and dining areas.'] },
+};
+
+const SERVICE_DETAILS_GUIDE_META = {
+  ...SPECIALTY_GUIDE_META,
+  pest_control: {
+    label: 'Pest Protection',
+    bullets: [
+      'Inspects the exterior perimeter and treats eaves, accessible entry points, and harborage zones based on inspection findings, weather, and label directions; interior coverage depends on your selected plan (exterior-only plans can contact the office to add interior visits).',
+      'Someone needs to be home or provide access when interior service is scheduled; no need to be home for exterior-only visits.',
+      'Keep people and pets off treated surfaces until dry — your tech confirms product timing on site.',
+    ],
+  },
+  lawn_care: {
+    label: 'Lawn Care',
+    bullets: [
+      'Covers the recurring lawn services listed on your estimate (matched to your turf) — mowing is not included.',
+      'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow the product instructions in your visit report.',
+      'Weed control results develop over 10–14 days when included; stubborn weeds may need a follow-up spot round.',
+    ],
+    oneTimeBullets: [
+      'Covers the one-time lawn treatment listed on your quote — mowing is not included and no ongoing visits are billed unless you choose a plan.',
+      'Clear the yard before service, follow the mowing wait in your visit report (wait 2 uncut days after weed sprays), and follow your county watering schedule.',
+      'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow your tech’s product instructions on site.',
+    ],
+    mechanicalOnlyBullets: [
+      'Covers the mechanical turf work listed on your quote only (such as plugging, dethatching, or top-dressing) — no ongoing chemical program.',
+      'Clear toys, furniture, and pet waste before arrival, and flag shallow sprinkler heads, valve boxes, or invisible pet fences.',
+      'Follow the watering and mowing instructions on your visit report so fresh turf work settles cleanly.',
+    ],
+  },
+  mosquito: {
+    label: 'Mosquito Defense',
+    bullets: [
+      'Targets shaded foliage and resting zones around your yard plus standing-water checks.',
+      'Empty flower saucers, toys, and tarps holding water before service to help treatments last.',
+      'Keep people and pets off treated foliage until dry — your tech confirms re-entry on site.',
+    ],
+  },
+  tree_shrub: {
+    label: 'Tree & Shrub',
+    bullets: [
+      'Inspects ornamentals and palms for scale, whitefly, mites, and nutrient stress at every visit.',
+      'Applies targeted sprays or root-zone drenches matched to the plants on your property.',
+      'Follow your technician’s product instructions in your visit report before allowing people and pets back onto treated plants or soil (until sprays dry or drenches are watered in).',
+    ],
+  },
+  termite_bait: {
+    label: 'Termite Defense',
+    bullets: [
+      'In-ground perimeter bait stations installed below grade with locked lids — no interior disruption.',
+      'Stations are checked on schedule and cartridges are replaced based on consumption and condition.',
+      'Keep landscaping and mulch from burying station caps, and never move or open a station.',
+    ],
+  },
+};
+
 function PdfDocIcon() {
   return (
     <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -5246,27 +5423,11 @@ function PdfDocIcon() {
     </svg>
   );
 }
-function EnvelopeIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2" y="4" width="20" height="16" rx="2" />
-      <path d="m22 7-10 6L2 7" />
-    </svg>
-  );
-}
-function ChatBubbleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-    </svg>
-  );
-}
 
-// Details-packet action pill — the page's gold CTA treatment (gc-section-cta),
-// icon-only: square-ish padding keeps a ≥44px tap target without a text label.
+// Details-packet action pill — labeled gold CTA button (`DO SIMPLE BUTTON`).
 const DETAILS_ACTION_STYLE = (disabled) => ({
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-  padding: '12px 16px', fontSize: 14, fontWeight: 700,
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+  padding: '12px 18px', fontSize: 14, fontWeight: 700,
   textDecoration: 'none',
   pointerEvents: disabled ? 'none' : 'auto', opacity: disabled ? 0.6 : 1,
 });
@@ -5275,106 +5436,147 @@ const DETAILS_ACTION_STYLE = (disabled) => ({
 // for the one-time variant of the guide; the server honors it only when a
 // one-time lawn row is on the estimate, so a lawn toggle estimate in one-time
 // mode never serves the recurring program guide under the one-time row.
-function ServiceDetailsRequestRow({ token, serviceKey, customerEmail, customerPhone, disabled = false, preview = false, scope = null }) {
-  const [state, setState] = useState({ status: 'idle', channel: null, message: '' });
-  if (!SERVICE_DETAILS_KEYS.has(serviceKey)) return null;
-  const send = async (channel) => {
-    // Staff draft preview mirrors the customer layout for parity but never
-    // fires a real send: the estimate hasn't reached the customer yet, and
-    // the PDF endpoint 404s on drafts by design. The buttons render inert.
-    if (preview || state.status === 'sending') return;
-    setState({ status: 'sending', channel, message: '' });
-    try {
-      const r = await fetch(`${API_BASE}/estimates/${token}/service-details/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ service: serviceKey, channel, ...(scope === 'one_time' ? { scope } : {}) }),
-      });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok || !body.ok) {
-        setState({ status: 'error', channel, message: body.error || 'Could not send right now — call or text us and we\u2019ll get it to you.' });
-        return;
-      }
-      setState({ status: 'sent', channel, message: '' });
-    } catch {
-      setState({ status: 'error', channel, message: 'Could not send right now — call or text us and we\u2019ll get it to you.' });
-    }
-  };
-  const sentLabel = state.channel === 'email'
-    ? `Sent! Check ${customerEmail || 'your email'}.`
-    : 'Sent! Check your texts for the link.';
+function guideBulletsFor(serviceKey, meta, { scope, mechanicalOnly, rodentReentry, trenchingWarranty, pestRecurringOnly }) {
+  if (serviceKey === 'lawn_care' && scope === 'one_time') return mechanicalOnly ? meta.mechanicalOnlyBullets : meta.oneTimeBullets;
+  if (serviceKey === 'rodent' && rodentReentry) return meta.reentryBullets;
+  if (serviceKey === 'termite_trenching' && trenchingWarranty) return meta.warrantyBullets;
+  if (serviceKey === 'commercial_proposal' && pestRecurringOnly) return meta.pestRecurringBullets;
+  return meta.bullets;
+}
+
+function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview = false, scope = null, mechanicalOnly = false, rodentReentry = false, trenchingWarranty = false, pestRecurringOnly = false }) {
+  const resolvedKey = serviceKey === 'rodent_bait' ? 'rodent' : serviceKey;
+  if (!SERVICE_DETAILS_KEYS.has(resolvedKey)) return null;
+  const meta = SERVICE_DETAILS_GUIDE_META[resolvedKey] || { label: 'Service', bullets: [] };
+  const bullets = guideBulletsFor(resolvedKey, meta, { scope, mechanicalOnly, rodentReentry, trenchingWarranty, pestRecurringOnly });
+  const pdfHref = preview
+    ? undefined
+    : `${API_BASE}/estimates/${token}/service-details/${resolvedKey}/pdf${scope === 'one_time' ? '?scope=one_time' : ''}`;
   return (
-    <div style={{ borderTop: `1px solid ${ESTIMATE_BORDER}`, marginTop: 16, paddingTop: 14, textAlign: 'center' }}>
-      <div style={{ fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.45, marginBottom: 10 }}>
-        Want the fine print? Get the full details PDF.
-      </div>
-      {state.status === 'sent' ? (
-        <div style={{ fontSize: 14, fontWeight: 700, color: W.green }}>
-          <span aria-hidden="true" style={{ marginRight: 6 }}>&#10003;</span>{sentLabel}
-        </div>
-      ) : (
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-          {/* Direct view — opens the same tokenized PDF the send flows
-              deliver, in a new tab where the browser's own print / download
-              / share (incl. the mobile share sheet) take over. Rendered
-              first so customers aren't forced through a send to read it.
-              All three actions wear the page's gold CTA pill
-              (gc-section-cta) as icon-only buttons (owner 2026-07-11) —
-              the intro line above supplies the context, aria-label/title
-              carry the action name. */}
-          <a
-            className="gc-section-cta"
-            data-glass-pill=""
-            href={preview ? undefined : `${API_BASE}/estimates/${token}/service-details/${serviceKey}/pdf${scope === 'one_time' ? '?scope=one_time' : ''}`}
-            target={preview ? undefined : '_blank'}
-            rel={preview ? undefined : 'noopener noreferrer'}
-            onClick={preview ? (e) => e.preventDefault() : undefined}
-            aria-label="View the PDF"
-            title="View the PDF"
-            style={{ ...DETAILS_ACTION_STYLE(preview ? false : disabled), ...(preview ? { cursor: 'pointer' } : null) }}
-          >
-            <PdfDocIcon />
-          </a>
-          {customerEmail ? (
-            <button
-              type="button"
-              className="gc-section-cta"
-              data-glass-pill=""
-              disabled={!preview && (disabled || state.status === 'sending')}
-              onClick={preview ? undefined : () => send('email')}
-              aria-label="Email me the PDF"
-              title="Email me the PDF"
-              style={DETAILS_ACTION_STYLE(preview ? false : (disabled || state.status === 'sending'))}
-            >
-              <EnvelopeIcon />
-            </button>
-          ) : null}
-          {customerPhone ? (
-            <button
-              type="button"
-              className="gc-section-cta"
-              data-glass-pill=""
-              disabled={!preview && (disabled || state.status === 'sending')}
-              onClick={preview ? undefined : () => send('sms')}
-              aria-label="Text me the link"
-              title="Text me the link"
-              style={DETAILS_ACTION_STYLE(preview ? false : (disabled || state.status === 'sending'))}
-            >
-              <ChatBubbleIcon />
-            </button>
-          ) : null}
-          {preview ? (
-            <div style={{ flexBasis: '100%', fontSize: 14, color: ESTIMATE_MUTED, marginTop: 4, fontStyle: 'italic' }}>
-              Preview only. This is exactly what the customer sees; the buttons become active once the estimate is sent.
-            </div>
-          ) : null}
-        </div>
-      )}
-      {state.status === 'error' ? (
-        <div style={{ fontSize: 14, color: W.noticeText, fontWeight: 600, marginTop: 8 }}>{state.message}</div>
+    <div style={{ borderTop: `1px solid ${ESTIMATE_BORDER}`, marginTop: 16, paddingTop: 14 }}>
+      {bullets.length > 0 ? (
+        <details style={{ marginBottom: 12, textAlign: 'left', background: '#F8FAFC', borderRadius: 10, padding: '8px 12px', border: `1px solid ${ESTIMATE_BORDER}` }}>
+          <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: COLORS.navy }}>
+            What to expect &amp; how to prepare
+          </summary>
+          <ul style={{ margin: '8px 0 2px', paddingLeft: 18, fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.45 }}>
+            {bullets.map((line) => (
+              <li key={line} style={{ marginBottom: 4 }}>{line}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+        <a
+          className="gc-section-cta"
+          data-glass-pill=""
+          href={pdfHref}
+          target={preview ? undefined : '_blank'}
+          rel={preview ? undefined : 'noopener noreferrer'}
+          onClick={preview ? (e) => e.preventDefault() : undefined}
+          style={{ ...DETAILS_ACTION_STYLE(preview ? false : disabled), ...(preview ? { cursor: 'pointer' } : null) }}
+        >
+          <PdfDocIcon />
+          <span>Read {meta.label} Guide (PDF)</span>
+        </a>
+        {preview ? (
+          <div style={{ flexBasis: '100%', fontSize: 14, color: ESTIMATE_MUTED, marginTop: 4, fontStyle: 'italic', textAlign: 'center' }}>
+            Preview only. This is exactly what the customer sees; the button becomes active once the estimate is sent.
+          </div>
+        ) : null}
+      </div>
     </div>
   );
+}
+
+const posGuideNum = (v) => v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) > 0;
+function guideRowHasPositivePrice(item) {
+  if (!item || typeof item !== 'object') return false;
+  if (item.quoteRequired === true || item.kind === 'quote_required' || item.status === 'quote_required') return false;
+  if (item.unitPrice != null || item.unit_price != null) {
+    const qty = posGuideNum(item.qty) ? Number(item.qty) : (posGuideNum(item.quantity) ? Number(item.quantity) : 1);
+    return posGuideNum(qty * Number(item.unitPrice ?? item.unit_price));
+  }
+  if (['amount', 'price', 'total', 'mo', 'monthly', 'annual', 'setup', 'perTreatment'].some((k) => posGuideNum(item[k]))) return true;
+  return posGuideNum(item.pricePerApplication) && posGuideNum(item.frequencyPerYear ?? item.visitsPerYear);
+}
+
+const GUIDE_TEXT_MATCHERS = [
+  [/\bpre[- ]?slab\b|\bpreslab\b/i, 'pre_slab_termiticide'],
+  [/\btermite\s+trench\w*\b|\btrenching\b/i, 'termite_trenching'],
+  [/\bbora[- ]?care\b|\bboracare\b/i, 'bora_care'],
+  [/\b(?:termite|drywood)\s+foam\b/i, 'termite_foam'],
+  [/\brodent\b|\bexclusion\b|\btrap_only\b|\bdead\s+rodent\b|\bdead\s+animal\b/i, 'rodent'],
+  [/\bgerman\s+(?:roach|cockroach)\b|\broach\s+cleanout\b|\bcommercial\s+roach\b/i, 'german_roach'],
+  [/\bbed\s*bugs?\b/i, 'bed_bug'],
+  [/\bfleas?\b/i, 'flea'],
+  [/\b(?:mosquito\s+misting|misting\s+(?:system|install|service|refill))\b/i, 'mosquito_misting'],
+  [/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b|\bstinging\s+insect/i, 'wasp'],
+];
+
+const GENERIC_GUIDE_RAW_KEYS = new Set(['', 'one_time', 'custom', 'pest', 'commercial', 'other']);
+
+function guideKeyForOneTimeItem(item) {
+  if (!guideRowHasPositivePrice(item)) return null;
+  const raw = String(item.service || item.serviceKey || '').toLowerCase().trim();
+  const text = `${item.label || ''} ${item.name || ''} ${item.description || ''}`;
+  const isHoneybee = /\bhoney\s*bees?\b|\bbeehive\b/i.test(text) && !/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b/i.test(text);
+  if (raw && ONE_TIME_SPECIALTY_GUIDE_MAP[raw]) {
+    const mapped = ONE_TIME_SPECIALTY_GUIDE_MAP[raw];
+    return mapped === 'wasp' && isHoneybee ? null : mapped;
+  }
+  if (!GENERIC_GUIDE_RAW_KEYS.has(raw)) return null;
+  if (/\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i.test(text) || isHoneybee) return null;
+  const match = GUIDE_TEXT_MATCHERS.find(([re]) => re.test(text));
+  return match ? match[1] : null;
+}
+
+function OneTimeGuideRows({ items, serviceDetailsRequest }) {
+  if (!serviceDetailsRequest) return null;
+  const keys = [];
+  const seen = new Set();
+  if (!serviceDetailsRequest.skipLawn && oneTimeLawnGuideOffered({ items })) { seen.add('lawn_care'); keys.push('lawn_care'); }
+  for (const item of items) { const k = guideKeyForOneTimeItem(item); if (k && !seen.has(k)) { seen.add(k); keys.push(k); } }
+  if (!keys.length) return null;
+  const oneTimeLawnItems = items.filter((item) => item && ONE_TIME_LAWN_GUIDE_SERVICES.has(item.service));
+  const mechanicalOnly = oneTimeLawnItems.length > 0 && oneTimeLawnItems.every((item) => item.service !== 'one_time_lawn');
+  const priced = items.filter(guideRowHasPositivePrice);
+  const rodentReentry = priced.some((item) => hasIncludedReentryGuarantee(item));
+  const trenchingWarranty = priced.some((item) => hasPurchasedTrenchingWarranty(item));
+  return keys.map((key) => (
+    <ServiceDetailsRequestRow
+      key={key} token={serviceDetailsRequest.token} serviceKey={key}
+      disabled={serviceDetailsRequest.disabled === true} preview={serviceDetailsRequest.preview === true}
+      scope={key === 'lawn_care' ? 'one_time' : null}
+      mechanicalOnly={key === 'lawn_care' ? mechanicalOnly : false}
+      rodentReentry={key === 'rodent' ? rodentReentry : false}
+      trenchingWarranty={key === 'termite_trenching' ? trenchingWarranty : false}
+    />
+  ));
+}
+
+export function ProposalGuideRows({ proposal, token, terminalState, preview, enabled }) {
+  if (!enabled || proposal?.enabled !== true) return null;
+  const rows = [
+    ...(Array.isArray(proposal.buildings) ? proposal.buildings.flatMap((b) => (Array.isArray(b?.lineItems) ? b.lineItems : [])) : []),
+    ...(Array.isArray(proposal.programs) ? proposal.programs : []),
+    ...(Array.isArray(proposal.correctiveWork) ? proposal.correctiveWork : []),
+  ];
+  const priced = rows.filter(guideRowHasPositivePrice);
+  if (!priced.length) return null;
+  const disabled = terminalState === 'expired' || terminalState === 'declined';
+  const keys = Array.isArray(proposal.guideKeys)
+    ? [...new Set(proposal.guideKeys)]
+    : (() => {
+      const s = new Set(['commercial_proposal']);
+      for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k) s.add(k); }
+      return [...s];
+    })();
+  if (!keys.length) return null;
+  const rodentReentry = priced.some((r) => hasIncludedReentryGuarantee(r));
+  const trenchingWarranty = priced.some((r) => hasPurchasedTrenchingWarranty(r));
+  const pestRecurringOnly = proposal.pestRecurringOnly === true;
+  return keys.map((key) => <ServiceDetailsRequestRow key={key} token={token} serviceKey={key} disabled={disabled} preview={preview} rodentReentry={key === 'rodent' ? rodentReentry : false} trenchingWarranty={key === 'termite_trenching' ? trenchingWarranty : false} pestRecurringOnly={key === 'commercial_proposal' ? pestRecurringOnly : false} />);
 }
 
 // Customer-facing one-time labels: product names mean nothing to customers —
@@ -6086,17 +6288,8 @@ export function ServiceSection({
         {serviceDetailsRequest ? (
           <ServiceDetailsRequestRow
             token={serviceDetailsRequest.token}
-            // RAW section key, not the glass slug: the slug normalizes
-            // commercial keys (commercial_mosquito → mosquito) into buttons
-            // whose POST the server rejects — it checks the estimate's
-            // canonical recurring keys. Unsupported keys hide the row.
             serviceKey={section.key}
-            customerEmail={serviceDetailsRequest.customerEmail}
-            customerPhone={serviceDetailsRequest.customerPhone}
-            // Only the submit-phase lock disables the request — the
-            // mirror-section cadence lock (section `disabled`) must not.
             disabled={serviceDetailsRequest.disabled === true}
-            // Staff draft preview: render for parity, but inert (no sends).
             preview={serviceDetailsRequest.preview === true}
           />
         ) : null}
@@ -6388,6 +6581,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [selected, setSelected] = useState({});
   const [selectedAddOns, setSelectedAddOns] = useState({});
   const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [firstVisitService, setFirstVisitService] = useState(null);
+  const [slotMultiHourOverride, setSlotMultiHourOverride] = useState(null);
   // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request this tab just sent ({ days, window }). Nothing is stored, so a
   // reopened link shows the normal picker and the request link again.
   const [sentFirstVisitRequest, setSentFirstVisitRequest] = useState(null);
@@ -6806,25 +7001,38 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const rawAcceptance = data?.estimate?.acceptance || { mode: 'standard_slot_pick' };
   const modeMultiHourOverride = rawAcceptance.multiHourByMode?.[serviceMode] || null;
   const acceptance = useMemo(() => {
-    if (!modeMultiHourOverride) return rawAcceptance;
-    if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+    let resolved = rawAcceptance;
+    if (modeMultiHourOverride) {
+      if (modeMultiHourOverride.multiHourOfficeSchedule === true && rawAcceptance.mode === 'standard_slot_pick') {
+        resolved = {
+          ...rawAcceptance,
+          mode: 'multi_hour_office_schedule',
+          ctaLabel: 'Approve estimate',
+          ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
+          ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+        };
+      } else if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
+        resolved = {
+          ...rawAcceptance,
+          mode: 'standard_slot_pick',
+          ctaLabel: 'Pick appointment',
+        };
+      }
+    }
+    if (serviceMode !== 'one_time' && slotMultiHourOverride === false && resolved.mode === 'multi_hour_office_schedule') {
+      return { ...resolved, mode: 'standard_slot_pick', ctaLabel: 'Pick appointment' };
+    }
+    if (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling && resolved.mode === 'standard_slot_pick') {
       return {
-        ...rawAcceptance,
+        ...resolved,
         mode: 'multi_hour_office_schedule',
         ctaLabel: 'Approve estimate',
-        ...(modeMultiHourOverride.estimatedMinutes ? { estimatedMinutes: modeMultiHourOverride.estimatedMinutes } : {}),
-        ...(modeMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
+        ...(slotMultiHourOverride.estimatedMinutes ? { estimatedMinutes: slotMultiHourOverride.estimatedMinutes } : {}),
+        ...(slotMultiHourOverride.multiDay === true ? { multiDay: true } : {}),
       };
     }
-    if (modeMultiHourOverride.multiHourOfficeSchedule === false && rawAcceptance.mode === 'multi_hour_office_schedule') {
-      return {
-        ...rawAcceptance,
-        mode: 'standard_slot_pick',
-        ctaLabel: 'Pick appointment',
-      };
-    }
-    return rawAcceptance;
-  }, [rawAcceptance, modeMultiHourOverride]);
+    return resolved;
+  }, [rawAcceptance, modeMultiHourOverride, serviceMode, slotMultiHourOverride]);
   // C4 plan-restart quote: server-frozen offer (see /data planRestart) —
   // the repricing controls and the one-time mode toggle are omitted.
   // A plan offer's quote (/data planOffer: the quarterly plan with the setup fee waived) is frozen the same way.
@@ -6837,7 +7045,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // linked appointment: no self-servable slots exist, so the accept CTA renders
   // WITHOUT a slot pick — the team schedules after approval.
   const commercialManualScheduleAccept = acceptance.mode === 'commercial_site_confirmation';
-  const multiHourManualScheduleAccept = acceptance.mode === 'multi_hour_office_schedule';
+  const multiHourManualScheduleAccept = (
+    acceptance.mode === 'multi_hour_office_schedule' && slotMultiHourOverride !== false
+  ) || (serviceMode !== 'one_time' && Boolean(slotMultiHourOverride?.multiHourManualScheduling));
   const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
@@ -8200,6 +8410,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       if (serviceModeForAttempt !== 'one_time' && serviceCadences) {
         reservePayload.serviceCadences = serviceCadences;
       }
+      if (serviceModeForAttempt !== 'one_time' && firstVisitService) {
+        reservePayload.firstVisitService = firstVisitService;
+      }
       const r = await fetch(`${API_BASE}/public/estimates/${token}/reserve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -8451,6 +8664,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         body: JSON.stringify({
           slotId: existingAppointment ? undefined : selectedSlotId,
           existingAppointmentId: existingAppointment?.id,
+          ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
           paymentMethodPreference: paymentPreference,
           // Attests which card-hold fee-policy copy THIS TAB RENDERED —
           // render-bound, never a constant: sent only under the same
@@ -9724,6 +9938,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // booking bar and every "book" button read this one condition, so the banner's portal link is the
   // only way forward (codex pre-push P1).
   const canShowSlotPicker = acceptance.mode === 'standard_slot_pick' && !staleQuoteNote;
+  const canShowFirstVisitSlotPicker = canShowSlotPicker || (
+    acceptance.mode === 'multi_hour_office_schedule'
+    && serviceMode !== 'one_time'
+    && Array.isArray(services)
+    && services.length > 1
+    && !staleQuoteNote
+  );
   // Resolve the tier label unconditionally; whether the badge actually renders
   // is decided by per-section eligibility (server-authoritative
   // section.waveGuardTierEligible — true iff the section covers >=1 WaveGuard
@@ -9803,6 +10024,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
     ...(Number(pricing?.mistingInstallFee?.amount) > 0
       ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
+      : []),
+    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
+    ...(Number(pricing?.palmLabTestFee?.amount) > 0
+      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
       : []),
   ];
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
@@ -9986,10 +10211,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // (recurring mode) and already shows its own row — skip so the page never
     // offers the same guide twice. The staff draft preview mirrors the row
     // inert, same as the section rows.
-    const oneTimeLawnGuideRequest = (lawnSectionCarriesRow) => (
+    const oneTimeLawnGuideRequest = (skipLawn) => (
       renderFlags.showServiceDetailsRequest && !readOnly
-      && !(lawnSectionCarriesRow && services.some((s) => s?.isRecurring && s.key === 'lawn_care'))
-        ? { token, customerEmail: estimate.customerEmail, customerPhone: estimate.customerPhone, disabled: cardsDisabled, preview: readOnlyPreview }
+        ? { token, disabled: cardsDisabled, preview: readOnlyPreview, skipLawn: Boolean(skipLawn && services.some((s) => s?.isRecurring && s.key === 'lawn_care')) }
         : null
     );
     // Charges that sit beside the plan and never enter the monthly average
@@ -10515,6 +10739,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.proposal?.enabled === true
           ? <ProposalDetailCard proposal={data.proposal} pdfEmailed={proposalPdfEmailed} />
           : null}
+        <ProposalGuideRows
+          proposal={data.proposal}
+          token={token}
+          terminalState={cta.terminalState}
+          preview={readOnlyPreview}
+          enabled={renderFlags.showServiceDetailsRequest}
+        />
         {/* Commercial proposal: the what-happens-next card sits below the
             proposal (owner 2026-10-26; it replaces the 2026-08-08 slot under the
             hero) and above the Accept & sign card its wording points to
@@ -10688,6 +10919,22 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       </Page>
     );
   }
+
+  // Below Accept (owner 2026-12-03): direct Text Us to the estimate's own
+  // sending line with only a short human ref (never the secret token).
+  // Declared before reviewContent so both review and configure paths read it
+  // cleanly without a TDZ ReferenceError.
+  const textUsBelowAccept = (
+    <EstimateTextUsBar
+      estimate={estimate}
+      pdfDocumentMode={pdfDocumentMode}
+      readOnlyPreview={readOnlyPreview}
+      ctaPhase={ctaPhase}
+      inlineConfirmBusy={inlineConfirmBusy}
+      replacingPaymentMethod={replacingPaymentMethod}
+      staleQuoteNote={staleQuoteNote}
+    />
+  );
 
   const reviewContent = (
     <>
@@ -11051,6 +11298,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               {...captureTiming}
             />
           ) : null}
+          {textUsBelowAccept}
           {websiteMode ? null : aiPanelBlock}
         </>
   );
@@ -11058,9 +11306,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {/* Florida consumer notice: right above the accept controls; absent when the server does not ask for it. */}
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowSlotPicker && pickTimePrompt > 0 && !selectedSlotId
+            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !selectedSlotId
               ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
-            {canShowSlotPicker ? (
+            {canShowFirstVisitSlotPicker ? (
               // SlotPicker takes no disabled prop, so freeze it from out here
               // while a reserve/accept is in flight (ctaPhase 'submitting'
               // renders this configure layout): pointer-events blocks taps,
@@ -11097,6 +11345,15 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   serviceMode={serviceMode}
                   selectedFrequency={selectedFrequency}
                   serviceCadences={serviceCadences}
+                  firstVisitService={firstVisitService}
+                  onFirstVisitServiceChange={(svc) => {
+                    if (SLOT_SELECTION_LOCKED_PHASES.has(ctaPhaseRef.current)) return;
+                    setFirstVisitService(svc);
+                    setSlotMultiHourOverride(null);
+                    setSelectedSlotId(null);
+                    setSelectedSlotMeta(null);
+                  }}
+                  onMultiHourStatus={setSlotMultiHourOverride}
                   onFirstSlotDate={setFirstSlotDate}
                   cityLabel={estimateCity}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
@@ -11211,6 +11468,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         ) : null}
         phone={WAVES_PHONE_DISPLAY} phoneHref={`tel:${WAVES_PHONE_TEL}`}
         callbackContent={<WebsiteCallbackButton token={token} />}
+        textUsContent={textUsBelowAccept}
         canBook={(canShowSlotPicker || (multiHourManualScheduleAccept && !staleQuoteNote)) && cta.canAccept}
         bookLabel={multiHourManualScheduleAccept ? 'Approve Estimate →' : undefined}
         bookingTitle={multiHourManualScheduleAccept ? 'Approve Your Estimate' : undefined}
@@ -11398,6 +11656,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           {/* Beside the decision: under the Approve button once a time is
               picked, under the time list before that (owner 2026-11-21). */}
           {softExitLink}
+          {textUsBelowAccept}
 
           {/* Glass-ordered tail (approved section positioning): why-price-
               custom with its lock-in CTA, reviews with the join CTA, the app

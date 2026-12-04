@@ -16,6 +16,7 @@ const {
   flagShortDwellIfNeeded,
   summarizeHandoffNote,
 } = require('../services/closeout-handoff');
+const { extractHotspotMemory, buildTechCustomerRequest } = require('../services/closeout-hotspots');
 const { breaksAlertRules } = require('../services/admin-alert-compose');
 const { deliverOpsDigest } = require('../services/ops-digest');
 const agentActivity = require('../services/agent-activity');
@@ -25,6 +26,7 @@ function buildMockKnex({
   currentVisit = null,
   properties = {},
   estimates = {},
+  selfBookedAppointments = {},
   serviceRecords = [],
   throwsOn = null,
   spy = null,
@@ -61,6 +63,16 @@ function buildMockKnex({
       let idFilter = null;
       return {
         where: (cond) => { idFilter = cond?.id || null; return { first: async () => estimates[idFilter] || null }; },
+      };
+    }
+    if (table === 'self_booked_appointments') {
+      return {
+        where: (cond) => ({
+          first: async () => {
+            const row = selfBookedAppointments[cond?.id] || null;
+            return row && String(row.customer_id) === String(cond?.customer_id) ? row : null;
+          },
+        }),
       };
     }
     let pageOffset = 0;
@@ -340,6 +352,225 @@ describe('summarizeHandoffNote, loadLastTechHandoff, & handoffContextField', () 
   });
 });
 
+describe('treatmentAddonsContextField, evaluateAddOnBillingReview, buildAddOnBillingHoldAlertInput, & ensureSkippedAddonFollowupAlert (Same-Driveway PR 1C)', () => {
+  const {
+    isTreatmentAddon,
+    treatmentAddonsContextField,
+    evaluateAddOnBillingReview,
+    buildAddOnBillingHoldAlertInput,
+    ensureSkippedAddonFollowupAlert,
+  } = require('../services/closeout-handoff');
+
+  test('filters out billing-only items (Termite Bond, WaveGuard Membership) and area_addon_* while keeping treatments', () => {
+    expect(isTreatmentAddon({ service_key_snapshot: 'termite_bait_station', service_name: 'Termite Bait Station' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'rodent_bait_station', service_name: 'Rodent Bait Station' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'mosquito_treatment', service_name: 'Mosquito Treatment' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'mosquito_treatment', service_name: 'WaveGuard Mosquito Treatment' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' })).toBe(false);
+    expect(isTreatmentAddon({ service_key_snapshot: 'waveguard_membership', service_name: 'WaveGuard Membership' })).toBe(false);
+    expect(isTreatmentAddon({ service_key_snapshot: 'area_addon_fire_ant', service_name: 'Fire Ant Spot Treatment' })).toBe(false);
+  });
+
+  test('returns { treatmentAddons } when treatments exist, {} when none, and { treatmentAddonsUnavailable: true } on DB failure', async () => {
+    const fakeKnex = (rows) => () => ({
+      where() { return this; },
+      orderBy() { return this; },
+      select: async () => rows,
+    });
+    expect(await treatmentAddonsContextField(fakeKnex([
+      { id: 'a1', service_id: 's1', service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' },
+      { id: 'a2', service_id: 's2', service_key_snapshot: 'termite_bait_station', service_name: 'Termite Bait Station' },
+    ]), 'svc-1')).toEqual({
+      treatmentAddons: [{ id: 'a2', serviceId: 's2', serviceKey: 'termite_bait_station', serviceName: 'Termite Bait Station' }],
+    });
+    expect(await treatmentAddonsContextField(fakeKnex([
+      { id: 'a1', service_id: 's1', service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' },
+    ]), 'svc-1')).toEqual({});
+    const failingKnex = () => ({ where() { return this; }, orderBy() { return this; }, select: async () => { throw new Error('db down'); } });
+    expect(await treatmentAddonsContextField(failingKnex, 'svc-1')).toEqual({ treatmentAddonsUnavailable: true });
+  });
+
+  test('verifies every scheduled treatment add-on by ID (including snake_case/emoji names), holds on missing or skipped outcomes, and fails closed on DB errors', async () => {
+    const fakeKnex = (rows) => () => ({ where() { return this; }, select: async () => rows });
+    const rows = [
+      { id: 'a1', service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' },
+      { id: 'a2', service_key_snapshot: 'termite_bait_station', service_name: 'termite_bait_station' },
+    ];
+    // Legacy/automated closeouts that do not carry the interactive add-on check signal preserve existing billing
+    const legacy = await evaluateAddOnBillingReview({ knex: fakeKnex(rows), serviceId: 'svc-1', completionInput: { body: {} } });
+    expect(legacy.hold).toBe(false);
+    expect(legacy.treatmentAddonHold).toBe(false);
+
+    // Interactive closeouts carrying treatmentAddonCheckEnforced hold when scheduled add-ons are unconfirmed
+    const missing = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1', completionInput: { body: { treatmentAddonCheckEnforced: true } },
+    });
+    expect(missing.hold).toBe(true);
+    expect(missing.treatmentAddonHold).toBe(true);
+    expect(missing.missingRows).toHaveLength(1);
+    expect(missing.missingRows[0].label).toBe('Additional treatment');
+
+    // Explicit done outcome with a non-blank note for every treatment add-on allows normal billing
+    const allDone = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', status: 'done', note: 'Checked 12 stations' }] } },
+    });
+    expect(allDone.hold).toBe(false);
+    expect(allDone.skippedRows).toEqual([]);
+    expect(allDone.missingRows).toEqual([]);
+
+    // Done outcome with empty/blank or non-string note stays unconfirmed and holds billing
+    const blankDoneNote = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', status: 'done', note: '   ' }] } },
+    });
+    expect(blankDoneNote.hold).toBe(true);
+    expect(blankDoneNote.missingRows).toHaveLength(1);
+
+    const objectNote = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', status: 'done', note: { bogus: true } }] } },
+    });
+    expect(objectNote.hold).toBe(true);
+    expect(objectNote.missingRows).toHaveLength(1);
+
+    // Duplicate IDs with conflicting outcomes (not_done followed by done) MUST hold billing
+    const conflictingDupes = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: {
+        body: {
+          treatmentAddonOutcomes: [
+            { id: 'a2', status: 'not_done', reason: 'Locked gate' },
+            { id: 'a2', status: 'done', note: 'Attempted override' },
+          ],
+        },
+      },
+    });
+    expect(conflictingDupes.hold).toBe(true);
+    expect(conflictingDupes.missingRows).toHaveLength(1);
+
+    // Contradictory entry in notDoneTreatmentAddons carrying status:'done' MUST hold billing
+    const contradictoryNotDone = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { notDoneTreatmentAddons: [{ id: 'a2', status: 'done', note: 'Sneaky done' }] } },
+    });
+    expect(contradictoryNotDone.hold).toBe(true);
+    expect(contradictoryNotDone.missingRows).toHaveLength(1);
+
+    // Stale/wrong ID with matching name must NOT confirm a different scheduled row
+    const staleId = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'stale-99', serviceName: 'termite_bait_station', status: 'done', note: 'Done' }] } },
+    });
+    expect(staleId.hold).toBe(true);
+    expect(staleId.missingRows).toHaveLength(1);
+
+    const skippedSnake = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', serviceName: 'termite_bait_station', status: 'not_done', reason: 'Locked gate' }] } },
+    });
+    expect(skippedSnake.hold).toBe(true);
+    expect(skippedSnake.skippedRows).toHaveLength(1);
+    expect(skippedSnake.skippedRows[0].label).toBe('Additional treatment (Locked gate)');
+
+    const billingOnly = await evaluateAddOnBillingReview({
+      knex: fakeKnex([rows[0]]), serviceId: 'svc-1',
+      completionInput: { body: { notDoneTreatmentAddons: [{ id: 'a1', serviceName: 'Termite Bond' }] } },
+    });
+    expect(billingOnly.hold).toBe(false);
+    expect(billingOnly.skippedRows).toEqual([]);
+
+    const failingKnex = () => ({ where() { return this; }, select: async () => { throw new Error('db down'); } });
+    const dbErr = await evaluateAddOnBillingReview({
+      knex: failingKnex, serviceId: 'svc-1', completionInput: { body: { treatmentAddonCheckEnforced: true } },
+    });
+    expect(dbErr.hold).toBe(true);
+    expect(dbErr.lookupFailed).toBe(true);
+  });
+
+  test('builds distinct billing-hold alert copy for skipped treatment add-ons vs unverified chemical add-ons', () => {
+    const svc = { id: 'svc-1', customer_id: 'cust-1', service_type: 'Quarterly Pest Control' };
+    const chemAlert = buildAddOnBillingHoldAlertInput({
+      svc, record: { id: 'rec-1' },
+      review: { hold: true, chemicalHold: true, treatmentAddonHold: false, skippedRows: [], missingRows: [] },
+      unpaidExistingOnChemicalHold: false, applicationRequiredCode: 'CHEMICAL_ADDON_APPLICATION_REQUIRED',
+    });
+    expect(chemAlert.spec.action).toBe('review held invoice for unverified chemical add-on');
+    expect(chemAlert.options.metadata.reason).toBe('CHEMICAL_ADDON_APPLICATION_REQUIRED');
+    expect(breaksAlertRules(chemAlert.spec.why)).toBe(false);
+
+    const skippedAlert = buildAddOnBillingHoldAlertInput({
+      svc, record: { id: 'rec-1' },
+      review: { hold: true, chemicalHold: false, treatmentAddonHold: true, skippedRows: [{ label: 'Rodent Bait Station (Locked gate)' }], missingRows: [] },
+      unpaidExistingOnChemicalHold: false, applicationRequiredCode: 'CHEMICAL_ADDON_APPLICATION_REQUIRED',
+    });
+    expect(skippedAlert.spec.action).toBe('review held invoice for skipped add-on');
+    expect(skippedAlert.spec.why).not.toMatch(/chemical/i);
+    expect(skippedAlert.options.metadata.reason).toBe('treatment_addon_not_done');
+    expect(skippedAlert.options.detail).toContain('Rodent Bait Station (Locked gate)');
+    expect(breaksAlertRules(skippedAlert.spec.why)).toBe(false);
+  });
+
+  test('raises verified office schedule bell for skipped or unconfirmed add-ons with accurate billing wording, and fails closed (503) on error', async () => {
+    const notifySpy = jest.spyOn(NotificationService, 'notifyAdmin').mockResolvedValue({ id: 'notif-1' });
+    const svc = {
+      id: '11111111-1111-4111-8111-111111111111',
+      customer_id: 'cust-1',
+      technician_id: 'tech-1',
+      scheduled_date: new Date(2026, 11, 10),
+      window_start: '09:00:00',
+      service_type: 'Quarterly Pest Control',
+      customer_first_name: 'Pat',
+      customer_last_name: 'Rivera',
+    };
+    const review = { skippedRows: [{ id: 'a2', label: 'Termite Bait Station (Locked back gate)' }], missingRows: [] };
+    try {
+      // Neutral wording when neither billingHeld nor confirmedCovered is proven
+      const okNeutral = await ensureSkippedAddonFollowupAlert({
+        svc, record: { id: 'rec-1' }, review, billingHeld: false, confirmedCovered: false,
+        completionInput: { actor: { technician: { name: 'Alex Tech' } } },
+      });
+      expect(okNeutral).toBeNull();
+      expect(notifySpy).toHaveBeenCalledWith(
+        'schedule',
+        'Schedule — follow up on skipped add-on treatment',
+        'Alex Tech skipped 1 add-on treatment for Pat Rivera',
+        expect.objectContaining({
+          bell: true,
+          link: '/admin/dispatch?tab=schedule&date=2026-12-10&appointment=11111111-1111-4111-8111-111111111111',
+          dedupeKey: 'tech_not_done_addon:11111111-1111-4111-8111-111111111111:2026-12-10:09:00',
+        }),
+      );
+      expect(breaksAlertRules(notifySpy.mock.calls[0][2])).toBe(false);
+      expect(notifySpy.mock.calls[0][3].detail).toContain('verify whether billing adjustment is needed');
+      expect(notifySpy.mock.calls[0][3].detail).not.toContain('already paid');
+
+      // Covered visit with unconfirmed (missingRows) add-on still raises follow-up when no billing alert covers it
+      const okUnconfirmed = await ensureSkippedAddonFollowupAlert({
+        svc, record: { id: 'rec-1' },
+        review: { skippedRows: [], missingRows: [{ id: 'a2', label: 'Termite Bait Station' }] },
+        billingHeld: false, confirmedCovered: true, billingAlertSent: false,
+      });
+      expect(okUnconfirmed).toBeNull();
+      expect(notifySpy).toHaveBeenCalledTimes(2);
+      expect(notifySpy.mock.calls[1][1]).toBe('Schedule — verify unconfirmed add-on treatment');
+      expect(notifySpy.mock.calls[1][3].detail).toContain('already paid or covered');
+
+      notifySpy.mockResolvedValueOnce(null);
+      const releaseMock = jest.fn(async () => true);
+      const fail503 = await ensureSkippedAddonFollowupAlert({
+        svc, record: { id: 'rec-1' }, review, billingHeld: false, confirmedCovered: true,
+        completionAttempt: { id: 'att-1' },
+        CompletionAttempts: { releaseCompletionAttemptForResume: releaseMock, STALE_SIDE_EFFECTS_MS: 300000 },
+      });
+      expect(releaseMock).toHaveBeenCalledTimes(1);
+      expect(fail503).toMatchObject({ status: 503, body: { code: 'skipped_addon_alert_failed', serviceRecordId: 'rec-1' } });
+    } finally {
+      notifySpy.mockRestore();
+    }
+  });
+});
+
 describe('flagShortDwellIfNeeded', () => {
   let prevPhase1Gate;
   beforeEach(() => {
@@ -609,5 +840,192 @@ describe('flagShortDwellIfNeeded', () => {
     })).toEqual({ flagged: false, reason: 'adjusted_above_threshold' });
 
     expect(sendDigest).not.toHaveBeenCalled();
+  });
+});
+
+describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', () => {
+  test('extractHotspotMemory finds repeated Phase 1A pest+zone pairs (>=2 visits within 365d), ignores routine boilerplate, and distinguishes Fire ants from Ants', () => {
+    const records = [
+      { service_date: '2026-11-12', technician_notes: 'Activity noted: Ants at kitchen. Swept accessible eaves.', structured_notes: { observations: ['Activity noted: Ants at kitchen.'] } },
+      { service_date: '2026-10-10', technician_notes: 'Saw ants near kitchen pantry. Fire ants by front entry.', structured_notes: {} },
+      { service_date: '2026-09-05', technician_notes: 'Perimeter barrier completed. Swept accessible eaves. No visible pest activity observed (all clear).', structured_notes: {} },
+      { service_date: '2026-08-01', technician_notes: 'Fire ants near front entry again. No wasps observed.', structured_notes: {} },
+      { service_date: '2025-01-01', technician_notes: 'Roaches in garage.', structured_notes: {} }, // >365d before 2026-12-01 -> excluded
+      { service_date: '2024-11-01', technician_notes: 'Roaches in garage.', structured_notes: {} }, // >365d -> excluded
+    ];
+
+    const hotspots = extractHotspotMemory(records, { beforeDate: '2026-12-01' });
+    expect(hotspots).toEqual([
+      { label: 'Ants · Kitchen', count: 2, scannedVisits: 4, lastDate: 'Nov 12' },
+      { label: 'Fire ants · Front entry', count: 2, scannedVisits: 4, lastDate: 'Oct 10' },
+    ]);
+  });
+
+  test('buildTechCustomerRequest redacts access codes, strips call-sourced words, and blocks money wording', () => {
+    expect(buildTechCustomerRequest({
+      customer_request: 'Please check ants by kitchen sink, gate code 4821',
+      customer_request_source: 'picker',
+      customer_request_pests: ['ants'],
+    }, 'pest')).toEqual({
+      text: 'Please check ants by kitchen sink, gate code [redacted]',
+      pests: ['Ants'],
+      quoted: true,
+    });
+
+    // Owner ruling D1 A: call-sourced words stay off tech screen
+    expect(buildTechCustomerRequest({
+      customer_request: 'Caller said ants in master bedroom',
+      customer_request_source: 'call',
+    }, 'pest')).toBeNull();
+
+    // No prices on tech screens
+    expect(buildTechCustomerRequest({
+      customer_request: 'Quoted $149 for extra perimeter spray',
+      customer_request_source: 'text',
+    }, 'pest')).toBeNull();
+
+    // Unknown/missing authorship withholds customer_request text; office stays unquoted
+    expect(buildTechCustomerRequest({
+      customer_request: 'Legacy unattributed request',
+      customer_request_source: null,
+    }, 'pest')).toBeNull();
+    expect(buildTechCustomerRequest({
+      customer_request: 'Check north side near pool',
+      customer_request_source: 'office',
+    }, 'pest')).toEqual({ text: 'Check north side near pool', pests: [], quoted: false });
+
+    // Self-booked fallback note requires proven public-form booking provenance (Codex P2)
+    expect(buildTechCustomerRequest({
+      notes: 'Self-booked. Notes: Please spray around the back patio.',
+    }, 'pest')).toBeNull();
+    expect(buildTechCustomerRequest({
+      self_booking_id: 'sb-ai',
+      notes: 'Self-booked. Notes: Assistant summary of call.',
+    }, 'pest', { bookingRow: { source: null, customer_notes: 'Assistant summary of call.' } })).toBeNull();
+    expect(buildTechCustomerRequest({
+      self_booking_id: 'sb-pub',
+      notes: 'Self-booked. Notes: Stale copied note.',
+    }, 'pest', { bookingRow: { source: 'direct', customer_notes: 'Please spray around the back patio.' } })).toEqual({
+      text: 'Please spray around the back patio.',
+      pests: [],
+      quoted: true,
+    });
+  });
+
+  test('handoffContextField returns lastTechHandoff, same-property hotspotMemory, and customerRequest together when Phase 1 is live', async () => {
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    try {
+      const knex = buildMockKnex({
+        currentVisit: {
+          id: 'svc-10',
+          property_id: 'prop-1',
+          customer_request: 'We see ants on the lanai every evening.',
+          customer_request_source: 'picker',
+          customer_request_pests: ['ants'],
+        },
+        properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+        serviceRecords: [
+          { id: 'r1', service_date: '2026-11-12', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Activity noted: Ants at lanai / patio.' },
+          { id: 'r2', service_date: '2026-10-12', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Activity noted: Roaches at garage.' },
+          { id: 'r3', service_date: '2026-09-12', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Ants along lanai track again.' },
+          { id: 'r4', service_date: '2026-08-12', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Roaches in garage.' },
+        ],
+      });
+
+      const out = await handoffContextField(knex, {
+        ok: true,
+        eligible: true,
+        service: { id: 'svc-10', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' },
+      });
+
+      expect(out.lastTechHandoff).toEqual({ date: 'Nov 12', techName: 'Jordan', summary: 'Activity noted: Ants at lanai / patio.' });
+      expect(out.hotspotMemory).toEqual([{ label: 'Ants · Lanai / patio', count: 2, scannedVisits: 2, lastDate: 'Nov 12' }]);
+      expect(out.customerRequest).toEqual({ text: 'We see ants on the lanai every evening.', pests: ['Ants'], quoted: true });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
+  });
+
+  test('P1-3 & P1-4: never cross-pairs pests and zones across separate observations, counts each pair once per visit, and preserves 1,000-record handoff scan depth', async () => {
+    const hotspots = extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Ants in kitchen and wasps in garage. Ants by kitchen sink.', structured_notes: { observations: ['Ants in kitchen. Inspected garage.'] } },
+      { service_date: '2026-10-12', technician_notes: 'Ants in kitchen and wasps in garage.', structured_notes: { observations: ['Ants in kitchen. Inspected garage.'] } },
+    ], { beforeDate: '2026-12-01' });
+    const labels = hotspots.map((h) => h.label);
+    expect(labels).toEqual(['Ants · Kitchen', 'Wasps · Garage']);
+    expect(labels).not.toContain('Ants · Garage');
+    expect(labels).not.toContain('Wasps · Kitchen');
+    expect(hotspots[0].count).toBe(2);
+
+    // Routine inspection-only and negative-finding notes (including "for ant activity") never produce a repeat hotspot
+    expect(extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Inspected garage. Checked kitchen for ant activity. Inspected eaves for wasps.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Inspected garage. Checked kitchen for ant activity. Checked pantry for ants, none found.', structured_notes: {} },
+    ], { beforeDate: '2026-12-01' })).toEqual([]);
+
+    // Mixed positive + inspection clause keeps only the positive hotspot; inspection + explicit finding counts cleanly
+    expect(extractHotspotMemory([
+      { service_date: '2026-11-12', technician_notes: 'Ants in kitchen and inspected garage.', structured_notes: {} },
+      { service_date: '2026-10-12', technician_notes: 'Checked kitchen for ants, found trail and inspected garage.', structured_notes: {} },
+    ], { beforeDate: '2026-12-01' }).map((h) => h.label)).toEqual(['Ants · Kitchen']);
+
+    // Busy multi-property account: 300 non-matching rows before matching property handoff (>250, <=1000)
+    const prev = process.env.GATE_FAST_COMPLETE_PHASE1;
+    process.env.GATE_FAST_COMPLETE_PHASE1 = 'true';
+    try {
+      const filler = Array.from({ length: 300 }, (_, i) => ({
+        id: `other-${i}`, service_date: '2026-11-01', service_line: 'pest', property_id: 'prop-2', tech_name: 'Bob', technician_notes: 'Routine visit at prop 2.',
+      }));
+      const knex = buildMockKnex({
+        currentVisit: { id: 'svc-99', property_id: 'prop-1' },
+        properties: { 'prop-1': PROPERTY_A, 'prop-2': PROPERTY_B },
+        serviceRecords: [
+          ...filler,
+          { id: 'r-match', service_date: '2025-05-01', service_line: 'pest', property_id: 'prop-1', tech_name: 'Jordan', technician_notes: 'Treated foundation seam.' },
+        ],
+      });
+      const out = await handoffContextField(knex, {
+        ok: true, eligible: true,
+        service: { id: 'svc-99', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' },
+      });
+      expect(out.lastTechHandoff).toEqual({ date: 'May 1', techName: 'Jordan', summary: 'Treated foundation seam.' });
+
+      // Codex P2 booking provenance through handoffContextField:
+      // 1) Recurring child with copied "Self-booked. Notes:" but no self_booking_id -> omitted
+      const seededOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-seed', customer_id: 'cust-1', property_id: 'prop-1', notes: 'Self-booked. Notes: First visit only note.' },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-seed', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(seededOut.customerRequest).toBeUndefined();
+
+      // 2) AI-assistant booking (source: null) -> omitted
+      const aiBookingOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-ai', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-ai', notes: 'Self-booked. Notes: AI wrote this summary.' },
+        selfBookedAppointments: { 'sb-ai': { id: 'sb-ai', customer_id: 'cust-1', source: null, customer_notes: 'AI wrote this summary.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-ai', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(aiBookingOut.customerRequest).toBeUndefined();
+
+      // 3) Cross-customer self_booking_id -> omitted
+      const wrongCustOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-wrong', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-other', notes: 'Self-booked. Notes: Other customer note.' },
+        selfBookedAppointments: { 'sb-other': { id: 'sb-other', customer_id: 'cust-2', source: 'direct', customer_notes: 'Other customer note.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-wrong', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(wrongCustOut.customerRequest).toBeUndefined();
+
+      // 4) Verified public-form booking -> prefers original customer_notes and renders quoted
+      const publicBookingOut = await handoffContextField(buildMockKnex({
+        currentVisit: { id: 'svc-pub', customer_id: 'cust-1', property_id: 'prop-1', self_booking_id: 'sb-pub', notes: 'Self-booked. Notes: Fallback text' },
+        selfBookedAppointments: { 'sb-pub': { id: 'sb-pub', customer_id: 'cust-1', source: 'direct', customer_notes: 'Please check ants near the back lanai.' } },
+        properties: { 'prop-1': PROPERTY_A },
+      }), { ok: true, eligible: true, service: { id: 'svc-pub', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-01' } });
+      expect(publicBookingOut.customerRequest).toEqual({ text: 'Please check ants near the back lanai.', pests: [], quoted: true });
+    } finally {
+      if (prev === undefined) delete process.env.GATE_FAST_COMPLETE_PHASE1;
+      else process.env.GATE_FAST_COMPLETE_PHASE1 = prev;
+    }
   });
 });

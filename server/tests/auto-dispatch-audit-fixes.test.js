@@ -1,0 +1,404 @@
+'use strict';
+
+const fullDayRepackApply = require('../services/auto-dispatch/full-day-repack-apply');
+const packageFollowupGuard = require('../services/auto-dispatch/package-followup-guard');
+const nightlyAuditEmail = require('../services/auto-dispatch/nightly-audit-email');
+const proofreaderRecord = require('../services/auto-dispatch/proofreader/record');
+
+describe('1. Near-term full-day repack tidyOriginRouteOrder (real effectiveDayOrder)', () => {
+  test('re-numbers origin day stops within the 14-day horizon without throwing', async () => {
+    const updates = [];
+    const originRows = [
+      { id: 'stop-b', window_start: '13:00:00', route_order: 3 },
+      { id: 'stop-a', window_start: '09:00:00', route_order: 1 },
+    ];
+
+    const makeChain = (state = {}) => {
+      const chain = {
+        where(arg) {
+          if (arg && typeof arg === 'object' && arg.id) state.id = arg.id;
+          return chain;
+        },
+        whereNotIn() { return chain; },
+        whereNull() { return chain; },
+        whereRaw() { return chain; },
+        select() { return Promise.resolve(originRows); },
+        update(vals) {
+          updates.push({ id: state.id, route_order: vals.route_order });
+          return Promise.resolve(1);
+        },
+      };
+      return chain;
+    };
+
+    const trx = () => makeChain();
+    await fullDayRepackApply._internals.tidyOriginRouteOrder(trx, {
+      excludedStatuses: ['cancelled', 'completed', 'skipped', 'rescheduled'],
+    }, {
+      origDate: '2026-12-18',
+      techId: 'tech-1',
+      runNow: new Date('2026-12-04T09:11:00Z'), // exactly 14 days out
+    });
+
+    expect(updates).toEqual([
+      { id: 'stop-a', route_order: 1 },
+      { id: 'stop-b', route_order: 2 },
+    ]);
+  });
+});
+
+describe('2. Package follow-up guard (Visit 1 completion + 10-21d window + half-day lock)', () => {
+  const mockConn = (visit1Row, shouldThrow = false) => () => ({
+    where() {
+      return {
+        first(...cols) {
+          if (shouldThrow) return Promise.reject(new Error('db down'));
+          if (visit1Row && !cols.includes('completed_at')) {
+            return Promise.reject(new Error('missing completed_at in select'));
+          }
+          return Promise.resolve(visit1Row);
+        },
+      };
+    },
+  });
+
+  test('passes non-package visits and non-package linked follow-ups through untouched', async () => {
+    const res1 = await packageFollowupGuard.checkPackageFollowupGuard({
+      id: 'v1', source_action: 'recurring', followup_source_service_id: null,
+    }, mockConn(null));
+    expect(res1).toEqual({ skip: null, dateBounds: null, halfDayWindow: null });
+
+    // Linked follow-up for a non-package service (e.g. lawn re-check) is not subject to 10-21d package rule
+    const res2 = await packageFollowupGuard.checkPackageFollowupGuard({
+      id: 'v2',
+      source_action: 'completion_followup',
+      followup_source_service_id: 'v1',
+      service_key_snapshot: 'lawn_care',
+    }, mockConn(null));
+    expect(res2).toEqual({ skip: null, dateBounds: null, halfDayWindow: null });
+  });
+
+  test('skips package follow-up while Visit 1 is still pending', async () => {
+    const res = await packageFollowupGuard.checkPackageFollowupGuard({
+      id: 'v2',
+      source_action: 'package_followup_auto',
+      followup_source_service_id: 'v1',
+      window_start: '07:00:00',
+    }, mockConn({ id: 'v1', status: 'pending', scheduled_date: '2026-12-04', actual_end_time: null, completed_at: null }));
+
+    expect(res.skip?.reason_code).toBe('PACKAGE_VISIT1_PENDING');
+  });
+
+  test('fails closed when Visit 1 lookup errors', async () => {
+    const res = await packageFollowupGuard.checkPackageFollowupGuard({
+      id: 'v2',
+      source_action: 'package_followup_auto',
+      followup_source_service_id: 'v1',
+      window_start: '07:00:00',
+    }, mockConn(null, true));
+
+    expect(res.skip?.reason_code).toBe('PACKAGE_VISIT1_PENDING');
+  });
+
+  test('anchors completed Visit 1 on completed_at when actual_end_time is null', async () => {
+    const guard = await packageFollowupGuard.checkPackageFollowupGuard({
+      id: 'v2',
+      source_action: 'package_followup_auto',
+      followup_source_service_id: 'v1',
+      window_start: '07:00:00',
+    }, mockConn({
+      id: 'v1',
+      status: 'completed',
+      scheduled_date: '2026-12-04',
+      actual_end_time: null,
+      completed_at: '2026-12-06T16:00:00Z', // completed 2 days later
+    }));
+
+    expect(guard.skip).toBeNull();
+    expect(guard.dateBounds).toEqual({ minDate: '2026-12-16', maxDate: '2026-12-27' });
+    expect(guard.halfDayWindow.key).toBe('morning');
+    expect(guard.halfDayWindow.startMin).toBe(7 * 60);
+    expect(guard.halfDayWindow.endMin).toBe(12 * 60);
+  });
+
+  test('recheckNeighborTimePrefs blocks shifting a package follow-up neighbor across noon', async () => {
+    const trx = mockConn({
+      id: 'v1',
+      status: 'completed',
+      scheduled_date: '2026-12-04',
+      actual_end_time: '2026-12-04T13:00:00Z',
+      completed_at: '2026-12-04T13:00:00Z',
+    });
+    const destRows = [{
+      id: 'pkg-neighbor',
+      customer_id: 'c1',
+      service_type: 'Cockroach Treatment Service',
+      source_action: 'package_followup_auto',
+      followup_source_service_id: 'v1',
+      window_start: '11:00:00',
+    }];
+    await expect(fullDayRepackApply._internals.recheckNeighborTimePrefs(
+      trx,
+      { getCustomerSchedulingPreferences: async () => ({ preferred_time_window: null }) },
+      { destRows, neighborMoves: [{ id: 'pkg-neighbor', toStart: 12 * 60 }] },
+    )).rejects.toThrow(/half-day boundary/);
+  });
+});
+
+describe('3. Proofreader stale terminal no_transcription call handling', () => {
+  const makeCallConn = (rows) => () => {
+    const chain = {
+      where() { return chain; },
+      whereNot() { return chain; },
+      whereRaw() { return chain; },
+      modify() { return chain; },
+      select() { return Promise.resolve(rows); },
+    };
+    return chain;
+  };
+
+  test('ignores >24h retry-exhausted no_transcription call but keeps retryable, recent, or pending calls fail-closed', async () => {
+    const asOf = new Date('2026-12-04T09:10:00Z');
+    const unread = [];
+    const rows = [
+      {
+        direction: 'inbound',
+        transcription: null,
+        recording_sid: 'RE_OLD_TERMINAL',
+        created_at: new Date('2026-10-24T15:46:47Z'),
+        updated_at: new Date('2026-10-24T15:47:00Z'),
+        call_outcome: 'completed',
+        processing_status: 'no_transcription',
+        extraction_attempts: 10,
+      },
+      {
+        direction: 'inbound',
+        transcription: null,
+        recording_sid: 'RE_OLD_RETRYABLE',
+        created_at: new Date('2026-10-24T15:46:47Z'),
+        updated_at: new Date('2026-10-24T15:47:00Z'),
+        call_outcome: 'completed',
+        processing_status: 'no_transcription',
+        extraction_attempts: 1,
+      },
+      {
+        direction: 'inbound',
+        transcription: null,
+        recording_sid: 'RE_RECENT_NO_TX',
+        created_at: new Date('2026-12-04T05:00:00Z'),
+        updated_at: new Date('2026-12-04T05:01:00Z'),
+        call_outcome: 'completed',
+        processing_status: 'no_transcription',
+        extraction_attempts: 10,
+      },
+      {
+        direction: 'inbound',
+        transcription: null,
+        recording_sid: 'RE_OLD_PENDING',
+        created_at: new Date('2026-11-01T15:00:00Z'),
+        updated_at: new Date('2026-11-01T15:01:00Z'),
+        call_outcome: 'completed',
+        processing_status: 'pending',
+        extraction_attempts: 10,
+      },
+    ];
+
+    await proofreaderRecord._internals.readCalls(makeCallConn(rows), { customerId: 'c1', asOf }, unread);
+    expect(unread).toHaveLength(3);
+    expect(unread.every((u) => u.reason === 'not_transcribed')).toBe(true);
+  });
+});
+
+describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () => {
+  const cleanData = {
+    todayEt: '2026-12-04',
+    run: {
+      id: 'r1',
+      status: 'completed',
+      started_at: '2026-12-04T09:10:00Z',
+      completed_at: '2026-12-04T09:11:05Z',
+      total_evaluated: 120,
+      total_skipped: 28,
+      total_changed: 1,
+      total_failed: 0,
+    },
+    moves: [{
+      scheduled_service_id: 'svc-1',
+      first_name: 'Sample',
+      last_name: 'CustomerA',
+      city: 'ZoneNorth',
+      service_type: 'Quarterly Pest Control Service',
+      old_scheduled_date: new Date('2026-12-26T00:00:00.000Z'),
+      old_window_start: '12:00:00',
+      new_scheduled_date: new Date('2026-12-21T00:00:00.000Z'),
+      new_window_start: '10:00:00',
+      route_metrics_snapshot: { road: { saving_minutes: 35 } },
+    }],
+    failures: [],
+    proofreaderHolds: [],
+    unexpectedSms: [],
+    overlaps: [],
+    splitVisits: [],
+  };
+
+  test('sends clean daily email with UTC-DATE calendar dates preserved (no off-by-one shift)', async () => {
+    const sent = [];
+    const alerts = [];
+    let stamped = false;
+
+    const res = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-04T09:25:00Z'),
+      alreadySentToday: async () => false,
+      loadData: async () => cleanData,
+      sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
+      raiseAdminAlert: async (...args) => { alerts.push(args); },
+      stampSentToday: async () => { stamped = true; },
+    });
+
+    expect(res.sent).toBe(true);
+    expect(res.subject).toMatch(/^Auto-Dispatch Audit \(2026-12-04\)/);
+    expect(res.text).toContain('2026-12-26 12 PM → 2026-12-21 10 AM');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toBe('contact@wavespestcontrol.com');
+    expect(alerts).toHaveLength(0);
+    expect(stamped).toBe(true);
+  });
+
+  test('escalates subject to FIX: and raises a valid composed admin alert via raiseAdminAlert', async () => {
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
+    const sent = [];
+    const alerts = [];
+    const raiseAdminAlert = async (category, spec, opts) => {
+      const composedAlert = composeAdminAlert(spec);
+      alerts.push({ category, spec, composedAlert, opts });
+    };
+    const failedData = {
+      ...cleanData,
+      run: { ...cleanData.run, status: 'completed_with_errors', total_failed: 1 },
+      failures: [{
+        first_name: 'Sample',
+        last_name: 'CustomerB',
+        city: 'ZoneEast',
+        old_scheduled_date: '2026-12-18',
+        new_scheduled_date: '2026-12-19',
+        error_message: 'Synthetic apply error',
+      }],
+      proofreaderHolds: [{
+        first_name: 'Sample',
+        last_name: 'CustomerC',
+        city: 'ZoneWest',
+        old_scheduled_date: '2026-12-22',
+        reason_code: 'PROOFREADER_HOLD',
+        constraints_checked: { proofreader: { why: 'customer_rule' } },
+      }],
+    };
+
+    const res = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-04T09:25:00Z'),
+      alreadySentToday: async () => false,
+      loadData: async () => failedData,
+      sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
+      raiseAdminAlert,
+      stampSentToday: async () => {},
+    });
+
+    expect(res.sent).toBe(true);
+    expect(res.subject).toMatch(/^FIX: Auto-Dispatch Audit \(2026-12-04\)/);
+    expect(res.text).toContain('Proofreader held (rule)');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].category).toBe('ops_digest');
+    expect(alerts[0].composedAlert.headline).toBe('Schedule — Auto-dispatch found issues');
+    expect(alerts[0].opts.dedupeKey).toBe('auto-dispatch-audit-issues:2026-12-04');
+  });
+
+  test('deduplicates paired two-way-swap and two_stop_pair_clear savings and preserves estimate fallback', () => {
+    const swapTotal = nightlyAuditEmail._private.sumNetDriveMinutes([
+      { scheduled_service_id: 'a', constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: null, net_saving_minutes: 18 } } },
+      { scheduled_service_id: 'b', constraints_checked: { two_way_swap: { partner_id: 'a', road_saving_minutes: null, net_saving_minutes: 18 } } },
+    ]);
+    expect(swapTotal).toBe(18);
+    const swapMeta = nightlyAuditEmail._private.driveSavedMinutes({
+      scheduled_service_id: 'a',
+      constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: null, net_saving_minutes: 18 } },
+    });
+    expect(swapMeta.source).toBe('est');
+
+    const pairClearTotal = nightlyAuditEmail._private.sumNetDriveMinutes([
+      { scheduled_service_id: 'x', constraints_checked: { two_stop_pair_clear: { partner_service_id: 'y', pair_drive_saving_minutes: 31 } } },
+      { scheduled_service_id: 'y', constraints_checked: { two_stop_pair_clear: { partner_service_id: 'x', pair_drive_saving_minutes: 31 } } },
+    ]);
+    expect(pairClearTotal).toBe(31);
+  });
+
+  test('does not suppress 2-hour overlapping jobs or >2 stops in the same hour as approved shared windows', () => {
+    const savedGate = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+    try {
+      const twoHourConflict = {
+        scheduled_date: '2026-12-18',
+        technician_id: 'tech-1',
+        id_a: 's1', visit_id_a: null, status_a: 'confirmed', start_a: '09:00:00', end_a: '11:00:00', dur_a: 120, svc_a: 'Quarterly Pest Control Service', rpv_a: null, held_a: null,
+        id_b: 's2', visit_id_b: null, status_b: 'confirmed', start_b: '09:00:00', end_b: '10:00:00', dur_b: 60, svc_b: 'Quarterly Pest Control Service', rpv_b: null, held_b: null,
+      };
+      expect(nightlyAuditEmail._private.isApprovedSharedOverlap(twoHourConflict)).toBe(false);
+
+      const threeInHour = {
+        scheduled_date: '2026-12-18',
+        technician_id: 'tech-1',
+        id_a: 's1', visit_id_a: null, status_a: 'confirmed', start_a: '09:00:00', end_a: '10:00:00', dur_a: 45, svc_a: 'Quarterly Pest Control Service', rpv_a: null, held_a: null,
+        id_b: 's2', visit_id_b: null, status_b: 'confirmed', start_b: '09:00:00', end_b: '10:00:00', dur_b: 45, svc_b: 'Quarterly Pest Control Service', rpv_b: null, held_b: null,
+      };
+      const counts = new Map([['2026-12-18|tech-1|09:00', new Set(['s1', 's2', 's3'])]]);
+      expect(nightlyAuditEmail._private.isApprovedSharedOverlap(threeInHour, counts)).toBe(false);
+    } finally {
+      if (savedGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = savedGate;
+    }
+  });
+
+  test('fails closed for non-internal email recipients', async () => {
+    const sent = [];
+    const res = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-04T09:25:00Z'),
+      to: 'external.user@example.com',
+      alreadySentToday: async () => false,
+      loadData: async () => cleanData,
+      sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
+      raiseAdminAlert: async () => {},
+      stampSentToday: async () => {},
+    });
+
+    expect(res.skipped).toBe('recipient');
+    expect(sent).toHaveLength(0);
+  });
+
+  test('defers 4:25 AM tick if run is missing or hard-failed, then reports on 5:15 AM catch-up tick', async () => {
+    const sent = [];
+    const hardFailedData = { ...cleanData, run: { ...cleanData.run, status: 'failed' }, moves: [] };
+
+    const early = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-04T09:25:00Z'),
+      isCatchUpTick: false,
+      alreadySentToday: async () => false,
+      loadData: async () => hardFailedData,
+      sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
+      raiseAdminAlert: async () => {},
+      stampSentToday: async () => {},
+    });
+    expect(early.skipped).toBe('waiting_for_catchup');
+    expect(sent).toHaveLength(0);
+
+    const late = await nightlyAuditEmail.runAutoDispatchAuditEmail({
+      nowDate: new Date('2026-12-04T10:15:00Z'),
+      isCatchUpTick: true,
+      alreadySentToday: async () => false,
+      loadData: async () => hardFailedData,
+      sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
+      raiseAdminAlert: async () => {},
+      stampSentToday: async () => {},
+    });
+    expect(late.sent).toBe(true);
+    expect(late.subject).toMatch(/^FIX: Auto-Dispatch Audit/);
+    expect(sent).toHaveLength(1);
+  });
+});

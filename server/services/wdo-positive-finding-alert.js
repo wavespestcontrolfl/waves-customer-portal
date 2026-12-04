@@ -154,6 +154,47 @@ function inputsHaveTermiteTreatment(data) {
     || ENGINE_TERMITE_KEYS.some((k) => Boolean(eng[k]));
 }
 
+function lineMatchesWdoInspection(line) {
+  if (!line || typeof line !== 'object') return false;
+  const key = String(line.serviceKey || line.service_key || line.service || line.key || '').trim();
+  if (RODENT_KEY_RE.test(key)) return false;
+  if (WDO_INSPECTION_KEY_RE.test(key)) return true;
+  const text = `${line.name || ''} ${line.label || ''} ${line.title || ''} ${line.description || ''}`.trim();
+  return WDO_INSPECTION_TEXT_RE.test(text);
+}
+
+function itemIsWdoInspection(line) {
+  return lineMatchesWdoInspection(line) && isPricedLine(line);
+}
+
+function inputsHaveWdoInspection(data) {
+  const inputs = data.inputs || {};
+  const eng = data.engineInputs?.services || {};
+  const selected = Array.isArray(data.engineRequest?.selectedServices) ? data.engineRequest.selectedServices : [];
+  return inputs.svcWdo === true
+    || Boolean(eng.wdo || eng.wdo_inspection || eng.wdoInspection)
+    || selected.some((s) => String(s || '').toUpperCase() === 'WDO');
+}
+
+// True when an estimate prices a WDO inspection on its current authoritative
+// revision (separate from isTermiteTreatmentEstimate so positive-WDO follow-up
+// still requires an actual treatment quote).
+function isWdoInspectionEstimate(estimate) {
+  if (!estimate) return false;
+  const data = parseEstimateData(estimate.estimate_data ?? estimate.estimateData);
+  if (!data) return false;
+  if (proposalIsAuthoritative(data)) {
+    const pLines = proposalLines(data.proposal);
+    if (pLines.length) return pLines.some(itemIsWdoInspection);
+  }
+  const pricingAuthority = estimate.pricing_authority ?? estimate.pricingAuthority ?? null;
+  const container = storedEstimateContainer(data, { pricingAuthority });
+  if (container) return containerPricedLines(container).some(itemIsWdoInspection);
+  const topOneTime = flattenLists([data.oneTimeServices]);
+  if (topOneTime.length) return topOneTime.some(itemIsWdoInspection);
+  return inputsHaveWdoInspection(data);
+}
+
 // True when an estimate prices termite/WDO treatment work on its current
 // authoritative revision (never a WDO-only inspection, rodent bait quote,
 // stale pre-reprice engineResult, or unpriced quoteRequired placeholder).
@@ -278,6 +319,7 @@ async function notifyPositiveWdoFindingIfNeeded({
         dedupeKey,
         customerId: String(project.customer_id),
         projectId: String(project.id),
+        draftQuoteLink: `/admin/estimates?new=1&customerId=${encodeURIComponent(project.customer_id)}&serviceInterest=termite_treatment`,
       },
     },
   );
@@ -292,6 +334,7 @@ module.exports = {
   ALERT_DONE_WHEN,
   isPositiveWdoProject,
   isTermiteTreatmentEstimate,
+  isWdoInspectionEstimate,
   deliveredTermiteTreatmentEstimate,
   hasRecentTermiteEstimate,
   buildPositiveWdoAction,

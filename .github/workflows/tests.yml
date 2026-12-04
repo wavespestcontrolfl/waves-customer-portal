@@ -254,6 +254,7 @@ jobs:
             tests/r2-cancel-plan-and-offboarding-2.test.js \
             tests/r2-customer-merge-and-account-attach-2.test.js \
             tests/referral-existing-customer-domestic-phone.test.js \
+            tests/schedule-block-reminders-postgres.test.js \
             tests/series-extend-anchor-exception-refuter.test.js \
             tests/series-extend-anchor-ignores-exception.test.js
           IB_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_ib_workflow_ci npx jest --ci --silent --runInBand tests/intelligence-bar-workflow-baseline-db.test.js
@@ -514,6 +515,7 @@ jobs:
             tests/compliance-per-property-caps.db.test.js \
             tests/compliance-rolling-year.db.test.js \
             tests/customer-estimates-on-record.test.js \
+            tests/geo-grid-weak-neighborhoods.db.test.js \
             tests/invoice-create-discount-stacking-postgres.test.js \
             tests/lawn-bermuda-removal-config-migrations.db.test.js \
             tests/lawn-bermuda-removal-pricing.test.js \
@@ -610,6 +612,7 @@ jobs:
             tests/estimate-email-pdf-note-fixture-copy-migration-postgres.test.js \
             tests/estimate-email-pdf-note-migration-postgres.test.js \
             tests/estimate-email-pdf-note-paragraph-migration-postgres.test.js \
+            tests/estimate-emails-no-price-migration-postgres.test.js \
             tests/estimate-extension-notice-fixture-migration-postgres.test.js \
             tests/estimate-followup-average-fixture-price-migration-postgres.test.js \
             tests/estimate-followup-average-fixture-price-restore-migration-postgres.test.js \
@@ -671,16 +674,11 @@ jobs:
         env:
           VISIT_PACKET_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
         run: npx jest --ci --silent --runInBand tests/estimate-draft-retire-postgres.test.js
-      - name: Invoice-issued closeout resolver transaction tests
+      - name: Invoice-issued closeout and claim ownership transaction tests
         working-directory: server
         env:
           DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/invoice-issued-closeout-postgres.test.js
-      - name: Invoice claim ownership transaction tests
-        working-directory: server
-        env:
-          DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/invoice-claim-ownership-postgres.test.js tests/invoice-review-hold-serializer-postgres.test.js tests/invoice-scheduled-readiness-postgres.test.js tests/admin-customers-payer-linked-invoices-postgres.test.js
+        run: npx jest --ci --silent --runInBand tests/invoice-issued-closeout-postgres.test.js tests/invoice-claim-ownership-postgres.test.js tests/invoice-review-hold-serializer-postgres.test.js tests/invoice-scheduled-readiness-postgres.test.js tests/admin-customers-payer-linked-invoices-postgres.test.js
       - name: Visit summary identity transaction tests
         working-directory: server
         env:
@@ -692,16 +690,11 @@ jobs:
         env:
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
         run: npx jest --ci --silent --runInBand tests/billing-email-provider-connection-postgres.test.js tests/billing-email-ownership-lock-postgres.test.js tests/billing-reminder-ledger-postgres.test.js
-      - name: Invoice follow-up held-touch retime, Auto Pay hold timeout and at-risk clear tests
+      - name: Invoice follow-up hold and customer dunning PostgreSQL tests
         working-directory: server
         env:
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand --forceExit tests/invoice-followups-hold-retime-postgres.test.js tests/invoice-followups-autopay-hold-timeout-postgres.test.js tests/invoice-followups-at-risk-clear-postgres.test.js
-      - name: Customer dunning schedule and reconciliation fence PostgreSQL tests
-        working-directory: server
-        env:
-          APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand --forceExit tests/customer-dunning-schedules-migration-postgres.test.js tests/reconciliation-fence-read-only-postgres.test.js tests/customer-dunning-schedule-postgres.test.js tests/customer-dunning-email-authority-postgres.test.js tests/customer-dunning-live-wiring-postgres.test.js tests/customer-dunning-merge-postgres.test.js tests/customer-merge-linked-invoice-fence-postgres.test.js tests/customer-dunning-member-landing-postgres.test.js tests/customer-dunning-timeline-postgres.test.js
+        run: npx jest --ci --silent --runInBand --forceExit tests/invoice-followups-hold-retime-postgres.test.js tests/invoice-followups-autopay-hold-timeout-postgres.test.js tests/invoice-followups-at-risk-clear-postgres.test.js tests/customer-dunning-schedules-migration-postgres.test.js tests/reconciliation-fence-read-only-postgres.test.js tests/customer-dunning-schedule-postgres.test.js tests/customer-dunning-email-authority-postgres.test.js tests/customer-dunning-live-wiring-postgres.test.js tests/customer-dunning-merge-postgres.test.js tests/customer-merge-linked-invoice-fence-postgres.test.js tests/customer-dunning-member-landing-postgres.test.js tests/customer-dunning-timeline-postgres.test.js
       - name: Booking capacity commit transaction tests
         working-directory: server
         env:
@@ -723,46 +716,21 @@ jobs:
         # job still runs every server test; this step adds the coverage gate.
         working-directory: server
         run: npm run test:customer-coverage
-      - name: Customer App preference, delivery, and billing connection tests
+      - name: Customer App, billing replay, overdue, and text-leg PostgreSQL tests
         working-directory: server
         env:
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/customer-app-notifications-postgres.test.js tests/billing-app-provider-connection-postgres.test.js
-      - name: Billing email replay eligibility query tests
-        working-directory: server
-        env:
-          APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/billing-email-replay-eligibility-postgres.test.js tests/billing-email-invoice-replay-eligibility-postgres.test.js
-      - name: Quiet overdue invoices query tests
-        working-directory: server
-        env:
-          APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand --no-coverage tests/quiet-overdue-invoices-postgres.test.js
-      - name: Billing Text-leg dedupe tests
-        working-directory: server
-        env:
-          APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/billing-text-leg-dedupe-postgres.test.js tests/invoice-text-leg-single-handoff-postgres.test.js tests/payer-invoice-sms-window-hold-postgres.test.js
+        run: npx jest --ci --silent --runInBand --no-coverage tests/customer-app-notifications-postgres.test.js tests/billing-app-provider-connection-postgres.test.js tests/billing-email-replay-eligibility-postgres.test.js tests/billing-email-invoice-replay-eligibility-postgres.test.js tests/quiet-overdue-invoices-postgres.test.js tests/billing-text-leg-dedupe-postgres.test.js tests/invoice-text-leg-single-handoff-postgres.test.js tests/payer-invoice-sms-window-hold-postgres.test.js
       - name: Intelligence Bar cancel recovery lease, fence and restore-race tests
         working-directory: server
         env:
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
         run: npx jest --ci --silent --runInBand --forceExit tests/ib-cancel-effect-bundles-postgres.test.js
-      - name: Queued invoice replay lock tests
+      - name: Queued invoice replay, email send-phase, and SendGrid webhook tests
         working-directory: server
         env:
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/invoice-deferred-replay-lock-postgres.test.js
-      - name: Transactional email provider send-phase tests
-        working-directory: server
-        env:
-          APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/transactional-email-provider-phase-postgres.test.js
-      - name: SendGrid webhook attempt fence tests
-        working-directory: server
-        env:
-          APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/sendgrid-webhook-attempt-fence-postgres.test.js
+        run: npx jest --ci --silent --runInBand tests/invoice-deferred-replay-lock-postgres.test.js tests/transactional-email-provider-phase-postgres.test.js tests/sendgrid-webhook-attempt-fence-postgres.test.js
       - name: Service-coordinate recovery transaction tests
         working-directory: server
         env:
@@ -856,6 +824,9 @@ jobs:
           - part: 2
             first: 3
             second: 4
+          - part: 3
+            first: 5
+            second: 6
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -902,7 +873,8 @@ jobs:
             env:
               DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
             run: npx knex migrate:latest --knexfile server/knexfile.js
-      - name: DB-gated suites, lane ${{ matrix.first }} of 4 (serial, against the migrated database)
+      # Each lane has its own Postgres server, as before.
+      - name: DB-gated suites, lane ${{ matrix.first }} of 6 (serial, against the migrated database)
         id: db-gated
         background: true
         working-directory: server
@@ -922,8 +894,8 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/4 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
-      - name: DB-gated suites, lane ${{ matrix.second }} of 4 (serial, against the migrated database)
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+      - name: DB-gated suites, lane ${{ matrix.second }} of 6 (serial, against the migrated database)
         id: db-gated-2
         background: true
         working-directory: server
@@ -933,7 +905,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/4 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
       - name: Wait for both lanes (fails if either failed)
         wait-all:
 
@@ -953,7 +925,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       NODE_ENV: test
       JWT_SECRET: ci-only-test-secret
@@ -985,7 +957,7 @@ jobs:
         # this file grows that large.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/4 --testSequencer=./tests/helpers/time-balanced-sequencer.js --config='{"workerIdleMemoryLimit":"2GB","testTimeout":15000}'
+        run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --config='{"workerIdleMemoryLimit":"2GB","testTimeout":15000}'
 
   client:
     needs: scope
@@ -1014,7 +986,7 @@ jobs:
         run: npm run build
 
   # The whole client suite (708 files, ~12 min on one runner, the longest job
-  # of the run once the server job ran in lanes) as three parallel shards.
+  # of the run once the server job ran in lanes) as four parallel shards.
   # `vitest --shard` splits the test files deterministically: every file runs
   # in exactly one shard. No coverage here; the floor is the `client` job's.
   client-unit:
@@ -1025,7 +997,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -1035,7 +1007,7 @@ jobs:
       - uses: ./.github/actions/npm-install
       - name: Client tests (vitest)
         working-directory: client
-        run: npx vitest run --silent --shard=${{ matrix.shard }}/3
+        run: npx vitest run --silent --shard=${{ matrix.shard }}/4
 
   # Pure server/ PRs skip the full 4-runner client build + 708-file Vitest matrix
   # and run only the ~22 client tests that directly import or read ../server/ files.

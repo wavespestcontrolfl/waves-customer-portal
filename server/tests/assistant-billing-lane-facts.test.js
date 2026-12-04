@@ -31,7 +31,7 @@ const {
 const drafter = fs.readFileSync(path.join(__dirname, '../services/sms-shadow-drafter.js'), 'utf8');
 const scheduler = fs.readFileSync(path.join(__dirname, '../services/scheduler.js'), 'utf8');
 const amountRecheck = fs.readFileSync(path.join(__dirname, '../services/sms-amount-recheck.js'), 'utf8');
-const agent = fs.readFileSync(path.join(__dirname, '../services/ai-assistant/managed-agent-config.js'), 'utf8');
+const houseVoice = fs.readFileSync(path.join(__dirname, '../services/sms-house-voice.js'), 'utf8');
 
 const CREDIT_CARD = { method_type: 'card', card_funding: 'credit' };
 const DEBIT_CARD = { method_type: 'card', card_funding: 'debit' };
@@ -354,17 +354,8 @@ describe('the amounts the facts publish are the amounts the guards authorize', (
 });
 
 describe('no surface still restricts the exception to an EXPLICIT lane', () => {
-  test('the house voice and both tool descriptions agree', () => {
-    // The house voice and BOTH tool descriptions have to agree, or the model
-    // is told to withhold a real price the account fact just authorized. This
-    // pins the AGREEMENT rather than the individual call sites: a third
-    // description added later that reintroduced the qualifier fails here.
-    expect(agent).not.toMatch(/explicit monthly-membership/);
-    const toolDescriptions = agent.match(/description: `[^`]*monthly rate[^`]*`/g) || [];
-    expect(toolDescriptions.length).toBe(2);
-    for (const desc of toolDescriptions) {
-      expect(desc).toMatch(/Billing lane/);
-      expect(desc).toMatch(/owner-set or inferred/);
-    }
+  test('the shared house voice never restricts monthly membership to explicit-only', () => {
+    expect(houseVoice).not.toMatch(/explicit monthly-membership/);
+    expect(houseVoice).toMatch(/Billing lane/);
   });
 });

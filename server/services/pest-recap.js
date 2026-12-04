@@ -182,6 +182,7 @@ const COMMON_PRODUCTS_SQL = `
       JOIN service_records sr ON sr.id = sp.service_record_id
       JOIN products_catalog pc ON pc.id = sp.product_id
      WHERE pc.active = true
+       AND pc.tech_selectable = true
        AND sr.status = 'completed'
        -- An area add-on's product row rides its host's record: it is the add-on's work, never the host line's usual product.
        AND sp.area_addon_key IS NULL
@@ -309,7 +310,7 @@ function recapServiceIdentity(svc, profile) {
  */
 function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
   return knex('products_catalog')
-    .where({ active: true })
+    .where({ active: true, tech_selectable: true })
     .orderBy('category')
     .orderBy('name')
     .select(
@@ -507,11 +508,10 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
   // product_id lets the modal match a recorded row to its catalog entry
   // by stable id (codex P2 r16) — a rename between visits would otherwise
   // duplicate the product on resubmit. Column-guarded like the writers.
-  const hasProductIdCol = existingRecord
-    ? await knex.schema.hasColumn('service_products', 'product_id').catch(() => false)
-    : false;
-  const existingProducts = existingRecord
-    ? await knex('service_products')
+  let existingProducts = [];
+  if (existingRecord) {
+    const hasProductIdCol = await knex.schema.hasColumn('service_products', 'product_id').catch(() => false);
+    existingProducts = await knex('service_products')
       .where({ service_record_id: existingRecord.id })
       .select([
         'product_name', 'product_category', 'active_ingredient', 'moa_group',
@@ -523,10 +523,10 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
       .catch(() => {
         productsLoadFailed = true;
         return [];
-      })
-    : [];
+      });
+  }
 
-  if (existingRecord && existingProducts.length) await attachLedgerFacts(existingRecord.id, existingProducts, knex);
+  if (existingProducts.length) await attachLedgerFacts(existingRecord.id, existingProducts, knex);
 
   // null when the caller did not ask for the list.
   const commonProducts = await commonProductsLoad;
@@ -535,6 +535,9 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
   // none). The recap's own `eligible` stays pest control only.
   const { lane, typedType } = await sheetRecordFor(profile, svc, knex);
   const traceOnReport = lane || typedType ? await visitTraceOnReport(svc, profile, lane, knex) : undefined;
+  const dosageHints = includeCommonProducts
+    ? await require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile, catalog: products })
+    : null;
 
   return {
     ok: true,
@@ -543,6 +546,7 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
     // Whether a saved trace would show on a lane or typed visit's report,
     // so the sheet holds only on a map the customer would see.
     ...(traceOnReport === undefined ? {} : { traceOnReport }),
+    ...(dosageHints ? { dosageHints } : {}),
     // Typed voice fill (GATE_TYPED_VOICE_FILL, step 3 "after sending"): the
     // sheet offers to book the follow-up a completion suggests (bed bug,
     // flea, cockroach and the knockdowns), as the office's Schedule
@@ -664,6 +668,144 @@ function recapVisitIdentityChanged(expected, locked, customerRow) {
   const live = resolveVisitAddress({ visit: locked, customer: customerRow || {} });
   const want = expected.address || {};
   return ['line1', 'line2', 'city', 'state', 'zip'].some((field) => !sameIdentityKey(want[field], live[field]));
+}
+
+async function loadPriorServiceProducts(trx, existing) {
+  if (!existing) return { retainedProductIds: [], priorProductNameSet: new Set() };
+  const rows = await trx('service_products')
+    .where({ service_record_id: existing.id })
+    .select('product_id', 'product_name');
+  const retainedProductIds = rows.map((row) => canonicalProductId(row.product_id)).filter(Boolean);
+  const priorProductNameSet = new Set(
+    rows.map((row) => String(row.product_name || '').trim().toLowerCase()).filter(Boolean),
+  );
+  return { retainedProductIds, priorProductNameSet };
+}
+
+function operationalBadRequest(message) {
+  const err = new Error(message);
+  err.isOperational = true;
+  err.statusCode = 400;
+  return err;
+}
+
+async function findCatalogBySubmittedName(trx, rawName) {
+  const exactRows = await trx('products_catalog')
+    .whereRaw('LOWER(TRIM(name)) = ?', [rawName])
+    .select('*');
+  const exactMatches = (Array.isArray(exactRows) ? exactRows : [])
+    .filter((r) => String(r?.name || '').trim().toLowerCase() === rawName);
+  if (exactMatches.length === 1) return { row: exactMatches[0], ambiguous: false };
+  if (exactMatches.length > 1) return { row: null, ambiguous: true };
+
+  const aliasRows = await trx('product_aliases')
+    .whereRaw('LOWER(TRIM(alias_name)) = ?', [rawName])
+    .select('product_id');
+  const aliasIds = [...new Set((Array.isArray(aliasRows) ? aliasRows : []).map((r) => r?.product_id).filter(Boolean))];
+  if (aliasIds.length > 1) return { row: null, ambiguous: true };
+  if (aliasIds.length === 1) {
+    const byAlias = await trx('products_catalog')
+      .where({ id: aliasIds[0] })
+      .first('*');
+    if (byAlias) return { row: byAlias, ambiguous: false };
+  }
+
+  const subRows = await trx('products_catalog')
+    .where('name', 'ilike', `%${rawName}%`)
+    .select('*');
+  const matched = (Array.isArray(subRows) ? subRows : [])
+    .filter((r) => String(r?.name || '').toLowerCase().includes(rawName));
+  if (matched.length === 1) return { row: matched[0], ambiguous: false };
+  if (matched.length > 1) return { row: null, ambiguous: true };
+  return { row: null, ambiguous: false };
+}
+
+async function resolveNameOnlyCandidateIds(trx, products) {
+  const ids = [];
+  for (const item of Array.isArray(products) ? products : []) {
+    if (item?.product_id != null) continue;
+    const rawName = String(item?.product_name || item?.name || '').trim().toLowerCase();
+    if (!rawName) continue;
+    const { row } = await findCatalogBySubmittedName(trx, rawName);
+    const cid = row?.id && row?.name ? canonicalProductId(row.id) : null;
+    if (cid) ids.push(cid);
+  }
+  return ids;
+}
+
+function isPriorNameOnlyAllowed(rawName, matched, priorProductIdSet, priorProductNameSet) {
+  if (priorProductNameSet && priorProductNameSet.has(rawName)) return true;
+  if (!matched || matched.id == null || !priorProductIdSet) return false;
+  return priorProductIdSet.has(canonicalProductId(matched.id));
+}
+
+function assertNameOnlySelectable(rawName, displayName, matched, ambiguous, priorAllowed) {
+  if (priorAllowed) return;
+  if (ambiguous) {
+    throw operationalBadRequest(`Ambiguous product name — select the exact catalog product: ${displayName}`);
+  }
+  if (!matched) return;
+  if (matched.active === false) throw operationalBadRequest(`Product is inactive: ${matched.name}`);
+  if (matched.tech_selectable === false) {
+    throw operationalBadRequest(`Product is not selectable for field applications: ${matched.name}`);
+  }
+}
+
+async function validateNameOnlyRecapProduct(trx, entry, ctx) {
+  const row = entry.row || {};
+  const rawName = String(row.product_name || '').trim().toLowerCase();
+  if (!rawName) return null;
+  const { row: found, ambiguous } = await findCatalogBySubmittedName(trx, rawName);
+  const matched = (found && ctx.snapshotCatalogById && ctx.snapshotCatalogById.get(canonicalProductId(found.id))) || found || null;
+  entry.resolvedLedgerChecked = true;
+  entry.resolvedLedgerCatalogId = matched ? (matched.id ?? null) : null;
+  const priorAllowed = isPriorNameOnlyAllowed(rawName, matched, ctx.priorProductIdSet, ctx.priorProductNameSet);
+  assertNameOnlySelectable(rawName, row.product_name, matched, ambiguous, priorAllowed);
+  return matched && matched.id && matched.name ? matched : null;
+}
+
+function findPriorRatedRow(entry, priorById, priorByName) {
+  if (entry.catalogId != null && priorById.has(String(entry.catalogId))) return priorById.get(String(entry.catalogId));
+  const canonicalKey = String(entry.row.product_name || '').trim().toLowerCase();
+  if (priorByName.has(canonicalKey)) return priorByName.get(canonicalKey);
+  return entry.submittedProductName ? (priorByName.get(entry.submittedProductName) || null) : null;
+}
+
+function partialReplaceMatchNames(productEntries) {
+  const names = new Set();
+  for (const e of productEntries) {
+    const canon = String(e.row?.product_name || '').trim().toLowerCase();
+    if (canon) names.add(canon);
+    if (e.submittedProductName) names.add(e.submittedProductName);
+  }
+  return [...names];
+}
+
+function takeLegacyLedgerId(legacyByName, spName, submittedName) {
+  for (const key of [String(spName || '').trim().toLowerCase(), submittedName]) {
+    if (key && legacyByName.has(key)) {
+      const id = legacyByName.get(key);
+      legacyByName.delete(key);
+      return id;
+    }
+  }
+  return null;
+}
+
+async function resolveRecapCatalogRow(trx, entry, { snapshotCatalogById, priorProductIdSet, priorProductNameSet } = {}) {
+  if (entry.submittedProductId == null) {
+    return validateNameOnlyRecapProduct(trx, entry, { snapshotCatalogById, priorProductIdSet, priorProductNameSet });
+  }
+  const lockedRow = snapshotCatalogById?.get(canonicalProductId(entry.submittedProductId));
+  const catalog = lockedRow || await trx('products_catalog')
+    .whereRaw('id::text = ?', [entry.submittedProductId])
+    .first('id', 'name', 'category', 'active_ingredient', 'moa_group', 'application_method', 'active', 'tech_selectable');
+  if (!catalog) throw operationalBadRequest(`Product not found: ${entry.submittedProductId}`);
+  if (catalog.active === false) throw operationalBadRequest(`Product is inactive: ${catalog.name}`);
+  if (catalog.tech_selectable === false && !priorProductIdSet?.has(canonicalProductId(catalog.id))) {
+    throw operationalBadRequest(`Product is not selectable for field applications: ${catalog.name}`);
+  }
+  return catalog;
 }
 
 async function submitRecap({
@@ -937,19 +1079,19 @@ async function submitRecap({
     // would follow later EPA / re-entry / approval edits (codex P2 #3742
     // r4). The product loop below re-validates the submitted rows, which
     // the FOR UPDATE here keeps unchanged meanwhile.
-    const retainedProductIds = existing
-      ? (await trx('service_products')
-        .where({ service_record_id: existing.id })
-        .whereNotNull('product_id')
-        .select('product_id'))
-        .map((row) => canonicalProductId(row.product_id))
-      : [];
+    const { retainedProductIds, priorProductNameSet } = await loadPriorServiceProducts(trx, existing);
+    const nameOnlyCandidateIds = await resolveNameOnlyCandidateIds(trx, products);
     const snapshotProductIds = [...new Set([
       ...(Array.isArray(products) ? products : []).map((p) => canonicalProductId(p?.product_id)),
+      ...nameOnlyCandidateIds,
       ...retainedProductIds,
-    ].filter(Boolean))];
+    ].filter(Boolean))].sort();
     const snapshotCatalogRows = snapshotProductIds.length
-      ? await trx('products_catalog').whereRaw('lower(id::text) = ANY(?)', [snapshotProductIds]).forUpdate().select('*')
+      ? await trx('products_catalog')
+        .whereRaw('lower(id::text) = ANY(?)', [snapshotProductIds])
+        .orderBy('id', 'asc')
+        .forUpdate()
+        .select('*')
       : [];
     const snapshotCatalogById = new Map(snapshotCatalogRows.map((row) => [canonicalProductId(row.id), row]));
     const reportProductFactsSnapshot = {};
@@ -1345,26 +1487,20 @@ async function submitRecap({
           err.statusCode = 400;
           throw err;
         }
-        if (entry.submittedProductId == null) continue;
-        const catalog = await trx('products_catalog')
-          .whereRaw('id::text = ?', [entry.submittedProductId])
-          .first('id', 'name', 'category', 'active_ingredient', 'moa_group', 'application_method', 'active');
-        // A supplied id that doesn't resolve is REJECTED, not silently
-        // demoted to the name path (codex P1 r11) — same contract as the
-        // /complete validation; the id-less legacy path stays for
-        // payloads that never sent one. The throw rolls the trx back.
-        if (!catalog) {
-          const err = new Error(`Product not found: ${entry.submittedProductId}`);
-          err.isOperational = true;
-          err.statusCode = 400;
-          throw err;
-        }
-        if (catalog.active === false) {
-          const err = new Error(`Product is inactive: ${catalog.name}`);
-          err.isOperational = true;
-          err.statusCode = 400;
-          throw err;
-        }
+        // Retain the original submitted name ONLY for name-only submissions
+        // (verified to resolve to this catalog row) so an ID-backed submission
+        // with a mismatched label can never touch another product's row or rate.
+        entry.submittedProductName = entry.submittedProductId == null
+          ? String(entry.row.product_name || '').trim().toLowerCase()
+          : null;
+        // Validate both ID-submitted and name-only entries against active /
+        // tech_selectable quarantine (preserving previously recorded visit rows).
+        const catalog = await resolveRecapCatalogRow(trx, entry, {
+          snapshotCatalogById,
+          priorProductIdSet: new Set(retainedProductIds),
+          priorProductNameSet,
+        });
+        if (!catalog) continue;
         entry.catalogId = catalog.id;
         if (hasProductIdCol) entry.row.product_id = entry.catalogId;
         // Bind the persisted row's metadata to the VALIDATED catalog row
@@ -1413,8 +1549,7 @@ async function submitRecap({
           withRate.map((r) => [String(r.product_name || '').trim().toLowerCase(), r]),
         );
         for (const e of rateless) {
-          const prior = (e.catalogId != null ? priorById.get(String(e.catalogId)) : null)
-            || priorByName.get(String(e.row.product_name).trim().toLowerCase());
+          const prior = findPriorRatedRow(e, priorById, priorByName);
           if (prior) {
             e.row.application_rate = prior.application_rate;
             e.row.rate_unit = prior.rate_unit;
@@ -1464,7 +1599,7 @@ async function submitRecap({
         await trx('service_products')
           .where({ service_record_id: recordId })
           .whereRaw('LOWER(TRIM(product_name)) = ANY(?::text[])', [
-            productRows.map((r) => String(r.product_name).trim().toLowerCase()),
+            partialReplaceMatchNames(productEntries),
           ])
           .del();
       }
@@ -1495,8 +1630,8 @@ async function submitRecap({
         // (validated catalog id, rate_confirmed) pairs by index.
         const entry = productEntries[i] || {};
         if (!sp?.id || !sp.product_name) continue;
-        let ledgerProductId = entry.catalogId ?? null;
-        if (ledgerProductId == null) {
+        let ledgerProductId = entry.catalogId ?? entry.resolvedLedgerCatalogId ?? null;
+        if (ledgerProductId == null && !entry.resolvedLedgerChecked) {
           const catalog = await trx('products_catalog')
             .where('name', 'ilike', `%${sp.product_name}%`)
             .first('id');
@@ -1533,13 +1668,13 @@ async function submitRecap({
         // r14): the legacy row stays THE record of this application, and
         // createComplianceRecords sees it linked so it never mints a
         // second identified row beside it.
-        const legacyKey = String(sp.product_name).trim().toLowerCase();
-        const legacyId = legacyByName.get(legacyKey);
-        if (!synced && legacyId != null) {
-          legacyByName.delete(legacyKey);
-          await trx('property_application_history')
-            .where({ id: legacyId })
-            .update(ledgerSyncPatch);
+        if (!synced) {
+          const legacyId = takeLegacyLedgerId(legacyByName, sp.product_name, entry.submittedProductName);
+          if (legacyId != null) {
+            await trx('property_application_history')
+              .where({ id: legacyId })
+              .update(ledgerSyncPatch);
+          }
         }
       }
       // Deselected products (codex P1 r9): the replace removed their
@@ -1892,4 +2027,5 @@ module.exports = {
   recapServiceIdentity,
   loadRecapCatalogProducts,
   loadCommonProducts,
+  resolveRecapCatalogRow,
 };

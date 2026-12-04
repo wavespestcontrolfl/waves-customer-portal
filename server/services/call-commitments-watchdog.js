@@ -63,7 +63,7 @@ function persisted(notif) {
 function whoFor(row) {
   const name = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ');
   if (name) return name;
-  const phone = String(row.direction || '').startsWith('outbound') ? row.to_phone : row.from_phone;
+  const phone = row.phone || (String(row.direction || '').startsWith('outbound') ? row.to_phone : row.from_phone);
   return maskPhone(phone);
 }
 
@@ -272,7 +272,14 @@ async function runInner({ now = new Date() } = {}) {
         `${describe(r)}. Open the Owed tab to mark it done or dismiss it.`, {
           link: '/admin/communications#tab=owed', dedupeKey: `call-commitment-overdue:${r.id}:${today}`,
           dedupeVersion: versions[r.id], refreshOnDedupe: true, bell: true, trx,
-          metadata: { triggerKey: TRIGGER_KEY, commitment_id: r.id, call_log_id: r.call_log_id, kind: r.kind, customer_id: r.customer_id },
+          metadata: {
+            triggerKey: TRIGGER_KEY,
+            commitment_id: r.id,
+            call_log_id: r.call_log_id,
+            kind: r.kind,
+            customer_id: r.customer_id,
+            ...require('./alert-call-button').callButtonField({ callLogId: r.call_log_id, customerId: r.customer_id }),
+          },
         });
       if (!persisted(notif)) { unannounced += 1; continue; }
       const meta = typeof notif.metadata === 'string' ? JSON.parse(notif.metadata) : notif.metadata;

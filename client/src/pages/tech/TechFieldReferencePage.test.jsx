@@ -46,6 +46,10 @@ const SAMPLE_PAYLOAD = {
         visitType: 'Fire ant yard (one-time add-on)',
         productHints: ['Topchoice Granular Insecticide'],
         primary: 'Broadcast the granules over the lawn.',
+        mixRates: [
+          { product: 'LESCO Crosscheck Plus', where: 'Exterior perimeter band', perGallon: { amount: 0.625, unit: 'fl oz' }, sprayers: ['flowzone_4_gal'], sprayVolume: '1.5 gal per 1,000 sq ft' },
+          { product: 'Termidor Foam', where: 'Active void', dose: 'Ready-to-use dry foam: 5 to 10 sec per void' },
+        ],
         labelFacts: {
           rate: '2 lb per 1,000 sq ft',
           limit: 'Once per 12 months.',
@@ -124,6 +128,10 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByText(/Topchoice Granular Insecticide/)).toBeInTheDocument();
     expect(screen.getByText(/Once per 12 months/i)).toBeInTheDocument();
     expect(screen.getByText(/only a certified applicator applies it/i)).toBeInTheDocument();
+    expect(screen.getByText(/Mix & Dosing/)).toBeInTheDocument();
+    expect(screen.getByText(/FlowZone 4 gal: 2\.5 fl oz/)).toBeInTheDocument();
+    expect(screen.getByText(/Ready-to-use dry foam: 5 to 10 sec per void/)).toBeInTheDocument();
+    expect(screen.queryByText(/\bmL\b/i)).not.toBeInTheDocument();
 
     // Filter to Products and check verified vs withheld label rate
     fireEvent.click(screen.getByRole('button', { name: 'Products (2)' }));
@@ -160,5 +168,205 @@ describe('TechFieldReferencePage', () => {
     await screen.findByText('Demand CS');
     fireEvent.click(screen.getByRole('button', { name: 'Tools' }));
     expect(screen.getByTestId('loc')).toHaveTextContent('/admin/today/tools?visit=stop-99');
+  });
+
+  it('shows spreader dial settings on granular products and protocol mix rows', async () => {
+    const withSpreader = {
+      ...SAMPLE_PAYLOAD,
+      protocols: [{
+        ...SAMPLE_PAYLOAD.protocols[0],
+        visits: [{
+          ...SAMPLE_PAYLOAD.protocols[0].visits[0],
+          mixRates: [
+            ...SAMPLE_PAYLOAD.protocols[0].visits[0].mixRates,
+            {
+              product: 'Topchoice Granular Insecticide',
+              dose: '2 lb per 1,000 sq ft',
+              spreader: { text: 'Spreader: LESCO #8, start number. Weigh test at first use.' },
+            },
+          ],
+        }],
+      }],
+      products: [
+        ...SAMPLE_PAYLOAD.products,
+        {
+          id: 'p-gran',
+          name: 'LESCO 10-0-22',
+          activeIngredient: '10-0-22',
+          defaultRate: null,
+          defaultUnit: null,
+          rateNote: 'Check product label for current application rate.',
+          restrictedUse: false,
+          spreader: {
+            spreader: 'LESCO rotary',
+            rows: [{ lbPer1000: 4.5, setting: 12, settingLabel: '#12', basis: 'tested', basisLabel: 'Field tested', testedBy: 'Adam' }],
+            weighTestOnly: null,
+            noNumber: null,
+            handheldRule: 'LESCO 5 lb handheld uses a 1-5 dial.',
+          },
+        },
+      ],
+    };
+    fetch.mockResolvedValue({ ok: true, json: async () => withSpreader });
+
+    renderPage();
+    expect(await screen.findByText('LESCO 10-0-22')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Area Add-On Treatments/ }));
+    expect(screen.getByText(/Spreader: LESCO #8, start number/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Products (3)' }));
+    fireEvent.click(screen.getByRole('button', { name: /LESCO 10-0-22/ }));
+    expect(screen.getByText(/Spreader Dial Settings \(LESCO rotary\)/)).toBeInTheDocument();
+    expect(screen.getByText('#12')).toBeInTheDocument();
+    expect(screen.getByText('Field tested')).toBeInTheDocument();
+    expect(screen.getByText(/Tested by Adam/)).toBeInTheDocument();
+  });
+
+  it('opens Mix safety tab, renders rules and guardrails, checks pairs, and handles unknown and failed checks safely', async () => {
+    const MIX_RULES_PAYLOAD = {
+      rules: [
+        {
+          id: 'r-1',
+          productAName: 'Celsius WG',
+          productBName: null,
+          groupB: 'fertilizer',
+          verdict: 'never',
+          reason: 'Do not tank mix Celsius with fertilizer.',
+          jarTestRequired: false,
+        },
+      ],
+      products: [
+        { id: 'prod-a', name: 'Celsius WG' },
+        { id: 'prod-b', name: 'LESCO 12-0-0 Iron Plus' },
+        { id: 'prod-c', name: 'Certainty Turf Herbicide' },
+      ],
+      groups: [{ key: 'fertilizer', label: 'Fertilizer' }],
+    };
+
+    let failCheck = false;
+    fetch.mockImplementation(async (url) => {
+      if (String(url).includes('/api/admin/product-mix-rules/check')) {
+        if (failCheck) return { ok: false, status: 500 };
+        return {
+          ok: true,
+          json: async () => ({
+            pairs: [
+              {
+                productAId: 'prod-a',
+                productAName: 'Celsius WG',
+                productBId: 'prod-b',
+                productBName: 'LESCO 12-0-0 Iron Plus',
+                verdict: 'never',
+                reason: 'Do not tank mix Celsius with fertilizer.',
+                jarTestRequired: false,
+                entries: [
+                  { verdict: 'never', reason: 'Do not tank mix Celsius with fertilizer.' },
+                  { verdict: 'caution', reason: 'LESCO 12-0-0 Iron Plus label: avoid alkaline mixes.' },
+                ],
+              },
+              {
+                productAId: 'prod-b',
+                productAName: 'LESCO 12-0-0 Iron Plus',
+                productBId: 'prod-c',
+                productBName: 'Certainty Turf Herbicide',
+                verdict: 'unknown',
+                reason: 'No rule on file.',
+                jarTestRequired: false,
+              },
+            ],
+          }),
+        };
+      }
+      if (String(url).includes('/api/admin/product-mix-rules')) {
+        return { ok: true, json: async () => MIX_RULES_PAYLOAD };
+      }
+      return { ok: true, json: async () => SAMPLE_PAYLOAD };
+    });
+
+    renderPage();
+    await screen.findByText('Demand CS');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mix safety' }));
+    expect(await screen.findByText(/Saved Mix Safety Rules \(1\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Celsius WG \+ Fertilizer/)).toBeInTheDocument();
+    expect(screen.getByText(/A jar test proves physical mixing only/i)).toBeInTheDocument();
+    expect(screen.getByText(/Product label mixing order always overrides W-A-L-E-S/i)).toBeInTheDocument();
+    expect(screen.getByText(/FlowZone #1 \(SPRAY-001\)/i)).toBeInTheDocument();
+
+    const picker = screen.getByLabelText('Pick a product to check');
+    const addBtn = screen.getByRole('button', { name: 'Add' });
+    fireEvent.change(picker, { target: { value: 'prod-a' } });
+    fireEvent.click(addBtn);
+    fireEvent.change(picker, { target: { value: 'prod-b' } });
+    fireEvent.click(addBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check tank mix' }));
+    expect(await screen.findByText(/Do not mix: Celsius WG \+ LESCO 12-0-0 Iron Plus/i)).toBeInTheDocument();
+    expect(screen.getByText(/LESCO 12-0-0 Iron Plus label: avoid alkaline mixes/i)).toBeInTheDocument();
+    expect(screen.getByText(/No rule on file\. Read both labels\. Jar test\./i)).toBeInTheDocument();
+
+    failCheck = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Check tank mix' }));
+    expect(await screen.findByText(/Could not check\. Read both labels and jar test before mixing\./i)).toBeInTheDocument();
+  });
+
+  it('discards stale in-flight tank-check responses when selection changes', async () => {
+    let resolveCheck;
+    fetch.mockImplementation(async (url) => {
+      if (String(url).includes('/api/admin/product-mix-rules/check')) {
+        return new Promise((resolve) => { resolveCheck = resolve; });
+      }
+      if (String(url).includes('/api/admin/product-mix-rules')) {
+        return {
+          ok: true,
+          json: async () => ({
+            rules: [],
+            products: [
+              { id: 'prod-a', name: 'Celsius WG' },
+              { id: 'prod-b', name: 'Certainty Turf Herbicide' },
+              { id: 'prod-c', name: 'LESCO 12-0-0 Iron Plus' },
+            ],
+            groups: [],
+          }),
+        };
+      }
+      return { ok: true, json: async () => SAMPLE_PAYLOAD };
+    });
+
+    renderPage();
+    await screen.findByText('Demand CS');
+    fireEvent.click(screen.getByRole('button', { name: 'Mix safety' }));
+    await screen.findByText(/Saved Mix Safety Rules \(0\)/);
+
+    const picker = screen.getByLabelText('Pick a product to check');
+    const addBtn = screen.getByRole('button', { name: 'Add' });
+    fireEvent.change(picker, { target: { value: 'prod-a' } });
+    fireEvent.click(addBtn);
+    fireEvent.change(picker, { target: { value: 'prod-b' } });
+    fireEvent.click(addBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check tank mix' }));
+    // Change selection while request is still pending
+    fireEvent.change(picker, { target: { value: 'prod-c' } });
+    fireEvent.click(addBtn);
+
+    resolveCheck({
+      ok: true,
+      json: async () => ({
+        pairs: [{
+          productAId: 'prod-a',
+          productAName: 'Celsius WG',
+          productBId: 'prod-b',
+          productBName: 'Certainty Turf Herbicide',
+          verdict: 'ok',
+          reason: 'Stale approved pair.',
+          jarTestRequired: false,
+        }],
+      }),
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/Stale approved pair/i)).not.toBeInTheDocument();
   });
 });

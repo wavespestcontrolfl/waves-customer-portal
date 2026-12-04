@@ -1214,10 +1214,13 @@ router.get('/me', adminAuthenticate, (req, res) => {
   // who were logged in before the cookie was introduced and rolls the
   // 2-year expiry forward on every active session.
   setAdminMarkerCookie(res, t.id);
+  const { callScreenPopLive } = require('../config/feature-gates');
+  const screenPopEnabled = t.role === 'admin' && callScreenPopLive();
   res.json({
     ...staffUser(t),
     hasPassword: Boolean(t.password_hash),
     googleOnly: staffMfa.isGoogleOnlyStaff(t),
+    ...(screenPopEnabled ? { callScreenPopEnabled: true } : {}),
   });
 });
 

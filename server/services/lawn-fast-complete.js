@@ -24,6 +24,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { isAreaAddOnCatalogKey } = require('./pricing-engine/constants');
+const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 const featureGates = require('../config/feature-gates');
 const { resolveEligibility, recapServiceIdentity, RECAP_COMPARED_IDENTITY_KEYS } = require('./pest-recap');
 const { etCalendarDayOf } = require('../utils/datetime-et');
@@ -103,10 +104,13 @@ function lawnFastVisitType(profile, billingMode, isCallback = false) {
  * preflight passes ['completed'], see preflightLawnFastCompletion).
  */
 // A lawn visit by its completion profile. An area add-on (lawn care by family)
-// is generic one-time work with its own governed recipe: never the lawn
-// program's sheet, whatever its name says.
+// is generic one-time work with its own governed recipe, and non-chemical
+// mechanical/soil-test lawn jobs (dethatching, plugging, top dressing, soil
+// test) stay on the full form instead of the chemical lawn program sheet.
 function isLawnProgramProfile(profile) {
-  return profile.category === LAWN_CATEGORY && !isAreaAddOnCatalogKey(profile.serviceKey);
+  return profile.category === LAWN_CATEGORY
+    && !isAreaAddOnCatalogKey(profile.serviceKey)
+    && !NON_CHEMICAL_LAWN_SERVICE_KEYS.has(String(profile.serviceKey || ''));
 }
 
 // Why this is not a lawn-program visit for the sheet, or null: not a lawn visit at all, or a visit
@@ -1601,6 +1605,7 @@ async function prepareLawnRecommendations({ serviceId, assessmentId, productIds,
 }
 
 module.exports = {
+  NON_CHEMICAL_LAWN_SERVICE_KEYS,
   LEGACY_PHOTO_FLOOR,
   isUuid,
   BILLING_MODE_UNKNOWN,

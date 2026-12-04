@@ -456,6 +456,32 @@ describe('scheduled pre-treatment application prefill', () => {
       expect(body.applications).toEqual([expect.objectContaining({ product_name: 'Tekko Pro IGR', epa_registration: '53883-335' })]);
     });
   });
+
+  test('refuses slab squareFootage when visit property is unproven and returns it when address matches', async () => {
+    const estimates = [
+      { id: 'est-1', customer_id: 'customer-1', status: 'accepted', archived_at: null, address: '200 Pine Rd, Sarasota, FL 34231', estimate_data: { engineResult: { lineItems: [{ service: 'pre_slab_termiticide', slabSqFt: 2400 }] } } },
+    ];
+    let currentVisit = { id: 'sched-57', customer_id: 'customer-1', technician_id: 'tech-1', service_id: 'service-1', service_type: 'Termite Pretreatment Service' };
+    db.mockImplementation((table) => {
+      if (table === 'scheduled_services') return chain({ first: jest.fn(async () => currentVisit) });
+      if (table === 'customers') return chain({ first: jest.fn(async () => ({ id: 'customer-1', address_line1: '100 Oak St', city: 'Sarasota', zip: '34231' })) });
+      if (table === 'customer_properties') return chain({ resolvesTo: [{ id: 'p1', address_line1: '100 Oak St', city: 'Sarasota', zip: '34231' }, { id: 'p2', address_line1: '200 Pine Rd', city: 'Sarasota', zip: '34231' }] });
+      if (table === 'estimates') return chain({ resolvesTo: estimates });
+      if (table === 'scheduled_service_addons') return chain({ resolvesTo: [] });
+      if (table === 'services') return chain({ resolvesTo: [{ id: 'service-1', name: 'Termite Pretreatment Service', default_products: ['Taurus SC'] }] });
+      if (table === 'products_catalog') return chain({ resolvesTo: [{ name: 'Taurus SC', epa_reg_number: '53883-279', active_ingredient: 'fipronil' }] });
+      return chain({ resolvesTo: [] });
+    });
+
+    await withServer(async (baseUrl) => {
+      const unproven = await (await fetch(`${baseUrl}/admin/projects/scheduled-service/sched-57/application-prefill`, { headers: { Authorization: 'Bearer admin' } })).json();
+      expect(unproven.squareFootage).toBeNull();
+
+      currentVisit = { ...currentVisit, service_address_line1: '200 Pine Rd', service_address_city: 'Sarasota', service_address_zip: '34231' };
+      const matched = await (await fetch(`${baseUrl}/admin/projects/scheduled-service/sched-57/application-prefill`, { headers: { Authorization: 'Bearer admin' } })).json();
+      expect(matched.squareFootage).toBe(2400);
+    });
+  });
 });
 
 describe('send-with-invoice', () => {

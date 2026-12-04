@@ -55,6 +55,7 @@ import {
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
+import { canMessageCustomer, useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -276,13 +277,6 @@ function formatCustomerAddress(address) {
 // that home as matchedHomeAddress; show (and map) it instead of the main address.
 function directoryAddress(customer) {
   return formatCustomerAddress(customer.matchedHomeAddress || customer.address);
-}
-
-// A technician's SMS link names the customer: the server refuses a technician's text with no customer.
-// An admin's link is unchanged.
-function messagesHref(c, isAdmin) {
-  const base = `/admin/communications?phone=${encodeURIComponent(c.phone)}`;
-  return isAdmin ? base : `${base}&customerId=${encodeURIComponent(c.id)}&thread=${encodeURIComponent(c.id)}`;
 }
 
 // --- Pipeline card (V2) ---
@@ -1286,6 +1280,13 @@ function CustomerDirectoryView({
   loading,
   searchActive,
 }) {
+  const openMessages = useCustomerSms();
+  const openCustomerMessages = (customer) => {
+    openMessages?.(
+      { id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone },
+      { layout: "sheet" },
+    );
+  };
   return (
     view === "directory" && (
       <>
@@ -1374,6 +1375,7 @@ function CustomerDirectoryView({
             onDelete={handleDeleteCustomer}
             // The call bridge is owner-only: no "Call via Waves" menu item for a technician.
             onCall={isAdmin ? callCustomer : undefined}
+            onMessage={openCustomerMessages}
             canEdit={isAdmin}
             sortBy={sortBy}
             sortDir={sortDir}
@@ -1437,16 +1439,20 @@ function CustomerDirectoryView({
                             <Phone size={16} strokeWidth={1.75} />{" "}
                           </button>
                         )}
-                        {c.phone && (
-                          <a
-                            href={messagesHref(c, isAdmin)}
-                            onClick={(e) => e.stopPropagation()}
+                        {canMessageCustomer(c, isAdmin) && (
+                          <button
+                            type="button"
+                            data-ui-text-action
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCustomerMessages(c);
+                            }}
                             aria-label="SMS"
                             className="inline-flex items-center justify-center h-11 w-11 sm:h-9 sm:w-9 border-hairline border-zinc-900 rounded-xs text-white bg-zinc-900 hover:bg-zinc-800"
                           >
                             {" "}
                             <MessageSquare size={16} strokeWidth={1.75} />{" "}
-                          </a>
+                          </button>
                         )}
                       </div>
                     );
@@ -1524,17 +1530,21 @@ function CustomerDirectoryView({
                           <Phone size={12} strokeWidth={1.75} />{" "}
                         </button>
                       )}
-                      {c.phone && (
-                        <a
-                          href={messagesHref(c, isAdmin)}
-                          onClick={(e) => e.stopPropagation()}
+                      {canMessageCustomer(c, isAdmin) && (
+                        <button
+                          type="button"
+                          data-ui-text-action
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openCustomerMessages(c);
+                          }}
                           aria-label="SMS"
                           title={`SMS ${c.phone}`}
                           className="inline-flex items-center justify-center h-6 w-6 border-hairline border-zinc-300 rounded-xs text-ink-secondary bg-white hover:bg-zinc-50"
                         >
                           {" "}
                           <MessageSquare size={12} strokeWidth={1.75} />{" "}
-                        </a>
+                        </button>
                       )}
                       {isAdmin && (
                         <button data-ui-text-action

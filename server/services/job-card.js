@@ -504,30 +504,51 @@ const ADDON_PROGRAMS = Object.freeze({
       // rodent_exclusion is the combined "Rodent Exclusion & Trapping Service": seal and trap, no bait.
       'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box',
       'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation',
-      'rodent_inspection', 'rodent_guarantee', 'rodent_dead_animal_removal',
+      'rodent_inspection', 'rodent_guarantee', 'rodent_dead_animal_removal', 'rodent_general_one_time',
     ],
   },
   tree_shrub: { any: ['tree_shrub', 'palm_injection'], fallback: 'tree_shrub' },
   // flea_tick is the flea service ("Flea Control Service"): its own program since 2026-11-25. Ticks stay on the pest tick card.
   // bee_wasp_removal routes to bee_wasp (owner pick D14, 2026-11-25).
-  specialty: { any: ['bed_bug', 'flea', 'bee_wasp'], fallback: null, keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp' } },
+  specialty: {
+    any: ['bed_bug', 'flea', 'bee_wasp'],
+    fallback: null,
+    nonChemical: ['mud_dauber_removal', 'wildlife_trapping', 'waveguard_membership'],
+    keys: { fire_ant: 'pest', flea_tick: 'flea', tick_control: 'pest', bed_bug_treatment: 'bed_bug', bee_wasp_removal: 'bee_wasp' },
+  },
 });
-// Rodent trap, check and exclusion work is nonChemical above (no product lines, no tank dosing), but the tech still needs its card's
-// steps: trap count and placement, report-only checks, the final trap check at exclusion (owner 2026-11-23/25, D9 + D15a). These keys
-// get the rodent procedure with no lines. Sanitation, the bundles, the guarantee and dead-animal removal keep no card.
+// Rodent trap, check, exclusion, sanitation, dead-animal, and bird-box work stays nonChemical above (no rodenticide lines or tank
+// dosing), while surfacing its card's steps and biohazard/safety rules. Guarantee stays billing-only (no field card).
 const RODENT_PROCEDURE_ONLY_KEYS = new Set([
   'rodent_trapping', 'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'rodent_trap_check_additional',
   'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
-  'rodent_inspection', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_trapping_exclusion',
+  'rodent_inspection', 'rodent_general_one_time', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box',
+  'rodent_trapping_exclusion', 'rodent_sanitation_light', 'rodent_sanitation_medium', 'rodent_sanitation_standard',
+  'rodent_sanitation_heavy', 'rodent_dead_animal_removal', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation',
 ]);
-// The Waves Assessment (catalog key lawn_inspection, category inspection) is a walk of the property with no product (owner pick D13,
-// 2026-11-25): its card's steps show the same way.
-// The card's visit and procedure (no product lines) for such a key, with its note, else null.
+const NONCHEMICAL_FIELD_KEYS = new Set(['mud_dauber_removal', 'area_addon_web_sweep', 'wildlife_trapping']);
+const BILLING_ONLY_KEYS = new Set(['waveguard_membership', 'rodent_guarantee']);
+const BILLING_ONLY_NOTE = 'Plan or warranty item — no field protocol';
+const noProtocolNote = (category, serviceKey) => (
+  BILLING_ONLY_KEYS.has(serviceKey) ? BILLING_ONLY_NOTE : `No treatment protocol for this service (${category})`
+);
 const PROCEDURE_ONLY_NOTE = 'Trap and exclusion work: steps only, no products on this card';
 const ASSESSMENT_NOTE = 'Assessment: steps only, no products on this card';
+const INSPECTION_PROCEDURE_ONLY = Object.freeze({
+  lawn_inspection: ['assessment', ASSESSMENT_NOTE],
+  wdo_inspection: ['termite', 'WDO inspection: steps only, no products on this card'],
+  termite_inspection: ['termite', 'Annual member termite inspection: steps only, no products on this card'],
+  rodent_inspection: ['rodent', PROCEDURE_ONLY_NOTE],
+});
+const NONCHEMICAL_FIELD_NOTE = 'Field procedure: steps only, no products on this card';
+function procedureOnlySpec(category, serviceKey) {
+  if (category === 'inspection' && INSPECTION_PROCEDURE_ONLY[serviceKey]) return INSPECTION_PROCEDURE_ONLY[serviceKey];
+  if (category === 'rodent' && RODENT_PROCEDURE_ONLY_KEYS.has(serviceKey)) return ['rodent', PROCEDURE_ONLY_NOTE];
+  if (NONCHEMICAL_FIELD_KEYS.has(serviceKey)) return ['field_nonchemical', NONCHEMICAL_FIELD_NOTE];
+  return [];
+}
 function procedureOnlyResolve({ category, name, serviceKey, scheduledDate, isFollowup }, protocols) {
-  const [programKey, note] = category === 'rodent' && RODENT_PROCEDURE_ONLY_KEYS.has(serviceKey) ? ['rodent', PROCEDURE_ONLY_NOTE]
-    : category === 'inspection' && serviceKey === 'lawn_inspection' ? ['assessment', ASSESSMENT_NOTE] : [];
+  const [programKey, note] = procedureOnlySpec(category, serviceKey);
   if (!programKey || !protocols?.[programKey]) return null;
   const resolved = resolveProtocolLines(name, scheduledDate, protocols, [], { programKey, serviceKey, isFollowup: isFollowup === true });
   return resolved.visit && resolved.procedure ? { visit: resolved.visit, procedure: resolved.procedure, note } : null;
@@ -574,7 +595,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     .leftJoin('services as s', 'ss.service_id', 's.id')
     .where('ss.id', serviceId)
     .select(
-      'ss.id', 'ss.customer_id', 'ss.scheduled_date', 'ss.service_type', 'ss.status', 'ss.notes', 'ss.technician_id', 'ss.followup_source_service_id',
+      'ss.id', 'ss.customer_id', 'ss.property_id', 'ss.scheduled_date', 'ss.service_type', 'ss.status', 'ss.notes', 'ss.technician_id', 'ss.followup_source_service_id',
       // A later visit of a package booked up front is linked only by these (protocol-package-stage.js).
       'ss.recurring_parent_id', 'ss.recurring_ongoing',
       // The primary line's catalog identity (booking snapshot, else the live
@@ -597,14 +618,31 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   if (!svc) return null;
 
   const serviceLine = detectServiceLine(svc.service_type);
-  const [prefs, lastVisit, { issues, recentComplaints }, addons] = await Promise.all([
+  const PropertyPrefsStore = require('./property-preferences-store');
+  const loadVisitPrefs = async () => {
+    const allCodeSourcesPromise = PropertyPrefsStore.readAllCustomerAccessCodeSources(dbh, svc.customer_id);
+    if (!svc.property_id) {
+      const [primary, allCodeSources] = await Promise.all([
+        dbh('property_preferences').where({ customer_id: svc.customer_id }).first(),
+        allCodeSourcesPromise,
+      ]);
+      return { prefs: primary || null, effective: null, allCodeSources };
+    }
+    const [effective, allCodeSources] = await Promise.all([
+      PropertyPrefsStore.readEffectivePreferences(dbh, svc.customer_id, svc.property_id),
+      allCodeSourcesPromise,
+    ]);
+    return { prefs: effective && !effective.error ? effective.prefs : null, effective, allCodeSources };
+  };
+  const [prefsBundle, lastVisit, { issues, recentComplaints }, addons] = await Promise.all([
     // A failed preferences read is NOT an empty safety profile: the card
     // fails (503) rather than render without sensitivities, pet plan, codes.
-    dbh('property_preferences').where({ customer_id: svc.customer_id }).first().catch((err) => { throw unavailable('Property preferences unavailable', err); }),
+    loadVisitPrefs().catch((err) => { throw unavailable('Property preferences unavailable', err); }),
     loadLastVisit(dbh, svc.customer_id, serviceLine, etCalendarDayOf(svc.scheduled_date)),
     loadOpenIssues(dbh, svc.customer_id),
     loadAddons(dbh, svc.id),
   ]);
+  const { prefs, effective: effectivePrefs, allCodeSources } = prefsBundle;
   const visitStart = svc.scheduled_date ? serviceStartInstant(etCalendarDayOf(svc.scheduled_date), svc.window_start) : null;
   // Display-only context is for the full card: the dispatch board's
   // readiness poll (every visit, every minute) never reads it.
@@ -617,12 +655,15 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   ]);
 
   const alternateAddress = Boolean(svc.address_diverges);
-  const propertyPrefs = alternateAddress ? null : prefs;
-  // Every code on file is scrubbed from the facts even when none is shown:
+  const hasSecondaryOverrides = Boolean(effectivePrefs?.isSecondary && effectivePrefs?.explicitOverrides);
+  const propertyPrefs = hasSecondaryOverrides ? effectivePrefs.explicitOverrides : (alternateAddress ? null : prefs);
+  // Every code on file across all homes is scrubbed from the facts even when none is shown:
   // a primary-home code pasted into a visit note must not surface on an
   // alternate-address card.
-  const knownCodes = accessCodes(prefs);
-  const codes = alternateAddress ? [] : knownCodes;
+  const knownCodes = [...new Set(allCodeSources.flatMap((src) => accessCodes(src)))];
+  const codes = hasSecondaryOverrides
+    ? accessCodes(effectivePrefs.explicitOverrides)
+    : (alternateAddress ? [] : accessCodes(prefs));
   const lastVisitFact = lastVisit ? (({ startedAt, ...rest }) => rest)(lastVisit) : null;
   const name = clean(`${svc.first_name || ''} ${svc.last_name || ''}`, 80);
   const program = clean(svc.waveguard_tier ? `${svc.service_type} · WaveGuard ${svc.waveguard_tier}` : svc.service_type, 80);
@@ -1097,6 +1138,7 @@ const PRODUCT_COLUMNS = [
 async function loadCatalog(dbh = db) {
   const products = await dbh('products_catalog')
     .where(function activeOrUnknown() { this.where({ active: true }).orWhereNull('active'); })
+    .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
     .select(PRODUCT_COLUMNS)
     .catch((err) => { throw unavailable('Product catalog unavailable', err); });
   if (!products.length) return [];
@@ -1190,36 +1232,46 @@ const TANK_TWO_RE = /tank\s*#\s*2\b/i;
 const isTankOne = (name) => TANK_ONE_RE.test(String(name || ''));
 const isTankTwo = (name) => TANK_TWO_RE.test(String(name || ''));
 
-function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null) {
+function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null, { allowCrossLineTanks = false } = {}) {
   if (!serviceLine) return true;
   if (assignedSystemId && String(row.id) === String(assignedSystemId)) return true;
+  if (row.system_type === 'mist_blower') return serviceLine === 'mosquito';
+  if (allowCrossLineTanks) return true;
   if (serviceLine === 'lawn') return !(row.system_type === 'tank' && isTankTwo(row.name));
   if (serviceLine === 'tree_shrub') return !(row.system_type === 'tank' && isTankOne(row.name));
   return row.system_type !== 'tank';
+}
+
+const MIST_BLOWER_WORKING_FILL_GAL = 3;
+
+function rigWorkingVolumeGal(row) {
+  const cap = Number(row?.tank_capacity_gal);
+  if (!Number.isFinite(cap) || cap <= 0) return cap;
+  return row.system_type === 'mist_blower' && cap > MIST_BLOWER_WORKING_FILL_GAL ? MIST_BLOWER_WORKING_FILL_GAL : cap;
 }
 
 // The Tank section's rig list — every active rig with a tank capacity on
 // file, tanks before backpacks, scoped by service line when provided so
 // pest/mosquito/specialty stops never show 110-gal truck tanks and lawn /
 // tree & shrub stay on their own calibrated tank + backpacks.
-function rigOptions(systems, { serviceLine = null, assignedSystemId = null } = {}) {
+function rigOptions(systems, { serviceLine = null, assignedSystemId = null, allowCrossLineTanks = false } = {}) {
   return systems
-    .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId))
+    .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId, { allowCrossLineTanks }))
     .sort((a, b) => (a.system_type === 'tank' ? 0 : 1) - (b.system_type === 'tank' ? 0 : 1))
-    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: Number(row.tank_capacity_gal) }));
+    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: rigWorkingVolumeGal(row) }));
 }
 
 function scopeCalibrationsForServiceLine(rows, serviceLine) {
   if (!serviceLine) return rows;
   if (serviceLine === 'lawn') {
-    return rows.filter((row) => !(row.system_type === 'tank' && isTankTwo(row.system_name)));
+    return rows.filter((row) => row.system_type !== 'mist_blower' && !(row.system_type === 'tank' && isTankTwo(row.system_name)));
   }
   if (serviceLine === 'tree_shrub') {
     // Tree & Shrub uses Tank #2 (4.0 gal/1,000), never Tank #1 (2.0) or a 2.0 backpack default,
     // so an offline Tank #2 never silently doubles chemical concentration.
     return rows.filter((row) => row.system_type === 'tank' && !isTankOne(row.system_name));
   }
-  const nonTank = rows.filter((row) => row.system_type !== 'tank');
+  const nonTank = rows.filter((row) => row.system_type !== 'tank' && (serviceLine === 'mosquito' || row.system_type !== 'mist_blower'));
   if (nonTank.length <= 1) return nonTank;
   const carriers = new Set(nonTank.map((row) => Number(row.carrier_gal_per_1000 || 0)));
   if (carriers.size !== 1) return nonTank;
@@ -1265,7 +1317,7 @@ function tankFromCalibrations(rows, fallbackCarrierGalPer1000 = null) {
     source: rigCarrier > 0 ? 'rig' : (carrier > 0 ? 'protocol_default' : null),
     reason: carrier > 0 ? null : 'No carrier rate on file',
     carrierGalPer1000: carrier > 0 ? carrier : null,
-    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? Number(cal.tank_capacity_gal) : null,
+    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? rigWorkingVolumeGal(cal) : null,
     expiresAt: rigCarrier > 0 ? (cal?.expires_at || null) : null,
     systemName: rigCarrier > 0 ? (cal?.system_name || null) : null,
   };
@@ -1446,7 +1498,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
   const identityKey = facts.serviceCategory ? addonProgramKey(facts.serviceCategory, facts.serviceType, protocols, facts.serviceKey) : undefined;
   if (identityKey === null) {
     const stepsOnly = procedureOnlyResolve({ category: facts.serviceCategory, name: facts.serviceType, serviceKey: facts.serviceKey, scheduledDate: facts.scheduledDate, isFollowup: facts.isFollowup }, protocols);
-    return { visit: null, note: `No treatment protocol for this service (${facts.serviceCategory})`, ...stepsOnly, lines: [], blocks: [] };
+    return { visit: null, note: noProtocolNote(facts.serviceCategory, facts.serviceKey), ...stepsOnly, lines: [], blocks: [] };
   }
   const isLawn = identityKey === undefined ? facts.isLawn : identityKey === 'lawn';
   if (isLawn) {
@@ -1521,7 +1573,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // program (they keep their procedure). Flea and bed bug are indoor sprays: people and pets out until dry, fish tanks covered, nothing
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
-const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite'];
+const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
 function mistingSafetyField(program, effectiveProgramKey) {
   if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};
   return { safety: program.safety_rules.map((rule) => String(rule)) };
@@ -1590,10 +1642,12 @@ function enrichMixRates(rows, catalog, lines) {
   return rows.map((row) => {
     const matched = matchMixRateProduct(row, catalog);
     const labelWarning = mixRowLabelWarning(row, matched, lines);
+    const spreader = spreaderSettings.spreaderForMixRow(row);
     return {
       ...row,
       productId: matched ? matched.id : null,
       ...(labelWarning ? { labelWarning } : {}),
+      ...(spreader ? { spreader } : {}),
     };
   });
 }
@@ -1685,6 +1739,7 @@ const ownVisitLine = (line, ownKey, scope) => ({
 function resolveAddOnLines({ name, category, serviceKey = null, areaAddOnScope = null }, { facts, protocols, catalog }) {
   const programKey = addonProgramKey(category, name, protocols, serviceKey);
   if (!programKey) {
+    if (BILLING_ONLY_KEYS.has(serviceKey)) return { lines: [], report: { name, products: 0, visit: null, note: BILLING_ONLY_NOTE } };
     const stepsOnly = procedureOnlyResolve({ category, name, serviceKey, scheduledDate: facts.scheduledDate }, protocols);
     if (stepsOnly) return { lines: [], report: { name, serviceKey, products: 0, visit: { number: stepsOnly.visit.visit || null, month: stepsOnly.visit.month || null }, note: stepsOnly.note, procedure: stepsOnly.procedure } };
     return { lines: [], report: { name, products: 0, visit: null, note: `No treatment protocol for this add-on (${category || 'no catalog identity'})` } };
@@ -1887,6 +1942,7 @@ function productsOnLine(line, catalog) {
   return found;
 }
 function linesFromProtocolText(visit, catalog) {
+  if (visit?.stepsOnly) return [];
   const parsed = [...parseProtocolLines(visit?.primary, 'base'), ...parseProtocolLines(visit?.secondary, 'conditional')];
   const out = [];
   for (const line of parsed) {
@@ -2343,6 +2399,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // mix, and so does an unknown that is only a missing forecast.
   attachFieldGuideWarnings([procedure, ...addons.map(addon => addon.procedure)], { blocks, catalog, products, sprayCheck, labelSources });
 
+  const assignedSystemId = await resolveAssignedSystemId(dbh, facts.rig, calibrations);
   const nonSpray = isNonSprayVisit(facts, cards);
 
   return {
@@ -2362,7 +2419,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     // copies are bounded.
     notes: facts.notes,
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
-    tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId: facts.rig.equipmentSystemId }) },
+    tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: cards,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
@@ -2451,7 +2508,11 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     loadRigCalibrations(dbh),
     equipmentSystemId || assigned.equipmentSystemId ? loadRigSystems(dbh, { strict: Boolean(equipmentSystemId) }) : [],
   ]);
-  const pickedRig = equipmentSystemId ? rigOptions(systems).find((r) => r.equipmentSystemId === equipmentSystemId) || null : null;
+  const assignedSystemId = await resolveAssignedSystemId(dbh, assigned, rigs);
+  const pickedRig = equipmentSystemId
+    ? rigOptions(systems, { serviceLine: detectServiceLine(svc.service_type), assignedSystemId, allowCrossLineTanks: true })
+      .find((r) => r.equipmentSystemId === equipmentSystemId) || null
+    : null;
   if (equipmentSystemId && !pickedRig) return null;
   const rigSys = mixRigSystem({ equipmentSystemId, assigned, systems, rigs });
   const tank = await resolveMixTank(dbh, rigs, { pickedRig, equipmentSystemId, technicianId, svc, fallback: planProtocolDefaultCarrier(lawnPlan?.plan) });
@@ -2668,7 +2729,7 @@ const MAX_VOL_QUAL_RE = /^(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?)(?:
 const MIN_VOL_QUAL_RE = /^(?:at\s+least|min(?:imum)?)(?:\s+of)?$/i;
 const APPROX_VOL_QUAL_RE = /^(?:about|approx(?:\.|imately)?|around|~)$/i;
 const roundDbPrecision = (v) => Math.round(Number(v) * 1000) / 1000;
-const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', rig: 'rig_100_gal' };
+const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', mist_blower: 'mist_blower_3_gal', rig: 'rig_100_gal' };
 const normalizeSprayerKey = (key) => SPRAYER_KEY_ALIASES[key] || key;
 
 function planProtocolDefaultCarrier(plan) {
@@ -2695,6 +2756,12 @@ async function loadCalibrationSystemId(dbh, calibrationId, activeRigs = []) {
   if (fromActive?.equipment_system_id) return fromActive.equipment_system_id;
   const row = await dbh('equipment_calibrations').where({ id: calibrationId }).first('equipment_system_id').catch(() => null);
   return row?.equipment_system_id || null;
+}
+
+async function resolveAssignedSystemId(dbh, assigned, activeRigs = []) {
+  if (assigned?.equipmentSystemId) return assigned.equipmentSystemId;
+  if (!assigned?.calibrationId) return null;
+  return loadCalibrationSystemId(dbh, assigned.calibrationId, activeRigs);
 }
 
 function resolveDilutionBands(product, { ratePer1000, plannedRate, protocolLine }) {
@@ -2838,7 +2905,7 @@ function fieldGuideAllowedSprayers(row, fieldGuide) {
   if (!fieldGuide?.products || !row?.product) return null;
   const prod = Object.values(fieldGuide.products).find((p) => p?.name === row.product);
   const mapped = [...new Set((prod?.equipment || []).map((k) => FIELD_GUIDE_SPRAYER_EQUIPMENT[k]).filter(Boolean))];
-  return mapped.length && mapped.length < 3 ? mapped : null;
+  return mapped.length ? mapped : null;
 }
 
 function rowAllowedSprayers(row, fieldGuide = null) {
@@ -2966,14 +3033,19 @@ function attachFieldGuideWarnings(procedures, { blocks, catalog, products, spray
   }
 }
 
+const RIG_SPRAYER_MATCHERS = [
+  { key: 'rig_100_gal', type: 'tank', minCap: 50, re: /\brig\b|truck|skid|100\s*gal|110\s*gal/ },
+  { key: 'mist_blower_3_gal', type: 'mist_blower', re: /mist\s*blower|mister\s*duster|invatech/ },
+  { key: 'bg_1_gal', maxCap: 2, re: /b\s*&?\s*g|hand\s*pump|\b1\s*gal/ },
+  { key: 'flowzone_4_gal', type: 'backpack', minCap: 3, re: /flowzone|backpack|\b4\s*gal/ },
+];
+
 function rigSprayerKey(tank, assignedSys, rigName) {
   const type = String(assignedSys?.system_type || '').toLowerCase();
   const name = String(assignedSys?.name || rigName || '').toLowerCase();
   const cap = Number(assignedSys?.tank_capacity_gal ?? tank?.tankCapacityGal ?? 0);
-  if (type === 'tank' || cap >= 50 || /\brig\b|truck|skid|100\s*gal|110\s*gal/.test(name)) return 'rig_100_gal';
-  if (/b\s*&?\s*g|hand\s*pump|\b1\s*gal/.test(name) || (cap > 0 && cap <= 2)) return 'bg_1_gal';
-  if (/flowzone|backpack|\b4\s*gal/.test(name) || cap >= 3 || type === 'backpack') return 'flowzone_4_gal';
-  return null;
+  const hit = RIG_SPRAYER_MATCHERS.find((m) => (m.type && type === m.type) || (m.minCap && cap >= m.minCap) || (m.maxCap && cap > 0 && cap <= m.maxCap) || m.re.test(name));
+  return hit ? hit.key : null;
 }
 
 function rigAppliesToMixRow(row, rigKey) {
@@ -3245,9 +3317,11 @@ function primaryProgramKey(svc, protocols) {
   if (svc.service_key === 'lawn_inspection') return null;
   if (!svc.service_category) {
     // A lawn name ("Fertilization", "Weed Control") keeps the lawn plan, as the card does (detectServiceLine): the matcher has
-    // no lawn rule, so its no-card answer is for other names only.
+    // no lawn rule, so its no-card answer is for other names only. A stepsOnly card (wildlife refer-out, mud dauber, web sweep)
+    // has no chemical treatment line either.
     if (detectServiceLine(svc.service_type) === 'lawn') return undefined;
-    return matchServiceProtocol(protocols, svc.service_type, { serviceKey: svc.service_key }).reason === 'no_protocol' ? null : undefined;
+    const matched = matchServiceProtocol(protocols, svc.service_type, { serviceKey: svc.service_key });
+    return (matched.reason === 'no_protocol' || matched.matchedVisit?.stepsOnly) ? null : undefined;
   }
   return addonProgramKey(svc.service_category, svc.service_type, protocols, svc.service_key);
 }

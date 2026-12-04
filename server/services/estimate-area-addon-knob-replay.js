@@ -23,7 +23,25 @@ const DEFAULTS = require('./pricing-engine/constants').areaAddOnPricingDefaults(
 // default is its fallback.
 const UNSTAMPED = require('../models/migrations/20261010110000_area_addon_pricing_config').SEED;
 const { areaAddOnKnobsFor } = require('./pricing-engine/area-addon-config');
-const { storedAreaAddOnRows, storedStandaloneFireAntRows } = require('./estimate-result-container');
+const { storedAreaAddOnRows, storedStandaloneFireAntRows, storedEstimateContainer } = require('./estimate-result-container');
+
+function hasLegacyUnsharedFireAntAddOn(estDataRaw) {
+  const { isSoldAddOnRow } = require('./area-addon-limits');
+  const standaloneFireAnt = storedStandaloneFireAntRows(estDataRaw)
+    .filter((row) => row.pricingKnobs && typeof row.pricingKnobs === 'object' && isSoldAddOnRow(row));
+  if (!standaloneFireAnt.length) return false;
+  const areaAddOns = storedAreaAddOnRows(estDataRaw).filter(isSoldAddOnRow);
+  if (!areaAddOns.length) return false;
+  const container = storedEstimateContainer(estDataRaw);
+  const parsed = typeof estDataRaw === 'string'
+    ? (() => { try { return JSON.parse(estDataRaw); } catch { return null; } })()
+    : (estDataRaw && typeof estDataRaw === 'object' ? estDataRaw : null);
+  const meta = container?.pricingMetadata || parsed?.pricingMetadata || parsed?.result?.pricingMetadata || parsed?.engineResult?.pricingMetadata;
+  if (meta?.shareFireAntVisitCharges === true) return false;
+  if (meta?.shareFireAntVisitCharges === false) return true;
+  if (areaAddOns.every((row) => row.carriesVisitDrive === false && row.carriesJobAdmin === false)) return false;
+  return true;
+}
 
 // Every stored row of a priced area add-on, from the authoritative container (a revision's stale
 // `engineResult` never supplies a knob stamp for an add-on the revision removed).
@@ -58,7 +76,18 @@ function areaAddOnKnobSignalForReplay(estDataRaw) {
   }
   // laborRate and driveMinutes are the labor cost's two global inputs. A stamped row freezes them; a row with no stamp
   // (priced before the stamp) leaves them out, so it replays the values current at replay (its other knobs replay the in-code defaults).
-  return { targetMargin: group.targetMargin, adminPerJob: group.adminPerJob, laborRate: group.laborRate, driveMinutes: group.driveMinutes, items };
+  const legacyUnshared = hasLegacyUnsharedFireAntAddOn(estDataRaw);
+  const savedSameTripFireAnt = storedStandaloneFireAntRows(estDataRaw)
+    .some((row) => row.visitContext === 'sameTripAddOn' && row.pricingKnobs && typeof row.pricingKnobs === 'object');
+  return {
+    targetMargin: group.targetMargin,
+    adminPerJob: group.adminPerJob,
+    laborRate: group.laborRate,
+    driveMinutes: group.driveMinutes,
+    items,
+    ...(legacyUnshared ? { shareFireAntVisitCharges: false } : {}),
+    ...(savedSameTripFireAnt ? { standaloneFireAntVisitContext: 'sameTripAddOn' } : {}),
+  };
 }
 
 // The input fields a replay adds: { areaAddOnPricingKnobs } for a stored estimate that sold an add-on, else {}.

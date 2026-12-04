@@ -165,6 +165,24 @@ async function loadYesterdayAgentWins(database, yesterdayEt) {
   return { date: yesterdayEt, ...summary };
 }
 
+async function loadYesterdayBellCount(database, yesterdayEt) {
+  const { start, end } = etDayBounds(yesterdayEt);
+  const { _private: notifPrivate } = require('./notification-service');
+  let query = database('notifications')
+    .where({ recipient_type: 'admin' })
+    .where('created_at', '>=', start)
+    .where('created_at', '<', end);
+  if (typeof notifPrivate?.excludeActivityOnlyFromBell === 'function') {
+    query = notifPrivate.excludeActivityOnlyFromBell(query);
+  } else {
+    query = query.whereRaw("COALESCE(metadata->>'feed', '') <> 'activity'");
+  }
+  const rows = await query.select('id', 'done_at');
+  const list = Array.isArray(rows) ? rows : [];
+  const open = list.filter((r) => !r.done_at).length;
+  return { date: yesterdayEt, total: list.length, open };
+}
+
 function buildIntentMap({ rows, seenIntents, outcomeRollup, suggestMode }) {
   const byIntent = new Map();
   const ensure = (rawIntent) => {
@@ -692,7 +710,7 @@ function buildFunnelLines(funnel) {
 }
 
 function buildDetailText(brief) {
-  const { techNumber2: t2, yesterdayWins: y, graduationScoreboard: grad, exceptions, funnelMetrics } = brief;
+  const { techNumber2: t2, yesterdayWins: y, graduationScoreboard: grad, exceptions, funnelMetrics, bellCount } = brief;
   const readyCount = grad.filter((g) => g.ready).length;
   const t2Line = t2.technicianId
     ? `Tech #2 Mon-Thu pest: ${t2.monThuPestStops}/${t2.target} stops (${t2.gapToTarget} open, ${t2.weekRange.startDate} to ${t2.weekRange.endDate}).`
@@ -701,6 +719,7 @@ function buildDetailText(brief) {
     t2Line,
     ...buildFunnelLines(funnelMetrics),
     `Yesterday auto runs: ${y.totalSucceeded} succeeded, ${y.totalErrored} errored across ${y.workflows.length} lanes.`,
+    ...(bellCount ? [`Yesterday phone bells: ${bellCount.total} (${bellCount.open} still open).`] : []),
     `Graduation scoreboard: ${readyCount}/${grad.length} intents meet readiness checks.`,
     `Open exceptions: ${exceptions.length}/${MAX_EXCEPTIONS}.`,
   ];
@@ -726,7 +745,7 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
   const yesterdayDate = etDateString(addETDays(parseETDateTime(`${briefDate}T12:00:00`), -1));
   const weekRange = monThuRangeForDate(briefDate);
 
-  const [techNumber2, yesterdayData, graduationScoreboard, funnelMetrics] = await Promise.all([
+  const [techNumber2, yesterdayData, graduationScoreboard, funnelMetrics, bellCount] = await Promise.all([
     safeSection('tech2', () => loadTech2MonThuPest(database, weekRange), {
       technicianId: null, name: null, monThuPestStops: 0, target: WEEKLY_TECH2_PEST_TARGET, gapToTarget: WEEKLY_TECH2_PEST_TARGET, utilizationPct: 0, weekRange,
     }),
@@ -735,6 +754,9 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
     }),
     safeSection('graduation', () => loadGraduationScoreboard(database), []),
     safeSection('funnel-metrics', () => loadFunnelMetrics(database, { todayEt: briefDate, now }), defaultFunnelMetrics()),
+    safeSection('bell-count', () => loadYesterdayBellCount(database, yesterdayDate), {
+      date: yesterdayDate, total: 0, open: 0,
+    }),
   ]);
 
   const exceptions = await safeSection(
@@ -749,6 +771,7 @@ async function buildCeoBrief({ database = db, now = new Date() } = {}) {
     yesterdayDate,
     techNumber2,
     yesterdayWins,
+    bellCount,
     graduationScoreboard,
     exceptions,
     funnelMetrics,

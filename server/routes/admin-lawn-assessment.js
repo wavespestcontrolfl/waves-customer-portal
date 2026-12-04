@@ -5,8 +5,10 @@
  * assessments, review scores, and manage baselines.
  */
 
+const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianCurrentVisitFilter, technicianServicesCustomer, TECH_DEAD_ASSIGNMENT_STATUSES } = require('../services/technician-visit-scope');
@@ -37,6 +39,180 @@ const { fetchRecentMinTempF } = require('../services/service-report/application-
 const { loadCustomerGrassContext, GRASS_SOURCE, photoAiWritesGrass } = require('../services/lawn-grass-context');
 const { getProtocolWindowContext, summarizeProtocolContext } = require('../services/lawn-protocol-operating-layer');
 const { visitProtocolQuery } = require('../services/lawn-program');
+const { applyCustomerSearchFilter, normalizedSearch } = require('../services/customer-list-search');
+const photoLightMatch = require('../services/lawn-photo-light-match');
+const { NO_OBSERVATIONS } = require('../services/lawn-visit-customer-copy');
+const lightingTagger = require('../services/lawn-visit-lighting-tagger');
+
+function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 }) {
+  const promptVersion = shotListEnabled ? 'lawn-visit-v1-shot-list-lighting-scale2' : 'lawn-visit-v1-lighting-scale2';
+  const contextHash = crypto.createHash('sha256')
+    .update(`tech-scored:${customerId}:${serviceId || ''}:${photos.length}:${promptVersion}`)
+    .digest('hex');
+  return {
+    status: 'tech_scored',
+    reason: null,
+    scoreSource: 'tech',
+    provider: null,
+    model: null,
+    fallbackUsed: false,
+    failures: [],
+    usage: null,
+    raw: null,
+    latencyMs: 0,
+    promptVersion,
+    contextHash,
+    photoQuality: photos.map((_, idx) => ({ photo: idx + 1, quality: 'adequate', issue: 'none' })),
+    findings: [],
+    severities: null,
+    scores: {},
+    grassType: null,
+    observations: NO_OBSERVATIONS,
+    ...(scale2 ? { scoreScale: 2 } : {}),
+  };
+}
+
+const EMPTY_TECH_DISPLAY_SCORES = Object.freeze({
+  turf_density: null,
+  weed_suppression: null,
+  color_health: null,
+  fungus_control: null,
+  thatch_level: null,
+  stress_damage: null,
+  observations: NO_OBSERVATIONS,
+});
+
+function resolveTechOrVisitScores({ visitAnalysis, visitAssessmentEnabled, techScoringMode, seasonAdjust }) {
+  if (techScoringMode) {
+    const techComposite = visitAssessmentEnabled
+      ? { observations: NO_OBSERVATIONS }
+      : { ...EMPTY_TECH_DISPLAY_SCORES, score_source: 'tech' };
+    return {
+      mergedComposite: {},
+      displayScores: visitAssessmentEnabled ? null : techComposite,
+      adjustedScores: techComposite,
+      overallScore: null,
+      analyzedCount: 0,
+    };
+  }
+  return visitScores.scoreVisit(visitAnalysis, { seasonAdjust, calculateOverallScore });
+}
+
+function shouldRecordLegacyCalibration(aiScores) {
+  if (!aiScores || aiScores.score_source === 'tech') return false;
+  return ['turf_density', 'weed_suppression', 'color_health', 'fungus_control', 'thatch_level', 'stress_damage']
+    .some((key) => aiScores[key] != null && aiScores[key] !== '' && Number.isFinite(Number(aiScores[key])));
+}
+
+async function resolveScaleStamp({ db, scale2Live, visitAnalysis, techScoringMode }) {
+  if (visitAnalysis?.scoreScale === 2) return { score_scale: 2 };
+  if (techScoringMode && scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale')) {
+    return { score_scale: 2 };
+  }
+  return {};
+}
+
+async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs }) {
+  const scale2 = scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale');
+  const visitAnalysis = techScoringMode
+    ? buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 })
+    : await visitAssessment.analyzeVisit({ photos, visionContext, shotList: shotListEnabled, scale2, timeoutMs });
+  return { visitAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
+}
+
+async function attachRunPhotosAndLighting({ visitRun, photoRowsByIndex, db, techScoringMode, photos, zones }) {
+  const photoIds = photoRowsByIndex.map((row) => row?.id || null);
+  let updated = visitRun;
+  if (visitRun) {
+    try {
+      updated = (await visitRuns.attachRunPhotos(visitRun.id, photoIds, db)) || visitRun;
+    } catch (attachErr) {
+      logger.error(`[lawn-assessment] visit run photo ids attach failed: ${attachErr.message}`);
+    }
+  }
+  if (techScoringMode) {
+    lightingTagger.scheduleVisitPhotoLighting({ runId: updated?.id || null, photos, photoIds, zones: zones || [] });
+  }
+  return updated;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_ORIGINAL_PHOTO_BYTES = 20 * 1024 * 1024;
+const originalPhotoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_ORIGINAL_PHOTO_BYTES, files: 1, fields: 0 },
+}).single('photo');
+
+function runOriginalPhotoUpload(req, res) {
+  return new Promise((resolve, reject) => {
+    originalPhotoUpload(req, res, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
+async function authorizeOriginalPhotoUpload(req, photoId) {
+  const row = await db('lawn_assessment_photos as lap')
+    .leftJoin('lawn_assessments as la', 'lap.assessment_id', 'la.id')
+    .where('lap.id', photoId)
+    .first('lap.*', 'la.service_id as assessment_service_id');
+  if (!row) return null;
+  if (!(await technicianServicesCustomer(req, row.customer_id))) return null;
+  if (row.assessment_service_id) {
+    const owned = await technicianCurrentVisitFilter(
+      req,
+      db('scheduled_services').where('scheduled_services.id', row.assessment_service_id),
+    ).first('scheduled_services.id');
+    if (!owned) return null;
+  }
+  return row;
+}
+
+async function assertOriginalPhotoStillOwned(req, trx, photoRow) {
+  if (photoRow.assessment_service_id) {
+    await assertVisitStillOwned(req, trx, photoRow.assessment_service_id);
+  } else {
+    await assertCustomerVisitStillOwned(req, trx, photoRow.customer_id);
+  }
+  return true;
+}
+
+async function uploadAssessPhotoToS3({ photoData, assessmentId, customerId, index, mimeType, ext }) {
+  if (!PhotoService || !config.s3?.bucket) return { s3Key: null, photoBuffer: null };
+  try {
+    const uploadResult = await PhotoService.getUploadUrl(assessmentId, `lawn_${index}`, ext);
+    const s3Key = uploadResult.key;
+    const photoBuffer = Buffer.from(photoData, 'base64');
+    const metadata = { assessmentId, customerId, photoIndex: String(index) };
+    if (typeof PhotoService.putPhotoBuffer === 'function') {
+      await PhotoService.putPhotoBuffer(s3Key, photoBuffer, mimeType, metadata);
+    } else {
+      const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+      const s3 = new S3Client({
+        region: config.s3.region,
+        credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
+      });
+      await s3.send(new PutObjectCommand({ Bucket: config.s3.bucket, Key: s3Key, Body: photoBuffer, ContentType: mimeType, Metadata: metadata }));
+    }
+    return { s3Key, photoBuffer };
+  } catch (s3Err) {
+    logger.error(`[lawn-assessment] S3 upload failed for photo ${index}: ${s3Err.message}`);
+    return { s3Key: null, photoBuffer: null };
+  }
+}
+
+function scheduleAssessLightMatch(photoRecord, photoBuffer) {
+  if (!photoRecord?.id || !photoBuffer || !PhotoService?.putPhotoBuffer || !config.s3?.bucket) return;
+  if (!photoLightMatch.isOverviewLightMatchZone(photoRecord.zone)) return;
+  setImmediate(() => {
+    photoLightMatch.lightMatchAssessPhoto({
+      photoRow: photoRecord,
+      buffer: photoBuffer,
+      photoService: PhotoService,
+      db,
+    }).catch((err) => {
+      logger.warn(`[lawn-assessment] background light-match skipped for ${photoRecord.id}: ${err.message}`);
+    });
+  });
+}
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
@@ -467,12 +643,13 @@ router.get('/customers', async (req, res, next) => {
         .orderBy('c.last_name', 'asc');
     }
 
-    if (q && q.trim()) {
-      const s = `%${q.trim().toLowerCase()}%`;
-      query = query.where(function () {
-        this.whereRaw("LOWER(c.first_name || ' ' || c.last_name) LIKE ?", [s])
-          .orWhere('c.phone', 'like', s)
-          .orWhere('c.address_line1', 'ilike', s);
+    const cleanedQ = normalizedSearch(q);
+    if (cleanedQ) {
+      const isAdmin = !isTechnicianRequest(req);
+      query = applyCustomerSearchFilter(query, cleanedQ, {
+        homes: isAdmin,
+        secondaryContacts: isAdmin,
+        tableAlias: 'c',
       });
     }
 
@@ -503,7 +680,8 @@ const LAWN_ASSESS_AI_BUDGET_MS = 70 * 1000;
 
 router.post('/assess', async (req, res, next) => {
   try {
-    const { customerId, serviceId, photos } = req.body;
+    const { customerId, serviceId, photos, scoringMode } = req.body;
+    const techScoringMode = scoringMode === 'tech';
     // What is left of the budget when a call starts; zero or less once it has
     // run out, which the services read as "skip the call" (a queued photo in
     // the pool below then takes the manual-scores path instead of a fresh call).
@@ -514,6 +692,7 @@ router.post('/assess', async (req, res, next) => {
     // multimodal call over every photo of the visit in place of the per-photo
     // quality gate + parallel scorer below. Decided once per request.
     const visitAssessmentEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
+    const skipLegacyQualityAndPhoto = visitAssessmentEnabled || techScoringMode;
     // GATE_LAWN_SHOT_LIST (services/lawn-photo-shots.js): the eight-shot photo
     // contract (cap 8, shot keys as zones, per-shot maximum), the zone-weighted
     // legacy merge and the front-first hero photo. Decided once per request;
@@ -613,7 +792,7 @@ router.post('/assess', async (req, res, next) => {
     // 3-photo upload doesn't pay 3× the latency of a 1-photo upload.
     // Gate on: no separate quality call — the visit model rates every photo
     // inside the one call, and every photo reaches it (replaced below).
-    let qualityResults = visitAssessmentEnabled
+    let qualityResults = skipLegacyQualityAndPhoto
       ? photos.map(() => ({ passed: true, issues: [] }))
       : await withConcurrency(photos, 3, (photo) =>
         LawnIntel.assessPhotoQuality(photo.data, photo.mimeType || 'image/jpeg', { timeoutMs: aiTimeoutMs() }),
@@ -796,7 +975,7 @@ router.post('/assess', async (req, res, next) => {
     // Gemini) under the hood — capping at 3 keeps the upper bound
     // at 6 concurrent vision calls per /assess request, which is
     // well inside both providers' burst limits.
-    const photoResults = visitAssessmentEnabled ? [] : await withConcurrency(photosToAnalyze, 3, (photo) =>
+    const photoResults = skipLegacyQualityAndPhoto ? [] : await withConcurrency(photosToAnalyze, 3, (photo) =>
       lawnAssessment.analyzePhoto(photo.data, photo.mimeType || 'image/jpeg', visionContext, { timeoutMs: aiTimeoutMs() }),
     );
 
@@ -815,7 +994,7 @@ router.post('/assess', async (req, res, next) => {
     // If all photos failed analysis, return error but allow manual entry.
     // Gate on: a provider miss is a recorded 'unavailable' run, not an error —
     // the assessment row and its photos are still stored below.
-    if (!visitAssessmentEnabled && !validResults.length) {
+    if (!skipLegacyQualityAndPhoto && !validResults.length) {
       return res.json({
         success: false,
         message: 'AI analysis failed for all photos. Please enter scores manually.',
@@ -833,27 +1012,28 @@ router.post('/assess', async (req, res, next) => {
     // quality read replaces the placeholder rows above for the storage loop;
     // its scores are derived once the seasonal factor is known (scoreVisit).
     let visitAnalysis = null;
-    let mergedComposite;
+    let mergedComposite = {};
     let displayScores;
     if (visitAssessmentEnabled) {
-      // Score scale 2 (GATE_LAWN_SCORE_SCALE_V2) reads only where the row can carry
-      // its scale: an unstamped scale-2 row would compare as scale 1.
-      const scale2 = scoreScaleV2Live() && await db.schema.hasColumn('lawn_assessments', 'score_scale');
-      visitAnalysis = await visitAssessment.analyzeVisit({ photos, visionContext, shotList: shotListEnabled, scale2, timeoutMs: aiTimeoutMs() });
       let allPoor;
-      ({ qualityResults, resultByPhotoIndex, allPoor } = visitResult.photoRowInputs(visitAnalysis));
-      // The model answered but called every photo unusable: the legacy
-      // retake hold, not an assessment scored off images it could not read.
+      ({ visitAnalysis, qualityResults, resultByPhotoIndex, allPoor } = await analyzeOrBuildTechVisit({
+        db,
+        scale2Live: scoreScaleV2Live(),
+        customerId,
+        serviceId,
+        photos,
+        shotListEnabled,
+        techScoringMode,
+        visionContext,
+        timeoutMs: aiTimeoutMs(),
+      }));
       if (allPoor) return allPhotosFailed(qualityResults);
-    } else {
-      // Shot list on: weight each photo's area scores by its recorded shot
-      // (detail shots count for nothing). Off: the plain mean, as before.
+    } else if (!techScoringMode) {
       const resultZones = [];
       photoResults.forEach((result, k) => {
         if (result) resultZones.push(visitInput.normalizePhotoZone(photos[analyzedIndices[k]]?.zone, { shotList: true }));
       });
       mergedComposite = mergePhotoComposites(validResults, shotListEnabled ? { zones: resultZones } : undefined);
-      // Convert to display scores
       displayScores = lawnAssessment.mapToDisplayScores(mergedComposite);
     }
 
@@ -906,22 +1086,18 @@ router.post('/assess', async (req, res, next) => {
       isBaseline = (await visitRuns.priorAssessmentCount(customerId, db)) === 0;
     }
     const canStampProperty = await db.schema.hasColumn('lawn_assessments', 'property_id');
-    // Score scale 2 (GATE_LAWN_SCORE_SCALE_V2): the row says which scale its scores
-    // are on, so property history never compares it with a scale-1 visit.
-    const scaleStamp = visitAnalysis?.scoreScale === 2 ? { score_scale: 2 } : {};
+    const scaleStamp = await resolveScaleStamp({ db, scale2Live: scoreScaleV2Live(), visitAnalysis, techScoringMode });
 
     // Collect divergence flags from all photo analyses
     const allDivergences = validResults.flatMap(r => r.divergenceFlags || []);
 
-    // Gate on: the legacy columns derive from the run's scores and severities
-    // — NULL where the model could not determine a value (never the "missing
-    // = healthy" default), NULL through the seasonal factor, and no overall
-    // score until every input exists; nothing at all when unavailable.
     let adjustedScores;
     let overallScore;
     let analyzedCount = validResults.length;
-    if (visitAssessmentEnabled) {
-      ({ mergedComposite, displayScores, adjustedScores, overallScore, analyzedCount } = visitScores.scoreVisit(visitAnalysis, { seasonAdjust, calculateOverallScore }));
+    if (skipLegacyQualityAndPhoto) {
+      ({ mergedComposite, displayScores, adjustedScores, overallScore, analyzedCount } = resolveTechOrVisitScores({
+        visitAnalysis, visitAssessmentEnabled, techScoringMode, seasonAdjust,
+      }));
     } else {
       adjustedScores = seasonAdjust(displayScores);
       overallScore = calculateOverallScore(adjustedScores);
@@ -1105,36 +1281,17 @@ router.post('/assess', async (req, res, next) => {
         );
       }
 
-      let s3Key = null;
+      const { s3Key, photoBuffer } = await uploadAssessPhotoToS3({
+        photoData: photo.data,
+        assessmentId: assessment.id,
+        customerId,
+        index: i,
+        mimeType,
+        ext,
+      });
 
-      // Upload to S3 if configured
-      if (PhotoService && config.s3?.bucket) {
-        try {
-          const uploadResult = await PhotoService.getUploadUrl(assessment.id, `lawn_${i}`, ext);
-          s3Key = uploadResult.key;
-
-          // Direct upload from server (base64 → S3)
-          const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
-          const s3 = new S3Client({
-            region: config.s3.region,
-            credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey },
-          });
-          await s3.send(new PutObjectCommand({
-            Bucket: config.s3.bucket,
-            Key: s3Key,
-            Body: Buffer.from(photo.data, 'base64'),
-            ContentType: mimeType,
-            Metadata: {
-              assessmentId: assessment.id,
-              customerId,
-              photoIndex: String(i),
-            },
-          }));
-        } catch (s3Err) {
-          logger.error(`[lawn-assessment] S3 upload failed for photo ${i}: ${s3Err.message}`);
-          s3Key = null; // Fall back gracefully
-        }
-      }
+      const captureExif = photoLightMatch.sanitizeCaptureExif(photo.captureExif);
+      const takenAt = photoLightMatch.resolveTakenAt(captureExif, new Date());
 
       // Create photo record (even without S3 — s3_key can be populated later).
       // Failed-quality photos are still stored for audit, but with
@@ -1162,11 +1319,13 @@ router.post('/assess', async (req, res, next) => {
           quality_issues: JSON.stringify(qualityCheck.issues || []),
           customer_visible: customerVisibleForQualityCheck(qualityCheck),
           is_best_photo: false,
-          taken_at: new Date(),
+          capture_exif: captureExif ? JSON.stringify(captureExif) : null,
+          taken_at: takenAt,
         }).returning('*');
 
         photoRecords.push(photoRecord);
         photoRowsByIndex[i] = photoRecord;
+        if (s3Key && photoBuffer) scheduleAssessLightMatch(photoRecord, photoBuffer);
 
         // Best-photo selection considers quality-gated photos only.
         // A failed photo can never become is_best_photo regardless of
@@ -1189,16 +1348,11 @@ router.post('/assess', async (req, res, next) => {
       await db('lawn_assessments').where({ id: assessment.id }).update({ best_photo_id: bestPhotoId });
     }
 
-    // Gate on: attach the stored photo row ids to the run (the run itself was
-    // written with the assessment above). Best-effort like the photo
-    // bookkeeping: the ids are a convenience for the eval, not the provenance.
-    if (visitRun) {
-      try {
-        visitRun = (await visitRuns.attachRunPhotos(visitRun.id, photoRowsByIndex.map((row) => row?.id || null), db)) || visitRun;
-      } catch (attachErr) {
-        logger.error(`[lawn-assessment] visit run photo ids attach failed: ${attachErr.message}`);
-      }
-    }
+    // Gate on: attach the stored photo row ids to the run (and schedule
+    // async lighting tagging for tech-scored runs).
+    visitRun = await attachRunPhotosAndLighting({
+      visitRun, photoRowsByIndex, db, techScoringMode, photos, zones: visitPhotos?.zones,
+    });
 
     // The read-only Last visit row on THIS read's score scale (GATE_LAWN_SCORE_SCALE_V2):
     // a retake can change the scale, so the screen takes the row from this response,
@@ -1207,7 +1361,7 @@ router.post('/assess', async (req, res, next) => {
     if (visitAssessmentEnabled && scheduledService) {
       try {
         lastVisit = await require('../services/lawn-last-visit-scores')
-          .lastVisitScores(scheduledService, db, { scoreScale: visitAnalysis?.scoreScale === 2 ? 2 : 1 });
+          .lastVisitScores(scheduledService, db, { scoreScale: scaleStamp.score_scale === 2 ? 2 : 1 });
       } catch (err) {
         logger.warn(`[lawn-assessment] last visit scores failed after analyze for ${serviceId}: ${err.message}`);
       }
@@ -1215,6 +1369,7 @@ router.post('/assess', async (req, res, next) => {
 
     res.json({
       success: true,
+      scoringMode: techScoringMode ? 'tech' : 'ai',
       assessment: { ...assessment, overall_score: overallScore, best_photo_id: bestPhotoId },
       ...(lastVisit === undefined ? {} : { lastVisit }),
       rawComposite: mergedComposite,
@@ -1233,6 +1388,9 @@ router.post('/assess', async (req, res, next) => {
       analyzedCount,
       photosStored: photoRecords.length,
       bestPhotoId,
+      photoIds: photoRowsByIndex
+        .map((row, index) => (row?.id ? { id: row.id, index } : null))
+        .filter(Boolean),
       ...(visitAssessmentEnabled ? {
         aiAvailable: visitAnalysis.status === 'complete',
         visitAssessment: visitRuns.responseForRun(visitRun),
@@ -1500,7 +1658,9 @@ router.post('/confirm', async (req, res, next) => {
               .map(Number);
             if (parts.length) aiScores.stress_damage = Math.min(...parts, 95);
           }
-          await LawnIntel.recordTechCalibration(assessmentId, aiScores, confirmedScores);
+          if (shouldRecordLegacyCalibration(aiScores)) {
+            await LawnIntel.recordTechCalibration(assessmentId, aiScores, confirmedScores);
+          }
         }
 
         // 4. Lawn health → customer health signal
@@ -1578,8 +1738,18 @@ router.get('/service/:serviceId', async (req, res, next) => {
       lastVisit = undefined;
     }
     const lastVisitPart = lastVisit === undefined ? {} : { lastVisit };
+    const baselinePhotoPart = await require('../services/lawn-photo-progression').loadBaselineFrontPhotoField(
+      visit,
+      assessment?.id,
+      {
+        knex: db,
+        photoService: PhotoService,
+        propertyHistoryEnabled: require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'),
+        onError: (err) => logger.warn(`[lawn-assessment] baseline front photo lookup failed for ${req.params.serviceId}: ${err.message}`),
+      },
+    );
 
-    if (!assessment) return res.json({ ...(shotListLive() ? { shotListEnabled: true } : {}), ...(labelPickLive() ? { labelPickEnabled: true } : {}), ...lastVisitPart, assessment: null });
+    if (!assessment) return res.json({ ...(shotListLive() ? { shotListEnabled: true } : {}), ...(labelPickLive() ? { labelPickEnabled: true } : {}), ...lastVisitPart, ...baselinePhotoPart, assessment: null });
 
     const visitRun = await visitRuns.loadRun(assessment.id, db);
     const photos = await db('lawn_assessment_photos')
@@ -1594,6 +1764,7 @@ router.get('/service/:serviceId', async (req, res, next) => {
       // GATE_LAWN_PHOTO_LABEL_PICK: tells the sheet to show the label chooser (key absent when off).
       ...(labelPickLive() ? { labelPickEnabled: true } : {}),
       ...lastVisitPart,
+      ...baselinePhotoPart,
       assessment: {
         ...normalizeAssessmentRow(assessment),
         photo_records: photos,
@@ -1659,6 +1830,67 @@ router.post('/reset-baseline/:customerId', requireAdmin, async (req, res, next) 
 
     res.json({ success: true, ...result });
   } catch (err) {
+    next(err);
+  }
+});
+
+async function handleResumedOriginalArchive(res, photoRow) {
+  if (photoRow.display_s3_key) return res.json({ ok: true, alreadyArchived: true, displayDerived: true });
+  if (!PhotoService?.putPhotoBuffer || !config.s3?.bucket) {
+    return res.status(503).json({ error: 'Photo storage unavailable' });
+  }
+  const resumed = await photoLightMatch.processUploadedOriginal({ photoRow, buffer: null, detected: null, photoService: PhotoService, db });
+  return res.json(resumed);
+}
+
+const ORIGINAL_CLIENT_ERROR_STATUSES = new Set([400, 404, 503]);
+
+async function parseAndValidateOriginalUpload(req, res) {
+  try {
+    await runOriginalPhotoUpload(req, res);
+  } catch (uploadErr) {
+    const status = uploadErr?.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    const error = status === 413 ? 'Photo exceeds 20 MB original upload limit' : (uploadErr.message || 'Invalid photo upload');
+    return { status, error };
+  }
+  if (!req.file?.buffer?.length) return { status: 400, error: 'photo file is required' };
+  const detected = photoLightMatch.detectImageMimeFromMagicBytes(req.file.buffer);
+  if (!detected) return { status: 400, error: 'Unsupported photo format' };
+  if (!PhotoService?.putPhotoBuffer || !config.s3?.bucket) return { status: 503, error: 'Photo storage unavailable' };
+  return { buffer: req.file.buffer, detected };
+}
+
+// =========================================================================
+// POST /photos/:photoId/original — background ~4K original photo archiving
+// Multipart field: `photo` (max 20 MB). Write-once, idempotent, scoped to
+// the technician's own customer + visit (404 on denial before buffering file).
+// =========================================================================
+router.post('/photos/:photoId/original', async (req, res, next) => {
+  try {
+    const { photoId } = req.params;
+    if (!UUID_RE.test(photoId)) return res.status(400).json({ error: 'Invalid photoId' });
+
+    const photoRow = await authorizeOriginalPhotoUpload(req, photoId);
+    if (!photoRow) return res.status(404).json({ error: 'Photo not found' });
+    if (photoRow.original_s3_key) return handleResumedOriginalArchive(res, photoRow);
+
+    const parsed = await parseAndValidateOriginalUpload(req, res);
+    if (parsed.error) return res.status(parsed.status).json({ error: parsed.error });
+
+    const outcome = await photoLightMatch.processUploadedOriginal({
+      photoRow,
+      buffer: parsed.buffer,
+      detected: parsed.detected,
+      photoService: PhotoService,
+      db,
+      assertAuthorized: (trx) => assertOriginalPhotoStillOwned(req, trx, photoRow),
+    });
+    res.json(outcome);
+  } catch (err) {
+    if (ORIGINAL_CLIENT_ERROR_STATUSES.has(err?.status)) {
+      const msg = err.status === 404 ? 'Photo not found' : err.message;
+      return res.status(err.status).json({ error: msg });
+    }
     next(err);
   }
 });

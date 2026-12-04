@@ -361,7 +361,13 @@ describe('pricing audit — margin vs markup and unit economics', () => {
 
   test('pest cost model: a 2,000 sf quarterly plan reports the engine margin at 25 on-site + 12 reporting drive minutes; a 44-minute RECORDED span (includes drive, MON-004) fed with no extra drive lands beside it, and re-adding drive is the double count', () => {
     const li = line(generateEstimate({ ...BASE, services: { pest: { frequency: 'quarterly' } } }), 'pest_control');
-    const modeled = audit.unitEconomics({ revenuePerVisit: li.perApp, visits: 4, onSiteMinutes: 25, materialPerVisit: li.costs.materialPerVisit });
+    // Engine pestVisitCostModel includes the 7.8% callback reserve on top of direct + drive.
+    const modeled = audit.unitEconomics({
+      revenuePerVisit: li.perApp,
+      visits: 4,
+      onSiteMinutes: 25,
+      materialPerVisit: li.costs.materialPerVisit + (li.costs.callbackReservePerVisit || 0),
+    });
     // Recorded spans are not on-site time (check-out often happens while
     // driving): the span already contains the drive, so it replaces
     // on-site + drive and driveMinutes is 0. No target price is derived from
@@ -389,10 +395,12 @@ describe('pricing audit — input integrity (documents current behavior for the 
     expect(li.footprintUsed).toBe(Math.round(2000 / 2.7));
     expect(li.requiresManualReview).toBe(false);
   });
-  test('an absurd home size (1e9 sf) is priced at the top bracket with no review flag (P2)', () => {
+  test('an absurd home size (1e9 sf) preserves numeric continuity and flags manual review (>20,000 sq ft guard)', () => {
     const li = line(generateEstimate({ ...BASE, homeSqFt: 1e9, services: { pest: { frequency: 'quarterly' } } }), 'pest_control');
     expect(li.perApp).toBeGreaterThan(0);
-    expect(li.requiresManualReview).toBe(false);
+    expect(li.requiresManualReview).toBe(true);
+    expect(li.pricingConfidence).toBe('low');
+    expect(li.manualReviewReasons).toContain('residential_pest_footprint_over_20000');
   });
   test('a zero lawn area still prices the smallest bracket with no review flag (P2)', () => {
     const li = line(generateEstimate({ ...BASE, lawnSqFt: 0, services: { lawn: { tier: 'enhanced' } } }), 'lawn_care');

@@ -132,7 +132,7 @@ function makeKnex(store) {
           // The report identity snapshot's batch catalog read — a test
           // opts in by seeding store.snapshotCatalogRows.
           : table === 'products_catalog'
-            ? jest.fn(() => Promise.resolve(store.snapshotCatalogRows || []))
+            ? jest.fn(() => Promise.resolve(store.snapshotCatalogRows || (store.catalogRow ? [store.catalogRow] : [])))
             : jest.fn().mockReturnThis(),
       forUpdate: jest.fn().mockReturnThis(),
       forShare: jest.fn().mockReturnThis(),
@@ -768,7 +768,7 @@ describe('pest recap idempotency (Codex P1)', () => {
     const store = {
       serviceStatus: 'completed',
       records: [{ id: 'rec-old', recap_sms_sent_at: null }],
-      catalogRow: { id: 'cat-termidor' },
+      catalogRow: { id: 'cat-termidor', name: 'Termidor' },
     };
     const knex = makeKnex(store);
 
@@ -801,7 +801,7 @@ describe('pest recap idempotency (Codex P1)', () => {
     const store = {
       serviceStatus: 'completed',
       records: [{ id: 'rec-old', recap_sms_sent_at: null }],
-      catalogRow: { id: 'cat-termidor' },
+      catalogRow: { id: 'cat-termidor', name: 'Termidor' },
     };
     const knex = makeKnex(store);
 
@@ -885,7 +885,7 @@ describe('pest recap idempotency (Codex P1)', () => {
     const store = {
       serviceStatus: 'completed',
       records: [{ id: 'rec-old', recap_sms_sent_at: null }],
-      catalogRow: { id: 'cat-termidor' },
+      catalogRow: { id: 'cat-termidor', name: 'Termidor' },
       // Prior recorded rate that a legacy omission WOULD restore.
       priorProductRows: [{ product_name: 'Termidor', application_rate: 0.8, rate_unit: 'fl_oz/gal' }],
     };
@@ -917,7 +917,7 @@ describe('pest recap idempotency (Codex P1)', () => {
     const store = {
       serviceStatus: 'completed',
       records: [{ id: 'rec-old', recap_sms_sent_at: null }],
-      catalogRow: { id: 'cat-a' },
+      catalogRow: { id: 'cat-a', name: 'Product A' },
     };
     const knex = makeKnex(store);
 

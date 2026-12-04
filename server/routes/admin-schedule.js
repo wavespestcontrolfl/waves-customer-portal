@@ -10,6 +10,7 @@ const { acquireOccupancyLock, acquireOccupancyLocks, findConflictingVisits } = r
 const TwilioService = require('../services/twilio');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
+const { applyListSearch } = require('../services/list-search-sql');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const areaAddOnRows = require('../services/area-addon-visit-rows');
 const mistingRefill = require('../services/misting-refill');
@@ -26,7 +27,15 @@ const { lawnFastCompleteLive, fastCompleteVoiceFillLive, reserviceAsksLive } = r
 const { isReserviceVisit } = require('../services/reservice-asks');
 const { percentageDiscountDollars, stackGroupConflict: discountStackGroupConflict } = require('../services/discount-stack');
 const { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } = require('../../shared/legacy-visit-money-submission.cjs');
-const { completeScheduledServiceInsert } = require('../services/booking/create-scheduled-service');
+const { completeScheduledServiceInsert, createScheduledService } = require('../services/booking/create-scheduled-service');
+const {
+  resolveMultiServiceSplitDecision,
+  guardSplitAgainstInspectionCreditInTx,
+  applySplitBookingPrimaryIfActive,
+  writeAddonsOrSplitSiblingsInTx,
+  registerSplitReminders,
+  splitAppointmentsResponseField,
+} = require('../services/multi-service-booking-split');
 const { collectiveMoveGateOn, movesAsSeries, singleMoveStamp } = require('../services/rebooker');
 const { stampedDivergesSql, stampedLine2Sql } = require('../services/stamped-address');
 const { dayStopsQuery, guardedCoordSelects } = require('../services/scheduling/day-stops');
@@ -50,12 +59,15 @@ const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { seriesCustomerSkipReason, SERIES_CUSTOMER_COLUMNS } = require('../services/series-customer-eligibility');
 const MODELS = require('../config/models');
 const { isAreaAddOnCatalogKey } = require('../services/pricing-engine/constants');
+const NON_CHEMICAL_LAWN_SERVICE_KEYS = new Set(require('../../shared/non-chemical-lawn-keys.json'));
 
-// An area add-on (GATE_AREA_ADDONS) is generic one-time work: its completion
-// profile is lawn care or pest control by family, but it is never the lawn
-// Fast Complete sheet or the pest report flow.
+// An area add-on (GATE_AREA_ADDONS) is generic one-time work, and non-chemical
+// mechanical/soil-test lawn jobs (dethatching, plugging, top dressing, soil
+// test) stay on the full form rather than the chemical lawn Fast Complete sheet.
 function lawnFastCompleteOffered(completionProfile) {
-  return lawnFastCompleteLive() && !isAreaAddOnCatalogKey(completionProfile?.serviceKey);
+  return lawnFastCompleteLive()
+    && !isAreaAddOnCatalogKey(completionProfile?.serviceKey)
+    && !NON_CHEMICAL_LAWN_SERVICE_KEYS.has(String(completionProfile?.serviceKey || ''));
 }
 // A visit that carries an attached area add-on row (a same-trip add-on rides a normal
 // pest or lawn visit as a scheduled_service_addons row) has work the lightweight flows
@@ -122,7 +134,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('../servi
 const SeriesPriceGuards = require('../services/series-price-guards');
 const DiscountEngine = require('../services/discount-engine');
 const { serviceExcludedFromPercentDiscount } = require('../services/pricing-engine/discount-engine');
-const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retired-sale-catalog');
+const { retiredSaleServiceKeys } = require('../services/pricing-engine/retired-sale-catalog');
 const { isReService } = require('../services/re-service');
 const { recentTrappingVisits } = require('../services/rodent-trap-visits');
 const { validDateOnly } = require('../utils/date-only');
@@ -506,7 +518,7 @@ const BILLING_FEED_ALERT_TYPES = new Set(['no_card_on_file', 'unbilled_visit']);
 
 async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, byTech, unassigned, date = null }) {
   const droppedIds = await recheckTechFeedAccessRows(conn, req, candidates, (c, { lostWindow, lostPrimary }) => {
-    const knownCodes = collectStoredAccessCodes(c.prefs, c.visit);
+    const knownCodes = c.knownCodes || collectStoredAccessCodes(c.prefs, c.visit);
     const preservedBilling = Array.isArray(c.row.propertyAlerts)
       ? c.row.propertyAlerts.filter((a) => a && BILLING_FEED_ALERT_TYPES.has(a.type))
       : [];
@@ -908,10 +920,11 @@ function stripTechOwnerOnlyMoney(req, rows) {
 // against the live visit, so the mobile week list needs the same fields the day
 // list has or its visits fall back to the long form. Needs the row to select
 // property_id, address_line1/2, city, state, zip, visit_lat/visit_lng,
-// customer_phone and check_in_time (the day feed's `scheduled_services.*` and
-// the week feed's explicit select both do).
+// first_name, customer_phone and check_in_time (the day feed's
+// `scheduled_services.*` and the week feed's explicit select both do).
 function visitPremiseFields(s) {
   return {
+    customerFirstName: String(s.first_name || '').trim() || null,
     customerPhone: s.customer_phone,
     // The visit's premise (null = never stamped with a property). The tech
     // Fast Complete sheet checks it against the live visit, so a stale row
@@ -7603,8 +7616,17 @@ router.get('/', async (req, res, next) => {
     const activeHomesByCustomer = await loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id));
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
+    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
+    const PropertyPrefsStore = require('../services/property-preferences-store');
     const enriched = await Promise.all(services.map(async (s) => {
-      const prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+      let prefs = null;
+      let effectivePrefs = null;
+      if (s.property_id) {
+        effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
+        prefs = effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null;
+      } else {
+        prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+      }
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
       // pest visit never shows the customer's lawn notes (multi-service
@@ -7656,15 +7678,36 @@ router.get('/', async (req, res, next) => {
       // eligibility AND a primary-home match; neighborhoodGateByVisit is
       // already scoped to the visit's own property_id so secondary homes keep
       // their own neighborhood gate entry while inside the visit window.
-      const knownCodes = isTechnicianRequest(req) ? collectStoredAccessCodes(prefs, s) : null;
+      let knownCodes = null;
+      if (isTechnicianRequest(req)) {
+        const redactionSet = new Set(collectStoredAccessCodes(prefs, s));
+        const allCodeSources = await PropertyPrefsStore.readAllCustomerAccessCodeSources(db, s.customer_id);
+        for (const src of allCodeSources) {
+          for (const code of collectStoredAccessCodes(src, null)) redactionSet.add(code);
+        }
+        knownCodes = [...redactionSet];
+      }
       const allowTechVisitWindow = technicianMayReadVisitAccessCodes(req, s);
       const allowTechPrimaryPrefs = !isTechnicianRequest(req) || (allowTechVisitWindow && techPrimaryAllowedIds.has(s.id));
       const allowTechNeighborhood = !isTechnicianRequest(req)
         || (allowTechVisitWindow && (visitHasDirectPremiseStamp(s) || !s.source_estimate_id || allowTechPrimaryPrefs));
       const rowNeighborhoodGate = allowTechNeighborhood ? (neighborhoodGateByVisit.get(s.id) || null) : null;
       const rowNeighborhoodActions = allowTechNeighborhood && gateActionVisits.has(s.id);
+      let alertPrefs = allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes);
+      if (!allowTechPrimaryPrefs && allowTechVisitWindow && effectivePrefs?.isSecondary && effectivePrefs.explicitOverrides && alertPrefs) {
+        const secondaryAccessFields = [
+          'neighborhood_gate_code', 'property_gate_code', 'garage_code', 'lockbox_code',
+          'side_gate_access', 'parking_notes', 'access_notes', 'special_instructions',
+        ];
+        alertPrefs = { ...alertPrefs };
+        for (const field of secondaryAccessFields) {
+          if (Object.prototype.hasOwnProperty.call(effectivePrefs.explicitOverrides, field)) {
+            alertPrefs[field] = effectivePrefs.explicitOverrides[field];
+          }
+        }
+      }
       const alerts = compilePropertyAlerts({
-        prefs: allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes),
+        prefs: alertPrefs,
         notes: redactTechFeedText(allowTechVisitWindow, cleanedNotes, knownCodes),
         genuinelyNew,
         servicePreferences: s.service_preferences,
@@ -7943,6 +7986,8 @@ router.get('/', async (req, res, next) => {
         // The stored estimate before the 60 fill: the drive-line late check
         // sums real estimates only (stop-drive-legs.js).
         rawEstimateMinutes: s.estimated_duration_minutes ?? null,
+        ...(s.property_sizing ? { propertySizing: s.property_sizing } : {}),
+        ...(s.is_new_visit === true ? { isNewVisit: true } : {}),
         ...withRampField(s.tech_ramp_extra_minutes),
         // The effective service premise, for the late check's co-visit
         // rule (premiseStampConflicts reads these canonically).
@@ -7992,7 +8037,7 @@ router.get('/', async (req, res, next) => {
       };
       if (isTechnicianRequest(req)) {
         techRecheckCandidates.push({
-          visit: s, row, prefs, cleanedNotes, genuinelyNew, normalizedType,
+          visit: s, row, prefs, knownCodes, cleanedNotes, genuinelyNew, normalizedType,
           neighborhoodGate: rowNeighborhoodGate, neighborhoodActions: rowNeighborhoodActions,
           hadWindow: allowTechVisitWindow, hadPrimary: allowTechPrimaryPrefs,
         });
@@ -10367,9 +10412,21 @@ async function scheduleCreateHandler(req, res, next) {
     const appointmentDiscountType = pricing.appointmentDiscount?.discountType || null;
     const appointmentDiscountAmount = pricing.appointmentDiscount?.discountAmount ?? null;
     const createdAppointments = [];
+    const splitAppointments = [];
     // Every row this booking inserts (parent, children, boosters), for assertApprovedBooking.
     const approvalRows = [];
     let svc;
+    let multiServiceSplit = await resolveMultiServiceSplitDecision({
+      db, customerId, pricing, isRecurring, memberSeriesCovered, zeroCallbackPrice, approvedBooking,
+      prepaid: req.body.prepaid, linkedEstimateId, resolvedIsCallback, boosterMonths,
+      serviceRecord, primaryServiceKey: pricing.primaryServiceKey, reqBody: req.body,
+      windowStart,
+      bookedDurationMinutes: duration,
+      discountStackingEnabled: discountStackingLive(),
+      isPercentExcluded: lineExcludedFromPercentDiscount,
+      isWdoInspectionService,
+      addonRecursAfterAnchor,
+    });
 
     const cols = await db('scheduled_services').columnInfo();
     const addonCols = pricing.addonLines.length > 0
@@ -10554,6 +10611,7 @@ async function scheduleCreateHandler(req, res, next) {
           throw approvedBookingChanged('An inspection-credit offer is now open for this customer.');
         }
       }
+      multiServiceSplit = await guardSplitAgainstInspectionCreditInTx(trx, customerId, multiServiceSplit);
       // Phone-agent double-booking backstop: the call pipeline inserts its
       // booking under this same customer lock, so re-checking here — not
       // only in the preflight above, before the slow pricing reads — sees
@@ -10870,6 +10928,9 @@ async function scheduleCreateHandler(req, res, next) {
       // (legacyCatalogName cadence map → serviceNameCandidates → unique
       // live row); a stamped identity is never overridden. Pricing, locks,
       // comms and children stay here.
+      multiServiceSplit = applySplitBookingPrimaryIfActive(insertData, multiServiceSplit, cols, pricing, {
+        stampPricingRegimeMarker, discountStackingEnabled: discountStackingLive(),
+      });
       const adminCreateInsert = await completeScheduledServiceInsert(insertData, {
         trx, cols, source: { sourceAction: 'admin_manual' },
       });
@@ -10883,7 +10944,15 @@ async function scheduleCreateHandler(req, res, next) {
           description: `Series ${svc.id}; reviewed series ${separateProgram.existingSeriesIds.join(', ')}. Reason: ${separateProgram.reason.trim()}`,
         });
       }
-      await insertScheduledServiceAddons(trx, svc.id, pricing.addonLines, addonCols);
+      if (multiServiceSplit.action !== 'split') {
+        await insertScheduledServiceAddons(trx, svc.id, pricing.addonLines, addonCols);
+      } else await writeAddonsOrSplitSiblingsInTx({
+        trx, svc, splitDecision: multiServiceSplit, pricing, addonCols, cols, insertData,
+        reqAdminUserId: req.technicianId, scheduledDate, splitAppointments,
+        insertScheduledServiceAddons, createScheduledService, copyStampedServiceAddressFields,
+        stampPricingRegimeMarker, stampTermiteBaitPctExclusion,
+        discountStackingEnabled: discountStackingLive(),
+      });
       // The sold area (scope) of the linked estimate's area add-ons, rebuilt from the estimate on the server (never from the
       // posted lines) and written by the same writer the customer's accept uses: without it the job card withholds the rate.
       await require('../services/area-addon-visit-rows').writeStaffBookedAreaAddOnScopes(trx, {
@@ -11647,6 +11716,7 @@ async function scheduleCreateHandler(req, res, next) {
           logger.error(`Appointment reminder registration failed for ${appt.id}: ${e.message}`);
         }
       }
+      await registerSplitReminders(AppointmentReminders, { splitAppointments, customerId, windowStart });
     } catch (e) { logger.error(`Appointment reminder registration failed: ${e.message}`); }
 
     // Inspection credit (dark behind GATE_INSPECTION_CREDIT). The durable
@@ -11691,6 +11761,7 @@ async function scheduleCreateHandler(req, res, next) {
       annualPrepay: annualPrepayResult,
       warnings: bookingWarnings,
       ...(autoAssign ? { autoAssign } : {}),
+      ...splitAppointmentsResponseField(splitAppointments),
     });
 
     // ── Post-commit side-effects (fire-and-forget; never fail the request) ──
@@ -11981,12 +12052,29 @@ router.get('/list', async (req, res, next) => {
     // Everything but the text search: the sound-alike rows below start from it.
     const unsearchedQ = q.clone();
 
-    // Search (customer name or service type)
+    // Search (customer name, phone, address, service type, and add-ons — token-AND)
     if (search) {
-      const term = `%${search}%`;
-      q = q.where(function () {
-        this.whereRaw("CONCAT(customers.first_name, ' ', customers.last_name) ILIKE ?", [term])
-          .orWhere('scheduled_services.service_type', 'ILIKE', term);
+      q = applyListSearch(q, search, {
+        nameExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+        ],
+        textExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+          "CONCAT_WS(' ', customers.first_name, customers.last_name)",
+          'scheduled_services.service_type',
+          'COALESCE(scheduled_services.service_address_line1, customers.address_line1)',
+          'COALESCE(scheduled_services.service_address_city, customers.city)',
+          'COALESCE(scheduled_services.service_address_zip, customers.zip)',
+          stampedLine2Sql('scheduled_services', 'customers'),
+        ],
+        phoneExprs: ['customers.phone'],
+        unitExistsSqls: [
+          "EXISTS (SELECT 1 FROM scheduled_service_addons ssa WHERE ssa.scheduled_service_id = scheduled_services.id AND ssa.service_name ILIKE ? ESCAPE '\\')",
+        ],
       });
     }
 
@@ -12050,7 +12138,11 @@ router.get('/list', async (req, res, next) => {
     const customerSearchFuzzy = req.query.suggest === '1';
     let approximateServices = [];
     // All exact rows on this page, so no exact match also comes back as a suggestion (Codex r3).
-    if (customerSearchFuzzy && page === 1 && exactServices.length >= total && shouldSearchSoundAlike(search, total, exactServices)) {
+    // Gate sound-alike on distinct exact customers (not raw appointment count):
+    // a single recurring customer with 4+ upcoming visits should still allow
+    // "Did you mean" suggestions when searching a close spelling.
+    const exactCustomerCount = new Set(exactServices.map((s) => s.customer_id).filter(Boolean)).size;
+    if (customerSearchFuzzy && page === 1 && exactServices.length >= total && shouldSearchSoundAlike(search, exactCustomerCount, exactServices)) {
       const ranked = await findSoundAlikeCustomers(db, search, {
         // Projects the id only (every consumer clears and re-selects its own columns).
         scopeQuery: db('customers').select('customers.id').whereNull('customers.deleted_at').whereIn(
@@ -15314,26 +15406,33 @@ function retiredGateInputsForVisitEdit({
 // carries it predates the retirement or belongs to the customer already on
 // it: booking its visits is honoring that sale, not making a new one. An
 // open (sent/viewed) quote vouches for nothing.
+const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
+  tree_shrub: 'tree & shrub',
+  lawn_care: 'lawn care',
+};
+
 function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   if (!linkedEstimate || linkedEstimate.status !== 'accepted') return new Set();
   let data = linkedEstimate.estimate_data || {};
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
   // The exact retired row the quote carries (codex r22): the shared label
-  // matcher over each recurring T&S row's identity fields, so an accepted
-  // legacy 12x Premium quote (retired too, but never sold as
-  // tree_shrub_quarterly) vouches for nothing.
+  // matcher over each recurring T&S or Lawn row's identity fields, so an
+  // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
+  // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
   const { acceptanceServiceLists, recurringServiceKey } = require('./estimate-public');
-  const { RETIRED_SALE_SERVICE_KEYS, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
   for (const svc of acceptanceServiceLists(data).recurringSvcList || []) {
-    if (recurringServiceKey(svc) !== 'tree_shrub') continue;
+    const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
+    if (!prefix) continue;
     for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
-      if (RETIRED_SALE_SERVICE_KEYS.has(key)) vouched.add(key);
+      if (activeRetired.has(key)) vouched.add(key);
     }
     const visits = [svc?.visitsPerYear, svc?.visits_per_year, svc?.visits].map(Number).find((n) => Number.isFinite(n) && n > 0);
     const text = [svc?.name, svc?.label, svc?.displayName, svc?.serviceType, svc?.frequency, svc?.tier, visits ? `${visits}x` : '']
       .filter((v) => typeof v === 'string' || typeof v === 'number').join(' ');
-    const key = retiredSaleKeyForLabel(`tree & shrub ${text}`);
+    const key = retiredSaleKeyForLabel(`${prefix} ${text}`);
     if (key) vouched.add(key);
   }
   return vouched;
@@ -30249,7 +30348,7 @@ router.get('/services-dropdown', async (req, res, next) => {
             excludedFromPercentDiscount: lineExcludedFromPercentDiscount(s.service_key),
             // Pickers hide it (the edit dialog keeps it only as the visit's
             // current service); the write routes refuse it for non-holders.
-            ...(RETIRED_SALE_SERVICE_KEYS.has(s.service_key) ? { retiredForSale: true, shortName: s.short_name || null } : {}),
+            ...(retiredSaleServiceKeys().has(s.service_key) ? { retiredForSale: true, shortName: s.short_name || null } : {}),
           });
         }
         groups = Object.values(byCategory);
@@ -31831,6 +31930,7 @@ module.exports.buildAppointmentPricing = buildAppointmentPricing;
 // new-caller booking route (admin-schedule-new-caller.js), which books by
 // address before a customer exists.
 module.exports.newCallerRowFields = newCallerRowFields;
+module.exports.visitPremiseFields = visitPremiseFields;
 // The percent-discount exclusion predicate (termite bond, rodent bait,
 // bed bug, Bora-Care, pre-slab, ...) — consumed lazily by the IB
 // create_appointment member-discount auto-apply (tools.js) so its automatic

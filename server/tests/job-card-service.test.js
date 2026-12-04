@@ -220,6 +220,23 @@ describe('the Tank section\'s rig list and rig pick', () => {
     ]);
   });
 
+  test('rigOptions scopes mist_blower rigs strictly to mosquito stops and uses 3 gal working batch volume', () => {
+    const systems = [
+      { id: 'sys-1', name: '110-Gallon Spray Tank #1', system_type: 'tank', tank_capacity_gal: '110.00' },
+      { id: 'sys-2', name: 'Udor KAPPA-18/12V-HP + 110-gal tank #2 - Lawn Gun', system_type: 'tank', tank_capacity_gal: '110.00' },
+      { id: 'sys-fz', name: 'FlowZone Typhoon 3.0 #1', system_type: 'backpack', tank_capacity_gal: '4.00' },
+      { id: 'sys-inv', name: 'Invatech Italia Mister Duster', system_type: 'mist_blower', tank_capacity_gal: '3.70' },
+    ];
+    expect(jobCard._test.rigOptions(systems, { serviceLine: 'mosquito' })).toEqual([
+      { equipmentSystemId: 'sys-fz', name: 'FlowZone Typhoon 3.0 #1', tankCapacityGal: 4 },
+      { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3 },
+    ]);
+    expect(jobCard._test.rigOptions(systems, { serviceLine: 'lawn' }).map((r) => r.equipmentSystemId)).toEqual(['sys-1', 'sys-fz']);
+    expect(jobCard._test.rigOptions(systems, { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-fz']);
+    expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz']);
+    expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest', assignedSystemId: 'sys-inv' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz', 'sys-inv']);
+  });
+
   test('rigRows narrows to the visit\'s assignment or the section\'s pick; nothing named is every active rig', () => {
     const rows = [tank1, tank2, backpack];
     expect(jobCard._test.rigRows(rows, null)).toBe(rows);
@@ -915,6 +932,72 @@ describe('mixForProduct', () => {
       .toMatchObject({ amount: 0.8, amountMax: 3.2, gallons: 4, basis: 'per_gallon' });
     // A pick that is no longer an active rig is not found.
     expect(await jobCard.mixForProduct('p1', null, { ...opts, equipmentSystemId: 'sys-gone' })).toBeNull();
+  });
+
+  test('mixForProduct enforces service-line rig scope and doses mist_blower on its 3-gallon working batch volume', async () => {
+    const invatech = { id: 'sys-inv', name: 'Invatech Italia Mister Duster', system_type: 'mist_blower', tank_capacity_gal: '3.70' };
+    const flowzone = { id: 'sys-fz', name: 'FlowZone Typhoon 3.0 #1', system_type: 'backpack', tank_capacity_gal: '4.00' };
+    const demand = { id: 'd', name: 'Demand CS', category: 'insecticide', default_rate_per_1000: null, rate_unit: null, default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', label_verified_at: '2026-07-12' };
+    const mosquitoVisit = { ...visit, id: 'svc-mosq', service_type: 'Mosquito Control' };
+    const buildPlan = jest.fn().mockResolvedValue({ propertyGate: { blocks: [] }, mixCalculator: { items: [], conditionalOptions: [], carrierGalPer1000: 1 } });
+
+    // Unassigned mist blower is rejected on lawn and pest visits.
+    expect(await jobCard.mixForProduct('d', null, {
+      serviceId: 'svc1',
+      dbh: makeDb({ scheduled_services: [lawnVisit], products_catalog: [demand], equipment_calibrations: [], equipment_systems: [flowzone, invatech] }),
+      deps: { buildPlan, evaluateApprovals: approve() },
+      equipmentSystemId: 'sys-inv',
+      ...at,
+    })).toBeNull();
+    expect(await jobCard.mixForProduct('d', null, {
+      serviceId: 'svc1',
+      dbh: makeDb({ scheduled_services: [visit], products_catalog: [demand], equipment_calibrations: [], equipment_systems: [flowzone, invatech] }),
+      equipmentSystemId: 'sys-inv',
+      ...at,
+    })).toBeNull();
+
+    // On a mosquito visit, Invatech (3.70 gal physical tank) doses a 3-gallon working batch (0.6-2.4 fl oz, not 0.74-2.96).
+    expect(await jobCard.mixForProduct('d', null, {
+      serviceId: 'svc-mosq',
+      dbh: makeDb({ scheduled_services: [mosquitoVisit], products_catalog: [demand], equipment_calibrations: [], equipment_systems: [flowzone, invatech] }),
+      equipmentSystemId: 'sys-inv',
+      ...at,
+    })).toMatchObject({
+      amount: 0.6,
+      amountMax: 2.4,
+      gallons: 3,
+      basis: 'per_gallon',
+      rig: { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3 },
+    });
+
+    // Explicitly assigned mist blower (by system id or calibration-only assignment) remains permitted.
+    expect(await jobCard.mixForProduct('d', null, {
+      serviceId: 'svc-assigned-inv',
+      dbh: makeDb({ scheduled_services: [{ ...visit, id: 'svc-assigned-inv', assigned_equipment_system_id: 'sys-inv' }], products_catalog: [demand], equipment_calibrations: [], equipment_systems: [flowzone, invatech] }),
+      equipmentSystemId: 'sys-inv',
+      ...at,
+    })).toMatchObject({ amount: 0.6, amountMax: 2.4, gallons: 3 });
+
+    const invCal = { id: 'cal-inv', equipment_system_id: 'sys-inv', system_type: 'mist_blower', system_name: 'Invatech Italia Mister Duster', carrier_gal_per_1000: 1, calibration_status: 'field_verified', tank_capacity_gal: '3.70' };
+    expect(await jobCard.mixForProduct('d', null, {
+      serviceId: 'svc-cal-only-inv',
+      dbh: makeDb({ scheduled_services: [{ ...visit, id: 'svc-cal-only-inv', assigned_calibration_id: 'cal-inv' }], products_catalog: [demand], equipment_calibrations: [invCal], equipment_systems: [flowzone, invatech] }),
+      equipmentSystemId: 'sys-inv',
+      ...at,
+    })).toMatchObject({ amount: 0.6, amountMax: 2.4, gallons: 3, rig: { equipmentSystemId: 'sys-inv', tankCapacityGal: 3 } });
+
+    // A 3-sprayer field-guide product (TriStar: B&G, FlowZone, truck rig) still warns when an assigned mist blower is picked.
+    const protocols = require('../config/protocols.json');
+    const tristar = { id: 'ts-tri', name: 'TriStar 8.5 SL', epa_reg_number: '8033-106-1001', category: 'insecticide', default_rate_per_1000: null, rate_unit: null, default_rate: '0.16-0.25', default_unit: 'fl_oz/gal', label_verified_at: '2026-07-12' };
+    const tsVisit = { ...visit, id: 'svc-ts-inv', service_type: 'Tree & Shrub Care', service_category: 'tree_shrub', service_key: 'tree_shrub_care', scheduled_date: '2026-04-15', assigned_equipment_system_id: 'sys-inv' };
+    const triOut = await jobCard.mixForProduct('ts-tri', null, {
+      serviceId: 'svc-ts-inv',
+      dbh: makeDb({ scheduled_services: [tsVisit], products_catalog: [tristar], equipment_calibrations: [invCal], equipment_systems: [flowzone, invatech] }),
+      deps: { buildPlan: jest.fn(), protocols },
+      equipmentSystemId: 'sys-inv',
+      now: new Date('2026-04-14T14:00:00Z'),
+    });
+    expect(triOut.warnings.join(' ')).toMatch(/Invatech Italia Mister Duster is not allowed for TriStar 8\.5 SL/i);
   });
 
   test('a rig pick with no calibration the viewer may use fills the rig\'s volume on the protocol carrier (Codex r1 P1 + P2)', async () => {
@@ -2433,8 +2516,9 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(first.procedure.safety).toEqual(protocols.flea.safety_rules);
     const bedBug = await run({ serviceType: 'Bed Bug Treatment Service', serviceCategory: 'specialty', serviceKey: 'bed_bug_treatment' });
     expect(bedBug.procedure.safety).toEqual(protocols.bed_bug.safety_rules);
-    // A program outside that list keeps its procedure as it was.
-    expect((await run({ serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control' })).procedure.safety).toBeUndefined();
+    // General Pest now surfaces its inline safety rules (25 ft Crosscheck setback, Trelona buffer, Taurus counter); a program without safety_rules keeps none.
+    expect((await run({ serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control' })).procedure.safety).toEqual(protocols.pest.safety_rules);
+    expect((await run({ serviceType: 'Waves Assessment', serviceCategory: 'inspection', serviceKey: 'lawn_inspection' })).procedure.safety).toBeUndefined();
   });
 
   test('the tank search gives the flea card\'s own amounts, never a stronger mix', async () => {
@@ -2923,11 +3007,11 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   test('specialty treatments are admitted by catalog identity; mechanical lawn services resolve no chemical plan (r6 P1 ×2)', async () => {
     const protocols = {
-      pest: { visits: [{ visit: 1, month: 'Any', primary: 'Demand CS 0.4 fl oz/gal' }, { visit: 2, month: 'Any', primary: 'German roach cleanout — Advion Gel per label' }, { visit: 3, month: 'Any', primary: 'Non-repellent treatment for ghost or trailing ants\nAdvion Ant Gel per label' }, { visit: 4, month: 'Any', primary: 'Bifen IT broadcast per label' }] },
+      pest: { visits: [{ visit: 1, month: 'Any', primary: 'Demand CS 0.4 fl oz/gal' }, { visit: 2, month: 'Any', primary: 'German roach cleanout — Advion Gel per label' }, { visit: 3, month: 'Any', primary: 'Non-repellent treatment for ghost or trailing ants\nAdvion Ant Gel per label' }, { visit: 4, month: 'Any', primary: 'Bifen IT broadcast per label' }, { visit: 5, month: 'Any', primary: 'Broadcast Topchoice Granular Insecticide per label' }] },
       bee_wasp: { visits: [{ visit: 1, month: 'Any', primary: 'Delta Dust into ground nest entrance' }] },
       lawn: { visits: [{ visit: 9, month: 'Sep', primary: 'Celsius WG 1 oz' }] },
     };
-    const catalog = [{ id: 'd', name: 'Demand CS' }, { id: 'ant', name: 'Advion Ant Gel' }, { id: 'bif', name: 'Bifen IT' }, { id: 'dd', name: 'Delta Dust' }, { id: 'c', name: 'Celsius WG' }];
+    const catalog = [{ id: 'd', name: 'Demand CS' }, { id: 'ant', name: 'Advion Ant Gel' }, { id: 'bif', name: 'Bifen IT' }, { id: 'top', name: 'Topchoice Granular Insecticide' }, { id: 'dd', name: 'Delta Dust' }, { id: 'c', name: 'Celsius WG' }];
     const run = (facts) => jobCard.resolveVisitLines({ facts: { isLawn: false, serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control', scheduledDate: '2026-09-04', addons: [], ...facts }, protocols, catalog, dbh: () => ({}) });
     const specialty = await run({ addons: [
       { name: 'Fire Ant Treatment', category: 'specialty', serviceKey: 'fire_ant' },
@@ -2937,7 +3021,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       { name: 'Mud Dauber Nest Removal Service', category: 'specialty', serviceKey: 'mud_dauber_removal' },
     ] });
     expect(specialty.addons).toMatchObject([
-      { name: 'Fire Ant Treatment', products: 1, visit: { number: 3, month: 'Any' }, note: null },
+      { name: 'Fire Ant Treatment', products: 1, visit: { number: 5, month: 'Any' }, note: null },
       { name: 'Tick Control Service', products: 1, visit: { number: 4, month: 'Any' }, note: null },
       { name: 'Wildlife Trapping Service', products: 0, visit: null, note: 'No treatment protocol for this add-on (specialty)' },
       { name: 'Bee / Wasp Nest Removal', products: 1, visit: { number: 1, month: 'Any' }, note: null },
@@ -2949,7 +3033,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(cleanout.addons.map((a) => a.visit.number)).toEqual([1, 1]);
     // The same identity as the primary line.
     const fireAnt = await run({ serviceType: 'Fire Ant Treatment', serviceCategory: 'specialty', serviceKey: 'fire_ant' });
-    expect([fireAnt.visit.visit, fireAnt.lines.map((l) => l.product.id)]).toEqual([3, ['ant']]);
+    expect([fireAnt.visit.visit, fireAnt.lines.map((l) => l.product.id)]).toEqual([5, ['top']]);
     // Mechanical lawn services: lawn_care by catalog, no chemical plan — the plan is never built.
     const buildPlan = jest.fn();
     for (const [serviceType, serviceKey] of [['Core Aeration', 'lawn_aeration'], ['Lawn Dethatching', 'dethatching'], ['Lawn Plugging', 'plugging'], ['Top Dressing', 'top_dressing'], ['Lawn Soil Test Service', 'lawn_soil_test']]) {
@@ -2957,15 +3041,17 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       expect([serviceType, out.lines, out.note]).toEqual([serviceType, [], 'No treatment protocol for this service (lawn_care)']);
     }
     expect(buildPlan).not.toHaveBeenCalled();
-    // Rodent rows with no bait scope by catalog (r8 + r9 P1): sanitation, trapping, retainers, exclusion, bundles, inspection, guarantee — no program, primary or add-on.
+    // Rodent rows with no bait scope by catalog (r8 + r9 P1): sanitation, trapping, retainers, exclusion, bundles, inspection — no chemical program, primary or add-on.
     for (const serviceKey of [
       'rodent_sanitation_light', 'rodent_sanitation_medium', 'rodent_sanitation_standard', 'rodent_sanitation_heavy',
       'rodent_trapping', 'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
-      'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_inspection', 'rodent_guarantee',
+      'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_inspection',
     ]) {
       const out = await run({ serviceType: 'Rodent Trapping Service', serviceCategory: 'rodent', serviceKey });
       expect([serviceKey, out.lines, out.note]).toEqual([serviceKey, [], 'No treatment protocol for this service (rodent)']);
     }
+    const guarantee = await run({ serviceType: 'Rodent Guarantee Service', serviceCategory: 'rodent', serviceKey: 'rodent_guarantee' });
+    expect([guarantee.lines, guarantee.note]).toEqual([[], 'Plan or warranty item — no field protocol']);
     // Mosquito misting SYSTEM (design visit / equipment service): mosquito by catalog, but no barrier chemical plan, primary or add-on. Barrier keys keep the program.
     const misting = await run({ serviceType: 'Mosquito Misting System Service', serviceCategory: 'mosquito', serviceKey: 'mosquito_misting_system' });
     expect([misting.lines, misting.note]).toEqual([[], 'No treatment protocol for this service (mosquito)']);
@@ -3562,8 +3648,9 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // The combined service seals, then traps: steps only, no Victor product line.
     const combined = await card({ serviceType: 'Rodent Exclusion & Trapping Service', serviceKey: 'rodent_exclusion' });
     expect([combined.visit.visit, combined.lines, combined.procedure.steps[0]]).toEqual([6, [], 'Rodent Exclusion & Trapping']);
-    // Sanitation keeps no card.
-    expect((await card({ serviceType: 'Rodent Sanitation — Light', serviceKey: 'rodent_sanitation_light' })).visit).toBeNull();
+    // Sanitation resolves its own biohazard steps-only card with zero rodenticide product lines.
+    const sanitation = await card({ serviceType: 'Rodent Sanitation — Light', serviceKey: 'rodent_sanitation_light' });
+    expect([sanitation.visit.visit, sanitation.lines, sanitation.procedure.steps[0]]).toEqual([8, [], 'Rodent Sanitation & Attic Cleanup']);
   });
 
   test('a follow-up keeps the trap check only after trapping; a bait-station follow-up keeps the bait card', async () => {
@@ -4478,8 +4565,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     expect(cappedAntapexCalc.warnings).toContain('Protocol dilution exceeds verified catalog label rate — confirm label before mixing.');
     expect(cappedAntapexCalc.warnings).toContain('Protocol spray volume: 1 gal per 1,000 sq ft');
 
-    // A procedure's own conditional product line (Summit Bti Dunks on mosquito visits) stays conditional even when its mixRates row does not repeat "if needed".
-    const bti = { id: 'bti', name: 'Summit Bti Dunks', epa_reg_number: '6218-47', application_method: 'granular', inventory_on_hand: 0, inventory_unit: 'each', label_verified_at: '2027-12-01', active: true };
+    // A procedure's own conditional product line (Summit Mosquito Dunk Tablets on mosquito visits) stays conditional even when its mixRates row does not repeat "if needed".
+    const bti = { id: 'bti', name: 'Summit Mosquito Dunk Tablets', epa_reg_number: '6218-87', application_method: 'granular', inventory_on_hand: 0, inventory_unit: 'each', label_verified_at: '2027-12-01', active: true };
     const mosquitoBtiDb = dbFor({
       scheduled_services: [{ id: 'svc26', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-03-10', service_type: 'Mosquito Control', service_category: 'mosquito', service_key: 'mosquito_monthly', latitude: 27.33, longitude: -82.53, first_name: 'A', last_name: 'B' }],
       property_preferences: [{}],

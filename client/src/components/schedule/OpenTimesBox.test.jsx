@@ -82,31 +82,56 @@ describe('openTimesRows', () => {
 });
 
 describe('the box', () => {
-  it('shows only open times: no verdict, and Save keeps its plain label', () => {
+  it('shows only open times: no verdict, #1 Best highlighted in Waves Blue, and Save keeps its plain label', () => {
     render(<OpenTimesBox availability={answer()} currentDate="2035-01-04" currentStart="09:00" currentTechnicianId="t1" onPick={() => {}} />);
     expect(rowTexts()).toEqual([
-      'Tue Jan 2Fixture Tech8 AMadds ~3 min',
-      'Fri Jan 5Fixture Tech10 AMadds ~3 min',
-      'Mon Jan 1Fixture Tech2 PMadds ~7 min',
-      'Thu Jan 4Fixture Tech5 PMadds ~41 min',
+      'Tue Jan 2 · 8 AMadds ~3 minFixture Tech · Best route',
+      'Fri Jan 5 · 10 AMadds ~3 minFixture Tech',
+      'Mon Jan 1 · 2 PMadds ~7 minFixture Tech',
+      'Thu Jan 4 · 5 PMadds ~41 minFixture Tech',
     ]);
+    const rows = screen.getAllByTestId('open-time-row');
+    expect(rows[0].dataset.best).toBe('true');
+    expect(rows[1].dataset.best).toBeUndefined();
     expect(screen.queryByText(/doesn't fit|fits\.|anyway/i)).toBeNull();
     expect(availabilityVerdict(answer(), { currentDate: '2035-01-04', currentStart: '09:00' })).toBeNull();
     // A route warning would say what does not fit; the double-booking notice stays.
     expect(stripCoversRouteWarning(answer(), { currentDate: '2035-01-04', currentStart: '09:00' })).toBe(true);
     expect(screen.getByText('~ = straight-line estimate, not a road time.')).toBeTruthy();
   });
-  it('a row adding more than 30 min shows in amber', () => {
+  it('marks rows over 30 min with data-far, keeps neutral styling, and shows one Far stop note only when all rows are far', () => {
     render(<OpenTimesBox availability={answer()} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
     const rows = screen.getAllByTestId('open-time-row');
-    expect(rows.filter((row) => row.dataset.far).map((row) => row.textContent)).toEqual(['Thu Jan 4Fixture Tech5 PMadds ~41 min']);
+    expect(rows.filter((row) => row.dataset.far).map((row) => row.textContent)).toEqual(['Thu Jan 4 · 5 PMadds ~41 minFixture Tech']);
+    expect(screen.queryByTestId('far-stop-note')).toBeNull();
+    cleanup();
+    const allFarDays = [
+      day('2035-01-01', [hour('2035-01-01', '09:00', 38)]),
+      day('2035-01-02', [hour('2035-01-02', '10:00', 52)]),
+    ];
+    render(<OpenTimesBox availability={answer(allFarDays)} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
+    expect(screen.getByTestId('far-stop-note').textContent).toContain('38+ min');
+    expect(screen.getAllByTestId('open-time-row')[0].dataset.best).toBe('true');
+  });
+  it('shows 5 dates initially without clipping and expands the rest with Show more dates', () => {
+    const eight = Array.from({ length: 8 }, (_, i) => {
+      const d = `2035-02-${String(i + 1).padStart(2, '0')}`;
+      return day(d, [hour(d, '09:00', i + 2)]);
+    });
+    render(<OpenTimesBox availability={answer(eight)} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
+    expect(screen.getAllByTestId('open-time-row')).toHaveLength(5);
+    const toggle = screen.getByTestId('open-times-toggle-more');
+    expect(toggle.textContent).toBe('Show 3 more dates');
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId('open-time-row')).toHaveLength(8);
+    expect(toggle.textContent).toBe('Show fewer dates');
   });
   it('Best and Soonest sit at the top; parts of the day filter the list', () => {
     render(<OpenTimesBox availability={answer()} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Soonest' }));
-    expect(rowTexts().map((t) => t.slice(0, 10))).toEqual(['Mon Jan 1F', 'Tue Jan 2F', 'Thu Jan 4F', 'Fri Jan 5F']);
+    expect(rowTexts().map((t) => t.slice(0, 9))).toEqual(['Mon Jan 1', 'Tue Jan 2', 'Thu Jan 4', 'Fri Jan 5']);
     fireEvent.click(screen.getByRole('button', { name: 'Afternoon' }));
-    expect(rowTexts()).toEqual(['Mon Jan 1Fixture Tech2 PMadds ~7 min']);
+    expect(rowTexts()).toEqual(['Mon Jan 1 · 2 PMadds ~7 minFixture Tech']);
   });
   it('a row fills the fields and shows its day; "All dates" goes back', () => {
     const onPick = vi.fn();
@@ -115,7 +140,7 @@ describe('the box', () => {
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ date: '2035-01-01', start: '14:00', end: '15:00', technicianId: 't1', pickTech: false }));
     rerender(<OpenTimesBox availability={answer()} currentDate="2035-01-01" currentStart="14:00" currentTechnicianId="t1" onPick={onPick} />);
     expect(screen.getByText('Mon Jan 1')).toBeTruthy();
-    expect(rowTexts()).toEqual(['2 PMFixture Techadds ~7 min', '9 AMFixture Techadds ~12 min']);
+    expect(rowTexts()).toEqual(['2 PMadds ~7 minFixture Tech', '9 AMadds ~12 minFixture Tech']);
     // The time in the fields is marked and cannot be taken again.
     const [taken] = screen.getAllByTestId('open-time-row');
     expect(taken.getAttribute('aria-pressed')).toBe('true');
@@ -148,9 +173,9 @@ describe('the box', () => {
     ];
     const onPick = vi.fn();
     rerender(<OpenTimesBox availability={answer(two)} currentDate="2035-01-04" currentStart="09:00" onPick={onPick} techPick />);
-    expect(rowTexts()).toEqual(['Tue Jan 2Second Fixture11 AMadds ~2 min', 'Mon Jan 1Fixture Tech9 AMadds ~4 min']);
+    expect(rowTexts()).toEqual(['Tue Jan 2 · 11 AMadds ~2 minSecond Fixture · Best route', 'Mon Jan 1 · 9 AMadds ~4 minFixture Tech']);
     fireEvent.change(screen.getByRole('combobox', { name: 'Tech' }), { target: { value: 't2' } });
-    expect(rowTexts()).toEqual(['Tue Jan 2Second Fixture11 AMadds ~2 min', 'Mon Jan 1Second Fixture9 AMadds ~30 min']);
+    expect(rowTexts()).toEqual(['Tue Jan 2 · 11 AMadds ~2 minSecond Fixture · Best route', 'Mon Jan 1 · 9 AMadds ~30 minSecond Fixture']);
     fireEvent.click(screen.getAllByTestId('open-time-row')[1]);
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ date: '2035-01-01', start: '09:00', technicianId: 't2', pickTech: true }));
   });
@@ -168,12 +193,12 @@ describe('the box', () => {
     const before = [day('2035-01-01', [hour('2035-01-01', '09:00', 4), hour('2035-01-01', '10:00', 6, NEW), hour('2035-01-01', '11:00', 8, THIRD)])];
     const { rerender } = render(<OpenTimesBox availability={answer(before)} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} techPick />);
     fireEvent.change(screen.getByRole('combobox', { name: 'Tech' }), { target: { value: 't2' } });
-    expect(rowTexts()).toEqual(['Mon Jan 1Second Fixture10 AMadds ~6 min']);
+    expect(rowTexts()).toEqual(['Mon Jan 1 · 10 AMadds ~6 minSecond Fixture · Best route']);
     // New services: the second technician cannot take the visit any more.
     const after = [day('2035-01-01', [hour('2035-01-01', '09:00', 4), hour('2035-01-01', '11:00', 8, THIRD)])];
     rerender(<OpenTimesBox availability={answer(after)} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} techPick />);
     expect(screen.getByRole('combobox', { name: 'Tech' }).value).toBe('');
-    expect(rowTexts()).toEqual(['Mon Jan 1Fixture Tech9 AMadds ~4 min']);
+    expect(rowTexts()).toEqual(['Mon Jan 1 · 9 AMadds ~4 minFixture Tech · Best route']);
   });
   it('a far date still being looked up reads as being found, not as a day with no open times', () => {
     const { rerender } = render(<OpenTimesBox availability={answer()} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
@@ -217,7 +242,7 @@ describe('already-late days', () => {
     rerender(<OpenTimesBox availability={answer(lateDays)} currentDate="2035-01-01" currentStart="15:00" onPick={() => {}} />);
     expect(screen.getAllByTestId('already-late-tag')).toHaveLength(1);
     expect(screen.getByText('Mon Jan 1').textContent).toContain('already late');
-    expect(rowTexts()).toEqual(['3 PMFixture Techadds ~4 min']);
+    expect(rowTexts()).toEqual(['3 PMadds ~4 minFixture Tech']);
   });
 
   it('a day with no flag shows no tag at all', () => {
@@ -265,13 +290,16 @@ describe('end-of-window tag', () => {
     expect(arrivesAtWindowEnd(null)).toBe(false);
   });
 
-  it('all dates: the tag sits by the hour, titled with the arrival, and the row keeps one number', () => {
+  it('all dates: the tag sits on the row with arrival title and keeps one number', () => {
     render(<OpenTimesBox availability={answer(LATE_DAYS)} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
     const tags = screen.getAllByTestId('end-of-window-tag');
     expect(tags).toHaveLength(1);
     expect(tags[0].textContent).toBe(END_OF_WINDOW_TAG);
     expect(tags[0].getAttribute('title')).toBe('Arrives about 1:55 PM');
-    expect(rowTexts()).toEqual(['Tue Jan 2Fixture Tech10 AMadds ~3 min', `Mon Jan 1Fixture Tech12 PM${END_OF_WINDOW_TAG}adds ~4 min`]);
+    expect(rowTexts()).toEqual([
+      'Tue Jan 2 · 10 AMadds ~3 minFixture Tech · Best route',
+      `Mon Jan 1 · 12 PMadds ~4 minFixture Tech · ${END_OF_WINDOW_TAG}`,
+    ]);
   });
 
   it('one day: every hour that reaches its stop late in the window is tagged, and only those', () => {
@@ -280,6 +308,6 @@ describe('end-of-window tag', () => {
     fireEvent.click(mon);
     const rows = screen.getAllByTestId('open-time-row');
     const tagged = rows.filter((row) => within(row).queryByTestId('end-of-window-tag'));
-    expect(tagged.map((row) => row.textContent)).toEqual([`12 PM${END_OF_WINDOW_TAG}Fixture Techadds ~4 min`]);
+    expect(tagged.map((row) => row.textContent)).toEqual([`12 PMadds ~4 minFixture Tech · ${END_OF_WINDOW_TAG}`]);
   });
 });

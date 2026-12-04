@@ -26,7 +26,13 @@
 
 const PACK = require('./estimate-one-time-copy.json');
 const { areaAddOnConfig } = require('./pricing-engine/constants');
-const { hasPurchasedTrenchingWarranty, PURCHASED_TRENCHING_WARRANTY_BULLET, hasIncludedReentryGuarantee, includedReentryTerms } = require('../../shared/estimate-purchased-warranty.cjs');
+const {
+  hasPurchasedTrenchingWarranty,
+  PURCHASED_TRENCHING_WARRANTY_BULLET,
+  hasIncludedReentryGuarantee,
+  includedReentryTerms,
+  optInTermiteRenewalClause,
+} = require('../../shared/estimate-purchased-warranty.cjs');
 const { GUARANTEE_COPY, copyAllowedInScope, serviceGuaranteeScope, withoutClaimsOutsideScope } = require('../../shared/estimate-copy-claims.cjs');
 
 // The copy scope an option set asks for: an explicit guaranteeScope, else the
@@ -186,6 +192,7 @@ function oneTimeCopyKeyFor(item = {}) {
   if (service) {
     const mapped = SERVICE_KEY_TO_COPY[service] || null;
     if (mapped === 'german_roach' && isCommercialGermanRoachItem(item)) return 'commercial_german_roach';
+    if (mapped === 'plugging' && item.pluggingV2 === true) return 'plugging_v2';
     return mapped;
   }
   const fromText = copyKeyFromText(item);
@@ -295,6 +302,13 @@ function fillTrapChecks(text, checks) {
 function includedReentryCopy(key, item, entry) {
   if (key !== 'rodent_exclusion' || !hasIncludedReentryGuarantee(item)) return { lines: [], terms: null };
   return { lines: [entry.reentryBullet], terms: includedReentryTerms(item) };
+}
+
+function withOptInTermiteRenewalTerms(key, item, terms) {
+  if (key !== 'bora_care' && key !== 'termite_trenching') return terms;
+  const clause = optInTermiteRenewalClause(item);
+  if (!clause) return terms;
+  return terms ? `${terms} ${clause}` : clause;
 }
 
 function resolveOneTimeServiceCopy(item = {}, options = {}) {
@@ -454,7 +468,7 @@ function resolveOneTimeServiceCopy(item = {}, options = {}) {
     outcome: fillVisits(outcome, visits),
     includes: lines.map((line) => fillVisits(line, visits)).concat(assurance ? [assurance] : []),
     assurance,
-    terms,
+    terms: withOptInTermiteRenewalTerms(key, item, terms),
   };
 }
 

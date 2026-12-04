@@ -920,8 +920,12 @@ function initScheduledJobs() {
           // apply run can still raise them with the cron off, so they close
           // by the same rule as in a run: all of them only when the
           // proofreader's own gate is off.
-          const moveCheckClosed = await require('./auto-dispatch/proofreader/nightly').closeNotices(new Date(), { enabled: getAutoDispatchConfig().proofreaderEnabled === true });
+          const moveCheck = require('./auto-dispatch/proofreader/nightly');
+          const proofreaderOn = getAutoDispatchConfig().proofreaderEnabled === true;
+          const moveCheckClosed = await moveCheck.closeNotices(new Date(), { enabled: proofreaderOn });
           if (!moveCheckClosed) failures.push(new Error('move-check notice close failed'));
+          const stuckRes = await moveCheck.escalateRepeatedHolds(null, { enabled: proofreaderOn, nowDate: new Date() });
+          if (stuckRes && stuckRes.failed) failures.push(new Error('repeated move-hold notice upkeep failed'));
           // The move-check-down notice by the same rule: it closes when the
           // check is off; with no run, nothing else changes it.
           const checkDown = await require('./auto-dispatch/check-down-notice').noteRun(null, { enabled: getAutoDispatchConfig().proofreaderEnabled === true, nowDate: new Date() });
@@ -1088,6 +1092,14 @@ function initScheduledJobs() {
     logger.info('[feature-gates] Cron jobs DISABLED — retaining handoff alert recovery only');
     return;
   }
+
+  cron.schedule('* * * * *', async () => {
+    try {
+      await require('./schedule-block-reminders').processDueScheduleBlockReminders();
+    } catch (err) {
+      logger.error(`[schedule-block-reminders] sweep failed: ${err.code || err.name}`);
+    }
+  }, { timezone: 'America/New_York' });
 
   // Public forecast history: first successful snapshot per city / ET day.
   // Afternoon retry fills weather gaps, never rewrites morning predictions.
@@ -1359,6 +1371,18 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // EVERY 5 MIN — reconcile missed Realtime V2 staff callback cards/commitments (call-commitments-watchdog owns the 30-biz-min overdue bell).
+  cron.schedule('*/5 * * * *', async () => {
+    try {
+      if (!require('../config/feature-gates').voiceRealtimeV2Live()) return;
+      await runExclusive('voice-v2-callback-overdue', async () => {
+        await require('./voice-agent/realtime-v2-callbacks').sweepOverdueVoiceV2Callbacks();
+      });
+    } catch (err) {
+      logger.error(`[voice-v2-callbacks] reconcile sweep failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -2369,6 +2393,18 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // DAILY 8:15 AM ET — Internal termite/WDO quote rescue alerts ($0 spend, zero customer comms).
+  cron.schedule('15 8 * * *', async () => {
+    try {
+      await runExclusive('termite-quote-rescue-alerts', async () => {
+        const res = await require('./termite-quote-rescue-alerts').runTermiteQuoteRescueSweep();
+        logger.info(`[termite-quote-rescue] drafts=${res.staleDrafts} hot=${res.unfollowedHot} raised=${res.raised}`);
+      });
+    } catch (err) {
+      logger.error(`[termite-quote-rescue] tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // HOURLY 7:30 AM-7:30 PM — route check, shadow (owner 2026-11-19, "do whatever you reccomend"). Recalculates the
   // next staffed days from the live schedule and records the room in each route, in route_check_runs. It changes no
   // visit, budget or message. Every hour, so a booking or a cancellation made during the day shows at the next hour.
@@ -2383,6 +2419,46 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`[route-check] tick failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 4:25AM (+ 5:15AM catch-up) — Auto-Dispatch Nightly Audit Email
+  // (owner 2026-12-04). Emails a plain-English summary of moves, errors,
+  // overlaps, split visits, and proofreader holds to contact@ once per ET day,
+  // and raises an in-app admin alert on high-severity bugs/failures.
+  // =========================================================================
+  for (const [auditCron, isCatchUpTick] of [['25 4 * * *', false], ['15 5 * * *', true]]) {
+    cron.schedule(auditCron, async () => {
+      if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
+      try {
+        await runExclusive('auto-dispatch-audit-email', async () => {
+          const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
+          const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+          if (res && (res.skipped === 'query_failed' || res.error === true)) {
+            throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+          }
+        });
+      } catch (err) {
+        logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+      }
+    }, { timezone: 'America/New_York' });
+  }
+
+  // =========================================================================
+  // DAILY 5:20AM ET — Expire Stale AI Message Drafts (owner 2026-12-04).
+  // Marks pending drafts >48h old or superseded by an outbound reply as
+  // rejected so stale drafts stop piling up. Zero customer SMS, $0 spend.
+  // =========================================================================
+  cron.schedule('20 5 * * *', async () => {
+    if (!isEnabled('cronJobs')) return;
+    try {
+      await runExclusive('stale-message-draft-expiry', async () => {
+        const { expireStaleMessageDrafts } = require('./messaging/draft-expiry');
+        await expireStaleMessageDrafts({ now: new Date() });
+      });
+    } catch (err) {
+      logger.error(`[draft-expiry] cron failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -4123,25 +4199,6 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Backlink outreach drafter failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // WEEKLY MONDAY 4:00AM — Proactive local-opportunity prospector: discover local
-  // sponsorship / charity-run / chamber / community-calendar / podcast link targets via
-  // SERP and promote the scored, lane-routed rows onto the prospect board (outreach +
-  // signup lanes). Gated localOpportunityProspector (default OFF in prod). Read-only
-  // discovery + dedupe-guarded inserts; NEVER sends — the outreach drafter / citation
-  // lanes act on the rows, still behind their own gates. runExclusive guards a deploy
-  // overlap from double-spending the SERP/contact API budget (inserts dedupe anyway).
-  cron.schedule('0 4 * * 1', async () => {
-    if (!isEnabled('localOpportunityProspector')) return;
-    logger.info('Running: local-opportunity prospector');
-    try {
-      await runExclusive('local-opportunity-prospector', async () => {
-        const promoter = require('./seo/local-opportunity-promoter');
-        const r = await promoter.run({});
-        logger.info(`[local-opportunity] cron: discovered=${r.discovered} promoted=${r.promoted} dupes=${r.dupes} held=${r.heldBack} byLane=${JSON.stringify(r.byLane)}`);
-      });
-    } catch (err) { logger.error(`Local-opportunity prospector failed: ${err.message}`); }
-  }, { timezone: 'America/New_York' });
-
   // WEEKLY MONDAY 1:30AM — Full site technical audit
   cron.schedule('30 1 * * 1', async () => {
     if (!isEnabled('seoIntelligence')) return;
@@ -4238,39 +4295,6 @@ function initScheduledJobs() {
       const AutonomousRunner = require('./content/autonomous-runner');
       await AutonomousRunner.runDaily();
     } catch (err) { logger.error(`Autonomous content engine failed: ${err.message}`); }
-  }, { timezone: 'America/New_York' });
-
-  // DAILY 10:30AM ET — Internal-link candidate sweep. Opens one Astro PR for
-  // patch candidates no run shipped (post-merge planning only plans; the
-  // runner only ships its own run's tasks). No-ops while
-  // SHADOW_MODE_ADD_INTERNAL_LINKS is on or a link PR is still open.
-  // Kill switch: AUTONOMOUS_INTERNAL_LINK_CANDIDATE_SWEEP=false.
-  cron.schedule('30 10 * * *', async () => {
-    if (!isEnabled('autonomousContentEngine')) return;
-    try {
-      await runExclusive('internal-link-candidate-sweep', async () => {
-        const executor = require('./content/internal-link-pr-executor');
-        const result = await executor.runCandidateSweep();
-        logger.info(`Internal-link candidate sweep: ${result?.status || 'unknown'}${result?.pr_url ? ` ${result.pr_url}` : ''}${result?.count ? ` (${result.count} link(s))` : ''}`);
-      });
-    } catch (err) { logger.error(`Internal-link candidate sweep failed: ${err.message}`); }
-  }, { timezone: 'America/New_York' });
-
-  // WEEKLY MONDAY 10:23AM ET — plan internal links to the pages Search
-  // Console has just off page one (position 8–20), ranked by impressions,
-  // ahead of the 10:30 sweep. On an unused 10am minute per the stagger rule
-  // (see the 10:16 invoice follow-up block), plus the AI-search benchmark's
-  // target pages. Kill switches: AUTONOMOUS_INTERNAL_LINK_GSC_TARGETS=false,
-  // AUTONOMOUS_INTERNAL_LINK_BENCHMARK_TARGETS=false.
-  cron.schedule('23 10 * * 1', async () => {
-    if (!isEnabled('autonomousContentEngine')) return;
-    try {
-      await runExclusive('internal-link-gsc-targets', async () => {
-        const targetPlanner = require('./content/internal-link-target-planner');
-        const result = await targetPlanner.planGscTargets();
-        logger.info(`Internal-link GSC targets: ${result?.status || 'unknown'} targets=${result?.targets ?? 0} queued=${result?.queued ?? 0} candidates=${result?.candidates ?? 0}`);
-      });
-    } catch (err) { logger.error(`Internal-link GSC target planning failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
   // DAILY 1PM ET — Autonomous Content Engine catch-up. A deploy restarting
@@ -5854,6 +5878,11 @@ function initScheduledJobs() {
   // Monday seasonal-reactivation job; both hold runExclusive pool
   // connections, recreating the 10am pileup the stagger exists to prevent).
   cron.schedule('26 10 * * *', async () => {
+    const fg = require('../config/feature-gates');
+    if (fg.unifiedCardAddTriggerLive() && fg.unifiedCardAddSinceDate()) {
+      logger.info('Pre-visit card invitations skipped: superseded by live GATE_UNIFIED_CARD_ADD_TRIGGER');
+      return;
+    }
     logger.info('Running: pre-visit card/Auto Pay invitation backstop');
     try {
       await runExclusive('previsit-card-request-sweep', async () => {
@@ -5868,6 +5897,26 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Pre-visit card invitation sweep failed: ${err.message}`);
     }
+  }, { timezone: 'America/New_York' });
+
+  // Unified card-add sweep (owner 2026-12-04 "build 10 min"): 8 AM–7:50 PM ET every 10m + 8:17 AM monitor.
+  cron.schedule('*/10 8-19 * * *', async () => {
+    const mode = require('../config/feature-gates').unifiedCardAddTriggerMode();
+    if (mode === 'off') return;
+    try {
+      await runExclusive('unified-card-add-sweep', async () => {
+        const r = await require('./unified-card-add-sweep').runUnifiedCardAddSweep();
+        if (r.skipped !== true) logger.info(`[unified-card-add-sweep] ${r.mode}: sent=${r.sent} shadow_send=${r.wouldSend} shadow_auto=${r.wouldAutoSecure} pre8am=${r.alertedPre8am} skipped=${r.skipped}/${r.considered}`);
+      }, mode === 'shadow' ? { recordHealth: false } : undefined);
+    } catch (err) { logger.error(`[unified-card-add-sweep] failed: ${err.message}`); }
+  }, { timezone: 'America/New_York' });
+
+  cron.schedule('17 8 * * *', async () => {
+    const mode = require('../config/feature-gates').unifiedCardAddTriggerMode();
+    if (mode === 'off') return;
+    try {
+      await runExclusive('unified-card-add-monitor', () => require('./unified-card-add-sweep').runCardAddMissMonitor(), mode === 'shadow' ? { recordHealth: false } : undefined);
+    } catch (err) { logger.error(`[unified-card-add-monitor] failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -8810,14 +8859,6 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Ad route-fill record failed: ${err.message}`);
     }
-    // Rain-day ads (record only, $0; owner 2026-11-23): what the rain rule would set for each campaign on the day the
-    // ads sell (decided from 2 PM the day before), and the next days' score against measured radar rain. Its own try
-    // and job_health row; NWS only, no Google call, no budget change. See ads/rain-mode.js.
-    try {
-      await runExclusive('ads-rain-mode', () => require('./ads/rain-mode').recordRainMode());
-    } catch (err) {
-      logger.error(`Ad rain-mode record failed: ${err.message}`);
-    }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -8834,6 +8875,34 @@ function initScheduledJobs() {
       await runExclusive('ads-health-alerts', () => require('./ads/ads-health-alerts').runAdsHealthAlerts());
     } catch (err) {
       logger.error(`Ads health alerts failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 6:30 AM ET — Paid-page health check (landing pages, redirects, tags).
+  // Re-checks failures once after 15s; active failures ring the Leads bell,
+  // paused-only failures route to Claude's engineering queue. Zero alerts when
+  // clean. See server/services/ads/paid-page-health.js.
+  // =========================================================================
+  cron.schedule('30 6 * * *', async () => {
+    try {
+      await runExclusive('paid-page-health', () => require('./ads/paid-page-health').runPaidPageHealth());
+    } catch (err) {
+      logger.error(`Paid-page health check failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 7:25 AM ET — Sent-vs-received ad match & unknown-source lead check.
+  // Compares Google Data Manager + Meta CAPI uploads vs. platform counts and
+  // tracks 14d unknown-source lead share. Issues route to Claude's queue;
+  // clean runs retire any open digest. See server/services/ads/ad-match-health.js.
+  // =========================================================================
+  cron.schedule('25 7 * * *', async () => {
+    try {
+      await runExclusive('ad-match-health', () => require('./ads/ad-match-health').runAdMatchHealth());
+    } catch (err) {
+      logger.error(`Ad-match health check failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -9029,16 +9098,39 @@ function initScheduledJobs() {
   // with Google's reason, so the job reads failed.
   // =========================================================================
   cron.schedule('12 * * * *', async () => {
+    const googleLsa = require('./ads/google-lsa');
+    if (!googleLsa.isConfigured()) return;
+    let syncCompleted = false;
     try {
-      const googleLsa = require('./ads/google-lsa');
-      if (!googleLsa.isConfigured()) return;
       await runExclusive('google-lsa-leads', async () => {
         await require('./ads/google-lsa-leads').runLeadSync();
+        syncCompleted = true;
       });
     } catch (err) {
       // err.message is safe here: runLeadSync throws only Google's reason or a
       // database step, code and constraint (never a row's phone or name).
       logger.error(`Google Local Services lead match failed: ${err.message}`);
+    }
+    if (!syncCompleted) return;
+    try {
+      const { lsaLeadFeedbackEnabled } = require('../config/feature-gates');
+      if (typeof lsaLeadFeedbackEnabled === 'function' && lsaLeadFeedbackEnabled()) {
+        const customer = googleLsa.getCustomer();
+        if (customer) {
+          await runExclusive('google-lsa-feedback', async () => {
+            const fb = await require('./ads/google-lsa-feedback').runLeadFeedback({
+              account: googleLsa._private.customerId(),
+              customer,
+            });
+            if (fb && fb.mode !== 'off') {
+              logger.info(`[google-lsa-feedback] (${fb.mode}): evaluated ${fb.evaluated}, decided ${fb.decided}, sent ${fb.sent}, skipped ${fb.skipped}, failed ${fb.failed}`);
+            }
+            if (fb?.failed) throw new Error(`feedback failed (${fb.failed})`);
+          });
+        }
+      }
+    } catch (err) {
+      logger.error(`Google Local Services lead feedback failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -9938,12 +10030,10 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 30 MIN (:14/:44 — own minutes) — Multi-touch review cadence driver (Day 0/3/4 SMS+email).
-  // GATE_REVIEW_SENDER_EVERY_5_MIN: every 5 minutes on the same offset
-  // (:04 ... :59). The cron fires on all of those minutes; the body runs only
-  // on the minutes reviewCadenceTickMinutes() names, so the Reviews page and
-  // the completion panel show the ticks it really runs on. A late callback
-  // (a busy loop can push it past the minute) still counts as its minute.
+  // EVERY 5 MIN (:04 ... :59 — own minutes) — Multi-touch review cadence driver (Day 0/3/4 SMS+email).
+  // The cron fires on the minutes reviewCadenceTickMinutes() names (also
+  // handling a callback pushed past its minute), matching the Reviews page
+  // ticks and the completion panel preview.
   // Advances operator-started review_sequences whose next_run_at has passed,
   // auto-stopping on review/opt-out. Dark behind GATE_REVIEW_SEQUENCES so a
   // preview/dev env with live creds can't text/email real customers.
@@ -11414,6 +11504,15 @@ function initScheduledJobs() {
   )).catch((err) => logger.error(`[tech-handoff-checkin] failed: ${err.message}`));
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
+
+  // FRIDAYS 6:15 AM ET — Zero-tech-work full-auto inventory estimator (runs
+  // 15 min before the 6:30 AM ET Mac SiteOne runner; shadow-only when
+  // GATE_FULL_AUTO_INVENTORY is off, live Taurus SC + Crosscheck Plus when on).
+  const runAutoInventoryShadowTick = () => runExclusive('auto-inventory-shadow', () => (
+    require('./procurement/auto-inventory-shadow').runAutoInventoryShadowSweep()
+  )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
+  cron.schedule('15 6 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
 
   logger.info('Scheduled jobs initialized');
 }

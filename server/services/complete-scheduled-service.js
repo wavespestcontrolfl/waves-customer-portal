@@ -3,7 +3,7 @@ const Joi = require('joi');
 const db = require('../models/db');
 const { savepointRead, failSoftRead, savepointScope } = require('../utils/savepoint-read');
 const { storeNextVisitNote } = require('./next-visit-note');
-const { recordFieldSpotFlag, findSpotFlagForService } = require('./field-spot-flag');
+const { recordFieldSpotFlag, findSpotFlagForService, notifyAndPrepareSpotFlag } = require('./field-spot-flag');
 const smsTemplatesRouter = require('../routes/admin-sms-templates');
 const { sendLawnWateringSms } = require('../services/service-report/lawn-watering-sms');
 const { storeLawnWateringYieldNote } = require('../services/service-report/lawn-watering-yield-note');
@@ -564,6 +564,37 @@ function parseCompletionReviewDelayMinutes(body = {}) {
 function normalizeServiceTypeForTemplate(s) {
   if (!s) return 'your service';
   return s.replace(/\s+services?$/i, '');
+}
+
+function rodentBaitFindingsFromCompletion(completionProfile, structuredFindings, companionFindings) {
+  if (completionProfile?.findingsType === 'rodent_bait_station') return structuredFindings?.values || null;
+  if (!Array.isArray(companionFindings)) return null;
+  return companionFindings.find((entry) => entry?.type === 'rodent_bait_station')?.values || null;
+}
+
+function validateNoPesticideApplied(noPesticideApplied, products, eligible = true, context = null) {
+  if (typeof noPesticideApplied !== 'boolean') {
+    return { status: 400, body: { error: 'noPesticideApplied must be a boolean' } };
+  }
+  if (!noPesticideApplied) return null;
+  if (!eligible) {
+    return { status: 400, body: { error: 'noPesticideApplied is only allowed for bed bug, bee/wasp, or rodent bait station visits' } };
+  }
+  if (context) {
+    const rodentBaitValues = rodentBaitFindingsFromCompletion(
+      context.completionProfile,
+      context.structuredFindings,
+      context.companionFindings,
+    );
+    if (require('./service-closeout-requirements').hasRodentBaitRefillEvidence(rodentBaitValues)) {
+      return { status: 400, body: { error: 'noPesticideApplied cannot be true when rodent bait was refilled or replaced — log the bait product used' } };
+    }
+  }
+  if (Array.isArray(products)
+    && products.some((p) => p && (p.productId || p.product_id || p.name || p.product_name))) {
+    return { status: 400, body: { error: 'noPesticideApplied cannot be true when products are logged' } };
+  }
+  return null;
 }
 
 const VALID_VISIT_OUTCOMES = new Set([
@@ -1579,13 +1610,44 @@ async function productIdentityEvidence(knex, submittedProducts = []) {
   }));
 }
 
+function productStatusInventoryBlock(product) {
+  if (product.active === false) {
+    return {
+      code: 'actual_inventory_product_inactive',
+      severity: 'block',
+      productId: product.id,
+      productName: product.name,
+      message: `${product.name} is inactive and cannot be completed.`,
+    };
+  }
+  if (product.tech_selectable === false) {
+    return {
+      code: 'actual_inventory_product_quarantined',
+      severity: 'block',
+      productId: product.id,
+      productName: product.name,
+      message: `${product.name} is not selectable for field applications.`,
+    };
+  }
+  return null;
+}
+
+function assertSelectableProductForCompletion(product) {
+  if (product.tech_selectable === false) {
+    const err = new Error(`Product is not selectable for field applications: ${product.name}`);
+    err.isOperational = true;
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
 async function actualProductInventoryBlocks(submittedProducts = [], database = db) {
   const productIds = [...new Set((submittedProducts || []).map((p) => p.productId).filter(Boolean))];
   if (!productIds.length) return [];
 
   const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
-    .select('id', 'name', 'active', 'inventory_on_hand', 'inventory_unit'), []);
+    .select('id', 'name', 'active', 'tech_selectable', 'inventory_on_hand', 'inventory_unit'), []);
   const productById = new Map(catalogProducts.map((product) => [String(product.id), product]));
   const blocks = [];
 
@@ -1593,14 +1655,9 @@ async function actualProductInventoryBlocks(submittedProducts = [], database = d
     if (!submitted?.productId) continue;
     const product = productById.get(String(submitted.productId));
     if (!product) continue;
-    if (product.active === false) {
-      blocks.push({
-        code: 'actual_inventory_product_inactive',
-        severity: 'block',
-        productId: product.id,
-        productName: product.name,
-        message: `${product.name} is inactive and cannot be completed.`,
-      });
+    const statusBlock = productStatusInventoryBlock(product);
+    if (statusBlock) {
+      blocks.push(statusBlock);
       continue;
     }
     if (product.inventory_on_hand == null || product.inventory_on_hand === '') continue;
@@ -3633,6 +3690,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       customerConcernText,
       customerRecap,
       visitOutcome = 'completed',
+      noPesticideApplied = false,
       reviewSuppression = null,
       incompleteReason = null,
       products,
@@ -3851,6 +3909,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         error: `visitOutcome must be one of: ${Array.from(VALID_VISIT_OUTCOMES).join(', ')}`,
       } });
     }
+    const noPesticideErr = validateNoPesticideApplied(noPesticideApplied, products, true);
+    if (noPesticideErr) return noPesticideErr;
     // Tech-side Pest Pressure rating capture — companion to the customer-side
     // POST /api/reports/:token/pest-pressure/client-rating endpoint. The tech
     // observed the property and can submit a 0-5 activity rating that feeds
@@ -4324,6 +4384,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
         code: 'completion_profile_lookup_failed',
       } });
     }
+    const noPesticideEligible = require('./service-closeout-requirements').isNoPesticideCloseoutEligible({
+      serviceKey: completionProfile?.serviceKey || svc.service_key_snapshot,
+      serviceType: svc.service_type,
+    });
+    const noPesticideScopeErr = validateNoPesticideApplied(
+      noPesticideApplied,
+      products,
+      noPesticideEligible,
+      { completionProfile, structuredFindings, companionFindings },
+    );
+    if (noPesticideScopeErr) return noPesticideScopeErr;
     // Fast Complete's fixed re-service text. Asked for by the sheet, honored
     // only while both dark gates are on and the visit is (still) a pest
     // re-service. A request that is NOT honored sends no completion text at
@@ -7927,6 +7998,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // video-recap refusal) can ever see this visit's record without
             // the fixed-text marker: the record and the marker commit together.
             ...(reserviceFixedRecap ? { completionSmsRecapMode: ReserviceFixedRecap.MODE } : {}),
+            ...require('./closeout-handoff').treatmentAddonOutcomesNotesField(completionInput?.body),
             // Durable across a post-commit effects resume. This is the
             // original completed visit, not whatever the mutable schedule
             // row may describe when a failed photo upload is retried.
@@ -7937,6 +8009,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // (treatment-zone-maps.js traceJudgedAllows).
             ...(traceSeen !== undefined ? { traceJudged: { seen: traceJudgedSeen } } : {}),
             visitOutcome,
+            ...(noPesticideApplied === true && noPesticideEligible && !isIncompleteVisit ? { noPesticideApplied: true } : {}),
             // The operator's "report only, no pay link" choice on a real
             // completion. A tech cannot record cash or a check, so the next-day
             // office check (report-only-payment-alert.js) reads this marker to
@@ -9297,6 +9370,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               err.isOperational = true; err.statusCode = 400;
               throw err;
             }
+            assertSelectableProductForCompletion(product);
             if (product.active === false) {
               // Owner ruling 2026-11-26 (warn, never block): record applied
               // products even if deactivated in the catalog; warn tech & office.
@@ -11339,8 +11413,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // hoisted BEFORE existing/pre-minted invoice lookups assign `invoice`, `payUrl`,
     // or `invoiceCreated` so unpaid invoices are never exposed to account credit,
     // autopay, card-hold capture, or pay-link SMS before office review.
-    const unrecordedChemicalAddOnHold = (lawnWarningFindings.length ? lawnWarningFindings : savedLawnWarningFindings(record))
-      .some((f) => f && f.code === areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE);
+    const addonBillingReview = await require('../services/closeout-handoff').evaluateAddOnBillingReview({
+      lawnWarningFindings,
+      savedFindings: savedLawnWarningFindings(record),
+      applicationRequiredCode: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
+      knex: db,
+      serviceId: svc.id,
+      completionInput,
+      record,
+      skipTreatmentCheck: Boolean(systemQuietCloseout || recapReviewOnly || isIncompleteVisit),
+    });
+    const unrecordedChemicalAddOnHold = addonBillingReview.hold;
     let existingCompletionInvoice = null;
     // GATE_REPORT_AFTER_PAY: the payment this visit is held on, as its
     // payment's closeout recorded it (linkReportAfterPayHold; null with the
@@ -12116,29 +12199,15 @@ async function completeScheduledService(completionInput, packetContext = null) {
       let holdAlertError = null;
       try {
         const { raiseAdminAlert } = require('../services/admin-alert-compose');
-        holdAlert = await raiseAdminAlert('billing', {
-          area: 'Billing',
-          action: 'review held invoice for unverified chemical add-on',
-          why: unpaidExistingOnChemicalHold
-            ? 'A chemical area add-on had no recorded application, so collection on the open invoice was held.'
-            : 'A chemical area add-on was completed without a recorded product application, so automatic invoicing was held.',
-          severity: 'needs-you',
-          who: 'person',
-          link: `/admin/customers?customerId=${svc.customer_id}`,
-          subject: { type: 'visit', id: String(svc.id) },
-          doneWhen: 'invoice_reviewed',
-        }, {
-          bell: true,
-          dedupeKey: `unrecorded_chemical_addon_billing:${svc.id}`,
-          detail: `Visit ${svc.id} (${svc.service_type || 'service'}) completed with a chemical add-on warning (no product application recorded). Confirm with the technician whether the add-on was applied before issuing or collecting the invoice.`,
-          metadata: {
-            scheduledServiceId: svc.id,
-            serviceRecordId: record?.id || null,
-            customerId: svc.customer_id,
-            heldInvoiceId: preMintedInvoice?.id || existingCompletionInvoice?.id || null,
-            reason: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
-          },
+        const { spec, options } = require('../services/closeout-handoff').buildAddOnBillingHoldAlertInput({
+          svc,
+          record,
+          review: addonBillingReview,
+          unpaidExistingOnChemicalHold,
+          heldInvoiceId: preMintedInvoice?.id || existingCompletionInvoice?.id || null,
+          applicationRequiredCode: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
         });
+        holdAlert = await raiseAdminAlert('billing', spec, options);
       } catch (holdAlertErr) {
         holdAlertError = holdAlertErr;
       }
@@ -14399,6 +14468,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         svc, record, invoice, payUrl, alreadyPaid, invoiceCreated,
         issuedInvoiceCloseout, recapReviewOnly, visitPerformed, terminalCompletionInvoice, packetEffects, invoiceLookupFailed,
         unrecordedChemicalAddOnHold,
+        addonBillingReview,
         heldExistingInvoice: unpaidExistingOnChemicalHold ? (preMintedInvoice || existingCompletionInvoice) : null,
         quietBackfill: isBackfillCompletion,
         serviceDate: serviceDateOnly(record?.service_date),
@@ -15807,12 +15877,14 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // still applies, as it did before the hoist).
     let wateringNoClaim = null;
     if (serviceReportV1Delivery && typedDeliveryMode === 'auto_send' && !isBackfillCompletion) {
+      const relevanceExtras = { fallbackWatering: null };
       try {
         const { finalizeLawnReportSynthesis } = require('../services/service-report/lawn-report-write-gate');
         // The coverage verdict is a COMPLETION-time fact: only the original run
         // with a successful zone sync may freeze it, never a resumed retry
         // (which would derive a later verdict from live zones).
         const gate = await finalizeLawnReportSynthesis({ service: record, knex: db, coverageFreezeAllowed: zoneSyncOk && !resumingCommittedCompletion });
+        relevanceExtras.fallbackWatering = gate.fallbackWateringInstruction;
         // recordStructuredNotes was parsed BEFORE the gate wrote structured_notes.lawnReportV2;
         // fold the frozen synthesis back in so the later sending/sent writes (which
         // spread recordStructuredNotes) don't clobber it.
@@ -15856,6 +15928,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
         const tsParagraph = await freezeTreeShrubTechParagraph({ service: record, knex: db, reportToken });
         if (tsParagraph) recordStructuredNotes.treeShrubTechParagraph = { ...(recordStructuredNotes.treeShrubTechParagraph || {}), ...tsParagraph };
       } catch { /* best-effort — a miss prints no paragraph */ }
+      await require('../services/service-report/report-relevance-context').foldFrozenReportRelevance({
+        service: record,
+        scheduledService: svc,
+        structuredNotes: recordStructuredNotes,
+        fallbackWateringInstruction: relevanceExtras.fallbackWatering,
+        knex: db,
+      });
     }
 
     // Separate lawn watering text (GATE_LAWN_WATERING_SMS, owner 2026-09-30):
@@ -15866,6 +15945,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // completion-text resume) that never reach the end of this chain. At most once per visit via the
     // lawnWateringSmsStatus marker; best-effort, never blocks completion;
     // gate off = returns before any read or write.
+    const wateringCompletingTechId = (
+      completionInput?.actor?.technicianId
+      && svc.technician_id
+      && String(completionInput.actor.technicianId) === String(svc.technician_id)
+    ) ? completionInput.actor.technicianId : null;
     const sendLawnWateringSmsOnce = () => sendLawnWateringSms({
       record,
       svc,
@@ -15878,6 +15962,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // still sends the watering text.
       completionTextRequested: effectiveSendCompletionSms === true,
       noClaim: wateringNoClaim,
+      completingTechnicianId: wateringCompletingTechId,
     }, {
       db,
       sendCustomerMessage,
@@ -17144,6 +17229,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // Spot & flag office bell: runs outside `(!resumingCommittedCompletion || packetEffects)`
     // so both packet effects and standalone completion resumes (e.g., retry after a 503) recover
     // the committed lead and notify once via field_spot_flag:<leadId> deduplication.
+    let spotFlagTechResponse = null;
     if (!quietCloseoutActivity && !isIncompleteVisit) {
       const spotFlagToNotify = spotFlagCreated?.status === 'created'
         ? spotFlagCreated
@@ -17151,25 +17237,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           ? await findSpotFlagForService(db, svc.id)
           : null);
       if (spotFlagToNotify?.status === 'created') {
-        try {
-          const { triggerNotification } = require('../services/notification-triggers');
-          await triggerNotification('new_lead', {
-            leadId: spotFlagToNotify.leadId,
-            customerId: spotFlagToNotify.customerId,
-            name: spotFlagToNotify.customerName,
-            source: 'Tech Spot & Flag',
-            area: spotFlagToNotify.area,
-            zip: spotFlagToNotify.zip,
-            service: spotFlagToNotify.service,
-            phone: spotFlagToNotify.phone,
-            note: spotFlagToNotify.note || undefined,
-            title: 'Field spot & flag',
-          }, {
-            dedupeKey: `field_spot_flag:${spotFlagToNotify.leadId}`,
-          });
-        } catch (e) {
-          logger.warn(`[dispatch] triggerNotification new_lead failed for spot-flag ${spotFlagToNotify.leadId}: ${e.message}`);
-        }
+        spotFlagTechResponse = await notifyAndPrepareSpotFlag(db, spotFlagToNotify, { svc, actor: completionInput.actor });
       }
     }
 
@@ -17422,6 +17490,18 @@ async function completeScheduledService(completionInput, packetContext = null) {
       isIncomplete: isIncompleteVisit,
       completionProfile,
     });
+    const skippedAddonAlertFailure = await require('../services/closeout-handoff').ensureSkippedAddonFollowupAlert({
+      svc,
+      record,
+      review: addonBillingReview,
+      billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit),
+      confirmedCovered: Boolean(alreadyPaid || prepaidCovered || autopayCoversVisit || annualPrepayCovered),
+      billingAlertSent: Boolean(chemicalAddOnBillingHoldApplies),
+      completionInput,
+      completionAttempt,
+      CompletionAttempts,
+    });
+    if (skippedAddonAlertFailure) return skippedAddonAlertFailure;
 
     const responsePayload = {
       success: true,
@@ -17462,6 +17542,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         }),
       } : {}),
       completionPhotoUpload: completionPhotoUploadResult,
+      ...(spotFlagTechResponse ? { fieldSpotFlag: spotFlagTechResponse } : {}),
       completionAdvisories: completionAdvisoryMessages({
         blackout: waveguardBlackoutApproval,
         nLimit: waveguardNLimitApproval,
@@ -17830,3 +17911,5 @@ module.exports.resolveOpenSetupFeeCoverage = resolveOpenSetupFeeCoverage;
 module.exports.buildUnmintedSetupFeeAlertBody = buildUnmintedSetupFeeAlertBody;
 module.exports.buildTerminalSetupFeeNote = buildTerminalSetupFeeNote;
 module.exports.buildTerminalManualBillingBody = buildTerminalManualBillingBody;
+module.exports.productStatusInventoryBlock = productStatusInventoryBlock;
+module.exports.assertSelectableProductForCompletion = assertSelectableProductForCompletion;

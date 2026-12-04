@@ -379,7 +379,6 @@ const LANE_RUNTIME = {
   // M3: the gated runner submits allowlisted listings with no per-item approval and records evidence in seo_link_attempts (Codex r12).
   signup_worker: { side_effect_class: 'irreversible_external', ledger: 'call', fallback_class: 'offline', eval_family: null, maturity: 'M3', ...LONG_BATCH },
   link_investigator: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa', ...LONG_BATCH },
-  internal_link_judge: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check' },
   // event, not daily (Codex r17): the 3am tick returns before the prober when GATE_SEO_INTELLIGENCE is off, and each provider
   // skips without credentials — a dark or unconfigured lane must not page as gone-silent.
   mentions_prober: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'search', fallback_class: 'measurement', eval_family: null, ...LONG_BATCH },
@@ -398,7 +397,7 @@ const LANE_RUNTIME = {
   events: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M3', ...LONG_BATCH },
   // events_editorial (main 2026-09-03; split 2026-09-27 — see events_curation
   // below): normalizing (freshness/type classification, venue cleanup) on
-  // the two-provider contentDraft policy; cron batch. Never flips
+  // the two-provider eventsEditorial policy; cron batch. Never flips
   // admin_status, so this stays internal_write (events_curation is the
   // customer-visible half).
   events_editorial: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M3', ...LONG_BATCH },
@@ -458,7 +457,6 @@ const LANE_RUNTIME = {
   // agent_backlink M3: queue / prospect / report tools persist rows with no per-tool approval (Codex r14).
   agent_meta: { side_effect_class: 'customer_visible', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
   agent_backlink: { side_effect_class: 'internal_write', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
-  agent_assistant: { side_effect_class: 'customer_visible', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
 
   // ── Back office ──
   // ledger call (Codex r16): #3821 moved expense-categorizer.js onto dispatchWithFallback (highStakes policy), so every call records.
@@ -475,7 +473,7 @@ const LANE_RUNTIME = {
   fast_complete_voice_fill: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', maturity: 'M0' },
   // SiteOne deals bell end date (GATE_SITEONE_DEAL_AI_END_DATE): one Haiku read per deal email on the Monday run; the answer is a
   // line in the admin bell. offline: no second provider; a miss keeps the bell's date-pattern line.
-  // Alert clear-up agent (GATE_ALERT_CLEAR_AGENT=shadow): one Sonnet read per open alert about a customer contact; the verdict goes in alert_clear_verdicts and nothing else changes. offline: no second provider; an error records still_owed.
+  // Alert clear-up agent (GATE_ALERT_CLEAR_AGENT=shadow): one model read per open alert about a customer contact via the two-provider alertClear policy; the verdict goes in alert_clear_verdicts and nothing else changes. An error records still_owed.
   alert_clear_agent: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M0', expected_duration_ms: 15_000, stall_after_ms: 60_000, hard_timeout_ms: 120_000 },
   siteone_deal_end_date: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', expected_duration_ms: 10_000, stall_after_ms: 60_000, hard_timeout_ms: 60_000 },
 };

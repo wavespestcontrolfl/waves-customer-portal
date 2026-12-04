@@ -1132,6 +1132,7 @@ app.use('/api/admin/cost-cards', require('./routes/admin-cost-cards'));
 app.use('/api/admin/schedule/find-time', require('./routes/admin-schedule-find-time'));
 app.use('/api/admin/schedule/new-caller', require('./routes/admin-schedule-new-caller'));
 app.use('/api/admin/schedule/reminders', require('./routes/admin-calendar-reminders'));
+app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
@@ -1156,6 +1157,7 @@ app.use('/api/admin/gbp', require('./routes/admin-gbp'));
 app.use('/api/admin/automations', require('./routes/admin-automations'));
 app.use('/api/admin/social-media', require('./routes/admin-social-media'));
 app.use('/api/admin/call-recordings', require('./routes/admin-call-recordings'));
+app.use('/api/admin/call-screen-pop', require('./routes/admin-call-screen-pop'));
 app.use('/api/admin/triage', require('./routes/admin-triage'));
 
 app.use('/api/admin/contracts', require('./routes/admin-contracts'));
@@ -1552,6 +1554,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
   logger.info(`   Environment: ${config.nodeEnv} | Client: ${config.clientUrl}`);
   // The running Node release, so the deploy log shows it without a shell in the container.
   logger.info(`[boot] node ${process.version}`);
+  if (config.nodeEnv !== 'test') {
+    require('./services/model-switchboard').warnUncataloguedModels(logger);
+  }
 
   const dbUrl = process.env.DATABASE_URL || process.env.DATABASE_PRIVATE_URL || process.env.POSTGRES_URL;
   logger.info(`Database: ${dbUrl ? dbUrl.replace(/:[^:@]+@/, ':***@').substring(0, 60) + '...' : 'NOT SET'}`);

@@ -622,8 +622,39 @@ async function gatherPropertySignals(context, { refreshLookup = false, persistLo
 // engine therefore UPGRADES that existing bell in place (title/body/link)
 // instead of adding a second one; when no bell exists (request-only calls,
 // or the generic path failed) it inserts fresh. Re-runs dedupe on the
+function buildNotifyActivityMeta(activityOnly) {
+  return activityOnly ? { feed: 'activity', quiet: true } : {};
+}
+
+function buildNotifyCallMeta(callSid, context, activityOnly, threadKey) {
+  if (activityOnly || (threadKey && !callSid)) return {};
+  return require('../alert-call-button').callButtonField({
+    callSid,
+    leadId: context?.lead?.id,
+    customerId: context?.customerPhoneAmbiguous ? null : context?.customer?.id,
+  });
+}
+
+function buildNotifyUpgradePatch({ title, body, link, existingMeta, metadata, activityOnly }) {
+  const { feed: _oldFeed, quiet: _oldQuiet, buttons: _oldButtons, ...baseMeta } = existingMeta;
+  const nextMeta = activityOnly
+    ? { ...baseMeta, ...metadata, feed: 'activity', quiet: true }
+    : { ...baseMeta, ...metadata };
+  return {
+    title,
+    // body + detail together: "Show full text" must never keep the
+    // story this rewrite replaces (admin body guard).
+    ...require('../notification-service').adminBodyColumns('lead', body),
+    link,
+    metadata: JSON.stringify(nextMeta),
+    // The content changed materially — an already-read bell must
+    // come back unread unless this upgrade explicitly moves the row to Activity.
+    ...(activityOnly ? {} : { read_at: null, done_at: null, done_by: null, resolution: null }),
+  };
+}
+
 // estimator_engine marker.
-async function notify({ call, context, title, body, lane, estimateId = null, quotePromised = true, threadKey = null, link = null, forceUpdate = false, updateOnly = false, retiredByReason = null }) {
+async function notify({ call, context, title, body, lane, estimateId = null, quotePromised = true, threadKey = null, link = null, forceUpdate = false, updateOnly = false, retiredByReason = null, activityOnly }) {
   const callSid = call?.twilio_call_sid ? String(call.twilio_call_sid) : null;
   // Callers may pass a specific link (the proposal builder deep-link);
   // otherwise derive the historical default from what the bell references.
@@ -643,6 +674,8 @@ async function notify({ call, context, title, body, lane, estimateId = null, quo
     // A quote we promised is a promise we owe the customer; a quote the customer asked
     // for is the customer reaching us. Either one rings once the gate is on (muted by the bell policy before).
     ...(quotePromised === true ? { promise: true } : { contact: true }),
+    ...buildNotifyCallMeta(callSid, context, activityOnly, threadKey),
+    ...buildNotifyActivityMeta(activityOnly),
   };
   // SMS-origin bells dedupe on the phone-scoped thread key the way call
   // bells dedupe on callSid — repeated quote-flavored texts upgrade ONE
@@ -730,25 +763,16 @@ async function notify({ call, context, title, body, lane, estimateId = null, quo
             // history: a new request or a different draft gets a FRESH
             // bell instead of overwriting it.
             const sameDraft = !!estimateId && existingMeta.estimateId === estimateId;
-            const bothOpen = !estimateId && !existingMeta.estimateId;
+            const bothOpen = !existing.done_at && !estimateId && !existingMeta.estimateId;
             if (sameDraft || bothOpen) return true;
-            if (existingMeta.estimateId && existingMeta.estimateId !== estimateId) insertFresh = true;
+            if ((existingMeta.estimateId && existingMeta.estimateId !== estimateId)
+              || (existing.done_at && !existingMeta.estimateId)) insertFresh = true;
           }
         }
         if (!insertFresh) {
           await db('notifications')
             .where({ id: existing.id })
-            .update({
-              title,
-              // body + detail together: "Show full text" must never keep the
-              // story this rewrite replaces (admin body guard).
-              ...require('../notification-service').adminBodyColumns('lead', body),
-              link,
-              metadata: JSON.stringify({ ...existingMeta, ...metadata }),
-              // The content changed materially — an already-read bell must
-              // come back unread or the upgrade is invisible.
-              read_at: null, done_at: null, done_by: null, resolution: null,
-            });
+            .update(buildNotifyUpgradePatch({ title, body, link, existingMeta, metadata, activityOnly }));
           return true;
         }
       }
@@ -3299,6 +3323,8 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
                 estimateId: commercialOutcome.existingEstimateId || null,
                 title: S.blockedTitle,
                 body: S.blockedBody(callerLabel(intent, context)),
+                // Owner 2026-12-03 ("cut both"): caller already has an open quote; log call duplicate to Activity.
+                activityOnly: origin.channel === 'call',
               });
             }
             return result;
@@ -3444,6 +3470,8 @@ async function runDraftPipeline({ context, origin, result, dryRun = false, refre
           threadKey,
           title: S.blockedTitle,
           body: S.blockedBody(callerLabel(intent, context)),
+          // Owner 2026-12-03 ("cut both"): caller already has an open quote; log call duplicate to Activity.
+          activityOnly: origin.channel === 'call',
         });
       }
       return result;

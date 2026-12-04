@@ -53,6 +53,51 @@ function includedReentryGuaranteeFields(item = {}) {
   };
 }
 
+const TERMITE_RENEWAL_SERVICES = ['trenching', 'termite_trenching', 'bora_care', 'boracare'];
+
+function isTermiteOptInRenewalRow(item = {}) {
+  if (!item || typeof item !== 'object' || item.quoteRequired === true) return false;
+  const value = [item.service, item.serviceKey, item.service_key, item.key]
+    .find((candidate) => candidate != null && String(candidate).trim() !== '');
+  const svc = String(value || '').toLowerCase().trim();
+  if (TERMITE_RENEWAL_SERVICES.includes(svc)) return true;
+  return !svc && /^(?:trenching|bora-?care)\b/i.test(String(item.name || item.label || '').trim());
+}
+
+// Opt-in retreatment-only annual renewal offer on Trenching & Bora-Care
+// (GATE_TERMITE_TREATMENT_RENEWAL_249, never included in quote totals).
+function optInTermiteRenewalClause(item = {}) {
+  if (!isTermiteOptInRenewalRow(item)) return null;
+  const offer = item.annualRenewalOffer;
+  if (!offer || typeof offer !== 'object' || offer.optIn !== true) return null;
+  const price = Number(offer.annualPrice);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  return `Optional annual retreatment-only warranty renewal available at $${Math.round(price)}/yr (not included in today's total).`;
+}
+
+function optInTermiteRenewalFields(item = {}) {
+  const offer = isTermiteOptInRenewalRow(item) ? item.annualRenewalOffer : null;
+  const price = offer && typeof offer === 'object' && offer.optIn === true ? Number(offer.annualPrice) : NaN;
+  if (!Number.isFinite(price) || price <= 0) return {};
+  const rounded = Math.round(price);
+  return {
+    annualRenewalOffer: {
+      available: true, optIn: true, includedInTotal: false, annualPrice: rounded,
+      type: offer.type || 'retreatment_only',
+      label: offer.label || `Optional Annual Retreatment Warranty Renewal ($${rounded}/yr)`,
+    },
+  };
+}
+
+function retainOptInRenewalInTerms(terms, item, filterBase) {
+  if (!terms) return null;
+  const optIn = optInTermiteRenewalClause(item);
+  if (!optIn || !terms.includes(optIn)) return filterBase(terms);
+  const base = terms.replace(optIn, '').trim();
+  const cleanBase = base ? filterBase(base) : null;
+  return cleanBase ? `${cleanBase} ${optIn}` : optIn;
+}
+
 function trenchingServiceIdentity(item = {}) {
   if (!item || typeof item !== 'object') return '';
   const value = [item.service, item.serviceKey, item.service_key, item.key]
@@ -388,6 +433,9 @@ module.exports = {
   includedReentryGuaranteeFields,
   includedReentryPurchasedTerms,
   includedReentryTerms,
+  optInTermiteRenewalClause,
+  optInTermiteRenewalFields,
+  retainOptInRenewalInTerms,
   matchingTrenchingWarrantyRow,
   rawOneTimeWarrantyEvidenceItems,
   reconcileTrenchingWarrantyEvidence,

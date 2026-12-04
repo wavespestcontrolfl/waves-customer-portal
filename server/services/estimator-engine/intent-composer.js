@@ -7,16 +7,15 @@
  * schema has no price fields — and it never resolves sqft (source
  * arbitration owns property facts; the composer only flags disputes).
  *
- * Model: DEEP tier (latency-tolerant, low-volume, highest-stakes lane)
- * through createDeepMessage, which handles fable-5 thinking blocks and the
- * automatic FLAGSHIP retry on refusal. One schema-repair retry, then the
- * caller falls to the red lane.
+ * Model: `TEXT_POLICIES.intentComposer` (OpenAI primary with Anthropic DEEP
+ * fallback via dispatchWithFallback; live `ESTIMATOR_ENGINE_MODEL` override
+ * routes to Anthropic or OpenAI with opposite-provider fallback). One
+ * schema-repair retry, then the caller falls to the red lane.
  */
 
-const Anthropic = require('@anthropic-ai/sdk');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
-const { createDeepMessage } = require('../llm/deep');
+const { dispatchWithFallback } = require('../llm/call');
 const {
   validateIntent,
   ALLOWED_SERVICE_KEYS,
@@ -42,7 +41,7 @@ SERVICE VOCABULARY (the only keys allowed in "services"):
 - oneTimeMosquito: single mosquito treatment (event, one-off).
 - termite: termite BAIT/MONITORING program only. Options: system=trelona, monitoringTier=basic. Active termite TREATMENT (tenting, liquid treatment) is out of scope — skip with reason.
 - flea: flea/tick treatment — a ONE-TIME engagement sold ONLY as the two-visit elimination package (initial + follow-up at the egg-hatch window), not a recurring program and never a single visit. fleaComplexity REQUIRED (light = recent/localized activity | moderate = established activity across rooms or with pets untreated | heavy = heavy/longstanding infestation) — if the call did not establish how bad it is, skip with reason. Options: fleaExterior (true when the caller describes a yard/outdoor flea source or wants the exterior treated; omit otherwise). Omit offerKey. A caller who insists on one visit only: skip with reason (the office confirms the two-visit scope).
-- bedBug: CHEMICAL bed bug treatment. ALL options REQUIRED — method (CHEMICAL), rooms (1-12), severity (light|moderate|severe), prepStatus (ready|partial|poor|refused — how prepared the home is for treatment), occupancyType (singleFamily|apartment|hotel|studentHousing — singleFamily for a house). If the call did not establish the affected room count or severity, skip with reason instead of guessing. HEAT treatment requires an in-house-vs-subcontract equipment decision the call can't establish — a caller specifically wanting heat treatment is out of scope, skip with reason.
+- bedBug: CHEMICAL bed bug treatment. ALL options REQUIRED — method (CHEMICAL), rooms (1-12), severity (light|moderate|heavy|severe), prepStatus (ready|partial|poor|refused — how prepared the home is for treatment), occupancyType (singleFamily|apartment|hotel|studentHousing — singleFamily for a house). If the call did not establish the affected room count or severity, skip with reason instead of guessing. HEAT treatment requires an in-house-vs-subcontract equipment decision the call can't establish — a caller specifically wanting heat treatment is out of scope, skip with reason.
 - rodentBait: exterior rodent bait-station program. Rodent TRAPPING/exclusion/remediation is out of scope — skip with reason.
 - palm: standalone palm NUTRITION injection program (per-palm trunk injection). BOTH options REQUIRED — treatmentType (nutrition), palmCount (integer 1-200 — ONLY the count the caller states; never guess). Palm insecticide/fungal/lethal-bronzing/Tree-Age injections are size- or diagnosis-dependent and out of scope — skip with reason. General palm CARE alongside other ornamentals belongs on treeShrub, not here.
 - stinging: wasp/hornet/bee treatment. ALL options REQUIRED — species (PAPER_WASP|YELLOW_JACKET|HORNET|HONEY_BEE), tier (1 easy-access small nest | 2 typical | 3 high/difficult or multiple nests), removal (NONE | SMALL small-nest removal | LARGE large-nest removal | HONEYCOMB honeycomb extraction — pick the specific removal discussed, never leave a discussed removal at NONE). If the call did not establish the species or nest situation, skip with reason — the pricer's defaults are guesses, not quotes. LIVE BEE RELOCATION is out of scope — skip with reason.
@@ -206,70 +205,65 @@ function parseIntentText(text) {
   return JSON.parse(cleaned);
 }
 
+function resolveIntentPolicy() {
+  const base = MODELS.TEXT_POLICIES.intentComposer;
+  const override = String(process.env.ESTIMATOR_ENGINE_MODEL || '').trim();
+  if (!override) return base;
+  return override.startsWith('claude')
+    ? { name: base.name, primary: { provider: MODELS.PROVIDER.ANTHROPIC, model: override, deep: true }, fallback: MODELS.TEXT_POLICIES.deepAnalysis.fallback }
+    : { name: base.name, primary: { provider: MODELS.PROVIDER.OPENAI, model: override }, fallback: base.fallback };
+}
+
+function validateIntentCandidate(text) {
+  let intent;
+  try { intent = parseIntentText(text); } catch (parseErr) {
+    return { valid: false, code: 'invalid_json', errors: [`response was not valid JSON: ${parseErr.message}`] };
+  }
+  const { valid, errors } = validateIntent(intent);
+  if (!valid) return { valid: false, code: 'schema_invalid', errors };
+  if (require('./scope-guards').scopeGuardsEnabled() && intent.decision === 'skip' && !intent.skip_category) {
+    return { valid: false, code: 'schema_invalid', errors: ['skip_category is required whenever decision="skip" — set exactly one of: out_of_scope, not_a_quote, existing_job, ambiguous, needs_human_scoping'] };
+  }
+  return { valid: true, intent };
+}
+
 async function composeIntent(context, propertyFacts) {
-  const client = new Anthropic({
-    apiKey: process.env.ANTHROPIC_API_KEY,
-    timeout: CLIENT_TIMEOUT_MS,
-    maxRetries: 1,
-  });
-
+  const policy = resolveIntentPolicy();
   const userContent = buildUserContent(context, propertyFacts);
-  const messages = [{ role: 'user', content: userContent }];
-
+  let lastText = '';
   let lastErrors = [];
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const response = await createDeepMessage(client, {
-      laneId: 'intent_composer',
-      model: process.env.ESTIMATOR_ENGINE_MODEL || MODELS.DEEP,
-      max_tokens: MAX_TOKENS,
-      cacheTtl: 'none',
-      system: buildSystemPrompt(),
-      messages,
-    });
-
-    const text = (response.content || []).find((b) => b.type === 'text')?.text || '';
-    let intent = null;
-    try {
-      intent = parseIntentText(text);
-    } catch (parseErr) {
-      lastErrors = [`response was not valid JSON: ${parseErr.message}`];
+    const attemptText = attempt === 0 ? userContent
+      : `${userContent}\n\n## PREVIOUS RESPONSE FAILED SCHEMA VALIDATION\nYour previous response:\n${lastText}\n\nValidation errors:\n- ${lastErrors.join('\n- ')}\n\nAllowed service keys: ${ALLOWED_SERVICE_KEYS.join(', ')}.\nRespond again with ONLY the corrected JSON object.`;
+    let validatedIntent = null;
+    let attemptTextSeen = null;
+    let attemptErrors = null;
+    const res = await dispatchWithFallback(
+      policy,
+      { laneId: 'intent_composer', system: buildSystemPrompt(), text: attemptText, jsonMode: false, maxTokens: MAX_TOKENS, timeoutMs: CLIENT_TIMEOUT_MS, cacheTtl: 'none' },
+      {
+        reserveFallbackBudget: true,
+        validate: (result) => {
+          attemptTextSeen = String(result.text || '');
+          const check = validateIntentCandidate(attemptTextSeen);
+          if (check.valid) { validatedIntent = check.intent; return null; }
+          attemptErrors = check.errors;
+          return check.code;
+        },
+      },
+    );
+    if (res.ok && validatedIntent) {
+      logger.info('[estimator-engine] intent composed', { model: res.model, decision: validatedIntent.decision, services: Object.keys(validatedIntent.services || {}), confidence: validatedIntent.confidence, attempt: attempt + 1 });
+      return { intent: validatedIntent, model: res.model };
     }
-
-    if (intent) {
-      const { valid, errors } = validateIntent(intent);
-      // Gated contract tightening: a skip without its machine-readable
-      // category defeats the clarify-suppression logic downstream (an
-      // out-of-scope skip would read as "ambiguous, ask the customer").
-      // Enforced here with the same repair-retry the schema gets; the red
-      // lane additionally treats a still-missing category as unclarifiable.
-      const { scopeGuardsEnabled } = require('./scope-guards');
-      if (valid && scopeGuardsEnabled() && intent.decision === 'skip' && !intent.skip_category) {
-        lastErrors = ['skip_category is required whenever decision="skip" — set exactly one of: out_of_scope, not_a_quote, existing_job, ambiguous, needs_human_scoping'];
-      } else if (valid) {
-        logger.info('[estimator-engine] intent composed', {
-          model: response.model,
-          decision: intent.decision,
-          services: Object.keys(intent.services || {}),
-          confidence: intent.confidence,
-          attempt: attempt + 1,
-        });
-        return { intent, model: response.model };
-      }
-      if (!valid) lastErrors = errors;
-    }
-
-    // Repair retry: feed the exact validation errors back once.
-    messages.push({ role: 'assistant', content: text });
-    messages.push({
-      role: 'user',
-      content: `Your response failed schema validation:\n- ${lastErrors.join('\n- ')}\n\nAllowed service keys: ${ALLOWED_SERVICE_KEYS.join(', ')}.\nRespond again with ONLY the corrected JSON object.`,
-    });
+    if (attemptTextSeen === null) throw new Error(`intent composer LLM unavailable (${res.reason || 'all_providers_failed'})`);
+    lastText = attemptTextSeen;
+    lastErrors = attemptErrors || [res.reason || 'validation_failed'];
   }
-
   return { intent: null, errors: lastErrors };
 }
 
 module.exports = {
   composeIntent,
-  _private: { buildUserContent, parseIntentText, SYSTEM_PROMPT, SCOPE_GUARDS_ADDENDUM, UNIT_BAND_ADDENDUM, buildSystemPrompt },
+  _private: { buildUserContent, parseIntentText, resolveIntentPolicy, validateIntentCandidate, SYSTEM_PROMPT, SCOPE_GUARDS_ADDENDUM, UNIT_BAND_ADDENDUM, buildSystemPrompt },
 };

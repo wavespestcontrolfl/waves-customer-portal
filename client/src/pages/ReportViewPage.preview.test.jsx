@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ReportPreviewPage } from './ReportViewPage';
+import ReportViewPage, { ReportPreviewPage } from './ReportViewPage';
 import lawnReportV2 from './__fixtures__/lawn-report-v2.json';
 
 // Admin report preview (/admin/report-preview/:serviceId): the report for a visit
@@ -80,5 +80,40 @@ describe('ReportViewPage — admin preview', () => {
     renderPreview({ ok: false, status: 409, json: async () => ({ error: 'This visit is already completed. Open its real report instead.' }) });
     expect(await screen.findByText(/already completed/i)).toBeInTheDocument();
     expect(screen.getByText(/Preview — not sent to the customer/)).toBeInTheDocument();
+  });
+
+  it('falls through to customer waves_token on live /report/:token when waves_admin_token is expired, while admin preview still sends staff token', async () => {
+    const makeJwt = (expSec) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ exp: expSec })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.sig`;
+    const expiredAdminJwt = makeJwt(Math.floor(Date.now() / 1000) - 300);
+    const validCustomerJwt = makeJwt(Math.floor(Date.now() / 1000) + 3600);
+    const store = { waves_admin_token: expiredAdminJwt, waves_token: validCustomerJwt };
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => (key in store ? store[key] : null),
+      setItem: (key, value) => { store[key] = String(value); },
+      removeItem: (key) => { delete store[key]; },
+      clear: () => {},
+    });
+
+    const liveCalls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      liveCalls.push({ url: String(url), headers: init?.headers });
+      return { ok: true, status: 200, json: async () => ({ ...lawnReportV2, token: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' }) };
+    }));
+    render(
+      <MemoryRouter initialEntries={['/report/a1b2c3d4e5f60718293a4b5c6d7e8f90']}>
+        <Routes><Route path="/report/:token" element={<ReportViewPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(liveCalls.some((c) => c.url.includes('/reports/a1b2c3d4e5f60718293a4b5c6d7e8f90/data'))).toBe(true));
+    const dataCall = liveCalls.find((c) => c.url.includes('/data'));
+    expect(dataCall.headers).toEqual({ Authorization: `Bearer ${validCustomerJwt}` });
+
+    cleanup();
+    const previewCalls = renderPreview({
+      ok: true, status: 200,
+      json: async () => ({ ...lawnReportV2, preview: true, token: null, pdfUrl: null, mapSvgUrl: null }),
+    });
+    await waitFor(() => expect(previewCalls.length).toBeGreaterThan(0));
+    expect(previewCalls[0].headers).toEqual({ Authorization: `Bearer ${expiredAdminJwt}` });
   });
 });

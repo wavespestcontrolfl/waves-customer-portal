@@ -256,14 +256,20 @@ describe('deprecated client estimator pricing drift guards', () => {
     // snapshot semantics with enforcement off).
     expect(estimate.results.pest.floorPa).toBeUndefined();
     expect(estimate.results.pest.floorAnn).toBeUndefined();
-    // The entire 20% applies — no pest give-back, no lawn program-minimum
-    // give-back (programMinimumMonthly is 0).
+    // No pest give-back and no $50/mo lawn program-minimum give-back
+    // (programMinimumMonthly is 0). At 4,000 sf 9x lawn ($564/yr list), the
+    // server-synced $55/visit net minimum ($495/yr) caps the lawn leg's 20%
+    // discount (owner ruling 2026-11-06 / 2026-11-28), leaving the other 3
+    // legs at their full 20% Platinum discount.
     const ra = estimate.recurring.annualBeforeDiscount;
     const fullDa = Math.round(ra * 0.20 * 100) / 100;
+    const lawnAnn = estimate.results.lawn.find((r) => r.recommended)?.ann || 0;
+    const expectedLawnGiveBack = Math.max(0, Math.round((55 * 9 - lawnAnn * 0.80) * 100) / 100);
+    const expectedSavings = Math.round((fullDa - expectedLawnGiveBack) * 100) / 100;
     expect(estimate.recurring.pestProgramFloorApplied).toBe(false);
-    expect(estimate.recurring.savings).toBe(fullDa);
+    expect(estimate.recurring.savings).toBe(expectedSavings);
     expect(estimate.recurring.annualAfterDiscount)
-      .toBe(Math.round((ra - fullDa) * 100) / 100);
+      .toBe(Math.round((ra - expectedSavings) * 100) / 100);
 
     // Same at a larger lawn — the full percent everywhere.
     const bigLawn = calculateEstimate({ ...bundle, measuredTurfSf: 12000 });
@@ -486,8 +492,9 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(source).toContain('const ONE_TIME_PEST_NEW_RULE = Object.freeze({ floor: 199, multiplier: 1.8, firstVisitBufferPct: 0.1 });');
     expect(source).toContain('const bufferPrice = Math.round(Math.round((quarterlyBase + 99) * (1 + live.firstVisitBufferPct) * 100) / 100);');
     expect(source).toContain('Math.max(live.floor, Math.round(quarterlyBase * live.multiplier), bufferPrice)');
-    expect(source).toContain('let fp = Math.max(ONE_TIME_PEST_NEW_RULE.floor, otP(oneTimePestNewRuleList(quarterlyBase)));');
-    expect(source).toContain('if (fp <= quarterlyBase + 99) fp = quarterlyBase + 100;');
+    expect(source).toContain('const fp = clientOneTimePestWithClamp(otP(oneTimePestNewRuleList(quarterlyBase)), quarterlyBase, inputs, isRC);');
+    expect(source).toContain('const unclamp = isRC && inputs.oneTimePestMemberPerkUnclamped === true;');
+    expect(source).toContain('return !unclamp && fp <= quarterlyBase + 99 ? quarterlyBase + 100 : fp;');
     expect(source).toContain("service: 'one_time_pest'");
     // The legacy 1.75× and the setup+premium forms must both be gone.
     expect(source).not.toContain('Math.round(bpp * 1.75)');

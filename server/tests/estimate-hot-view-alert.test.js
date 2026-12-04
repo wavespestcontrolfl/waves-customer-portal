@@ -201,6 +201,22 @@ describe('maybeRaiseHotViewAlert', () => {
     expect(notify.mock.calls[0][1]).toBe('A customer is reading their estimate again');
     expect(notify.mock.calls[0][2]).toBe('3rd visit in 72h');
   });
+
+  test('attaches a Call button when the estimate has a UUID customer_id (fast path)', async () => {
+    const CUST_UUID = '00000000-0000-4000-8000-0000000000c1';
+    const notify = jest.fn(async () => ({ id: 'n-1', deduped: false }));
+    await maybeRaiseHotViewAlert({
+      estimate: { ...ESTIMATE, customer_id: CUST_UUID },
+      sessions: [session(1), session(2), session(3)],
+      rule: RULE,
+      now: NOW,
+      notify,
+    });
+    expect(notify.mock.calls[0][3].metadata.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: CUST_UUID } })],
+    });
+  });
 });
 
 describe('maybeRaiseHotViewAlert — alert episodes', () => {

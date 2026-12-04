@@ -17,7 +17,7 @@ import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
-import { typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
+import { rodentTrapCountOutWarning, typedFieldLabel, typedFieldRequiredNow } from '../../lib/typed-findings-rules';
 import { formatETDateOnly } from '../../lib/timezone';
 import '../../styles/tech-workflow.css';
 
@@ -190,7 +190,7 @@ const NOTE_PHOTO_ERRORS = {
   photo_not_found: 'That photo is no longer on this visit.',
 };
 
-export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold }) {
+export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold, nudgeText = null, captionPresets = [] }) {
   const [describing, setDescribing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(null);
@@ -232,6 +232,8 @@ export function TechNoteBoxPhotos({ serviceId, request, photos, disabled, readFa
         addLockedWhileEditing
         onAdd={onAdd}
         onEditingChange={setDescribing}
+        nudgeText={nudgeText}
+        captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
           return change(photo, { method: 'PATCH', body: JSON.stringify({ caption }) }, (list, answer) => list.map((each) => (
@@ -848,11 +850,17 @@ function TypedRecordRow({ schemaType, field, record, unclear, readFailed, locked
   );
 }
 
+function TrapCountOutBanner({ schema, record, priorTrapsSet = null }) {
+  const warning = rodentTrapCountOutWarning(schema?.type, record?.values, { priorTrapsSet });
+  if (!warning) return null;
+  return <p className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>;
+}
+
 // "<Form> record heard from you": the typed form's fields with what was
 // heard, a Change (or a box for a count or free text), the optional ones
 // behind "More detail" unless they hold a value, are required now or the
 // note left them unclear, and the activity score when it is the tech's.
-export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, locked, onChange, onScore }) {
+export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, locked, onChange, onScore, priorTrapsSet = null }) {
   const [open, setOpen] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
   const titleId = useId();
@@ -865,6 +873,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
     <section className="tech-visit-card tech-lane-record" aria-labelledby={titleId}>
       <h3 id={titleId} className="tech-visit-section-title">{`${schema?.label || 'Visit'} record heard from you`}</h3>
       {readFailed && <p className="tech-visit-muted tech-visit-status--warn" role="status">Couldn’t read your note for this just now. Pick each one, or write the report again.</p>}
+      <TrapCountOutBanner schema={schema} record={record} priorTrapsSet={priorTrapsSet} />
       {fields.filter((field) => showDetail || primary(field)).map((field) => (
         <TypedRecordRow
           key={field.key}

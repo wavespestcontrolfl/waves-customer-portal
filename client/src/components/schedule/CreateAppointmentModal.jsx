@@ -49,17 +49,19 @@ import {
   percentageDiscountDollars,
 } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
-import { labelNamesRetiredSale, RETIRED_SALE_SERVICE_KEYS } from '../../constants/retiredSaleLabels';
+import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskNotice } from '../../lib/addressAsks';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { cleanSearchInput } from '@search-query';
+import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import { AskedTimeBoxLegacy } from './DayOnlyPromiseLegacy';
 import { askedTimeCreateFields, reminderAnswerFor } from './dayOnlyPromise';
 import { openEstimateLinkNotice, recentOpenEstimates } from './openEstimateLink';
+import { ReminderModalPanel } from './CalendarRemindersStrip';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // Square monochrome palette — zinc-only, no teal/green/blue accents. Red reserved for genuine alerts.
@@ -616,8 +618,9 @@ export function customerPropertyCountLabel(propertyCount) {
   return `${n} properties`;
 }
 
-export function defaultBookingPropertyId(properties = []) {
-  const primary = properties.find((p) => p && p.is_primary) || properties[0];
+export function defaultBookingPropertyId(properties = [], preferredId = null) {
+  const preferred = preferredId ? properties.find((p) => p && String(p.id) === String(preferredId)) : null;
+  const primary = preferred || properties.find((p) => p && p.is_primary) || properties[0];
   return primary ? String(primary.id) : '';
 }
 
@@ -1146,6 +1149,12 @@ export function firstGroupSendFlags({ resultsCount, createdCount, sendSms, cardL
     sendConfirmation: firstGroupOfBooking ? sendSms : false,
     sendCardOnFileLink: (cardLinkAvailable && sendCardLink && firstGroupOfBooking) ? true : undefined,
   };
+}
+
+function inPersonCardBookingField({ inPersonAvailable, cardHere, resultsCount, createdCount }) {
+  return (inPersonAvailable && cardHere && resultsCount === 0 && createdCount === 0)
+    ? { collectCardInPerson: true }
+    : {};
 }
 
 // "Customer's words": the pest/lawn re-service
@@ -1714,7 +1723,7 @@ export function appointmentDiscountSpansLine(group, svc) {
 export function lineIsRetiredSale(line) {
   if (!line) return false;
   if (line.retiredForSale) return true;
-  if (RETIRED_SALE_SERVICE_KEYS.has(line.serviceKey || line.service_key)) return true;
+  if (retiredSaleServiceKeys().has(line.serviceKey || line.service_key)) return true;
   const name = String(line.name || '');
   const cadence = line.cadence === 'custom' && Number(line.intervalDays) > 0
     ? `every ${Number(line.intervalDays)} days`
@@ -1780,7 +1789,200 @@ function defaultAppointmentClockET() {
   }
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, onClose, onCreated, onChange }) {
+const MODAL_MODE_TABS = [
+  { id: 'appointment', label: 'Appointment' },
+  { id: 'reminder', label: 'Reminder / Drive-By' },
+];
+
+function ScheduleModalModeTabs({ modalMode, disabled, onSelect }) {
+  return (
+    <div
+      role="tablist"
+      aria-label="New schedule item type"
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '1fr 1fr',
+        gap: 6,
+        padding: 4,
+        marginBottom: 14,
+        borderRadius: 10,
+        border: `1px solid ${D.border}`,
+        background: '#F4F4F5',
+      }}
+    >
+      {MODAL_MODE_TABS.map((tab) => {
+        const active = modalMode === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            disabled={disabled}
+            onClick={() => onSelect(tab.id)}
+            style={{
+              minHeight: 44,
+              padding: '8px 12px',
+              borderRadius: 7,
+              border: active ? `1px solid ${D.text}` : '1px solid transparent',
+              background: active ? '#FFFFFF' : 'transparent',
+              color: active ? D.text : D.muted,
+              fontSize: 14,
+              fontWeight: 500,
+              cursor: disabled ? 'default' : 'pointer',
+            }}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function StackAppointmentDiscountButton({ isMobile, disabled, onExpand }) {
+  return (
+    <div style={{ marginTop: 4 }}>
+      <button
+        type="button"
+        onClick={onExpand}
+        disabled={disabled}
+        style={{
+          padding: isMobile ? '12px 14px' : '8px 12px',
+          background: 'transparent',
+          border: 'none',
+          color: D.muted,
+          fontSize: isMobile ? 14 : 12,
+          fontWeight: 500,
+          cursor: disabled ? 'default' : 'pointer',
+          minHeight: 44,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 6,
+          textTransform: 'uppercase',
+          letterSpacing: 0.4,
+          opacity: disabled ? 0.5 : 1,
+        }}
+      >+ Stack appointment discount</button>
+    </div>
+  );
+}
+
+function ScheduleModalHeader({
+  isMobile,
+  isReminderMode,
+  mobileTopInset,
+  closeDisabled,
+  saveEnabled,
+  savingLabel,
+  onClose,
+  onSave,
+}) {
+  const title = isReminderMode ? 'New Reminder' : 'New Appointment';
+  if (!isMobile) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <h1 id="new-appointment-title" style={{ fontFamily: ROBOTO_STACK, fontSize: 28, fontWeight: 400, color: '#18181B', margin: 0 }}>{title}</h1>
+        <button type="button" onClick={onClose} disabled={closeDisabled} aria-label="Close" style={desktopCloseButtonStyle(closeDisabled)}>✕</button>
+      </div>
+    );
+  }
+  return (
+    <div style={{
+      flex: '0 0 auto',
+      position: 'relative', zIndex: 10, background: D.bg,
+      height: `calc(60px + ${mobileTopInset})`,
+      paddingTop: mobileTopInset,
+      paddingRight: 'calc(16px + env(safe-area-inset-right, 0px))',
+      paddingLeft: 'calc(16px + env(safe-area-inset-left, 0px))',
+      boxSizing: 'border-box',
+      borderBottom: `1px solid ${D.border}`,
+    }}>
+      <div style={{ position: 'relative', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <h1 id="new-appointment-title" style={{ fontFamily: ROBOTO_STACK, fontSize: 17, fontWeight: 500, color: '#18181B', margin: 0, maxWidth: 'calc(100% - 148px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {title}
+        </h1>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={closeDisabled}
+          aria-label="Close"
+          style={{
+            position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)',
+            width: 44, height: 44, borderRadius: 22, border: 'none',
+            background: '#FFFFFF', color: '#18181B', fontSize: 18, lineHeight: 1,
+            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}
+        >×</button>
+        {!isReminderMode && (
+          <button
+            type="button"
+            onClick={onSave}
+            disabled={!saveEnabled}
+            style={{
+              position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)',
+              height: 44, padding: '0 20px', borderRadius: 999, border: 'none',
+              background: saveEnabled ? '#18181B' : '#E4E4E7',
+              color: saveEnabled ? '#fff' : '#A1A1AA',
+              fontSize: 14, fontWeight: 500,
+              cursor: saveEnabled ? 'pointer' : 'default',
+            }}
+          >
+            {savingLabel ? 'Saving…' : 'Save'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function scheduleSubmitLabel(newCallerSubmitting, newCallerBookMode, savingLabel, isMobile) {
+  if (newCallerSubmitting) return 'Booking…';
+  if (newCallerBookMode) return 'Book';
+  if (savingLabel) return isMobile ? 'Scheduling...' : 'Scheduling…';
+  return 'Schedule appointment';
+}
+
+function ScheduleModalMobileBar({
+  visible,
+  style,
+  saveEnabled,
+  newCallerSubmitting,
+  newCallerBookMode,
+  savingLabel,
+  onSave,
+}) {
+  if (!visible) return null;
+  const label = scheduleSubmitLabel(newCallerSubmitting, newCallerBookMode, savingLabel, true);
+  return (
+    <div style={style}>
+      <button
+        type="button"
+        disabled={!saveEnabled}
+        onClick={onSave}
+        style={{
+          width: '100%',
+          minHeight: 52,
+          border: 'none',
+          borderRadius: 8,
+          background: saveEnabled ? D.text : '#E4E4E7',
+          color: saveEnabled ? D.white : '#A1A1AA',
+          fontSize: 15,
+          fontWeight: 500,
+          cursor: saveEnabled ? 'pointer' : 'default',
+          fontFamily: ROBOTO_STACK,
+        }}
+      >
+        {label}
+      </button>
+    </div>
+  );
+}
+
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+  const [modalMode, setModalMode] = useState('appointment');
+  const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
   const requestClose = useCallback(() => {
     if (closeBlockedRef.current) return;
@@ -2014,7 +2216,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         params.set('limit', '50');
         const r = await adminFetch(`/admin/services?${params}`);
         if (superseded) return;
-        setServiceResults((r.services || []).map((s) => ({
+        const rawServices = r.services || [];
+        const stdLawnRow = rawServices.find((s) => s.service_key === 'lawn_care_recurring');
+        if (stdLawnRow) setLawnStandardRetired(stdLawnRow.retired_for_sale === true);
+        setServiceResults(rawServices.map((s) => ({
           id: s.id,
           service_key: s.service_key,
           name: s.name,
@@ -2193,7 +2398,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           // before this list arrived was scored at the primary, and the
           // default here may be a complete SECONDARY.
           resetAddressDerivedState();
-          setSelectedPropertyId(defaultBookingPropertyId(complete));
+          const preferredProp = defaultPropertyId && String(selectedCustomer?.id) === String(defaultCustomer?.id) ? defaultPropertyId : null;
+          setSelectedPropertyId(defaultBookingPropertyId(complete, preferredProp));
           setBookingPropertyState('ready');
         } else {
           setBookingPropertyState('hidden');
@@ -2349,6 +2555,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // single-discount save stays byte-identical to main either way.
   const { enabled: stackingEnabled, known: stackingKnown, retry: retryStackingProbe } = useDiscountStackingState();
   const [appointmentDiscountState, setAppointmentDiscount] = useState(null);
+  const [showAppointmentDiscount, setShowAppointmentDiscount] = useState(false);
   const [percentExcludedKeys, setPercentExcludedKeys] = useState(null);
   const [percentExclusionsAttempt, setPercentExclusionsAttempt] = useState(0);
   // Codex pre-push audit P1 (round 3): the gate CONFIRMED at the moment a
@@ -3007,12 +3214,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const matchingLineDiscounts = (idx) => {
     const svc = services[idx];
     const key = svc?.lineId || idx;
-    const q = (lineDiscountQueries[key] || '').trim().toLowerCase();
-    const offered = offeredLineDiscounts(idx);
-    if (!q) return offered.slice(0, 10);
-    return offered
-      .filter((d) => `${d.name || ''} ${d.description || ''} ${formatDiscountLabel(d)}`.toLowerCase().includes(q))
-      .slice(0, 10);
+    return rankDiscounts(
+      offeredLineDiscounts(idx),
+      lineDiscountQueries[key] || '',
+      formatDiscountLabel,
+    ).slice(0, 10);
   };
   // A custom preset takes the operator's amount, like a line pick.
   const pickAppointmentDiscount = (presetId) => {
@@ -4810,6 +5016,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               cardLinkAvailable,
               sendCardLink,
             }),
+            ...inPersonCardBookingField({
+              inPersonAvailable,
+              cardHere,
+              resultsCount: results.length,
+              createdCount: createdGroupKeysRef.current.size,
+            }),
             isRecurring,
             ...recurringGroupRequestFields({
               isRecurring, group, recurringCount, skipWeekends, weekendShift,
@@ -5789,7 +6001,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     </div>
   );
 
-  closeBlockedRef.current = isCreateModalCloseBlocked(saving, quickAddSubmitting, newCallerSubmitting, pendingQuickAddSave);
+  closeBlockedRef.current = isCreateModalCloseBlocked(saving, quickAddSubmitting, newCallerSubmitting, pendingQuickAddSave) || reminderSubmitting;
+  const isReminderMode = Boolean(reminderConfig && modalMode === 'reminder');
+  const closeDisabled = Boolean(savingLabel || reminderSubmitting);
 
   if (bookedSheet) {
     return <InPersonCardSheet {...bookedSheet} adminFetch={adminFetch} onClose={onClose} />;
@@ -5816,57 +6030,42 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           .waves-sq-row:last-child { border-bottom: none !important; }
         `}</style>
         {/* Header — IMG_3713 pattern on mobile: circular × left, centered title, Save pill right */}
-        {isMobile ? (
-          <div style={{
-            flex: '0 0 auto',
-            position: 'relative', zIndex: 10, background: D.bg,
-            height: `calc(60px + ${mobileTopInset})`,
-            paddingTop: mobileTopInset,
-            paddingRight: 'calc(16px + env(safe-area-inset-right, 0px))',
-            paddingLeft: 'calc(16px + env(safe-area-inset-left, 0px))',
-            boxSizing: 'border-box',
-            borderBottom: `1px solid ${D.border}`,
-          }}>
-            <div style={{ position: 'relative', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <h1 id="new-appointment-title" style={{ fontFamily: ROBOTO_STACK, fontSize: 17, fontWeight: 500, color: '#18181B', margin: 0, maxWidth: 'calc(100% - 148px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                New Appointment
-              </h1>
-              <button
-                type="button"
-                onClick={requestClose}
-                disabled={savingLabel}
-                aria-label="Close"
-                style={{
-                  position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)',
-                  width: 44, height: 44, borderRadius: 22, border: 'none',
-                  background: '#FFFFFF', color: '#18181B', fontSize: 18, lineHeight: 1,
-                  cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}
-              >×</button>
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={!saveEnabled}
-                style={{
-                  position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)',
-                  height: 44, padding: '0 20px', borderRadius: 999, border: 'none',
-                  background: saveEnabled ? '#18181B' : '#E4E4E7',
-                  color: saveEnabled ? '#fff' : '#A1A1AA',
-                  fontSize: 14, fontWeight: 500,
-                  cursor: saveEnabled ? 'pointer' : 'default',
-                }}
-              >
-                {savingLabel ? 'Saving…' : 'Save'}
-              </button>
-            </div>
+        <ScheduleModalHeader
+          isMobile={isMobile}
+          isReminderMode={isReminderMode}
+          mobileTopInset={mobileTopInset}
+          closeDisabled={closeDisabled}
+          saveEnabled={saveEnabled}
+          savingLabel={savingLabel}
+          onClose={requestClose}
+          onSave={handleSave}
+        />
+        <div style={mobileContentStyle}>
+
+        {reminderConfig && !partialCommitLocked && (
+          <ScheduleModalModeTabs
+            modalMode={modalMode}
+            disabled={closeDisabled}
+            onSelect={setModalMode}
+          />
+        )}
+
+        {isReminderMode ? (
+          <div style={sectionStyle}>
+            <ReminderModalPanel
+              date={apptDate || defaultDate || ''}
+              defaultTime={defaultWindowStart || ''}
+              defaultAssignedToId={defaultTechId || ''}
+              isAdmin={reminderConfig.isAdmin}
+              currentUserId={reminderConfig.currentUserId}
+              request={reminderConfig.request}
+              onCreated={reminderConfig.onCreated}
+              onCancel={requestClose}
+              onSubmittingChange={setReminderSubmitting}
+            />
           </div>
         ) : (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <h1 id="new-appointment-title" style={{ fontFamily: ROBOTO_STACK, fontSize: 28, fontWeight: 400, color: '#18181B', margin: 0 }}>New Appointment</h1>
-            <button type="button" onClick={requestClose} disabled={savingLabel} aria-label="Close" style={desktopCloseButtonStyle(savingLabel)}>✕</button>
-          </div>
-        )}
-        <div style={mobileContentStyle}>
+        <>
 
         {/* Toast */}
         {toast && <div ref={toastRef} tabIndex={-1} style={{ background: '#FFFFFF', border: `1px solid ${D.border}`, borderRadius: 6, padding: '10px 14px', marginBottom: 12, color: D.text, fontSize: 13, fontWeight: 500 }}>{toast}</div>}
@@ -7041,6 +7240,13 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               picked) session still hides it exactly as before while the
               gate reads off. */}
           {(stackingEnabled || appointmentDiscountState) && services.length > 0 && lineDiscountPresets.length > 0 && (
+            !showAppointmentDiscount && !appointmentDiscountState ? (
+              <StackAppointmentDiscountButton
+                isMobile={isMobile}
+                disabled={partialCommitLocked || saving}
+                onExpand={() => setShowAppointmentDiscount(true)}
+              />
+            ) : (
             <div style={{ borderTop: `1px solid ${D.border}`, marginTop: 12, paddingTop: 12 }}>
               <label htmlFor="appointment-discount" style={labelStyle}>Appointment discount</label>
               <select
@@ -7108,6 +7314,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 </div>
               )}
             </div>
+            )
           )}
 
           {tierCatalogBlocksSave && (
@@ -7491,34 +7698,22 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               minHeight: 52, opacity: saveEnabled ? 1 : 0.5,
               transition: 'opacity 0.15s',
             }}>
-              {newCallerSubmitting ? 'Booking…' : newCallerBookMode ? 'Book' : (savingLabel ? 'Scheduling…' : 'Schedule appointment')}
+              {scheduleSubmitLabel(newCallerSubmitting, newCallerBookMode, savingLabel, false)}
             </button>
           )}
         </div>
-        </div>
-        {isMobile && (
-          <div style={mobileActionBarStyle}>
-            <button
-              type="button"
-              disabled={!saveEnabled}
-              onClick={handleSave}
-              style={{
-                width: '100%',
-                minHeight: 52,
-                border: 'none',
-                borderRadius: 8,
-                background: saveEnabled ? D.text : '#E4E4E7',
-                color: saveEnabled ? D.white : '#A1A1AA',
-                fontSize: 15,
-                fontWeight: 500,
-                cursor: saveEnabled ? 'pointer' : 'default',
-                fontFamily: ROBOTO_STACK,
-              }}
-            >
-              {newCallerSubmitting ? 'Booking…' : newCallerBookMode ? 'Book' : (savingLabel ? 'Scheduling...' : 'Schedule appointment')}
-            </button>
-          </div>
+        </>
         )}
+        </div>
+        <ScheduleModalMobileBar
+          visible={isMobile && !isReminderMode}
+          style={mobileActionBarStyle}
+          saveEnabled={saveEnabled}
+          newCallerSubmitting={newCallerSubmitting}
+          newCallerBookMode={newCallerBookMode}
+          savingLabel={savingLabel}
+          onSave={handleSave}
+        />
       </div>
     </div>,
     document.body

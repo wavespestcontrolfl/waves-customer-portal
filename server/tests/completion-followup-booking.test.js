@@ -107,7 +107,19 @@ test('dryRun + useSuggestedDate: every gate, then what would be booked — no wr
   expect(out.body).toEqual({
     dryRun: true,
     alreadyScheduled: false,
-    wouldBook: { date: '2026-10-05', windowStart: '09:00', windowEnd: '10:00', technicianId: 'tech-1', status: 'pending', serviceType: 'Bed Bug Treatment', overlap: false },
+    wouldBook: {
+      date: '2026-10-05',
+      windowStart: '09:00',
+      windowEnd: '10:00',
+      technicianId: 'tech-1',
+      status: 'pending',
+      serviceType: 'Bed Bug Treatment',
+      followupIncluded: true,
+      estimatedPrice: 0,
+      createInvoiceOnComplete: false,
+      payerId: null,
+      overlap: false,
+    },
   });
   expect(writes).toEqual([]);
   expect(db.transaction).not.toHaveBeenCalled();
@@ -413,5 +425,221 @@ describe('route check on saves', () => {
     expect(out.status).toBe(200);
     expect(out.body).toEqual(expect.objectContaining({ success: true, appointment: expect.objectContaining({ id: 'fu-1' }) }));
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('route boom'));
+  });
+});
+
+describe('cancelled split-installment Visit 2 rebook preservation', () => {
+  const SPLIT_NOTE = 'Treatment 2. Split-installment visit 2 ($175.00 of $350.00).';
+
+  function installSplitRebook({ priorChild, priorInvoice = null, priorInvoices = null, packetItem = null } = {}) {
+    const writes = [];
+    const cols = {
+      ...COLS, estimated_price: {}, create_invoice_on_complete: {}, payer_id: {}, prepaid_amount: {}, internal_notes: {},
+    };
+    const invoiceList = Array.isArray(priorInvoices) ? priorInvoices : (priorInvoice ? [priorInvoice] : []);
+    const makeTxOrDb = (isTx) => (table) => {
+      let filter = {};
+      let notInStatuses = [];
+      let hasWhereIn = false;
+      let linkMode = 'none';
+      const evalWhereArg = (arg) => {
+        if (typeof arg === 'function') {
+          const qb = {
+            where: (w) => { if (w && w.scheduled_service_id) linkMode = 'direct'; return qb; },
+            orWhereIn: (col) => { if (col === 'service_record_id') linkMode = 'either'; return qb; },
+          };
+          arg(qb);
+        } else if (arg) {
+          filter = { ...filter, ...arg };
+        }
+      };
+      const matchingInvoices = () => invoiceList.filter(
+        (inv) => !notInStatuses.includes(inv.status) && !(inv.linkVia === 'service_record_id' && linkMode === 'direct'),
+      );
+      const chain = {
+        where: (w) => { evalWhereArg(w); return chain; },
+        whereNull: () => chain,
+        whereNotNull: () => chain,
+        whereIn: () => { hasWhereIn = true; return chain; },
+        whereNotIn: (_col, vals) => { notInStatuses = Array.isArray(vals) ? vals : []; return chain; },
+        orderBy: () => chain,
+        select: () => chain,
+        forUpdate: () => chain,
+        columnInfo: async () => cols,
+        insert: (row) => {
+          writes.push({ table, row });
+          return { returning: async () => [{ id: 'fu-split', scheduled_date: '2026-10-05', status: 'pending', technician_id: 'tech-1' }] };
+        },
+        then: (onFulfilled, onRejected) => Promise.resolve(table === 'invoices' ? matchingInvoices() : []).then(onFulfilled, onRejected),
+        first: async () => {
+          if (table === 'service_records') return FROZEN;
+          if (table === 'visit_completion_packet_items') return packetItem;
+          if (table === 'invoices') return matchingInvoices()[0] || null;
+          if (table === 'scheduled_services') {
+            if (hasWhereIn && filter.followup_included === false) return priorChild;
+            if (filter.followup_source_service_id) return null;
+            return isTx ? { customer_id: 'cust-1' } : SOURCE;
+          }
+          return null;
+        },
+      };
+      return chain;
+    };
+    db.mockImplementation(makeTxOrDb(false));
+    db.transaction = jest.fn(async (fn) => fn(makeTxOrDb(true)));
+    return { writes };
+  }
+
+  test('carries outstanding $175 installment and exact payer override when rebooking a cancelled split Visit 2', async () => {
+    const { writes } = installSplitRebook({
+      priorChild: {
+        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: 'payer-1', internal_notes: SPLIT_NOTE,
+      },
+    });
+    const out = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(out.status).toBe(200);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].row).toEqual(expect.objectContaining({
+      followup_included: false,
+      estimated_price: 175,
+      create_invoice_on_complete: true,
+      payer_id: 'payer-1',
+      internal_notes: expect.stringContaining('Split-installment visit 2'),
+    }));
+
+    // Second cancellation: rebooking that replacement Visit 2 still preserves billing + marker
+    const secondCancel = installSplitRebook({
+      priorChild: {
+        id: 'fu-split',
+        status: 'cancelled',
+        estimated_price: String(writes[0].row.estimated_price),
+        create_invoice_on_complete: writes[0].row.create_invoice_on_complete,
+        payer_id: writes[0].row.payer_id,
+        internal_notes: writes[0].row.internal_notes,
+      },
+    });
+    const out2 = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(out2.status).toBe(200);
+    expect(secondCancel.writes[0].row).toEqual(expect.objectContaining({
+      followup_included: false,
+      estimated_price: 175,
+      create_invoice_on_complete: true,
+      payer_id: 'payer-1',
+      internal_notes: expect.stringContaining('Split-installment visit 2'),
+    }));
+
+    // Cleared payer override (null) is preserved instead of falling back to parent payer_id
+    const clearedPayer = installSplitRebook({
+      priorChild: {
+        id: 'old-fu-cleared', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE,
+      },
+    });
+    await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(clearedPayer.writes[0].row.payer_id).toBeNull();
+  });
+
+  test('enforces split provenance, single-L canceled, settled prepaid, packet holds, unsettled holds, and billing pin drift', async () => {
+    // Legacy/manual priced non-split child (missing Split-installment visit 2 provenance) stays $0 included
+    const legacyChild = installSplitRebook({
+      priorChild: { id: 'old-legacy', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: 'Manual follow-up.' },
+    });
+    const legacyOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(legacyOut.status).toBe(200);
+    expect(legacyChild.writes[0].row).toEqual(expect.objectContaining({ followup_included: true, estimated_price: 0 }));
+
+    const canceledPrior = installSplitRebook({
+      priorChild: { id: 'old-fu-1l', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE },
+      priorInvoice: { id: 'inv-1l', status: 'canceled' },
+    });
+    const out1l = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(out1l.status).toBe(200);
+    expect(canceledPrior.writes[0].row).toEqual(expect.objectContaining({
+      followup_included: false, estimated_price: 175, create_invoice_on_complete: true,
+    }));
+
+    const { InvoiceService } = { InvoiceService: require('../services/invoice') };
+    expect(InvoiceService.CANCELLED_SERVICE_RESOLVED_STATUSES).toEqual(expect.arrayContaining(['canceled', 'cancelled']));
+
+    for (const unsettledStatus of ['sent', 'sending', 'processing']) {
+      const pendingSettle = installSplitRebook({
+        priorChild: { id: 'old-fu-void', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE },
+        priorInvoice: { id: `inv-${unsettledStatus}`, status: unsettledStatus },
+      });
+      const held = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+      expect(held.status).toBe(409);
+      expect(held.body.code).toBe('followup_prior_invoice_pending_settlement');
+      expect(pendingSettle.writes).toEqual([]);
+    }
+
+    // Packet-billed child holds 409 for settlement reconciliation
+    const packetHeld = installSplitRebook({
+      priorChild: { id: 'old-fu-pkt', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: SPLIT_NOTE },
+      packetItem: { invoice_id: 'pkt-inv-1' },
+    });
+    const pktOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(pktOut.status).toBe(409);
+    expect(pktOut.body.code).toBe('followup_prior_invoice_pending_settlement');
+    expect(packetHeld.writes).toEqual([]);
+
+    const paid = installSplitRebook({
+      priorChild: {
+        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE,
+      },
+      priorInvoice: { id: 'inv-1', status: 'paid', total: '175.00', linkVia: 'service_record_id' },
+    });
+    const out = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(out.status).toBe(200);
+    expect(paid.writes[0].row).toEqual(expect.objectContaining({
+      followup_included: true,
+      estimated_price: 0,
+      create_invoice_on_complete: false,
+    }));
+
+    // Settled credit-covered prepaid invoice (paid_at set) waives charge without blocking
+    const creditPrepaid = installSplitRebook({
+      priorChild: { id: 'old-fu-cr', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: SPLIT_NOTE },
+      priorInvoice: { id: 'inv-cr', status: 'prepaid', paid_at: '2026-10-01T12:00:00Z', total: '175.00' },
+    });
+    const crOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(crOut.status).toBe(200);
+    expect(creditPrepaid.writes[0].row).toEqual(expect.objectContaining({ followup_included: true, estimated_price: 0 }));
+
+    // Full prepayment on cancelled child -> does not double-charge
+    const prepaid = installSplitRebook({
+      priorChild: { id: 'old-fu-pre', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, prepaid_amount: '175.00', internal_notes: SPLIT_NOTE },
+    });
+    const prepaidOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(prepaidOut.status).toBe(200);
+    expect(prepaid.writes[0].row).toEqual(expect.objectContaining({ followup_included: true, estimated_price: 0 }));
+
+    // Partial paid invoice ($50 of $175) or paid + unsettled invoice -> holds 409 instead of waiving charge
+    for (const invs of [
+      [{ id: 'inv-part', status: 'paid', total: '50.00' }],
+      [{ id: 'inv-paid', status: 'paid', total: '175.00' }, { id: 'inv-extra', status: 'sent', total: '175.00' }],
+    ]) {
+      const heldSettle = installSplitRebook({
+        priorChild: { id: 'old-fu-mix', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: SPLIT_NOTE },
+        priorInvoices: invs,
+      });
+      const heldOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+      expect(heldOut.status).toBe(409);
+      expect(heldOut.body.code).toBe('followup_prior_invoice_pending_settlement');
+      expect(heldSettle.writes).toEqual([]);
+    }
+  });
+
+  test('refuses commit if resolved split billing drifts from approved IB card expectation', async () => {
+    const { writes } = installSplitRebook({
+      priorChild: {
+        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE,
+      },
+    });
+    await expect(bookCompletionFollowup({
+      serviceId: 'svc-1',
+      useSuggestedDate: true,
+      isAdmin: true,
+      expectedBilling: { followupIncluded: true, estimatedPrice: 0, createInvoiceOnComplete: false, payerId: null },
+    })).rejects.toMatchObject({ statusCode: 409, code: 'FOLLOWUP_BILLING_CHANGED' });
+    expect(writes).toEqual([]);
   });
 });

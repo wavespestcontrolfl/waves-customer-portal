@@ -198,7 +198,7 @@ async function rescanLive(opportunity, { publisher = require('../content-astro/a
   // The seed-time eligibility filter can go stale over the paced wait: a
   // post that turned noindex / spoke-rendered / off-hub or mismatched
   // canonical must resolve without drafting (Codex r7 P2).
-  const link = require('./internal-link-planner')._internals;
+  const link = require('./astro-corpus-loader')._internals;
   const fmData = live.frontmatter || {};
   if (link.sourceRendersOffHub(fmData) || link.canonicalPointsOffHub(fmData) || link.robotsNoindex(fmData)
     || link.sourceCanonicalMismatch(fmData, url)) {
@@ -271,18 +271,18 @@ function rowForPost(post, scan, { now = new Date(), dayOffset = 0, scannedRef = 
 
 /**
  * Load the live blog corpus: local ASTRO_REPO_DIR when present (dev), else
- * the configured GitHub Astro repo (Railway). Same loader the internal-link
- * planner and topic-targeting gate use.
+ * the configured GitHub Astro repo (Railway). Shared with the topic-targeting
+ * gate and autonomous-runner dedup.
  */
-async function loadBlogCorpus({ planner = require('./internal-link-planner') } = {}) {
+async function loadBlogCorpus({ loader = require('./astro-corpus-loader') } = {}) {
   const astroDir = process.env.ASTRO_REPO_DIR;
-  if (astroDir && planner.loadAstroCorpus) return planner.loadAstroCorpus(astroDir, { collections: ['blog'] });
-  if (planner.loadAstroCorpusFromGitHub) return planner.loadAstroCorpusFromGitHub({ collections: ['blog'] });
+  if (astroDir && loader.loadAstroCorpus) return loader.loadAstroCorpus(astroDir, { collections: ['blog'] });
+  if (loader.loadAstroCorpusFromGitHub) return loader.loadAstroCorpusFromGitHub({ collections: ['blog'] });
   return [];
 }
 
 function indexableHubPost(post) {
-  const link = require('./internal-link-planner')._internals;
+  const link = require('./astro-corpus-loader')._internals;
   if (!link.eligibleLinkSource(post)) return false;
   return !link.sourceCanonicalMismatch(splitPost(post.body).frontmatter, post.url);
 }

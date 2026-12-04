@@ -11,8 +11,12 @@ const db = require('../models/db');
 const { triggerNotification } = require('../services/notification-triggers');
 const {
   alertTwilioFailure,
+  closeCarrierFilterAlertOnSmsDelivery,
+  closeCarrierFilterAlertOnServiceReportEmailDelivery,
+  hashSid,
   publicDedupeKey,
   sanitizeFailureText,
+  _test,
 } = require('../services/twilio-failure-alerts');
 
 const CLAIM_SQL_RE = /INSERT INTO twilio_alert_dedupe/i;
@@ -26,8 +30,11 @@ let queries;
 function newQuery() {
   const q = {
     where: jest.fn().mockReturnThis(),
+    whereIn: jest.fn().mockReturnThis(),
     whereRaw: jest.fn().mockReturnThis(),
     whereNull: jest.fn().mockReturnThis(),
+    select: jest.fn().mockResolvedValue([]),
+    first: jest.fn().mockResolvedValue(null),
     del: jest.fn().mockResolvedValue(1),
     update: jest.fn().mockResolvedValue(1),
   };
@@ -417,5 +424,328 @@ describe('Twilio failure alerts', () => {
     // The failed winner released; the taker confirmed its own claim.
     expect(releaseCalls()).toHaveLength(1);
     expect(confirmCalls()).toHaveLength(1);
+  });
+
+  test('skips duplicate outbound SMS 30005/30003 twilio_failure bell when an open dead-number alert already covers that phone', async () => {
+    db.mockImplementation((table) => {
+      const q = newQuery();
+      if (table === 'notifications') {
+        q.first = jest.fn(async () => (
+          q.whereNull.mock.calls.some(([col]) => col === 'done_at')
+            ? { id: 'open-dead-number-notif' }
+            : null
+        ));
+      }
+      return q;
+    });
+
+    const skipped30005 = await alertTwilioFailure({
+      channel: 'sms',
+      direction: 'outbound',
+      phase: 'delivery',
+      status: 'undelivered',
+      sid: 'SM30005',
+      errorCode: '30005',
+      from: '+19413187612',
+      to: '+19415550199',
+    });
+    expect(skipped30005).toEqual({ skipped: true, reason: 'covered_by_dead_number_alert' });
+    expect(triggerNotification).not.toHaveBeenCalled();
+
+    // Unrelated error code (e.g. 30007 carrier filtering) still raises even if a dead-number row exists
+    const sent30007 = await alertTwilioFailure({
+      channel: 'sms',
+      direction: 'outbound',
+      phase: 'delivery',
+      status: 'undelivered',
+      sid: 'SM30007',
+      errorCode: '30007',
+      from: '+19413187612',
+      to: '+19415550199',
+    });
+    expect(sent30007).toEqual({ bellWritten: true, push: null });
+    expect(triggerNotification).toHaveBeenCalledTimes(1);
+  });
+
+  test('auto-closes open 30007 bell when a later outbound SMS delivers and releases only that alert dedupe claim', async () => {
+    const alertAt = new Date('2026-12-03T20:45:00Z');
+    const deliveredAt = new Date('2026-12-03T20:50:56Z');
+    const smsRowQuery = newQuery();
+    smsRowQuery.first.mockResolvedValue({
+      direction: 'outbound',
+      status: 'delivered',
+      to_phone: '+19415550101',
+      created_at: deliveredAt,
+    });
+    const newerFailureQuery = newQuery();
+    newerFailureQuery.first.mockResolvedValue(null);
+    const notifSelectQuery = newQuery();
+    notifSelectQuery.select.mockResolvedValue([{ id: 'notif-1', created_at: alertAt }]);
+    const notifUpdateQuery = newQuery();
+    notifUpdateQuery.update.mockResolvedValue(1);
+    const dedupeQuery = newQuery();
+
+    let smsCall = 0;
+    let notifCall = 0;
+    db.mockImplementation((table) => {
+      if (table === 'sms_log') {
+        smsCall += 1;
+        return smsCall === 1 ? smsRowQuery : newerFailureQuery;
+      }
+      if (table === 'twilio_alert_dedupe') return dedupeQuery;
+      notifCall += 1;
+      return notifCall === 1 ? notifSelectQuery : notifUpdateQuery;
+    });
+
+    const closed = await closeCarrierFilterAlertOnSmsDelivery({
+      sid: 'SM00000000000000000000000000000002',
+      status: 'delivered',
+      to: '+19415550101',
+    });
+
+    expect(closed).toBe(1);
+    const expectedKey = publicDedupeKey('twilio:sms:outbound:party:19415550101:30007');
+    expect(notifSelectQuery.whereRaw).toHaveBeenCalledWith("metadata->'payload'->>'errorCode' = ?", ['30007']);
+    expect(notifSelectQuery.whereRaw).toHaveBeenCalledWith("metadata->'payload'->>'dedupeKey' = ?", [expectedKey]);
+    expect(notifSelectQuery.where).toHaveBeenCalledWith('created_at', '<=', deliveredAt);
+    expect(notifUpdateQuery.update).toHaveBeenCalledWith(expect.objectContaining({
+      done_by: 'system:twilio-30007-autoclose',
+      resolution: 'A later text to this number was delivered',
+    }));
+    expect(dedupeQuery.where).toHaveBeenCalledWith({ dedupe_key: expectedKey });
+    expect(dedupeQuery.where).toHaveBeenCalledWith('last_alerted_at', '<=', alertAt);
+    expect(dedupeQuery.del).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps 30007 bell open when a newer 30007 failure sits after the delivered SMS', async () => {
+    const smsRowQuery = newQuery();
+    smsRowQuery.first.mockResolvedValue({
+      direction: 'outbound',
+      status: 'delivered',
+      to_phone: '+19415550101',
+      created_at: new Date('2026-12-03T20:50:56Z'),
+    });
+    const newerFailureQuery = newQuery();
+    newerFailureQuery.first.mockResolvedValue({ id: 'newer-30007-sms' });
+
+    let smsCall = 0;
+    db.mockImplementation(() => {
+      smsCall += 1;
+      return smsCall === 1 ? smsRowQuery : newerFailureQuery;
+    });
+
+    expect(await closeCarrierFilterAlertOnSmsDelivery({
+      sid: 'SM00000000000000000000000000000002',
+      status: 'delivered',
+      to: '+19415550101',
+    })).toBe(0);
+  });
+
+  test('does not close 30007 bell on non-delivered status, inbound SMS, or stored failed status', async () => {
+    expect(await closeCarrierFilterAlertOnSmsDelivery({ sid: 'SM1', status: 'sent', to: '+19415550101' })).toBe(0);
+    expect(db).not.toHaveBeenCalled();
+
+    const inboundQuery = newQuery();
+    inboundQuery.first.mockResolvedValue({
+      direction: 'inbound',
+      status: 'delivered',
+      to_phone: '+19415550199',
+      created_at: new Date('2026-12-03T20:55:05Z'),
+    });
+    db.mockImplementation(() => inboundQuery);
+    expect(await closeCarrierFilterAlertOnSmsDelivery({ sid: 'SM2', status: 'delivered', to: '+19415550199' })).toBe(0);
+
+    const conflictingStatusQuery = newQuery();
+    conflictingStatusQuery.first.mockResolvedValue({
+      direction: 'outbound',
+      status: 'undelivered',
+      to_phone: '+19415550101',
+      created_at: new Date('2026-12-03T20:55:05Z'),
+    });
+    db.mockImplementation(() => conflictingStatusQuery);
+    expect(await closeCarrierFilterAlertOnSmsDelivery({ sid: 'SM3', status: 'delivered', to: '+19415550101' })).toBe(0);
+  });
+
+  test('skips replayed 30007 callback for the exact same SID digest already auto-closed within 24h', async () => {
+    const sid = 'SM00000000000000000000000000000001';
+    const notifQuery = newQuery();
+    notifQuery.first = jest.fn().mockResolvedValue({ id: 'already-closed-notif' });
+    db.mockImplementation((table) => (table === 'notifications' ? notifQuery : newQuery()));
+
+    const result = await alertTwilioFailure({
+      channel: 'sms',
+      direction: 'outbound',
+      phase: 'delivery',
+      status: 'undelivered',
+      sid,
+      errorCode: '30007',
+      from: '+19415550199',
+      to: '+19415550102',
+    });
+
+    expect(result).toEqual({ skipped: true, reason: 'already_auto_closed' });
+    expect(notifQuery.whereRaw).toHaveBeenCalledWith("metadata->'payload'->>'sidHash' = ?", [hashSid(sid)]);
+    expect(triggerNotification).not.toHaveBeenCalled();
+  });
+
+  test('auto-closes open 30007 bell when service report email delivers to primary email for the exact service record', async () => {
+    const blockedSid = 'SM00000000000000000000000000000001';
+    const alertAt = new Date('2026-12-03T20:41:27Z');
+    const notifSelectQuery = newQuery();
+    notifSelectQuery.select.mockResolvedValue([
+      {
+        id: 'notif-report-1',
+        created_at: alertAt,
+        metadata: {
+          payload: {
+            sidHash: hashSid(blockedSid),
+            errorCode: '30007',
+            customerId: 'cust-1',
+            fallbackEmail: 'customer@example.com',
+            dedupeKey: 'twilio:synthetic-key-1',
+          },
+        },
+      },
+      {
+        id: 'notif-other-visit-2',
+        created_at: alertAt,
+        metadata: {
+          payload: {
+            sidHash: hashSid('SM00000000000000000000000000000099'),
+            errorCode: '30007',
+            customerId: 'cust-1',
+            fallbackEmail: 'customer@example.com',
+            dedupeKey: 'twilio:synthetic-key-2',
+          },
+        },
+      },
+    ]);
+    const auditLogQuery = newQuery();
+    auditLogQuery.select.mockResolvedValue([{ provider_message_id: blockedSid }]);
+    const smsLogQuery = newQuery();
+    smsLogQuery.select.mockResolvedValue([{ twilio_sid: blockedSid }]);
+    const notifUpdateQuery = newQuery();
+    notifUpdateQuery.update.mockResolvedValue(1);
+    const dedupeQuery = newQuery();
+
+    let notifCall = 0;
+    db.mockImplementation((table) => {
+      if (table === 'messaging_audit_log') return auditLogQuery;
+      if (table === 'sms_log') return smsLogQuery;
+      if (table === 'twilio_alert_dedupe') return dedupeQuery;
+      notifCall += 1;
+      return notifCall === 1 ? notifSelectQuery : notifUpdateQuery;
+    });
+
+    const closed = await closeCarrierFilterAlertOnServiceReportEmailDelivery({
+      recipient_type: 'customer',
+      recipient_id: 'cust-1',
+      recipient_email_snapshot: 'customer@example.com',
+      idempotency_key: 'service_report_ready:rec-123:primary',
+      template_key: 'service.report_ready.legacy',
+      categories: JSON.stringify(['service_report_v1']),
+    }, { deliveredAt: new Date('2026-12-03T20:45:06Z') });
+
+    expect(closed).toBe(1);
+    // End-of-second fence accounts for SendGrid's whole-second event timestamps.
+    expect(notifSelectQuery.where).toHaveBeenCalledWith('created_at', '<=', new Date('2026-12-03T20:45:06.999Z'));
+    // Uncovered-failure check runs through reconciliation time (no upper emailAt cap).
+    expect(smsLogQuery.where).not.toHaveBeenCalledWith('created_at', '<=', expect.anything());
+    expect(auditLogQuery.whereRaw).toHaveBeenCalledWith("metadata->>'service_record_id' = ?", ['rec-123']);
+    expect(auditLogQuery.whereRaw).toHaveBeenCalledWith(
+      "metadata->>'original_message_type' = ANY(?)",
+      [_test.SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES]
+    );
+    expect(_test.SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES).not.toContain('service_complete_with_invoice');
+    expect(_test.SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES).not.toContain('service_report_v1_with_invoice');
+    expect(_test.SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES).not.toContain('service_complete_paid_receipt');
+    expect(notifUpdateQuery.whereIn).toHaveBeenCalledWith('id', ['notif-report-1']);
+    expect(dedupeQuery.where).toHaveBeenCalledWith({ dedupe_key: 'twilio:synthetic-key-1' });
+    expect(dedupeQuery.where).toHaveBeenCalledWith('last_alerted_at', '<=', alertAt);
+    expect(dedupeQuery.del).toHaveBeenCalledTimes(1);
+  });
+
+  test('keeps 30007 bell open when another uncovered 30007 failure sits in the same 24h window', async () => {
+    const blockedSid = 'SM00000000000000000000000000000001';
+    const notifSelectQuery = newQuery();
+    notifSelectQuery.select.mockResolvedValue([
+      {
+        id: 'notif-report-1',
+        created_at: new Date('2026-12-03T20:41:27Z'),
+        metadata: {
+          payload: {
+            sidHash: hashSid(blockedSid),
+            errorCode: '30007',
+            customerId: 'cust-1',
+            fallbackEmail: 'customer@example.com',
+          },
+        },
+      },
+    ]);
+    const auditLogQuery = newQuery();
+    auditLogQuery.select.mockResolvedValue([{ provider_message_id: blockedSid }]);
+    const smsLogQuery = newQuery();
+    smsLogQuery.select.mockResolvedValue([
+      { twilio_sid: blockedSid },
+      { twilio_sid: 'SM00000000000000000000000000000077' },
+    ]);
+
+    db.mockImplementation((table) => {
+      if (table === 'messaging_audit_log') return auditLogQuery;
+      if (table === 'sms_log') return smsLogQuery;
+      return notifSelectQuery;
+    });
+
+    const closed = await closeCarrierFilterAlertOnServiceReportEmailDelivery({
+      recipient_type: 'customer',
+      recipient_id: 'cust-1',
+      recipient_email_snapshot: 'customer@example.com',
+      idempotency_key: 'service_report_ready:rec-123:primary',
+      template_key: 'service.report_ready.legacy',
+      categories: ['service_report_v1'],
+    });
+    expect(closed).toBe(0);
+  });
+
+  test('does not close 30007 bell when service report email delivered only to a secondary/billing contact', async () => {
+    const notifSelectQuery = newQuery();
+    notifSelectQuery.select.mockResolvedValue([
+      {
+        id: 'notif-report-1',
+        created_at: new Date('2026-12-03T20:41:27Z'),
+        metadata: {
+          payload: {
+            sidHash: hashSid('SM00000000000000000000000000000001'),
+            errorCode: '30007',
+            customerId: 'cust-1',
+            fallbackEmail: 'customer@example.com',
+          },
+        },
+      },
+    ]);
+    db.mockImplementation(() => notifSelectQuery);
+
+    const closed = await closeCarrierFilterAlertOnServiceReportEmailDelivery({
+      recipient_type: 'customer',
+      recipient_id: 'cust-1',
+      recipient_email_snapshot: 'billing-copy@example.com',
+      idempotency_key: 'service_report_ready:rec-123:billing',
+      template_key: 'service.report_ready.legacy',
+      categories: ['service_report_v1'],
+    });
+    expect(closed).toBe(0);
+  });
+
+  test('ignores non-service-report emails for 30007 email auto-close', async () => {
+    const closed = await closeCarrierFilterAlertOnServiceReportEmailDelivery({
+      recipient_type: 'customer',
+      recipient_id: 'cust-1',
+      recipient_email_snapshot: 'customer@example.com',
+      idempotency_key: 'estimate:123',
+      template_key: 'estimate.sent',
+      categories: ['estimate'],
+    });
+    expect(closed).toBe(0);
+    expect(db).not.toHaveBeenCalled();
   });
 });

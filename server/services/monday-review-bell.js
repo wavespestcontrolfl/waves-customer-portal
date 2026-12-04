@@ -212,6 +212,84 @@ function fellOffList(alerts) {
   };
 }
 
+function staleEntryBucket(entry) {
+  if (entry.category === 'inbound_sms' || entry.classKey === 'tracking_text') return 'sms';
+  if (entry.category === 'inbound_email') return 'email';
+  const link = String(entry.link || '');
+  if (link.startsWith('/admin/estimates')) return 'estimates';
+  if (link.startsWith('/admin/email') || link.startsWith('/admin/communications#tab=email')) return 'email';
+  if (link.startsWith('/admin/communications')) return 'sms';
+  return 'lead';
+}
+
+function staleContactsLink({ hasSms, hasEmail, hasEstimates }) {
+  if (hasSms) return '/admin/communications?needsResponse=true';
+  if (hasEmail) return '/admin/communications#tab=email';
+  return hasEstimates ? '/admin/estimates' : '/admin/leads';
+}
+
+function staleContactsCopy(count, capped, buckets) {
+  const { hasSms, hasEmail, hasEstimates, hasLead } = buckets;
+  const link = staleContactsLink(buckets);
+  const pages = [
+    hasSms && '/admin/communications?needsResponse=true (texts)',
+    hasEmail && '/admin/communications#tab=email (emails)',
+    hasEstimates && '/admin/estimates (draft estimates)',
+    hasLead && '/admin/leads (leads)',
+  ].filter(Boolean);
+  const pageNote = pages.length > 1 ? `Pages: ${pages.join(' and ')}` : `Page: ${link}`;
+  const countStr = `${count}${capped ? '+' : ''}`;
+  if (hasLead && !hasSms && !hasEmail && !hasEstimates) {
+    return {
+      link,
+      phrase: `${countStr} ${plural(count, 'unworked lead', 'unworked leads')} open 3+ days`,
+      header: `Unworked leads still open after 3 days: ${countStr}. ${pageNote}`,
+    };
+  }
+  if (hasEstimates && !hasSms && !hasEmail && !hasLead) {
+    return {
+      link,
+      phrase: `${countStr} ${plural(count, 'draft estimate', 'draft estimates')} open 3+ days`,
+      header: `Draft estimates still open after 3 days: ${countStr}. ${pageNote}`,
+    };
+  }
+  const hasLeadOrDraft = hasLead || hasEstimates;
+  const noun = hasLeadOrDraft
+    ? `unanswered ${plural(count, 'contact or lead', 'contacts or leads')}`
+    : `unanswered ${plural(count, 'text or email', 'texts or emails')}`;
+  const label = hasLeadOrDraft ? 'Unanswered customer contacts and leads' : 'Unanswered customer texts and emails';
+  return { link, phrase: `${countStr} ${noun} open 3+ days`, header: `${label} still open after 3 days: ${countStr}. ${pageNote}` };
+}
+
+// Unanswered customer texts, emails, and unworked new leads still open after 3 quiet days
+// (owner 2026-12-04 "fast path" + Dec 4 notification audit "ok go": inbound_sms / inbound_email / new_lead
+// no longer close via quiet-72h, so this list flags any that sat open 3+ days without follow-up).
+function staleContactsList(stale) {
+  const { entryLine, ENTRY_SHOWN } = require('./monday-review-fell-off');
+  const entries = stale.entries || [];
+  const shown = entries.slice(0, ENTRY_SHOWN);
+  const more = stale.count - shown.length;
+  const buckets = new Set(entries.map(staleEntryBucket));
+  const { link, phrase, header } = staleContactsCopy(stale.count, stale.capped, {
+    hasSms: buckets.has('sms'),
+    hasEmail: buckets.has('email'),
+    hasEstimates: buckets.has('estimates'),
+    hasLead: buckets.has('lead'),
+  });
+  return {
+    key: 'staleContacts',
+    count: stale.count,
+    phrase,
+    detail: [
+      header,
+      ...uncheckedNote(stale),
+      ...shown.map((entry) => entryLine(entry, shortDate)),
+      ...(more > 0 ? [`   +${more} more`] : []),
+    ].join('\n'),
+    link,
+  };
+}
+
 // A reviewer's name is free text from Google: first name and last initial only
 // (letters, marks, apostrophe, hyphen, period), else "A reviewer".
 function reviewerLabel(name) {
@@ -242,9 +320,10 @@ function parkedReviewsList(parked) {
 
 // The lists with a count above zero, in the owner's order, each with the short
 // phrase for the "why" and the detail text.
-function buildLists({ alerts, promises, drafts, visits, parked }) {
+function buildLists({ alerts, staleContacts, promises, drafts, visits, parked }) {
   const lists = [];
   if (alerts?.count > 0) lists.push(fellOffList(alerts));
+  if (staleContacts?.count > 0) lists.push(staleContactsList(staleContacts));
   if (promises?.count > 0) {
     lists.push({
       key: 'promises',
@@ -326,8 +405,19 @@ async function loadFirstList(ctx) {
   }
 }
 
+// Still-open customer texts and emails idle 3+ days with no reply. Fails open like list 1.
+async function loadStaleContactsList(ctx) {
+  try {
+    return await require('./monday-review-fell-off').loadStaleOpenContacts(ctx);
+  } catch (err) {
+    logger.warn(`[monday-review] stale-open-contacts list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
+    return { kind: 'stale-open-contacts', count: 0, capped: false, unchecked: true, unread: true, entries: [] };
+  }
+}
+
 const defaultLoaders = {
   alerts: loadFirstList,
+  staleContacts: loadStaleContactsList,
   promises: loadOverduePromises,
   drafts: loadDraftOnlyVisits,
   visits: loadOpenPastVisits,
@@ -346,16 +436,18 @@ const defaultLoaders = {
 async function runMondayReview({ now = new Date(), database = db, loaders = {} } = {}) {
   const read = { ...defaultLoaders, ...loaders };
   const ctx = { now, database };
-  const [alerts, promises, drafts, visits] = [
-    await read.alerts(ctx), await read.promises(ctx), await read.drafts(ctx), await read.visits(ctx),
+  const [alerts, staleContacts, promises, drafts, visits] = [
+    await read.alerts(ctx), await read.staleContacts(ctx), await read.promises(ctx), await read.drafts(ctx), await read.visits(ctx),
   ];
   const parked = await read.parked(ctx).catch((err) => {
     logger.warn(`[monday-review] parked-reviews list not read; this week goes out without it: ${require('./notification-service').safeErrorSummary(err)}`);
     return null;
   });
-  const lists = buildLists({ alerts, promises, drafts, visits, parked });
+  const lists = buildLists({ alerts, staleContacts, promises, drafts, visits, parked });
   const dedupeKey = `${KEY_PREFIX}${etDateString(now)}`;
-  if (!lists.length && (parked === null || alerts?.unread || alerts?.capped)) return { count: 0, outcome: 'unknown' };
+  if (!lists.length && (parked === null || alerts?.unread || alerts?.capped || staleContacts?.unread || staleContacts?.capped)) {
+    return { count: 0, outcome: 'unknown' };
+  }
   if (!lists.length) {
     const closed = await closeReviewRows({ database, now, resolution: NOTHING, reason: 'count_zero' });
     return { count: 0, outcome: closed ? 'closed' : 'clear' };

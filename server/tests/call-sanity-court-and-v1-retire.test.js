@@ -320,6 +320,226 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       service_request: { primary_service_category: 'other', specific_service_name: 'Palm Injection' },
     }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
     expect(specificOtherV2.requested_service).toBe('Palm Injection');
+    expect(specificOtherV2.matched_service).toBe('Palm Injection');
+
+    // Specialty catalog pick under coarse pest_general (e.g. Cockroach Treatment Service)
+    // outranks flatView's coarse "General Pest Control" bucket, while Waves Assessment keeps category label.
+    const cockroachV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: {
+        primary_service_category: 'pest_general',
+        specific_service_name: 'Cockroach Treatment Service',
+      },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(cockroachV2.matched_service).toBe('Cockroach Treatment Service');
+
+    const assessmentV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'rodent', specific_service_name: 'Waves Assessment' },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(assessmentV2.matched_service).toBe('Rodent Control');
+
+    // Per-family primary labels fill matched_service when specific_service_name is null,
+    // matching adoptV2PrimaryFields, while plain pest_general keeps "General Pest Control".
+    const stingingV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'stinging_insect', specific_service_name: null },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(stingingV2.matched_service).toBe('Bee / Wasp Nest Removal Service');
+
+    const exclusionV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'exclusion', specific_service_name: null },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(exclusionV2.matched_service).toBe('Rodent Exclusion');
+
+    const genericPestV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'pest_general', specific_service_name: null },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(genericPestV2.matched_service).toBe('General Pest Control');
+
+    // notifyNewCallLead delivers the synthesized specific service and strips non-service placeholders
+    const triggers = require('../services/notification-triggers');
+    const triggerSpy = jest.spyOn(triggers, 'triggerNotification').mockResolvedValue({});
+    try {
+      const { _test: { notifyNewCallLead } } = require('../services/call-recording-processor');
+      await notifyNewCallLead({
+        leadId: 'lead-roach-1',
+        phone: '+19415550199',
+        extracted: cockroachV2,
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_ROACH' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'Cockroach Treatment Service',
+      }));
+
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-other-1',
+        phone: '+19415550198',
+        extracted: { ...cockroachV2, matched_service: 'other', requested_service: 'none' },
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_OTHER' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: null,
+      }));
+
+      // Dual-extractor path: adoptV2PrimaryFields upgrades V1 coarse "General Pest Control"
+      // to V2's specific non-assessment catalog pick (e.g. Cockroach Treatment Service)
+      // while leaving Waves Assessment alone.
+      const { adoptV2PrimaryFields } = require('../utils/extraction-compat');
+      const dualAdopted = adoptV2PrimaryFields(
+        { matched_service: 'General Pest Control', requested_service: 'roaches in kitchen' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'pest_general',
+            specific_service_name: 'Cockroach Treatment Service',
+          },
+        },
+      );
+      expect(dualAdopted.merged.matched_service).toBe('Cockroach Treatment Service');
+
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-roach-dual',
+        phone: '+19415550197',
+        extracted: dualAdopted.merged,
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_ROACH_DUAL' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'Cockroach Treatment Service',
+      }));
+
+      // Same for rodent category (V1 coarse "Rodent Control" -> V2 "Rodent Trapping Service")
+      // and placeholder specific_service_name ("unknown") must never erase a valid V1 label.
+      const rodentDual = adoptV2PrimaryFields(
+        { matched_service: 'Rodent Control', requested_service: 'rats in attic' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'rodent',
+            specific_service_name: 'Rodent Trapping Service',
+          },
+        },
+      );
+      expect(rodentDual.merged.matched_service).toBe('Rodent Trapping Service');
+
+      const placeholderDual = adoptV2PrimaryFields(
+        { matched_service: 'General Pest Control', requested_service: 'bugs' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'pest_general',
+            specific_service_name: 'unknown',
+          },
+        },
+      );
+      expect(placeholderDual.merged.matched_service).toBe('General Pest Control');
+
+      // Conflicting specific picks: retained V1 specific_service_name is never overwritten by V2
+      const conflictDual = adoptV2PrimaryFields(
+        { matched_service: 'Rodent Control', specific_service_name: 'Rodent Exclusion', requested_service: 'rodent exclusion' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'rodent',
+            specific_service_name: 'Rodent Trapping Service',
+          },
+        },
+      );
+      expect(conflictDual.merged.specific_service_name).toBe('Rodent Exclusion');
+      expect(conflictDual.merged.matched_service).toBe('Rodent Control');
+
+      // Matching specific picks: when V1 and V2 agree, promote the agreed specific service
+      const agreeDual = adoptV2PrimaryFields(
+        { matched_service: 'Rodent Control', specific_service_name: 'Rodent Exclusion', requested_service: 'rodent exclusion' },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'rodent', specific_service_name: 'Rodent Exclusion' },
+        },
+      );
+      expect(agreeDual.merged.matched_service).toBe('Rodent Exclusion');
+
+      // Mosquito coarse alias upgrades to specific V2 pick
+      const mosquitoDual = adoptV2PrimaryFields(
+        { matched_service: 'Mosquito Control', requested_service: 'misting refill' },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'mosquito', specific_service_name: 'Mosquito Misting System Refill' },
+        },
+      );
+      expect(mosquitoDual.merged.matched_service).toBe('Mosquito Misting System Refill');
+
+      // Inspection-only with Waves Assessment preserves Waves Assessment when no family label exists
+      const inspectAssess = adoptV2PrimaryFields(
+        { matched_service: null, requested_service: null },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' },
+        },
+      );
+      expect(inspectAssess.merged.matched_service).toBe('Waves Assessment');
+
+      // When V1 retained Waves Assessment, V2's concrete catalog pick beats the generic family label
+      const assessV1Dual = adoptV2PrimaryFields(
+        { matched_service: 'Rodent Control', specific_service_name: 'Waves Assessment', requested_service: 'wildlife exclusion' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'exclusion',
+            specific_service_name: 'Wildlife Exclusion',
+          },
+        },
+      );
+      expect(assessV1Dual.merged.matched_service).toBe('Wildlife Exclusion');
+
+      // Explicit V1 Termite Inspection is NOT a coarse alias — conflicting V2 termite treatment must not overwrite it
+      const termiteInspectDual = adoptV2PrimaryFields(
+        { matched_service: 'Termite Inspection', requested_service: 'termite inspection' },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'termite', specific_service_name: 'Pre-Slab Termidor' },
+        },
+      );
+      expect(termiteInspectDual.merged.matched_service).toBe('Termite Inspection');
+
+      // Empty V1 fields: Waves Assessment and placeholder specific_service_name never overwrite family/category labels
+      const emptyV1Assess = adoptV2PrimaryFields(
+        { matched_service: null, requested_service: null },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'exclusion', specific_service_name: 'Waves Assessment' },
+        },
+      );
+      expect(emptyV1Assess.merged.matched_service).toBe('Rodent Exclusion');
+
+      const emptyV1Unknown = adoptV2PrimaryFields(
+        { matched_service: null, requested_service: null },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'pest_general', specific_service_name: 'unknown' },
+        },
+      );
+      expect(emptyV1Unknown.merged.matched_service).toBe('General Pest Control');
+    } finally {
+      triggerSpy.mockRestore();
+    }
 
     // Dual-extractor commercial booking guard fails CLOSED when V1 was retired, even if transcript mentions rodent trapping
     const { _test: { commercialQuoteBookableFor } } = require('../services/call-recording-processor');

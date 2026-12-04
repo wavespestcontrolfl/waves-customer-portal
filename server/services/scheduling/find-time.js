@@ -30,6 +30,7 @@ const { serviceFamilyPreference } = require('../auto-dispatch/service-category')
 const { travelGapEnabled, violatesTravelGap, travelGapConflicts, isHoldStop, travelGapArrivalGraceMinutes } = require('./travel-gap');
 const { bookGapAdmits, delayWithinGrace } = require('./book-arrival-grace');
 const { ensureCatalogLoaded, expectedMinutesSync } = require('./expected-service-minutes');
+const { planningTableLive } = require('./planning-minutes');
 const { occupiedRows } = require('./visit-capacity');
 const { stopCreditResolver } = require('./occupancy');
 const { packedBounds } = require('./packing-geometry');
@@ -340,9 +341,12 @@ async function findArrivalWindowSlots(opts) {
     }
   }
   // The road days' routes are driven on Google, only each route's hours near
-  // its best (the road band).
+  // its best (the road band). Off-road staff-picker days (Days 7+) use
+  // water-calibrated straight-line estimates so bay/river crossings do not
+  // artificially undercut this week's real Google road times.
   const onRoads = routes.filter((route) => roadCheck && roads.onRoads(route.date, today, windows));
   onRoads.forEach((route) => { route.context.travel = roadTravel; });
+  require('./water-crossing').applyOffRoadWaterCalibration(routes, onRoads, opts.waterCrossingCalibration);
   if (onRoads.length) await preloadBandLegs(roadTravel, onRoads);
   for (const route of routes) {
     const { date, tech, context, limits, day } = route;
@@ -548,6 +552,8 @@ async function findCapacitySlots(opts) {
           ...(opts.isRecurring === true ? { is_recurring: true } : {}),
           ...(opts.isCallback === true ? { is_callback: true } : {}),
           ...prospectiveFollowUpFields(opts),
+          ...(opts.isNewVisit === true ? { is_new_visit: true } : {}),
+          ...(opts.propertySizing ? { property_sizing: opts.propertySizing } : {}),
           // Several services under one joined label name no single planning-minutes row (placedVisitMinutes).
           ...(requestedServices.length > 1 ? { combined_services: true } : {}) } }),
       });
@@ -1601,16 +1607,27 @@ async function queryFindTimeServices({ dateFrom, dateTo, noCustomerReads = false
   if (noCustomerReads) {
     return base.select(...FIND_TIME_SERVICE_COLUMNS);
   }
-  return base
+  const rows = await base
     .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
     .select(
       ...FIND_TIME_SERVICE_COLUMNS,
+      'scheduled_services.property_id',
+      'scheduled_services.source_estimate_id',
+      'scheduled_services.recurring_parent_id',
+      'scheduled_services.service_address_line1',
+      'scheduled_services.service_address_line2',
+      'scheduled_services.service_address_city',
+      'scheduled_services.service_address_zip',
       'customers.first_name',
       'customers.last_name',
       'customers.city',
       db.raw(`CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.latitude END as cust_lat`),
       db.raw(`CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.longitude END as cust_lng`),
     );
+  if (planningTableLive()) {
+    await require('../property-sizing-sync').attachPropertySizing(db, rows);
+  }
+  return rows;
 }
 
 function shouldUseCapacitySlots(opts) {
@@ -1812,6 +1829,7 @@ module.exports = {
     capacityNeighbourEntity,
     // The road days' Google purchase, near each route's best.
     preloadBandLegs,
+    queryFindTimeServices,
     arrivalTargetServicesForCapabilityCheck,
   },
 };

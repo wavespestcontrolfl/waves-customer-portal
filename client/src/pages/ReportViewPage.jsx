@@ -5,6 +5,8 @@ import { showCustomerAlert } from '../components/brand/CustomerDialogHost';
 import { canSaveNative, isNativeApp, saveUrlNative } from '../native/nativeFile';
 import { AccountHomeLink, signedInSafe } from '../components/brand/BackToAccount';
 import MarkedPhotoCard from '../components/report/MarkedPhotoCard';
+import LiveServicePhotosCard, { BottomFieldPhotosCard } from '../components/report/LiveServicePhotosCard';
+import ReportRelevanceSection from '../components/report/ReportRelevanceCards';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import { PrintContext as LawnPrintContext } from '../components/report/lawnV2/lawnPrintContext';
 import { LawnLayoutSwitch, alsoSteps, lawnLayoutActive, lawnLayoutStatusData, lawnTodaysResult, reentryIsTimed, reentryRow, withoutRepeatedAppliedCard } from '../components/report/lawnV2/lawnLayoutRules';
@@ -270,7 +272,7 @@ function PreviewBanner(props) {
 const LIVE_CHUNK_PRELOADERS = [
   [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2), () => LawnReportV2Section.preload()],
   [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2), () => LawnVisitTimeline.preload()],
-  [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2?.banner), () => LawnWateringBanner.preload()],
+  [(d, m) => d.serviceLine === 'lawn' && Boolean(d.reportV2?.banner || (m === 'live' && d.lawnFallbackBanner)), () => LawnWateringBanner.preload()],
   [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2?.lead), () => LawnLeadCard.preload()],
   [(d, m) => lawnLayoutActive(d, m), () => LawnLayoutBody.preload()],
   [(d, m) => lawnLayoutActive(d, m), () => LawnYourPartCard.preload()],
@@ -4442,6 +4444,18 @@ function visualProofMomentIntro(moments = []) {
   return 'Reviewed service highlights from today\'s visit.';
 }
 
+function LawnWateringBannerSlot({ isLawnReport, data, mode }) {
+  const banner = isLawnReport
+    ? data.reportV2?.banner
+    : (data.serviceLine === 'lawn' && mode === 'live' ? data.lawnFallbackBanner : null);
+  if (!banner) return null;
+  return (
+    <LawnPrintContext.Provider value={mode === 'pdf' || mode === 'static'}>
+      <LawnWateringBanner banner={banner} style={{ marginTop: 16 }} />
+    </LawnPrintContext.Provider>
+  );
+}
+
 function ServiceReportV1({ data, token, mode = 'live' }) {
   const location = useLocation();
   // The live web view takes the shared customer header and the stacked layout (reportTemplate.css).
@@ -4755,12 +4769,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* The lawn watering instruction (GATE_LAWN_WATERING_RULE) sits right
             under the visit status, ahead of everything else the customer
             reads; the lawn section below no longer repeats it. */}
-        {isLawnReport && data.reportV2?.banner && (
-          <LawnPrintContext.Provider value={mode === 'pdf' || mode === 'static'}>
-            {/* The report's 16px section rhythm (.sr-section margin-top). */}
-            <LawnWateringBanner banner={data.reportV2.banner} style={{ marginTop: 16 }} />
-          </LawnPrintContext.Provider>
-        )}
+        <LawnWateringBannerSlot isLawnReport={isLawnReport} data={data} mode={mode} />
 
         {/* The lawn lead is the report's above-the-fold
             summary, so it sits right under the status and watering banner, not
@@ -5073,6 +5082,16 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
           </section>
         )}
 
+        {/* Live-only photo lift for non-lawn reports (owner 2026-12-04): moves
+            attached photos up beside Visit Summary / Findings so they render
+            once near the top while leaving PDF/static and V2 galleries untouched. */}
+        <LiveServicePhotosCard data={data} mode={mode} isLawnReport={isLawnReport} />
+
+        {/* Live-only SWFL seasonal context & same-home past-visit continuity
+            (owner 2026-12-04 "build core"): frozen at completion, omitted on
+            PDF/static renders and absent on legacy reports. */}
+        <ReportRelevanceSection relevance={data.reportRelevance} mode={mode} />
+
         {/* Technician recommendations (owner 2026-08-27): the completion
             form's recommendation lines finally reach the customer. Sourced
             from data.recommendations (protocol recommendations + findings
@@ -5302,28 +5321,9 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
 
         <ServiceHighlightsSection moments={orderedProofMoments} />
 
-        {/* Legacy field photos render each photo with its per-photo vision caption
-            (which can over-diagnose). When reportV2 is present, the V2 photo strip
-            above replaces this with a horizontal gallery + ONE consolidated analysis. */}
-        {/* Rodent refresh renders the photos inside Visit Summary instead. */}
-        {(data.photos || []).length > 0 && !data.reportV2 && !data.rodentReportRefresh && (
-          <section data-glass="card" className="sr-section" id="photos">
-            <h2>Field photos</h2>
-            {data.typedReport?.photoSummary && (
-              <p className="sr-ink" style={{ fontSize: 16, color: '#04395E', lineHeight: 1.5, margin: '0 0 16px' }}>
-                {data.typedReport.photoSummary}
-              </p>
-            )}
-            <div className="sr-grid-3">
-              {data.photos.map((photo) => (
-                <div className="sr-cell" key={photo.id}>
-                  {photo.url && <img src={photo.url} alt={photo.caption || 'Service photo'} style={{ width: '100%', borderRadius: 6, border: '0.5px solid #d4d4d4' }} />}
-                  <div className="sr-cell-value">{photo.caption || photo.stateBadge || 'Service photo'}</div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+        {/* Legacy field photos render for PDF/static and legacy assessed lawn;
+            live non-lawn reports lift them into LiveServicePhotosCard above. */}
+        <BottomFieldPhotosCard data={data} mode={mode} isLawnReport={isLawnReport} />
 
         {/* V2 and pest show the review ask up top — don't also render the bottom one (dup CTA + dup events). */}
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
@@ -5395,6 +5395,33 @@ const PREVIEW_SIGN_IN_CODES = new Set(['PASSWORD_CHANGE_REQUIRED', 'MFA_ENROLLME
 // `previewServiceId` (admin route /admin/report-preview/:serviceId) renders the
 // report for a visit that is NOT completed from the admin preview endpoint
 // instead of a report token. Read-only: the page makes no token-keyed call.
+function isJwtExpired(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')));
+    return typeof p?.exp === 'number' && p.exp * 1000 <= Date.now() + 5000;
+  } catch { return false; }
+}
+
+async function resolveReportAuthToken(preview) {
+  let staffToken = null; let customerToken = null; let refreshToken = null;
+  try {
+    staffToken = localStorage.getItem('waves_admin_token');
+    if (!preview) { customerToken = localStorage.getItem('waves_token'); refreshToken = localStorage.getItem('waves_refresh_token'); }
+  } catch { return null; }
+  if (staffToken && (preview || !isJwtExpired(staffToken))) return staffToken;
+  if (!customerToken) return staffToken || null;
+  if (!isJwtExpired(customerToken) || !refreshToken) return customerToken;
+  try {
+    const { default: api } = await import('../utils/api');
+    if (!api.refreshPromise && (api.token !== customerToken || api.refreshToken !== refreshToken)) api.adoptTokens(customerToken, refreshToken);
+    if (await api.attemptRefresh() === 'refreshed' && api.token) return api.token;
+  } catch { /* degrade cleanly */ }
+  return customerToken;
+}
+
 export default function ReportViewPage({ previewServiceId = null } = {}) {
   const { token: routeToken } = useParams();
   const isPreview = Boolean(previewServiceId);
@@ -5473,13 +5500,15 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
     // sandboxed webviews can throw on localStorage access, and an unguarded
     // throw here stranded the page on the loading skeleton — degrade to an
     // unauthenticated fetch instead.
-    let staffToken = null;
-    try { staffToken = localStorage.getItem('waves_admin_token'); } catch { /* storage blocked */ }
-    fetch(dataUrl, {
-      cache: 'no-store',
-      headers: staffToken ? { Authorization: `Bearer ${staffToken}` } : undefined,
+    resolveReportAuthToken(isPreview).then((authToken) => {
+      if (cancelled) return Promise.resolve(null);
+      return fetch(dataUrl, {
+        cache: 'no-store',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      });
     })
       .then((r) => {
+        if (!r) return null;
         // Static sentinel, not r.json(): a 404/410 with an HTML body (proxy
         // error pages) made the parse reject into the retryable error state
         // when the truth is "this report does not exist".
@@ -5560,7 +5589,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
     mapsRefreshing.current = true;
     const requestedFor = reportKey;
     let staffToken = null;
-    try { staffToken = localStorage.getItem('waves_admin_token'); } catch { /* storage blocked */ }
+    try { staffToken = localStorage.getItem('waves_admin_token') || (isPreview ? null : localStorage.getItem('waves_token')); } catch { /* storage blocked */ }
     fetch(dataUrlFor(), {
       cache: 'no-store',
       headers: staffToken ? { Authorization: `Bearer ${staffToken}` } : undefined,
@@ -5579,7 +5608,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
       })
       .catch(() => {})
       .finally(() => { mapsRefreshing.current = false; });
-  }, [reportKey, mode, dataUrlFor]);
+  }, [reportKey, mode, dataUrlFor, isPreview]);
   useEffect(() => {
     if (mode !== 'live' || !dataHasMaps) return undefined;
     const onVisible = () => {

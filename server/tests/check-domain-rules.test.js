@@ -2,6 +2,9 @@ const path = require('path');
 const {
   checkSource,
   checkVirtualMocksInSource,
+  checkMutedTestsInSource,
+  checkFeatureGatesMockInSource,
+  checkSourceCharSliceInSource,
 } = require('../../scripts/check-domain-rules');
 
 const REPO_ROOT = path.join(__dirname, '../..');
@@ -163,6 +166,16 @@ describe('check-domain-rules promoted AST gates', () => {
         jest.mock('../utils/date-only', () => ({}));
         jest.mock('../utils/date-only', factoryVar);
       `)).toEqual([]);
+    });
+  });
+
+  describe('test-guard rules re-exported by check-domain-rules (rules 14–16)', () => {
+    const sampleTestPath = path.join(REPO_ROOT, 'server/tests/sample-domain-rules-guard.test.js');
+
+    test('exposes muted-test, feature-gates-mock, and source-char-slice checks', () => {
+      expect(checkMutedTestsInSource(sampleTestPath, "test.only('x', () => {});")).toHaveLength(1);
+      expect(checkFeatureGatesMockInSource(sampleTestPath, "jest.mock('../config/feature-gates', () => ({}));")).toHaveLength(1);
+      expect(checkSourceCharSliceInSource(sampleTestPath, "const s = fs.readFileSync(p, 'utf8'); s.slice(0, 50);")).toHaveLength(1);
     });
   });
 });

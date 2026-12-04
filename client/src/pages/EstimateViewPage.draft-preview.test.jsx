@@ -359,4 +359,51 @@ describe('EstimateViewPage staff draft preview', () => {
     expect(fetchMock.mock.calls.every(([, opts]) => !opts?.method || opts.method === 'GET')).toBe(true);
   });
 
+  it('renders optional $249/yr retreatment renewal terms on a Bora-Care customer quote while keeping totals outside the renewal', async () => {
+    window.history.replaceState({}, '', '/estimate/draft-preview-token');
+    const renewalClause = "Optional annual retreatment-only warranty renewal available at $249/yr (not included in today's total).";
+    const payload = draftPreviewPayload({ adminDraftPreview: false });
+    Object.assign(payload.estimate, {
+      id: 'est-bc-1',
+      status: 'sent',
+      serviceCategory: 'bora_care',
+      noGuaranteeClaims: true,
+    });
+    payload.pricing = {
+      services: [],
+      askChips: [],
+      anchorOneTimePrice: 1450,
+      oneTimeBreakdown: {
+        total: 1450,
+        items: [{
+          service: 'bora_care',
+          label: 'Bora-Care Wood Treatment Service',
+          amount: 1450,
+          kind: 'charge',
+          annualRenewalOffer: {
+            available: true,
+            optIn: true,
+            includedInTotal: false,
+            annualPrice: 249,
+            type: 'retreatment_only',
+            label: 'Optional Annual Retreatment Warranty Renewal ($249/yr)',
+          },
+          copy: {
+            key: 'bora_care',
+            outcome: 'Borate wood treatment applied to accessible attic framing.',
+            includes: ['Direct wood application to accessible framing'],
+            terms: `Pay on service day. ${renewalClause}`,
+          },
+        }],
+      },
+      defaultServiceMode: 'one_time',
+      renderFlags: {},
+    };
+    payload.cta = { canAccept: true, terminalState: null, quoteRequired: false, reviewBeforeBooking: false };
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(payload)));
+    render(<EstimateViewPage />);
+    expect(await screen.findByText(new RegExp(renewalClause.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
+    expect(screen.getAllByText(/\$1,450/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\$1,699/)).not.toBeInTheDocument();
+  });
 });

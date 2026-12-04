@@ -36,7 +36,15 @@ const DEDUPE_KEY = 'purchase-receipt-failed-lines';
 const INVENTORY_LINK = '/admin/inventory?tab=products';
 const SHOWN = 5;
 const ROW_CHECK_CHUNK = 200;
-const VENDOR_NAMES = { amazon: 'Amazon', siteone: 'SiteOne' };
+const VENDOR_NAMES = {
+  amazon: 'Amazon',
+  siteone: 'SiteOne',
+  domyown: 'DoMyOwn',
+  gemplers: 'Gemplers',
+  homedepot: 'Home Depot',
+  stickermule: 'Sticker Mule',
+  tipco: 'TIPCO',
+};
 
 const plural = (n) => (n === 1 ? '' : 's');
 const lineKey = ({ vendor, orderNumber, shipmentKey, lineNo }) => [vendor, orderNumber || 'unknown', shipmentKey, lineNo].join('|');

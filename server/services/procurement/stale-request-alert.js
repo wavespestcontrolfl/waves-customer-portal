@@ -66,7 +66,7 @@ async function syncStaleRequestAlerts({ knex = require('../../models/db'), now =
     .leftJoin('products_catalog as pc', 'pc.id', 'prr.product_id')
     .leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
     .leftJoin('vendors as v', knex.raw("v.id::text = COALESCE(vo.vendor_id::text, prr.metadata->>'vendorId')"))
-    .where('prr.source', 'auto_reorder')
+    .whereIn('prr.source', ['auto_reorder', 'auto_inventory'])
     .whereNotIn('prr.status', ['received', 'cancelled'])
     .where('prr.created_at', '<=', new Date(now.getTime() - STALE_DAYS * DAY_MS))
     .select('prr.id', 'prr.status', 'prr.created_at', 'pc.name as product_name', 'v.name as vendor_name');

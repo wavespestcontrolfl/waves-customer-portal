@@ -705,6 +705,41 @@ describe('book_followup — the Dispatch follow-up action as a repair step', () 
     expect(executionOutcome(run)).toBe('failed');
     expect(run.receipt).toEqual([expect.objectContaining({ step: 'book_followup', status: 'failed', detail: expect.stringMatching(/technician changed/) })]);
   });
+
+  test('discloses and pins split-installment billing when follow-up carries an unpaid installment', async () => {
+    getCloseoutStatus.mockResolvedValue({ ...status({ facts: OWED }), serviceId: SVC });
+    db.mockImplementation(fakeDb({ service_records: [RECORD], technicians: [{ name: 'Adam' }] }));
+    const SPLIT_WOULD = {
+      status: 200,
+      body: {
+        dryRun: true,
+        alreadyScheduled: false,
+        wouldBook: {
+          date: '2026-10-05', windowStart: '09:00:00', windowEnd: '10:00:00', technicianId: 'tech-1', status: 'pending',
+          followupIncluded: false, estimatedPrice: 175, createInvoiceOnComplete: true, payerId: 'payer-1',
+        },
+      },
+    };
+    bookCompletionFollowup.mockResolvedValue(SPLIT_WOULD);
+    const preview = await executeCloseoutRepairTool('repair_closeout', { service_id: SVC });
+    expect(preview.steps[0]).toEqual(expect.objectContaining({
+      followup_included: false, estimated_price: 175, create_invoice_on_complete: true, payer_id: 'payer-1',
+    }));
+    expect(preview.steps[0].effect).toContain(
+      'Book the PENDING $175.00 follow-up visit (remaining installment, billed at completion, payer payer-1; the Dispatch follow-up action) on 2026-10-05 09:00–10:00 with Adam',
+    );
+    expect(preview.steps[0].effect).not.toContain('$0');
+
+    bookCompletionFollowup.mockImplementation(async (args) => (args.dryRun ? SPLIT_WOULD
+      : { status: 200, body: { success: true, alreadyScheduled: false, appointment: { id: 'fu-1', scheduledDate: '2026-10-05', status: 'pending' } } }));
+    const run = await executeCloseoutRepairTool('repair_closeout', { service_id: SVC }, {
+      confirmed: true, technicianId: 'admin-1', executionPins: { _verified_repair_steps: preview.steps },
+    });
+    expect(run.success).toBe(true);
+    expect(bookCompletionFollowup).toHaveBeenLastCalledWith(expect.objectContaining({
+      expectedBilling: { followupIncluded: false, estimatedPrice: 175, createInvoiceOnComplete: true, payerId: 'payer-1' },
+    }));
+  });
 });
 
 test('book_followup: an advisory overlap is shown on the card and carried to the receipt', async () => {

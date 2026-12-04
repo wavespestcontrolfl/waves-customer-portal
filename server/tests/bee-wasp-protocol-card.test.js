@@ -97,7 +97,7 @@ describe('bee_wasp matcher routing', () => {
   });
 
   test('does not hijack unrelated services', () => {
-    expect(match('Mud Dauber Nest Removal Service', 'mud_dauber_removal')).toEqual([null, null, 'no_protocol', false]);
+    expect(match('Mud Dauber Nest Removal Service', 'mud_dauber_removal')).toEqual(['field_nonchemical', 1, 'mud_dauber_removal', true]);
     expect(match('Termite Swarm Inspection', null)[0]).toBe('termite');
     expect(match('Quarterly Pest Control Service', 'pest_general_quarterly')).toEqual(['pest', 1, 'general_pest', true]);
     expect(match('Beetle Treatment', null)).toEqual([null, null, 'no_protocol', false]);

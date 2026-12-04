@@ -450,6 +450,39 @@ function isStandaloneReservation(row, reservations) {
   return reservations.has(row.id) && !row.is_recurring && !row.recurring_parent_id;
 }
 
+function addOneCalendarYear(dateStr) {
+  const { validCalendarDate } = require('../utils/datetime-et');
+  if (!validCalendarDate(dateStr)) return null;
+  const [y, month, day] = String(dateStr).split('-').map(Number);
+  const year = y + 1;
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${year}-${String(month).padStart(2, '0')}-${String(Math.min(day, maxDay)).padStart(2, '0')}`;
+}
+
+function canonicalAuditDate(row) {
+  return formatDateOnly(row?.date_exception && row?.date_exception_cadence_date ? row.date_exception_cadence_date : row?.scheduled_date);
+}
+
+// Year-1 live visits within the 12-month term starting at the series' original
+// cadence anchor (including skipped visits so skipping the opening visit does
+// not push the cutoff forward and pull Year-2 top-ups into Year-1).
+function planYearLiveRows(live, anchorRows = live) {
+  const anchors = (anchorRows || []).map((row) => canonicalAuditDate(row)).filter(Boolean).sort();
+  if (!anchors.length) return live;
+  const yearEnd = addOneCalendarYear(anchors[0]);
+  if (!yearEnd) return live;
+  return live.filter((row) => {
+    const date = canonicalAuditDate(row);
+    return !date || date < yearEnd;
+  });
+}
+
+function estimateCustomerName(estimate) {
+  const joined = [estimate?.first_name, estimate?.last_name].filter(Boolean).join(' ').trim();
+  const fallback = String(estimate?.customer_name || '').trim();
+  return joined || fallback || null;
+}
+
 function classifyAcceptedSchedule({ estimate, family, pattern, rows, todayET, seeder }) {
   const live = rows.filter((row) => !['cancelled', 'rescheduled', 'skipped', 'no_show'].includes(row.status));
   // A skipped visit is a decision, not a gap (the office's Skip, visit-skip.js, or a plan hold's away dates): it
@@ -457,6 +490,8 @@ function classifyAcceptedSchedule({ estimate, family, pattern, rows, todayET, se
   // page as a missing application or as a double-length interval. Every other check reads the live rows only.
   const placed = rows.filter((row) => !['cancelled', 'rescheduled', 'no_show'].includes(row.status));
   const expectedVisits = seeder.plannedVisitCountForPattern(pattern);
+  const yearOneLive = planYearLiveRows(live, placed);
+  const recordedVisits = yearOneLive.length;
   const issues = [];
   let missedRound = null;
   if (!rows.length) issues.push('missing_schedule');
@@ -497,14 +532,15 @@ function classifyAcceptedSchedule({ estimate, family, pattern, rows, todayET, se
       row.row_revision, row.property_id, formatDateOnly(row.scheduled_date)]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
   })).digest('hex').slice(0, 20);
   // The finding alone, what the bell says: the issues, the accepted pattern and the planned and
-  // recorded application counts. No row revision or date, so a routine edit to a visit (any UPDATE
-  // moves xmin) leaves it as it was. The watchdog versions its bell with it.
+  // recorded Year-1 application counts. No row revision or date, so a routine edit to a visit
+  // (or Year-2 top-up seeding) leaves it as it was. The watchdog versions its bell with it.
   // A missed round carries its round ordinal (the program year's round on the continuous timeline), so a NEW missed round rings as a change
   // while the same one stays a standing bell; the key of every other finding is as it was.
-  const findingKey = createHash('sha256').update(JSON.stringify({ issues, pattern, expectedVisits, recordedVisits: live.length, ...(missedRound ? { missedRound: missedRound.ordinal } : {}) }))
+  const findingKey = createHash('sha256').update(JSON.stringify({ issues, pattern, expectedVisits, recordedVisits, ...(missedRound ? { missedRound: missedRound.ordinal } : {}) }))
     .digest('hex').slice(0, 20);
-  return { estimateId: estimate.id, customerId: estimate.customer_id, serviceFamily: family,
-    pattern, expectedVisits, recordedVisits: live.length, issues, evidenceKey, findingKey,
+  const customerName = estimateCustomerName(estimate);
+  return { estimateId: estimate.id, customerId: estimate.customer_id, ...(customerName ? { customerName } : {}), serviceFamily: family,
+    pattern, expectedVisits, recordedVisits, issues, evidenceKey, findingKey,
     appointmentIds: rows.map((row) => row.id) };
 }
 
@@ -576,11 +612,62 @@ function lawnRoundsOutOfRound(sorted) {
   });
 }
 
+// True when a row's stored (recurring_nth, recurring_weekday) still matches its own date.
+// A later series move updates the root template's nth/weekday for future seeding while leaving
+// already-completed historical dates intact; applying that overwritten anchor to the old date
+// would synthesize a false jump on the very next visit.
+function rowMatchesNthAnchor(row, dateStr, seeder) {
+  const nth = Number.parseInt(row?.recurring_nth, 10);
+  const weekday = Number.parseInt(row?.recurring_weekday, 10);
+  if (!(nth > 0) || !Number.isInteger(weekday) || weekday < 0 || weekday > 6) return true;
+  const base = weekendShiftBaseDate(row, dateStr, seeder);
+  const { year, month } = etParts(parseETDateTime(`${base}T12:00`));
+  const expected = etDateString(etNthWeekdayOfMonth(year, month, nth, weekday));
+  if (base === expected) return true;
+  return seeder.shiftPastWeekend(expected, !!row.skip_weekends, row.weekend_shift || undefined) === dateStr;
+}
+
+function walkSeedRow(row, dateStr, seeder) {
+  const base = weekendShiftBaseDate(row, dateStr, seeder);
+  if (row.status === 'completed' && !rowMatchesNthAnchor(row, dateStr, seeder)) {
+    return { ...row, scheduled_date: dateStr, recurring_nth: null, recurring_weekday: null };
+  }
+  return { ...row, scheduled_date: base };
+}
+
+function withinSpacingTolerance(actualDate, expectedDate) {
+  const expected = parseETDateTime(`${expectedDate}T12:00`);
+  const earliest = etDateString(addETDays(expected, -14));
+  const latest = etDateString(addETDays(expected, 14));
+  return actualDate >= earliest && actualDate <= latest;
+}
+
+// A series move after an office date-exception shifts future visits onto a new (nth, weekday)
+// cadence anchored on the moved visit's actual date. Reset the spacing walk there ONLY when
+// the anchor actually changed AND the next visit sits on-cadence from the moved visit's actual date.
+function isReanchoredSeriesMove(previous, current, pattern, seeder) {
+  if (!previous?._wasDateException || !previous?._actualDate || current?.date_exception) return false;
+  const anchorChanged = previous.recurring_nth !== current.recurring_nth
+    || previous.recurring_weekday !== current.recurring_weekday;
+  if (!anchorChanged) return false;
+  const [nextFromActual] = seeder.buildRecurringFollowUpRows(
+    { ...previous, scheduled_date: previous._actualDate, recurring_nth: null, recurring_weekday: null },
+    { pattern, plannedCount: 2 },
+  );
+  return Boolean(nextFromActual && withinSpacingTolerance(formatDateOnly(current.scheduled_date), nextFromActual.scheduled_date));
+}
+
 function hasAcceptedScheduleSpacingGap(rows, pattern, seeder) {
   // Rebooker's stored cadence position keeps an exception in its original
   // slot even if the actual appointment moved past another application.
   const sorted = rows.map((row) => row.date_exception && row.date_exception_cadence_date
-    ? { ...row, scheduled_date: formatDateOnly(row.date_exception_cadence_date), date_exception: false }
+    ? {
+      ...row,
+      _wasDateException: true,
+      _actualDate: formatDateOnly(row.scheduled_date),
+      scheduled_date: formatDateOnly(row.date_exception_cadence_date),
+      date_exception: false,
+    }
     : row).sort((a, b) => formatDateOnly(a.scheduled_date).localeCompare(formatDateOnly(b.scheduled_date)));
   if (pattern === LAWN_ROUNDS_9) return lawnRoundsOutOfRound(sorted);
   let anchorIndex = 0;
@@ -593,18 +680,27 @@ function hasAcceptedScheduleSpacingGap(rows, pattern, seeder) {
       return false;
     }
     if (index === anchorIndex) {
-      expectedTerm = seeder.buildRecurringFollowUpRows({
-        ...row, scheduled_date: weekendShiftBaseDate(row, formatDateOnly(row.scheduled_date), seeder),
-      }, { pattern, plannedCount: sorted.length - index });
+      expectedTerm = seeder.buildRecurringFollowUpRows(
+        walkSeedRow(row, formatDateOnly(row.scheduled_date), seeder),
+        { pattern, plannedCount: sorted.length - index },
+      );
       return false;
     }
     const previous = sorted[index - 1];
     const previousDate = formatDateOnly(previous.scheduled_date);
     const currentDate = formatDateOnly(row.scheduled_date);
     if (currentDate <= previousDate) return true;
+    if (isReanchoredSeriesMove(previous, row, pattern, seeder)) {
+      anchorIndex = index;
+      expectedTerm = seeder.buildRecurringFollowUpRows(
+        walkSeedRow(row, currentDate, seeder),
+        { pattern, plannedCount: sorted.length - index },
+      );
+      return false;
+    }
     // Walk from where the seeder placed the previous visit, as it does:
     // a weekend shift never becomes the base for the next occurrence.
-    const [next] = seeder.buildRecurringFollowUpRows({ ...previous, scheduled_date: weekendShiftBaseDate(previous, previousDate, seeder) }, { pattern, plannedCount: 2 });
+    const [next] = seeder.buildRecurringFollowUpRows(walkSeedRow(previous, previousDate, seeder), { pattern, plannedCount: 2 });
     if (!next) return false;
     // Ordinary rescheduling/weekend drift has room; a monthly plan with
     // quarterly dates still pages even if all its stored patterns say monthly.
@@ -612,12 +708,7 @@ function hasAcceptedScheduleSpacingGap(rows, pattern, seeder) {
     // Small delays cannot accumulate into an 18-month "year" of service.
     const anchored = expectedTerm[index - anchorIndex - 1];
     if (anchored) expectedDates.push(anchored.scheduled_date);
-    return expectedDates.some((date) => {
-      const expected = parseETDateTime(`${date}T12:00`);
-      const earliest = etDateString(addETDays(expected, -14));
-      const latest = etDateString(addETDays(expected, 14));
-      return currentDate < earliest || currentDate > latest;
-    });
+    return expectedDates.some((date) => !withinSpacingTolerance(currentDate, date));
   });
 }
 
@@ -661,7 +752,7 @@ async function acceptedRecurringScheduleGaps(conn, { now, cutoff, estimateIds, c
       this.whereNotIn('c.pipeline_stage', FORMER_CUSTOMER_STAGES).orWhereNull('c.pipeline_stage');
     })
     .select('e.id', 'e.customer_id', 'e.property_id', 'e.estimate_data', 'e.accepted_service_mode', 'e.accepted_at',
-      'e.monthly_total', 'e.annual_total', 'e.onetime_total')
+      'e.monthly_total', 'e.annual_total', 'e.onetime_total', 'c.first_name', 'c.last_name')
     .orderBy('e.accepted_at', 'desc');
   if (!estimates.length) return [];
   const customerIds = [...new Set(estimates.map((row) => row.customer_id))];

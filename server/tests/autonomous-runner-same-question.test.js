@@ -65,7 +65,7 @@ function loadRunner({ sameQuestionRefresh = null, queue, briefBuilder, dispatche
   jest.doMock('../services/content/content-brief-builder', () => briefBuilder);
   jest.doMock('../services/content/agents/agent-dispatcher', () => dispatcher);
   jest.doMock('../services/content/protected-pages', () => ({ isProtected: jest.fn().mockResolvedValue({ protected: false }) }));
-  jest.doMock('../services/content/internal-link-planner', () => ({
+  jest.doMock('../services/content/astro-corpus-loader', () => ({
     loadAstroCorpusFromGitHub: corpusError
       ? jest.fn().mockRejectedValue(new Error(corpusError))
       : jest.fn().mockResolvedValue(corpus),

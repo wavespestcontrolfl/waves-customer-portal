@@ -34,11 +34,68 @@ function settingText(setting) {
   return Math.abs(setting - whole - 0.5) < 1e-9 ? `${whole}½` : String(setting);
 }
 
+const DEFAULT_FIRST_USE_RULE = 'First-use weigh test: weigh product in and out over a known area (4,000+ sq ft) at normal pace; adjust by (target - measured) / 0.6 notches, rounded down. Never re-treat a lean Atrazine lawn.';
+const BASIS_LABELS = Object.freeze({
+  tested: 'Field tested', field_tested: 'Field tested', label_number: 'Label number',
+  label_minus_4: 'Label minus 4', math_estimate: 'Math estimate', start: 'Start number',
+});
+const basisLabel = (basis) => BASIS_LABELS[basis] || 'Start number';
+const isTestedBasis = (basis) => basis === 'tested' || basis === 'field_tested';
+
 function numberText(row) {
   const brand = config.spreader.split(' ')[0];
-  return row.basis === 'tested'
-    ? `Spreader: ${brand} #${settingText(row.setting)} (field tested)`
-    : `Spreader: ${brand} #${settingText(row.setting)}, start number. Weigh test at first use.`;
+  if (isTestedBasis(row.basis)) return `Spreader: ${brand} #${settingText(row.setting)} (field tested)`;
+  return `Spreader: ${brand} #${settingText(row.setting)}, ${basisLabel(row.basis).toLowerCase()}. Weigh test at first use.`;
+}
+
+const formatCatalogRow = (row) => ({
+  productMatch: row.productMatch, lbPer1000: row.lbPer1000, setting: row.setting, settingLabel: `#${settingText(row.setting)}`,
+  basis: row.basis, basisLabel: basisLabel(row.basis), bagSetting: row.bagSetting ?? null, source: row.source || null,
+  note: row.note || null, spreaderModel: row.spreaderModel || config.spreaderModel || null,
+  swathFt: row.swathFt ?? config.swathFt ?? null, testedBy: row.testedBy || null,
+});
+
+function spreaderCatalog() {
+  return {
+    spreader: config.spreader, spreaderModel: config.spreaderModel || null, swathFt: config.swathFt ?? null,
+    firstUseRule: config.firstUseRule || DEFAULT_FIRST_USE_RULE, handheldRule: config.handheldRule || null,
+    rows: (config.rows || []).map(formatCatalogRow),
+    weighTestOnly: (config.weighTestOnly || []).map(({ productMatch, reason }) => ({ productMatch, reason })),
+    noNumber: (config.noNumber || []).map(({ productMatch, reason }) => ({ productMatch, reason })),
+  };
+}
+
+function spreaderInfoForProduct(productName) {
+  const names = [productName].filter(Boolean);
+  if (!names.length) return null;
+  const rows = rowsFor(names).map(formatCatalogRow);
+  const wt = rowsFor(names, config.weighTestOnly || [])[0] || null;
+  const nn = rowsFor(names, config.noNumber || [])[0] || null;
+  if (!rows.length && !wt && !nn) return null;
+  return {
+    spreader: config.spreader, rows,
+    weighTestOnly: wt ? { productMatch: wt.productMatch, reason: wt.reason } : null,
+    noNumber: nn ? { productMatch: nn.productMatch, reason: nn.reason } : null,
+    handheldRule: config.handheldRule || null, firstUseRule: config.firstUseRule || DEFAULT_FIRST_USE_RULE,
+  };
+}
+
+function spreaderForMixRow(row) {
+  if (!row || row.perGallon || !row.product) return null;
+  const info = spreaderInfoForProduct(row.product);
+  if (!info) return null;
+  if (info.noNumber) return { spreader: config.spreader, setting: null, basis: 'no_spreader', text: info.noNumber.reason };
+  if (info.weighTestOnly && !info.rows.length) return { spreader: config.spreader, setting: null, basis: 'weigh_test', text: info.weighTestOnly.reason };
+  const parsed = [row.dose, row.note, row.where].map((s) => lineLbRate(s)).find((r) => r && r.rate);
+  if (parsed?.rate) return spreaderSetting({ names: [row.product], lbPer1000: parsed.rate });
+  const brand = config.spreader.split(' ')[0];
+  const parts = info.rows.map((r) => `${r.settingLabel} at ${r.lbPer1000} lb/1k`);
+  const allTested = info.rows.every((r) => isTestedBasis(r.basis));
+  return {
+    spreader: config.spreader, setting: info.rows.length === 1 ? info.rows[0].setting : null,
+    basis: info.rows.length === 1 ? info.rows[0].basis : 'multi_rate', rows: info.rows,
+    text: `Spreader: ${brand} ${parts.join(', ')}${allTested ? ' (field tested)' : ' — weigh test at first use.'}`,
+  };
 }
 
 /**
@@ -77,4 +134,18 @@ function spreaderForLine({ productName, raw, rate, rateUnit, substituted = false
   return spreaderSetting({ names, lbPer1000: planned ?? (substituted ? null : lineLbPer1000(raw)) });
 }
 
-module.exports = { spreaderSetting, spreaderForLine, lineLbRate, lineLbPer1000, rowsFor, settingText, NO_RATE_NUMBER, NO_PRODUCT_NUMBER, config };
+module.exports = {
+  spreaderSetting,
+  spreaderForLine,
+  spreaderForMixRow,
+  spreaderInfoForProduct,
+  spreaderCatalog,
+  basisLabel,
+  lineLbRate,
+  lineLbPer1000,
+  rowsFor,
+  settingText,
+  NO_RATE_NUMBER,
+  NO_PRODUCT_NUMBER,
+  config,
+};

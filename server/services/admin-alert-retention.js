@@ -115,6 +115,14 @@ const KEEP_UNTIL_SETTLED_CATEGORIES = [
   'payroll', // money at risk: a failed Mercury paycheck (payroll-mercury-alerts.js)
   'llm_cost', // spend: an AI spend spike must reach the owner
 ];
+// Unanswered customer texts, emails, and unworked new leads stay open past 72 quiet hours
+// (owner rulings 2026-12-04 "fast path" + Dec 4 notification audit "ok go"): they clear when
+// answered/worked (admin-alert-relevance.js), marked Done/Handled by a person, or at the 30-day age30 ceiling.
+const KEEP_OPEN_CONTACT_CATEGORIES = [
+  'inbound_sms',
+  'inbound_email',
+  'new_lead',
+];
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };
 const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
@@ -190,6 +198,8 @@ const RERING = [
     decision: 'expire, capped: while a customer loyalty tier label still differs from active recurring services, the next daily integrity scan raises one fresh row (capped at 6/day)' },
   { emitter: 'call-booking-crash', files: ['services/call-recording-processor.js'], prefixes: ['call-booking-crash:'], kind: 'event',
     decision: 'expire: only a new unexpected booking crash on a confirmed call raises it again' },
+  { emitter: 'termite-quote-rescue', files: ['services/termite-quote-rescue-alerts.js'], prefixes: ['termite-draft-stale:', 'termite-quote-hot-unfollowed:'], kind: 'periodic',
+    decision: 'expire, capped: while a stale termite draft or unfollowed multi-view termite quote stays open, the daily sweep raises one fresh row (auto-closes on send/follow-up)' },
 ];
 
 const parseMeta = (metadata) => {
@@ -651,7 +661,7 @@ const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff
   .whereRaw(NOT_ACTIVITY_SQL)
   .whereRaw("metadata->'claudeQueue' IS NULL")
   .whereRaw("metadata->'sentToClaude' IS NULL")
-  .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [KEEP_UNTIL_SETTLED_CATEGORIES]);
+  .whereRaw("NOT (COALESCE(category, '') = ANY(?::text[]))", [[...KEEP_UNTIL_SETTLED_CATEGORIES, ...KEEP_OPEN_CONTACT_CATEGORIES]]);
 
 // Judge one page: tally the summary and return the rows to close. A row with a recent sign of life is kept for now,
 // a row of a periodic emitter is held.
@@ -777,6 +787,7 @@ module.exports = {
   defaultQuietIo,
   planQuietPage,
   KEEP_UNTIL_SETTLED_CATEGORIES,
+  KEEP_OPEN_CONTACT_CATEGORIES,
   QUIET_HOURS,
   QUIET_RESOLUTION,
   QUIET_BY,

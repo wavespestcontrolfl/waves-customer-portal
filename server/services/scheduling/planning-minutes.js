@@ -39,7 +39,7 @@
  */
 const { capacityEnabled } = require('./policy');
 const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
-const { PLANNING_MINUTES, isSecondStopFollowUp } = require('./service-time-standards');
+const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes } = require('./service-time-standards');
 
 // Capacity mode plans the table, and so does plan-only mode
 // (GATE_SCHEDULING_CAPACITY=plan): the 2026-11-01 back-test of Adam's
@@ -69,7 +69,7 @@ function isRecurring(stop, name) {
 const SIZED_JOB = /exclusion|sanitation|wire mesh|roof[- ]entry|bird box|wildlife|bed ?bug|fumigat|trench|liquid|bora[- ]?care|pre[- ]?treat|installation|install\b|setup|set-up|dethatch|aerat|renovat|overseed|plugging|top dressing|sod\b|misting|guarantee|membership/;
 const LAWN_SPOT = /fire ant|insect spot|spot treatment|weed|soil test|pre-?emergent/;
 
-function pestMinutes(stop, name) {
+function pestMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
   if (/vehicle|web sweep/.test(name)) return PLANNING_MINUTES.smallPestJob;
   if (/german (cock)?roach/.test(name)) {
     return isSecondStopFollowUp(stop) ? PLANNING_MINUTES.germanRoachFollowUp : PLANNING_MINUTES.germanRoach;
@@ -77,33 +77,48 @@ function pestMinutes(stop, name) {
   if (/roach/.test(name)) {
     return isSecondStopFollowUp(stop) ? PLANNING_MINUTES.cockroachFollowUp : PLANNING_MINUTES.cockroach;
   }
-  if (!isRecurring(stop, name)) return PLANNING_MINUTES.oneTimePest;
-  if (/semi[- ]?annual/.test(name)) return PLANNING_MINUTES.semiannualPest;
-  if (/bi-?monthly|every other month|every 2 months/.test(name)) return PLANNING_MINUTES.biMonthlyPest;
-  if (/monthly/.test(name)) return PLANNING_MINUTES.monthlyPest;
-  return PLANNING_MINUTES.recurringPest;
+  let kind = 'quarterlyPest';
+  if (newVisit || !isRecurring(stop, name)) kind = 'oneTimePest';
+  else if (/semi[- ]?annual/.test(name)) kind = 'semiannualPest';
+  else if (/bi-?monthly|every other month|every 2 months/.test(name)) kind = 'biMonthlyPest';
+  else if (/monthly/.test(name)) kind = 'monthlyPest';
+  const base = kind === 'quarterlyPest' ? PLANNING_MINUTES.recurringPest : PLANNING_MINUTES[kind];
+  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
 }
 
-function rodentTermiteMinutes(name) {
-  if (/wdo/.test(name)) return PLANNING_MINUTES.wdoInspection;
-  if (/inspection|assessment/.test(name)) return PLANNING_MINUTES.assessment;
+function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
+  if (/wdo/.test(name)) {
+    return sizedServiceMinutes('wdoInspection', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.wdoInspection;
+  }
+  if (/inspection|assessment/.test(name)) {
+    return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
+  }
   if (/rodent/.test(name)) {
-    if (/follow[- ]?up|trap check|trap[- ]only|retainer|bait station/.test(name)) return PLANNING_MINUTES.rodentCheck;
-    if (/trapping/.test(name)) return PLANNING_MINUTES.rodentTrapping;
-    return PLANNING_MINUTES.rodentTermite;
+    if (/follow[- ]?up|trap check|trap[- ]only|retainer|bait\s*station|\brodent[\s_]+bait\b/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/trapping/.test(name)) {
+      return sizedServiceMinutes('rodentTrapping', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTrapping;
+    }
+    return sizedServiceMinutes('rodentTermite', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTermite;
   }
   if (/spot|foam/.test(name)) return PLANNING_MINUTES.termiteTreatment;
   return PLANNING_MINUTES.rodentTermite;
 }
 
-function specialtyMinutes(stop, name) {
-  if (/mosquito/.test(name)) return PLANNING_MINUTES.mosquito;
-  if (/tree|shrub|\bpalms?\b/.test(name)) return PLANNING_MINUTES.treeShrub;
+function specialtyMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
+  if (/mosquito/.test(name)) {
+    return sizedServiceMinutes('mosquito', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.mosquito;
+  }
+  if (/\bpalms?\b/.test(name)) {
+    return sizedServiceMinutes('palm', sizing, { plan: true, newVisit }) ?? SERVICE_TIME_STANDARDS.palm.planMinutes;
+  }
+  if (/tree|shrub/.test(name)) {
+    return sizedServiceMinutes('treeShrub', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.treeShrub;
+  }
   if (/\bbees?\b|wasp|hornet|yellow ?jacket|mud dauber|stinging insect/.test(name)) return PLANNING_MINUTES.stingingInsect;
   if (/flea|tick/.test(name)) {
     return isSecondStopFollowUp(stop) ? PLANNING_MINUTES.fleaTickFollowUp : PLANNING_MINUTES.fleaTick;
   }
-  if (/roach|web sweep/.test(name)) return pestMinutes(stop, name);
+  if (/roach|web sweep/.test(name)) return pestMinutes(stop, name, { sizing, newVisit });
   if (/trap[- ]only|trap check/.test(name)) return PLANNING_MINUTES.rodentCheck;
   return null;
 }
@@ -122,39 +137,44 @@ function mistingMaintenanceMinutes(stop, name) {
   return null;
 }
 
-function tableMinutes(stop) {
-  const name = String(stop.service_type || '').toLowerCase();
-  // A joined label ("Quarterly Lawn Care Service + Flea Control Service")
-  // holds several services: no single row fits it.
-  if (/\s\+\s/.test(name)) return null;
-  // A rodent trap check is flagged is_callback by the scheduler; it still
-  // plans the trap-check row, not the 15-minute re-service.
+function lawnTableMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
+  if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
+  if (!newVisit && !isRecurring(stop, name)) {
+    return sizedServiceMinutes('lawnRound', sizing, { plan: true }) ?? PLANNING_MINUTES.lawnRound;
+  }
+  const monthly = !newVisit && /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name);
+  const kind = monthly ? 'monthlyLawn' : 'recurringLawn';
+  return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES[kind];
+}
+
+function callbackTableMinutes(stop, name) {
   if (/rodent/.test(name) && /follow[- ]?up|trap check/.test(name)) return PLANNING_MINUTES.rodentCheck;
   if (stop.is_callback === true || /re-?service|callback/.test(name)) {
     return /lawn|turf/.test(name) ? PLANNING_MINUTES.lawnSpot : PLANNING_MINUTES.reService;
   }
-  // Routine mosquito misting maintenance (Service Plan 30m, Refill 20m) must not
-  // fall into SIZED_JOB's 60m bucket; misting installation & design visits stay sized.
+  return null;
+}
+
+function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
+  const name = String(stop.service_type || '').toLowerCase();
+  if (/\s\+\s/.test(name)) return null;
+  const cb = callbackTableMinutes(stop, name);
+  if (cb != null) return cb;
   const misting = mistingMaintenanceMinutes(stop, name);
   if (misting != null) return misting;
   if (SIZED_JOB.test(name)) return null;
-  if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name);
-  if (/assessment|inspection/.test(name)) return PLANNING_MINUTES.assessment;
+  const sizing = propertySizing || stop.property_sizing || null;
+  if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit });
+  if (/assessment|inspection/.test(name)) {
+    return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
+  }
   const pest = /pest/.test(name);
   const lawn = /lawn|turf/.test(name);
-  // A label that names two programs (pest + lawn, lawn + tree & shrub,
-  // pest + mosquito) is a combined visit: no single row fits it.
   const programs = [pest, lawn, /tree|shrub|\bpalms?\b/.test(name), /mosquito/.test(name)].filter(Boolean).length;
   if (programs > 1) return null;
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
-  if (lawn) {
-    if (!isRecurring(stop, name)) return PLANNING_MINUTES.lawnRound;
-    return /^(?!.*\bbi[- ]?monthly\b).*\bmonthly\b/.test(name) ? PLANNING_MINUTES.monthlyLawn : PLANNING_MINUTES.recurringLawn;
-  }
-  const special = specialtyMinutes(stop, name);
-  if (special != null) return special;
-  if (pest) return pestMinutes(stop, name);
-  return null;
+  if (lawn) return lawnTableMinutes(stop, name, { sizing, newVisit });
+  return specialtyMinutes(stop, name, { sizing, newVisit }) ?? (pest ? pestMinutes(stop, name, { sizing, newVisit }) : null);
 }
 
 function deliberateEstimate(stop) {
@@ -180,7 +200,7 @@ function plannedWorkMinutes(stop) {
   // 04:10 run (Nov 2 2026, the night the move checks ran out of time).
   if (!stop.preserveCapacity && !planningTableLive()) return null;
   if (stop.memberIds) return Number(stop.estimated_duration_minutes) || null;
-  const planned = tableMinutes(stop);
+  const planned = tableMinutes(stop, { newVisit: stop.is_new_visit === true });
   if (planned != null) return Math.max(planned, deliberateEstimate(stop));
   // A joined label ("Quarterly Pest + Termite Bait Station Service") names no
   // single row, but its stored long estimate is still real work (as before
@@ -203,7 +223,7 @@ function placedVisitMinutes(target, allowanceMinutes, { preserveCapacity = false
   if (!planningTableLive() && !preserveCapacity) return null;
   const allowance = Number(allowanceMinutes);
   if (!(allowance > 0) || allowance > LEGACY_DEFAULT_MINUTES) return null;
-  return tableMinutes(target);
+  return tableMinutes(target, { newVisit: target.is_new_visit === true });
 }
 
 /** Planned minutes for the NEW visit a customer books online (the estimate
@@ -220,13 +240,14 @@ function placedVisitMinutes(target, allowanceMinutes, { preserveCapacity = false
  *  name, stays on the catalog) with engine-key underscores read as spaces.
  *  Null keeps the catalog: the table not live, a service it does not name,
  *  or an allowance above the legacy hour (real long work never shrinks). */
-function newVisitMinutes(name, allowanceMinutes) {
+function newVisitMinutes(name, allowanceMinutes, propertySizing = null) {
   if (!planningTableLive()) return null;
   const allowance = Number(allowanceMinutes);
   if (!(allowance > 0) || allowance > LEGACY_DEFAULT_MINUTES) return null;
   const family = String(name || '').replace(/_/g, ' ');
-  if (tableMinutes({ service_type: family, is_recurring: true }) == null) return null;
-  return Math.min(PLANNING_MINUTES.oneTimePest, allowance);
+  const resolved = tableMinutes({ service_type: family, is_recurring: true }, { propertySizing, newVisit: true });
+  if (resolved == null) return null;
+  return Math.min(resolved, allowance);
 }
 
 module.exports = { PLANNING_MINUTES, tableMinutes, plannedWorkMinutes, placedVisitMinutes, newVisitMinutes, planningTableLive };

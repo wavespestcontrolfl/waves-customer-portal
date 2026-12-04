@@ -16,6 +16,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../config/feature-gates', () => ({
   isEnabled: jest.fn((name) => name === 'cronJobs'), gateEnvValue: jest.fn(() => false), logGateStatus: jest.fn(),
   adsNegativesLive: jest.fn(() => false),
+  lsaLeadFeedbackEnabled: jest.fn(() => false),
 }));
 jest.mock('../services/ads/campaign-link', () => ({ linkCampaigns: jest.fn().mockResolvedValue({ checked: 0, linked: { gclid_click_view: 0 }, unlinked: 0 }) }));
 jest.mock('../services/ads/negative-keyword-actions', () => ({ syncOwnerWords: jest.fn().mockResolvedValue({ pushed: 0, failed: 0, removed: 0, googleFailed: 0 }) }));
@@ -50,8 +51,19 @@ jest.mock('../services/ads/meta-ads', () => ({
 jest.mock('../services/ads/google-lsa', () => ({
   isConfigured: jest.fn(() => true),
   runDailySync: jest.fn(),
+  getCustomer: jest.fn(() => ({})),
+  _private: { customerId: jest.fn(() => '7636809139') },
 }));
 jest.mock('../services/ads/google-lsa-leads', () => ({ runLeadSync: jest.fn() }));
+jest.mock('../services/ads/google-lsa-feedback', () => ({
+  runLeadFeedback: jest.fn().mockResolvedValue({ mode: 'shadow', evaluated: 0, decided: 0, sent: 0, skipped: 0, failed: 0 }),
+}));
+jest.mock('../services/ads/paid-page-health', () => ({
+  runPaidPageHealth: jest.fn().mockResolvedValue({ total: 8, activeFailed: 0, pausedFailed: 0 }),
+}));
+jest.mock('../services/ads/ad-match-health', () => ({
+  runAdMatchHealth: jest.fn().mockResolvedValue({ issueCount: 0 }),
+}));
 
 const cron = require('../utils/scheduled-cron');
 const logger = require('../services/logger');
@@ -62,6 +74,9 @@ const negativeActions = require('../services/ads/negative-keyword-actions');
 const metaAds = require('../services/ads/meta-ads');
 const googleLsa = require('../services/ads/google-lsa');
 const googleLsaLeads = require('../services/ads/google-lsa-leads');
+const googleLsaFeedback = require('../services/ads/google-lsa-feedback');
+const paidPageHealth = require('../services/ads/paid-page-health');
+const adMatchHealth = require('../services/ads/ad-match-health');
 const { initScheduledJobs } = require('../services/scheduler');
 
 function tick(expr, marker) {
@@ -78,7 +93,11 @@ beforeEach(() => {
   metaAds.isConfigured.mockReturnValue(true);
   googleLsa.isConfigured.mockReturnValue(true);
   googleLsa.runDailySync.mockResolvedValue({ configured: true, synced: {} });
+  googleLsa.getCustomer.mockReturnValue({});
+  googleLsa._private.customerId.mockReturnValue('7636809139');
   googleLsaLeads.runLeadSync.mockResolvedValue({ configured: true, leads: 0 });
+  googleLsaFeedback.runLeadFeedback.mockResolvedValue({ mode: 'shadow', evaluated: 0, decided: 0, sent: 0, skipped: 0, failed: 0 });
+  gates.lsaLeadFeedbackEnabled.mockReturnValue(false);
   for (const fn of [googleAds.syncCampaigns, googleAds.syncDailyPerformance, googleAds.syncSearchTerms,
     metaAds.syncCampaigns, metaAds.syncDailyPerformance]) fn.mockResolvedValue([]);
 });
@@ -221,5 +240,49 @@ describe('Local Services Ads lead match, hourly at :12', () => {
     await leadsTick()();
     expect(runExclusive).not.toHaveBeenCalled();
     expect(googleLsaLeads.runLeadSync).not.toHaveBeenCalled();
+    expect(googleLsaFeedback.runLeadFeedback).not.toHaveBeenCalled();
+  });
+
+  test('google-lsa-feedback does not run while GATE_LSA_LEAD_FEEDBACK is off', async () => {
+    gates.lsaLeadFeedbackEnabled.mockReturnValue(false);
+    await leadsTick()();
+    expect(runExclusive).toHaveBeenCalledTimes(1);
+    expect(runExclusive).toHaveBeenCalledWith('google-lsa-leads', expect.any(Function));
+    expect(googleLsaFeedback.runLeadFeedback).not.toHaveBeenCalled();
+  });
+
+  test('google-lsa-feedback runs under its own runExclusive lock when enabled and isolates failure from google-lsa-leads', async () => {
+    gates.lsaLeadFeedbackEnabled.mockReturnValue(true);
+    googleLsaFeedback.runLeadFeedback.mockResolvedValueOnce({ mode: 'live', evaluated: 1, decided: 1, sent: 0, skipped: 0, failed: 1 });
+    await leadsTick()();
+    expect(runExclusive).toHaveBeenCalledWith('google-lsa-leads', expect.any(Function));
+    expect(runExclusive).toHaveBeenCalledWith('google-lsa-feedback', expect.any(Function));
+    expect(mockJobOutcomes['google-lsa-leads']).toBe('success');
+    expect(mockJobOutcomes['google-lsa-feedback']).toBe('failed: feedback failed (1)');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Google Local Services lead feedback failed: feedback failed (1)'));
+  });
+
+  test('google-lsa-feedback does not run if google-lsa-leads fails', async () => {
+    gates.lsaLeadFeedbackEnabled.mockReturnValue(true);
+    googleLsaLeads.runLeadSync.mockRejectedValueOnce(new Error('read: invalid_grant'));
+    await leadsTick()();
+    expect(mockJobOutcomes['google-lsa-leads']).toBe('failed: read: invalid_grant');
+    expect(googleLsaFeedback.runLeadFeedback).not.toHaveBeenCalled();
+  });
+});
+
+describe('Daily morning paid-page (6:30 ET) health cron', () => {
+  test('6:30 ET tick runs paid-page-health under runExclusive', async () => {
+    await tick('30 6 * * *', 'paid-page-health')();
+    expect(runExclusive).toHaveBeenCalledWith('paid-page-health', expect.any(Function));
+    expect(paidPageHealth.runPaidPageHealth).toHaveBeenCalledTimes(1);
+    expect(mockJobOutcomes['paid-page-health']).toBe('success');
+  });
+
+  test('7:25 ET tick runs ad-match-health under runExclusive', async () => {
+    await tick('25 7 * * *', 'ad-match-health')();
+    expect(runExclusive).toHaveBeenCalledWith('ad-match-health', expect.any(Function));
+    expect(adMatchHealth.runAdMatchHealth).toHaveBeenCalledTimes(1);
+    expect(mockJobOutcomes['ad-match-health']).toBe('success');
   });
 });

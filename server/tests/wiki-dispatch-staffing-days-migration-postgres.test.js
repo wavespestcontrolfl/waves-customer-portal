@@ -21,12 +21,20 @@ function readWiki(relPath) {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
 }
 
+function afterContent(article) {
+  return [
+    `# ${article.path}`,
+    '',
+    ...article.replacements.flatMap((r) => [r.sectionPrefix, r.next, '']),
+  ].join('\n');
+}
+
 function beforeContent(article) {
-  let text = readWiki(article.path);
-  for (const r of article.replacements) {
-    text = text.replace(r.next, () => r.old);
-  }
-  return text;
+  return [
+    `# ${article.path}`,
+    '',
+    ...article.replacements.flatMap((r) => [r.sectionPrefix, r.old, '']),
+  ].join('\n');
 }
 
 describe('wiki files and 20261130010000_wiki_dispatch_staffing_days agree (no database)', () => {
@@ -34,17 +42,17 @@ describe('wiki files and 20261130010000_wiki_dispatch_staffing_days agree (no da
     expect(AUDIT.length).toBeLessThanOrEqual(96);
     expect(AUDIT_DOWN.length).toBeLessThanOrEqual(96);
   });
-  test('both wiki files on disk carry the new wording, omit the superseded lines, and round-trip cleanly via section-scoped line matching', () => {
+  test('both wiki files on disk omit the superseded pre-2026-11-26 lines, and the frozen migration round-trips cleanly via section-scoped line matching', () => {
     for (const article of ARTICLES) {
       const disk = readWiki(article.path);
       for (const r of article.replacements) {
-        expect(disk).toContain(r.next);
         expect(disk).not.toContain(r.old);
       }
       const prior = beforeContent(article);
-      expect(prior).not.toBe(disk);
+      const target = afterContent(article);
+      expect(prior).not.toBe(target);
       const up = applyReplacements(prior, article.replacements, 'up', article.path);
-      expect(up.content).toBe(disk);
+      expect(up.content).toBe(target);
       expect(up.changed.map((c) => c.key)).toEqual(article.replacements.map((r) => r.key));
       const down = applyReplacements(up.content, article.replacements, 'down', article.path);
       expect(down.content).toBe(prior);
@@ -64,7 +72,7 @@ describe('wiki files and 20261130010000_wiki_dispatch_staffing_days agree (no da
       expect(resRouting.changed).toHaveLength(0);
 
       // Same old line quoted under a different section (e.g. filed-back Q&A) must never be rewritten.
-      const quotedInQa = `${readWiki(profiles.path)}\n\n## Q&A\n${profiles.replacements[0].old}\n`;
+      const quotedInQa = `${afterContent(profiles)}\n\n## Q&A\n${profiles.replacements[0].old}\n`;
       const resQuoted = applyReplacements(quotedInQa, profiles.replacements, 'up', profiles.path);
       expect(resQuoted.content).toBe(quotedInQa);
       expect(resQuoted.changed).toHaveLength(0);
@@ -161,7 +169,7 @@ jest.setTimeout(30000);
 
     for (const article of ARTICLES) {
       const updated = await byPath(article.path);
-      expect(updated.content).toBe(readWiki(article.path) + qaNote);
+      expect(updated.content).toBe(afterContent(article) + qaNote);
       expect(updated.verified_by).toBe('wiki-import');
       expect(new Date(updated.last_verified_at).toISOString()).toBe('2026-11-24T00:00:00.000Z');
       expect(updated.word_count).toBeGreaterThan(0);
@@ -180,8 +188,8 @@ jest.setTimeout(30000);
     for (const article of ARTICLES) await insertArticle(article);
     await migration.up(database);
     for (const article of ARTICLES) {
-      await insertChunk('kb', article.slug, readWiki(article.path), 0);
-      await insertChunk('ops_rule', article.opsRuleSourceId, readWiki(article.path), 0);
+      await insertChunk('kb', article.slug, afterContent(article), 0);
+      await insertChunk('ops_rule', article.opsRuleSourceId, afterContent(article), 0);
     }
     await migration.up(database);
     expect(await events()).toHaveLength(ARTICLES.length);
@@ -220,7 +228,7 @@ jest.setTimeout(30000);
 
   test('purges stale kb chunks even when the article already carries the new wording, and down() leaves pre-existing new wording untouched', async () => {
     const [, routing] = ARTICLES;
-    await insertArticle(routing, { content: readWiki(routing.path) });
+    await insertArticle(routing, { content: afterContent(routing) });
     await insertChunk('kb', routing.slug, beforeContent(routing), 0);
     await insertChunk('ops_rule', routing.opsRuleSourceId, beforeContent(routing), 0);
 
@@ -232,7 +240,7 @@ jest.setTimeout(30000);
 
     // Since up() did not write this row, down() must NOT revert the human-installed new wording.
     await migration.down(database);
-    expect((await byPath(routing.path)).content).toBe(readWiki(routing.path));
+    expect((await byPath(routing.path)).content).toBe(afterContent(routing));
     expect(await events(AUDIT_DOWN)).toHaveLength(0);
   });
 
@@ -243,7 +251,7 @@ jest.setTimeout(30000);
 
     await migration.up(database);
 
-    expect((await byPath(profiles.path)).content).toBe(readWiki(profiles.path));
+    expect((await byPath(profiles.path)).content).toBe(afterContent(profiles));
     expect(await database('knowledge_embeddings').where({ source: 'kb', source_id: 'adam-benetti-technician-profile' })).toHaveLength(0);
   });
 
@@ -260,8 +268,8 @@ jest.setTimeout(30000);
 
     await migration.up(database);
     for (const article of ARTICLES) {
-      await insertChunk('kb', article.slug, readWiki(article.path), 0);
-      await insertChunk('ops_rule', article.opsRuleSourceId, readWiki(article.path), 0);
+      await insertChunk('kb', article.slug, afterContent(article), 0);
+      await insertChunk('ops_rule', article.opsRuleSourceId, afterContent(article), 0);
     }
 
     await migration.down(database);

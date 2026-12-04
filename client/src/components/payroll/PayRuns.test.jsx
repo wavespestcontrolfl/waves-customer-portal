@@ -715,3 +715,26 @@ describe('Mercury paychecks', () => {
     await screen.findByText('Confirm that nothing is waiting in Mercury first.');
   });
 });
+
+describe('Payroll setup readiness checks', () => {
+  it('renders readiness warnings on draft runs and hides them on finalized runs or when empty', async () => {
+    const warnings = [
+      { technicianId: 'tech-a', code: 'simple_not_participating', name: 'Sample Alpha', message: 'SIMPLE IRA is marked not participating — Waves\' 2% nonelective contribution is $0.' },
+      { technicianId: 'tech-a', code: 'minimum_week_missing', name: 'Sample Alpha', message: 'No weekly minimum-hour floor set — short weeks pay actual hours only.' },
+    ];
+    const detail = await startRun({ readinessWarnings: warnings });
+    const list = within(detail).getByRole('list', { name: 'Payroll setup checks' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(list).getByText(/SIMPLE IRA is marked not participating/)).toBeInTheDocument();
+    expect(within(list).getByText(/No weekly minimum-hour floor set/)).toBeInTheDocument();
+
+    cleanup();
+    current = run({ status: 'finalized', readinessWarnings: warnings });
+    runs = [listItem({ status: 'finalized' })];
+    render(<PayrollSettings />);
+    const section = await screen.findByRole('region', { name: 'Pay runs' });
+    fireEvent.click(await within(section).findByRole('button', { name: /Open pay run for/ }));
+    const finalDetail = await screen.findByLabelText(/Pay run for/);
+    expect(within(finalDetail).queryByRole('list', { name: 'Payroll setup checks' })).toBeNull();
+  });
+});

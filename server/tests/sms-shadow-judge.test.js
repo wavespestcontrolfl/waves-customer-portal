@@ -11,7 +11,7 @@ const {
   JUDGE_V2,
   _test: { buildJudgePrompt, sanitizeFactsForJudge, parseJudgeResponse, pairDraftWithHumanReply, judgeOne, REPLY_WINDOW_HOURS },
 } = require('../services/sms-shadow-judge');
-const { CUSTOMER_SMS_HOUSE_VOICE } = require('../services/ai-assistant/managed-agent-config');
+const { CUSTOMER_SMS_HOUSE_VOICE } = require('../services/sms-house-voice');
 
 const HOUR = 3600 * 1000;
 const base = new Date('2026-06-10T12:00:00Z').getTime();

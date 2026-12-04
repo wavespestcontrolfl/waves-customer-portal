@@ -5,6 +5,7 @@ import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
+import ProductDocsPicker from "./ProductDocsPicker";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SendContext = createContext(null);
@@ -13,7 +14,66 @@ const CHANNEL_LABELS = { sms: "Text message", email: "Email", both: "Text messag
 const palmsLabel = (count) => `${count} palm${count === 1 ? "" : "s"}`;
 const CC_MAX_COUNT = 5;
 const CC_EMAIL_MAX_LENGTH = 200;
+const CUSTOM_SMS_MAX_LENGTH = 480;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function estimateLinkNeedle(preview) {
+  const raw = String(preview?.customerUrl || "").trim();
+  if (raw) return raw.replace(/^https?:\/\//i, "");
+  const match = String(preview?.messages?.sms || "").match(/(?:https?:\/\/)?portal\.wavespestcontrol\.com\/estimate\/[A-Za-z0-9-]+/i);
+  return match ? match[0].replace(/^https?:\/\//i, "") : "";
+}
+
+function validateCustomSmsInput({ hasAttempt, method, smsDraft, smsEdited, preview }) {
+  if (hasAttempt || method === "email" || !smsEdited) return { customSmsText: null };
+  const trimmed = String(smsDraft || "").trim();
+  if (!trimmed) return { error: "Text message cannot be empty." };
+  if (trimmed.length > CUSTOM_SMS_MAX_LENGTH) {
+    return { error: `Custom text message must be ${CUSTOM_SMS_MAX_LENGTH} characters or fewer.` };
+  }
+  const linkNeedle = estimateLinkNeedle(preview);
+  if (linkNeedle && !trimmed.includes(linkNeedle)) {
+    return { error: "Keep the estimate link in the text message so the customer can open it." };
+  }
+  if (!/\breply\s+stop\b/i.test(trimmed)) {
+    return { error: 'Keep the "Reply STOP to opt out." disclosure in the text message.' };
+  }
+  return { customSmsText: trimmed !== String(preview.messages?.sms || "").trim() ? trimmed : null };
+}
+
+function EstimateSmsField({ defaultSms, value, edited, locked, onChange, onReset }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <label htmlFor="estimate-send-sms-text" className="text-14 font-medium">Text message</label>
+        {defaultSms && (
+          <div className="flex items-center gap-3 text-12 text-ink-secondary">
+            <span>{value.length}/{CUSTOM_SMS_MAX_LENGTH}</span>
+            {edited && !locked && (
+              <button type="button" className="underline text-ink-primary u-focus-ring" onClick={onReset}>
+                Reset to default
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {defaultSms ? (
+        <textarea
+          id="estimate-send-sms-text"
+          aria-label="Text message"
+          rows={4}
+          maxLength={CUSTOM_SMS_MAX_LENGTH}
+          disabled={locked}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full whitespace-pre-wrap break-words rounded-sm border border-zinc-300 bg-white p-3 text-14 text-ink-primary disabled:bg-zinc-50"
+        />
+      ) : (
+        <p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">The text template is unavailable. Sending this channel will fail.</p>
+      )}
+    </div>
+  );
+}
 
 function parseCcEmails(raw, primaryEmail) {
   if (!raw || !raw.trim()) return { list: [] };
@@ -36,10 +96,13 @@ function channelOutcomeLine(channel, result, preview) {
   const baseRecipient = channel === "sms"
     ? preview.customerPhone
     : `${preview.customerEmail}${result.cc?.length ? ` (CC: ${result.cc.join(", ")})` : ""}`;
+  const docNames = Array.isArray(result.attachedProductDocs) && result.attachedProductDocs.length
+    ? ` with ${result.attachedProductDocs.map((d) => `${d.name} ${String(d.docType || "").toUpperCase()}`).join(", ")}`
+    : "";
   const statusText = result.uncertain
     ? "provider outcome uncertain; check delivery records before resending"
     : result.ok && result.real !== false
-      ? "provider accepted; delivery not confirmed"
+      ? `provider accepted${docNames}; delivery not confirmed`
       : result.error || "not sent";
   return `${CHANNEL_LABELS[channel]} to ${baseRecipient}: ${statusText}.`;
 }
@@ -61,6 +124,7 @@ function isChannelDisabled(key, preview, allowedChannels) {
 function isPreDispatchRejection(status, data) {
   if (data?.channels) return false;
   if (status === 400 || status === 422) return true;
+  if (status === 403 && (data?.code === "PRODUCT_DOCS_DISABLED" || data?.code === "SERVICE_GUIDE_DISABLED")) return true;
   return status === 409 && data?.code !== "SEND_OUTCOME_UNCERTAIN";
 }
 
@@ -70,7 +134,12 @@ function classifySendResponse(response, parsed, isRetry) {
     return { kind: "throw", error: "The server returned an unreadable send receipt." };
   }
   if (!response.ok && !isRetry && parsed.ok && isPreDispatchRejection(response.status, data)) {
-    return { kind: "unlock", error: data.error || "Send could not be started. Review the details and try again." };
+    return {
+      kind: "unlock",
+      error: data.error || "Send could not be started. Review the details and try again.",
+      clearProductDocs: response.status === 403 && data?.code === "PRODUCT_DOCS_DISABLED",
+      clearServiceGuide: response.status === 403 && data?.code === "SERVICE_GUIDE_DISABLED",
+    };
   }
   if (!response.ok && !data.channels) {
     return { kind: "throw", error: data.error || "Send failed. Your saved estimate is retained." };
@@ -82,7 +151,7 @@ function classifySendResponse(response, parsed, isRetry) {
   };
 }
 
-function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt, method, ccInput }) {
+function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt, method, ccInput, smsDraft, smsEdited }) {
   let scheduled = null;
   if (scheduledAt && !hasAttempt) {
     // The portal is Eastern-only. An offset supplied by the selected date's
@@ -112,7 +181,9 @@ function validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt, metho
     if (ccParsed.error) return { error: ccParsed.error };
     ccEmails = ccParsed.list;
   }
-  return { scheduled, confirmedPalmCount, ccEmails };
+  const smsChecked = validateCustomSmsInput({ hasAttempt, method, smsDraft, smsEdited, preview });
+  if (smsChecked.error) return { error: smsChecked.error };
+  return { scheduled, confirmedPalmCount, ccEmails, customSmsText: smsChecked.customSmsText };
 }
 
 export function useEstimateSend() {
@@ -155,11 +226,41 @@ function EstimateSendOutcome({ outcome, preview }) {
   );
 }
 
+function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, customSmsText, acknowledged, attachPdf, attachServiceGuideKey, productDocs }) {
+  const canSendEmail = method === "email" || method === "both";
+  const canSendSms = method === "sms" || method === "both";
+  return {
+    sendMethod: method,
+    scheduledAt,
+    expectedEditVersion: preview.editVersion,
+    messageVersion: preview.messageVersion,
+    groupVersions: preview.groupVersions,
+    idempotencyKey: crypto.randomUUID(),
+    acknowledgeEngineReview: acknowledged,
+    acknowledgeUncertainSend: acknowledged,
+    ...(attachPdf && canSendEmail && preview.canAttachPdf ? { attachPdf: true } : {}),
+    ...(attachServiceGuideKey && !attachPdf && canSendEmail ? { attachServiceGuideKey } : {}),
+    ...(canSendEmail && productDocs?.length ? { productDocs } : {}),
+    ...(confirmedPalmCount != null ? { confirmedPalmCount } : {}),
+    ...(ccEmails?.length ? { ccEmails } : {}),
+    ...(canSendSms && customSmsText ? { customSmsText } : {}),
+  };
+}
+
 export default function EstimateSendDialog({ request, onClose }) {
   const [preview, setPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(true);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [previewRetryKey, setPreviewRetryKey] = useState(0);
   const [method, setMethod] = useState("");
+  const [attachPdf, setAttachPdf] = useState(false);
+  const [attachServiceGuideKey, setAttachServiceGuideKey] = useState("");
+  const [selectedProductDocs, setSelectedProductDocs] = useState([]);
+  const effectiveAttachPdf = attachPdf && method !== "sms";
   const [scheduledAt, setScheduledAt] = useState("");
   const [ccInput, setCcInput] = useState("");
+  const [smsDraft, setSmsDraft] = useState("");
+  const [smsEdited, setSmsEdited] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [palmCount, setPalmCount] = useState("");
   const [busy, setBusy] = useState(false);
@@ -174,7 +275,13 @@ export default function EstimateSendDialog({ request, onClose }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${API_BASE}/admin/estimates/${request.id}/send-preview`, { headers: headers(), signal: controller.signal })
+    const opts = { headers: headers(), signal: controller.signal };
+    setPreviewLoading(true);
+    setPreviewReady(false);
+    const req = effectiveAttachPdf
+      ? fetch(`${API_BASE}/admin/estimates/${request.id}/send-preview?attachPdf=1`, opts)
+      : fetch(`${API_BASE}/admin/estimates/${request.id}/send-preview`, opts);
+    req
       .then(async (response) => {
         if (response.status === 401) {
           window.location.href = adminLoginUrl(window.location);
@@ -183,20 +290,31 @@ export default function EstimateSendDialog({ request, onClose }) {
         const parsed = await parseJsonReceipt(response);
         if (!response.ok) throw new Error(parsed.data.error || "Could not load the saved estimate.");
         if (!parsed.ok) throw new Error("The server returned an unreadable estimate preview.");
-        if (!controller.signal.aborted) setPreview(parsed.data);
+        if (!controller.signal.aborted) {
+          setPreview(parsed.data);
+          setSmsDraft((prev) => (smsEdited ? prev : (parsed.data?.messages?.sms || "")));
+          setPreviewReady(true);
+          setPreviewLoading(false);
+        }
       })
-      .catch((err) => { if (!controller.signal.aborted) setError(err.message); });
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(err.message);
+          setPreviewReady(false);
+          setPreviewLoading(false);
+        }
+      });
     return () => controller.abort();
-  }, [request.id]);
+  }, [request.id, effectiveAttachPdf, previewRetryKey]);
 
   async function send() {
-    if (inFlight.current || !preview || !method || outcome) return;
+    if (inFlight.current || previewLoading || !previewReady || !preview || !method || outcome) return;
     if (isBrowserOffline()) {
       setError(offlineBlockMessage("quote_send"));
       return;
     }
     const isRetry = Boolean(attempt.current);
-    const validated = validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt: isRetry, method, ccInput });
+    const validated = validateSendInputs({ scheduledAt, preview, palmCount, hasAttempt: isRetry, method, ccInput, smsDraft, smsEdited });
     if (validated.error) { setError(validated.error); return; }
     inFlight.current = true;
     sendingLabel.current = submitLabel;
@@ -204,15 +322,18 @@ export default function EstimateSendDialog({ request, onClose }) {
     setError("");
     // Keep the exact body/key after a transport failure. Only a new dialog is
     // a deliberate new attempt; the server returns completed attempt receipts.
-    attempt.current ||= {
-      sendMethod: method, scheduledAt: validated.scheduled,
-      expectedEditVersion: preview.editVersion, messageVersion: preview.messageVersion,
-      groupVersions: preview.groupVersions,
-      idempotencyKey: crypto.randomUUID(), acknowledgeEngineReview: acknowledged,
-      acknowledgeUncertainSend: acknowledged,
-      ...(validated.confirmedPalmCount != null ? { confirmedPalmCount: validated.confirmedPalmCount } : {}),
-      ...(validated.ccEmails?.length ? { ccEmails: validated.ccEmails } : {}),
-    };
+    attempt.current ||= buildAttemptPayload({
+      method,
+      scheduledAt: validated.scheduled,
+      preview,
+      confirmedPalmCount: validated.confirmedPalmCount,
+      ccEmails: validated.ccEmails,
+      customSmsText: validated.customSmsText,
+      acknowledged,
+      attachPdf,
+      attachServiceGuideKey,
+      productDocs: selectedProductDocs,
+    });
     try {
       const response = await fetch(`${API_BASE}/admin/estimates/${request.id}/send`, {
         method: "POST", headers: headers(), body: JSON.stringify(attempt.current),
@@ -229,6 +350,8 @@ export default function EstimateSendDialog({ request, onClose }) {
         // Server rejected the original request before any provider dispatch — release
         // the attempt lock so the operator can adjust inputs and retry cleanly.
         attempt.current = null;
+        if (verdict.clearProductDocs) setSelectedProductDocs([]);
+        if (verdict.clearServiceGuide) setAttachServiceGuideKey("");
         setError(verdict.error);
         return;
       }
@@ -260,7 +383,12 @@ export default function EstimateSendDialog({ request, onClose }) {
           <Button variant="ghost" disabled={busy} onClick={() => onClose(closeResult())}>Close</Button>
         </div>
         {!preview && !error && <ActionFeedback className="py-6">Loading saved recipient and message…</ActionFeedback>}
-        {error && <ActionFeedback error className="my-4">{error}</ActionFeedback>}
+        {error && <ActionFeedback error className="my-4">
+          {error}
+          {preview && !previewReady && !previewLoading && !outcome && (
+            <div className="mt-2"><Button variant="secondary" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry preview</Button></div>
+          )}
+        </ActionFeedback>}
         {preview && <div className="space-y-5 mt-5">
           <div className="border-b border-zinc-200 pb-4 break-words">
             <p className="font-medium">{preview.customerName || "Unnamed recipient"}</p>
@@ -281,17 +409,66 @@ export default function EstimateSendDialog({ request, onClose }) {
           </fieldset>
           {method && <div className="space-y-3">
             <h3 className="font-medium">Message preview</h3>
-            {method !== "email" && <div><p className="text-14 font-medium mb-1">Text message</p><p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">{preview.messages.sms || "The text template is unavailable. Sending this channel will fail."}</p></div>}
-            {method !== "sms" && <div><p className="text-14 font-medium mb-1">{preview.messages.email?.subject || "Email template unavailable"}</p><p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">{preview.messages.email?.text || "Sending this channel will fail."}</p></div>}
+            {method !== "email" && (
+              <EstimateSmsField
+                defaultSms={preview.messages?.sms}
+                value={smsDraft}
+                edited={smsEdited}
+                locked={locked}
+                onChange={(next) => { setSmsDraft(next); setSmsEdited(next !== preview.messages?.sms); setError(""); }}
+                onReset={() => { setSmsDraft(preview.messages?.sms || ""); setSmsEdited(false); setError(""); }}
+              />
+            )}
+            {method !== "sms" && <div><p className="text-14 font-medium mb-1">{preview.messages?.email?.subject || "Email template unavailable"}</p><p className="whitespace-pre-wrap break-words rounded-sm bg-zinc-50 p-3 text-14">{preview.messages?.email?.text || "Sending this channel will fail."}</p></div>}
             <p className="text-14 text-ink-secondary">Delivery replaces the full estimate URL with a tracked secure link to the same offer.</p>
           </div>}
           <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} /></Field>
+          {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); if (e.target.checked) setAttachServiceGuideKey(""); setError(""); }} /><span>Attach estimate PDF copy (shows pricing in the email)</span></label>}
+          {ccOffered && !preview.proposalMode && Array.isArray(preview.availableServiceGuides) && preview.availableServiceGuides.length > 0 && (
+            <div className="space-y-2">
+              <label className="ui-choice-label flex items-start gap-3 text-14">
+                <Checkbox
+                  className="mt-1 shrink-0"
+                  disabled={locked}
+                  checked={!!attachServiceGuideKey}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setAttachPdf(false);
+                      setAttachServiceGuideKey(preview.availableServiceGuides[0].key);
+                    } else {
+                      setAttachServiceGuideKey("");
+                    }
+                    setError("");
+                  }}
+                />
+                <span>
+                  {preview.availableServiceGuides.length === 1
+                    ? `Attach ${preview.availableServiceGuides[0].label} Guide PDF (no estimate total)`
+                    : "Attach Service Guide PDF (no estimate total)"}
+                </span>
+              </label>
+              {attachServiceGuideKey && preview.availableServiceGuides.length > 1 && (
+                <select
+                  aria-label="Select Service Guide PDF"
+                  className="w-full rounded-sm border border-zinc-300 px-3 py-2 text-14"
+                  disabled={locked}
+                  value={attachServiceGuideKey}
+                  onChange={(e) => { setAttachServiceGuideKey(e.target.value); setError(""); }}
+                >
+                  {preview.availableServiceGuides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
+                </select>
+              )}
+              <p className="text-12 text-ink-secondary">Choose either the Estimate PDF or one Service Guide PDF (product labels/SDS may be attached separately).</p>
+            </div>
+          )}
+          {ccOffered && preview.proposalMode && <p className="text-14 text-ink-secondary">Proposal PDF attaches automatically.</p>}
+          {ccOffered && <ProductDocsPicker estimateId={request.id} disabled={locked} selected={selectedProductDocs} onChange={(next) => { setSelectedProductDocs(next); setError(""); }} />}
           {ccOffered && <Field label="CC (optional)" help="Separate multiple addresses with commas. Each person gets a copy of this estimate email for this send only."><Input aria-label="CC (optional)" type="text" inputMode="email" autoComplete="off" disabled={locked} placeholder="name@example.com, second@example.com" value={ccInput} onChange={(e) => { setCcInput(e.target.value); setError(""); }} /></Field>}
           {preview.satellitePalmCount != null && <Field label="Palms you counted on the aerial photo" help="The satellite count can be too high. Count a clump or a multi-trunk palm as one palm." required><Input type="text" inputMode="numeric" autoComplete="off" disabled={locked} value={palmCount} onChange={(e) => { setPalmCount(e.target.value.replace(/\D/g, "").slice(0, 4)); setError(""); }} /></Field>}
           {needsAcknowledgment && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /><span>{notice} I reviewed this warning and authorize this send.</span></label>}
           {outcome && <EstimateSendOutcome outcome={outcome} preview={preview} />}
           <div className="ui-record-actions border-t border-zinc-200 pt-4">
-            {!outcome && <Button loading={busy} disabled={!method || busy || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}
+            {!outcome && <Button loading={busy} disabled={!method || busy || previewLoading || !previewReady || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}
             {preview.customerUrl && <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(preview.customerUrl); setCopied(true); } catch { setError("Copy failed. Open the saved preview to access the link."); } }}>{copied ? "Link copied" : "Copy secure estimate link"}</Button>}
             <Button variant="secondary" disabled={busy} onClick={() => onClose(closeResult())}>{outcome ? "Done" : "Cancel"}</Button>
           </div>

@@ -136,6 +136,15 @@ describe('GET /api/tech/knowledge/reference', () => {
         label_verified_at: '2026-10-01T00:00:00Z',
         active: true,
       },
+      {
+        id: 'prod-granule',
+        name: 'Heritage G',
+        category: 'fungicide',
+        formulation: 'granular',
+        active_ingredient: 'Azoxystrobin',
+        label_verified_at: '2026-10-01T00:00:00Z',
+        active: true,
+      },
     ];
   });
 
@@ -175,6 +184,23 @@ describe('GET /api/tech/knowledge/reference', () => {
       const metric = body.products.find((p) => p.id === 'prod-ml');
       expect(metric.defaultRate).toBeNull();
       expect(metric.defaultUnit).toBeNull();
+      expect(metric.spreader).toBeUndefined();
+
+      const granule = body.products.find((p) => p.id === 'prod-granule');
+      expect(granule.spreader).toMatchObject({
+        spreader: 'LESCO rotary',
+        rows: expect.arrayContaining([
+          expect.objectContaining({ lbPer1000: 2, settingLabel: '#10½' }),
+          expect.objectContaining({ lbPer1000: 3, settingLabel: '#13½' }),
+          expect.objectContaining({ lbPer1000: 4, settingLabel: '#15½' }),
+        ]),
+      });
+
+      const areaAddonFireAnt = body.protocols.find((p) => p.id === 'area_addon')?.visits.find((v) => v.visit === 3);
+      const topchoiceMix = (areaAddonFireAnt?.mixRates || []).find((r) => /Topchoice/i.test(r.product));
+      if (topchoiceMix) {
+        expect(topchoiceMix.spreader).toMatchObject({ setting: 8 });
+      }
 
       // Protocols: non-empty, free of $ tokens or owner cost keys, and preserves Area Add-On visitType/productHints/labelFacts
       expect(body.protocols.length).toBeGreaterThan(0);
@@ -190,6 +216,20 @@ describe('GET /api/tech/knowledge/reference', () => {
       });
       const spotVisit = areaAddon.visits.find((v) => v.visit === 2);
       expect(spotVisit.labelFacts.safety).toMatch(/FIFRA 2\(ee\)/i);
+
+      // Protocols include price-free, mL-free mixRates for field dosing lookup (2026-12-03).
+      const pest = body.protocols.find((p) => p.id === 'pest');
+      expect(pest.safetyRules.join(' ')).toMatch(/25 ft water setback/);
+      expect(pest.visits[0].mixRates).toEqual(expect.arrayContaining([
+        expect.objectContaining({ product: 'LESCO Crosscheck Plus', perGallon: { amount: 0.625, unit: 'fl oz' } }),
+      ]));
+      const termite = body.protocols.find((p) => p.id === 'termite');
+      expect(termite.visits.find((v) => v.visit === 4).mixRates).toEqual([
+        expect.objectContaining({ product: 'Termidor Foam', dose: expect.stringMatching(/Ready-to-use/i) }),
+      ]);
+      expect(termite.visits.find((v) => v.visit === 8).visitType).toMatch(/Annual Member Termite Inspection/i);
+      const nonchem = body.protocols.find((p) => p.id === 'field_nonchemical');
+      expect(nonchem.visits.map((v) => v.visitType)).toEqual(['Mud Dauber Nest Removal', 'Web Sweep', 'Wildlife Trapping — Refer Out']);
 
       // Species: approved entries present
       expect(Array.isArray(body.species)).toBe(true);

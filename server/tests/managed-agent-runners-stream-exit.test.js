@@ -16,8 +16,6 @@ jest.mock('../services/bi-agent-tools', () => ({ executeBITool: (...a) => mockEx
 jest.mock('../services/bi-agent-config', () => ({
   BI_AGENT_CONFIG: { model: 'bi-model', system: 'bi-system-prompt', tools: [{ type: 'custom', name: 'get_revenue_snapshot' }] },
 }));
-jest.mock('../services/content/content-agent-tools', () => ({ executeContentTool: jest.fn() }));
-jest.mock('../services/content/content-agent-config', () => ({ CONTENT_AGENT_CONFIG: { model: 'content-model' } }));
 jest.mock('../models/db', () => () => ({ insert: async () => {}, where: () => ({ first: async () => null }) }));
 jest.mock('../services/lead-response-tools', () => ({ executeLeadTool: (...args) => mockExecuteLeadTool(...args) }));
 jest.mock('../services/lead-response-agent-config', () => ({ LEAD_RESPONSE_AGENT_CONFIG: { model: 'lead-model' } }));
@@ -63,7 +61,6 @@ const recorded = () => mockRecordSessionUsage.mock.calls[0][0];
 
 const RUNNERS = [
   ['bi-agent', '../services/bi-agent', 'agent_bi', (m) => m.run({ skipSMS: true })],
-  ['content-agent', '../services/content/content-agent', 'agent_content', (m) => m.run({ topic: 'termites', publishDraft: false, distributeSocial: false })],
   ['lead-response-agent', '../services/lead-response-agent', 'agent_lead', (m) => m.processLead({ leadId: 'lead-1', customerId: 'cust-1', name: 'Test Lead', phone: '+19415550100' })],
 ];
 

@@ -163,8 +163,8 @@ async function completeRun(runId, { status, totals, error = null }) {
 // content to reopen a later recurrence. Skips resolved cards so repeated
 // recovery passes do not rewrite history. `stillOpen` adds the family's own
 // conditions to the correlated "visit still matches" subquery.
-async function retireResolvedNotices({ keyPattern, stillOpen, resolvedTitle, resolution, body }, nowDate) {
-  await db('notifications')
+async function retireResolvedNotices({ keyPattern, stillOpen, resolvedTitle, resolution, body }, nowDate, conn = db) {
+  await conn('notifications')
     .where({ recipient_type: 'admin', category: 'schedule_conflict' })
     .whereNot('title', resolvedTitle)
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [keyPattern])
@@ -181,7 +181,7 @@ async function retireResolvedNotices({ keyPattern, stillOpen, resolvedTitle, res
     })
     .update({
       ...require('../notification-service')._private.doneColumns({
-        by: 'auto-dispatch', resolution, at: nowDate, keepExisting: true, conn: db,
+        by: 'auto-dispatch', resolution, at: nowDate, keepExisting: true, conn,
       }),
       title: resolvedTitle,
       body,
@@ -242,7 +242,7 @@ const DUE_DATE_RESOLVED_TITLE = 'Recurring placement alert resolved';
 // The move-check-down notice (check-down-notice.js) is counted and NOT capped
 // either: one ring per outage, for a tool that has stopped moving visits.
 const CHECK_DOWN_KEY = 'auto-dispatch-check-down';
-const BUDGET_LANE_KEYS = ['auto-dispatch-missing-geo:', 'recurring-no-window:', 'auto-dispatch-reminder-sync:', 'auto-dispatch-needs-person:', 'auto-dispatch-proofreader:', DUE_DATE_KEY, CHECK_DOWN_KEY, ...WATCHDOG_BELL_KEYS];
+const BUDGET_LANE_KEYS = ['auto-dispatch-missing-geo:', 'recurring-no-window:', 'auto-dispatch-reminder-sync:', 'auto-dispatch-needs-person:', 'auto-dispatch-proofreader:', 'auto-dispatch-proofreader-stuck:', DUE_DATE_KEY, CHECK_DOWN_KEY, ...WATCHDOG_BELL_KEYS];
 // Titles a retired notice is rewritten to; the budget read must skip them.
 const NO_WINDOW_RESOLVED_TITLE = 'Recurring visit time alert resolved';
 const MISSING_GEO_RESOLVED_TITLE = 'Address pin alert resolved';

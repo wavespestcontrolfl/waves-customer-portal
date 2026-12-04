@@ -84,8 +84,7 @@ const getQualityGate = lazy('content-quality-gate', './content-quality-gate');
 const getSeoCompletionGate = lazy('seo-completion-gate', './seo-completion-gate');
 const getAstroPublisher = lazy('astro-publisher', '../content-astro/astro-publisher');
 const getIndexNow = lazy('indexnow', '../seo/indexnow-submit');
-const getLinkPlanner = lazy('internal-link-planner', './internal-link-planner');
-const getInternalLinkExecutor = lazy('internal-link-pr-executor', './internal-link-pr-executor');
+const getAstroCorpusLoader = lazy('astro-corpus-loader', './astro-corpus-loader');
 const getSitemap = lazy('sitemap-manager', '../seo/sitemap-manager');
 const getPostPublishVisibilityWorker = lazy('post-publish-visibility-worker', './post-publish-visibility-worker');
 const getAiVisibilityGate = lazy('ai-visibility-gate', './ai-visibility-gate');
@@ -195,7 +194,6 @@ const TRUST_BUILD_THRESHOLD = parseInt(process.env.TRUST_BUILD_THRESHOLD || THRE
 // approveAndPublishNamedCompetitor). Mirrored by approve-autonomous-run.js.
 const APPROVABLE_PUBLISH_SKIP_REASONS = Object.freeze(['named_competitor_review', 'affiliate_review']);
 const DEFAULT_MIN_SCORE = THRESHOLDS.minScoreToAct;
-const INTERNAL_LINK_RETRYABLE_STATUSES = ['pending', 'queued', 'patch_candidate', 'skipped', 'failed'];
 
 // Per-action-type shadow mode. Reads env var SHADOW_MODE_<ACTION_TYPE>
 // (uppercase, dots/dashes → underscores). Unset → shadow ON. Set to
@@ -258,8 +256,6 @@ class AutonomousRunner {
     const queue = getQueue();
     if (!queue) return finalize(run, t0, { outcome: 'failed', failure_message: 'opportunity-queue unavailable' });
     if (dryRun) return this._previewNext({ queue, minScore, t0 });
-
-    await this._verifyMergedInternalLinkPrs(run);
 
     // 1. Claim.
     const t1 = Date.now();
@@ -2446,8 +2442,8 @@ class AutonomousRunner {
     // For city-service and customer-question, load sibling pages
     // matching the service for Jaccard comparison.
     if (brief.page_type !== 'city-service' && brief.page_type !== 'customer-question') return [];
-    const planner = getLinkPlanner();
-    if (!planner?.loadAstroCorpus && !planner?.loadAstroCorpusFromGitHub) {
+    const loader = getAstroCorpusLoader();
+    if (!loader?.loadAstroCorpus && !loader?.loadAstroCorpusFromGitHub) {
       if (required) throw new Error('sibling_corpus_loader_unavailable');
       return [];
     }
@@ -2465,8 +2461,8 @@ class AutonomousRunner {
     // All published blog posts, for supporting-blog dedup. Fail-closed when
     // required: an unverifiable corpus must not let a possible duplicate
     // through (the run is skipped/parked and retried next cycle).
-    const planner = getLinkPlanner();
-    if (!planner?.loadAstroCorpus && !planner?.loadAstroCorpusFromGitHub) {
+    const loader = getAstroCorpusLoader();
+    if (!loader?.loadAstroCorpus && !loader?.loadAstroCorpusFromGitHub) {
       if (required) throw new Error('blog_corpus_loader_unavailable');
       return [];
     }
@@ -3406,114 +3402,14 @@ class AutonomousRunner {
     return titles;
   }
 
-  async _handleInternalLinksAction(brief, run) {
-    const planner = getLinkPlanner();
-    if (!planner?.planForTarget) {
-      return {
-        notes: 'pending_review:internal_link_planner_unavailable',
-        patch: {
-          outcome: 'completed_pending_review',
-          skip_reason: 'internal_link_planner_unavailable',
-          reviewer_notes: 'Internal-link planner module was unavailable; route manually.',
-        },
-      };
-    }
-
-    const t = Date.now();
-    // Live runs need the real corpus: a GitHub outage must throw (the action
-    // catch releases the claim for retry), not look like "no candidates".
-    const corpus = await this._loadAstroCorpus({ required: !run.shadow_mode });
-    const excludeSource = await getProtectedPages()?.protectedSourcePredicate?.({ db });
-    const tasks = planner.planForTarget(
-      { url: brief.target_url, keyword: brief.target_keyword, city: brief.city, service: brief.service, title: brief.title },
-      { corpus, opportunityId: run.opportunity_id, excludeSource }
-    );
-    if (!tasks.length) {
-      // No keyword in the log line — brief.target_keyword can carry the
-      // customer-derived opportunity query verbatim (PII); the URL and
-      // opportunity id are enough to look it up.
-      logger.warn(`[autonomous-runner] internal-link planner found ZERO anchor opportunities for ${brief.target_url} (opportunity: ${run.opportunity_id || 'none'}) across ${corpus.length} corpus pages — no link tasks queued for this target`);
-    }
-    const taskIds = [];
-    for (const task of tasks) {
-      const queued = await queueInternalLinkTaskForDryRun(task, run.opportunity_id);
-      if (queued?.id) taskIds.push(queued.id);
-    }
-    run.link_plan_ms = Date.now() - t;
-    const executor = getInternalLinkExecutor();
-    let dryRunResult = null;
-    if (executor?.runDryRun && taskIds.length) {
-      const t2 = Date.now();
-      // Every planned task is dry-run before the claim completes: the sweep
-      // ships only patch_candidate rows, so a task left queued here would
-      // never be evaluated again.
-      dryRunResult = await executor.runDryRun({ taskIds, limit: taskIds.length });
-      run.link_execute_ms = Date.now() - t2;
-    }
-    const candidates = Number((dryRunResult?.results || []).filter((result) => result.status === 'patch_candidate').length);
-    const skipped = Number((dryRunResult?.results || []).filter((result) => result.status === 'skipped').length);
-    const failed = Number((dryRunResult?.results || []).filter((result) => result.status === 'failed').length);
-    const summary = `queued=${taskIds.length}:candidates=${candidates}:skipped=${skipped}:failed=${failed}`;
-    // No candidate because GitHub/network was down (not because the links
-    // don't fit): release the claim so the opportunity is retried, rather
-    // than closing it as having no candidates. The failed rows are
-    // retryable and get re-queued when it is planned again.
-    const transient = (dryRunResult?.results || []).some((r) => r.status === 'failed' && executor?.isTransientLoadFailure?.(r.failure_reason));
-    if (!run.shadow_mode && candidates === 0 && transient) {
-      return {
-        claim: 'release',
-        notes: `internal_links_transient_failure:${summary}`,
-        patch: {
-          outcome: 'deferred_gate_retry',
-          skip_reason: 'internal_links_transient_failure',
-          link_tasks_queued: taskIds.length,
-          reviewer_notes: `Dry-run hit a transient load failure; opportunity released for retry (${summary}).`,
-        },
-      };
-    }
-    // Live mode: the run's job ends at planning. Shipping belongs to ONE
-    // path — the daily candidate sweep opens the PR and the autonomous PR
-    // poller merges it (InternalLinkPrExecutor) — so a run never waits on a
-    // PR and nothing has to tie a run to the PR that ships its links.
-    if (!run.shadow_mode) {
-      // Mixed results: tasks that failed only on a transient load error go
-      // back to the pool before the claim completes (the sweep revalidates).
-      if (candidates > 0 && executor?.requeueTransientDryRunFailures) {
-        await executor.requeueTransientDryRunFailures(dryRunResult?.results);
-      }
-      if (candidates > 0) {
-        return {
-          claim: 'complete',
-          notes: `internal_links_planned:${summary}`,
-          patch: {
-            // Planned, not published: publication accounting (digest, caps,
-            // visibility, rankings) counts only completed_published, and the
-            // links ship later only if every auto-merge gate passes.
-            outcome: 'completed_planned',
-            link_tasks_queued: taskIds.length,
-            reviewer_notes: `Planned ${candidates} internal-link candidate(s); the daily sweep ships them through the auto-merge checks.`,
-          },
-        };
-      }
-      return {
-        claim: 'skip',
-        notes: `internal_links_no_candidates:${summary}`,
-        patch: {
-          outcome: 'skipped_gate_fail',
-          skip_reason: 'internal_links_no_candidates',
-          link_tasks_queued: taskIds.length,
-          reviewer_notes: `No shippable internal-link candidate: ${summary}.`,
-        },
-      };
-    }
-    const reason = 'internal_links_dry_run_shadow';
+  async _handleInternalLinksAction() {
     return {
-      notes: `${reason}:${summary}`,
+      claim: 'skip',
+      notes: 'internal_link_robot_retired',
       patch: {
-        outcome: 'completed_pending_review',
-        skip_reason: reason,
-        link_tasks_queued: taskIds.length,
-        reviewer_notes: `Queued ${taskIds.length} internal-link task(s); dry-run produced ${candidates} patch candidate(s), ${skipped} skipped, and ${failed} failed.`,
+        outcome: 'skipped_gate_fail',
+        skip_reason: 'internal_link_robot_retired',
+        reviewer_notes: 'Autonomous internal-link robot has been retired; handle internal links manually in Astro.',
       },
     };
   }
@@ -3787,35 +3683,6 @@ class AutonomousRunner {
     };
   }
 
-  async _verifyMergedInternalLinkPrs(run) {
-    if (!envBool('AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN', false)) return null;
-    const executor = getInternalLinkExecutor();
-    if (!executor?.runPostMergeVerification) return null;
-    const t = Date.now();
-    try {
-      const timeoutMs = envInt('AUTONOMOUS_INTERNAL_LINK_VERIFY_TIMEOUT_MS', 15000);
-      const result = await withTimeout(
-        executor.runPostMergeVerification({
-          limit: envInt('AUTONOMOUS_INTERNAL_LINK_VERIFY_LIMIT', 10),
-        }),
-        timeoutMs,
-        `internal_link_verify_timeout_${timeoutMs}ms`
-      );
-      const rows = Array.isArray(result?.results) ? result.results : [];
-      run.internal_link_verify_ms = Date.now() - t;
-      run.internal_link_verify_count = Number(result?.count || rows.length || 0);
-      run.internal_link_verified_count = rows.filter((row) => row.status === 'verified').length;
-      run.internal_link_verify_failed_count = rows.filter((row) => row.status === 'failed' || row.failure_reason).length;
-      logger.info(`[autonomous-runner] internal-link verification: checked=${run.internal_link_verify_count} verified=${run.internal_link_verified_count} failed=${run.internal_link_verify_failed_count}`);
-      return result;
-    } catch (err) {
-      run.internal_link_verify_ms = Date.now() - t;
-      run.internal_link_verify_error = err.message;
-      logger.warn(`[autonomous-runner] internal-link verification skipped: ${err.message}`);
-      return null;
-    }
-  }
-
   _hasDraftBriefPublisher(draft, brief) {
     const publisher = getAstroPublisher();
     // Refresh of an existing page uses the freeze-preserving publishRefresh path.
@@ -3845,13 +3712,6 @@ class AutonomousRunner {
         reason: 'canary_p1_findings',
         notes: `Canary guard blocked publish because SEO completion has ${seoCompletionResult.summary.p1} P1 finding(s), above max ${maxP1}.`,
       };
-    }
-
-    if (envBool('AUTONOMOUS_CONTENT_REQUIRE_INTERNAL_LINK_PLAN', false)) {
-      const planner = getLinkPlanner();
-      if (!planner?.planForTarget) {
-        return { ok: false, reason: 'canary_internal_link_planner_unavailable', notes: 'Canary guard requires internal-link planning before publish.' };
-      }
     }
 
     if (envBool('AUTONOMOUS_CONTENT_REQUIRE_POST_PUBLISH_CHECK', false)) {
@@ -4776,7 +4636,6 @@ class AutonomousRunner {
     const out = {};
     const publisher = getAstroPublisher();
     const indexNow = getIndexNow();
-    const planner = getLinkPlanner();
 
     // A gate-off backfill can lose its page reservation to an ordinary
     // refresh while this worker is drafting. Re-read durable ownership at the
@@ -4880,55 +4739,24 @@ class AutonomousRunner {
       run.index_submit_ms = Date.now() - t2;
     }
 
-    // Internal-link planning.
-    if (planner?.planForTarget && out.published_url) {
-      const t3 = Date.now();
-      try {
-        const corpus = await this._loadAstroCorpus({ required: false });
-        const excludeSource = await getProtectedPages()?.protectedSourcePredicate?.({ db });
-        const tasks = planner.planForTarget(
-          { url: out.published_url, keyword: brief.target_keyword, city: brief.city, service: brief.service },
-          { corpus, opportunityId: run.opportunity_id, excludeSource }
-        );
-        if (!tasks.length) {
-          // No keyword in the log line — brief.target_keyword can carry the
-          // customer-derived opportunity query verbatim (PII).
-          logger.warn(`[autonomous-runner] internal-link planner planned ZERO NEW link tasks for freshly published ${out.published_url} (opportunity: ${run.opportunity_id || 'none'}) across ${corpus.length} corpus pages`);
-        }
-        // Same insert-or-refresh helper as the action path. No per-task
-        // catch: a DB failure must reach the surrounding link-planner catch
-        // instead of recording tasks.length as queued with no rows written;
-        // the count reflects rows actually inserted/refreshed.
-        let queuedCount = 0;
-        for (const task of tasks) {
-          const queued = await queueInternalLinkTaskForDryRun(task, run.opportunity_id);
-          if (queued?.id) queuedCount++;
-        }
-        out.link_tasks_queued = queuedCount;
-      } catch (err) {
-        logger.warn(`[autonomous-runner] link-planner failed: ${err.message}`);
-      }
-      run.link_plan_ms = Date.now() - t3;
-    }
-
     return out;
   }
 
   async _loadAstroCorpus({ collections = ['blog', 'services', 'locations'], required = false } = {}) {
-    const planner = getLinkPlanner();
-    if (!planner) {
+    const loader = getAstroCorpusLoader();
+    if (!loader) {
       if (required) throw new Error('astro_corpus_loader_unavailable');
       return [];
     }
 
     const astroDir = process.env.ASTRO_REPO_DIR;
-    if (astroDir && planner.loadAstroCorpus) {
-      return planner.loadAstroCorpus(astroDir, { collections });
+    if (astroDir && loader.loadAstroCorpus) {
+      return loader.loadAstroCorpus(astroDir, { collections });
     }
 
-    if (planner.loadAstroCorpusFromGitHub) {
+    if (loader.loadAstroCorpusFromGitHub) {
       try {
-        return await planner.loadAstroCorpusFromGitHub({ collections });
+        return await loader.loadAstroCorpusFromGitHub({ collections });
       } catch (err) {
         if (required) throw err;
         logger.warn(`[autonomous-runner] optional Astro corpus GitHub load skipped: ${err.message}`);
@@ -5720,60 +5548,6 @@ function nextEtWeekStart(date = new Date()) {
   return startOfEtWeek(addETDays(startOfEtWeek(date), 7));
 }
 
-async function queueInternalLinkTaskForDryRun(task, opportunityId) {
-  const inserted = await db('content_internal_link_tasks')
-    .insert(task)
-    .onConflict(['source_file', 'target_url', 'anchor_text'])
-    .ignore()
-    .returning('id');
-  const insertedId = firstReturnedId(inserted);
-  if (insertedId) return { id: insertedId, inserted: true };
-
-  // Reviewer verdicts (LLM reader check, Codex findings) stay terminal: a
-  // replan never re-queues them (see REVIEWER_REJECTION_PREFIXES).
-  const { REVIEWER_REJECTION_PREFIXES = [] } = getInternalLinkExecutor() || {};
-  const notReviewerRejected = (q) => q.whereNull('skip_reason').orWhere((inner) => {
-    for (const prefix of REVIEWER_REJECTION_PREFIXES) inner.andWhere('skip_reason', 'not like', `${prefix}%`);
-  });
-  const existing = await db('content_internal_link_tasks')
-    .select('id', 'status')
-    .where({
-      source_file: task.source_file,
-      target_url: task.target_url,
-      anchor_text: task.anchor_text,
-    })
-    .whereIn('status', INTERNAL_LINK_RETRYABLE_STATUSES)
-    .where(notReviewerRejected)
-    .first();
-  if (!existing?.id) return null;
-
-  const refreshed = await db('content_internal_link_tasks')
-    .where({ id: existing.id })
-    .whereIn('status', INTERNAL_LINK_RETRYABLE_STATUSES)
-    .where(notReviewerRejected)
-    .update({
-      status: 'queued',
-      opportunity_id: opportunityId || task.opportunity_id || null,
-      // Refresh what the current plan selected — keyword (rows planned
-      // before the column existed carry null) AND the placement fields: a
-      // stale source_offset would pin the executor to an occurrence an
-      // earlier planner chose, not the one this plan scored.
-      target_keyword: task.target_keyword || null,
-      source_offset: Number.isInteger(task.source_offset) ? task.source_offset : null,
-      context_snippet: task.context_snippet || null,
-      // A replan from a corpus that omits the target emits target_file:null
-      // — never erase a known path with it (root-slug blogs can't re-derive
-      // the file from the URL and would fail target_file_not_found).
-      ...(task.target_file ? { target_file: task.target_file } : {}),
-      skip_reason: null,
-      failure_reason: null,
-      updated_at: new Date(),
-    });
-  if (Number(refreshed || 0) < 1) return null;
-
-  return { id: existing.id, inserted: false, refreshed: true };
-}
-
 function parseJsonMaybe(value, fallback = null) {
   if (value == null) return fallback;
   if (typeof value === 'object') return value;
@@ -5884,9 +5658,7 @@ module.exports._internals = {
   envInt,
   agentSessionTimeoutMs,
   dailyBatchLimit,
-  INTERNAL_LINK_RETRYABLE_STATUSES,
   firstReturnedId,
-  queueInternalLinkTaskForDryRun,
   normalizeContentPath,
   protectedPageCandidateUrl,
   cityServicePath,

@@ -1,4 +1,4 @@
-// Jest Snapshot v1, https://goo.gl/fbAQLP
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
 exports[`catalog identity beats the words in a name exactly these catalog keys are rain-OK 1`] = `
 [

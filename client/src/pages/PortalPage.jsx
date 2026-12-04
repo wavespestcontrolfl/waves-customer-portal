@@ -10,6 +10,8 @@ import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import usePortalRead, { PortalReadProvider, READ_TIMEOUT_MS, usePortalRefresh } from '../hooks/usePortalRead';
 import { homeIdentityKey, readHomeReads } from '../lib/homeSnapshot';
+import { formatFrameMeta, resolveProgressionSelection } from '../lib/lawn-slider';
+import LawnSliderControls from '../components/lawn/LawnSliderControls';
 import PropertySelectionRevalidator from '../components/portal/PropertySelectionRevalidator';
 import { PortalRefreshArea, SavedPortalRead } from '../components/portal/PortalRefresh';
 import { formatAddress } from '../utils/format-address';
@@ -897,8 +899,36 @@ function usePropertyAlerts() {
 // =========================================================================
 // BEFORE / AFTER PHOTO COMPARISON SLIDER — real S3 photos or gradient fallback
 // =========================================================================
+function resolvePortalSliderFrames(beforeAfter, selectedBeforeIdx, showLightMatched) {
+  const sel = resolveProgressionSelection(beforeAfter?.progression, {
+    selectedBeforeIdx,
+    defaultBeforeIndex: beforeAfter?.defaultBeforeIndex ?? null,
+    showLightMatched,
+  });
+  if (sel) {
+    return {
+      priors: sel.priors, activeIdx: sel.activeIdx, hasLightMatch: sel.hasLightMatch,
+      beforePhotoUrl: sel.beforeSrc, afterPhotoUrl: sel.afterSrc,
+      beforeDate: sel.before.date, afterDate: sel.after.date,
+      beforeScore: sel.before.score, afterScore: sel.after.score,
+      beforeMeta: formatFrameMeta(sel.before), afterMeta: formatFrameMeta(sel.after),
+    };
+  }
+  return {
+    priors: [], activeIdx: 0, hasLightMatch: false,
+    beforePhotoUrl: beforeAfter?.before?.photoUrl || null,
+    afterPhotoUrl: beforeAfter?.after?.photoUrl || null,
+    beforeDate: beforeAfter?.before?.date, afterDate: beforeAfter?.after?.date,
+    beforeScore: beforeAfter?.before?.overallScore, afterScore: beforeAfter?.after?.overallScore,
+    beforeMeta: '', afterMeta: '',
+  };
+}
+
 function BeforeAfterSlider({ beforeAfter }) {
   const [position, setPosition] = useState(50);
+  const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
+  const [showLightMatched, setShowLightMatched] = useState(true);
+  useEffect(() => { setSelectedBeforeIdx(null); }, [beforeAfter]);
   const containerRef = useRef(null);
   const dragging = useRef(false);
   // rAF-throttled writes — a state set per pointermove re-rendered the card
@@ -935,20 +965,33 @@ function BeforeAfterSlider({ beforeAfter }) {
     dragging.current = false;
   }, []);
 
-  const hasBeforePhoto = beforeAfter?.before?.photoUrl;
-  const hasAfterPhoto = beforeAfter?.after?.photoUrl;
-  const beforeDate = beforeAfter?.before?.date;
-  const afterDate = beforeAfter?.after?.date;
+  const view = resolvePortalSliderFrames(beforeAfter, selectedBeforeIdx, showLightMatched);
 
-  const beforeStyle = hasBeforePhoto
-    ? { backgroundImage: `url(${beforeAfter.before.photoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+  const beforeStyle = view.beforePhotoUrl
+    ? { backgroundImage: `url(${view.beforePhotoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
     : { background: `linear-gradient(135deg, ${B.grayDark} 0%, ${B.grayMid} 60%, ${B.grayLight} 100%)` };
 
-  const afterStyle = hasAfterPhoto
-    ? { backgroundImage: `url(${beforeAfter.after.photoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+  const afterStyle = view.afterPhotoUrl
+    ? { backgroundImage: `url(${view.afterPhotoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
     : { background: `linear-gradient(135deg, ${B.wavesBlue} 0%, ${B.sky} 100%)` };
 
   return (
+    <>
+    <LawnSliderControls
+      priors={view.priors}
+      activeIdx={view.activeIdx}
+      onSelectIdx={setSelectedBeforeIdx}
+      formatLabel={(frame, idx) => {
+        const lbl = frame.date ? fmtDate(frame.date, { month: 'short', day: 'numeric' }) : `Visit ${idx + 1}`;
+        return idx === 0 ? `Visit 1 · ${lbl}` : lbl;
+      }}
+      hasLightMatch={view.hasLightMatch}
+      showLightMatched={showLightMatched}
+      onToggleLightMatch={() => setShowLightMatched((v) => !v)}
+      accentColor={B.navy}
+      borderColor={B.grayLight}
+      textColor={B.navy}
+    />
     <div
       ref={containerRef}
       onPointerDown={onPointerDown}
@@ -961,7 +1004,7 @@ function BeforeAfterSlider({ beforeAfter }) {
          the divider, and pointercancel resets the drag when the browser
          claims a vertical gesture. */
       style={{
-        position: 'relative', width: '100%', height: 220, borderRadius: 14,
+        position: 'relative', width: '100%', aspectRatio: '4 / 3', minHeight: 220, maxHeight: 380, borderRadius: 14,
         overflow: 'hidden', cursor: 'ew-resize', userSelect: 'none', touchAction: 'pan-y',
       }}
     >
@@ -976,11 +1019,12 @@ function BeforeAfterSlider({ beforeAfter }) {
           borderRadius: 10, padding: '8px 14px', textAlign: 'center',
         }}>
           <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>
-            BEFORE {beforeDate ? `— ${fmtDate(beforeDate, { month: 'short', day: 'numeric' })}` : ''}
+            BEFORE {view.beforeDate ? `— ${fmtDate(view.beforeDate, { month: 'short', day: 'numeric' })}` : ''}
           </div>
-          {beforeAfter?.before?.overallScore != null && (
+          {view.beforeMeta ? <div style={{ color: '#e2e8f0', fontSize: 14, marginTop: 2 }}>{view.beforeMeta}</div> : null}
+          {view.beforeScore != null && (
             <div style={{ color: B.yellow, fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              Score: {beforeAfter.before.overallScore}%
+              Score: {view.beforeScore}%
             </div>
           )}
         </div>
@@ -1000,11 +1044,12 @@ function BeforeAfterSlider({ beforeAfter }) {
           borderRadius: 10, padding: '8px 14px', textAlign: 'center',
         }}>
           <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>
-            AFTER {afterDate ? `— ${fmtDate(afterDate, { month: 'short', day: 'numeric' })}` : ''}
+            AFTER {view.afterDate ? `— ${fmtDate(view.afterDate, { month: 'short', day: 'numeric' })}` : ''}
           </div>
-          {beforeAfter?.after?.overallScore != null && (
+          {view.afterMeta ? <div style={{ color: '#e2e8f0', fontSize: 14, marginTop: 2 }}>{view.afterMeta}</div> : null}
+          {view.afterScore != null && (
             <div style={{ color: B.glassNavy, fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              Score: {beforeAfter.after.overallScore}%
+              Score: {view.afterScore}%
             </div>
           )}
         </div>
@@ -1026,6 +1071,7 @@ function BeforeAfterSlider({ beforeAfter }) {
         }}>⇔</div>
       </div>
     </div>
+    </>
   );
 }
 
@@ -9573,7 +9619,15 @@ function AwayWatchSection({ enabled, prefs, updateField, withdrawPair, error, st
   );
 }
 
-function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty }) {
+function PropertyTab({
+  customer,
+  propertyId = null,
+  propertyLabel = null,
+  isSecondaryProperty = false,
+  selectedPropertyEntry = null,
+  wateringPlanCustomerId,
+  onOpenWateringProperty,
+}) {
   const portalGlass = usePortalGlass();
   const compact = useIsMobile(760);
   const [prefs, setPrefs] = useState(null);
@@ -9615,6 +9669,9 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
   // Identity these edits belong to. The whole portal tree remounts on any
   // property/customer change, so capturing once at mount is sufficient.
   const editsCustomerIdRef = useRef(customer?.id);
+  // Capture propertyId at mount so a property switch mid-edit can never write to another home.
+  const editsPropertyIdRef = useRef(propertyId || null);
+  const [inheritedFromPrimary, setInheritedFromPrimary] = useState(false);
   const [serverHasLawnCare, setServerHasLawnCare] = useState(null);
   const [serverHasLawnService, setServerHasLawnService] = useState(null);
   // A legacy row stored "off" by the retired toggle: the report and Monday
@@ -9633,25 +9690,35 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
   const loadPropertyPreferences = useCallback(() => {
     setLoading(true);
     setLoadError('');
-    api.getPropertyPreferences()
+    const targetPropertyId = editsPropertyIdRef.current;
+    const req = targetPropertyId
+      ? api.getPropertyPreferences(targetPropertyId)
+      : api.getPropertyPreferences();
+    req
       .then(d => {
+        if (isSecondaryProperty && targetPropertyId && d.isSecondary !== true) {
+          setLoadError('Per-property settings are not enabled for this home yet. Please refresh shortly.');
+          setLoading(false);
+          return;
+        }
         setPrefs(d.preferences);
         lastSavedRef.current = d.preferences;
         screenStampRef.current = d.preferences?.irrigationHomeChangedAt ?? null;
+        setInheritedFromPrimary(Boolean(d.inherited));
         // Server-side lawn eligibility (tier / turf type OR recurring lawn
         // service evidence) — the same test the PUT applies to Weekly
         // Inches, so the field never renders and then drops on save.
         if (typeof d.hasLawnCare === 'boolean') setServerHasLawnCare(d.hasLawnCare);
         if (typeof d.hasLawnService === 'boolean') setServerHasLawnService(d.hasLawnService);
         setIrrigationSuppressed(d.irrigationSuppressed === true);
-        setAwayWatchEnabled(d.awayWatchEnabled === true);
+        setAwayWatchEnabled(!isSecondaryProperty && d.awayWatchEnabled === true);
         setLoading(false);
       })
       .catch(err => {
         setLoadError(err?.message || 'Could not load property preferences.');
         setLoading(false);
       });
-  }, []);
+  }, [isSecondaryProperty]);
 
   useEffect(() => {
     loadPropertyPreferences();
@@ -9706,7 +9773,13 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
         const savingIrrigationRevision = irrigationEditRevision.current;
         const savingAwayWatchRevision = awayWatchPairRevision.current;
         try {
-          const result = await api.updatePropertyPreferences(toSave);
+          const targetPropertyId = editsPropertyIdRef.current;
+          const result = targetPropertyId
+            ? await api.updatePropertyPreferences(toSave, targetPropertyId)
+            : await api.updatePropertyPreferences(toSave);
+          if (typeof result?.inherited === 'boolean') {
+            setInheritedFromPrimary(result.inherited);
+          }
           const rejectedFields = Array.isArray(result?.rejected) ? result.rejected : [];
           if (SPRINKLER_TIMER_FIELDS.some((field) => field in toSave)) {
             timerRefusedRef.current = rejectedFields.some((r) => SPRINKLER_TIMER_FIELDS.includes(r.field));
@@ -10157,21 +10230,25 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
     if (!value || value === 'no_preference') return fallback;
     return String(value).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
   };
-  const fullAddress = formatPropertyAddress(customer);
-  const cleanTurf = (customer.property?.lawnType || '').replace(/\s*(Full Sun|Shade|Sun\/Shade)\s*/gi, '').trim() || 'Not set';
+  const fullAddress = isSecondaryProperty
+    ? (selectedPropertyEntry ? formatPropertyAddress(selectedPropertyEntry) : (propertyLabel || ''))
+    : formatPropertyAddress(customer);
+  const cleanTurf = isSecondaryProperty
+    ? 'Not set'
+    : ((customer.property?.lawnType || '').replace(/\s*(Full Sun|Shade|Sun\/Shade)\s*/gi, '').trim() || 'Not set');
   const tierHasLawnCare = ['Silver', 'Gold', 'Platinum'].includes(String(customer.tier || ''));
   // Local shortcut OR the server's recurring-lawn-service evidence — a
   // standalone lawn-plan customer with no turf type on file used to get no
   // Weekly Inches field at all (found on a customer's phone 2026-08-27).
-  const hasLawnCare = tierHasLawnCare || !!String(customer.property?.lawnType || '').trim() || serverHasLawnCare === true;
+  const hasLawnCare = tierHasLawnCare || (!isSecondaryProperty && !!String(customer.property?.lawnType || '').trim()) || serverHasLawnCare === true;
   // The sprinkler timer card is a lawn surface: the server's answer only, by the Lawn Health card's rule (owner ruling
   // 2026-08-28). A tier counts any two services and a pest-only home can have a turf type on file, so neither counts.
   const hasLawnService = serverHasLawnService === true;
   // Schema semantics (initial_schema.js): property_sqft IS the treated lawn
   // area and bed_sqft is the separate ornamental-bed measurement — never
   // subtract one from the other, that understates the service area.
-  const lawnSqFt = Number(customer.property?.propertySqFt || 0);
-  const bedSqFt = Number(customer.property?.bedSqFt || 0);
+  const lawnSqFt = isSecondaryProperty ? 0 : Number(customer.property?.propertySqFt || 0);
+  const bedSqFt = isSecondaryProperty ? 0 : Number(customer.property?.bedSqFt || 0);
   const accessReady = [
     prefs.neighborhoodGateCode,
     prefs.propertyGateCode,
@@ -10217,8 +10294,11 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
     : (String(prefs.mowingNotes || '').trim() ? 'Schedule notes added' : 'No mowing schedule listed');
   const hoaSummary = prefs.hoaName || prefs.hoaCompany || 'No HOA details listed';
   const mapsKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
-  const staticMapUrl = mapsKey && customer.address?.line1
-    ? `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(formatAddress(customer.address))}&zoom=19&size=640x280&scale=2&maptype=satellite&key=${mapsKey}`
+  const staticMapAddress = isSecondaryProperty
+    ? (selectedPropertyEntry ? formatPropertyAddress(selectedPropertyEntry) : '')
+    : (customer.address?.line1 ? formatAddress(customer.address) : '');
+  const staticMapUrl = mapsKey && staticMapAddress
+    ? `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(staticMapAddress)}&zoom=19&size=640x280&scale=2&maptype=satellite&key=${mapsKey}`
     : '';
   const saveText = saveStatus === 'saving'
     ? 'Saving changes'
@@ -10231,6 +10311,29 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'relative' }}>
+      {isSecondaryProperty && (
+        <div
+          data-testid="secondary-property-prefs-banner"
+          style={{
+            padding: '12px 14px',
+            borderRadius: 12,
+            background: '#FAF6EE',
+            border: '1px solid #E5D9C3',
+            color: B.glassNavy,
+            fontSize: 14,
+            lineHeight: 1.45,
+          }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 2 }}>
+            {propertyLabel ? `Editing settings for ${propertyLabel}` : 'Editing settings for this property'}
+          </div>
+          <div style={{ color: muted }}>
+            {inheritedFromPrimary
+              ? 'Showing settings from your primary home. Any change here saves only to this property.'
+              : 'Showing custom settings for this property. Contact preference stays account-wide.'}
+          </div>
+        </div>
+      )}
       {saveStatus && (
         <div style={{
           padding: '12px 14px',
@@ -10377,7 +10480,7 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
         }}
       />}
 
-      <ServicePrefsSection />
+      {!isSecondaryProperty && <ServicePrefsSection />}
 
       <PropertySection
         id="access"
@@ -20045,12 +20148,19 @@ export default function PortalPage() {
         {activeTab === 'billing' && <BillingTab key={`billing-${propertyRenderKey}`} customer={customer} refreshCustomer={refreshCustomer} onSwitchTab={switchTab} focusPaymentMethods={new URLSearchParams(location.search).get('focus') === 'payment-methods'} openAddCard={new URLSearchParams(location.search).get('add_card') === '1'} />}
         {activeTab === 'refer' && <ReferTab key={`refer-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
         {activeTab === 'documents' && <DocumentsTab key={`documents-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
-        {activeTab === 'property' && (savedSecondarySelection
+        {activeTab === 'property' && ((propertyUnavailable || (savedSecondarySelection && !selectedProperty?.propertyId))
           ? <PropertyProfileScopedNotice key={`property-notice-${propertyRenderKey}`} primaryEntry={profilePrimaryEntry} onSwitch={profilePrimaryEntry ? () => selectProperty(profilePrimaryEntry.id, { tab: 'property' }) : undefined} />
-          : <PropertyTab key={`property-${propertyRenderKey}`} customer={customer}
-            wateringPlanCustomerId={wateringPlanCustomerId}
-            onOpenWateringProperty={wateringPlanProperty ? () => selectProperty(wateringPlanProperty.id, { tab: 'property' }) : undefined}
-          />)}
+          : <PropertyTab
+              key={`property-${propertyRenderKey}`}
+              customer={customer}
+              propertyId={selectedProperty?.propertyId || null}
+              propertyLabel={activeProperty?.label || activeProperty?.addressLine1 || null}
+              isSecondaryProperty={Boolean(savedSecondarySelection)}
+              selectedPropertyEntry={savedSecondarySelection ? activeProperty : null}
+              wateringPlanCustomerId={savedSecondarySelection ? null : wateringPlanCustomerId}
+              onOpenWateringProperty={savedSecondarySelection ? undefined : (wateringPlanProperty ? () => selectProperty(wateringPlanProperty.id, { tab: 'property' }) : undefined)}
+            />
+        )}
         {/* A deep link (a push tap) can land before the first probe answers: show the page unless the server said it is off. */}
         {activeTab === 'messages' && !messagesGate.off && <PortalMessages onUnread={messagesGate.setUnread} />}
         {activeTab === 'learn' && <LearnTab key={`learn-${propertyRenderKey}`} customer={customer} onOpenPhotoId={photoIdAvailable ? () => setShowPhotoId(true) : null} scope={{ currentEntry: activeProperty, savedScope: portalProperties.some((p) => p.key), selectedPropertyId: selectedProperty?.propertyId || null, onSavedScopeUnavailable: refreshProperties }} />}

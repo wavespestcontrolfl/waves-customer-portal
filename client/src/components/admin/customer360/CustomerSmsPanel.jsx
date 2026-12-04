@@ -20,15 +20,36 @@ import { Button, Textarea } from "../../ui";
 import { cn } from "../../ui/cn";
 import useModalFocus from "../../../hooks/useModalFocus";
 import useIsMobile from "../../../hooks/useIsMobile";
+import useLockBodyScroll from "../../../hooks/useLockBodyScroll";
 import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, removeLink, reviewEmailNote } from "../../../lib/composerLinks";
+import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
 import { etDateString, formatETDate, formatETTime } from "../../../lib/timezone";
+import { NUMBER_LABEL_MAP } from "../../../constants/phoneNumbers";
+
+const NOOP = () => {};
+
+function resolveSmsIdentity(customer, useAdminComms) {
+  const customerId = customer?.id ? String(customer.id).trim() : "";
+  const phone = customer?.phone || "";
+  const phoneDigits = phone.replace(/\D/g, "");
+  const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
+  const identity = customerId || (useAdminComms && phone ? `phone:${phoneIdentity}` : null);
+  return { customerId, phone, identity };
+}
+
+export function canMessageCustomer(customer, isAdmin = false) {
+  const phone = String(customer?.phone || "").trim();
+  if (!phone) return false;
+  const id = customer?.id ? String(customer.id).trim() : "";
+  return isAdmin === true || Boolean(id);
+}
 
 // Estimate contacts are historical snapshots after acceptance. Resolve the
 // account's current phone before opening an account-scoped conversation.
@@ -96,6 +117,60 @@ function writeConsultationLine(identity, value) {
   } catch {
     /* storage unavailable — falls back to the wording+host heuristic */
   }
+}
+
+// The review request the schedule stop menu put in this draft (Phase 4, owner 2026-12-03): its link, the exact line,
+// the inline review row it belongs to, whether the email goes too (Both), and the greeted text when the menu started
+// the draft. Kept beside the draft so closing and reopening the sheet keeps it. It counts only while its link is in
+// the draft: /sms refuses a reviewRequestId whose link is not in the body.
+const reviewAskKey = (identity) => {
+  const staffId = getAdminUser()?.id;
+  return staffId ? `c360:sms-review-ask:${staffId}:${identity}` : null;
+};
+function readReviewAsk(identity) {
+  try {
+    return JSON.parse(sessionStorage.getItem(reviewAskKey(identity) || "") || "null");
+  } catch {
+    return null;
+  }
+}
+function writeReviewAsk(identity, entry) {
+  try {
+    const key = reviewAskKey(identity);
+    if (!key) return;
+    if (entry) sessionStorage.setItem(key, JSON.stringify(entry));
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* storage unavailable — the review request lives in state for this mount */
+  }
+}
+const liveReviewAsk = (entry, body) => (entry?.requestId && bodyHasLink(body, entry.url) ? entry : null);
+// The send names the review row only while its link is in the body; Both also asks for the email.
+function reviewSendFields(entry, body) {
+  const live = liveReviewAsk(entry, body);
+  if (!live) return {};
+  return live.emailToo ? { reviewRequestId: live.requestId, reviewRequestEmail: true } : { reviewRequestId: live.requestId };
+}
+
+// The Email channel sent the review request, so its cooldown has started and /sms would refuse a send that still
+// carries the menu's Text or Both link. That link comes out of the saved draft (the sheet is closed while the stop
+// menu is open, so storage holds the only copy): the greeted text whole if the menu started the draft and it is
+// unchanged, else the menu's line, then the address wherever bodyHasLink finds it, so the person's words stay. While
+// the link is somehow still there, its review row stays tracked (without the email), so a send names it and /sms
+// refuses it. Returns whether the link came out.
+export function dropEmailedReviewLink(identity) {
+  const entry = readReviewAsk(identity);
+  const draft = readDraft(identity);
+  if (!entry?.url || !bodyHasLink(draft, entry.url)) {
+    writeReviewAsk(identity, null);
+    return false;
+  }
+  const kept = draft.trim() === entry.prefill ? "" : draft.split(entry.line).join("");
+  const next = removeLink(kept, entry.url).replace(/\n{3,}/g, "\n\n").trim();
+  writeDraft(identity, next);
+  const out = !bodyHasLink(next, entry.url);
+  writeReviewAsk(identity, out ? null : { ...entry, emailToo: false });
+  return out;
 }
 
 function stampLabel(iso) {
@@ -183,13 +258,223 @@ function MessageBubble({ m }) {
 // remembered yet (a fresh session, or storage unavailable) — narrower than
 // "same host alone" so an unrelated short link still survives on a first
 // insert.
-export default function CustomerSmsPanel({ customer, open, onClose, onSent, leadId, initialDraft = "", appendDraft = "" }) {
+function resolveThreadUrl({ customerId, phone, isAdmin }) {
+  if (customerId) {
+    return isAdmin
+      ? `/admin/customers/${encodeURIComponent(customerId)}/comms?limit=100`
+      : `/admin/communications/log?customerId=${encodeURIComponent(customerId)}&limit=100`;
+  }
+  return `/admin/communications/log?phone=${encodeURIComponent(phone)}&limit=100`;
+}
+
+function buildFullConversationHref(customerId, phone, hasMessages, fromNumber = "") {
+  const fromParam = fromNumber ? `&fromNumber=${encodeURIComponent(fromNumber)}` : "";
+  if (customerId && hasMessages) {
+    return `/admin/communications?thread=${encodeURIComponent(customerId)}${fromParam}#tab=sms`;
+  }
+  return `/admin/communications?phone=${encodeURIComponent(phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}${fromParam}&action=sms#tab=sms`;
+}
+
+function buildHeaderSubtitle(subtitle, fromNumber) {
+  if (subtitle) return subtitle;
+  if (!fromNumber) return "";
+  return `Sending from ${NUMBER_LABEL_MAP[fromNumber] || fromNumber}`;
+}
+
+function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk }) {
+  if (leadId) return { message: body, to };
+  return {
+    to,
+    body,
+    ...(customerId ? { customerId } : {}),
+    ...(fromNumber ? { fromNumber } : {}),
+    messageType: "manual",
+    ...reviewSendFields(reviewAsk, body),
+  };
+}
+
+function panelLayoutConfig(isMobile, layout) {
+  const isMobileSheet = isMobile && layout === "sheet";
+  if (isMobileSheet) {
+    return {
+      isMobileSheet: true,
+      dataLayout: "sheet",
+      panelClassName: "customer-sms-sheet border-0 border-t border-solid border-zinc-200 shadow-xl overflow-hidden",
+      panelStyle: undefined,
+      backdropClassName: "fixed inset-0 z-[1049] bg-zinc-900/40",
+    };
+  }
+  if (isMobile) {
+    return {
+      isMobileSheet: false,
+      dataLayout: "fullscreen",
+      panelClassName: "inset-0",
+      panelStyle: { paddingTop: "env(safe-area-inset-top, 0px)" },
+      backdropClassName: null,
+    };
+  }
+  return {
+    isMobileSheet: false,
+    dataLayout: "side-panel",
+    panelClassName: "top-0 right-0 bottom-0 w-[420px] max-w-full border-0 border-l border-solid border-zinc-300 shadow-lg",
+    panelStyle: undefined,
+    backdropClassName: "fixed inset-0 z-[1049] bg-zinc-900/20",
+  };
+}
+
+function CustomerSmsHeader({ name, phone, subtitle, fullConversationHref, sending, onLinkClick, onClose }) {
+  return (
+    <div className="px-4 py-3 border-0 border-b border-solid border-zinc-200 shrink-0">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-16 font-medium text-zinc-900 truncate">{name}</div>
+          <div className="u-nums text-14 text-ink-secondary truncate">{phone || "No mobile number on file"}</div>
+        </div>
+        <Link
+          to={fullConversationHref}
+          aria-disabled={sending || undefined}
+          onClick={onLinkClick}
+          className="text-14 text-zinc-900 underline underline-offset-2 whitespace-nowrap u-focus-ring rounded-xs"
+        >
+          Open full conversation
+        </Link>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={sending}
+          aria-label="Close messages"
+          className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-0 bg-transparent text-zinc-900 hover:bg-zinc-50 u-focus-ring"
+        >
+          <X size={20} strokeWidth={1.75} aria-hidden />
+        </button>
+      </div>
+      {subtitle ? <div className="u-nums text-14 text-ink-secondary truncate mt-1">{subtitle}</div> : null}
+    </div>
+  );
+}
+
+function QuickReplyStrip({ chips, draft, sending, onSelect }) {
+  if (!Array.isArray(chips) || !chips.length) return null;
+  const trimmedDraft = draft.trim();
+  return (
+    <div
+      role="group"
+      aria-label="Quick replies"
+      className="quick-reply-strip flex flex-nowrap items-center gap-2 overflow-x-auto -mx-4 px-4 py-1 mb-2"
+    >
+      {chips.map((chip) => {
+        const active = trimmedDraft === chip.fullText;
+        return (
+          <button
+            key={chip.id || chip.label}
+            type="button"
+            disabled={sending}
+            aria-pressed={active}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onSelect(chip)}
+            className={cn(
+              "min-h-[44px] shrink-0 whitespace-nowrap rounded-full border-hairline px-3.5 text-14 font-medium transition-colors u-focus-ring disabled:opacity-50",
+              active
+                ? "bg-zinc-900 border-zinc-900 text-white"
+                : "bg-zinc-50 border-zinc-300 text-zinc-900 hover:bg-zinc-100 active:bg-zinc-200",
+            )}
+          >
+            {chip.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function CustomerSmsComposer({
+  name,
+  phone,
+  draft,
+  sending,
+  sendError,
+  sentNote,
+  nameCheck,
+  quickReplies,
+  review,
+  onDontEmail,
+  onDraftChange,
+  onQuickReplySelect,
+  onSend,
+}) {
+  return (
+    <div
+      className="shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3"
+      style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))" }}
+    >
+      {phone ? (
+        <>
+          <QuickReplyStrip chips={quickReplies} draft={draft} sending={sending} onSelect={onQuickReplySelect} />
+          <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
+          <Textarea
+            id="c360-sms-draft"
+            rows={quickReplyDraftRows(quickReplies, draft)}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                onSend();
+              }
+            }}
+            placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
+            className="text-16"
+            disabled={sending}
+          />
+          <GreetingNameNote check={nameCheck} disabled={sending} />
+          {review?.emailToo ? (
+            <div role="status" className="flex items-center justify-between gap-3 mt-2 text-14 text-zinc-700">
+              <span>Review email also goes out when you send.</span>
+              <Button size="sm" variant="secondary" onClick={onDontEmail} disabled={sending} className="shrink-0">
+                Don't email
+              </Button>
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between gap-3 mt-2">
+            <div className="min-w-0 text-14" aria-live="polite">
+              {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
+              {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
+            </div>
+            <Button onClick={onSend} disabled={sending || !draft.trim()} className="shrink-0">
+              {sending ? "Sending…" : "Send text"}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className="text-14 text-ink-secondary">This customer has no mobile number on file, so a text cannot be sent.</div>
+      )}
+    </div>
+  );
+}
+
+export default function CustomerSmsPanel({
+  customer,
+  open,
+  onClose,
+  onSent,
+  onSendingChange,
+  leadId,
+  initialDraft = "",
+  appendDraft = "",
+  layout = "default",
+  markReadOnOpen = true,
+  isAdmin = true,
+  subtitle = "",
+  fromNumber,
+  quickReplies = null,
+  link,
+}) {
   const isMobile = useIsMobile();
-  const customerId = customer?.id ? String(customer.id) : null;
-  const phone = customer?.phone || "";
-  const phoneDigits = phone.replace(/\D/g, "");
-  const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
-  const identity = customerId || (phone ? `phone:${phoneIdentity}` : null);
+  const useAdminComms = isAdmin === true;
+  const notifySending = onSendingChange || NOOP;
+  const layoutConfig = panelLayoutConfig(isMobile, layout);
+  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms);
+  useLockBodyScroll(open && Boolean(identity) && layoutConfig.isMobileSheet);
   const name = `${customer?.firstName || ""} ${customer?.lastName || ""}`.trim() || "Customer";
 
   const [messages, setMessages] = useState([]);
@@ -204,6 +489,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [sentNote, setSentNote] = useState("");
+  const [reviewAsk, setReviewAsk] = useState(() => (identity ? readReviewAsk(identity) : null));
   const [pendingNew, setPendingNew] = useState(0);
   const [liveNote, setLiveNote] = useState("");
   const nameCheck = useGreetingNameCheck({ customerId, text: draft, setText: (value) => onDraftChange(value) });
@@ -230,6 +516,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
     setSentNote("");
     setPendingNew(0);
     setLiveNote("");
+    setReviewAsk(identity ? readReviewAsk(identity) : null);
     knownIdsRef.current = new Set();
     const base = identity ? readDraft(identity) || initialDraft : "";
     draftRef.current = base;
@@ -263,6 +550,35 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
     appliedAppendDraftRef.current = appendDraft;
   }, [appendDraft, identity]);
 
+  // A schedule stop-menu Quick link joins the draft once (same no-updater pattern as appendDraft). A newer link of a
+  // kind the menu put in earlier takes the old one's place and keeps words the person added: the whole line while it
+  // is untouched, else only the address, so picking the same link again changes nothing. Otherwise an empty draft
+  // gets the greeted line, and typed text is kept with the line under it.
+  const appliedLinkRef = useRef(null);
+  useEffect(() => {
+    if (!link || !identity) return;
+    if (link !== appliedLinkRef.current) {
+      appliedLinkRef.current = link;
+      const old = link.replace;
+      const current = draftRef.current;
+      let next;
+      if (old && current.includes(old.line)) next = current.split(old.line).join(link.line);
+      else if (old && current.includes(old.url)) next = current.split(old.url).join(link.url);
+      else if (current.trim()) next = appendStaticLinkClause(current, { url: link.url, clause: link.line });
+      else next = buildCustomerLinkPrefill({ firstName: link.firstName, clause: link.line }) || link.line;
+      draftRef.current = next;
+      setDraft(next);
+      writeDraft(identity, next);
+      if (link.kind === "review_request") {
+        const entry = { url: link.url, line: link.line, requestId: link.requestId, emailToo: link.emailToo, prefill: current.trim() ? null : next };
+        setReviewAsk(entry);
+        writeReviewAsk(identity, entry);
+      }
+    }
+    // Every run: the reset effect above clears the note when StrictMode re-runs mount effects.
+    setSentNote(link.note);
+  }, [link, identity]);
+
   const isNearBottom = () => {
     const el = listRef.current;
     if (!el) return true;
@@ -274,6 +590,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
   };
 
   const markRead = useCallback(async (rows, forCustomerId, seq) => {
+    if (!markReadOnOpen) return;
     const unreadIds = rows
       .filter((m) => m.channel === "sms" && m.direction === "inbound" && !m.isRead && m.id)
       .map((m) => m.id);
@@ -289,7 +606,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
     } catch {
       /* unread stays unread; the next load or the inbox can mark it */
     }
-  }, []);
+  }, [markReadOnOpen]);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!identity) return;
@@ -300,9 +617,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
       setLoadError("");
     }
     try {
-      const data = await adminFetch(customerId
-        ? `/admin/customers/${customerId}/comms?limit=100`
-        : `/admin/communications/log?phone=${encodeURIComponent(phone)}&limit=100`);
+      const data = await adminFetch(resolveThreadUrl({ customerId, phone, isAdmin: useAdminComms }));
       if (seq !== seqRef.current || customerRef.current !== forCustomerId) return;
       const rows = [...(data?.comms || (data?.messages || []).map((m) => ({ ...m, channel: "sms", deliveryStatus: m.status })))].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
       const wasNearBottom = isNearBottom();
@@ -327,7 +642,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
     } finally {
       if (seq === seqRef.current && customerRef.current === forCustomerId) setLoading(false);
     }
-  }, [identity, customerId, phone, markRead, name]);
+  }, [identity, customerId, phone, useAdminComms, markRead, name]);
 
   // Load on open; refresh on the bell's bounded cadence while open and
   // visible; refresh again when the tab regains focus. All listeners go
@@ -350,10 +665,24 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
   }, [open, identity, load]);
 
   const onDraftChange = (value) => {
+    draftRef.current = value;
     setDraft(value);
     if (identity) writeDraft(identity, value);
     if (sendError) setSendError("");
     if (sentNote) setSentNote("");
+  };
+
+  const handleQuickReplyTap = (chip) => {
+    if (sendingRef.current) return;
+    const next = applyQuickReply(draftRef.current, chip, quickReplies);
+    onDraftChange(next);
+    setLiveNote(`${chip.label} reply inserted.`);
+  };
+
+  const dontEmailReview = () => {
+    const entry = { ...reviewAsk, emailToo: false };
+    setReviewAsk(entry);
+    writeReviewAsk(identity, entry);
   };
 
   const send = async () => {
@@ -361,23 +690,28 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
     if (sendingRef.current || !body || !phone || !identity) return;
     const forCustomerId = identity;
     const to = phone;
+    let sent = false;
     sendingRef.current = true;
+    notifySending(true);
     setSending(true);
     setSendError("");
     setSentNote("");
     try {
       const result = await adminFetch(leadId ? `/admin/leads/${leadId}/send-sms` : "/admin/communications/sms", {
         method: "POST",
-        body: JSON.stringify(leadId ? { message: body, to } : { to, body, ...(customerId ? { customerId } : {}), messageType: "manual" }),
+        body: JSON.stringify(buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk })),
       });
       if (!isAcceptedSms(result)) {
         throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");
       }
+      sent = true;
       if (customerRef.current === forCustomerId) {
         setDraft("");
-        setSentNote("Provider accepted; delivery is not yet confirmed.");
+        setReviewAsk(null);
+        setSentNote(`Provider accepted; delivery is not yet confirmed.${reviewEmailNote(result.reviewEmail)}`);
       }
       writeDraft(forCustomerId, "");
+      writeReviewAsk(forCustomerId, null);
       notifyUnreadChanged();
       onSent?.();
       if (customerRef.current === forCustomerId) await load({ silent: true });
@@ -385,15 +719,15 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
       if (customerRef.current === forCustomerId) setSendError(err?.message || "Text failed to send");
     } finally {
       sendingRef.current = false;
+      notifySending(false, { sent });
       if (customerRef.current === forCustomerId) setSending(false);
     }
   };
 
   if (!open || !identity) return null;
 
-  const fullConversationHref = customerId && messages.length
-    ? `/admin/communications?thread=${encodeURIComponent(customerId)}`
-    : `/admin/communications?phone=${encodeURIComponent(phone)}&action=sms`;
+  const fullConversationHref = buildFullConversationHref(customerId, phone, messages.length > 0, fromNumber);
+  const headerSubtitle = buildHeaderSubtitle(subtitle, fromNumber);
 
   const panel = (
     <div
@@ -401,31 +735,29 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
       role="dialog"
       aria-modal="true"
       aria-label={`Messages with ${name}`}
+      data-layout={layoutConfig.dataLayout}
       tabIndex={-1}
       className={cn(
         "admin-shell-v2 fixed z-[1050] bg-white flex flex-col outline-none text-zinc-900",
-        isMobile ? "inset-0" : "top-0 right-0 bottom-0 w-[420px] max-w-full border-0 border-l border-solid border-zinc-300 shadow-lg",
+        layoutConfig.panelClassName,
       )}
-      style={isMobile ? { paddingTop: "env(safe-area-inset-top, 0px)" } : undefined}
+      style={layoutConfig.panelStyle}
     >
-      <div className="flex items-center gap-3 px-4 py-3 border-0 border-b border-solid border-zinc-200 shrink-0">
-        <div className="min-w-0 flex-1">
-          <div className="text-16 font-medium text-zinc-900 truncate">{name}</div>
-          <div className="u-nums text-14 text-ink-secondary truncate">{phone || "No mobile number on file"}</div>
-        </div>
-        <Link to={fullConversationHref} aria-disabled={sending || undefined} onClick={(event) => { if (sendingRef.current) event.preventDefault(); }} className="text-14 text-zinc-900 underline underline-offset-2 whitespace-nowrap u-focus-ring rounded-xs">
-          Open full conversation
-        </Link>
-        <button
-          type="button"
-          onClick={close}
-          disabled={sending}
-          aria-label="Close messages"
-          className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-0 bg-transparent text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-        >
-          <X size={20} strokeWidth={1.75} aria-hidden />
-        </button>
-      </div>
+      <CustomerSmsHeader
+        name={name}
+        phone={phone}
+        subtitle={headerSubtitle}
+        fullConversationHref={fullConversationHref}
+        sending={sending}
+        onLinkClick={(event) => {
+          if (sendingRef.current) {
+            event.preventDefault();
+            return;
+          }
+          close();
+        }}
+        onClose={close}
+      />
 
       <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-2" aria-busy={loading}>
         {loading && !loaded ? <div className="text-14 text-ink-secondary text-center py-6" role="status">Loading messages…</div> : null}
@@ -456,49 +788,27 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
       ) : null}
       <div role="status" aria-live="polite" className="sr-only">{liveNote}</div>
 
-      <div
-        className="shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3"
-        style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))" }}
-      >
-        {phone ? (
-          <>
-            <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
-            <Textarea
-              id="c360-sms-draft"
-              rows={2}
-              value={draft}
-              onChange={(e) => onDraftChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send();
-                }
-              }}
-              placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
-              className="text-16"
-              disabled={sending}
-            />
-            <GreetingNameNote check={nameCheck} disabled={sending} />
-            <div className="flex items-center justify-between gap-3 mt-2">
-              <div className="min-w-0 text-14" aria-live="polite">
-                {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
-                {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
-              </div>
-              <Button onClick={send} disabled={sending || !draft.trim()} className="shrink-0">
-                {sending ? "Sending…" : "Send text"}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <div className="text-14 text-ink-secondary">This customer has no mobile number on file, so a text cannot be sent.</div>
-        )}
-      </div>
+      <CustomerSmsComposer
+        name={name}
+        phone={phone}
+        draft={draft}
+        sending={sending}
+        sendError={sendError}
+        sentNote={sentNote}
+        nameCheck={nameCheck}
+        quickReplies={quickReplies}
+        review={liveReviewAsk(reviewAsk, draft)}
+        onDontEmail={dontEmailReview}
+        onDraftChange={onDraftChange}
+        onQuickReplySelect={handleQuickReplyTap}
+        onSend={send}
+      />
     </div>
   );
 
   return createPortal(
     <>
-      {isMobile ? null : <div className="fixed inset-0 z-[1049] bg-zinc-900/20" onClick={close} aria-hidden />}
+      {layoutConfig.backdropClassName ? <div className={layoutConfig.backdropClassName} onClick={close} aria-hidden /> : null}
       {panel}
     </>,
     document.body,
@@ -509,14 +819,100 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
 const ConversationContext = createContext(null);
 export function useCustomerSms() { return useContext(ConversationContext); }
 
-// Pipeline uses the same panel as Customer 360, so opening Messages leaves
-// editor form state mounted. A lead without an account is scoped by phone.
-export function CustomerSmsProvider({ children }) {
+// Shared in-place SMS host mounted once in AdminLayoutV2 so opening a thread
+// leaves page state mounted. Fails closed on role and closes cleanly on route
+// transitions (deferring while a send is in flight so a text cannot double-send).
+export function CustomerSmsProvider({
+  children,
+  isAdmin = false,
+  markReadOnOpen,
+  userId = null,
+  routePathname = null,
+  routeKey = null,
+  navigationType = null,
+}) {
+  const effectiveIsAdmin = isAdmin === true;
+  const effectiveMarkRead = markReadOnOpen !== undefined ? (effectiveIsAdmin && markReadOnOpen === true) : effectiveIsAdmin;
+  const currentUserId = userId == null ? null : String(userId);
   const [conversation, setConversation] = useState(null);
-  const open = useCallback((customer, options = {}) => setConversation({ customer, ...options }), []);
-  return <ConversationContext.Provider value={open}>
-    {children}
-    {conversation && <CustomerSmsPanel key={conversation.customer.id || conversation.customer.phone}
-      {...conversation} open onClose={() => setConversation(null)} />}
-  </ConversationContext.Provider>;
+  const sendingRef = useRef(false);
+  const pendingRouteCloseRef = useRef(false);
+  const prevRouteRef = useRef({ pathname: routePathname, key: routeKey });
+
+  const open = useCallback((customer, options = {}) => {
+    if (!canMessageCustomer(customer, effectiveIsAdmin)) return;
+    const phone = String(customer.phone).trim();
+    const id = customer.id ? String(customer.id).trim() : null;
+    pendingRouteCloseRef.current = false;
+    setConversation({
+      ...options,
+      customer: { ...customer, id, phone },
+      openedByUserId: currentUserId,
+    });
+  }, [effectiveIsAdmin, currentUserId]);
+
+  useEffect(() => {
+    if (!conversation) return;
+    if (conversation.openedByUserId !== currentUserId) {
+      sendingRef.current = false;
+      pendingRouteCloseRef.current = false;
+      setConversation(null);
+    }
+  }, [conversation, currentUserId]);
+
+  useEffect(() => {
+    const prev = prevRouteRef.current;
+    prevRouteRef.current = { pathname: routePathname, key: routeKey };
+    if (!conversation) return;
+    const pathnameChanged = routePathname !== null
+      && prev.pathname !== null
+      && routePathname !== prev.pathname;
+    const popped = navigationType === "POP"
+      && routeKey !== null
+      && prev.key !== null
+      && routeKey !== prev.key;
+    if (!pathnameChanged && !popped) return;
+    if (sendingRef.current) {
+      pendingRouteCloseRef.current = true;
+      return;
+    }
+    setConversation(null);
+  }, [conversation, routePathname, routeKey, navigationType]);
+
+  const handleSendingChange = useCallback((isSending, { sent = false } = {}) => {
+    sendingRef.current = isSending;
+    if (!isSending && pendingRouteCloseRef.current) {
+      pendingRouteCloseRef.current = false;
+      if (sent) setConversation(null);
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    pendingRouteCloseRef.current = false;
+    setConversation(null);
+  }, []);
+
+  const active = conversation && conversation.openedByUserId === currentUserId ? conversation : null;
+  let panel = null;
+  if (active) {
+    const { openedByUserId: _openedByUserId, ...panelProps } = active;
+    panel = (
+      <CustomerSmsPanel
+        key={active.customer.id || active.customer.phone}
+        {...panelProps}
+        isAdmin={effectiveIsAdmin}
+        markReadOnOpen={effectiveMarkRead}
+        open
+        onSendingChange={handleSendingChange}
+        onClose={handleClose}
+      />
+    );
+  }
+
+  return (
+    <ConversationContext.Provider value={open}>
+      {children}
+      {panel}
+    </ConversationContext.Provider>
+  );
 }

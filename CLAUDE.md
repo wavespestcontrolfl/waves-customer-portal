@@ -4,9 +4,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 
 ## Dev Workflow
 
-- Work directly in the main session for routine lookups; when delegating a
-  bounded search, log-read, or test subagent, pass `model: sonnet` (or `haiku`)
-  so it does not inherit the main model.
+- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults).
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
 - Before startup, verify the selected checkout, command hooks, database
@@ -75,7 +73,7 @@ Three interfaces:
 # Intelligence Bar System
 
 One Express route (`server/routes/admin-intelligence-bar.js`) + per-context modules (`server/services/intelligence-bar/{context}-tools.js` exporting `TOOLS` + `executeTool`).
-1. **Write tools go through UI-confirm** (`write-gates.js` + **`ib-write-tools` skill**).
+1. **Write tools go through UI-confirm** (`write-gates.js` + **`waves-ib` skill**).
 2. **Contract gate (`npm run test:contracts`):** schema, raw SQL columns, smoke, non-empty plain-object response; flag `sideEffects` / `sonnetBacked` and `format: 'uuid'`.
 3. **Tech portal isolation:** `tech-tools` only, read-only, low `max_tokens`. Load **`waves-ib` skill** for context mapping and tool checklists.
 

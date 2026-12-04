@@ -2116,46 +2116,9 @@ class GscOpportunityMiner {
     const minedOpportunities = Object.values(buckets).flat();
     await this._applyFactsReadinessBoost(minedOpportunities, factsReadyCache);
 
-    // Derived bucket — no GSC query of its own. Underperforming pages get an
-    // inbound internal-link companion alongside their rewrite/refresh.
-    // Runs AFTER the facts boost so companions inherit the boosted parent
-    // score, and with already-occupied queue rows excluded so the per-run
-    // cap rotates to lower-scoring pages (see deriveLinkBoost docs).
-    try {
-      const occupied = await this._loadOccupiedKeys('link_boost').catch((err) => {
-        // Fail-open to pre-rotation behavior: re-emitting occupied rows is
-        // harmless (persistAll freezes their status); dropping the lane on a
-        // transient query error is not.
-        logger.warn(`[gsc-opp-miner] occupied link_boost keys load failed: ${err.message}`);
-        return new Set();
-      });
-      // seo-action-generator also emits add_internal_links (issue_type
-      // internal_linking) into seo_actions, so companions need the same
-      // cross-queue fence the rewrite targets got — otherwise a page can
-      // collect duplicate internal-link work under two unrelated dedupe
-      // schemes (audit P1). Fails CLOSED: an unavailable lookup derives
-      // no companions this run rather than risking duplicates.
-      const linkOwned = await this._pagesOwnedByOpenSeoActions(['add_internal_links']);
-      legacyOwnedLinkPages = linkOwned;
-      if (linkOwned === null) {
-        logger.warn('[gsc-opp-miner] link_boost: seo_actions fence unavailable — no companions derived this run');
-        buckets.link_boost = [];
-      } else {
-        // Legacy-owned pages are dropped BEFORE the cap, not after: a
-        // post-cap filter lets them consume LINK_BOOST_MAX_PER_RUN slots
-        // and then vanish, starving eligible lower-scoring pages (audit
-        // P2 — same class as the persistability filter below).
-        buckets.link_boost = deriveLinkBoost(
-          [...(buckets.ctr_rewrite || []), ...(buckets.decay_refresh || [])]
-            .filter((o) => !linkOwned.has(routeIdentity(o.page_url))),
-          { excludeKeys: occupied }
-        );
-      }
-    } catch (err) {
-      logger.warn(`[gsc-opp-miner] link_boost failed: ${err.message}`);
-      errors.link_boost = err.message;
-      buckets.link_boost = [];
-    }
+    // Derived bucket retired (owner 2026-12-03): autonomous internal-link robot
+    // retired; internal links are managed in Astro templates and content.
+    buckets.link_boost = [];
 
     // Cross-bucket city-service arbitration BEFORE assembly — see
     // arbitrateCityServiceTargets. link_boost companions never carry the

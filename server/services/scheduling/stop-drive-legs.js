@@ -55,6 +55,8 @@ function simRow(s) {
     notes: s.notes ?? null,
     status: s.status,
     ramp_extra_minutes: normalizeRampMinutes(s.ramp_extra_minutes ?? s.rampExtraMinutes),
+    ...(s.propertySizing || s.property_sizing ? { property_sizing: s.propertySizing || s.property_sizing } : {}),
+    ...(s.isNewVisit === true || s.is_new_visit === true ? { is_new_visit: true } : {}),
   };
 }
 

@@ -11,6 +11,44 @@ const APPLICATION_CATEGORIES = new Set([
 const INSPECTION_RE = /inspection|assessment|wdo|letter/i;
 const APPLICATION_RE = /pest|roach|ant|flea|bed|mosquito|termite|lawn|weed|fertili|tree|shrub|palm|fire ant|treatment|application/i;
 const PHOTO_RE = /termite|wdo|rodent|palm|tree|shrub|inspection|assessment/i;
+const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set([
+  'bed_bug_treatment',
+  'bee_wasp_removal',
+  'rodent_bait_quarterly',
+  'rodent_bait_setup',
+]);
+const NO_PESTICIDE_ELIGIBLE_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
+
+// Explicit per-key application-log truth (2026-12-03 full service-lane audit):
+// category/regex inference misclassified EPA rodenticide bait stations as no-log
+// and misclassified mechanical zero-chemical lawn services + rodent inspection/
+// guarantee rows as pesticide-applying. Check exact service_key first.
+const EXPLICIT_KEY_APPLICATION_LOG = Object.freeze({
+  rodent_bait_quarterly: true,
+  rodent_bait_setup: true,
+  rodent_general_one_time: false,
+  rodent_guarantee: false,
+  dethatching: false,
+  plugging: false,
+  top_dressing: false,
+  tick_control: true,
+  wildlife_trapping: false,
+});
+
+function isNoPesticideCloseoutEligible({ serviceKey, serviceType } = {}) {
+  const key = String(serviceKey || '').trim().toLowerCase();
+  if (key) return NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS.has(key);
+  return NO_PESTICIDE_ELIGIBLE_RE.test(String(serviceType || ''));
+}
+
+function hasRodentBaitRefillEvidence(findingsValues) {
+  if (!findingsValues || typeof findingsValues !== 'object') return false;
+  if (String(findingsValues.bait_replaced || '').trim().toLowerCase() === 'yes') return true;
+  const actions = String(findingsValues.station_actions || '')
+    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return actions.includes('refilled');
+}
+
 const INFERRED_SOURCES = new Set(['default', 'inferred_v1', 'fallback_inference']);
 
 function bool(value, fallback = false) {
@@ -19,7 +57,11 @@ function bool(value, fallback = false) {
   return ['true', '1', 'yes'].includes(String(value).toLowerCase());
 }
 
-function inferApplicationLog({ category, serviceType }) {
+function inferApplicationLog({ serviceKey = null, category, serviceType }) {
+  const key = String(serviceKey || '').trim().toLowerCase();
+  if (key && Object.prototype.hasOwnProperty.call(EXPLICIT_KEY_APPLICATION_LOG, key)) {
+    return EXPLICIT_KEY_APPLICATION_LOG[key];
+  }
   const haystack = `${category || ''} ${serviceType || ''}`;
   if (INSPECTION_RE.test(haystack) && !/treatment|application|bond/i.test(haystack)) return false;
   return APPLICATION_CATEGORIES.has(String(category || '').toLowerCase()) || APPLICATION_RE.test(haystack);
@@ -32,7 +74,7 @@ function inferPhotoCount({ category, serviceType }) {
 function inferCloseoutDefaults(row = {}, serviceType = null) {
   const category = row.category || null;
   const label = row.name || serviceType || 'Service';
-  const applicationLog = inferApplicationLog({ category, serviceType: label });
+  const applicationLog = inferApplicationLog({ serviceKey: row.service_key || null, category, serviceType: label });
   return {
     requires_service_report: true,
     requires_application_log: applicationLog,
@@ -318,13 +360,24 @@ async function resolveCloseoutRequirementsSnapshotForCompletion({
   serviceId,
   catalogServiceId = null,
   serviceType = null,
+  serviceKey = null,
   now = new Date(),
 } = {}) {
   if (!serviceId) return null;
   try {
     const requirements = await trx.transaction(async (sp) => {
+      let resolvedKey = serviceKey || null;
+      if (!resolvedKey && UUID_RE.test(String(serviceId))
+        && typeof sp?.schema?.hasTable === 'function' && (await sp.schema.hasTable('scheduled_services'))) {
+        try {
+          const snapRow = await sp.transaction((inner) => inner('scheduled_services').where({ id: serviceId }).first('service_key_snapshot'));
+          resolvedKey = snapRow?.service_key_snapshot || null;
+        } catch {
+          resolvedKey = null;
+        }
+      }
       const map = await resolveCloseoutRequirementsForJobs(
-        [{ id: serviceId, service_id: catalogServiceId, service_type: serviceType }],
+        [{ id: serviceId, service_id: catalogServiceId, service_type: serviceType, service_key_snapshot: resolvedKey }],
         { knex: sp, strict: true },
       );
       return map.get(serviceId) || null;
@@ -343,6 +396,11 @@ async function resolveCloseoutRequirementsSnapshotForCompletion({
 // frozenCloseoutRequirements off the record before probing) — this resolver
 // is live-catalog only (GH codex r3: an in-resolver frozen branch had no
 // production consumer).
+function fallbackCatalogRowForJob(job) {
+  const key = job.service_key_snapshot || job.service_key || job.metadata?.serviceKey || null;
+  return key ? { service_key: key } : {};
+}
+
 async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict = false } = {}) {
   const result = new Map();
   const serviceIds = [...new Set(jobs.map((job) => job.service_id).filter(Boolean))];
@@ -357,10 +415,7 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
     const q = knex('services').select(...REQUIREMENT_COLUMNS);
     q.where((qb) => {
       if (serviceIds.length) qb.whereIn('id', serviceIds);
-      if (serviceNames.length) {
-        if (serviceIds.length) qb.orWhereIn('name', serviceNames);
-        else qb.whereIn('name', serviceNames);
-      }
+      if (serviceNames.length) qb[serviceIds.length ? 'orWhereIn' : 'whereIn']('name', serviceNames);
     });
     const rows = strict ? await q : await q.catch(() => []);
     for (const row of rows) {
@@ -373,7 +428,7 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
   for (const job of jobs) {
     const serviceType = job.service_type || job.metadata?.serviceType || null;
     const catalogRow = byId.get(job.service_id) || byName.get(String(serviceType || '').trim().toLowerCase());
-    const own = normalizeRequirements(catalogRow || {}, serviceType);
+    const own = normalizeRequirements(catalogRow || fallbackCatalogRowForJob(job), serviceType);
     const extraRows = addOnRows.get(String(job.id)) || [];
     const extra = extraRows.map((row) => normalizeRequirements(row));
     const requirements = extra.length ? foldAddOnRequirements(own, extra) : own;
@@ -383,8 +438,11 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
 }
 
 module.exports = {
+  EXPLICIT_KEY_APPLICATION_LOG,
   inferCloseoutDefaults,
   normalizeRequirements,
+  isNoPesticideCloseoutEligible,
+  hasRodentBaitRefillEvidence,
   resolveCloseoutRequirementsForJobs,
   buildCloseoutRequirementsSnapshot,
   frozenCloseoutRequirements,

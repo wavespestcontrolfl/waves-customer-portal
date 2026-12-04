@@ -292,18 +292,18 @@ describe('protocols and the job card route by catalog key', () => {
     expect(barrier.procedure.name).toBe('Mosquito Control Protocol');
     expect(barrier.procedure.safety).toEqual(protocols.mosquito.safety_rules);
     expect(barrier.procedure.safety.join(' ')).toMatch(/wind is over 15 mph/);
-    // a pest visit is unchanged (its own category: the mosquito category above would open the mosquito program)
+    // a pest visit carries its own General Pest safety rules (never mosquito rules)
     const pest = await resolveVisitProducts({
       facts: { serviceCategory: 'pest_control', serviceType: 'Quarterly Pest Control Service', serviceKey: 'pest_general_quarterly', scheduledDate: '2027-03-10', isLawn: false },
       protocols, catalog: [], dbh: null, deps: {},
     });
     expect(pest.procedure.name).not.toBe('Mosquito Control Protocol');
-    expect(pest.procedure).not.toHaveProperty('safety');
+    expect(pest.procedure.safety).toEqual(protocols.pest.safety_rules);
     // every other program that declares safety_rules without a field guide stays free of the new field
     for (const [programKey, program] of Object.entries(protocols)) {
       // The safety-field programs (job-card.js SAFETY_ON_CARD_PROGRAMS) are skipped. No category: a 'mosquito' category would open the
       // mosquito program for every name, so each program is matched by its own name.
-      if (['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite'].includes(programKey) || !program || !program.safety_rules) continue;
+      if (['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'].includes(programKey) || !program || !program.safety_rules) continue;
       const out = await resolveVisitProducts({
         facts: { serviceCategory: null, serviceType: program.name, scheduledDate: '2027-03-10', isLawn: false },
         protocols, catalog: [], dbh: null, deps: { programKey },
@@ -320,7 +320,7 @@ describe('protocols and the job card route by catalog key', () => {
     expect(job).toContain("...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey)),");
     // The safety field is for the programs on this list only (misting, the mosquito barrier, and the indoor flea and bed bug sprays):
     // Tree & Shrub is not on it.
-    expect(job).toContain("const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite'];");
+    expect(job).toContain("const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];");
     expect(job).toContain("if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};");
   });
 

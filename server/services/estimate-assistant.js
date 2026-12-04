@@ -1722,7 +1722,7 @@ function mistingSystemFallbackAnswer(_question, phone) {
   return [
     `Misting systems are designed and priced at a free on-site design visit — there is no published price and it is not booked online; the Waves team will call to schedule it (or call or text ${phone}).`,
     'Once installed, nozzles sit under 10 ft, aimed away from pools, ponds, dining areas, and air intakes, and cycles run at dawn and dusk; stay out of the misted area until the mist has settled and treated surfaces are dry, as the product label directs, and your technician will confirm re-entry timing.',
-    'Cycles should be paused for rain, fog, wind over 10 mph, or temperatures below 50°F — by an optional weather sensor where one is installed, otherwise from the app — and before a named storm we pause systems, then inspect them before resuming.',
+    'Cycles should be paused for rain, fog, wind over 10 mph, or temperatures below 50°F using the misting system\'s app (your technician verifies the installed controller\'s cold-weather pause setting on site), and before a named storm we pause systems, then inspect them before resuming.',
     'The service plan covers monthly checks and refills plus quarterly nozzle cleaning and a filter change; only Waves-licensed techs refill the solution.',
     '"Botanical" products can still be toxic to bees or fish, so the specific product label decides; if you suspect any exposure, pause the system and call the office right away.',
     'The system reduces adult mosquitoes in the treated zone; it does not prevent disease.',

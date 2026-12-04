@@ -44,7 +44,7 @@ const IN_PROGRESS_RETRIES = 3;
 const IN_PROGRESS_RETRY_MS = 2000;
 // Sprinkler settings follow the home — one resolver shared with the report.
 const { IRRIGATION_SIZING_FIELDS, sizingFieldsUnconfirmed, scheduleUnconfirmedAfterMove, countyConfirmedAfterMove, grassConfirmedAfterMove, rainSensorConfirmedAfterMove, lawnSqftConfirmedAfterMove, waterSourceConfirmedAfterMove } = require('./irrigation-schedule-confirmation');
-const { irrigationWaterSavedLive, waterSavedForDecision, waterSavedSetupSentence } = require('./irrigation-water-saved');
+const { waterSavedForDecision, waterSavedSetupSentence } = require('./irrigation-water-saved');
 const { ratesForTable } = require('./irrigation-rates');
 const { resolveRestrictionCounty, currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { fetchServiceWeekWeather, sumPrecipInches, et0SumToInches } = require('./service-report/application-conditions');
@@ -671,15 +671,14 @@ function decideWeeklyEmail({
   // ask is what changes. Rain must be KNOWN for the same reason the advice
   // path requires it: the email quotes the week's rainfall, and we never
   // print a number we don't trust.
-  // "Water you saved" (GATE_IRRIGATION_WATER_SAVINGS) for the two ask variants that never reach decideWeekPlan: the
+  // "Water you saved" for the two ask variants that never reach decideWeekPlan: the
   // setup ask (no usable schedule) and the confirm ask (a tech-recorded weekly total, which gives no per-run depth).
   // Without this the owner default (20 minutes, half an inch) reached nobody it was meant for (codex #6498 r1 P1,
-  // r6 P2). Neither variant stores a plan, so the gate is read at send time; a replay passes its frozen block. The
+  // r6 P2). Neither variant stores a plan, so it is computed at send time; a replay passes its frozen block. The
   // customer's own schedule inputs ride when they are on file and current (a legacy derived schedule); lawnSqft is
   // already withheld after a move until re-established.
   const askWaterSaved = () => {
     if (waterSaved !== undefined) return waterSaved || null;
-    if (!irrigationWaterSavedLive()) return null;
     return waterSavedForDecision({
       lawnSqft,
       runMinutes: scheduleUnconfirmed ? null : irrigationRunMinutes,
@@ -1365,7 +1364,7 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
          LIMIT 1
       ) as assessment_irrigation_inches_per_week`),
       'tp.grass_type',
-      // Lawn area for the plan's "water you saved" gallons (GATE_IRRIGATION_WATER_SAVINGS); never defaulted.
+      // Lawn area for the plan's "water you saved" gallons; never defaulted.
       'tp.lawn_sqft as turf_lawn_sqft',
       'c.lawn_type',
     )

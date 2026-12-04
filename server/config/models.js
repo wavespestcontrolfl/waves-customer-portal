@@ -125,31 +125,6 @@ function anthropicAcceptsEffort(model, level) {
 // take the floor like Opus 5.5.
 const ANTHROPIC_THINKING_FLOOR_RE = /^claude-opus-[5-9](?![0-9])|^claude-sonnet-5(?![0-9])|^claude-sonnet-5-[0-9]|^claude-sonnet-[6-9](?![0-9])|^claude-(fable|mythos)-/;
 
-// Does `model` think by default (so its replies can carry thinking blocks even
-// when the caller sends no `thinking` parameter)? Wider than the floor list on
-// purpose, and fail-safe for new ids: every Claude family numbered 5 or later
-// (Opus, Sonnet, Haiku 5.5 with adaptive thinking on by default, and any
-// family added later), plus Fable and Mythos. The floor list stays the
-// max_tokens rule and is not changed by this. The Intelligence Bar's tool
-// search reads it: a model that thinks by default does not get tool search.
-const ANTHROPIC_THINKS_BY_DEFAULT_RE = /^claude-[a-z]+-[5-9](?![0-9])|^claude-(fable|mythos)-/;
-function anthropicThinksByDefault(model) {
-  const id = String(model || '');
-  return ANTHROPIC_THINKS_BY_DEFAULT_RE.test(id) || ANTHROPIC_THINKING_FLOOR_RE.test(id);
-}
-
-// Does `model` accept Anthropic's tool search tool (tool_search_tool_*_20251119)?
-// The list is the "Model compatibility" table of
-// platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
-// (read 2026-10-13): Opus 4.5 and later, Sonnet 4.5 and later, Haiku 4.5 and
-// later, Fable and Mythos; "Claude Opus 4.1 and earlier models don't support
-// the tool search tool." An unknown id is NOT supported (fail closed: the
-// caller keeps its ordinary tool list).
-const ANTHROPIC_TOOL_SEARCH_RE = /^claude-(?:opus|sonnet|haiku)-4-(?:[5-9]|[1-9][0-9])(?![0-9])|^claude-(?:opus|sonnet|haiku)-[5-9](?![0-9])|^claude-(fable|mythos)-/;
-function anthropicSupportsToolSearch(model) {
-  return ANTHROPIC_TOOL_SEARCH_RE.test(String(model || ''));
-}
-
 // Does `model` accept a `role: "system"` message carrying `tool_addition`
 // blocks (mid-conversation tool changes)? The list is the one the tool-changes
 // beta names in platform.claude.com/docs/en/build-with-claude/
@@ -189,9 +164,12 @@ function anthropicThinkingAlwaysOn(model) {
 // Code defaults for every env-overridable selector, in one place so the admin
 // switchboard can say what a selector returns to when its Railway override is
 // deleted. Each const below reads `process.env.X || DEFAULTS.KEY`.
+// Note: Updated tier defaults (2026-12-04) match live Railway prod env overrides
+// (zero prod spend delta; approved via harness-audit cleanup ruling), while
+// OPENAI_SMS_DRAFT remains pinned independently to Luna.
 const DEFAULTS = Object.freeze({
-  FLAGSHIP: 'claude-opus-4-8',
-  WORKHORSE: 'claude-sonnet-5',
+  FLAGSHIP: 'claude-opus-5-5',
+  WORKHORSE: 'claude-sonnet-5-5',
   // Routine internal lanes that used to ride the flagship (owner 2026-10-04):
   // staff wiki Q&A, vendor invoice PDFs, lead synopsis. Expense categories
   // stay on the flagship (2026-10-04 bake-off: Sonnet 5.5 filed equipment as
@@ -202,12 +180,12 @@ const DEFAULTS = Object.freeze({
   // Not for Fable / Mythos: the two direct sites treat a refusal as a failed
   // read, with no second provider.
   ROUTINE: 'claude-sonnet-5-5',
-  FAST: 'claude-sonnet-5',
+  FAST: 'claude-sonnet-5-5',
   VOICE: 'claude-sonnet-5',
-  VISION: 'claude-opus-4-8',
-  DEEP: 'claude-opus-4-8',
+  VISION: 'claude-opus-5-5',
+  DEEP: 'claude-opus-5-5',
   EXTREME: 'claude-fable-5-1',
-  LAWN_CHALLENGE: 'claude-opus-4-8',
+  LAWN_CHALLENGE: 'claude-opus-5-5',
   // Live-call upset-caller check (owner 2026-11-16 "use haiku"): a tiny classifier read, Haiku 5.5.
   LIVE_CALL: 'claude-haiku-5-5',
   // SiteOne deals bell end-date read (owner 2026-11-19 "B"): one small extraction per deal email, Haiku 5.5.
@@ -234,8 +212,8 @@ const DEFAULTS = Object.freeze({
   // paths take effort from MODEL_ANTHROPIC_EFFORT; each Managed Agent keeps
   // the level it was registered with.
   CONTENT: 'claude-opus-5-5',
-  OPENAI_BALANCED: 'gpt-5.6-terra',
-  OPENAI_FAST: 'gpt-5.6-luna',
+  OPENAI_BALANCED: 'gpt-6.2-sol',
+  OPENAI_FAST: 'gpt-6.2-sol',
   // Structured reads a technician waits on: the Fast Complete fact readers
   // (voice, lane and typed voice fill). Each call has 10 s split across two
   // legs, so the first model gets about 5 s. This stays on Luna when
@@ -247,19 +225,22 @@ const DEFAULTS = Object.freeze({
   // (GATE_VOICE_GPT_LIVE_TEST, owner 2026-11-19). Its backend reasoning model is
   // OPENAI_FAST_INTERACTIVE above. Override: MODEL_OPENAI_VOICE_LIVE.
   OPENAI_VOICE_LIVE: 'gpt-live-1.1',
+  // Single-brain native tool-calling Realtime voice model for Waves Front Desk V2
+  // (GATE_VOICE_REALTIME_V2, owner 2026-12-03 "OK GO"). Override: MODEL_OPENAI_VOICE_REALTIME.
+  OPENAI_VOICE_REALTIME: 'gpt-realtime-2.1',
   OPENAI_REPORT_WRITER: 'gpt-5.6-sol',
   OPENAI_FRONTIER: 'gpt-6-astra',
-  OPENAI_ESTIMATE_VISION: 'gpt-6-sol',
-  OPENAI_IMAGE_SCREEN: 'gpt-5.6-sol',
+  OPENAI_ESTIMATE_VISION: 'gpt-6.2-sol',
+  OPENAI_IMAGE_SCREEN: 'gpt-6.2-sol',
   // Plant/tree/shrub/palm photo ID second opinion (owner ruling 2026-09-28,
   // replaces the 09-26 "no Claude" ruling for the PLANT ENGINE ONLY — the
   // pest engine's photoIdVision ladder is unchanged): Gemini 3.8 Flash first,
-  // GPT-6 Sol as the second opinion.
-  OPENAI_PLANT_ID: 'gpt-6-sol',
-  // Lawn visit assessment backup leg (owner ruling 2026-09-29): GPT-6 Sol
+  // GPT-6.2 Sol as the second opinion.
+  OPENAI_PLANT_ID: 'gpt-6.2-sol',
+  // Lawn visit assessment backup leg (owner ruling 2026-09-29): GPT-6.2 Sol
   // replaces Astra, matching the plant engine's second opinion — about a
   // third of Astra's cost and no worse on the hardest photo tests.
-  OPENAI_LAWN_ASSESSMENT: 'gpt-6-sol',
+  OPENAI_LAWN_ASSESSMENT: 'gpt-6.2-sol',
   // Lawn visit assessment name referee (owner ruling 2026-09-29): Claude Fable
   // 5.1 at high effort, a tie-break on grass type / finding names only, and
   // only when Gemini and the Sol second opinion disagreed. Dark behind
@@ -330,7 +311,8 @@ const DEFAULTS = Object.freeze({
   GEMINI_TEXT_BEST: 'gemini-3.5-flash',
   GEMINI_VISION_FALLBACK: 'gemini-3.8-flash',
   OPENAI_EMBEDDING: 'text-embedding-3-small',
-  SMS_SONNET: 'claude-sonnet-5',
+  OPENAI_SMS_DRAFT: 'gpt-5.6-luna',
+  SMS_SONNET: 'claude-sonnet-5-5',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
   GEMINI_IMAGE_STABLE: 'gemini-2.5-flash-image',
@@ -438,6 +420,7 @@ const OPENAI_FAST          = process.env.MODEL_OPENAI_FAST          || DEFAULTS.
 // Never derived from OPENAI_FAST: see DEFAULTS.OPENAI_FAST_INTERACTIVE.
 const OPENAI_FAST_INTERACTIVE = process.env.MODEL_OPENAI_FAST_INTERACTIVE || DEFAULTS.OPENAI_FAST_INTERACTIVE;
 const OPENAI_VOICE_LIVE = process.env.MODEL_OPENAI_VOICE_LIVE || DEFAULTS.OPENAI_VOICE_LIVE;
+const OPENAI_VOICE_REALTIME = process.env.MODEL_OPENAI_VOICE_REALTIME || DEFAULTS.OPENAI_VOICE_REALTIME;
 // Backwards-compatible export for older callers/env configuration. New routes
 // should select BALANCED or FAST explicitly instead of treating one model as
 // universally "best".
@@ -529,8 +512,17 @@ const EMBEDDING_DIMS = 1536; // must match knowledge_embeddings vector(1536)
 // The drafter's adversarial fact-check verifier runs on DEEP: with a mini
 // model drafting, the verify loop is the safety net, so it gets the
 // deepest-reasoning model (falls back to FLAGSHIP on refusal).
-const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || OPENAI_FAST;
+const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || DEFAULTS.OPENAI_SMS_DRAFT;
 const SMS_SONNET       = process.env.MODEL_SMS_SONNET       || DEFAULTS.SMS_SONNET;
+
+// Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.
+const OPENAI_EVENTS_INGEST    = process.env.MODEL_EVENTS_INGEST      || OPENAI_BALANCED;
+const OPENAI_EVENTS_EDITORIAL = process.env.MODEL_EVENTS_EDITORIAL   || OPENAI_BALANCED;
+const OPENAI_CSR_COACH        = process.env.MODEL_CSR_COACH          || OPENAI_BALANCED;
+const OPENAI_SMS_VERIFIER     = process.env.MODEL_SMS_VERIFIER       || OPENAI_BALANCED;
+const OPENAI_INTENT_COMPOSER  = process.env.MODEL_INTENT_COMPOSER    || OPENAI_BALANCED;
+const OPENAI_ALERT_CLEAR      = process.env.MODEL_OPENAI_ALERT_CLEAR || OPENAI_BALANCED;
+const OPENAI_LEAD_SYNOPSIS    = process.env.MODEL_LEAD_SYNOPSIS      || OPENAI_FAST;
 
 // Gemini image-GENERATION models (the "Nano Banana" line) — consumed by
 // content/image-generator.js MODEL_MAP for the social creative engine's scene
@@ -579,7 +571,9 @@ const MODEL_CATALOG = {
   // services/llm/deep.js, so only DEEP / EXTREME selectors may take it.
   'claude-fable-5-1': { label: 'Claude Fable 5.1', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
   'claude-fable-5': { label: 'Claude Fable 5', provider: 'anthropic', caps: ['text', 'vision'], status: 'legacy', requires: 'deep' },
+  'claude-haiku-5-5': { label: 'Claude Haiku 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
   'claude-haiku-4-5-20251001': { label: 'Claude Haiku 4.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
+  'gpt-6.2-sol': { label: 'GPT-6.2 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-6-astra': { label: 'GPT-6 Astra', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   // `voice` marks a model eligible for the gated voice-relay OpenAI adapter
   // (server/services/voice-agent/relay-openai-client.js) AND carries its
@@ -947,6 +941,14 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: CONTENT }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   }),
+  // Path 1 overflow rebalance policies (owner 2026-12-01): OpenAI primary + Claude fallback.
+  eventsIngest: Object.freeze({ name: 'eventsIngest', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_EVENTS_INGEST }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: WORKHORSE }) }),
+  eventsEditorial: Object.freeze({ name: 'eventsEditorial', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_EVENTS_EDITORIAL }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: WORKHORSE }) }),
+  csrCoach: Object.freeze({ name: 'csrCoach', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_CSR_COACH }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }) }),
+  smsVerifier: Object.freeze({ name: 'smsVerifier', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_SMS_VERIFIER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, effort: 'medium', deep: true }) }),
+  intentComposer: Object.freeze({ name: 'intentComposer', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_INTENT_COMPOSER }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: DEEP, deep: true }) }),
+  alertClear: Object.freeze({ name: 'alertClear', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_ALERT_CLEAR }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ALERT_CLEAR }) }),
+  leadSynopsis: Object.freeze({ name: 'leadSynopsis', primary: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LEAD_SYNOPSIS }), fallback: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: ROUTINE, ...(ROUTINE_EFFORT ? { effort: ROUTINE_EFFORT } : {}) }) }),
 });
 
 module.exports = {
@@ -954,8 +956,6 @@ module.exports = {
   ANTHROPIC_EFFORT_CAPABLE_RE,
   anthropicAcceptsEffort,
   ANTHROPIC_THINKING_FLOOR_RE,
-  anthropicThinksByDefault,
-  anthropicSupportsToolSearch,
   anthropicSupportsMidConversationTools,
   ANTHROPIC_FAST_MODE_PRICE_MULTIPLIER,
   ANTHROPIC_THINKING_REQUIRED_RE,
@@ -989,6 +989,7 @@ module.exports = {
   OPENAI_FAST,
   OPENAI_FAST_INTERACTIVE,
   OPENAI_VOICE_LIVE,
+  OPENAI_VOICE_REALTIME,
   OPENAI_REPORT_WRITER,
   OPENAI_FRONTIER,
   OPENAI_ESTIMATE_VISION,
@@ -1005,6 +1006,13 @@ module.exports = {
   TYPESAFE_JEV,
   CLOUDFLARE_CLEF,
   OPENAI_SMS_DRAFT,
+  OPENAI_EVENTS_INGEST,
+  OPENAI_EVENTS_EDITORIAL,
+  OPENAI_CSR_COACH,
+  OPENAI_SMS_VERIFIER,
+  OPENAI_INTENT_COMPOSER,
+  OPENAI_ALERT_CLEAR,
+  OPENAI_LEAD_SYNOPSIS,
   OPENAI_EMBEDDING,
   EMBEDDING_DIMS,
   SMS_SONNET,

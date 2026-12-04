@@ -958,6 +958,15 @@ function sumSignedAmounts(rows = [], fields = ['price']) {
   }, 0));
 }
 
+function isQuoteOnlyAuditRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  return row.quoteRequired === true || (row.service === 'top_dressing' && row.requiresCustomQuote === true);
+}
+
+function isStandaloneSpecRow(row) {
+  return Boolean(row && row.onProg !== true && row.includedOnProgram !== true && !isQuoteOnlyAuditRow(row));
+}
+
 function isApprovedDethatchingManagerRow(row = {}) {
   if (!row || typeof row !== 'object') return false;
   const service = String(row.service || row.key || '').toLowerCase();
@@ -995,13 +1004,14 @@ function deriveTotalsFromEstimateData(estimateData) {
     ...(Array.isArray(oneTime.items) ? oneTime.items : []),
     ...(Array.isArray(oneTime.specItems) ? oneTime.specItems : []),
   ];
+  const pricedOneTimeRows = oneTimeRows.filter((row) => !isQuoteOnlyAuditRow(row));
   const oneTimeMembershipFee = positiveMoney(oneTime.membershipFee) ?? 0;
   const oneTimeRowsTotal = roundMoney(
-    sumSignedAmounts(oneTimeRows, ['price', 'estimatedPrice', 'baseEstimatePrice']) +
+    sumSignedAmounts(pricedOneTimeRows, ['price', 'estimatedPrice', 'baseEstimatePrice']) +
     oneTimeMembershipFee
   );
   const topLevelSpecRows = Array.isArray(result.specItems)
-    ? result.specItems.filter((row) => row?.onProg !== true && row?.includedOnProgram !== true)
+    ? result.specItems.filter(isStandaloneSpecRow)
     : [];
   const topLevelSpecRowsTotal = sumSignedAmounts(
     topLevelSpecRows,
@@ -1262,12 +1272,15 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // Strip the client-claimed identity/recurring flags, then set the
   // server-authoritative values. priorQualifyingServices is set unconditionally
   // (empty for a non-member); recurringCustomer is forced true ONLY for a
-  // verified active-plan customer or one with prior qualifying services.
-  // Everyone else is left to the engine's own cart-based auto-derivation
-  // (activeServiceKeys), so a bundle that itself buys a recurring service still
-  // legitimately earns the perk while a one-time-only lead cannot forge it.
+  // verified active-plan customer or one with prior qualifying services, and
+  // explicitly false when the caller verified non-member status (matching the
+  // V2 preview's recurringCustomer:false so non-member quotes with both
+  // recurring and one-time services do not silently drop on save). Legacy
+  // already-sent quotes replayed with replaySavedPricingKnobs keep their
+  // grandfathered cart-derived status when result.isRecurringCustomer was true.
   v1Input = sanitizeClientIdentityFields({ ...v1Input });
   applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
+  require('./commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, deps.storedEstimateData);
   // The replay exemption of the lawn pricer's v13 bahia review and saved new-services V1 keys is
   // server-declared (the replay branch below): a browser-posted copy is never honored.
   delete v1Input.savedEstimateReplay;
@@ -1286,11 +1299,15 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   v1Input.setupWaiverPriorQualifyingServices = Array.isArray(deps.setupWaiverPriorQualifyingServices)
     ? deps.setupWaiverPriorQualifyingServices
     : [];
-  if (deps.recurringCustomer === true || priorQualifyingServices.length > 0) {
-    v1Input.recurringCustomer = true;
-  }
+  require('./estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(v1Input, {
+    recurringCustomer: deps.recurringCustomer,
+    priorQualifyingServices,
+    replaySavedPricingKnobs: deps.replaySavedPricingKnobs,
+    estimateData,
+  });
   // Same rule for the area add-ons' yearly-limit history: server-read or none, never the posted copy.
   require('./area-addon-limits').applyAreaAddOnHistory(v1Input, deps.areaAddOnHistory);
+  require('./member-free-wasp-usage').applyMemberFreeWaspUsage(v1Input, deps.memberFreeTier1WaspUsage);
   v1Input = await withTrustedCatalogPricing(v1Input, {
     database: deps.database,
     readRodentAdditionalCheckPriceFromCatalog: deps.readRodentAdditionalCheckPriceFromCatalog,
@@ -1377,7 +1394,9 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     if (mistingKnobs) v1Input.mistingPricingKnobs = mistingKnobs;
     // Termiticide pins (pre-slab container cost, pre-slab large rules era, trench product surcharge): the same reader the public replay uses (a stored copy
     // was stripped above).
-    Object.assign(v1Input, { preSlabLargeRulesReplay: undefined }, require('./estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estimateData));
+    Object.assign(v1Input, { preSlabLargeRulesReplay: undefined },
+      require('./estimate-tree-shrub-knob-replay').termiticideReplayOverrides(estimateData),
+      require('./estimate-tree-shrub-knob-replay').pluggingReplayOverrides(estimateData));
     // Whole-home exclusion quote-time minimum and renewal price: the same stored-row reader the public replay uses.
     v1Input.wholeHomeSealReplay = require('./estimate-whole-home-replay').wholeHomeSealReplaySignal(estimateData) || undefined;
     v1Input.roofStyleReplay = require('./estimate-roof-style-replay').roofStyleReplaySignal(estimateData) || undefined;
@@ -1405,8 +1424,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     // reconciliation writes the result back over the stored totals). Same
     // PER-SERVICE row evidence the public replay uses
     // (savedFloorReplayOverrides; codex r3 P0 — never a global re-arm).
-    const commercialArmed = require('./commercial-floor-replay').commercialFloorBoundServices(estimateData);
-    if (commercialArmed.length) v1Input.commercialFloorsArmedServices = commercialArmed;
+    require('./commercial-floor-replay').applyCommercialReplayPins(v1Input, deps.storedEstimateData || estimateData);
     // Legacy rodent-bait price pin (codex #3591 r2 P0): same stored-row
     // evidence the public replay uses — a pre-realignment rodent line must
     // keep its disclosed price through this authoritative recompute too.
@@ -1509,7 +1527,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
 // client preview (so a broken engine never blocks Virginia's save) but LOUDLY:
 // every non-authoritative save is stamped CLIENT_FALLBACK (queryable column) and
 // an engine error is logged at error level.
-async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
+async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow }) {
   const recomputeFn = recompute || serverRecomputeFromEstimateData;
   const audit = {
     pricing_authority: null,
@@ -1524,12 +1542,13 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   if (quoteRequired) {
     stampYear1PrepayOnClientFallbackSave(estimateData, { storedEstimateData });
     stampTermiteBaitPctExclusionOnQuoteRequired(estimateData, { storedEstimateData });
+    guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview, quoteRequired: true });
     return { totals: clientPreview, audit, fallbackReason: null };
   }
 
   let result;
   try {
-    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
+    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow });
   } catch (error) {
     // Fail-open is for BROKEN engines only. A failClosed policy rejection
     // (gated/invalid add-on in the replay) must block the save outright —
@@ -1615,8 +1634,10 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   assertPestAboveTableClientFallbackSave(estimateData, { storedEstimateData });
   assertSpecialtyClientFallbackSave(estimateData);
   stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateData });
+  guardPestGatesOnClientFallbackSave(estimateData, { storedEstimateData });
   stampSpecialtyOnClientFallbackSave(estimateData, { storedEstimateData });
   stampMosquitoWaterFlatOnClientFallbackSave(estimateData, { storedEstimateData });
+  stampBedBugSubcontractFloorOnClientFallbackSave(estimateData, { storedEstimateData });
   // A rodent guarantee row is refused too: the browser cannot set its price (see the function).
   guardWholeHomeSizingOnClientFallbackSave(estimateData, { storedEstimateData });
   // Year-1 no-5% prepay stamp is server-owned on fallback saves too (never browser-forged).
@@ -1627,6 +1648,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
   guardTermiteBaitPctExclusionOnClientFallbackSave(estimateData, { storedEstimateData });
   // Annual termite monitoring requires authoritative server pricing (sole dollar authority).
   guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData);
+  guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData, clientPreview });
   // No server price, so the client's totals are stored: the returning-customer rule only confirms what those
   // totals already say (returningWaiverForUnpricedSave). A result priced without the fee by the rule (a fresh
   // preview, or a reopened estimate's stored result), for a customer the rule no longer waives, would store
@@ -1823,10 +1845,11 @@ function buildEstimatePersistenceFields(body, context = {}) {
   const serviceInterest = inferEstimateServiceInterest({
     serviceInterest: body.serviceInterest,
     estimateData,
+    pricingAuthority: context.pricingAuthority,
     monthlyTotal: totals.monthlyTotal,
     onetimeTotal: totals.onetimeTotal,
     notes: body.notes,
-  });
+  }, { preferStructured: true });
 
   // Stamp the engine version that actually priced this estimate (varchar(80)
   // since migration 20260713000020 — lawn mechanism tokens like
@@ -2038,10 +2061,13 @@ function pestRowsSignature(estimateData) {
     ...(Array.isArray(root?.oneTime?.items) ? root.oneTime.items : []),
     ...(Array.isArray(results.oneTime) ? results.oneTime : []),
   ].filter((item) => item && item.service === 'one_time_pest');
+  const rawPest = (Array.isArray(root?.lineItems) ? root.lineItems : [])
+    .filter((item) => item && (item.service === 'pest_control' || item.service === 'one_time_pest'));
   // The rule stamps are not part of the comparison (an older browser sends none); they are copied from the stored row when equal.
   const unstamped = (row) => (row && typeof row === 'object' && !Array.isArray(row)
-    ? Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'legacyOneTimePestBuffer')) : row);
-  return [unstamped(results.pest) ?? null, results.pestTiers ?? null, oneTime.map(unstamped)];
+    ? Object.fromEntries(Object.entries(row).filter(([key]) => !['legacyOneTimePestBuffer', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped'].includes(key)))
+    : row);
+  return [unstamped(results.pest) ?? null, results.pestTiers ?? null, oneTime.map(unstamped), rawPest.map(unstamped)];
 }
 
 // Identical pest rows are the stored estimate's own: they keep the stored rule, never the browser's (an older browser sends no stamp,
@@ -2190,6 +2216,108 @@ function stampPestAboveTableOnClientFallbackSave(estimateData, { storedEstimateD
   }
 }
 
+function collectPestGateTargetRows(estimateData) {
+  if (!isPlainRecord(estimateData)) return [];
+  const rows = [];
+  const add = (row, forcedService) => {
+    if (!isPlainRecord(row)) return;
+    const svc = row.service || forcedService;
+    if (svc === 'pest_control' || svc === 'one_time_pest') rows.push({ row, svc });
+  };
+  const containers = [estimateData.result, estimateData.engineResult, estimateData, estimateData.sendSnapshot].filter(isPlainRecord);
+  for (const c of containers) {
+    add(c, c.service);
+    add(c.results?.pest, 'pest_control');
+    const oneTimeNested = c.results?.oneTime;
+    const lists = [
+      c.lineItems, c.oneTime?.items, c.oneTime?.specItems,
+      Array.isArray(oneTimeNested) ? oneTimeNested : oneTimeNested?.items,
+      Array.isArray(oneTimeNested) ? null : oneTimeNested?.specItems,
+    ];
+    for (const list of lists) {
+      if (Array.isArray(list)) list.forEach((item) => add(item, item?.service));
+    }
+  }
+  return rows;
+}
+
+function stripAndStampPestGateRows(targetRows, { largeBrackets, planLargeBrackets, oneTimeLargeBrackets, memberPerkUnclamped }) {
+  for (const { row, svc } of targetRows) {
+    const svcLarge = svc === 'pest_control' ? (planLargeBrackets ?? largeBrackets) : (oneTimeLargeBrackets ?? largeBrackets);
+    if (typeof svcLarge === 'boolean') row.pestLargeHomeBrackets = svcLarge;
+    else delete row.pestLargeHomeBrackets;
+    if (svc === 'one_time_pest' && typeof memberPerkUnclamped === 'boolean') {
+      row.oneTimePestMemberPerkUnclamped = memberPerkUnclamped;
+    } else {
+      delete row.oneTimePestMemberPerkUnclamped;
+    }
+  }
+}
+
+function unstampedPestGateRow(row) {
+  if (!isPlainRecord(row)) return row;
+  const out = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (key !== 'legacyOneTimePestBuffer' && key !== 'pestLargeHomeBrackets' && key !== 'oneTimePestMemberPerkUnclamped') {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function pestGateSignature(estimateData) {
+  return [
+    collectPestGateTargetRows(estimateData).map(({ svc, row }) => [svc, unstampedPestGateRow(row)]),
+    savedPestFootprints(estimateData),
+    estimateData?.result?.results?.pestTiers ?? null,
+    estimateData?.engineResult?.results?.pestTiers ?? null,
+    estimateData?.results?.pestTiers ?? null,
+  ];
+}
+
+function restorePestGateSnapshotStamps(estimateData, { largeBrackets, planLargeBrackets, oneTimeLargeBrackets, memberPerkUnclamped }) {
+  if (!isPlainRecord(estimateData.sendSnapshot)) return;
+  if (typeof largeBrackets === 'boolean') estimateData.sendSnapshot.pestLargeHomeBrackets = largeBrackets;
+  if (typeof planLargeBrackets === 'boolean') estimateData.sendSnapshot.pestPlanLargeHomeBrackets = planLargeBrackets;
+  if (typeof oneTimeLargeBrackets === 'boolean') estimateData.sendSnapshot.oneTimePestLargeHomeBrackets = oneTimeLargeBrackets;
+  if (typeof memberPerkUnclamped === 'boolean') estimateData.sendSnapshot.oneTimePestMemberPerkUnclamped = memberPerkUnclamped;
+}
+
+function guardPestGatesOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+  if (!isPlainRecord(estimateData)) return;
+  const replay = require('./estimate-floor-signal-replay');
+  const targetRows = collectPestGateTargetRows(estimateData);
+  const root = estimateResultRoot(estimateData);
+  if (isPlainRecord(estimateData.sendSnapshot)) {
+    delete estimateData.sendSnapshot.pestLargeHomeBrackets;
+    delete estimateData.sendSnapshot.pestPlanLargeHomeBrackets;
+    delete estimateData.sendSnapshot.oneTimePestLargeHomeBrackets;
+    delete estimateData.sendSnapshot.oneTimePestMemberPerkUnclamped;
+  }
+  if (storedEstimateData && isDeepStrictEqual(pestGateSignature(estimateData), pestGateSignature(storedEstimateData))) {
+    const restored = {
+      largeBrackets: replay.pestLargeHomeBracketsSignal(storedEstimateData),
+      planLargeBrackets: replay.pestPlanLargeHomeBracketsSignal(storedEstimateData),
+      oneTimeLargeBrackets: replay.oneTimePestLargeHomeBracketsSignal(storedEstimateData),
+      memberPerkUnclamped: replay.oneTimePestMemberPerkUnclampSignal(storedEstimateData),
+    };
+    stripAndStampPestGateRows(targetRows, restored);
+    restorePestGateSnapshotStamps(estimateData, restored);
+    return;
+  }
+  const hasPestRows = targetRows.length > 0 || (Array.isArray(root?.results?.pestTiers) && root.results.pestTiers.length > 0);
+  const hasPest = hasPestRows || replay.storedRequestsPest(estimateData);
+  const hasOneTimeRows = targetRows.some(({ svc }) => svc === 'one_time_pest') || replay.storedRequestsOneTimePest(estimateData);
+  const gates = require('../config/feature-gates');
+  if (gates.pestLargeHomeBracketsLive?.() && hasPest) {
+    throw errorWithStatus('The server could not price this estimate, and a browser price is not accepted while raised general pest brackets are active — reload the page and regenerate the estimate so the server prices it.', 409);
+  }
+  if (gates.oneTimePestMemberPerkUnclampLive?.() && hasOneTimeRows) {
+    throw errorWithStatus('The server could not price this estimate, and a browser price is not accepted for one-time pest while the member-perk rule is active — reload the page and regenerate the estimate so the server prices it.', 409);
+  }
+  stripAndStampPestGateRows(targetRows, { largeBrackets: false, memberPerkUnclamped: false });
+}
+
 // Specialty prices (2026-11-26 evening: bed bug added rooms, mosquito above 2 acres, wasp level; new quotes only), and the WDO
 // inspection by home size and construction (2026-11-26, new quotes only). A save the server could not price (the CLIENT_FALLBACK
 // authority: no replayable engine input, or an engine error) keeps the BROWSER's price, and the browser mirrors none of these rules
@@ -2272,6 +2400,24 @@ function stampMosquitoWaterFlatOnClientFallbackSave(estimateData, { storedEstima
     };
     if (isPlainRecord(container.routingMetadata)) {
       const { legacyMosquitoWaterFlat: _flag, ...rest } = container.routingMetadata;
+      container.routingMetadata = rest;
+    }
+  }
+}
+
+function stampBedBugSubcontractFloorOnClientFallbackSave(estimateData, { storedEstimateData = null } = {}) {
+  if (!isPlainRecord(estimateData)) return;
+  const replay = require('./estimate-floor-signal-replay');
+  const legacy = !!storedEstimateData
+    && replay.savedLegacyBedBugSubcontractFloorSignal(storedEstimateData).legacyBedBugSubcontractFloor === true;
+  const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
+  for (const container of containers.length ? containers : [estimateData]) {
+    container.pricingMetadata = {
+      ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}),
+      legacyBedBugSubcontractFloor: legacy,
+    };
+    if (isPlainRecord(container.routingMetadata)) {
+      const { legacyBedBugSubcontractFloor: _flag, ...rest } = container.routingMetadata;
       container.routingMetadata = rest;
     }
   }
@@ -2567,6 +2713,36 @@ function guardTermiteAnnualMonitoringOnClientFallbackSave(estimateData) {
   throw errorWithStatus('This estimate has a termite annual monitoring price the browser cannot set — reload the page and regenerate the estimate so the server prices it.', 409);
 }
 
+// Sole dollar authority + GATE_COMMERCIAL_MANUAL_ONLY: a fallback save
+// (CLIENT_FALLBACK or quoteRequired mixed save without authoritative recompute)
+// must never persist a browser-priced commercial recurring row unless that exact
+// service was already auto-priced on storedEstimateData.
+function guardCommercialManualOnClientFallbackSave(estimateData, { storedEstimateData = null, clientPreview = null, quoteRequired = false } = {}) {
+  if (!require('../config/feature-gates').commercialManualOnlyLive?.()) return;
+  const { hasUnapprovedCommercialFallbackPrices, collectGovernedCommercialRows } = require('./commercial-floor-replay');
+  if (hasUnapprovedCommercialFallbackPrices(estimateData, storedEstimateData)) {
+    throw errorWithStatus('Commercial recurring services require a manual proposal — regenerate the estimate before saving.', 409);
+  }
+  if (collectGovernedCommercialRows(estimateData).length === 0) return;
+  const storedTotals = storedEstimateData
+    ? deriveTotalsFromEstimateData(storedEstimateData)
+    : { monthlyTotal: 0, annualTotal: 0 };
+  const postedTotals = deriveTotalsFromEstimateData(estimateData);
+  const pairs = [
+    [postedTotals.monthlyTotal, storedTotals.monthlyTotal || 0],
+    [postedTotals.annualTotal, storedTotals.annualTotal || 0],
+  ];
+  if (!quoteRequired) {
+    pairs.push(
+      [clientPreview?.monthlyTotal, storedTotals.monthlyTotal || 0],
+      [clientPreview?.annualTotal, storedTotals.annualTotal || 0],
+    );
+  }
+  if (pairs.some(([val, expected]) => val != null && Math.round(Number(val) * 100) !== Math.round(Number(expected) * 100))) {
+    throw errorWithStatus('Commercial fallback save cannot change recurring totals without server recomputation.', 409);
+  }
+}
+
 // Client-priced saves can't server-recompute (the legacy builder ships no
 // replayable engineRequest), so a stale client bundle could persist
 // yesterday's bond rates after an admin edits pricing_config.termite_bond
@@ -2849,9 +3025,10 @@ async function resolveEstimateWritePayload({
       throw errorWithStatus('Could not confirm this customer\'s existing services. Retry the save.', 503);
     }
     try {
-      recurringCustomer = await isActivePlanCustomer(database, body.customerId);
+      recurringCustomer = await isActivePlanCustomer(database, body.customerId, { strict: true });
     } catch (err) {
-      logger.warn(`[admin-estimate] active-plan lookup skipped: ${err.message}`);
+      logger.warn(`[admin-estimate] active-plan lookup failed — refusing save: ${err.message}`);
+      throw errorWithStatus('Could not confirm this customer\'s membership status. Retry the save.', 503);
     }
     // The returning-customer rule's evidence: the customer's last performed plan visits (null while the gate is
     // off). A failed read refuses the save, like the existing-services read above: pricing without it would
@@ -2889,6 +3066,10 @@ async function resolveEstimateWritePayload({
     fleaRecord,
     // The add-ons' yearly-limit history, read here from the verified customer (never from the posted data).
     areaAddOnHistory: await require('./area-addon-limits').quoteAreaAddOnHistoryForSave(database, trustedEstimateData, body, { technicianId }),
+    memberFreeTier1WaspUsage: await require('./member-free-wasp-usage').resolveMemberFreeWaspUsageForSave(database, trustedEstimateData, body, {
+      priorQualifyingServices,
+      storedEstimateRow,
+    }),
     verifiedActiveMonthlyCommercialPestPlan: body?.customerId
       ? await require('./waveguard-existing-services').hasActiveMonthlyCommercialPestPlan(database, body.customerId)
       : false,
@@ -2968,6 +3149,10 @@ async function resolveEstimateWritePayload({
       trustedEstimateData.inputs.isRecurringCustomer = 'YES';
     }
   }
+  require('./estimate-client-identity-fields').stampStoredRecurringCustomerPolicy(trustedEstimateData, {
+    repricedAtServer,
+    storedEstimateData,
+  });
   // The estimate tool's tick list (current prices, estimated margins) is a
   // staff-only preview: never stored on the estimate.
   if (trustedEstimateData.result && typeof trustedEstimateData.result === 'object') {
@@ -3200,6 +3385,7 @@ async function createOrReuseAdminEstimate({
         return { estimate: prior, reused: true, memberLinkageWarning };
       }
     }
+    await require('./member-free-wasp-usage').assertMemberFreeWaspAllowanceInTrx(trx, { writeFields, now: now() });
     // Moving PR B1: the move is re-checked under its row lock (a second live
     // estimate for the same move is refused) and linked after the insert.
     const lockedMove = body.moveId && moveAllowed
@@ -4417,6 +4603,7 @@ async function reviseAdminEstimate({
     await assertNoFallbackRevisionInScheduledGroup(trx, lockedPrior, writeFields);
     await assertLiveRowMayJoinGroup(trx, lockedPrior, writeFields);
     await assertMoveEstimateBinding(trx, lockedPrior, writeFields);
+    await require('./member-free-wasp-usage').assertMemberFreeWaspAllowanceInTrx(trx, { lockedPrior, writeFields, now: now() });
     // Protocol keys re-applied from the LOCKED row (codex P0, PR #3304 GH
     // r8c): writeFields.estimate_data was built from the pre-read
     // snapshot, so a delivery claim or an invalidation marker recorded
@@ -4805,3 +4992,6 @@ module.exports.stampYear1PrepayOnClientFallbackSave = stampYear1PrepayOnClientFa
 module.exports.expiredRowRecoverableUnderGate = expiredRowRecoverableUnderGate;
 module.exports.stampContactMatchedLeadsClean = stampContactMatchedLeadsClean;
 module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBaitPctExclusionOnClientFallbackSave;
+module.exports.guardPestGatesOnClientFallbackSave = guardPestGatesOnClientFallbackSave;
+module.exports.resolveEstimateWritePayload = resolveEstimateWritePayload;
+module.exports.deriveTotalsFromEstimateData = deriveTotalsFromEstimateData;

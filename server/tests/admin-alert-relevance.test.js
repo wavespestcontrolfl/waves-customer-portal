@@ -53,7 +53,7 @@ jest.mock('../models/db', () => {
     const q = { table, calls: [] };
     let cap = null;
     const b = {};
-    for (const m of ['select', 'leftJoin', 'orderBy', 'groupBy', 'max', 'whereNotIn', 'forShare', 'forUpdate', 'whereNotExists', 'groupByRaw']) {
+    for (const m of ['select', 'leftJoin', 'orderBy', 'groupBy', 'max', 'whereNotIn', 'forShare', 'forUpdate', 'whereNotExists', 'whereExists', 'orWhereExists', 'orWhere', 'orWhereRaw', 'groupByRaw']) {
       b[m] = (...args) => { q.calls.push([m, ...args]); return b; };
     }
     b.limit = (n) => { cap = n; q.calls.push(['limit', n]); return b; };
@@ -761,6 +761,36 @@ describe('class rules', () => {
       ]) expect(classify(other)).toBeNull();
     });
 
+    test('new lead: an unowned manual quote uses real handoff timestamps (latestHandoffAt), never bare sent_at', async () => {
+      mockTables.leads = [lead({ phone: '+19415550199', estimate_id: null })];
+      // Bare sent_at with no real handoff witness (suppressed resend) must not close the bell.
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      // Pre-bell delivery alone does not close it.
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, handed_off_at: BEFORE_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      // Originally sent before the bell, then re-delivered or accepted after the bell -> closes.
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, handed_off_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, accept_witness_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
+      // Two open leads sharing the same phone: phone-only unowned estimate must NOT close either.
+      mockTables.leads = [
+        lead({ id: LEAD, phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new' }),
+        lead({ id: uid(88), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new' }),
+      ];
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, handed_off_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      // Inactive/closed/spam/converted leads on the same phone do NOT block a valid match for the open lead.
+      mockTables.leads = [
+        lead({ id: LEAD, phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new' }),
+        lead({ id: uid(89), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'spam' }),
+        lead({ id: uid(90), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'cancelled' }),
+        lead({ id: uid(91), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new', converted_at: BEFORE_BELL }),
+      ];
+      expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
+    });
+
     test('a quote handed off after the call started closes it, even one handed off BEFORE the bell was written; the witness is asked from the call start', async () => {
       const row = callBell();
       mockTables[callTable] = [callRow()];
@@ -774,6 +804,49 @@ describe('class rules', () => {
         expect(JSON.stringify(witnessQueries().pop().calls)).toContain(CUST);
       } finally {
         witness.mockRestore();
+      }
+    });
+
+    test('when the call customer has a phone on file, call-quote close checks unlinked phone-matched estimates only when the phone uniquely identifies that customer', async () => {
+      const row = callBell();
+      mockTables[callTable] = [callRow()];
+      mockTables.customers = [{ id: CUST, phone: '+19415550199' }];
+      mockTables.estimates = [{ id: uid(534), customer_id: null, customer_phone: '+19415550199' }];
+      const traceWhere = (q) => {
+        const seen = [];
+        const rec = {
+          where: (...a) => { seen.push(['where', ...a]); if (typeof a[0] === 'function') a[0].call(rec); return rec; },
+          whereRaw: (...a) => { seen.push(['whereRaw', ...a]); return rec; },
+          orWhereRaw: (...a) => { seen.push(['orWhereRaw', ...a]); return rec; },
+        };
+        for (const [m, ...a] of q.calls) {
+          seen.push([m, ...a]);
+          if (m === 'where' && typeof a[0] === 'function') a[0].call(rec);
+        }
+        return JSON.stringify(seen);
+      };
+      const lastMovedOnEstimateQuery = () => asked('estimates').filter((q) => q.calls.some(([m]) => m === 'where')).pop();
+      const commitments = require('../services/call-commitments');
+      const ownedSpy = jest.spyOn(commitments, 'whereEstimateCustomerOwnership');
+      try {
+        expect((await reasonFor(row)).reason).toBe('Estimate was sent');
+        const uniqueQuerySql = traceWhere(lastMovedOnEstimateQuery());
+        expect(uniqueQuerySql).toContain(CUST);
+        expect(uniqueQuerySql).toContain('9415550199');
+        expect(uniqueQuerySql).toContain("estimate_data ->> 'lead_id'");
+
+        // Two customers sharing the same phone: fall back to explicit ownership only (never phone-only).
+        ownedSpy.mockClear();
+        mockTables.customers = [
+          { id: CUST, phone: '+19415550199' },
+          { id: uid(97), phone: '+19415550199' },
+        ];
+        await reasonFor(row);
+        const sharedQuerySql = traceWhere(lastMovedOnEstimateQuery());
+        expect(ownedSpy).toHaveBeenCalledWith(expect.anything(), CUST);
+        expect(sharedQuerySql).not.toContain('9415550199');
+      } finally {
+        ownedSpy.mockRestore();
       }
     });
 
@@ -2408,6 +2481,130 @@ describe('customer-contact classes', () => {
         mockNoteVisits = new Map();
         expect((await runAdminAlertRelevanceSweep({ now: NOW_AFTER })).rearmed).toBe(1);
         expect(row.done_at ?? null).toBeNull();
+      });
+    });
+
+    describe('live_call_next_step, sms_quote_sent, and email_operational_exception closers (owner 2026-12-02)', () => {
+      const SID = 'CA11111111111111111111111111111111';
+      const CALL_START = new Date('2026-09-27T11:50:00Z');
+      const AFTER_CALL = new Date('2026-09-27T11:55:00Z');
+
+      test('live_call_next_step closes ONLY on visit booked or estimate handed off after call start, never on mere contact', async () => {
+        const nextStepRow = note({
+          category: 'live_call_next_step',
+          metadata: { dedupeKey: `live-call-next-step:${SID}`, callSid: SID, customerId: CUST },
+        });
+        expect(classify(nextStepRow)?.key).toBe('live_call_next_step');
+
+        // Mere call answered/texted without booking or estimate handoff stays open
+        mockTables['call_log as cl'] = [{ twilio_call_sid: SID, customer_id: CUST, started_at: CALL_START }];
+        mockTables.scheduled_services = [];
+        mockTables.estimates = [];
+        expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: null });
+
+        // Visit booked after call start -> closes!
+        mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_CALL }];
+        expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: 'A visit was booked' });
+
+        // Estimate handed off after call start -> closes!
+        mockTables.scheduled_services = [];
+        mockTables.estimates = [{ id: EST, customer_id: CUST }];
+        expect(await reasonFor(nextStepRow)).toEqual({ cls: 'live_call_next_step', reason: 'Estimate was sent' });
+      });
+
+      test('sms_quote_sent closes on accepted/declined/archived estimate or booked visit and fails closed on shared phones', async () => {
+        const smsQuoteRow = note({
+          category: 'lead',
+          link: `/admin/estimates?estimateId=${EST}`,
+          metadata: { estimator_engine: true, smsThreadKey: 'sms:9415550199', estimateId: EST },
+        });
+        expect(classify(smsQuoteRow)?.key).toBe('sms_quote_sent');
+
+        // Named estimate accepted -> closes!
+        mockTables.estimates = [{ id: EST, status: 'accepted', archived_at: null, customer_id: CUST, created_at: CALL_START }];
+        expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: 'Estimate was accepted' });
+
+        // Shared phone (2 live customers holding 9415550199) with no customer_id on estimate -> stays open (fail-closed)
+        mockTables.estimates = [{ id: EST, status: 'draft', archived_at: null, customer_id: null, created_at: CALL_START }];
+        mockTables.customers = [
+          { id: CUST, phone: '+19415550199', secondary_phone: null },
+          { id: uid(99), phone: '+19415550199', secondary_phone: null },
+        ];
+        mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_BELL }];
+        expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: null });
+
+        // Single customer holding phone who booked after bell creation -> closes!
+        mockTables.customers = [{ id: CUST, phone: '+19415550199', secondary_phone: null }];
+        expect(await reasonFor(smsQuoteRow)).toEqual({ cls: 'sms_quote_sent', reason: 'A visit was booked' });
+      });
+
+      test('email_operational_exception classifies email-operations-failed rows and closes when email is answered', async () => {
+        const EMAIL_ID = uid(44);
+        const emailRow = note({
+          category: 'alert',
+          metadata: {
+            dedupeKey: `email-operations-failed:${EMAIL_ID}`,
+            triggerKey: 'email_operational_exception',
+            email_id: EMAIL_ID,
+            customerId: CUST,
+          },
+        });
+        expect(classify(emailRow)?.key).toBe('email_operational_exception');
+        mockBundles = new Map([[String(emailRow.id), bundle({ replyAt: at(25) })]]);
+        const data = await loadSubjects([emailRow]);
+        expect(judge(classify(emailRow), subjectFor(emailRow, data, TODAY))).toEqual({
+          reason: 'Answered by email',
+        });
+      });
+
+      test('auto_dispatch_needs_person classifies auto-dispatch-needs-person:* and closes mid-day when moved, cancelled, cleared, or gone', async () => {
+        const conflictRow = note({
+          category: 'schedule_conflict',
+          metadata: {
+            dedupeKey: `auto-dispatch-needs-person:${VISIT}:2026-10-05`,
+            scheduledServiceId: VISIT,
+            scheduledDate: '2026-10-05',
+          },
+        });
+        const cls = classify(conflictRow);
+        expect(cls?.key).toBe('auto_dispatch_needs_person');
+        expect(cls?.rearm).toBe(false);
+        expect(typeof cls?.onRetired).toBe('function');
+
+        // Still confirmed on the conflict date with window -> stays open
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'confirmed', service_date: '2026-10-05', window_start: '09:00:00' })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: null });
+
+        // Customer moved visit to a new date -> closes immediately
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'confirmed', service_date: '2026-10-12', window_start: '09:00:00' })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit moved off the conflict date' });
+
+        // Visit cancelled or completed -> closes
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'cancelled', service_date: '2026-10-05', window_start: '09:00:00' })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit is no longer pending or confirmed' });
+
+        // Arrival window cleared -> closes
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'confirmed', service_date: '2026-10-05', window_start: null })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit no longer has an arrival window' });
+
+        // Visit deleted -> closes
+        mockTables['scheduled_services as ss'] = [];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit is gone' });
+
+        // onRetired marks title RESOLVED_TITLE so auto-dispatch standingNoticeKeys allows same-date re-ring
+        mockTables.notifications = [{
+          ...conflictRow,
+          recipient_type: 'admin',
+          done_by: 'relevance',
+          done_at: new Date('2026-10-05T12:00:00Z'),
+          title: 'Visit conflict',
+          detail: 'old detail',
+        }];
+        await cls.onRetired(conflictRow, 'Visit is gone');
+        expect(mockTables.notifications[0]).toMatchObject({
+          title: 'Visit placement alert resolved',
+          detail: null,
+        });
       });
     });
   });

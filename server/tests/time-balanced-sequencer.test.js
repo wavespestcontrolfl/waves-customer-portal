@@ -30,13 +30,15 @@ describe('time-balanced CI sharding', () => {
   });
 
   test.each([
-    ['unit lanes (no DATABASE_URL)', undefined],
-    ['DB-gated lanes (DATABASE_URL set)', 'postgresql://ci/waves_test'],
-  ])('%s: every test file lands in exactly one of 4 shards', (_label, url) => {
+    ['unit lanes (no DATABASE_URL)', undefined, 4],
+    ['DB-gated lanes (DATABASE_URL set)', 'postgresql://ci/waves_test', 4],
+    ['unit lanes (6 shards)', undefined, 6],
+    ['DB-gated lanes (6 shards)', 'postgresql://ci/waves_test', 6],
+  ])('%s: every test file lands in exactly one of %i shards', (_label, url, shardCount) => {
     if (url === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = url;
     const tests = realTests();
-    const shards = shardAll(tests, 4);
+    const shards = shardAll(tests, shardCount);
     const placed = shards.flat().map((t) => t.path);
     expect(placed).toHaveLength(tests.length);
     expect(new Set(placed).size).toBe(tests.length);

@@ -273,4 +273,4 @@ function compositeFor(analysis) {
   };
 }
 
-module.exports = { UNAVAILABLE_OBSERVATIONS, NO_STRESS_LABEL, validateAssessmentJson, normalizeAssessment, emptyAnalysis, zoneFromRefs, photoRowInputs, compositeFor };
+module.exports = { UNAVAILABLE_OBSERVATIONS, NO_STRESS_LABEL, CUSTOMER_VISIBLE_QUALITY, QUALITY_SCORE, validateAssessmentJson, normalizeAssessment, emptyAnalysis, zoneFromRefs, photoRowInputs, compositeFor };

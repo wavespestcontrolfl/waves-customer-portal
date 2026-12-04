@@ -220,3 +220,107 @@ export function combineAppendedDraft(existing, addition, remembered) {
   return trimmedBase ? `${trimmedBase}\n\n${addition}` : addition;
 }
 
+// Canonical presence check for tracked customer bearer links: operators edit
+// bodies, and a case-changed hostname or a dropped https:// still carries
+// the SAME live token — an exact `includes` would treat that edit as a
+// deletion, forget the tracking entry, and let a later recipient change
+// send the previous customer's link unguarded. Compare scheme-stripped and
+// lowercased on both sides (a case-mangled token path is a dead link, but
+// the entry then simply lingers tracked until the line is stripped).
+function linkFragment(url) {
+  return String(url || "").replace(/^https?:\/\//i, "").toLowerCase();
+}
+export function bodyHasLink(body, url) {
+  const frag = linkFragment(url);
+  return !!frag && String(body || "").toLowerCase().includes(frag);
+}
+
+export function stripLinkLines(body, url) {
+  const frag = linkFragment(url);
+  if (!frag) return body;
+  return body
+    .split("\n")
+    .filter((l) => !l.toLowerCase().includes(frag))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Takes the link out wherever bodyHasLink finds it (scheme optional, case
+// ignored) and keeps the words around it.
+export function removeLink(body, url) {
+  const text = String(body || "");
+  const frag = linkFragment(url);
+  if (!frag) return text;
+  const pattern = frag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(?:https?://)?${pattern}`, "gi"), "");
+}
+
+// A clause that already names Waves skips the "it's Waves." intro: say Waves
+// once (owner ruling 2026-09-28).
+const SAYS_WAVES_RE = /\bWaves\b/;
+
+// Personalized empty-composer prefill for the generic minted links, in
+// Communications and the schedule's message sheet (Communications' reschedule /
+// re-service builders stay specialized). `clause` is the
+// server's ready-made sentence, trimmed of its trailing clause newlines.
+// Same plain-ASCII template rule as the builders above.
+export function buildCustomerLinkPrefill({ firstName, clause }) {
+  const first = String(firstName || "").trim();
+  const line = String(clause || "").trim();
+  if (!first || !line) return null;
+  return SAYS_WAVES_RE.test(line) ? `Hi ${first}! ${line}` : `Hi ${first}, it's Waves. ${line}`;
+}
+
+// The note shown after a minted customer link goes into a draft, by kind: Communications'
+// Insert Link and the schedule stop menu's Quick links.
+export const CUSTOMER_LINK_NOTES = {
+  review_request: (d) => `Review request added — personal link${d.firstName ? ` for ${d.firstName}` : ""}${d.channel === "both" ? "; the email goes out when you send" : ""}.`,
+  pay_balance: (d) =>
+    d.balance
+      ? `Pay link added — $${Number(d.balance.total).toFixed(2)} open across ${d.balance.count === 1 ? "1 invoice" : `${d.balance.count} invoices`}.`
+      : "Pay link added.",
+  estimate: (d) => `Estimate link added${d.estimate?.serviceType ? ` — ${d.estimate.serviceType}` : ""}.`,
+  referral: (d) => `Referral link added${d.firstName ? ` — ${d.firstName}'s personal link` : ""}.`,
+  consultation: (d) => `Consultation link added${d.firstName ? ` for ${d.firstName}` : ""}.`,
+  autopay_setup: () => "Auto Pay setup link added — nothing is charged until they save a payment method.",
+  appointment: (d) => `Appointment page link added${d.appointment?.scheduledDate ? ` — visit on ${d.appointment.scheduledDate}` : ""}.`,
+  card_request: (d) =>
+    `Card request link added${d.appointment?.scheduledDate ? ` for the ${d.appointment.scheduledDate} visit` : ""} — nothing is charged until they save a card.`,
+  prep_guide: (d) =>
+    `Prep guide link added${d.prep?.label ? ` — ${d.prep.label}` : ""}${d.prep?.scheduledDate ? ` on ${d.prep.scheduledDate}` : ""}.`,
+  service_report: (d) => `Service report link added${d.report?.serviceDate ? ` — visit on ${d.report.serviceDate}` : ""}.`,
+  contract: (d) =>
+    `Contract signing link added${d.contract?.title ? ` — ${d.contract.title}` : ""}.`,
+  statement: (d) =>
+    d.statement
+      ? `Statement pay link added — ${d.statement.number}, $${Number(d.statement.total).toFixed(2)} for ${d.statement.payerName}.`
+      : "Statement pay link added.",
+  receipt: (d) => `Receipt link added${d.receipt?.invoiceNumber ? ` — invoice ${d.receipt.invoiceNumber}` : ""}${d.receipt?.paidAt ? `, paid ${d.receipt.paidAt}` : ""}.`,
+  project_report: (d) => `Project report link added${d.projectReport?.title ? ` — ${d.projectReport.title}` : ""}${d.projectReport?.projectDate ? ` (${d.projectReport.projectDate})` : ""}.`,
+};
+
+// The review request's channels (owner ruling 2026-09-03: text, email or both, the operator's choice), as
+// Communications' Insert Link sheet and the schedule stop menu offer them.
+export const LINK_CHANNELS = [
+  ["sms", "Text", "Puts the link in this message"],
+  ["email", "Email", "Sends the review email now"],
+  ["both", "Both", "Link here, and the email goes out when you send"],
+];
+
+// Both-channel review ask: the /sms response says whether the email copy went.
+export function reviewEmailNote(outcome) {
+  if (!outcome) return "";
+  if (outcome.sent) return " Review request emailed too.";
+  const why = {
+    text_not_sent: "the text did not go out, so the email was held back",
+    no_email: "no email on file",
+    email_off: "review emails are off in their preferences",
+    email_blocked: "the address is suppressed",
+    prefs_unavailable: "preferences could not be read",
+    email_not_attempted: "the text went out but its delivery could not be recorded, so the email was held back — send it from Quick Links",
+    email_uncertain: "it may or may not have gone out — check the customer's email log before sending it again",
+    already_reviewed: "this customer is already marked as having left a review",
+  }[outcome.reason] || "it could not be sent";
+  return ` Review email skipped — ${why}.`;
+}

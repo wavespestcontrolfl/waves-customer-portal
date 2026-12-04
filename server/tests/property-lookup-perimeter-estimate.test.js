@@ -209,17 +209,18 @@ describe('_observed propertyType provenance (codex #3367 PR r10)', () => {
 
 describe('resolveCalculateQualifyingEvidence (codex #3591 r16 P1 → r34 P1)', () => {
   const { resolveCalculateQualifyingEvidence } = require('../routes/property-lookup-v2');
-  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [] };
+  const empty = { priorQualifyingServices: [], setupWaiverPriorQualifyingServices: [], recurringCustomer: false };
   test('no matched customer → no evidence; a matched customer → the shared resolver\'s lists (server-derived, client list ignored)', async () => {
     const resolver = jest.fn(async (id) => (id === 'c1'
-      ? { tierKeys: ['lawn_care', 'rodent_bait'], setupWaiverKeys: ['lawn_care', 'rodent_bait', 'pest_control'] }
-      : { tierKeys: [], setupWaiverKeys: [] }));
+      ? { tierKeys: ['lawn_care', 'rodent_bait'], setupWaiverKeys: ['lawn_care', 'rodent_bait', 'pest_control'], recurringCustomer: true }
+      : { tierKeys: [], setupWaiverKeys: [], recurringCustomer: false }));
     expect(await resolveCalculateQualifyingEvidence({}, resolver)).toEqual(empty);
     expect(resolver).not.toHaveBeenCalled();
     expect(await resolveCalculateQualifyingEvidence({ existingCustomerId: 'c1', priorQualifyingServices: ['pest_control'] }, resolver))
       .toEqual({
         priorQualifyingServices: ['lawn_care', 'rodent_bait'],
         setupWaiverPriorQualifyingServices: ['lawn_care', 'rodent_bait', 'pest_control'],
+        recurringCustomer: true,
         groupedEstimate: false,
         perPropertyStreetScope: null,
       });
@@ -239,6 +240,7 @@ describe('resolveCalculateQualifyingEvidence (codex #3591 r16 P1 → r34 P1)', (
     expect(out).toEqual({
       priorQualifyingServices: [],
       setupWaiverPriorQualifyingServices: ['pest_control'],
+      recurringCustomer: false,
       groupedEstimate: true,
       perPropertyStreetScope: streetScope,
     });

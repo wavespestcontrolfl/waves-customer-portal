@@ -52,6 +52,14 @@
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import {
+  describeMatchedRecipient,
+  fetchRecipientMatches,
+  isPhoneLikeRecipient,
+  normalizeDirectPhoneInput,
+  recipientSearchQuery,
+  resolveRecipientSelection,
+} from "../../lib/comms-recipient-search";
 import GreetingNameNote, { useGreetingNameCheck } from "../../components/admin/GreetingNameCheck";
 import {
   EMPTY_THREAD_ASSIST,
@@ -73,7 +81,7 @@ import React, {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause } from "../../lib/composerLinks";
+import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES, reviewEmailNote } from "../../lib/composerLinks";
 import {
   Bot,
   FileText,
@@ -160,9 +168,20 @@ const API_BASE = import.meta.env.VITE_API_URL || "/api";
 export function composerAcceptsServerSender(state, requestedLine, replaceableLines = null) {
   if (!state) return false;
   const line = state.line || "";
+  if (state.explicitLine && line === state.explicitLine) return false;
   if (replaceableLines && line && !replaceableLines.includes(line)) return false;
   return !state.loadedDraft && !String(state.body || "").trim() && !state.attachmentCount
     && (line === (requestedLine || "") || (!!state.autoLine && line === state.autoLine));
+}
+
+function explicitLineForPhone(entry, phone) {
+  if (!entry?.fromNumber || phoneKey(entry.phone) !== phoneKey(phone)) return "";
+  return entry.fromNumber;
+}
+
+export function resolveThreadDeepLinkSender(search, fallbackNumber = "") {
+  const explicit = findKnownWavesNumber(new URLSearchParams(search || "").get("fromNumber"));
+  return { explicit, chosen: explicit || fallbackNumber };
 }
 
 function adminFetch(path, options = {}) {
@@ -421,20 +440,6 @@ function smsThreadKey(phone) {
     : `+${digits}`;
 }
 
-// Canonical presence check for tracked customer bearer links: operators edit
-// bodies, and a case-changed hostname or a dropped https:// still carries
-// the SAME live token — an exact `includes` would treat that edit as a
-// deletion, forget the tracking entry, and let a later recipient change
-// send the previous customer's link unguarded. Compare scheme-stripped and
-// lowercased on both sides (a case-mangled token path is a dead link, but
-// the entry then simply lingers tracked until the line is stripped).
-function linkFragment(url) {
-  return String(url || "").replace(/^https?:\/\//i, "").toLowerCase();
-}
-function bodyHasLink(body, url) {
-  const frag = linkFragment(url);
-  return !!frag && String(body || "").toLowerCase().includes(frag);
-}
 // The visit ids of the tracked reschedule / appointment links that are still IN the body. Judged at the
 // synchronous send boundary (the cleanup effects run after render): a link the operator deleted no longer
 // carries its visit id. The server also resolves the body itself; this is the additional input.
@@ -444,16 +449,6 @@ export function trackedVisitIdsInBody(body, resched, customerLinks) {
     resched && bodyHasLink(body, resched.url) ? resched.visitId : null,
     appointment && bodyHasLink(body, appointment.url) ? appointment.visitId : null,
   ].filter(Boolean);
-}
-function stripLinkLines(body, url) {
-  const frag = linkFragment(url);
-  if (!frag) return body;
-  return body
-    .split("\n")
-    .filter((l) => !l.toLowerCase().includes(frag))
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 function smsMessageMatchesLine(message, lineNumber) {
@@ -911,8 +906,7 @@ function ConversationViewV2({
 // copy, so the server's template brand dedupe never sees them: a service
 // name that itself starts with "Waves " (the catalog's "Waves Assessment")
 // drops the prefix, and a clause that already names Waves skips the
-// "it's Waves." intro.
-const SAYS_WAVES_RE = /\bWaves\b/;
+// "it's Waves." intro (buildCustomerLinkPrefill, lib/composerLinks.js).
 function withoutBrandPrefix(value) {
   return String(value || "").replace(/^Waves\s+/, "");
 }
@@ -940,23 +934,6 @@ export function buildMovingPrefill({ firstName, url }) {
   const first = String(firstName || "").trim();
   if (!first || !url) return null;
   return `Hi ${first}, it's Waves. Moving? Tell us your new address and move dates here: ${url}`;
-}
-
-// Both-channel review ask: the /sms response says whether the email copy went.
-export function reviewEmailNote(outcome) {
-  if (!outcome) return "";
-  if (outcome.sent) return " Review request emailed too.";
-  const why = {
-    text_not_sent: "the text did not go out, so the email was held back",
-    no_email: "no email on file",
-    email_off: "review emails are off in their preferences",
-    email_blocked: "the address is suppressed",
-    prefs_unavailable: "preferences could not be read",
-    email_not_attempted: "the text went out but its delivery could not be recorded, so the email was held back — send it from Quick Links",
-    email_uncertain: "it may or may not have gone out — check the customer's email log before sending it again",
-    already_reviewed: "this customer is already marked as having left a review",
-  }[outcome.reason] || "it could not be sent";
-  return ` Review email skipped — ${why}.`;
 }
 
 // The Quick Links sheet's "For this customer" rows. reschedule/reservice
@@ -988,16 +965,6 @@ export const CUSTOMER_COMPOSER_LINKS = [
   ...STATIC_COMPOSER_LINKS,
 ].map((l) => ({ category: "customer", ...l }));
 
-// Personalized empty-composer prefill for the generic minted links (the
-// reschedule/re-service builders above stay specialized). `clause` is the
-// server's ready-made sentence, trimmed of its trailing clause newlines.
-// Same plain-ASCII template rule as the builders above.
-export function buildCustomerLinkPrefill({ firstName, clause }) {
-  const first = String(firstName || "").trim();
-  const line = String(clause || "").trim();
-  if (!first || !line) return null;
-  return SAYS_WAVES_RE.test(line) ? `Hi ${first}! ${line}` : `Hi ${first}, it's Waves. ${line}`;
-}
 
 const ANALYZE_PHOTOS_MAX = 5;
 // Mirrors MESSAGE_PHOTO_ALLOWED_MIME in server/services/photo-assessment-create.js
@@ -1252,6 +1219,19 @@ function preSendSmsBlockReason({ customer, selectedCustomerId }) {
   return null;
 }
 
+function hasFocusReplyQuery() {
+  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("focus") === "reply";
+}
+
+function stripFocusReplyQuery() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("focus") !== "reply") return;
+    url.searchParams.delete("focus");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch { /* ignore malformed URL */ }
+}
+
 export function SmsTab({
   active,
   customer = null,
@@ -1284,7 +1264,11 @@ export function SmsTab({
   const [smsFilter, setSmsFilter] = useState("all");
 
   // Compose
-  const [toNumber, setToNumber] = useState(() => customer ? customer.phone || "" : new URLSearchParams(window.location.search).get("phone") || "");
+  const [toNumber, setToNumber] = useState(() =>
+    customer
+      ? customer.phone || ""
+      : normalizeDirectPhoneInput(new URLSearchParams(window.location.search).get("phone") || ""),
+  );
   const [toSearch, setToSearch] = useState("");
   const [toResults, setToResults] = useState([]);
   const previousSenderRef = useRef(null);
@@ -1433,6 +1417,8 @@ export function SmsTab({
   const smsLoadSeqRef = useRef(0);
   // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
   const toSearchSeqRef = useRef(0);
+  const toSearchAbortRef = useRef(null);
+  useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
@@ -1459,6 +1445,7 @@ export function SmsTab({
 
   const selectSmsRecipient = (contactPhone, ourNumber, customerId, replyTo) => {
     if (sending || uploading || hearing) return;
+    toSearchAbortRef.current?.abort();
     toSearchSeqRef.current += 1;
     const selectedDraft = setDraftForRecipient(contactPhone ? smsThreadKey(contactPhone) : "", (draft) => {
       const hasDraft = draft.msgBody.trim() || draft.attachments.length || draft.loadedMessageDraft;
@@ -1509,10 +1496,12 @@ export function SmsTab({
   // main. It answers null while the gate is off or the thread is on a
   // non-customer line (recruiting, tech), leaving the thread-line choice
   // above untouched. Never overrides a draft in progress.
+  const explicitQueryFromRef = useRef(null);
   const composerStateRef = useRef(null);
   composerStateRef.current = {
     line: fromNumber || "", body: msgBody, attachmentCount: attachments.length, loadedDraft: !!loadedMessageDraft,
     autoLine: automaticCustomerSenderRef.current?.number || "",
+    explicitLine: explicitLineForPhone(explicitQueryFromRef.current, toNumber),
   };
   useEffect(() => {
     const phone = toNumber.trim();
@@ -1997,6 +1986,7 @@ export function SmsTab({
       const nextCustomerId = selectedCustomerId || (linkedCustomerId && UUID_PATTERN.test(linkedCustomerId) ? linkedCustomerId : null);
       if (nextCustomerId && !selectedCustomerId) setSelectedCustomerId(nextCustomerId);
       if (queryFromNumber && !loadedMessageDraft) {
+        explicitQueryFromRef.current = { phone, fromNumber: queryFromNumber };
         selectSmsRecipient(phone, queryFromNumber, nextCustomerId);
       }
     }
@@ -2342,6 +2332,9 @@ export function SmsTab({
       notifyUnreadChanged();
       const { cleared, persisted } = clearDraft(draftRevision);
       if (cleared && persisted) {
+        toSearchAbortRef.current?.abort();
+        toSearchSeqRef.current += 1;
+        setToResults([]);
         setToNumber(customer?.phone || "");
         setToSearch("");
         if (customer) setSelectedCustomerId(customer.id);
@@ -2881,32 +2874,6 @@ export function SmsTab({
   // three invariants as the reschedule/re-service handlers above: stale-
   // response guard, replace-don't-stack per kind, and the strip-on-
   // recipient-change effect below.
-  const CUSTOMER_LINK_NOTES = {
-    review_request: (d) => `Review request added — personal link${d.firstName ? ` for ${d.firstName}` : ""}${d.channel === "both" ? "; the email goes out when you send" : ""}.`,
-    pay_balance: (d) =>
-      d.balance
-        ? `Pay link added — $${Number(d.balance.total).toFixed(2)} open across ${d.balance.count === 1 ? "1 invoice" : `${d.balance.count} invoices`}.`
-        : "Pay link added.",
-    estimate: (d) => `Estimate link added${d.estimate?.serviceType ? ` — ${d.estimate.serviceType}` : ""}.`,
-    referral: (d) => `Referral link added${d.firstName ? ` — ${d.firstName}'s personal link` : ""}.`,
-    consultation: (d) => `Consultation link added${d.firstName ? ` for ${d.firstName}` : ""}.`,
-    autopay_setup: () => "Auto Pay setup link added — nothing is charged until they save a payment method.",
-    appointment: (d) => `Appointment page link added${d.appointment?.scheduledDate ? ` — visit on ${d.appointment.scheduledDate}` : ""}.`,
-    card_request: (d) =>
-      `Card request link added${d.appointment?.scheduledDate ? ` for the ${d.appointment.scheduledDate} visit` : ""} — nothing is charged until they save a card.`,
-    prep_guide: (d) =>
-      `Prep guide link added${d.prep?.label ? ` — ${d.prep.label}` : ""}${d.prep?.scheduledDate ? ` on ${d.prep.scheduledDate}` : ""}.`,
-    service_report: (d) => `Service report link added${d.report?.serviceDate ? ` — visit on ${d.report.serviceDate}` : ""}.`,
-    contract: (d) =>
-      `Contract signing link added${d.contract?.title ? ` — ${d.contract.title}` : ""}.`,
-    statement: (d) =>
-      d.statement
-        ? `Statement pay link added — ${d.statement.number}, $${Number(d.statement.total).toFixed(2)} for ${d.statement.payerName}.`
-        : "Statement pay link added.",
-    receipt: (d) => `Receipt link added${d.receipt?.invoiceNumber ? ` — invoice ${d.receipt.invoiceNumber}` : ""}${d.receipt?.paidAt ? `, paid ${d.receipt.paidAt}` : ""}.`,
-    project_report: (d) => `Project report link added${d.projectReport?.title ? ` — ${d.projectReport.title}` : ""}${d.projectReport?.projectDate ? ` (${d.projectReport.projectDate})` : ""}.`,
-  };
-
   // Withdrawal is NON-destructive: the pending review row is SHARED — every
   // composer inserting for the same customer holds the same row (createInline
   // reuse), so canceling it here would 409 another operator's valid in-flight
@@ -3329,6 +3296,8 @@ export function SmsTab({
   // and/or the sid (the server always includes the anchor row) and the result
   // is merged into, never over, what is loaded. Runs once, after the first load.
   const threadDeepLinkDone = useRef(false);
+  const focusReplyPendingRef = useRef(hasFocusReplyQuery());
+  const smsComposerRef = useRef(null);
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
     if (!active || customer || loading || threadDeepLinkDone.current) return;
@@ -3376,12 +3345,14 @@ export function SmsTab({
     setDeepLinkThreadKey(null);
     const openedThread = { ...match };
     const sid = new URLSearchParams(window.location.search).get("message");
+    const sender = resolveThreadDeepLinkSender(window.location.search, match.ourNumber);
+    if (sender.explicit) explicitQueryFromRef.current = { phone: match.contactPhone, fromNumber: sender.explicit };
     const alerted = sid ? openedThread.messages.find((m) => m.twilioSid === sid) : null;
     scrollTargetRef.current = (alerted || openedThread.messages[0])?.id || null;
     if (alerted) setHighlightMessageId(alerted.id);
     setActiveThread(openedThread);
     setSmsView("conversation");
-    selectSmsRecipient(match.contactPhone, match.ourNumber, match.customerId);
+    selectSmsRecipient(match.contactPhone, sender.chosen, match.customerId);
     // Opening reads the thread now, so a waiting list read of it can no longer be undone: send it.
     if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
     markMessagesRead(openedThread);
@@ -3390,6 +3361,12 @@ export function SmsTab({
     if (!scrollTargetRef.current || smsView !== "conversation" || !activeThread) return;
     document.getElementById(`sms-message-${scrollTargetRef.current}`)?.scrollIntoView?.({ block: "center" });
     scrollTargetRef.current = null;
+  }, [smsView, activeThread]);
+  useEffect(() => {
+    if (!focusReplyPendingRef.current || smsView !== "conversation" || !activeThread) return;
+    focusReplyPendingRef.current = false;
+    stripFocusReplyQuery();
+    smsComposerRef.current?.focus?.();
   }, [smsView, activeThread]);
   useEffect(() => {
     if (!highlightMessageId) return undefined;
@@ -3700,32 +3677,36 @@ export function SmsTab({
           value={toSearch || toNumber}
           onChange={async (e) => {
             const val = e.target.value;
+            toSearchAbortRef.current?.abort();
             const searchSeq = ++toSearchSeqRef.current;
-            if (/^[\d\s()\-+]+$/.test(val)) {
-              setToNumber(val);
+            const phoneLike = isPhoneLikeRecipient(val);
+            const wasPhoneLike = Boolean(toNumber && !toSearch);
+            const refiningSameName =
+              !phoneLike &&
+              !wasPhoneLike &&
+              Boolean(toSearch) &&
+              val.toLowerCase().startsWith(toSearch.toLowerCase());
+            if (phoneLike) {
+              setToNumber(normalizeDirectPhoneInput(val));
               setToSearch("");
-              setToResults([]);
             } else {
               setToSearch(val);
               setToNumber("");
-              if (val.length >= 2) {
-                try {
-                  const r = await fetch(
-                    `${API_BASE}/admin/customers?search=${encodeURIComponent(val)}&limit=8&suggest=1`,
-                    {
-                      headers: {
-                        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-                      },
-                    },
-                  );
-                  const d = r.ok ? await r.json() : null;
-                  if (d && searchSeq === toSearchSeqRef.current) setToResults(d.customers || []);
-                } catch {
-                  /* ignore */
-                }
-              } else {
-                setToResults([]);
-              }
+            }
+            const lookup = recipientSearchQuery(val);
+            if (!lookup || !refiningSameName) setToResults([]);
+            if (!lookup) return;
+            const controller = new AbortController();
+            toSearchAbortRef.current = controller;
+            try {
+              const customers = await fetchRecipientMatches({
+                apiBase: API_BASE,
+                query: lookup,
+                signal: controller.signal,
+              });
+              if (searchSeq === toSearchSeqRef.current) setToResults(customers || []);
+            } catch {
+              if (searchSeq === toSearchSeqRef.current) setToResults([]);
             }
           }}
           className={cn(
@@ -3737,27 +3718,46 @@ export function SmsTab({
         </Field>
         {toResults.length > 0 && (
           <div className="bg-white border-hairline border-zinc-300 border-t-0 rounded-b-sm max-h-[180px] overflow-y-auto mb-3">
-            {renderWithDidYouMean(toResults, (c) => (
-              <div
-                key={c.id}
-                onClick={() => {
-                  if (sending || uploading || hearing) return;
-                  const name = getCustomerOptionName(c);
-                  const selectedDraft = selectSmsRecipient(c.phone || "", null, c.id);
-                  if (selectedDraft?.selectedCustomerId === c.id) setToSearch(`${name} — ${c.phone || ""}`);
-                  setToResults([]);
-                }}
-                className="px-3 py-2 cursor-pointer border-b border-hairline border-zinc-200 text-ui-body text-zinc-900 hover:bg-zinc-50"
-              >
-                {" "}
-                <span className="font-medium">
-                  {getCustomerOptionName(c)}
-                </span>{" "}
-                <span className="text-ink-secondary ml-2 font-mono">
-                  {c.phone || "no phone"}
-                </span>{" "}
-              </div>
-            ))}
+            {renderWithDidYouMean(toResults, (c) => {
+              const typedInput = toNumber || toSearch;
+              const matched = describeMatchedRecipient(c, typedInput);
+              const selection = resolveRecipientSelection(c, typedInput);
+              const selectable = Boolean(selection.phone);
+              return (
+                <div
+                  key={c.id}
+                  aria-disabled={!selectable}
+                  onClick={() => {
+                    if (sending || uploading || hearing || !selectable) return;
+                    toSearchAbortRef.current?.abort();
+                    toSearchSeqRef.current += 1;
+                    const name = getCustomerOptionName(c);
+                    const selectedDraft = selectSmsRecipient(selection.phone, null, selection.customerId);
+                    if ((selectedDraft?.selectedCustomerId || null) === (selection.customerId || null)) {
+                      setToSearch(`${name} — ${selection.phone}`);
+                    }
+                    setToResults([]);
+                  }}
+                  className={cn(
+                    "px-3 py-2 border-b border-hairline border-zinc-200 text-ui-body text-zinc-900",
+                    selectable ? "cursor-pointer hover:bg-zinc-50" : "opacity-60 cursor-not-allowed",
+                  )}
+                >
+                  {" "}
+                  <span className="font-medium">
+                    {getCustomerOptionName(c)}
+                  </span>{" "}
+                  <span className="text-ink-secondary ml-2 font-mono">
+                    {matched.phone || "no phone"}
+                  </span>
+                  {matched.label && (
+                    <span className="ml-2 text-12 text-ink-tertiary">
+                      {matched.label}
+                    </span>
+                  )}{" "}
+                </div>
+              );
+            })}
           </div>
         )}
         {activeThread &&
@@ -3928,6 +3928,7 @@ export function SmsTab({
         <div>
           <Field label="Message">
           <Textarea
+            ref={smsComposerRef}
             aria-label="Text message"
             name="smsMessage"
             data-own-mic="true"

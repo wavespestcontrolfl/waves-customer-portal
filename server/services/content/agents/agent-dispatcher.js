@@ -65,7 +65,7 @@ const ACTION_TO_AGENT = {
     configName: 'waves-content-meta-rewriter',
   },
   // Non-LLM actions — no agent dispatch.
-  add_internal_links: { role: 'none', reason: 'handled by internal-link-planner' },
+  add_internal_links: { role: 'none', reason: 'internal-link robot retired' },
   gbp_post: { role: 'none', reason: 'handled by gbp distributor' },
   do_not_publish: { role: 'none', reason: 'blocked by router' },
 };

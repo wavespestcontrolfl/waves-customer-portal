@@ -63,7 +63,7 @@ jest.mock('../services/sms-suggest-mode', () => ({
 jest.mock('../services/sms-auto-send', () => ({
   hasActiveAutoSendClaim: jest.fn(async () => false),
 }));
-jest.mock('../config/feature-gates', () => ({ reviewAskAfterReportLive: () => false,
+jest.mock('../config/feature-gates', () => ({
   isEnabled: () => true,
   gateEnvTimestamp: () => null,
   gates: {},
@@ -654,6 +654,63 @@ describe('POST /admin/communications/customer-link', () => {
   });
 
   // Quick Links review channel (owner ruling 2026-09-03).
+  // The schedule's stop menu names the tapped visit (owner 2026-12-03).
+  describe('serviceId', () => {
+    const VISIT_UUID = 'e5e5e5e5-5555-4555-8555-555555555555';
+    const selectedCustomer = () => makeCustomersBuilder({
+      firstRow: { id: CUSTOMER_UUID, phone: '+15551234567', account_id: CUSTOMER_UUID },
+      selectResults: [[{ id: CUSTOMER_UUID }], [{ first_name: 'Ann' }], [{ id: CUSTOMER_UUID }]],
+    });
+    const visitLookup = (row) => {
+      const b = {};
+      b.where = jest.fn(() => b);
+      b.first = jest.fn(async () => row);
+      return b;
+    };
+
+    test.each([
+      ['not a visit id', { serviceId: 'svc-1', customerId: CUSTOMER_UUID }],
+      ['sent without its customerId', { serviceId: VISIT_UUID }],
+    ])('400 when the serviceId is %s — nothing built', async (_label, extra) => {
+      wireDb({ customers: selectedCustomer(), visits: visitLookup({ id: VISIT_UUID }) });
+      await withServer(async (baseUrl) => {
+        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'prep_guide', ...extra });
+        expect(res.status).toBe(400);
+        expect(builders.buildPrepGuideLink).not.toHaveBeenCalled();
+      });
+    });
+
+    test.each([
+      ['prep_guide', {}],
+      ['review_request', { channel: 'email' }],
+    ])('%s: 409 when the visit is not this customer\'s — nothing built or sent', async (kind, extra) => {
+      const visits = visitLookup(null);
+      wireDb({ customers: selectedCustomer(), visits });
+      await withServer(async (baseUrl) => {
+        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', customerId: CUSTOMER_UUID, serviceId: VISIT_UUID, kind, ...extra });
+        expect(res.status).toBe(409);
+        expect(visits.where).toHaveBeenCalledWith({ id: VISIT_UUID, customer_id: CUSTOMER_UUID });
+        expect(builders.buildPrepGuideLink).not.toHaveBeenCalled();
+        expect(ReviewService.sendGatedAsk).not.toHaveBeenCalled();
+      });
+    });
+
+    test('prep_guide: the customer\'s own visit rides to the builder, which links that visit or none', async () => {
+      wireDb({ customers: selectedCustomer(), visits: visitLookup({ id: VISIT_UUID }) });
+      builders.buildPrepGuideLink.mockResolvedValue({
+        url: 'https://portal.wavespestcontrol.com/prep/' + 'b'.repeat(32),
+        line: 'Your prep checklist for the upcoming Flea Treatment is here: https://portal.wavespestcontrol.com/prep/' + 'b'.repeat(32) + '\n\n',
+        prep: { pestType: 'flea', label: 'Flea Treatment', scheduledDate: '2026-09-20' },
+      });
+      await withServer(async (baseUrl) => {
+        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', customerId: CUSTOMER_UUID, serviceId: VISIT_UUID, kind: 'prep_guide' });
+        expect(res.status).toBe(200);
+        expect(builders.buildPrepGuideLink).toHaveBeenCalledWith([CUSTOMER_UUID], VISIT_UUID);
+        expect((await res.json()).customerId).toBe(CUSTOMER_UUID);
+      });
+    });
+  });
+
   describe('review_request channel', () => {
     test('sms (default) and both mint the inline link; both echoes its channel', async () => {
       wireDb({ customers: soloCustomer() });
@@ -1156,7 +1213,7 @@ describe('POST /admin/communications/customer-link', () => {
       const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'prep_guide' });
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(builders.buildPrepGuideLink).toHaveBeenCalledWith([CUSTOMER_UUID]);
+      expect(builders.buildPrepGuideLink).toHaveBeenCalledWith([CUSTOMER_UUID], undefined);
       expect(body.customerId).toBe(CUSTOMER_UUID);
     });
   });

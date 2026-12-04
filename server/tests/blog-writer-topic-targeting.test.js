@@ -34,7 +34,7 @@ function load({ ideas = [], corpus = [IN_WALL], corpusError = null, post = null,
   jest.doMock('../models/db', () => dbMock);
   jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
   jest.doMock('../services/llm/call', () => ({ dispatchWithFallback: dispatch }));
-  jest.doMock('../services/content/internal-link-planner', () => ({
+  jest.doMock('../services/content/astro-corpus-loader', () => ({
     loadAstroCorpusFromGitHub: corpusError ? jest.fn().mockRejectedValue(new Error(corpusError)) : jest.fn().mockResolvedValue(corpus),
   }));
   const writer = require('../services/content/blog-writer');

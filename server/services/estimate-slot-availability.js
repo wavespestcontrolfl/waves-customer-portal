@@ -917,6 +917,12 @@ function calibratedBigJobDuration(row, estData, serviceKey, preserveCapacity, pr
   });
 }
 
+function attachEstimateProfileSizing(profile, estData) {
+  const sizing = require('./property-sizing-sync').extractEstimateSizing(estData);
+  if (sizing) profile.propertySizing = sizing;
+  return profile;
+}
+
 function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
   const estData = parseEstimateData(estimate.estimate_data);
   const serviceMode = userOpts.serviceMode === 'one_time' ? 'one_time' : 'recurring';
@@ -1010,9 +1016,9 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     }
   }
   const baseSlotDuration = clampDuration(userOpts.durationMinutes || DEFAULT_OPTS.durationMinutes);
-  const primaryBookedService = serviceMode !== 'one_time' && !reservationServiceMix
-    ? (services.find((svc) => svc.service === 'pest_control') || services[0] || null)
-    : null;
+  const { primaryBookedService, fields: firstVisitFields, preferredLabel } = resolveSingleFirstVisitChoice(
+    serviceMode, reservationServiceMix, services, userOpts.firstVisitService,
+  );
   const singleBigJobDuration = primaryBookedService && Number(primaryBookedService.durationMinutes) > 60
     ? Number(primaryBookedService.durationMinutes)
     : 0;
@@ -1024,19 +1030,21 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
       oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData, pricingAuthority, showOneTimeOption),
       singleBigJobDuration,
     );
-  const serviceLabel = formatServiceProfileLabel(services)
+  const serviceLabel = (userOpts.firstVisitService ? preferredLabel : '')
+    || formatServiceProfileLabel(services)
     || estimate.service_interest
     || (serviceMode === 'one_time' ? 'One-time service' : 'Estimate service');
 
-  return {
+  return attachEstimateProfileSizing({
     serviceMode,
     selectedFrequency: normalizeFrequencyKey(selectedFrequency) || null,
     mosquitoCadence: mosquitoAxis || null,
     durationMinutes,
     serviceLabel,
     services,
+    ...firstVisitFields,
     ...(reservationServiceMix ? { reservationServiceMix } : {}),
-  };
+  }, estData);
 }
 
 // The services THIS appointment performs. Without a combined recurring
@@ -1058,10 +1066,38 @@ async function estimateMoveInDate(estimate) {
     : require('./plan-offer-estimate').planOfferOf(data)?.firstVisitFrom || null;
 }
 
+function resolveSingleFirstVisitChoice(serviceMode, reservationServiceMix, services = [], requestedFirst = '') {
+  if (serviceMode === 'one_time' || reservationServiceMix || !Array.isArray(services) || services.length === 0) {
+    return { primaryBookedService: null, fields: {}, preferredLabel: '' };
+  }
+  const seen = new Set();
+  const choices = [];
+  for (const svc of services) {
+    if (!svc?.service || seen.has(svc.service)) continue;
+    seen.add(svc.service);
+    choices.push({ service: svc.service, label: svc.label || svc.service });
+  }
+  const normalized = typeof requestedFirst === 'string' ? requestedFirst.trim().toLowerCase() : '';
+  const chosen = (normalized && services.find((svc) => svc.service === normalized))
+    || services.find((svc) => svc.service === 'pest_control')
+    || services[0];
+  if (choices.length <= 1) {
+    return { primaryBookedService: chosen, fields: {}, preferredLabel: '' };
+  }
+  return {
+    primaryBookedService: chosen,
+    fields: { firstVisitChoices: choices, selectedFirstService: chosen.service },
+    preferredLabel: chosen.label || '',
+  };
+}
+
 function appointmentServicesFor(profile = {}) {
   const services = Array.isArray(profile.services) ? profile.services : [];
   if (profile.reservationServiceMix || profile.serviceMode === 'one_time') return services;
-  return [services.find((service) => service.service === 'pest_control') || services[0]].filter(Boolean);
+  const preferred = profile.selectedFirstService
+    ? services.find((service) => service.service === profile.selectedFirstService)
+    : null;
+  return [preferred || services.find((service) => service.service === 'pest_control') || services[0]].filter(Boolean);
 }
 
 // { resolvedServiceKey } for a resolved catalog row; nothing when the lookup
@@ -1932,14 +1968,21 @@ async function filterCollidingSlots(slots, {
       // travel-gap check (expected-minutes padding, owner ruling 2026-09-23).
       // Hold identity above also serves the unconditional global overlap check.
       ...(travelGapEnabled()
-        ? [...guardedCoordSelects(conn), 'scheduled_services.service_type', 'scheduled_services.service_key_snapshot',
+        ? [...guardedCoordSelects(conn), 'scheduled_services.property_id', 'scheduled_services.source_estimate_id',
+          'scheduled_services.recurring_parent_id',
+          'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
+          'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+          'scheduled_services.service_type', 'scheduled_services.service_key_snapshot',
           // Planning-minute inputs (stopExpectedMinutesSync), as the booking check's reader selects them.
           'scheduled_services.is_recurring', 'scheduled_services.is_callback',
           'scheduled_services.followup_included', 'scheduled_services.notes']
         : []),
     ), shiftedServiceMinutes);
   const candidatePin = { lat: coords?.lat ?? null, lng: coords?.lng ?? null };
-  if (travelGapEnabled()) await ensureCatalogLoaded(conn);
+  if (travelGapEnabled()) {
+    await ensureCatalogLoaded(conn);
+    await require('./property-sizing-sync').attachPropertySizing(conn, rows);
+  }
 
   const zoneSlug = zoneSlugOf(estimateZone);
   const zoneCities = new Set(
@@ -2357,13 +2400,21 @@ function routeCheckModeFor(userOpts) {
 // to the full 60-min window in live `plan` mode.
 function prospectiveServiceFields(serviceProfile) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  const sizingFields = {
+    is_new_visit: true,
+    ...(serviceProfile?.propertySizing ? { property_sizing: serviceProfile.propertySizing } : {}),
+  };
   if (!services.length) {
-    return serviceProfile?.serviceLabel ? { service_type: serviceProfile.serviceLabel } : {};
+    return {
+      ...(serviceProfile?.serviceLabel ? { service_type: serviceProfile.serviceLabel } : {}),
+      ...sizingFields,
+    };
   }
   const label = services.map((s) => s.label || s.service).filter(Boolean).join(' ') || serviceProfile?.serviceLabel;
   return {
     ...(label ? { service_type: label } : {}),
     ...(services.length > 1 ? { combined_services: true } : {}),
+    ...sizingFields,
   };
 }
 
@@ -2641,6 +2692,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     }),
   };
   delete publicServiceProfile.reservationServiceMix;
+  delete publicServiceProfile.propertySizing;
 
   // Cache check — keyed per (estimateId, hour bucket).
   cleanupCache(wrapperCache);
@@ -2681,8 +2733,10 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     serviceProfile.serviceMode,
     serviceProfile.selectedFrequency || 'default',
     serviceProfile.mosquitoCadence || 'noaxis',
+    serviceProfile.selectedFirstService || 'default_first',
     JSON.stringify(serviceProfile.services),
     serviceProfile.durationMinutes,
+    `sizing:${serviceProfile.propertySizing ? JSON.stringify(serviceProfile.propertySizing) : 'none'}`,
     opts.minimumLeadMinutes,
     opts.dateFrom || 'auto',
     opts.dateTo || 'auto',
@@ -2894,7 +2948,10 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // duration), never services[0] alone against the whole combined window
   // (push-audit P1) — the same rule slot-reservation applies at commit.
   const candidateExpectedMinutes = travelGapEnabled()
-    ? await expectedMinutesForServices(db, serviceProfile.services, serviceProfile.durationMinutes, { newVisit: true })
+    ? await expectedMinutesForServices(db, serviceProfile.services, serviceProfile.durationMinutes, {
+      newVisit: true,
+      propertySizing: serviceProfile.propertySizing,
+    })
     : serviceProfile.durationMinutes;
 
   // Pull a generous topN so we can split customer-facing slots post-hoc
@@ -2928,6 +2985,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       // The resolved whole-visit credit (above) — find-time must not
       // re-derive it from one service key.
       expectedMinutes: candidateExpectedMinutes,
+      isNewVisit: true,
+      propertySizing: serviceProfile.propertySizing || null,
       // false = the conservative drive model, none of the Google allowance (find-time travelAllowance).
       providerTravel: paidCalls,
       // Customer-facing day close (scheduling/customer-windows.js) — find-time's
@@ -3148,6 +3207,7 @@ async function findEstimateSlots(estimateId, userOpts = {}) {
       serviceMode: userOpts.serviceMode,
       selectedFrequency: userOpts.selectedFrequency,
       serviceCadences: userOpts.serviceCadences,
+      firstVisitService: userOpts.firstVisitService,
     }))) {
       maxDaysOut = seasonalMaxHorizonDays();
     }
@@ -3164,6 +3224,7 @@ async function findEstimateSlots(estimateId, userOpts = {}) {
     serviceMode: userOpts.serviceMode,
     selectedFrequency: userOpts.selectedFrequency,
     serviceCadences: userOpts.serviceCadences,
+    firstVisitService: userOpts.firstVisitService,
     dateFrom: when.dateFrom,
     dateTo: when.dateTo,
     timeOfDay: when.timeOfDay,
@@ -3397,6 +3458,7 @@ module.exports = {
     heldVisitLines,
     clearCaches() { wrapperCacheGeneration += 1; wrapperCache.clear(); geocodeCache.clear(); require('./scheduling/expected-service-minutes').clearExpectedServiceMinutesCache(); },
     stopDatesInRange,
+    prospectiveServiceFields,
     makeRoomAdmit,
     makeRoomPlacement,
     makeRoomOfferSlot,
