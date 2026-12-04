@@ -620,13 +620,17 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   const serviceLine = detectServiceLine(svc.service_type);
   const PropertyPrefsStore = require('./property-preferences-store');
   const loadVisitPrefs = async () => {
+    const allCodeSourcesPromise = PropertyPrefsStore.readAllCustomerAccessCodeSources(dbh, svc.customer_id);
     if (!svc.property_id) {
-      const primary = await dbh('property_preferences').where({ customer_id: svc.customer_id }).first();
-      return { prefs: primary || null, effective: null, allCodeSources: primary ? [primary] : [] };
+      const [primary, allCodeSources] = await Promise.all([
+        dbh('property_preferences').where({ customer_id: svc.customer_id }).first(),
+        allCodeSourcesPromise,
+      ]);
+      return { prefs: primary || null, effective: null, allCodeSources };
     }
     const [effective, allCodeSources] = await Promise.all([
       PropertyPrefsStore.readEffectivePreferences(dbh, svc.customer_id, svc.property_id),
-      PropertyPrefsStore.readAllCustomerAccessCodeSources(dbh, svc.customer_id),
+      allCodeSourcesPromise,
     ]);
     return { prefs: effective && !effective.error ? effective.prefs : null, effective, allCodeSources };
   };
