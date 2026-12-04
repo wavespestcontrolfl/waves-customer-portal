@@ -80,6 +80,7 @@ import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBa
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip from "../../components/schedule/CalendarRemindersStrip";
+import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
@@ -375,6 +376,15 @@ function useDispatchVisitStepReloadHold(values) {
     if (!open) return undefined;
     return acquireVisitStepReloadHold();
   }, [open]);
+}
+
+function ScheduleBlockButton({ verifiedRole, onClick }) {
+  if (verifiedRole !== "admin") return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={onClick}>
+      Block Time
+    </Button>
+  );
 }
 
 function RainOutRouteButton({ verifiedRole, enabled, activeTab, viewMode, onClick }) {
@@ -749,6 +759,7 @@ export default function DispatchPageV2({
   });
   const [showNewAppt, setShowNewAppt] = useState(false);
   const [showBatchRainOut, setShowBatchRainOut] = useState(false);
+  const [showBlockModal, setShowBlockModal] = useState(false);
   const [newApptDefaults, setNewApptDefaults] = useState(null);
   const bookLinkSeqRef = useRef(0);
   const [heldVisits, setHeldVisits] = useState([]);
@@ -1691,6 +1702,7 @@ export default function DispatchPageV2({
           viewMode={viewMode}
           onClick={() => setShowBatchRainOut(true)}
         />
+        <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />
       </div>
       {/* Client search — find a customer's upcoming appointments from any
           view and jump to that day. Board tab only. */}
@@ -1810,6 +1822,12 @@ export default function DispatchPageV2({
           fetchSchedule(displayedDateRef.current, { silent: true });
           setScheduleRefreshKey((k) => k + 1);
         }}
+      />
+      <ScheduleBlockModal
+        open={showBlockModal}
+        onClose={() => setShowBlockModal(false)}
+        defaultDate={date}
+        technicians={technicians}
       />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}

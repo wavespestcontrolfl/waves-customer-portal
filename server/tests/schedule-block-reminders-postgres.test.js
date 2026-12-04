@@ -1,0 +1,255 @@
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
+
+const { randomUUID } = require('node:crypto');
+const http = require('node:http');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+
+describeDb('schedule-block-reminders (Postgres)', () => {
+  let db;
+  let service;
+  let server;
+  let baseUrl;
+  let adminId;
+  let techId;
+  let inactiveTechId;
+  let customerId;
+  const JWT_SECRET = process.env.JWT_SECRET || 'test-schedule-block-secret';
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = JWT_SECRET;
+    db = require('../models/db');
+    service = require('../services/schedule-block-reminders');
+
+    adminId = randomUUID();
+    techId = randomUUID();
+    inactiveTechId = randomUUID();
+    customerId = randomUUID();
+
+    await db('technicians').insert([
+      { id: adminId, name: 'Test Admin', email: `admin-${adminId}@waves.test`, role: 'admin', active: true, auth_token_version: 1 },
+      { id: techId, name: 'Test Tech', email: `tech-${techId}@waves.test`, role: 'technician', active: true, auth_token_version: 1 },
+      { id: inactiveTechId, name: 'Inactive Tech', email: `inactive-${inactiveTechId}@waves.test`, role: 'technician', active: false, auth_token_version: 1 },
+    ]);
+    await db('customers').insert({
+      id: customerId,
+      first_name: 'Overlap',
+      last_name: 'Customer',
+      email: `cust-${customerId}@waves.test`,
+      phone: '+19415550199',
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin/schedule/blocks', require('../routes/admin-schedule-blocks'));
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  afterEach(async () => {
+    await db('tech_schedule_blocks').whereIn('technician_id', [adminId, techId, inactiveTechId]).del();
+    await db('tech_notifications').whereIn('technician_id', [adminId, techId, inactiveTechId]).del();
+    await db('scheduled_services').where({ customer_id: customerId }).del();
+  });
+
+  afterAll(async () => {
+    await db('scheduled_services').where({ customer_id: customerId }).del();
+    await db('customers').where({ id: customerId }).del();
+    await db('tech_schedule_blocks').whereIn('technician_id', [adminId, techId, inactiveTechId]).del();
+    await db('tech_notifications').whereIn('technician_id', [adminId, techId, inactiveTechId]).del();
+    await db('technicians').whereIn('id', [adminId, techId, inactiveTechId]).del();
+    if (server) await new Promise((resolve) => server.close(resolve));
+    await db.destroy();
+  });
+
+  function signToken(id, role) {
+    return jwt.sign({ id, role, tv: 1 }, JWT_SECRET, { expiresIn: '1h' });
+  }
+
+  test('computes DST-accurate UTC reminder_at for winter (EST) and summer (EDT)', async () => {
+    const winter = await service.createBlock({
+      technicianId: adminId,
+      date: '2027-01-15',
+      startTime: '14:00',
+      endTime: '14:30',
+      title: 'Winter Call',
+      reminderMinutesBefore: 15,
+      actorId: adminId,
+    }, db);
+    // 2027-01-15 14:00 EST (UTC-5) = 19:00 UTC; minus 15m = 18:45 UTC
+    expect(new Date(winter.reminder_at).toISOString()).toBe('2027-01-15T18:45:00.000Z');
+
+    const summer = await service.createBlock({
+      technicianId: adminId,
+      date: '2027-07-15',
+      startTime: '14:00',
+      endTime: '14:30',
+      title: 'Summer Call',
+      reminderMinutesBefore: 15,
+      actorId: adminId,
+    }, db);
+    // 2027-07-15 14:00 EDT (UTC-4) = 18:00 UTC; minus 15m = 17:45 UTC
+    expect(new Date(summer.reminder_at).toISOString()).toBe('2027-07-15T17:45:00.000Z');
+  });
+
+  test('returns 409 when block overlaps an open scheduled visit for that technician', async () => {
+    await db('scheduled_services').insert({
+      id: randomUUID(),
+      customer_id: customerId,
+      technician_id: techId,
+      scheduled_date: '2027-02-10',
+      window_start: '13:30:00',
+      estimated_duration_minutes: 60,
+      service_type: 'General Pest Control',
+      status: 'scheduled',
+    });
+
+    await expect(service.createBlock({
+      technicianId: techId,
+      date: '2027-02-10',
+      startTime: '14:00',
+      endTime: '14:30',
+      title: 'Overlapping Meeting',
+      reminderMinutesBefore: 15,
+      actorId: adminId,
+    }, db)).rejects.toMatchObject({
+      status: 409,
+      code: 'OVERLAPS_SCHEDULED_VISITS',
+      conflictCount: 1,
+    });
+  });
+
+  test('two concurrent claimDueBlocks calls claim a due reminder only once', async () => {
+    const [row] = await db('tech_schedule_blocks').insert({
+      technician_id: techId,
+      date: '2099-06-15',
+      start_time: '14:00:00',
+      end_time: '14:30:00',
+      block_type: 'blocked',
+      title: 'Race Test Block',
+      reminder_minutes_before: 15,
+      reminder_at: new Date(Date.now() - 60_000),
+    }).returning('*');
+
+    const [first, second] = await Promise.all([
+      service.claimDueBlocks(db),
+      service.claimDueBlocks(db),
+    ]);
+    const claimedIds = [...first, ...second].map((r) => r.id).filter((id) => id === row.id);
+    expect(claimedIds).toHaveLength(1);
+  });
+
+  test('does not claim a block whose start time has already passed', async () => {
+    const [past] = await db('tech_schedule_blocks').insert({
+      technician_id: techId,
+      date: '2020-01-15',
+      start_time: '14:00:00',
+      end_time: '14:30:00',
+      block_type: 'blocked',
+      title: 'Already Started',
+      reminder_minutes_before: 15,
+      reminder_at: new Date('2020-01-15T18:45:00Z'),
+    }).returning('*');
+
+    const claimed = await service.claimDueBlocks(db);
+    expect(claimed.map((r) => r.id)).not.toContain(past.id);
+  });
+
+  test('deleteBlock refuses non-feature rows where title is NULL', async () => {
+    const [other] = await db('tech_schedule_blocks').insert({
+      technician_id: techId,
+      date: '2027-03-01',
+      start_time: '12:00:00',
+      end_time: '13:00:00',
+      block_type: 'lunch',
+      title: null,
+    }).returning('*');
+
+    await expect(service.deleteBlock(other.id, adminId, db)).rejects.toMatchObject({ status: 404 });
+    const stillThere = await db('tech_schedule_blocks').where({ id: other.id }).first();
+    expect(stillThere).toBeTruthy();
+  });
+
+  test('delivers role-appropriate bell and phone push, skipping inactive staff', async () => {
+    const pushCalls = [];
+    const adminBells = [];
+    const deps = {
+      db,
+      PushService: { sendToAdminUser: async (id, payload) => pushCalls.push({ id, payload }) },
+      NotificationService: { notifyAdmin: async (cat, title, body, opts) => adminBells.push({ cat, title, body, opts }) },
+    };
+
+    const [adminBlock] = await db('tech_schedule_blocks').insert({
+      technician_id: adminId,
+      date: '2099-06-15',
+      start_time: '14:00:00',
+      end_time: '14:30:00',
+      block_type: 'blocked',
+      title: 'CareerSource OJT',
+      notes: 'Call Janella',
+      reminder_minutes_before: 15,
+      reminder_at: new Date(Date.now() - 60_000),
+    }).returning('*');
+
+    const [techBlock] = await db('tech_schedule_blocks').insert({
+      technician_id: techId,
+      date: '2099-06-15',
+      start_time: '15:00:00',
+      end_time: '15:30:00',
+      block_type: 'blocked',
+      title: 'Truck Safety Check',
+      reminder_minutes_before: 15,
+      reminder_at: new Date(Date.now() - 60_000),
+    }).returning('*');
+
+    await db('tech_schedule_blocks').insert({
+      technician_id: inactiveTechId,
+      date: '2099-06-15',
+      start_time: '16:00:00',
+      end_time: '16:30:00',
+      block_type: 'blocked',
+      title: 'Should Skip',
+      reminder_minutes_before: 15,
+      reminder_at: new Date(Date.now() - 60_000),
+    });
+
+    const summary = await service.processDueScheduleBlockReminders(deps);
+    expect(summary.delivered).toBe(2);
+
+    // Admin received admin bell + push (no tech_notifications row)
+    expect(adminBells).toHaveLength(1);
+    expect(adminBells[0].title).toBe('CareerSource OJT at 2:00 PM');
+    expect(adminBells[0].opts.dedupeKey).toBe(`schedule-block-reminder:${adminBlock.id}`);
+
+    // Tech received tech_notifications row + push
+    const techCards = await db('tech_notifications').where({ technician_id: techId, type: 'schedule_block_reminder' });
+    expect(techCards).toHaveLength(1);
+    expect(techCards[0].payload.headline).toBe('Truck Safety Check at 3:00 PM');
+
+    // Push sent to admin and active tech only (never inactive tech)
+    expect(pushCalls.map((c) => c.id).sort()).toEqual([adminId, techId].sort());
+    expect(pushCalls.find((c) => c.id === techId).payload.tag).toBe(`schedule-block-reminder:${techBlock.id}`);
+  });
+
+  test('tech-role token receives 403 on GET, POST, and DELETE /api/admin/schedule/blocks', async () => {
+    const techToken = signToken(techId, 'technician');
+    const headers = { Authorization: `Bearer ${techToken}`, 'Content-Type': 'application/json' };
+    const getRes = await fetch(`${baseUrl}/api/admin/schedule/blocks`, { headers });
+    expect(getRes.status).toBe(403);
+
+    const postRes = await fetch(`${baseUrl}/api/admin/schedule/blocks`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ technician_id: techId, date: '2027-04-01', start_time: '10:00', end_time: '10:30', title: 'Blocked' }),
+    });
+    expect(postRes.status).toBe(403);
+
+    const delRes = await fetch(`${baseUrl}/api/admin/schedule/blocks/${randomUUID()}`, {
+      method: 'DELETE',
+      headers,
+    });
+    expect(delRes.status).toBe(403);
+  });
+});

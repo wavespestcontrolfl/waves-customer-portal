@@ -1062,6 +1062,14 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  cron.schedule('* * * * *', async () => {
+    try {
+      await require('./schedule-block-reminders').processDueScheduleBlockReminders();
+    } catch (err) {
+      logger.error(`[schedule-block-reminders] sweep failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // EVERY MINUTE — a card pause that began before a restart (or whose live text has stopped) still ends:
   // re-arms the resume timer of an open pause and sends a due resume. Registered before the GATE_CRON_JOBS
   // return and run whatever GATE_CALL_RECORDING_CARD_PAUSE says: a pause started while it was on must
