@@ -249,4 +249,11 @@ describe('POST /photos/:photoId/original authorization and validation', () => {
       expect(res.status).toBe(400);
     });
   });
+
+  test('is allowlisted in technician-scope middleware under GATE_STAFF_DEFAULT_DENY', () => {
+    const { technicianMayReach } = require('../middleware/technician-scope');
+    expect(technicianMayReach('POST', `/api/admin/lawn-assessment/photos/${PHOTO_ID}/original`)).toBe(true);
+    expect(technicianMayReach('GET', `/api/admin/lawn-assessment/photos/${PHOTO_ID}/original`)).toBe(false);
+    expect(technicianMayReach('DELETE', `/api/admin/lawn-assessment/photos/${PHOTO_ID}/original`)).toBe(false);
+  });
 });
