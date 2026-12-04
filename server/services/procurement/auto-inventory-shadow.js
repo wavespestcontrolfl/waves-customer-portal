@@ -7,7 +7,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, etWeekStart, addETDays } = require('../../utils/datetime-et');
-const { dateOnlyString } = require('../../utils/date-only');
+const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 const { convertInventoryQuantity } = require('../inventory-units');
 const { restockMeta } = require('../inventory-restock-queue');
 const { isPestHouseMixVisit } = require('./pest-house-mix');
@@ -43,10 +43,10 @@ const realOrderToken = (val) => { const s = String(val || '').trim(); return s &
 function parseYmd(value) {
   if (!value) return null;
   if (typeof value === 'string') {
-    const iso = value.trim().match(/^(\d{4}-\d{2}-\d{2})/);
-    if (iso) return iso[1];
-    const us = value.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    if (us) return `${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`;
+    const trimmed = value.trim();
+    if (validDateOnly(trimmed)) return trimmed;
+    const us = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (us) { const c = `${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`; return validDateOnly(c) ? c : null; }
   }
   const ms = toValidMs(value);
   return ms != null ? etDateString(new Date(ms)) : null;
