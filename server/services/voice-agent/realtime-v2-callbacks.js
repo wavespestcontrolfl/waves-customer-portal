@@ -96,7 +96,7 @@ async function lockSourceCall(trx, callLogId) {
 }
 async function fetchCommitmentState(conn, callLogId, commitmentId = null) {
   if (!callLogId && !commitmentId) return null;
-  const commitments = require('../call-commitments'), staleSql = typeof commitments.staleAiRowSql === 'function' ? commitments.staleAiRowSql('cc') : 'FALSE';
+  const staleSql = require('../call-commitments').staleAiRowSql('cc');
   return conn('call_commitments as cc').where(commitScope(callLogId, commitmentId, 'cc')).select('cc.id', 'cc.status', conn.raw(`${staleSql} as is_stale`)).first().catch(() => null);
 }
 async function ensureCommitmentCard(db, { callLogId, commitmentId = null, card, cleanSummary, nowDate = new Date() }) {
@@ -176,7 +176,7 @@ async function sweepOverdueVoiceV2Callbacks(opts = {}) {
   if (!voiceRealtimeV2Live()) return { skipped: true, checked: 0, reconciled: 0 };
   const db = opts.db || require('../../models/db'), notify = opts.notificationService || require('../notification-service');
   const nowDate = opts.now instanceof Date ? opts.now : new Date(opts.now || Date.now()), cutoff = new Date(nowDate.getTime() - LOOKBACK_MS), cardsEnabled = require('../callback-cards').enabled();
-  const rows = await db('call_log').whereRaw("metadata->'gpt_live'->>'mode' = ?", ['production']).whereRaw("metadata->'gpt_live'->>'engine' = ?", ['realtime_v2'])
+  const rows = await require('./relay-protocol').whereNotSandboxCall(db('call_log')).whereRaw("metadata->'gpt_live'->>'mode' = ?", ['production']).whereRaw("metadata->'gpt_live'->>'engine' = ?", ['realtime_v2'])
     .whereRaw("COALESCE(metadata->'gpt_live'->>'contact_restricted', 'false') <> 'true'").whereIn(db.raw("metadata->'gpt_live'->>'close_state'"), ['callback_owed', 'no_action']).where('created_at', '>=', cutoff)
     .where((q) => q.where((q2) => q2.whereRaw("(metadata->'gpt_live'->'callback_card') IS NULL").whereRaw("metadata->'gpt_live'->>'callback_eligible' = ?", ['true'])).orWhere((q3) => q3.whereRaw("metadata->'gpt_live'->'callback_card'->>'status' = ?", ['pending']).where((q4) => { q4.whereRaw("(metadata->'gpt_live'->'callback_card'->>'notified_at') IS NULL"); if (cardsEnabled) q4.orWhereRaw("COALESCE(metadata->'gpt_live'->'callback_card'->>'commitment_synced', 'false') <> 'true'"); })))
     .select('id', 'twilio_call_sid', 'customer_id', 'created_at', 'bridged_at', 'duration_seconds', 'direction', 'from_phone', 'call_summary', 'metadata');
