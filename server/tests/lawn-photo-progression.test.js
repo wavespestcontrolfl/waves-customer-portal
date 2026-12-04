@@ -91,13 +91,37 @@ describe('buildProgressionFrames smart same-light baseline and gating', () => {
     expect(res.frames[2].lightMatchedUrl).toBeUndefined(); // p3 abstained (null light_matched_s3_key)
   });
 
-  test('keeps all frames anchored to the same spot (front preferred over back)', async () => {
+  test('keeps all frames anchored to the same spot and prioritizes front pairs even when back ranks higher', async () => {
+    // Visit 1..3 each have a higher-ranked back photo AND a front photo; front must still win!
+    const dualZonePhotos = new Map([
+      ['a1', [{ id: 'p1b', zone: 'back', s3_key: 'b1.jpg' }, { id: 'p1f', zone: 'front', s3_key: 'f1.jpg' }]],
+      ['a2', [{ id: 'p2b', zone: 'back', s3_key: 'b2.jpg' }, { id: 'p2f', zone: 'front', s3_key: 'f2.jpg' }]],
+      ['a3', [{ id: 'p3b', zone: 'back', s3_key: 'b3.jpg' }, { id: 'p3f', zone: 'front', s3_key: 'f3.jpg' }]],
+    ]);
+    const frontWin = await prog.buildProgressionFrames({
+      historyRows,
+      photosByAssessment: dualZonePhotos,
+      lightsByAssessment: new Map(),
+      currentAssessment: historyRows[2],
+      scoreOf: (r) => r.score,
+      dateOf: (r) => r.service_date,
+      signUrl,
+      lightMatchLive: false,
+    });
+    expect(frontWin.frames.map((f) => f.url)).toEqual([
+      'https://signed.example/f1.jpg',
+      'https://signed.example/f2.jpg',
+      'https://signed.example/f3.jpg',
+    ]);
+
+    // When Visit 1 only has back and Visit 3 has both front & back, preserve Visit-1 coverage (back)
+    // and formatReportV2Progression refuses to mislabel a Visit-2-only progression as "First visit".
     const mixedZonePhotos = new Map([
       ['a1', [{ id: 'p1b', zone: 'back', s3_key: 'b1.jpg' }]],
       ['a2', [{ id: 'p2f', zone: 'front', s3_key: 'f2.jpg' }]],
-      ['a3', [{ id: 'p3f', zone: 'front', s3_key: 'f3.jpg' }, { id: 'p3b', zone: 'back', s3_key: 'b3.jpg' }]],
+      ['a3', [{ id: 'p3f', zone: 'front', s3_key: 'f3.jpg' }]],
     ]);
-    const res = await prog.buildProgressionFrames({
+    const noInitRes = await prog.buildProgressionFrames({
       historyRows,
       photosByAssessment: mixedZonePhotos,
       lightsByAssessment: new Map(),
@@ -107,11 +131,16 @@ describe('buildProgressionFrames smart same-light baseline and gating', () => {
       signUrl,
       lightMatchLive: false,
     });
-    // Only front-anchored visits pair with Visit 3 front; Visit 1 back must not mix in!
-    expect(res.frames.map((f) => f.url)).toEqual([
+    expect(noInitRes.frames.map((f) => f.url)).toEqual([
       'https://signed.example/f2.jpg',
       'https://signed.example/f3.jpg',
     ]);
+    const v2Fallback = prog.formatReportV2Progression(noInitRes.frames, null, {
+      monthLabel: (d) => d,
+      num: (v) => v,
+      baselineDate: '2026-08-10',
+    });
+    expect(v2Fallback).toBeNull();
   });
 
   test('ignores future visits, sorts priors chronologically, and omits fake upload created_at timeEt', async () => {

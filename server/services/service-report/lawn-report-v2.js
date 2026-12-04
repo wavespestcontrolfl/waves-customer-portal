@@ -876,7 +876,7 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   // smart same-light frames from report-data when available, else falls back to the
   // two-frame before/after pair. Oldest → newest.
   const progression = require('../lawn-photo-progression').formatReportV2Progression(
-    lawnAssessment.progression, beforeAfter, { monthLabel, num },
+    lawnAssessment.progression, beforeAfter, { monthLabel, num, baselineDate: lawnAssessment.beforeAfter?.before?.date },
   );
   // Reconcile watering-in with the water story: when the weekly total is already
   // above target the report tells the customer to EASE BACK on irrigation, and a

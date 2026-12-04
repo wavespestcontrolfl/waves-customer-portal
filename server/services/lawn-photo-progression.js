@@ -58,28 +58,40 @@ function toYmd(val) {
   return (val instanceof Date ? val.toISOString() : String(val)).slice(0, 10) || null;
 }
 
+const isFrontZone = (p) => String(p?.zone || '').trim().toLowerCase() === 'front';
+
 function selectAnchorPairGroup({ historyRows, photosByAssessment, latestCandidates, currentId, latestDate, dateOf }) {
   const groups = new Map();
-  for (const row of historyRows) {
-    if (!row?.id || String(row.id) === currentId) continue;
-    const rowDate = toYmd(dateOf(row));
-    if (!rowDate || rowDate >= latestDate) continue;
-    const { before, after } = pairBeforeAfterPhotos(photosByAssessment.get(String(row.id)) || [], latestCandidates);
-    if (!before || !after) continue;
+  const latestFronts = latestCandidates.filter(isFrontZone);
+  let earliestPriorDate = null;
+  const recordPair = (row, rowDate, { before, after }) => {
+    if (!before || !after) return;
     const key = String(after.id || after.s3_key);
     if (!groups.has(key)) groups.set(key, { after, priors: [] });
     const priors = groups.get(key).priors;
     const idx = priors.findIndex((p) => p.date === rowDate);
     if (idx >= 0) priors[idx] = { row, photo: before, date: rowDate };
     else priors.push({ row, photo: before, date: rowDate });
+  };
+  for (const row of historyRows) {
+    if (!row?.id || String(row.id) === currentId) continue;
+    const rowDate = toYmd(dateOf(row));
+    if (!rowDate || rowDate >= latestDate) continue;
+    if (!earliestPriorDate || rowDate < earliestPriorDate) earliestPriorDate = rowDate;
+    const rowPhotos = photosByAssessment.get(String(row.id)) || [];
+    const rowFronts = latestFronts.length ? rowPhotos.filter(isFrontZone) : [];
+    if (rowFronts.length) recordPair(row, rowDate, pairBeforeAfterPhotos(rowFronts, latestFronts));
+    recordPair(row, rowDate, pairBeforeAfterPhotos(rowPhotos, latestCandidates));
   }
   for (const g of groups.values()) {
     g.priors.sort((a, b) => a.date.localeCompare(b.date));
   }
   const ranked = [...groups.values()].sort((a, b) => {
+    const aInit = earliestPriorDate && a.priors[0]?.date === earliestPriorDate ? 1 : 0;
+    const bInit = earliestPriorDate && b.priors[0]?.date === earliestPriorDate ? 1 : 0;
     const aFront = String(a.after?.zone || '').toLowerCase() === 'front' ? 1 : 0;
     const bFront = String(b.after?.zone || '').toLowerCase() === 'front' ? 1 : 0;
-    return (bFront - aFront) || (b.priors.length - a.priors.length);
+    return (bInit - aInit) || (bFront - aFront) || (b.priors.length - a.priors.length);
   });
   return ranked[0] || null;
 }
@@ -188,8 +200,10 @@ async function loadBaselineFrontPhotoField(scheduledService, currentAssessmentId
   }
 }
 
-function formatReportV2Progression(rawProgression, beforeAfter, { monthLabel, num }) {
-  if (Array.isArray(rawProgression) && rawProgression.length >= 2) {
+function formatReportV2Progression(rawProgression, beforeAfter, { monthLabel, num, baselineDate = null }) {
+  const expectedFirst = toYmd(baselineDate);
+  const startsAtBaseline = !expectedFirst || toYmd(rawProgression?.[0]?.date) === expectedFirst;
+  if (Array.isArray(rawProgression) && rawProgression.length >= 2 && startsAtBaseline) {
     return rawProgression.map((f) => ({
       label: monthLabel(f.date),
       date: f.date || null,
