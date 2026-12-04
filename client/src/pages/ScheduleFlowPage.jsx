@@ -774,9 +774,6 @@ const INELIGIBLE_COPY = {
   // C4: the account behind this token is no longer active — a cancelled
   // customer's surviving visits are handled by the office, not self-serve.
   account_inactive: 'This account isn\'t active anymore, so this visit can\'t be moved online.',
-  // Grouped visit (two or more services at one stop): the office moves the
-  // whole visit together; self-serve is staff-only for now (#3609).
-  grouped: 'This appointment includes more than one service, so it can\'t be moved online yet. We\'ll move the whole visit together for you.',
   // Self-serve notice window (owner ruling 2026-09-23): this visit starts
   // too soon to move online.
   self_serve_notice: 'This visit is coming up too soon to move online.',

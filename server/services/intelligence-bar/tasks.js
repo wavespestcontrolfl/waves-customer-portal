@@ -28,6 +28,54 @@ function withoutImages(messages) {
     : message.content }));
 }
 
+const LEGACY_SEARCH_TYPES = new Set(['server_tool_use', 'tool_search_tool_result']);
+const isLegacyRef = block => block?.type === 'tool_reference';
+const hasLegacySearchBlock = msg => msg?.role === 'assistant' && Array.isArray(msg.content) && msg.content.some(b => LEGACY_SEARCH_TYPES.has(b?.type));
+const hasLegacyRefResult = msg => msg?.role === 'user' && Array.isArray(msg.content)
+  && msg.content.some(b => b?.type === 'tool_result' && Array.isArray(b.content) && b.content.some(isLegacyRef));
+const asLegacyBlocks = content => (typeof content === 'string' ? [{ type: 'text', text: content }] : content);
+
+function hasLegacySearchAndThinking(messages) {
+  return (Array.isArray(messages) ? messages : []).some(msg =>
+    hasLegacySearchBlock(msg) && msg.content.some(b => b?.type === 'thinking' || b?.type === 'redacted_thinking'));
+}
+
+function stripLegacyRefBlock(block) {
+  if (block?.type !== 'tool_result' || !Array.isArray(block.content) || !block.content.some(isLegacyRef)) return block;
+  const rest = block.content.filter(part => !isLegacyRef(part));
+  const names = block.content.filter(isLegacyRef).map(part => part.tool_name).filter(Boolean);
+  if (rest.length === 0) {
+    const found = { status: 'capabilities_found', capabilities: names.map(id => ({ id, availability: 'loaded' })) };
+    return { ...block, content: names.length ? JSON.stringify(found) : 'The saved result had no text.' };
+  }
+  return { ...block, content: rest.length === 1 && rest[0].type === 'text' ? rest[0].text : rest };
+}
+
+function stripLegacySearchBlocks(messages) {
+  if (!Array.isArray(messages) || !messages.some(m => hasLegacySearchBlock(m) || hasLegacyRefResult(m)) || hasLegacySearchAndThinking(messages)) {
+    return messages;
+  }
+  const kept = [];
+  for (const message of messages) {
+    const content = hasLegacySearchBlock(message)
+      ? message.content.filter(b => !LEGACY_SEARCH_TYPES.has(b?.type))
+      : (hasLegacyRefResult(message) ? message.content.map(stripLegacyRefBlock) : message.content);
+    if (Array.isArray(content) && content.length === 0) continue;
+    const prev = kept[kept.length - 1];
+    if (prev?.role === message.role) kept[kept.length - 1] = { ...prev, content: [...asLegacyBlocks(prev.content), ...asLegacyBlocks(content)] };
+    else kept.push(content === message.content ? message : { ...message, content });
+  }
+  return kept;
+}
+
+function legacySearchReferencedNames(messages) {
+  const blocks = (Array.isArray(messages) ? messages : []).flatMap(m => (Array.isArray(m?.content) ? m.content : []));
+  const names = blocks.filter(b => b?.type === 'tool_search_tool_result')
+    .flatMap(b => (Array.isArray(b.content?.tool_references) ? b.content.tool_references : []))
+    .map(ref => ref?.tool_name).filter(name => typeof name === 'string' && name);
+  return [...new Set(names)];
+}
+
 // identityRequest: what the request key is matched against, when it differs
 // from the stored request (the idle-thread rollover stores the rolled-over
 // request but a retry still sends the original). Defaults to `request`.
@@ -99,9 +147,9 @@ function continuationError(task, receipts, { selectedTarget } = {}) {
       || (task.state === 'awaiting_approval' && !receipts.length)) {
     return { error: 'This task has no interrupted step to continue.', code: 'not_resumable' };
   }
-  // A history with tool-search blocks AND thinking blocks cannot be rewritten for
-  // a resume (a model change between the request and the resume): refuse it.
-  if (require('./tool-search').hasSearchAndThinking(task.checkpoint)) {
+  // Legacy in-flight checkpoints created while GATE_IB_TOOL_SEARCH was on
+  // with both search and thinking blocks cannot be rewritten cleanly for resume.
+  if (hasLegacySearchAndThinking(task.checkpoint)) {
     return { error: 'This saved request cannot be continued after a model change. Start the request again.', code: 'not_resumable' };
   }
   // A task marked by the retired OpenAI backup (none is saved in production) is never
@@ -207,4 +255,4 @@ async function purgeExpiredTasks() {
     .where('lease_expires_at', '<=', db.fn.now()).del();
 }
 
-module.exports = { continuationError, REQUEST_KEY_RE, begin, checkpoint, claimResume, get, list, requestStartedAt, snapshot, requestHash, withoutImages, purgeExpiredTasks };
+module.exports = { continuationError, REQUEST_KEY_RE, begin, checkpoint, claimResume, get, list, requestStartedAt, snapshot, requestHash, withoutImages, purgeExpiredTasks, hasLegacySearchAndThinking, stripLegacySearchBlocks, legacySearchReferencedNames };

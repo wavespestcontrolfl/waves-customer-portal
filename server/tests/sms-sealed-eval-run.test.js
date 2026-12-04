@@ -29,6 +29,7 @@ const drafter = require('../services/sms-shadow-drafter');
 const judge = require('../services/sms-shadow-judge');
 const llmCall = require('../services/llm/call');
 const sealedEval = require('../services/sms-sealed-eval');
+const MODELS = require('../config/models');
 
 function makeRunnerDb({ runs = [], items = [], results = [], voiceProfiles = [], insertErrorCode = null } = {}) {
   const state = {
@@ -262,9 +263,9 @@ describe('createExamRun — guards and stamps', () => {
         // model must MATCH the leg's current model (codex r12) — a
         // different-model prior is not a valid baseline
         { id: 'r-old-other-model', status: 'complete', provider_leg: 'anthropic', prompt_version: 'house_voice_v8', model: 'claude-old-model' },
-        { id: 'r-old', status: 'complete', provider_leg: 'anthropic', prompt_version: 'house_voice_v8', model: 'claude-sonnet-5' },
+        { id: 'r-old', status: 'complete', provider_leg: 'anthropic', prompt_version: 'house_voice_v8', model: MODELS.SMS_SONNET },
         { id: 'r-other-leg', status: 'complete', provider_leg: 'openai', prompt_version: 'house_voice_v8', model: 'gpt-5.6-sol' },
-        { id: 'r-same-version', status: 'complete', provider_leg: 'anthropic', prompt_version: 'house_voice_v9_test', model: 'claude-sonnet-5' },
+        { id: 'r-same-version', status: 'complete', provider_leg: 'anthropic', prompt_version: 'house_voice_v9_test', model: MODELS.SMS_SONNET },
       ],
       items: [item('i1'), item('i2')],
     });
@@ -272,7 +273,7 @@ describe('createExamRun — guards and stamps', () => {
     expect(run.prompt_version).toBe('house_voice_v9_test'); // from the drafter, never a caller param
     expect(run.items_total).toBe(2);
     expect(run.baseline_run_id).toBe('r-old'); // same leg, different version, SAME model
-    expect(run.model).toBe('claude-sonnet-5'); // runs stamp their drafting model (codex r12)
+    expect(run.model).toBe(MODELS.SMS_SONNET); // runs stamp their drafting model (codex r12)
     expect(run.status).toBe('running');
     expect(run.voice_profile_version).toBeNull(); // effective profile = none in the default mock
   });
@@ -286,7 +287,7 @@ describe('createExamRun — guards and stamps', () => {
     // apart.
     drafter.currentPromptVersion.mockReturnValueOnce('house_voice_v12_real_answers_p');
     const dbi = makeRunnerDb({
-      runs: [{ id: 'r-v11', status: 'complete', provider_leg: 'anthropic', prompt_version: 'house_voice_v9_test', model: 'claude-sonnet-5' }],
+      runs: [{ id: 'r-v11', status: 'complete', provider_leg: 'anthropic', prompt_version: 'house_voice_v9_test', model: MODELS.SMS_SONNET }],
       // v12-compatible facts_block (Codex r3 fail-fast guard): unrelated to
       // what this test proves, but createExamRun now refuses to start a v12
       // run with zero v12-compatible active items.

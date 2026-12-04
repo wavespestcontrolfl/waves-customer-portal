@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardRateRow, labelUseItemFor, protocolCompletionDefaultSelections, withLabelUseRates } from './protocol-completion-defaults';
+import { cardRateRow, labelUseItemFor, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates } from './protocol-completion-defaults';
 import { resolveRatePrefill } from './product-rate-prefill';
 
 // The home cockroach card mixes Tekko Pro at its label's cockroach rate, 2 fl oz per gallon, while the catalog row keeps the
@@ -115,5 +115,15 @@ describe('cardRateRow', () => {
     for (const cardStartRate of [0, -5, 'x', null, Infinity]) {
       expect(cardRateRow({ ...response, cardRates: [{ id: 'a', cardStartRate }] }, antapex).startRate).toBeUndefined();
     }
+  });
+
+  it('allows specialty pest cards (v3 ant, v4 tick, v5 fire ant) while still excluding general pest v1 and lawn', () => {
+    const base = { source: 'protocol_visit', programKey: 'pest', products: [{ id: 'x', name: 'Topchoice' }] };
+    expect(shouldApplyProtocolCompletionDefaults({ ...base, matchedVisit: { visit: 3, reason: 'ant_service' } })).toBe(true);
+    expect(shouldApplyProtocolCompletionDefaults({ ...base, matchedVisit: { visit: 4, reason: 'tick_service' } })).toBe(true);
+    expect(shouldApplyProtocolCompletionDefaults({ ...base, matchedVisit: { visit: 5, reason: 'fire_ant_service' } })).toBe(true);
+    expect(shouldApplyProtocolCompletionDefaults({ ...base, matchedVisit: { visit: 1, reason: 'general_pest' } })).toBe(false);
+    expect(shouldApplyProtocolCompletionDefaults(base)).toBe(false);
+    expect(shouldApplyProtocolCompletionDefaults({ ...base, programKey: 'lawn', matchedVisit: { visit: 2 } })).toBe(false);
   });
 });

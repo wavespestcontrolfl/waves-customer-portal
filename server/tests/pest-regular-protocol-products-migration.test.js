@@ -551,14 +551,14 @@ describe('pest regular protocol products: the protocol hints', () => {
     expect(JSON.stringify(protocols)).not.toMatch(/Advion Cockroach Gel Bait|Talstar P/);
   });
 
-  // The pest program's visit 2 (a copy of the cockroach cleanout) and visits 5 and 6 (copies of the rodent and mosquito programs'
-  // cards, protocols audit 2026-11-26) are retired; the remaining visits are 1, 3 and 4.
-  test('visits 3 and 4 keep their hints', () => {
-    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4]);
+  // The pest program's visit 2 (a copy of the cockroach cleanout) and old visit 6 are retired; visit 5 is now Fire Ant Yard Treatment.
+  test('visits 3, 4, and 5 keep their hints', () => {
+    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4, 5]);
     const hintsByVisit = protocols.pest.visits.slice(1).map((visit) => Object.values(visit.lineMeta || {}).map((m) => m.catalogProductHints || null));
     expect(hintsByVisit).toEqual([
       [['Advion Ant Gel'], ['Atticus Antapex WSG'], null],
-      [],
+      [['LESCO Crosscheck Plus'], ['Tekko Pro IGR']],
+      [['Topchoice Granular Insecticide']],
     ]);
   });
 });

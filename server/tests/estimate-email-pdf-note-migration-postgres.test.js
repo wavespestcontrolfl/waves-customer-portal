@@ -96,13 +96,24 @@ postgres('estimate email PDF note migration (PostgreSQL)', () => {
       // Later data migrations (20261019210000 retypes the note to a paragraph)
       // publish on top of this one, so find this migration's own version
       // anywhere in the template's history, not only as the active one.
-      let version = await admin('email_template_versions').where({ id: template.active_version_id }).first();
-      const published = (await admin('email_template_versions').where({ template_id: template.id }))
-        .find((v) => v.validation_snapshot?.source === MARKER);
+      const versions = await admin('email_template_versions').where({ template_id: template.id });
+      let version = versions.find((v) => v.id === template.active_version_id);
+      const published = versions.find((v) => v.validation_snapshot?.source === MARKER);
       if (published) {
-        version = await admin('email_template_versions').where({ template_id: template.id, version_number: published.validation_snapshot.supersedes_version }).first();
+        version = versions.find((v) => v.version_number === published.validation_snapshot.supersedes_version);
       }
-      pre[key] = { template, version };
+      const snap = versions.find((v) => v.validation_snapshot?.source === 'migration:20261204033000')?.validation_snapshot;
+      pre[key] = {
+        template: snap
+          ? {
+            ...template,
+            allowed_variables: snap.prior_allowed ?? template.allowed_variables,
+            optional_variables: snap.prior_optional ?? template.optional_variables,
+            required_variables: snap.prior_required ?? template.required_variables,
+          }
+          : template,
+        version,
+      };
     }
   }, 60000);
 

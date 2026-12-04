@@ -197,7 +197,7 @@ function validPolicy(p) {
  * when none is configured, its coverage of the county cannot be established,
  * or it expires inside the horizon.
  */
-function currentRestrictionPolicy(now = new Date(), { env = process.env, county = null, horizonEnd = null } = {}) {
+function currentRestrictionPolicy(now = new Date(), { env = process.env, county = null, horizonEnd } = {}) {
   const today = etDateString(now);
   const envPolicy = parseEnvPolicy(env.IRRIGATION_RESTRICTION_POLICY);
   const candidate = envPolicy.configured ? envPolicy.policy : DEFAULT_POLICY;
@@ -218,6 +218,8 @@ function currentRestrictionPolicy(now = new Date(), { env = process.env, county 
     logOnce(`[irrigation-restrictions] restriction policy "${candidate.label}" expired ${candidate.expiresOn} — set IRRIGATION_RESTRICTION_POLICY; weekly watering plan unavailable until then`);
     return null;
   }
+  const allowedHours = normalizeAllowedHours(candidate.allowedHours);
+  const allowedHoursMalformed = candidate.allowedHours != null && allowedHours === null;
   return {
     maxDaysPerWeek: Number(candidate.maxDaysPerWeek),
     effectiveFrom: candidate.effectiveFrom || null,
@@ -225,8 +227,10 @@ function currentRestrictionPolicy(now = new Date(), { env = process.env, county 
     label: String(candidate.label || 'local watering restrictions'),
     source: candidate.source || null,
     hoursNote: candidate.hoursNote || null,
-    allowedHours: normalizeAllowedHours(candidate.allowedHours),
-    noHourRestriction: candidate.noHourRestriction === true,
+    allowedHours,
+    allowedHoursMalformed,
+    // Malformed allowedHours keeps every hour-dependent line quiet even if noHourRestriction was also set.
+    noHourRestriction: !allowedHoursMalformed && candidate.noHourRestriction === true,
     county,
   };
 }

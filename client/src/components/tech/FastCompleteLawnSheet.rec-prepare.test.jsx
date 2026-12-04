@@ -107,7 +107,7 @@ async function analyze() {
   await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
   fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
   await screen.findByLabelText('Slot for photo 1');
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
   await screen.findByLabelText('Density score');
 }
 async function confirmAssessment() {

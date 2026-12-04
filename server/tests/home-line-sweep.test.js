@@ -183,4 +183,26 @@ describe('staffTextSender (staff texts, PR 3)', () => {
     expect(await staffTextSender({ phone: '+15551234567', customerId: 'c', database: senderDb({ customer: { id: 'c', city: '', zip: '' } }).database, now }))
       .toEqual({ fromNumber: '+19413187612', reason: 'home_line' });
   });
+
+  test('office replies keep hub website-only, GBP, and paid SMS lines; spokes stay excluded and techs keep office/main only', async () => {
+    const WEB_ONLY = '+19412542617';
+    const GBP_SRQ = '+19414910407';
+    const PAID_GOOGLE = '+19412691697';
+    const SPOKE_BRADENTON = '+19413265011';
+
+    const { database, seen } = senderDb({ lastInbound: { to_phone: WEB_ONLY } });
+    expect(await staffTextSender({ phone: '+19415550199', database, now }))
+      .toEqual({ fromNumber: WEB_ONLY, reason: 'conversation' });
+
+    const whereInLines = seen.sms_log.find(([op, col]) => op === 'whereIn' && col === 'to_phone')[2];
+    expect(whereInLines).toEqual(expect.arrayContaining([MAIN, PARRISH, VENICE, WEB_ONLY, GBP_SRQ, PAID_GOOGLE]));
+    expect(whereInLines).not.toContain(SPOKE_BRADENTON);
+
+    const tech = senderDb({ lastInbound: null });
+    await staffTextSender({ phone: '+19415550199', includeHubTracking: false, database: tech.database, now });
+    const techLines = tech.seen.sms_log.find(([op, col]) => op === 'whereIn' && col === 'to_phone')[2];
+    expect(techLines).toEqual(expect.arrayContaining([MAIN, PARRISH, VENICE]));
+    expect(techLines).not.toContain(WEB_ONLY);
+    expect(techLines).not.toContain(GBP_SRQ);
+  });
 });

@@ -245,6 +245,40 @@ describe('true', () => {
     expect(result.uploads).toEqual({ count: 0, outcome: 'retired' });
   });
 
+  test('Needs attention with only CONVERSION_NOT_FOUND retires clean instead of paging', async () => {
+    uploads({
+      actions: [
+        { name: 'Test - Job Revenue', status: 'NEEDS_ATTENTION', alerts: [{ error: 'CONVERSION_NOT_FOUND', percent: 100 }] },
+      ],
+    });
+    const result = await runAdsHealthAlerts({ now: NOW });
+    expect(OpsDigest.deliverOpsDigest).not.toHaveBeenCalled();
+    expect(OpsDigest.resolveOpsDigest).toHaveBeenCalledWith({
+      key: 'ads-upload-health', source: null, resolvedBy: 'ads-health-alerts:clean-run', throwOnError: true,
+    });
+    expect(result.uploads).toEqual({ count: 0, outcome: 'retired' });
+  });
+
+  test('Needs attention with CONVERSION_NOT_FOUND plus another error or empty alerts still alerts', async () => {
+    uploads({
+      actions: [
+        {
+          name: 'Test - Job Revenue',
+          status: 'NEEDS_ATTENTION',
+          alerts: [{ error: 'CONVERSION_NOT_FOUND', percent: 80 }, { error: 'CONVERSION_EXPIRED', percent: 20 }],
+        },
+        { name: 'Test - Qualified Lead', status: 'NEEDS_ATTENTION', alerts: [] },
+      ],
+    });
+    const result = await runAdsHealthAlerts({ now: NOW });
+    expect(OpsDigest.deliverOpsDigest).toHaveBeenCalledTimes(1);
+    expect(OpsDigest.deliverOpsDigest.mock.calls[0][0].itemKeys).toEqual([
+      'check:Test - Job Revenue',
+      'check:Test - Qualified Lead',
+    ]);
+    expect(result.uploads).toEqual({ count: 2, outcome: 'recorded' });
+  });
+
   test('a retire that fails fails the tick, so a stale upload row never reads as clear', async () => {
     OpsDigest.resolveOpsDigest.mockRejectedValueOnce(new Error('synthetic update failure'));
     await expect(runAdsHealthAlerts({ now: NOW })).rejects.toThrow('ads health alerts: upload alert: synthetic update failure');

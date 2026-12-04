@@ -101,10 +101,22 @@ postgres('estimate email PDF note paragraph migration (PostgreSQL)', () => {
       if (!template) throw new Error(`Template ${key} is not in the migrated public schema`);
       // The version 20261019200000 published (small_note), found in the history
       // whether or not this migration has already published on top of it.
-      const version = (await admin('email_template_versions').where({ template_id: template.id }))
-        .find((v) => v.validation_snapshot?.source === FIRST_MARKER);
+      const versions = await admin('email_template_versions').where({ template_id: template.id });
+      const version = versions.find((v) => v.validation_snapshot?.source === FIRST_MARKER);
       if (!version) throw new Error(`Template ${key} has no version published by ${FIRST_MARKER}`);
-      pre[key] = { template, version };
+      const noPrice = versions.find((v) => v.validation_snapshot?.source === 'migration:20261204033000');
+      const snap = noPrice?.validation_snapshot;
+      pre[key] = {
+        template: snap
+          ? {
+            ...template,
+            allowed_variables: snap.prior_allowed ?? template.allowed_variables,
+            optional_variables: snap.prior_optional ?? template.optional_variables,
+            required_variables: snap.prior_required ?? template.required_variables,
+          }
+          : template,
+        version,
+      };
     }
   }, 60000);
 

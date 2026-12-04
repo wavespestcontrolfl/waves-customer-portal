@@ -145,13 +145,12 @@ describe('GET /schedule hides staff notes from the customer payload', () => {
 test('a chained grouped stop keeps its calendar link past an early member\'s own window — expiry is the STOP\'s (local audit r35)', async () => {
   const rows = [{ id: 'svc-g', scheduled_date: '2099-01-15', window_start: '09:00:00', window_end: '10:00:00', status: 'confirmed', reschedule_token: 'tok-g', visit_id: 'visit-1' }];
   const listChainRows = listChain(rows);
-  const countChain = { where: jest.fn(() => countChain), whereNotIn: jest.fn(() => countChain), count: jest.fn(() => countChain), first: jest.fn(async () => ({ n: 2 })) };
   const membersChain = { where: jest.fn(() => membersChain), whereNotIn: jest.fn(() => membersChain), select: jest.fn(async () => [
     { id: 'svc-g', status: 'confirmed', scheduled_date: '2099-01-15', window_start: '09:00', window_end: '10:00', technician_id: 't1' },
     { id: 'svc-s', status: 'pending', scheduled_date: '2099-01-15', window_start: '10:00', window_end: '12:00', technician_id: 't1' },
   ]) };
   let calls = 0;
-  db.mockImplementation(() => { calls += 1; return calls === 1 ? listChainRows : calls === 2 ? countChain : membersChain; });
+  db.mockImplementation(() => { calls += 1; return calls === 1 ? listChainRows : membersChain; });
   const prevGate = process.env.GATE_APPOINTMENT_PAGE;
   process.env.GATE_APPOINTMENT_PAGE = 'true';
   try {
@@ -167,13 +166,12 @@ test('a chained grouped stop keeps its calendar link past an early member\'s own
   }
 });
 
-test('a GROUPED upcoming visit carries no rescheduleUrl (the self-serve page would refuse it, codex #3609 r25 P2); an ungrouped row keeps its link', async () => {
+test('a legacy visit_id upcoming visit keeps its rescheduleUrl while split-date members still block calendarUrl', async () => {
   const rows = [
     { id: 'svc-g', scheduled_date: '2099-01-15', window_start: '09:00:00', window_end: '10:00:00', status: 'confirmed', reschedule_token: 'tok-g', visit_id: 'visit-1' },
     { id: 'svc-u', scheduled_date: '2099-01-16', window_start: '09:00:00', window_end: '10:00:00', status: 'confirmed', reschedule_token: 'tok-u', visit_id: null },
   ];
   const listChainRows = listChain(rows);
-  const countChain = { where: jest.fn(() => countChain), whereNotIn: jest.fn(() => countChain), count: jest.fn(() => countChain), first: jest.fn(async () => ({ n: 2 })) };
   // openMembers (groupedCalendarBlocked): members on SPLIT DATES (a partially
   // committed unit move) ⇒ the ICS route would 404 ⇒ no calendar link either
   const membersChain = { where: jest.fn(() => membersChain), whereNotIn: jest.fn(() => membersChain), select: jest.fn(async () => [
@@ -181,7 +179,7 @@ test('a GROUPED upcoming visit carries no rescheduleUrl (the self-serve page wou
     { id: 'svc-s', status: 'pending', scheduled_date: '2099-01-16', window_start: '10:00', window_end: '11:00', technician_id: 't1' },
   ]) };
   let calls = 0;
-  db.mockImplementation(() => { calls += 1; return calls === 1 ? listChainRows : calls === 2 ? countChain : membersChain; });
+  db.mockImplementation(() => { calls += 1; return calls === 1 ? listChainRows : membersChain; });
   const prevGate = process.env.GATE_APPOINTMENT_PAGE;
   process.env.GATE_APPOINTMENT_PAGE = 'true';
   try {
@@ -191,7 +189,7 @@ test('a GROUPED upcoming visit carries no rescheduleUrl (the self-serve page wou
       expect(res.status).toBe(200);
       const g = body.upcoming.find((v) => v.id === 'svc-g');
       const u = body.upcoming.find((v) => v.id === 'svc-u');
-      expect(g.rescheduleUrl).toBe(null);
+      expect(g.rescheduleUrl).toBe('/reschedule/tok-g');
       expect(g.calendarUrl).toBe(null);
       expect(g.calendarExpiresAt).toBe(null);
       expect(u.rescheduleUrl).toBe('/reschedule/tok-u');

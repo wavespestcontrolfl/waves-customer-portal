@@ -27,8 +27,9 @@ test('the pest template count is every pest card, and the pest program holds no 
   const counts = protocolTemplateCounts();
   expect(counts.pest).toBe(protocols.pest.visits.length);
   expect(counts.pest).toBeGreaterThan(1);
-  expect(protocols.pest.visits.map((visit) => visit.visit)).not.toEqual(expect.arrayContaining([5]));
   expect(protocols.pest.visits.map((visit) => visit.visit)).not.toEqual(expect.arrayContaining([6]));
+  const pestTitles = protocols.pest.visits.map((v) => String(v.visit_type || v.primary || '').toLowerCase());
+  expect(pestTitles.some((t) => t.includes('rodent') || t.includes('mosquito'))).toBe(false);
   expect(counts.rodent).toBe(protocols.rodent.visits.length);
   expect(counts.mosquito).toBe(protocols.mosquito.visits.length);
 });

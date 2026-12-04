@@ -1100,6 +1100,33 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     }
   });
 
+  it('prefills square_footage from /application-prefill and displays concentrate fl oz note', async () => {
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (String(url).includes('/admin/projects/scheduled-service/55/application-prefill')) {
+        return jsonResponse({
+          squareFootage: 2400,
+          applications: [{
+            _scheduled_service_label: 'Slab Pre-Treat',
+            treatment_method: 'Soil barrier (chemical)',
+            product_name: 'Taurus SC',
+          }],
+        });
+      }
+      return baseFetch(url, opts);
+    }));
+    try {
+      renderCertificateSheet();
+      const input = (key) => document.getElementById(`create-project-pre_treatment_termite_certificate-${key}`);
+      await waitFor(() => expect(input('square_footage')?.value).toBe('2400'));
+      await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+      expect(input('concentration_pct')?.value).toBe('0.060');
+      expect(screen.getByText(/~192 fl oz concentrate at 0\.8 fl oz\/gal/)).toBeTruthy();
+    } finally {
+      vi.stubGlobal('fetch', baseFetch);
+    }
+  });
+
   it('loads planned service products into the primary and additional application rows', async () => {
     renderCertificateSheet();
 

@@ -6886,7 +6886,7 @@
       "module": "EstimateSendDialog.jsx",
       "ui": {
         "file": "client/src/components/admin/EstimateSendDialog.jsx",
-        "line": 125,
+        "line": 199,
         "handler": "EstimateSendDialog"
       },
       "operation": {
@@ -6896,14 +6896,64 @@
       },
       "baselineFingerprint": "UwFYotXXZek_yQCP0-B3-26I9ovH7mcDvxfnPYWR5P8",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6gNl02csdtDkvuMVoEA4f4lis_OyFiz4XpPtDI6t2BU",
+      "reviewedFingerprint": "mwozbUf0G-O-EU1zYygPOhvaAK26UfjFNT-l8RnwTd0",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
       "evidence": [
         "client/src/components/admin/EstimateSendDialog.test.jsx"
       ],
       "exception": {
-        "review": "Estimates send-modals audit PR #8713: GET /admin/estimates/:id/send-preview now uses API_BASE (VITE_API_URL || /api), checks response.ok and JSON parse success, and redirects to admin login on 401.",
+        "review": "Estimate email no-price & opt-in PDF PR: GET /admin/estimates/:id/send-preview accepts optional ?attachPdf=1 query param to preview opt-in delivery PDF copy.",
         "reason": "Read-only send preview inside the operator review dialog before send; no new endpoint, payload, or IB capability."
+      }
+    },
+    {
+      "id": "b7c3208cbd0caad20a102b01",
+      "module": "EstimateSendDialog.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSendDialog.jsx",
+        "line": 200,
+        "handler": "EstimateSendDialog"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/estimates/:param/send-preview",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "U1ycTgSqfW3T7gGvc3soqgfOzGDiegROtJ0R9LufQ0w",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "U1ycTgSqfW3T7gGvc3soqgfOzGDiegROtJ0R9LufQ0w",
+      "evidence": [
+        "client/src/components/admin/EstimateSendDialog.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate email no-price & opt-in PDF PR: default GET /admin/estimates/:id/send-preview without attachPdf=1.",
+        "reason": "Read-only send preview inside the operator review dialog before send; no new endpoint, payload, or IB capability."
+      }
+    },
+    {
+      "id": "94c97d5d02dea86081e27197",
+      "module": "ProductDocsPicker.jsx",
+      "ui": {
+        "file": "client/src/components/admin/ProductDocsPicker.jsx",
+        "line": 90,
+        "handler": "ProductDocsPicker"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/estimates/:param/product-docs",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "rh13U8tRn9xJ3hUzoLolEVbBN0Nc-Dz8koy7Z-Q5Fk8",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "rh13U8tRn9xJ3hUzoLolEVbBN0Nc-Dz8koy7Z-Q5Fk8",
+      "baselineSource": "daf4abff32e2a6c005dfd766cd9c641e2588cf29",
+      "evidence": [
+        "client/src/components/admin/EstimateSendDialog.test.jsx",
+        "server/tests/estimate-product-docs.test.js"
+      ],
+      "exception": {
+        "review": "Estimate product labels & SDS PR: GET /admin/estimates/:id/product-docs lists active catalog labels and SDS options inside the send dialog.",
+        "reason": "Read-only operator UI picker inside EstimateSendDialog before email delivery; no customer PII returned and no new IB capability."
       }
     },
     {
@@ -8585,6 +8635,26 @@
       },
       "baselineFingerprint": "Gxgfjh-wwcXkosQJpA3Uh4B50Aa5i4tePiOwEtmD40Q",
       "status": "unmapped"
+    },
+    {
+      "id": "32c90a07905128f979fc61cd",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
+        "line": 563,
+        "handler": "ensureTechAssessment"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/assess",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "hQY6aWsF5ruxDqqwbi42JoJHhIJvbbnkeDBaj4cG8E8",
+      "exception": {
+        "review": "Option 1 tech lawn scoring (owner 2026-12-04): ensureTechAssessment runs inside confirm() via POST /admin/lawn-assessment/assess with scoringMode: 'tech' (skips blocking AI scoring, stores photos + tech_scored run, schedules async lighting tagger). Replaces separate Analyze lawn handler. Tests: lawn-tech-scoring-option1.test.js, LawnAssessmentCompletionBlock.test.jsx, SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx.",
+        "reason": "Technician closeout photo upload paired with 5-second tech scoring in the completion step; not an Intelligence Bar action."
+      }
     },
     {
       "id": "32da1cfe657ecee2000de361",
@@ -19486,26 +19556,6 @@
       }
     },
     {
-      "id": "75c690fa5955bac5ba120ca1",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 469,
-        "handler": "analyze"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/lawn-assessment/assess",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "_AB9Hz8K8rgUhEPM6W6j_PyM3uJfWD99FTyOYZjjqvw",
-      "exception": {
-        "review": "Same move (PR #5824): Analyze lawn is the unchanged POST /admin/lawn-assessment/assess the step has always made (photos, optional shot zone, mowing height, notes); the technician then reviews and confirms. Tests: SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx. PR #6261 (2026-10-09): with GATE_LAWN_PHOTO_LABEL_PICK on, the same request also carries an optional per-photo labelKey (a closed shot key the server re-validates and drops if unknown; it only picks which customer wording prints under a photo). Owner 2026-12-03 capture PR 1: also forwards optional per-photo captureExif parsed from JPEG APP1 before canvas resize (server sanitizes bounds and uses real shutter time for taken_at). Tests: photo-exif.test.js, lawn-photo-light-match.test.js, LawnAssessmentCompletionBlock.test.jsx.",
-        "reason": "Technician photo analysis in the completion step, now shared with the lawn Fast Complete sheet; authorization and scoring unchanged. Not an Intelligence Bar tool; optional captureExif is strictly passive camera shutter metadata on the same photo upload."
-      }
-    },
-    {
       "id": "75cab7babee78a44807e4d43",
       "module": "AdminInvoicesPage.jsx",
       "ui": {
@@ -28319,7 +28369,7 @@
       "module": "customer360",
       "ui": {
         "file": "client/src/components/admin/customer360/CustomerSmsPanel.jsx",
-        "line": 210,
+        "line": 396,
         "handler": "CustomerSmsPanel"
       },
       "operation": {
@@ -28328,8 +28378,13 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "WrWcyKrkcCZqV8QJYd2Zi_fxm1NY3-GicYId2rmO9bU",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "JophoWV6t1ei9quDQWqdoY4HlAmUcQ5FBt3N6cjTT4A",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "exception": {
+        "review": "PR feat/schedule-message-in-place-phase1 (2026-12-03): existing read-only SMS thread fetch now routes non-admin (technician) callers to GET /admin/communications/log?customerId=...&limit=100 while keeping admin callers on GET /admin/customers/:id/comms?limit=100. Covered by Vitest unit and DispatchPageV2 tests.",
+        "reason": "Read-only thread fetch reusing existing admin/technician-scoped GET endpoints; no new endpoint, write, or Intelligence Bar capability claimed."
+      }
     },
     {
       "id": "ab14e8d0c630261bd02376ce",
@@ -31234,7 +31289,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 430,
+        "line": 612,
         "handler": "confirm"
       },
       "operation": {
@@ -31243,10 +31298,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "N14wT4KE5mA_Ioq7jRiIqv86qVGoXG2hXwcnOH1Voeo",
+      "reviewedFingerprint": "gFJHVrx4514hix-SP2vXg8DPTBZoFih6iJEf1Tnwkqs",
       "exception": {
-        "review": "Same move (PR #5824): Confirm assessment is the unchanged POST /admin/lawn-assessment/confirm (typed AI-blank fills and the evidence review only). Tests: LawnAssessmentConfirmation.test.jsx, LawnVisitReview.test.jsx, FastCompleteLawnSheet.test.jsx.",
-        "reason": "The technician confirmation of what the photos showed, now shared with the lawn Fast Complete sheet; payload and authorization unchanged. Not an Intelligence Bar tool; capability parity remains unsupported/unverified and in the mapping backlog."
+        "review": "Option 1 tech lawn scoring (owner 2026-12-04): Confirm assessment ensures the tech_scored row exists via ensureTechAssessment and then posts all four tech scores to POST /admin/lawn-assessment/confirm (idempotent retry skips /assess if assessment.id is already stored). Tests: lawn-tech-scoring-option1.test.js, LawnAssessmentCompletionBlock.test.jsx, FastCompleteLawnSheet.test.jsx.",
+        "reason": "Technician confirmation of lawn scores in the completion step, now shared with the lawn Fast Complete sheet; authorization unchanged and not an Intelligence Bar tool."
       }
     },
     {

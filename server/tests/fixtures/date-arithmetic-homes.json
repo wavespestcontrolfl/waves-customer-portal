@@ -124,7 +124,6 @@
     "services/review-ask-drafter.js": 3,
     "services/scheduling/route-performance.js": 1,
     "services/service-report/cross-sell.js": 1,
-    "services/service-report/lawn-watering-short-text.js": 1,
     "services/sms-operational-actions.js": 1,
     "services/technician-training-dates.js": 1,
     "services/termite-annual-activation.js": 1,

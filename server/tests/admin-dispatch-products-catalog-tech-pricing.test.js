@@ -48,12 +48,13 @@ const OWNER_ONLY_COLUMNS = [
 ];
 
 let lastCatalogSelect;
+let lastCatalogWhere;
 function query(table) {
   let where;
   const q = {};
   for (const method of ['orderBy', 'limit', 'offset', 'whereNull', 'whereNotNull', 'whereIn']) q[method] = jest.fn(() => q);
   q.select = jest.fn((...cols) => { if (table === 'products_catalog') lastCatalogSelect = cols; return q; });
-  q.where = jest.fn((value) => { where = value; return q; });
+  q.where = jest.fn((value) => { where = value; if (table === 'products_catalog') lastCatalogWhere = value; return q; });
   q.first = jest.fn(async () => {
     if (table === 'technicians') return staff[where?.id];
     return null;
@@ -79,6 +80,7 @@ afterAll(async () => new Promise(resolve => server.close(resolve)));
 beforeEach(() => {
   jest.clearAllMocks();
   lastCatalogSelect = undefined;
+  lastCatalogWhere = undefined;
   db.mockImplementation(query);
   db.fn = { now: jest.fn(() => 'NOW()') };
   db.raw = jest.fn((sql) => sql);
@@ -98,6 +100,7 @@ test('technician GET /dispatch/products/catalog must NOT receive owner-only pric
   const body = await res.json();
   expect(body.products).toHaveLength(1);
   const product = body.products[0];
+  expect(lastCatalogWhere).toEqual({ active: true, tech_selectable: true });
   // agronomic fields the tech modals need are still there
   expect(product.name).toBe('Talak 7.9F');
   expect(product.active_ingredient).toBe('bifenthrin');
@@ -110,6 +113,7 @@ test('technician response must not carry vendor/reorder identifiers either', asy
   const res = await request('/dispatch/products/catalog', 'technician');
   const body = await res.json();
   const product = body.products[0];
+  expect(lastCatalogWhere).toEqual({ active: true, tech_selectable: true });
   const leaked = ['siteone_sku', 'auto_reorder_vendor_id', 'reorder_quantity', 'needs_pricing']
     .filter((col) => product[col] !== undefined);
   expect(leaked).toEqual([]);

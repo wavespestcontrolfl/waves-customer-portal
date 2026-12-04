@@ -2744,13 +2744,59 @@ function lawnReportClarityLive() {
   return typeof featureGates.lawnReportClarityLive === 'function' && featureGates.lawnReportClarityLive();
 }
 
-async function lawnPhotoUrl(photo) {
-  if (!photo?.s3_key || String(photo.s3_key).startsWith('pending/') || !PhotoService) return null;
+function lawnPhotoLightMatchLive() {
+  return Boolean(featureGates.lawnPhotoLightMatchLive());
+}
+
+async function signLawnPhotoS3Key(s3Key) {
+  if (!s3Key || String(s3Key).startsWith('pending/') || !PhotoService) return null;
   try {
-    return await PhotoService.getViewUrl(photo.s3_key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS);
+    return await PhotoService.getViewUrl(s3Key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS);
   } catch {
     return null;
   }
+}
+
+async function lawnPhotoUrl(photo) {
+  const { preferredPhotoS3Key } = require('../lawn-photo-progression');
+  return signLawnPhotoS3Key(preferredPhotoS3Key(photo));
+}
+
+async function loadLawnProgressionFrames({ historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights }) {
+  if (!Array.isArray(historyRows) || historyRows.length < 2) return null;
+  const ids = [...new Set(historyRows.map((r) => r?.id).filter(Boolean))];
+  if (ids.length < 2) return null;
+  const allPhotos = await knex('lawn_assessment_photos')
+    .whereIn('assessment_id', ids)
+    .where({ customer_visible: true })
+    .orderBy('is_best_photo', 'desc')
+    .orderBy('quality_score', 'desc')
+    .orderBy('photo_order', 'asc')
+    .catch(() => []);
+  const photosByAssessment = new Map();
+  for (const p of allPhotos) {
+    const key = String(p.assessment_id);
+    if (!photosByAssessment.has(key)) photosByAssessment.set(key, []);
+    photosByAssessment.get(key).push(p);
+  }
+  let lightsByAssessment = new Map();
+  if (readVisitLights) {
+    try {
+      lightsByAssessment = await readVisitLights(ids);
+    } catch { /* fail-soft: unknown light falls back to Visit 1 */ }
+  }
+  const { buildProgressionFrames } = require('../lawn-photo-progression');
+  const result = await buildProgressionFrames({
+    historyRows,
+    photosByAssessment,
+    lightsByAssessment,
+    currentAssessment: assessment,
+    scoreOf: (row) => calculateLawnOverallScore(row),
+    dateOf: (row) => (propertyHistoryEnabled ? (row.visit_date || row.service_date) : row.service_date),
+    signUrl: signLawnPhotoS3Key,
+    lightMatchLive: lawnPhotoLightMatchLive(),
+  });
+  return result?.frames?.length >= 2 ? { progression: result.frames } : {};
 }
 
 // Raised when a render pins an assessment that this report cannot legitimately
@@ -3388,7 +3434,7 @@ async function resolveLawnPhotoAssessmentIds(service, knex = db, options = {}) {
   return ids;
 }
 
-async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, trendOut, preview = false } = {}) {
+async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, trendOut, preview = false, readVisitLights = null } = {}) {
   if (serviceLine !== 'lawn') return null;
   const { assessment, historyRows } = await resolveLawnAssessmentAndHistory(service, knex, { pinnedAssessmentId, propertyHistoryEnabled, lawnHistory });
   if (!assessment) return null;
@@ -3533,6 +3579,7 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
   }
 
   let beforeAfter = null;
+  let progressionPart = {};
   if (historyRows.length >= 2) {
     // The before/after slider claims "the same lawn, then vs now" — pairing the
     // best photo of each visit regardless of WHERE it was taken produced a bed
@@ -3594,6 +3641,11 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
         overall: lawnScoreDelta(calculateLawnOverallScore(assessment), calculateLawnOverallScore(initialRow)),
       },
     };
+    progressionPart = await loadLawnProgressionFrames({
+      historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights,
+    })
+      // read-failure-exempt: display-only photo progression slider frames
+      .catch(() => ({}));
   }
 
   const turfProfile = await knex('customer_turf_profiles')
@@ -3878,6 +3930,7 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     photos,
     ...(photoSet.length ? { photoSet } : {}),
     beforeAfter,
+    ...progressionPart,
     recommendations: parseJsonObject(assessment.recommendations),
     observations: singleVoiceObservation(assessment.observations),
     aiSummary: assessment.ai_summary || null,
@@ -5243,6 +5296,20 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const visitMemoryLive = serviceLine === 'lawn' && typeof featureGates.lawnVisitMemoryLive === 'function' && featureGates.lawnVisitMemoryLive();
   const visitMemoryOut = {};
   const trendOut = {};
+  // Lawn lighting-aware color & smart progression (owner 2026-10-04 / 2026-12-03;
+  // needs GATE_LAWN_VISIT_ASSESSMENT). Read at most once per render (memoized)
+  // and ONLY when opts.lawnLighting === true (live /data); /ask & PDF read nothing.
+  const lightingGateOn = featureGates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
+  const lightMemo = new Map();
+  const readVisitLights = async (ids) => {
+    if (!lightingGateOn || opts.lawnLighting !== true) return new Map();
+    const missing = ids.filter((id) => id != null && !lightMemo.has(String(id)));
+    if (missing.length) {
+      const loaded = await require('../lawn-lighting').loadVisitLights(knex, missing, { customerId: service.customer_id });
+      for (const [id, light] of loaded) lightMemo.set(id, light);
+    }
+    return lightMemo;
+  };
   const [lawnAssessment, mowingContext, lawnProgramOverview, formulationById] = await Promise.all([
     buildLawnAssessmentReportData(service, serviceLine, knex, {
       propertyHistoryEnabled, lawnHistory,
@@ -5256,6 +5323,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       photoFindings: opts.lawnPhotoFindings === true,
       // Admin preview: the week-weather freeze is skipped (see `preview` above).
       preview,
+      readVisitLights,
     }),
     serviceLine === 'lawn'
       ? loadLawnMowingHeightContext(service, knex, { lawnEligibleVisitIds, readFailures })
@@ -6147,21 +6215,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       }
       // GATE_LAWN_REPORT_POLISH: the longer-cycles line, from the decision frozen at completion (lawn-longer-cycles.js).
       attachLongerCycles(reportV2, reportFacts.frozenLongerCycles('lawn', service.structured_notes));
-      // Lawn lighting-aware color (owner 2026-10-04; needs the visit assessment, GATE_LAWN_VISIT_ASSESSMENT). The stored light of
-      // visits is read at most once per render (memoized) and ONLY for a caller that
-      // opted in (opts.lawnLighting, the /data render); /ask and the PDF builder read
-      // nothing and see every light as unknown. A failed read is unknown light.
-      const lightingGateOn = featureGates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
-      const lightMemo = new Map();
-      const readVisitLights = async (ids) => {
-        if (!lightingGateOn || opts.lawnLighting !== true) return new Map();
-        const missing = ids.filter((id) => id != null && !lightMemo.has(String(id)));
-        if (missing.length) {
-          const loaded = await require('../lawn-lighting').loadVisitLights(knex, missing, { customerId: service.customer_id });
-          for (const [id, light] of loaded) lightMemo.set(id, light);
-        }
-        return lightMemo;
-      };
       // The "Color & Vigor" trend states a latest-versus-previous color reading, so
       // it stays only when those two visits are in known, compatible light (the
       // series is never rebuilt or relabeled: it is whole or absent). The overall

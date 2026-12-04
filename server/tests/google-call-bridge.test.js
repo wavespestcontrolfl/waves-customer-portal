@@ -28,6 +28,8 @@ const GoogleCallBridge = require('../services/ads/google-call-bridge');
 const GoogleAds = require('../services/ads/google-ads');
 
 const {
+  allBridgeTargetVariants,
+  bridgeTargetsForDate,
   buildMatches,
   leadMatchPlan,
   leadTimeWindow,
@@ -616,5 +618,342 @@ describe('sidJoinAttributionElsewhere (codex P1, PR #3303 r15)', () => {
     // before recordCallPpcAttribution could reach
     // reconcileMovedCallAttributionRow's orphan-transfer arm.
     await expect(sidJoinAttributionElsewhere(trxWith({ id: 'row-1', lead_id: null }), { id: 'call-1', leadId: 'lead-A' })).resolves.toBe(false);
+  });
+});
+
+describe('dated bridge target numbers and unlinked paid call alert', () => {
+  test('includes +19412691697 for calls on/after 2026-11-19 while keeping isBridgeTargetNumber on main line only', () => {
+    const beforeCutover = bridgeTargetsForDate(new Date('2026-11-18T16:00:00Z'));
+    expect(beforeCutover.map((t) => t.number)).toEqual(['+19413187612']);
+
+    const afterCutover = bridgeTargetsForDate(new Date('2026-11-19T16:00:00Z'));
+    expect(afterCutover.map((t) => t.number)).toEqual(['+19413187612', '+19412691697']);
+    expect(allBridgeTargetVariants()).toEqual(expect.arrayContaining(['+19413187612', '+19412691697', '(941) 269-1697']));
+
+    // Paid tracking number stays excluded from the shared-line organic hold guard.
+    expect(GoogleCallBridge.isBridgeTargetNumber('+19412691697')).toBe(false);
+    expect(GoogleCallBridge.isBridgeTargetNumber('+19413187612')).toBe(true);
+
+    const paidScore = scoreCallMatch(
+      {
+        startAt: new Date('2026-11-25T15:00:00Z'),
+        durationSeconds: 120,
+        callerAreaCode: '941',
+        callStatus: 'RECEIVED',
+      },
+      {
+        id: 'call-paid-1',
+        to_phone: '+19412691697',
+        from_phone: '+19415550199',
+        created_at: '2026-11-25T15:00:20Z',
+        duration_seconds: 120,
+        status: 'completed',
+      },
+      '+19413187612',
+    );
+    expect(paidScore.reasons).toContain('dialed paid Google line');
+    expect(paidScore.score).toBeGreaterThanOrEqual(70);
+
+    // Pre-cutover (2026-11-18) paid-line calls must never match even with perfect timing/duration/area/status.
+    const preCutoverScore = scoreCallMatch(
+      {
+        startAt: new Date('2026-11-18T15:00:00Z'),
+        durationSeconds: 120,
+        callerAreaCode: '941',
+        callStatus: 'RECEIVED',
+      },
+      {
+        id: 'call-pre-cutover',
+        to_phone: '+19412691697',
+        from_phone: '+19415550199',
+        created_at: '2026-11-18T15:00:05Z',
+        duration_seconds: 120,
+        status: 'completed',
+      },
+      '+19413187612',
+    );
+    expect(preCutoverScore.score).toBe(0);
+    const [preMatch] = buildMatches(
+      [{
+        resourceName: 'customers/1/callViews/pre',
+        startAt: new Date('2026-11-18T15:00:00Z'),
+        durationSeconds: 120,
+        callerAreaCode: '941',
+        callStatus: 'RECEIVED',
+      }],
+      [{
+        id: 'call-pre-cutover',
+        to_phone: '+19412691697',
+        from_phone: '+19415550199',
+        created_at: '2026-11-18T15:00:05Z',
+        duration_seconds: 120,
+        status: 'completed',
+      }],
+      '+19413187612',
+    );
+    expect(preMatch.status).toBe('unmatched');
+    expect(preMatch.callLog).toBeNull();
+
+    // Post-call status_callback row inserted at 00:01 ET on Nov 19 with a 120s
+    // call duration actually started at 23:59 ET on Nov 18 (before cutover).
+    const [midnightPreMatch] = buildMatches(
+      [{
+        resourceName: 'customers/1/callViews/pre-midnight',
+        startAt: new Date('2026-11-19T04:59:00Z'),
+        durationSeconds: 120,
+        callerAreaCode: '941',
+        callStatus: 'RECEIVED',
+      }],
+      [{
+        id: 'call-post-callback-midnight',
+        to_phone: '+19412691697',
+        from_phone: '+19415550199',
+        created_at: '2026-11-19T05:01:00Z',
+        duration_seconds: 120,
+        status: 'completed',
+        metadata: { source: 'status_callback' },
+      }],
+      '+19413187612',
+    );
+    expect(midnightPreMatch.status).toBe('unmatched');
+    expect(midnightPreMatch.callLog).toBeNull();
+  });
+
+  test('alertUnlinkedPaidCalls raises once-daily alert for unlinked attribution or dedicated calls and respects suppression/dedupe', async () => {
+    const raiseMock = jest.fn(async () => ({ id: 'alert-unlinked' }));
+    const recordedWhereRaw = [];
+    const recordedTables = [];
+    let capturedSinceAt = null;
+    const makeConn = (asaRows, callRows = []) => (tableName) => {
+      recordedTables.push(String(tableName));
+      const target = String(tableName).startsWith('call_log') ? callRows : asaRows;
+      const q = {
+        modify: () => q,
+        join: () => q,
+        from: (tbl) => {
+          recordedTables.push(String(tbl));
+          return q;
+        },
+        whereNull: () => q,
+        where: (col, op, val) => {
+          if (col === 'cl.created_at' && op === '>=') capturedSinceAt = val;
+          return q;
+        },
+        whereIn: () => q,
+        whereNotNull: () => q,
+        andWhere: (cb) => {
+          if (typeof cb === 'function') cb.call(q);
+          return q;
+        },
+        whereNotExists: (cb) => {
+          cb.call(q);
+          return q;
+        },
+        whereRaw: (sql) => {
+          recordedWhereRaw.push(sql);
+          return q;
+        },
+        orWhereRaw: (sql) => {
+          recordedWhereRaw.push(sql);
+          return q;
+        },
+        select: (cols) => (cols === 1 ? q : Promise.resolve(target)),
+      };
+      return q;
+    };
+
+    const quiet = await GoogleCallBridge.alertUnlinkedPaidCalls({
+      conn: makeConn([], []),
+      alertFn: raiseMock,
+      now: new Date('2026-12-03T16:00:00Z'),
+    });
+    expect(quiet).toEqual({ unlinkedCount: 0, alerted: false });
+    expect(raiseMock).not.toHaveBeenCalled();
+    // Both queries span 7 inclusive Eastern calendar dates (2026-11-27..2026-12-03),
+    // exclude rejected/unsettled processing statuses, and exclude calls that already
+    // have a campaign_id or a confirmed non-Google attribution source (e.g. referral).
+    expect(capturedSinceAt).toEqual(new Date('2026-11-27T05:00:00.000Z'));
+    expect(recordedWhereRaw).toContain("LOWER(COALESCE(cl.processing_status, '')) IN ('processed', '')");
+    expect(recordedTables).toContain('ad_service_attribution as asa_linked');
+    expect(recordedWhereRaw).toContain('asa_linked.source_call_id = cl.id');
+    expect(recordedWhereRaw).toContain("COALESCE(asa_linked.lead_source, 'google_ads') <> 'google_ads'");
+
+    const noisy = await GoogleCallBridge.alertUnlinkedPaidCalls({
+      conn: makeConn(
+        [{ id: 'asa-1', source_call_id: 'call-1' }, { id: 'asa-2', source_call_id: 'call-2' }],
+        [{ id: 'call-2' }, { id: 'call-3' }],
+      ),
+      alertFn: raiseMock,
+      now: new Date('2026-12-03T16:00:00Z'),
+    });
+    expect(noisy).toEqual({ unlinkedCount: 3, alerted: true });
+    expect(raiseMock).toHaveBeenCalledWith(
+      'Leads',
+      expect.objectContaining({ severity: 'fyi', action: 'Check unlinked Google Ads calls', link: '/admin/ads' }),
+      { dedupeKey: 'google-call-bridge:unlinked-paid:2026-12-03', fyiRow: true },
+    );
+
+    const suppressedMock = jest.fn(async () => ({ id: null, suppressed: true, reason: 'fyi' }));
+    const suppressed = await GoogleCallBridge.alertUnlinkedPaidCalls({
+      conn: makeConn([{ id: 'asa-1', source_call_id: 'call-1' }], []),
+      alertFn: suppressedMock,
+      now: new Date('2026-12-03T16:00:00Z'),
+    });
+    expect(suppressed).toEqual({ unlinkedCount: 1, alerted: false });
+
+    const dedupedMock = jest.fn(async () => ({ id: 'alert-existing', deduped: true }));
+    const deduped = await GoogleCallBridge.alertUnlinkedPaidCalls({
+      conn: makeConn([{ id: 'asa-1', source_call_id: 'call-1' }], []),
+      alertFn: dedupedMock,
+      now: new Date('2026-12-03T16:00:00Z'),
+    });
+    expect(deduped).toEqual({ unlinkedCount: 1, alerted: false });
+  });
+
+  test('buildMatches binds an already-claimed Google call resource cleanly without letting cross-resource claims block unclaimed calls', () => {
+    const resourceA = 'customers/1/callViews/already-claimed-a';
+    const resourceB = 'customers/1/callViews/unclaimed-b';
+    const [matchA, matchB] = buildMatches(
+      [
+        {
+          resourceName: resourceA,
+          startAt: new Date('2026-11-25T15:00:00Z'),
+          durationSeconds: 120,
+          callerAreaCode: '941',
+          callStatus: 'RECEIVED',
+        },
+        {
+          resourceName: resourceB,
+          startAt: new Date('2026-11-25T15:02:55Z'),
+          durationSeconds: 120,
+          callerAreaCode: '941',
+          callStatus: 'RECEIVED',
+        },
+      ],
+      [
+        {
+          id: 'call-main-claimed',
+          to_phone: '+19413187612',
+          from_phone: '+19415550101',
+          created_at: '2026-11-25T15:03:00Z',
+          duration_seconds: 120,
+          status: 'completed',
+          google_ads_call_resource_name: resourceA,
+        },
+        {
+          id: 'call-paid-newer',
+          to_phone: '+19412691697',
+          from_phone: '+19415550199',
+          created_at: '2026-11-25T15:00:05Z',
+          duration_seconds: 120,
+          status: 'completed',
+          google_ads_call_resource_name: null,
+        },
+      ],
+      '+19413187612',
+    );
+    expect(matchA.status).toBe('already_bridged');
+    expect(matchA.callLog?.id).toBe('call-main-claimed');
+    expect(matchB.status).toBe('ready');
+    expect(matchB.callLog?.id).toBe('call-paid-newer');
+  });
+
+  test('buildMatches preserves multi-lead ambiguity when an already-claimed Google call joins competing leads', () => {
+    const resourceName = 'customers/1/callViews/shared-sid-claimed';
+    const [match] = buildMatches(
+      [{
+        resourceName,
+        startAt: new Date('2026-11-25T15:00:00Z'),
+        durationSeconds: 120,
+        callerAreaCode: '941',
+        callStatus: 'RECEIVED',
+      }],
+      [
+        {
+          id: 'call-claimed-shared',
+          lead_id: 'lead-1',
+          to_phone: '+19413187612',
+          from_phone: '+19415550101',
+          created_at: '2026-11-25T15:00:10Z',
+          duration_seconds: 120,
+          status: 'completed',
+          google_ads_call_resource_name: resourceName,
+        },
+        {
+          id: 'call-claimed-shared',
+          lead_id: 'lead-2',
+          to_phone: '+19413187612',
+          from_phone: '+19415550101',
+          created_at: '2026-11-25T15:00:10Z',
+          duration_seconds: 120,
+          status: 'completed',
+          google_ads_call_resource_name: resourceName,
+        },
+      ],
+      '+19413187612',
+    );
+    expect(match.status).toBe('ambiguous');
+    expect(match.ambiguousCandidates.map((c) => c.leadId)).toEqual(['lead-1', 'lead-2']);
+  });
+
+  test('attributeResolvedLead preserves dedicated paid-line lead_source_id while still verifying live linkage', async () => {
+    const leadUpdates = [];
+    const trx = (table) => {
+      if (table === 'leads') {
+        const q = {
+          where: () => q,
+          whereNull: () => q,
+          whereExists: () => q,
+          forUpdate: () => q,
+          first: async () => ({ id: 'lead-ded', customer_id: 'cust-ded' }),
+          update: async (patch) => {
+            leadUpdates.push(patch);
+            return 1;
+          },
+        };
+        return q;
+      }
+      if (table === 'call_log') {
+        const q = {
+          where: () => q,
+          forUpdate: () => q,
+          first: async () => ({ processing_status: 'processed', processing_token: null, metadata: {} }),
+        };
+        return q;
+      }
+      if (table === 'ad_service_attribution') {
+        const q = {
+          where: () => q,
+          first: async () => null,
+        };
+        return q;
+      }
+      throw new Error(`Unexpected table ${table}`);
+    };
+    const now = new Date('2026-12-03T16:00:00Z');
+    const res = await GoogleCallBridge._private.attributeResolvedLead(
+      {
+        id: 'call-ded',
+        toPhone: '+19412691697',
+        leadId: 'lead-ded',
+        customerId: 'cust-ded',
+        stampedLeadId: 'lead-ded',
+      },
+      { id: 'bridge-src-99', dedicatedId: 'dedicated-src-1' },
+      now,
+      trx,
+    );
+    expect(res.match).toEqual({ strategy: 'joined_lead', leadId: 'lead-ded', customerId: 'cust-ded' });
+    expect(leadUpdates).toEqual([{
+      lead_source_id: { __raw: 'COALESCE(lead_source_id, ?)', bindings: ['dedicated-src-1'] },
+      updated_at: now,
+    }]);
+  });
+
+  test('recordAmbiguousBridgeCalls ignores dedicated paid-line calls so paid attribution is never retired on ambiguity', async () => {
+    await expect(GoogleCallBridge.recordAmbiguousBridgeCalls([
+      { id: 'call-paid-1', toPhone: '+19412691697', twilioCallSid: 'CA-paid-1' },
+      { id: 'call-paid-2', toPhone: '(941) 269-1697', twilioCallSid: 'CA-paid-2' },
+    ])).resolves.toBe(0);
   });
 });

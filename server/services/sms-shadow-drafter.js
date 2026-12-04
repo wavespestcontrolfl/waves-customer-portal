@@ -24,7 +24,7 @@
 const MODELS = require('../config/models');
 const db = require('../models/db');
 const logger = require('./logger');
-const { CUSTOMER_SMS_HOUSE_VOICE } = require('./ai-assistant/managed-agent-config');
+const { CUSTOMER_SMS_HOUSE_VOICE } = require('./sms-house-voice');
 const { GRATITUDE_INTENT, GRATITUDE_POLICY_VERSION, isGratitudeOnly, buildGratitudeReply } = require('./sms-gratitude');
 // Sources whose gratitude-only texts take the gratitude path. Only 'live_webhook' drafts are send-eligible.
 const GRATITUDE_CLASSIFY_SOURCES = new Set(['live_webhook', 'mac_late']);

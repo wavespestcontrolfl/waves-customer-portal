@@ -504,7 +504,7 @@ const ADDON_PROGRAMS = Object.freeze({
       // rodent_exclusion is the combined "Rodent Exclusion & Trapping Service": seal and trap, no bait.
       'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box',
       'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation',
-      'rodent_inspection', 'rodent_guarantee', 'rodent_dead_animal_removal',
+      'rodent_inspection', 'rodent_guarantee', 'rodent_dead_animal_removal', 'rodent_general_one_time',
     ],
   },
   tree_shrub: { any: ['tree_shrub', 'palm_injection'], fallback: 'tree_shrub' },
@@ -522,7 +522,7 @@ const ADDON_PROGRAMS = Object.freeze({
 const RODENT_PROCEDURE_ONLY_KEYS = new Set([
   'rodent_trapping', 'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'rodent_trap_check_additional',
   'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
-  'rodent_inspection', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box',
+  'rodent_inspection', 'rodent_general_one_time', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_wire_mesh', 'rodent_bird_box',
   'rodent_trapping_exclusion', 'rodent_sanitation_light', 'rodent_sanitation_medium', 'rodent_sanitation_standard',
   'rodent_sanitation_heavy', 'rodent_dead_animal_removal', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation',
 ]);
@@ -1118,6 +1118,7 @@ const PRODUCT_COLUMNS = [
 async function loadCatalog(dbh = db) {
   const products = await dbh('products_catalog')
     .where(function activeOrUnknown() { this.where({ active: true }).orWhereNull('active'); })
+    .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
     .select(PRODUCT_COLUMNS)
     .catch((err) => { throw unavailable('Product catalog unavailable', err); });
   if (!products.length) return [];

@@ -1,0 +1,222 @@
+const { isCommercialProperty, normalizePropertyType } = require('./pricing-engine/commercial-helpers');
+const { reviewedAreas, propertyServiceAreasEnabled } = require('./property-service-areas');
+const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
+const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
+const { resolveCatalogProductForName } = require('./completion-product-defaults');
+
+const firstPos = (...vals) => vals.map(Number).find((n) => Number.isFinite(n) && n > 0) || null;
+const parseJson = (raw) => {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return null; }
+};
+const streetOf = (row) => (row?.address_line1 || row?.line1)
+  ? normalizedStampedStreet(row.address_line1 || row.line1, row.address_line2 || row.line2, row.city, row.zip)
+  : null;
+const formatAddress = (src = {}) => [
+  [src.address_line1 || src.service_address_line1, src.address_line2 || src.service_address_line2].filter(Boolean).join(' ').trim(),
+  src.city || src.service_address_city,
+  src.state || src.service_address_state || ((src.city || src.service_address_city) ? 'FL' : ''),
+  src.zip || src.service_address_zip,
+].filter(Boolean).join(', ').trim();
+const strictSameScope = (scope, addr) => Boolean(scope && addr && normalizedEstimateStreet(addr) && sameResolvedProperty(scope, normalizedEstimateStreet(addr)));
+
+async function matchPropertyRow(db, customer, svc, scopeKey, primary) {
+  if (svc.property_id) {
+    const row = await db('customer_properties').where({ id: svc.property_id, customer_id: customer.id }).first().catch(() => null);
+    return (!row || (scopeKey && (!streetOf(row) || !sameResolvedProperty(scopeKey, streetOf(row))))) ? { ambiguous: true } : { property: row };
+  }
+  const rows = await db('customer_properties').where({ customer_id: customer.id, active: true }).limit(20).select().catch(() => []);
+  if (!scopeKey) {
+    const proven = Boolean(primary) && await customerHasOnlyPrimaryPremises(db, customer.id, customer, primary, { unresolvedFails: true }).catch(() => false);
+    return (!proven || rows.length > 1) ? { ambiguous: true } : { property: rows[0] || null };
+  }
+  const matches = rows.filter((r) => streetOf(r) && sameResolvedProperty(scopeKey, streetOf(r)));
+  return matches.length > 1 ? { ambiguous: true } : { property: matches[0] || null };
+}
+
+async function resolveVisitContext(db, svc) {
+  const customer = svc?.customer_id ? await db('customers').where({ id: svc.customer_id }).first().catch(() => null) : null;
+  if (!customer) return null;
+  const resolved = await resolveVisitPropertyScope(svc, db).catch(() => ({ key: null, hasEvidence: true }));
+  if (resolved.hasEvidence && !resolved.key) return { customer, ambiguous: true };
+  const primary = streetOf(customer);
+  const res = await matchPropertyRow(db, customer, svc, resolved.key, primary);
+  if (res.ambiguous) return { customer, ambiguous: true };
+  const scope = resolved.key || streetOf(res.property) || (!res.property ? primary : null);
+  const isPrimary = Boolean(scope && primary && sameResolvedProperty(scope, primary));
+  return { customer, property: res.property, scope, isPrimary, address: formatAddress(svc.service_address_line1 ? svc : (res.property || (isPrimary ? customer : {}))) };
+}
+
+function estimatePropertyType(inp) {
+  if (inp.propertyType) return inp.propertyType;
+  if (inp.isCommercial === true) return 'commercial';
+  if (inp.isCommercial === false) return 'residential';
+  return null;
+}
+
+function deriveMosquitoEstimateSqft(data, inp, lotSqFt, footprintSqFt) {
+  const lines = data.engineResult?.lineItems || data.result?.lineItems || [];
+  const mosqLine = Array.isArray(lines)
+    ? lines.find((l) => ['mosquito_control', 'mosquito', 'commercial_mosquito'].includes(l?.service))
+    : null;
+  const explicit = firstPos(
+    mosqLine?.mosquitoTreatableSqFt,
+    mosqLine?.areaSqFt,
+    data.engineResult?.property?.mosquitoTreatableSqFt,
+    inp.mosquitoTreatableSqFt,
+    data.mosquitoTreatableSqFt,
+  );
+  if (explicit) return explicit;
+  if (!lotSqFt || footprintSqFt == null) return null;
+  const hardscape = Math.max(0, Number(inp.hardscapeSqFt ?? inp.hardscape ?? 0) || 0);
+  const derived = Math.round(lotSqFt - footprintSqFt - hardscape);
+  return derived > 0 ? derived : null;
+}
+
+function dimsFromEstimateData(raw) {
+  const data = parseJson(raw);
+  if (!data || typeof data !== 'object') return null;
+  const inp = data.engineInputs || data.inputs || data.engineInput || {};
+  const lotSqFt = inp.lotSizeMeasured === false ? null : firstPos(inp.lotSqFt);
+  const footprintSqFt = inp.buildingSizeMeasured === true ? firstPos(inp.footprintSqFt, inp.footprint) : null;
+  return {
+    homeSqFt: firstPos(inp.homeSqFt, inp.livingAreaSqFt),
+    lotSqFt,
+    footprintSqFt,
+    lawnSqFt: firstPos(inp.measuredTurfSf, inp.lawnSqFt),
+    mosquitoSqFt: deriveMosquitoEstimateSqft(data, inp, lotSqFt, footprintSqFt),
+    propertyType: estimatePropertyType(inp),
+  };
+}
+
+async function loadScopedEstimateDims(db, svc, scope) {
+  const rows = await db('estimates').where({ customer_id: svc.customer_id }).whereNull('archived_at')
+    .whereIn('status', ['accepted', 'sent', 'viewed']).orderBy('created_at', 'desc').limit(12)
+    .select('id', 'status', 'address', 'estimate_data').catch(() => []);
+  const list = [...(rows || [])];
+  if (svc.source_estimate_id && !list.some((r) => String(r.id) === String(svc.source_estimate_id))) {
+    const linked = await db('estimates').where({ id: svc.source_estimate_id, customer_id: svc.customer_id }).whereNull('archived_at')
+      .first('id', 'status', 'address', 'estimate_data').catch(() => null);
+    if (linked) list.unshift(linked);
+  }
+  const sorted = list.sort((a, b) => (a.status === 'accepted' ? 0 : 1) - (b.status === 'accepted' ? 0 : 1));
+  const merged = {};
+  for (const row of sorted) {
+    const matchesLinked = svc.source_estimate_id && String(row.id) === String(svc.source_estimate_id) && (!scope || !row.address || strictSameScope(scope, row.address));
+    if (!matchesLinked && !strictSameScope(scope, row.address)) continue;
+    const dims = dimsFromEstimateData(row.estimate_data);
+    if (!dims) continue;
+    for (const k of ['homeSqFt', 'lotSqFt', 'footprintSqFt', 'lawnSqFt', 'mosquitoSqFt', 'propertyType']) {
+      if (merged[k] == null && dims[k] != null) merged[k] = dims[k];
+    }
+  }
+  return merged;
+}
+
+async function loadLookupDims(address, deps) {
+  if (!address) return {};
+  try {
+    const cached = await (deps.getCachedLookup || require('./property-lookup/lookup-cache').getCachedLookup)(address);
+    const snap = parseJson(cached?.enriched_snapshot);
+    if (!snap || snap.unassessedVacantParcel) return {};
+    return { homeSqFt: firstPos(snap.homeSqFt, snap.livingAreaSqFt), lotSqFt: firstPos(snap.lotSqFt, snap.lotSizeSqFt), footprintSqFt: firstPos(snap.footprintSqFt, snap.footprint) };
+  } catch { return {}; }
+}
+
+const RESIDENTIAL_PROPERTY_TYPES = new Set([
+  'single_family',
+  'townhome_end',
+  'townhome_interior',
+  'duplex',
+  'condo_ground',
+  'condo_upper',
+]);
+
+function classifyPropertyType(raw) {
+  if (!raw) return null;
+  if (isCommercialProperty({ propertyType: raw })) return 'commercial';
+  const norm = normalizePropertyType(raw);
+  return RESIDENTIAL_PROPERTY_TYPES.has(norm) ? 'residential' : null;
+}
+
+function resolvePropertyType({ property, customer, isPrimary, estimateDims }) {
+  const candidates = [property?.property_type, estimateDims.propertyType, isPrimary ? customer?.property_type : null];
+  for (const raw of candidates) {
+    const classified = classifyPropertyType(raw);
+    if (classified) return classified;
+  }
+  return 'unknown';
+}
+
+function resolveStationBait({ profile, propertyType, catalog }) {
+  const type = profile?.findingsType;
+  const rows = Array.isArray(catalog) ? catalog : [];
+  if (type === 'termite_bait_station') {
+    const row = resolveCatalogProductForName('Trelona Compressed Termite Bait Cartridges', rows);
+    return row ? { productId: String(row.id), name: row.name, perStation: 2, unit: 'each', label: '2 cartridges / serviced station' } : null;
+  }
+  if (type === 'rodent_bait_station') {
+    const target = propertyType === 'residential'
+      ? { name: 'Tomcat Bait Chunx with Bromethalin', label: 'Residential bromethalin blocks' }
+      : (propertyType === 'commercial' ? { name: 'Contrac Blox', label: 'Commercial Contrac blocks' } : null);
+    const row = target ? resolveCatalogProductForName(target.name, rows) : null;
+    return row ? { productId: String(row.id), name: row.name, perStation: null, unit: 'each', label: target.label } : null;
+  }
+  return null;
+}
+
+function resolveMosquitoArea({ areas, estimateDims, lookupDims, property, customer, isPrimary }) {
+  if (areas.mosquito?.sqft > 0) return { mosquitoAreaSqft: areas.mosquito.sqft, mosquitoAreaEstimated: false };
+  if (estimateDims.mosquitoSqFt > 0) return { mosquitoAreaSqft: estimateDims.mosquitoSqFt, mosquitoAreaEstimated: true };
+  const lot = firstPos(estimateDims.lotSqFt, property?.lot_sqft, isPrimary ? customer?.lot_sqft : null, lookupDims.lotSqFt);
+  const footprint = firstPos(estimateDims.footprintSqFt, lookupDims.footprintSqFt);
+  return (lot && footprint && lot > footprint)
+    ? { mosquitoAreaSqft: Math.round(lot - footprint), mosquitoAreaEstimated: true }
+    : { mosquitoAreaSqft: null, mosquitoAreaEstimated: false };
+}
+
+function buildDosageHints({ areas, estimateDims, lookupDims, turf, property, customer, isPrimary, profile, catalog }) {
+  const homeSqft = firstPos(estimateDims.homeSqFt, lookupDims.homeSqFt);
+  const { mosquitoAreaSqft, mosquitoAreaEstimated } = resolveMosquitoArea({
+    areas, estimateDims, lookupDims, property, customer, isPrimary,
+  });
+  const exactLawn = firstPos(areas.lawn?.sqft, turf?.lawn_sqft, property?.property_sqft, isPrimary ? customer?.property_sqft : null);
+  const lawnSqft = exactLawn || estimateDims.lawnSqFt || null;
+  const propertyType = resolvePropertyType({ property, customer, isPrimary, estimateDims });
+  const homeSqftSource = estimateDims.homeSqFt ? 'estimate' : (lookupDims.homeSqFt ? 'lookup' : null);
+  return {
+    homeSqft: homeSqft ? Math.round(homeSqft) : null,
+    homeSqftSource,
+    mosquitoAreaSqft: mosquitoAreaSqft ? Math.round(mosquitoAreaSqft) : null,
+    mosquitoAreaEstimated,
+    lawnSqft: lawnSqft ? Math.round(lawnSqft) : null,
+    lawnSqftEstimated: !exactLawn && Boolean(estimateDims.lawnSqFt),
+    propertyType,
+    stationBait: resolveStationBait({ profile, propertyType, catalog }),
+  };
+}
+
+async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], deps = {} } = {}) {
+  try {
+    if (!db || !svc?.customer_id) return null;
+    const ctx = await resolveVisitContext(db, svc);
+    if (!ctx || ctx.ambiguous) {
+      return {
+        homeSqft: null, homeSqftSource: null, mosquitoAreaSqft: null, mosquitoAreaEstimated: false,
+        lawnSqft: null, lawnSqftEstimated: false, propertyType: 'unknown',
+        stationBait: resolveStationBait({ profile, propertyType: 'unknown', catalog }),
+      };
+    }
+    const { customer, property, scope, isPrimary, address } = ctx;
+    const areas = propertyServiceAreasEnabled() && property?.address_line1 ? reviewedAreas(property) : {};
+    const [estimateDims, lookupDims, turf] = await Promise.all([
+      loadScopedEstimateDims(db, svc, scope),
+      loadLookupDims(address, deps),
+      isPrimary ? db('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft').catch(() => null) : Promise.resolve(null),
+    ]);
+    return buildDosageHints({ areas, estimateDims, lookupDims, turf, property, customer, isPrimary, profile, catalog });
+  } catch { return null; }
+}
+
+module.exports = { loadCloseoutDosageHints };

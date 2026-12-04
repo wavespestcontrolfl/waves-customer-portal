@@ -1553,6 +1553,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
   logger.info(`   Environment: ${config.nodeEnv} | Client: ${config.clientUrl}`);
   // The running Node release, so the deploy log shows it without a shell in the container.
   logger.info(`[boot] node ${process.version}`);
+  if (config.nodeEnv !== 'test') {
+    require('./services/model-switchboard').warnUncataloguedModels(logger);
+  }
 
   const dbUrl = process.env.DATABASE_URL || process.env.DATABASE_PRIVATE_URL || process.env.POSTGRES_URL;
   logger.info(`Database: ${dbUrl ? dbUrl.replace(/:[^:@]+@/, ':***@').substring(0, 60) + '...' : 'NOT SET'}`);

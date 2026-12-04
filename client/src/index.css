@@ -270,6 +270,46 @@ html[data-keyboard-open] .admin-mobile-tabbar {
   pointer-events: none;
 }
 
+/* Schedule mobile message sheet: ~75% height bottom sheet with rounded top
+   while the keyboard is closed; expands to the full-height layout while
+   html[data-keyboard-open] is set so the thread stays readable above the
+   composer. */
+.customer-sms-sheet {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--admin-vh, 100vh) * 0.75);
+  max-height: calc(var(--admin-vh, 100vh) - env(safe-area-inset-top, 0px));
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+}
+@supports (height: 75dvh) {
+  .customer-sms-sheet {
+    height: min(75dvh, calc(var(--admin-vh, 100dvh) * 0.75));
+  }
+}
+html[data-keyboard-open] .customer-sms-sheet {
+  top: 0;
+  height: auto;
+  max-height: none;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* One-tap quick-reply chip row in the schedule message sheet: single sideways-
+   scrolling strip with hidden scrollbar and isolated horizontal pan so touches
+   never trigger parent gestures. */
+.quick-reply-strip {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+}
+.quick-reply-strip::-webkit-scrollbar {
+  display: none;
+}
+
 /* Horizontal-scroll affordance for wide admin tables. Overlay scrollbars on
    macOS/iOS give no hint that a table continues to the right (Inventory hides
    ~45% of its columns, Pricing Reality Check ~60%). Pure-CSS scroll shadows:

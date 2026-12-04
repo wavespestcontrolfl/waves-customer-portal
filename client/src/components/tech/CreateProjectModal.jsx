@@ -982,9 +982,12 @@ export default function CreateProjectModal({
     scheduledApplicationAutoFillRef.current = null;
     setFindings((previous) => {
       const next = { ...previous };
-      Object.entries(applied.primary).forEach(([key, value]) => {
+      Object.entries(applied.primary || {}).forEach(([key, value]) => {
         if (next[key] === value) delete next[key];
       });
+      if (applied.squareFootage && next.square_footage === applied.squareFootage) {
+        delete next.square_footage;
+      }
       const currentAdditional = Array.isArray(next.additional_applications)
         ? next.additional_applications
         : [];
@@ -1022,23 +1025,34 @@ export default function CreateProjectModal({
         const applications = Array.isArray(body.applications)
           ? body.applications.map(normalizeScheduledPretreatApplication)
           : [];
-        if (!applications.length) return;
+        const prefillSqft = Number(body.squareFootage) > 0 ? String(Math.round(Number(body.squareFootage))) : '';
+        if (!applications.length && !prefillSqft) return;
         setFindings((previous) => {
-          if (hasPretreatApplicationContent(previous)) return previous;
-          const [primary, ...additional] = applications;
-          const primaryFields = Object.fromEntries(
-            PRETREAT_APPLICATION_KEYS
-              .filter((key) => primary[key] !== undefined)
-              .map((key) => [key, primary[key]]),
-          );
-          scheduledApplicationAutoFillRef.current = { primary: primaryFields, additional };
-          return {
-            ...previous,
-            ...primaryFields,
-            additional_applications: additional,
-          };
+          const next = { ...previous };
+          const auto = scheduledApplicationAutoFillRef.current || { primary: {}, additional: [] };
+          let changed = false;
+          if (applications.length && !hasPretreatApplicationContent(previous)) {
+            const [primary, ...additional] = applications;
+            const primaryFields = Object.fromEntries(
+              PRETREAT_APPLICATION_KEYS
+                .filter((key) => primary[key] !== undefined)
+                .map((key) => [key, primary[key]]),
+            );
+            Object.assign(next, primaryFields, { additional_applications: additional });
+            auto.primary = primaryFields;
+            auto.additional = additional;
+            changed = true;
+          }
+          if (prefillSqft && !hasMeaningfulValue(previous.square_footage)) {
+            next.square_footage = prefillSqft;
+            auto.squareFootage = prefillSqft;
+            changed = true;
+          }
+          if (!changed) return previous;
+          scheduledApplicationAutoFillRef.current = auto;
+          return next;
         });
-        setScheduledApplicationPrefill({ count: applications.length });
+        if (applications.length) setScheduledApplicationPrefill({ count: applications.length });
       })
       .catch(() => { /* optional convenience — manual fields remain available */ });
     return () => { cancelled = true; };
@@ -2926,7 +2940,7 @@ export default function CreateProjectModal({
                   )}
                   {field.key === 'gallons_applied' && chemAuto?.status === 'ok' && chemAuto.note && (
                     <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>
-                      Auto-calculated: {chemAuto.note}.
+                      Auto-calculated: {chemAuto.gallonsAutoNote}
                     </div>
                   )}
                   {(field.key === 'concentration_pct' || field.key === 'gallons_applied') && chemAuto?.status === 'not_applicable' && (

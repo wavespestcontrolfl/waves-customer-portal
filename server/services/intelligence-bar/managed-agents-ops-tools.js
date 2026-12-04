@@ -27,20 +27,18 @@ const MAX_TITLE_LENGTH = 120;
 // Known portal agents, labeled by the env vars their session managers use.
 const KNOWN_AGENTS = [
   { env: 'BI_AGENT_ID', label: 'Weekly BI Briefing' },
-  { env: 'CONTENT_AGENT_ID', label: 'Blog Content Engine' },
   { env: 'CONTENT_WRITER_AGENT_ID', label: 'Content Writer' },
   { env: 'CONTENT_REFRESHER_AGENT_ID', label: 'Content Refresher' },
   { env: 'CONTENT_META_REWRITER_AGENT_ID', label: 'Meta Rewriter' },
   { env: 'BACKLINK_STRATEGY_AGENT_ID', label: 'Backlink Strategy' },
   { env: 'LEAD_AGENT_ID', label: 'Lead Response' },
-  { env: 'MANAGED_AGENT_ID', label: 'Customer Assistant' },
 ];
 
 const MANAGED_AGENTS_OPS_TOOLS = [
   {
     name: 'get_managed_agent_runs',
-    description: `Recent Anthropic Managed Agent sessions (BI briefing, blog engine, backlink, lead response, customer assistant): status (running / idle = finished or awaiting input / terminated = terminal error), timing, and token usage, labeled by agent. The "did last night's autonomous runs succeed?" check.
-Use for: "did the BI briefing run?", "any agent sessions stuck or terminated?", "what did the blog engine do overnight?"`,
+    description: `Recent Anthropic Managed Agent sessions (BI briefing, content writer/refresher, backlink, lead response): status (running / idle = finished or awaiting input / terminated = terminal error), timing, and token usage, labeled by agent. The "did last night's autonomous runs succeed?" check.
+Use for: "did the BI briefing run?", "any agent sessions stuck or terminated?", "what did the content writer do overnight?"`,
     input_schema: {
       type: 'object',
       properties: {

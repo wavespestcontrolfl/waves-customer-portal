@@ -1840,10 +1840,11 @@ function buildEstimatePersistenceFields(body, context = {}) {
   const serviceInterest = inferEstimateServiceInterest({
     serviceInterest: body.serviceInterest,
     estimateData,
+    pricingAuthority: context.pricingAuthority,
     monthlyTotal: totals.monthlyTotal,
     onetimeTotal: totals.onetimeTotal,
     notes: body.notes,
-  });
+  }, { preferStructured: true });
 
   // Stamp the engine version that actually priced this estimate (varchar(80)
   // since migration 20260713000020 — lawn mechanism tokens like

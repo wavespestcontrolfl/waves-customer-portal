@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ESTIMATE_PRODUCT_DOCS=true (owner 2026-12-03 "also is there a way to attach labels from estimantes?" + "ok do all", $0/mo: instant kill switch, LIVE by default [process.env.GATE_ESTIMATE_PRODUCT_DOCS !== 'false']. Enables the optional Product labels & SDS attachment picker in Admin Estimate Send Dialog + GET /api/admin/estimates/:id/product-docs + SSRF-safe attachment fetch in POST /api/admin/estimates/:id/send [max 4 PDFs]. Read at call time via estimateProductDocsLive(). Off ['false'] = GET returns {enabled:false,maxDocs:4,products:[]}, picker hides, and non-empty productDocs in /send refuses 403 PRODUCT_DOCS_DISABLED. Kill = set GATE_ESTIMATE_PRODUCT_DOCS=false.)
  *   GATE_MEMBER_FREE_TIER1_WASP=true (owner 2026-12-02 "all rec", $0 extra spend, dark by default: honors $0 standalone Tier-1 Paper Wasp / Mud Dauber quotes for existing active recurring pest members [priorQualifyingServices includes pest_control], capped at 2 free visits per Eastern calendar year with fail-closed usage verification; saved quotes preserve quote-time pricing via memberFreeTier1Wasp / legacyMemberFreeTier1Wasp stamps. Read at call time via memberFreeTier1WaspLive(), strict 'true'. Off = existing recurring pest members pay standard 15%-off Tier-1 rate [$127.50] on standalone quotes. Kill = unset.)
  *   GATE_CALL_SCREEN_POP=true (owner 2026-12-02 "ok go, put a gate on this, dark to start", $0/mo extra API spend, 0 customer comms: enables the global admin inbound call screen-pop for office manager Virginia [desktop docked drawer + thin top bar] and Adam in the field [iPhone lock-screen push banner + 390px call sheet]. Puts Priority 1 [customer's open booked visits + best 5 free staff-engine slots] first and Priority 2 [unanswered texts, open call commitments, recent call/text summaries, open quotes, balance due, redacted property notes] second; stays open after hang-up; matches customers, multi-property accounts, and open leads. Admin-only [admins:only socket room + adminOnly APNs push]; never shown to technicians while driving. Read at call time via callScreenPopLive(), strict 'true', dark by default. Off = /api/admin/auth/me omits callScreenPopEnabled, /api/admin/call-screen-pop/active returns {enabled:false,calls:[]} with zero DB queries, /:callId returns 404 {enabled:false}, and voice webhooks emit zero socket/push events. Kill = unset.)
  *   GATE_COMMERCIAL_MANUAL_ONLY=true (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo: routes all 6 commercial recurring services [pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait] to Manual Proposal on new quotes instead of auto-pricing below market. Saved auto-priced commercial quotes replay unchanged via hasCommercialAutoPricedRow / legacyCommercialAutoPrice. Read at call time via commercialManualOnlyLive(), strict 'true', dark by default. Off = existing commercial auto-pricers run as before. Kill = unset.)
@@ -237,6 +238,8 @@
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
  *   GATE_VOICE_GPT_LIVE_PRODUCTION=true (owner 2026-11-29 "promote marin", PR 1/2 + PR 2/2: routes production AI voice calls (/voice answers-first, Spanish press-2, and /call-complete backstop) to GPT-Live Marin (verified RelayConversation brain, LUT volume boost, 2.2s holding lines, real bookings/re-services/leads, office transfer handoffs, fail-open voicemail via /api/webhooks/twilio/live-complete, and VOICE_GPT_LIVE_MONTHLY_BUDGET_USD monthly spend cap defaulting to $50/mo ET). Strict 'true', read at call time via voiceGptLiveProductionLive(), dark by default. Kill = unset.)
+ *   GATE_VOICE_REALTIME_V2=true (owner 2026-12-03, "OK GO": scaffolded in prompt PR with no runtime caller yet — enabling now is a no-op until follow-up PRs wire the OpenAI Realtime V2 bridge and sandbox cell 73 behind GATE_VOICE_GPT_LIVE_TEST; strict 'true', read at call time via voiceRealtimeV2Live(), dark by default; kill = unset.)
+ *   GATE_VOICE_AI_ALLOWLIST_BOOKING=true (owner 2026-12-03, "OK GO": scaffolded in relay-booking.js commit gate — wired to realtime-v2-tools.js in sibling PR; unlocks Stage 3+ direct confirmed voice booking ONLY on the 3-service allowlist — General Pest initial/recurring, $350 Rodent Trapping, and Free Waves Assessment — inside served ZIPs up to VOICE_AI_ALLOWLIST_DAILY_CAP [default 4/day]; needs GATE_VOICE_AI_BOOKING; off = pending office review only; kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
  *   GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL=true (text-back lane only: a 15s+ unknown caller whose voicemail recording held no speech — rejected or marker-only transcript — also gets the text; needs GATE_MISSED_CALL_TEXT_BACK; the missed-call bell is unchanged; dark by default)
@@ -363,6 +366,7 @@
  *   GATE_ADS_NEGATIVES=true (owner plan A 2026-11-02: the owner's negative word list goes to Google Ads as phrase negatives on every linked campaign, each ads-advisor word arrives as one bell row with Add and Decline (3 a day at most), and every block can be undone on the Ads page; sends nothing to a customer and moves no money, but changes where the ads can show. Read at call time via adsNegativesLive(), strict 'true', dark by default; off = the /negatives routes answer 404, the bell rows serve no buttons, the advisor writes no rows, the 6 AM sync skips the step and no Google write runs.)
  *   GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS=true (live Google Ads ConversionAdjustmentUploadService uploads for offline conversion RETRACTION on cancelled/refunded jobs and RESTATEMENT on one-time to recurring WaveGuard LTV upgrades; named instant kill switch for mutating Google Ads conversion data; strict 'true', read at call time via isGoogleAdsConversionAdjustmentsLive(), dark by default; off = dry-run preview returns the exact adjustment payload without calling Google Ads. Kill = unset.)
  *   GATE_ADS_HEALTH_ALERTS=shadow|true (owner 2026-11-05, "ALERT", after the Ad health card: every 2 hours one standing Leads bell for a person while an enabled Google Ads campaign cannot serve (Google's primary status Not eligible or Misconfigured, for a reason nobody chose: a pause or a date never counts) or an enabled ad in an enabled ad group of an enabled campaign is disapproved; it rings when a campaign or ad joins the set and closes itself at zero; plus one engineering row in Claude's queue while a live Google or Meta conversion upload failed on a try in the last 48 hours or Google's upload check reads Needs attention, retired at the first clean check. `shadow` = the same reads and one audit_log row (ads_health_alert.shadow) when the problems change, no alert; `true` = raise and close. Anything else = off: no query. Reads Google only; changes no ad or budget; sends nothing to a customer. Read at call time via adsHealthAlertsMode(). See services/ads/ads-health-alerts.js.)
+ *   GATE_LSA_LEAD_FEEDBACK=off|shadow|live (owner 2026-12-03, "build": deterministic Google Local Services Ads lead-quality feedback via LocalServicesLeadService.ProvideLeadFeedback inside server/services/ads/google-lsa-feedback.js, called from the hourly google-lsa-leads sync. `shadow` records booked-customer, 30-day duplicate, and explicit out-of-area geo-mismatch decisions in `lsa_lead_feedback` with zero Google Ads writes; `live` also submits decided ratings to Google (positive wins, 2h/24h/72h settle windows, max 5/run & 20/day, fresh `lead_feedback_submitted` read before each send, stop on first API error). `off`/unset = no queries, no writes, no API calls. Read at call time via lsaLeadFeedbackMode(). Kill = unset.)
  *   GATE_ESTIMATE_APPROVE_PREFERRED_TIME=true (owner 2026-11-23 "do all": under the time picker on a standard recurring estimate, a customer who cannot use any offered time can send a first-visit request: preferred days (Mon to Sat), morning, afternoon or either, and an optional note. It is a request, NOT an acceptance, and it is stateless: the estimate row is not written at all, no visit, invoice, card step, price change or customer text or email is made, and the only effect is ONE office bell (Schedule - book the first visit, with the days, the masked note and the estimate's expiry date), deduped open-only per estimate; the office books it with the existing accept-on-book from the estimate. Adds POST /api/estimates/:token/first-visit-request and estimate.acceptance.preferredTime ({ offered: true }) on GET /:token/data. The settle pass closes the bell once the estimate is no longer open. Read at call time via estimateApprovePreferredTimeLive(), strict `true`, dark by default; off = byte-identical estimate page and routes. Named risk: a request the office misses leaves the customer waiting; kill = unset.)
  *   GATE_ESTIMATE_SOFT_EXIT=true (customer soft exit on a sent estimate: reason-tagged decline, still-deciding signal, change request → service_requests row + admin bell; no customer comms; dev-open, prod dark)
  *   GATE_PREPAY_CARD_AND_CHARGE=true (annual-prepay accepts require the card-on-file capture like per-application AND auto-charge the prepay invoice at accept — read directly in server/services/recurring-card-on-file.js, same style as RECURRING_CARD_ON_FILE.
@@ -384,7 +388,7 @@
  *   GATE_LAWN_WATERING_RULE=true (lawn report watering instruction: frozen per-product watering rules drive the aftercare writer, the top-of-report banner payload and the weekly-plan "not before" overlay; sets evidenceSource product_instruction so the existing verdict table finally resolves hold / credit; ships DARK, read at call time via lawnWateringRuleLive(); off = byte-identical report payload)
  *   GATE_LAWN_WATERING_FORECAST=true (lawn watering banner forecast + rain close-out, needs GATE_LAWN_WATERING_RULE: at completion a water-in instruction whose property forecast says at least the water-in amount of rain falls inside its window freezes ONE conditional sentence (instruction.forecast, in INCHES, never a probability) that the LIVE web banner shows beside the unchanged lines; on the live view only, radar-measured (MRMS) rain on whole days inside the window that reaches the water-in amount closes the banner with a measured-inches line. Holds never get either. The PDF, email, watering text, hero and assistant never change; ships DARK, read at call time via lawnWateringForecastLive(); off = byte-identical payload)
  *   GATE_LAWN_WATERING_TEXT_FORECAST=true (lawn watering forecast from two sources, needs GATE_LAWN_WATERING_FORECAST: the water-in rain sentence is frozen only when Open-Meteo's amount AND an NWS hourly "rain likely" hour agree in the window; a timed hold then a water-in gets the sentence for rain after the hold ends; the watering text carries the frozen sentence. Off = today: Open-Meteo alone, plain water-in only, live banner only)
- *   GATE_LAWN_WATERING_TEXT_HOURS=true (owner 2026-11-15, decision 5b A, "hours": the short lawn watering text after a visit names the watering order's evening window instead of the clock deadline: "Water about 1/4 inch tonight between 8 PM and midnight, even on an off day." (a weekday instead of "tonight" when the window falls on a later day, e.g. after a hold). The window is the first ET evening 8 PM to 11:59 PM that starts after the hold ends (else after the visit) and ends by the water-in deadline, and only when the county's restriction policy allows that whole window; a visit stamped at another address, a text that carries the rain sentence, a text that would pass 2 segments, or any failed lookup keeps today's wording, and the text still sends. Changes only the run clause; the hold, long-window and no-change sentences are unchanged. Customer text, so strict `=== 'true'`, read at call time via lawnWateringTextHoursLive(); ships DARK; needs GATE_LAWN_WATERING_SMS and GATE_LAWN_WATERING_RULE. Off = no extra reads and byte-identical texts. Kill = unset.)
+ *   GATE_LAWN_WATERING_TEXT_HOURS=true (owner 2026-12-03, "fix all" Option 1A, superseding 2026-11-15 evening window: the short lawn watering text after a visit names the lawful morning watering window instead of the clock deadline — "Sat morning between 12:01 and 4 AM" under SWFWMD Modified Phase III, switching automatically to "Sat morning at 6 AM" when county rules allow 06:00 through max(10:00, 06:00 + prescribed cycle) or carry no hour restriction. Never recommends evening 8 PM to midnight watering, and keeps every hold/drying, long-window and no-change sentence unchanged. The window is the first ET morning window inside [max(holdUntil || completedAt, nowMs), waterInBy] within 5 calendar days of completion that fits the prescribed cycle duration, classified by lawn-watering-time-line.js afterVisitMorningWindowKind (which requires positive maxDaysPerWeek and fails closed on malformed allowedHours); a same-day deadline with no morning window, a zero-day policy, a prescribed cycle that overruns the verified window, a visit stamped at another address, a text carrying the rain sentence, a text that would pass 2 segments, or any failed/missing policy lookup keeps the "by <deadline>" wording and still sends. Customer text, so strict `=== 'true'`, read at call time via lawnWateringTextHoursLive(); needs GATE_LAWN_WATERING_SMS and GATE_LAWN_WATERING_RULE. Off = no extra reads and byte-identical legacy texts. Kill = unset.)
  *   GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND=true (owner 2026-10-26, Rule 5E-14.105(1), F.A.C.: after the office's Mark accepted (or the Intelligence Bar accept) commits on an estimate with a termite line, and the customer has no signed FDACS-13692 on file, the consumer_notice.fdacs_13692 Document Request is issued (or the open one reused) and its signing link is sent by email and text through the Document Requests delivery; a failure rings the office bell. Read at call time via manualAcceptConsumerNoticeSendLive(), strict 1/true/on, dark by default; off = Mark accepted sends nothing new.)
  *   GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE=true (daily catch-up for the Mark accepted consumer notice send, needs GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND: the send runs detached after the accept commits, so a restart in between loses it with no bell. The 6:10 AM ET document run re-runs the same send for an office accept from the last 21 days (none before the send went live on 2026-10-26) when no email or text of a 13692 Document Request went out since the accept and the office got no bell for it. Read at call time via manualAcceptConsumerNoticeReconcileLive(), strict 1/true/on, dark by default; off = no catch-up.)
  *   GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES=true (lawn report: no Lawn Coverage section when the visit's coverage zones were only the schematic defaults (no technician-marked zone) AT COMPLETION; owner 2026-10-06; the verdict is frozen once at completion by the lawn write gate into service_records.structured_notes.lawnCoverageVerdict { v: 1, defaultsOnly, frozenAt }, first writer wins, only while the gate is live and the zone / geometry reads succeeded; a render and the PDF key (':covhide=1' only for a frozen defaultsOnly true) read that frozen value and never the live zone rows; a visit with no frozen verdict, such as an older visit, renders exactly as with the gate off; ships DARK, read at call time via lawnCoverageHideDefaultZonesLive(); off = byte-identical payload)
@@ -2570,6 +2574,8 @@ const gates = {
   adsNegatives: process.env.GATE_ADS_NEGATIVES === 'true',
   // GATE_ADS_HEALTH_ALERTS (ads health alerts: a Google Ads serving and disapproval bell, upload faults to Claude's queue; dark). Boot-log entry only; the call-time reader is adsHealthAlertsMode().
   adsHealthAlerts: ['shadow', 'true'].includes(String(process.env.GATE_ADS_HEALTH_ALERTS || '').trim().toLowerCase()),
+  // GATE_LSA_LEAD_FEEDBACK (LSA lead-quality feedback: off | shadow | live; dark). Boot-log entry only; call-time reader is lsaLeadFeedbackMode().
+  lsaLeadFeedback: ['shadow', 'live'].includes(String(process.env.GATE_LSA_LEAD_FEEDBACK || '').trim().toLowerCase()),
 
   // Autonomous Content Engine — runs the daily content pipeline.
   // Even when this gate is ON, individual action types stay in shadow
@@ -5165,18 +5171,6 @@ function ibGeneralEditLive() {
   return process.env.GATE_IB_GENERAL_EDIT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
-// GATE_IB_TOOL_SEARCH read at CALL time — strict `=== 'true'`, dark. A
-// full-access Intelligence Bar login on an ordinary admin page gets its page's
-// tools up front plus every other allowed tool deferred behind the Anthropic
-// API's tool search (action-registry.js initialTools, scope.toolSearch). Off =
-// the page list plus discover_capabilities for everyone. Has effect only on a
-// model that accepts tool search (models.anthropicSupportsToolSearch) and does
-// not think by default (models.anthropicThinksByDefault); any other model
-// keeps the ordinary list. Kill: unset.
-function ibToolSearchLive() {
-  return process.env.GATE_IB_TOOL_SEARCH === 'true';
-}
-
 // GATE_IB_BILLING_MODE_EDIT read at CALL time — strict `=== 'true'`, dark.
 // The Intelligence Bar's update_customer billing type + per-application fee
 // edit (services/intelligence-bar/billing-mode-change.js). Kill: unset.
@@ -6151,8 +6145,8 @@ function lawnWateringTextForecastLive() {
 }
 
 // GATE_LAWN_WATERING_TEXT_HOURS read at CALL time, strict `=== 'true'`, dark in every environment (it changes a live
-// customer text, owner 2026-11-15). The short watering text names the order's evening window instead of the clock
-// deadline. Off = no extra reads, today's text byte for byte.
+// customer text, owner 2026-12-03 Option 1A). The short watering text names the lawful morning window (12:01 to 4 AM
+// during SWFWMD Phase III, or 6 AM once allowed) instead of the clock deadline. Off = no extra reads, legacy text byte for byte.
 function lawnWateringTextHoursLive() {
   return process.env.GATE_LAWN_WATERING_TEXT_HOURS === 'true';
 }
@@ -6908,6 +6902,7 @@ const NON_TRUE_MODE_GATES = Object.freeze({
   GATE_REVIEW_AUTO_REPLY: { values: new Set(['off', 'shadow', 'auto']) },
   GATE_VISIT_ACCESS_FLAGS: { values: new Set(['off', 'shadow', 'on']) },
   GATE_ASK_WAVES_JEV_CHECK: { values: new Set(['off', 'shadow', 'enforce']) },
+  GATE_LSA_LEAD_FEEDBACK: { values: new Set(['off', 'shadow', 'live']) },
   GATE_CALL_CONFERENCE_PATH: { values: new Set(['off', 'test', 'true']) },
   GATE_SCHEDULING_CAPACITY: { values: new Set(['false', 'plan', 'true', '1', 'on', 'off', '0']) },
 });
@@ -7956,8 +7951,6 @@ module.exports.ibComposeEmailLive = ibComposeEmailLive;
 module.exports.ibGeneralReadLive = ibGeneralReadLive;
 // GATE_IB_GENERAL_EDIT reader, on its own line so gate PRs never conflict.
 module.exports.ibGeneralEditLive = ibGeneralEditLive;
-// GATE_IB_TOOL_SEARCH reader, on its own line so gate PRs never conflict.
-module.exports.ibToolSearchLive = ibToolSearchLive;
 // GATE_IB_BILLING_MODE_EDIT reader, on its own line so gate PRs never conflict.
 module.exports.ibBillingModeEditLive = ibBillingModeEditLive;
 // GATE_AIO_GAP_SWEEP_MONTHLY reader, on its own line so gate PRs never conflict.
@@ -9209,4 +9202,46 @@ function lawnPhotoLightMatchLive() {
 }
 // GATE_LAWN_PHOTO_LIGHT_MATCH reader, on its own line so gate PRs never conflict.
 module.exports.lawnPhotoLightMatchLive = lawnPhotoLightMatchLive;
+
+// GATE_LSA_LEAD_FEEDBACK read at CALL time (owner 2026-12-03, "build"): 'off' | 'shadow' | 'live', dark by default.
+// Anything else (unset, 'true', typo) resolves to 'off' so live API mutations can never enable accidentally.
+function lsaLeadFeedbackMode() {
+  const value = String(process.env.GATE_LSA_LEAD_FEEDBACK || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'live' ? value : 'off';
+}
+function lsaLeadFeedbackEnabled() {
+  return lsaLeadFeedbackMode() !== 'off';
+}
+function lsaLeadFeedbackLive() {
+  return lsaLeadFeedbackMode() === 'live';
+}
+// GATE_LSA_LEAD_FEEDBACK readers, on their own lines so gate PRs never conflict.
+module.exports.lsaLeadFeedbackMode = lsaLeadFeedbackMode;
+module.exports.lsaLeadFeedbackEnabled = lsaLeadFeedbackEnabled;
+module.exports.lsaLeadFeedbackLive = lsaLeadFeedbackLive;
+// GATE_ESTIMATE_PRODUCT_DOCS read at CALL time (owner 2026-12-03, LIVE by default): instant kill switch.
+// `!== 'false'` so attaching product labels/SDS on estimate emails is enabled immediately; set 'false' to disable with zero redeploy.
+function estimateProductDocsLive() {
+  return process.env.GATE_ESTIMATE_PRODUCT_DOCS !== 'false';
+}
+// GATE_ESTIMATE_PRODUCT_DOCS reader, on its own line so gate PRs never conflict.
+module.exports.estimateProductDocsLive = estimateProductDocsLive;
 module.exports.auditGateEnv = auditGateEnv;
+
+// GATE_VOICE_REALTIME_V2 read at CALL time (owner 2026-12-03 "OK GO", DARK by default).
+// Strict `=== 'true'`. Scaffolded here with no runtime caller yet (enabling is a no-op until the
+// bridge + sandbox cell 73 PR lands). Off = legacy bridge unchanged. Kill = unset.
+function voiceRealtimeV2Live() {
+  return process.env.GATE_VOICE_REALTIME_V2 === 'true';
+}
+// GATE_VOICE_REALTIME_V2 reader, on its own line so gate PRs never conflict.
+module.exports.voiceRealtimeV2Live = voiceRealtimeV2Live;
+
+// GATE_VOICE_AI_ALLOWLIST_BOOKING read at CALL time (owner 2026-12-03 "OK GO", DARK by default).
+// Strict `=== 'true'`. Wired in realtime-v2-tools.js for Stage 3+ direct allowlist booking up to
+// VOICE_AI_ALLOWLIST_DAILY_CAP (needs GATE_VOICE_AI_BOOKING=true). Off = pending office review. Kill = unset.
+function voiceAiAllowlistBookingLive() {
+  return process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING === 'true';
+}
+// GATE_VOICE_AI_ALLOWLIST_BOOKING reader, on its own line so gate PRs never conflict.
+module.exports.voiceAiAllowlistBookingLive = voiceAiAllowlistBookingLive;

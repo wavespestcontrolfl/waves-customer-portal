@@ -11,14 +11,15 @@
         "★ NEW v4: Soil-test branching — P index >80 skip 24-2-11, K >80 ppm skip K-Flow. Chinch IPM ≥20/sq ft threshold + MOA ro",
         "★ NEW v4: FRAC rotation — Headway (11+3) Jan → Medallion (12) Feb → Torque (3) Oct. SpeedZone Apr weather-gated at 85°F.",
         "★ NEW v4: Aug drive-by scout + Dec wellness touchpoint for Basic/Std. Thatch measurement V3+V10. Irrigation VWC audit V2",
-        "★ ST. AUGUSTINE IS ONE TRACK: Do not split the protocol into full-sun vs shade programs. Use site observations only as condition checks for stress, disease, irrigation, and herbicide safety."
+        "★ ST. AUGUSTINE IS ONE TRACK: Do not split the protocol into full-sun vs shade programs. Use site observations only as condition checks for stress, disease, irrigation, and herbicide safety.",
+        "★ APPROVED GENERICS & LABEL WARNINGS: Quali-Pro T-Nex (EPA 53883-353, 12.0% MEC, 1.0 lb ai/gal) is approved beside Primo Maxx — always log the exact applied product and EPA number. LESCO Spectator T&O (41.8%, 3.6 lb ai/gal) runs at ONE-THIRD the fl-oz rate of 14.3% propiconazole — never triple-dose St. Augustine. LESCO Manicure 6FL is ORNAMENTALS ONLY (prohibited on home lawns). Keep 1 case of Sedgehammer Plus on hand for Tech #2's first 60 days while transitioning to Sedgehammer 75%."
       ],
       "visits": [
         {
           "visit": 1,
           "month": "Jan",
           "primary": "Prodiamine 65 WDG split 1 ($3.51)\nCelsius WG + NIS broadleaf ($3.84)\nSoil sample OPTIONAL if requested — $15",
-          "secondary": "Sedgehammer Plus if sedge ($1.33)\nHeadway G (FRAC 11+3) if large patch history ($26.13)",
+          "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\nHeadway G (FRAC 11+3) if large patch history ($26.13)",
           "material_cost": "5.95",
           "labor_cost": "26.96",
           "tiers": {
@@ -27,7 +28,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Pre-em split 1 — APPLY BY JAN 15. Celsius app 1/3 (MOA Group 2). N rate: 0 lb N. ★ Headway = FRAC 11+3 (winter slot). Soil sample optional on request.",
+          "notes": "Pre-em split 1 — APPLY BY JAN 15. Celsius app 1/3 (MOA Group 2). N rate: 0 lb N. Sedgehammer 75% (0.9 g bottle scoop + 2 tsp/gal stocked NIS mixed same day). ★ Headway = FRAC 11+3 (winter slot). Soil sample optional on request.",
           "conditional_cost": "6.70"
         },
         {
@@ -220,21 +221,22 @@
       "notes": [
         "⚠ SpeedZone Southern: apply ONLY within 50–85°F — the label prohibits broadcast outside that window. Use Celsius WG for hot-season broadleaf.",
         "⚠ NO Atrazine on Bermuda — Atrazine is ST. AUGUSTINE ONLY.",
-        "⚠ PGR: Primo Maxx every 3-4 weeks Mar-Oct. Document growth response each visit. Bermuda grows aggressively.",
+        "⚠ PGR: Primo Maxx (or Quali-Pro T-Nex, EPA 53883-353 — log exact product applied) every 3-4 weeks Mar-Oct. Document growth response each visit. Bermuda grows aggressively.",
         "⚠ N budget: 3.0-4.0 lb N/K/yr. Explicit rates per visit below. Bermuda = high-input track.",
         "★ NEW v4: SDS preventive fungicide calendar — Armada/Velista (FRAC 7) in Oct+Nov BEFORE soil temps <70°F. T-Storm replac",
         "★ NEW v4: Armyworm IPM — soap flush threshold ≥3/sq ft. Curative rotation: Bifen (3A) → chlorantraniliprole (28) → spino",
         "★ NEW v4: Mole cricket curative defined — Dylox 420 SL for adult activity beyond Acelepryn residual.",
         "★ NEW v4: SpeedZone April weather-gated at 85°F. Soil-test branching. Thatch measurement V3+V10. Irrigation VWC audit.",
         "★ NEW v4: PGR response documentation at each PGR visit — calibrate rate per property. Aug/Dec all-tier touchpoints.",
-        "★ NEW v4: FRAC rotation fixed — Armada (7) Oct → Armada (7) Nov → Torque (3) spring SDS followup. No FRAC 11 stacking."
+        "★ NEW v4: FRAC rotation fixed — Armada (7) Oct → Armada (7) Nov → Torque (3) spring SDS followup. No FRAC 11 stacking.",
+        "★ SEDGE BUFFER: Keep 1 case of Sedgehammer Plus on hand for Tech #2's first 60 days while transitioning to Sedgehammer 75%."
       ],
       "visits": [
         {
           "visit": 1,
           "month": "Jan",
           "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
-          "secondary": "Sedgehammer Plus if sedge ($1.33)\nDormant Bermuda: spot treat green weeds only\n★ SDS damage assessment — document dead circles from fall infection",
+          "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\nDormant Bermuda: spot treat green weeds only\n★ SDS damage assessment — document dead circles from fall infection",
           "material_cost": "4.81",
           "labor_cost": "26.96",
           "tiers": {
@@ -243,7 +245,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Pre-em split 1 — BY JAN 15. SpeedZone safe Jan (60-75°F). N rate: 0 lb. ★ SDS circles visible now — document for fall prevention planning.",
+          "notes": "Pre-em split 1 — BY JAN 15. SpeedZone safe Jan (60-75°F). N rate: 0 lb. Sedgehammer 75% (0.9 g bottle scoop + 2 tsp/gal stocked NIS mixed same day). ★ SDS circles visible now — document for fall prevention planning.",
           "conditional_cost": "0.17"
         },
         {
@@ -428,7 +430,7 @@
       "name": "Zoysia Protocol",
       "notes": [
         "⚠ N budget: 2.0-3.0 lb N/K/yr MAX (UF/IFAS). Excess N = explosive thatch → severe Large Patch in fall.",
-        "⚠ PGR: Primo Maxx at CONSERVATIVE rates only. Document response. Over-regulation = months of thin turf.",
+        "⚠ PGR: Primo Maxx (or Quali-Pro T-Nex, EPA 53883-353 — log exact product applied) at CONSERVATIVE rates only. Document response. Over-regulation = months of thin turf.",
         "⚠ Large Patch (Rhizoctonia): Zoysia is HIGHLY susceptible. Preventive fungicide Oct-Mar with FRAC rotation.",
         "⚠ SpeedZone Southern: apply ONLY within 50–85°F — the label prohibits broadcast outside that window. Use Celsius WG for hot-season broadleaf.",
         "⚠ NO Atrazine on Zoysia. NO Anuew EZ on Zoysia.",
@@ -436,14 +438,15 @@
         "★ NEW v4: Large patch diagnostic criteria for techs — orange-brown rings with dark \"smoke ring\" advancing border.",
         "★ NEW v4: Thatch measurement V3+V10. Zoysia trigger: >0.5\" (lower than Bermuda 0.75\" — denser thatch per inch).",
         "★ NEW v4: SpeedZone April weather-gated at 85°F. Soil-test branching. PGR response documentation.",
-        "★ NEW v4: Irrigation VWC audit V2+V6. Aug all-tier scout. Dec all-tier touchpoint. Conditional ceiling $60."
+        "★ NEW v4: Irrigation VWC audit V2+V6. Aug all-tier scout. Dec all-tier touchpoint. Conditional ceiling $60.",
+        "★ SEDGE BUFFER: Keep 1 case of Sedgehammer Plus on hand for Tech #2's first 60 days while transitioning to Sedgehammer 75%."
       ],
       "visits": [
         {
           "visit": 1,
           "month": "Jan",
           "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
-          "secondary": "Sedgehammer Plus if sedge ($1.33)\n★ Large patch scout — orange-brown rings w/ dark smoke-ring border\n★ If active: Headway (FRAC 11+3) winter slot ($17.16)",
+          "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\n★ Large patch scout — orange-brown rings w/ dark smoke-ring border\n★ If active: Headway (FRAC 11+3) winter slot ($17.16)",
           "material_cost": "4.81",
           "labor_cost": "26.96",
           "tiers": {
@@ -452,7 +455,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Pre-em split 1 — BY JAN 15. SpeedZone safe Jan. N rate: 0 lb. ★ Large patch diagnostic: look for advancing dark border on ring edges. Photo to CRM.",
+          "notes": "Pre-em split 1 — BY JAN 15. SpeedZone safe Jan. N rate: 0 lb. Sedgehammer 75% (0.9 g bottle scoop + 2 tsp/gal stocked NIS mixed same day). ★ Large patch diagnostic: look for advancing dark border on ring edges. Photo to CRM.",
           "conditional_cost": "4.46"
         },
         {
@@ -648,14 +651,15 @@
         "★ NEW v4: Crabgrass — NO bahia-safe post-emergent curative (Drive/quinclorac NOT labeled for bahia); rely on pre-emergent timing + scout/manual, nonselective spot only where turf loss is acceptable.",
         "★ NEW v4: SpeedZone Sep weather-gated at 85°F. Soil-test branching. Explicit N rates (0.75 lb N/1K per app).",
         "★ NEW v4: Seed head customer communication at V1+V7. Aug all-tier scout. Dec all-tier touchpoint. $60 conditional ceilin",
-        "★ NEW v4: Customer expectation framework structured at V1, V7 (seed heads), V12 (dormancy). Reduces cancellations."
+        "★ NEW v4: Customer expectation framework structured at V1, V7 (seed heads), V12 (dormancy). Reduces cancellations.",
+        "★ SEDGE BUFFER: Keep 1 case of Sedgehammer Plus on hand for Tech #2's first 60 days while transitioning to Sedgehammer 75%."
       ],
       "visits": [
         {
           "visit": 1,
           "month": "Jan",
           "primary": "Prodiamine 65 WDG split 1 ($3.51)\nSpeedZone Southern + NIS broadleaf ($5.95)",
-          "secondary": "Sedgehammer Plus if sedge ($1.33)\n★ OPTIONAL CLASSIFY: Irrigated vs. Non-irrigated → CRM tag\n★ OPTIONAL CUSTOMER EXPECTATION TALK #1:\n\"Bahia = drought survival turf, not manicured lawn.\nIt will look different than St. ",
+          "secondary": "Sedgehammer 75% + NIS if sedge ($1.48)\n★ OPTIONAL CLASSIFY: Irrigated vs. Non-irrigated → CRM tag\n★ OPTIONAL CUSTOMER EXPECTATION TALK #1:\n\"Bahia = drought survival turf, not manicured lawn.\nIt will look different than St. ",
           "material_cost": "4.81",
           "labor_cost": "26.96",
           "tiers": {
@@ -664,7 +668,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Pre-em critical — BY JAN 15. Bahia open/thin = crabgrass invades. N rate: 0 lb. ★ Irrigated/non-irrigated classification (optional) — drives entire year when done. ★ Expectation talk #1 (optional).",
+          "notes": "Pre-em critical — BY JAN 15. Bahia open/thin = crabgrass invades. N rate: 0 lb. Sedgehammer 75% (0.9 g bottle scoop + 2 tsp/gal stocked NIS mixed same day). ★ Irrigated/non-irrigated classification (optional) — drives entire year when done. ★ Expectation talk #1 (optional).",
           "conditional_cost": "0.17"
         },
         {
@@ -863,7 +867,7 @@
       "After a freeze: no extra palm feeding and no foliar micronutrient spray. Leave brown fronds until the cold season ends. Tug each spear leaf. Spear pulls out: photo, note and call the office; do not drench the bud, because no copper label for a palm bud drench is verified yet. Spear firm: no treatment. Tell the customer the result shows in 4 to 7 months.",
       "Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find.",
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
-      "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 8-16 fl oz/gal (6-8 in deep on a 2-3 ft grid).",
+      "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 16 fl oz/gal alone or 8 fl oz/gal tank-mixed (6-8 in deep on an 18 in on-center grid).",
       "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid — never the 110-gal tank). Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) on Tank #2 is for nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
       "Approved same-active generics on the truck (log under the catalog name): Acelepryn Insecticide (or Atticus Asenra SC), Distance IGR (or Atticus Defiance 0.86 EC), Merit 2F (or LESCO Bandit 2F — T&O only), Reliant Systemic Fungicide (or Verdesian Fungi-Phite), TriTek (or SuffOil-X), Avid (or Quali-Pro Abamectin 0.15 EC)."
     ],
@@ -1855,7 +1859,7 @@
         "visit": 1,
         "month": "Any",
         "primary": "Treated exterior perimeter band\nApplied repellent solution with surfactant to perimeter\nApplied non-repellent to foundation (1 ft up + 1 ft out; 1-in pin stream at openings) + crack & crevice\nTreated interior cracks & crevices (activity present)\nSwept eaves, window frames, door frames, and lanai",
-        "secondary": "Applied WDG or granular bait in landscape beds (targeted non-routine bed baiting only)\nPlaced glue boards in garage or utility areas\nDocumented moisture, exclusion, or sanitation conditions",
+        "secondary": "Applied WDG or granular bait in landscape beds (targeted non-routine bed baiting only)\nPlaced insect monitoring glue boards in garage or utility areas (never for rodents)\nDocumented moisture, exclusion, or sanitation conditions",
         "lineMeta": {
           "Treated exterior perimeter band": {
             "scope": "exterior",
@@ -1893,10 +1897,10 @@
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Advion WDG Granular"
+              "Advion Insect Granule"
             ]
           },
-          "Placed glue boards in garage or utility areas": {
+          "Placed insect monitoring glue boards in garage or utility areas (never for rodents)": {
             "scope": "interior",
             "treatmentApplied": false
           }
@@ -1985,20 +1989,26 @@
             "treatmentApplied": true,
             "catalogProductHints": [
               "Advion Ant Gel"
-            ]
+            ],
+            "completionApplicationMethod": "bait_placement"
           },
           "Non-repellent treatment (interior + exterior) for ghost or trailing ants": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
               "Atticus Antapex WSG"
-            ]
+            ],
+            "completionApplicationMethod": "spot_treatment"
           },
           "Treat conducive entry points and moisture sources": {
             "scope": "exterior",
             "treatmentApplied": true
           }
         },
+        "completionDefaultProducts": [
+          "Atticus Antapex WSG",
+          "Advion Ant Gel"
+        ],
         "material_cost": "inventory",
         "labor_cost": "standard",
         "tiers": {
@@ -2038,6 +2048,36 @@
         "month": "Any",
         "primary": "Tick Treatment\nInterior crack/edge treatment where pets rest\nExterior shaded harborage, fence lines, and transition zones\nIGR where label allows",
         "secondary": "Customer must vacuum before and after service\nPet treatment is required through veterinarian or approved pet product\nSecond treatment may be needed in 10-14 days",
+        "lineMeta": {
+          "Exterior shaded harborage, fence lines, and transition zones": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "LESCO Crosscheck Plus"
+            ],
+            "completionApplicationMethod": "spot_treatment",
+            "tankRatePerGallon": {
+              "amount": 1,
+              "unit": "fl_oz"
+            }
+          },
+          "IGR where label allows": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Tekko Pro IGR"
+            ],
+            "completionApplicationMethod": "spot_treatment",
+            "tankRatePerGallon": {
+              "amount": 1,
+              "unit": "fl_oz"
+            }
+          }
+        },
+        "completionDefaultProducts": [
+          "LESCO Crosscheck Plus",
+          "Tekko Pro IGR"
+        ],
         "material_cost": "inventory",
         "labor_cost": "elevated",
         "tiers": {
@@ -2046,7 +2086,75 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Flea jobs use the Flea Control card. Do not guarantee resolution unless pet treatment and vacuum protocol are followed."
+        "notes": "Flea jobs use the Flea Control card. Do not guarantee resolution unless pet treatment and vacuum protocol are followed.",
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Exterior shaded harborage, fence lines, and transition zones (keep 25 ft from water)",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "1 fl oz per 1,000 sq ft at most; 7 days between applications",
+            "epa": "10404-120"
+          },
+          {
+            "product": "Tekko Pro IGR",
+            "where": "Same tank as Crosscheck for shaded tick harborage",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "epa": "53883-335"
+          }
+        ]
+      },
+      {
+        "visit": 5,
+        "month": "Any",
+        "visit_type": "Fire Ant Yard Treatment",
+        "primary": "Fire Ant Yard Treatment\nInspect lawn, beds, and edges for active mounds and foraging trails\nBroadcast Topchoice Granular Insecticide at 2 lb per 1,000 sq ft (certified applicator only)",
+        "secondary": "Water in lightly or rely on irrigation / rainfall per label\nAvoid treating immediately before heavy downpour\nKeep treated areas clear of people and pets during application",
+        "lineMeta": {
+          "Broadcast Topchoice Granular Insecticide at 2 lb per 1,000 sq ft (certified applicator only)": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Topchoice Granular Insecticide"
+            ],
+            "completionApplicationMethod": "granular_broadcast"
+          }
+        },
+        "completionDefaultProducts": [
+          "Topchoice Granular Insecticide"
+        ],
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": false,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Restricted-use product: certified applicator only. Broadcast at 2 lb per 1,000 sq ft (once per 12 months per site).",
+        "mixRates": [
+          {
+            "product": "Topchoice Granular Insecticide",
+            "where": "Broadcast across infested yard and beds",
+            "dose": "2 lb per 1,000 sq ft (87 lb per acre), broadcast; once per 12 months; certified applicator only (RUP)",
+            "epa": "432-1217"
+          }
+        ]
       }
     ]
   },
@@ -2137,10 +2245,12 @@
     ],
     "safety_rules": [
       "Nitrile gloves for every trap and every rat: leptospirosis, rat-bite fever, and hantavirus in Florida cotton rats.",
-      "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings.",
-      "Heavy sanitation needs a P100 half-mask, not an N95, and the wearer needs a fit test first.",
-      "Outdoors: never an open snap trap, and never a glue board. Bait only in a locked, anchored station, out of reach of children and pets.",
-      "Check for bats before sealing any entry point."
+      "May through October: finish attic work by 10:00 AM before attic heat peaks; hydrate and exit immediately if feeling faint.",
+      "Attic footing: step only on solid wood trusses or joists (never drywall) and verify ladder footing, attic hatch clearance, wiring, and HVAC lines.",
+      "Spray a dead rat and its droppings with 1 part bleach to 9 parts water, wait 5 minutes, then double-bag. Never sweep or vacuum dry droppings, never mix bleach with ammonia/vinegar/enzymes, and never oversaturate attic insulation above drywall.",
+      "Heavy sanitation needs a fit-tested P100 half-mask (never N95) under OSHA medical clearance; heavy sanitation stays in Adam's lane.",
+      "Outdoors: never an open snap trap or glue board. Bait only in locked, anchored stations within 100 ft of man-made structures (EPA 12455-132 / 12455-79 labels), out of reach of children and pets.",
+      "Check for bats before sealing any entry point (Florida maternity blackout Apr 15 to Aug 15)."
     ],
     "visits": [
       {
@@ -2195,10 +2305,10 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Rodent Trapping Setup\nAttic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: hazelnut spread or dried fruit\nMap each trap (A1 to A8) and photograph it in place",
+        "primary": "Rodent Trapping Setup\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place",
         "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo glue boards, and no open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched": {
+          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2214,11 +2324,11 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Bait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: hazelnut spread or dried fruit": {
+          "Bait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8) and photograph it in place": {
+          "Map each trap (A1 to A8), hang a dated hatch count tag at the attic hatch, and photograph traps in place": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2252,7 +2362,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nFinal trap check: remove every trap, log the catches by trap (A1 to A8), and take out the trap map",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nFinal trap check: remove every trap, log catches by trap (A1 to A8), count out against the hatch count tag (record Traps removed), and pull the trap map",
         "secondary": "Flag inaccessible or declined repairs in the customer note\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2264,7 +2374,7 @@
         },
         "notes": "The exclusion visit is the last trap check (owner 2026-11-25, D15a). Exclusion is a separate scope unless on the estimate.",
         "lineMeta": {
-          "Final trap check: remove every trap, log the catches by trap (A1 to A8), and take out the trap map": {
+          "Final trap check: remove every trap, log catches by trap (A1 to A8), count out against the hatch count tag (record Traps removed), and pull the trap map": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2297,7 +2407,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Rodent Trap Check (on the customer's report, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nRe-bait and reset each sprung trap\nLog which traps caught (A1 to A8)\nLast check (no new catches and the entries are sealed): remove every trap and the trap map",
+        "primary": "Rodent Trap Check (on the customer's report, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nRe-bait and reset each sprung trap\nLog which traps caught (A1 to A8)\nLast check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
         "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrap-only retainer: the numbered 8-trap check and catch map each booked visit; traps come out when it ends",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
@@ -2317,7 +2427,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Last check (no new catches and the entries are sealed): remove every trap and the trap map": {
+          "Last check (no new catches and the entries are sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2400,25 +2510,25 @@
         },
         "notes": "Stations manage outdoor pressure; interior activity still needs trapping and exclusion. Homes: Tomcat Bromethalin, never Contrac (owner 2026-11-25, D15b). Pick the bait on the close-out; none pre-fills (commercial: Contrac; monitoring: non-toxic blocks only).",
         "mixRates": [
-          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — never Contrac at homes", "epa": "12455-132" },
-          { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — never at homes", "epa": "12455-79" }
+          { "product": "Tomcat Bait Chunx with Bromethalin", "where": "Outdoors at a home in locked, anchored stations within 100 ft of structures only", "dose": "1-oz (28 g) blocks secured on station rods (never Contrac at homes): mice 1 block per placement (8-12 ft apart, up to 2 at high activity); rats 1 to 6 blocks per placement (15-30 ft apart)", "limit": "Homes only — within 100 ft of structures; never Contrac at homes", "epa": "12455-132" },
+          { "product": "Contrac Blox", "where": "Commercial sites only — outdoor locked, anchored stations within 100 ft of structures", "dose": "28 g (1-oz) blocks secured on station rods: mice 1 block per placement (8-12 ft apart, up to 2 at very high activity); rats 3 to 16 blocks per placement (15-30 ft apart); check label table for 10 g blocks", "limit": "Commercial sites only — within 100 ft of structures; never at homes", "epa": "12455-79" }
         ]
       },
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (no peanut with a peanut allergy)\nMap each trap (A1 to A8). Follow-up checks catch the rats sealed inside; the last check removes every trap",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each trap (A1 to A8) and hang a dated hatch count tag; final check removes and counts out every trap",
         "secondary": "Foam alone, chicken wire and steel wool are not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
         "lineMeta": {
-          "Attic only: set up to 8 Victor M326 expanded-trigger traps, spread across the attic (A1 to A8 on the trap map), never bunched": {
+          "Attic only: set up to 8 Victor M326 expanded-trigger traps (numbered 1 to 8 / A1 to A8), spread across the attic, never bunched": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Screw or zip-tie every trap; bait pea-size (no peanut with a peanut allergy)": {
+          "Screw or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each trap (A1 to A8). Follow-up checks catch the rats sealed inside; the last check removes every trap": {
+          "Map each trap (A1 to A8) and hang a dated hatch count tag; final check removes and counts out every trap": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2507,7 +2617,7 @@
         "month": "Any",
         "visit_type": "Rodent Sanitation & Attic Cleanup",
         "stepsOnly": true,
-        "primary": "Rodent Sanitation & Attic Cleanup\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling\nRemove wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nApply labeled disinfectant or odor neutralizer to accessible soiled framing and decking per label\nPhotograph accessible cleaned zones and document inaccessible insulation or structural limits",
+        "primary": "Rodent Sanitation & Attic Cleanup\nPut on biohazard PPE: nitrile gloves and eye protection; wear a fit-tested P100 half-mask respirator (never N95) for heavy attic cleanup\nWet droppings and soiled nesting thoroughly with 1 part bleach to 9 parts water and wait 5 minutes before handling (never oversaturate above drywall ceilings)\nRemove wetted droppings and nesting by hand into contractor bags and double-bag; never sweep or vacuum dry droppings\nAfter surfaces dry, apply Biokleen Bac-Out enzyme odor treatment to accessible soiled framing only if odor persists (never mix bleach with enzymes, vinegar, or ammonia)\nPhotograph accessible cleaned zones and document inaccessible insulation or structural limits",
         "secondary": "Do not promise complete odor elimination or insulation replacement outside quoted scope\nTell the customer: keep clear of treated attic zones until dry and review any remaining exclusion work",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2518,7 +2628,7 @@
         "month": "Any",
         "visit_type": "Dead Rodent Removal & Odor Treatment",
         "stepsOnly": true,
-        "primary": "Dead Rodent Removal & Odor Treatment\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag\nApply labeled odor neutralizer to accessible void or surface where carcass sat\nInspect nearby roofline and openings for active entry points and photograph findings",
+        "primary": "Dead Rodent Removal & Odor Treatment\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag (never mix bleach with enzymes or vinegar)\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor treatment to accessible spot where carcass sat if odor remains\nInspect nearby roofline and openings for active entry points and photograph findings",
         "secondary": "Carcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not guarantee complete odor elimination; quote trapping or exclusion separately if new activity is found",
         "material_cost": "materials",
         "labor_cost": "standard",
@@ -2540,7 +2650,7 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies, fasten up to 8 Victor M326 traps spread across attic (A1 to A8), bait pea-size, and photograph each trap and seal\nApply labeled odor/disinfectant treatment to accessible soiled zones and document inaccessible limits",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies (use Provoke Pro nut-free lure or dried fruit if allergic), fasten up to 8 Victor M326 traps spread across attic (numbered A1 to A8), hang a dated hatch count tag, and photograph each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
         "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nTell the customer: call on a snap or odor; follow-up checks catch trapped rats and the final check removes every trap",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2664,7 +2774,7 @@
             "epa": "53883-335"
           },
           {
-            "product": "Summit Bti Dunks",
+            "product": "Summit Mosquito Dunk Tablets",
             "where": "Standing water that cannot be dumped",
             "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
             "epa": "6218-87"
@@ -2811,7 +2921,7 @@
             "epa": "53883-335"
           },
           {
-            "product": "Summit Bti Dunks",
+            "product": "Summit Mosquito Dunk Tablets",
             "where": "Standing water that cannot be dumped",
             "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
             "epa": "6218-87"
@@ -3354,16 +3464,22 @@
             "catalogProductHints": [
               "LESCO Crosscheck Plus",
               "Atticus Antapex WSG"
-            ]
+            ],
+            "completionApplicationMethod": "spot_treatment"
           },
           "Use granular bait in landscape or utility zones where appropriate": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Advion WDG Granular"
-            ]
+              "Advion Insect Granule"
+            ],
+            "completionApplicationMethod": "granular_broadcast"
           }
         },
+        "completionDefaultProducts": [
+          "LESCO Crosscheck Plus",
+          "Advion Insect Granule"
+        ],
         "material_cost": "inventory",
         "labor_cost": "standard",
         "tiers": {
@@ -4319,6 +4435,23 @@
         "month": "Any",
         "primary": "Liquid Perimeter / Trench and Rod\nTermidor SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
         "secondary": "Drill slab or paver zones only when required and approved\nProtect wells, drains, water bodies, and inaccessible areas per label\nSchedule reinspection based on activity",
+        "lineMeta": {
+          "Termidor SC or approved termiticide per label": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Termidor SC"
+            ],
+            "completionApplicationMethod": "soil_drench",
+            "tankRatePerGallon": {
+              "amount": 0.8,
+              "unit": "fl_oz"
+            }
+          }
+        },
+        "completionDefaultProducts": [
+          "Termidor SC"
+        ],
         "material_cost": "inventory",
         "labor_cost": "linear_footage",
         "tiers": {
@@ -4367,6 +4500,19 @@
         "month": "Any",
         "primary": "Foam Drill / Localized Void Treatment\nTermidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas\nConfirm target void, drill pattern, and customer approval before application",
         "secondary": "Plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation; clean drill dust\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
+        "lineMeta": {
+          "Termidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas": {
+            "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Termidor Foam"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "Termidor Foam"
+        ],
         "material_cost": "inventory",
         "labor_cost": "elevated",
         "tiers": {
@@ -4385,6 +4531,19 @@
         "month": "Any",
         "primary": "Bora-Care / Wood Treatment\nApply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood\nMeasure treatable surface area and document inaccessible/painted/sealed areas",
         "secondary": "Protect finished surfaces and insulation\nUse foam or spray method as label and access require\nRecommend follow-up inspection for active evidence",
+        "lineMeta": {
+          "Apply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood": {
+            "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Bora-Care"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "Bora-Care"
+        ],
         "material_cost": "inventory",
         "labor_cost": "square_footage",
         "tiers": {
@@ -4430,7 +4589,7 @@
         "visit": 7,
         "month": "Any",
         "visit_type": "Pre-Slab / New Construction Termite Pretreatment",
-        "primary": "Pre-Slab / New Construction Termite Pretreatment (FL s. 482.0815)\nVerify FDACS written pretreatment notice / permit timing (FL s. 482.0815 and Rule 5E-14.105: file notice before preconstruction soil treatment when required)\nVerify product appears on the current FDACS approved new-construction termiticide list; never substitute a lawn-only bifenthrin formulation\nHorizontal soil pretreatment: apply 0.06% Termidor SC (or work-order Taurus SC) at 1.0 to 1.5 gal per 10 sq ft over compacted fill before vapor barrier and concrete pour\nVertical footers, grade beams, and plumbing penetrations: apply 4 gal per 10 linear ft per foot of depth\nWood pretreatment option (when sold as borate): apply Bora-Care 1:1 to accessible raw framing after dried-in stage",
+        "primary": "Pre-Slab / New Construction Termite Pretreatment (FL s. 482.0815)\nVerify FDACS written pretreatment notice / permit timing (FL s. 482.0815 and Rule 5E-14.105: file notice before preconstruction soil treatment when required)\nVerify product appears on the current FDACS approved new-construction termiticide list; never substitute a lawn-only bifenthrin formulation\nHorizontal soil pretreatment: apply 0.06% Termidor SC (or work-order Taurus SC) at 1.0 to 1.5 gal per 10 sq ft over compacted fill before 6-mil vapor barrier and concrete pour (retreat if heavy rain washes or dilutes uncovered soil before vapor barrier installation)\nVertical footers, grade beams, and plumbing penetrations: apply 4 gal per 10 linear ft per foot of depth; hollow masonry block voids: 2 gal per 10 linear ft\nWood pretreatment option (when sold as borate): apply Bora-Care 1:1 to accessible raw framing after dried-in stage",
         "secondary": "Do not apply to rain-saturated fill, standing water, or disturbed gravel beds; protect wells, drains, and water bodies per label\nDiagram slab square footage, plumbing traps, perimeter linear footage, product, EPA number, and total gallons applied; collect before/after photos\nIssue the FDACS preconstruction termite treatment certificate and schedule the final exterior perimeter grade treatment after final grading",
         "material_cost": "inventory",
         "labor_cost": "square_footage",

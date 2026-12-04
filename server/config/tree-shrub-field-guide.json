@@ -1002,15 +1002,15 @@
       "kind": "Plant nutrition · soil drench or deep root injection (non-routine)",
       "targetTitle": "Nutrients & use",
       "targets": "2-2-3 liquid fertilizer with sea kelp, humic acid, and soil surfactant for stressed or newly transplanted trees and shrubs. Not a routine Tree & Shrub program line.",
-      "apply": "Soil drench: mix 1.25–1.5 fl oz per gal water (1 gal per 70–100 gal large tank) and apply 0.5–1 gal finished solution per inch DBH (trees) or per foot of canopy diameter (shrubs) across the root zone. Deep root injection (FlowZone soil injector kit or Green Garde root feeder on Tank #2): mix 8–16 fl oz per gal water (8 fl oz/gal when combined), inject 6–8 in deep starting 18–36 in from trunk on a 2–3 ft grid to the drip line.",
+      "apply": "Soil drench: mix 1.25–1.5 fl oz per gal water (1 gal per 70–100 gal large tank, up to 3,000 sq ft) and apply 0.5–1 gal finished solution per inch DBH (trees) or per foot of canopy diameter (shrubs) across the root zone. Deep root injection (FlowZone soil injector kit or Green Garde root feeder on Tank #2): mix 16 fl oz per gal water alone (8 fl oz/gal when tank-mixed), inject 6–8 in deep starting 18–36 in from trunk on an 18 in on-center grid to the drip edge.",
       "rates": [
         [
           "Soil drench: 1.25–1.5 fl oz / gal water",
-          "Apply 0.5–1 gal finished mix per inch DBH (trees) or per ft of canopy diameter (shrubs). Large tank: 1 gal NUTRIROOT per 70–100 gal water."
+          "Apply 0.5–1 gal finished mix per inch DBH (trees) or per ft of canopy diameter (shrubs). Large tank: 1 gal NUTRIROOT per 70–100 gal water (up to 3,000 sq ft)."
         ],
         [
-          "Deep root injection: 8–16 fl oz / gal water",
-          "8 fl oz/gal when combined; inject 6–8 in deep on a 2–3 ft grid from 18–36 in out from trunk to the drip line (FlowZone soil injector or Green Garde root feeder)."
+          "Deep root injection: 16 fl oz / gal alone (8 fl oz / gal tank-mixed)",
+          "Inject 6–8 in deep on an 18 in on-center grid from 18–36 in out from trunk to the drip edge (FlowZone soil injector or Green Garde root feeder)."
         ]
       ],
       "limits": [
@@ -1020,25 +1020,25 @@
         "Not a routine program line; office approval required before quoting or applying."
       ],
       "program": "Reference entry for approved off-program root feeding only. Never add to routine monthly Tree & Shrub cards.",
-      "source": "Arborjet NUTRIROOT 2-2-3 · manufacturer specimen label",
+      "source": "Arborjet NUTRIROOT 2-2-3 · 2025 manufacturer specimen label",
       "name": "Arborjet NUTRIROOT 2-2-3",
       "equipment": [
         "soil",
         "root_feeder"
       ],
-      "summary": "Drench 1.25–1.5 fl oz/gal · Injection 8–16 fl oz/gal",
+      "summary": "Drench 1.25–1.5 fl oz/gal · Injection 16 fl oz/gal alone (8 tank-mixed)",
       "mixRates": [
         {
           "product": "Arborjet NUTRIROOT 2-2-3",
           "where": "Soil drench (approved non-routine root stress, outside blackout & county N/P limits)",
-          "dose": "1.25 to 1.5 fl oz per gal water (1 gal per 70 to 100 gal tank); apply 0.5 to 1 gal finished mix per inch DBH (trees) or per ft canopy diameter (shrubs).",
+          "dose": "1.25 to 1.5 fl oz per gal water (1 gal per 70 to 100 gal tank, up to 3,000 sq ft); apply 0.5 to 1 gal finished mix per inch DBH (trees) or per ft canopy diameter (shrubs).",
           "note": "2-2-3 water-soluble N and P: prohibited June 1 to Sept. 30 in Sarasota and Manatee Counties, and subject to slow-release N and P soil-test rules.",
           "limit": "Not a routine Tree & Shrub recommendation; verify county ordinance and office approval first."
         },
         {
           "product": "Arborjet NUTRIROOT 2-2-3",
           "where": "Deep root injection (FlowZone soil injector or Green Garde root feeder on Tank #2)",
-          "dose": "8 to 16 fl oz per gal water (8 fl oz/gal when combined), injected 6 to 8 in deep on a 2 to 3 ft grid from 18 to 36 in out from trunk to the drip line.",
+          "dose": "16 fl oz per gal water alone (8 fl oz/gal when tank-mixed), injected 6 to 8 in deep on an 18 in on-center grid from 18 to 36 in out from trunk to the drip edge.",
           "note": "Green Garde root feeder is for nutrients/biostimulants only (never insecticide DBH dosing; never Sequestar iron in Tank #2).",
           "limit": "Prohibited June 1 to Sept. 30 in Sarasota and Manatee Counties; subject to slow-release N and P soil-test rules."
         }

@@ -146,7 +146,7 @@ describe('agent-control lane policies', () => {
     sb = require('../services/model-switchboard');
   });
 
-  const MANAGED_AGENT_LANES = ['agent_bi', 'agent_lead', 'agent_content', 'agent_meta', 'agent_backlink', 'agent_assistant'];
+  const MANAGED_AGENT_LANES = ['agent_bi', 'agent_lead', 'agent_content', 'agent_meta', 'agent_backlink'];
   // Lanes that must never substitute a provider: the answer IS the
   // measurement (mention probes), the exam leg is frozen (sealed eval), or a
   // judge whose scores are only comparable on one model (shadow judge). Call

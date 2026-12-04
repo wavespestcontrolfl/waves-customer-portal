@@ -86,41 +86,74 @@ function fakeConn({
   settings = {},
   failReadKey = null,
   spendRows = [],
+  monthlySpendRows = null,
   attrRows = [],
+  claimedAttrRows = [],
   leadRows = [],
   customerRows = [],
   invoiceRows = [],
+  visitRows = [],
+  bridgedCallRows = [],
+  jobHealthRows = [
+    { job_name: 'google-ads-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+    { job_name: 'google-lsa-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+  ],
   failSpend = false,
 } = {}) {
   const store = { ...settings };
   const table = (target) => (name) => {
     if (name === 'ad_campaigns') {
       const filters = {};
+      let platformFilter = null;
+      let nameFilter = null;
+      const filterRows = () => campaigns.filter((c) => (
+        (!platformFilter || platformFilter.includes(c.platform))
+        && (!nameFilter || String(c.campaign_name || '').toLowerCase() === String(nameFilter).toLowerCase())
+      ));
       const b = {
         where: (a, v) => {
           if (typeof a === 'object') Object.assign(filters, a);
-          else filters[a] = v;
+          else {
+            filters[a] = v;
+            if (a === 'platform') platformFilter = [v];
+          }
           return b;
         },
+        whereIn: (col, vals) => { if (col === 'platform') platformFilter = vals; return b; },
+        whereRaw: (_sql, args) => { if (args?.[0]) nameFilter = args[0]; return b; },
         forUpdate: () => b,
         first: () => {
           const source = lockedCampaigns || campaigns;
           const found = source.find((c) => Object.entries(filters).every(([k, v]) => c[k] === v));
           return Promise.resolve(found ? { ...found } : null);
         },
-        then: (resolve, reject) => Promise.resolve(campaigns).then(resolve, reject),
+        select: () => Promise.resolve(filterRows()),
+        then: (resolve, reject) => Promise.resolve(filterRows()).then(resolve, reject),
       };
       return b;
     }
     if (name === 'ad_performance_daily') {
+      let isMonthly = false;
       const b = {
         where: () => b,
-        select: () => (failSpend ? Promise.reject(new Error('spend read failed')) : Promise.resolve(spendRows)),
+        whereIn: () => { isMonthly = true; return b; },
+        select: () => {
+          if (failSpend) return Promise.reject(new Error('spend read failed'));
+          return Promise.resolve(isMonthly && monthlySpendRows !== null ? monthlySpendRows : spendRows);
+        },
       };
       return b;
     }
     if (name === 'ad_service_attribution') {
-      const b = { where: () => b, select: () => Promise.resolve(attrRows) };
+      let whereInLeadIds = false;
+      const b = {
+        where: () => b,
+        orWhere: () => b,
+        whereNull: () => b,
+        whereRaw: () => b,
+        whereIn: (col) => { if (col === 'lead_id') whereInLeadIds = true; return b; },
+        select: () => Promise.resolve(whereInLeadIds ? claimedAttrRows : attrRows),
+      };
       return b;
     }
     if (name === 'leads') {
@@ -132,7 +165,40 @@ function fakeConn({
       return b;
     }
     if (name === 'invoices') {
-      const b = { whereIn: () => b, where: () => b, select: () => Promise.resolve(invoiceRows) };
+      const b = { whereIn: () => b, where: () => b, whereNull: () => b, select: () => Promise.resolve(invoiceRows) };
+      return b;
+    }
+    if (name === 'scheduled_services') {
+      const b = {
+        whereIn: () => b,
+        where: () => b,
+        whereNull: () => b,
+        whereNot: () => b,
+        orWhere: () => b,
+        orWhereNotIn: () => b,
+        whereRaw: () => b,
+        modify: () => b,
+        select: () => Promise.resolve(visitRows),
+      };
+      return b;
+    }
+    if (name === 'call_log') {
+      const b = {
+        modify: () => b,
+        where: () => b,
+        whereNull: () => b,
+        whereNotNull: () => b,
+        whereRaw: () => b,
+        select: () => Promise.resolve(bridgedCallRows),
+      };
+      return b;
+    }
+    if (name === 'job_health') {
+      let requestedJobs = null;
+      const b = {
+        whereIn: (_col, jobs) => { requestedJobs = jobs; return b; },
+        select: () => Promise.resolve(requestedJobs ? jobHealthRows.filter((r) => requestedJobs.includes(r.job_name)) : jobHealthRows),
+      };
       return b;
     }
     if (name === 'system_settings') {
@@ -653,5 +719,113 @@ describe('route-fill live push guards and flows', () => {
     });
     expect(cpaRun.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test('live stop push proceeds for confirmed monthly cap even when CPA guard fails', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    let calls = 0;
+    const { conn } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+      monthlySpendRows: [{ cost: '4600.00' }],
+    });
+    const mixedConn = (name) => {
+      if (name === 'ad_performance_daily') {
+        calls += 1;
+        const idx = calls;
+        return {
+          where: () => ({ where: () => ({ select: () => (idx === 1 ? Promise.reject(new Error('cpa read failed')) : Promise.resolve([])) }) }),
+          whereIn: () => ({ where: () => ({ select: () => Promise.resolve([{ cost: '4600.00' }]) }) }),
+        };
+      }
+      return conn(name);
+    };
+    const out = await routeFill.recordRun({ now: NOW, conn: mixedConn });
+    expect(out.campaigns[0]).toMatchObject({
+      budget_mode: 'stop',
+      push: { attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } },
+    });
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'Leads',
+      expect.objectContaining({ action: 'Monthly Google Ads + LSA spend cap reached', severity: 'needs-you' }),
+      { dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
+    );
+  });
+
+  test('raises monthly-cap alert during live runs even when campaign is already stopped at floor', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([]));
+    const { conn } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 })],
+      monthlySpendRows: [{ cost: '4600.00' }],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+    expect(out.campaigns[0].push).toMatchObject({ attempted: false, skipped: 'no_change' });
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'Leads',
+      expect.objectContaining({ action: 'Monthly Google Ads + LSA spend cap reached', severity: 'needs-you' }),
+      { dedupeKey: 'ads-route-fill:monthly-cap:2026-11' },
+    );
+  });
+
+  test('same-day morning base push does not block a later monthly-cap stop reduction on the same ET date', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    const { conn, store } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+      monthlySpendRows: [{ cost: '1000.00' }],
+    });
+    const morning = await routeFill.recordRun({ now: NOW, conn });
+    expect(morning.campaigns[0].push).toMatchObject({ attempted: true, ok: true });
+    expect(saved(store, routeFill.LAST_PUSH_DATE_KEY)).toEqual({ 'c-pest': '2026-11-23' });
+
+    // Later the same ET day, LSA pushes combined monthly spend over $4,500.
+    jest.clearAllMocks();
+    mockFeatureGates.adsRouteFillLive.mockReturnValue(true);
+    mockFeatureGates.isEnabled.mockImplementation((key) => key === 'adsBudgetLivePush');
+    mockLoadInput.mockResolvedValue({ the: 'input' });
+    mockBuild.mockReturnValue(record({ tick: '2026-11-23T14' }));
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    mockBudgetManager.setMode.mockResolvedValue({ success: true });
+    const later = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })],
+      settings: store,
+      monthlySpendRows: [{ cost: '4550.00' }],
+    });
+    const out = await routeFill.recordRun({ now: LATER_SAME_DAY, conn: later.conn });
+    expect(out.campaigns[0].push).toMatchObject({ attempted: true, ok: true, budget: { changed: true, mode: 'stop', amount: 0.5 } });
+    expect(mockBudgetManager.setMode).toHaveBeenCalledWith(
+      'c-pest',
+      'stop',
+      expect.stringContaining('Monthly cap guard: $4550'),
+      expect.any(Object),
+    );
+  });
+
+  test('never bypasses daily lock when safety-stop target exceeds current budget ($0.50 -> $1)', async () => {
+    const { conn } = fakeConn({
+      campaigns: [campaign({ budget_mode: 'base', daily_budget_base: 100, daily_budget_current: 0.5 })],
+      settings: { [routeFill.LAST_PUSH_DATE_KEY]: JSON.stringify({ 'c-pest': '2026-11-23' }) },
+      monthlySpendRows: [{ cost: '4600.00' }],
+    });
+    const out = await routeFill.recordRun({ now: LATER_SAME_DAY, conn });
+    expect(out.campaigns[0].push_skipped).toBe('daily_limit_reached');
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
+  });
+
+  test('blocks base budget push when Google Ads or LSA spend sync failed or is stale', async () => {
+    mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([location(9012001)]));
+    const { conn } = fakeConn({
+      campaigns: [
+        campaign({ budget_mode: 'stop', daily_budget_base: 50, daily_budget_current: 0.5 }),
+        { id: 'c-lsa', platform: 'google_lsa', campaign_type: null, status: 'active', metadata: {} },
+      ],
+      monthlySpendRows: [{ cost: '1000.00' }],
+      jobHealthRows: [
+        { job_name: 'google-ads-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+        { job_name: 'google-lsa-sync', last_status: 'failed', last_success_at: NOW.toISOString() },
+      ],
+    });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+    expect(out.problems).toContain('Waves Fill - Pest (route): Monthly spend sync incomplete (google-lsa-sync)');
+    expect(out.campaigns[0].push_skipped).toBe('preflight_failed');
+    expect(mockBudgetManager.setMode).not.toHaveBeenCalled();
   });
 });

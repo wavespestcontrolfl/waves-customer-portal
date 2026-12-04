@@ -697,21 +697,25 @@ describe("owner 2026-11-02: the daily item is Claude's; the owner's bell is a li
     expect(Object.keys(raises(d))).toEqual(['content-terminal-due:2026-11-04']);
   });
 
-  test('a row left on the same brief 44 hours (two 9:15 AM runs) rings the owner once a day; a newer one does not', async () => {
+  test('a row left on the same brief 44 hours (two 9:15 AM runs) routes to Claude\'s queue (Activity-only) once a day; a newer one does not', async () => {
     const d = deps([row(OLD, 44), row(NEW, 43.5)], ['content-terminal-stalled:2026-11-03']);
     await tw.raiseTerminalDue({ now, deps: d });
     const [category, title, why, opts] = raises(d)['content-terminal-stalled:2026-11-04'];
     expect([category, title]).toEqual(['content', 'Content — blog-run left 1 website post for 2 days']);
     expect(why).toBe('The terminal has not handled them in 2 days, so the 9:15 AM blog-run job on the Mac may be down.');
-    expect(opts).toMatchObject({ bellDefault: true, refreshOnDedupe: true, link: '/admin/blog?tab=autopilot' });
+    expect(opts).toMatchObject({ bellDefault: false, refreshOnDedupe: true, link: '/admin/blog?tab=autopilot' });
     expect(opts.ringOnRefresh()).toBe(false);
-    expect(opts.metadata).toMatchObject({ severity: 'needs-you', who: 'person', doneWhen: 'terminal_caught_up' });
+    expect(opts.metadata).toMatchObject({
+      severity: 'broken',
+      who: 'claude',
+      feed: 'activity',
+      claudeQueue: 'content-terminal-stalled',
+      doneWhen: 'terminal_caught_up',
+    });
     expect(opts.metadata.terminalDue).toBeUndefined();
-    // The owner's item is never routed to Claude's queue.
-    expect(routing.classifyClaudeQueue({ category: 'content', metadata: opts.metadata, dedupeKey: opts.dedupeKey })).toBeNull();
     expect(opts.detail).toContain('- new supporting blog: topic e1');
     expect(opts.detail).not.toContain('topic e2');
-    // Yesterday's owner item is closed; the daily item still lists both rows.
+    // Yesterday's stalled item is closed; the daily item still lists both rows.
     expect(d.episodes.closeAdminAlertKeys.mock.calls.find((c) => c[2] === 'terminal_caught_up')[1]).toEqual(['content-terminal-stalled:2026-11-03']);
     expect(raises(d)['content-terminal-due:2026-11-04'][1]).toBe('Content — write 2 website posts in the terminal');
   });

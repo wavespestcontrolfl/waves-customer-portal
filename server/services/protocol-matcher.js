@@ -34,8 +34,16 @@ const MATCH_RULES = [
   },
   {
     programKey: 'bed_bug',
+    visit: 1,
+    reason: 'bed_bug_inspection',
+    explicitStage: true,
+    terms: ['inspection', 'scope'],
+  },
+  {
+    programKey: 'bed_bug',
     visit: 2,
     reason: 'bed_bug_treatment',
+    serviceKeys: ['bed_bug_treatment'],
     terms: ['chemical bed bug', 'bed bug chemical', 'bed bug treatment'],
   },
   {
@@ -110,6 +118,7 @@ const MATCH_RULES = [
     programKey: 'cockroach',
     visit: 1,
     reason: 'german_roach_cleanout',
+    serviceKeys: ['german_roach'],
     terms: ['german roach', 'german cockroach', 'roach cleanout'],
   },
   {
@@ -152,6 +161,7 @@ const MATCH_RULES = [
     programKey: 'rodent',
     visit: 4,
     reason: 'rodent_followup',
+    explicitStage: true,
     // A visit booked as a follow-up (it carries the source visit's name) gets this card only after a trapping visit: a follow-up of a
     // bait-station service or an exclusion keeps its own card (no attic traps to reset).
     followupOf: ['rodent_trapping_baiting', 'rodent_exclusion_trapping', 'rodent_trapping_sanitation', 'rodent_followup'],
@@ -236,13 +246,14 @@ const MATCH_RULES = [
     programKey: 'rodent',
     visit: 2,
     reason: 'rodent_trapping_baiting',
+    serviceKeys: ['rodent_trapping'],
     terms: ['rodent trap', 'rat trap', 'mouse trap'],
   },
   {
     programKey: 'rodent',
     visit: 1,
     reason: 'rodent_inspection',
-    serviceKeys: ['rodent_inspection'],
+    serviceKeys: ['rodent_inspection', 'rodent_general_one_time'],
     terms: ['rodent', 'rat', 'mouse', 'mice', 'droppings'],
   },
   // A mosquito callback (a re-service booked from a finished visit, or named so): inspection and larvicide; the only spray is
@@ -292,6 +303,7 @@ const MATCH_RULES = [
     programKey: 'palm_injection',
     visit: 3,
     reason: 'palm_followup',
+    explicitStage: true,
     // Only palm rules are read for a palm name, so the bare stage words are enough ("Lethal Bronzing Follow Up").
     terms: ['palm injection follow', 'palm injection follow up', 'palm injection recheck', 'palm follow', 'palm recheck', 'injection follow', 'follow up', 'followup', 'follow-up', 'recheck'],
   },
@@ -299,6 +311,7 @@ const MATCH_RULES = [
     programKey: 'palm_injection',
     visit: 1,
     reason: 'palm_diagnosis',
+    explicitStage: true,
     terms: ['palm injection assessment', 'palm injection diagnosis', 'manganese injection', 'magnesium injection', 'assessment', 'diagnosis', 'sample', 'sampling', 'test', 'testing', 'inspection', 'inspect', 'evaluation'],
   },
   // Lethal bronzing prevention, the main palm service (owner 2026-11-25, D8): its own Arbor-OTC card when the booking names it. After the
@@ -307,25 +320,28 @@ const MATCH_RULES = [
     programKey: 'palm_injection',
     visit: 4,
     reason: 'palm_lethal_bronzing',
+    explicitStage: true,
     terms: ['lethal bronzing', 'bronzing', 'arbor otc', 'arbor-otc', 'oxytetracycline'],
   },
   {
     programKey: 'palm_injection',
     visit: 2,
     reason: 'palm_injection_application',
+    serviceKeys: ['palm_injection', 'palm_injection_semiannual'],
     terms: ['palm injection', 'palm tree injection', 'palm tree injections', 'palm-jet', 'palm jet', 'mn-jet', 'mn jet', 'ima-jet', 'ima jet'],
   },
   {
     programKey: 'termite',
     visit: 4,
     reason: 'foam_drill',
-    serviceKeys: ['termite_spot_treatment'],
+    serviceKeys: ['termite_spot_treatment', 'foam_drill', 'foam_recurring'],
     terms: ['foam', 'drill', 'void', 'localized'],
   },
   {
     programKey: 'termite',
     visit: 5,
     reason: 'wood_treatment',
+    serviceKeys: ['bora_care'],
     terms: ['bora', 'boracare', 'bora-care', 'wood treatment', 'borate'],
   },
   {
@@ -381,9 +397,16 @@ const MATCH_RULES = [
   },
   {
     programKey: 'pest',
+    visit: 5,
+    reason: 'fire_ant_service',
+    serviceKeys: ['fire_ant'],
+    terms: ['fire ant', 'fire ants'],
+  },
+  {
+    programKey: 'pest',
     visit: 3,
     reason: 'ant_service',
-    terms: ['ant', 'ants', 'ghost ant', 'ghost ants', 'fire ant', 'fire ants', 'carpenter ant', 'carpenter ants'],
+    terms: ['ant', 'ants', 'ghost ant', 'ghost ants', 'carpenter ant', 'carpenter ants'],
   },
   // Ticks keep the pest visit-4 card. Flea has its own program (below, 2026-11-25); flea_tick is the
   // flea-only "Flea Control Service" since the 2026-07 rebrand and ticks are tick_control, so their match
@@ -392,6 +415,7 @@ const MATCH_RULES = [
     programKey: 'pest',
     visit: 4,
     reason: 'tick_service',
+    serviceKeys: ['tick_control'],
     terms: ['tick', 'ticks'],
   },
   {
@@ -667,8 +691,15 @@ function ruleFor(keyRule, rules, normalized, serviceType, programKey, keyless = 
   const stage = laterReason ? stageInName(serviceType) : { own: '', later: false };
   const ownNormalized = laterReason ? normalize(stage.own) : '';
   const named = rules.find((rule) => ruleClaimsName(rule, laterReason && rule.reason === laterReason ? ownNormalized : normalized, keyless));
-  if (named?.explicitStage) return named;
   const later = stage.later ? rules.find((rule) => rule.reason === laterReason) : null;
+  // Explicit later-stage wording ("Bed Bug Inspection Follow-Up") beats an
+  // inspection stage rule, while heat/hybrid scope review always holds priority.
+  if (later && named?.reason !== 'bed_bug_heat_scope_review') return later;
+  // A rule with `followupOf` (e.g. rodent_followup) may only override an explicit
+  // catalog key that belongs to its follow-up chain — never rodent_bait_* or exclusion_only.
+  const explicitAllowed = named?.explicitStage
+    && (!named.followupOf || !keyRule || named.followupOf.includes(keyRule.reason));
+  if (explicitAllowed) return named;
   return later || keyRule || named;
 }
 

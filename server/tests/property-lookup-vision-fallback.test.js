@@ -122,7 +122,6 @@ test.each([
   expect(modelCalls).toHaveLength(2);
   expect(modelCalls[0].target).toContain('generativelanguage.googleapis.com');
   expect(modelCalls[1].target).toBe('https://api.openai.com/v1/responses');
-  expect(modelCalls[1].body.model).toBe('gpt-6-sol');
   expect(modelCalls[1].body.model).toBe(MODELS.OPENAI_ESTIMATE_VISION);
   expect(modelCalls[1].body.input[0].content.filter((part) => part.type === 'input_image')).toHaveLength(5);
   expect(result.aiAnalysis._sources).toEqual(['openai']);
@@ -223,7 +222,7 @@ test('missing Gemini credentials go straight to Sol', async () => {
   mockNetwork();
   const result = await lookup();
   expect(modelCalls).toHaveLength(1);
-  expect(modelCalls[0].body.model).toBe('gpt-6-sol');
+  expect(modelCalls[0].body.model).toBe(MODELS.OPENAI_ESTIMATE_VISION);
   expect(result.aiAnalysis._sources).toEqual(['openai']);
 });
 

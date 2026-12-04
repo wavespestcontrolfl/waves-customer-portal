@@ -1201,9 +1201,10 @@ clears the picked time and reloads its list). The move's write also pins the
 technician and the length it judged, so a dispatch edit that lands between the
 move's read and its write answers this route's existing concurrent-change 409
 (`{ error, code: null }`) instead of being written over. No new status, field
-or code. A grouped stop (two or more services at one address) is not moved
-from this route, gate on or off: the page answers its `grouped` verdict and the
-mover refuses a customer's move of the stop before any shift check, as before.
+or code. Grouped-stop creation was retired 2026-10-22; owner ruling 2026-12-03
+removed the upfront `groupedVisit` eligibility block on `GET /api/public/reschedule/:token`,
+while `POST` does not pass `visitPolicy: 'single'` so `SmartRebooker` retains its
+locked grouped/frozen commit checks before any shift check or write.
 So the stop's own shift check (D4 part 3b-2b: a technician's rain-out,
 auto-dispatch) adds no answer to a public route.
 A public reschedule that shifts a recurring plan is checked too (D4 part
@@ -8370,8 +8371,11 @@ reintroduce it. window_end is never returned — customer surfaces quote
 start + 2h only, and the range is derived server-side with
 `arrivalWindowRange()` so the page cannot drift from the reminders.
 `rescheduleToken` (the "See open times" CTA's destination, `/reschedule/
-:token`) is null — suppressing the card — for a grouped/frozen visit, a
-dispatch-owned unreviewed booking, or an inactive/cancelled account.
+:token`) is null — suppressing the card — for a dispatch-owned unreviewed
+booking or an inactive/cancelled account (grouped-stop creation was retired
+2026-10-22; owner ruling 2026-12-03 removed the upfront grouped-visit block from
+self-serve rescheduling while `SmartRebooker` retains its locked commit checks
+for any legacy `visit_id` row).
 `canMoveOnline` (dead-link guard, C3/C6, 2026-09-28) is an additional
 boolean, false when the visit itself already starts inside the self-serve
 MOVE notice window (`SELF_SERVE_MOVE_NOTICE_HOURS`, `visitInsideMoveNoticeWindow`,
@@ -8718,8 +8722,8 @@ availability in the same shape as the GET and never books or mutates. Same
 commit POST (409 for non-reschedulable visits), its own 15 req/min limiter
 (mirrors the estimate find-slots budget), and no raw query logging (the
 route logs only service id + error message; parse-when logs only failure
-messages). The parse window is clamped on BOTH ends to the booking_config
-reschedule range (`advance_days_min..advance_days_max`) with no
+messages). The parse window is clamped on BOTH ends to the reschedule window
+(`[advance_days_min, max(advance_days_max, 21)]`, owner ruling 2026-12-03) with no
 expandOpenDays, so it can never offer a date or synthetic slot the GET list
 and the POST commit revalidation would not themselves offer.
 Treat the reschedule token and any change to this route family's payload
@@ -9874,6 +9878,7 @@ stream, or an unconfirmed row read mid-call, stamps `voicemail` (bounded, never
 clobbering terminal AI outcomes), queues inbox sync, and returns Waves
 voicemail `<Record>` (`?lang=es` preserved); (3) on normal completion, queues
 inbox sync and answers bare `<Response/>` (owner 2026-11-29 ruling).
+**Waves Front Desk V2 (`GATE_VOICE_REALTIME_V2` & `GATE_VOICE_AI_ALLOWLIST_BOOKING`, owner 2026-12-03, strict `'true'`, dark by default):** `voiceRealtimeV2Live()` remains scaffolded awaiting the bridge + webhook PR (currently a no-op; `GATE_VOICE_AI_AGENT` stays `false` in production). `voiceAiAllowlistBookingLive()` is scaffolded in `relay-booking.js` `commitVoiceBooking` (`allowlistDirect`; runtime `book_visit` handler lands in sibling PR) for Stage 3+ direct confirmed booking on the 3-service allowlist (`pest_general_*`, `one_time_pest_control`, `rodent_trapping`, `lawn_inspection`) inside served FL ZIPs up to `VOICE_AI_ALLOWLIST_DAILY_CAP` (default `4/day`, requiring `GATE_VOICE_AI_BOOKING=true`, zero unasked customer SMS; non-allowlist or gate-off requests stay pending office review).
 `/api/public/secure-card/:token` (+ `/:token/complete`, `/:token/select-plan`, `/:token/replace-intent`) (GET + POST;
 "secure your appointment" card-on-file capture page for the
 appointment-card-request funnel — ALSO serves the standalone "set up
@@ -11194,5 +11199,15 @@ Palm Injections public assessment & `GATE_PALM_PRICING_V2` (2026-12-02 owner "al
 
 
 
-Lawn photo Method A same-light display gate (`GATE_LAWN_PHOTO_LIGHT_MATCH`, owner 2026-12-03, `server/config/feature-gates.js`, `server/services/lawn-photo-light-match.js`, migration `20261203200000_lawn_photo_originals_and_light_match.js`):
-- `GATE_LAWN_PHOTO_LIGHT_MATCH` (`lawnPhotoLightMatchLive()`, strict `'true'`, ships DARK by default): PR 1a adds only the additive schema columns on `lawn_assessment_photos`, the dark gate registration, `PhotoService.putPhotoBuffer`, and the Method A concrete/stucco neutral-anchor light-match engine. No public route payload, report, PDF, or customer communication changes in this PR.
+Lawn photo Method A same-light display & smart pairing (`GATE_LAWN_PHOTO_LIGHT_MATCH`, owner 2026-12-03, `server/config/feature-gates.js`, `server/services/lawn-photo-light-match.js`, `server/services/lawn-photo-progression.js`, `server/services/service-report/report-data.js`, `server/services/service-report/lawn-report-v2.js`, `server/routes/lawn-health.js`):
+- `GET /api/reports/:token/data` and `GET /api/lawn-health/:customerId`: sign `display_s3_key || s3_key` (preferring crisp 2400px displays when archived originals exist, falling back to existing 1600px `s3_key`). Emit chronological multi-visit `progression` frames (`url`, `originalUrl`, `date`, `timeEt`, `lightLabel`, `score`, `isDefaultBaseline`) choosing the earliest compatible-light prior visit (`lightsCompatible`) as default baseline when 3+ confirmed visits exist.
+- `GATE_LAWN_PHOTO_LIGHT_MATCH` (`lawnPhotoLightMatchLive()`, strict `'true'`, ships DARK by default): ONLY when `'true'` and a frame's `light_matched_s3_key` exists, each `progression` frame also includes `lightMatchedUrl`, enabling the slider's 1-tap `Light-matched` / `View original` toggle. Print/PDF (`ServiceReportDocument` and `usePrint()`) always render untouched originals (`originalUrl || url`). Off = zero `lightMatchedUrl` keys and untouched photos only.
+
+Estimate email pricing removal, Scope row, Pre-Slab naming & opt-in PDF (`2026-12-03` owner `"no remove price from all"` + `"ok do all"`, `server/routes/admin-estimates.js`, `server/services/estimate-email-pdf.js`, `server/services/estimate-email-scope.js`, `server/services/estimate-follow-up.js`, `server/services/estimate-service-lines.js`, migration `20261204033000`):
+- Open-estimate delivery/follow-up/notice emails omit `price_summary`, `estimate_average_note`, and `$` amounts so customers click through to the public estimate page (which retains the full pricing breakdown and monthly average alongside the PDF); `estimate.deposit_abandoned` is untouched.
+- Standard first/manual estimate delivery defaults to link-only (`attachPdf: false`); commercial proposals (`proposalMode: true`) and automated follow-ups retain PDFs. Opt-in `POST /api/admin/estimates/:id/send` with `attachPdf: true` rejects missing `customer_email` with `400 { error, code: 'PDF_REQUIRES_EMAIL' }` before scheduling/SMS and pre-renders the delivery PDF before `startedAt` and before SMS, failing closed with `422 { error, code: 'ESTIMATE_PDF_FAILED' }` if generation fails without altering `editVersion`. No new public routes or gates.
+
+Estimate Product Label & SDS Email Attachments (`GATE_ESTIMATE_PRODUCT_DOCS`, `2026-12-03` owner `"also is there a way to attach labels from estimantes?"` + `"ok do all"`, `server/config/feature-gates.js`, `server/services/estimate-product-docs.js`, `server/routes/admin-estimates.js`, `client/src/components/admin/ProductDocsPicker.jsx`, `client/src/components/admin/EstimateSendDialog.jsx`):
+- Instant kill switch `GATE_ESTIMATE_PRODUCT_DOCS` (`estimateProductDocsLive()` in `server/config/feature-gates.js`, live by default via `!== 'false'`): setting `'false'` disables the feature immediately with zero redeploy (`GET` returns `{ enabled: false, maxDocs: 4, products: [] }`, UI hides, and non-empty `productDocs` refuses `403 { error, code: 'PRODUCT_DOCS_DISABLED' }`).
+- `GET /api/admin/estimates/:id/product-docs` (admin-only): returns `{ enabled, maxDocs: 4, products }` from active `products_catalog` rows that have valid `/labels/<basename>.pdf` or `https://` `label_url`/`sds_url`, marked with `suggested` from the estimate's quoted services and products without exposing raw document URLs.
+- `POST /api/admin/estimates/:id/send`: accepts optional `productDocs: Array<{ productId, docType }>` (`'label' | 'sds'`, max 4, DB-validated). Refuses SMS-only sends or missing `customer_email` with `400 PRODUCT_DOCS_REQUIRES_EMAIL` and malformed/unknown selections with `400 INVALID_PRODUCT_DOCS`. Fetches and validates `%PDF-` bytes (local `/labels/*.pdf` with `fs.realpathSync` containment; remote `https://` with global-unicast IPv4/IPv6 allowlist, pinned socket lookup, manual redirect validation up to 3 hops, 10 MB per doc / 15 MB total cap) BEFORE `startedAt` and BEFORE SMS, failing closed with `422 ESTIMATE_PRODUCT_DOCS_FAILED` while restoring status and `updated_at`. No new public routes.

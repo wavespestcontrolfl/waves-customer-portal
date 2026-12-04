@@ -112,13 +112,13 @@ export function decodedBytes(dataUrl) {
 //   planFileReads(files, { held, inFlight, inFlightForShot, shot }) -> { toRead, skipped }
 //
 // `skipped` names each file left unread and why, in describeAddResult's style.
-export function planFileReads(files, { held = [], inFlight = 0, inFlightForShot = 0, shot = null } = {}) {
-  const capacity = Math.max(0, SHOT_CAP - held.length - inFlight);
+export function planFileReads(files, { held = [], inFlight = 0, inFlightForShot = 0, shot = null, cap = SHOT_CAP } = {}) {
+  const capacity = Math.max(0, cap - held.length - inFlight);
   const shotRoom = shot ? Math.max(0, maxFor(shot) - held.filter((photo) => photo.zone === shot).length - inFlightForShot) : Infinity;
   const allowed = Math.min(capacity, shotRoom);
   const reason = shotRoom < capacity
     ? `was not read: ${shotLabel(shot)} takes ${maxFor(shot) === 1 ? "one photo" : `${maxFor(shot)} photos`} and has room for ${shotRoom}. Use "Add turf photos" for the rest.`
-    : `was not read: a visit holds up to ${SHOT_CAP} photos and ${SHOT_CAP - capacity} are added or being read. Remove one first.`;
+    : `was not read: a visit holds up to ${cap} photos and ${cap - capacity} are added or being read. Remove one first.`;
   return {
     toRead: files.slice(0, allowed),
     skipped: files.slice(allowed).map((file) => ({ name: file.name || "A photo", reason })),
@@ -146,7 +146,7 @@ const LEGACY_CAP = 3;
 //
 // Shot list off: exactly the original behavior (3-photo cap, no tags, no size
 // rule); `rejected` and `untagged` stay empty so that screen is unchanged.
-export function addPhotos(prev, incoming, { shot = null, shotList = false } = {}) {
+export function addPhotos(prev, incoming, { shot = null, shotList = false, cap = SHOT_CAP } = {}) {
   if (!shotList) {
     const remaining = Math.max(0, LEGACY_CAP - prev.length);
     const added = incoming.slice(0, remaining).map((photo) => ({ ...photo, zone: null }));
@@ -159,8 +159,8 @@ export function addPhotos(prev, incoming, { shot = null, shotList = false } = {}
   for (const photo of incoming) {
     const name = photo.name || "A photo";
     const bytes = decodedBytes(photo.data);
-    if (photos.length >= SHOT_CAP) {
-      rejected.push({ name, reason: `was not added: a visit holds up to ${SHOT_CAP} photos. Remove one first.` });
+    if (photos.length >= cap) {
+      rejected.push({ name, reason: `was not added: a visit holds up to ${cap} photos. Remove one first.` });
     } else if (bytes > MAX_PHOTO_BYTES) {
       rejected.push({ name, reason: `is ${mb(bytes)}; each photo must be ${mb(MAX_PHOTO_BYTES)} or smaller. Retake it or choose a smaller one.` });
     } else if (total + bytes > MAX_TOTAL_BYTES) {

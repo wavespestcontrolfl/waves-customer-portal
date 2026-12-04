@@ -43,7 +43,9 @@ const CATALOG = [
   { id: 'oil', name: 'SuffOil-X', category: 'insecticide', tsFlags: { insectFamily: true, needsIracFrac: true } },
   // The bed fertilizer: held to the county cap, so its row carries the treated square feet.
   { id: 'orn', name: 'LESCO 13-0-13 60% PolyPlus Landscape', category: 'fertilizer', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
+  { id: 'snapshot', name: 'Snapshot 2.5 TG', category: 'herbicide', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
   { id: 'palm812', name: 'LESCO 8-0-12 Palm & Tropical', category: 'fertilizer', formulation: 'granular', rate_unit: 'lb', tsFlags: {} },
+  { id: 'palmjet', name: 'Arborjet Palm-Jet Palm Nutrition', category: 'micronutrient', formulation: 'liquid', rate_unit: 'fl_oz/gal', tsFlags: {} },
   { id: 'drench', name: 'Imidacloprid Drench', category: 'insecticide', inventory_unit: 'fl_oz', inventory_on_hand: '0.0000', tsFlags: {} },
   { id: 'nutriroot', name: 'Arborjet NUTRIROOT 1 gal', category: 'fertilizer', formulation: 'liquid', rate_unit: 'fl_oz', tsFlags: {
     nutriRoot: true,
@@ -1253,5 +1255,48 @@ describe('optional Palms block (owner 2026-10-23)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
     fireEvent.click(screen.getByRole('button', { name: '15 gal' }));
     expect(screen.getByLabelText('Spray mix used (gallons, office only)').value).toBe('15');
+  });
+
+  test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1.5/3 lb chips fill only on tap', async () => {
+    await readyVisit(makeRequest({
+      context: {
+        ...CONTEXT,
+        bedSqft: 2000,
+        monthProducts: [
+          ...CONTEXT.monthProducts,
+          { productId: 'snapshot', method: 'granular_broadcast' },
+          { productId: 'orn', method: 'granular_broadcast' },
+          { productId: 'palm812', method: 'granular_broadcast' },
+        ],
+      },
+    }));
+
+    fireEvent.click(tile('Snapshot 2.5 TG'));
+    const snapGroup = screen.getByRole('group', { name: 'Snapshot 2.5 TG' });
+    expect(within(snapGroup).getByLabelText('How much?').value).toBe('');
+    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.9 lb · 3.45 lb/1k · 2,000 sq ft bed' }));
+    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.9');
+
+    fireEvent.click(tile('LESCO 13-0-13 60% PolyPlus Landscape'));
+    const ornGroup = screen.getByRole('group', { name: 'LESCO 13-0-13 60% PolyPlus Landscape' });
+    expect(within(ornGroup).getByLabelText('How much?').value).toBe('');
+    expect(within(ornGroup).getByRole('button', { name: 'Use 15 lb · 0.75 lb/100 sq ft max · 2,000 sq ft' })).toBeTruthy();
+    fireEvent.change(within(ornGroup).getByLabelText('Treated square feet'), { target: { value: '800' } });
+    fireEvent.click(within(ornGroup).getByRole('button', { name: 'Use 6 lb · 0.75 lb/100 sq ft max · 800 sq ft' }));
+    expect(within(ornGroup).getByLabelText('How much?').value).toBe('6');
+
+    fireEvent.click(tile('LESCO 8-0-12 Palm & Tropical'));
+    const palmGroup = screen.getByRole('group', { name: 'LESCO 8-0-12 Palm & Tropical' });
+    fireEvent.change(within(palmGroup).getByLabelText('Palm dose total count'), { target: { value: '5' } });
+    fireEvent.change(within(palmGroup).getByLabelText('Palm dose large count'), { target: { value: '2' } });
+    fireEvent.click(within(palmGroup).getByRole('button', { name: 'Use 10.5 lb · 5 palms (1.5 lb std / 3 lb lg)' }));
+    expect(within(palmGroup).getByLabelText('How much?').value).toBe('10.5');
+
+    // Non-granular liquid palm products (Palm-Jet) never get granular lb chips or PalmDoseHelper.
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Palm-Jet' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /Arborjet Palm-Jet Palm Nutrition/ }));
+    const palmJetGroup = screen.getByRole('group', { name: 'Arborjet Palm-Jet Palm Nutrition' });
+    expect(within(palmJetGroup).queryByLabelText('Palm dose total count')).toBeNull();
+    expect(within(palmJetGroup).queryByRole('button', { name: /10\.5 lb/ })).toBeNull();
   });
 });

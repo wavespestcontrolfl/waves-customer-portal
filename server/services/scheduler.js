@@ -920,8 +920,12 @@ function initScheduledJobs() {
           // apply run can still raise them with the cron off, so they close
           // by the same rule as in a run: all of them only when the
           // proofreader's own gate is off.
-          const moveCheckClosed = await require('./auto-dispatch/proofreader/nightly').closeNotices(new Date(), { enabled: getAutoDispatchConfig().proofreaderEnabled === true });
+          const moveCheck = require('./auto-dispatch/proofreader/nightly');
+          const proofreaderOn = getAutoDispatchConfig().proofreaderEnabled === true;
+          const moveCheckClosed = await moveCheck.closeNotices(new Date(), { enabled: proofreaderOn });
           if (!moveCheckClosed) failures.push(new Error('move-check notice close failed'));
+          const stuckRes = await moveCheck.escalateRepeatedHolds(null, { enabled: proofreaderOn, nowDate: new Date() });
+          if (stuckRes && stuckRes.failed) failures.push(new Error('repeated move-hold notice upkeep failed'));
           // The move-check-down notice by the same rule: it closes when the
           // check is off; with no run, nothing else changes it.
           const checkDown = await require('./auto-dispatch/check-down-notice').noteRun(null, { enabled: getAutoDispatchConfig().proofreaderEnabled === true, nowDate: new Date() });
@@ -8817,6 +8821,34 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 6:30 AM ET — Paid-page health check (landing pages, redirects, tags).
+  // Re-checks failures once after 15s; active failures ring the Leads bell,
+  // paused-only failures route to Claude's engineering queue. Zero alerts when
+  // clean. See server/services/ads/paid-page-health.js.
+  // =========================================================================
+  cron.schedule('30 6 * * *', async () => {
+    try {
+      await runExclusive('paid-page-health', () => require('./ads/paid-page-health').runPaidPageHealth());
+    } catch (err) {
+      logger.error(`Paid-page health check failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
+  // DAILY 7:25 AM ET — Sent-vs-received ad match & unknown-source lead check.
+  // Compares Google Data Manager + Meta CAPI uploads vs. platform counts and
+  // tracks 14d unknown-source lead share. Issues route to Claude's queue;
+  // clean runs retire any open digest. See server/services/ads/ad-match-health.js.
+  // =========================================================================
+  cron.schedule('25 7 * * *', async () => {
+    try {
+      await runExclusive('ad-match-health', () => require('./ads/ad-match-health').runAdMatchHealth());
+    } catch (err) {
+      logger.error(`Ad-match health check failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // 6:06, 14:06 and 15:06 ET — Schedule rain record (record only, $0; owner 2026-11-23, plan v2). What the rain rule
   // would do to the next work day's schedule: a same-day re-time, or a one-off move to another day when the whole day
   // is wet, at most 10 a day. The 14:06 run is the 2 PM cutoff (frozen); 15:06 only retries a cutoff that failed; 6:06 on
@@ -9008,16 +9040,39 @@ function initScheduledJobs() {
   // with Google's reason, so the job reads failed.
   // =========================================================================
   cron.schedule('12 * * * *', async () => {
+    const googleLsa = require('./ads/google-lsa');
+    if (!googleLsa.isConfigured()) return;
+    let syncCompleted = false;
     try {
-      const googleLsa = require('./ads/google-lsa');
-      if (!googleLsa.isConfigured()) return;
       await runExclusive('google-lsa-leads', async () => {
         await require('./ads/google-lsa-leads').runLeadSync();
+        syncCompleted = true;
       });
     } catch (err) {
       // err.message is safe here: runLeadSync throws only Google's reason or a
       // database step, code and constraint (never a row's phone or name).
       logger.error(`Google Local Services lead match failed: ${err.message}`);
+    }
+    if (!syncCompleted) return;
+    try {
+      const { lsaLeadFeedbackEnabled } = require('../config/feature-gates');
+      if (typeof lsaLeadFeedbackEnabled === 'function' && lsaLeadFeedbackEnabled()) {
+        const customer = googleLsa.getCustomer();
+        if (customer) {
+          await runExclusive('google-lsa-feedback', async () => {
+            const fb = await require('./ads/google-lsa-feedback').runLeadFeedback({
+              account: googleLsa._private.customerId(),
+              customer,
+            });
+            if (fb && fb.mode !== 'off') {
+              logger.info(`[google-lsa-feedback] (${fb.mode}): evaluated ${fb.evaluated}, decided ${fb.decided}, sent ${fb.sent}, skipped ${fb.skipped}, failed ${fb.failed}`);
+            }
+            if (fb?.failed) throw new Error(`feedback failed (${fb.failed})`);
+          });
+        }
+      }
+    } catch (err) {
+      logger.error(`Google Local Services lead feedback failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -11393,6 +11448,14 @@ function initScheduledJobs() {
   )).catch((err) => logger.error(`[tech-handoff-checkin] failed: ${err.message}`));
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
+
+  // FRIDAYS 7:17 AM ET — Zero-tech-work full-auto inventory shadow estimator
+  // (owner 2026-12-03 "build full auto", $0 shadow-only, zero orders placed).
+  const runAutoInventoryShadowTick = () => runExclusive('auto-inventory-shadow', () => (
+    require('./procurement/auto-inventory-shadow').runAutoInventoryShadowSweep()
+  )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
+  cron.schedule('17 7 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
 
   logger.info('Scheduled jobs initialized');
 }

@@ -19,9 +19,11 @@ const {
   HOT_UNFOLLOWED_PREFIX,
   isExcludedTestCustomer,
   isTermiteOrWdoEstimate,
+  isHighValueOrMultiServiceEstimate,
   hasFollowUpContact,
   runTermiteQuoteRescueSweep,
 } = require('../services/termite-quote-rescue-alerts');
+const { composeAdminAlert } = require('../services/admin-alert-compose');
 const { classify } = require('../services/admin-alert-relevance');
 
 const BASE = {
@@ -343,7 +345,7 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
     })).toBe('Estimate expired');
   });
 
-  test('rescue sweep alerts WDO inspections, excludes exact test contacts, and keeps unresolved >14d alerts open while closing truly resolved ones', async () => {
+  test('rescue sweep alerts WDO inspections, excludes exact test contacts, caps stale drafts at 14d, and closes truly resolved or aged-out ones', async () => {
     process.env.ADAM_PHONE = '+19415550198';
     const notifications = [];
     const closedUpdates = [];
@@ -385,12 +387,23 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         id: prospectDraftId,
         customer_id: null,
         status: 'draft',
-        // Older than 14d + unlinked prospect (no customer_id) -> still alerted with estimate subject
-        created_at: new Date('2026-11-10T09:00:00Z'),
+        // Within 14d + unlinked prospect (no customer_id) -> alerted with estimate subject
+        created_at: new Date('2026-11-29T09:00:00Z'),
         sent_at: null,
         estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1100 }] } } },
         customer_name: 'Sam Prospect',
         customer_phone: '+19415550222',
+      },
+      {
+        id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        customer_id: null,
+        status: 'draft',
+        // Abandoned 120d-old draft -> ignored by 14d max-age cap
+        created_at: new Date('2026-08-04T09:00:00Z'),
+        sent_at: null,
+        estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1100 }] } } },
+        customer_name: 'Old Abandoned',
+        customer_phone: '+19415550333',
       },
       {
         id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
@@ -495,7 +508,8 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         archived_at: null,
         accepted_at: null,
         sent_at: null,
-        created_at: new Date('2026-11-28T10:00:00Z'),
+        created_at: new Date('2026-11-01T10:00:00Z'),
+        updated_at: new Date('2026-11-30T10:00:00Z'),
         estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 950 }] } } },
         first_name: 'Jane',
         last_name: 'Doe',
@@ -584,11 +598,11 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
     ]);
     expect(notifications[0].body.link).toBe(`/admin/estimates?editEstimateId=${draftId}`);
     expect(notifications[2].body.subject).toEqual({ type: 'estimate', id: prospectDraftId });
-    // Only the truly sent draft alert was closed; >14d unresolved and send_failed draft alerts stayed open
+    // Truly sent draft and >14d aged-out draft closed; recent send_failed draft stayed open
     expect(closedUpdates).toHaveLength(1);
     const closedKeys = closedUpdates[0].rawArgs.flatMap((a) => a.bindings || []).flat();
     expect(closedKeys).toContain(`${STALE_DRAFT_PREFIX}${resolvedDraftId}`);
-    expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${oldUnresolvedDraftId}`);
+    expect(closedKeys).toContain(`${STALE_DRAFT_PREFIX}${oldUnresolvedDraftId}`);
     expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${failedSendDraftId}`);
     // Second sweep against already-open alerts counts 0 newly raised when notifyFn returns deduped: true
     const secondSweep = await runTermiteQuoteRescueSweep({
@@ -598,5 +612,189 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
     });
     expect(secondSweep.raised).toBe(0);
     expect(typeof notifyPositiveWdoFindingIfNeeded).toBe('function');
+  });
+
+  test('widened hot-view quote rescue alerts high-value and multi-service residential quotes while keeping stale drafts Termite/WDO-only and skipping small single-service pest quotes', async () => {
+    expect(isHighValueOrMultiServiceEstimate({ service_interest: 'Lawn Care + Pest Control', annual_total: 1411.2 })).toBe(true);
+    expect(isHighValueOrMultiServiceEstimate({ service_interest: 'Pest Control + Mosquito', annual_total: 720 })).toBe(true);
+    expect(isHighValueOrMultiServiceEstimate({ service_interest: 'Rodent Exclusion', onetime_total: 950 })).toBe(true);
+    expect(isHighValueOrMultiServiceEstimate({ service_interest: 'Pest Control', annual_total: 352, onetime_total: 99 })).toBe(false);
+    expect(isHighValueOrMultiServiceEstimate({ service_interest: 'Tree & Shrub', annual_total: 450 })).toBe(false);
+    expect(isHighValueOrMultiServiceEstimate({
+      service_interest: '',
+      estimate_data: { inputs: { services: { lawn: { tier: 'enhanced' }, pest: { frequency: 'quarterly' } } } },
+    })).toBe(true);
+    expect(isHighValueOrMultiServiceEstimate({
+      service_interest: 'Pest Control',
+      estimate_data: { result: { oneTime: { items: [{ name: 'Pest', price: 400 }, { name: 'Promo', kind: 'discount', amount: 500 }] } } },
+    })).toBe(false);
+
+    const now = new Date('2026-12-03T13:15:00Z');
+    const custId = '44444444-4444-4444-8444-444444444444';
+    const hotBundleId = '12121212-1212-4121-8121-121212121212';
+    const hotRodentId = '13131313-1313-4131-8131-131313131313';
+    const smallPestHotId = '14141414-1414-4141-8141-141414141414';
+    const nonTermiteDraftId = '15151515-1515-4151-8151-151515151515';
+    const followedUpBundleId = '16161616-1616-4161-8161-161616161616';
+
+    const candidateRows = [
+      // Multi-service high-value bundle viewed 2x, 0 follow-up -> ALERTED
+      {
+        id: hotBundleId,
+        customer_id: custId,
+        status: 'viewed',
+        service_interest: 'Lawn Care + Pest Control',
+        annual_total: 1411.2,
+        onetime_total: 0,
+        monthly_total: 117.6,
+        created_at: new Date('2026-11-30T15:00:00Z'),
+        sent_at: new Date('2026-11-30T15:05:00Z'),
+        last_viewed_at: new Date('2026-12-02T18:00:00Z'),
+        expires_at: new Date('2026-12-15T00:00:00Z'),
+        view_count: 2,
+        first_name: 'Maria',
+        last_name: 'Silva',
+        phone: '+19415550311',
+      },
+      // Single-service high-value ($950) Rodent quote viewed 3x -> ALERTED
+      {
+        id: hotRodentId,
+        customer_id: null,
+        status: 'viewed',
+        service_interest: 'Rodent Exclusion',
+        onetime_total: 950,
+        created_at: new Date('2026-12-01T15:00:00Z'),
+        sent_at: new Date('2026-12-01T15:05:00Z'),
+        last_viewed_at: new Date('2026-12-02T19:00:00Z'),
+        expires_at: new Date('2026-12-15T00:00:00Z'),
+        view_count: 3,
+        customer_name: 'Chris Baker',
+        customer_phone: '+19415550312',
+      },
+      // Small single-service Pest Control ($352) viewed 6x -> NOT alerted
+      {
+        id: smallPestHotId,
+        customer_id: custId,
+        status: 'viewed',
+        service_interest: 'Pest Control',
+        annual_total: 352,
+        onetime_total: 99,
+        monthly_total: 29.33,
+        created_at: new Date('2026-12-01T15:00:00Z'),
+        sent_at: new Date('2026-12-01T15:05:00Z'),
+        last_viewed_at: new Date('2026-12-02T19:00:00Z'),
+        expires_at: new Date('2026-12-15T00:00:00Z'),
+        view_count: 6,
+        first_name: 'Small',
+        last_name: 'Pest',
+        phone: '+19415550313',
+      },
+      // Stale 48h non-termite high-value draft -> MUST NOT fire termite-draft-stale (covered by EOD alarm)
+      {
+        id: nonTermiteDraftId,
+        customer_id: custId,
+        status: 'draft',
+        service_interest: 'Lawn Care + Pest Control',
+        annual_total: 1411.2,
+        created_at: new Date('2026-12-01T09:00:00Z'),
+        sent_at: null,
+        first_name: 'Maria',
+        last_name: 'Silva',
+        phone: '+19415550311',
+      },
+    ];
+
+    const byIdRows = [
+      {
+        id: followedUpBundleId,
+        customer_id: null,
+        status: 'viewed',
+        service_interest: 'Lawn Care + Pest Control',
+        annual_total: 1141.2,
+        created_at: new Date('2026-11-29T15:00:00Z'),
+        sent_at: new Date('2026-11-29T15:05:00Z'),
+        last_viewed_at: new Date('2026-12-01T18:00:00Z'),
+        expires_at: new Date('2026-12-15T00:00:00Z'),
+        view_count: 4,
+        customer_name: 'Alex Followup',
+        customer_email: 'alex.followup@example.com',
+      },
+    ];
+
+    const notifications = [];
+    const closedUpdates = [];
+    const fakeConn = (table) => {
+      let whereInCol = null;
+      let whereInVals = null;
+      const rawArgs = [];
+      const chain = {
+        leftJoin() { return chain; },
+        where() { return chain; },
+        whereIn(col, vals) { whereInCol = col; whereInVals = vals; return chain; },
+        whereNull() { return chain; },
+        whereNotNull() { return chain; },
+        whereRaw(sql, bindings) { rawArgs.push({ sql, bindings }); return chain; },
+        modify() { return chain; },
+        max() { return chain; },
+        groupByRaw() { return chain; },
+        orderBy() { return chain; },
+        select() { return chain; },
+        update(patch) {
+          closedUpdates.push({ table, rawArgs, patch });
+          return Promise.resolve(1);
+        },
+        then(res, rej) {
+          if (table.startsWith('estimates')) {
+            if (whereInCol === 'e.id') {
+              return Promise.resolve(byIdRows.filter((r) => whereInVals.includes(r.id))).then(res, rej);
+            }
+            return Promise.resolve(candidateRows).then(res, rej);
+          }
+          if (table.startsWith('emails')) {
+            return Promise.resolve([
+              { to_address: 'alex.followup@example.com', cc_address: null, bcc_address: null, received_at: new Date('2026-12-02T10:00:00Z') },
+            ]).then(res, rej);
+          }
+          if (table.startsWith('notifications')) {
+            const isHotPrefix = rawArgs.some((a) => JSON.stringify(a.bindings || []).includes(HOT_UNFOLLOWED_PREFIX));
+            if (isHotPrefix) {
+              return Promise.resolve([
+                { dedupe_key: `${HOT_UNFOLLOWED_PREFIX}${followedUpBundleId}` },
+              ]).then(res, rej);
+            }
+            return Promise.resolve([]).then(res, rej);
+          }
+          return Promise.resolve([]).then(res, rej);
+        },
+      };
+      return chain;
+    };
+    fakeConn.raw = (sql) => sql;
+
+    const summary = await runTermiteQuoteRescueSweep({
+      conn: fakeConn,
+      now,
+      notifyFn: async (cat, body, opts) => {
+        // Verify every generated alert obeys composeAdminAlert rules
+        composeAdminAlert(body);
+        notifications.push({ cat, body, opts });
+        return { id: `notif-${notifications.length}` };
+      },
+    });
+
+    expect(summary).toEqual({ staleDrafts: 0, unfollowedHot: 2, raised: 2 });
+    expect(notifications.map((n) => n.opts.dedupeKey)).toEqual([
+      `${HOT_UNFOLLOWED_PREFIX}${hotBundleId}`,
+      `${HOT_UNFOLLOWED_PREFIX}${hotRodentId}`,
+    ]);
+    expect(notifications[0].body.action).toBe('Follow up on viewed quote for Maria S.');
+    expect(notifications[0].body.why).toContain('Lawn Care + Pest Control');
+    expect(notifications[0].body.why).toContain('$1,411');
+    expect(notifications[1].body.action).toBe('Follow up on viewed quote for Chris B.');
+    expect(notifications[1].body.why).toContain('$950');
+    // Previously open non-termite hot alert auto-closed after email follow-up
+    expect(closedUpdates).toHaveLength(1);
+    const closedKeys = closedUpdates[0].rawArgs.flatMap((a) => a.bindings || []).flat();
+    expect(closedKeys).toContain(`${HOT_UNFOLLOWED_PREFIX}${followedUpBundleId}`);
   });
 });

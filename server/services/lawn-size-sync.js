@@ -167,9 +167,10 @@ const GUESS_CEILING_SQFT = 20000;
 
 /**
  * The AI / satellite / lot-derived lawn size the estimate was PRICED on, when
- * nobody confirmed a size. Used only by the backfill's explicit
- * --use-unconfirmed-when-empty opt-in, for a customer with no size at all;
- * estimate acceptance never uses it.
+ * nobody confirmed a size. Used when `allowUnconfirmedWhenEmpty` is passed
+ * (estimate acceptance since owner 2026-12-03 and the backfill's
+ * --use-unconfirmed-when-empty opt-in), strictly for a customer with no size
+ * in any of the three stored places; never overwrites an existing size.
  *
  * Returns { sqft, basis, field, flag } where `flag` is 'under_500' or
  * 'over_20000' when a person must look (the figure is shown but not written),
@@ -320,8 +321,9 @@ async function writeLawnSqft(trx, customerId, sqft, { onlyIfEmpty = false } = {}
  */
 async function applyEstimateLawnSqft(database, { customerId, estimate, estimateData, trigger = 'acceptance', actorId = null, revalidate = null, allowUnconfirmedWhenEmpty = false }) {
   let confirmed = confirmedLawnSqftFromEstimate(estimateData ?? estimate?.estimate_data);
-  // Backfill opt-in only (--use-unconfirmed-when-empty): the estimate's AI/lot
-  // figure, for a customer with no size at all. Acceptance never passes this.
+  // Empty-only AI/lot fallback (estimate acceptance since owner 2026-12-03 and
+  // backfill --use-unconfirmed-when-empty): fills a blank profile within
+  // 500..20,000 sq ft and never overwrites an existing size.
   let guessed = false;
   if (confirmed.sqft === null && allowUnconfirmedWhenEmpty && confirmed.reason === 'unconfirmed_estimate') {
     const guess = unconfirmedLawnGuessFromEstimate(estimateData ?? estimate?.estimate_data);

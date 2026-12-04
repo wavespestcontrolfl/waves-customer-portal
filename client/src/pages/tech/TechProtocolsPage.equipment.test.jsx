@@ -46,6 +46,17 @@ describe('TechProtocolsPage equipment tab', () => {
     expect(screen.getByText('Flashlight').closest('li')).not.toHaveTextContent('(optional)');
     expect(screen.queryByText(/"category"/)).not.toBeInTheDocument();
   });
+
+  it('includes a Rodent filter chip that requests the rodent equipment checklist', async () => {
+    render(<MemoryRouter><TechProtocolsPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /Equipment/ }));
+    await screen.findByText('Moisture meter');
+    fireEvent.click(screen.getByRole('button', { name: 'Rodent' }));
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/admin/protocols/equipment?service_line=rodent'),
+      expect.any(Object),
+    );
+  });
 });
 
 describe('checklistGroups', () => {

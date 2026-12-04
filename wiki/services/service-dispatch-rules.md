@@ -35,7 +35,7 @@
 - **Who:** Adam (lawn stays with Adam after the second tech is hired)
 - **License required:** Lawn & Ornamental (FDACS)
 - **Estimated time:** 20–45 min by sq footage
-- **Recurring:** Yes — 6x or 8x per year programs
+- **Recurring:** Yes — 9x or 12x per year programs (6-visit retired for new sales; owner 2026-10-01)
 - **Upsell flags:** PGR (T-Nex), soil amendment (humic/fulvic), aeration/seeding, tree & shrub add-on
 - **Weather rule:** Reschedule if rain forecast within 1 hour of appointment
 
@@ -48,7 +48,7 @@
 - **Seasonality:** High demand April–October in SWFL — push promos starting March
 
 ## Mosquito Misting Systems
-- **What it is:** Permanent automatic misting system (pump unit + tubing + nozzles) that Waves designs, installs, and maintains. Separate from the 21-day barrier program above. Catalog key `mosquito_misting_system` (lead-only).
+- **What it is:** Permanent automatic misting system (pump unit + tubing + nozzles) that Waves designs, installs, and maintains. Separate from the seasonal (9x) / monthly (12x) barrier program above. Catalog key `mosquito_misting_system` (lead-only).
 - **Who:** Licensed tech whose license categories include GHP (the `mosquito_misting_system` catalog row requires GHP, and closeout enforces it). Design visit: Adam or a senior tech.
 - **Estimated time:** Design visit 45–60 min. Install: 2 techs, 1–2 days for ~30–40 nozzles (longer for pools, stone walls, second zones). Monthly service stop 20–30 min; quarterly full service 45–60 min.
 - **Pricing:** No calculator price. Quoted after the on-site design visit; pricing is owner-pending. Never quote a number on the phone.
@@ -60,8 +60,8 @@
 - **Who:** Adam (tree & shrub stays with Adam; Arborjet injection is Adam only)
 - **License required:** Lawn & Ornamental; Arborjet cert for injections
 - **Estimated time:** 45–90 min
-- **Recurring:** 4x or 6x per year
-- **Upsell flags:** Palm nutrition injection ($35/palm, $75 visit minimum), whitefly treatment, fungicide rotation
+- **Recurring:** 6x (Standard default) or 9x (Enhanced upsell) per year (4x Light retired for new sales; owner 2026-09-24)
+- **Upsell flags:** Palm trunk injections (assessment-only for public requests; read live pricing settings — never quote prices from this page), whitefly treatment, fungicide rotation
 - **Hard rule:** Arborjet palm injection is Adam only — no exceptions
 
 ## German Roach Treatment
@@ -80,7 +80,7 @@
 - **Upsell flags:** Quarterly perimeter pest program, exclusion
 
 ## Rodent Bait Stations (Contrac + Protecta Evo)
-- **Who:** Any licensed tech
+- **Who:** Adam only for the first rodent visit, rodent inspection, and sealing/exclusion; after hire, the second tech handles ongoing monitoring/trapping visits after the first visit (owner 2026-11-22)
 - **License required:** Pest control
 - **Estimated time:** 30–45 min (setup), 20 min (monitoring visit)
 - **Recurring:** Quarterly monitoring, billed per application. Code-default footprint ladder: up to 1,750 sqft $79/4 stations; 2,750 $89/5; 3,750 $99/6; 4,750 $109/7; 5,750 $119/8; 6,750 $129/9. Above 6,750 sqft, add one station and $10 per application for each additional 1,000 sqft.

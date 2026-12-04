@@ -857,19 +857,10 @@ router.get('/:token', async (req, res, next) => {
       // (codex #3429 r3 P2): an unreviewed dispatch-owned booking's reminder
       // now arms before office confirm, and the page must not render a
       // "See open times" CTA whose destination deterministically refuses.
-      // A grouped visit is not customer self-reschedulable while the unit
-      // move is staff-only (codex #3609 r4): no token → the page renders the
-      // call/text guidance instead of a "See open times" CTA that would 409.
-      // A FROZEN lone-live-member visit gets the same suppression (codex r26
-      // P1 follow-up): visitServicesFor returns {} for it, but
-      // reschedule-public's groupedVisit — the CTA's destination — refuses
-      // it via the shared frozen verdict; the link would be dead on arrival.
       // An inactive/cancelled account also suppresses the token (codex GH
       // r8 P2): the CTA's destination refuses with account_inactive, so
       // the page must render call/text guidance instead of a dead link.
-      rescheduleToken: (svc.customer_active !== true || dispatchOwnedUnreviewed(svc) || visitInfo.visit
-        || (svc.visit_id && !visitInfo.visitUnknown
-          && (await require('../services/visit-groups').frozenVisitVerdict(db, svc.visit_id)).frozen))
+      rescheduleToken: (svc.customer_active !== true || dispatchOwnedUnreviewed(svc))
         ? null : svc.reschedule_token,
       // Dead-link guard (C3/C6): the "See open times" CTA's own destination
       // (/reschedule/:token) refuses to MOVE a visit that already starts

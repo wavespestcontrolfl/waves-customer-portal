@@ -370,6 +370,56 @@ describe('buildActivity digests', () => {
     });
     expect(items.map((i) => i.status)).toEqual(['awaiting_review', 'failed']);
   });
+
+  it('renders non-digest activityFeed FYI rows under their area agent instead of dropping them', () => {
+    const { items } = buildActivity({
+      activityFeed: [
+        {
+          id: 'inv-1',
+          category: 'inventory',
+          title: 'Receipt agent logged a purchase',
+          body: 'Added 2 gallons.',
+          link: '/admin/inventory',
+          metadata: { feed: 'activity', severity: 'fyi', area: 'Inventory' },
+          read_at: null,
+          done_at: null,
+          created_at: '2026-12-03T12:00:00Z',
+        },
+      ],
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id: 'digest:inv-1',
+      kind: 'digest',
+      agent: 'Inventory',
+      status: 'completed',
+      subtitle: 'inventory · FYI',
+      link: '/admin/inventory',
+    });
+  });
+
+  it('classifies open overdue-promises backlog rows in activityFeed as awaiting_review instead of FYI', () => {
+    const { items } = buildActivity({
+      activityFeed: [
+        {
+          id: 'ovd-1',
+          category: 'alert',
+          title: '5 promises to callers are overdue',
+          body: 'Open the Owed tab.',
+          link: '/admin/communications#tab=owed',
+          metadata: { triggerKey: 'call_commitments_overdue_summary', retired: false, feed: 'activity' },
+          read_at: null,
+          done_at: null,
+          created_at: '2026-12-03T12:00:00Z',
+        },
+      ],
+    });
+    expect(items[0]).toMatchObject({
+      id: 'digest:ovd-1',
+      status: 'awaiting_review',
+      subtitle: 'alert · needs review',
+    });
+  });
 });
 
 describe('getActivity gate', () => {

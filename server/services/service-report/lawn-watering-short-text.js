@@ -24,15 +24,22 @@
  */
 
 const { formatInches, _private: { formatWhen, WEEKDAYS } } = require('./lawn-watering-instruction');
-const { etDateString, etParts, parseETDateTime } = require('../../utils/datetime-et');
+const { afterVisitMorningWindowKind } = require('../lawn-watering-time-line');
+const { etDateString, etParts, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 
 const DRY_LABEL = 'today’s treatment has dried';
 const NONE_TEXT = 'No change. Keep your usual schedule.';
 const ANY_DAY = 'even on an off day';
 const COUNTS = 'Rain and regular watering count.';
-const EVENING_PHRASE = 'between 8 PM and midnight';
-const EVENING_START = '20:00';
-const EVENING_END = '23:59';
+const EARLY_MORNING_PHRASE = 'morning between 12:01 and 4 AM';
+const EARLY_MORNING_START = '00:01';
+const EARLY_MORNING_END = '04:00';
+const SIX_AM_PHRASE = 'morning at 6 AM';
+const SIX_AM_START = '06:00';
+// Four-hour morning run floor (06:00-10:00), symmetric with the 4-hour 00:01-04:00 order window
+// and matching SWFWMD's permanent 10 AM morning cutoff so multi-zone runs finish inside verified hours.
+const MIN_SIX_AM_RUN_MINUTES = 240;
+const MAX_WEEKDAY_OFFSET = 6;
 
 const ascii = (text) => text.replace(/’/g, "'").replace(/½/g, '1/2').replace(/¼/g, '1/4').replace(/¾/g, '3/4');
 const label = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
@@ -57,8 +64,8 @@ function holdSentence(instruction, alone) {
 }
 
 // How much to run, from the minutes the instruction was frozen with. `when` is
-// "by <deadline label>", or the evening window ("tonight between 8 PM and
-// midnight") when the caller found one (GATE_LAWN_WATERING_TEXT_HOURS).
+// "by <deadline label>", or the morning window ("Sat morning between 12:01 and
+// 4 AM" / "Sat morning at 6 AM") when the caller found one (GATE_LAWN_WATERING_TEXT_HOURS).
 function runClause(instruction, when) {
   const m = instruction.minutes || {};
   if (instruction.amountOnly === true) {
@@ -89,11 +96,12 @@ function laterSentence(instruction) {
 /**
  * @param {object} instruction  frozen buildWateringInstruction result
  * @param {object} [opts]
- * @param {string|null} [opts.eveningDay]  'tonight' or a short weekday from eveningWindowDay: the plain run clause
- *   names that day's evening window instead of the "by <deadline>" clock. Default null = today's text, byte for byte.
+ * @param {string|null} [opts.morningWindow]  phrase from morningWindowPhrase (e.g.
+ *   'Sat morning between 12:01 and 4 AM' or 'Sat morning at 6 AM'): replaces
+ *   "by <deadline>" on the plain run clause. Default null = deadline wording, byte for byte.
  * @returns {string|null}       the steps for the text, or null (send the full lines)
  */
-function shortWateringText(instruction, { eveningDay = null } = {}) {
+function shortWateringText(instruction, { morningWindow = null } = {}) {
   if (!instruction || typeof instruction !== 'object') return null;
   const { state } = instruction;
   if (state === 'none') return NONE_TEXT;
@@ -113,7 +121,7 @@ function shortWateringText(instruction, { eveningDay = null } = {}) {
       if (!amount) return null;
       parts.push(`${hasHold ? 'Then get' : 'Get'} about ${amount} of water by ${by}. ${COUNTS}`);
     } else {
-      const run = runClause(instruction, eveningDay ? `${eveningDay} ${EVENING_PHRASE}` : `by ${by}`);
+      const run = runClause(instruction, morningWindow || `by ${by}`);
       if (!run) return null;
       parts.push(`${hasHold ? `Then ${run}` : capital(run)}, ${ANY_DAY}.`);
       if (instruction.later) {
@@ -126,36 +134,67 @@ function shortWateringText(instruction, { eveningDay = null } = {}) {
   return ascii(parts.join(' '));
 }
 
+// Minimum cycle minutes prescribed by the frozen instruction (0 when amount-only or unknown).
+// When both spray and rotor zones are printed, require at least one of each back-to-back.
+function prescribedCycleMinutes(instruction) {
+  const m = instruction && instruction.minutes;
+  if (!m || typeof m !== 'object') return 0;
+  const measured = posNum(m.measured) || 0;
+  const spray = posNum(m.spray) || 0;
+  const rotor = posNum(m.rotor) || 0;
+  return Math.max(measured, spray + rotor);
+}
+
+function hhmmAfterSixAm(minutes) {
+  const total = 6 * 60 + Math.ceil(minutes);
+  if (!Number.isFinite(total) || total >= 24 * 60) return null;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 /**
- * The evening window the short text may name (owner 2026-11-15, GATE_LAWN_WATERING_TEXT_HOURS): the first ET evening
- * window [20:00, 23:59] that starts at or after the hold end (else the completion) and ends by the water-in deadline,
- * when the restriction policy in force at its start allows watering for all of it. Pure: `policyAt(instant)` returns the
- * policy (or null) and carries the county.
- * @returns {string|null} 'tonight' (the window is on the completion's ET day), else the short weekday as formatWhen
- *   prints it; null = no window, so the text keeps its "by <deadline>" wording.
+ * The morning window the short text may name (owner 2026-12-03, GATE_LAWN_WATERING_TEXT_HOURS):
+ * walks up to 5 ET calendar days after the completion day (6+ days out is ambiguous as a bare
+ * weekday and keeps the deadline wording) to find the first lawful morning window that starts
+ * at or after `max(holdUntil || completedAt, nowMs)`, fits the prescribed cycle duration, and
+ * finishes by `waterInBy`.
+ *   - Under a policy that allows 06:00 through max(10:00, 06:00 + prescribed cycle) (or explicit
+ *     noHourRestriction): `<Day> morning at 6 AM`.
+ *   - Under a water-shortage order allowing 12:01-4:00 AM (e.g. SWFWMD Modified Phase III) whose
+ *     elapsed span fits the prescribed cycle: `<Day> morning between 12:01 and 4 AM`.
+ *   - Never recommends evening (8 PM - midnight) watering; same-day deadlines, zero-day policies,
+ *     cycles that overrun the verified window, or unknown/expired policies return null so the text
+ *     keeps its "by <deadline>" wording.
+ * Pure: `policyAt(instant)` returns the restriction policy in force at the candidate window start.
+ * @returns {string|null}
  */
-function eveningWindowDay(instruction, policyAt) {
+function morningWindowPhrase(instruction, policyAt, opts) {
   if (!instruction || typeof policyAt !== 'function') return null;
-  const floor = Date.parse(instruction.holdUntil || instruction.completedAt);
+  const baseFloor = Date.parse(instruction.holdUntil || instruction.completedAt);
   const completed = Date.parse(instruction.completedAt);
   const deadline = Date.parse(instruction.waterInBy);
-  if (![floor, completed, deadline].every(Number.isFinite)) return null;
-  const completedDay = etDateString(new Date(completed));
-  let day = etDateString(new Date(floor));
-  for (let i = 0; i < 30; i += 1) {
-    const start = parseETDateTime(`${day}T${EVENING_START}`);
-    if (start.getTime() > deadline) return null;
-    if (start.getTime() >= floor) {
-      if (parseETDateTime(`${day}T${EVENING_END}`).getTime() > deadline) return null;
-      const policy = policyAt(start);
-      const windows = policy && policy.noHourRestriction !== true && Array.isArray(policy.allowedHours) ? policy.allowedHours : [];
-      if (!windows.some((w) => w.start <= EVENING_START && w.end >= EVENING_END)) return null;
-      if (day === completedDay) return 'tonight';
-      const days = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${completedDay}T00:00:00Z`)) / 86400000);
-      // A weekday alone is ambiguous six or more days out (formatWhen prints the date then): keep the deadline wording.
-      return days >= 6 ? null : WEEKDAYS[etParts(start).dayOfWeek];
+  if (![baseFloor, completed, deadline].every(Number.isFinite)) return null;
+  const nowMs = opts && opts.nowMs;
+  const floor = Number.isFinite(nowMs) ? Math.max(baseFloor, nowMs) : baseFloor;
+  if (floor > deadline) return null;
+  const cycleMinutes = prescribedCycleMinutes(instruction);
+  const sixAmMinutes = Math.max(MIN_SIX_AM_RUN_MINUTES, cycleMinutes);
+  const sixAmMinEnd = hhmmAfterSixAm(sixAmMinutes);
+  const completedDate = new Date(completed);
+  for (let offset = 0; offset < MAX_WEEKDAY_OFFSET; offset += 1) {
+    const day = etDateString(addETDays(completedDate, offset));
+    const earlyStart = parseETDateTime(`${day}T${EARLY_MORNING_START}`);
+    if (earlyStart.getTime() > deadline) return null;
+    const earlyEnd = parseETDateTime(`${day}T${EARLY_MORNING_END}`);
+    if (earlyStart.getTime() >= floor && earlyEnd.getTime() <= deadline
+      && cycleMinutes * 60000 <= (earlyEnd.getTime() - earlyStart.getTime())
+      && afterVisitMorningWindowKind(policyAt(earlyStart), { minEnd: sixAmMinEnd }) === 'early_morning_order') {
+      return `${WEEKDAYS[etParts(earlyStart).dayOfWeek]} ${EARLY_MORNING_PHRASE}`;
     }
-    day = new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const sixStart = parseETDateTime(`${day}T${SIX_AM_START}`);
+    if (sixAmMinEnd && sixStart.getTime() >= floor && sixStart.getTime() + sixAmMinutes * 60000 <= deadline
+      && afterVisitMorningWindowKind(policyAt(sixStart), { minEnd: sixAmMinEnd }) === 'morning_6am') {
+      return `${WEEKDAYS[etParts(sixStart).dayOfWeek]} ${SIX_AM_PHRASE}`;
+    }
   }
   return null;
 }
@@ -180,4 +219,4 @@ function shortForecastSentence(instruction, fullLine) {
   return ascii(`Rain forecast: about ${rain} by ${checkpoint}. If ${amount} falls by then, skip the run. If not, run it.`);
 }
 
-module.exports = { shortWateringText, shortForecastSentence, eveningWindowDay };
+module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase };

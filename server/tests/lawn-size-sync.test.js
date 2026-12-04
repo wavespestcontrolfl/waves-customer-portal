@@ -363,3 +363,59 @@ describe('lawn-area confirmation for the weekly plan (codex #6498 r1 P2)', () =>
     expect(mockConfirm).not.toHaveBeenCalled();
   });
 });
+
+describe('estimate acceptance syncLawnSizeFromEstimate (real callee, owner 2026-12-03)', () => {
+  const { syncLawnSizeFromEstimate } = require('../services/estimate-converter');
+  const estimate = { id: 'e-ai-1', property_id: null, address: '100 Main St, Bradenton, FL 34205' };
+  const aiData = (over = {}) => adminEstimate({ turfBasis: 'estimatedTurfSf', turfEstimated: true, lawnSqFt: 7500, ...over });
+  beforeEach(() => { mockAudit.mockClear(); mockColumn = true; });
+
+  test('empty turf profile + AI estimate (500..20,000 sq ft) writes lawn_sqft, mirrors, and acceptance audit row', async () => {
+    const db = fakeDb({ turf: undefined });
+    await syncLawnSizeFromEstimate(db, {
+      writesLawnSize: true, customerId: 'c1', estimate, estimateData: aiData(), estimateId: estimate.id,
+    });
+    expect(db.state.turf.lawn_sqft).toBe(7500);
+    expect(db.state.customers.property_sqft).toBe(7500);
+    expect(db.state.primary.property_sqft).toBe(7500);
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit.mock.calls[0][0]).toMatchObject({
+      customer_id: 'c1', estimate_id: estimate.id, sqft: 7500, trigger: 'acceptance', basis: 'estimatedTurfSf', source: 'unconfirmed_estimate',
+    });
+  });
+
+  test('AI estimate never overwrites an existing stored size on acceptance', async () => {
+    const db = fakeDb({ turf: { lawn_sqft: 4200 }, customer: { property_sqft: 4200 }, primary: { property_sqft: 4200 } });
+    await syncLawnSizeFromEstimate(db, {
+      writesLawnSize: true, customerId: 'c1', estimate, estimateData: aiData(), estimateId: estimate.id,
+    });
+    expect(db.state.turf.lawn_sqft).toBe(4200);
+    expect(db.state.writes).toEqual([]);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('AI estimate outside 500..20,000 sq ft or writesLawnSize=false writes nothing', async () => {
+    for (const sqft of [400, 25000]) {
+      const db = fakeDb({ turf: undefined });
+      await syncLawnSizeFromEstimate(db, {
+        writesLawnSize: true, customerId: 'c1', estimate, estimateData: aiData({ lawnSqFt: sqft }), estimateId: estimate.id,
+      });
+      expect(db.state.writes).toEqual([]);
+    }
+    const nonLawn = fakeDb({ turf: undefined });
+    await syncLawnSizeFromEstimate(nonLawn, {
+      writesLawnSize: false, customerId: 'c1', estimate, estimateData: aiData(), estimateId: estimate.id,
+    });
+    expect(nonLawn.state.writes).toEqual([]);
+  });
+
+  test('confirmed estimate still overwrites an existing size on acceptance', async () => {
+    const db = fakeDb({ turf: { lawn_sqft: 4200 }, customer: { property_sqft: 4200 }, primary: { property_sqft: 4200 } });
+    await syncLawnSizeFromEstimate(db, {
+      writesLawnSize: true, customerId: 'c1', estimate, estimateData: adminEstimate({ lawnSqFt: 6100 }), estimateId: estimate.id,
+    });
+    expect(db.state.turf.lawn_sqft).toBe(6100);
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit.mock.calls[0][0]).toMatchObject({ trigger: 'acceptance', source: 'priced_line', sqft: 6100 });
+  });
+});

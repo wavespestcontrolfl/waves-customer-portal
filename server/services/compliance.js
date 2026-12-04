@@ -19,6 +19,14 @@ function parseConditionsObject(raw) {
   }
 }
 
+async function lookupCatalogByLiteralName(k, productName) {
+  const needle = String(productName || '').trim();
+  if (!needle) return null;
+  const escaped = needle.replace(/[\\%_]/g, '\\$&');
+  const candidate = await k('products_catalog').where('name', 'ilike', `%${escaped}%`).first();
+  return candidate && String(candidate.name || '').toLowerCase().includes(needle.toLowerCase()) ? candidate : null;
+}
+
 // Wind record proof for the DACS export, read off the visit's saved weather
 // (service_records.conditions): the model reading's instant as an ET wall time
 // "YYYY-MM-DD h:mm AM/PM" (the capture time when the record predates
@@ -372,9 +380,7 @@ const ComplianceService = {
       if (sp.product_id) {
         catalog = await k('products_catalog').where({ id: sp.product_id }).first();
       } else if (sp.product_name) {
-        catalog = await k('products_catalog')
-          .where('name', 'ilike', `%${sp.product_name}%`)
-          .first();
+        catalog = await lookupCatalogByLiteralName(k, sp.product_name);
       }
 
       const productId = catalog?.id || sp.product_id || null;

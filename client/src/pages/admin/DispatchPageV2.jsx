@@ -43,7 +43,7 @@ import {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { createPortal } from "react-dom";
-import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import {
   DispatchOfflineBanner,
   blockOfflineEnRoute,
@@ -55,7 +55,10 @@ import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
-import { navigateToCustomerMessages } from "../../components/schedule/customerMessageHref";
+import { customerMessageHref } from "../../components/schedule/customerMessageHref";
+import { formatTimeWindow } from "../../components/schedule/timeWindow";
+import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
+import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import {
   ViewModeSelectorV2,
@@ -395,17 +398,59 @@ function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose
   );
 }
 
+function firstTrimmed(values) {
+  for (const v of values) {
+    const s = String(v ?? "").trim();
+    if (s) return s;
+  }
+  return "";
+}
+
+export function buildScheduleMessageTarget(svc, isAdminRole) {
+  if (!svc || !customerMessageHref(svc, { requireCustomerId: !isAdminRole })) return null;
+  const id = firstTrimmed([svc.customerId, svc.customer_id]) || null;
+  const phone = firstTrimmed([svc.customerPhone, svc.customer_phone, svc.phone]);
+  const firstName = firstTrimmed([svc.customerName, svc.customer_name]);
+  const greetingFirstName = id ? (firstTrimmed([svc.customerFirstName]) || null) : null;
+  const windowLabel = formatTimeWindow(
+    svc.windowStart || svc.window_start,
+    svc.windowEnd || svc.window_end,
+  );
+  const address = String(svc.address || "").trim();
+  return {
+    customer: { id, firstName, lastName: "", phone },
+    greetingFirstName,
+    subtitle: [windowLabel, address].filter(Boolean).join(" · "),
+  };
+}
+
+function ScheduleMessageSheet({ target, isAdmin, onClose }) {
+  const quickReplies = useMemo(
+    () => (target ? buildScheduleQuickReplies(target.greetingFirstName) : null),
+    [target],
+  );
+  if (!target) return null;
+  return (
+    <CustomerSmsPanel
+      key={target.customer.id || target.customer.phone}
+      customer={target.customer}
+      subtitle={target.subtitle}
+      quickReplies={quickReplies}
+      layout="sheet"
+      isAdmin={isAdmin}
+      markReadOnOpen={isAdmin}
+      open
+      onClose={onClose}
+    />
+  );
+}
+
 export default function DispatchPageV2({
   activeTab: controlledActiveTab,
   setOpenCreateHandler,
 } = {}) {
   const isMobile = useIsMobile();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const openCustomerMessages = useCallback(
-    (svc) => navigateToCustomerMessages(navigate, svc),
-    [navigate],
-  );
   const feedbackRetryEnabled = searchParams.get("feedback") === "1";
   // Controlled mode: when AdminDispatchPage drives the active sub-tab via
   // the top-level pill, the internal tab strip + mobile pills + More sheet
@@ -501,6 +546,14 @@ export default function DispatchPageV2({
   // cache write can leave it missing or stale), as fastCompleteOperatorOf reads.
   const verifiedRole = (outlet?.user?.id ? outlet.user : getAdminUser())?.role || null;
   const isAdminRole = verifiedRole === "admin";
+  const [messageTarget, setMessageTarget] = useState(null);
+  const openCustomerMessages = useCallback(
+    (svc) => {
+      setMessageTarget((prev) => buildScheduleMessageTarget(svc, isAdminRole) || prev);
+    },
+    [isAdminRole],
+  );
+  const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
   const scheduleTabs = SCHEDULE_TABS.filter((t) => !t.adminOnly || isAdminRole);
   const [closingVisitId, setClosingVisitId] = useState(null);
   const [projectService, setProjectService] = useState(null);
@@ -3095,6 +3148,11 @@ export default function DispatchPageV2({
         />
       )}
       </Suspense>
+      <ScheduleMessageSheet
+        target={messageTarget}
+        isAdmin={isAdminRole}
+        onClose={closeCustomerMessages}
+      />
     </div>
   );
 }

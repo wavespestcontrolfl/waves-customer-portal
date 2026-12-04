@@ -1,0 +1,232 @@
+'use strict';
+/**
+ * Lawn photo progression, smart same-light baseline selection, 2400px display
+ * key preference, gated Method A light-matched URL resolution, and Visit-1
+ * front reference lookup for field capture (owner 2026-12-03).
+ */
+const { pairBeforeAfterPhotos } = require('./lawn-visit-input');
+const { lightsCompatible } = require('./lawn-lighting');
+const shotList = require('./lawn-photo-shots');
+const { formatETTime } = require('../utils/datetime-et');
+
+const LIGHT_LABELS = Object.freeze({
+  full_sun: 'Full sun',
+  mixed_sun_shade: 'Sun & shadows',
+  overcast: 'Overcast',
+  open_shade: 'Shade',
+  low_light: 'Low light',
+});
+const KNOWN_PAIR_LIGHTS = new Set(['full_sun', 'mixed_sun_shade', 'overcast', 'open_shade']);
+const lightLabelOf = (light) => LIGHT_LABELS[light] || null;
+
+function formatPhotoTimeEt(takenAt) {
+  if (!takenAt) return null;
+  const d = takenAt instanceof Date ? takenAt : new Date(takenAt);
+  if (!Number.isFinite(d.getTime())) return null;
+  try { return formatETTime(d); } catch { return null; }
+}
+
+function preferredPhotoS3Key(photo) {
+  const displayKey = photo?.display_s3_key;
+  if (displayKey && !String(displayKey).startsWith('pending/')) return displayKey;
+  const key = photo?.s3_key;
+  return key && !String(key).startsWith('pending/') ? key : null;
+}
+
+function lightMatchedPhotoS3Key(photo, lightMatchLive = false) {
+  if (!lightMatchLive) return null;
+  const key = photo?.light_matched_s3_key;
+  return key && !String(key).startsWith('pending/') ? key : null;
+}
+
+function pickBaselineFrontPhoto(photos = []) {
+  const list = Array.isArray(photos) ? photos : [];
+  const front = list.find((p) => String(p?.zone || '').trim().toLowerCase() === 'front' && preferredPhotoS3Key(p));
+  return front || list.find((p) => !shotList.isDetailShot(p?.zone) && preferredPhotoS3Key(p)) || null;
+}
+
+function chooseDefaultBeforeIndex(frames) {
+  if (!Array.isArray(frames) || frames.length < 3) return 0;
+  const latest = frames[frames.length - 1];
+  if (!KNOWN_PAIR_LIGHTS.has(latest?.light)) return 0;
+  const matchIdx = frames.slice(0, -1).findIndex((f) => lightsCompatible(f.light, latest.light));
+  return matchIdx >= 0 ? matchIdx : 0;
+}
+
+function toYmd(val) {
+  if (!val) return null;
+  return (val instanceof Date ? val.toISOString() : String(val)).slice(0, 10) || null;
+}
+
+const isFrontZone = (p) => String(p?.zone || '').trim().toLowerCase() === 'front';
+
+function selectAnchorPairGroup({ historyRows, photosByAssessment, latestCandidates, currentId, latestDate, dateOf }) {
+  const groups = new Map();
+  const latestFronts = latestCandidates.filter(isFrontZone);
+  let earliestPriorDate = null;
+  const recordPair = (row, rowDate, { before, after }) => {
+    if (!before || !after) return;
+    const key = String(after.id || after.s3_key);
+    if (!groups.has(key)) groups.set(key, { after, priors: [] });
+    const priors = groups.get(key).priors;
+    const idx = priors.findIndex((p) => p.date === rowDate);
+    if (idx >= 0) priors[idx] = { row, photo: before, date: rowDate };
+    else priors.push({ row, photo: before, date: rowDate });
+  };
+  for (const row of historyRows) {
+    if (!row?.id || String(row.id) === currentId) continue;
+    const rowDate = toYmd(dateOf(row));
+    if (!rowDate || rowDate >= latestDate) continue;
+    if (!earliestPriorDate || rowDate < earliestPriorDate) earliestPriorDate = rowDate;
+    const rowPhotos = photosByAssessment.get(String(row.id)) || [];
+    const rowFronts = latestFronts.length ? rowPhotos.filter(isFrontZone) : [];
+    if (rowFronts.length) recordPair(row, rowDate, pairBeforeAfterPhotos(rowFronts, latestFronts));
+    recordPair(row, rowDate, pairBeforeAfterPhotos(rowPhotos, latestCandidates));
+  }
+  for (const g of groups.values()) {
+    g.priors.sort((a, b) => a.date.localeCompare(b.date));
+  }
+  const ranked = [...groups.values()].sort((a, b) => {
+    const aInit = earliestPriorDate && a.priors[0]?.date === earliestPriorDate ? 1 : 0;
+    const bInit = earliestPriorDate && b.priors[0]?.date === earliestPriorDate ? 1 : 0;
+    const aFront = String(a.after?.zone || '').toLowerCase() === 'front' ? 1 : 0;
+    const bFront = String(b.after?.zone || '').toLowerCase() === 'front' ? 1 : 0;
+    return (bInit - aInit) || (bFront - aFront) || (b.priors.length - a.priors.length);
+  });
+  return ranked[0] || null;
+}
+
+async function signFramePhoto({ row, photo, date, light, score, signUrl, lightMatchLive }) {
+  const primaryKey = preferredPhotoS3Key(photo);
+  if (!primaryKey) return null;
+  const originalUrl = await signUrl(primaryKey);
+  if (!originalUrl) return null;
+  const lmKey = lightMatchedPhotoS3Key(photo, lightMatchLive);
+  const lightMatchedUrl = lmKey ? await signUrl(lmKey) : null;
+  return {
+    assessmentId: String(row.id),
+    date,
+    timeEt: formatPhotoTimeEt(photo.taken_at),
+    light: light || 'unknown',
+    lightLabel: lightLabelOf(light),
+    url: originalUrl,
+    originalUrl,
+    ...(lightMatchedUrl ? { lightMatchedUrl } : {}),
+    score,
+  };
+}
+
+async function buildProgressionFrames({
+  historyRows = [], photosByAssessment = new Map(), lightsByAssessment = new Map(),
+  currentAssessment, scoreOf, dateOf, signUrl, lightMatchLive = false,
+}) {
+  if (!currentAssessment?.id || !Array.isArray(historyRows) || historyRows.length < 2) return null;
+  const currentId = String(currentAssessment.id);
+  const latestCandidates = photosByAssessment.get(currentId) || [];
+  const latestDate = toYmd(dateOf(currentAssessment));
+  if (!latestCandidates.length || !latestDate) return null;
+
+  const anchor = selectAnchorPairGroup({ historyRows, photosByAssessment, latestCandidates, currentId, latestDate, dateOf });
+  if (!anchor?.priors?.length) return null;
+
+  const signEntry = (row, photo, date) => signFramePhoto({
+    row, photo, date, light: lightsByAssessment.get(String(row.id)) || 'unknown', score: scoreOf(row), signUrl, lightMatchLive,
+  });
+  const signedPriors = (await Promise.all(anchor.priors.map(({ row, photo, date }) => signEntry(row, photo, date)))).filter(Boolean);
+  const signedAfter = await signEntry(currentAssessment, anchor.after, latestDate);
+  if (!signedPriors.length || !signedAfter) return null;
+
+  const frames = [...signedPriors, signedAfter];
+  const defaultBeforeIndex = chooseDefaultBeforeIndex(frames);
+  return {
+    frames: frames.map((f, idx) => ({ ...f, isDefaultBaseline: idx === defaultBeforeIndex })),
+    defaultBeforeIndex,
+    smartBaselineMatched: defaultBeforeIndex > 0,
+  };
+}
+
+async function findBaselineRowForVisit(scheduledService, currentAssessmentId, { knex, propertyHistoryEnabled, customerId, visitDate }) {
+  if (propertyHistoryEnabled) {
+    const { baseline } = await require('./lawn-assessment-history')
+      .historyBeforeVisit({ customerId, scheduledService, throughVisitDate: visitDate }, knex);
+    return baseline || null;
+  }
+  const rows = await knex('lawn_assessments as la')
+    .leftJoin('scheduled_services as ss', 'la.service_id', 'ss.id')
+    .select('la.id', 'la.service_id', 'la.service_date', 'la.created_at', 'ss.scheduled_date as appointment_date')
+    .where('la.customer_id', customerId)
+    .where('la.confirmed_by_tech', true)
+    .orderBy('la.service_date', 'asc')
+    .orderBy('la.created_at', 'asc');
+  return rows.find((r) => {
+    if (currentAssessmentId && String(r.id) === String(currentAssessmentId)) return false;
+    if (r.service_id && String(r.service_id) === String(scheduledService.id)) return false;
+    const ymd = toYmd(r.service_id ? r.appointment_date : r.service_date);
+    return ymd && ymd < visitDate;
+  }) || null;
+}
+
+async function loadBaselineFrontPhotoForVisit(scheduledService, currentAssessmentId, { knex, photoService, propertyHistoryEnabled }) {
+  const customerId = scheduledService?.customer_id;
+  const visitDate = toYmd(scheduledService?.scheduled_date);
+  if (!customerId || !visitDate || !photoService) return null;
+
+  const baselineRow = await findBaselineRowForVisit(scheduledService, currentAssessmentId, { knex, propertyHistoryEnabled, customerId, visitDate });
+  if (!baselineRow?.id) return null;
+
+  const photos = await knex('lawn_assessment_photos')
+    .where({ assessment_id: baselineRow.id, customer_visible: true })
+    .orderBy('is_best_photo', 'desc')
+    .orderBy('quality_score', 'desc')
+    .orderBy('photo_order', 'asc');
+  const key = preferredPhotoS3Key(pickBaselineFrontPhoto(photos));
+  if (!key) return null;
+
+  const url = await photoService.getViewUrl(key, photoService.CUSTOMER_DWELL_TTL_SECONDS);
+  const date = toYmd(baselineRow.visit_date || baselineRow.appointment_date || baselineRow.service_date);
+  return url ? { url, date } : null;
+}
+
+async function loadBaselineFrontPhotoField(scheduledService, currentAssessmentId, { knex, photoService, propertyHistoryEnabled, onError }) {
+  if (!scheduledService || !photoService) return {};
+  try {
+    const baselineFrontPhoto = await loadBaselineFrontPhotoForVisit(
+      scheduledService, currentAssessmentId || null, { knex, photoService, propertyHistoryEnabled },
+    );
+    return baselineFrontPhoto ? { baselineFrontPhoto } : {};
+  } catch (err) {
+    if (typeof onError === 'function') onError(err);
+    return {};
+  }
+}
+
+function formatReportV2Progression(source, beforeAfter, { monthLabel, num, baselineDate = null }) {
+  const rawProgression = Array.isArray(source) ? source : source?.progression;
+  const expectedFirst = toYmd(baselineDate ?? source?.beforeAfter?.before?.date);
+  const startsAtBaseline = !expectedFirst || toYmd(rawProgression?.[0]?.date) === expectedFirst;
+  if (Array.isArray(rawProgression) && rawProgression.length >= 2 && startsAtBaseline) {
+    return rawProgression.map((f) => ({
+      label: monthLabel(f.date),
+      date: f.date || null,
+      url: f.url,
+      originalUrl: f.originalUrl || f.url,
+      ...(f.lightMatchedUrl ? { lightMatchedUrl: f.lightMatchedUrl } : {}),
+      ...(f.timeEt ? { timeEt: f.timeEt } : {}),
+      ...(f.lightLabel ? { lightLabel: f.lightLabel } : {}),
+      ...(f.isDefaultBaseline ? { isDefaultBaseline: true } : {}),
+      score: num(f.score),
+    }));
+  }
+  return beforeAfter
+    ? [
+      { label: beforeAfter.before.label, url: beforeAfter.before.url, score: beforeAfter.before.score },
+      { label: beforeAfter.after.label, url: beforeAfter.after.url, score: beforeAfter.after.score },
+    ]
+    : null;
+}
+
+module.exports = {
+  LIGHT_LABELS, lightLabelOf, formatPhotoTimeEt, preferredPhotoS3Key, lightMatchedPhotoS3Key,
+  pickBaselineFrontPhoto, chooseDefaultBeforeIndex, buildProgressionFrames,
+  loadBaselineFrontPhotoForVisit, loadBaselineFrontPhotoField, formatReportV2Progression,
+};

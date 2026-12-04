@@ -14,6 +14,7 @@ const { getLatestTurfHeight, getTurfHeightTrend } = require('../services/turf-he
 const { buildMowingHeightContext } = require('../services/service-report/turf-height');
 const logger = require('../services/logger');
 const { pairBeforeAfterPhotos } = require('../services/lawn-visit-input');
+const { preferredPhotoS3Key, buildProgressionFrames } = require('../services/lawn-photo-progression');
 const { labelPicksFromStored, pickedReportLabel } = require('../services/lawn-photo-shots');
 const { resolvePropertyCoordinates } = require('../services/property-coordinates');
 
@@ -40,6 +41,42 @@ function pickedLabelReader(assessment) {
 // =========================================================================
 // Helper: generate signed URL for a photo record
 // =========================================================================
+async function attachPortalProgression(beforeAfter, { assessments, latest, customerId, calcOverall }) {
+  try {
+    const gatesMod = require('../config/feature-gates');
+    const lightMatchLive = Boolean(gatesMod.lawnPhotoLightMatchLive());
+    const ids = assessments.map((a) => a.id);
+    const allVis = await db('lawn_assessment_photos')
+      .whereIn('assessment_id', ids)
+      .where({ customer_visible: true })
+      .orderByRaw('is_best_photo DESC, quality_score DESC, photo_order ASC');
+    const byAssess = new Map();
+    for (const p of allVis) {
+      const k = String(p.assessment_id);
+      if (!byAssess.has(k)) byAssess.set(k, []);
+      byAssess.get(k).push(p);
+    }
+    const visitAssessOn = Boolean(gatesMod.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'));
+    const lights = visitAssessOn
+      ? await require('../services/lawn-lighting').loadVisitLights(db, ids, { customerId }).catch(() => new Map())
+      : new Map();
+    const prog = await buildProgressionFrames({
+      historyRows: assessments,
+      photosByAssessment: byAssess,
+      lightsByAssessment: lights,
+      currentAssessment: latest,
+      scoreOf: calcOverall,
+      dateOf: (a) => a.service_date,
+      signUrl: signedUrl,
+      lightMatchLive,
+    });
+    if (prog?.frames?.length >= 2) {
+      beforeAfter.progression = prog.frames;
+      beforeAfter.defaultBeforeIndex = prog.defaultBeforeIndex;
+    }
+  } catch { /* fail-soft: keep basic beforeAfter */ }
+}
+
 async function signedUrl(s3Key) {
   if (!s3Key || !PhotoService || s3Key.startsWith('pending/')) return null;
   try {
@@ -191,7 +228,7 @@ router.get('/:customerId', async (req, res, next) => {
     const photosWithUrls = await Promise.all(
       latestPhotos.map(async (p) => ({
         id: p.id,
-        url: await signedUrl(p.s3_key),
+        url: await signedUrl(preferredPhotoS3Key(p)),
         type: p.photo_type,
         zone: p.zone,
         ...(pickedLabelFor(p) ? { labelPicked: pickedLabelFor(p) } : {}),
@@ -224,13 +261,13 @@ router.get('/:customerId', async (req, res, next) => {
       beforeAfter = {
         before: {
           date: initial.service_date,
-          photoUrl: initialBest ? await signedUrl(initialBest.s3_key) : null,
+          photoUrl: initialBest ? await signedUrl(preferredPhotoS3Key(initialBest)) : null,
           overallScore: calcOverall(initial),
           notes: initial.observations,
         },
         after: {
           date: latest.service_date,
-          photoUrl: latestBest ? await signedUrl(latestBest.s3_key) : null,
+          photoUrl: latestBest ? await signedUrl(preferredPhotoS3Key(latestBest)) : null,
           overallScore: calcOverall(latest),
           notes: latest.observations,
         },
@@ -247,6 +284,7 @@ router.get('/:customerId', async (req, res, next) => {
           ),
         },
       };
+      await attachPortalProgression(beforeAfter, { assessments, latest, customerId, calcOverall });
     }
 
     // Build trend data for chart
@@ -377,7 +415,7 @@ router.get('/:customerId/history', async (req, res, next) => {
         const photo = photoMap[a.id];
         return {
           ...formatScore(a),
-          photoUrl: photo ? await signedUrl(photo.s3_key) : null,
+          photoUrl: photo ? await signedUrl(preferredPhotoS3Key(photo)) : null,
           isBaseline: a.is_baseline,
         };
       })
@@ -416,7 +454,7 @@ router.get('/:customerId/photos/:assessmentId', async (req, res, next) => {
     const photosWithUrls = await Promise.all(
       photos.map(async (p) => ({
         id: p.id,
-        url: await signedUrl(p.s3_key),
+        url: await signedUrl(preferredPhotoS3Key(p)),
         type: p.photo_type,
         zone: p.zone,
         ...(pickedLabelFor(p) ? { labelPicked: pickedLabelFor(p) } : {}),

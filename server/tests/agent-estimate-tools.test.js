@@ -118,14 +118,15 @@ const INPUT = {
     homeSqFt: { value: 2000, source: 'county', confidence: 'high' },
     'services.pest.frequency': { value: 'quarterly', source: 'operator_confirmation', confidence: 'high' },
   },
-  // The pest card has 3 visits: its rodent bait and mosquito visits were copies of the cards the rodent and mosquito
-  // programs own (PR #8672), so the rodent baits are reviewed under the rodent program, not here.
-  protocolReview: [{ serviceKey: 'pest', programKey: 'pest', visitCount: 3 }],
+  // The pest card has 4 visits ([1, 3, 4, 5]); rodent bait and mosquito visits live under their own programs.
+  protocolReview: [{ serviceKey: 'pest', programKey: 'pest', visitCount: 4 }],
   inventoryReview: [
     { serviceKey: 'pest', productName: 'LESCO Crosscheck Plus', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Atticus Antapex WSG', status: 'in_stock', onHand: 8 },
-    { serviceKey: 'pest', productName: 'Advion WDG Granular', status: 'in_stock', onHand: 8 },
+    { serviceKey: 'pest', productName: 'Advion Insect Granule', status: 'in_stock', onHand: 8 },
     { serviceKey: 'pest', productName: 'Advion Ant Gel', status: 'in_stock', onHand: 8 },
+    { serviceKey: 'pest', productName: 'Tekko Pro IGR', status: 'in_stock', onHand: 8 },
+    { serviceKey: 'pest', productName: 'Topchoice Granular Insecticide', status: 'in_stock', onHand: 8 },
   ],
 };
 
@@ -721,7 +722,7 @@ describe('Agent Estimate draft tool', () => {
 
     expect(result.lane_reasons).toEqual(expect.arrayContaining([
       'inventory review for pest is missing protocol product: Atticus Antapex WSG',
-      'inventory review for pest is missing protocol product: Advion WDG Granular',
+      'inventory review for pest is missing protocol product: Advion Insect Granule',
     ]));
   });
 

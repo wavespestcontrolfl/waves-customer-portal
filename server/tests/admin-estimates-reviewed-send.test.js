@@ -46,7 +46,7 @@ jest.mock('../services/email-template-library', () => {
   const version = { id: 'synthetic-email-version' };
   const renderTemplate = jest.fn(({ payload }) => ({
     subject: 'Synthetic estimate message',
-    text: `${payload.price_summary}\n${payload.estimate_url}`,
+    text: [payload.service_summary, payload.scope_summary, payload.estimate_url].filter(Boolean).join('\n'),
     html: '<p>Synthetic estimate message</p>',
   }));
   return {
@@ -201,14 +201,14 @@ function estimateDatabase(table) {
   return builder;
 }
 
-async function invoke(path, method, body = {}) {
+async function invoke(path, method, body = {}, query = {}) {
   const layer = router.stack.find((entry) => entry.route?.path === path && entry.route?.methods[method]);
   const res = { statusCode: 200, body: null };
   res.status = jest.fn((code) => { res.statusCode = code; return res; });
   res.set = jest.fn(() => res);
   res.json = jest.fn((value) => { res.body = value; return res; });
   const next = jest.fn();
-  await layer.route.stack.at(-1).handle({ params: { id: row.id }, body, query: {} }, res, next);
+  await layer.route.stack.at(-1).handle({ params: { id: row.id }, body, query }, res, next);
   if (next.mock.calls.length) throw next.mock.calls[0][0];
   return res;
 }
@@ -1685,7 +1685,8 @@ describe('reviewed message parity', () => {
     row.status = 'draft';
     const response = await invoke('/:id/send-preview', 'get');
     expect(response.statusCode).toBe(200);
-    expect(response.body.messages.email.text).toContain('Priced per application');
+    expect(response.body.messages.email.text).not.toContain('$');
+    expect(response.body.messages.email.text).toContain('synthetic-estimate-token');
     expect(require('../routes/admin-sms-templates').getTemplate).toHaveBeenCalledWith(
       'estimate_sent', expect.any(Object), {}, { noVariants: true, audit: false },
     );
@@ -1716,7 +1717,7 @@ describe('reviewed message parity', () => {
     expect(require('nodemailer').createTransport).not.toHaveBeenCalled();
   });
 
-  test('commercial proposal preview and delivery use the same authoritative price summary', async () => {
+  test('commercial proposal preview and delivery omit pricing and show non-price scope summary', async () => {
     row.estimate_data = { proposal: {
       enabled: true,
       buildings: [{ name: 'Synthetic property', lineItems: [
@@ -1725,17 +1726,16 @@ describe('reviewed message parity', () => {
       ] }],
     } };
     const preview = await invoke('/:id/send-preview', 'get');
-    const firstYearTotal = computeProposalTotals(normalizeProposal(row)).firstYearTotal;
-    expect(firstYearTotal).toBeGreaterThan(0);
+    expect(preview.body.proposalMode).toBe(true);
     const result = await router.sendEstimateNow(structuredClone(row), 'email');
     expect(result.sent).toBe(true);
     const payload = email.sendTemplate.mock.calls[0][0].payload;
-    expect(preview.body.messages.email.text.split('\n')[0]).toBe(payload.price_summary);
-    expect(payload.price_summary).toContain(`first-year total $${firstYearTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-    expect(payload.price_summary).not.toMatch(/tax/);
+    expect(payload).not.toHaveProperty('price_summary');
+    expect(payload.scope_summary).toBe('Commercial proposal · 1 building');
+    expect(preview.body.messages.email.text).not.toContain('$');
   });
 
-  test('a taxed commercial proposal email price line states the tax amount and rate beside the first-year total', async () => {
+  test('a taxed commercial proposal email keeps pricing on the proposal PDF/page, not in the email body', async () => {
     row.estimate_data = { proposal: {
       enabled: true,
       taxRate: 0.07,
@@ -1745,11 +1745,9 @@ describe('reviewed message parity', () => {
     } };
     const result = await router.sendEstimateNow(structuredClone(row), 'email');
     expect(result.sent).toBe(true);
-    const { price_summary: priceSummary } = email.sendTemplate.mock.calls[0][0].payload;
-    // 1,200.00 annual x 7% = 84.00 tax; first year 1,284.00
-    expect(priceSummary).toContain('$84.00 tax (7.00%)');
-    expect(priceSummary).toContain('first-year total $1,284.00');
-    expect(priceSummary.indexOf('tax (7.00%)')).toBeLessThan(priceSummary.indexOf('first-year total'));
+    const payload = email.sendTemplate.mock.calls[0][0].payload;
+    expect(payload).not.toHaveProperty('price_summary');
+    expect(JSON.stringify(payload)).not.toContain('$');
   });
 });
 
@@ -2307,7 +2305,7 @@ describe('estimate PDF copy on the delivery email', () => {
     // The preview text carries the note, like the real template does.
     email.renderTemplate.mockImplementation(({ payload }) => ({
       subject: 'Synthetic estimate message',
-      text: `${payload.price_summary}\n${payload.estimate_url}${payload.estimate_pdf_note ? `\n${payload.estimate_pdf_note}` : ''}`,
+      text: [payload.service_summary, payload.scope_summary, payload.estimate_url, payload.estimate_pdf_note].filter(Boolean).join('\n'),
       html: '<p>Synthetic estimate message</p>',
     }));
     docPdf.buildEstimateEmailPdfAttachment.mockReset();
@@ -2318,9 +2316,15 @@ describe('estimate PDF copy on the delivery email', () => {
     email.renderTemplate.mockImplementation(originalRender);
   });
 
-  test('document gate on: the email carries the PDF and the note, and the channel says so', async () => {
+  test('default delivery with document gate on is link-only; opt-in attachPdf attaches the PDF and note', async () => {
     setGates(true);
-    const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    const defaultResult = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    expect(docPdf.buildEstimateEmailPdfAttachment).not.toHaveBeenCalled();
+    expect(defaultResult.channels.email).not.toHaveProperty('pdfAttached');
+    expect(email.sendTemplate.mock.calls[0][0].attachments).toEqual([]);
+    email.sendTemplate.mockClear();
+
+    const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, attachPdf: true });
     expect(result.channels.email).toMatchObject({ ok: true, pdfAttached: true });
     expect(result.channels.email.warning).toBeUndefined();
     const sent = email.sendTemplate.mock.calls[0][0];
@@ -2331,7 +2335,7 @@ describe('estimate PDF copy on the delivery email', () => {
     expect(docPdf.buildEstimateEmailPdfAttachment).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }), { validThrough: expect.any(Date) });
   });
 
-  test('document gate off: nothing is built, no note, no attachment, and the channel result is unchanged', async () => {
+  test('document gate off: default link-only sends cleanly; explicit attachPdf fails closed with 422', async () => {
     setGates(false);
     const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
     expect(docPdf.buildEstimateEmailPdfAttachment).not.toHaveBeenCalled();
@@ -2340,15 +2344,25 @@ describe('estimate PDF copy on the delivery email', () => {
     expect(sent.payload).not.toHaveProperty('estimate_pdf_note');
     expect(result.channels.email).not.toHaveProperty('pdfAttached');
     expect(result.channels.email.warning).toBeUndefined();
+
+    await expect(router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, attachPdf: true }))
+      .rejects.toMatchObject({ statusCode: 422, code: 'ESTIMATE_PDF_FAILED' });
   });
 
   test.each([
     ['returns nothing', () => docPdf.buildEstimateEmailPdfAttachment.mockResolvedValue(null)],
     ['throws', () => docPdf.buildEstimateEmailPdfAttachment.mockRejectedValue(new Error('browser down'))],
-  ])('a render that %s still sends the email as today, with a warning', async (_label, arrange) => {
+  ])('a render that %s fails closed with 422 when attachPdf is checked, and warns cleanly on reviewed pdfCopy', async (_label, arrange) => {
     setGates(true);
     arrange();
-    const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    await expect(router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, attachPdf: true }))
+      .rejects.toMatchObject({ statusCode: 422, code: 'ESTIMATE_PDF_FAILED' });
+    expect(email.sendTemplate).not.toHaveBeenCalled();
+
+    const result = await router.sendEstimateNow(structuredClone(row), 'email', {
+      callerPreClaimed: true,
+      reviewedMessages: { sms: null, email: { pdfCopy: true } },
+    });
     expect(result.sent).toBe(true);
     expect(result.channels.email).toMatchObject({ ok: true, pdfAttached: false, warning: expect.stringMatching(/PDF copy could not be attached/) });
     const sent = email.sendTemplate.mock.calls[0][0];
@@ -2364,7 +2378,7 @@ describe('estimate PDF copy on the delivery email', () => {
     setGates(true);
     docPdf.recordEmailedPdfDisclosure.mockClear();
     email.sendTemplate.mockResolvedValueOnce({ sent: true, deduped: true, message });
-    const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, attachPdf: true });
     expect(result.channels.email.ok).toBe(true);
     if (expected) expect(result.channels.email).toMatchObject(expected);
     else expect(result.channels.email).not.toHaveProperty('pdfAttached');
@@ -2374,7 +2388,7 @@ describe('estimate PDF copy on the delivery email', () => {
   test('a fresh provider-accepted send records the disclosure once and says the file went out', async () => {
     setGates(true);
     docPdf.recordEmailedPdfDisclosure.mockClear();
-    const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, attachPdf: true });
     expect(result.channels.email).toMatchObject({ ok: true, pdfAttached: true });
     expect(docPdf.recordEmailedPdfDisclosure).toHaveBeenCalledTimes(1);
   });
@@ -2391,13 +2405,15 @@ describe('estimate PDF copy on the delivery email', () => {
     expect(email.sendTemplate.mock.calls[0][0].payload).not.toHaveProperty('estimate_pdf_note');
   });
 
-  test('reviewed send: the preview shows the note, the same review sends, and the reviewed template hash is untouched', async () => {
+  test('reviewed send: opt-in attachPdf preview shows the note, the same review sends, and the reviewed template hash is untouched', async () => {
     setGates(true);
     row.status = 'draft';
-    const preview = await invoke('/:id/send-preview', 'get');
+    const preview = await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' });
+    expect(preview.body.canAttachPdf).toBe(true);
+    expect(preview.body.attachPdf).toBe(true);
     expect(preview.body.messages.email.text).toContain('Synthetic delivery PDF note.');
     const response = await invoke('/:id/send', 'post', {
-      sendMethod: 'email', expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
+      sendMethod: 'email', attachPdf: true, expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
     });
     expect(response.statusCode).toBe(200);
     const sent = email.sendTemplate.mock.calls[0][0];
@@ -2405,31 +2421,131 @@ describe('estimate PDF copy on the delivery email', () => {
     expect(sent.expectedContentHash).toBe(preview.body.messages.email.contentHash);
   });
 
-  test('reviewed send: the review of a message with no PDF line goes stale when the gate comes on', async () => {
+  test('reviewed send: the review of a message with no PDF line goes stale when attachPdf opt-in is sent', async () => {
     setGates(false);
     row.status = 'draft';
     const preview = await invoke('/:id/send-preview', 'get');
     expect(preview.body.messages.email.text).not.toContain('Synthetic delivery PDF note.');
     setGates(true);
     const response = await invoke('/:id/send', 'post', {
-      sendMethod: 'email', expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
+      sendMethod: 'email', attachPdf: true, expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
     });
     expect(response.statusCode).toBe(409);
     expect(response.body.code).toBe('ESTIMATE_REVIEW_STALE');
     expect(email.sendTemplate).not.toHaveBeenCalled();
   });
 
-  test('reviewed send: a PDF that fails to render still sends the reviewed email without the file', async () => {
+  test('reviewed send: a scheduled/reviewed pdfCopy send where render fails still sends the reviewed email without the file', async () => {
     setGates(true);
     row.status = 'draft';
-    const preview = await invoke('/:id/send-preview', 'get');
+    const preview = await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' });
     docPdf.buildEstimateEmailPdfAttachment.mockResolvedValue(null);
-    const response = await invoke('/:id/send', 'post', {
-      sendMethod: 'email', expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
+    const result = await router.sendEstimateNow(structuredClone(row), 'email', {
+      callerPreClaimed: true,
+      reviewedMessages: preview.body.messages,
     });
-    expect(response.statusCode).toBe(200);
+    expect(result.sent).toBe(true);
     expect(email.sendTemplate.mock.calls[0][0].attachments).toEqual([]);
     expect(email.sendTemplate.mock.calls[0][0].expectedContentHash).toBe(preview.body.messages.email.contentHash);
+  });
+
+  test('reviewed send: attachPdf opt-in without customer_email rejects with 400 PDF_REQUIRES_EMAIL before sending SMS', async () => {
+    setGates(true);
+    row.status = 'draft';
+    row.customer_email = '';
+    const preview = await invoke('/:id/send-preview', 'get');
+    expect(preview.body.canAttachPdf).toBe(false);
+
+    const response = await invoke('/:id/send', 'post', {
+      sendMethod: 'both', attachPdf: true, expectedEditVersion: preview.body.editVersion,
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.body.code).toBe('PDF_REQUIRES_EMAIL');
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(email.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('reviewed send: 422 ESTIMATE_PDF_FAILED preserves editVersion so retry or unchecking PDF sends cleanly without 409 stale', async () => {
+    setGates(true);
+    row.status = 'draft';
+    const initialUpdatedAt = row.updated_at;
+    const previewWithPdf = await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' });
+    docPdf.buildEstimateEmailPdfAttachment.mockResolvedValueOnce(null);
+
+    const failed = await invoke('/:id/send', 'post', {
+      sendMethod: 'both',
+      attachPdf: true,
+      expectedEditVersion: previewWithPdf.body.editVersion,
+      messageVersion: previewWithPdf.body.messageVersion,
+    });
+    expect(failed.statusCode).toBe(422);
+    expect(failed.body.code).toBe('ESTIMATE_PDF_FAILED');
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(row.status).toBe('draft');
+    expect(row.updated_at).toEqual(initialUpdatedAt);
+    expect(persistence.estimateEditVersion(row)).toBe(previewWithPdf.body.editVersion);
+
+    // Operator unchecks PDF, fetches updated link-only preview, and still matches expectedEditVersion.
+    const previewLinkOnly = await invoke('/:id/send-preview', 'get');
+    expect(previewLinkOnly.body.editVersion).toBe(previewWithPdf.body.editVersion);
+    const retried = await invoke('/:id/send', 'post', {
+      sendMethod: 'both',
+      attachPdf: false,
+      expectedEditVersion: previewWithPdf.body.editVersion,
+      messageVersion: previewLinkOnly.body.messageVersion,
+    });
+    expect(retried.statusCode).toBe(200);
+    expect(retried.body.sent).toBe(true);
+  });
+
+  test('reviewed send: recipient change between claim and PDF check aborts with 422 ESTIMATE_PDF_FAILED before SMS', async () => {
+    setGates(true);
+    row.status = 'sending';
+    const claimedEstimate = structuredClone(row);
+    claimedEstimate.customer_email = 'old@example.invalid';
+    row.customer_email = 'new@example.invalid';
+
+    await expect(router.sendEstimateNow(claimedEstimate, 'both', {
+      callerPreClaimed: true,
+      attachPdf: true,
+    })).rejects.toMatchObject({ statusCode: 422, code: 'ESTIMATE_PDF_FAILED' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(email.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('reviewed send: older scheduled preview containing prices (without monthlyAverage) rejects as ESTIMATE_REVIEW_STALE before SMS', async () => {
+    setGates(false);
+    row.status = 'sending';
+    await expect(router.sendEstimateNow(structuredClone(row), 'both', {
+      callerPreClaimed: true,
+      reviewedMessages: {
+        sms: 'Synthetic SMS',
+        email: {
+          provider: 'sendgrid',
+          versionId: 'v-old-price',
+          subject: 'Your Waves Estimate',
+          text: 'Estimated price: $2,596.00 one-time\nView estimate',
+        },
+      },
+    })).rejects.toMatchObject({ code: 'ESTIMATE_REVIEW_STALE' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(email.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('reviewed send: scheduling with attachPdf: true fails closed with 422 ESTIMATE_PDF_FAILED when PDF is unavailable', async () => {
+    setGates(false);
+    row.status = 'draft';
+    const preview = await invoke('/:id/send-preview', 'get');
+    const res = await invoke('/:id/send', 'post', {
+      sendMethod: 'email',
+      attachPdf: true,
+      scheduledAt: new Date(Date.now() + 86400000).toISOString(),
+      expectedEditVersion: preview.body.editVersion,
+      messageVersion: preview.body.messageVersion,
+    });
+    expect(res.statusCode).toBe(422);
+    expect(res.body.code).toBe('ESTIMATE_PDF_FAILED');
+    expect(row.status).toBe('draft');
   });
 
   // codex #6343 r6 P1/P2: the reviewed PDF decision travels with the review and
@@ -2439,13 +2555,14 @@ describe('estimate PDF copy on the delivery email', () => {
     const emailPdf = require('../services/estimate-email-pdf');
     afterEach(() => jest.restoreAllMocks());
 
-    test('the review records the decision (only when true) and a schedule built from it keeps it', async () => {
+    test('the review records the decision (only when opt-in attachPdf=1) and a schedule built from it keeps it', async () => {
       setGates(true);
       row.status = 'draft';
-      const preview = await invoke('/:id/send-preview', 'get');
+      expect((await invoke('/:id/send-preview', 'get')).body.messages.email).not.toHaveProperty('pdfCopy');
+      const preview = await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' });
       expect(preview.body.messages.email.pdfCopy).toBe(true);
       const scheduled = await invoke('/:id/send', 'post', {
-        sendMethod: 'email', scheduledAt: new Date(Date.now() + 86400000).toISOString(), idempotencyKey: 'synthetic-pdf-schedule',
+        sendMethod: 'email', attachPdf: true, scheduledAt: new Date(Date.now() + 86400000).toISOString(), idempotencyKey: 'synthetic-pdf-schedule',
         expectedEditVersion: preview.body.editVersion, messageVersion: preview.body.messageVersion,
       });
       expect(scheduled.statusCode).toBe(200);
@@ -2454,7 +2571,7 @@ describe('estimate PDF copy on the delivery email', () => {
       expect(stored.pdfCopy).toBe(true);
       // Gate off: the review is exactly as before (no key at all).
       setGates(false);
-      expect((await invoke('/:id/send-preview', 'get')).body.messages.email).not.toHaveProperty('pdfCopy');
+      expect((await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' })).body.messages.email).not.toHaveProperty('pdfCopy');
     });
 
     test('a scheduled send reviewed WITH the PDF is stale when the decision is now no, and nothing is sent', async () => {
@@ -2506,11 +2623,11 @@ describe('estimate PDF copy on the delivery email', () => {
         else process.env.GOOGLE_SMTP_PASSWORD = priorPassword;
       });
 
-      test('the SMTP preview carries pdfCopy only when true, and its content hash is the same either way', async () => {
+      test('the SMTP preview carries pdfCopy only when attachPdf opt-in is true, and its content hash is the same either way', async () => {
         setGates(true);
-        const on = (await invoke('/:id/send-preview', 'get')).body.messages.email;
+        const on = (await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' })).body.messages.email;
         setGates(false);
-        const off = (await invoke('/:id/send-preview', 'get')).body.messages.email;
+        const off = (await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' })).body.messages.email;
         expect(on).toMatchObject({ provider: 'smtp', pdfCopy: true });
         expect(off.provider).toBe('smtp');
         expect(off).not.toHaveProperty('pdfCopy');
@@ -2520,7 +2637,7 @@ describe('estimate PDF copy on the delivery email', () => {
 
       test('a reviewed SMTP send attaches the file it was reviewed with; one reviewed without the decision does not', async () => {
         setGates(true);
-        const reviewed = (await invoke('/:id/send-preview', 'get')).body.messages;
+        const reviewed = (await invoke('/:id/send-preview', 'get', {}, { attachPdf: '1' })).body.messages;
         row.status = 'sending';
         const sendMail = jest.fn(async () => ({}));
         require('nodemailer').createTransport.mockReturnValueOnce({ sendMail });
@@ -2547,7 +2664,7 @@ describe('estimate PDF copy on the delivery email', () => {
       expect(result.channels.sms).toBeDefined();
     });
 
-    test('a grouped estimate: no PDF built, no note, no fence, and the review shows no note', async () => {
+    test('a grouped estimate: no PDF built, no note, carries recipient/state fence without content hash, and allows grouped delivery', async () => {
       setGates(true);
       jest.spyOn(emailPdf, 'estimateInMultiPropertyGroup').mockResolvedValue(true);
       row.status = 'draft';
@@ -2560,7 +2677,7 @@ describe('estimate PDF copy on the delivery email', () => {
       const sent = email.sendTemplate.mock.calls[0][0];
       expect(sent.attachments).toEqual([]);
       expect(sent.payload).not.toHaveProperty('estimate_pdf_note');
-      expect(sent).not.toHaveProperty('withProviderHandoff');
+      expect(sent.withProviderHandoff).toEqual(expect.any(Function));
       expect(result.channels.email.ok).toBe(true);
     });
 
@@ -2576,7 +2693,7 @@ describe('estimate PDF copy on the delivery email', () => {
         return { sent: true, providerAttempted: true, providerAccepted: true, message: { provider_message_id: 'x' } };
       });
       docPdf.buildEstimateEmailPdfAttachment.mockImplementation(async () => { row.status = 'declined'; return PDF; });
-      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, reviewedMessages: { email: { pdfCopy: true } } });
       expect(result.channels.email).toMatchObject({ ok: false, error: expect.stringMatching(/email was not sent/) });
     });
   });
@@ -2600,7 +2717,7 @@ describe('estimate PDF copy on the delivery email', () => {
     beforeEach(() => { setGates(true); runFenceLikeSendTemplate(); });
 
     test('nothing changed: the fence passes and the PDF goes out', async () => {
-      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, attachPdf: true });
       expect(result.channels.email).toMatchObject({ ok: true, pdfAttached: true });
       expect(email.sendTemplate.mock.calls[0][0].withProviderHandoff).toEqual(expect.any(Function));
     });
@@ -2608,7 +2725,7 @@ describe('estimate PDF copy on the delivery email', () => {
     test('an address corrected before the render: no PDF is built, no note, and the no-document fence stops the send to the old address', async () => {
       const stale = structuredClone(row);
       row.customer_email = 'corrected@example.invalid';
-      const result = await router.sendEstimateNow(stale, 'email', { callerPreClaimed: true });
+      const result = await router.sendEstimateNow(stale, 'email', { callerPreClaimed: true, reviewedMessages: { email: { pdfCopy: true } } });
       expect(docPdf.buildEstimateEmailPdfAttachment).not.toHaveBeenCalled();
       const sent = email.sendTemplate.mock.calls[0][0];
       expect(sent.attachments).toEqual([]);
@@ -2620,13 +2737,13 @@ describe('estimate PDF copy on the delivery email', () => {
     test('the same address in another case or with spaces still gets the PDF', async () => {
       const stale = structuredClone(row);
       stale.customer_email = ' Recipient@Example.Invalid ';
-      const result = await router.sendEstimateNow(stale, 'email', { callerPreClaimed: true });
+      const result = await router.sendEstimateNow(stale, 'email', { callerPreClaimed: true, attachPdf: true });
       expect(result.channels.email).toMatchObject({ ok: true, pdfAttached: true });
     });
 
     test('an address corrected while the PDF renders vetoes the email: the channel fails with a clear error', async () => {
       docPdf.buildEstimateEmailPdfAttachment.mockImplementation(async () => { row.customer_email = 'corrected@example.invalid'; return PDF; });
-      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, reviewedMessages: { email: { pdfCopy: true } } });
       expect(result.channels.email.ok).toBe(false);
       expect(result.channels.email.error).toMatch(/changed .* while the PDF copy was being prepared; the email was not sent/);
       expect(result.channels.email.uncertain).toBeFalsy();
@@ -2635,7 +2752,7 @@ describe('estimate PDF copy on the delivery email', () => {
 
     test('a price edit while the PDF renders vetoes the email too', async () => {
       docPdf.buildEstimateEmailPdfAttachment.mockImplementation(async () => { row.monthly_total = '150'; return PDF; });
-      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, reviewedMessages: { email: { pdfCopy: true } } });
       expect(result.channels.email).toMatchObject({ ok: false, error: expect.stringMatching(/email was not sent/) });
     });
 
@@ -2645,133 +2762,52 @@ describe('estimate PDF copy on the delivery email', () => {
         return { sent: false, aborted: true, providerAttempted: false, boundaryCheckFailed: true };
       });
       email.sendTemplate.mockImplementation(failing);
-      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+      const result = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, attachPdf: true });
       expect(result.channels.email).toMatchObject({ ok: false, error: expect.stringMatching(/could not be re-checked .* Try sending again/) });
     });
 
     test('a render that returns nothing still carries a no-document fence: untouched by a content edit, stopped by a decline', async () => {
       docPdf.buildEstimateEmailPdfAttachment.mockImplementation(async () => { row.monthly_total = '150'; return null; });
-      const edited = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+      const edited = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, reviewedMessages: { email: { pdfCopy: true } } });
       const sent = email.sendTemplate.mock.calls[0][0];
       expect(sent.attachments).toEqual([]);
       expect(sent.withProviderHandoff).toEqual(expect.any(Function));
       expect(edited.channels.email).toMatchObject({ ok: true, pdfAttached: false });
       row.status = 'sending';
       docPdf.buildEstimateEmailPdfAttachment.mockImplementation(async () => { row.status = 'declined'; return null; });
-      const declined = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+      const declined = await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true, reviewedMessages: { email: { pdfCopy: true } } });
       expect(declined.channels.email).toMatchObject({ ok: false, error: expect.stringMatching(/email was not sent/) });
     });
   });
 });
 
-describe('delivery email monthly average', () => {
+describe('delivery email monthly average is omitted from email payloads (customer clicks through)', () => {
   const averageService = require('../services/estimate-monthly-average');
   afterEach(() => { jest.restoreAllMocks(); });
 
-  test('the send resolves the average from the row read just before sending, not the stale row it was handed', async () => {
-    const spy = jest.spyOn(averageService, 'emailAverageParts').mockImplementation(async (estimate) => ({
-      priceLine: `$94.00 per application · $${Number(estimate.monthly_total).toFixed(2)} a month`,
-      note: 'Averaged over the year. You pay after each application.',
-    }));
-    const stale = structuredClone(row);
-    stale.monthly_total = '100';
-    row.monthly_total = '31.33'; // a price edit landed after the caller read the row
-    await router.sendEstimateNow(stale, 'email', { callerPreClaimed: true });
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][0].monthly_total).toBe('31.33');
-    const sent = email.sendTemplate.mock.calls[email.sendTemplate.mock.calls.length - 1][0];
-    expect(sent.payload.price_summary).toBe('$94.00 per application · $31.33 a month');
-    expect(sent.payload.next_step_summary).toMatch(/^Averaged over the year\. You pay after each application\. When you are ready/);
-  });
-  describe('reviewed and scheduled sends keep the reviewed average copy', () => {
+  test('the send preview and email payload carry no monthlyAverage or price_summary', async () => {
     const featureGates = require('../config/feature-gates');
-    const PARTS = { priceLine: '$94.00 per application · $31.33 a month', note: 'Averaged over the year. You pay after each application.' };
-    const TEXT = `${PARTS.priceLine}\n${PARTS.note}`;
-    let current;
-    beforeEach(() => {
-      current = PARTS;
-      featureGates.isEnabled.mockImplementation(() => false);
-      jest.spyOn(averageService, 'emailAverageParts').mockImplementation(async () => current);
+    featureGates.isEnabled.mockImplementation(() => false);
+    const spy = jest.spyOn(averageService, 'emailAverageParts').mockResolvedValue({
+      priceLine: '$94.00 per application · $31.33 a month',
+      note: 'Averaged over the year. You pay after each application.',
     });
-    afterEach(() => { featureGates.isEnabled.mockImplementation(() => false); });
+    const preview = await invoke('/:id/send-preview', 'get');
+    expect(preview.body.messages.email).not.toHaveProperty('monthlyAverage');
+    await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
+    expect(spy).not.toHaveBeenCalled();
+    const sent = email.sendTemplate.mock.calls[email.sendTemplate.mock.calls.length - 1][0];
+    expect(sent.payload).not.toHaveProperty('price_summary');
+    expect(sent.payload.next_step_summary).not.toContain('Averaged over the year');
+  });
 
-    test('the review records the exact copy, a schedule keeps it, and no average leaves no key', async () => {
-      const preview = await invoke('/:id/send-preview', 'get');
-      expect(preview.body.messages.email.monthlyAverage).toBe(TEXT);
-      current = null;
-      expect((await invoke('/:id/send-preview', 'get')).body.messages.email).not.toHaveProperty('monthlyAverage');
-    });
-
-    test('a reviewed average that is still the current one sends', async () => {
-      const result = await router.sendEstimateNow(structuredClone(row), 'email', {
-        reviewedMessages: { sms: null, email: { provider: 'sendgrid', monthlyAverage: TEXT } },
-      });
-      expect(result.channels.email.ok).toBe(true);
-      expect(email.sendTemplate.mock.calls.at(-1)[0].payload.price_summary).toBe(PARTS.priceLine);
-    });
-
-    test('a price edit since the review changes the copy: stale, nothing sent', async () => {
-      current = { ...PARTS, priceLine: '$94.00 per application · $35.00 a month' };
-      await expect(router.sendEstimateNow(structuredClone(row), 'email', {
-        callerPreClaimed: false, reviewedMessages: { sms: null, email: { provider: 'sendgrid', monthlyAverage: TEXT } },
-      })).rejects.toMatchObject({ statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
-      expect(email.sendTemplate).not.toHaveBeenCalled();
-      expect(sendCustomerMessage).not.toHaveBeenCalled();
-    });
-
-    test('an edit that lands between the early check and the email build fails the email channel stale; nothing reaches the provider', async () => {
-      const edited = { ...PARTS, priceLine: '$94.00 per application · $35.00 a month' };
-      // Call 1 is the early (pre-claim) check, call 2 the email build: the price changes in between.
-      averageService.emailAverageParts.mockReset();
-      averageService.emailAverageParts.mockResolvedValueOnce(PARTS).mockResolvedValue(edited);
-      let result;
-      let thrown;
-      try {
-        result = await router.sendEstimateNow(structuredClone(row), 'email', {
-          callerPreClaimed: false, reviewedMessages: { sms: null, email: { provider: 'sendgrid', monthlyAverage: TEXT } },
-        });
-      } catch (err) { thrown = err; }
-      expect(averageService.emailAverageParts).toHaveBeenCalledTimes(2);
-      expect(email.sendTemplate).not.toHaveBeenCalled();
-      const channel = result?.channels?.email || thrown?.channels?.email || thrown?.result?.channels?.email;
-      expect(channel).toMatchObject({ ok: false, error: expect.stringContaining('monthly average changed before delivery') });
-      expect(channel.uncertain).toBeFalsy();
-    });
-
-    test('an old review with no recorded average means "none": a send that would now add one is stale', async () => {
-      await expect(router.sendEstimateNow(structuredClone(row), 'both', {
-        callerPreClaimed: false, reviewedMessages: { sms: 'x', email: { provider: 'sendgrid' } },
-      })).rejects.toMatchObject({ code: 'ESTIMATE_REVIEW_STALE' });
-      expect(email.sendTemplate).not.toHaveBeenCalled();
-      expect(sendCustomerMessage).not.toHaveBeenCalled();
-    });
-
-    test('a recorded average that no longer applies is stale (never silently dropped)', async () => {
-      current = null;
-      await expect(router.sendEstimateNow(structuredClone(row), 'email', {
-        callerPreClaimed: false, reviewedMessages: { sms: null, email: { provider: 'sendgrid', monthlyAverage: TEXT } },
-      })).rejects.toMatchObject({ code: 'ESTIMATE_REVIEW_STALE' });
-      expect(email.sendTemplate).not.toHaveBeenCalled();
-    });
-
-    test('an old review with no record and no average now sends as before; an unreviewed send uses the current value', async () => {
-      current = null;
-      const old = await router.sendEstimateNow(structuredClone(row), 'email', {
-        reviewedMessages: { sms: null, email: { provider: 'sendgrid' } },
-      });
-      expect(old.channels.email.ok).toBe(true);
-      expect(email.sendTemplate.mock.calls.at(-1)[0].payload.next_step_summary).not.toContain('Averaged over the year');
-      current = PARTS;
-      await router.sendEstimateNow(structuredClone(row), 'email', { callerPreClaimed: true });
-      expect(email.sendTemplate.mock.calls.at(-1)[0].payload.price_summary).toBe(PARTS.priceLine);
-    });
-
-    test('a text-only send and an SMTP review are never stale on this account', async () => {
-      const textOnly = await router.sendEstimateNow(structuredClone(row), 'sms', { reviewedMessages: { sms: 'x', email: null } });
-      expect(textOnly.channels.sms.ok).toBe(true);
-      const smtp = await router.sendEstimateNow(structuredClone(row), 'email', { reviewedMessages: { sms: null, email: { provider: 'smtp' } } }).catch((e) => e);
-      expect(smtp?.code).not.toBe('ESTIMATE_REVIEW_STALE');
-    });
+  test('previously scheduled or reviewed email with stored monthlyAverage goes stale before either channel dispatches', async () => {
+    row.status = 'draft';
+    await expect(router.sendEstimateNow(structuredClone(row), 'both', {
+      reviewedMessages: { sms: 'Synthetic SMS', email: { provider: 'sendgrid', monthlyAverage: '$94.00 per application' } },
+    })).rejects.toMatchObject({ statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(email.sendTemplate).not.toHaveBeenCalled();
   });
 });
 
@@ -3217,6 +3253,33 @@ describe('CC email on estimate send', () => {
     expect(noCcDelivered.sent).toBe(true);
     expect(email.sendTemplate.mock.calls[0][0].cc).toBeUndefined();
     expect(noCcDelivered.channels.email.cc).toBeUndefined();
+  });
+
+  test('scheduled send persists attachPdf without idempotencyKey and clears it on same-slot reschedule without attachPdf', async () => {
+    const featureGates = require('../config/feature-gates');
+    featureGates.isEnabled.mockImplementation((name) => name === 'estimateDocPdf');
+    try {
+      const slot = new Date(Date.now() + 86400000).toISOString();
+      row.status = 'draft';
+      const sched = await invoke('/:id/send', 'post', {
+        sendMethod: 'email',
+        scheduledAt: slot,
+        attachPdf: true,
+      });
+      expect(sched.statusCode).toBe(200);
+      expect(dataOf().manualSendAttempts.at(-1).scheduleReview.attachPdf).toBe(true);
+
+      // Reschedule same exact slot without attachPdf and without idempotencyKey -> supersedes prior PDF decision.
+      row.status = 'draft';
+      const nextSched = await invoke('/:id/send', 'post', {
+        sendMethod: 'email',
+        scheduledAt: slot,
+      });
+      expect(nextSched.statusCode).toBe(200);
+      expect(dataOf().manualSendAttempts.at(-1).scheduleReview.attachPdf).toBeUndefined();
+    } finally {
+      featureGates.isEnabled.mockImplementation(() => false);
+    }
   });
 
   test('refuses invalid CC inputs and SMS+CC with 400 before any provider call', async () => {

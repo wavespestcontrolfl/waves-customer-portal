@@ -26,6 +26,15 @@ function billedUsage(analysis) {
   return { input_tokens: sum('input_tokens'), output_tokens: sum('output_tokens'), reasoning_tokens: sum('reasoning_tokens') };
 }
 
+const RUN_WITHOUT_UNAVAILABLE_REASON = new Set(['complete', 'tech_scored']);
+
+function initialReconciliation(assessment, analysis) {
+  return {
+    published_observations: assessment.observations ?? null,
+    ...(analysis.scoreSource ? { score_source: analysis.scoreSource } : {}),
+  };
+}
+
 function runRowFor({ assessment, analysis, adjustedScores = null, photoRecords = [] }) {
   const usage = billedUsage(analysis);
   const complete = analysis.status === 'complete';
@@ -42,7 +51,7 @@ function runRowFor({ assessment, analysis, adjustedScores = null, photoRecords =
     requested_model: response.model || null,
     fallback_used: !!response.fallbackUsed,
     failures: JSON.stringify(analysis.failures || []),
-    unavailable_reason: complete ? null : String(analysis.reason || 'error').slice(0, 80),
+    unavailable_reason: RUN_WITHOUT_UNAVAILABLE_REASON.has(analysis.status) ? null : String(analysis.reason || 'error').slice(0, 80),
     prompt_version: analysis.promptVersion,
     context_hash: analysis.contextHash,
     photo_ids: JSON.stringify(photoRecords.map((row) => row.id)),
@@ -59,7 +68,7 @@ function runRowFor({ assessment, analysis, adjustedScores = null, photoRecords =
     // This writer creates the run alongside a NEW assessment. Capture the
     // exact initial text written there; later reviews compare before replacing
     // it and clear ownership when the technician changes the text manually.
-    reconciliation: JSON.stringify({ published_observations: assessment.observations ?? null }),
+    reconciliation: JSON.stringify(initialReconciliation(assessment, analysis)),
     tokens_in: usage.input_tokens,
     tokens_out: usage.output_tokens,
     tokens_reasoning: usage.reasoning_tokens,
@@ -256,14 +265,17 @@ async function confirmLockedRun(args, customerId, trx) {
     assessment = await trx('lawn_assessments').where({ id: assessmentId }).first();
   }
   if (decision.confirmed) {
+    const priorReconciliation = parseObject(run.reconciliation);
+    const scoreSource = priorReconciliation?.score_source || (decision.calibrationEligible ? null : 'tech');
     // Durable input for the later delivery/recovery unit. Never derive a
     // calibration comparison from a retry's scores or today's mutable row.
     [run] = await trx('lawn_assessment_runs').where({ id: run.id }).update({
       reconciliation: JSON.stringify({
-        ...parseObject(run.reconciliation),
+        ...priorReconciliation,
         confirmation: {
           final_scores: decision.finalScores, ai_scores: decision.aiScores,
           calibration_eligible: decision.calibrationEligible,
+          ...(scoreSource ? { score_source: scoreSource } : {}),
           // Fungus/Thatch keys that hold no reading (alignWithCondition).
           synthetic_sub_scores: decision.syntheticSubScores,
           technician_id: technicianId,

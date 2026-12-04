@@ -4574,7 +4574,7 @@ class SmartRebooker {
         // two transactions. Occupancy probes skip a windowless anchor, as
         // they do for any windowless row.
         const anchorCleared = isAnchor && options.clearAnchorWindow === true;
-        const deferOccurrence = deferFuturePlacement && !isAnchor;
+        let deferOccurrence = deferFuturePlacement && !isAnchor;
         if (anchorCleared || deferOccurrence) {
           occurrenceWindow = { start: null, end: null };
         } else if (isAnchor) {
@@ -4890,6 +4890,9 @@ class SmartRebooker {
               // seed. Flagged (`conflicted`) so callers park the review
               // notification as well.
               sibClashBeyondHorizon = true;
+              // Hand off the windowless occurrence to auto-dispatch so it is never
+              // stranded with both window_start and recurring_dispatch_due_date null.
+              deferOccurrence = true;
               updateData.window_start = null;
               updateData.window_end = null;
               // Legacy presentation fields too: seeded children inherit the

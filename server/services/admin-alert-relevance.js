@@ -1363,6 +1363,33 @@ function termiteHotClosed(s) {
   return null;
 }
 
+// An auto-dispatch needs-person conflict notice (needs-person-notice.js): closes
+// mid-day when the visit is gone, closed, moved off the conflict date, or cleared
+// of its arrival window, instead of waiting for the 4:10 AM dispatch run.
+function needsPersonConflictSettled(s) {
+  const { dateOnlyString } = require('../utils/date-only');
+  const conflictDate = dateOnlyString(s.meta?.scheduledDate);
+  if (!DATE_RE.test(String(conflictDate || '')) || !s.refs?.visitId) return null;
+  if (!s.visit) return 'Visit is gone';
+  if (!['pending', 'confirmed'].includes(String(s.visit.status || ''))) return 'Visit is no longer pending or confirmed';
+  if (dateOnlyString(s.visit.service_date) !== conflictDate) return 'Visit moved off the conflict date';
+  if (s.visit.window_start == null) return 'Visit no longer has an arrival window';
+  return null;
+}
+
+async function retireNeedsPersonNoticeTitle(bell) {
+  const { RESOLVED_TITLE } = require('./auto-dispatch/needs-person-notice');
+  await db('notifications')
+    .where({ id: bell.id, recipient_type: 'admin', done_by: 'relevance' })
+    .whereNotNull('done_at')
+    .whereRaw("COALESCE(title, '') <> ?", [RESOLVED_TITLE])
+    .update({
+      title: RESOLVED_TITLE,
+      body: 'This visit moved, was fixed or is no longer on that date.',
+      detail: null,
+    });
+}
+
 // Alert classes: category (+ dedupeKey prefix, looked up in each emitter) → a
 // rule returning null while the alert is still relevant, else a short reason.
 const CLASSES = [
@@ -1374,6 +1401,9 @@ const CLASSES = [
   },
   { // admin-dispatch.js applySeriesMoveEffects — one card per move
     key: 'series_move', categories: ['schedule_conflict'], match: (meta) => !!meta.seriesMoveId, rule: seriesMoveMovedOn,
+  },
+  { // auto-dispatch/needs-person-notice.js — one bell per visit and conflict date
+    key: 'auto_dispatch_needs_person', categories: ['schedule_conflict'], prefix: 'auto-dispatch-needs-person:', rule: needsPersonConflictSettled, onRetired: retireNeedsPersonNoticeTitle, rearm: false,
   },
   { // notification-triggers.js new_lead — the intake bell, one event per
     // submission, no dedupe key. A direct notifyAdmin('new_lead') (a repeat

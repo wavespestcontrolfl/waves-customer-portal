@@ -13,7 +13,7 @@
 Every service line Waves sells, in every served ZIP.
 
 ### Service Lines After the Second Tech Is Hired
-Lawn care, tree & shrub, and exclusion (including the first rodent visit and the rodent inspection), in every served ZIP. Aggressive Colony Surcharge stinging-insect jobs. Works 5 days a week (Wed–Sun, Mon–Tue off; owner 2026-11-26) starting Jan 1, 2027 (~60 total stops/week across all of Adam's service lines at 12 stops/day). After the second tech's 48-stop weekly target is filled, Adam takes pest overflow only within his remaining weekly capacity.
+Lawn care, tree & shrub, and exclusion (including the first rodent visit and the rodent inspection), in every served ZIP. Aggressive Colony Surcharge stinging-insect jobs. Normal schedule is 5 days a week (Wed–Sun, Mon–Tue off; owner 2026-11-26) starting Jan 1, 2027 (~60 total stops/week across all of Adam's service lines at 12 stops/day), with Mon–Sun availability for overfill when needed (owner 2026-11-28). Pest goes to the second tech first; Adam is also open for all pest lanes in his route ZIPs on days he has appointments (owner 2026-11-29), and takes broader pest overflow after the second tech's 48-stop weekly target is filled and within his remaining weekly capacity.
 
 ### Dispatch Rules
 - Arborjet palm injection: Adam only.
