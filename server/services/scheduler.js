@@ -1318,6 +1318,10 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // EVERY 5 MIN — recover any hub inbound SMS lead capture whose inline
+  // insert hit a transient DB error or process restart.
+  require('./sms-inbound-lead').schedulePendingHubSmsLeadSweep({ cron, runExclusive, logger });
+
   // EVERY 30 MIN — reply outcome signals: records what each customer did
   // after a Waves text reply. Measurement only; the unique reply key makes a repeated tick harmless.
   cron.schedule('13,43 * * * *', async () => {

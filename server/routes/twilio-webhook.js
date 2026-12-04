@@ -1130,6 +1130,12 @@ router.post('/sms', async (req, res) => {
         domain: numberConfig.domain,
         media: inboundMedia,
         ...(courtesyOnly ? { courtesyOnly: true } : {}),
+        ...require('../services/sms-inbound-lead').hubSmsLeadPendingMetadata({
+          customer, knownCallerRecord, knownCallerLookupFailed, staffSender,
+          smsReaction, courtesyOnly, isAiNumber, complianceCommand, bareYesReply,
+          solicitationEnforced, fromPhone: From, toPhone: To, body: Body,
+          mediaCount: inboundMedia.length,
+        }),
       }),
     }).returning(['id', 'created_at']).catch(() => {
       sourcePersistenceFailed = true;

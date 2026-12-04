@@ -34,23 +34,32 @@ const {
   isHubSmsLeadLine,
   isSharedOfficeOrMainLine,
   isStandaloneCarrierCommand,
+  hubSmsLeadPendingMetadata,
+  buildSourceEvidence,
+  retryPendingHubSmsLeads,
 } = require('../services/sms-inbound-lead');
 
 function makeFakeDb({
   existingLead = null,
   leadSourceRow = { id: 'src-web-1', source_type: 'main_site' },
   failFunnelInsert = false,
+  pendingSmsRows = [],
 } = {}) {
   const insertedLeads = [];
   const insertedFunnelRows = [];
+  const clearedSmsLogIds = [];
   const locks = [];
   let inTransaction = false;
   let funnelCalledInsideTx = false;
 
   function makeQueryHandle(isTrx) {
     function builder(table) {
+      const filters = {};
       const q = {
-        where: () => q,
+        where: (arg) => {
+          if (arg && typeof arg === 'object') Object.assign(filters, arg);
+          return q;
+        },
         whereNull: () => q,
         whereNotNull: () => q,
         whereIn: () => q,
@@ -59,7 +68,12 @@ function makeFakeDb({
         limit: () => q,
         select: async () => {
           if (table === 'leads') return existingLead ? (Array.isArray(existingLead) ? existingLead : [existingLead]) : [];
+          if (table === 'sms_log') return pendingSmsRows;
           return [];
+        },
+        update: async () => {
+          if (table === 'sms_log' && filters.id != null) clearedSmsLogIds.push(filters.id);
+          return 1;
         },
         first: async () => {
           if (table === 'leads') return Array.isArray(existingLead) ? existingLead[0] : existingLead;
@@ -121,6 +135,7 @@ function makeFakeDb({
     db: makeQueryHandle(false),
     insertedLeads,
     insertedFunnelRows,
+    clearedSmsLogIds,
     locks,
     getFunnelCalledInsideTx: () => funnelCalledInsideTx,
   };
@@ -226,6 +241,32 @@ describe('captureHubInboundSmsLead', () => {
       lead_source: 'google_ads',
       is_paid: true,
     });
+    expect(JSON.parse(ga.insertedLeads[0].extracted_data).source_evidence).toMatchObject({
+      kind: 'google_ads',
+      label: 'Google Ads',
+    });
+
+    const fb = makeFakeDb({
+      leadSourceRow: { id: 'src-fb-1', source_type: 'facebook' },
+    });
+    const fbRes = await captureHubInboundSmsLead({
+      fromPhone: '+19415550145',
+      toPhone: TWILIO_NUMBERS.paidTracking.facebookAdsPest.number,
+      body: 'Saw your Facebook ad, need mosquito quote',
+      messageSid: 'SM-fb-001',
+      database: fb.db,
+    });
+    expect(fbRes).toEqual({ created: true, leadId: 'lead-1', leadSourceId: 'src-fb-1' });
+    expect(fb.insertedFunnelRows[0]).toMatchObject({
+      lead_id: 'lead-1',
+      lead_source: 'facebook',
+      is_paid: true,
+    });
+    expect(JSON.parse(fb.insertedLeads[0].extracted_data).source_evidence).toMatchObject({
+      kind: 'meta_ads',
+      label: 'Meta Ads',
+    });
+    expect(buildSourceEvidence({ sharedLine: true, sourceType: 'main_site', lineLabel: 'Main' })).toBeNull();
   });
 
   test('keeps acquisition source unknown (null) for shared office/main numbers while retaining to_phone evidence', async () => {
@@ -301,6 +342,57 @@ describe('captureHubInboundSmsLead', () => {
     expect(res.created).toBe(true);
     expect(insertedLeads).toHaveLength(1);
     expect(insertedLeads[0].phone).toBe('+4412345678');
+  });
+
+  test('reuses a 12-digit international lead stored without a leading plus sign', async () => {
+    const { db, insertedLeads } = makeFakeDb({
+      existingLead: [{ id: 'uk-lead-1', phone: '442079460958' }],
+    });
+    const res = await captureHubInboundSmsLead({
+      fromPhone: '+442079460958',
+      toPhone: '+19412542617',
+      body: 'Follow up on our Sarasota winter home',
+      messageSid: 'SM-uk-002',
+      database: db,
+    });
+    expect(res).toEqual({ created: false, reused: true, leadId: 'uk-lead-1' });
+    expect(insertedLeads).toHaveLength(0);
+  });
+
+  test('stamps durable pending metadata for eligible inbound SMS and recovers via retryPendingHubSmsLeads', async () => {
+    expect(hubSmsLeadPendingMetadata({
+      fromPhone: '+19415550199',
+      toPhone: '+19412542617',
+      body: 'Quote for ants',
+    })).toEqual({ sms_lead_capture_pending: true });
+    expect(hubSmsLeadPendingMetadata({
+      solicitationEnforced: true,
+      fromPhone: '+19415550199',
+      toPhone: '+19412542617',
+      body: 'SEO spam offer',
+    })).toEqual({});
+
+    const knownCallerMod = require('../utils/known-caller-phone');
+    const spy = jest.spyOn(knownCallerMod, 'findKnownCallerCustomer').mockResolvedValue(null);
+    try {
+      const { db, insertedLeads, clearedSmsLogIds } = makeFakeDb({
+        leadSourceRow: { id: 'src-main-web', source_type: 'main_site' },
+        pendingSmsRows: [{
+          id: 777,
+          from_phone: '+19415550177',
+          to_phone: '+19412542617',
+          message_body: 'Need pest quote in Parrish',
+          twilio_sid: 'SM-retry-777',
+          metadata: { sms_lead_capture_pending: true, media: [] },
+        }],
+      });
+      const stats = await retryPendingHubSmsLeads({ database: db });
+      expect(stats).toEqual({ checked: 1, created: 1, reused: 0, cleared: 0, failed: 0 });
+      expect(insertedLeads).toHaveLength(1);
+      expect(clearedSmsLogIds).toContain(777);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('does not log phone or message body PII when a lead insert fails', async () => {
