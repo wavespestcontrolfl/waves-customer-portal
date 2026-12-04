@@ -280,12 +280,26 @@ test('OpenAI uses citation annotations rather than unrelated annotation URLs', a
 
 test('Claude reads answer blocks and their citations when thinking leads', async () => {
   process.env.ANTHROPIC_API_KEY = 'test-key';
-  Anthropic.mockImplementation(() => ({ messages: { create: async () => ({ content: [
+  const createSpy = jest.fn(async () => ({ content: [
     { type: 'thinking', thinking: 'Waves Pest Control' },
     { type: 'text', text: 'Read this identification guide.', citations: [{ url: WAVES }] },
-  ] }) } }));
-  const result = await new LLMMentionProber().probeClaude(query);
-  expect(new LLMMentionProber().parse(result)).toMatchObject({ wavesMentioned: false, wavesCitedUrls: [WAVES] });
+  ] }));
+  Anthropic.mockImplementation(() => ({ messages: { create: createSpy } }));
+  const prevMentions = process.env.MODEL_MENTIONS;
+  delete process.env.MODEL_MENTIONS;
+  try {
+    const result = await new LLMMentionProber().probeClaude(query);
+    expect(new LLMMentionProber().parse(result)).toMatchObject({ wavesMentioned: false, wavesCitedUrls: [WAVES] });
+    const req = createSpy.mock.calls[0][0];
+    const MODELS = require('../config/models');
+    const { anthropicMaxTokens } = require('../services/llm/anthropic-wire');
+    expect(req.model).toBe(MODELS.WORKHORSE);
+    expect(req.max_tokens).toBe(anthropicMaxTokens(req.model, 1024));
+    expect(req.max_tokens).toBeGreaterThanOrEqual(8192);
+  } finally {
+    if (prevMentions === undefined) delete process.env.MODEL_MENTIONS;
+    else process.env.MODEL_MENTIONS = prevMentions;
+  }
 });
 
 test('no Google overview is a recorded no-answer, and task errors are not observations', async () => {

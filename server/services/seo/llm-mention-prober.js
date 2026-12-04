@@ -348,7 +348,7 @@ class LLMMentionProber {
       const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 60000 });
       const resp = await client.messages.create({
         model,
-        max_tokens: 1024,
+        max_tokens: anthropicMaxTokens(model, 1024),
         messages: [{ role: 'user', content: query }],
         tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }],
       });

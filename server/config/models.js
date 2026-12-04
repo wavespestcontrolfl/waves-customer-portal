@@ -123,7 +123,7 @@ function anthropicAcceptsEffort(model, level) {
 // provider. So bare Sonnet 5 takes the floor too. Sonnet 5.5 and later cannot turn thinking off
 // (even `between_tools` returns progress-update thinking blocks), so they
 // take the floor like Opus 5.5.
-const ANTHROPIC_THINKING_FLOOR_RE = /^claude-opus-[5-9](?![0-9])|^claude-sonnet-5(?![0-9])|^claude-sonnet-5-[0-9]|^claude-sonnet-[6-9](?![0-9])|^claude-haiku-5-[5-9]|^claude-haiku-[6-9](?![0-9])|^claude-(fable|mythos)-/;
+const ANTHROPIC_THINKING_FLOOR_RE = /^claude-opus-[5-9](?![0-9])|^claude-sonnet-5(?![0-9])|^claude-sonnet-5-[0-9]|^claude-sonnet-[6-9](?![0-9])|^claude-(fable|mythos)-/;
 
 // Does `model` accept a `role: "system"` message carrying `tool_addition`
 // blocks (mid-conversation tool changes)? The list is the one the tool-changes
