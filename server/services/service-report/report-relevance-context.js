@@ -207,25 +207,43 @@ function buildPestContinuity({ priorDateLabel, priorStructured, priorProvenFindi
 }
 
 const intOrNull = (v) => (v === null || v === undefined || v === '' ? null : (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null));
-const readPositivePair = (obj, totalKey, countKey) => {
-  const total = intOrNull(obj?.[totalKey]);
-  const count = intOrNull(obj?.[countKey]);
-  return total != null && total > 0 && count != null ? { total, count } : null;
-};
+const RODENT_CONSUMPTION_LABEL = Object.freeze({
+  none: 'no exterior bait consumption', light: 'light exterior bait consumption',
+  moderate: 'moderate exterior bait consumption', heavy: 'heavy exterior bait consumption',
+  empty: 'empty stations from exterior feeding',
+});
 
-const RODENT_METRICS = Object.freeze([
-  { totalKey: 'bait_stations_checked', countKey: 'bait_stations_feeding', format: (p, { total, count }) => `${p}: ${count} of ${total} bait stations showed feeding.` },
-  { totalKey: 'traps_checked', countKey: 'rodents_caught', format: (p, { total, count }) => `${p}: ${total} traps checked, ${count} ${count === 1 ? 'catch' : 'catches'}.` },
-]);
+function readStationVisit(values) {
+  const checked = intOrNull(values?.stations_checked);
+  const label = RODENT_CONSUMPTION_LABEL[String(values?.bait_consumption || '').trim().toLowerCase()];
+  return checked != null && checked > 0 && label ? { checked, label } : null;
+}
+
+function readTrappingVisit(values) {
+  const checked = intOrNull(values?.traps_checked);
+  const captures = intOrNull(values?.captures);
+  return checked != null && checked > 0 && captures != null ? { checked, captures } : null;
+}
 
 function buildRodentContinuity({ priorDateLabel, priorSnapshot, currentSnapshot }) {
   const pv = priorSnapshot?.values || {};
   const cv = currentSnapshot?.values || {};
-  for (const metric of RODENT_METRICS) {
-    const prior = readPositivePair(pv, metric.totalKey, metric.countKey);
-    const current = readPositivePair(cv, metric.totalKey, metric.countKey);
-    if (!prior || !current) continue;
-    const lines = [metric.format(`Last visit (${priorDateLabel})`, prior), metric.format('Today', current)].filter(isSafeCustomerLine);
+  const pStations = readStationVisit(pv);
+  const cStations = readStationVisit(cv);
+  if (pStations && cStations) {
+    const lines = [
+      `Last visit (${priorDateLabel}): ${pStations.checked} exterior stations checked, ${pStations.label}.`,
+      `Today: ${cStations.checked} exterior stations checked, ${cStations.label}.`,
+    ].filter(isSafeCustomerLine);
+    if (lines.length) return { title: 'Visit-to-Visit Progress', priorDateLabel, lines };
+  }
+  const pTraps = readTrappingVisit(pv);
+  const cTraps = readTrappingVisit(cv);
+  if (pTraps && cTraps) {
+    const lines = [
+      `Last visit (${priorDateLabel}): ${pTraps.checked} traps checked, ${pTraps.captures} ${pTraps.captures === 1 ? 'capture' : 'captures'}.`,
+      `Today: ${cTraps.checked} traps checked, ${cTraps.captures} ${cTraps.captures === 1 ? 'capture' : 'captures'}.`,
+    ].filter(isSafeCustomerLine);
     if (lines.length) return { title: 'Visit-to-Visit Progress', priorDateLabel, lines };
   }
   return null;

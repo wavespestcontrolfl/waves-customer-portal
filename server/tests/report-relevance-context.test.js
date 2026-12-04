@@ -17,7 +17,7 @@ const {
   checkOverpromise,
   checkSafetyClaim,
 } = require('../services/service-report/lawn-copy-guards');
-const { stripLiveOnlyScheduleFields } = require('../services/service-report/report-data');
+const { stripLiveOnlyScheduleFields, buildReportWateringInstruction } = require('../services/service-report/report-data');
 
 const BANNED_PALM_RE = /\b(?:ganoderma|conks?|lethal\s+bronzing|fusarium|crown|spear|newest\s+fronds?)\b/i;
 
@@ -106,38 +106,38 @@ describe('report-relevance-context — past-visit continuity', () => {
     expect(res.lines[1]).toBe('Today we checked and treated fire ants activity again.');
   });
 
-  test('Rodent continuity compares structured station feeding and trap counts accurately', () => {
+  test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {
     const stationRes = buildVisitContinuity({
       serviceLine: 'rodent',
       priorVisit: {
         serviceDate: '2026-11-20',
-        typedSnapshot: { values: { bait_stations_checked: 6, bait_stations_feeding: 2 } },
+        typedSnapshot: { values: { stations_checked: 6, bait_consumption: 'Moderate' } },
       },
       currentTypedSnapshot: {
         type: 'rodent_bait_station',
-        values: { bait_stations_checked: 6, bait_stations_feeding: 0 },
+        values: { stations_checked: 6, bait_consumption: 'None' },
       },
     });
     expect(stationRes.title).toBe('Visit-to-Visit Progress');
     expect(stationRes.lines).toEqual([
-      'Last visit (Nov 20): 2 of 6 bait stations showed feeding.',
-      'Today: 0 of 6 bait stations showed feeding.',
+      'Last visit (Nov 20): 6 exterior stations checked, moderate exterior bait consumption.',
+      'Today: 6 exterior stations checked, no exterior bait consumption.',
     ]);
 
     const trapRes = buildVisitContinuity({
       serviceLine: 'rodent',
       priorVisit: {
         serviceDate: '2026-11-20',
-        typedSnapshot: { values: { traps_checked: 6, rodents_caught: 1 } },
+        typedSnapshot: { values: { traps_checked: 6, captures: 1 } },
       },
       currentTypedSnapshot: {
         type: 'rodent_trapping',
-        values: { traps_checked: 6, rodents_caught: 0 },
+        values: { traps_checked: 6, captures: 0 },
       },
     });
     expect(trapRes.lines).toEqual([
-      'Last visit (Nov 20): 6 traps checked, 1 catch.',
-      'Today: 6 traps checked, 0 catches.',
+      'Last visit (Nov 20): 6 traps checked, 1 capture.',
+      'Today: 6 traps checked, 0 captures.',
     ]);
   });
 
@@ -312,6 +312,48 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
     const payload = { serviceLine: 'lawn', lawnFallbackBanner: { state: 'hold', lines: ['Pause sprinklers.'] } };
     stripLiveOnlyScheduleFields(payload);
     expect(payload.lawnFallbackBanner).toBeUndefined();
+  });
+
+  test('buildReportWateringInstruction preserves post-move irrigation guard when lawnAssessment is null', async () => {
+    const movedPrefs = {
+      customer_id: 'cust-moved',
+      irrigation_home_changed_at: '2026-11-20T00:00:00.000Z',
+      irrigation_confirmed_fields: [],
+      irrigation_run_minutes: 30,
+      watering_days: ['Mon', 'Thu'],
+      irrigation_system_type: ['rotor'],
+    };
+    const makePrefsKnex = (prefs) => (table) => ({
+      where: () => ({ first: async () => (table === 'property_preferences' ? prefs : null) }),
+      whereIn: () => ({ select: async () => [] }),
+    });
+    const waterInProducts = [{
+      product_name: 'Granular Treatment',
+      approved_report_product_facts: {
+        wateringRule: { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'default' },
+      },
+    }];
+
+    const unconfirmed = await buildReportWateringInstruction({
+      products: waterInProducts,
+      service: { customer_id: 'cust-moved' },
+      completionTime: '2026-12-04T15:00:00.000Z',
+      lawnAssessment: null,
+      knex: makePrefsKnex(movedPrefs),
+    });
+    const confirmed = await buildReportWateringInstruction({
+      products: waterInProducts,
+      service: { customer_id: 'cust-moved' },
+      completionTime: '2026-12-04T15:00:00.000Z',
+      lawnAssessment: null,
+      knex: makePrefsKnex({
+        ...movedPrefs,
+        irrigation_confirmed_fields: ['irrigation_run_minutes', 'watering_days', 'irrigation_system_type'],
+      }),
+    });
+    expect(unconfirmed.lines.join(' ')).toMatch(/spray heads about 15 minutes.*rotors about 40 minutes/i);
+    expect(confirmed.lines.join(' ')).toMatch(/Run each zone about 40 minutes/i);
+    expect(confirmed.lines.join(' ')).not.toMatch(/spray heads/i);
   });
 
   test('readFrozenReportRelevance returns null on legacy records and rejects banned copy or access codes', () => {

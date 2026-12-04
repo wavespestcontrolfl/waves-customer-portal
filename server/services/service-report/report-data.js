@@ -4043,7 +4043,7 @@ async function buildReportWateringInstruction({ products, service, completionTim
     const prefs = await knex('property_preferences')
       .where({ customer_id: service.customer_id })
       .first();
-    if (prefs) {
+    if (prefs && !reportScheduleUnconfirmed({ propertyPrefs: prefs })) {
       runtime = {
         runMinutes: prefs.irrigation_run_minutes,
         wateringDays: prefs.watering_days,
