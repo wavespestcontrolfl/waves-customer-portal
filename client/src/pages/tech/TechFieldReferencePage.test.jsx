@@ -260,6 +260,10 @@ describe('TechFieldReferencePage', () => {
                 verdict: 'never',
                 reason: 'Do not tank mix Celsius with fertilizer.',
                 jarTestRequired: false,
+                entries: [
+                  { verdict: 'never', reason: 'Do not tank mix Celsius with fertilizer.' },
+                  { verdict: 'caution', reason: 'LESCO 12-0-0 Iron Plus label: avoid alkaline mixes.' },
+                ],
               },
               {
                 productAId: 'prod-b',
@@ -299,10 +303,70 @@ describe('TechFieldReferencePage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Check tank mix' }));
     expect(await screen.findByText(/Do not mix: Celsius WG \+ LESCO 12-0-0 Iron Plus/i)).toBeInTheDocument();
+    expect(screen.getByText(/LESCO 12-0-0 Iron Plus label: avoid alkaline mixes/i)).toBeInTheDocument();
     expect(screen.getByText(/No rule on file\. Read both labels\. Jar test\./i)).toBeInTheDocument();
 
     failCheck = true;
     fireEvent.click(screen.getByRole('button', { name: 'Check tank mix' }));
     expect(await screen.findByText(/Could not check\. Read both labels and jar test before mixing\./i)).toBeInTheDocument();
+  });
+
+  it('discards stale in-flight tank-check responses when selection changes', async () => {
+    let resolveCheck;
+    fetch.mockImplementation(async (url) => {
+      if (String(url).includes('/api/admin/product-mix-rules/check')) {
+        return new Promise((resolve) => { resolveCheck = resolve; });
+      }
+      if (String(url).includes('/api/admin/product-mix-rules')) {
+        return {
+          ok: true,
+          json: async () => ({
+            rules: [],
+            products: [
+              { id: 'prod-a', name: 'Celsius WG' },
+              { id: 'prod-b', name: 'Certainty Turf Herbicide' },
+              { id: 'prod-c', name: 'LESCO 12-0-0 Iron Plus' },
+            ],
+            groups: [],
+          }),
+        };
+      }
+      return { ok: true, json: async () => SAMPLE_PAYLOAD };
+    });
+
+    renderPage();
+    await screen.findByText('Demand CS');
+    fireEvent.click(screen.getByRole('button', { name: 'Mix safety' }));
+    await screen.findByText(/Saved Mix Safety Rules \(0\)/);
+
+    const picker = screen.getByLabelText('Pick a product to check');
+    const addBtn = screen.getByRole('button', { name: 'Add' });
+    fireEvent.change(picker, { target: { value: 'prod-a' } });
+    fireEvent.click(addBtn);
+    fireEvent.change(picker, { target: { value: 'prod-b' } });
+    fireEvent.click(addBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check tank mix' }));
+    // Change selection while request is still pending
+    fireEvent.change(picker, { target: { value: 'prod-c' } });
+    fireEvent.click(addBtn);
+
+    resolveCheck({
+      ok: true,
+      json: async () => ({
+        pairs: [{
+          productAId: 'prod-a',
+          productAName: 'Celsius WG',
+          productBId: 'prod-b',
+          productBName: 'Certainty Turf Herbicide',
+          verdict: 'ok',
+          reason: 'Stale approved pair.',
+          jarTestRequired: false,
+        }],
+      }),
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/Stale approved pair/i)).not.toBeInTheDocument();
   });
 });

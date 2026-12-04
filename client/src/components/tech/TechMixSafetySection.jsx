@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -43,14 +43,22 @@ function TankCheckerCard({ products }) {
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
   const [result, setResult] = useState(null);
+  const lastRequest = useRef(0);
 
   const byId = useMemo(() => new Map(products.map((p) => [String(p.id), p])), [products]);
+  const selectionKey = useMemo(() => [...new Set(tankIds)].sort().join(','), [tankIds]);
+  const shownResult = result && result.key === selectionKey ? result.data : null;
   const filtered = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     return products.filter((p) => !tankIds.includes(String(p.id)) && (!needle || p.name.toLowerCase().includes(needle)));
   }, [products, tankIds, filter]);
 
-  const resetCheck = () => { setResult(null); setCheckError(''); };
+  const resetCheck = () => {
+    lastRequest.current += 1;
+    setChecking(false);
+    setResult(null);
+    setCheckError('');
+  };
 
   function addSelected() {
     if (!selectedId || tankIds.includes(selectedId) || tankIds.length >= TANK_MAX) return;
@@ -61,19 +69,23 @@ function TankCheckerCard({ products }) {
 
   async function runCheck() {
     if (tankIds.length < 2) return;
+    const request = lastRequest.current + 1;
+    lastRequest.current = request;
+    const key = selectionKey;
     setChecking(true);
-    resetCheck();
+    setResult(null);
+    setCheckError('');
     try {
       const qs = encodeURIComponent(tankIds.join(','));
       const res = await fetch(`${API}/api/admin/product-mix-rules/check?productIds=${qs}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!Array.isArray(json?.pairs)) throw new Error('Invalid response');
-      setResult(json);
+      if (lastRequest.current === request) setResult({ key, data: json });
     } catch {
-      setCheckError('Could not check. Read both labels and jar test before mixing.');
+      if (lastRequest.current === request) setCheckError('Could not check. Read both labels and jar test before mixing.');
     } finally {
-      setChecking(false);
+      if (lastRequest.current === request) setChecking(false);
     }
   }
 
@@ -109,10 +121,11 @@ function TankCheckerCard({ products }) {
         {tankIds.length > 0 && <button type="button" className="tf-button" style={BTN_STYLE} onClick={() => { setTankIds([]); resetCheck(); }}>Clear</button>}
       </div>
       {checkError && <div role="alert" className="tf-alert tf-error" style={{ padding: '10px 12px' }}>{checkError}</div>}
-      {result && (
+      {shownResult && (
         <div style={{ display: 'grid', gap: 8 }}>
-          {result.pairs.map((pair, idx) => {
+          {shownResult.pairs.map((pair, idx) => {
             const meta = VERDICT_META[pair.verdict] || VERDICT_META.unknown;
+            const extraEntries = Array.isArray(pair.entries) ? pair.entries.slice(1).filter((e) => e?.reason) : [];
             return (
               <div key={`${pair.productAId}-${pair.productBId}-${idx}`} role={pair.verdict === 'never' ? 'alert' : 'status'} className={meta.className} style={{ padding: '10px 12px', display: 'grid', gap: 4 }}>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -120,6 +133,11 @@ function TankCheckerCard({ products }) {
                   {pair.jarTestRequired && <span className="tf-tag">Jar test first</span>}
                 </div>
                 <div style={{ fontSize: 14 }}>{pairHeadline(pair)}</div>
+                {extraEntries.length > 0 && (
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13, display: 'grid', gap: 2 }}>
+                    {extraEntries.map((entry, eIdx) => <li key={eIdx}>{entry.reason}</li>)}
+                  </ul>
+                )}
               </div>
             );
           })}
