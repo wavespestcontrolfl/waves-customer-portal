@@ -130,35 +130,87 @@ function movePctForDate(date) {
   return WET_SEASON_MONTHS.has(Number(match[1])) ? MOVE_PCT : DRY_SEASON_MOVE_PCT;
 }
 
-function hourSlotKey(date, totalMin) {
-  const dayOffset = Math.floor(totalMin / (24 * 60));
-  const hourOfDay = Math.floor((totalMin % (24 * 60)) / 60);
-  const slotDate = dayOffset === 0 ? date : addDateOnlyDays(date, dayOffset);
-  return `${slotDate}T${String(hourOfDay).padStart(2, '0')}`;
+const HOUR_MS = 60 * 60 * 1000;
+
+function hourStartMs(h) {
+  const raw = String(h?.startTime || '');
+  if (!raw) return NaN;
+  if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)) return Date.parse(raw);
+  const dt = parseETDateTime(raw.slice(0, 16));
+  return dt ? dt.getTime() : NaN;
 }
 
-// The chance for every hour from `startMin` through `afterHours` (default RAIN_AFTER_HOURS) after
-// `endMin` (including across midnight for multi-hour/24h labels): { peak, complete }.
+function dateMinToEpochMs(date, totalMin) {
+  const dayOffset = Math.floor(totalMin / 1440);
+  const rem = ((totalMin % 1440) + 1440) % 1440;
+  const slotDate = dayOffset === 0 ? date : addDateOnlyDays(date, dayOffset);
+  const hh = String(Math.floor(rem / 60)).padStart(2, '0');
+  const mm = String(rem % 60).padStart(2, '0');
+  const dt = parseETDateTime(`${slotDate}T${hh}:${mm}`);
+  return dt ? dt.getTime() : null;
+}
+
+function indexHourlyByEpochMs(hourly) {
+  const byMs = new Map();
+  for (const h of hourly) {
+    const t = hourStartMs(h);
+    if (Number.isFinite(t)) byMs.set(t, h);
+  }
+  return byMs;
+}
+
+function usesEpochSpan(hourly, startMin, endMin, safeAfter) {
+  if (endMin + safeAfter * 60 > 24 * 60 || startMin < 4 * 60) return true;
+  const seen = new Set();
+  for (const h of hourly) {
+    const k = String(h?.startTime || '').slice(0, 13);
+    if (seen.has(k)) return true;
+    seen.add(k);
+  }
+  return false;
+}
+
+function collectSpanHours(hourly, date, startMin, endMin, safeAfter) {
+  const slots = [];
+  if (usesEpochSpan(hourly, startMin, endMin, safeAfter)) {
+    const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
+    const endBaseMs = dateMinToEpochMs(date, endMin);
+    if (startMs == null || endBaseMs == null) return null;
+    const byMs = indexHourlyByEpochMs(hourly);
+    const endMs = endBaseMs + safeAfter * HOUR_MS;
+    for (let t = startMs; t < endMs; t += HOUR_MS) slots.push(byMs.get(t) || null);
+    return { slots, startMs, endMs };
+  }
+  const byKey = new Map(hourly.map((h) => [String(h?.startTime || '').slice(0, 13), h]));
+  const lastMin = endMin + safeAfter * 60;
+  for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
+    const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
+    slots.push(byKey.get(key) || null);
+  }
+  const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
+  const endBaseMs = dateMinToEpochMs(date, endMin);
+  return { slots, startMs, endMs: endBaseMs != null ? endBaseMs + safeAfter * HOUR_MS : null };
+}
+
+// The chance for every elapsed hour from `startMin` through `afterHours` (default RAIN_AFTER_HOURS) after
+// `endMin` (using UTC epoch steps across midnight & ET DST changes): { peak, complete }.
 function spanRain(hourly, date, startMin, endMin, { afterHours = RAIN_AFTER_HOURS } = {}) {
   let peak = null;
   if (!Array.isArray(hourly)) return { peak, complete: false };
   const safeAfter = Number.isFinite(Number(afterHours)) && Number(afterHours) >= 0 ? Number(afterHours) : RAIN_AFTER_HOURS;
+  const collected = collectSpanHours(hourly, date, startMin, endMin, safeAfter);
+  if (!collected) return { peak, complete: false };
   let complete = true;
-  const lastMin = endMin + safeAfter * 60;
-  for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
-    const key = hourSlotKey(date, m);
-    const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
+  for (const hour of collected.slots) {
     if (!hour || !Number.isFinite(hour.rainChance)) complete = false;
     else if (peak == null || hour.rainChance > peak) peak = hour.rainChance;
   }
   return { peak, complete };
 }
 
-function spanHasThunder(hourly, date, startMin, lastMin, thunderMinPct, parseThunder) {
-  if (!Array.isArray(hourly)) return false;
-  for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
-    const key = hourSlotKey(date, m);
-    const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
+function spanHasThunder(slots, thunderMinPct, parseThunder) {
+  if (!Array.isArray(slots)) return false;
+  for (const hour of slots) {
     if (!hour) continue;
     const isThunder = hour.hasThunder === true || parseThunder(hour.shortForecast);
     if (isThunder && Number.isFinite(hour.rainChance) && hour.rainChance >= thunderMinPct) return true;
@@ -166,7 +218,18 @@ function spanHasThunder(hourly, date, startMin, lastMin, thunderMinPct, parseThu
   return false;
 }
 
-// Companion storm/hazard check over the same span (owner ruling 2026-11-26):
+function classifySpanAlerts(alerts, wf, startMs, endMs) {
+  const overlaps = typeof wf.alertOverlapsWindow === 'function' && startMs != null && endMs != null
+    ? (a) => wf.alertOverlapsWindow(a, startMs, endMs)
+    : () => true;
+  const active = (Array.isArray(alerts) ? alerts : []).filter(overlaps);
+  return {
+    severeAlerts: active.filter((a) => a.moveTrigger === true),
+    advisories: active.filter((a) => a.category === 'heat_advisory' || a.category === 'wind_advisory'),
+  };
+}
+
+// Companion storm/hazard check over the same elapsed span (owner ruling 2026-11-26):
 //   - Move triggers: rain >= movePctForDate(date) (checked by caller), thunder/lightning (hasThunder && PoP >= thunderMinPct),
 //     or an active NWS Tropical Storm / Hurricane / Severe Thunderstorm / Tornado / Flash Flood alert overlapping the span.
 //   - Alert-only: Heat / Wind advisories are returned in `advisories` and NEVER set `wetByStorm`.
@@ -175,18 +238,10 @@ function spanStorm(hourly, date, startMin, endMin, alerts = null, { thunderMinPc
   const { peak, complete } = spanRain(hourly, date, startMin, endMin, { afterHours: safeAfter });
   const wf = require('../weather-forecast');
   const parseThunder = typeof wf.parseHasThunder === 'function' ? wf.parseHasThunder : () => false;
-  const lastMin = endMin + safeAfter * 60;
-  const hasThunder = spanHasThunder(hourly, date, startMin, lastMin, thunderMinPct, parseThunder);
-  const startH = Math.floor(startMin / 60);
-  const startDt = parseETDateTime(`${date}T${String(startH).padStart(2, '0')}:00`);
-  const startMs = startDt ? startDt.getTime() : null;
-  const endMs = startMs != null ? startMs + (lastMin - startH * 60) * 60 * 1000 : null;
-  const overlaps = typeof wf.alertOverlapsWindow === 'function' && startMs != null && endMs != null
-    ? (a) => wf.alertOverlapsWindow(a, startMs, endMs)
-    : () => true;
-  const active = (Array.isArray(alerts) ? alerts : []).filter(overlaps);
-  const severeAlerts = active.filter((a) => a.moveTrigger === true);
-  const advisories = active.filter((a) => a.category === 'heat_advisory' || a.category === 'wind_advisory');
+  const collected = Array.isArray(hourly) ? collectSpanHours(hourly, date, startMin, endMin, safeAfter) : null;
+  const startMs = collected?.startMs ?? dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
+  const hasThunder = spanHasThunder(collected?.slots, thunderMinPct, parseThunder);
+  const { severeAlerts, advisories } = classifySpanAlerts(alerts, wf, startMs, collected?.endMs ?? null);
   const wetByStorm = severeAlerts.length > 0 || hasThunder;
   const stormLabel = severeAlerts.length > 0 ? severeAlerts[0].event : (hasThunder ? 'thunderstorms' : null);
   return { peak, complete, hasThunder, severeAlerts, advisories, wetByStorm, stormLabel };
