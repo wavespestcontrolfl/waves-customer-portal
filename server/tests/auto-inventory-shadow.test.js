@@ -120,11 +120,13 @@ function createFakeKnex(seed = {}) {
         let conflictCols = null;
         const api = {
           onConflict(cols) { conflictCols = Array.isArray(cols) ? cols : [cols]; return api; },
-          merge() {
+          merge(cols) {
             const list = tables[table];
             const idx = conflictCols ? list.findIndex((r) => conflictCols.every((col) => String(r[col]) === String(payload[col]))) : -1;
-            if (idx >= 0) list[idx] = { ...list[idx], ...payload };
-            else list.push({ ...payload });
+            if (idx >= 0) {
+              const patch = Array.isArray(cols) ? Object.fromEntries(cols.filter((c) => c in payload).map((c) => [c, payload[c]])) : payload;
+              list[idx] = { ...list[idx], ...patch };
+            } else list.push({ ...payload });
             return Promise.resolve([payload]);
           },
         };
@@ -215,6 +217,26 @@ describe('procurement/auto-inventory-shadow', () => {
     expect(full.spendRatio).toBe(1);
     expect(full.readyForLive).toBe(true);
 
+    // Invoice line ordering MUST NOT leak Taurus allocation when another SKU on the same invoice is uncovered
+    const orderA = shadow.scoreShadowAgainstReceipts({
+      shadowRows: [{ technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-13', recommended_containers: 1, estimated_spend_cents: 8663 }],
+      actualReceipts: [
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-15', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:MIXED', isTermiteJob: false },
+        { technicianId: TECH_1, productId: CROSSCHECK_ID, date: '2026-11-15', containers: 1, actualLineCents: 3090, purchaseKey: 'siteone:MIXED', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-16', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:SOLO', isTermiteJob: false },
+      ],
+    });
+    const orderB = shadow.scoreShadowAgainstReceipts({
+      shadowRows: [{ technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-13', recommended_containers: 1, estimated_spend_cents: 8663 }],
+      actualReceipts: [
+        { technicianId: TECH_1, productId: CROSSCHECK_ID, date: '2026-11-15', containers: 1, actualLineCents: 3090, purchaseKey: 'siteone:MIXED', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-15', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:MIXED', isTermiteJob: false },
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-16', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:SOLO', isTermiteJob: false },
+      ],
+    });
+    expect(orderA.precededCount).toBe(1);
+    expect(orderB.precededCount).toBe(1);
+
     // Missing historical spend -> withholds spendRatio and readyForLive
     const missingSpend = shadow.scoreShadowAgainstReceipts({
       shadowRows,
@@ -276,7 +298,7 @@ describe('procurement/auto-inventory-shadow', () => {
         { id: TECH_3, name: 'Former Tech', active: false, supply_store: 'SiteOne #9' },
       ],
       products_catalog: [
-        { id: CROSSCHECK_ID, name: 'LESCO Crosscheck Plus', active: true, inventory_unit: 'fl_oz', best_price: 99.99 },
+        { id: CROSSCHECK_ID, name: 'LESCO Crosscheck Plus', active: true, inventory_unit: 'fl_oz', best_price: 30.00, unit_size_oz: 96 },
       ],
       services: [{ id: 'svc-typed', service_key: 'rodent_followup', name: 'Callback', category: 'pest' }],
       service_completion_profiles: [{ service_key: 'rodent_followup', completion_mode: 'service_report', findings_type: 'rodent_inspection', active: true }],
@@ -326,10 +348,49 @@ describe('procurement/auto-inventory-shadow', () => {
 
     // Simulate attributeMovementTechnician reassigning m-move in place from TECH_1 -> TECH_2
     conn._tables.scheduled_services.push({ id: 'v-2-next', technician_id: TECH_2, scheduled_date: '2026-12-15', customer_id: 'c-2n', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' });
+    // Seed 60 completed visits on TECH_3 so company physics clamp allows normal ordering while TECH_1's balance stays unaffected
+    for (let i = 0; i < 60; i += 1) {
+      conn._tables.scheduled_services.push({ id: `v-hist-${i}`, technician_id: TECH_3, scheduled_date: '2026-11-20', status: 'completed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' });
+    }
     conn._tables.product_inventory_movements.find((m) => m.id === 'm-move').technician_id = TECH_2;
     const res2 = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-11T12:17:00Z'), notify: async () => ({ id: 'a-3' }) });
     expect(res2.recommendations.find((r) => r.technicianId === TECH_1).estimatedContainers).toBe(1.0);
     expect(res2.recommendations.find((r) => r.technicianId === TECH_2).estimatedContainers).toBe(3.0);
+    // Verify unit_size_oz scaling: $30.00 for 96 oz -> $40.00 (4000 cents) per recommended 128 oz jug!
+    expect(res2.recommendations.find((r) => r.technicianId === TECH_1).estimatedSpendCents).toBe(4000);
+  });
+
+  test('carries aging stock past 56d via fixed baseline, splits Crosscheck termite buys, and rejects mismatched invoice line totals', async () => {
+    const conn = createFakeKnex({
+      technicians: [{ id: TECH_1, name: 'Adam', active: true, supply_store: 'SiteOne #238' }],
+      products_catalog: [{ id: CROSSCHECK_ID, name: 'LESCO Crosscheck Plus', active: true, inventory_unit: 'fl_oz', best_price: 30.90, unit_size_oz: 128 }],
+      scheduled_services: [
+        { id: 'v-termite', technician_id: TECH_1, scheduled_date: '2026-12-01', status: 'completed', service_type: 'Termite Pre-Treat Slab' },
+        { id: 'v-up', technician_id: TECH_1, scheduled_date: '2026-12-06', customer_id: 'c-1', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+      ],
+      // State row created Oct 20 -> immutable baselineStart = Aug 25 (keeps Oct 1 bottle alive even on Dec 4!)
+      auto_inventory_truck_sku_state: [
+        { technician_id: TECH_1, product_id: CROSSCHECK_ID, stream: 'base_pest', calibrated_rate_per_unit: 2.5, estimated_containers: 2.0, created_at: '2026-10-20T12:17:00Z', last_evaluated_at: '2026-11-27T12:17:00Z' },
+      ],
+      product_inventory_movements: [
+        // 64-day-old unused bottle (Oct 1, >56d ago!) stays on truck because Oct 1 >= fixed baselineStart (Aug 25)
+        { id: 'm-aged', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 128, unit: 'fl_oz', created_at: '2026-10-01T14:00:00Z' },
+        // 2-gal Crosscheck bought for termite pre-treat within +-2d -> excluded from base stock!
+        { id: 'm-cc-termite', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 256, unit: 'fl_oz', created_at: '2026-12-01T14:00:00Z', metadata: { orderNumber: 'INV-CC-T' } },
+        // Receipt whose re-extracted PDF line changed title -> must reject mismatched spend (actualSpendCents = null)
+        { id: 'm-mismatch', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 128, unit: 'fl_oz', created_at: '2026-11-25T14:00:00Z', metadata: { emailId: 'e-mis' } },
+      ],
+      purchase_receipt_lines: [
+        { id: 'prl-m', movement_id: 'm-mismatch', email_id: 'e-mis', vendor: 'siteone', order_number: 'INV-MIS', shipment_key: 's-m', line_no: 1, raw_title: 'LESCO Crosscheck Plus 1 Gal', quantity: 1 },
+      ],
+      emails: [{ id: 'e-mis', received_at: '2026-11-25T14:00:00Z' }],
+      email_attachments: [{ email_id: 'e-mis', is_invoice: true, extracted_data: { invoice_number: 'INV-MIS', invoice_date: '2026-11-25', line_items: [{ description: 'Different Product', quantity: 1, total: 999.00 }] } }],
+    });
+    const res = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:17:00Z'), notify: async () => ({ id: 'a-4' }) });
+    // Balance: 1.0 base + 1.0 (aged Oct 1 bottle preserved!) + 1.0 (m-mismatch) = 3.0; 2-gal termite Crosscheck excluded!
+    expect(res.recommendations[0].estimatedContainers).toBe(3.0);
+    // Mismatched invoice line total ($999) rejected -> actualSpendCents is null!
+    expect(res.scorecard.actualSpendCents).toBeNull();
   });
 
   test('buildObservedIntervalRates merges split same-day receipts and clamp alert passes admin alert rules', async () => {
