@@ -231,10 +231,19 @@ describe('Bug 1 guard: excludePastOrCompletedAssessments in customerConvertedSin
 });
 
 describe('Bug 2 guard: replyPauseWindowStart anchors to immutable firstDeliveredAt after cutoff', () => {
+  const NOW_MS = Date.parse('2026-12-06T12:00:00Z');
   const CUTOFF = '2026-12-04T12:00:00Z';
   const CREATED = '2026-12-04T13:00:00.000Z';
   const FIRST_DELIVERED = '2026-12-04T17:30:00.000Z';
   const RESENT = '2026-12-05T15:00:00.000Z';
+
+  let nowSpy;
+  beforeEach(() => {
+    nowSpy = jest.spyOn(Date, 'now').mockReturnValue(NOW_MS);
+  });
+  afterEach(() => {
+    nowSpy.mockRestore();
+  });
 
   function makeEst(overrides = {}) {
     return {
@@ -266,61 +275,45 @@ describe('Bug 2 guard: replyPauseWindowStart anchors to immutable firstDelivered
   });
 
   test('when post-cutoff, anchors to immutable firstDeliveredAt (ignores pre-send inquiry text, ignores later resend sent_at)', async () => {
-    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-06T12:00:00Z'));
-    try {
-      await withEnv({
-        GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE: 'true',
-        GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF,
-      }, async () => {
-        db._rows = () => null;
-        await followupPrivate.hasRepliedRecently(makeEst(), 14, { sinceEstimate: true });
-        const msgCall = db._calls.find((c) => c.table === 'messages');
-        const createdFilter = msgCall.wheres.find((w) => w[0] === 'messages.created_at' && w[1] === '>=');
-        // Must equal FIRST_DELIVERED — neither CREATED (13:00) nor mutable RESENT (next day 15:00)
-        expect(createdFilter[2].toISOString()).toBe(FIRST_DELIVERED);
-        const emailCall = db._calls.find((c) => c.table === 'emails');
-        expect(emailCall.wheres.find((w) => w[0] === 'emails.received_at' && w[1] === '>=')[2].toISOString()).toBe(FIRST_DELIVERED);
-      });
-    } finally {
-      nowSpy.mockRestore();
-    }
+    await withEnv({
+      GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE: 'true',
+      GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF,
+    }, async () => {
+      db._rows = () => null;
+      await followupPrivate.hasRepliedRecently(makeEst(), 14, { sinceEstimate: true });
+      const msgCall = db._calls.find((c) => c.table === 'messages');
+      const createdFilter = msgCall.wheres.find((w) => w[0] === 'messages.created_at' && w[1] === '>=');
+      // Must equal FIRST_DELIVERED — neither CREATED (13:00) nor mutable RESENT (next day 15:00)
+      expect(createdFilter[2].toISOString()).toBe(FIRST_DELIVERED);
+      const emailCall = db._calls.find((c) => c.table === 'emails');
+      expect(emailCall.wheres.find((w) => w[0] === 'emails.received_at' && w[1] === '>=')[2].toISOString()).toBe(FIRST_DELIVERED);
+    });
   });
 
   test('when deliveryState.firstDeliveredAt is absent, fails closed to created_at (never uses viewed_at or sent_at)', async () => {
-    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-06T12:00:00Z'));
-    try {
-      await withEnv({
-        GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE: 'true',
-        GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF,
-      }, async () => {
-        db._rows = () => null;
-        await followupPrivate.hasRepliedRecently(makeEst({ estimate_data: {} }), 14, { sinceEstimate: true });
-        const msgCall = db._calls.find((c) => c.table === 'messages');
-        const createdFilter = msgCall.wheres.find((w) => w[0] === 'messages.created_at' && w[1] === '>=');
-        expect(createdFilter[2].toISOString()).toBe(CREATED);
-      });
-    } finally {
-      nowSpy.mockRestore();
-    }
+    await withEnv({
+      GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE: 'true',
+      GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF,
+    }, async () => {
+      db._rows = () => null;
+      await followupPrivate.hasRepliedRecently(makeEst({ estimate_data: {} }), 14, { sinceEstimate: true });
+      const msgCall = db._calls.find((c) => c.table === 'messages');
+      const createdFilter = msgCall.wheres.find((w) => w[0] === 'messages.created_at' && w[1] === '>=');
+      expect(createdFilter[2].toISOString()).toBe(CREATED);
+    });
   });
 
   test('multi-estimate customer still keeps the full 14-day reply pause', async () => {
-    const nowMs = Date.parse('2026-12-06T12:00:00Z');
-    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(nowMs);
-    try {
-      await withEnv({
-        GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE: 'true',
-        GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF,
-      }, async () => {
-        db._rows = (table) => (table === 'estimates' ? { id: 'other-sent-est' } : null);
-        await followupPrivate.hasRepliedRecently(makeEst(), 14, { sinceEstimate: true });
-        const msgCall = db._calls.find((c) => c.table === 'messages');
-        const createdFilter = msgCall.wheres.find((w) => w[0] === 'messages.created_at' && w[1] === '>=');
-        expect(createdFilter[2].getTime()).toBe(nowMs - 14 * 86400000);
-      });
-    } finally {
-      nowSpy.mockRestore();
-    }
+    await withEnv({
+      GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE: 'true',
+      GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: CUTOFF,
+    }, async () => {
+      db._rows = (table) => (table === 'estimates' ? { id: 'other-sent-est' } : null);
+      await followupPrivate.hasRepliedRecently(makeEst(), 14, { sinceEstimate: true });
+      const msgCall = db._calls.find((c) => c.table === 'messages');
+      const createdFilter = msgCall.wheres.find((w) => w[0] === 'messages.created_at' && w[1] === '>=');
+      expect(createdFilter[2].getTime()).toBe(NOW_MS - 14 * 86400000);
+    });
   });
 });
 
@@ -380,6 +373,34 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
         { engineInputs: { services: { termiteBait: {} } } },
       ),
     ).toEqual({ svcTermiteBait: true });
+
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Pest Control + Termite Monitoring + Wasp Removal' },
+        {
+          services: {
+            pest: { frequency: 'quarterly' },
+            termite: { system: 'trelona', monitoringTier: 'basic' },
+            stinging: { species: 'PAPER_WASP', tier: 2, removal: 'NONE' },
+          },
+        },
+      ),
+    ).toEqual({ svcPest: true, svcTermiteBait: true, svcWasp: true });
+
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: '' },
+        {
+          engineResult: {
+            lineItems: [
+              { service: 'termite_bait' },
+              { service: 'stinging_insect' },
+              { service: 'palm_injection' },
+            ],
+          },
+        },
+      ),
+    ).toEqual({ svcTermiteBait: true, svcWasp: true, svcInjection: true });
   });
 
   test('falls back to service_interest text when structured services are absent', () => {

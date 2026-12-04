@@ -34,16 +34,22 @@ const STRUCTURED_SERVICE_KEY_MAP = Object.freeze({
   treeshrub: 'svcTs',
   tree_shrub: 'svcTs',
   commercial_tree_shrub: 'svcTs',
+  palm: 'svcInjection',
   palminjection: 'svcInjection',
   palm_injection: 'svcInjection',
+  palm_lethal_bronzing_lab_test: 'svcInjection',
   mosquito: 'svcMosquito',
   mosquito_control: 'svcMosquito',
   commercial_mosquito: 'svcMosquito',
   onetimemosquito: 'svcOnetimeMosquito',
   one_time_mosquito: 'svcOnetimeMosquito',
   onetime_mosquito: 'svcOnetimeMosquito',
+  termite: 'svcTermiteBait',
   termitebait: 'svcTermiteBait',
   termite_bait: 'svcTermiteBait',
+  termite_bait_install: 'svcTermiteBait',
+  termite_bond: 'svcTermiteBait',
+  termite_station_rental: 'svcTermiteBait',
   commercial_termite_bait: 'svcTermiteBait',
   wdo: 'svcWdo',
   wdo_inspection: 'svcWdo',
@@ -53,36 +59,79 @@ const STRUCTURED_SERVICE_KEY_MAP = Object.freeze({
   bora_care: 'svcBoracare',
   preslabtermiticide: 'svcPreslab',
   pre_slab_termiticide: 'svcPreslab',
+  preslabtermidor: 'svcPreslab',
+  pre_slab_termidor: 'svcPreslab',
   preslab: 'svcPreslab',
   pre_slab: 'svcPreslab',
   foam: 'svcFoam',
+  foamdrill: 'svcFoam',
+  foam_drill: 'svcFoam',
   termite_foam: 'svcFoam',
   foamrecurring: 'svcFoamRecurring',
+  foam_recurring: 'svcFoamRecurring',
   termite_foam_recurring: 'svcFoamRecurring',
   rodentbait: 'svcRodentBait',
   rodent_bait: 'svcRodentBait',
+  rodent_bait_setup: 'svcRodentBait',
   commercial_rodent_bait: 'svcRodentBait',
   rodenttrapping: 'svcRodentTrap',
   rodent_trapping: 'svcRodentTrap',
+  rodent_trapping_followup: 'svcRodentTrap',
+  rodent_trapping_followups: 'svcRodentTrap',
+  rodent_trapping_emergency_surcharge: 'svcRodentTrap',
+  traponlyretainer: 'svcTrapOnlyRetainer',
+  trap_only_retainer: 'svcTrapOnlyRetainer',
+  trap_only_setup: 'svcTrapOnlyRetainer',
+  trap_only_extra_callback: 'svcTrapOnlyRetainer',
   rodentexclusion: 'svcExclusion',
   rodent_exclusion: 'svcExclusion',
   exclusion: 'svcExclusion',
+  exclusionv2: 'svcExclusion',
+  exclusion_v2: 'svcExclusion',
+  rodentwiremesh: 'svcExclusion',
+  rodent_wire_mesh: 'svcExclusion',
+  rodentbirdboxes: 'svcExclusion',
+  rodent_bird_boxes: 'svcExclusion',
+  rodent_bird_box: 'svcExclusion',
+  rodentplugging: 'svcExclusion',
+  rodent_plugging: 'svcExclusion',
+  rodentguarantee: 'svcRodentGuarantee',
+  rodent_guarantee: 'svcRodentGuarantee',
+  rodentguaranteecombo: 'svcRodentGuarantee',
+  rodent_guarantee_combo: 'svcRodentGuarantee',
+  sanitation: 'svcRodentSanitation',
   rodentsanitation: 'svcRodentSanitation',
   rodent_sanitation: 'svcRodentSanitation',
   deadanimal: 'svcRodentDeadAnimal',
   dead_animal: 'svcRodentDeadAnimal',
+  deadanimalremoval: 'svcRodentDeadAnimal',
+  dead_animal_removal: 'svcRodentDeadAnimal',
+  rodent_dead_animal_removal: 'svcRodentDeadAnimal',
   germanroach: 'svcRoach',
   german_roach: 'svcRoach',
+  germanroachinitial: 'svcRoach',
+  german_roach_initial: 'svcRoach',
+  pestinitialroach: 'svcRoach',
+  pest_initial_roach: 'svcRoach',
   flea: 'svcFlea',
+  flea_package: 'svcFlea',
   flea_elimination: 'svcFlea',
+  fleaexterior: 'svcFleaExterior',
+  flea_exterior: 'svcFleaExterior',
   fireant: 'svcFireAnt',
   fire_ant: 'svcFireAnt',
+  area_addon_fire_ant_yard: 'svcFireAnt',
   tickcontrol: 'svcTickControl',
   tick_control: 'svcTickControl',
   bedbug: 'svcBedbug',
   bed_bug: 'svcBedbug',
+  stinging: 'svcWasp',
+  stingingv2: 'svcWasp',
+  stinging_v2: 'svcWasp',
   stinginginsect: 'svcWasp',
   stinging_insect: 'svcWasp',
+  stinging_insect_v2: 'svcWasp',
+  wasp: 'svcWasp',
   plugging: 'svcPlugging',
   lawn_plugging: 'svcPlugging',
   topdressing: 'svcTopdress',
@@ -150,6 +199,21 @@ function collectFromInterestSegment(segment, flags) {
   }
 }
 
+function collectStructuredLineLists(data, flags) {
+  const result = data.result || {};
+  const engResult = data.engineResult || {};
+  const lists = [
+    data.manualQuoteLines,
+    result.lineItems,
+    result.recurring && result.recurring.services,
+    result.oneTime && result.oneTime.items,
+    engResult.lineItems,
+    engResult.recurring && engResult.recurring.services,
+    engResult.oneTime && engResult.oneTime.items,
+  ];
+  for (const list of lists) collectFromLineArray(list, flags);
+}
+
 function collectStructuredServices(data, flags) {
   const auto = data.automation && data.automation.draftEstimateAutomation;
   const maps = [
@@ -160,15 +224,7 @@ function collectStructuredServices(data, flags) {
     data.engineInputs && data.engineInputs.services,
   ];
   for (const map of maps) collectFromServiceMap(map, flags);
-
-  const lists = [
-    data.manualQuoteLines,
-    data.result && data.result.recurring && data.result.recurring.services,
-    data.result && data.result.oneTime && data.result.oneTime.items,
-    data.engineResult && data.engineResult.recurring && data.engineResult.recurring.services,
-    data.engineResult && data.engineResult.oneTime && data.engineResult.oneTime.items,
-  ];
-  for (const list of lists) collectFromLineArray(list, flags);
+  collectStructuredLineLists(data, flags);
 }
 
 function fallbackInterestText(estimate, data) {
