@@ -987,16 +987,28 @@ async function updateAccessCode(customerId, input = {}, _context = {}, turn = nu
     const resolved = resolvePortalCodeHome(homes, input.property_id);
     if (!resolved.target) return { updated: false, ...resolved };
     const { target } = resolved;
-    turn?.assertActive('save access code');
     const accessCodeCapture = require('../access-code-capture');
-    const res = await accessCodeCapture.addByStaff(db, {
-      customerId,
-      propertyId: target.id,
-      kind: codeType,
-      life: 'standing',
-      code,
-      adminUserId: null,
-    });
+    const saveWork = async (conn) => {
+      const res = await accessCodeCapture.addByStaff(conn, {
+        customerId,
+        propertyId: target.id,
+        kind: codeType,
+        life: 'standing',
+        code,
+        adminUserId: null,
+      });
+      // For multi-home accounts, addByStaff's retireReplacedRows skips >1-home accounts;
+      // retire any previous active standing code of the same kind on this property.
+      if (res?.ok && res.row?.id && homes.length > 1) {
+        await conn('customer_access_codes')
+          .where({ customer_id: customerId, property_id: target.id, kind: codeType, life: 'standing', status: 'active' })
+          .whereNotNull('code')
+          .whereNot('id', res.row.id)
+          .update({ status: 'retired', decided_by: null, decided_at: conn.fn.now(), updated_at: conn.fn.now() });
+      }
+      return res;
+    };
+    const res = turn ? await turn.transaction('save access code', saveWork) : await saveWork(db);
     const address = [target.address_line1, target.city].filter(Boolean).join(', ');
     if (res?.ok || res?.code === 'duplicate_active') {
       return {

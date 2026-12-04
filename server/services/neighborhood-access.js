@@ -658,8 +658,8 @@ async function settleConflicts(touched, logger) {
 // Multi-home customers' active standing neighborhood gate codes live in
 // customer_access_codes with an explicit property_id (single-home accounts
 // use property_preferences + neighborhood_access_filings above). Skip any
-// code already present in neighborhood_access (including retired, so an
-// office-retired code is never re-inserted).
+// code already present in neighborhood_access (code or instructions, including
+// retired, so an office-retired code is never re-inserted).
 async function unfiledMultiHomeAccessCodes(conn) {
   return conn('customer_access_codes as cac')
     .join('customer_properties as p', 'p.id', 'cac.property_id')
@@ -669,13 +669,13 @@ async function unfiledMultiHomeAccessCodes(conn) {
     .whereNotNull('cac.property_id')
     .whereRaw("btrim(coalesce(cac.code, '')) <> ''")
     .whereRaw("p.neighborhood_source IS DISTINCT FROM 'caller'")
-    .whereRaw("NOT (p.neighborhood_id IS NULL AND p.neighborhood_source = 'office')")
+    .whereRaw("NOT (p.neighborhood_id IS NULL AND p.neighborhood_source IS NOT DISTINCT FROM 'office')")
     .whereRaw('(SELECT count(*) FROM customer_properties p2 WHERE p2.customer_id = cac.customer_id AND p2.active) > 1')
     .whereRaw(`NOT EXISTS (
       SELECT 1 FROM neighborhood_access na
       WHERE na.neighborhood_id = p.neighborhood_id
         AND p.neighborhood_id IS NOT NULL
-        AND lower(regexp_replace(coalesce(na.code, ''), '\\s+', '', 'g'))
+        AND lower(regexp_replace(coalesce(na.code, na.instructions, ''), '\\s+', '', 'g'))
           = lower(regexp_replace(btrim(cac.code), '\\s+', '', 'g'))
     )`)
     .orderBy('cac.id')
@@ -706,9 +706,10 @@ async function fileOneMultiHomeAccessCode(candidate, lookup, platLookup, address
     const codeRow = await trx('customer_access_codes')
       .where({ id: candidate.access_code_id, customer_id: candidate.customer_id, property_id: candidate.property_id,
         status: 'active', kind: 'neighborhood_gate', life: 'standing' })
-      .forUpdate().first('code');
+      .forUpdate().first('id', 'customer_id', 'code', 'source_type', 'source_id', 'linked_at');
     const value = String(codeRow?.code || '').trim();
     if (!value) return { status: 'no_code' };
+    if (!(await require('./access-code-capture').sourceStillOwned(trx, codeRow))) return { status: 'source_moved' };
     let neighborhoodId = prop.neighborhood_id;
     if (!neighborhoodId && parcel) {
       const linked = await resolvePropertyNeighborhood(snapshot, { conn: trx, lookup: async () => parcel, onlyUnchecked: true });
@@ -717,7 +718,7 @@ async function fileOneMultiHomeAccessCode(candidate, lookup, platLookup, address
     if (!neighborhoodId) return { status: 'no_neighborhood' };
     const alreadyExists = await trx('neighborhood_access')
       .where({ neighborhood_id: neighborhoodId })
-      .whereRaw("lower(regexp_replace(coalesce(code, ''), '\\s+', '', 'g')) = lower(regexp_replace(?, '\\s+', '', 'g'))", [value])
+      .whereRaw("lower(regexp_replace(coalesce(code, instructions, ''), '\\s+', '', 'g')) = lower(regexp_replace(?, '\\s+', '', 'g'))", [value])
       .first('id');
     if (alreadyExists) return { status: 'already_filed', neighborhoodId };
     const filed = await fileNeighborhoodCode(trx, { neighborhoodId, value, source: SOURCE, sourceCustomerId: candidate.customer_id, unconfirmed: false });

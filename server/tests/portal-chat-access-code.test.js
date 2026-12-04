@@ -2,8 +2,12 @@
 
 const mockSelect = jest.fn();
 const mockOrderBy = jest.fn();
+const mockUpdate = jest.fn();
+const mockWhereNot = jest.fn();
+const mockWhereNotNull = jest.fn();
 const mockWhere = jest.fn();
 const mockDb = jest.fn(() => ({ where: mockWhere }));
+mockDb.fn = { now: () => 'NOW()' };
 const mockAddByStaff = jest.fn();
 
 jest.mock('../models/db', () => mockDb);
@@ -15,7 +19,10 @@ const { portalToolsFor, executeToolCall } = require('../services/ai-assistant/to
 describe('portal chat update_access_code tool', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockWhere.mockReturnValue({ orderBy: mockOrderBy });
+    mockUpdate.mockResolvedValue(1);
+    mockWhereNot.mockReturnValue({ update: mockUpdate });
+    mockWhereNotNull.mockReturnValue({ whereNot: mockWhereNot });
+    mockWhere.mockReturnValue({ orderBy: mockOrderBy, whereNotNull: mockWhereNotNull });
     mockOrderBy.mockReturnValue({ orderBy: mockOrderBy, select: mockSelect });
   });
 
