@@ -166,13 +166,13 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
     const shrunk = pushResult(work, {}, 'HEAD:refs/heads/shrink-baseline');
     expect(shrunk.ok).toBe(true);
 
-    // Follow-up commit cannot re-raise cap back to main's old value after branch reduced it
+    // Follow-up commit cannot re-raise cap back to main's exact baseline after branch reduced it
     writeAndCommit(work, {
       [BASELINE]: JSON.stringify({
         featureGatesMocks: { 'server/tests/legacy-fg.test.js': 1 },
-        sourceCharSlice: { 'server/tests/legacy-slice.test.js': 1 },
+        sourceCharSlice: { 'server/tests/legacy-slice.test.js': 2 },
       }, null, 2) + '\n',
-    }, 'try to restore reduced baseline cap');
+    }, 'try to restore full main baseline');
     const reRaised = pushResult(work, {}, 'HEAD:refs/heads/shrink-baseline');
     expect(reRaised.ok).toBe(false);
     expect(reRaised.stderr).toMatch(/test-guard-baselines\.json is shrink-only/);

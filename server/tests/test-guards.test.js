@@ -61,6 +61,8 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
       ['vitest skipIf(true)', "test.skipIf(true)('a', () => {});"],
       ['vitest runIf(false)', "describe.runIf(false)('a', () => {});"],
       ['vitest skipIf(const true)', "const OFF = true; it.skipIf(OFF)('a', () => {});"],
+      ['explicit @jest/globals fit import', "import { fit } from '@jest/globals'; fit('focused', () => {});"],
+      ['aliased @jest/globals xit import', "import { xit as skipCase } from '@jest/globals'; skipCase('muted', () => {});"],
       ['unparseable syntax fails closed', "test.skip('broken' => {{{{"],
     ])('flags %s', (_label, src) => {
       const hits = checkMutedTestsInSource(SAMPLE_SERVER_TEST, src);
@@ -88,6 +90,9 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
         });
         test.skipIf(!process.env.DATABASE_URL)('dynamic skipIf allowed', () => expect(1).toBe(1));
         describe.runIf(Boolean(process.env.DATABASE_URL))('dynamic runIf allowed', () => {});
+        test.skipIf(false)('always-running skipIf(false) allowed', () => expect(1).toBe(1));
+        describe.runIf(true)('always-running runIf(true) allowed', () => {});
+        (\`\${process.env.DATABASE_URL}\` ? describe : describe.skip)('env template literal allowed', () => {});
         test.each([1, 2])('row %i', (n) => expect(n).toBeGreaterThan(0));
       `;
       expect(checkMutedTestsInSource(SAMPLE_SERVER_TEST, safe)).toEqual([]);
@@ -99,6 +104,7 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
     test.each([
       ['jest.mock relative', "jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));"],
       ['jest.doMock with .js', "jest.doMock('../config/feature-gates.js', () => ({}));"],
+      ['jest.setMock', "jest.setMock('../config/feature-gates', { isEnabled: () => true });"],
       ['jest.unstable_mockModule', "jest.unstable_mockModule('../config/feature-gates', () => ({}));"],
       ['vi.mock', "vi.mock('../config/feature-gates', () => ({}));"],
       ['renamed vitest vi import', "import { vi as v } from 'vitest'; v.mock('../config/feature-gates', () => ({}));"],
@@ -145,6 +151,14 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
         test('works with fixtures and arrays', () => {
           expect(data.items.slice(0, 2)).toHaveLength(2);
           expect(doc.slice(0, 10)).toBeTruthy();
+        });
+        test('readFileSync in one scope does not taint unrelated same-named array in another scope', () => {
+          const body = fs.readFileSync(require.resolve('../routes/booking'), 'utf8');
+          expect(body.length).toBeGreaterThan(0);
+        });
+        test('same variable name as array slices safely', () => {
+          const body = [1, 2, 3];
+          expect(body.slice(0, 2)).toEqual([1, 2]);
         });
       `;
       expect(checkSourceCharSliceInSource(SAMPLE_SERVER_TEST, safe)).toEqual([]);

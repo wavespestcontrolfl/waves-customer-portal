@@ -107,18 +107,20 @@ function checkLockedGoldenDiff(cwd, baseRef, mergeBase, remoteSha, headRef, main
   return hits;
 }
 
-function checkBaselineFileChange(cwd, baseRef, mergeBase, remoteSha, headRef, mainFresh) {
-  const baseRefs = [mergeBase, remoteSha].filter(Boolean);
-  if (baseRefs.length === 0) return [];
-  const entries = baseRefs.flatMap((ref) => parseNameStatusZ(
+function checkBaselineFileChange(cwd, baseRef, mergeBase, remoteSha, headRef, mainFresh, remoteRef = '') {
+  const ffFollowUp = isFastForwardFollowUp(cwd, remoteSha, headRef, remoteRef);
+  const diffRefs = ffFollowUp ? [remoteSha] : [mergeBase, remoteSha].filter(Boolean);
+  if (diffRefs.length === 0) return [];
+  const entries = diffRefs.flatMap((ref) => parseNameStatusZ(
     gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', ref, headRef, '--', BASELINE_REL]),
   ));
   if (entries.length === 0) return [];
-  if (entries.every((e) => entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e))) return [];
+  const mainMovedBaseline = Boolean(baseRef && mergeBase && gitBlobOid(cwd, baseRef, BASELINE_REL) !== gitBlobOid(cwd, mergeBase, BASELINE_REL));
+  if (mainMovedBaseline && entries.every((e) => entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e))) return [];
   if (entries.some((e) => e.status === 'D' || e.status.startsWith('R'))) return [`${BASELINE_REL} cannot be deleted or renamed without ALLOW_GOLDEN_EDIT=1`];
   const headParsed = parseJson(gitBlobText(cwd, headRef, BASELINE_REL));
   if (!headParsed) return [`${BASELINE_REL} is not valid JSON`];
-  const compareRefs = [baseRef, mergeBase, remoteSha].filter(Boolean);
+  const compareRefs = ffFollowUp ? [remoteSha] : [baseRef, mergeBase, remoteSha].filter(Boolean);
   const seen = new Set();
   const out = [];
   for (const ref of compareRefs) {
@@ -205,7 +207,7 @@ function runChecks({ cwd, baseRef, headRef, remoteSha = '', remoteRef = '', main
   const refs = resolveComparisonRefs(cwd, baseRef, remoteSha, headRef);
   if (refs.error) return { ok: false, errors: [refs.error], goldenHits: [], baselineHits: [], muted: [], brittle: [] };
   const goldenHits = checkLockedGoldenDiff(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh, remoteRef);
-  const baselineHits = checkBaselineFileChange(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh);
+  const baselineHits = checkBaselineFileChange(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh, remoteRef);
   const { muted, brittle } = checkChangedTests(cwd, refs.base, refs.mergeBase, refs.remote, headRef, allowGoldenEdit);
   const errors = [];
   if (muted.length) errors.push('[test-guards] BLOCKED — muted/focused tests are forbidden (zero bypass):', ...muted.map((m) => `    ${m}`));
