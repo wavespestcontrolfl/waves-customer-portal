@@ -28319,7 +28319,7 @@
       "module": "customer360",
       "ui": {
         "file": "client/src/components/admin/customer360/CustomerSmsPanel.jsx",
-        "line": 210,
+        "line": 396,
         "handler": "CustomerSmsPanel"
       },
       "operation": {
@@ -28328,8 +28328,13 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "WrWcyKrkcCZqV8QJYd2Zi_fxm1NY3-GicYId2rmO9bU",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "JophoWV6t1ei9quDQWqdoY4HlAmUcQ5FBt3N6cjTT4A",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "exception": {
+        "review": "PR feat/schedule-message-in-place-phase1 (2026-12-03): existing read-only SMS thread fetch now routes non-admin (technician) callers to GET /admin/communications/log?customerId=...&limit=100 while keeping admin callers on GET /admin/customers/:id/comms?limit=100. Covered by Vitest unit and DispatchPageV2 tests.",
+        "reason": "Read-only thread fetch reusing existing admin/technician-scoped GET endpoints; no new endpoint, write, or Intelligence Bar capability claimed."
+      }
     },
     {
       "id": "ab14e8d0c630261bd02376ce",

@@ -20,6 +20,7 @@ import { Button, Textarea } from "../../ui";
 import { cn } from "../../ui/cn";
 import useModalFocus from "../../../hooks/useModalFocus";
 import useIsMobile from "../../../hooks/useIsMobile";
+import useLockBodyScroll from "../../../hooks/useLockBodyScroll";
 import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
@@ -183,8 +184,99 @@ function MessageBubble({ m }) {
 // remembered yet (a fresh session, or storage unavailable) — narrower than
 // "same host alone" so an unrelated short link still survives on a first
 // insert.
-export default function CustomerSmsPanel({ customer, open, onClose, onSent, leadId, initialDraft = "", appendDraft = "" }) {
+function resolveThreadUrl({ customerId, phone, isAdmin }) {
+  if (customerId) {
+    return isAdmin
+      ? `/admin/customers/${encodeURIComponent(customerId)}/comms?limit=100`
+      : `/admin/communications/log?customerId=${encodeURIComponent(customerId)}&limit=100`;
+  }
+  return `/admin/communications/log?phone=${encodeURIComponent(phone)}&limit=100`;
+}
+
+function buildFullConversationHref(customerId, phone, hasMessages) {
+  if (customerId && hasMessages) {
+    return `/admin/communications?thread=${encodeURIComponent(customerId)}`;
+  }
+  return `/admin/communications?phone=${encodeURIComponent(phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}&action=sms`;
+}
+
+function panelLayoutConfig(isMobile, layout) {
+  const isMobileSheet = isMobile && layout === "sheet";
+  if (isMobileSheet) {
+    return {
+      isMobileSheet: true,
+      dataLayout: "sheet",
+      panelClassName: "customer-sms-sheet border-0 border-t border-solid border-zinc-200 shadow-xl overflow-hidden",
+      panelStyle: undefined,
+      backdropClassName: "fixed inset-0 z-[1049] bg-zinc-900/40",
+    };
+  }
+  if (isMobile) {
+    return {
+      isMobileSheet: false,
+      dataLayout: "fullscreen",
+      panelClassName: "inset-0",
+      panelStyle: { paddingTop: "env(safe-area-inset-top, 0px)" },
+      backdropClassName: null,
+    };
+  }
+  return {
+    isMobileSheet: false,
+    dataLayout: "side-panel",
+    panelClassName: "top-0 right-0 bottom-0 w-[420px] max-w-full border-0 border-l border-solid border-zinc-300 shadow-lg",
+    panelStyle: undefined,
+    backdropClassName: "fixed inset-0 z-[1049] bg-zinc-900/20",
+  };
+}
+
+function CustomerSmsHeader({ name, phone, subtitle, fullConversationHref, sending, onLinkClick, onClose }) {
+  return (
+    <div className="px-4 py-3 border-0 border-b border-solid border-zinc-200 shrink-0">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-16 font-medium text-zinc-900 truncate">{name}</div>
+          <div className="u-nums text-14 text-ink-secondary truncate">{phone || "No mobile number on file"}</div>
+        </div>
+        <Link
+          to={fullConversationHref}
+          aria-disabled={sending || undefined}
+          onClick={onLinkClick}
+          className="text-14 text-zinc-900 underline underline-offset-2 whitespace-nowrap u-focus-ring rounded-xs"
+        >
+          Open full conversation
+        </Link>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={sending}
+          aria-label="Close messages"
+          className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-0 bg-transparent text-zinc-900 hover:bg-zinc-50 u-focus-ring"
+        >
+          <X size={20} strokeWidth={1.75} aria-hidden />
+        </button>
+      </div>
+      {subtitle ? <div className="u-nums text-14 text-ink-secondary truncate mt-1">{subtitle}</div> : null}
+    </div>
+  );
+}
+
+export default function CustomerSmsPanel({
+  customer,
+  open,
+  onClose,
+  onSent,
+  leadId,
+  initialDraft = "",
+  appendDraft = "",
+  layout = "default",
+  markReadOnOpen = true,
+  isAdmin = true,
+  subtitle = "",
+}) {
   const isMobile = useIsMobile();
+  const useAdminComms = isAdmin === true;
+  const layoutConfig = panelLayoutConfig(isMobile, layout);
+  useLockBodyScroll(open && layoutConfig.isMobileSheet);
   const customerId = customer?.id ? String(customer.id) : null;
   const phone = customer?.phone || "";
   const phoneDigits = phone.replace(/\D/g, "");
@@ -274,6 +366,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
   };
 
   const markRead = useCallback(async (rows, forCustomerId, seq) => {
+    if (!markReadOnOpen) return;
     const unreadIds = rows
       .filter((m) => m.channel === "sms" && m.direction === "inbound" && !m.isRead && m.id)
       .map((m) => m.id);
@@ -289,7 +382,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
     } catch {
       /* unread stays unread; the next load or the inbox can mark it */
     }
-  }, []);
+  }, [markReadOnOpen]);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!identity) return;
@@ -300,9 +393,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
       setLoadError("");
     }
     try {
-      const data = await adminFetch(customerId
-        ? `/admin/customers/${customerId}/comms?limit=100`
-        : `/admin/communications/log?phone=${encodeURIComponent(phone)}&limit=100`);
+      const data = await adminFetch(resolveThreadUrl({ customerId, phone, isAdmin: useAdminComms }));
       if (seq !== seqRef.current || customerRef.current !== forCustomerId) return;
       const rows = [...(data?.comms || (data?.messages || []).map((m) => ({ ...m, channel: "sms", deliveryStatus: m.status })))].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
       const wasNearBottom = isNearBottom();
@@ -327,7 +418,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
     } finally {
       if (seq === seqRef.current && customerRef.current === forCustomerId) setLoading(false);
     }
-  }, [identity, customerId, phone, markRead, name]);
+  }, [identity, customerId, phone, useAdminComms, markRead, name]);
 
   // Load on open; refresh on the bell's bounded cadence while open and
   // visible; refresh again when the tab regains focus. All listeners go
@@ -391,9 +482,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
 
   if (!open || !identity) return null;
 
-  const fullConversationHref = customerId && messages.length
-    ? `/admin/communications?thread=${encodeURIComponent(customerId)}`
-    : `/admin/communications?phone=${encodeURIComponent(phone)}&action=sms`;
+  const fullConversationHref = buildFullConversationHref(customerId, phone, messages.length > 0);
 
   const panel = (
     <div
@@ -401,31 +490,23 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
       role="dialog"
       aria-modal="true"
       aria-label={`Messages with ${name}`}
+      data-layout={layoutConfig.dataLayout}
       tabIndex={-1}
       className={cn(
         "admin-shell-v2 fixed z-[1050] bg-white flex flex-col outline-none text-zinc-900",
-        isMobile ? "inset-0" : "top-0 right-0 bottom-0 w-[420px] max-w-full border-0 border-l border-solid border-zinc-300 shadow-lg",
+        layoutConfig.panelClassName,
       )}
-      style={isMobile ? { paddingTop: "env(safe-area-inset-top, 0px)" } : undefined}
+      style={layoutConfig.panelStyle}
     >
-      <div className="flex items-center gap-3 px-4 py-3 border-0 border-b border-solid border-zinc-200 shrink-0">
-        <div className="min-w-0 flex-1">
-          <div className="text-16 font-medium text-zinc-900 truncate">{name}</div>
-          <div className="u-nums text-14 text-ink-secondary truncate">{phone || "No mobile number on file"}</div>
-        </div>
-        <Link to={fullConversationHref} aria-disabled={sending || undefined} onClick={(event) => { if (sendingRef.current) event.preventDefault(); }} className="text-14 text-zinc-900 underline underline-offset-2 whitespace-nowrap u-focus-ring rounded-xs">
-          Open full conversation
-        </Link>
-        <button
-          type="button"
-          onClick={close}
-          disabled={sending}
-          aria-label="Close messages"
-          className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-0 bg-transparent text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-        >
-          <X size={20} strokeWidth={1.75} aria-hidden />
-        </button>
-      </div>
+      <CustomerSmsHeader
+        name={name}
+        phone={phone}
+        subtitle={subtitle}
+        fullConversationHref={fullConversationHref}
+        sending={sending}
+        onLinkClick={(event) => { if (sendingRef.current) event.preventDefault(); }}
+        onClose={close}
+      />
 
       <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-2" aria-busy={loading}>
         {loading && !loaded ? <div className="text-14 text-ink-secondary text-center py-6" role="status">Loading messages…</div> : null}
@@ -498,7 +579,7 @@ export default function CustomerSmsPanel({ customer, open, onClose, onSent, lead
 
   return createPortal(
     <>
-      {isMobile ? null : <div className="fixed inset-0 z-[1049] bg-zinc-900/20" onClick={close} aria-hidden />}
+      {layoutConfig.backdropClassName ? <div className={layoutConfig.backdropClassName} onClick={close} aria-hidden /> : null}
       {panel}
     </>,
     document.body,

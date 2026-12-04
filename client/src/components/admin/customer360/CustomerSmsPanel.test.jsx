@@ -8,8 +8,9 @@ import CustomerSmsPanel from "./CustomerSmsPanel";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { UNREAD_CHANGED_EVENT } from "../../../hooks/useUnreadConversations";
 
+const mobileState = vi.hoisted(() => ({ isMobile: false }));
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
-vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
+vi.mock("../../../hooks/useIsMobile", () => ({ default: () => mobileState.isMobile }));
 vi.mock("../AuthenticatedCallAudio", () => ({ default: () => null }));
 
 const render = (ui, options = {}) => rtlRender(ui, { wrapper: MemoryRouter, ...options });
@@ -36,6 +37,7 @@ function deferred() {
 
 describe("CustomerSmsPanel", () => {
   beforeEach(() => {
+    mobileState.isMobile = false;
     sessionStorage.clear();
     localStorage.setItem("waves_admin_user", JSON.stringify({ id: "staff-a", role: "admin" }));
     adminFetch.mockReset();
@@ -441,5 +443,157 @@ describe("CustomerSmsPanel", () => {
     fireEvent.change(await screen.findByLabelText(/Message to Lee Sample/), { target: { value: "Hi Lea," } });
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(adminFetch.mock.calls.some(([p]) => p === "/admin/communications/name-check")).toBe(false);
+  });
+
+  it("technician login loads /admin/communications/log?customerId=... without phone= and never calls /customers/:id/comms", async () => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path === "/admin/communications/log?customerId=cust-a&limit=100") {
+        return {
+          messages: [
+            { id: "m-tech-1", direction: "inbound", body: "Gate code is 4321", isRead: false, status: "received", createdAt: "2026-09-05T14:00:00Z" },
+            { id: "m-tech-2", direction: "outbound", body: "On my way", isRead: true, status: "delivered", createdAt: "2026-09-05T14:05:00Z" },
+          ],
+        };
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    render(
+      <CustomerSmsPanel
+        customer={CUSTOMER_A}
+        open
+        onClose={vi.fn()}
+        isAdmin={false}
+        markReadOnOpen={false}
+      />,
+    );
+    expect(await screen.findByText("Gate code is 4321")).toBeInTheDocument();
+    expect(screen.getByText("On my way")).toBeInTheDocument();
+    const loadedUrls = adminFetch.mock.calls.map(([p]) => p);
+    expect(loadedUrls).toContain("/admin/communications/log?customerId=cust-a&limit=100");
+    expect(loadedUrls.some((p) => p.includes("/comms"))).toBe(false);
+    expect(loadedUrls.some((p) => p.includes("phone="))).toBe(false);
+  });
+
+  it("technician login with markReadOnOpen=false never marks unread texts read on open or on the 30s poll", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let logCalls = 0;
+    adminFetch.mockImplementation(async (path) => {
+      if (path === "/admin/communications/log?customerId=cust-a&limit=100") {
+        logCalls += 1;
+        return {
+          messages: [
+            { id: "m-unread-1", direction: "inbound", body: "Please text when close", isRead: false, status: "received", createdAt: "2026-09-05T14:00:00Z" },
+          ],
+        };
+      }
+      throw new Error(`unexpected ${path}`);
+    });
+    const onUnread = vi.fn();
+    window.addEventListener(UNREAD_CHANGED_EVENT, onUnread);
+    try {
+      render(
+        <CustomerSmsPanel
+          customer={CUSTOMER_A}
+          open
+          onClose={vi.fn()}
+          isAdmin={false}
+          markReadOnOpen={false}
+        />,
+      );
+      expect(await screen.findByText("Please text when close")).toBeInTheDocument();
+      expect(logCalls).toBe(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30000);
+      });
+      expect(logCalls).toBeGreaterThanOrEqual(2);
+      expect(adminFetch.mock.calls.some(([p]) => p === "/admin/communications/messages/read")).toBe(false);
+      expect(onUnread).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(UNREAD_CHANGED_EVENT, onUnread);
+    }
+  });
+
+  it("keeps customerId on the Open full conversation fallback link when the thread is empty", async () => {
+    adminFetch.mockResolvedValue({ messages: [] });
+    const { rerender } = render(
+      <CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} isAdmin={false} markReadOnOpen={false} />,
+    );
+    await screen.findByText("No messages yet.");
+    expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
+      "href",
+      "/admin/communications?phone=%2B19415550101&customerId=cust-a&action=sms",
+    );
+
+    rerender(
+      <CustomerSmsPanel customer={{ firstName: "Unlinked", phone: "+19415550103" }} open onClose={vi.fn()} />,
+    );
+    await screen.findByText("No messages yet.");
+    expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
+      "href",
+      "/admin/communications?phone=%2B19415550103&action=sms",
+    );
+  });
+
+  it("renders a bottom sheet with subtitle, scroll lock, and backdrop close (blocked while sending) on mobile layout='sheet'", async () => {
+    mobileState.isMobile = true;
+    const scrollToSpy = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const pending = deferred();
+    adminFetch.mockImplementation((path) => (path.endsWith("/sms") ? pending.promise : Promise.resolve({ comms: [] })));
+    const onClose = vi.fn();
+    try {
+      const { unmount } = render(
+        <CustomerSmsPanel
+          customer={CUSTOMER_A}
+          subtitle="9:00–10:00 AM · 123 Palm Ave, Bradenton"
+          layout="sheet"
+          open
+          onClose={onClose}
+        />,
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Messages with Avery Sample" });
+      expect(dialog).toHaveAttribute("data-layout", "sheet");
+      expect(dialog).toHaveClass("customer-sms-sheet");
+      expect(screen.getByText("9:00–10:00 AM · 123 Palm Ave, Bradenton")).toBeInTheDocument();
+      expect(document.body.style.position).toBe("fixed");
+
+      const backdrop = document.querySelector('div[aria-hidden="true"]');
+      expect(backdrop).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/Message to Avery/), { target: { value: "Heading over" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+      fireEvent.click(backdrop);
+      expect(onClose).not.toHaveBeenCalled();
+
+      await act(async () => pending.resolve({ sent: true, providerMessageId: "SMbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Close messages" })).not.toBeDisabled());
+      fireEvent.click(backdrop);
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      unmount();
+      expect(document.body.style.position).toBe("");
+      expect(scrollToSpy).toHaveBeenCalled();
+    } finally {
+      scrollToSpy.mockRestore();
+    }
+  });
+
+  it("leaves default mobile layout (Leads/Estimates) and desktop 420px side panel unchanged", async () => {
+    adminFetch.mockResolvedValue({ comms: [] });
+    mobileState.isMobile = true;
+    const { rerender } = render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} />);
+    const mobileDefault = await screen.findByRole("dialog", { name: "Messages with Avery Sample" });
+    expect(mobileDefault).toHaveAttribute("data-layout", "fullscreen");
+    expect(mobileDefault).toHaveClass("inset-0");
+    expect(mobileDefault).not.toHaveClass("customer-sms-sheet");
+    expect(document.querySelector('div[aria-hidden="true"]')).toBeNull();
+    expect(document.body.style.position).toBe("");
+
+    mobileState.isMobile = false;
+    rerender(<CustomerSmsPanel customer={CUSTOMER_A} layout="sheet" open onClose={vi.fn()} />);
+    const desktopSide = screen.getByRole("dialog", { name: "Messages with Avery Sample" });
+    expect(desktopSide).toHaveAttribute("data-layout", "side-panel");
+    expect(desktopSide).toHaveClass("w-[420px]");
+    expect(desktopSide).not.toHaveClass("customer-sms-sheet");
+    expect(document.querySelector('div[aria-hidden="true"]')).toBeInTheDocument();
   });
 });
