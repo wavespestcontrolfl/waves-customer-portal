@@ -250,6 +250,23 @@ describe('Pre-Slab naming, stale service_interest recalc, Scope summary, and pri
 
     expect(sanitizeEmailServiceSummary('Annual termite plan, 2,596 USD')).toBe('');
 
+    const rawMixedEngine = {
+      id: 'est-raw-mixed-engine',
+      token: 'tok-raw-mixed-engine',
+      category: 'RESIDENTIAL',
+      pricing_authority: 'SERVER',
+      service_interest: 'Lawn Care + Pre-Slab Termite Treatment',
+      estimate_data: {
+        engineResult: {
+          lineItems: [
+            { service: 'lawn_care', name: 'Lawn Care', billing: 'monthly', monthly: 79 },
+            { service: 'pre_slab_termiticide', name: 'Pre-Slab Termiticide', billing: 'one_time', price: 2596, slabSqFt: 6500 },
+          ],
+        },
+      },
+    };
+    expect(inferEstimateServiceInterest(rawMixedEngine, { preferStructured: true })).toBe('Lawn Care + Pre-Slab Termite Treatment');
+
     const sameFamily = {
       id: 'est-termite-plus-preslab',
       token: 'tok-termite-plus-preslab',

@@ -566,6 +566,27 @@ function storedPreSlabLinesFromData(rawData, data, pricingAuthority) {
   return [{ key: 'termite', summaryLabel: 'Pre-Slab Termite Treatment', amount, amountBasis: 'one_time' }];
 }
 
+function rawEngineLinesFromData(data, existingLines) {
+  const items = Array.isArray(data?.result?.lineItems)
+    ? data.result.lineItems
+    : (Array.isArray(data?.engineResult?.lineItems) ? data.engineResult.lineItems : []);
+  if (!items.length) return [];
+  const seen = new Set(existingLines.map((l) => l.summaryLabel || SERVICE_LINE_LABELS[l.key] || l.key));
+  const extra = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.service === 'area_addon' || item.addOnKey || item.onProg === true || item.includedOnProgram === true) continue;
+    const key = serviceKeysFromText(item.service, item.serviceKey, item.service_key, item.name, item.label)[0];
+    if (!key || key === 'unknown') continue;
+    const summaryLabel = specialtyOneTimeSummaryLabel(item);
+    const id = summaryLabel || SERVICE_LINE_LABELS[key] || key;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    extra.push({ key, ...(summaryLabel ? { summaryLabel } : {}), amount: numberOrNull(item.price, item.amount, item.total, item.monthly, item.mo), amountBasis: item.billing === 'one_time' ? 'one_time' : 'monthly' });
+  }
+  return extra;
+}
+
 function structuredServiceLinesFromData(estimate = {}) {
   const rawData = parseEstimateData(estimate.estimateData ?? estimate.estimate_data);
   if (!rawData) return [];
@@ -585,14 +606,15 @@ function structuredServiceLinesFromData(estimate = {}) {
     }
   }
   const addOnLines = areaAddOnLinesFromData(rawData, pricingAuthority, { preferStructured: true });
+  const rawLines = rawEngineLinesFromData(data, [...commercialLines, ...recurringLines, ...oneTimeLines]);
   if (commercialLines.length) {
-    return [...commercialLines, ...recurringLines, ...oneTimeLines, ...addOnLines];
+    return [...commercialLines, ...recurringLines, ...rawLines, ...oneTimeLines, ...addOnLines];
   }
   if (recurringLines.length) {
     const recurringLabels = new Set(
       recurringLines.map((l) => l.summaryLabel || SERVICE_LINE_LABELS[l.key]).filter(Boolean),
     );
-    const extraOneTime = oneTimeLines.filter((l) => {
+    const extraOneTime = [...oneTimeLines, ...rawLines].filter((l) => {
       if (!l.key || l.key === 'unknown') return false;
       if (!recurringKeys.has(l.key)) return true;
       const label = l.summaryLabel || SERVICE_LINE_LABELS[l.key];
@@ -601,8 +623,13 @@ function structuredServiceLinesFromData(estimate = {}) {
     return [...recurringLines, ...extraOneTime, ...addOnLines];
   }
 
-  if (oneTimeLines.length) {
-    return [...oneTimeLines, ...addOnLines];
+  const combinedOneTimeAndRaw = [
+    ...rawLines.filter((l) => l.amountBasis !== 'one_time'),
+    ...oneTimeLines,
+    ...rawLines.filter((l) => l.amountBasis === 'one_time'),
+  ];
+  if (combinedOneTimeAndRaw.length) {
+    return [...combinedOneTimeAndRaw, ...addOnLines];
   }
 
   return [...mergeOneTimeAndInputLines(estimate, rawData, oneTimeLines), ...addOnLines];
