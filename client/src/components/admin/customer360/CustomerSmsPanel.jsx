@@ -25,7 +25,7 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { appendStaticLinkClause, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, stripLinkLines } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
@@ -447,17 +447,22 @@ export default function CustomerSmsPanel({
     appliedAppendDraftRef.current = appendDraft;
   }, [appendDraft, identity]);
 
-  // A schedule stop-menu Quick link joins the draft once (same no-updater pattern as appendDraft): an empty draft
-  // gets the greeted line, typed text is kept and the line goes under it, and the link it replaces comes out.
+  // A schedule stop-menu Quick link joins the draft once (same no-updater pattern as appendDraft). A newer link of a
+  // kind the menu put in earlier takes the old one's place and keeps words the person added: the whole line while it
+  // is untouched, else only the address, so picking the same link again changes nothing. Otherwise an empty draft
+  // gets the greeted line, and typed text is kept with the line under it.
   const appliedLinkRef = useRef(null);
   useEffect(() => {
     if (!link || !identity) return;
     if (link !== appliedLinkRef.current) {
       appliedLinkRef.current = link;
-      const base = link.replaceUrl ? stripLinkLines(draftRef.current, link.replaceUrl) : draftRef.current;
-      const next = base.trim()
-        ? appendStaticLinkClause(base, { url: link.url, clause: link.line })
-        : buildCustomerLinkPrefill({ firstName: link.firstName, clause: link.line }) || link.line;
+      const old = link.replace;
+      const current = draftRef.current;
+      let next;
+      if (old && current.includes(old.line)) next = current.split(old.line).join(link.line);
+      else if (old && current.includes(old.url)) next = current.split(old.url).join(link.url);
+      else if (current.trim()) next = appendStaticLinkClause(current, { url: link.url, clause: link.line });
+      else next = buildCustomerLinkPrefill({ firstName: link.firstName, clause: link.line }) || link.line;
       draftRef.current = next;
       setDraft(next);
       writeDraft(identity, next);

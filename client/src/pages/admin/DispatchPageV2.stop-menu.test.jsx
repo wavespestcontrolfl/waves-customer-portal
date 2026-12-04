@@ -254,4 +254,38 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
       .toHaveValue('Running about 10 minutes late.\n\nYou can pay your balance here: example.test/pay/t2');
     expect(writes()).toEqual(['POST /admin/communications/customer-link', 'POST /admin/communications/customer-link']);
   });
+
+  it("office: words added on the link's line stay when the Quick link is picked again", async () => {
+    const answers = [payLink(1), payLink(1), { ...payLink(2), line: 'Your balance is ready to pay here: example.test/pay/t2' }, payLink(3)];
+    answerLinks(async () => answers.shift());
+    renderDispatch('admin');
+    const pick = async () => {
+      fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Pay balance link' }));
+      await screen.findByText('Pay link added.'); // the sheet's link effect has run
+      return screen.getByRole('textbox', { name: 'Message to Avery Sample' });
+    };
+    const close = () => fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
+    const typeAndClose = (box, value) => {
+      fireEvent.change(box, { target: { value } });
+      close();
+    };
+
+    let box = await pick();
+    expect(box).toHaveValue("Hi Avery, it's Waves. You can pay your balance here: example.test/pay/t1");
+    typeAndClose(box, "Hi Avery, it's Waves. You can pay your balance here: example.test/pay/t1 See you Friday.");
+
+    // The same link again: the draft stays as the person left it.
+    box = await pick();
+    expect(box).toHaveValue("Hi Avery, it's Waves. You can pay your balance here: example.test/pay/t1 See you Friday.");
+    close();
+
+    // A newer link while the menu's line is untouched: the whole line is swapped in place, and the added words stay.
+    box = await pick();
+    expect(box).toHaveValue("Hi Avery, it's Waves. Your balance is ready to pay here: example.test/pay/t2 See you Friday.");
+    typeAndClose(box, "Hi Avery, it's Waves. Settle up here: example.test/pay/t2 See you Friday.");
+
+    // The person reworded the line: only the address changes.
+    expect(await pick()).toHaveValue("Hi Avery, it's Waves. Settle up here: example.test/pay/t3 See you Friday.");
+    expect(writes()).toEqual(Array(4).fill('POST /admin/communications/customer-link'));
+  });
 });
