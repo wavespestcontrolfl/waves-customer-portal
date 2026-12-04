@@ -1,0 +1,197 @@
+'use strict';
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const {
+  FAILED_SMS_STATUSES,
+  resolveEstimateContactPhone,
+  estimateReferenceCode,
+} = require('../services/estimate-contact-phone');
+
+/**
+ * In-memory query mock that faithfully applies:
+ *  - messaging_audit_log JOIN sms_log on sl.twilio_sid = mal.provider_message_id
+ *  - mal.estimate_id, mal.channel, sl.direction, sl.status exclusion (failed/undelivered/etc.)
+ *  - ordering by COALESCE(mal.sent_at, sl.created_at) DESC
+ *  - customer-level sms_log fallback with status exclusion & created_at DESC
+ */
+function makeMockDb({ auditRows = [], smsLogRows = [], customers = [] } = {}) {
+  return jest.fn((table) => {
+    const state = {
+      table,
+      filters: {},
+      inFilters: {},
+      excludedStatuses: new Set(),
+      allowNullStatus: false,
+      requireNotNullProvider: false,
+    };
+
+    const q = {
+      join: () => q,
+      where: (arg) => {
+        if (typeof arg === 'function') {
+          const sub = {
+            whereNotIn: (_col, vals) => {
+              vals.forEach((v) => state.excludedStatuses.add(v));
+              return sub;
+            },
+            orWhereNull: () => {
+              state.allowNullStatus = true;
+              return sub;
+            },
+          };
+          arg.call(sub, sub);
+        } else if (arg && typeof arg === 'object') {
+          Object.assign(state.filters, arg);
+        }
+        return q;
+      },
+      whereNotNull: (col) => {
+        if (col === 'mal.provider_message_id') state.requireNotNullProvider = true;
+        return q;
+      },
+      whereIn: (col, vals) => {
+        state.inFilters[col] = vals;
+        return q;
+      },
+      orderBy: () => q,
+      orderByRaw: () => q,
+      first: async () => {
+        if (table === 'messaging_audit_log as mal') {
+          const matches = auditRows
+            .filter((mal) => {
+              if (state.filters['mal.estimate_id'] && String(mal.estimate_id) !== String(state.filters['mal.estimate_id'])) return false;
+              if (state.filters['mal.channel'] && mal.channel !== state.filters['mal.channel']) return false;
+              if (state.requireNotNullProvider && !mal.provider_message_id) return false;
+              return true;
+            })
+            .map((mal) => {
+              const sl = smsLogRows.find((r) => r.twilio_sid && r.twilio_sid === mal.provider_message_id);
+              return sl ? { mal, sl } : null;
+            })
+            .filter(Boolean)
+            .filter(({ sl }) => {
+              if (state.filters['sl.direction'] && sl.direction !== state.filters['sl.direction']) return false;
+              if (sl.status != null && state.excludedStatuses.has(sl.status)) return false;
+              if (sl.status == null && !state.allowNullStatus && state.excludedStatuses.size > 0) return false;
+              return true;
+            })
+            .sort((a, b) => new Date(b.mal.sent_at || b.sl.created_at) - new Date(a.mal.sent_at || a.sl.created_at));
+          return matches[0] ? { from_phone: matches[0].sl.from_phone } : null;
+        }
+        if (table === 'sms_log') {
+          const matches = smsLogRows
+            .filter((sl) => {
+              if (state.filters.direction && sl.direction !== state.filters.direction) return false;
+              if (state.filters.customer_id && sl.customer_id !== state.filters.customer_id) return false;
+              if (state.inFilters.message_type && !state.inFilters.message_type.includes(sl.message_type)) return false;
+              if (sl.status != null && state.excludedStatuses.has(sl.status)) return false;
+              if (sl.status == null && !state.allowNullStatus && state.excludedStatuses.size > 0) return false;
+              return true;
+            })
+            .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+          return matches[0] ? { from_phone: matches[0].from_phone } : null;
+        }
+        if (table === 'customers') {
+          return customers.find((c) => c.id === state.filters.id) || null;
+        }
+        return null;
+      },
+    };
+    return q;
+  });
+}
+
+describe('estimateReferenceCode', () => {
+  test('builds a short non-secret EST- code from estimate.id and never echoes the token', () => {
+    const code = estimateReferenceCode('a1b2c3d4-e5f6-4789-abcd-ef0123456789');
+    expect(code).toBe('EST-A1B2C3D4');
+    expect(estimateReferenceCode('')).toBe('');
+  });
+});
+
+describe('resolveEstimateContactPhone', () => {
+  test('resolves each estimate to its own sending line when two estimates for the same customer came from different lines', async () => {
+    const sarasota = TWILIO_NUMBERS.locations.sarasota.number;
+    const venice = TWILIO_NUMBERS.locations.venice.number;
+    const database = makeMockDb({
+      auditRows: [
+        { estimate_id: 'est-a', channel: 'sms', provider_message_id: 'SM-est-a', sent_at: '2026-12-01T15:00:00Z' },
+        { estimate_id: 'est-b', channel: 'sms', provider_message_id: 'SM-est-b', sent_at: '2026-12-02T15:00:00Z' },
+      ],
+      smsLogRows: [
+        { twilio_sid: 'SM-est-a', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T15:00:00Z' },
+        { twilio_sid: 'SM-est-b', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: venice, created_at: '2026-12-02T15:00:00Z' },
+      ],
+    });
+
+    const outA = await resolveEstimateContactPhone({ id: 'est-a', customer_id: 'cust-1' }, { database });
+    const outB = await resolveEstimateContactPhone({ id: 'est-b', customer_id: 'cust-1' }, { database });
+    expect(outA).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
+    expect(outB).toEqual({ smsPhone: venice, smsPhoneDisplay: '(941) 297-3337' });
+  });
+
+  test('resolves a lead-only estimate (customer_id: null) via messaging_audit_log -> sms_log', async () => {
+    const parrish = TWILIO_NUMBERS.locations.parrish.number;
+    const database = makeMockDb({
+      auditRows: [
+        { estimate_id: 'est-lead-1', channel: 'sms', provider_message_id: 'SM-lead-1', sent_at: '2026-12-02T12:00:00Z' },
+      ],
+      smsLogRows: [
+        { twilio_sid: 'SM-lead-1', customer_id: null, direction: 'outbound', message_type: 'estimate_sent', status: 'sent', from_phone: parrish, created_at: '2026-12-02T12:00:00Z' },
+      ],
+    });
+
+    const out = await resolveEstimateContactPhone({ id: 'est-lead-1', customer_id: null }, { database });
+    expect(out).toEqual({ smsPhone: parrish, smsPhoneDisplay: '(941) 297-2817' });
+  });
+
+  test('excludes undelivered and failed texts in both estimate-audit and customer-fallback lookups', async () => {
+    const sarasota = TWILIO_NUMBERS.locations.sarasota.number;
+    const venice = TWILIO_NUMBERS.locations.venice.number;
+    expect(FAILED_SMS_STATUSES).toEqual(expect.arrayContaining(['failed', 'undelivered']));
+
+    // Estimate audit: newer undelivered text from Venice must NOT displace older delivered text from Sarasota
+    const auditDb = makeMockDb({
+      auditRows: [
+        { estimate_id: 'est-u1', channel: 'sms', provider_message_id: 'SM-ok', sent_at: '2026-12-01T10:00:00Z' },
+        { estimate_id: 'est-u1', channel: 'sms', provider_message_id: 'SM-undeliv', sent_at: '2026-12-02T10:00:00Z' },
+      ],
+      smsLogRows: [
+        { twilio_sid: 'SM-ok', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T10:00:00Z' },
+        { twilio_sid: 'SM-undeliv', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_updated', status: 'undelivered', from_phone: venice, created_at: '2026-12-02T10:00:00Z' },
+      ],
+    });
+    const out1 = await resolveEstimateContactPhone({ id: 'est-u1', customer_id: 'cust-1' }, { database: auditDb });
+    expect(out1).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
+
+    // Customer fallback: newer undelivered text from Venice must NOT displace older delivered text from Sarasota
+    const customerDb = makeMockDb({
+      auditRows: [],
+      smsLogRows: [
+        { twilio_sid: 'SM-c-ok', customer_id: 'cust-2', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T10:00:00Z' },
+        { twilio_sid: 'SM-c-undeliv', customer_id: 'cust-2', direction: 'outbound', message_type: 'estimate_sent', status: 'undelivered', from_phone: venice, created_at: '2026-12-02T10:00:00Z' },
+      ],
+    });
+    const out2 = await resolveEstimateContactPhone({ id: 'est-legacy', customer_id: 'cust-2' }, { database: customerDb });
+    expect(out2).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
+  });
+
+  test('ignores non-office/spoke/website-only lines and falls back cleanly to main line', async () => {
+    const database = makeMockDb({
+      auditRows: [
+        { estimate_id: 'est-web', channel: 'sms', provider_message_id: 'SM-web', sent_at: '2026-12-02T12:00:00Z' },
+      ],
+      smsLogRows: [
+        { twilio_sid: 'SM-web', customer_id: null, direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: '+19412542617', created_at: '2026-12-02T12:00:00Z' },
+      ],
+    });
+
+    const out = await resolveEstimateContactPhone({ id: 'est-web', customer_id: null }, { database });
+    expect(out).toEqual({
+      smsPhone: TWILIO_NUMBERS.mainLine.number,
+      smsPhoneDisplay: '(941) 297-5749',
+    });
+  });
+});

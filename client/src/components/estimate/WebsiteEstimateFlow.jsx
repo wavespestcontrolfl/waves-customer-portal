@@ -89,7 +89,7 @@ function resolveFrequencyRow({ section, frequency, isSelected, services, selecte
 export default function WebsiteEstimateFlow({
   services, selected, onFrequencyChange, lockedSection, oneTime,
   oneTimeBreakdown, combinedFrequency, serviceCadenceCombos = [], fees, bookingContent, reviewContent,
-  reviewing, busy, timer, phone, phoneHref, canBook, error, callbackContent, quoteNotice,
+  reviewing, busy, timer, phone, phoneHref, canBook, error, callbackContent, textUsContent = null, quoteNotice,
   bookLabel = 'Book My Service →', bookingTitle = 'Schedule Your Service', reviewTitle = 'Confirm Your Booking',
 }) {
   const [booking, setBooking] = useState(false);
@@ -208,6 +208,7 @@ export default function WebsiteEstimateFlow({
             </div>
           </>
         )}
+        {!reviewing ? textUsContent : null}
         {!reviewing ? error : null}
       </WebsiteEstimateFrame>
     </div>

@@ -32733,6 +32733,8 @@ function whatYouPayForData(input = {}) {
   }
 }
 
+const { resolveEstimateContactPhone, estimateReferenceCode } = require('../services/estimate-contact-phone');
+
 async function composeEstimateDataPayload(estimate, {
   adminDraftPreview = false,
   isPdfRenderPass = false,
@@ -33743,6 +33745,8 @@ async function composeEstimateDataPayload(estimate, {
         customerName: contact.customerName,
         customerPhone: contact.customerPhone,
         customerEmail: contact.customerEmail,
+        ...(await resolveEstimateContactPhone(estimate)),
+        referenceCode: estimateReferenceCode(estimate.id),
         address: contact.address,
         askToken: signEstimateAskToken(estimate),
         category: estimate.category || 'RESIDENTIAL',
@@ -34618,6 +34622,8 @@ module.exports._resetPerApplicationColumnsProbeForTests = resetPerApplicationCol
 module.exports.buildWaveGuardIntelligencePayload = buildWaveGuardIntelligencePayload;
 module.exports.buildShowYourWork = buildShowYourWork;
 module.exports.deriveServiceCategory = deriveServiceCategory;
+module.exports.resolveEstimateContactPhone = resolveEstimateContactPhone;
+module.exports.estimateReferenceCode = estimateReferenceCode;
 module.exports.hasRegulatedCertificateServiceMix = hasRegulatedCertificateServiceMix;
 module.exports.glassCategoryEligible = glassCategoryEligible;
 module.exports.detectPestRecurring = detectPestRecurring;
