@@ -226,8 +226,8 @@ function shortForecastSentence(instruction, fullLine) {
 
 const GSM7_FIRST_NAME_RE = /^[A-Za-z][A-Za-z'-]{0,19}$/;
 const KEEP_OFF_LINES = Object.freeze({
-  dry: "Keep people and pets off the lawn until it's dry (your tech confirms timing).",
-  watered_in_and_dry: "Keep people and pets off the lawn until it dries, is watered in, and dries again (your tech confirms timing).",
+  dry: "Keep people and pets off the lawn until it's dry.",
+  watered_in_and_dry: "Keep people and pets off the lawn until it's watered in and dry.",
 });
 
 function cleanTechFirstName(raw) {
@@ -381,4 +381,4 @@ function humanWateringText(instruction, {
   return null;
 }
 
-module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText };
+module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, KEEP_OFF_LINES };
