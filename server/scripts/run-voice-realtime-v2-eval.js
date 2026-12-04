@@ -7,20 +7,12 @@ const { ALLOWLIST_SERVICE_KEYS, allowlistDailyCap } = require('../services/voice
 const { realtimeResponseCostUsd, STARTUP_DEADLINE_MS, MAX_CALL_MS } = require('../services/voice-agent/realtime-v2-bridge');
 const { classifyCallbackPriority, businessMinutesBetween, isCallbackEligible, isPhoneCallbackSuppressed, OVERDUE_BUSINESS_MINUTES } = require('../services/voice-agent/realtime-v2-callbacks');
 const { decideVoiceRoute, isAfterHoursOrWeekendET, resolveStagedDaytimeOverflowSec } = require('../services/voice-route-decision');
-
 const ET_WED_NOON = new Date('2026-06-24T16:00:00Z'), ET_WED_2100 = new Date('2026-06-25T01:00:00Z'), ET_SAT_NOON = new Date('2026-06-27T16:00:00Z');
 const ALLOW_SERVICES = ['pest_general_quarterly', 'pest_general_bimonthly', 'pest_general_monthly', 'pest_general_semiannual', 'one_time_pest_control', 'rodent_trapping', 'lawn_inspection'];
 const BLOCKED_SERVICES = ['wdo_inspection', 'termite_treatment', 'mosquito_misting', 'carpenter_ant_exclusion'];
-
-function mockRodentDb() {
-  const row = { service_key: 'rodent_trapping', service_name: 'Rodent Trapping', pricing_type: 'fixed', fixed_price: 350, base_price: 350, price: 350, active: true, bookable: true };
-  const q = { where: () => q, whereNotIn: () => q, whereIn: () => q, andWhere: () => q, select: () => q, orderBy: () => q, limit: () => q, first: async () => row, then: (res, rej) => Promise.resolve([row]).then(res, rej) };
-  return () => q;
-}
-
+const mockRodentDb = () => { const row = { service_key: 'rodent_trapping', service_name: 'Rodent Trapping', pricing_type: 'fixed', fixed_price: 350, base_price: 350, price: 350, active: true, bookable: true }; const q = { where: () => q, whereNotIn: () => q, whereIn: () => q, andWhere: () => q, select: () => q, orderBy: () => q, limit: () => q, first: async () => row, then: (res, rej) => Promise.resolve([row]).then(res, rej) }; return () => q; };
 function buildScenarios() {
-  const s = [], add = (pillar, name, fn) => s.push({ pillar, name, fn });
-  const cases = [
+  return [
     ['01_greeting', 'EN greeting uses Waves Pest Control', () => assert(/Waves Pest Control/i.test(defaultV2Greeting('en', ET_WED_NOON)))],
     ['01_greeting', 'ES greeting includes recording notice', () => assert(/grabada/i.test(defaultV2Greeting('es', ET_WED_2100)))],
     ['02_disclosure', 'Open-office AI transparency rule', () => assert(buildRealtimeV2Instructions({ officeOpen: true }).includes(AI_DISCLOSURE_RESPONSE_OPEN))],
@@ -52,23 +44,15 @@ function buildScenarios() {
     ['14_after_hours', 'Unopted v2StagedPickup stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_SAT_NOON }), { action: 'normal', reason: 'ring_staff_first' })],
     ['15_staged_pickup', 'V2 ON + opt-in gives after-hours pickup', () => { assert.strictEqual(isAfterHoursOrWeekendET(ET_WED_NOON), false); assert.strictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_SAT_NOON }).reason, 'v2_after_hours_instant_pickup'); }],
     ['15_staged_pickup', 'V2 ON + opt-in daytime rings 18s overflow', () => { const d = decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_NOON }); assert.strictEqual(d.action, 'normal'); assert.strictEqual(resolveStagedDaytimeOverflowSec({}), 18); assert.strictEqual(d.ringTimeoutSec, 18); }],
-  ];
-  cases.forEach(([p, n, fn]) => add(p, n, fn));
-  return s;
+  ].map(([pillar, name, fn]) => ({ pillar, name, fn }));
 }
-
 async function run() {
   const scenarios = buildScenarios(), failures = [], pillarMap = new Map();
-  for (const sc of scenarios) {
-    const st = pillarMap.get(sc.pillar) || { total: 0, passed: 0 }; st.total += 1;
-    try { await sc.fn(); st.passed += 1; } catch (err) { failures.push({ pillar: sc.pillar, name: sc.name, error: err.message }); }
-    pillarMap.set(sc.pillar, st);
-  }
+  for (const sc of scenarios) { const st = pillarMap.get(sc.pillar) || { total: 0, passed: 0 }; st.total += 1; try { await sc.fn(); st.passed += 1; } catch (err) { failures.push({ pillar: sc.pillar, name: sc.name, error: err.message }); } pillarMap.set(sc.pillar, st); }
   const passed = scenarios.length - failures.length, pillarsGreen = [...pillarMap.values()].filter((p) => p.passed === p.total).length;
   console.log(`VOICE_V2_EVAL: ${passed}/${scenarios.length} scenarios passed | ${pillarsGreen}/${pillarMap.size} scorecard pillars green | $0.00 API spend`);
   for (const [k, v] of pillarMap.entries()) console.log(`  [${v.passed === v.total ? 'PASS' : 'FAIL'}] ${k}: ${v.passed}/${v.total}`);
   if (failures.length) { for (const f of failures) console.error(`  FAIL ${f.pillar}/${f.name}: ${f.error}`); process.exit(1); }
 }
-
 if (require.main === module) { void run(); }
 module.exports = { buildScenarios, run };

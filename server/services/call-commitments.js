@@ -1344,7 +1344,7 @@ const ASSOCIATION_WINDOW_DAYS = 14;
 const ASSOCIATION_CANDIDATE_LIMIT = 25;
 
 function contactPhoneOf(call) {
-  return String(call?.direction || "").startsWith("outbound") ? call?.to_phone : call?.from_phone;
+  return require('./callback-cards').callbackTargetPhone(call);
 }
 
 function phoneDigits(value) {
@@ -4068,6 +4068,7 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
     .select(
       'cc.*',
       'cl.twilio_call_sid', 'cl.created_at as call_started_at', 'cl.direction', 'cl.from_phone', 'cl.to_phone',
+      conn.raw("NULLIF(cl.metadata->'gpt_live'->>'callback_phone', '') as phone"),
       'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name',
       conn.raw(`${quietCallSql('cl')} as quiet_call`),
     );

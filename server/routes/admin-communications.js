@@ -2312,7 +2312,7 @@ async function callHandler(req, res, next) {
         .where({ id: relatedCommitmentId, kind: 'callback', party: 'waves' })).forUpdate('cl').first('cl.*');
       const promise = original ? await trx('call_commitments as cc').where({ 'cc.id': relatedCommitmentId })
         .whereRaw(`NOT ${require('../services/call-commitments').staleAiRowSql('cc')}`).forUpdate('cc').first('cc.*') : null;
-      const target = String(original?.direction || '').startsWith('outbound') ? original.to_phone : original?.from_phone;
+      const target = require('../services/callback-cards').callbackTargetPhone(original);
       if (!promise || promise.status !== 'open' || !original || normalizePhone(target) !== normalizePhone(to)
         || (original.customer_id || null) !== (customer?.id || null)) {
         throw Object.assign(new Error('This callback changed. Refresh before calling.'), { status: 409 });

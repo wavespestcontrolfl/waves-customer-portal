@@ -63,7 +63,7 @@ function persisted(notif) {
 function whoFor(row) {
   const name = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(' ');
   if (name) return name;
-  const phone = String(row.direction || '').startsWith('outbound') ? row.to_phone : row.from_phone;
+  const phone = row.phone || (String(row.direction || '').startsWith('outbound') ? row.to_phone : row.from_phone);
   return maskPhone(phone);
 }
 

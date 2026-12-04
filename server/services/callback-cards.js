@@ -23,6 +23,11 @@ async function loadCalendar(conn, from) {
   return { start, end, closed: dates };
 }
 
+function callbackTargetPhone(call) {
+  const meta = typeof call?.metadata === 'string' ? (() => { try { return JSON.parse(call.metadata); } catch { return {}; } })() : (call?.metadata || {});
+  if (meta?.gpt_live?.callback_phone) return meta.gpt_live.callback_phone;
+  return String(call?.direction || '').startsWith('outbound') ? call?.to_phone : call?.from_phone;
+}
 function staffedDeadline(from, calendar, minutes = 240) {
   let remaining = minutes * 60000;
   for (let day = 0; day <= 60; day += 1) {
@@ -58,7 +63,7 @@ async function prepareCallbackCards(conn, { callId = null, customerId = null, le
       if (customerScope) q.whereIn('cl.customer_id', customerScope);
     })
     .orderBy('cc.created_at', 'asc').modify((q) => { if (!scoped) q.limit(200); })
-    .select('cc.id', 'cc.source', 'cc.created_at', 'cc.updated_at', 'cc.due_at', 'cc.assigned_to', 'cl.created_at as call_started_at',
+    .select('cc.id', 'cc.source', 'cc.extractor_version', 'cc.created_at', 'cc.updated_at', 'cc.due_at', 'cc.assigned_to', 'cl.created_at as call_started_at',
       'cl.bridged_at', 'cl.duration_seconds', 'cl.direction');
   if (!rows.length) return 0;
   const owner = await conn('technicians').where('employment_status', 'active')
@@ -73,7 +78,7 @@ async function prepareCallbackCards(conn, { callId = null, customerId = null, le
       const day = etDateString(from);
       if (!calendars.has(day)) calendars.set(day, await conn.transaction((sp) => loadCalendar(sp, from)));
       // Keep the fallback independent: re-extraction may withdraw a stated date.
-      due = staffedDeadline(from, calendars.get(day));
+      due = staffedDeadline(from, calendars.get(day), row.extractor_version === 'realtime-v2' ? 30 : 240);
     } catch (err) {
       logger.warn(`[callback-cards] deadline unavailable for ${row.id}: ${err.code || err.name || 'error'}`);
       continue; // The feed still shows this promise, with an undated warning.
@@ -209,4 +214,4 @@ async function actOnCallback(conn, id, { action, actorId, expectedAt, snooze, de
   });
 }
 
-module.exports = { enabled, loadCalendar, staffedDeadline, prepareCallbackCards, decorateCallbackRows, actOnCallback };
+module.exports = { enabled, callbackTargetPhone, loadCalendar, staffedDeadline, prepareCallbackCards, decorateCallbackRows, actOnCallback };

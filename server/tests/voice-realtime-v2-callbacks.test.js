@@ -20,9 +20,9 @@ function makeMockDb(rows = [], { failCardUpdate = false, existingCommits = [], s
       whereIn: () => q,
       whereNotNull: () => q, whereNull: () => q, orWhere: () => q, orWhereExists: () => q, forUpdate: () => q,
       select: async () => (table === 'call_log' ? rows : []),
-      first: async (col) => {
+      first: async (...cols) => {
         if (table === 'call_commitments') {
-          if (String(col) === 'id') return existingCommits[0] || null;
+          if (cols.length === 1 && cols[0] === 'id') return existingCommits[0] || null;
           if (snoozedCommits.length) return { ...snoozedCommits[0], status: 'open' };
           if (settledCommits.length) return { status: 'fulfilled', ...settledCommits[0] };
           return existingCommits[0] || null;
@@ -140,15 +140,26 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
       metadata: expect.objectContaining({ commitment_id: 'c-reopen' }),
     }));
 
+    // Staff-edited future due_at suppresses overdue bell past 30 biz min, and alerts once due_at passes
+    const futureRow = { id: 10, twilio_call_sid: 'CA-due', from_phone: '+19415550110', created_at: new Date('2026-06-24T12:00:00Z'), call_summary: 'Scheduled callback', metadata: { gpt_live: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: true, callback_card: { status: 'pending', commitment_synced: true, commitment_id: 'c-due', notified_at: '2026-06-24T12:02:00Z', created_at: '2026-06-24T12:01:00Z' } } } };
+    const { db: dueDb } = makeMockDb([futureRow], { existingCommits: [{ id: 'c-due', status: 'open', due_at: '2026-06-24T16:00:00Z' }] });
+    const notifyDue = jest.fn(async () => ({ id: 'n-due' }));
+    expect(await sweepOverdueVoiceV2Callbacks({ db: dueDb, notificationService: { notifyAdmin: notifyDue }, now: new Date('2026-06-24T13:00:00Z') }))
+      .toEqual({ skipped: false, checked: 1, overdue: 0, alerted: 0 });
+    expect(await sweepOverdueVoiceV2Callbacks({ db: dueDb, notificationService: { notifyAdmin: notifyDue }, now: new Date('2026-06-24T16:15:00Z') }))
+      .toEqual({ skipped: false, checked: 1, overdue: 1, alerted: 1 });
+    expect(notifyDue).toHaveBeenCalledWith('alert', expect.stringContaining('15 min past due'), 'Scheduled callback', expect.any(Object));
+
     const { db: noSnoozeDb } = makeMockDb([rows[1]]);
     const dedupOnly = await sweepOverdueVoiceV2Callbacks({ db: noSnoozeDb, notificationService: { notifyAdmin: notifyDedup }, now: new Date('2026-06-24T13:30:00Z') });
     expect(dedupOnly).toEqual({ skipped: false, checked: 1, overdue: 1, alerted: 0 });
   });
 
-  test('isPhoneCallbackSuppressed distinguishes SMS/email opt-outs from phone/unfamiliar refusals', () => {
+  test('isPhoneCallbackSuppressed, normalizeCallbackPhone, and callbackTargetPhone honor spoken numbers & DNC', () => {
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop texting me; call me instead', preferred_contact_method: 'phone' })).toBe(false);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop emailing me' })).toBe(false);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, preferred_contact_method: 'phone' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'no me llames' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'text only' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ contact_preference: 'text only' })).toBe(true);
@@ -160,6 +171,12 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(normalizeCallbackPhone('(941) 555-0199')).toBe('+19415550199');
     expect(buildBridgeCallbackMeta({ isProduction: true, ready: true, callbackSuppressed: false, spamClassified: true, pendingBooked: false, closeState: 'callback_owed', fromPhone: '+19415550199', callbackPhone: null }).callback_eligible).toBeUndefined();
     expect(buildBridgeCallbackMeta({ isProduction: true, ready: true, callbackSuppressed: false, spamClassified: false, pendingBooked: false, closeState: 'callback_owed', fromPhone: 'anonymous', callbackPhone: '+19415550199' })).toMatchObject({ callback_phone: '+19415550199', callback_eligible: true });
+    expect(buildBridgeCallbackMeta({ isProduction: true, ready: true, callbackSuppressed: false, spamClassified: false, pendingBooked: false, closeState: 'callback_owed', fromPhone: '+19415550100', callbackPhone: '+19415550199' })).toMatchObject({ callback_phone: '+19415550199', callback_eligible: true });
+
+    const { callbackTargetPhone } = jest.requireActual('../services/callback-cards');
+    expect(callbackTargetPhone({ direction: 'inbound', from_phone: 'anonymous', metadata: { gpt_live: { callback_phone: '+19415550199' } } })).toBe('+19415550199');
+    expect(callbackTargetPhone({ direction: 'inbound', from_phone: '+19415550100', to_phone: '+19415550000' })).toBe('+19415550100');
+    expect(callbackTargetPhone({ direction: 'outbound', from_phone: '+19415550000', to_phone: '+19415550100' })).toBe('+19415550100');
   });
 
   test('admin-alert-retention RERING and resolveStaffRingTimeoutSec opt-in/non-WS guards', async () => {
