@@ -1389,14 +1389,12 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
   return { elig: res.recheck, planCheck };
 }
 
+const SECONDARY_SKIP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
+
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
-  const skipSecondary = Boolean(
-    ctx?.packageFollowup
-    || noChange?.reason_code === 'SAME_TECH_CO_VISIT_KEPT'
-    || noChange?.reason_code === 'NEARBY_MULTI_PROPERTY_PAIR_KEPT',
-  );
+  const skipSecondary = Boolean(ctx?.packageFollowup || SECONDARY_SKIP_REASONS.has(noChange?.reason_code));
   const pairOk = !skipSecondary && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
   const swapOk = !skipSecondary && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
