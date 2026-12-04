@@ -264,8 +264,8 @@ describe('waveguard-plan-engine helpers', () => {
       // The non-repellent line names no product (Taurus SC has a yearly label limit the close-out mix checks).
       expect(hints('Applied non-repellent to foundation (1 ft up + 1 ft out; 1-in pin stream at openings) + crack & crevice')).toBeUndefined();
       expect(hints('Treated interior cracks & crevices (activity present)')).toEqual(['Atticus Antapex WSG']);
-      // Visits 2 to 6 are unchanged: still no Crosscheck or Taurus hint there that this ruling did not set.
-      for (const visit of protocols.pest.visits.slice(1)) {
+      // Visits 3 (Trailing Ants) and 5 (Fire Ant) carry no Crosscheck hint (Tick v4 uses Crosscheck + Tekko Pro, 2026-12-03).
+      for (const visit of protocols.pest.visits.filter((v) => v.visit === 3 || v.visit === 5)) {
         for (const meta of Object.values(visit.lineMeta || {})) {
           expect(meta.catalogProductHints || []).not.toContain('LESCO Crosscheck Plus');
         }
