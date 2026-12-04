@@ -1883,7 +1883,7 @@ postgres('access codes section', () => {
         value_hash: access.valueHash(null, `View your pass: ${LINK}`),
       });
       await trx('data_hygiene_source_extractions').insert({
-        source_type: 'sms_log', source_id: messageId, extractor_version: 'access-net-v1',
+        source_type: 'message', source_id: messageId, extractor_version: 'access-net-v1',
         source_hash: require('crypto').createHash('sha256').update(`${''}:inbound:inbound:${OUR_NUMBER}:${SENDER}:${PASS_TEXT}`).digest('hex'),
         status: 'ok', proposal_count: 1, attempt_count: 1, last_attempted_at: NOW,
       });
@@ -1920,7 +1920,7 @@ postgres('access codes section', () => {
         value_hash: access.valueHash(null, `View your pass: ${LINK}`),
       });
       await trx('data_hygiene_source_extractions').insert({
-        source_type: 'sms_log', source_id: messageId, extractor_version: 'access-net-v1',
+        source_type: 'message', source_id: messageId, extractor_version: 'access-net-v1',
         source_hash: require('crypto').createHash('sha256').update(`${''}:inbound:inbound:${OUR_NUMBER}:${SENDER}:${PASS_TEXT}`).digest('hex'),
         status: 'ok', proposal_count: 1, attempt_count: 1, last_attempted_at: NOW,
       });
