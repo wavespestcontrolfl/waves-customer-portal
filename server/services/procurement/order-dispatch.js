@@ -93,8 +93,8 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
-const { gateEnvValue } = require('../../config/feature-gates');
-const { startOfETMonth, addETDays } = require('../../utils/datetime-et');
+const { gateEnvValue, fullAutoInventoryLive } = require('../../config/feature-gates');
+const { startOfETMonth, addETDays, etDateString } = require('../../utils/datetime-et');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { auditVendorOrder } = require('../audit-log');
 const { parsePackSize, parsePackCount, countUnitsCompatible, convertToOz } = require('../product-costing');
@@ -123,6 +123,8 @@ const {
 } = require('./history-order-settlement');
 
 const GATE = 'GATE_AUTO_ORDER';
+const SOURCE_AUTO_INVENTORY = 'auto_inventory';
+const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY];
 const RESTOCK_TAB = '/admin/inventory?tab=restock';
 // The DB policy key: an injected test env may override it; prod always reads POLICY_KEY.
 const policyKey = (env) => (env && env !== process.env && env.AUTO_ORDER_HISTORY_POLICY_KEY) || POLICY_KEY;
@@ -582,7 +584,7 @@ async function orderedQuantityFor(conn, requestId) {
 // of the next). Bounded above so an anchored re-check of an earlier month
 // (a placement that crossed the boundary) never sums later months' rows
 // (pre-push P1).
-async function monthlySpentCents(conn, { now = new Date(), excludeId = null } = {}) {
+async function monthlySpentCents(conn, { now = new Date(), excludeId = null, sourceFilter = null } = {}) {
   const monthStart = startOfETMonth(now);
   const nextMonthStart = startOfETMonth(addETDays(monthStart, 32));
   // A revoked order (evidence.revokedAt — cancelled with the vendor) no longer
@@ -594,6 +596,11 @@ async function monthlySpentCents(conn, { now = new Date(), excludeId = null } = 
     .where('created_at', '>=', monthStart)
     .where('created_at', '<', nextMonthStart)
     .where(function dispatched() { this.where('status', 'placing').orWhereRaw(maybePlacedSql('vendor_orders')); });
+  if (sourceFilter === SOURCE_AUTO_INVENTORY) {
+    q = q.whereRaw('EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)', [SOURCE_AUTO_INVENTORY]);
+  } else {
+    q = q.whereRaw('NOT EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)', [SOURCE_AUTO_INVENTORY]);
+  }
   if (excludeId) q = q.whereNot('id', excludeId);
   const row = await q.sum({ total: 'amount_cents' }).first();
   return Number(row?.total || 0);
@@ -628,10 +635,11 @@ function capInputError({ perOrder, monthly, cents }) {
   return null;
 }
 
-async function reserveUnderCaps(conn, ledgerId, cents, { env = process.env, accountingAt = null, postPlacement = false, authorize = null, capsOverride = null, markPostAuthorized = false } = {}) {
+async function reserveUnderCaps(conn, ledgerId, cents, { env = process.env, accountingAt = null, postPlacement = false, authorize = null, capsOverride = null, sourceFilter = null, markPostAuthorized = false } = {}) {
   const now = new Date();
   const monthAnchor = accountingAt || now;
   const limits = capsOverride || caps(env);
+  const effectiveSource = sourceFilter || capsOverride?.sourceFilter || null;
   const inputErr = capInputError({ ...limits, cents });
   const overPerOrder = !inputErr && cents > limits.perOrder ? { ok: false, reason: 'over_per_order_cap', message: `${dollars(cents)} exceeds the per-order cap ${dollars(limits.perOrder)}` } : null;
   // Before the vendor call an over-cap figure is simply refused (unless an
@@ -649,7 +657,7 @@ async function reserveUnderCaps(conn, ledgerId, cents, { env = process.env, acco
     if (refusal) return refusal;
     if (inputErr) return inputErr;
     if (overPerOrder && !postPlacement) return overPerOrder;
-    const spent = await monthlySpentCents(trx, { now: monthAnchor, excludeId: ledgerId });
+    const spent = await monthlySpentCents(trx, { now: monthAnchor, excludeId: ledgerId, sourceFilter: effectiveSource });
     const overMonthly = spent + cents > limits.monthly ? { ok: false, reason: 'over_monthly_cap', message: `${dollars(cents)} would take this month to ${dollars(spent + cents)}, over the monthly cap ${dollars(limits.monthly)}` } : null;
     if (overMonthly && !postPlacement) return overMonthly;
     const patch = {
@@ -673,7 +681,7 @@ async function findDispatchable(conn = db) {
   return conn('product_restock_requests as prr')
     .leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
     .where('prr.status', 'open')
-    .where('prr.source', 'auto_reorder')
+    .whereIn('prr.source', DISPATCHABLE_SOURCES)
     .where((q) => q.whereNull('vo.id').orWhereRaw("(vo.status = 'needs_review' AND vo.error LIKE 'dry_run:%')"))
     .whereRaw("NULLIF(prr.metadata->>'vendorId', '') IS NOT NULL")
     .select('prr.id')
@@ -970,7 +978,18 @@ async function park(conn, { ledger, request, product, vendor, adapterKey, reason
 // have landed, automation may be off, the product retired, or its vendor /
 // reorder quantity / unit edited — money is never spent on a superseded
 // configuration (Codex r1 P1 + pre-push P0).
-function claimIneligibility({ product, request, vendor }) {
+function autoInventoryIneligibility({ product, request, vendor, env = process.env }) {
+  const { isTrackedBaseSku } = require('./auto-inventory-shadow');
+  if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
+  if (product.active === false) return 'product_inactive';
+  if (!vendor || vendor.active === false || adapterKeyFor(vendor) !== 'siteone') return 'vendor_changed';
+  if (!isTrackedBaseSku(product.name)) return 'sku_not_allowlisted';
+  const containers = Number(meta(request.metadata).containers);
+  if (!Number.isInteger(containers) || containers < 1 || containers > 3) return 'quantity_changed';
+  return null;
+}
+function claimIneligibility({ product, request, vendor, env = process.env }) {
+  if (request.source === SOURCE_AUTO_INVENTORY) return autoInventoryIneligibility({ product, request, vendor, env });
   const onHand = num(product.inventory_on_hand);
   const threshold = num(product.low_stock_threshold);
   if (product.active === false) return 'product_inactive';
@@ -1000,8 +1019,26 @@ function macRunnerSkip(adapter, m) {
   return null;
 }
 
+function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
+  if (request.source !== SOURCE_AUTO_INVENTORY) return adapterKey === 'siteone' && fullAutoInventoryLive(env) ? 'siteone_full_auto_only' : null;
+  if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
+  if (adapterKey !== 'siteone' || !siteoneRunsOnMac(env) || !registry[adapterKey] || registry[adapterKey].remoteRunner) return 'auto_inventory_mac_only';
+  if (String(meta(request.metadata).branchStoreId || '').trim() !== '238' || String(env.SITEONE_APPROVED_STORE_ID || '').trim() !== '238') return 'auto_inventory_branch_mismatch';
+  return null;
+}
+
+function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env }) {
+  if (onlyAdapters && !onlyAdapters.includes(adapterKey)) return 'out_of_scope';
+  const autoSkip = autoInventoryVendorSkip({ request, adapterKey, registry, env });
+  if (autoSkip) return autoSkip;
+  if (!vendor || vendor.active === false || !adapterKey || !registry[adapterKey]) return 'no_adapter';
+  if (!gateEnvValue(VENDOR_GATE[adapterKey])) return 'vendor_gated';
+  if (deadAdapters && deadAdapters.has(adapterKey)) return 'adapter_down';
+  return null;
+}
+
 // The request's vendor must be active, have an adapter, and be gated on.
-async function resolveClaimVendor(trx, { request, registry, deadAdapters = null, login = null, onlyAdapters }) {
+async function resolveClaimVendor(trx, { request, registry, deadAdapters = null, login = null, onlyAdapters, env = process.env }) {
   const m = meta(request.metadata);
   if (!m.vendorId) return { skipped: 'no_vendor' };
   // Locked: a vendor edit (password rotation, account change) between the
@@ -1009,13 +1046,8 @@ async function resolveClaimVendor(trx, { request, registry, deadAdapters = null,
   // below sees the prefetch's row (Codex #3853 r15 P1).
   const vendor = await trx('vendors').where({ id: m.vendorId }).forUpdate().first('id', 'name', 'code', 'active', 'updated_at');
   const adapterKey = adapterKeyFor(vendor);
-  if (onlyAdapters && !onlyAdapters.includes(adapterKey)) return { skipped: 'out_of_scope' };
-  if (!vendor || vendor.active === false || !adapterKey || !registry[adapterKey]) return { skipped: 'no_adapter' };
-  if (!gateEnvValue(VENDOR_GATE[adapterKey])) return { skipped: 'vendor_gated' };
-  // An adapter that already failed run-level THIS run (its DNS, browser or
-  // credential store is down) gets no further claims this run — the request
-  // stays open for tomorrow, no ledger row is written (Codex r8 P1).
-  if (deadAdapters && deadAdapters.has(adapterKey)) return { skipped: 'adapter_down' };
+  const skip = claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env });
+  if (skip) return { skipped: skip };
   const macSkip = macRunnerSkip(registry[adapterKey], m);
   if (macSkip) return { skipped: macSkip };
   // The same credential check canAutoOrder makes: an adapter without its key
@@ -1178,7 +1210,13 @@ async function insertClaim(trx, { request, product, vendor, adapterKey, registry
   return { ledger, pricing, order };
 }
 
-async function claimRequest(trx, { requestId, registry, deadAdapters = null, login = null, now = new Date(), onlyAdapters = null }) {
+function autoInventoryClaimSkip(request, now, env) {
+  if (request.source !== SOURCE_AUTO_INVENTORY) return null;
+  if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
+  return String(meta(request.metadata).shadowRunDate || '') === etDateString(now) ? null : 'auto_inventory_stale_date';
+}
+
+async function claimRequest(trx, { requestId, registry, deadAdapters = null, login = null, now = new Date(), onlyAdapters = null, env = process.env }) {
   // The product's pricing advisory lock FIRST — the lock every
   // vendor_pricing writer holds to commit — then the request row, then the
   // product row: the sweep's order (auto-reorder.js lockProductPricing), so
@@ -1194,14 +1232,16 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
   await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
   const request = await trx('product_restock_requests').where({ id: requestId }).forUpdate().first();
   if (!request) return { skipped: 'not_found' };
-  if (request.status !== 'open' || request.source !== 'auto_reorder') return { skipped: 'not_open_auto_request' };
-  const resolved = await resolveClaimVendor(trx, { request, registry, deadAdapters, login, onlyAdapters });
+  if (request.status !== 'open' || !DISPATCHABLE_SOURCES.includes(request.source)) return { skipped: 'not_open_auto_request' };
+  const autoSkip = autoInventoryClaimSkip(request, now, env);
+  if (autoSkip) return { skipped: autoSkip };
+  const resolved = await resolveClaimVendor(trx, { request, registry, deadAdapters, login, onlyAdapters, env });
   if (resolved.skipped) return resolved;
   const { vendor, adapterKey, m, credentials = null } = resolved;
   const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
   const product = await trx('products_catalog').where({ id: request.product_id }).forUpdate().first('id', 'name', 'active', 'auto_reorder_enabled', 'inventory_on_hand', 'low_stock_threshold', 'auto_reorder_vendor_id', 'reorder_quantity', 'inventory_unit', ...FERTILIZER_COLUMNS);
   if (!product) return { skipped: 'no_product' };
-  const ineligible = claimIneligibility({ product, request, vendor });
+  const ineligible = claimIneligibility({ product, request, vendor, env });
   if (ineligible) return cancelAtClaim(trx, { request, product, m, ineligible });
   const guarded = await lockedProductGuards(trx, { request });
   if (guarded) return guarded;
@@ -1610,9 +1650,28 @@ async function settleAfterError(conn, err, { ctx, vendor, submitted, placed, quo
 // authorization the sweep used, and the pack size the quantity needs. A
 // catalog siteone_sku or the request's cached SKU is not eligibility. Returns
 // the park result, or null when the order is priced and sized.
+function autoInventoryPackMismatch(request, order) {
+  const m = meta(request.metadata);
+  const expected = Number(m.containers);
+  if (!Number.isInteger(expected) || order.quantity !== expected) {
+    return { reason: 'container_pack_mismatch', detail: `requested ${expected} container(s) but pack size computed ${order.quantity}` };
+  }
+  const expectedOz = m.packSizeUnits && m.packUnit ? convertToOz(Number(m.packSizeUnits), normalizeInventoryUnit(m.packUnit)) : null;
+  const parsedPack = parsePackSize(String(order.packSize || '').replace(/_/g, ' '));
+  const actualOz = parsedPack ? convertToOz(parsedPack.amount, parsedPack.unit) : null;
+  if (!expectedOz || !actualOz || Math.abs(actualOz - expectedOz) > 0.01) {
+    return { reason: 'pack_volume_mismatch', detail: `approved ${m.packSizeUnits || '?'} ${m.packUnit || ''} per container but vendor SKU pack is ${order.packSize || 'unknown'}` };
+  }
+  return null;
+}
+
 function parkIfUnpriced(conn, { ctx, pricing, order, vendor, product }) {
   if (!pricing?.vendor_sku) return park(conn, { ...ctx, reason: 'no_price', message: `${vendor.name} has no eligible price row (vendor SKU) for ${product.name}; the dispatcher never orders blind.` });
   if (order.error) return park(conn, { ...ctx, reason: order.error, message: `${order.message}; fix the ${vendor.name} price row's pack size.` });
+  if (ctx.request?.source === SOURCE_AUTO_INVENTORY) {
+    const mismatch = autoInventoryPackMismatch(ctx.request, order);
+    if (mismatch) return park(conn, { ...ctx, reason: mismatch.reason, message: `${product.name} ${mismatch.detail}; nothing was sent.` });
+  }
   return null;
 }
 
@@ -1788,6 +1847,8 @@ async function parkMissingFinalTotal(conn, { ctx, vendor, ledger, placed, quoteC
   return park(conn, { ...ctx, markRequestOrdered: true, reason: 'no_final_total', message: `${vendor.name} order ${placed.externalOrderNumber || '?'} was placed but no positive total was confirmed or reserved — verify the charge with the vendor and record it.${counted}`, amountCents, evidence: placed.evidence || null, placed });
 }
 
+const defaultOrderCaps = (request) => (request.source === SOURCE_AUTO_INVENTORY ? require('./auto-inventory-shadow').AUTO_INVENTORY_CAPS : null);
+
 async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
   const { request, vendor, adapterKey, product, ledger, pricing, order, credentials } = claim;
   const adapter = registry[adapterKey];
@@ -1799,7 +1860,7 @@ async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
   let placed = null;
   let quoteCents = null;
   let historyCents = null; // last identical order's total (history adapters); quoteCents is then the cap hold
-  let orderCaps = null; // DB-backed limits for history-total orders; null = Railway env caps
+  let orderCaps = defaultOrderCaps(request);
   let delivery = null;
   try {
     const unpriced = await parkIfUnpriced(conn, { ctx, pricing, order, vendor, product });
@@ -1817,7 +1878,7 @@ async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
     const base = { vendorSku, quantity, quoteCents, credentials, ...(adapter.acceptsPoNumber ? { poNumber: poNumberFor(ledger) } : {}), ...priceArgs(adapter, pricing) };
     let accountingAt = null;
     const beforeSubmit = async (cents) => {
-      const verdict = await reserveUnderCaps(conn, ledger.id, cents, { env, accountingAt });
+      const verdict = await reserveUnderCaps(conn, ledger.id, cents, { env, accountingAt, capsOverride: orderCaps });
       if (verdict.ok === true && !accountingAt) accountingAt = (await ledgerReservation(conn, ledger)).createdAt;
       return verdict;
     };
@@ -1942,7 +2003,7 @@ async function macHandOffBlocker(trx, { request, m, now }) {
   return null;
 }
 
-async function macWatchdogLocked(trx, requestId, now, env) {
+async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = false } = {}) {
   const peek = await trx('product_restock_requests').where({ id: requestId }).first('product_id');
   if (!peek) return {};
   await require('./auto-reorder').lockProductPricing(trx, peek.product_id);
@@ -1955,7 +2016,7 @@ async function macWatchdogLocked(trx, requestId, now, env) {
     // Any ledger row but a dry-run park = an order is out or parked with its own bell: never the office's.
     if (ledger && !isDryRunPark(ledger)) return {};
     lastTouch = Math.max(new Date(request.created_at).getTime(), ledger ? new Date(ledger.updated_at).getTime() : 0);
-    if (now.getTime() - lastTouch < macStaleMs(env)) return {};
+    if (!forceHandOff && now.getTime() - lastTouch < macStaleMs(env)) return {};
   }
   const blocker = await macHandOffBlocker(trx, { request, m, now });
   if (blocker) {
@@ -1976,10 +2037,33 @@ async function macWatchdogLocked(trx, requestId, now, env) {
   return { handOff: true };
 }
 
-async function macWatchdog(conn, requestId, notify, now = new Date(), env = process.env) {
-  const verdict = await conn.transaction((trx) => macWatchdogLocked(trx, requestId, now, env));
+async function macWatchdog(conn, requestId, notify, now = new Date(), env = process.env, opts = {}) {
+  const verdict = await conn.transaction((trx) => macWatchdogLocked(trx, requestId, now, env, opts));
   if (!verdict.handOff) return verdict.result || {};
   return { macHandedOff: true, ...(await bellUndispatchable(conn, requestId, notify, now)) };
+}
+
+async function alertMissedAutoInventory(conn, requestId, notify) {
+  const req = await conn('product_restock_requests as prr')
+    .leftJoin('products_catalog as pc', 'pc.id', 'prr.product_id')
+    .where('prr.id', requestId)
+    .first('prr.id', 'prr.status', 'prr.source', 'prr.metadata', 'pc.name as product_name');
+  if (!req || req.status !== 'open' || req.source !== SOURCE_AUTO_INVENTORY) return {};
+  const live = await conn('vendor_orders').where({ restock_request_id: requestId }).first('id');
+  if (live) return {};
+  const runDate = String(meta(req.metadata).shadowRunDate || '');
+  const productName = req.product_name || 'chemical';
+  await raiserFor(notify)('system', {
+    area: 'Inventory',
+    action: fitAction('Inventory', productName, [(n) => `${n} Friday auto-order missed Mac run`, (n) => `${n} missed Mac run`]),
+    why: 'The Friday SiteOne auto-order did not run on the Mac; check Chrome or order by hand.',
+    severity: 'needs-you',
+    link: RESTOCK_TAB,
+    subject: { type: 'check', id: `auto-inv-missed:${requestId}` },
+    doneWhen: 'reviewed',
+    who: 'person',
+  }, { bell: true, fyiRow: true, dedupeKey: `auto-reorder:${requestId}`, metadata: { requestId, runDate } });
+  return { missedAlerted: true };
 }
 
 // The "order manually" hand-off for a request the dispatcher will not place. A request the Mac
@@ -1999,11 +2083,13 @@ async function dispatchRestockOrder(requestId, { conn = db, notify = null, adapt
   if (!gateEnvValue(GATE)) return { requestId, skipped: 'gated', ...(await handOffBell(conn, requestId, notify, now, env)) };
   const registry = adapters || loadAdapters();
   const login = await prefetchVendorLogin(conn, requestId, registry, deadAdapters);
-  const claim = await conn.transaction((trx) => claimRequest(trx, { requestId, registry, deadAdapters, login, now, onlyAdapters }));
+  const claim = await conn.transaction((trx) => claimRequest(trx, { requestId, registry, deadAdapters, login, now, onlyAdapters, env }));
   // A request the watchdog handed to the office keeps going through the watchdog's locked, eligibility-
   // checked hand-off under EITHER runner (the server after SITEONE_ORDER_RUNNER is unset, or the Mac): a
   // hand-off bell that failed to land is re-rung, and a need that is gone is cancelled.
   if (claim.skipped === 'remote_runner' || claim.skipped === 'handed_to_office') return { requestId, skipped: claim.skipped, ...(await macWatchdog(conn, requestId, notify, now, env)) };
+  if (claim.skipped === 'siteone_full_auto_only') return { requestId, skipped: claim.skipped, ...(await macWatchdog(conn, requestId, notify, now, env, { forceHandOff: true })) };
+  if (claim.skipped === 'auto_inventory_stale_date') return { requestId, skipped: claim.skipped, ...(await alertMissedAutoInventory(conn, requestId, notify)) };
   if (claim.skipped) {
     // A lost hand-off bell is reported, not swallowed: the request stays open
     // and unclaimed, so the next run re-rings it — and this run goes red.
@@ -2208,5 +2294,5 @@ module.exports = {
   assertManualActionAllowed,
   orderedQuantityFor,
   AUTO_ORDER_GATE: GATE,
-  _internals: { siteoneRunsOnMac, macWatchdog, macStaleMs, poNumberFor, requestAdapterKey, adapterKeyFor, caps, parseCents, VENDOR_GATE, ADAPTER_BY_CODE, CAPS_LOCK_KEY, POLICY_KEY, POST_SUBMIT_REASONS, STALE_PLACING_MS, HEARTBEAT_MS, startClaimHeartbeat, bellAlertParts, deliveryEvidence },
+  _internals: { siteoneRunsOnMac, macWatchdog, macStaleMs, poNumberFor, requestAdapterKey, adapterKeyFor, caps, parseCents, VENDOR_GATE, ADAPTER_BY_CODE, CAPS_LOCK_KEY, POLICY_KEY, POST_SUBMIT_REASONS, STALE_PLACING_MS, HEARTBEAT_MS, startClaimHeartbeat, bellAlertParts, deliveryEvidence, autoInventoryPackMismatch },
 };

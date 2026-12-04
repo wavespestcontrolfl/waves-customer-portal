@@ -13,6 +13,8 @@ const { restockMeta } = require('../inventory-restock-queue');
 const { isPestHouseMixVisit } = require('./pest-house-mix');
 const { withCompletionKind } = require('./weekly-buy-list');
 const { projectTaurusEligibility } = require('../taurus-yearly-count');
+const { fullAutoInventoryLive } = require('../../config/feature-gates');
+const { findLiveRestockRequest } = require('./live-restock-request');
 const { RECEIVED_SETTLES_SQL, liveOrderSql } = require('./order-dispatch');
 const { UNKNOWN_ORDER } = require('../purchase-receipts/receipt-processor');
 const { extractStoreNumbersFromText } = require('../purchase-receipts/siteone-tech-attribution');
@@ -21,6 +23,10 @@ const { raiserFor } = require('../admin-alert-injected');
 
 const STREAM_BASE_PEST = 'base_pest';
 const STREAM_TERMITE_JOB = 'termite_job';
+const SOURCE_AUTO_INVENTORY = 'auto_inventory';
+const APPROVED_LIVE_BRANCH = '238';
+const AUTO_INVENTORY_CAPS = Object.freeze({ perOrder: 20000, monthly: 45000, sourceFilter: SOURCE_AUTO_INVENTORY });
+const PER_ORDER_TAX_BUFFER = 1.1;
 const CFG = { completionRate: 0.7, horizonDays: 10, spareFloor: 1.0, ceiling: 3.0, clampMult: 1.3, clampDays: 56 };
 const FINISHED_STATUSES = ['completed', 'cancelled', 'canceled', 'void', 'rescheduled', 'skipped', 'no_show'];
 const TERMITE_JOB_RE = /termite|termiticide|termidor|pre-?treat|pre-?slab|subterranean|soil\s*treat/i;
@@ -31,6 +37,12 @@ const TRACKED_BASE_SKUS = Object.freeze([
   { key: 'crosscheck_plus', pattern: /^lesco\s*cross-?check\s*plus\b/i, packSize: 128, packUnit: 'fl_oz', protocolDose: 2.5, labelMaxDose: 6.0, fallbackUnitPriceCents: 3090, splitTermiteStream: true },
 ]);
 
+const isTrackedBaseSku = (name) => TRACKED_BASE_SKUS.some((s) => s.pattern.test(String(name || '').trim()));
+function maxContainersUnderPerOrderCap(unitPriceCents, perOrderCents = AUTO_INVENTORY_CAPS.perOrder) {
+  const bufferedUnit = Math.round(Number(unitPriceCents) * PER_ORDER_TAX_BUFFER);
+  if (!Number.isFinite(bufferedUnit) || bufferedUnit <= 0 || !Number.isFinite(perOrderCents) || perOrderCents <= 0) return 0;
+  return Math.max(0, Math.min(CFG.ceiling, Math.floor(perOrderCents / bufferedUnit)));
+}
 const round4 = (n) => Math.round(Number(n) * 10000) / 10000;
 const dayDiff = (a, b) => Math.round((new Date(`${a}T12:00:00Z`) - new Date(`${b}T12:00:00Z`)) / 86400000);
 const isTermiteTreatment = (v) => (TERMITE_JOB_RE.test(String(v?.service_type || '')) || /termite|pre_?slab|pre_?treat/i.test(String(v?.profile_service_key || v?.service_key_snapshot || ''))) && !INSPECTION_RE.test(String(v?.service_type || ''));
@@ -184,6 +196,12 @@ function openOrderContainersFor({ openOrders, productId, fallbackUnit, technicia
   let total = 0;
   for (const req of openOrders || []) {
     if (String(req.product_id) !== String(productId)) continue;
+    const rawMeta = asObj(req.metadata);
+    if (Array.isArray(rawMeta.allocations) && rawMeta.allocations.length) {
+      const alloc = rawMeta.allocations.find((a) => sameId(a.technicianId, technicianId));
+      if (alloc && Number(alloc.containers) > 0) total += Number(alloc.containers);
+      continue;
+    }
     const reqTech = restockMeta(req.metadata).technicianId;
     if (reqTech ? !sameId(reqTech, technicianId) : !soleActiveTech) continue;
     const held = Number(asObj(req.request_payload).orderedQuantity);
@@ -477,19 +495,130 @@ async function persistEvaluation(conn, { runDate, tech, spec, pid, branchStoreId
     await trx('auto_inventory_shadow_runs').insert({ run_date: runDate, technician_id: tech.id, product_id: pid, stream: STREAM_BASE_PEST, estimated_containers: statePatch.estimatedContainers, projected_demand_containers: decision.projectedDemandContainers, recommended_containers: decision.recommendedContainers, ceiling_capped: decision.ceilingCapped, clamp_tripped: decision.clampTripped, estimated_spend_cents: decision.estimatedSpendCents, suggested_weekly_cap_cents: decision.suggestedWeeklyCapCents, branch_store_id: branchStoreId, reasons: JSON.stringify(decision.reasons), created_at: now }).onConflict(['run_date', 'technician_id', 'product_id', 'stream']).merge();
   });
 }
-async function ringShadowAlert({ notify, runDate, recommendations, clampedCount, scorecard }) {
-  const orderCount = recommendations.filter((r) => r.recommendedContainers > 0).length;
-  const totalDollars = (recommendations.reduce((s, r) => s + r.estimatedSpendCents, 0) / 100).toFixed(2);
-  const rawAction = clampedCount > 0 ? `review shadow clamp (${clampedCount} paused)` : `shadow buy check (${orderCount} would order)`;
-  const scorePart = scorecard.actualBaseBuys > 0 ? `4-wk hit ${scorecard.precededPct}% (${scorecard.precededCount}/${scorecard.actualBaseBuys}), zero orders placed.` : 'zero orders placed while shadow tracks receipts.';
-  const rawWhy = cutAtWord(`Would order ${orderCount} item(s) (~$${totalDollars}); ${scorePart}`, MAX_WHY_CHARS);
-  const action = cutAtWord(breaksAlertRules(rawAction) ? 'review Friday shadow report' : rawAction, 48);
-  const why = breaksAlertRules(rawWhy) ? 'Weekly shadow comparison logged; zero orders were placed.' : rawWhy;
-  return raiserFor(notify)('system', { area: 'Inventory', action, why, severity: clampedCount > 0 ? 'needs-you' : 'fyi', link: '/admin/inventory?tab=restock', subject: { type: 'check', id: `auto-inv-shadow:${runDate}` }, doneWhen: 'reviewed', who: 'person' }, { bell: clampedCount > 0, fyiRow: true, dedupeKey: `auto-inv-shadow:${runDate}`, metadata: { runDate, orderCount, clampedCount, scorecard } });
+async function expireStaleAutoInventoryRequests(conn, today) {
+  if (!(await conn.schema.hasTable('product_restock_requests'))) return 0;
+  const staleRows = await conn('product_restock_requests')
+    .where({ status: 'open', source: SOURCE_AUTO_INVENTORY })
+    .whereRaw("COALESCE(metadata->>'shadowRunDate', '') < ?", [today])
+    .whereRaw("NOT EXISTS (SELECT 1 FROM vendor_orders WHERE vendor_orders.restock_request_id = product_restock_requests.id AND NOT (vendor_orders.status = 'needs_review' AND vendor_orders.error LIKE 'dry_run:%' AND vendor_orders.placed_at IS NULL))")
+    .select('id', 'metadata');
+  if (!staleRows.length) return 0;
+  const { retireRequestBell } = require('./order-dispatch');
+  let cancelled = 0;
+  for (const row of staleRows) {
+    const nextMeta = { ...asObj(row.metadata), expiredBefore: today };
+    const n = await conn('product_restock_requests').where({ id: row.id, status: 'open' }).update({
+      status: 'cancelled',
+      updated_at: new Date(),
+      metadata: JSON.stringify(nextMeta),
+    });
+    if (n) {
+      cancelled += n;
+      if (await conn.schema.hasTable('notifications')) {
+        try { await retireRequestBell(conn, row.id); } catch { /* best-effort bell cleanup */ }
+      }
+    }
+  }
+  return cancelled;
 }
-async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify = null } = {}) {
+function allocateContainers(demands, cap) {
+  let remaining = cap;
+  const out = [];
+  for (const d of demands || []) {
+    if (remaining <= 0) break;
+    const take = Math.min(remaining, Number(d.containers) || 0);
+    if (take > 0) { out.push({ technicianId: String(d.tech.id), containers: take }); remaining -= take; }
+  }
+  return out;
+}
+async function enqueueAutoInventoryOrder(conn, { spec, product, tech, demands = null, branchStoreId, containers, unitPriceCents, today, now }) {
+  if (String(branchStoreId || '').trim() !== APPROVED_LIVE_BRANCH) return { skipped: 'unapproved_branch' };
+  const cappedContainers = Math.min(Number(containers) || 0, maxContainersUnderPerOrderCap(unitPriceCents));
+  if (!Number.isInteger(cappedContainers) || cappedContainers < 1) return { skipped: 'over_per_order_cap' };
+  const exactPackQty = cappedContainers * spec.packSize;
+  const allocations = allocateContainers(demands || (tech ? [{ tech, containers: cappedContainers }] : []), cappedContainers);
+  const singleTechId = allocations.length === 1 ? allocations[0].technicianId : null;
+  const techLabel = demands && demands.length > 1 ? `${demands.length} Branch #${APPROVED_LIVE_BRANCH} techs` : (tech?.name || `Branch #${APPROVED_LIVE_BRANCH}`);
+  const { lockProductPricing, vendorPricingFor } = require('./auto-reorder');
+  const { findLiveAutoOrder, _internals: { adapterKeyFor } } = require('./order-dispatch');
+  return conn.transaction(async (trx) => {
+    await lockProductPricing(trx, product.id);
+    const fresh = await trx('products_catalog').where({ id: product.id }).forUpdate().first('id', 'name', 'active', 'inventory_unit', 'inventory_on_hand');
+    if (!fresh || fresh.active === false || !isTrackedBaseSku(fresh.name)) return { skipped: 'product_ineligible' };
+    if (await findLiveRestockRequest(trx, product.id)) return { skipped: 'existing_live_request' };
+    if (await findLiveAutoOrder(trx, product.id)) return { skipped: 'existing_live_order' };
+    const vendors = await trx('vendors').where({ active: true }).select('id', 'name', 'code');
+    const siteone = vendors.find((v) => adapterKeyFor(v) === 'siteone');
+    if (!siteone) return { skipped: 'no_siteone_vendor' };
+    const pricing = await vendorPricingFor(trx, product.id, siteone.id, now);
+    if (!pricing?.vendor_sku) return { skipped: 'no_siteone_pricing' };
+    const onHand = Number.isFinite(Number(fresh.inventory_on_hand)) ? Number(fresh.inventory_on_hand) : null;
+    const stockDelta = fresh.inventory_unit ? convertInventoryQuantity(exactPackQty, spec.packUnit, fresh.inventory_unit) : null;
+    const inserted = await trx('product_restock_requests').insert({
+      product_id: product.id,
+      status: 'open',
+      priority: 'normal',
+      requested_quantity: exactPackQty,
+      unit: spec.packUnit,
+      current_stock: onHand,
+      target_stock: onHand != null && stockDelta != null ? round4(onHand + stockDelta) : exactPackQty,
+      vendor: siteone.name,
+      reason: `Full-auto inventory: ${cappedContainers} container(s) of ${product.name} for ${techLabel} (Branch #${APPROVED_LIVE_BRANCH})`,
+      source: SOURCE_AUTO_INVENTORY,
+      created_by_name: 'Full-auto inventory',
+      metadata: {
+        vendorId: siteone.id,
+        vendorSku: pricing.vendor_sku,
+        vendorProductUrl: pricing.vendor_product_url || null,
+        technicianId: singleTechId,
+        allocations,
+        branchStoreId: APPROVED_LIVE_BRANCH,
+        shadowRunDate: today,
+        skuKey: spec.key,
+        containers: cappedContainers,
+        packSizeUnits: spec.packSize,
+        packUnit: spec.packUnit,
+      },
+      created_at: now,
+      updated_at: now,
+    })
+      .onConflict(trx.raw("(product_id) WHERE status NOT IN ('received', 'cancelled') AND source = 'auto_inventory'"))
+      .ignore()
+      .returning('*');
+    const request = inserted?.[0];
+    const unfilledContainers = Math.max(0, (Number(containers) || 0) - cappedContainers);
+    return request ? { queued: true, requestId: request.id, containers: cappedContainers, unfilledContainers, estimatedSpendCents: cappedContainers * Math.max(0, Math.round(unitPriceCents)), productId: String(product.id), productName: product.name } : { skipped: 'concurrent_request' };
+  });
+}
+async function ringShadowAlert({ notify, runDate, recommendations, clampedCount, scorecard, liveMode = false, queuedOrders = [] }) {
+  const orderCount = recommendations.filter((r) => r.recommendedContainers > 0).length;
+  const totalCents = liveMode
+    ? queuedOrders.reduce((s, q) => s + Number(q.estimatedSpendCents || 0), 0)
+    : recommendations.reduce((s, r) => s + r.estimatedSpendCents, 0);
+  const totalDollars = (totalCents / 100).toFixed(2);
+  const unfilledTotal = queuedOrders.reduce((s, q) => s + Number(q.unfilledContainers || 0), 0);
+  const rawAction = clampedCount > 0
+    ? `review shadow clamp (${clampedCount} paused)`
+    : (liveMode ? `full-auto buy check (${queuedOrders.length} queued)` : `shadow buy check (${orderCount} would order)`);
+  const scorePart = scorecard.actualBaseBuys > 0 ? `4-wk hit ${scorecard.precededPct}% (${scorecard.precededCount}/${scorecard.actualBaseBuys}), zero orders placed.` : 'zero orders placed while shadow tracks receipts.';
+  const unfilledNote = unfilledTotal > 0 ? ` (${unfilledTotal} bottle(s) trimmed by $200 cap)` : '';
+  const rawWhy = cutAtWord(liveMode
+    ? `Queued ${queuedOrders.length} live SiteOne Will Call item(s) (~$${totalDollars})${unfilledNote} for 6:30 AM Mac dispatch.`
+    : `Would order ${orderCount} item(s) (~$${totalDollars}); ${scorePart}`, MAX_WHY_CHARS);
+  const action = cutAtWord(breaksAlertRules(rawAction) ? 'review Friday shadow report' : rawAction, 48);
+  const why = breaksAlertRules(rawWhy) ? 'Weekly inventory comparison logged.' : rawWhy;
+  return raiserFor(notify)('system', { area: 'Inventory', action, why, severity: clampedCount > 0 ? 'needs-you' : 'fyi', link: '/admin/inventory?tab=restock', subject: { type: 'check', id: `auto-inv-shadow:${runDate}` }, doneWhen: 'reviewed', who: 'person' }, { bell: clampedCount > 0, fyiRow: true, dedupeKey: `auto-inv-shadow:${runDate}`, metadata: { runDate, orderCount, clampedCount, scorecard, liveMode, queuedCount: queuedOrders.length, unfilledTotal } });
+}
+function branch238OrderEligible(evaluated) {
+  return evaluated.decision.recommendedContainers >= 1
+    && !evaluated.decision.clampTripped
+    && String(evaluated.summary.branchStoreId || '').trim() === APPROVED_LIVE_BRANCH;
+}
+async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify = null, env = process.env } = {}) {
   if (!(await conn.schema.hasTable('auto_inventory_shadow_runs'))) return { skipped: 'no_table', evaluated: 0, recommendations: [] };
   const input = await loadShadowInputs(conn, now);
+  const liveMode = fullAutoInventoryLive(env);
+  await expireStaleAutoInventoryRequests(conn, input.today);
   const activeTechMeta = input.techs.map((tech) => {
     const tid = String(tech.id);
     const techCompleted = input.completedRows.filter((v) => sameId(v.technician_id, tid) && isBasePestVisit(v)).map((v) => ({ d: dateOnlyString(v.scheduled_date), completedAtMs: toValidMs(v.completed_at) })).filter((v) => Boolean(v.d));
@@ -499,14 +628,22 @@ async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify
   }).filter((t) => t.recent30dCompleted > 0 || t.techUpcoming > 0);
   const soleActiveTech = activeTechMeta.length === 1;
   const recommendations = [];
+  const queuedOrders = [];
   const allWindowReceipts = [];
   for (const { spec, product } of input.matchedSkus) {
     const skuCtx = prepareSkuContext({ spec, product, completedRows: input.completedRows, movementRows: input.movementRows, undoneKeys: input.undoneKeys, evidence: input.evidence, lookback56: input.lookback56, today: input.today, nowMs: input.nowMs });
     allWindowReceipts.push(...skuCtx.windowBaseReceipts);
+    const branch238Demands = [];
     for (const meta of activeTechMeta) {
       const evaluated = evaluateTechSku({ ...meta, techUpcoming: spec.key === 'taurus_sc' ? meta.techUpcomingTaurus : meta.techUpcoming, spec, product, skuCtx, input, soleActiveTech, now });
       await persistEvaluation(conn, { runDate: input.today, tech: meta.tech, spec, pid: skuCtx.pid, branchStoreId: evaluated.summary.branchStoreId, statePatch: evaluated.statePatch, decision: evaluated.decision, now });
       recommendations.push(evaluated.summary);
+      if (liveMode && branch238OrderEligible(evaluated)) branch238Demands.push({ tech: meta.tech, containers: evaluated.decision.recommendedContainers });
+    }
+    const branch238Containers = branch238Demands.reduce((s, d) => s + d.containers, 0);
+    if (liveMode && branch238Containers >= 1) {
+      const enq = await enqueueAutoInventoryOrder(conn, { spec, product, tech: branch238Demands[0].tech, demands: branch238Demands, branchStoreId: APPROVED_LIVE_BRANCH, containers: branch238Containers, unitPriceCents: skuCtx.unitPriceCents, today: input.today, now });
+      if (enq.queued) queuedOrders.push(enq);
     }
   }
   const lookback28 = etDateString(addETDays(now, -28));
@@ -514,7 +651,7 @@ async function runAutoInventoryShadowSweep({ conn = db, now = new Date(), notify
   const unresolvedTimingCount = allWindowReceipts.filter((r) => !r.date && r.createdDate > lookback28 && r.createdDate <= input.today).length;
   const scorecard = scoreShadowAgainstReceipts({ shadowRows: recentShadowRows, actualReceipts: allWindowReceipts.filter((r) => r.date && r.date > lookback28 && r.date <= input.today), spendFromDate: lookback28, spendBeforeDate: input.today, unresolvedTimingCount });
   const clampedCount = recommendations.filter((r) => r.clampTripped).length;
-  if (recommendations.length > 0) try { await ringShadowAlert({ notify, runDate: input.today, recommendations, clampedCount, scorecard }); } catch (err) { logger.error(`[auto-inventory-shadow] alert failed: ${err.message}`); }
-  return { runDate: input.today, evaluated: recommendations.length, clampedCount, recommendations, scorecard };
+  if (recommendations.length > 0) try { await ringShadowAlert({ notify, runDate: input.today, recommendations, clampedCount, scorecard, liveMode, queuedOrders }); } catch (err) { logger.error(`[auto-inventory-shadow] alert failed: ${err.message}`); }
+  return { runDate: input.today, evaluated: recommendations.length, clampedCount, recommendations, scorecard, liveMode, queuedOrders };
 }
-module.exports = { STREAM_BASE_PEST, STREAM_TERMITE_JOB, TRACKED_BASE_SKUS, calibrateRate, evaluatePhysicsClamp, isTermiteJobReceipt, recommendShadowOrder, scoreShadowAgainstReceipts, buildObservedIntervalRates, runAutoInventoryShadowSweep };
+module.exports = { STREAM_BASE_PEST, STREAM_TERMITE_JOB, SOURCE_AUTO_INVENTORY, AUTO_INVENTORY_CAPS, TRACKED_BASE_SKUS, isTrackedBaseSku, maxContainersUnderPerOrderCap, calibrateRate, evaluatePhysicsClamp, isTermiteJobReceipt, recommendShadowOrder, scoreShadowAgainstReceipts, buildObservedIntervalRates, expireStaleAutoInventoryRequests, enqueueAutoInventoryOrder, runAutoInventoryShadowSweep };
