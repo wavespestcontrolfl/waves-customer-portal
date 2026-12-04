@@ -133,6 +133,90 @@ const FONT_BODY = DOC_FONT; // the one customer body stack (theme-doc alias)
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const WAVES_PHONE_DISPLAY = '(941) 297-5749';
 const WAVES_PHONE_TEL = '+19412975749';
+
+/**
+ * Build a safe `sms:` link for the EstimateView "Text Us" CTA.
+ * Uses the estimate's own sending Waves line (avoiding split threads) and
+ * includes only a short non-secret reference code — NEVER the bearer token.
+ */
+export function buildEstimateTextUsHref(smsPhone, referenceCode) {
+  const digits = String(smsPhone || '').replace(/\D/g, '');
+  const e164 = digits.length === 11 && digits.startsWith('1')
+    ? `+${digits}`
+    : (digits.length === 10 ? `+1${digits}` : WAVES_PHONE_TEL);
+  const safeRef = typeof referenceCode === 'string' && /^EST-[A-Z0-9]{4,12}$/.test(referenceCode.trim())
+    ? referenceCode.trim()
+    : '';
+  const body = safeRef
+    ? `Hi Waves, I have a question about estimate ${safeRef}.`
+    : 'Hi Waves, I have a question about my estimate.';
+  return `sms:${e164}?&body=${encodeURIComponent(body)}`;
+}
+
+export function EstimateTextUsBar({
+  smsPhone,
+  smsPhoneDisplay,
+  referenceCode,
+  estimate = null,
+  pdfDocumentMode = false,
+  readOnlyPreview = false,
+  ctaPhase = 'configure',
+}) {
+  if (pdfDocumentMode || readOnlyPreview || ctaPhase === 'submitting') return null;
+  const resolvedPhone = smsPhone || estimate?.smsPhone || WAVES_PHONE_TEL;
+  const phoneDisplay = smsPhoneDisplay || estimate?.smsPhoneDisplay || WAVES_PHONE_DISPLAY;
+  const resolvedRef = referenceCode || estimate?.referenceCode || '';
+  const smsHref = buildEstimateTextUsHref(resolvedPhone, resolvedRef);
+  return (
+    <div
+      data-testid="estimate-text-us-bar"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 8,
+        margin: '12px 0 18px',
+        padding: '14px 16px',
+        borderRadius: 12,
+        background: '#F8FAFC',
+        border: `1px solid ${ESTIMATE_BORDER}`,
+        textAlign: 'center',
+      }}
+    >
+      <div style={{ fontSize: 14, color: ESTIMATE_BODY, fontWeight: 500 }}>
+        Have a quick question before approving?
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+        <a
+          href={smsHref}
+          data-testid="estimate-text-us-link"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxSizing: 'border-box',
+            minHeight: 44,
+            minWidth: 116,
+            padding: '10px 22px',
+            borderRadius: 10,
+            border: `1.5px solid ${ESTIMATE_BUTTON_BG}`,
+            background: COLORS.white,
+            color: ESTIMATE_BUTTON_BG,
+            fontSize: 15,
+            lineHeight: 1.2,
+            fontWeight: 700,
+            textDecoration: 'none',
+          }}
+        >
+          Text Us
+        </a>
+        <span style={{ fontSize: 14, color: ESTIMATE_MUTED }}>
+          or call/text <strong style={{ color: ESTIMATE_TEXT }}>{phoneDisplay}</strong>
+        </span>
+      </div>
+    </div>
+  );
+}
 const ESTIMATE_BG = CUSTOMER_SURFACE.page;
 const ESTIMATE_BORDER = CUSTOMER_SURFACE.border;
 // muted was gray-500 #6B7280 here while the portal used slate-600 #475569 —
@@ -11128,6 +11212,16 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   );
   const softExitLink = data?.softExit === true && !readOnlyPreview && !isRegulatedCertificateSurface && ctaPhase !== 'submitting'
     ? <SoftExitLink onOpen={() => setSoftExitOpen(true)} /> : null;
+  // Below Accept (owner 2026-12-03): direct Text Us to the estimate's own
+  // sending line with only a short human ref (never the secret token).
+  const textUsBelowAccept = (
+    <EstimateTextUsBar
+      estimate={estimate}
+      pdfDocumentMode={pdfDocumentMode}
+      readOnlyPreview={readOnlyPreview}
+      ctaPhase={ctaPhase}
+    />
+  );
 
   const paymentContent = (
     (existingAppointment || invoiceOnlyAccept || (canShowSlotPicker && selectedSlotId) || multiHourManualScheduleAccept || (commercialManualScheduleAccept && serviceMode !== 'one_time')) ? (
@@ -11407,6 +11501,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           {/* Beside the decision: under the Approve button once a time is
               picked, under the time list before that (owner 2026-11-21). */}
           {softExitLink}
+          {textUsBelowAccept}
 
           {/* Glass-ordered tail (approved section positioning): why-price-
               custom with its lock-in CTA, reviews with the join CTA, the app
