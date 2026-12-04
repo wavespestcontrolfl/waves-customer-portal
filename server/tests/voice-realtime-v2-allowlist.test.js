@@ -29,7 +29,7 @@ jest.mock('../services/call-booking-catalog', () => {
 
 const relayBooking = require('../services/voice-agent/relay-booking');
 
-function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = null } = {}) {
+function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = null, priorForCall = null } = {}) {
   const customerInserts = [];
   const serviceInserts = [];
   const triageInserts = [];
@@ -42,6 +42,10 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
           if (cond && cond.source_action === relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION) {
             const capChain = { whereRaw: () => capChain, count: () => ({ first: async () => ({ count: String(capCount) }) }) };
             return capChain;
+          }
+          if (cond && cond.source_call_log_id !== undefined) {
+            const q = { whereNotIn: () => q, first: async () => priorForCall };
+            return q;
           }
           const q = { where: () => q, whereIn: () => q, whereNotIn: () => q, whereBetween: () => q, orWhere: () => q, first: async () => existingVisit };
           return q;
@@ -142,7 +146,7 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
         service_address_line1: '8309 Genoa Blvd', service_address_city: 'Lakewood Ranch', service_address_state: 'FL', service_address_zip: '34202',
       },
       callLogId: 'call-1',
-      catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'fixed', base_price: 350 },
+      catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: 350 },
       slot: { start_label: '9:00 AM' },
       thirdParty: false,
       allowlistDirect: true,
@@ -185,10 +189,17 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: existingPhone.db })).toEqual({ status: 'requires_office_review' });
     expect(existingPhone.serviceInserts).toHaveLength(0);
 
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: null } })).toEqual({ status: 'requires_office_review' });
+
+    const sameCallRetry = makeCommitDb({ capCount: 1, existingVisit: null, priorForCall: { id: 'ss-earlier-date' } });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: sameCallRetry.db, dateStr: '2026-12-12' })).toEqual({ status: 'duplicate' });
+    expect(sameCallRetry.customerInserts).toHaveLength(0);
+    expect(sameCallRetry.serviceInserts).toHaveLength(0);
+
     const okRun = makeCommitDb({ capCount: 2 });
     const res = await relayBooking.commitVoiceBooking({ ...basePayload, db: okRun.db });
     expect(res).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
-    expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({ active: true, phone: '+1 (941) 555-0199 ext 42' }));
+    expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({ active: true, phone: '+19415550199' }));
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('secondary_phone');
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('ext');
     expect(okRun.customerInserts[0].status).toBeUndefined();

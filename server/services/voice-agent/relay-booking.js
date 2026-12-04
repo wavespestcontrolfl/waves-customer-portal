@@ -299,9 +299,18 @@ function isAllowlistAddressValid(insertRow) {
     && !namesSharedZipWithoutCity({ city, zip });
 }
 
+function resolveAllowlistCatalogPrice(catalogRow) {
+  const { resolveCallBookingPrice, callBookingInvoiceOnComplete } = require('../call-booking-catalog');
+  const row = catalogRow && catalogRow.service_key === 'rodent_trapping' && catalogRow.pricing_type !== 'fixed'
+    ? { ...catalogRow, pricing_type: 'fixed' }
+    : catalogRow;
+  const priceInfo = resolveCallBookingPrice({ quotedPrice: null, catalogRow: row });
+  return { price: priceInfo.price, invoiceOnComplete: callBookingInvoiceOnComplete({ price: priceInfo.price, catalogRow: row }) };
+}
+
 function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }) {
   const gates = require('../../config/feature-gates');
-  return Boolean(gates.voiceAiAllowlistBookingLive?.())
+  const allowlistOk = Boolean(gates.voiceAiAllowlistBookingLive?.())
     && isBookingGateOn()
     && !thirdParty
     && Boolean(callLogId)
@@ -310,6 +319,9 @@ function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }
     && insertRow?.status === 'confirmed'
     && insertRow?.customer_confirmed === true
     && isAllowlistAddressValid(insertRow);
+  if (!allowlistOk) return false;
+  if (catalogRow.service_key === 'rodent_trapping' && !(resolveAllowlistCatalogPrice(catalogRow).price > 0)) return false;
+  return true;
 }
 
 async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap) {
@@ -348,6 +360,9 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
   if (!allowlistCustomerData) return { status: 'missing_customer' };
   const digits = stripPhoneExtension(allowlistCustomerData.phone).replace(/\D/g, '').slice(-10);
   if (digits.length !== 10) return { status: 'missing_customer' };
+  const { toE164, isLikelyE164 } = require('../../utils/phone');
+  const canonicalPhone = toE164(digits);
+  if (!isLikelyE164(canonicalPhone)) return { status: 'missing_customer' };
   const { KNOWN_CALLER_PHONE_COLS } = require('../../utils/known-caller-phone');
   const existing = await trx('customers').whereNull('deleted_at').where(function matchPhone() {
     for (const col of KNOWN_CALLER_PHONE_COLS) {
@@ -356,17 +371,16 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
   }).first('id');
   if (existing) return { status: 'requires_office_review' };
   const { status: _dropStatus, ...safeFields } = allowlistCustomerData;
-  const [inserted] = await trx('customers').insert({ ...safeFields, active: true }).returning('id');
+  const [inserted] = await trx('customers').insert({ ...safeFields, phone: canonicalPhone, active: true }).returning('id');
   return inserted && inserted.id ? { customerId: inserted.id, created: true } : { status: 'missing_customer' };
 }
 
 function stampAllowlistDirectRow(insertRow, { catalogRow, callLogId }) {
-  const { resolveCallBookingPrice, callBookingInvoiceOnComplete } = require('../call-booking-catalog');
-  const priceInfo = resolveCallBookingPrice({ quotedPrice: null, catalogRow });
+  const { price, invoiceOnComplete } = resolveAllowlistCatalogPrice(catalogRow);
   insertRow.service_id = catalogRow.id;
   insertRow.service_type = catalogRow.name;
-  insertRow.estimated_price = priceInfo.price;
-  insertRow.create_invoice_on_complete = callBookingInvoiceOnComplete({ price: priceInfo.price, catalogRow });
+  insertRow.estimated_price = price;
+  insertRow.create_invoice_on_complete = invoiceOnComplete;
   insertRow.source_call_log_id = callLogId;
   insertRow.source_action = VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION;
 }
