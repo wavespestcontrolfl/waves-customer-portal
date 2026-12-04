@@ -2278,9 +2278,7 @@ async function recordInFlightLeaseReceipt(leaseResult, entry) {
 
 async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
   try {
-    const audit = require('./audit-log');
-    if (typeof audit.auditAdminPushDelivery !== 'function') return;
-    await audit.auditAdminPushDelivery({ ...rest, notificationId: bellRowId || alertRowId || null });
+    await require('./audit-log').auditAdminPushDelivery({ ...rest, notificationId: bellRowId || alertRowId || null });
   } catch (err) {
     logger.warn(`[notification-triggers] push receipt audit failed (${err.code || err.name || 'error'})`);
   }
