@@ -175,6 +175,8 @@ function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount,
 export default function EstimateSendDialog({ request, onClose }) {
   const [preview, setPreview] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(true);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [previewRetryKey, setPreviewRetryKey] = useState(0);
   const [method, setMethod] = useState("");
   const [attachPdf, setAttachPdf] = useState(false);
   const effectiveAttachPdf = attachPdf && method !== "sms";
@@ -196,6 +198,7 @@ export default function EstimateSendDialog({ request, onClose }) {
     const controller = new AbortController();
     const opts = { headers: headers(), signal: controller.signal };
     setPreviewLoading(true);
+    setPreviewReady(false);
     const req = effectiveAttachPdf
       ? fetch(`${API_BASE}/admin/estimates/${request.id}/send-preview?attachPdf=1`, opts)
       : fetch(`${API_BASE}/admin/estimates/${request.id}/send-preview`, opts);
@@ -210,20 +213,22 @@ export default function EstimateSendDialog({ request, onClose }) {
         if (!parsed.ok) throw new Error("The server returned an unreadable estimate preview.");
         if (!controller.signal.aborted) {
           setPreview(parsed.data);
+          setPreviewReady(true);
           setPreviewLoading(false);
         }
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
           setError(err.message);
+          setPreviewReady(false);
           setPreviewLoading(false);
         }
       });
     return () => controller.abort();
-  }, [request.id, effectiveAttachPdf]);
+  }, [request.id, effectiveAttachPdf, previewRetryKey]);
 
   async function send() {
-    if (inFlight.current || previewLoading || !preview || !method || outcome) return;
+    if (inFlight.current || previewLoading || !previewReady || !preview || !method || outcome) return;
     if (isBrowserOffline()) {
       setError(offlineBlockMessage("quote_send"));
       return;
@@ -293,7 +298,12 @@ export default function EstimateSendDialog({ request, onClose }) {
           <Button variant="ghost" disabled={busy} onClick={() => onClose(closeResult())}>Close</Button>
         </div>
         {!preview && !error && <ActionFeedback className="py-6">Loading saved recipient and message…</ActionFeedback>}
-        {error && <ActionFeedback error className="my-4">{error}</ActionFeedback>}
+        {error && <ActionFeedback error className="my-4">
+          {error}
+          {preview && !previewReady && !previewLoading && !outcome && (
+            <div className="mt-2"><Button variant="secondary" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry preview</Button></div>
+          )}
+        </ActionFeedback>}
         {preview && <div className="space-y-5 mt-5">
           <div className="border-b border-zinc-200 pb-4 break-words">
             <p className="font-medium">{preview.customerName || "Unnamed recipient"}</p>
@@ -326,7 +336,7 @@ export default function EstimateSendDialog({ request, onClose }) {
           {needsAcknowledgment && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /><span>{notice} I reviewed this warning and authorize this send.</span></label>}
           {outcome && <EstimateSendOutcome outcome={outcome} preview={preview} />}
           <div className="ui-record-actions border-t border-zinc-200 pt-4">
-            {!outcome && <Button loading={busy} disabled={!method || busy || previewLoading || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}
+            {!outcome && <Button loading={busy} disabled={!method || busy || previewLoading || !previewReady || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}
             {preview.customerUrl && <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(preview.customerUrl); setCopied(true); } catch { setError("Copy failed. Open the saved preview to access the link."); } }}>{copied ? "Link copied" : "Copy secure estimate link"}</Button>}
             <Button variant="secondary" disabled={busy} onClick={() => onClose(closeResult())}>{outcome ? "Done" : "Cancel"}</Button>
           </div>

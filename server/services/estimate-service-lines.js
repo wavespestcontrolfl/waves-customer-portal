@@ -564,10 +564,7 @@ function structuredServiceLinesFromData(estimate = {}) {
   if (!oneTimeLines.some((line) => line.summaryLabel === 'Pre-Slab Termite Treatment')) {
     const preSlabLines = storedPreSlabLinesFromData(rawData, data, pricingAuthority);
     if (preSlabLines.length) {
-      oneTimeLines = [
-        ...oneTimeLines.filter((line) => line.key !== 'termite'),
-        ...preSlabLines,
-      ];
+      oneTimeLines = [...oneTimeLines, ...preSlabLines];
     }
   }
   if (commercialLines.length) {

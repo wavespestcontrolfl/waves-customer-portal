@@ -1840,6 +1840,7 @@ function buildEstimatePersistenceFields(body, context = {}) {
   const serviceInterest = inferEstimateServiceInterest({
     serviceInterest: body.serviceInterest,
     estimateData,
+    pricingAuthority: context.pricingAuthority,
     monthlyTotal: totals.monthlyTotal,
     onetimeTotal: totals.onetimeTotal,
     notes: body.notes,

@@ -168,6 +168,36 @@ describe('Pre-Slab naming, stale service_interest recalc, Scope summary, and pri
     };
     expect(inferEstimateServiceInterest(mixedEstimate, { preferStructured: true })).toBe('Lawn Care + Pre-Slab Termite Treatment');
 
+    const trenchingAndPreslab = {
+      id: 'est-trenching-preslab',
+      token: 'tok-trenching-preslab',
+      category: 'COMMERCIAL',
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [
+              { service: 'trenching', name: 'Trenching', price: 900 },
+              { service: 'pre_slab_termiticide', name: 'Pre-Slab Termiticide', price: 2100 },
+            ],
+          },
+        },
+      },
+    };
+    expect(inferEstimateServiceInterest(trenchingAndPreslab, { preferStructured: true })).toBe('Termite + Pre-Slab Termite Treatment');
+
+    const serverRepricePersisted = buildEstimatePersistenceFields({
+      serviceInterest: 'Termite + Rodent',
+      estimateData: {
+        result: { recurring: { services: [{ service: 'pest_control', monthly: 94, visitsPerYear: 4 }] } },
+        engineResult: {
+          oneTime: {
+            specItems: [{ service: 'pre_slab_termiticide', slabSqFt: 6500, productLabel: 'Termidor SC', amount: 2596 }],
+          },
+        },
+      },
+    }, { pricingAuthority: 'SERVER' });
+    expect(serverRepricePersisted.service_interest).toBe('Pest Control');
+
     const sameFamily = {
       id: 'est-termite-plus-preslab',
       token: 'tok-termite-plus-preslab',

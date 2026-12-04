@@ -330,4 +330,27 @@ describe('saved estimate send confirmation',()=>{
   expect(body).toMatchObject({sendMethod:'sms',messageVersion:'message-v1'});
   expect(body).not.toHaveProperty('attachPdf');
  });
+
+ it('keeps confirm disabled when a PDF preview refresh fails and allows retrying the preview',async()=>{
+  let failPdfPreview=true;
+  const fetcher=vi.fn((url)=>{
+   if(url.includes('attachPdf=1')){
+    if(failPdfPreview) return Promise.resolve({ok:false,status:500,json:async()=>({error:'Preview refresh failed'})});
+    return json({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-pdf-retried'});
+   }
+   return json({...preview,canAttachPdf:true,attachPdf:false,messageVersion:'message-v1'});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled();
+
+  fireEvent.click(screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i}));
+  await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Preview refresh failed'));
+  expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
+
+  failPdfPreview=false;
+  fireEvent.click(screen.getByRole('button',{name:'Retry preview'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+ });
 });
