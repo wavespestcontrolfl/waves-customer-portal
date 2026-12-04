@@ -92,12 +92,15 @@ const META_LIVE_STATUSES = ['sent', 'failed'];
 async function readGoogleMatch(now, customer) {
   if (!customer) return { configured: false, comparisons: [] };
   const win = settledGoogleWindow(now);
-  // Google's daily_summaries.upload_date records ingest time (created_at), whereas
-  // reconcilePendingRequests stamps sent_at/updated_at 24-48h later on completion.
+  // payload_summary.liveAttemptedAt records the live ingest timestamp across
+  // validate->live promotions and failed retries without being overwritten by
+  // reconcilePendingRequests (which updates sent_at/updated_at 24-48h later);
+  // legacy rows fall back to created_at.
+  const tsExpr = "COALESCE(NULLIF(payload_summary->>'liveAttemptedAt', '')::timestamptz, created_at)";
   const [sentRows, summaryRows] = await Promise.all([
     db('google_ads_conversion_uploads')
       .where('validate_only', false).whereIn('status', GOOGLE_LIVE_STATUSES)
-      .where('created_at', '>=', win.sinceTs).where('created_at', '<', win.untilTs)
+      .whereRaw(`${tsExpr} >= ?`, [win.sinceTs]).whereRaw(`${tsExpr} < ?`, [win.untilTs])
       .groupBy('conversion_type').select('conversion_type', db.raw('count(*)::int AS n')),
     customer.query(`SELECT offline_conversion_upload_conversion_action_summary.conversion_action_name,
       offline_conversion_upload_conversion_action_summary.client, offline_conversion_upload_conversion_action_summary.daily_summaries

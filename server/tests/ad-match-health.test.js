@@ -308,14 +308,16 @@ test('resolveDataManagerCustomer uses GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID when d
   });
 });
 
-test('readGoogleMatch filters google_ads_conversion_uploads by created_at over settled ET window', async () => {
+test('readGoogleMatch filters google_ads_conversion_uploads by liveAttemptedAt with created_at fallback', async () => {
   const win = _private.settledGoogleWindow(NOW);
   await _private.readGoogleMatch(NOW, mockCustomerWith([]));
 
-  expect(mockState.googleWhereRawCalls).toEqual([]);
-  expect(mockState.googleWhereCalls).toEqual([
-    ['validate_only', false],
-    ['created_at', '>=', win.sinceTs],
-    ['created_at', '<', win.untilTs],
+  const expectedExpr = "COALESCE(NULLIF(payload_summary->>'liveAttemptedAt', '')::timestamptz, created_at)";
+  expect(mockState.googleWhereCalls).toEqual([['validate_only', false]]);
+  expect(mockState.googleWhereRawCalls).toEqual([
+    [`${expectedExpr} >= ?`, [win.sinceTs]],
+    [`${expectedExpr} < ?`, [win.untilTs]],
   ]);
+  const rawSql = mockState.googleWhereRawCalls.map(([sql]) => sql).join(' ');
+  expect(rawSql).not.toMatch(/\bsent_at\b|\bupdated_at\b/);
 });
