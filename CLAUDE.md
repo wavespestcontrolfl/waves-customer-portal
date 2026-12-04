@@ -4,9 +4,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 
 ## Dev Workflow
 
-- Work directly in the main session for routine lookups; when delegating a
-  bounded search, log-read, or test subagent, pass `model: sonnet` (or `haiku`)
-  so it does not inherit the main model.
+- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults).
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
 - Before startup, verify the selected checkout, command hooks, database

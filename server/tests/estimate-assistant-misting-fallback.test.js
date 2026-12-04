@@ -123,7 +123,8 @@ describe('Ask Waves fallback — mosquito misting SYSTEM quote-required question
       'under 10 ft',
       'until the mist has settled and treated surfaces are dry',
       'should be paused for rain',
-      'optional weather sensor',
+      "misting system's app",
+      'below 50°f',
       'named storm',
       'quarterly nozzle cleaning',
       'only waves-licensed techs refill',
@@ -153,6 +154,8 @@ describe('Ask Waves fallback — mosquito misting SYSTEM quote-required question
       expect(answer).not.toContain('Pick one of the available times');
       expect(answer).not.toMatch(/\$\d/);
       expect(answer).not.toMatch(/\b\w+-safe\b/i);
+      expect(answer).not.toMatch(/\bweather sensor\b/i);
+      expect(answer).not.toMatch(/\bfrom the app\b/i);
     });
 
     const mixedPest = {
