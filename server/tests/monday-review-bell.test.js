@@ -33,6 +33,7 @@ const DRAFTS = { count: 22, total: 2442, oldestId: 'inv-1', oldestNumber: 'WPC-1
 const VISITS = { count: 38, priced: 3617, oldestDate: '2026-09-12' };
 const loaders = (over = {}) => ({
   alerts: jest.fn(async () => ALERTS),
+  staleContacts: jest.fn(async () => ({ kind: 'stale-open-contacts', count: 0, capped: false, entries: [] })),
   promises: jest.fn(async () => PROMISES),
   drafts: jest.fn(async () => DRAFTS),
   visits: jest.fn(async () => VISITS),
@@ -41,6 +42,7 @@ const loaders = (over = {}) => ({
 });
 const ZERO = {
   alerts: async () => ({ kind: 'fell-off', count: 0, entries: [] }),
+  staleContacts: async () => ({ kind: 'stale-open-contacts', count: 0, entries: [] }),
   promises: async () => ({ count: 0 }),
   drafts: async () => ({ count: 0, total: 0 }),
   visits: async () => ({ count: 0, priced: 0 }),
@@ -331,6 +333,51 @@ describe('assembly', () => {
     expect(reviewerLabel('  ')).toBe('A reviewer');
     expect(reviewerLabel(null)).toBe('A reviewer');
     expect(reviewerLabel('1234 \u{1F600}')).toBe('A reviewer');
+  });
+
+  test('stale unanswered texts/emails open 3+ days routes SMS, email-only, and mixed lists to the right inbox and honors unknown on unread/capped', async () => {
+    const mixed = {
+      kind: 'stale-open-contacts',
+      count: 2,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_sms', name: 'Customer Three', title: 'SMS from Customer Three', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [only] = buildLists({ staleContacts: mixed });
+    expect(only).toMatchObject({
+      key: 'staleContacts',
+      count: 2,
+      phrase: '2 unanswered texts or emails open 3+ days',
+      link: '/admin/communications?needsResponse=true',
+    });
+    expect(only.detail).toContain('Pages: /admin/communications?needsResponse=true (texts) and /admin/communications#tab=email (emails)');
+    expect(only.detail).toContain('SMS from Customer Three (Oct 29)');
+    expect(composeReview([only]).spec.link).toBe('/admin/communications?needsResponse=true');
+
+    const emailOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [emailList] = buildLists({ staleContacts: emailOnly });
+    expect(emailList.link).toBe('/admin/communications#tab=email');
+    expect(emailList.detail).toContain('Page: /admin/communications#tab=email');
+    expect(composeReview([emailList]).spec.link).toBe('/admin/communications#tab=email');
+
+    episodes.openAdminAlertKeys.mockResolvedValue(['monday-review:2026-11-02']);
+    const unknownOut = await review.runMondayReview({
+      now: MONDAY,
+      loaders: { ...ZERO, staleContacts: async () => ({ kind: 'stale-open-contacts', count: 0, unread: true, entries: [] }) },
+    });
+    expect(unknownOut).toEqual({ count: 0, outcome: 'unknown' });
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
   });
 
   test('no list, no alert', () => {

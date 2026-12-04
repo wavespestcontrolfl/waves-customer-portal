@@ -272,7 +272,14 @@ async function runInner({ now = new Date() } = {}) {
         `${describe(r)}. Open the Owed tab to mark it done or dismiss it.`, {
           link: '/admin/communications#tab=owed', dedupeKey: `call-commitment-overdue:${r.id}:${today}`,
           dedupeVersion: versions[r.id], refreshOnDedupe: true, bell: true, trx,
-          metadata: { triggerKey: TRIGGER_KEY, commitment_id: r.id, call_log_id: r.call_log_id, kind: r.kind, customer_id: r.customer_id },
+          metadata: {
+            triggerKey: TRIGGER_KEY,
+            commitment_id: r.id,
+            call_log_id: r.call_log_id,
+            kind: r.kind,
+            customer_id: r.customer_id,
+            ...require('./alert-call-button').callButtonField({ callLogId: r.call_log_id, customerId: r.customer_id }),
+          },
         });
       if (!persisted(notif)) { unannounced += 1; continue; }
       const meta = typeof notif.metadata === 'string' ? JSON.parse(notif.metadata) : notif.metadata;

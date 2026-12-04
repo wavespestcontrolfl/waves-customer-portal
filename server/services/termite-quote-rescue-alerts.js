@@ -312,6 +312,7 @@ function buildRescueAlertBody(row, kind) {
     subject: row.customer_id ? { type: 'customer', id: String(row.customer_id) } : { type: 'estimate', id: String(row.id) },
     doneWhen: isDraft ? 'termite_draft_resolved' : 'termite_hot_quote_followed_up',
     link: `/admin/estimates?editEstimateId=${encodeURIComponent(String(row.id))}`,
+    ...require('./alert-call-button').callButtonField({ customerId: row.customer_id }),
   };
 }
 

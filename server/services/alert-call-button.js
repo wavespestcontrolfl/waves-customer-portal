@@ -92,6 +92,12 @@ function callButtons({ close, ...ids } = {}) {
   return { kind: 'call_back', items: [{ id: 'call', label: 'Call', prompt: CALL_PROMPT, args }, ...(closeButton ? [closeButton] : [])] };
 }
 
+// Metadata spread helper for callers that only attach `buttons` when a valid record exists.
+function callButtonField(ids = {}) {
+  const buttons = callButtons(ids);
+  return buttons ? { buttons } : {};
+}
+
 // The body the linked page's Call button posts, from the record as it stands now; null when there is no number to
 // call.
 async function callBody(args = {}) {
@@ -149,4 +155,4 @@ async function pushCallAction(rowId) {
   return { callAction: `${rowId}.${row.version}`, apnsCategory: PUSH_CATEGORY };
 }
 
-module.exports = { callButtons, buttonHandler, pushCallAction, PUSH_CATEGORY, _private: { callBody, callOutcome, callableNumber, CALL_PROMPT } };
+module.exports = { callButtons, callButtonField, buttonHandler, pushCallAction, PUSH_CATEGORY, _private: { callBody, callOutcome, callableNumber, CALL_PROMPT } };
