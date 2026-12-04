@@ -21,6 +21,7 @@ const logger = require('./logger');
 const { deliverOpsDigest } = require('./ops-digest');
 const { etParts } = require('../utils/datetime-et');
 const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
+const { pickWeakNeighborhood } = require('./seo/geo-grid-weak-neighborhoods');
 
 const FASTEST_RISER_PROFILES = [
   {
@@ -2299,6 +2300,8 @@ function sourceFacts(context, input = {}) {
 
 function buildCampaignDrafts(input, context) {
   const city = context.location.city || cleanText(input.city, 80) || 'SWFL';
+  const neighborhood = cleanText(input.neighborhood || context?.weakNeighborhood?.name, 80);
+  const gbpLead = neighborhood ? `${neighborhood} (${city}) homeowners` : `${city} homeowners`;
   const topic = cleanText(input.topic, 120) || 'seasonal pest pressure';
   const matchedService = relevantServices(context, input)[0];
   const serviceLabel = matchedService?.short_name || matchedService?.name || titleCase(input.service || 'pest control');
@@ -2312,7 +2315,7 @@ function buildCampaignDrafts(input, context) {
     facebook: `${hook}\n\n${fact} ${secondFact}\n\n${cta}.`,
     instagram: `${hook}\n\n${fact} ${secondFact}\n\nWhat are you seeing around the house this week?\n\n${hashtags({ topic, city, service: input.service })}`,
     linkedin: `${titleCase(serviceLabel)} demand is seasonal in ${city}. ${fact} Waves is turning local pest pressure, field notes, and service data into practical homeowner guidance.`,
-    gbp: `${city} homeowners: ${topic} can move fast when weather and property conditions line up. ${fact} ${cta}.`,
+    gbp: `${gbpLead}: ${topic} can move fast when weather and property conditions line up. ${fact} ${secondFact} ${cta}.`,
   };
 
   const selected = normalizeChannels(input.channels);
@@ -2382,6 +2385,16 @@ function campaignFactPack(context, input) {
     .join('\n');
 }
 
+async function resolveStudioWeakNeighborhood(input, context, channels) {
+  if (!channels.includes('gbp')) return null;
+  const explicit = cleanText(input.neighborhood || context?.weakNeighborhood?.name, 80);
+  if (explicit) return explicit;
+  const officeId = context?.location?.id || input.locationId || input.city;
+  const cityLabel = context?.location?.city || input.city;
+  const hit = await pickWeakNeighborhood(officeId, { cityLabel });
+  return hit?.name || null;
+}
+
 // Brand-voice AI drafts grounded in the campaign context. Per-channel fall back
 // to the deterministic template, so a Claude outage/invalid output never blocks
 // a post and the copy is always present + length-valid.
@@ -2394,16 +2407,20 @@ async function buildCampaignDraftsAI(input, context) {
     const channels = normalizeChannels(input.channels);
     if (!channels.length) return template;
     const svc = relevantServices(context, input)[0];
+    const targetCity = context?.location?.city || input.city;
+    const neighborhood = await resolveStudioWeakNeighborhood(input, context, channels);
     const ai = await SocialMediaService.generateCampaignDrafts({
       topic: cleanText(input.topic, 200),
       facts: campaignFactPack(context, input),
       cta: ctaText(input.cta),
-      city: context?.location?.city || input.city,
+      city: targetCity,
       service: svc?.name || svc?.short_name || input.service,
       channels,
+      ...(neighborhood ? { neighborhood } : {}),
     });
-    const out = { ...template };
-    const targetCity = context?.location?.city || input.city;
+    const out = neighborhood
+      ? buildCampaignDrafts({ ...input, neighborhood }, context)
+      : { ...template };
     // Belt and suspenders: even with a city-scrubbed fact pack the model can
     // still name a stray city. A cross-city draft falls back to the
     // (city-clean) template for that channel instead of publishing mixed-city

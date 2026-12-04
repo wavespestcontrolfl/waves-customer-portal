@@ -1,0 +1,278 @@
+jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
+
+const { dispatchWithFallback } = require('../services/llm/call');
+const SocialMediaService = require('../services/social-media');
+const Studio = require('../services/social-content-studio');
+const WeakNeighborhoods = require('../services/seo/geo-grid-weak-neighborhoods');
+
+const {
+  OFFICE_NEIGHBORHOODS,
+  normalizeOfficeId,
+  isPrimaryOfficeCity,
+  rankWeakNeighborhoods,
+  textMentionsNeighborhood,
+  selectWeakNeighborhoodFromHistory,
+  extractGbpTextsForOffice,
+  pickWeakNeighborhood,
+} = WeakNeighborhoods;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+
+describe('geo-grid-weak-neighborhoods pure helpers', () => {
+  test('every catalog neighborhood passes Studio.mentionsOtherCity for its office primary city', () => {
+    const primaryCities = {
+      bradenton: ['Bradenton', 'Lakewood Ranch'],
+      parrish: ['Parrish'],
+      sarasota: ['Sarasota'],
+      venice: ['Venice'],
+    };
+
+    for (const [officeId, neighborhoods] of Object.entries(OFFICE_NEIGHBORHOODS)) {
+      expect(neighborhoods.length).toBeGreaterThanOrEqual(8);
+      for (const item of neighborhoods) {
+        for (const city of primaryCities[officeId]) {
+          expect(Studio.mentionsOtherCity(`${item.name} homeowners in ${city}: check your lanai.`, city)).toBe(false);
+        }
+      }
+    }
+  });
+
+  test('normalizeOfficeId and isPrimaryOfficeCity allow primary cities and block outer towns', () => {
+    expect(normalizeOfficeId('Lakewood Ranch')).toBe('bradenton');
+    expect(normalizeOfficeId('lakewood-ranch')).toBe('bradenton');
+    expect(normalizeOfficeId('Bradenton')).toBe('bradenton');
+    expect(normalizeOfficeId('Parrish')).toBe('parrish');
+    expect(normalizeOfficeId('Sarasota')).toBe('sarasota');
+    expect(normalizeOfficeId('Venice')).toBe('venice');
+    expect(normalizeOfficeId('North Port')).toBe('venice');
+
+    expect(isPrimaryOfficeCity('bradenton', 'Lakewood Ranch')).toBe(true);
+    expect(isPrimaryOfficeCity('bradenton', 'Bradenton')).toBe(true);
+    expect(isPrimaryOfficeCity('parrish', 'Parrish')).toBe(true);
+    expect(isPrimaryOfficeCity('sarasota', 'Sarasota')).toBe(true);
+    expect(isPrimaryOfficeCity('venice', 'Venice')).toBe(true);
+
+    expect(isPrimaryOfficeCity('venice', 'North Port')).toBe(false);
+    expect(isPrimaryOfficeCity('venice', 'Englewood')).toBe(false);
+    expect(isPrimaryOfficeCity('venice', 'Port Charlotte')).toBe(false);
+    expect(isPrimaryOfficeCity('parrish', 'Palmetto')).toBe(false);
+    expect(isPrimaryOfficeCity('sarasota', 'Siesta Key')).toBe(false);
+  });
+
+  test('rankWeakNeighborhoods prioritizes missed pins over rank 4+, ignores top-3 and far-away pins', () => {
+    const pins = [
+      // Strong #1 pin near Heritage Harbour -> ignored
+      { latitude: 27.4795, longitude: -82.4635, found_in_pack: true, map_pack_rank: 1 },
+      // Rank 5 pin near Tara -> weak (severity 5)
+      { latitude: 27.4410, longitude: -82.4760, found_in_pack: true, map_pack_rank: 5 },
+      // Two missed pins near The Lake Club -> weakest (2 missed, severity 50)
+      { latitude: 27.3910, longitude: -82.3920, found_in_pack: false, map_pack_rank: null },
+      { latitude: 27.3915, longitude: -82.3915, found_in_pack: false, map_pack_rank: null },
+      // Far away pin (> 5 miles offshore) -> ignored
+      { latitude: 27.4000, longitude: -82.7500, found_in_pack: false, map_pack_rank: null },
+    ];
+
+    const ranked = rankWeakNeighborhoods('bradenton', pins);
+    expect(ranked.map((r) => r.name)).toEqual(['The Lake Club', 'Tara']);
+    expect(ranked[0]).toMatchObject({ name: 'The Lake Club', missedPins: 2, weakPins: 2 });
+    expect(ranked[1]).toMatchObject({ name: 'Tara', missedPins: 0, weakPins: 1 });
+  });
+
+  test('textMentionsNeighborhood matches whole neighborhood names including ampersands and avoids partial substrings', () => {
+    expect(textMentionsNeighborhood('Tara homeowners: watch for ghost ants.', 'Tara')).toBe(true);
+    expect(textMentionsNeighborhood('Tarantulas are rare in Sarasota.', 'Tara')).toBe(false);
+    expect(textMentionsNeighborhood('Venetian Golf & River Club lawns need aeration checks.', 'Venetian Golf & River Club')).toBe(true);
+    expect(textMentionsNeighborhood('The Lake Club near Lakewood Ranch sees chinch bugs.', 'The Lake Club')).toBe(true);
+  });
+
+  test('selectWeakNeighborhoodFromHistory rotates 2 posts per neighborhood before advancing and cycles cleanly', () => {
+    const ranked = [
+      { name: 'The Lake Club', officeId: 'bradenton', catalogIndex: 8, weakPins: 3, missedPins: 3, severitySum: 75 },
+      { name: 'Waterside', officeId: 'bradenton', catalogIndex: 9, weakPins: 2, missedPins: 2, severitySum: 50 },
+    ];
+
+    expect(selectWeakNeighborhoodFromHistory(ranked, [])).toMatchObject({ name: 'The Lake Club', recentPosts: 0 });
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 1'])).toMatchObject({ name: 'The Lake Club', recentPosts: 1 });
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 1', 'The Lake Club post 2'])).toMatchObject({ name: 'Waterside', recentPosts: 0 });
+    expect(selectWeakNeighborhoodFromHistory(ranked, [
+      'The Lake Club post 1',
+      'The Lake Club post 2',
+      'Waterside post 1',
+      'Waterside post 2',
+    ])).toMatchObject({ name: 'The Lake Club', recentPosts: 2 });
+  });
+
+  test('extractGbpTextsForOffice counts successful publishToAll and content_engine GBP rows and skips failed attempts', () => {
+    const rows = [
+      {
+        source_type: 'rss',
+        description: 'Blog summary mentioning The Lake Club',
+        platforms_posted: JSON.stringify([
+          { platform: 'gbp', location: 'bradenton', success: false, error: 'rate limit', content: 'The Lake Club failed post' },
+          { platform: 'gbp', location: 'sarasota', success: true, content: 'Artistry live post' },
+        ]),
+        published_content: JSON.stringify({ gbp_bradenton: 'The Lake Club failed post', gbp_sarasota: 'Artistry live post' }),
+      },
+      {
+        source_type: 'rss',
+        description: 'Blog summary',
+        platforms_posted: JSON.stringify([{ platform: 'gbp', location: 'bradenton', success: true }]),
+        published_content: JSON.stringify({ gbp_bradenton: 'The Lake Club published post 1' }),
+      },
+      {
+        source_type: 'content_engine',
+        description: 'The Lake Club content engine post 2',
+        platforms_posted: JSON.stringify([{ platform: 'gbp', location: 'bradenton', success: true, postId: 'p2' }]),
+        published_content: null,
+      },
+      {
+        source_type: 'rss',
+        description: 'RSS summary mentioning Waterside (not GBP text)',
+        platforms_posted: JSON.stringify([{ platform: 'gbp', location: 'bradenton', success: true }]),
+        published_content: null,
+      },
+    ];
+
+    const bradentonTexts = extractGbpTextsForOffice(rows, 'bradenton');
+    expect(bradentonTexts).toEqual([
+      'The Lake Club published post 1',
+      'The Lake Club content engine post 2',
+    ]);
+
+    const sarasotaTexts = extractGbpTextsForOffice(rows, 'sarasota');
+    expect(sarasotaTexts).toEqual(['Artistry live post']);
+  });
+
+  test('pickWeakNeighborhood returns null for outer cities without querying DB', async () => {
+    const mockKnex = jest.fn();
+    const res = await pickWeakNeighborhood('North Port', { cityLabel: 'North Port', knex: mockKnex });
+    expect(res).toBeNull();
+    expect(mockKnex).not.toHaveBeenCalled();
+  });
+});
+
+describe('GBP 150-220 word prompts, line-1 weak neighborhood, and phone/word-count guards', () => {
+  test('generateContent(gbp) prompts for 150-220 words, names explicit neighborhood on line 1, bumps maxTokens, and strips phones while keeping paragraphs', async () => {
+    const p1 = '🌱 Seeing crispy turf in The Lake Club near Lakewood Ranch? Call (941) 318-7612 or check the driveway edge first.';
+    const p2 = 'Southern chinch bugs gather in sunny St. Augustine hot spots along concrete edges. +19412975749 Push the grass apart at the border to inspect the soil line.';
+    const p3 = 'Overwatering only invites fungus while insects keep feeding. Full breakdown on the blog.\n\n*(162 words, 1,020 characters)*';
+    dispatchWithFallback.mockResolvedValue({ ok: true, text: `${p1}\n\n${p2}\n\n${p3}` });
+
+    const out = await SocialMediaService.generateContent('gbp', {
+      title: 'Chinch Bugs vs Drought in St. Augustine',
+      description: 'How to tell chinch bug patches from dry lawn spots.',
+      link: 'https://www.wavespestcontrol.com/blog/chinch-bugs/',
+      locationName: 'Lakewood Ranch',
+      source: 'rss',
+      neighborhood: 'The Lake Club',
+    });
+
+    const [, opts] = dispatchWithFallback.mock.calls[0];
+    expect(opts.maxTokens).toBe(650);
+    expect(opts.text).toContain('150-220 words total (stay strictly under 1,400 characters)');
+    expect(opts.text).toContain('2-3 short, scannable paragraphs');
+    expect(opts.text).toContain('Name The Lake Club (in the Lakewood Ranch area) naturally in the very first sentence');
+    expect(opts.text).toContain('NEVER "Schedule an inspection"');
+
+    // Phone numbers stripped, paragraph breaks intact, word-count footer stripped
+    expect(out).not.toMatch(/318-7612|2975749/);
+    expect(out).not.toMatch(/162 words/i);
+    expect(out.split('\n\n')).toHaveLength(3);
+  });
+
+  test('generateContent(gbp) non-blogShare keeps service CTA, 150-220 word target, and falls back to city when neighborhood is null', async () => {
+    dispatchWithFallback.mockResolvedValue({
+      ok: true,
+      text: 'North Port homeowners: ghost ants follow kitchen moisture lines.\n\nSchedule an inspection.\n\n*Note: This is 175 words — right in your range.*',
+    });
+
+    const out = await SocialMediaService.generateContent('gbp', {
+      title: 'Ghost Ants in North Port',
+      description: 'Kitchen moisture attracts foraging trails.',
+      link: 'https://www.wavespestcontrol.com/pest-control-venice-fl/',
+      locationName: 'North Port',
+      source: 'manual',
+      neighborhood: null,
+    });
+
+    const [, opts] = dispatchWithFallback.mock.calls[0];
+    expect(opts.maxTokens).toBe(650);
+    expect(opts.text).toContain('Mention North Port naturally in the first sentence');
+    expect(opts.text).toContain('End with a clear next step ("Schedule an inspection" or "See the full guide")');
+    expect(opts.text).toContain('150-220 words total (stay strictly under 1,400 characters)');
+    expect(out).toBe('North Port homeowners: ghost ants follow kitchen moisture lines.\n\nSchedule an inspection.');
+  });
+
+  test('generateCampaignDrafts forwards neighborhood to GBP prompt, sets maxTokens 750, and strips GBP phones without flattening paragraphs', async () => {
+    const body = 'Artistry homeowners in Sarasota often spot fire ant mounds along sunny walkways after afternoon showers.\n\nCheck fence lines and pavers before mowing. Call (941) 297-2606 for details.\n\nSchedule an inspection.';
+    dispatchWithFallback.mockResolvedValue({ ok: true, text: `${body}\n\n*(Word count: ~168)*` });
+
+    const drafts = await SocialMediaService.generateCampaignDrafts({
+      topic: 'fire ant mounds after rain',
+      facts: '- Fire ant mounds pop up along sunny walkways after rain.',
+      cta: 'Schedule an inspection',
+      city: 'Sarasota',
+      service: 'pest control',
+      channels: ['gbp'],
+      neighborhood: 'Artistry',
+    });
+
+    const [, opts] = dispatchWithFallback.mock.calls[0];
+    expect(opts.maxTokens).toBe(750);
+    expect(opts.text).toContain('Name Artistry (in Sarasota) naturally in the very first sentence — keep Sarasota as the ONLY city or town name');
+    expect(opts.text).toContain('150-220 words total (stay strictly under 1,400 characters)');
+
+    expect(drafts.gbp).toContain('Artistry homeowners in Sarasota');
+    expect(drafts.gbp).not.toMatch(/297-2606/);
+    expect(drafts.gbp).not.toMatch(/Word count/i);
+    expect(drafts.gbp.split('\n\n')).toHaveLength(3);
+  });
+
+  test('Studio.buildCampaignDrafts and buildCampaignDraftsAI wire weak neighborhood into GBP without failing city grounding', async () => {
+    const context = {
+      location: { id: 'venice', city: 'Venice', name: 'Venice' },
+      weakNeighborhood: { name: 'Pinebrook South' },
+      services: [{ name: 'Pest Control', short_name: 'Pest', description: 'Ghost ants trail along humid plumbing lines.' }],
+      content: [],
+      recentSocials: [],
+      pestPressure: null,
+      reviews: [],
+      competitorPatterns: Studio.DEFAULT_COMPETITOR_PATTERNS,
+    };
+    const input = {
+      topic: 'ghost ants after rain',
+      city: 'Venice',
+      service: 'pest control',
+      angle: 'what we are seeing',
+      cta: 'book inspection',
+      channels: ['gbp', 'facebook'],
+    };
+
+    const template = Studio.buildCampaignDrafts(input, context);
+    expect(template.gbp.startsWith('Pinebrook South (Venice) homeowners:')).toBe(true);
+    expect(Studio.mentionsOtherCity(template.gbp, 'Venice')).toBe(false);
+    expect(Studio.validateDrafts(template).gbp.valid).toBe(true);
+
+    const prevKey = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    const spy = jest.spyOn(SocialMediaService, 'generateCampaignDrafts').mockResolvedValue({
+      facebook: 'Venice ghost ants are trailing indoors after the rain.',
+      gbp: 'Pinebrook South homeowners in Venice are spotting ghost ant trails near kitchen sinks.',
+    });
+    try {
+      const out = await Studio.buildCampaignDraftsAI(input, context);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({
+        city: 'Venice',
+        neighborhood: 'Pinebrook South',
+      }));
+      expect(out.gbp).toContain('Pinebrook South');
+      expect(Studio.mentionsOtherCity(out.gbp, 'Venice')).toBe(false);
+    } finally {
+      spy.mockRestore();
+      if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prevKey;
+    }
+  });
+});
