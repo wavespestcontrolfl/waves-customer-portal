@@ -72,20 +72,24 @@ function validateAllowedUrl(raw, base = undefined) {
   return { url: u.toString(), parsed: u };
 }
 
+function adRowUrls(row) {
+  const active = isEnabledEnum(row.campaign?.status, enums.CampaignStatus)
+    && isEnabledEnum(row.ad_group?.status, enums.AdGroupStatus) && isEnabledEnum(row.ad_group_ad?.status, enums.AdGroupAdStatus);
+  const rawUrls = [...(row.ad_group_ad?.ad?.final_urls || []), ...(row.ad_group_ad?.ad?.final_mobile_urls || [])];
+  const out = [];
+  for (const raw of rawUrls) {
+    try { out.push({ url: normalizeTargetUrl(raw), tier: active ? 'active' : 'paused', source: 'google_ads' }); } catch { /* skip */ }
+  }
+  return out;
+}
+
 async function discoverAdUrls(customer) {
   if (!customer) return { urls: [], incomplete: true, fatal: false, error: 'Google Ads client not configured' };
   try {
-    const rows = await customer.query(`SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.ad.final_urls
+    const rows = await customer.query(`SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls
       FROM ad_group_ad WHERE campaign.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND ad_group_ad.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`);
     const truncated = (rows || []).length > MAX_DISCOVERY_ROWS;
-    const urls = [];
-    for (const row of (rows || []).slice(0, MAX_DISCOVERY_ROWS)) {
-      const active = isEnabledEnum(row.campaign?.status, enums.CampaignStatus)
-        && isEnabledEnum(row.ad_group?.status, enums.AdGroupStatus) && isEnabledEnum(row.ad_group_ad?.status, enums.AdGroupAdStatus);
-      for (const raw of row.ad_group_ad?.ad?.final_urls || []) {
-        try { urls.push({ url: normalizeTargetUrl(raw), tier: active ? 'active' : 'paused', source: 'google_ads' }); } catch { /* skip */ }
-      }
-    }
+    const urls = (rows || []).slice(0, MAX_DISCOVERY_ROWS).flatMap(adRowUrls);
     return { urls, incomplete: truncated, fatal: false, error: truncated ? `Google Ads ad list exceeded ${MAX_DISCOVERY_ROWS} rows` : null };
   } catch (err) {
     const msg = errorText(err);
@@ -113,11 +117,11 @@ function evaluateHtml(html, markers) {
   return issues;
 }
 
-function safeNodeFetch(rawUrl) {
+function safeNodeFetch(rawUrl, opts = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(rawUrl);
     const mod = u.protocol === 'http:' ? http : https;
-    const req = mod.request(u, { method: 'GET', lookup: rejectingLookup, headers: { 'user-agent': 'WavesPaidPageHealth/1.0' } }, (res) => {
+    const req = mod.request(u, { method: 'GET', signal: opts?.signal, lookup: rejectingLookup, headers: { 'user-agent': 'WavesPaidPageHealth/1.0' } }, (res) => {
       const status = res.statusCode || 0;
       const headers = { get: (k) => res.headers[String(k).toLowerCase()] ?? null };
       if (status !== 200) { res.destroy(); return resolve({ status, ok: status >= 200 && status < 300, headers, text: async () => '' }); }
@@ -218,33 +222,36 @@ async function verifyEgress(fetchImpl) {
 }
 
 async function preservedUncheckedKeys(conn, alertKey, checkedIds) {
-  if (!alertEpisodesLive()) return [];
+  if (!alertEpisodesLive()) return { keys: [], knownPrior: false };
   const rows = await require('../admin-alert-episodes').openAdminAlertMetadata(conn, alertKey);
+  const matching = rows.filter((m) => m?.dedupeKey === alertKey || m?.opsKey === alertKey);
+  if (!matching.length) return { keys: [], knownPrior: false };
+  const knownPrior = matching.every((m) => Array.isArray(m.itemKeys));
   const kept = new Set();
-  for (const meta of rows) {
-    if (meta?.dedupeKey !== alertKey && meta?.opsKey !== alertKey) continue;
-    for (const k of meta?.itemKeys || []) if (!checkedIds.has(k)) kept.add(k);
-  }
-  return [...kept].sort();
+  for (const meta of matching) for (const k of meta.itemKeys || []) if (!checkedIds.has(k)) kept.add(k);
+  return { keys: [...kept].sort(), knownPrior };
 }
 
 const formatFailureLines = (failures) => failures.map((f) => `- ${f.url} (${f.status ?? 'error'}, ${f.hops} hops): ${f.issues.join(', ')}`);
 
 function composeFailureCopy(failures, extraUncheckedKeys, { prefix, intro, uncheckedLabel, spec }) {
   const itemKeys = [...new Set([...failures.map((f) => `${prefix}${f.id}`), ...extraUncheckedKeys])].sort();
-  const count = itemKeys.length;
-  const lines = [intro, '', 'Failing pages:', ...formatFailureLines(failures)];
+  const confirmedCount = failures.length;
+  const lines = [intro];
+  if (confirmedCount) lines.push('', 'Failing pages:', ...formatFailureLines(failures));
   if (extraUncheckedKeys.length) lines.push('', uncheckedLabel, ...extraUncheckedKeys.map((k) => `- ${k.slice(prefix.length)}`));
-  return { spec: spec(count), body: lines.join('\n').slice(0, DETAIL_MAX_CHARS), itemKeys, count };
+  return { spec: spec(confirmedCount, extraUncheckedKeys.length), body: lines.join('\n').slice(0, DETAIL_MAX_CHARS), itemKeys, count: confirmedCount || extraUncheckedKeys.length };
 }
 
 function composeActiveAlert(failures, extraUncheckedKeys = []) {
   const out = composeFailureCopy(failures, extraUncheckedKeys, {
     prefix: 'page:', intro: 'Morning paid-page check confirmed a failure on two passes 15s apart. Fix before paid traffic hits a broken page.',
     uncheckedLabel: 'Unchecked destinations preserved from prior alert:',
-    spec: (count) => ({
-      area: 'Leads', action: count === 1 ? 'fix broken paid landing page' : `fix ${count} broken paid landing pages`,
-      why: count === 1 ? 'One active paid landing page or redirect failed two morning checks.' : cutAtWord(`${plural(count, 'active paid landing page')} or redirects failed two morning checks.`, MAX_WHY_CHARS),
+    spec: (n, unchecked) => ({
+      area: 'Leads',
+      action: n === 0 ? 'check unchecked paid landing pages' : (n === 1 ? 'fix broken paid landing page' : `fix ${n} broken paid landing pages`),
+      why: n === 0 ? `Discovery was incomplete so ${plural(unchecked, 'prior page')} could not be rechecked.`
+        : (n === 1 ? 'One active paid landing page or redirect failed two morning checks.' : cutAtWord(`${plural(n, 'active paid landing page')} or redirects failed two morning checks.`, MAX_WHY_CHARS)),
       severity: 'needs-you', link: LINK, subject: { type: 'check', id: ACTIVE_KEY }, doneWhen: 'count_zero', who: 'person',
     }),
   });
@@ -255,9 +262,11 @@ function composePausedDigest(failures, extraUncheckedKeys = []) {
   const out = composeFailureCopy(failures, extraUncheckedKeys, {
     prefix: 'paused-page:', intro: 'Paused-campaign landing pages failed two checks 15s apart. Fix before unpausing.',
     uncheckedLabel: 'Unchecked paused destinations preserved:',
-    spec: (count) => ({
-      area: 'Leads', action: count === 1 ? 'fix a paused ad landing page' : `fix ${count} paused ad landing pages`,
-      why: cutAtWord(`${plural(count, 'paused ad page')} failed the morning page or tag check.`, MAX_WHY_CHARS),
+    spec: (n, unchecked) => ({
+      area: 'Leads',
+      action: n === 0 ? 'check unchecked paused ad pages' : (n === 1 ? 'fix a paused ad landing page' : `fix ${n} paused ad landing pages`),
+      why: n === 0 ? `Discovery was incomplete so ${plural(unchecked, 'paused ad page')} could not be rechecked.`
+        : cutAtWord(`${plural(n, 'paused ad page')} failed the morning page or tag check.`, MAX_WHY_CHARS),
       severity: 'broken', link: LINK, subject: { type: 'check', id: PAUSED_KEY }, doneWhen: 'count_zero', who: 'claude',
     }),
   });
@@ -267,16 +276,16 @@ function composePausedDigest(failures, extraUncheckedKeys = []) {
 async function applyActiveAlert(failures, now, { incomplete = false, checkedKeys = new Set() } = {}) {
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`admin:${ACTIVE_KEY}`]);
-    const preserved = incomplete ? await preservedUncheckedKeys(trx, ACTIVE_KEY, checkedKeys) : [];
-    if (!failures.length && !preserved.length) {
-      if (incomplete) return { count: 0, outcome: 'preserved_on_error' };
+    const prior = incomplete ? await preservedUncheckedKeys(trx, ACTIVE_KEY, checkedKeys) : { keys: [], knownPrior: true };
+    if (!failures.length && !prior.keys.length) {
+      if (incomplete && !prior.knownPrior) return { count: 0, outcome: 'preserved_on_error' };
       const closed = alertEpisodesLive()
         ? Number(await require('../admin-alert-episodes').closeAdminAlertKeys(trx, [ACTIVE_KEY], 'count_zero', {
           now, resolution: 'Cleared: every active paid landing page and redirect passed',
         })) || 0 : 0;
       return { count: 0, outcome: closed ? 'closed' : 'clear' };
     }
-    const composed = composeActiveAlert(failures, preserved);
+    const composed = composeActiveAlert(failures, prior.keys);
     const opts = {
       dedupeKey: ACTIVE_KEY, trx, bell: true, refreshOnDedupe: true, bumpOnRefresh: true,
       ringOnRefresh: (_e, meta) => hasNewItemKeys(composed.itemKeys, meta?.itemKeys),
@@ -300,7 +309,8 @@ async function runPaidPageHealth({
   const discovery = await discoverAdUrls(customer);
   const targets = mergeTargets(discovery.urls);
   const pass1 = await runPool(targets, CONCURRENCY, (t) => checkUrl(t, { fetchImpl, markers }));
-  if (pass1.length && pass1.every((r) => r.networkError)) await verifyEgress(fetchImpl);
+  const attempted = pass1.filter((r) => r.status !== null || r.networkError);
+  if (attempted.length && attempted.every((r) => r.networkError)) await verifyEgress(fetchImpl);
   const failing1 = pass1.filter((r) => r.issues.length > 0);
   const rechecked = new Map();
   if (failing1.length) {
@@ -322,10 +332,10 @@ async function runPaidPageHealth({
   const checkedActiveKeys = new Set(targets.filter((t) => t.tier === 'active').map((t) => `page:${t.id}`));
   const checkedPausedKeys = new Set(targets.filter((t) => t.tier !== 'active').map((t) => `paused-page:${t.id}`));
   const activeAlert = await applyActiveAlert(activeFailures, now, { incomplete: discovery.incomplete, checkedKeys: checkedActiveKeys });
-  const preservedPaused = discovery.incomplete ? await preservedUncheckedKeys(db, PAUSED_KEY, checkedPausedKeys) : [];
+  const pausedPrior = discovery.incomplete ? await preservedUncheckedKeys(db, PAUSED_KEY, checkedPausedKeys) : { keys: [], knownPrior: true };
   const pausedDigest = await syncEngineeringDigest({
-    key: PAUSED_KEY, subject: 'FIX: paused ad landing pages need a look', ...composePausedDigest(pausedFailures, preservedPaused),
-    resolvedBy: 'paid-page-health:clean-run', preserveOnEmpty: discovery.incomplete,
+    key: PAUSED_KEY, subject: 'FIX: paused ad landing pages need a look', ...composePausedDigest(pausedFailures, pausedPrior.keys),
+    resolvedBy: 'paid-page-health:clean-run', preserveOnEmpty: discovery.incomplete && !pausedPrior.knownPrior,
   });
   logger.info(`[paid-page-health] checked=${snapshot.total} activeFailed=${snapshot.activeFailed} pausedFailed=${snapshot.pausedFailed} incomplete=${discovery.incomplete}`);
   if (discovery.fatal) throw new Error(`paid-page-health Google discovery failed: ${discovery.error}`);

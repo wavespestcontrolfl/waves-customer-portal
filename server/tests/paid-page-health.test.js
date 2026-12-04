@@ -187,12 +187,43 @@ test('incomplete discovery (missing creds, >1000 rows, or query error) preserves
   await expect(runPaidPageHealth({ now: NOW, fetchImpl: coreBrokenFetch, sleepImpl: instantSleep, customer: badCustomer, recheckDelayMs: 0 }))
     .rejects.toThrow(/Google discovery failed/);
   expect(Episodes.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(1);
+  const raisedHeadline = Episodes.raiseAdminAlertWithReopen.mock.calls[0][1];
   const raisedMeta = Episodes.raiseAdminAlertWithReopen.mock.calls[0][3].metadata;
+  expect(raisedHeadline).toContain('fix broken paid landing page');
   expect(raisedMeta.itemKeys).toEqual([
     'page:https://www.wavespestcontrol.com/pest-control-lakewood-ranch-fl/',
     'page:https://www.wavespestcontrol.com/unchecked-ad-url/',
   ]);
   expect(mockUpserts[0].key).toBe(SETTINGS_KEY);
+
+  // 3. Incomplete discovery retires alert when all prior failing keys were checked and passed
+  jest.clearAllMocks();
+  Episodes.openAdminAlertMetadata.mockImplementation(async (_conn, key) => (key === ACTIVE_KEY
+    ? [{ dedupeKey: ACTIVE_KEY, itemKeys: ['page:https://www.wavespestcontrol.com/pest-control/'] }]
+    : []));
+  await runPaidPageHealth({ now: NOW, fetchImpl: healthyFetch(), sleepImpl: instantSleep, customer: null, recheckDelayMs: 0 });
+  expect(Episodes.closeAdminAlertKeys).toHaveBeenCalledTimes(1);
+});
+
+test('final_mobile_urls are discovered alongside final_urls, and local rejections do not mask total egress outage', async () => {
+  const mobileCustomer = {
+    query: jest.fn(async () => [{
+      campaign: { status: 2 }, ad_group: { status: 2 },
+      ad_group_ad: { status: 2, ad: { final_urls: [], final_mobile_urls: ['https://www.wavespestcontrol.com/cockroach-control/'] } },
+    }]),
+  };
+  const { urls } = await _private.discoverAdUrls(mobileCustomer);
+  expect(urls).toEqual([{ url: 'https://www.wavespestcontrol.com/cockroach-control/', tier: 'active', source: 'google_ads' }]);
+
+  const badAndDown = {
+    query: jest.fn(async () => [{
+      campaign: { status: 2 }, ad_group: { status: 2 },
+      ad_group_ad: { status: 2, ad: { final_urls: ['https://evil.example.com/bad'], final_mobile_urls: [] } },
+    }]),
+  };
+  const downFetch = jest.fn(async () => { throw new Error('ENETUNREACH'); });
+  await expect(runPaidPageHealth({ now: NOW, fetchImpl: downFetch, sleepImpl: instantSleep, customer: badAndDown, recheckDelayMs: 0 }))
+    .rejects.toThrow(/egress/);
 });
 
 test('total egress failure aborts without touching alerts or closing prior bells', async () => {
