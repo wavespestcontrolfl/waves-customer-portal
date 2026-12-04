@@ -3007,11 +3007,11 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   test('specialty treatments are admitted by catalog identity; mechanical lawn services resolve no chemical plan (r6 P1 ×2)', async () => {
     const protocols = {
-      pest: { visits: [{ visit: 1, month: 'Any', primary: 'Demand CS 0.4 fl oz/gal' }, { visit: 2, month: 'Any', primary: 'German roach cleanout — Advion Gel per label' }, { visit: 3, month: 'Any', primary: 'Non-repellent treatment for ghost or trailing ants\nAdvion Ant Gel per label' }, { visit: 4, month: 'Any', primary: 'Bifen IT broadcast per label' }] },
+      pest: { visits: [{ visit: 1, month: 'Any', primary: 'Demand CS 0.4 fl oz/gal' }, { visit: 2, month: 'Any', primary: 'German roach cleanout — Advion Gel per label' }, { visit: 3, month: 'Any', primary: 'Non-repellent treatment for ghost or trailing ants\nAdvion Ant Gel per label' }, { visit: 4, month: 'Any', primary: 'Bifen IT broadcast per label' }, { visit: 5, month: 'Any', primary: 'Broadcast Topchoice Granular Insecticide per label' }] },
       bee_wasp: { visits: [{ visit: 1, month: 'Any', primary: 'Delta Dust into ground nest entrance' }] },
       lawn: { visits: [{ visit: 9, month: 'Sep', primary: 'Celsius WG 1 oz' }] },
     };
-    const catalog = [{ id: 'd', name: 'Demand CS' }, { id: 'ant', name: 'Advion Ant Gel' }, { id: 'bif', name: 'Bifen IT' }, { id: 'dd', name: 'Delta Dust' }, { id: 'c', name: 'Celsius WG' }];
+    const catalog = [{ id: 'd', name: 'Demand CS' }, { id: 'ant', name: 'Advion Ant Gel' }, { id: 'bif', name: 'Bifen IT' }, { id: 'top', name: 'Topchoice Granular Insecticide' }, { id: 'dd', name: 'Delta Dust' }, { id: 'c', name: 'Celsius WG' }];
     const run = (facts) => jobCard.resolveVisitLines({ facts: { isLawn: false, serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control', scheduledDate: '2026-09-04', addons: [], ...facts }, protocols, catalog, dbh: () => ({}) });
     const specialty = await run({ addons: [
       { name: 'Fire Ant Treatment', category: 'specialty', serviceKey: 'fire_ant' },
@@ -3021,7 +3021,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       { name: 'Mud Dauber Nest Removal Service', category: 'specialty', serviceKey: 'mud_dauber_removal' },
     ] });
     expect(specialty.addons).toMatchObject([
-      { name: 'Fire Ant Treatment', products: 1, visit: { number: 3, month: 'Any' }, note: null },
+      { name: 'Fire Ant Treatment', products: 1, visit: { number: 5, month: 'Any' }, note: null },
       { name: 'Tick Control Service', products: 1, visit: { number: 4, month: 'Any' }, note: null },
       { name: 'Wildlife Trapping Service', products: 0, visit: null, note: 'No treatment protocol for this add-on (specialty)' },
       { name: 'Bee / Wasp Nest Removal', products: 1, visit: { number: 1, month: 'Any' }, note: null },
@@ -3033,7 +3033,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(cleanout.addons.map((a) => a.visit.number)).toEqual([1, 1]);
     // The same identity as the primary line.
     const fireAnt = await run({ serviceType: 'Fire Ant Treatment', serviceCategory: 'specialty', serviceKey: 'fire_ant' });
-    expect([fireAnt.visit.visit, fireAnt.lines.map((l) => l.product.id)]).toEqual([3, ['ant']]);
+    expect([fireAnt.visit.visit, fireAnt.lines.map((l) => l.product.id)]).toEqual([5, ['top']]);
     // Mechanical lawn services: lawn_care by catalog, no chemical plan — the plan is never built.
     const buildPlan = jest.fn();
     for (const [serviceType, serviceKey] of [['Core Aeration', 'lawn_aeration'], ['Lawn Dethatching', 'dethatching'], ['Lawn Plugging', 'plugging'], ['Top Dressing', 'top_dressing'], ['Lawn Soil Test Service', 'lawn_soil_test']]) {

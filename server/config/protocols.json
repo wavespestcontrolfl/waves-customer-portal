@@ -1985,20 +1985,26 @@
             "treatmentApplied": true,
             "catalogProductHints": [
               "Advion Ant Gel"
-            ]
+            ],
+            "completionApplicationMethod": "bait_placement"
           },
           "Non-repellent treatment (interior + exterior) for ghost or trailing ants": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
               "Atticus Antapex WSG"
-            ]
+            ],
+            "completionApplicationMethod": "spot_treatment"
           },
           "Treat conducive entry points and moisture sources": {
             "scope": "exterior",
             "treatmentApplied": true
           }
         },
+        "completionDefaultProducts": [
+          "Atticus Antapex WSG",
+          "Advion Ant Gel"
+        ],
         "material_cost": "inventory",
         "labor_cost": "standard",
         "tiers": {
@@ -2038,6 +2044,36 @@
         "month": "Any",
         "primary": "Tick Treatment\nInterior crack/edge treatment where pets rest\nExterior shaded harborage, fence lines, and transition zones\nIGR where label allows",
         "secondary": "Customer must vacuum before and after service\nPet treatment is required through veterinarian or approved pet product\nSecond treatment may be needed in 10-14 days",
+        "lineMeta": {
+          "Exterior shaded harborage, fence lines, and transition zones": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "LESCO Crosscheck Plus"
+            ],
+            "completionApplicationMethod": "spot_treatment",
+            "tankRatePerGallon": {
+              "amount": 1,
+              "unit": "fl_oz"
+            }
+          },
+          "IGR where label allows": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Tekko Pro IGR"
+            ],
+            "completionApplicationMethod": "spot_treatment",
+            "tankRatePerGallon": {
+              "amount": 1,
+              "unit": "fl_oz"
+            }
+          }
+        },
+        "completionDefaultProducts": [
+          "LESCO Crosscheck Plus",
+          "Tekko Pro IGR"
+        ],
         "material_cost": "inventory",
         "labor_cost": "elevated",
         "tiers": {
@@ -2046,7 +2082,75 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Flea jobs use the Flea Control card. Do not guarantee resolution unless pet treatment and vacuum protocol are followed."
+        "notes": "Flea jobs use the Flea Control card. Do not guarantee resolution unless pet treatment and vacuum protocol are followed.",
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Exterior shaded harborage, fence lines, and transition zones (keep 25 ft from water)",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "1 fl oz per 1,000 sq ft at most; 7 days between applications",
+            "epa": "10404-120"
+          },
+          {
+            "product": "Tekko Pro IGR",
+            "where": "Same tank as Crosscheck for shaded tick harborage",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "epa": "53883-335"
+          }
+        ]
+      },
+      {
+        "visit": 5,
+        "month": "Any",
+        "visit_type": "Fire Ant Yard Treatment",
+        "primary": "Fire Ant Yard Treatment\nInspect lawn, beds, and edges for active mounds and foraging trails\nBroadcast Topchoice Granular Insecticide at 2 lb per 1,000 sq ft (certified applicator only)",
+        "secondary": "Water in lightly or rely on irrigation / rainfall per label\nAvoid treating immediately before heavy downpour\nKeep treated areas clear of people and pets during application",
+        "lineMeta": {
+          "Broadcast Topchoice Granular Insecticide at 2 lb per 1,000 sq ft (certified applicator only)": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Topchoice Granular Insecticide"
+            ],
+            "completionApplicationMethod": "granular_broadcast"
+          }
+        },
+        "completionDefaultProducts": [
+          "Topchoice Granular Insecticide"
+        ],
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": false,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Restricted-use product: certified applicator only. Broadcast at 2 lb per 1,000 sq ft (once per 12 months per site).",
+        "mixRates": [
+          {
+            "product": "Topchoice Granular Insecticide",
+            "where": "Broadcast across infested yard and beds",
+            "dose": "2 lb per 1,000 sq ft (87 lb per acre), broadcast; once per 12 months; certified applicator only (RUP)",
+            "epa": "432-1217"
+          }
+        ]
       }
     ]
   },
@@ -3354,16 +3458,22 @@
             "catalogProductHints": [
               "LESCO Crosscheck Plus",
               "Atticus Antapex WSG"
-            ]
+            ],
+            "completionApplicationMethod": "spot_treatment"
           },
           "Use granular bait in landscape or utility zones where appropriate": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Advion WDG Granular"
-            ]
+              "Advion Insect Granule"
+            ],
+            "completionApplicationMethod": "granular_broadcast"
           }
         },
+        "completionDefaultProducts": [
+          "LESCO Crosscheck Plus",
+          "Advion Insect Granule"
+        ],
         "material_cost": "inventory",
         "labor_cost": "standard",
         "tiers": {
@@ -4319,6 +4429,23 @@
         "month": "Any",
         "primary": "Liquid Perimeter / Trench and Rod\nTermidor SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
         "secondary": "Drill slab or paver zones only when required and approved\nProtect wells, drains, water bodies, and inaccessible areas per label\nSchedule reinspection based on activity",
+        "lineMeta": {
+          "Termidor SC or approved termiticide per label": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Termidor SC"
+            ],
+            "completionApplicationMethod": "soil_drench",
+            "tankRatePerGallon": {
+              "amount": 0.8,
+              "unit": "fl_oz"
+            }
+          }
+        },
+        "completionDefaultProducts": [
+          "Termidor SC"
+        ],
         "material_cost": "inventory",
         "labor_cost": "linear_footage",
         "tiers": {
@@ -4367,6 +4494,19 @@
         "month": "Any",
         "primary": "Foam Drill / Localized Void Treatment\nTermidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas\nConfirm target void, drill pattern, and customer approval before application",
         "secondary": "Plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation; clean drill dust\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
+        "lineMeta": {
+          "Termidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas": {
+            "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Termidor Foam"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "Termidor Foam"
+        ],
         "material_cost": "inventory",
         "labor_cost": "elevated",
         "tiers": {
@@ -4385,6 +4525,19 @@
         "month": "Any",
         "primary": "Bora-Care / Wood Treatment\nApply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood\nMeasure treatable surface area and document inaccessible/painted/sealed areas",
         "secondary": "Protect finished surfaces and insulation\nUse foam or spray method as label and access require\nRecommend follow-up inspection for active evidence",
+        "lineMeta": {
+          "Apply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood": {
+            "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Bora-Care"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "Bora-Care"
+        ],
         "material_cost": "inventory",
         "labor_cost": "square_footage",
         "tiers": {

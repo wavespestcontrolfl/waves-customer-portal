@@ -507,11 +507,10 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
   // product_id lets the modal match a recorded row to its catalog entry
   // by stable id (codex P2 r16) — a rename between visits would otherwise
   // duplicate the product on resubmit. Column-guarded like the writers.
-  const hasProductIdCol = existingRecord
-    ? await knex.schema.hasColumn('service_products', 'product_id').catch(() => false)
-    : false;
-  const existingProducts = existingRecord
-    ? await knex('service_products')
+  let existingProducts = [];
+  if (existingRecord) {
+    const hasProductIdCol = await knex.schema.hasColumn('service_products', 'product_id').catch(() => false);
+    existingProducts = await knex('service_products')
       .where({ service_record_id: existingRecord.id })
       .select([
         'product_name', 'product_category', 'active_ingredient', 'moa_group',
@@ -523,10 +522,10 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
       .catch(() => {
         productsLoadFailed = true;
         return [];
-      })
-    : [];
+      });
+  }
 
-  if (existingRecord && existingProducts.length) await attachLedgerFacts(existingRecord.id, existingProducts, knex);
+  if (existingProducts.length) await attachLedgerFacts(existingRecord.id, existingProducts, knex);
 
   // null when the caller did not ask for the list.
   const commonProducts = await commonProductsLoad;
@@ -535,6 +534,9 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
   // none). The recap's own `eligible` stays pest control only.
   const { lane, typedType } = await sheetRecordFor(profile, svc, knex);
   const traceOnReport = lane || typedType ? await visitTraceOnReport(svc, profile, lane, knex) : undefined;
+  const dosageHints = includeCommonProducts
+    ? await require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile, catalog: products })
+    : null;
 
   return {
     ok: true,
@@ -543,6 +545,7 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
     // Whether a saved trace would show on a lane or typed visit's report,
     // so the sheet holds only on a map the customer would see.
     ...(traceOnReport === undefined ? {} : { traceOnReport }),
+    ...(dosageHints ? { dosageHints } : {}),
     // Typed voice fill (GATE_TYPED_VOICE_FILL, step 3 "after sending"): the
     // sheet offers to book the follow-up a completion suggests (bed bug,
     // flea, cockroach and the knockdowns), as the office's Schedule

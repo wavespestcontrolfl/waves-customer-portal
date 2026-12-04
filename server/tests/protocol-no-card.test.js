@@ -88,8 +88,8 @@ describe('the matcher: a service no rule claims has no card', () => {
   });
 
   test('the pest program holds no copy of another program\'s card, and every rule points at a card that exists', () => {
-    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4]);
-    expect(MATCH_RULES.filter((rule) => rule.programKey === 'pest').map((rule) => rule.reason)).toEqual(['ant_service', 'tick_service', 'general_pest']);
+    expect(protocols.pest.visits.map((visit) => visit.visit)).toEqual([1, 3, 4, 5]);
+    expect(MATCH_RULES.filter((rule) => rule.programKey === 'pest').map((rule) => rule.reason)).toEqual(['fire_ant_service', 'ant_service', 'tick_service', 'general_pest']);
     for (const rule of MATCH_RULES) {
       expect([rule.reason, (protocols[rule.programKey]?.visits || []).some((visit) => Number(visit.visit) === Number(rule.visit))]).toEqual([rule.reason, true]);
     }

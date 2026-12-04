@@ -272,6 +272,11 @@ function cardRatesFor(lines, catalogRows, hints) {
 // cockroach visit 3, which carries no completionDefaultProducts, so it
 // resolves to source 'none' (a deliberate "nothing curated for a
 // follow-up yet", never the cleanout mix a fresh initial visit gets).
+function pickerNamesForVisit(programKey, visit) {
+  if (programKey !== 'bee_wasp' || !Array.isArray(visit?.mixRates)) return [];
+  return dedupeEntries(visit.mixRates.map((r) => r?.product)).map((e) => e.name);
+}
+
 function resolveCompletionDefaultProductNames({
   protocols, serviceType, serviceKey = null, month = null, isFollowup = false,
 } = {}) {
@@ -290,16 +295,43 @@ function resolveCompletionDefaultProductNames({
   // (lawn-completion-defaults.js) — this resolver must never seed a
   // second, conflicting product list for it.
   if (programKey === 'lawn') {
-    return { programKey, matchedVisit, source: 'excluded_lawn', entries: [], names: [], methodsByName: {} };
+    return {
+      programKey, matchedVisit, source: 'excluded_lawn', entries: [], names: [],
+      methodsByName: {}, labelRateMetaByName: {}, pickerNames: [], cardRateLines: [],
+    };
   }
 
   const entries = dedupeEntries(visit?.completionDefaultProducts);
   const protocolNames = entries.map(entry => entry.name);
   if (protocolNames.length) {
-    return { programKey, matchedVisit, source: 'protocol_visit', entries, names: protocolNames, ...lineFactsByName(visit, protocolNames), cardRateLines: cardRateLines(visit) };
+    return {
+      programKey, matchedVisit, source: 'protocol_visit', entries, names: protocolNames,
+      pickerNames: [], ...lineFactsByName(visit, protocolNames), cardRateLines: cardRateLines(visit),
+    };
   }
 
-  return { programKey, matchedVisit, source: 'none', entries: [], names: [], methodsByName: {}, cardRateLines: cardRateLines(visit) };
+  // Bee & Wasp keeps completionDefaultProducts empty (species ID/referral first),
+  // but exposes its mixRates products as 1-tap picker pills on Fast Complete.
+  const pickerNames = pickerNamesForVisit(programKey, visit);
+  return { programKey, matchedVisit, source: 'none', entries: [], names: [], pickerNames, ...lineFactsByName(visit, pickerNames), cardRateLines: cardRateLines(visit) };
+}
+
+function resolvePickerProducts(pickerNames, resolved, catalogRows, cardRates) {
+  if (!Array.isArray(pickerNames) || !pickerNames.length) return [];
+  const rateById = new Map((cardRates || []).map((r) => [String(r.id), r]));
+  const seen = new Set();
+  const out = [];
+  for (const name of pickerNames) {
+    const row = resolveCatalogProductForName(name, catalogRows);
+    if (!row || seen.has(row.id)) continue;
+    seen.add(row.id);
+    const rate = rateById.get(String(row.id));
+    out.push({
+      ...shapeCompletionProductLine(row, resolved, name),
+      ...(rate ? { cardStartRate: rate.cardStartRate } : {}),
+    });
+  }
+  return out;
 }
 
 // -- line shaping --------------------------------------------------------
@@ -432,6 +464,24 @@ function confirmedNoCard(resolved, keyRead) {
 // Fail-soft throughout — this must never block a completion: any error
 // (missing row, DB error) resolves to an empty product list rather than
 // throwing.
+function resolveCatalogEntries(entries, resolved, catalogRows) {
+  const products = [];
+  const unresolved = [];
+  const seenProductIds = new Set();
+  for (const entry of entries) {
+    const row = resolveCatalogProductForName(entry.name, catalogRows, { exactOnly: Boolean(entry.treeShrubKey) });
+    if (!row) { unresolved.push(entry.name); continue; }
+    // Two entries resolving to the SAME catalog row show one line on the drawer, not two — first occurrence wins.
+    if (seenProductIds.has(row.id)) continue;
+    seenProductIds.add(row.id);
+    products.push({
+      ...shapeCompletionProductLine(row, resolved, entry.name),
+      ...(entry.treeShrubKey && { treeShrubKey: entry.treeShrubKey, requiresDoseSelection: true }),
+    });
+  }
+  return { products, unresolved };
+}
+
 async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {}) {
   const empty = emptyResult(serviceId);
   if (!db || !serviceId) return empty;
@@ -444,12 +494,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       );
     if (!scheduled) return empty;
 
-    // Month selects the visit in month-keyed programs such as T&S.
     const month = monthFromDateColumn(scheduled.scheduled_date);
-
-    // Lazy require keeps this module free of a hard load-time dependency
-    // on the config file for callers that pass their own (e.g. tests
-    // with synthetic protocols).
     const protocolSet = protocols || require('../config/protocols.json');
     const keyRead = await catalogKeyOf(db, scheduled);
     const resolved = confirmedNoCard(resolveCompletionDefaultProductNames({
@@ -457,15 +502,11 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       serviceType: scheduled.service_type,
       serviceKey: keyRead === KEY_UNREAD ? null : keyRead,
       month,
-      // A row this IS a follow-up child of (Codex r3 P1, PR #5049) — see
-      // resolveCompletionDefaultProductNames' own isFollowup doc above.
-      // A later visit of a package booked up front counts too (protocol-package-stage.js).
       isFollowup: !!scheduled.followup_source_service_id || await isLaterPackageVisit(db, scheduled, { protocols: protocolSet }),
     }), keyRead);
 
     let holds = [];
     if (resolved.programKey === 'tree_shrub') {
-      // Legacy service defaults are not reviewed T&S treatment choices.
       if (resolved.source !== 'protocol_visit') return { ...empty, programKey: 'tree_shrub' };
       const zone = await propertyOrdinanceZone(db, scheduled.property_id);
       const applicable = await filterTreeShrubDefaults({ db, scheduled, entries: resolved.entries, zone });
@@ -473,43 +514,26 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       holds = applicable.holds;
     }
 
-    const rateLines = resolved.cardRateLines || [];
-    if (!resolved.entries.length) {
-      // A card that seeds nothing (a bed bug follow-up) may still state a rate for a product the tech adds by hand.
-      const cardRates = rateLines.length
-        ? cardRatesFor(rateLines, await loadActiveCatalogWithAliases(db), await addonCardHints(db, serviceId, protocolSet)) : [];
-      return {
-        serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit,
-        source: resolved.source, products: [], unresolved: [], holds, ...(cardRates.length ? { cardRates } : {}),
-      };
+    const rateLines = resolved.cardRateLines;
+    const pickerNames = resolved.pickerNames;
+    if (resolved.entries.length + rateLines.length + pickerNames.length === 0) {
+      return { serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit, source: resolved.source, products: [], unresolved: [], holds };
     }
 
-    // A booked add-on whose own card lists the same product may mix it at another rate (a cockroach cleanout with a flea add-on:
-    // Tekko Pro at 2 and at 0.66 fl oz per gallon): that product's rate starts blank (labelRateFor). An add-on that never uses it
-    // keeps the card rate.
     const hints = await addonCardHints(db, serviceId, protocolSet);
-    resolved.labelRateMetaByName = Object.fromEntries(Object.entries(resolved.labelRateMetaByName || {}).map(([name, meta]) => [name, labelRateFor(meta, hints)]));
+    resolved.labelRateMetaByName = Object.fromEntries(
+      Object.entries(resolved.labelRateMetaByName).map(([name, meta]) => [name, labelRateFor(meta, hints)]),
+    );
 
     const catalogRows = await loadActiveCatalogWithAliases(db);
-    const products = [];
-    const unresolved = [];
-    const seenProductIds = new Set();
-    for (const entry of resolved.entries) {
-      const row = resolveCatalogProductForName(entry.name, catalogRows, { exactOnly: Boolean(entry.treeShrubKey) });
-      if (!row) { unresolved.push(entry.name); continue; }
-      // Two entries resolving to the SAME catalog row show one line on the
-      // drawer, not two — first occurrence wins.
-      if (seenProductIds.has(row.id)) continue;
-      seenProductIds.add(row.id);
-      products.push({ ...shapeCompletionProductLine(row, resolved, entry.name),
-        ...(entry.treeShrubKey ? { treeShrubKey: entry.treeShrubKey, requiresDoseSelection: true } : {}),
-      });
-    }
-
+    const { products, unresolved } = resolveCatalogEntries(resolved.entries, resolved, catalogRows);
     const cardRates = cardRatesFor(rateLines, catalogRows, hints);
+    const pickerProducts = resolvePickerProducts(pickerNames, resolved, catalogRows, cardRates);
     return {
       serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit,
-      source: resolved.source, products, unresolved, holds, ...(cardRates.length ? { cardRates } : {}),
+      source: resolved.source, products, unresolved, holds,
+      ...(cardRates.length && { cardRates }),
+      ...(pickerProducts.length && { pickerProducts }),
     };
   } catch (err) {
     return { ...empty, error: err?.message || 'completion_product_defaults_failed' };
