@@ -781,6 +781,7 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // coarse alias per category so a cross-family V1 label (or the recurring
   // program from the owner backstop) is never overridden.
   const V2_CATEGORY_COARSE_ALIASES = {
+    pest_general: 'General Pest Control',
     stinging_insect: 'General Pest Control',
     exclusion: 'Rodent Control',
     palm_injection: 'Tree & Shrub Care',
@@ -789,8 +790,13 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // An explicit V2 catalog pick outranks the family label, and BOTH replace
   // the category's own coarse alias — with a catalog pick present, the
   // fillers alone left a V1 'General Pest Control' canonically mislabeled
-  // (codex r9 P2). Cross-family V1 labels are still never overridden.
-  const preciseV2Label = flat.specific_service_name || v2CategoryLabel || null;
+  // (codex r9 P2). Cross-family V1 labels and non-concrete Waves Assessment
+  // picks are still never overridden.
+  const nonAssessmentSpecific = flat.specific_service_name
+    && !/^waves\s+assessment$/i.test(String(flat.specific_service_name).trim())
+    ? flat.specific_service_name
+    : null;
+  const preciseV2Label = nonAssessmentSpecific || v2CategoryLabel || null;
   if (preciseV2Label && coarseAlias) {
     for (const key of ['matched_service', 'requested_service']) {
       if (merged[key] === coarseAlias) adopt(key, preciseV2Label);

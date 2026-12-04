@@ -395,6 +395,36 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
         title: 'New call lead',
         service: null,
       }));
+
+      // Dual-extractor path: adoptV2PrimaryFields upgrades V1 coarse "General Pest Control"
+      // to V2's specific non-assessment catalog pick (e.g. Cockroach Treatment Service)
+      // while leaving Waves Assessment alone.
+      const { adoptV2PrimaryFields } = require('../utils/extraction-compat');
+      const dualAdopted = adoptV2PrimaryFields(
+        { matched_service: 'General Pest Control', requested_service: 'roaches in kitchen' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'pest_general',
+            specific_service_name: 'Cockroach Treatment Service',
+          },
+        },
+      );
+      expect(dualAdopted.merged.matched_service).toBe('Cockroach Treatment Service');
+
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-roach-dual',
+        phone: '+19415550197',
+        extracted: dualAdopted.merged,
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_ROACH_DUAL' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'Cockroach Treatment Service',
+      }));
     } finally {
       triggerSpy.mockRestore();
     }
