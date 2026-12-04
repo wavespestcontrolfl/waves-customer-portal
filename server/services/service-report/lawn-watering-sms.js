@@ -40,6 +40,7 @@ const TEMPLATE_KEY = 'lawn_watering_instruction';
 // ("Lawn watering: {watering_lines}"). A shape the short writer does not know,
 // or a missing short row, sends the full lines.
 const SHORT_TEMPLATE_KEY = 'lawn_watering_instruction_short';
+const VOICE_TEMPLATE_KEY = 'lawn_watering_instruction_voice';
 const PURPOSE = 'lawn_watering_instruction';
 const SENDABLE_STATES = Object.freeze(['hold', 'water_in', 'hold_then_water_in']);
 // GATE_LAWN_WATERING_EVERY_VISIT (owner 2026-10-22, "for all combinations, a
@@ -149,7 +150,10 @@ async function morningWindowFor(svc, instruction, nowMs, deps, { minStartMs = nu
 const nonEmptyStr = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 async function resolveCompletingTechName(completingTechnicianId, svc, deps) {
-  if (!completingTechnicianId || typeof deps?.db !== 'function') return null;
+  if (!completingTechnicianId || !svc?.technician_id || String(completingTechnicianId) !== String(svc.technician_id)) {
+    return null;
+  }
+  if (typeof deps?.db !== 'function') return null;
   try {
     const row = await deps.db('technicians').where({ id: completingTechnicianId }).first('name');
     return nonEmptyStr(row?.name);
@@ -185,50 +189,59 @@ async function planWithMorningWindow(planInput, svc, deps, { notes = null, compl
   if (voiceOn) {
     const techFirstName = await resolveCompletingTechName(completingTechnicianId, svc, deps);
     const frozenReentry = frozenReentryForRecord({ structured_notes: notes });
-    const reentryRule = frozenReentry ? frozenReentry.rule : null;
-    const directBody = humanWateringText(planInput.instruction, {
+    const reentryVerified = frozenReentry
+      && frozenReentry.source === 'facts'
+      && Array.isArray(frozenReentry.products)
+      && frozenReentry.products.length > 0;
+    const reentryRule = reentryVerified ? frozenReentry.rule : null;
+    const voiceBody = humanWateringText(planInput.instruction, {
       morningWindow,
       techFirstName,
       reentryRule,
       forecastLine: planInput.forecastLine,
       maxSegments: PURPOSE_POLICY[PURPOSE].maxSegments,
     });
-    if (directBody) return { send: true, directBody, morningWindow };
+    if (voiceBody) {
+      return {
+        send: true,
+        templateKey: VOICE_TEMPLATE_KEY,
+        vars: { watering_lines: voiceBody },
+        morningWindow,
+      };
+    }
   }
   return morningWindow ? lawnWateringSmsPlan({ ...planInput, morningWindow }) : planned;
 }
 
-// The text body for a plan. A missing or inactive short row falls back to the
-// full text under the original row. Returns { plan, body } (body null = none).
+// The text body for a plan. A missing or inactive voice row falls back to the
+// short row, and a missing or inactive short row falls back to the full row.
 async function renderWateringBody(plan, planInput, record, deps) {
-  const probe = (key, vars) => deps.getTemplate(
-    key,
-    vars,
+  const render = (p) => deps.getTemplate(
+    p.templateKey || TEMPLATE_KEY,
+    p.vars,
     { service_record_id: record.id, entry_point: 'lawn_watering_sms' },
     { requiredVars: ['watering_lines'] },
   );
-  if (plan.directBody) {
-    // Respect admin template disablement: require at least one active watering template row.
-    const activeShort = await probe(SHORT_TEMPLATE_KEY, { watering_lines: 'ok' });
-    if (activeShort) return { plan: { ...plan, templateKey: SHORT_TEMPLATE_KEY }, body: plan.directBody };
-    const activeFull = await probe(TEMPLATE_KEY, { watering_lines: 'ok' });
-    if (activeFull) return { plan: { ...plan, templateKey: TEMPLATE_KEY }, body: plan.directBody };
-    return { plan, body: null };
-  }
-  const render = (p) => probe(p.templateKey || TEMPLATE_KEY, p.vars);
   const body = await render(plan);
-  if (body || plan.templateKey !== SHORT_TEMPLATE_KEY) return { plan, body };
+  if (body) return { plan, body };
+  if (plan.templateKey === VOICE_TEMPLATE_KEY) {
+    logger.warn(`[lawn-watering-sms] template ${VOICE_TEMPLATE_KEY} missing or inactive; falling back to short text for service_record ${record.id}`);
+    const fallbackShort = lawnWateringSmsPlan({ ...planInput, morningWindow: plan.morningWindow || null });
+    return renderWateringBody(fallbackShort, planInput, record, deps);
+  }
+  if (plan.templateKey !== SHORT_TEMPLATE_KEY) return { plan, body };
   logger.warn(`[lawn-watering-sms] template ${SHORT_TEMPLATE_KEY} missing or inactive; sending the full text for service_record ${record.id}`);
   const full = lawnWateringSmsPlan({ ...planInput, shortText: false });
   return { plan: full, body: full.send ? await render(full) : null };
 }
 
-// The morning wording must keep the purpose's segment target on the body as RENDERED (the selected template or variant,
-// as staff may have edited it; GH Codex #7889 r1). A body past it renders the deadline wording instead. Rendering only
-// reads: a variant pick writes nothing.
+// The morning or voice wording must keep the purpose's segment target on the body as RENDERED (the selected template
+// or variant, as staff may have edited it; GH Codex #7889 r1). A body past it renders the deadline wording instead.
 async function renderWithinSegmentTarget(planned, planInput, record, deps) {
   const rendered = await renderWateringBody(planned, planInput, record, deps);
-  if (!rendered.plan.morningWindow || !rendered.body) return rendered;
+  if (!rendered.body) return rendered;
+  const needsSegmentGuard = Boolean(rendered.plan.morningWindow || rendered.plan.templateKey === VOICE_TEMPLATE_KEY);
+  if (!needsSegmentGuard) return rendered;
   if (countSegments(rendered.body).segmentCount <= PURPOSE_POLICY[PURPOSE].maxSegments) return rendered;
   return renderWateringBody(lawnWateringSmsPlan(planInput), planInput, record, deps);
 }

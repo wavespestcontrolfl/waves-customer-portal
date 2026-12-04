@@ -1083,7 +1083,9 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     getTemplate,
     db,
   } = {}) {
-    const defaultGetTemplate = jest.fn(async (_key, vars) => `Lawn watering: ${vars.watering_lines}`);
+    const defaultGetTemplate = jest.fn(async (key, vars) => (
+      key === 'lawn_watering_instruction_voice' ? vars.watering_lines : `Lawn watering: ${vars.watering_lines}`
+    ));
     const defaultDb = jest.fn(() => ({
       where: jest.fn(() => ({ first: jest.fn(async () => ({ name: 'Matt Schwab' })) })),
     }));
@@ -1119,19 +1121,29 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     expect(out.getTemplate).toHaveBeenCalledTimes(1);
   });
 
-  test('uses verified completingTechnicianId (never guesses assigned tech when absent)', async () => {
+  test('uses tech first name only when completingTechnicianId matches assigned svc.technician_id', async () => {
     const first = jest.fn(async () => ({ name: 'Adam Benetti' }));
     const where = jest.fn(() => ({ first }));
     const db = jest.fn(() => ({ where }));
-    const out = await sendVoice({
+    const matched = await sendVoice({
       completingTechnicianId: 1,
-      record: { technician_id: 2 },
-      svc: { technician_id: 2, tech_name: 'Matt Schwab' },
+      record: { technician_id: 1 },
+      svc: { technician_id: 1, tech_name: 'Adam Benetti' },
       db,
     });
     expect(db).toHaveBeenCalledWith('technicians');
     expect(where).toHaveBeenCalledWith({ id: 1 });
-    expect(out.body.startsWith("Hey, it's Adam with Waves. ")).toBe(true);
+    expect(matched.body.startsWith("Hey, it's Adam with Waves. ")).toBe(true);
+
+    // Office user or different tech closing another tech's visit -> Waves-only greeting
+    const mismatchDb = jest.fn();
+    const mismatch = await sendVoice({
+      completingTechnicianId: 99,
+      svc: { technician_id: 2, tech_name: 'Matt Schwab' },
+      db: mismatchDb,
+    });
+    expect(mismatchDb).not.toHaveBeenCalled();
+    expect(mismatch.body.startsWith("Hey, it's Waves. ")).toBe(true);
 
     const noActorDb = jest.fn();
     const noActor = await sendVoice({ completingTechnicianId: null, db: noActorDb });

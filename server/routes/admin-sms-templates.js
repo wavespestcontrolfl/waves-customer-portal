@@ -169,6 +169,8 @@ const REQUIRED_TEMPLATE_PLACEHOLDERS = Object.freeze({
   lawn_watering_instruction: Object.freeze(['watering_lines']),
   // The short watering text: same contract.
   lawn_watering_instruction_short: Object.freeze(['watering_lines']),
+  // The natural tech-voice watering text: same contract.
+  lawn_watering_instruction_voice: Object.freeze(['watering_lines']),
   // Auto Pay setup text: the link IS the text. A body or variant without
   // {secure_link} would send the customer a message with nothing to open;
   // autopay-setup-link.js passes this same list to getTemplate at send time
