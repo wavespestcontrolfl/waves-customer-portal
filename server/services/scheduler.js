@@ -8835,6 +8835,20 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 7:25 AM ET — Sent-vs-received ad match & unknown-source lead check.
+  // Compares Google Data Manager + Meta CAPI uploads vs. platform counts and
+  // tracks 14d unknown-source lead share. Issues route to Claude's queue;
+  // clean runs retire any open digest. See server/services/ads/ad-match-health.js.
+  // =========================================================================
+  cron.schedule('25 7 * * *', async () => {
+    try {
+      await runExclusive('ad-match-health', () => require('./ads/ad-match-health').runAdMatchHealth());
+    } catch (err) {
+      logger.error(`Ad-match health check failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // 6:06, 14:06 and 15:06 ET — Schedule rain record (record only, $0; owner 2026-11-23, plan v2). What the rain rule
   // would do to the next work day's schedule: a same-day re-time, or a one-off move to another day when the whole day
   // is wet, at most 10 a day. The 14:06 run is the 2 PM cutoff (frozen); 15:06 only retries a cutoff that failed; 6:06 on
