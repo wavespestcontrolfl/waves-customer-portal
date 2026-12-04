@@ -185,6 +185,17 @@ const NO_PESTICIDE_ELIGIBLE_KEYS = new Set([
 ]);
 const NO_PESTICIDE_ELIGIBLE_NAME_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
 
+export function rodentBaitMonitoringHold(typedSchema, values, active) {
+  if (typedSchema?.type !== "rodent_bait_station" || (Array.isArray(active) && active.length > 0)) return "";
+  return hasRodentBaitRefill(values) ? "Log the rodent bait product applied for this refill." : "";
+}
+
+export function rodentBaitNoPesticideExtra(structuredFindings, rows) {
+  if (structuredFindings?.type !== "rodent_bait_station") return {};
+  if (Array.isArray(rows) && rows.some((r) => r && r.active)) return {};
+  return hasRodentBaitRefill(structuredFindings.values) ? {} : { noPesticideApplied: true };
+}
+
 export function isNoPesticideCloseoutAllowed(service, findingsValues, companionState = null) {
   const key = String(service?.service_key_snapshot || service?.serviceKey || "").trim().toLowerCase();
   const baseEligible = key

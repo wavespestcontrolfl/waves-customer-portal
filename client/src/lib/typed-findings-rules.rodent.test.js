@@ -3,6 +3,8 @@ import {
   isNoPesticideCloseoutAllowed,
   priorTrapCountFromStations,
   priorTrapCountFromStationState,
+  rodentBaitMonitoringHold,
+  rodentBaitNoPesticideExtra,
   rodentTrapCountOutWarning,
   trapSetupConflicts,
   typedFieldRequiredNow,
@@ -74,5 +76,12 @@ describe('rodent closeout, trap count-out, and exclusion requiredUnless rules', 
     )).toBe(false);
     expect(isNoPesticideCloseoutAllowed({ service_type: 'Rodent Bait Station Check' }, {})).toBe(true);
     expect(isNoPesticideCloseoutAllowed({ service_key_snapshot: 'dethatching' }, {})).toBe(false);
+    expect(rodentBaitNoPesticideExtra({ type: 'rodent_bait_station', values: { station_actions: 'Cleaned' } }, []))
+      .toEqual({ noPesticideApplied: true });
+    expect(rodentBaitNoPesticideExtra({ type: 'rodent_bait_station', values: { station_actions: 'Refilled' } }, []))
+      .toEqual({});
+    expect(rodentBaitMonitoringHold({ type: 'rodent_bait_station' }, { station_actions: 'Refilled' }, []))
+      .toMatch(/Log the rodent bait product/);
+    expect(rodentBaitMonitoringHold({ type: 'rodent_bait_station' }, { station_actions: 'Cleaned' }, [])).toBe('');
   });
 });

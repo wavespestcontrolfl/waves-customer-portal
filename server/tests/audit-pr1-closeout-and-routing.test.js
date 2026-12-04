@@ -299,6 +299,14 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
           message: expect.stringMatching(/8 traps removed.*6/),
         }),
       ]);
+
+      // Capture phrasing ("removed 2 rats from traps") must NOT trigger trap_removed_count_mismatch
+      const captureOnlyIssues = reportReconciliationIssues({
+        technicianNotes: 'WHAT WE DID\nWe checked 8 traps and removed 2 rats from traps.\nWHAT WE FOUND\nTwo captures removed.',
+        primaryFindingsType: 'rodent_trapping',
+        structuredFindings: { values: { traps_checked: 8, captures: 2, traps_removed: 0 } },
+      });
+      expect(captureOnlyIssues).toEqual([]);
     });
 
     test('validateTypedFindings rejects positive traps_removed on Initial setup', () => {

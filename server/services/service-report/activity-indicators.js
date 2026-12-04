@@ -2818,8 +2818,9 @@ function stationClaimedCounts(text, patterns) {
  *  - a missing, blank, or non-integer structured value is unverifiable,
  *    not wrong.
  */
-const TRAP_REMOVED_CLAIM_RE = /\b(?:removed|pulled|retrieved|picked\s+up|collected)\s+(\d{1,3})\s+(?:[a-z]+\s+){0,2}traps?\b/gi;
-const TRAP_REMOVED_PASSIVE_CLAIM_RE = /\b(\d{1,3})\s+(?:[a-z]+\s+){0,2}traps?\s+(?:was|were)\s+(?:removed|pulled|retrieved|picked\s+up|collected)\b/gi;
+const TRAP_MODIFIER_SRC = '(?:(?:snap|rat|mouse|rodent|attic|numbered|remaining|total|all|active|placed|set|old|interior|exterior)\\s+){0,2}';
+const TRAP_REMOVED_CLAIM_RE = new RegExp(`\\b(?:removed|pulled|retrieved|picked\\s+up|collected)\\s+(\\d{1,3})\\s+${TRAP_MODIFIER_SRC}traps?\\b`, 'gi');
+const TRAP_REMOVED_PASSIVE_CLAIM_RE = new RegExp(`\\b(\\d{1,3})\\s+${TRAP_MODIFIER_SRC}traps?\\s+(?:was|were)\\s+(?:removed|pulled|retrieved|picked\\s+up|collected)\\b`, 'gi');
 
 function countContradictions(text, values = {}) {
   const str = normalizeWordNumbers(text);

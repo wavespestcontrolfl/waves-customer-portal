@@ -108,7 +108,7 @@ import { NO_STATION_GATE, NO_STATION_READ, StationCard, useStationChecks } from 
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
 import {
-  completionAreasForTypedFindings, parseApplicationAreas, priorTrapCountFromStationState, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
+  completionAreasForTypedFindings, parseApplicationAreas, priorTrapCountFromStationState, rodentBaitMonitoringHold, rodentBaitNoPesticideExtra, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from '../../lib/typed-findings-rules';
 import {
@@ -1187,6 +1187,7 @@ function reportCompletionBody({
     areasServiced: heard?.areas || [],
     ...pestCompletionActivityFields({ phase1, ratingAllowed, form }),
     ...completionExtras,
+    ...rodentBaitNoPesticideExtra(completionExtras?.structuredFindings, rows),
     customerInteraction: form.customerHome,
     // The sweep heard in the note (owner 2026-10-08): the full form's protocol
     // action and its exterior / no-treatment scope, which the report's spider
@@ -1466,6 +1467,7 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
   // An initial setup's own rules (its trap count; no work on traps already
   // out), as the office form holds them before submit.
   const [setupConflict] = trapSetupConflicts(typedSchema.type, values);
+  const baitMonitoringHold = rodentBaitMonitoringHold(typedSchema, values, active);
   const scoreMissing = typedScoreIsTechs(typedSchema) && !Number.isInteger(record.score);
   // The score the completion keeps: the tech's own, or the one its findings
   // derive (a bait visit's consumption), as the office form judges it.
@@ -1496,6 +1498,7 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
     [scoreMissing, `Pick the ${String(typedSchema.activity?.label || 'activity').toLowerCase()} score, 0 to 5.`],
     [scoreConflict, scoreConflict],
     [standardWording, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
+    [baitMonitoringHold, baitMonitoringHold],
     ...ready.trace,
     // No trace is required on any visit (owner 2026-10-22): an untraced perimeter spray holds nothing.
     [shownTrace, 'This visit has a saved trace the customer’s report would show, and this sheet doesn’t check it. Remove the trace, or use the Full form.', null, 'remove_trace'],
