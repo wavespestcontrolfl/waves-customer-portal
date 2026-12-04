@@ -111,10 +111,13 @@ function applyServiceSubtypes(key, val, flags) {
   }
 }
 
-function applyPestInitialRoach(val, flags) {
+function applyPestInitialRoach(val, flags, { fromRequestMap = false } = {}) {
   const obj = val && typeof val === 'object' ? val : {};
   const mod = normalizedRoachModifier(obj.roachType) || 'REGULAR';
-  if (obj.standalone === true) {
+  const isStandalone = obj.standalone === true
+    || (fromRequestMap && obj.standalone !== false)
+    || (!fromRequestMap && obj.standalone !== false && !flags.svcPest);
+  if (isStandalone) {
     flags.svcRoach = true;
     flags.roachType = mod;
   } else {
@@ -134,7 +137,7 @@ function collectFromServiceMap(obj, flags) {
     if (!val || val === false || (typeof val === 'object' && val.enabled === false)) continue;
     const key = canonicalKey(rawKey);
     if (key === 'pestinitialroach') {
-      applyPestInitialRoach(val, flags);
+      applyPestInitialRoach(val, flags, { fromRequestMap: true });
       continue;
     }
     const cb = STRUCTURED_SERVICE_KEY_MAP[key];

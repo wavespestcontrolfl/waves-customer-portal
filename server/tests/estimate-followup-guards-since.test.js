@@ -171,6 +171,16 @@ describe('GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE parsing & forward-only cutoff', ()
       estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-05T12:00:00.000Z' } },
     };
     expect(estimateFollowupGuardsActiveFor(legacyViewedBeforeCutoff, { GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: cutoff })).toBe(false);
+
+    // Unviewed pre-tracking legacy quote (created before 2026-08-15) resent after cutoff:
+    // stays outside the gate conservatively so resend never discards earlier replies.
+    const unviewedPreTrackingResent = {
+      created_at: '2026-08-10T12:00:00Z',
+      viewed_at: null,
+      sent_at: '2026-12-05T12:00:00Z',
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-05T12:00:00.000Z' } },
+    };
+    expect(estimateFollowupGuardsActiveFor(unviewedPreTrackingResent, { GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: cutoff })).toBe(false);
   });
 });
 
@@ -563,6 +573,14 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
             lineItems: [{ service: 'pest_initial_roach', standalone: true, roachType: 'regular' }],
           },
         },
+      ),
+    ).toEqual({ svcRoach: true, roachType: 'REGULAR' });
+
+    // Catalog request shape emits services.pestInitialRoach without standalone flag
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Cockroach Treatment' },
+        { services: { pestInitialRoach: { roachType: 'regular' } } },
       ),
     ).toEqual({ svcRoach: true, roachType: 'REGULAR' });
   });
