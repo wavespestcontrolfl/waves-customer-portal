@@ -74,7 +74,7 @@ function mergeCallRoutingConfig(value) {
     spanishMenuEnabled: c.spanishMenuEnabled === true,
     spanishVoice: typeof c.spanishVoice === 'string' ? c.spanishVoice.trim().slice(0, 64) : '',
     ...(c.daytimeOverflowSec !== undefined ? { daytimeOverflowSec: clampInt(c.daytimeOverflowSec, 12, 30, 18) } : {}),
-    ...(c.v2StagedPickup === false ? { v2StagedPickup: false } : {}),
+    ...(c.v2StagedPickup === true ? { v2StagedPickup: true } : {}),
   };
 }
 

@@ -119,7 +119,7 @@ class RealtimeV2Bridge {
     this.startedAt = this.deps.now(); this.turnIndex = 0; this.outboundGainDb = null; this.callerCtx = null; this.fromPhone = null;
     this.spokenAgentTurns = []; this.toolResults = []; this.openingAudio = []; this.writeOutcomes = { confirmedBookingAtTurn: null, confirmedRescheduleAtTurn: null, bookingPending: false };
     this.slotRefs = new Map(); this.slotRefsByKey = new Map(); this.visitRefs = new Map();
-    this.bookedState = false; this.pendingBooked = false; this.rescheduledState = false; this.capturedState = false; this.transferDone = false; this.pendingHandoff = null;
+    this.bookedState = false; this.pendingBooked = false; this.rescheduledState = false; this.capturedState = false; this.contactRestricted = false; this.transferDone = false; this.pendingHandoff = null;
     this.capTimer = null; this.startTimer = null; this.silenceTimer = null; this.disconnectTimer = null; this.transferTimer = null;
     this._closing = false; this._finalizing = null; this.admissionPromise = this.admitCall();
   }
@@ -358,7 +358,7 @@ class RealtimeV2Bridge {
       markRescheduled: (_id, info = {}) => {
         if (info.confirmed === true) { this.rescheduledState = true; this.writeOutcomes.confirmedRescheduleAtTurn = this.turnIndex; state.confirmed = true; state.status = 'ok'; }
       },
-      markCaptured: () => { this.capturedState = true; }, noteCallSummary: (s) => { const v = String(s == null ? '' : s).trim(); if (v) this.modelSummary = v; }, transferRequested: () => this.transferDone, markTransferRequested: () => { this.transferDone = true; },
+      markCaptured: () => { this.capturedState = true; }, noteContactRestricted: () => { this.contactRestricted = true; }, noteCallSummary: (s) => { const v = String(s == null ? '' : s).trim(); if (v) this.modelSummary = v; }, transferRequested: () => this.transferDone, markTransferRequested: () => { this.transferDone = true; },
       handoffFacts: () => ({ verificationTier: this.callerCtx?.callerVerified ? (this.callerCtx?.customerTier === 'full' ? 'full' : 'redacted') : 'unverified', callerAttested: Boolean(this.callerCtx?.attested), from: this.fromPhone || this.callerCtx?.customer?.phone || null, language: this.language, customerId: this.callerCtx?.customer?.id || null, turnCount: this.turnIndex, tools: this.toolResults }),
       writeHandoff: (packet) => relayTransfer.writeHandoffPacket(db, { callSid: this.callSid, packet, fence, terminal: RELAY_TERMINAL_OUTCOMES }),
       writeMinimalHandoff: (packet) => relayTransfer.writeHandoffPacket(db, { callSid: this.callSid, packet, fence, terminal: RELAY_TERMINAL_OUTCOMES }),
@@ -400,7 +400,7 @@ class RealtimeV2Bridge {
       engine: 'realtime_v2', model: this.model, voice: this.voice, close_state: this.classifyCloseState(), close_reason: reason,
       turns: this.turnIndex, usage_seconds: Math.max(0, Math.round((this.deps.now() - this.startedAt) / 1000)),
       usage_confirmed: settled && this.usageConfirmed, ...(settled ? { cost_usd: costUsd } : {}),
-      audit_violation_count: audit.violations.length, failed: this.failed, ...(this.pendingBooked ? { booking_pending: true } : {}), ...(this.isProduction ? { mode: 'production' } : {}),
+      audit_violation_count: audit.violations.length, failed: this.failed, ...(this.pendingBooked ? { booking_pending: true } : {}), ...(this.contactRestricted ? { contact_restricted: true } : {}), ...(this.isProduction ? { mode: 'production' } : {}),
     }, settled, costUsd: settled ? costUsd : null };
   }
 

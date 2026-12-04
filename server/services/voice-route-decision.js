@@ -92,7 +92,7 @@ function isAnswerFirstScheduleActive(schedule, now = new Date()) {
  */
 function isV2ProductionActive(config = {}, explicitEnabled = undefined) {
   const ep = String(config?.agentEndpoint || '').trim();
-  if (!/^wss?:\/\//i.test(ep) || config?.v2StagedPickup === false) return false;
+  if (!/^wss?:\/\//i.test(ep) || config?.v2StagedPickup !== true) return false;
   if (explicitEnabled !== undefined) return Boolean(explicitEnabled);
   const gates = require('../config/feature-gates');
   return Boolean(gates.voiceRealtimeV2Live() && gates.voiceGptLiveProductionLive?.() && process.env.OPENAI_API_KEY);

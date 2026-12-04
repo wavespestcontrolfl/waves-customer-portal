@@ -107,14 +107,14 @@ function buildScenarios() {
   add('13_sla', 'After-hours 17:00-08:00 counts 0 biz min', () => assert.strictEqual(businessMinutesBetween('2026-06-24T21:00:00Z', '2026-06-25T12:00:00Z'), 0));
 
   // Pillar 14-15: Gated After-Hours Instant & Daytime Staged Overflow (4 scenarios)
-  add('14_after_hours', 'Master gate OFF always stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: false, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_WED_2100 }), { action: 'normal', reason: 'gate_off' }));
-  add('14_after_hours', 'V2 OFF keeps weekday & weekend behavior unchanged', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: false, config: { agentEndpoint: 'wss://x' }, now: ET_SAT_NOON }), { action: 'normal', reason: 'ring_staff_first' }));
-  add('15_staged_pickup', 'V2 ON gives instant after-hours & weekend pickup', () => {
+  add('14_after_hours', 'Master gate OFF always stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: false, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_2100 }), { action: 'normal', reason: 'gate_off' }));
+  add('14_after_hours', 'Opted-out v2StagedPickup leaves existing behavior unchanged', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_SAT_NOON }), { action: 'normal', reason: 'ring_staff_first' }));
+  add('15_staged_pickup', 'V2 ON w/ explicit opt-in gives instant after-hours & weekend pickup', () => {
     assert.strictEqual(isAfterHoursOrWeekendET(ET_WED_NOON), false);
-    assert.strictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_SAT_NOON }).reason, 'v2_after_hours_instant_pickup');
+    assert.strictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_SAT_NOON }).reason, 'v2_after_hours_instant_pickup');
   });
-  add('15_staged_pickup', 'V2 ON daytime rings staff first w/ 18s bounded overflow', () => {
-    const d = decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_WED_NOON });
+  add('15_staged_pickup', 'V2 ON w/ explicit opt-in daytime rings staff first w/ 18s bounded overflow', () => {
+    const d = decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_NOON });
     assert.strictEqual(d.action, 'normal');
     assert.strictEqual(resolveStagedDaytimeOverflowSec({}), 18);
     assert.strictEqual(d.ringTimeoutSec, 18);
