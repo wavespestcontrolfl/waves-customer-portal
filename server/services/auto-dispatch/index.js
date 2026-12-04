@@ -2530,6 +2530,9 @@ async function runAutoDispatch(opts = {}) {
   await raiseMissingGeoNotices(run);
   await closeMissingGeoNotices(run);
   const noticesClosed = await moveCheck.closeNotices(run.nowDate, { enabled: config.proofreaderEnabled === true });
+  if (typeof moveCheck.escalateRepeatedHolds === 'function') {
+    await moveCheck.escalateRepeatedHolds(run.proofreader, { enabled: config.proofreaderEnabled === true, nowDate: run.nowDate });
+  }
   await settleConflicts(run);
   await needsPerson.raiseNotices(run.needsPerson, {
     nowDate: run.nowDate, clearedIds: run.clearedIds, scanComplete: !runError && run.conflictScanComplete === true,

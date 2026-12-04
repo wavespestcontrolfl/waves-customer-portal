@@ -953,7 +953,8 @@ async function readEmails(conn, { customerId, asOf, customerEmail }, unread) {
   // received_at is Gmail's time; a backfill stores an old mail later, so the
   // row's own created_at is bounded too (Codex #6258 r5).
   const live = (query) => query.where('received_at', '<', asOf).where('created_at', '<', asOf).whereNull('quarantined_at')
-    .whereRaw("COALESCE(classification, '') <> 'spam'");
+    .whereRaw("COALESCE(classification, '') <> 'spam'")
+    .whereRaw("NOT COALESCE(jsonb_exists(label_ids::jsonb, 'SPAM'), false)");
   // The mail sync also links an inbound mail by the sender's display name
   // alone (email-actions.js), and a display name is whatever the sender
   // typed. Only a mail FROM the customer's own address is the customer's
@@ -1112,8 +1113,24 @@ async function readPropertyNotes(conn, { customerId, asOf }, unread) {
 // staff-appended timing instruction stays `from: 'staff'`.
 const SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE = /^Treatment 2 of 2\s*[—–-]\s*included in the package price;\s*booked \d+ days? after the initial visit\.?$/i;
 
+// Silent internal ops move-log audit note (e.g. "[2026-10-05] Owner: lawn moved
+// from 2026-11-27 12:00 to 2026-12-01 14:00 ... No text sent.") — records a
+// past silent schedule cleanup, not a customer promise. Any note stating an
+// ongoing day/time rule for future visits stays `from: 'staff'`.
+const INTERNAL_SILENT_MOVE_NOTE_RE = /^\[20\d\d-\d\d-\d\d\]\s*(?:Owner|Admin|Ops):\s*[^\n]*\bmoved\s+from\s+20\d\d-\d\d-\d\d\b[^\n]*\bNo\s+(?:confirmation\s+)?text\s+sent\.?$/i;
+const STANDING_TIMING_RULE_RE = /\b(?:later\s+visits?|future\s+visits?|going\s+forward|always|never|only\s+on|weekdays?\s+only|weekends?\s+only|mornings?\s+only|afternoons?\s+only|after\s+\d|before\s+\d)\b/i;
+
 function isSystemPackageFollowupNote(text) {
   return SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE.test(clean(text));
+}
+
+function isInternalSilentMoveNote(text) {
+  const normalized = clean(text);
+  return INTERNAL_SILENT_MOVE_NOTE_RE.test(normalized) && !STANDING_TIMING_RULE_RE.test(normalized);
+}
+
+function isSystemVisitNote(text) {
+  return isSystemPackageFollowupNote(text) || isInternalSilentMoveNote(text);
 }
 
 // The customer's file notes and the notes on the visit and its series. A
@@ -1148,7 +1165,7 @@ async function readUndatedNotes(conn, args, unread) {
     .select('notes', 'internal_notes');
   const texts = new Set();
   for (const row of series) for (const text of [row.notes, row.internal_notes]) if (clean(text)) texts.add(clean(text));
-  return out.concat([...texts].map((text) => entry('visit_note', isSystemPackageFollowupNote(text) ? 'system' : 'staff', null, text)));
+  return out.concat([...texts].map((text) => entry('visit_note', isSystemVisitNote(text) ? 'system' : 'staff', null, text)));
 }
 
 const SOURCES = [

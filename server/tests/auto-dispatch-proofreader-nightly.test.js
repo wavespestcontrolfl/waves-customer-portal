@@ -52,7 +52,7 @@ const conn = () => (table) => {
 const proofreaderOf = (answer, record = RECORD) => ({
   buildCustomerRecord: jest.fn(async () => record),
   moveFacts,
-  proofreadMove: jest.fn(async () => ({ model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v2', ...answer })),
+  proofreadMove: jest.fn(async () => ({ model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v3', ...answer })),
 });
 const runOf = (overrides = {}) => ({ config: { proofreaderMaxCalls: 60 }, proofreader: nightly.newRunState(), ...overrides });
 const check = (run, proofreader) => nightly.checkMove({ service: SERVICE, best: BEST, run }, { conn: conn(), proofreader });
@@ -125,7 +125,7 @@ describe('checkMove', () => {
     const run = runOf();
     const got = await check(run, proofreaderOf({ verdict: 'allow', why: 'nothing_breaks', reason: 'Nothing limits the day.' }));
     expect(got).toEqual({
-      allowed: true, recordPrint: expect.any(String), audit: { verdict: 'allow', why: 'nothing_breaks', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v2' },
+      allowed: true, recordPrint: expect.any(String), audit: { verdict: 'allow', why: 'nothing_breaks', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v3' },
     });
     expect(run.proofreader).toMatchObject({ calls: 1, allowed: 1, held: 0, unsure: 0 });
   });
@@ -138,7 +138,7 @@ describe('checkMove', () => {
     expect(got).toEqual({
       allowed: true,
       recordPrint: expect.any(String),
-      audit: { verdict: 'allow', why: 'empty_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v2' },
+      audit: { verdict: 'allow', why: 'empty_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v3' },
     });
     expect(proofreader.proofreadMove).not.toHaveBeenCalled();
     // No model call spent and NOT counted as `answered` (so an API outage on other moves still alerts).
@@ -170,7 +170,7 @@ describe('checkMove', () => {
     expect(got).toEqual({
       allowed: true,
       recordPrint: expect.any(String),
-      audit: { verdict: 'allow', why: 'system_only_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v2' },
+      audit: { verdict: 'allow', why: 'system_only_record', entry_id: null, model: null, prompt_version: 'move-proofreader-v3' },
     });
     expect(pr.proofreadMove).not.toHaveBeenCalled();
     expect(run.proofreader).toMatchObject({ calls: 0, allowed: 1, answered: 0, broke: 0 });
@@ -557,7 +557,7 @@ describe('checkMove', () => {
       const got = await check(run, proofreaderOf({ verdict: 'unknown', why: 'record_incomplete' }, unreadRecord(unread)));
       expect(got).toMatchObject({ allowed: false, reason_code: 'PROOFREADER_UNSURE', broke: false });
       expect(got.audit).toEqual({
-        verdict: 'unknown', why: 'record_incomplete', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v2',
+        verdict: 'unknown', why: 'record_incomplete', entry_id: null, model: 'claude-opus-5-5', prompt_version: 'move-proofreader-v3',
         // The print of the question (kept for the next run): a hash, never a word of the record.
         question: expect.stringMatching(/^[0-9a-f]{64}$/),
         unread: [
@@ -797,5 +797,62 @@ describe('closeNotices', () => {
     expect(nightly.statusAfterNotices('completed', false)).toBe('completed_with_errors');
     expect(nightly.statusAfterNotices('completed', true)).toBe('completed');
     expect(nightly.statusAfterNotices('failed', false)).toBe('failed');
+  });
+});
+
+describe('escalateRepeatedHolds', () => {
+  test('escalates once when a visit is held across 3+ nights, stays quiet under 3 nights, and retires resolved cards', async () => {
+    const compose = require('../services/admin-alert-compose');
+    const raiseSpy = jest.spyOn(compose, 'raiseAdminAlert').mockResolvedValue({ id: 'n-stuck' });
+    try {
+      const makeConn = (nights) => {
+        const c = (table) => {
+          const q = {
+            where: jest.fn(() => q),
+            whereIn: jest.fn(() => q),
+            countDistinct: jest.fn(() => q),
+            first: jest.fn(async () => (table === 'auto_dispatch_audit_logs'
+              ? { nights: String(nights) }
+              : { first_name: 'David', last_name: 'Test' })),
+          };
+          return q;
+        };
+        return c;
+      };
+      const service = {
+        id: '11111111-1111-4111-8111-111111111111',
+        customer_id: '22222222-2222-4222-8222-222222222222',
+        scheduled_date: '2026-12-14',
+        window_start: '08:00:00',
+        technician_id: '33333333-3333-4333-8333-333333333333',
+      };
+      const state = nightly.newRunState();
+      state.stuckCandidates.push({ service, reasonCode: nightly.REASON_CODE.hold, why: 'kept_hold', entryId: 'E1' });
+
+      // 2 nights: retires stale alerts, does not escalate yet.
+      await expect(nightly.escalateRepeatedHolds(state, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: makeConn(2) }))
+        .resolves.toEqual({ escalated: 0 });
+      expect(raiseSpy).not.toHaveBeenCalled();
+
+      // 3 nights: raises one deduped Claude-queue schedule_conflict alert that passes composeAdminAlert rules.
+      await expect(nightly.escalateRepeatedHolds(state, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: makeConn(3) }))
+        .resolves.toEqual({ escalated: 1 });
+      expect(raiseSpy).toHaveBeenCalledTimes(1);
+      const [category, spec, opts] = raiseSpy.mock.calls[0];
+      expect(category).toBe('schedule_conflict');
+      expect(() => compose.composeAdminAlert(spec)).not.toThrow();
+      expect(spec).toMatchObject({ area: 'Schedule', severity: 'needs-you', who: 'claude', doneWhen: 'hold_reviewed' });
+      expect(opts.dedupeKey).toBe(`auto-dispatch-proofreader-stuck:${service.id}:2026-12-14`);
+
+      // Disabled: retires all stuck-hold notices with 1 = 0 and never raises.
+      audit.retireResolvedNotices.mockClear();
+      await expect(nightly.escalateRepeatedHolds(state, { enabled: false, nowDate: new Date('2026-12-04T09:10:00Z'), conn: makeConn(5) }))
+        .resolves.toEqual({ escalated: 0 });
+      const q = { whereRaw: jest.fn(() => q) };
+      audit.retireResolvedNotices.mock.calls[0][0].stillOpen(q);
+      expect(q.whereRaw).toHaveBeenCalledWith('1 = 0');
+    } finally {
+      raiseSpy.mockRestore();
+    }
   });
 });

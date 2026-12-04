@@ -757,17 +757,18 @@ describe('runRouteCheck', () => {
       [27.5, true], [27.5, false], [27.1, true], [27.1, false],
     ]);
     // /book's check would keep its whole week (every slot in it makes a customer late, and /book shows them): that ask
-    // throws (routes/booking.js verifiedOnly), so the zone has no answer and the decision is unknown, never floor.
+    // throws (routes/booking.js verifiedOnly), so the zone has no answer and the decision stays unknown, never floor —
+    // without failing the hourly route check (floor_kept is normal full-route capacity, not a broken read).
     availabilityForPin.mockImplementation(async ({ crew }) => {
       if (!crew) throw new Error('route check: floor_kept');
       return { days: [] };
     });
     const kept = fakeConn();
-    expect((await runRouteCheck({ now: NOW })).status).toBe('completed_with_errors');
+    expect((await runRouteCheck({ now: NOW })).status).toBe('completed');
     // The crew's zeros were provisional: the next days have no answer.
     const unanswered = { '2026-11-19': 0, '2026-11-20': null, '2026-11-21': null, '2026-11-23': null };
     expect(JSON.parse(kept.writes[0][1].ad_shadow).decision).toEqual({
-      ...FLOOR, mode: 'unknown', zones: FLOOR.zones.map((z) => ({ ...z, byDate: unanswered, error: 'route check: floor_kept' })),
+      ...FLOOR, mode: 'unknown', zones: FLOOR.zones.map((z) => ({ ...z, byDate: unanswered, floorKept: true })),
     });
     // A crew start /book's own pool offers counts (it opened between the two reads); another technician's does not.
     const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -941,23 +942,29 @@ describe('runRouteCheck', () => {
   });
 
   test("slot rule, today (A2): a slot today does not stand in for /book's own-pool check of the next days", async () => {
-    // North has a start today, and /book's check would keep its whole week (its own-pool ask throws): the next days have
-    // no answer (null). Today's slot still makes the decision full, and each zone has the error.
+    // North has a start today, and /book's check would keep its whole week (its own-pool ask throws floor_kept):
+    // the next days have no answer (null), today's slot keeps the decision full, and floor_kept is recorded without
+    // turning the hourly check into an error.
     findAvailableSlots.mockImplementation(async ({ lat, technicianId }) => found(lat === 27.5 ? [['15:00', '15:00']] : [], {}, technicianId));
     availabilityForPin.mockImplementation(async ({ crew }) => {
       if (!crew) throw new Error('route check: floor_kept');
       return { days: [] };
     });
     const { writes } = fakeConn();
-    expect((await runRouteCheck({ now: NOW })).status).toBe('completed_with_errors');
+    expect((await runRouteCheck({ now: NOW })).status).toBe('completed');
     expect(JSON.parse(writes[0][1].ad_shadow).decision).toEqual({
       ...FLOOR,
       mode: 'full',
       zones: [
-        { zone: 'North', byDate: { '2026-11-19': 1, '2026-11-20': null, '2026-11-21': null, '2026-11-23': null }, first: '2026-11-19 15:00', error: 'route check: floor_kept' },
-        { zone: 'South', byDate: { '2026-11-19': 0, '2026-11-20': null, '2026-11-21': null, '2026-11-23': null }, first: null, error: 'route check: floor_kept' },
+        { zone: 'North', byDate: { '2026-11-19': 1, '2026-11-20': null, '2026-11-21': null, '2026-11-23': null }, first: '2026-11-19 15:00', floorKept: true },
+        { zone: 'South', byDate: { '2026-11-19': 0, '2026-11-20': null, '2026-11-21': null, '2026-11-23': null }, first: null, floorKept: true },
       ],
     });
+    // If today's route is ALSO unverified (byDate[today] = null), floor_kept must NOT mask it: status stays completed_with_errors.
+    findAvailableSlots.mockImplementation(async () => found([], { route_unverified: 8 }));
+    const unverifiedToday = fakeConn();
+    expect((await runRouteCheck({ now: NOW })).status).toBe('completed_with_errors');
+    expect(JSON.parse(unverifiedToday.writes[0][1].ad_shadow).decision.mode).toBe('unknown');
   });
 
   test("slot rule, today (A2): a route the office's finder cannot verify gives today no answer, unless another technician has a start", async () => {

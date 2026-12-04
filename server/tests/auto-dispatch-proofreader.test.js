@@ -175,8 +175,9 @@ describe('the customer record', () => {
     // customer, or to nobody (a mixed thread, an internal forward), is not.
     // m2 is HTML only: the whole body is read, not Gmail's short snippet.
     expect(staffMail).toEqual(['We will keep you on Wednesdays.']);
-    // Only sent mail is a candidate: never a draft.
+    // Only sent mail is a candidate: never a draft, and Gmail SPAM labels are excluded.
     expect(emailCalls.some(([, method, sql]) => method === 'whereRaw' && sql === 'SENT_ONLY(emails)')).toBe(true);
+    expect(emailCalls.some(([, method, sql]) => method === 'whereRaw' && /jsonb_exists\(label_ids::jsonb,\s*'SPAM'\)/.test(sql))).toBe(true);
     expect(record.unread.filter((u) => u.channel === 'email')).toEqual([]);
   });
 
@@ -358,6 +359,37 @@ describe('the customer record', () => {
       expect.objectContaining({ from: 'staff', text: staffNote }),
     ]);
     expect(SYSTEM_PROMPT).toContain('2nd treatments in a package may move normally');
+  });
+
+  test('silent internal ops move-log notes are labeled system; notes with ongoing timing rules stay staff', async () => {
+    const silentMove = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00 to keep monthly first-Tuesday cadence (Aug 4, Sep 1, Oct 6, Nov 3). Tree & shrub stays 2026-11-27. No text sent.';
+    const ongoingRule = '[2026-09-24] Owner: quarterly pest $136 ongoing; first visit Sat 9/26 (weekend by owner request), later visits weekdays. Monthly plan retired. No confirmation text sent.';
+    const moveWithRule = '[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00; always Fridays going forward. No text sent.';
+
+    const recSilent = await buildCustomerRecord(fakeConn({
+      ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Monthly Lawn Care Service', notes: null, internal_notes: silentMove }],
+    }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recSilent.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'system', text: silentMove }),
+    ]);
+
+    const recOngoing = await buildCustomerRecord(fakeConn({
+      ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Quarterly Pest Control Service', notes: null, internal_notes: ongoingRule }],
+    }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recOngoing.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'staff', text: ongoingRule }),
+    ]);
+
+    const recRule = await buildCustomerRecord(fakeConn({
+      ...TABLES,
+      scheduled_services: [{ id: 's1', recurring_parent_id: null, visit_id: null, service_type: 'Monthly Lawn Care Service', notes: null, internal_notes: moveWithRule }],
+    }), { customerId: 'c1', serviceId: 's1', asOf: AS_OF });
+    expect(recRule.entries.filter((e) => e.channel === 'visit_note')).toEqual([
+      expect.objectContaining({ from: 'staff', text: moveWithRule }),
+    ]);
+    expect(SYSTEM_PROMPT).toContain('internal ops move-log note');
   });
 
   test('what the customer told the portal assistant is in the record', async () => {

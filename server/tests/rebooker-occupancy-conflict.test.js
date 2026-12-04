@@ -1551,11 +1551,21 @@ describe('rescheduleSeries — shared occupancy conflict gate + lock order', () 
     expect(sibUpdate.update).toHaveBeenCalled();
     // …kept its tech (unassignment is not a resolution)…
     expect(sibUpdate.update.mock.calls[0][0]).not.toHaveProperty('technician_id');
-    // …and WITHOUT a window: a windowless row carries no occupancy, so the
-    // placeholder and this occurrence never both occupy the window.
-    expect(sibUpdate.update.mock.calls[0][0]).toMatchObject({ window_start: null, window_end: null, time_window: null, window_display: null });
     // …and is flagged so route callers park the admin-review notification.
     const occurrences = result.rescheduledOccurrences;
+    // …and WITHOUT a window: a windowless row carries no occupancy, so the
+    // placeholder and this occurrence never both occupy the window, AND it
+    // stamps recurring_dispatch_due_date so auto-dispatch places it instead of
+    // leaving a stranded windowless row with no due date.
+    expect(sibUpdate.update.mock.calls[0][0]).toMatchObject({
+      window_start: null,
+      window_end: null,
+      time_window: null,
+      window_display: null,
+      route_order: null,
+      recurring_dispatch_due_date: sibUpdate.update.mock.calls[0][0].scheduled_date,
+    });
+    expect(sibUpdate.update.mock.calls[0][0].recurring_dispatch_due_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(occurrences).toHaveLength(2);
     expect(occurrences[0].conflicted).toBe(false); // anchor
     expect(occurrences[1].conflicted).toBe(true);  // far sibling

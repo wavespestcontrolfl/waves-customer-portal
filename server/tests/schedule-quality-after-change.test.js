@@ -1,5 +1,5 @@
 jest.mock('../models/db', () => ({}));
-jest.mock('../services/logger', () => ({ error: jest.fn() }));
+jest.mock('../services/logger', () => ({ info: jest.fn(), error: jest.fn() }));
 jest.mock('../services/scheduling/day-quality', () => ({ getScheduleQualityMeasurements: jest.fn() }));
 jest.mock('../services/route-reorder', () => ({ runRouteRepairAfterChange: jest.fn() }));
 jest.mock('../services/scheduling/quality-alerts', () => ({ refreshScheduleQualityAlerts: jest.fn(async () => ({ status: 'gate_off' })) }));
@@ -273,4 +273,23 @@ test('failed discovery retains original identifiers for a later retry', async ()
   expect(queue.retryQualityRefresh).toHaveBeenCalledWith(expect.objectContaining({ payload: {
     jobId: 'job', customerIds: ['customer'], dates: ['2040-09-10'],
   } }), 'failed', now, conn);
+});
+
+test('reconciled schedule-quality refresh retires resolved auto-dispatch overlap notices without failing on error', async () => {
+  const needsPerson = require('../services/auto-dispatch/needs-person-notice');
+  const closeSpy = jest.spyOn(needsPerson, 'closeResolved').mockResolvedValue(undefined);
+  refreshScheduleQualityAlerts.mockResolvedValueOnce({ status: 'reconciled', created: 0, resolved: 1 });
+  const fnConn = Object.assign(jest.fn(), conn);
+  try {
+    expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-10'], now }, fnConn))
+      .toMatchObject({ status: 'recorded', dates: ['2040-09-10'] });
+    expect(closeSpy).toHaveBeenCalledWith(expect.any(Map), expect.objectContaining({ nowDate: now, conn: fnConn }));
+
+    closeSpy.mockRejectedValueOnce(new Error('notice store down'));
+    refreshScheduleQualityAlerts.mockResolvedValueOnce({ status: 'reconciled', created: 0, resolved: 0 });
+    expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-10'], now }, fnConn))
+      .toMatchObject({ status: 'recorded', dates: ['2040-09-10'] });
+  } finally {
+    closeSpy.mockRestore();
+  }
 });

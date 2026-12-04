@@ -93,6 +93,11 @@ async function runRefreshOperation(job, now, conn) {
     if (alerts.status === 'failed') return { ...recorded, status: 'recorded_with_alert_error', repair, alerts };
     if (alerts.status === 'reconciled') {
       logger.info(`[schedule-quality] refresh ${job.id} reconciled alerts created=${alerts.created} resolved=${alerts.resolved}`);
+      if (typeof conn === 'function') {
+        await require('../auto-dispatch/needs-person-notice')
+          .closeResolved(new Map(), { nowDate: now || new Date(), clearedIds: new Set(), conn })
+          .catch(() => {});
+      }
     }
     return repair ? { ...recorded, repair } : recorded;
   } catch (error) {

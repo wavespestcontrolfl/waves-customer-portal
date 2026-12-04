@@ -163,8 +163,8 @@ async function completeRun(runId, { status, totals, error = null }) {
 // content to reopen a later recurrence. Skips resolved cards so repeated
 // recovery passes do not rewrite history. `stillOpen` adds the family's own
 // conditions to the correlated "visit still matches" subquery.
-async function retireResolvedNotices({ keyPattern, stillOpen, resolvedTitle, resolution, body }, nowDate) {
-  await db('notifications')
+async function retireResolvedNotices({ keyPattern, stillOpen, resolvedTitle, resolution, body }, nowDate, conn = db) {
+  await conn('notifications')
     .where({ recipient_type: 'admin', category: 'schedule_conflict' })
     .whereNot('title', resolvedTitle)
     .whereRaw("metadata->>'dedupeKey' LIKE ?", [keyPattern])
@@ -181,7 +181,7 @@ async function retireResolvedNotices({ keyPattern, stillOpen, resolvedTitle, res
     })
     .update({
       ...require('../notification-service')._private.doneColumns({
-        by: 'auto-dispatch', resolution, at: nowDate, keepExisting: true, conn: db,
+        by: 'auto-dispatch', resolution, at: nowDate, keepExisting: true, conn,
       }),
       title: resolvedTitle,
       body,

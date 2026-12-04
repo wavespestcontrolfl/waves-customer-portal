@@ -160,7 +160,7 @@ async function raiseOne(item, raiseAdminAlert, subject) {
 // (index.js settleConflicts), so a person's same-day fix closes the notice.
 // A visit whose read failed keeps its notice, and so does every visit of a
 // run whose guard reads failed (Codex #6253 r1 P2).
-async function closeResolved(bucket, { nowDate, clearedIds }) {
+async function closeResolved(bucket, { nowDate, clearedIds, conn = null }) {
   try {
     const audit = require('./audit');
     const cleared = [...clearedIds].filter((id) => ![...bucket.values()].some((item) => item.id === id));
@@ -176,7 +176,7 @@ async function closeResolved(bucket, { nowDate, clearedIds }) {
       resolvedTitle: RESOLVED_TITLE,
       resolution: 'The visit no longer needs a person to place it',
       body: 'This visit moved, was fixed or is no longer on that date.',
-    }, nowDate);
+    }, nowDate, ...(conn ? [conn] : []));
   } catch (err) {
     logger.error(`[auto-dispatch] needs-a-person notice close failed: ${err.message}`);
   }
@@ -397,5 +397,5 @@ async function ringNear(nearItems, nowDate) {
 }
 
 module.exports = {
-  RESOLVED_TITLE, noticeKey, FAR_DAYS, FAR_DIGEST_KEY, collect, collectUnmoved, raiseNotices, standingVisitIds, farListedVisitIds,
+  RESOLVED_TITLE, noticeKey, FAR_DAYS, FAR_DIGEST_KEY, collect, collectUnmoved, closeResolved, raiseNotices, standingVisitIds, farListedVisitIds,
 };
