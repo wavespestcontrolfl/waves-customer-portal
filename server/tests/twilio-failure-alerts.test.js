@@ -647,6 +647,10 @@ describe('Twilio failure alerts', () => {
     }, { deliveredAt: new Date('2026-12-03T20:45:06Z') });
 
     expect(closed).toBe(1);
+    // End-of-second fence accounts for SendGrid's whole-second event timestamps.
+    expect(notifSelectQuery.where).toHaveBeenCalledWith('created_at', '<=', new Date('2026-12-03T20:45:06.999Z'));
+    // Uncovered-failure check runs through reconciliation time (no upper emailAt cap).
+    expect(smsLogQuery.where).not.toHaveBeenCalledWith('created_at', '<=', expect.anything());
     expect(auditLogQuery.whereRaw).toHaveBeenCalledWith("metadata->>'service_record_id' = ?", ['rec-123']);
     expect(auditLogQuery.whereRaw).toHaveBeenCalledWith(
       "metadata->>'original_message_type' = ANY(?)",

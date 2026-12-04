@@ -641,6 +641,9 @@ async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage,
     const emailAt = new Date(deliveredAt || emailMessage.delivered_at || Date.now());
     if (Number.isNaN(emailAt.getTime())) return 0;
     const windowStart = new Date(emailAt.getTime() - CARRIER_FILTER_EMAIL_WINDOW_MS);
+    // SendGrid timestamps carry whole-second precision (ending in .000 ms), so
+    // fence through the end of that second while still excluding later seconds.
+    const emailFenceAt = new Date(emailAt.getTime() + 999);
 
     const openNotifs = await db('notifications')
       .where({ recipient_type: 'admin' })
@@ -649,7 +652,7 @@ async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage,
       .whereRaw("metadata->'payload'->>'errorCode' = ?", [CARRIER_FILTER_ERROR_CODE])
       .whereRaw("metadata->'payload'->>'customerId' = ?", [customerId])
       .where('created_at', '>=', windowStart)
-      .where('created_at', '<=', emailAt)
+      .where('created_at', '<=', emailFenceAt)
       .select('id', 'created_at', 'metadata');
     if (!Array.isArray(openNotifs) || openNotifs.length === 0) return 0;
 
@@ -664,20 +667,19 @@ async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage,
       .whereRaw("metadata->>'service_record_id' = ?", [serviceRecordId])
       .whereRaw("metadata->>'original_message_type' = ANY(?)", [SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES])
       .where('created_at', '>=', windowStart)
-      .where('created_at', '<=', emailAt)
+      .where('created_at', '<=', emailFenceAt)
       .select('provider_message_id');
     const coveredSids = new Set((recordSms || []).map((r) => r.provider_message_id).filter(Boolean));
     const coveredHashes = new Set([...coveredSids].map((s) => hashSid(s)).filter(Boolean));
     if (coveredHashes.size === 0) return 0;
 
-    // Keep the alert open if another 30007 failure for this customer in the
-    // same window is not covered by this delivered service report email.
+    // Keep the alert open if any uncovered 30007 failure for this customer sits
+    // from windowStart through reconciliation time (including after emailAt).
     const windowFailures = await db('sms_log')
       .where({ customer_id: customerId, direction: 'outbound' })
       .whereIn('status', ['undelivered', 'failed'])
       .whereRaw("metadata->>'twilio_error_code' = ?", [CARRIER_FILTER_ERROR_CODE])
       .where('created_at', '>=', windowStart)
-      .where('created_at', '<=', emailAt)
       .select('twilio_sid');
     if ((windowFailures || []).some((r) => !coveredSids.has(r.twilio_sid))) return 0;
 
