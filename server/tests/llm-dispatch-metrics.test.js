@@ -416,12 +416,12 @@ describe('llm-dispatch-metrics', () => {
       // meaningful if the recorder itself is provably alive. A wholly empty
       // day is the not_recording case instead.
       const out = detectExceptions([{ policy: 'report', total: 30, fallbacks: 0, failed: 0 }], [
-        { policy: 'contentDraft', total: SILENT_MIN_WEEKLY },
+        { policy: 'eventsEditorial', total: SILENT_MIN_WEEKLY },
         { policy: 'rarePolicy', total: SILENT_MIN_WEEKLY - 1 },
         { policy: 'report', total: 200 },
       ]);
       expect(out).toHaveLength(1);
-      expect(out[0]).toMatchObject({ policy: 'contentDraft', kind: 'gone_silent' });
+      expect(out[0]).toMatchObject({ policy: 'eventsEditorial', kind: 'gone_silent' });
     });
 
     it('gives bursty policies a quiet-days grace: no alarm while the recent window shows activity', () => {
@@ -545,17 +545,37 @@ describe('llm-dispatch-metrics', () => {
       const live = [{ policy: 'report', total: 30, fallbacks: 0, failed: 0 }];
       const priorWeek = [
         { policy: 'deepAnalysis', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS },
-        { policy: 'contentDraft', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS },
+        { policy: 'eventsEditorial', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS },
         { policy: 'report', total: 200, activeDays: 7 },
       ];
       const out = detectExceptions(live, priorWeek, null, true, new Set(['report']), new Set(['deepAnalysis']));
-      expect(out).toEqual([expect.objectContaining({ policy: 'contentDraft', kind: 'gone_silent' })]);
+      expect(out).toEqual([expect.objectContaining({ policy: 'eventsEditorial', kind: 'gone_silent' })]);
 
       const failing = [...live, { policy: 'deepAnalysis', total: 6, fallbacks: 2, failed: 1 }];
       const failOut = detectExceptions(failing, [{ policy: 'deepAnalysis', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS }], null, true, new Set(['report', 'deepAnalysis']), new Set(['deepAnalysis']));
       expect(failOut.map((e) => `${e.policy}:${e.kind}`)).toEqual([
         'deepAnalysis:all_providers_failed',
         'deepAnalysis:fallback_rate',
+      ]);
+    });
+
+    it('never flags on-demand policies (contentDraft) as gone silent, while still reporting failures and fallback spikes', () => {
+      const { detectExceptions, ON_DEMAND_POLICIES, DAILY_CADENCE_MIN_DAYS } = load();
+      expect([...ON_DEMAND_POLICIES]).toContain('contentDraft');
+      const live = [{ policy: 'report', total: 30, fallbacks: 0, failed: 0 }];
+      const priorWeek = [
+        { policy: 'contentDraft', total: 40, activeDays: DAILY_CADENCE_MIN_DAYS },
+        { policy: 'report', total: 200, activeDays: 7 },
+      ];
+      // Near-daily silence and 3-day silence both produce zero gone_silent alarms.
+      expect(detectExceptions(live, priorWeek, null, true, new Set(['contentDraft', 'report']))).toEqual([]);
+      expect(detectExceptions(live, priorWeek, null, true, new Set(['report']))).toEqual([]);
+      // Failures and fallback spikes on rows that exist still report.
+      const failing = [...live, { policy: 'contentDraft', total: 6, fallbacks: 2, failed: 1 }];
+      const failOut = detectExceptions(failing, priorWeek, null, true, new Set(['report', 'contentDraft']));
+      expect(failOut.map((e) => `${e.policy}:${e.kind}`)).toEqual([
+        'contentDraft:all_providers_failed',
+        'contentDraft:fallback_rate',
       ]);
     });
 
@@ -629,7 +649,7 @@ describe('llm-dispatch-metrics', () => {
       const out = detectExceptions([], [
         { policy: 'report', total: SILENT_MIN_WEEKLY * 3 },
         { policy: 'customerCopy', total: SILENT_MIN_WEEKLY * 3 },
-        { policy: 'contentDraft', total: SILENT_MIN_WEEKLY * 3 },
+        { policy: 'eventsEditorial', total: SILENT_MIN_WEEKLY * 3 },
       ], 'connection refused');
       // A dead recorder fully explains three absent policies — reporting all
       // three would be duplicate symptoms of one root cause.
