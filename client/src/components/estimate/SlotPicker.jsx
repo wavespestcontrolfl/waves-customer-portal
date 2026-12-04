@@ -425,7 +425,7 @@ export default function SlotPicker({
         if (cancelled) return;
         if (body === PAGE_TOOK_REFUSAL) { setLoading(false); return; }
         if (isContactReview(body)) { setLoading(false); reportContactReview(body); return; }
-        onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : null);
+        onMultiHourStatus?.(body?.multiHourManualScheduling === true ? body : false);
         setData(body);
         setLoading(false);
       })

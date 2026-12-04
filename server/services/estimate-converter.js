@@ -6921,7 +6921,10 @@ const EstimateConverter = {
     // two-program routes must stay separated at conversion even after that
     // gate is disabled, or the anchor is rewritten into one combined row and
     // the persisted mix no longer matches its members (codex #4351 P0).
-    const persistedCapacitySeparation = primaryOnlyCapacityReservation || combinedCapacity?.version === 2;
+    const persistedCapacitySeparation = primaryOnlyCapacityReservation
+      || combinedCapacity?.version === 2
+      || opts.separateFirstVisitServices === true
+      || opts.singleFirstVisitBilling === true;
     const separateReservedPrograms = persistedCapacitySeparation
       || process.env.GATE_SEPARATE_COMBO_VISITS === 'true';
     if (persistedCapacitySeparation) {

@@ -7032,8 +7032,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // linked appointment: no self-servable slots exist, so the accept CTA renders
   // WITHOUT a slot pick — the team schedules after approval.
   const commercialManualScheduleAccept = acceptance.mode === 'commercial_site_confirmation';
-  const multiHourManualScheduleAccept = acceptance.mode === 'multi_hour_office_schedule'
-    || (serviceMode !== 'one_time' && slotMultiHourOverride?.multiHourManualScheduling === true);
+  const multiHourManualScheduleAccept = (
+    acceptance.mode === 'multi_hour_office_schedule' && slotMultiHourOverride !== false
+  ) || (serviceMode !== 'one_time' && Boolean(slotMultiHourOverride?.multiHourManualScheduling));
   const manualScheduleAccept = commercialManualScheduleAccept || multiHourManualScheduleAccept;
   const firstVisitRequestOffered = acceptance.preferredTime?.offered === true && !restartQuote;
   const pendingFirstVisitRequest = sentFirstVisitRequest;
@@ -9923,7 +9924,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // A refused plan quote (staleQuoteNote) books nothing: the picker, the pick-a-time prompts, the sticky
   // booking bar and every "book" button read this one condition, so the banner's portal link is the
   // only way forward (codex pre-push P1).
-  const canShowSlotPicker = acceptance.mode === 'standard_slot_pick' && !staleQuoteNote;
+  const canShowSlotPicker = (
+    acceptance.mode === 'standard_slot_pick'
+    || (acceptance.mode === 'multi_hour_office_schedule' && serviceMode !== 'one_time' && Array.isArray(services) && services.length > 1)
+  ) && !staleQuoteNote;
   // Resolve the tier label unconditionally; whether the badge actually renders
   // is decided by per-section eligibility (server-authoritative
   // section.waveGuardTierEligible — true iff the section covers >=1 WaveGuard
