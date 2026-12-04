@@ -1,15 +1,8 @@
 /**
- * geo-grid-weak-neighborhoods.js — maps weak geo-grid map-pack pins to real
- * local neighborhoods for Google Business Profile posts (owner 2026-12-03).
- *
- * Reads the latest complete scan in `geo_grid_ranks` (no external API calls,
- * $0 spend), maps weak pins (not in pack or rank > 3) to verified neighborhoods
- * inside that office's footprint, and rotates 2 GBP posts per weak neighborhood
- * before advancing to the next weakest neighborhood.
- *
- * Fail-open everywhere: missing tables, empty scans, mocked DBs in unit tests,
- * or strong grids (#1–#3 everywhere) return null so callers fall back cleanly
- * to the office's normal city wording.
+ * Maps weak `geo_grid_ranks` map-pack pins to real local neighborhoods for GBP
+ * posts (owner 2026-12-03). Reads the latest complete scan ($0 external API
+ * spend) and rotates 2 GBP posts per weak neighborhood before advancing.
+ * Fail-open everywhere: missing scans, strong grids (#1-#3), or DB errors -> null.
  */
 
 const db = require('../../models/db');
@@ -17,16 +10,14 @@ const { resolveLocation } = require('../../config/locations');
 const { addETDays } = require('../../utils/datetime-et');
 
 const DEFAULT_KEYWORD = 'pest control';
-const WEAK_RANK_THRESHOLD = 3; // rank 1–3 is in the 3-pack; null or >3 is weak
-const MAX_MATCH_MILES = 5.0; // ignore far-edge unpopulated ranch/water pins
+const WEAK_RANK_THRESHOLD = 3;
+const MAX_MATCH_MILES = 5.0;
 const DEFAULT_LOOKBACK_DAYS = 21;
 const DEFAULT_POSTS_PER_NEIGHBORHOOD = 2;
 const EARTH_RADIUS_MILES = 3958.8;
 
-// Normalized primary cities that belong to each office's own geo-grid. A post
-// explicitly targeting an outer town (e.g. North Port posted on the Venice
-// profile, or Palmetto posted on Parrish) must keep that town on line 1 instead
-// of swapping in a neighborhood near the office center.
+// Primary cities owned by each office's geo-grid; outer towns (North Port,
+// Palmetto, Siesta Key, etc.) keep their own town name on line 1.
 const PRIMARY_OFFICE_CITIES = Object.freeze({
   bradenton: new Set(['bradenton', 'lakewood ranch']),
   parrish: new Set(['parrish']),
@@ -34,10 +25,8 @@ const PRIMARY_OFFICE_CITIES = Object.freeze({
   venice: new Set(['venice']),
 });
 
-// Verified residential communities inside each office's 5×5 geo-grid footprint.
-// Every name is strictly vetted NOT to contain any foreign city name from
-// CITY_TO_LOCATION so city-grounding guards (mentionsOtherCity) never reject
-// generated GBP drafts.
+// Verified communities inside each office's 5x5 grid. Every name avoids foreign
+// city tokens so Studio.mentionsOtherCity stays green.
 const OFFICE_NEIGHBORHOODS = Object.freeze({
   bradenton: Object.freeze([
     { name: 'Heritage Harbour', lat: 27.4795, lng: -82.4635 },
@@ -106,16 +95,14 @@ function isPrimaryOfficeCity(officeId, cityLabel) {
   const office = normalizeOfficeId(officeId);
   if (!office) return false;
   const city = String(cityLabel || '').trim().toLowerCase();
-  if (!city) return true;
-  return PRIMARY_OFFICE_CITIES[office].has(city);
+  return !city || PRIMARY_OFFICE_CITIES[office].has(city);
 }
 
 function haversineMiles(lat1, lng1, lat2, lng2) {
   const toRad = (deg) => (deg * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
   const dLng = toRad(lng2 - lng1);
-  const a = Math.sin(dLat / 2) ** 2
-    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return 2 * EARTH_RADIUS_MILES * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
@@ -147,28 +134,16 @@ function pinSeverityScore(pin) {
   return Number.isFinite(rank) ? rank : 25;
 }
 
-/**
- * Pure: map weak pins from a single scan onto verified office neighborhoods,
- * sorted weakest-first (most missed pins, highest total weakness score, worst
- * single rank, then stable catalog index).
- */
 function rankWeakNeighborhoods(officeId, pins = [], { maxMiles = MAX_MATCH_MILES } = {}) {
   const office = normalizeOfficeId(officeId);
   if (!office || !Array.isArray(pins) || !pins.length) return [];
-
   const buckets = new Map();
   for (const pin of pins) {
     if (!isWeakPin(pin)) continue;
     const hit = nearestNeighborhood(office, Number(pin.latitude), Number(pin.longitude), maxMiles);
     if (!hit) continue;
     const entry = buckets.get(hit.name) || {
-      name: hit.name,
-      officeId: office,
-      catalogIndex: hit.index,
-      weakPins: 0,
-      missedPins: 0,
-      severitySum: 0,
-      worstRank: 0,
+      name: hit.name, officeId: office, catalogIndex: hit.index, weakPins: 0, missedPins: 0, severitySum: 0, worstRank: 0,
     };
     entry.weakPins += 1;
     if (pin.found_in_pack === false || pin.map_pack_rank == null) entry.missedPins += 1;
@@ -177,12 +152,8 @@ function rankWeakNeighborhoods(officeId, pins = [], { maxMiles = MAX_MATCH_MILES
     if (sev > entry.worstRank) entry.worstRank = sev;
     buckets.set(hit.name, entry);
   }
-
   return Array.from(buckets.values()).sort((a, b) => (
-    b.missedPins - a.missedPins
-    || b.severitySum - a.severitySum
-    || b.weakPins - a.weakPins
-    || a.catalogIndex - b.catalogIndex
+    b.missedPins - a.missedPins || b.severitySum - a.severitySum || b.weakPins - a.weakPins || a.catalogIndex - b.catalogIndex
   ));
 }
 
@@ -194,30 +165,26 @@ function textMentionsNeighborhood(text, neighborhoodName) {
   const hay = String(text || '').toLowerCase();
   const needle = String(neighborhoodName || '').trim().toLowerCase();
   if (!hay || !needle) return false;
-  const rx = new RegExp(`(^|[^a-z0-9])${escapeRegex(needle)}($|[^a-z0-9])`, 'i');
-  return rx.test(hay);
+  return new RegExp(`(^|[^a-z0-9])${escapeRegex(needle)}($|[^a-z0-9])`, 'i').test(hay);
 }
 
-/**
- * Pure: pick the weakest neighborhood that has fewer than `postsPerNeighborhood`
- * (default 2) recent GBP posts naming it. Once every weak neighborhood hits the
- * target count, cycle to the lowest-count weakest neighborhood.
- */
+// Keep posts paired (e.g. 2 per neighborhood) on the first pass AND every
+// subsequent cycle: once all ranked neighborhoods reach 2, target quota moves to 4.
 function selectWeakNeighborhoodFromHistory(ranked = [], recentTexts = [], { postsPerNeighborhood = DEFAULT_POSTS_PER_NEIGHBORHOOD } = {}) {
   if (!Array.isArray(ranked) || !ranked.length) return null;
+  const per = Math.max(1, Number(postsPerNeighborhood) || DEFAULT_POSTS_PER_NEIGHBORHOOD);
   const texts = Array.isArray(recentTexts) ? recentTexts.filter(Boolean) : [];
   const scored = ranked.map((item) => ({
     ...item,
     recentPosts: texts.reduce((n, txt) => n + (textMentionsNeighborhood(txt, item.name) ? 1 : 0), 0),
   }));
-  const underTarget = scored.find((item) => item.recentPosts < postsPerNeighborhood);
-  if (underTarget) return underTarget;
-  return [...scored].sort((a, b) => (
-    a.recentPosts - b.recentPosts
-    || b.missedPins - a.missedPins
-    || b.severitySum - a.severitySum
-    || a.catalogIndex - b.catalogIndex
-  ))[0];
+  const minCycles = Math.min(...scored.map((item) => Math.floor(item.recentPosts / per)));
+  const targetQuota = (minCycles + 1) * per;
+  return scored.find((item) => item.recentPosts < targetQuota) || scored[0];
+}
+
+function safeJsonParse(raw, fallback) {
+  try { return JSON.parse(raw); } catch { return fallback; }
 }
 
 function extractGbpTextsForOffice(rows, officeId) {
@@ -233,38 +200,21 @@ function extractGbpTextsForOffice(rows, officeId) {
 
     if (posted.length > 0) {
       const gbpEntries = posted.filter((p) => p && p.platform === 'gbp' && p.location === officeId);
-      const succeeded = gbpEntries.some((p) => p.success === true);
-      if (!succeeded) continue;
-
+      if (!gbpEntries.some((p) => p.success === true)) continue;
       const entryText = gbpEntries.find((p) => p.success === true && typeof p.content === 'string' && p.content.trim())?.content;
-      if (entryText) {
-        texts.push(entryText);
-      } else if (pub && typeof pub[contentKey] === 'string' && pub[contentKey].trim()) {
-        texts.push(pub[contentKey]);
-      } else if (row.source_type === 'content_engine' && typeof row.description === 'string' && row.description.trim()) {
-        texts.push(row.description);
-      }
+      if (entryText) texts.push(entryText);
+      else if (pub && typeof pub[contentKey] === 'string' && pub[contentKey].trim()) texts.push(pub[contentKey]);
+      else if (row.source_type === 'content_engine' && typeof row.description === 'string' && row.description.trim()) texts.push(row.description);
       continue;
     }
-
-    if (pub && typeof pub[contentKey] === 'string' && pub[contentKey].trim()) {
-      texts.push(pub[contentKey]);
-    }
+    if (pub && typeof pub[contentKey] === 'string' && pub[contentKey].trim()) texts.push(pub[contentKey]);
   }
   return texts;
 }
 
-function safeJsonParse(raw, fallback) {
-  try { return JSON.parse(raw); } catch { return fallback; }
-}
-
 function canQueryKnex(knex) {
   if (!knex || typeof knex !== 'function') return false;
-  // In unit tests without DATABASE_URL or a mocked db module, avoid opening a
-  // real socket connection to localhost:5432 on default `db`.
-  if (knex === db && process.env.NODE_ENV === 'test' && !process.env.DATABASE_URL && typeof knex.mock !== 'object') {
-    return false;
-  }
+  if (knex === db && process.env.NODE_ENV === 'test' && !process.env.DATABASE_URL && typeof knex.mock !== 'object') return false;
   return true;
 }
 
@@ -280,7 +230,6 @@ async function fetchLatestCompletePins(knex, officeId, keyword) {
     if (filterKeyword) q = q.whereRaw('lower(keyword) = ?', [filterKeyword]);
     return q.first();
   };
-
   const latest = (await findRun(kw)) || (await findRun(null));
   if (!latest) return [];
   return knex('geo_grid_ranks')
@@ -293,17 +242,15 @@ async function fetchRecentGbpPostTexts(knex, officeId, { lookbackDays = DEFAULT_
   const rows = await knex('social_media_posts')
     .where({ status: 'published' })
     .where('published_at', '>=', since)
+    .whereRaw(
+      "(coalesce(platforms_posted::text, '') like ? OR coalesce(published_content::text, '') like ?)",
+      [`%${officeId}%`, `%gbp_${officeId}%`],
+    )
     .orderBy('published_at', 'desc')
-    .limit(150)
     .select('published_content', 'platforms_posted', 'source_type', 'description');
   return extractGbpTextsForOffice(rows, officeId);
 }
 
-/**
- * Fail-open DB reader: returns `{ name, officeId, weakPins, missedPins, recentPosts }`
- * for the weakest geo-grid neighborhood needing a GBP post, or null if no scan
- * exists, the office already ranks #1–#3 across the grid, or the DB is unavailable.
- */
 async function pickWeakNeighborhood(officeOrCity, {
   cityLabel,
   keyword = DEFAULT_KEYWORD,
@@ -323,11 +270,7 @@ async function pickWeakNeighborhood(officeOrCity, {
     if (!ranked.length) return null;
 
     let recentTexts = [];
-    try {
-      recentTexts = await fetchRecentGbpPostTexts(knex, officeId, { lookbackDays, now });
-    } catch {
-      recentTexts = [];
-    }
+    try { recentTexts = await fetchRecentGbpPostTexts(knex, officeId, { lookbackDays, now }); } catch { recentTexts = []; }
     return selectWeakNeighborhoodFromHistory(ranked, recentTexts, { postsPerNeighborhood });
   } catch {
     return null;

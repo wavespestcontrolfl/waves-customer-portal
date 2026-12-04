@@ -34,7 +34,7 @@ const { dispatchWithFallback } = require('./llm/call');
 const { etParts } = require('../utils/datetime-et');
 const { isTrustedWavesUrl, resolveTrustedWavesUrl } = require('../utils/trusted-waves-url');
 const { linkedinArticleCard } = require('./linkedin-article');
-const { pickWeakNeighborhood } = require('./seo/geo-grid-weak-neighborhoods');
+const { pickWeakNeighborhood, textMentionsNeighborhood } = require('./seo/geo-grid-weak-neighborhoods');
 
 const FACEBOOK_PAGE_ID = process.env.FACEBOOK_PAGE_ID;
 const INSTAGRAM_ACCOUNT_ID = process.env.INSTAGRAM_ACCOUNT_ID;
@@ -882,12 +882,10 @@ const maskPhones = (text) => String(text).replace(PHONE_PATTERN, '[phone]');
 const issuesForLog = (issues) => maskPhones(issues.join('; '));
 
 // Hard guard for AI-generated GBP copy: Google rejects GBP posts containing
-// phone numbers (a Learn More button is attached). Preserves paragraph breaks
-// (\n\n) so 150-220 word multi-paragraph posts stay scannable.
+// phone numbers (a Learn More button is attached). Preserves paragraph breaks.
 function stripGbpPhones(text) {
   const raw = String(text || '');
-  const rx = new RegExp(PHONE_PATTERN.source, 'g');
-  if (!rx.test(raw)) return raw.trim();
+  if (!new RegExp(PHONE_PATTERN.source, 'g').test(raw)) return raw.trim();
   return raw
     .replace(new RegExp(PHONE_PATTERN.source, 'g'), '')
     .replace(/[ \t]{2,}/g, ' ')
@@ -896,6 +894,27 @@ function stripGbpPhones(text) {
     .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+// Deterministic line-1 weak-neighborhood guard ($0 spend, no extra model calls):
+// if the model omitted the targeted neighborhood from sentence 1, prepend a clean
+// cue while preserving any leading blog-share emoji and staying <= 1,500 chars.
+function ensureGbpNeighborhoodLead(text, neighborhood, { preserveLeadingEmoji = false } = {}) {
+  const body = String(text || '').trim();
+  const name = String(neighborhood || '').trim();
+  if (!body || !name) return body;
+  const firstSentence = body.split(/(?<=[.!?])\s+|\n+/)[0] || '';
+  if (textMentionsNeighborhood(firstSentence, name)) return body;
+  const prefix = `${name} homeowners: `;
+  if (preserveLeadingEmoji) {
+    const match = body.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s+/u);
+    if (match) {
+      const candidate = `${match[1]} ${prefix}${body.slice(match[0].length)}`;
+      return candidate.length <= PLATFORM_LENGTH_LIMITS.gbp ? candidate : body;
+    }
+  }
+  const candidate = `${prefix}${body}`;
+  return candidate.length <= PLATFORM_LENGTH_LIMITS.gbp ? candidate : body;
 }
 
 // LinkedIn also shows an article card under a post with a link: the card
@@ -1216,19 +1235,12 @@ This post appears on Google Search and Maps for local customers.
 Format:
 - The VERY FIRST character must be a single emoji that matches the topic (🦎 🍄 🐜 🌱 ☔ — pick what fits), then the text
 - ${gbpFirstSentenceRule}
-- Lead with a useful seasonal or practical tip, then add concrete local detail on what to look for and what helps
+- Lead with a useful seasonal or practical tip, then add concrete local detail on what to look for, why it happens here, and what helps
 - Sound like a local expert sharing advice, not an ad — never salesy
 - End by pointing at the article ("Full breakdown on the blog" or "See the full guide") — NEVER "Schedule an inspection", "book", "call us", or any sales pitch; a Learn More button linking to the article is attached automatically
 - 150-220 words total (stay strictly under 1,400 characters) in 2-3 short, scannable paragraphs
 - Do NOT include any URL or phone number — a button will be attached
 - Do NOT use hashtags
-
-GOOD example:
-"🌱 Seeing crispy patches spreading across your St. Augustine in The Lake Club near Lakewood Ranch? Before you crank up the sprinklers, take five minutes to check the sunny edge along your driveway or sidewalk. Southern chinch bugs feed right at the blade base and drain moisture from the grass faster than extra water can replace it.
-
-During warm, dry stretches between Gulf Coast showers, chinch bugs build up in hot spots near concrete and reflected heat. Push the turf apart at the border between green and yellowed grass and look closely at the soil line for tiny black-and-white adults or orange nymphs moving through the thatch. Catching them early keeps small patches from merging.
-
-Overwatering stressed St. Augustine only invites gray leaf spot and root rot while the insects keep feeding underneath. Knowing how to spot the difference between drought stress, fungus, and chinch bug feeding saves time and turf every season. Full breakdown on the blog."
 
 BAD ending (do NOT write like this): "...Schedule a lawn inspection before the patch grows."
 
@@ -1241,19 +1253,12 @@ This post appears on Google Search and Maps for local customers.
 
 Format:
 - ${gbpFirstSentenceRule}
-- Lead with a useful seasonal or practical tip, then add concrete local detail on what to look for and what helps
+- Lead with a useful seasonal or practical tip, then add concrete local detail on what to look for, why it happens here, and what helps
 - Sound like a local expert sharing advice, not an ad
 - End with a clear next step ("Schedule an inspection" or "See the full guide")
 - 150-220 words total (stay strictly under 1,400 characters) in 2-3 short, scannable paragraphs
 - Do NOT include any URL or phone number — a button will be attached
 - Do NOT use hashtags
-
-GOOD example:
-"Seeing crispy patches spreading across your St. Augustine in The Lake Club near Lakewood Ranch? Before you crank up the sprinklers, take five minutes to check the sunny edge along your driveway or sidewalk. Southern chinch bugs feed right at the blade base and drain moisture from the grass faster than extra water can replace it.
-
-During warm, dry stretches between Gulf Coast showers, chinch bugs build up in hot spots near concrete and reflected heat. Push the turf apart at the border between green and yellowed grass and look closely at the soil line for tiny black-and-white adults or orange nymphs moving through the thatch. Catching them early keeps small patches from merging.
-
-Overwatering stressed St. Augustine only invites gray leaf spot and root rot while the insects keep feeding underneath. Knowing how to spot the difference between drought stress, fungus, and chinch bug feeding saves time and turf every season. Schedule an inspection before the patch spreads."
 
 Article title: ${safeTitle}
 Article summary: ${safeDesc}`,
@@ -1272,11 +1277,15 @@ Article summary: ${safeDesc}`,
     laneId: 'social_copy',
     text: prompt,
     jsonMode: false,
-    maxTokens: platform === 'gbp' ? 650 : 500,
+    maxTokens: 500,
   });
   if (!response.ok) throw new Error('Social copy providers unavailable');
   const cleaned = stripModelWrapper(response.text);
-  return platform === 'gbp' ? stripGbpPhones(cleaned) : cleaned;
+  if (platform !== 'gbp') return cleaned;
+  const finalized = ensureGbpNeighborhoodLead(stripGbpPhones(cleaned), safeNeighborhood, { preserveLeadingEmoji: blogShare });
+  const words = finalized.split(/\s+/).filter(Boolean).length;
+  if (words < 100) logger.warn(`[social] GBP generated copy short (${words} words) for ${safeLocation || 'local'}`);
+  return finalized;
 }
 
 // ── AI copy for the Social Content Studio (campaign-framed, context-grounded) ──
@@ -1358,7 +1367,7 @@ ${grounding}`,
     laneId: 'social_copy',
     text: `${prompts[platform] || prompts.facebook}\n\n${campaignProseRules}`,
     jsonMode: false,
-    maxTokens: platform === 'gbp' ? 750 : 600,
+    maxTokens: 600,
   });
   if (!response.ok) throw new Error('Campaign copy providers unavailable');
   return stripModelWrapper(response.text);
@@ -1373,9 +1382,10 @@ async function generateCampaignDrafts({ topic, facts, cta, city, service, channe
   await Promise.all(list.map(async (platform) => {
     try {
       let text = await generateCampaignContent(platform, { topic, facts, cta, city, service, neighborhood });
-      // Hard guard: GBP copy must never carry a phone number (a button is attached).
+      // Hard guard: GBP copy must never carry a phone number and always leads
+      // with the targeted weak neighborhood when one was selected.
       if (platform === 'gbp') {
-        text = stripGbpPhones(text);
+        text = ensureGbpNeighborhoodLead(stripGbpPhones(text), neighborhood);
       }
       // Run the SAME guard callers apply (pricing claims, safety overclaims,
       // hallucinated phone numbers, length). Omit invalid AI output so the

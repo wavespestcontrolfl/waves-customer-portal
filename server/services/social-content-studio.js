@@ -2399,16 +2399,15 @@ async function resolveStudioWeakNeighborhood(input, context, channels) {
 // to the deterministic template, so a Claude outage/invalid output never blocks
 // a post and the copy is always present + length-valid.
 async function buildCampaignDraftsAI(input, context) {
-  const template = buildCampaignDrafts(input, context);
+  const channels = normalizeChannels(input.channels);
+  const neighborhood = await resolveStudioWeakNeighborhood(input, context, channels);
+  const template = buildCampaignDrafts(neighborhood ? { ...input, neighborhood } : input, context);
   try {
-    if (typeof SocialMediaService.generateCampaignDrafts !== 'function' || !process.env.ANTHROPIC_API_KEY) {
+    if (typeof SocialMediaService.generateCampaignDrafts !== 'function' || !process.env.ANTHROPIC_API_KEY || !channels.length) {
       return template;
     }
-    const channels = normalizeChannels(input.channels);
-    if (!channels.length) return template;
     const svc = relevantServices(context, input)[0];
     const targetCity = context?.location?.city || input.city;
-    const neighborhood = await resolveStudioWeakNeighborhood(input, context, channels);
     const ai = await SocialMediaService.generateCampaignDrafts({
       topic: cleanText(input.topic, 200),
       facts: campaignFactPack(context, input),
@@ -2418,9 +2417,7 @@ async function buildCampaignDraftsAI(input, context) {
       channels,
       ...(neighborhood ? { neighborhood } : {}),
     });
-    const out = neighborhood
-      ? buildCampaignDrafts({ ...input, neighborhood }, context)
-      : { ...template };
+    const out = { ...template };
     // Belt and suspenders: even with a city-scrubbed fact pack the model can
     // still name a stray city. A cross-city draft falls back to the
     // (city-clean) template for that channel instead of publishing mixed-city

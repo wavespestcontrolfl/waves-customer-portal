@@ -177,6 +177,21 @@ describeDb('geo-grid weak neighborhoods through PostgreSQL', () => {
     // Now The Lake Club has 2 valid recent posts -> advances to Waterside
     const third = await pickWeakNeighborhood('bradenton', { now, knex });
     expect(third).toMatchObject({ name: 'Waterside', recentPosts: 0 });
+
+    // Flood 160 newer unrelated Facebook/Sarasota posts inside the 21-day window:
+    // SQL office-filtering must still see Bradenton's 2 posts and stay on Waterside.
+    const unrelated = Array.from({ length: 160 }, (_, i) => ({
+      title: `Unrelated social post ${i}`,
+      source_type: 'rss',
+      status: 'published',
+      published_at: new Date(now.getTime() - (i + 1) * 60_000),
+      platforms_posted: JSON.stringify([{ platform: 'facebook', success: true, content: 'General SWFL update' }]),
+      published_content: JSON.stringify({ facebook: 'General SWFL update' }),
+    }));
+    await knex('social_media_posts').insert(unrelated);
+
+    const afterFlood = await pickWeakNeighborhood('bradenton', { now, knex });
+    expect(afterFlood).toMatchObject({ name: 'Waterside', recentPosts: 0 });
   });
 
   test('returns null when every pin in the latest complete scan ranks #1-#3', async () => {
