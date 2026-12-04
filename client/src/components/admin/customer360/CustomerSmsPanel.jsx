@@ -25,7 +25,7 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { appendStaticLinkClause, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, removeLink, reviewEmailNote } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
@@ -98,6 +98,60 @@ function writeConsultationLine(identity, value) {
   } catch {
     /* storage unavailable — falls back to the wording+host heuristic */
   }
+}
+
+// The review request the schedule stop menu put in this draft (Phase 4, owner 2026-12-03): its link, the exact line,
+// the inline review row it belongs to, whether the email goes too (Both), and the greeted text when the menu started
+// the draft. Kept beside the draft so closing and reopening the sheet keeps it. It counts only while its link is in
+// the draft: /sms refuses a reviewRequestId whose link is not in the body.
+const reviewAskKey = (identity) => {
+  const staffId = getAdminUser()?.id;
+  return staffId ? `c360:sms-review-ask:${staffId}:${identity}` : null;
+};
+function readReviewAsk(identity) {
+  try {
+    return JSON.parse(sessionStorage.getItem(reviewAskKey(identity) || "") || "null");
+  } catch {
+    return null;
+  }
+}
+function writeReviewAsk(identity, entry) {
+  try {
+    const key = reviewAskKey(identity);
+    if (!key) return;
+    if (entry) sessionStorage.setItem(key, JSON.stringify(entry));
+    else sessionStorage.removeItem(key);
+  } catch {
+    /* storage unavailable — the review request lives in state for this mount */
+  }
+}
+const liveReviewAsk = (entry, body) => (entry?.requestId && bodyHasLink(body, entry.url) ? entry : null);
+// The send names the review row only while its link is in the body; Both also asks for the email.
+function reviewSendFields(entry, body) {
+  const live = liveReviewAsk(entry, body);
+  if (!live) return {};
+  return live.emailToo ? { reviewRequestId: live.requestId, reviewRequestEmail: true } : { reviewRequestId: live.requestId };
+}
+
+// The Email channel sent the review request, so its cooldown has started and /sms would refuse a send that still
+// carries the menu's Text or Both link. That link comes out of the saved draft (the sheet is closed while the stop
+// menu is open, so storage holds the only copy): the greeted text whole if the menu started the draft and it is
+// unchanged, else the menu's line, then the address wherever bodyHasLink finds it, so the person's words stay. While
+// the link is somehow still there, its review row stays tracked (without the email), so a send names it and /sms
+// refuses it. Returns whether the link came out.
+export function dropEmailedReviewLink(identity) {
+  const entry = readReviewAsk(identity);
+  const draft = readDraft(identity);
+  if (!entry?.url || !bodyHasLink(draft, entry.url)) {
+    writeReviewAsk(identity, null);
+    return false;
+  }
+  const kept = draft.trim() === entry.prefill ? "" : draft.split(entry.line).join("");
+  const next = removeLink(kept, entry.url).replace(/\n{3,}/g, "\n\n").trim();
+  writeDraft(identity, next);
+  const out = !bodyHasLink(next, entry.url);
+  writeReviewAsk(identity, out ? null : { ...entry, emailToo: false });
+  return out;
 }
 
 function stampLabel(iso) {
@@ -304,6 +358,8 @@ function CustomerSmsComposer({
   sentNote,
   nameCheck,
   quickReplies,
+  review,
+  onDontEmail,
   onDraftChange,
   onQuickReplySelect,
   onSend,
@@ -333,6 +389,14 @@ function CustomerSmsComposer({
             disabled={sending}
           />
           <GreetingNameNote check={nameCheck} disabled={sending} />
+          {review?.emailToo ? (
+            <div role="status" className="flex items-center justify-between gap-3 mt-2 text-14 text-zinc-700">
+              <span>Review email also goes out when you send.</span>
+              <Button size="sm" variant="secondary" onClick={onDontEmail} disabled={sending} className="shrink-0">
+                Don't email
+              </Button>
+            </div>
+          ) : null}
           <div className="flex items-center justify-between gap-3 mt-2">
             <div className="min-w-0 text-14" aria-live="polite">
               {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
@@ -388,6 +452,7 @@ export default function CustomerSmsPanel({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [sentNote, setSentNote] = useState("");
+  const [reviewAsk, setReviewAsk] = useState(() => (identity ? readReviewAsk(identity) : null));
   const [pendingNew, setPendingNew] = useState(0);
   const [liveNote, setLiveNote] = useState("");
   const nameCheck = useGreetingNameCheck({ customerId, text: draft, setText: (value) => onDraftChange(value) });
@@ -414,6 +479,7 @@ export default function CustomerSmsPanel({
     setSentNote("");
     setPendingNew(0);
     setLiveNote("");
+    setReviewAsk(identity ? readReviewAsk(identity) : null);
     knownIdsRef.current = new Set();
     const base = identity ? readDraft(identity) || initialDraft : "";
     draftRef.current = base;
@@ -466,6 +532,11 @@ export default function CustomerSmsPanel({
       draftRef.current = next;
       setDraft(next);
       writeDraft(identity, next);
+      if (link.kind === "review_request") {
+        const entry = { url: link.url, line: link.line, requestId: link.requestId, emailToo: link.emailToo, prefill: current.trim() ? null : next };
+        setReviewAsk(entry);
+        writeReviewAsk(identity, entry);
+      }
     }
     // Every run: the reset effect above clears the note when StrictMode re-runs mount effects.
     setSentNote(link.note);
@@ -571,6 +642,12 @@ export default function CustomerSmsPanel({
     setLiveNote(`${chip.label} reply inserted.`);
   };
 
+  const dontEmailReview = () => {
+    const entry = { ...reviewAsk, emailToo: false };
+    setReviewAsk(entry);
+    writeReviewAsk(identity, entry);
+  };
+
   const send = async () => {
     const body = draft.trim();
     if (sendingRef.current || !body || !phone || !identity) return;
@@ -583,16 +660,18 @@ export default function CustomerSmsPanel({
     try {
       const result = await adminFetch(leadId ? `/admin/leads/${leadId}/send-sms` : "/admin/communications/sms", {
         method: "POST",
-        body: JSON.stringify(leadId ? { message: body, to } : { to, body, ...(customerId ? { customerId } : {}), messageType: "manual" }),
+        body: JSON.stringify(leadId ? { message: body, to } : { to, body, ...(customerId ? { customerId } : {}), messageType: "manual", ...reviewSendFields(reviewAsk, body) }),
       });
       if (!isAcceptedSms(result)) {
         throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");
       }
       if (customerRef.current === forCustomerId) {
         setDraft("");
-        setSentNote("Provider accepted; delivery is not yet confirmed.");
+        setReviewAsk(null);
+        setSentNote(`Provider accepted; delivery is not yet confirmed.${reviewEmailNote(result.reviewEmail)}`);
       }
       writeDraft(forCustomerId, "");
+      writeReviewAsk(forCustomerId, null);
       notifyUnreadChanged();
       onSent?.();
       if (customerRef.current === forCustomerId) await load({ silent: true });
@@ -670,6 +749,8 @@ export default function CustomerSmsPanel({
         sentNote={sentNote}
         nameCheck={nameCheck}
         quickReplies={quickReplies}
+        review={liveReviewAsk(reviewAsk, draft)}
+        onDontEmail={dontEmailReview}
         onDraftChange={onDraftChange}
         onQuickReplySelect={handleQuickReplyTap}
         onSend={send}

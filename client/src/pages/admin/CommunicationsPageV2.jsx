@@ -81,7 +81,7 @@ import React, {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES } from "../../lib/composerLinks";
+import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES, reviewEmailNote } from "../../lib/composerLinks";
 import {
   Bot,
   FileText,
@@ -923,23 +923,6 @@ export function buildMovingPrefill({ firstName, url }) {
   const first = String(firstName || "").trim();
   if (!first || !url) return null;
   return `Hi ${first}, it's Waves. Moving? Tell us your new address and move dates here: ${url}`;
-}
-
-// Both-channel review ask: the /sms response says whether the email copy went.
-export function reviewEmailNote(outcome) {
-  if (!outcome) return "";
-  if (outcome.sent) return " Review request emailed too.";
-  const why = {
-    text_not_sent: "the text did not go out, so the email was held back",
-    no_email: "no email on file",
-    email_off: "review emails are off in their preferences",
-    email_blocked: "the address is suppressed",
-    prefs_unavailable: "preferences could not be read",
-    email_not_attempted: "the text went out but its delivery could not be recorded, so the email was held back — send it from Quick Links",
-    email_uncertain: "it may or may not have gone out — check the customer's email log before sending it again",
-    already_reviewed: "this customer is already marked as having left a review",
-  }[outcome.reason] || "it could not be sent";
-  return ` Review email skipped — ${why}.`;
 }
 
 // The Quick Links sheet's "For this customer" rows. reschedule/reservice

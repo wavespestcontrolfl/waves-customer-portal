@@ -246,6 +246,16 @@ export function stripLinkLines(body, url) {
     .trim();
 }
 
+// Takes the link out wherever bodyHasLink finds it (scheme optional, case
+// ignored) and keeps the words around it.
+export function removeLink(body, url) {
+  const text = String(body || "");
+  const frag = linkFragment(url);
+  if (!frag) return text;
+  const pattern = frag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`(?:https?://)?${pattern}`, "gi"), "");
+}
+
 // A clause that already names Waves skips the "it's Waves." intro: say Waves
 // once (owner ruling 2026-09-28).
 const SAYS_WAVES_RE = /\bWaves\b/;
@@ -289,3 +299,28 @@ export const CUSTOMER_LINK_NOTES = {
   receipt: (d) => `Receipt link added${d.receipt?.invoiceNumber ? ` — invoice ${d.receipt.invoiceNumber}` : ""}${d.receipt?.paidAt ? `, paid ${d.receipt.paidAt}` : ""}.`,
   project_report: (d) => `Project report link added${d.projectReport?.title ? ` — ${d.projectReport.title}` : ""}${d.projectReport?.projectDate ? ` (${d.projectReport.projectDate})` : ""}.`,
 };
+
+// The review request's channels (owner ruling 2026-09-03: text, email or both, the operator's choice), as
+// Communications' Insert Link sheet and the schedule stop menu offer them.
+export const LINK_CHANNELS = [
+  ["sms", "Text", "Puts the link in this message"],
+  ["email", "Email", "Sends the review email now"],
+  ["both", "Both", "Link here, and the email goes out when you send"],
+];
+
+// Both-channel review ask: the /sms response says whether the email copy went.
+export function reviewEmailNote(outcome) {
+  if (!outcome) return "";
+  if (outcome.sent) return " Review request emailed too.";
+  const why = {
+    text_not_sent: "the text did not go out, so the email was held back",
+    no_email: "no email on file",
+    email_off: "review emails are off in their preferences",
+    email_blocked: "the address is suppressed",
+    prefs_unavailable: "preferences could not be read",
+    email_not_attempted: "the text went out but its delivery could not be recorded, so the email was held back — send it from Quick Links",
+    email_uncertain: "it may or may not have gone out — check the customer's email log before sending it again",
+    already_reviewed: "this customer is already marked as having left a review",
+  }[outcome.reason] || "it could not be sent";
+  return ` Review email skipped — ${why}.`;
+}
