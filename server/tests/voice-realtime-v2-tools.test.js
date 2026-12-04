@@ -196,16 +196,21 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     await executeRealtimeV2Tool('find_slots', { when: 'Friday afternoon', zip: '34202' }, {});
     expect(mockRelayExecute).toHaveBeenCalledWith('find_slots', { when: 'Friday afternoon', zip: '34202' }, {});
 
-    mockRelayExecute.mockResolvedValueOnce('Reservice ticket saved.');
+    expect(await executeRealtimeV2Tool('get_pricing', { service: 'rodent_trapping', property_type: 'commercial' }, {})).toMatch(/Quoted rodent_trapping/i);
+    expect(mockPricingText).toHaveBeenCalledWith(expect.objectContaining({ service: 'rodent_trapping', property_type: 'commercial' }), { practiceLine: false });
+
+    const markCaptured = jest.fn();
+    mockRelayExecute.mockImplementationOnce(async (_t, _a, c) => { c.markCaptured({ id: 'lead-1' }, { holdOpen: false }); return 'Reservice ticket saved.'; });
     mockRelayExecute.mockResolvedValueOnce('Consent could not be saved right now.');
     const optOutOutcome = await executeRealtimeV2Tool('log_callback', {
       is_reservice: true, call_summary: 'Ants returned', requested_service: 'pest control',
       do_not_contact_request: true, preferred_contact_method: 'phone', contact_preference: 'call only',
-    }, { customerId: 'cust-1', callerVerified: true, customerTier: 'full' });
+    }, { customerId: 'cust-1', callerVerified: true, customerTier: 'full', markCaptured });
     expect(mockRelayExecute).toHaveBeenCalledWith('request_reservice', { lane: 'pest', issue: 'Ants returned', urgent: false }, expect.any(Object));
     expect(mockRelayExecute).toHaveBeenCalledWith('capture_lead', expect.objectContaining({
       do_not_contact_request: true, preferred_contact_method: 'phone', contact_preference: 'call only',
     }), expect.any(Object));
+    expect(markCaptured).toHaveBeenCalledWith({ id: 'lead-1' }, { holdOpen: true });
     expect(optOutOutcome).toContain('Reservice ticket saved.');
     expect(optOutOutcome).toContain('Consent could not be saved right now.');
   });
@@ -333,13 +338,24 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     }));
     resolveLocSpy.mockRestore();
 
-    // Production new-caller ok commits cleanly and marks call requested (reminder pre-close runs atomically inside commitVoiceBooking tx).
+    // International caller ID matched by last10 to US callback_phone cannot confirm new account.
+    commitSpy.mockClear();
+    resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
+    const intlOut = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'Rodent Trapping', first_name: 'Randy', last_name: 'M', zip: '34202', address_line1: '8309 Genoa Blvd', callback_phone: '+19415550199', address_confirmed: true,
+    }, { from: '+449415550199', callerVerified: true, customerTier: 'new_caller', resolveSlotRef: () => offer, bookingRequested: () => false });
+    expect(intlOut).toMatch(/US\/Canada callback line/i);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Production new-caller ok commits cleanly using verified inbound NANP phone (not callback substitute).
+    commitSpy.mockClear();
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
     commitSpy.mockResolvedValueOnce({ status: 'ok', scheduledServiceId: 'ss-99', customerId: 'cust-new', callLogId: 'call-1' });
     const okOut = await executeRealtimeV2Tool('book_visit', {
       slot_ref: 'S1', service: 'Rodent Trapping', first_name: 'Randy', last_name: 'M', zip: '34202', address_line1: '8309 Genoa Blvd', address_confirmed: true,
     }, { db: prodDb, callSid: 'CA-prod-1', from: '+19415550199', callerVerified: true, customerTier: 'new_caller', sandbox: false, resolveSlotRef: () => offer, bookingRequested: () => false, markBookingRequested });
     expect(okOut).toMatch(/Confirmed booking saved/i);
+    expect(commitSpy).toHaveBeenCalledWith(expect.objectContaining({ allowlistCustomerData: expect.objectContaining({ phone: '+19415550199' }) }));
     expect(markBookingRequested).toHaveBeenCalledWith('call-1', { booked: true, confirmed: true });
 
     resolveBookableSpy.mockRestore();
@@ -348,10 +364,12 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     reqBookingSpy.mockRestore();
   });
 
-  test('P0/P1 reschedule_visit enforces attestation, statuses/ETA, replay, hold-release, locks customer_id + session, and customer_self_serve initiator', async () => {
+  test('P0/P1 reschedule_visit enforces attestation, statuses/ETA, visitRefs, call_log guard, replay, hold-release, make_room, and customer_self_serve', async () => {
     const svc1 = { id: 'v1', customer_id: 'cust-1', status: 'rescheduled', service_type: 'Quarterly Pest', scheduled_date: '2026-12-10', window_start: '09:00:00', estimated_duration_minutes: 60 };
+    const svc2 = { ...svc1, id: 'v2', scheduled_date: '2026-12-15' };
     const seenWhereIn = [];
-    const makeVisitDb = (rows) => jest.fn(() => {
+    const makeVisitDb = (rows, callSource = 'inbound') => jest.fn((table) => {
+      if (table === 'call_log') return { where: () => ({ first: async () => (callSource ? { id: 'call-1', source: callSource } : null) }) };
       const q = {
         where: () => q,
         whereIn: (col, vals) => { seenWhereIn.push({ col, vals }); return q; },
@@ -360,27 +378,48 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
       return q;
     });
 
+    // Multi-visit caller without custom rememberVisit/resolveVisitRef resolves V2 via built-in call-scoped map.
+    const multiCtx = {
+      db: makeVisitDb([svc1, svc2]), customerId: 'cust-1', callSid: 'CA-1', callerVerified: true, attested: true, customerTier: 'full',
+      resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }),
+    };
+    const multiList = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2' }, multiCtx);
+    expect(multiList).toMatch(/V1:.*V2:/);
+    mockShouldReanchor.mockReturnValueOnce(true);
+    const pickedV2 = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V2' }, multiCtx);
+    expect(pickedV2).toMatch(/shifts later recurring visits/i);
+
     // Unattested full-tier caller cannot move an existing visit.
     const unattestedMove = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
-      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: false, customerTier: 'full',
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callSid: 'CA-1', callerVerified: true, attested: false, customerTier: 'full',
       resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }),
     });
     expect(unattestedMove).toMatch(/attested primary account phone/i);
     expect(mockReschedule).not.toHaveBeenCalled();
 
-    // en_route visit is included in query and routed to live ETA / inside-24h handler.
+    // en_route visit is included in query and routed to live ETA / inside-24h handler (alerts only on live call_log).
     mockLoadById.mockResolvedValueOnce({ ...svc1, status: 'en_route', customer_active: true, customer_deleted_at: null });
     const enRouteOut = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
-      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: true, customerTier: 'full',
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callSid: 'CA-1', callerVerified: true, attested: true, customerTier: 'full',
       resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }),
     });
-    expect(seenWhereIn[0].vals).toEqual(['pending', 'confirmed', 'rescheduled', 'en_route', 'on_site']);
+    expect(seenWhereIn.some((x) => x.vals.join(',') === 'pending,confirmed,rescheduled,en_route,on_site')).toBe(true);
     expect(enRouteOut).toMatch(/Inside 24-hour route lock/i);
+    expect(mockAlertHotLead).toHaveBeenCalled();
+
+    // Missing or sandbox call_log source cannot commit a real reschedule even if ctx.sandbox flag is omitted.
+    mockLoadById.mockResolvedValueOnce({ ...svc1, customer_active: true, customer_deleted_at: null });
+    const noLiveCallOut = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
+      db: makeVisitDb([svc1], 'voice_relay_sandbox'), customerId: 'cust-1', callSid: 'CA-sbx', callerVerified: true, attested: true, customerTier: 'full',
+      resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }),
+    });
+    expect(noLiveCallOut).toMatch(/without a live call record/i);
+    expect(mockReschedule).not.toHaveBeenCalled();
 
     // Same-slot replay returns confirmation without calling rebooker.
     mockLoadById.mockResolvedValueOnce({ ...svc1, customer_active: true, customer_deleted_at: null });
     const replayOut = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S1', visit_ref: 'V1' }, {
-      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: true, customerTier: 'full',
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callSid: 'CA-1', callerVerified: true, attested: true, customerTier: 'full',
       resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-10', startMinutes: 540, duration: 60 }),
     });
     expect(replayOut).toMatch(/already scheduled for 2026-12-10/i);
@@ -388,15 +427,18 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
 
     mockShouldReanchor.mockReturnValueOnce(true);
     const seriesBlocked = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
-      db: makeVisitDb([svc1]), customerId: 'cust-1', callerVerified: true, attested: true, customerTier: 'full',
+      db: makeVisitDb([svc1]), customerId: 'cust-1', callSid: 'CA-1', callerVerified: true, attested: true, customerTier: 'full',
       resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-28', startMinutes: 600, duration: 60 }),
     });
     expect(seriesBlocked).toMatch(/shifts later recurring visits/i);
     expect(mockReschedule).not.toHaveBeenCalled();
 
-    // Execute held-visit move AND invoke moveGuard to verify releaseHold + assertLockedHoldState + ownership + session check.
+    // Execute held-visit + make_room move AND invoke moveGuard to verify releaseHold + allowMakeRoom + assertLockedHoldState + ownership + session check.
     mockVisitHoldLive.mockReturnValue(true);
     mockRowIsHeld.mockReturnValue(true);
+    mockBuildAvailForSvc.mockResolvedValueOnce({
+      days: [{ date: '2026-12-11', slots: [{ date: '2026-12-11', start_time: '10:00:00', end_time: '11:00:00', technician_id: 'tech-2', make_room: true }] }],
+    });
     const markRescheduled = jest.fn();
     mockReschedule.mockImplementationOnce(async (_id, _d, _w, _r, _i, opts) => {
       const guardTrx = jest.fn(() => ({
@@ -419,7 +461,7 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     expect(mockCadenceChangedSince).toHaveBeenCalled();
     expect(mockClaimOwnedElsewhere).toHaveBeenCalled();
     expect(mockReschedule).toHaveBeenCalledWith('v1', '2026-12-11', { start: '10:00', end: '11:00' }, 'customer_request', 'customer_self_serve', expect.objectContaining({
-      releaseHold: true, placeInRoute: true, expect: expect.objectContaining({ customer_id: 'cust-1' }),
+      releaseHold: true, allowMakeRoom: true, placeInRoute: true, expect: expect.objectContaining({ customer_id: 'cust-1' }),
     }));
     expect(mockHandleReschedule).toHaveBeenCalledWith('v1', '2026-12-11T10:00', {
       sendNotification: false, expectSchedule: { date: '2026-12-11', windowStart: '10:00' },

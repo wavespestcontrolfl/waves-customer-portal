@@ -9,7 +9,6 @@ const fnTool = (name, description, properties, required) => ({ type: 'function',
 const strProp = (d) => (d ? { type: 'string', description: d } : { type: 'string' });
 const trimStr = (v) => String(v || '').trim();
 const normalizeZip = (raw) => (String(raw || '').match(/\b(\d{5})\b/) || [null, null])[1];
-const last10 = (raw) => String(raw || '').replace(/\D/g, '').slice(-10);
 const safeErrCode = (err) => String(err?.code || err?.name || 'Error').slice(0, 40);
 
 const BASE_PRICING_SERVICES = ['pest_control', 'rodent_trapping', 'waves_assessment', 'lawn_care', 'mosquito', 'tree_shrub', 'termite_bait'];
@@ -74,16 +73,10 @@ async function preloadCallerContext(fromPhone, opts = {}) {
   const officeHours = await relayContext.loadOfficeHours().catch(() => null);
   const officeOpen = officeHours ? relayContext.isOfficeOpenAt(officeHours, new Date()) : null;
   const lines = [`Office is currently ${officeOpen === true ? 'OPEN' : (officeOpen === false ? 'CLOSED' : 'hours unknown')}.`];
-  if (opts.practiceLine === true) {
-    return { officeOpen, officeHours, callerVerified: false, customerTier: 'practice', customer: null, nextVisit: null, lines };
-  }
+  if (opts.practiceLine === true) return { officeOpen, officeHours, callerVerified: false, customerTier: 'practice', customer: null, nextVisit: null, lines };
   const session = await verifySessionState(relayContext, { ...opts, fromPhone });
-  if (!relayContext.isContextEnabled()) {
-    return { officeOpen, officeHours, callerVerified: session.verified, customerTier: 'none', customer: null, nextVisit: null, lines };
-  }
-  if (!session.verified) {
-    return { officeOpen, officeHours, callerVerified: false, customerTier: 'unverified', customer: null, nextVisit: null, lines };
-  }
+  if (!relayContext.isContextEnabled()) return { officeOpen, officeHours, callerVerified: session.verified, customerTier: 'none', customer: null, nextVisit: null, lines };
+  if (!session.verified) return { officeOpen, officeHours, callerVerified: false, customerTier: 'unverified', customer: null, nextVisit: null, lines };
   let matched = null;
   try {
     matched = await relayContext.findUniqueCustomerByAni(fromPhone);
@@ -93,16 +86,10 @@ async function preloadCallerContext(fromPhone, opts = {}) {
   }
   if (!matched) return { officeOpen, officeHours, callerVerified: true, customerTier: 'new_caller', customer: null, nextVisit: null, lines };
   if (matched.tier !== 'full') return { officeOpen, officeHours, callerVerified: true, customerTier: 'redacted', customer: matched, nextVisit: null, lines };
-
   const safe = (v, max = 160) => relayContext.systemBlockSafe(v, max);
   lines.push(`Verified primary caller: ${safe(matched.first_name, 60) || 'there'} (never recite full street address unprompted).`);
   const overview = await relayContext.accountOverviewText(matched.id, { tier: 'full', attested: session.attested }).catch(() => null);
-  if (overview) {
-    for (const part of String(overview).split(/(?<=\.)\s+/)) {
-      const s = safe(part, 260);
-      if (s) lines.push(s);
-    }
-  }
+  if (overview) String(overview).split(/(?<=\.)\s+/).forEach((part) => { const s = safe(part, 260); if (s) lines.push(s); });
   return { officeOpen, officeHours, callerVerified: true, attested: session.attested, customerTier: 'full', customer: matched, nextVisit: null, overviewText: overview || '', lines };
 }
 
@@ -125,6 +112,7 @@ async function handleGetCallerContext(_args, ctx) {
 
 async function handleGetPricing(args, ctx) {
   const service = trimStr(args.service);
+  if (trimStr(args.property_type) === 'commercial') return require('./relay-context').pricingText({ ...args, service }, { practiceLine: ctx.practiceLine === true });
   if (service === 'rodent_trapping') {
     const db = ctx.db || require('../../models/db');
     const row = await require('./relay-booking').resolveBookableService(db, 'rodent_trapping', { fallbackToAssessment: false }).catch(() => null);
@@ -148,8 +136,7 @@ async function handleFindSlots(args, ctx) {
   const useTimed = ctx.practiceLine !== true && Boolean(whenStr) && !/^soonest$/i.test(whenStr);
   const out = await require('./relay-tools').executeTool(useTimed ? 'find_slots' : 'get_availability', args, ctx);
   if (ctx.practiceLine === true) return out;
-  const cleaned = String(out || '').replace(/\s*After they choose,[\s\S]*$/i, '').trim();
-  return `${cleaned} Confirm allowlisted visits with book_visit, move existing visits with reschedule_visit, or save callback notes with log_callback.`.trim();
+  return `${String(out || '').replace(/\s*After they choose,[\s\S]*$/i, '').trim()} Confirm allowlisted visits with book_visit, move existing visits with reschedule_visit, or save callback notes with log_callback.`.trim();
 }
 
 async function loadCustomerAddress(db, cust) {
@@ -240,7 +227,7 @@ async function validateAllowlistInputs(args, ctx, db, offer) {
   const acc = isFullCustomer ? await resolveFullAccountBookLoc(db, args, cust, offer, ctx.customer.id) : null;
   if (acc?.error) return { error: acc.error };
   const { zip, street, line2, explicitCity, city } = resolveAddressSource(args, acc ? acc.propAddr : args, isFullCustomer);
-  const phone = toE164(args.callback_phone || ctx.from || '');
+  const phone = toE164(ctx.from || '');
   const fieldErr = checkAllowlistCommonFields({ args, ctx, isFullCustomer, zip, street, explicitCity, city, phone });
   if (fieldErr) return { error: fieldErr };
   const fullCoords = acc ? { lat: Number(acc.located.coords.lat), lng: Number(acc.located.coords.lng), disclosable: true } : null;
@@ -314,7 +301,10 @@ function checkAllowlistCallerGate(args, ctx, slotRef) {
   if (['none', 'lookup_failed', 'unverified'].includes(ctx.customerTier)) return 'Account verification is unavailable on this call; save details with log_callback so the office can confirm.';
   const isAttested = ctx.attested === true || ctx.callerAttested === true;
   if (ctx.customerTier === 'full' && !isAttested) return routeBookingForOfficeReview(args, ctx, slotRef, 'Direct confirmation on an existing account requires an attested primary phone call; save details with log_callback so our office can confirm.');
-  const altPhone = Boolean(trimStr(args.callback_phone)) && last10(args.callback_phone) !== last10(ctx.from);
+  const isNanpE164 = (v) => /^\+1\d{10}$/.test(String(v || ''));
+  const canonicalFrom = toE164(ctx.from || '');
+  if (!isNanpE164(canonicalFrom)) return routeBookingForOfficeReview(args, ctx, slotRef, 'Direct phone confirmation requires a valid US/Canada callback line; save details with log_callback.');
+  const altPhone = Boolean(trimStr(args.callback_phone)) && toE164(args.callback_phone) !== canonicalFrom;
   if (ctx.customerTier === 'redacted' || altPhone) return routeBookingForOfficeReview(args, ctx, slotRef, 'Because an alternate callback number was provided, save details with log_callback so our office can confirm.');
   if (ctx.customerTier !== 'full' && ctx.customerTier !== 'new_caller') return routeBookingForOfficeReview(args, ctx, slotRef, 'Save details with log_callback so our office can confirm this booking.');
   return null;
@@ -352,15 +342,30 @@ async function handleBookVisit(args, ctx) {
   return routeBookingForOfficeReview(args, ctx, slotRef, 'Direct confirmation is only for allowlisted services; save the caller request with log_callback.');
 }
 
+async function isLiveCallRecord(db, ctx) {
+  if (ctx.sandbox === true || !ctx.callSid) return false;
+  const row = await db('call_log').where({ twilio_call_sid: ctx.callSid }).first('id', 'source').catch(() => null);
+  return Boolean(row && row.source !== require('./relay-protocol').VOICE_RELAY_SANDBOX_SOURCE);
+}
+
 async function handleInside24hVisit(svc, ctx) {
   const isToday = dateOnlyString(svc.scheduled_date) === etDateString();
   const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '') : '';
-  const alerted = ctx.sandbox === true ? false : Boolean(await require('./relay-alert').alertOwnerHotLead({
+  const liveCall = await isLiveCallRecord(ctx.db || require('../../models/db'), ctx);
+  const alerted = !liveCall ? false : Boolean(await require('./relay-alert').alertOwnerHotLead({
     first_name: ctx.customer?.first_name || null, phone: ctx.from, lead_quality: 'hot',
     urgency_reason: 'called inside 24h arrival window', call_summary: `Verified primary caller asked about ${svc.service_type || 'today visit'} inside 24h window.`,
   }, ctx).catch(() => false));
   const alertNote = alerted ? 'Tell the caller you alerted the office (technicians are not auto-notified), and offer transfer_to_office if open.' : 'Automatic office alert could not be confirmed; tell the caller, save details with log_callback, or offer transfer_to_office if open.';
   return `Inside 24-hour route lock — CANNOT move automatically. ${eta ? `Estimated status: ${eta}. Label it clearly as an estimate.` : ''} ${alertNote}`.trim();
+}
+
+function storeVisitRef(ctx, v, i) {
+  if (typeof ctx.rememberVisit === 'function') return ctx.rememberVisit(v);
+  ctx._visitRefs = ctx._visitRefs || new Map();
+  const key = `V${i + 1}`;
+  ctx._visitRefs.set(key, v);
+  return key;
 }
 
 async function pickUpcomingVisitForReschedule(db, args, ctx) {
@@ -371,12 +376,12 @@ async function pickUpcomingVisitForReschedule(db, args, ctx) {
   if (!visits.length) return { reply: 'No open upcoming visit found on this account. Offer to book a new one or call log_callback.' };
   const ref = trimStr(args.visit_ref);
   if (ref) {
-    const picked = typeof ctx.resolveVisitRef === 'function' ? ctx.resolveVisitRef(ref) : null;
+    const picked = typeof ctx.resolveVisitRef === 'function' ? ctx.resolveVisitRef(ref) : ctx._visitRefs?.get(ref);
     const stillOpen = picked && visits.find((v) => v.id === picked.id);
     return stillOpen ? { pickedId: stillOpen.id } : { reply: 'That previously selected visit is no longer open or upcoming. Check get_caller_context or ask which visit they want to change.' };
   }
   if (visits.length === 1) return { pickedId: visits[0].id };
-  const list = visits.map((v, i) => `${typeof ctx.rememberVisit === 'function' ? ctx.rememberVisit(v) : `V${i + 1}`}: ${v.service_type || 'visit'} on ${dateOnlyString(v.scheduled_date)}`).join('; ');
+  const list = visits.map((v, i) => `${storeVisitRef(ctx, v, i)}: ${v.service_type || 'visit'} on ${dateOnlyString(v.scheduled_date)}`).join('; ');
   return { reply: `Multiple upcoming visits on file (${list}). Ask which visit they want to move, then call reschedule_visit with visit_ref.` };
 }
 
@@ -480,6 +485,7 @@ async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startCl
   try {
     await require('../rebooker').reschedule(svc.id, offer.date, newWindow, 'customer_request', 'customer_self_serve', {
       technicianId: matched.technician_id, travelGap: true, seriesPolicy: 'single', capacityPlacement: true, placeInRoute: reschedulePublic.bookingPlacesInRoute(), beforeMove, moveGuard, ...holdRelease,
+      ...(matched.make_room === true ? { allowMakeRoom: true } : {}),
       expect: { scheduled_date: svc.scheduled_date, window_start: svc.window_start, customer_id: svc.customer_id, visit_id: svc.visit_id ?? null },
       ...(await reschedulePublic.dayPromiseMoveIntent(svc).catch(() => ({}))),
     });
@@ -490,6 +496,11 @@ async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startCl
     .catch((err) => logger.warn(`[voice-v2] handleReschedule reminder sync failed for ${svc.id}: ${safeErrCode(err)}`));
   if (typeof ctx.markRescheduled === 'function') ctx.markRescheduled(svc.id, { confirmed: true });
   return `Visit rescheduled to ${offer.date} (${formatArrivalRange(`${newWindow.start}:00`, newWindow.start)}). Tell the caller clearly.`;
+}
+
+function isSameSlotUnheldReplay(svc, offerDate, startClock) {
+  return !require('../visit-hold').rowIsHeld(svc) && ['pending', 'confirmed', 'rescheduled'].includes(svc.status)
+    && dateOnlyString(svc.scheduled_date) === offerDate && String(svc.window_start || '').slice(0, 5) === startClock;
 }
 
 async function handleRescheduleVisit(args, ctx) {
@@ -505,10 +516,7 @@ async function handleRescheduleVisit(args, ctx) {
   if (!offer) return 'Ask what new day/time works, call find_slots first, then call reschedule_visit with the slot_ref.';
   const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
   const startClock = hhmm(offer.startMinutes);
-  const visitHold = require('../visit-hold');
-  if (!visitHold.rowIsHeld(loaded.svc) && ['pending', 'confirmed', 'rescheduled'].includes(loaded.svc.status) && dateOnlyString(loaded.svc.scheduled_date) === offer.date && String(loaded.svc.window_start || '').slice(0, 5) === startClock) {
-    return replayReplyText(offer.date, startClock);
-  }
+  if (isSameSlotUnheldReplay(loaded.svc, offer.date, startClock)) return replayReplyText(offer.date, startClock);
   const config = await require('../../routes/booking')._internals.loadBookingConfig();
   const guardMsg = await checkRescheduleNoticeAndLimits({ svc: loaded.svc, elig: loaded.elig, offerDate: offer.date, startClock, config, db, ctx, reschedulePublic });
   if (guardMsg) return guardMsg;
@@ -519,25 +527,27 @@ async function handleRescheduleVisit(args, ctx) {
     if (typeof ctx.markRescheduled === 'function') ctx.markRescheduled(loaded.svc.id, { confirmed: true, sandbox: true });
     return `Sandbox test: verified >24h move for ${loaded.svc.service_type} to ${offer.date}. Nothing written on sandbox.`;
   }
+  if (!(await isLiveCallRecord(db, ctx))) return 'Rescheduling cannot be finalized without a live call record; save details with log_callback instead.';
   return executeVoiceRescheduleCommit({ svc: loaded.svc, elig: loaded.elig, offer, matched, startClock, hhmm, ctx, reschedulePublic });
 }
 
 async function handleLogCallback(args, ctx) {
   const relayTools = require('./relay-tools');
+  const leadCtx = typeof ctx.markCaptured === 'function' ? { ...ctx, markCaptured: (row, opts = {}) => ctx.markCaptured(row, { ...opts, holdOpen: true }) } : ctx;
   const cleanArgs = { ...args };
   delete cleanArgs.email;
   delete cleanArgs.estimate_requested;
   if (args.is_reservice === true && ctx.customerId && ctx.callerVerified === true && ctx.customerTier === 'full') {
     const lane = /\blawn|turf|grass|weed|shrub|tree|fertiliz/i.test(String(args.requested_service || args.call_summary || '')) ? 'lawn' : 'pest';
-    const res = await relayTools.executeTool('request_reservice', { lane, issue: args.call_summary, urgent: Boolean(args.urgency_reason) }, ctx);
+    const res = await relayTools.executeTool('request_reservice', { lane, issue: args.call_summary, urgent: Boolean(args.urgency_reason) }, leadCtx);
     if (args.do_not_contact_request === true || args.contact_preference || args.preferred_contact_method) {
-      const consentRes = await relayTools.executeTool('capture_lead', { call_summary: args.call_summary, contact_preference: args.contact_preference, preferred_contact_method: args.preferred_contact_method, do_not_contact_request: args.do_not_contact_request }, ctx)
+      const consentRes = await relayTools.executeTool('capture_lead', { call_summary: args.call_summary, contact_preference: args.contact_preference, preferred_contact_method: args.preferred_contact_method, do_not_contact_request: args.do_not_contact_request }, leadCtx)
         .catch(() => 'Contact preference update failed; tell the office.');
       return `${res} Contact preference update: ${consentRes}`;
     }
     return res;
   }
-  return relayTools.executeTool('capture_lead', cleanArgs, ctx);
+  return relayTools.executeTool('capture_lead', cleanArgs, leadCtx);
 }
 
 const TOOL_HANDLERS = {
