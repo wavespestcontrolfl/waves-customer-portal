@@ -3585,5 +3585,50 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
     });
     // Cannot move same-day afternoon Dec 1 (day before Wed Dec 2 mowing) or Dec 2 (Wed mowing) -> lands Thu Dec 3
     expect(pestAddonLawnPreview.movable[0].target.date).toBe('2026-12-03');
+
+    // 9) Ungrouped moveGuard enforces atomic DB sourceTechnicianId pin, sibling destination window vs alignMember window, and series nextVisit mowing block
+    const ungroupedMove = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-ungrouped-pin',
+      moves: [{ serviceId: 'svc-reassigned', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-adam', sourceTechnicianId: 'tech-matt', approvedScope: 'one_visit' } }],
+      notifyCustomer: false,
+      now: MID_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: { rebooker: rebookMock, syncRescheduleReminder: async () => true, loadDayStops: async () => [preAssignedStop], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+    });
+    expect(ungroupedMove.results[0].ok).toBe(true);
+    const uGuard = rebookMock.reschedule.mock.calls[1][5].moveGuard;
+    const stalePinTrx = (tbl) => {
+      const r = tbl === 'scheduled_services' ? [{ ...preAssignedStop, technician_id: 'tech-other' }] : [];
+      const q = { where: () => q, whereIn: () => q, whereNot: () => q, whereRaw: () => q, forShare: () => q, select: async () => r, first: async () => r[0] || null };
+      return q;
+    };
+    await expect(uGuard({ trx: stalePinTrx, technicianId: 'tech-adam', service: preAssignedStop }))
+      .rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+
+    // Series nextVisit landing on customer mowing day refuses before writing occurrences
+    const seriesTrx = (tbl) => {
+      const rowsMap = {
+        scheduled_services: [preAssignedStop],
+        technicians: [{ id: 'tech-matt', name: 'Matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: null }],
+        technician_absences: [],
+        scheduled_service_addons: [],
+        technician_capabilities: [],
+        property_preferences: [{ customer_id: 'cust-1', mowing_days: ['Thu'], preferred_day: null }],
+      };
+      const r = rowsMap[tbl] || [];
+      const q = { where: () => q, whereIn: () => q, whereNot: () => q, whereNull: () => q, whereNotNull: () => q, whereRaw: () => q, orWhereIn: () => q, forShare: () => q, select: async () => r, first: async () => r[0] || null };
+      return q;
+    };
+    seriesTrx.isTransaction = true;
+    // Anchor moves cleanly to Tue Dec 2 (Thu mowing blocks Wed Dec 3 / Thu Dec 4), but nextVisit lands Wed Dec 9 (day before Thu mowing) -> rejected!
+    await expect(moveGuard({
+      trx: seriesTrx,
+      technicianId: 'tech-matt',
+      service: preAssignedStop,
+      nextVisit: { id: 'svc-fut-1', currentDate: '2026-12-08', newDate: '2026-12-09' },
+    })).rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED' });
   });
 });

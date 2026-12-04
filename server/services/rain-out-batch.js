@@ -1706,9 +1706,21 @@ function memberTargetHours(m, targets) {
   return guardBlockMinutes(tg?.window && typeof tg.window === 'object' ? tg.window : null, m);
 }
 
+function guardMemberHours({ destination, service, anchorId, newWindow }) {
+  const isAnchor = String(service?.id || '') === String(anchorId);
+  if (destination) {
+    if (!destination.windowStart && !isAnchor && !service?.window_start) return null;
+    const win = isAnchor
+      ? newWindow
+      : (destination.windowStart ? { start: destination.windowStart, end: null } : null);
+    return guardBlockMinutes(win, service);
+  }
+  return service?.window_start ? guardBlockMinutes(null, service) : null;
+}
+
 async function resolveMoveGuardService({ trx, service, hasExpectedSourceTech, expectedSourceTechId, anchorId, isCrossTech, isAssignmentTx }) {
-  if (!hasExpectedSourceTech && !(isCrossTech && isAssignmentTx)) return service;
-  const pinExpected = !isAssignmentTx && String(service?.id || '') === String(anchorId);
+  const pinExpected = hasExpectedSourceTech && String(service?.id || '') === String(anchorId);
+  if (!pinExpected && !(isCrossTech && isAssignmentTx) && !service?.window_start) return service;
   return assertExpectedSourceTechInTrx(trx, service, pinExpected ? expectedSourceTechId : undefined, pinExpected);
 }
 
@@ -1717,10 +1729,55 @@ function resolveGuardDestTech({ technicianId, fallbackTechId, isCrossTech, fallb
   return technicianId ?? fallbackTechId ?? fallbackServiceTechId ?? null;
 }
 
-function buildBatchMoveGuards({ anchorId, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech, isGrouped }) {
+function resolveSeriesOccDate(sib, nextVisit, deltaDays) {
+  const nextId = nextVisit?.id ? String(nextVisit.id) : null;
+  if (nextId && String(sib.id) === nextId) {
+    return nextVisit.newDate === null ? null : dateOnlyString(nextVisit.newDate);
+  }
+  const rawDate = dateOnlyString(sib.scheduled_date);
+  return rawDate && deltaDays ? addDateOnlyDays(rawDate, deltaDays) : rawDate;
+}
+
+async function assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, fallbackTechId }) {
+  const addons = await defaultLoadStopAddons(trx, [sib.id]);
+  const occTechId = fallbackTechId ?? sib.technician_id ?? null;
+  if (occTechId && sib.window_start) {
+    await assertAssignableTechnician(occTechId, { conn: trx, date: occDate, workDays: true, hours: guardBlockMinutes(null, sib) });
+  }
+  if (occTechId) await assertCapabilitiesWithAddons(trx, occTechId, [sib], addons);
+  await assertMowingAllowedForRows(trx, [sib], occDate, addons);
+}
+
+async function assertSeriesOccurrencesInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId }) {
+  if (nextVisit === undefined || !service?.id) return;
+  const baseDate = dateOnlyString(origDateStr || service.scheduled_date);
+  const fromMs = Date.parse(`${baseDate}T00:00:00Z`);
+  const toMs = Date.parse(`${targetDateStr}T00:00:00Z`);
+  const deltaDays = Number.isFinite(fromMs) && Number.isFinite(toMs) ? Math.round((toMs - fromMs) / 86400000) : 0;
+  const parentId = service.recurring_parent_id || service.id;
+  const siblings = await trx('scheduled_services')
+    .whereRaw('(id = ? OR recurring_parent_id = ?)', [parentId, parentId])
+    .whereNot({ id: service.id })
+    .where('scheduled_date', '>=', baseDate || targetDateStr)
+    .whereIn('status', RainOut.MOVABLE_STATUSES)
+    .forShare()
+    .select('id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot', 'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes');
+  if (!siblings?.length && nextVisit?.newDate) {
+    const addons = await defaultLoadStopAddons(trx, [service.id]);
+    if (fallbackTechId) await assertAssignableTechnician(fallbackTechId, { conn: trx, date: nextVisit.newDate, workDays: true, hours: guardBlockMinutes(newWindow, service) });
+    await assertMowingAllowedForRows(trx, [service], nextVisit.newDate, addons);
+    return;
+  }
+  for (const sib of siblings || []) {
+    const occDate = resolveSeriesOccDate(sib, nextVisit, deltaDays);
+    if (occDate) await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, fallbackTechId });
+  }
+}
+
+function buildBatchMoveGuards({ anchorId, origDateStr, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech, isGrouped }) {
   const { keepPlanTechnician } = require('./auto-dispatch/apply');
   return {
-    moveGuard: async ({ trx, technicianId, service }) => {
+    moveGuard: async ({ trx, technicianId, service, destination, nextVisit }) => {
       const isAssignmentTx = !isGrouped || (fallbackTechId != null && normId(technicianId) === String(fallbackTechId));
       const srcCheck = await resolveMoveGuardService({
         trx, service, hasExpectedSourceTech, expectedSourceTechId, anchorId, isCrossTech, isAssignmentTx,
@@ -1730,10 +1787,12 @@ function buildBatchMoveGuards({ anchorId, expectedSourceTechId, hasExpectedSourc
       });
       const addons = srcCheck?.id ? await defaultLoadStopAddons(trx, [srcCheck.id]) : [];
       if (destTechId) {
-        await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: guardBlockMinutes(newWindow, srcCheck) });
+        const hrs = guardMemberHours({ destination, service: srcCheck, anchorId, newWindow });
+        await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, ...(hrs ? { hours: hrs } : {}) });
         await assertCapabilitiesWithAddons(trx, destTechId, [srcCheck], addons);
       }
       await assertMowingAllowedForRows(trx, [srcCheck], targetDateStr, addons);
+      await assertSeriesOccurrencesInTrx({ trx, service: srcCheck, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId: destTechId });
       if (isCrossTech && isAssignmentTx) await keepPlanTechnician(trx, [srcCheck], destTechId);
     },
     memberGuard: async ({ trx, members, targets }) => {
@@ -1774,8 +1833,9 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
     return { ok: false, error: 'Technician assignment changed since preview', code: 'SLOT_TAKEN' };
   }
   const { moveGuard, memberGuard } = buildBatchMoveGuards({
-    anchorId: job.id, expectedSourceTechId: plan.expectedSourceTechId, hasExpectedSourceTech: plan.hasExpectedSourceTech,
-    targetDateStr, newWindow, fallbackTechId: plan.targetTechId, isCrossTech: plan.isCrossTech, isGrouped: Boolean(job?.visit_id),
+    anchorId: job.id, origDateStr: dateOnlyString(job.scheduled_date), expectedSourceTechId: plan.expectedSourceTechId,
+    hasExpectedSourceTech: plan.hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId: plan.targetTechId,
+    isCrossTech: plan.isCrossTech, isGrouped: Boolean(job?.visit_id),
   });
   const baseOpts = {
     allowLive: true,
