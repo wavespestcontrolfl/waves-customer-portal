@@ -5346,7 +5346,7 @@ const SERVICE_DETAILS_GUIDE_META = {
     ],
     oneTimeBullets: [
       'Covers the one-time lawn treatment listed on your quote — mowing is not included and no ongoing visits are billed unless you choose a plan.',
-      'Clear the yard before service, wait 1–2 days to mow after application as noted in your report, and follow your county watering schedule.',
+      'Clear the yard before service, follow the mowing wait in your visit report (wait 2 uncut days after weed sprays), and follow your county watering schedule.',
       'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow your tech’s product instructions on site.',
     ],
     mechanicalOnlyBullets: [

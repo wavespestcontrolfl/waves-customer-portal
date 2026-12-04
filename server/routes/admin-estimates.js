@@ -721,11 +721,16 @@ async function validateServiceGuideSelection(rawKey, sendMethod, estimate) {
 
 function stripDeliveryClaimData(row) {
   const data = row && parseEstimateData(row.estimate_data);
-  if (!data?.estimatorEngine) return row;
-  const { delivering_at: _da, delivering_token: _dt, ...restEngine } = data.estimatorEngine;
+  if (!data) return row;
   const nextData = { ...data };
-  if (Object.keys(restEngine).length) nextData.estimatorEngine = restEngine;
-  else delete nextData.estimatorEngine;
+  delete nextData.leadServiceHandoffAttempt;
+  delete nextData.leadServiceHandoffAt;
+  delete nextData.leadServiceHandoffParkId;
+  if (nextData.estimatorEngine) {
+    const { delivering_at: _da, delivering_token: _dt, ...restEngine } = nextData.estimatorEngine;
+    if (Object.keys(restEngine).length) nextData.estimatorEngine = restEngine;
+    else delete nextData.estimatorEngine;
+  }
   return { ...row, estimate_data: nextData };
 }
 
@@ -1563,13 +1568,26 @@ function normalizeSendCcList(cc, toEmail) {
 
 // updated (GATE_ESTIMATE_UPDATED_WORDING): send the updated-estimate email (template estimate.updated_delivery, or the
 // SMTP copy that says "updated"). The caller sets it only when that template can send, or from the review.
-async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, noVisitLine, cc }) {
+async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, serviceGuideSnapshot = null, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, noVisitLine, cc }) {
   const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
   const templateKey = deliveryTemplateKey(proposalMode, updated);
   const isUpdated = templateKey === updatedWording.UPDATED_EMAIL_TEMPLATE_KEY;
   // The delivery PDF copy's note, fence and veto handling (estimate-email-pdf.js).
   const pdfPieces = emailPdfCopy().deliverySendPieces(pdf);
+  const assertServiceGuideSnapshot = async (database) => {
+    if (!serviceGuideSnapshot) return;
+    let freshRow;
+    try { freshRow = await (database || db)('estimates').where({ id: estimate.id }).first(); } catch (err) { throw Object.assign(new Error(err.message), { providerBoundaryCheckFailed: true }); }
+    if (!freshRow || !serviceGuideInputsMatch(freshRow, serviceGuideSnapshot)) throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { providerBoundaryBlocked: true });
+  };
+  const baseHandoff = pdfPieces.templateOptions.withProviderHandoff;
+  const templateFenceOptions = serviceGuideSnapshot ? {
+    withProviderHandoff: (dispatch) => {
+      const wrapped = (database, baseCheck) => dispatch(database, async () => { if (baseCheck) await baseCheck(); await assertServiceGuideSnapshot(database); });
+      return baseHandoff ? baseHandoff(wrapped) : wrapped(db, null);
+    },
+  } : pdfPieces.templateOptions;
   if (reviewedProvider && reviewedProvider !== provider) return { ok: false, error: 'The reviewed email provider changed. Review the message again before sending.' };
   if (reviewedProvider === 'smtp') {
     const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, proposalMode, updated: isUpdated });
@@ -1591,7 +1609,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
         categories: ['estimate_delivery'],
         attachments: Array.isArray(attachments) ? attachments : [],
         // The delivery fence runs at the provider boundary (with the file or without it).
-        ...pdfPieces.templateOptions,
+        ...templateFenceOptions,
         onQueued: onDispatch,
         estimateId: estimate.id,
         ...(estimateIds ? { estimateIds } : {}),
@@ -1659,8 +1677,9 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
   } catch (err) {
     return { ok: false, providerAttempted: false, error: err.message, provider: 'smtp_fallback' };
   }
-  // The same final fence for the attached PDF copy on the SMTP path.
+  // The same final fence for the attached PDF copy / service guide on the SMTP path.
   await pdfPieces.assertSmtpFence();
+  await assertServiceGuideSnapshot(db);
   onDispatch?.();
   await transporter.sendMail({
     from: '"Waves Pest Control, LLC" <contact@wavespestcontrol.com>',
@@ -4052,6 +4071,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
             attachments: [...baseAttachments, ...preBuiltServiceGuide.attachments, ...preBuiltProductDocs.attachments],
             pdf: pdfCopy,
+            serviceGuideSnapshot: preBuiltServiceGuide.snapshot,
             proposalMode,
             versionId: options.reviewedMessages?.email?.versionId || null,
             expectedContentHash: options.reviewedMessages?.email?.contentHash || null,

@@ -520,5 +520,13 @@ describe('Before you book: commercial page', () => {
     const mixedLines = textsOf(mixedCom).find((s) => s.key === 'termite').lines.join(' ');
     expect(mixedLines).toContain('compacted, dry building pad');
     expect(mixedLines).toContain('WDO (termite) inspection report');
+
+    // Residential pre-slab quote with an unrecognized custom line preserves pre-slab pad prep.
+    const mixedRes = pageOf(fixture('byb-preslab-custom', [], [
+      { service: 'pre_slab_termiticide', name: 'Pre-Slab Termiticide Treatment' },
+      { service: 'custom_misc', name: 'Special site prep item' },
+    ]));
+    const mixedResLines = textsOf(mixedRes).find((s) => s.key === 'termite').lines.join(' ');
+    expect(mixedResLines).toContain('compacted, dry building pad');
   });
 });

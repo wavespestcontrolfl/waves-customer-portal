@@ -433,7 +433,7 @@ function estimateSignals(estimate, proposal) {
     };
   }
   const residentialFamilies = residentialProposalFamilies(proposal);
-  const termiteSubtypes = residentialFamilies?.has('termite') ? proposalTermiteSubtypes(proposal) : null;
+  const termiteSubtypes = (!residentialFamilies || residentialFamilies.has('termite')) ? proposalTermiteSubtypes(proposal) : null;
   // `misting` is set only when the estimate carries the misting system, so the signals of every other estimate are unchanged.
   return {
     planTerms: planTermsApply(estimate, proposal),

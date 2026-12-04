@@ -310,4 +310,35 @@ describe('admin estimate send-preview & send with optional Service Guide PDF', (
     const emailArg = sendTemplate.mock.calls[0][0];
     expect(emailArg.attachments).toHaveLength(1);
   });
+
+  test('ignores operational leadServiceHandoffAttempt stamp added after guide snapshot', async () => {
+    const baseRow = makeEstimate();
+    let reads = 0;
+    db.mockImplementation((table) => {
+      const chain = {
+        where: jest.fn(() => chain), whereIn: jest.fn(() => chain), whereNull: jest.fn(() => chain),
+        whereNotIn: jest.fn(() => chain), whereNotNull: jest.fn(() => chain), whereRaw: jest.fn(() => chain),
+        andWhere: jest.fn(() => chain), orWhere: jest.fn(() => chain),
+        modify: jest.fn((fn) => { fn(chain); return chain; }), forUpdate: jest.fn(() => chain),
+        orderBy: jest.fn(() => chain), select: jest.fn(async () => []),
+        first: jest.fn(async () => {
+          if (table !== 'estimates') return null;
+          reads += 1;
+          if (reads >= 4) {
+            return { ...baseRow, estimate_data: { ...baseRow.estimate_data, leadServiceHandoffAttempt: { parkId: 'pk-1', at: '2026-01-01T12:00:00Z' } } };
+          }
+          return { ...baseRow };
+        }),
+        update: jest.fn(async () => 1),
+      };
+      return chain;
+    });
+    const res = await fetch(`${baseUrl}/api/admin/estimates/est-guide-1/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sendMethod: 'email', attachServiceGuideKey: 'pest_control' }),
+    });
+    expect(res.status).toBe(200);
+    expect(sendTemplate).toHaveBeenCalledTimes(1);
+  });
 });
