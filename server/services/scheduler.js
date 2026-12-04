@@ -10598,9 +10598,9 @@ function initScheduledJobs() {
   registerDeployKillRetry('promise-age-out', runPromiseAgeOutTick);
 
   // =========================================================================
-  // DAILY 1:47AM — Stale review-queue expiry (owner 2026-12-04 "do stale
-  // cleanup"). Expires unsent AI text drafts older than 48h and dismisses
-  // open triage items older than 30d. Minute 47 of the 1am hour is unused.
+  // DAILY 1:47AM — Stale AI text draft expiry (owner 2026-12-04 "do stale
+  // cleanup"). Expires unsent pending AI text drafts older than 48h.
+  // Minute 47 of the 1am hour is unused.
   // =========================================================================
   const runStaleQueueExpiryTick = async () => {
     const tickStartedAt = Date.now();
