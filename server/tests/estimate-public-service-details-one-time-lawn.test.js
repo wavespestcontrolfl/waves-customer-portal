@@ -21,6 +21,9 @@ jest.mock('../services/estimate-service-details', () => ({
 jest.mock('../services/pdf/service-details-pdf', () => ({
   renderServiceDetailsPdf: jest.fn(async () => Buffer.from('%PDF-1.4 test')),
 }));
+jest.mock('../services/audit-log', () => ({
+  auditServiceDetailsPdfOpened: jest.fn(async () => {}),
+}));
 
 const express = require('express');
 
@@ -185,12 +188,19 @@ describe('estimateServiceDetailsScope', () => {
 
 describe('GET /:token/service-details/:serviceKey/pdf', () => {
   test('serves the lawn_care guide for a one-time-lawn-only estimate', async () => {
-    require('../models/db').__holder.row = estimateRow(oneTime([LAWN_ROW('top_dressing', 'Lawn top dressing')]));
+    const rowWithSentAt = { ...estimateRow(oneTime([LAWN_ROW('top_dressing', 'Lawn top dressing')])), sent_at: '2026-01-01T12:00:00.000Z' };
+    require('../models/db').__holder.row = rowWithSentAt;
     const res = await getPdf('lawn_care');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/pdf');
     const { buildServiceDetailsContent } = require('../services/estimate-service-details');
     expect(buildServiceDetailsContent).toHaveBeenCalledWith('lawn_care', expect.objectContaining({ token: TOKEN }), { lawnScope: 'one_time', mechanicalOnly: true });
+    const { auditServiceDetailsPdfOpened } = require('../services/audit-log');
+    expect(auditServiceDetailsPdfOpened).toHaveBeenCalledWith(expect.objectContaining({
+      estimateId: expect.stringMatching(/^est-one-time-lawn-/),
+      serviceKey: 'lawn_care',
+      scope: 'one_time',
+    }));
   });
 
   test('still 404s every guide the estimate does not carry', async () => {

@@ -671,16 +671,91 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
-function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, productDocs = [], priorAttempts, scheduledAtIso }) {
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, attachServiceGuideKey = '', productDocs = [], priorAttempts, scheduledAtIso }) {
   if (idempotencyKey) return idempotencyKey;
   const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
   const hadPriorSlotPdf = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso
     && (entry.scheduleReview?.attachPdf === true || entry.scheduleReview?.reviewedMessages?.email?.pdfCopy === true));
+  const hadPriorSlotGuide = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.attachServiceGuideKey);
   const hadPriorSlotDocs = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.productDocs?.length > 0);
-  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || productDocs.length > 0 || hadPriorSlotDocs) {
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs) {
     return crypto.randomUUID();
   }
   return null;
+}
+
+async function resolveAvailableServiceGuides(estimate) {
+  if (process.env.GATE_SERVICE_DETAILS_PDF === 'false') return [];
+  if (!estimate || normalizeProposal(estimate).enabled) return [];
+  if (!String(estimate.customer_email || '').trim()) return [];
+  try {
+    const pub = require('./estimate-public');
+    return typeof pub.availableServiceGuidesForEstimate === 'function'
+      ? await pub.availableServiceGuidesForEstimate(estimate)
+      : [];
+  } catch (err) {
+    logger.warn(`[admin-estimates] available service guides lookup failed for ${estimate?.id}: ${err.message}`);
+    return [];
+  }
+}
+
+async function validateServiceGuideSelection(rawKey, sendMethod, estimate) {
+  const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (!key) return { ok: true, key: '' };
+  if (process.env.GATE_SERVICE_DETAILS_PDF === 'false') {
+    return { ok: false, status: 403, code: 'SERVICE_GUIDE_DISABLED', error: 'Service Guide PDF attachments are currently disabled.' };
+  }
+  if (sendMethod === 'sms' || !String(estimate?.customer_email || '').trim()) {
+    return { ok: false, status: 400, code: 'SERVICE_GUIDE_REQUIRES_EMAIL', error: 'Service Guide PDF attachment requires sending an email to a saved customer email address.' };
+  }
+  if (normalizeProposal(estimate).enabled) {
+    return { ok: false, status: 400, code: 'INVALID_SERVICE_GUIDE', error: 'Commercial proposals attach the proposal PDF automatically instead of a Service Guide PDF.' };
+  }
+  const available = await resolveAvailableServiceGuides(estimate);
+  const match = available.find((g) => g.key === key);
+  if (!match) {
+    return { ok: false, status: 400, code: 'INVALID_SERVICE_GUIDE', error: 'Selected Service Guide PDF is not available for this estimate.' };
+  }
+  return { ok: true, key: match.key, scope: match.scope || null };
+}
+
+async function prepareServiceGuideBeforeSend(estimate, sendMethod, rawKey, claimedGroupSiblings) {
+  const key = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (sendMethod === 'sms' || !key || normalizeProposal(estimate).enabled) {
+    return { attachments: [], key: '' };
+  }
+  const validated = await validateServiceGuideSelection(key, sendMethod, estimate);
+  if (!validated.ok) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error(validated.error), { statusCode: validated.status, code: validated.code });
+  }
+  try {
+    const { buildServiceDetailsContent } = require('../services/estimate-service-details');
+    const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
+    const { estimateServiceDetailsScope } = require('./estimate-public');
+    const detailsScope = await estimateServiceDetailsScope(estimate, { preferOneTime: validated.scope === 'one_time' });
+    const content = await buildServiceDetailsContent(validated.key, estimate, {
+      lawnScope: detailsScope.lawnScope,
+      mechanicalOnly: detailsScope.mechanicalOnly,
+    });
+    const buffer = await renderServiceDetailsPdf(content);
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new Error('Empty service guide PDF buffer');
+    return {
+      key: validated.key,
+      attachments: [{
+        filename: `Waves_${validated.key}_guide.pdf`,
+        content: buffer.toString('base64'),
+        type: 'application/pdf',
+        disposition: 'attachment',
+      }],
+    };
+  } catch (err) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(
+      new Error('Could not generate the Service Guide PDF. Uncheck it or try again.'),
+      { statusCode: 422, code: 'SERVICE_GUIDE_PDF_FAILED', cause: err },
+    );
+  }
 }
 
 function parseProductDocsBinding(rawProductDocs) {
@@ -1392,6 +1467,7 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const messages = { sms: smsChoice.body || null, email, ...smsChoice.marker };
   const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
   const uncertain = (Array.isArray(attempts) ? attempts : []).some((entry) => entry.startedAt && !entry.result);
+  const availableServiceGuides = await resolveAvailableServiceGuides(estimate);
   return {
     id: estimate.id, status: estimate.status, editVersion: estimateEditVersion(estimate),
     customerName: estimate.customer_name, customerPhone: estimate.customer_phone,
@@ -1402,6 +1478,7 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
     proposalMode: !!proposalMode,
     canAttachPdf: !!canAttachPdf,
     attachPdf: !!(attachPdf && pdfCopy),
+    availableServiceGuides,
     groupVersions: estimate.estimate_group_id ? Object.fromEntries((await db('estimates')
       .where({ estimate_group_id: estimate.estimate_group_id }).whereNull('archived_at').orderBy('id').select('*'))
       .map((row) => [row.id, estimateOfferVersion(row)])) : null,
@@ -2041,9 +2118,17 @@ async function sendEstimateHandler(req, res, next) {
     // the gate reads only a whole number, anything else counts as not typed.
     const confirmedPalmCount = req.body?.confirmedPalmCount;
     const attachPdf = req.body?.attachPdf === true && sendMethod !== 'sms';
+    const rawGuideKey = req.body?.attachServiceGuideKey;
+    const attachServiceGuideKey = typeof rawGuideKey === 'string' && sendMethod !== 'sms' ? rawGuideKey.trim() : '';
 
     if (!['sms', 'email', 'both'].includes(sendMethod)) {
       return res.status(400).json({ error: 'Invalid sendMethod' });
+    }
+    if (attachPdf && attachServiceGuideKey) {
+      return res.status(400).json({
+        error: 'Choose either the Estimate PDF or one Service Guide PDF on the first email (max 1 attachment).',
+        code: 'MULTIPLE_FIRST_SEND_PDFS',
+      });
     }
     if (idempotencyKey && !/^[A-Za-z0-9_.:-]{1,120}$/.test(idempotencyKey)) {
       return res.status(400).json({ error: 'Invalid send attempt identifier' });
@@ -2059,7 +2144,7 @@ async function sendEstimateHandler(req, res, next) {
       return res.status(400).json({ error: parsedDocsBinding.error, code: 'INVALID_PRODUCT_DOCS' });
     }
     const bindingDocs = parsedDocsBinding.items;
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...ccBinding]);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2080,6 +2165,10 @@ async function sendEstimateHandler(req, res, next) {
       return res.status(productDocsResult.status).json({ error: productDocsResult.error, code: productDocsResult.code });
     }
     const productDocs = productDocsResult.items;
+    const guideSelection = await validateServiceGuideSelection(attachServiceGuideKey, sendMethod, estimate);
+    if (!guideSelection.ok) {
+      return res.status(guideSelection.status).json({ error: guideSelection.error, code: guideSelection.code });
+    }
     if ((Array.isArray(attempts) ? attempts : []).some((entry) => entry.startedAt && !entry.result) && req.body?.acknowledgeUncertainSend !== true) {
       return res.status(409).json({ error: 'An earlier send has an uncertain outcome. Check delivery records before authorizing a deliberate resend.', code: 'SEND_OUTCOME_UNCERTAIN' });
     }
@@ -2178,10 +2267,13 @@ async function sendEstimateHandler(req, res, next) {
         if (productDocs.length > 0 && !String(lockedRow?.customer_email || '').trim()) {
           return { productDocsRequiresEmail: true };
         }
+        if (attachServiceGuideKey && !String(lockedRow?.customer_email || '').trim()) {
+          return { serviceGuideRequiresEmail: true };
+        }
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
-          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, productDocs, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
         });
         const receipt = effectiveAttemptKey ? {
           key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
@@ -2193,6 +2285,7 @@ async function sendEstimateHandler(req, res, next) {
             acknowledgedUncertainAttemptKeys,
             confirmedPalmCount: pinnedPalmCount,
             ...(attachPdf ? { attachPdf: true } : {}),
+            ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
             ...(productDocs.length ? { productDocs } : {}),
             ...ccField,
           },
@@ -2251,6 +2344,12 @@ async function sendEstimateHandler(req, res, next) {
         return res.status(400).json({
           code: 'PRODUCT_DOCS_REQUIRES_EMAIL',
           error: 'Product label and SDS attachments require sending an email to a saved customer email address.',
+        });
+      }
+      if (scheduleOutcome.serviceGuideRequiresEmail) {
+        return res.status(400).json({
+          code: 'SERVICE_GUIDE_REQUIRES_EMAIL',
+          error: 'Service Guide PDF attachment requires sending an email to a saved customer email address.',
         });
       }
       if (scheduleOutcome.blockingSibling) {
@@ -2361,12 +2460,13 @@ async function sendEstimateHandler(req, res, next) {
           reviewedEditVersion: req.body?.expectedEditVersion || null,
           reviewedGroupVersions: req.body?.groupVersions || null,
           ...(attachPdf ? { attachPdf: true } : {}),
+          ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
           ...(productDocs.length ? { productDocs } : {}),
           ...ccField,
         },
       );
     } catch (e) {
-      const preDispatchCleanAbort = ['ESTIMATE_PDF_FAILED', 'PDF_REQUIRES_EMAIL', 'ESTIMATE_PRODUCT_DOCS_FAILED', 'PRODUCT_DOCS_DISABLED', 'PRODUCT_DOCS_REQUIRES_EMAIL', 'INVALID_PRODUCT_DOCS'].includes(e?.code);
+      const preDispatchCleanAbort = ['ESTIMATE_PDF_FAILED', 'PDF_REQUIRES_EMAIL', 'SERVICE_GUIDE_PDF_FAILED', 'SERVICE_GUIDE_DISABLED', 'SERVICE_GUIDE_REQUIRES_EMAIL', 'INVALID_SERVICE_GUIDE', 'ESTIMATE_PRODUCT_DOCS_FAILED', 'PRODUCT_DOCS_DISABLED', 'PRODUCT_DOCS_REQUIRES_EMAIL', 'INVALID_PRODUCT_DOCS'].includes(e?.code);
       await releaseSendClaim(!preDispatchCleanAbort && e?.statusCode !== 422, { restoreUpdatedAt: preDispatchCleanAbort });
       throw e;
     }
@@ -3505,6 +3605,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     }
   }
   const preBuiltProductDocs = await prepareProductDocsBeforeSend(estimate, sendMethod, options.productDocs, claimedGroupSiblings);
+  const preBuiltServiceGuide = await prepareServiceGuideBeforeSend(estimate, sendMethod, options.attachServiceGuideKey, claimedGroupSiblings);
 
   // FINAL pre-delivery verdict re-read (codex P0, PR #3304): a linkage
   // invalidation can archive the row after this send claimed it — the
@@ -3929,7 +4030,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             // The reviewed line for a reviewed or scheduled send; else the line of the row read just before this send.
             noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
             idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
-            attachments: [...baseAttachments, ...preBuiltProductDocs.attachments],
+            attachments: [...baseAttachments, ...preBuiltServiceGuide.attachments, ...preBuiltProductDocs.attachments],
             pdf: pdfCopy,
             proposalMode,
             versionId: options.reviewedMessages?.email?.versionId || null,

@@ -5747,7 +5747,9 @@ widens for one-time rows, and the Bermuda-removal sections render only when
 the estimate carries the bermudaSuppression add-on with
 GATE_BERMUDA_SUPPRESSION on. The same membership rule gates
 `POST /api/estimates/:token/service-details/send` (404 `{ error: 'Estimate not found' }` when the gate is off, identical to a live unknown token, answered by `darkEstimateRoutePreGuard` before the global `/api/` limiter and this route's limiter);
-60 req/min limit, `no-store`/`no-referrer` headers; the PDF contains the
+60 req/min limit, `no-store`/`no-referrer` headers; non-blocking `audit_log`
+write (`action: 'estimate.service_details_pdf_opened'`, gated on
+`shouldCountView(req, clientIp(req), estimate)`, no response changes); the PDF contains the
 service guide plus PUBLIC product-registry fields only — active
 ingredient, EPA reg no., label/SDS links — never pricing, vendor, SKU,
 dilution, or inventory data).

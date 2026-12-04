@@ -76,8 +76,32 @@ const SECTIONS = [
     key: 'termite',
     heading: 'If your estimate includes termite work',
     lines: [
-      { rank: 1, when: residentialFamilyApplies('termite'), text: 'We do not tent. For drywood termites in wood we can reach, we treat the infested wood directly. If the activity is widespread or the wood is out of reach, we refer you to a fumigation company.' },
-      { rank: 2, when: residentialFamilyApplies('termite'), text: 'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day.' },
+      {
+        rank: 1,
+        when: (s) => residentialFamilyApplies('termite')(s)
+          && (!(s.termiteSubtypes instanceof Set) || s.termiteSubtypes.has('drywood') || s.termiteSubtypes.has('bora_care') || s.termiteSubtypes.has('bait')),
+        text: 'We do not tent. For drywood termites in wood we can reach, we treat the infested wood directly. If the activity is widespread or the wood is out of reach, we refer you to a fumigation company.',
+      },
+      {
+        rank: 2,
+        when: (s) => residentialFamilyApplies('termite')(s) && (!(s.termiteSubtypes instanceof Set) || s.termiteSubtypes.has('wdo')),
+        text: 'A WDO (termite) inspection report is emailed after the licensed inspector signs it, normally the same business day.',
+      },
+      {
+        rank: 1,
+        when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('pre_slab'),
+        text: 'Pre-slab soil treatment requires a compacted, dry building pad before the vapor barrier goes down, with final exterior treatment after final grade and before occupancy.',
+      },
+      {
+        rank: 1,
+        when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('trenching'),
+        text: 'A Waves specialist confirms your measured foundation perimeter, access, and product before scheduling your trenching visit.',
+      },
+      {
+        rank: 2,
+        when: (s) => residentialFamilyApplies('termite')(s) && (s.termiteSubtypes instanceof Set) && s.termiteSubtypes.has('bora_care'),
+        text: 'Borate wood treatment applies to bare, accessible wood only. Keep people and pets off treated surfaces until dry.',
+      },
     ],
   },
   {
@@ -132,7 +156,14 @@ const COMMERCIAL_SECTIONS = [
   },
   ...['lawn', 'termite', 'rodent'].map((key) => {
     const section = SECTIONS.find((candidate) => candidate.key === key);
-    return { ...section, lines: section.lines.map((line) => ({ ...line, when: (s) => s.families?.has(key) === true })) };
+    return {
+      ...section,
+      lines: section.lines.map((line) => ({
+        ...line,
+        when: (s) => s.families?.has(key) === true
+          && (key !== 'termite' || !line.when || line.when({ ...s, families: null })),
+      })),
+    };
   }),
 ];
 
@@ -360,18 +391,82 @@ function proposalIsRecurring(proposal) {
   }
 }
 
+const TERMITE_SUBTYPE_PATTERNS = [
+  ['wdo', /\bwdo\b|wood\s+destroying\s+organism/],
+  ['pre_slab', /\bpre[- ]?slab\b|\bpreslab\b|\bslab\s+pre[- ]?treat\b/],
+  ['trenching', /\btrench\w*\b/],
+  ['bora_care', /\bbora\s?care\b|\bboracare\b|\bborate\b/],
+  ['drywood', /\bdrywood\b|\bfoam\b/],
+  ['bait', /\bbait\b|\btrelona\b|\btermite\s+bond\b/],
+];
+
+const TERMITE_KEY_SUBTYPES = new Map([
+  ['wdo', 'wdo'],
+  ['wdo_inspection', 'wdo'],
+  ['pre_slab_termiticide', 'pre_slab'],
+  ['pre_slab_termidor', 'pre_slab'],
+  ['termite_slab_pretreat', 'pre_slab'],
+  ['trenching', 'trenching'],
+  ['termite_trenching', 'trenching'],
+  ['bora_care', 'bora_care'],
+  ['boracare', 'bora_care'],
+  ['termite_foam', 'drywood'],
+  ['foam_drill', 'drywood'],
+  ['foam_recurring', 'drywood'],
+  ['termite_bait', 'bait'],
+  ['termite_bait_installation', 'bait'],
+  ['termite_bond', 'bait'],
+]);
+
+function termiteSubtypesForRow(row) {
+  const matched = new Set();
+  const rawService = String(row?.service || row?.serviceKey || '').toLowerCase().trim();
+  if (rawService && TERMITE_KEY_SUBTYPES.has(rawService)) {
+    matched.add(TERMITE_KEY_SUBTYPES.get(rawService));
+  }
+  const text = rowTextForFamily(row);
+  for (const [subtype, pattern] of TERMITE_SUBTYPE_PATTERNS) {
+    if (pattern.test(text)) matched.add(subtype);
+  }
+  return matched;
+}
+
+function proposalTermiteSubtypes(proposal) {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const rows = [
+    ...list(proposal?.buildings).flatMap((building) => list(building?.lineItems)),
+    ...list(proposal?.programs),
+    ...list(proposal?.correctiveWork),
+  ];
+  const subtypes = new Set();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    if (!familiesForRow(row).has('termite')) continue;
+    const rowSubtypes = termiteSubtypesForRow(row);
+    // Any unclassifiable termite row fails open so generic termite quotes keep standard lines.
+    if (rowSubtypes.size === 0) return null;
+    for (const st of rowSubtypes) subtypes.add(st);
+  }
+  return subtypes.size > 0 ? subtypes : null;
+}
+
 function estimateSignals(estimate, proposal) {
   if (isKnownCommercial(proposal)) {
+    const families = proposalServiceFamilies(proposal);
+    const termiteSubtypes = families.has('termite') ? proposalTermiteSubtypes(proposal) : null;
     return {
-      planTerms: false, commercial: true, families: proposalServiceFamilies(proposal),
+      planTerms: false, commercial: true, families,
+      ...(termiteSubtypes ? { termiteSubtypes } : {}),
       termsMatchAgreement: termsMatchAgreement(proposal), recurring: proposalIsRecurring(proposal),
     };
   }
   const residentialFamilies = residentialProposalFamilies(proposal);
+  const termiteSubtypes = residentialFamilies?.has('termite') ? proposalTermiteSubtypes(proposal) : null;
   // `misting` is set only when the estimate carries the misting system, so the signals of every other estimate are unchanged.
   return {
     planTerms: planTermsApply(estimate, proposal),
     ...(residentialFamilies ? { families: residentialFamilies } : {}),
+    ...(termiteSubtypes ? { termiteSubtypes } : {}),
     ...(estimateIncludesMisting(estimate) ? { misting: true } : {}),
   };
 }

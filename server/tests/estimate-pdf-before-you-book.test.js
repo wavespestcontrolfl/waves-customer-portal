@@ -484,4 +484,35 @@ describe('Before you book: commercial page', () => {
     expect(fitted.sections[0].lines[0].text).toBe(SCHEDULING[0]);
     expect(fitted.closing).toBeNull();
   });
+
+  test('termite subtypes filter WDO and tent lines off Pre-Slab and Trenching quotes while keeping Bora-Care and WDO accurate', async () => {
+    const preSlab = pageOf(fixture('byb-preslab', [], [{ service: 'pre_slab_termiticide', name: 'Pre-Slab Termiticide Treatment' }]));
+    const preSlabLines = textsOf(preSlab).find((s) => s.key === 'termite').lines.join(' ');
+    expect(preSlabLines).toContain('compacted, dry building pad');
+    expect(preSlabLines).not.toContain('We do not tent');
+    expect(preSlabLines).not.toContain('WDO (termite) inspection report');
+
+    const trench = pageOf(fixture('byb-trench', [], [{ service: 'trenching', name: 'Trenching' }]));
+    const trenchLines = textsOf(trench).find((s) => s.key === 'termite').lines.join(' ');
+    expect(trenchLines).toContain('measured foundation perimeter');
+    expect(trenchLines).not.toContain('We do not tent');
+    expect(trenchLines).not.toContain('WDO (termite) inspection report');
+
+    const bora = pageOf(fixture('byb-bora', [], [{ service: 'bora_care', name: 'Bora-Care Wood Treatment' }]));
+    const boraLines = textsOf(bora).find((s) => s.key === 'termite').lines.join(' ');
+    expect(boraLines).toContain('Borate wood treatment applies to bare, accessible wood only');
+    expect(boraLines).toContain('We do not tent');
+    expect(boraLines).not.toContain('WDO (termite) inspection report');
+
+    const wdoOnly = pageOf(fixture('byb-wdo', [], [{ service: 'wdo_inspection', name: 'WDO Inspection' }]));
+    const wdoLines = textsOf(wdoOnly).find((s) => s.key === 'termite').lines.join(' ');
+    expect(wdoLines).toContain('WDO (termite) inspection report');
+    expect(wdoLines).not.toContain('We do not tent');
+
+    // Commercial pre-slab authored proposal inherits the same subtype filter.
+    const comPreSlab = pageOf(authored(['Pre-Slab Termite Treatment']));
+    const comTermite = textsOf(comPreSlab).find((s) => s.key === 'termite').lines.join(' ');
+    expect(comTermite).toContain('compacted, dry building pad');
+    expect(comTermite).not.toContain('WDO (termite) inspection report');
+  });
 });
