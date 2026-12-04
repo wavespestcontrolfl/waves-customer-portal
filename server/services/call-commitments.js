@@ -3257,7 +3257,7 @@ async function resolveFulfillment(conn, commitment, call) {
   const resolver = RESOLVERS[commitment.kind];
   if (!resolver) return null;
   const until = windowEnd(after);
-  const phone = contactPhoneOf(call);
+  const phone = commitment.kind === 'callback' ? require('./callback-cards').callbackTargetPhone(call) : contactPhoneOf(call);
   const customerId = call?.customer_id || null;
   // `evidence` counts from the boundary (direct proof); `associated` from
   // where an association that could close the promise starts to count, up to
@@ -4068,6 +4068,7 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
     .select(
       'cc.*',
       'cl.twilio_call_sid', 'cl.created_at as call_started_at', 'cl.direction', 'cl.from_phone', 'cl.to_phone',
+      conn.raw("NULLIF(cl.metadata->'gpt_live'->>'callback_phone', '') as phone"),
       'cl.customer_id', 'cu.first_name as customer_first_name', 'cu.last_name as customer_last_name',
       conn.raw(`${quietCallSql('cl')} as quiet_call`),
     );

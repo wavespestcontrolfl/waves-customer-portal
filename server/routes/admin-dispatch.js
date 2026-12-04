@@ -4102,6 +4102,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
       ...(taurusYearly ? { taurusYearly } : {}),
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, ctx),
+      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, ctx, req, 'pest'),
       // The pest Fast Complete sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
       wrapUp: true,
@@ -5152,6 +5153,7 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub'),
+      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'tree_shrub'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
@@ -5292,6 +5294,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn'),
+      ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });

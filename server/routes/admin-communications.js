@@ -2167,6 +2167,16 @@ function technicianAllowedFromNumber(req, fromNumber) {
   return allowed.includes(normalizePhone(fromNumber)) ? fromNumber : undefined;
 }
 
+async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId) {
+  const contactColumns = relatedCommitmentId ? require('../utils/known-caller-phone').KNOWN_CALLER_PHONE_COLS : ['phone'];
+  if (contactColumns.some((column) => normalizedTo === normalizePhone(customer[column]))) return true;
+  if (!relatedCommitmentId) return false;
+  const original = await db('call_log as cl').where({ 'cl.customer_id': customer.id })
+    .whereIn('cl.id', db('call_commitments').select('call_log_id').where({ id: relatedCommitmentId, kind: 'callback', party: 'waves', status: 'open' }))
+    .first('cl.direction', 'cl.from_phone', 'cl.to_phone', 'cl.metadata');
+  return Boolean(original && normalizedTo === normalizePhone(require('../services/callback-cards').callbackTargetPhone(original)));
+}
+
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
 async function callHandler(req, res, next) {
@@ -2251,8 +2261,7 @@ async function callHandler(req, res, next) {
         .first();
       if (!customer) return res.status(404).json({ error: 'customerId not found' });
       const normalizedTo = normalizePhone(to);
-      const contactColumns = relatedCommitmentId ? require('../utils/known-caller-phone').KNOWN_CALLER_PHONE_COLS : ['phone'];
-      if (!normalizedTo || !contactColumns.some((column) => normalizedTo === normalizePhone(customer[column]))) {
+      if (!normalizedTo || !(await matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId))) {
         return res.status(400).json({ error: 'to must match the selected customer phone' });
       }
     } else if (!relatedCommitmentId) {
@@ -2312,7 +2321,7 @@ async function callHandler(req, res, next) {
         .where({ id: relatedCommitmentId, kind: 'callback', party: 'waves' })).forUpdate('cl').first('cl.*');
       const promise = original ? await trx('call_commitments as cc').where({ 'cc.id': relatedCommitmentId })
         .whereRaw(`NOT ${require('../services/call-commitments').staleAiRowSql('cc')}`).forUpdate('cc').first('cc.*') : null;
-      const target = String(original?.direction || '').startsWith('outbound') ? original.to_phone : original?.from_phone;
+      const target = require('../services/callback-cards').callbackTargetPhone(original);
       if (!promise || promise.status !== 'open' || !original || normalizePhone(target) !== normalizePhone(to)
         || (original.customer_id || null) !== (customer?.id || null)) {
         throw Object.assign(new Error('This callback changed. Refresh before calling.'), { status: 409 });

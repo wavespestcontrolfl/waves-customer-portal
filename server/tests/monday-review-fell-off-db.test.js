@@ -290,4 +290,64 @@ maybeDescribe('monday review fell-off list (live Postgres)', () => {
     expect(list.count).toBe(out.count);
     expect(list.detail).toContain(`SMS from Oscar Fell${RUN} (`);
   });
+
+  describe('loadStaleOpenContacts: unanswered inbound_sms / inbound_email still open 3+ days', () => {
+    test('lists open >72h unanswered inbound_sms and inbound_email, skips answered, fresh <72h, recently reopened, and internal test customers', async () => {
+      const staleSmsCust = await addCustomer('Tango');
+      await textAlert(staleSmsCust, { name: 'Tango', sentDaysAgo: 5, closed: false });
+
+      const staleEmailCust = await addCustomer('Zebra');
+      await insertAlert({
+        category: 'inbound_email',
+        title: `Email from Zebra Fell${RUN}`,
+        link: `/admin/customers/${staleEmailCust.id}`,
+        created_at: ago(5),
+        done_at: null,
+        done_by: null,
+        resolution: null,
+        metadata: { customerId: staleEmailCust.id },
+      });
+
+      const answeredCust = await addCustomer('DeltaTwo');
+      const answered = await textAlert(answeredCust, { name: 'DeltaTwo', sentDaysAgo: 5, closed: false });
+      await staffText(answeredCust, new Date(answered.sentAt.getTime() + 2 * HOUR));
+
+      const freshCust = await addCustomer('FreshTwo');
+      await textAlert(freshCust, { name: 'FreshTwo', sentDaysAgo: 2, closed: false });
+
+      const heldCust = await addCustomer('HeldTwo');
+      await textAlert(heldCust, {
+        name: 'HeldTwo',
+        sentDaysAgo: 5,
+        closed: false,
+        metadata: { quietHoldFrom: ago(1).toISOString() },
+      });
+
+      // Created >30d ago, reopened 5 days ago (lastActivityMs = 5d ago): survives retention and >72h idle -> included.
+      const reopenedOldCust = await addCustomer('OldReopened');
+      await textAlert(reopenedOldCust, {
+        name: 'OldReopened',
+        sentDaysAgo: 40,
+        closed: false,
+        metadata: { quietHoldFrom: ago(5).toISOString() },
+      });
+
+      // Created >30d ago with no recent activity (lastActivityMs = 40d ago): past 30-day ceiling -> excluded.
+      const ancientCust = await addCustomer('AncientSilent');
+      await textAlert(ancientCust, { name: 'AncientSilent', sentDaysAgo: 40, closed: false });
+
+      const out = await fellOff.loadStaleOpenContacts({ now: NOW });
+      const titles = mine(out).map((e) => e.title);
+      expect(out.kind).toBe('stale-open-contacts');
+      expect(titles.some((t) => t.includes('Tango'))).toBe(true);
+      expect(titles.some((t) => t.includes('Zebra'))).toBe(true);
+      expect(titles.some((t) => t.includes('OldReopened'))).toBe(true);
+      expect(titles.some((t) => t.includes('AncientSilent'))).toBe(false);
+      expect(titles.some((t) => t.includes('DeltaTwo'))).toBe(false);
+      expect(titles.some((t) => t.includes('FreshTwo'))).toBe(false);
+      expect(titles.some((t) => t.includes('HeldTwo'))).toBe(false);
+      expect(mine(out).find((e) => e.title.includes('Zebra')).category).toBe('inbound_email');
+      expect(mine(out).find((e) => e.title.includes('Tango')).category).toBe('inbound_sms');
+    });
+  });
 });

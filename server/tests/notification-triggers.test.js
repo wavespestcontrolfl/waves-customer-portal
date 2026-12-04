@@ -767,34 +767,42 @@ describe('triggerNotification bell outcome', () => {
       expect(took.metadata.payload.leadPreference).toBe('call');
     });
 
-    // The buttons follow the text the row shows (alert-call-button.js): a CALL text's emission carries Call into the
-    // row's metadata, and an older late text leaves the row the buttons of the text it still shows. Checked on the
-    // metadata notifyAdmin writes: the refresh's metadata merged over the emission's (notification-service.js).
-    test('Call rides with the CALL text the row shows; an older late text never moves the buttons', async () => {
+    // Customer text alerts carry Call + Handled (owner 2026-12-04 "fast path"):
+    // prefer valid Twilio smsSid so Call dials the exact number that texted (including unknown senders),
+    // falling back to customerId, and to Handled-only when neither valid id is present. An older late text
+    // keeps the newer text's buttons so it never overwrites the standing row's Call target.
+    test('Call + Handled rides on every customer text (smsSid preferred, fallback customerId); older late texts keep the newer row buttons', async () => {
       const LEAD = '00000000-0000-4000-8000-0000000000e1';
+      const SID_HELD = 'SM11111111111111111111111111111111';
+      const SID_NEW = 'SM22222222222222222222222222222222';
+      const SID_OLD = 'SM33333333333333333333333333333333';
       const HANDLED = { id: 'handled', label: 'Handled' };
       const HANDLED_ONLY = { kind: 'close_note', items: [HANDLED] };
-      const CALL_AND_HANDLED = { kind: 'call_back', items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: LEAD } }), HANDLED] };
+      const callFor = (args) => ({ kind: 'call_back', items: [expect.objectContaining({ id: 'call', label: 'Call', args }), HANDLED] });
       const { mergeRefreshMetadata } = jest.requireActual('../services/notification-service')._private;
-      // What notifyAdmin stores for this emission on the standing row: useMeta = { ...metadata, ...adjusted.metadata }.
       const written = async (emission, keepOlder, existingMeta) => {
         const refresh = await ring(emission, keepOlder);
         const { metadata } = NotificationService.notifyAdmin.mock.calls.at(-1)[3];
         const adjusted = await refresh(row, existingMeta);
         return mergeRefreshMetadata(existingMeta, { ...metadata, ...adjusted.metadata }, false);
       };
-      const plain = { fromName: 'Dana Example', threadId: LEAD, twilioSid: 'SM-held', textCount: 1 };
-      const callText = { ...plain, leadPreference: 'call' };
 
-      // A newer CALL text: Call, then Handled. A newer plain text: Handled only.
-      expect((await written({ threadId: LEAD, twilioSid: 'SM-new', message: 'Call', leadPreference: 'call' }, false, { payload: plain, buttons: HANDLED_ONLY })).buttons).toEqual(CALL_AND_HANDLED);
-      expect((await written({ threadId: LEAD, twilioSid: 'SM-new', message: 'ants again' }, false, { payload: callText, buttons: CALL_AND_HANDLED })).buttons).toEqual(HANDLED_ONLY);
-      // An older late CALL text on a row showing a plain text, with or without stored buttons: no Call.
-      const olderCall = { threadId: LEAD, twilioSid: 'SM-old', message: 'Call', leadPreference: 'call' };
-      expect((await written(olderCall, true, { payload: plain, buttons: HANDLED_ONLY })).buttons).toEqual(HANDLED_ONLY);
-      expect((await written(olderCall, true, { payload: plain })).buttons).toEqual(HANDLED_ONLY);
-      // An older late plain text on a row showing the CALL text: Call stays.
-      expect((await written({ threadId: LEAD, twilioSid: 'SM-old', message: 'hello' }, true, { payload: callText, buttons: CALL_AND_HANDLED })).buttons).toEqual(CALL_AND_HANDLED);
+      // Unknown sender with valid smsSid still gets Call (dials exact texter via sms_log) + Handled.
+      expect(TRIGGER_REGISTRY.sms_reply.build({ fromPhone: '+19415550199', twilioSid: SID_NEW, message: 'hi' }).alert.buttons)
+        .toEqual(callFor({ smsSid: SID_NEW }));
+      // Non-Twilio sid falls back to customerId; neither falls back to Handled-only.
+      expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: LEAD, twilioSid: 'SM-short', message: 'hi' }).alert.buttons)
+        .toEqual(callFor({ customerId: LEAD }));
+      expect(TRIGGER_REGISTRY.sms_reply.build({ fromName: 'Unknown', message: 'hi' }).alert.buttons)
+        .toEqual(HANDLED_ONLY);
+
+      const held = { fromName: 'Dana Example', threadId: LEAD, twilioSid: SID_HELD, textCount: 1 };
+      // A newer text updates Call to the newer text's smsSid.
+      expect((await written({ threadId: LEAD, twilioSid: SID_NEW, message: 'ants again' }, false, { payload: held, buttons: callFor({ smsSid: SID_HELD }) })).buttons)
+        .toEqual(callFor({ smsSid: SID_NEW }));
+      // An older late text keeps the newer text's smsSid in buttons.
+      expect((await written({ threadId: LEAD, twilioSid: SID_OLD, message: 'earlier' }, true, { payload: held, buttons: callFor({ smsSid: SID_HELD }) })).buttons)
+        .toEqual(callFor({ smsSid: SID_HELD }));
     });
 
     test('an OLDER late text cannot change the title: not add a label, not remove one', async () => {

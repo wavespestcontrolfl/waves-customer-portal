@@ -743,12 +743,15 @@ async function slaOwnedIds(conn, rows, now = new Date()) {
   if (!eligible.length) return new Set();
   const callIds = [...new Set(eligible.filter((r) => r.source !== 'human' && r.call_log_id).map((r) => r.call_log_id))];
   const calls = callIds.length
-    ? await conn('call_log').whereIn('id', callIds).select('id', 'created_at', 'duration_seconds', 'bridged_at', 'direction')
+    ? await conn('call_log').whereIn('id', callIds).select('id', 'created_at', 'duration_seconds', 'bridged_at', 'direction', 'metadata')
     : [];
+  const { isRealtimeV2Call } = require('./callback-cards');
+  const v2Ids = new Set(calls.filter((c) => isRealtimeV2Call(c.metadata)).map((c) => c.id));
+  const nonV2Callbacks = eligible.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id)));
   const endedById = new Map(calls.map((c) => [c.id, commitments.callEndedAt(c)]));
   const floor = now.getTime() - WINDOW_MS;
   const calendar = await loadSlaCalendar(conn, new Date(now.getTime() - LOOKBACK_MS), now);
-  return new Set(eligible.filter((r) => {
+  return new Set(nonV2Callbacks.filter((r) => {
     const due = slaDueAt({ ...r, call_ended_at: endedById.get(r.call_log_id) || null }, calendar);
     return due && due.getTime() > floor;
   }).map((r) => r.id));
@@ -907,10 +910,13 @@ async function runInner({ now = new Date() } = {}) {
   // Each promise heard on a call stands from the moment that call ended.
   const callIds = [...new Set(listed.filter((r) => r.source !== 'human' && r.call_log_id).map((r) => r.call_log_id))];
   const calls = callIds.length
-    ? await db('call_log').whereIn('id', callIds).select('id', 'created_at', 'duration_seconds', 'bridged_at', 'direction')
+    ? await db('call_log').whereIn('id', callIds).select('id', 'created_at', 'duration_seconds', 'bridged_at', 'direction', 'metadata')
     : [];
+  const { isRealtimeV2Call } = require('./callback-cards');
+  const v2Ids = new Set(calls.filter((c) => isRealtimeV2Call(c.metadata)).map((c) => c.id));
   const endedById = new Map(calls.map((c) => [c.id, commitments.callEndedAt(c)]));
-  const rows = listed.map((r) => ({ ...r, call_ended_at: endedById.get(r.call_log_id) || null }));
+  const rows = listed.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id)))
+    .map((r) => ({ ...r, call_ended_at: endedById.get(r.call_log_id) || null }));
   const calendar = await loadSlaCalendar(db, new Date(now.getTime() - LOOKBACK_MS), now);
   let candidates = selectMissed(rows, { now, calendar });
   // Refresh the proof for the candidate calls first — nothing stamps

@@ -246,6 +246,9 @@ async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draft
     ...unquoted.map((row) => formatMissingLine(row, draftVisitIds, undeliveredVisitIds)),
   ].join('\n');
 
+  const singleCallButtons = customerIds.length === 1
+    ? require('./alert-call-button').callButtons({ customerId: customerIds[0] })
+    : null;
   const alert = await raiseAdminAlert(ALERT_CATEGORY, {
     area: 'Estimates',
     action: count === 1 ? 'Send quote for finished assessment' : `Send quotes for ${count} finished assessments`,
@@ -255,6 +258,7 @@ async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draft
     subject: { type: 'check', id: key },
     doneWhen: ALERT_DONE_WHEN,
     who: 'person',
+    ...(singleCallButtons ? { buttons: singleCallButtons } : {}),
   }, {
     dedupeKey: key,
     dedupeOpenOnly: true,
@@ -276,6 +280,7 @@ async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draft
       draftCount,
       visitIds,
       customerIds,
+      ...(singleCallButtons ? {} : { buttons: null }),
     },
   });
 

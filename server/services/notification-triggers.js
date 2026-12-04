@@ -532,12 +532,17 @@ const TRIGGER_REGISTRY = {
       link: p.threadId
         ? `/admin/communications?thread=${p.threadId}${p.twilioSid ? `&message=${encodeURIComponent(p.twilioSid)}` : ''}`
         : (p.twilioSid ? `/admin/communications?message=${encodeURIComponent(p.twilioSid)}` : '/admin/communications'),
-      // Handled: the bell's own Done with that note (admin-alert-buttons.js). No reply.
-      // A lead's bare CALL reply also gets Call first, for the text that carried it: the next text's emission sets
-      // the row's buttons again (alert-call-button.js, GATE_ALERT_CALL_BUTTON).
-      alert: { buttons: p.leadPreference === 'call' && p.threadId
-        ? require('./alert-call-button').callButtons({ customerId: p.threadId, close: 'handled' })
-        : require('./admin-alert-buttons').closeNoteButtons('handled') },
+      // Call + Handled on every customer text alert (owner 2026-12-04 "fast path"):
+      // prefer smsSid when valid so Call dials the exact number that texted (including
+      // unknown senders or a customer texting from a secondary phone), falling back to
+      // customerId, and to Handled-only (close_note) when neither valid id is present.
+      alert: {
+        buttons: require('./alert-call-button').callButtons(
+          /^(?:SM|MM)[0-9a-f]{32}$/i.test(String(p.twilioSid || ''))
+            ? { smsSid: p.twilioSid, close: 'handled' }
+            : { customerId: p.threadId, close: 'handled' },
+        ),
+      },
     }),
   },
   // Written directly by messenger-inbox.js ringBell (raiseAdminAlert with a per-thread dedupeKey and bell: true):
@@ -1848,7 +1853,16 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
             }
             const merged = { ...payload, ...r.payload };
             const rebuilt = sanitizeBuiltNotification(trigger.build(merged), trigger);
-            return { title: rebuilt.title, body: rebuilt.body, link: rebuilt.link, detail: rebuilt.detail, metadata: { payload: sanitizeNotificationPayload(triggerKey, merged) } };
+            return {
+              title: rebuilt.title,
+              body: rebuilt.body,
+              link: rebuilt.link,
+              detail: rebuilt.detail,
+              metadata: {
+                payload: sanitizeNotificationPayload(triggerKey, merged),
+                ...(rebuilt.alert?.buttons !== undefined ? { buttons: rebuilt.alert.buttons } : {}),
+              },
+            };
           },
         } : {}),
         ...(shouldContinue ? { shouldContinue } : {}),

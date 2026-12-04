@@ -1712,6 +1712,15 @@ router.post('/status', async (req, res) => {
           link: '/admin/communications',
         });
 
+        // Carrier-filtered (30007) en-route SMS fallback (owner 2026-12-04,
+        // dark behind GATE_SMS_30007_LINK_FALLBACK): no-ops unless ErrorCode is
+        // 30007; isolated so an error never affects bookkeeping or handlers below.
+        await Promise.resolve()
+          .then(() => require('../services/messaging/sms-30007-link-fallback').handleSms30007Fallback({
+            sid: MessageSid, status: MessageStatus, errorCode: ErrorCode, to: To,
+          }))
+          .catch((e) => logger.error(`[twilio-status] 30007 link fallback failed: ${e.message}`));
+
         // A rate review letter's text pointer that failed: reconcile its notice
         // (the same undelivered handling as a bounced email). No-op for any
         // other message; best-effort, off the response path.

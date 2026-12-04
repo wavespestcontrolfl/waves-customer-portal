@@ -329,15 +329,16 @@ describe('follow-up bell (SMS and email share ringOverdueBell)', () => {
     expect(mergeRefreshMetadata({ buttons: CALLED_BACK, kind: 'callback' }, { buttons: null }, false).buttons).toBeNull();
   });
 
-  test('the text and missed-call bells carry Handled and Called back', () => {
-    expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, message: 'Is Friday still on?' }).alert)
+  test('the text and missed-call bells fall back to Handled and Called back when no callable record is named', () => {
+    expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: null, message: 'Is Friday still on?' }).alert)
       .toEqual({ buttons: { kind: 'close_note', items: [{ id: 'handled', label: 'Handled' }] } });
     expect(TRIGGER_REGISTRY.customer_missed_call.build({ name: 'Albert Clark', phone: '+19415550188' }).alert)
       .toEqual({ buttons: { kind: 'close_note', items: [{ id: 'called_back', label: 'Called back' }] } });
   });
 
-  test('a row about one caller puts Call first, naming the call or the customer to read again at the tap', () => {
+  test('a row about one caller puts Call first, naming the call, smsSid, or customer to read again at the tap', () => {
     const CALL_ID = '00000000-0000-4000-8000-0000000000d1';
+    const SMS_SID = 'SM11111111111111111111111111111111';
     const call = (args) => ({ id: 'call', label: 'Call', prompt: 'Waves rings your phone first, then you press 1 to connect.', args });
     const HANDLED = { id: 'handled', label: 'Handled' };
     const CALLED_BACK = { id: 'called_back', label: 'Called back' };
@@ -351,11 +352,13 @@ describe('follow-up bell (SMS and email share ringOverdueBell)', () => {
     }
     expect(TRIGGER_REGISTRY.customer_landline_from_call.build({ customerId: CUSTOMER_ID, name: 'Albert Clark' }).alert)
       .toEqual({ buttons: { kind: 'call_back', items: [call({ customerId: CUSTOMER_ID })] } });
-    // A lead's CALL reply: Call, then Handled, for the text that carried it; an unknown sender keeps Handled only.
+    // Customer texts carry Call + Handled (owner 2026-12-04 "fast path"): smsSid preferred, else customerId; no callable id keeps Handled only.
+    expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, twilioSid: SMS_SID, message: 'Is Friday still on?' }).alert)
+      .toEqual({ buttons: { kind: 'call_back', items: [call({ smsSid: SMS_SID }), HANDLED] } });
     expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, message: 'Call', leadPreference: 'call' }).alert)
       .toEqual({ buttons: { kind: 'call_back', items: [call({ customerId: CUSTOMER_ID }), HANDLED] } });
     expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: CUSTOMER_ID, message: 'Text', leadPreference: 'text' }).alert)
-      .toEqual({ buttons: { kind: 'close_note', items: [HANDLED] } });
+      .toEqual({ buttons: { kind: 'call_back', items: [call({ customerId: CUSTOMER_ID }), HANDLED] } });
     expect(TRIGGER_REGISTRY.sms_reply.build({ threadId: null, message: 'Call', leadPreference: 'call' }).alert)
       .toEqual({ buttons: { kind: 'close_note', items: [HANDLED] } });
   });

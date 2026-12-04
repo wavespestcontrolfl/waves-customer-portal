@@ -597,7 +597,16 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
       `${HOT_UNFOLLOWED_PREFIX}${hotId}`,
     ]);
     expect(notifications[0].body.link).toBe(`/admin/estimates?editEstimateId=${draftId}`);
+    expect(notifications[0].body.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: custId } })],
+    });
     expect(notifications[2].body.subject).toEqual({ type: 'estimate', id: prospectDraftId });
+    expect(notifications[2].body.buttons).toBeUndefined();
+    expect(notifications[3].body.buttons).toEqual({
+      kind: 'call_back',
+      items: [expect.objectContaining({ id: 'call', label: 'Call', args: { customerId: custId } })],
+    });
     // Truly sent draft and >14d aged-out draft closed; recent send_failed draft stayed open
     expect(closedUpdates).toHaveLength(1);
     const closedKeys = closedUpdates[0].rawArgs.flatMap((a) => a.bindings || []).flat();

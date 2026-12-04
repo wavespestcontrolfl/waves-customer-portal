@@ -89,7 +89,7 @@ test('a human-recorded promise reads as open since it was RECORDED, not since th
   expect(body).not.toMatch(/Jul/);
 });
 
-test('a burst past the threshold collapses into one aggregate bell keyed on the DAY (refreshed in place when the set moves, never re-minted per batch)', async () => {
+  test('a burst past the threshold collapses into one aggregate bell keyed on the DAY (refreshed in place when the set moves, never re-minted per batch)', async () => {
   listOpenCommitments.mockResolvedValue(Array.from({ length: AGGREGATE_THRESHOLD + 2 }, (_, i) => row(`r${i}`)));
   const result = await runCallCommitmentsWatchdog({ now: NOW });
   expect(result).toMatchObject({ overdue: AGGREGATE_THRESHOLD + 2, alerted: 1, aggregate: true });
@@ -100,6 +100,8 @@ test('a burst past the threshold collapses into one aggregate bell keyed on the 
   expect(opts.refreshOnDedupe).toBe(true);
   expect(opts.metadata.overdue_count).toBe(AGGREGATE_THRESHOLD + 2);
   expect(opts.metadata.overdue_commitment_ids).toHaveLength(AGGREGATE_THRESHOLD + 2);
+  // Multi-customer aggregate summaries never carry a Call button.
+  expect(opts.metadata.buttons).toBeUndefined();
   // A standing backlog is a count on the Owed tab, not a bell (owner 2026-10-01):
   // the row is Activity-only, which the bell list, unread count and mark-all-read skip.
   expect(opts.metadata.feed).toBe('activity');
@@ -109,6 +111,18 @@ test('a burst past the threshold collapses into one aggregate bell keyed on the 
   await runCallCommitmentsWatchdog({ now: NOW });
   expect(NotificationService.notifyAdmin.mock.calls[0][3].dedupeKey).toBe('call-commitments-overdue:2026-09-05');
   expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata.overdue_count).toBe(AGGREGATE_THRESHOLD + 1);
+});
+
+test('single-customer overdue callback promise attaches Call-only button (no close button, never on aggregate)', async () => {
+  const CALL_UUID = '00000000-0000-4000-8000-0000000000d1';
+  const CUST_UUID = '00000000-0000-4000-8000-0000000000d2';
+  listOpenCommitments.mockResolvedValue([row('one', { call_log_id: CALL_UUID, customer_id: CUST_UUID })]);
+  await runCallCommitmentsWatchdog({ now: NOW });
+  expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+  expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata.buttons).toEqual({
+    kind: 'call_back',
+    items: [expect.objectContaining({ id: 'call', label: 'Call', args: { callLogId: CALL_UUID } })],
+  });
 });
 
 test('an individual overdue promise (at or under the threshold) still rings the bell', async () => {

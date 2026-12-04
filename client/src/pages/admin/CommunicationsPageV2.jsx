@@ -1208,6 +1208,19 @@ function preSendSmsBlockReason({ customer, selectedCustomerId }) {
   return null;
 }
 
+function hasFocusReplyQuery() {
+  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("focus") === "reply";
+}
+
+function stripFocusReplyQuery() {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("focus") !== "reply") return;
+    url.searchParams.delete("focus");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch { /* ignore malformed URL */ }
+}
+
 export function SmsTab({
   active,
   customer = null,
@@ -3269,6 +3282,8 @@ export function SmsTab({
   // and/or the sid (the server always includes the anchor row) and the result
   // is merged into, never over, what is loaded. Runs once, after the first load.
   const threadDeepLinkDone = useRef(false);
+  const focusReplyPendingRef = useRef(hasFocusReplyQuery());
+  const smsComposerRef = useRef(null);
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
     if (!active || customer || loading || threadDeepLinkDone.current) return;
@@ -3330,6 +3345,12 @@ export function SmsTab({
     if (!scrollTargetRef.current || smsView !== "conversation" || !activeThread) return;
     document.getElementById(`sms-message-${scrollTargetRef.current}`)?.scrollIntoView?.({ block: "center" });
     scrollTargetRef.current = null;
+  }, [smsView, activeThread]);
+  useEffect(() => {
+    if (!focusReplyPendingRef.current || smsView !== "conversation" || !activeThread) return;
+    focusReplyPendingRef.current = false;
+    stripFocusReplyQuery();
+    smsComposerRef.current?.focus?.();
   }, [smsView, activeThread]);
   useEffect(() => {
     if (!highlightMessageId) return undefined;
@@ -3891,6 +3912,7 @@ export function SmsTab({
         <div>
           <Field label="Message">
           <Textarea
+            ref={smsComposerRef}
             aria-label="Text message"
             name="smsMessage"
             data-own-mic="true"

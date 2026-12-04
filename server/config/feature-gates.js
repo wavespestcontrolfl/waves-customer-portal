@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_SMS_30007_LINK_FALLBACK=true (owner 2026-12-04 "Yes (build resend):", ~$0.55/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | true. When an outbound tech_en_route SMS carrying a portal link fails with Twilio 30007 [carrier filter], atomically resends ONCE without the link via sendCustomerMessage if sent <=10 min ago, visit is still en_route with no arrival/completion, and phone/prefs still match. Kill = unset or off.)
  *   GATE_LEAD_TEXT_FORM_AWARE_REPLY=true (owner 2026-12-04 "build it", $0/mo extra SMS / ~$0.16/mo AI reply suggestions, dark by default: when a website quote lead replies TEXT within 14 days of a form carrying one of the 7 allowlisted service labels, acknowledges the requested service in plain English [<=160 GSM-7 chars] and asks for extra details instead of re-asking which service they want; for leads with a street address, advances intake to estimate_drafted so diagnostic replies land directly in the normal Inbox. Off = sends the existing "What service(s) are you interested in?" question and keeps awaiting_service. Kill = unset.)
  *   GATE_UNIFIED_CARD_ADD_TRIGGER=true (owner 2026-12-04 "build 10 min, audit blocks", ~$0.40/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | live. Enables unified 10-min card-add window + daytime 10-min sweep + pre-8 AM alert. Kill: unset or set GATE_UNIFIED_CARD_ADD_TRIGGER=off.)
  *   GATE_UNIFIED_CARD_ADD_SINCE=true (ISO timestamp cutoff paired with GATE_UNIFIED_CARD_ADD_TRIGGER so flip day skips pre-flip bookings; missing/invalid fails closed. Owner 2026-12-04. Kill: unset GATE_UNIFIED_CARD_ADD_TRIGGER.)
@@ -1826,6 +1827,12 @@ const gates = {
   // API calls. Read at call time through smsPromptAutopromoteMode(); this entry is on in both
   // non-off modes (logGateStatus only).
   get smsPromptAutopromote() { return smsPromptAutopromoteMode() !== 'off'; },
+
+  // Automatic link-free resend for tech_en_route SMS blocked by Twilio 30007
+  // (owner 2026-12-04 "Yes (build resend):", ~$0.55/mo, dark by default).
+  // Modes: 'off' | 'shadow' | 'true'. Read at call time via sms30007LinkFallbackMode();
+  // this entry is for logGateStatus only.
+  get sms30007LinkFallback() { return sms30007LinkFallbackMode() !== 'off'; },
 
   // Lead Estimate Automation — generates priced draft estimates from new
   // lead-webhook submissions. Explicit opt-in everywhere so leads can keep
@@ -9275,3 +9282,19 @@ function multiServiceSeparateVisitsMode(env = process.env) {
 }
 // GATE_MULTI_SERVICE_SEPARATE_VISITS reader, on its own line so gate PRs never conflict.
 module.exports.multiServiceSeparateVisitsMode = multiServiceSeparateVisitsMode;
+
+// GATE_SMS_30007_LINK_FALLBACK read at CALL time (owner 2026-12-04 "Yes (build resend):", DARK by default).
+// Strict 'off' | 'shadow' | 'true'. Unset or any other value is 'off'.
+// In 'shadow', claims and logs eligible 30007 tech_en_route bounces without sending any SMS ($0).
+// In 'true', resends ONCE without the tracking link via sendCustomerMessage (~$0.01/text, ~$0.55/mo).
+// Kill = unset or 'off'.
+function sms30007LinkFallbackMode(env = process.env) {
+  const value = String(env.GATE_SMS_30007_LINK_FALLBACK || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'true' ? value : 'off';
+}
+function sms30007LinkFallbackLive(env = process.env) {
+  return sms30007LinkFallbackMode(env) === 'true';
+}
+// GATE_SMS_30007_LINK_FALLBACK readers, on their own lines so gate PRs never conflict.
+module.exports.sms30007LinkFallbackMode = sms30007LinkFallbackMode;
+module.exports.sms30007LinkFallbackLive = sms30007LinkFallbackLive;

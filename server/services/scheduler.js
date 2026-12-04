@@ -1366,6 +1366,18 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
+  // EVERY 5 MIN — reconcile missed Realtime V2 staff callback cards/commitments (call-commitments-watchdog owns the 30-biz-min overdue bell).
+  cron.schedule('*/5 * * * *', async () => {
+    try {
+      if (!require('../config/feature-gates').voiceRealtimeV2Live()) return;
+      await runExclusive('voice-v2-callback-overdue', async () => {
+        await require('./voice-agent/realtime-v2-callbacks').sweepOverdueVoiceV2Callbacks();
+      });
+    } catch (err) {
+      logger.error(`[voice-v2-callbacks] reconcile sweep failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // EVERY 10 MIN — portal answers whose customer notice never finished (GATE_PORTAL_MESSAGES, read in the
   // sweep): an answer a staff member sent is saved with its notice pending; a process that stopped before the
   // push or email leaves it pending, and this finishes it (5 minutes to 1 day old). Exclusive; gate off = nothing.
