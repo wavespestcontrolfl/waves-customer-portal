@@ -77,7 +77,7 @@
   },
   {
     "name": "update_access_code",
-    "description": "Save or update a gate, garage, or lockbox code for the customer's property. Call this when the customer gives a new or updated access code in chat. For customers with more than one active home, omit property_id if they did not name which home — the tool will return their homes so you can ask them to pick one first.",
+    "description": "Save or update a standing (ongoing) gate, garage, or lockbox code for the customer's property. If the customer says the code is temporary or for one visit only, escalate instead of calling this tool. For customers with more than one active home, omit property_id if they did not name which home — the tool returns their homes so you can ask them to pick one first.",
     "input_schema": {
       "type": "object",
       "properties": {

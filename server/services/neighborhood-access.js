@@ -721,7 +721,12 @@ async function fileOneMultiHomeAccessCode(candidate, lookup, platLookup, address
       .whereRaw("lower(regexp_replace(coalesce(code, instructions, ''), '\\s+', '', 'g')) = lower(regexp_replace(?, '\\s+', '', 'g'))", [value])
       .first('id');
     if (alreadyExists) return { status: 'already_filed', neighborhoodId };
-    const filed = await fileNeighborhoodCode(trx, { neighborhoodId, value, source: SOURCE, sourceCustomerId: candidate.customer_id, unconfirmed: false });
+    const carriedFromElsewhere = Boolean(await trx('neighborhood_access')
+      .where({ source_customer_id: candidate.customer_id })
+      .whereNot('neighborhood_id', neighborhoodId)
+      .whereRaw("lower(regexp_replace(coalesce(code, instructions, ''), '\\s+', '', 'g')) = lower(regexp_replace(?, '\\s+', '', 'g'))", [value])
+      .first('id'));
+    const filed = await fileNeighborhoodCode(trx, { neighborhoodId, value, source: SOURCE, sourceCustomerId: candidate.customer_id, unconfirmed: carriedFromElsewhere });
     return { ...filed, neighborhoodId };
   });
 }

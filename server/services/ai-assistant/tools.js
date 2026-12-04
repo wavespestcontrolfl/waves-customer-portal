@@ -174,7 +174,7 @@ const OFFER_RESERVICE_TOOL = {
 };
 const UPDATE_ACCESS_CODE_TOOL = {
   name: 'update_access_code',
-  description: 'Save or update a gate, garage, or lockbox code for the customer\'s property. Call this when the customer gives a new or updated access code in chat. For customers with more than one active home, omit property_id if they did not name which home — the tool will return their homes so you can ask them to pick one first.',
+  description: 'Save or update a standing (ongoing) gate, garage, or lockbox code for the customer\'s property. If the customer says the code is temporary or for one visit only, escalate instead of calling this tool. For customers with more than one active home, omit property_id if they did not name which home — the tool returns their homes so you can ask them to pick one first.',
   input_schema: {
     type: 'object',
     properties: {
@@ -968,7 +968,11 @@ function resolvePortalCodeHome(homes, wantedPropertyId) {
   if (target) return { target };
   return {
     needs_property: true,
-    properties: homes.map((h) => ({ id: h.id, address: [h.address_line1, h.city].filter(Boolean).join(', ') })),
+    properties: homes.map((h) => ({
+      id: h.id,
+      ...(h.label ? { label: h.label } : {}),
+      address: [h.address_line1, h.address_line2, h.city].filter(Boolean).join(', '),
+    })),
     instruction: 'Ask the customer which property this code is for, then call update_access_code again with that property_id.',
   };
 }
@@ -983,7 +987,7 @@ async function updateAccessCode(customerId, input = {}, _context = {}, turn = nu
       .where({ customer_id: customerId, active: true })
       .orderBy('is_primary', 'desc')
       .orderBy('id', 'asc')
-      .select('id', 'address_line1', 'city');
+      .select('id', 'label', 'address_line1', 'address_line2', 'city');
     const resolved = resolvePortalCodeHome(homes, input.property_id);
     if (!resolved.target) return { updated: false, ...resolved };
     const { target } = resolved;
@@ -1009,7 +1013,7 @@ async function updateAccessCode(customerId, input = {}, _context = {}, turn = nu
       return res;
     };
     const res = turn ? await turn.transaction('save access code', saveWork) : await saveWork(db);
-    const address = [target.address_line1, target.city].filter(Boolean).join(', ');
+    const address = [target.address_line1, target.address_line2, target.city].filter(Boolean).join(', ');
     if (res?.ok || res?.code === 'duplicate_active') {
       return {
         updated: true,
