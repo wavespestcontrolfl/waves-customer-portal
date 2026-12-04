@@ -277,6 +277,15 @@ async function settleSend(requestId, outcome, { sentState, now }) {
   }
 }
 
+async function resolveTextReplyBody({ customer, lead, digits, now }) {
+  const { isEnabled } = require('../config/feature-gates');
+  if (!isEnabled('leadTextFormAwareReply')) return null;
+  const candidate = formAwareTextBody({ customer, lead, now });
+  if (!candidate) return null;
+  if (await hasNewerQuoteOffer({ digits, leadCreatedAt: lead.created_at, now })) return null;
+  return candidate;
+}
+
 async function syncIntakeStatusAfterTextReply({ customer, lead, formAwareBody, now }) {
   if (CUSTOMER_OR_FORMER_STAGES.includes(customer.pipeline_stage)) return;
   if (formAwareBody) {
@@ -333,13 +342,9 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
   if (!claim.requestId) return { action: 'none', reason: claim.reason };
   const { requestId } = claim;
 
-  const { isEnabled } = require('../config/feature-gates');
-  let formAwareBody = kind === 'text_reply' && isEnabled('leadTextFormAwareReply')
-    ? formAwareTextBody({ customer, lead, now })
+  const formAwareBody = kind === 'text_reply'
+    ? await resolveTextReplyBody({ customer, lead, digits, now })
     : null;
-  if (formAwareBody && await hasNewerQuoteOffer({ digits, leadCreatedAt: lead.created_at, now })) {
-    formAwareBody = null;
-  }
   const body = kind === 'text_reply' ? (formAwareBody || TEXT_REPLY_BODY) : NIGHT_CALL_BODY;
   // The time question goes only while its request is still open: a TEXT that
   // cancelled it first wins, and that is a choice, not a failed send.
