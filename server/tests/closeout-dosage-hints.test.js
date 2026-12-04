@@ -1,0 +1,131 @@
+const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
+
+function fakeDb(tables) {
+  return function db(table) {
+    let rows = [...(tables[table] || [])];
+    const apply = (cond) => {
+      if (typeof cond === 'function') return builder;
+      rows = rows.filter((r) => Object.entries(cond).every(([k, v]) => r[k] === v));
+      return builder;
+    };
+    const builder = {
+      where(cond) { return apply(cond); },
+      whereNull(col) { rows = rows.filter((r) => r[col] == null); return builder; },
+      whereIn(col, vals) { rows = rows.filter((r) => vals.includes(r[col])); return builder; },
+      orderBy() { return builder; },
+      limit(n) { rows = rows.slice(0, n); return builder; },
+      select(...cols) {
+        return Promise.resolve(rows.map((r) => (cols.length ? Object.fromEntries(cols.map((c) => [c, r[c]])) : { ...r })));
+      },
+      first(...cols) {
+        const r = rows[0];
+        if (!r) return Promise.resolve(undefined);
+        return Promise.resolve(cols.length ? Object.fromEntries(cols.map((c) => [c, r[c]])) : { ...r });
+      },
+    };
+    return builder;
+  };
+}
+
+describe('loadCloseoutDosageHints', () => {
+  const prevGate = process.env.GATE_PROPERTY_SERVICE_AREAS;
+  beforeEach(() => { process.env.GATE_PROPERTY_SERVICE_AREAS = 'true'; });
+  afterAll(() => {
+    if (prevGate === undefined) delete process.env.GATE_PROPERTY_SERVICE_AREAS;
+    else process.env.GATE_PROPERTY_SERVICE_AREAS = prevGate;
+  });
+
+  const CATALOG = [
+    { id: 'trelona-cart', name: 'Trelona Compressed Termite Bait Cartridges' },
+    { id: 'tomcat', name: 'Tomcat Bait Chunx with Bromethalin' },
+    { id: 'contrac', name: 'Contrac Blox' },
+  ];
+
+  test('returns homeSqft, reviewed mosquito area (estimated=false), lawnSqft, and residential Tomcat stationBait', async () => {
+    const db = fakeDb({
+      customers: [{ id: 'c1', address_line1: '100 Oak St', city: 'Sarasota', zip: '34231', property_type: 'single_family', property_sqft: 5500 }],
+      customer_properties: [{
+        id: 'p1', customer_id: 'c1', active: true, is_primary: true,
+        address_line1: '100 Oak St', city: 'Sarasota', zip: '34231',
+        property_type: 'single_family', property_sqft: 6200,
+        service_area_measurements: {
+          addressKey: '100oakstreet34231',
+          areas: {
+            mosquito: { sqft: 7400, source: 'field', reviewedAt: '2026-11-01T12:00:00Z', reviewedBy: 'tech-1' },
+            lawn: { sqft: 6200, source: 'field', reviewedAt: '2026-11-01T12:00:00Z', reviewedBy: 'tech-1' },
+          },
+        },
+      }],
+      estimates: [{
+        id: 'est-1', customer_id: 'c1', status: 'accepted', address: '100 Oak St, Sarasota, FL 34231',
+        estimate_data: { engineInputs: { homeSqFt: 3800, mosquitoTreatableSqFt: 9000 } },
+      }],
+      customer_turf_profiles: [],
+    });
+    const out = await loadCloseoutDosageHints(
+      db,
+      { id: 's1', customer_id: 'c1', property_id: 'p1' },
+      { profile: { findingsType: 'rodent_bait_station' }, catalog: CATALOG, deps: { getCachedLookup: async () => null } },
+    );
+    expect(out).toEqual({
+      homeSqft: 3800,
+      homeSqftSource: 'estimate',
+      mosquitoAreaSqft: 7400,
+      mosquitoAreaEstimated: false,
+      lawnSqft: 6200,
+      lawnSqftEstimated: false,
+      propertyType: 'residential',
+      stationBait: { productId: 'tomcat', name: 'Tomcat Bait Chunx with Bromethalin', perStation: null, unit: 'each', label: 'Residential bromethalin blocks' },
+    });
+  });
+
+  test('falls back to estimate mosquito area (estimated=true) and ignores archived estimates', async () => {
+    const db = fakeDb({
+      customers: [{ id: 'c1', address_line1: '100 Oak St', city: 'Sarasota', zip: '34231', property_type: 'single_family' }],
+      customer_properties: [{ id: 'p1', customer_id: 'c1', active: true, address_line1: '100 Oak St', city: 'Sarasota', zip: '34231' }],
+      estimates: [
+        { id: 'est-arch', customer_id: 'c1', status: 'accepted', archived_at: '2026-11-01', address: '100 Oak St, Sarasota, FL 34231', estimate_data: { engineInputs: { homeSqFt: 9999, mosquitoTreatableSqFt: 19999 } } },
+        { id: 'est-live', customer_id: 'c1', status: 'sent', address: '100 Oak St, Sarasota, FL 34231', estimate_data: { engineInputs: { lotSqFt: 10000, footprintSqFt: 2400, buildingSizeMeasured: true, hardscapeSqFt: 600 } } },
+      ],
+      customer_turf_profiles: [],
+    });
+    const out = await loadCloseoutDosageHints(
+      db,
+      { id: 's1', customer_id: 'c1', property_id: 'p1' },
+      { catalog: CATALOG, deps: { getCachedLookup: async () => ({ enriched_snapshot: { homeSqFt: 2400, propertyType: 'commercial' } }) } },
+    );
+    expect(out.mosquitoAreaSqft).toBe(7000);
+    expect(out.mosquitoAreaEstimated).toBe(true);
+    expect(out.homeSqft).toBe(2400);
+    expect(out.homeSqftSource).toBe('lookup');
+    // Unverified lookup propertyType never overrides customer propertyType for Contrac/Tomcat safety.
+    expect(out.propertyType).toBe('residential');
+  });
+
+  test('commercial property resolves Contrac Blox and unknown propertyType withholds rodent stationBait while keeping Trelona on ambiguous termite stop', async () => {
+    const commDb = fakeDb({
+      customers: [{ id: 'c1', address_line1: '500 Main St', city: 'Sarasota', zip: '34236', property_type: 'commercial' }],
+      customer_properties: [{ id: 'p1', customer_id: 'c1', active: true, address_line1: '500 Main St', city: 'Sarasota', zip: '34236', property_type: 'commercial' }],
+      estimates: [],
+      customer_turf_profiles: [],
+    });
+    const comm = await loadCloseoutDosageHints(commDb, { id: 's1', customer_id: 'c1', property_id: 'p1' }, { profile: { findingsType: 'rodent_bait_station' }, catalog: CATALOG, deps: { getCachedLookup: async () => null } });
+    expect(comm.propertyType).toBe('commercial');
+    expect(comm.stationBait?.productId).toBe('contrac');
+
+    const multiDb = fakeDb({
+      customers: [{ id: 'c2', address_line1: '100 A St', city: 'Sarasota', zip: '34231', property_type: 'commercial' }],
+      customer_properties: [
+        { id: 'pa', customer_id: 'c2', active: true, address_line1: '100 A St', city: 'Sarasota', zip: '34231' },
+        { id: 'pb', customer_id: 'c2', active: true, address_line1: '200 B St', city: 'Sarasota', zip: '34231' },
+      ],
+      estimates: [],
+    });
+    const ambRodent = await loadCloseoutDosageHints(multiDb, { id: 's2', customer_id: 'c2' }, { profile: { findingsType: 'rodent_bait_station' }, catalog: CATALOG });
+    expect(ambRodent.propertyType).toBe('unknown');
+    expect(ambRodent.stationBait).toBeNull();
+
+    const ambTermite = await loadCloseoutDosageHints(multiDb, { id: 's3', customer_id: 'c2' }, { profile: { findingsType: 'termite_bait_station' }, catalog: CATALOG });
+    expect(ambTermite.stationBait).toMatchObject({ productId: 'trelona-cart', perStation: 2, unit: 'each' });
+  });
+});

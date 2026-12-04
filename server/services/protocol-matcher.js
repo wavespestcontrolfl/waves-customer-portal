@@ -381,9 +381,16 @@ const MATCH_RULES = [
   },
   {
     programKey: 'pest',
+    visit: 5,
+    reason: 'fire_ant_service',
+    serviceKeys: ['fire_ant'],
+    terms: ['fire ant', 'fire ants'],
+  },
+  {
+    programKey: 'pest',
     visit: 3,
     reason: 'ant_service',
-    terms: ['ant', 'ants', 'ghost ant', 'ghost ants', 'fire ant', 'fire ants', 'carpenter ant', 'carpenter ants'],
+    terms: ['ant', 'ants', 'ghost ant', 'ghost ants', 'carpenter ant', 'carpenter ants'],
   },
   // Ticks keep the pest visit-4 card. Flea has its own program (below, 2026-11-25); flea_tick is the
   // flea-only "Flea Control Service" since the 2026-07 rebrand and ticks are tick_control, so their match
