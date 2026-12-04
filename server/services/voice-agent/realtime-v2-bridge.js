@@ -119,7 +119,7 @@ class RealtimeV2Bridge {
     this.startedAt = this.deps.now(); this.turnIndex = 0; this.outboundGainDb = null; this.callerCtx = null; this.fromPhone = null;
     this.spokenAgentTurns = []; this.toolResults = []; this.openingAudio = []; this.writeOutcomes = { confirmedBookingAtTurn: null, confirmedRescheduleAtTurn: null, bookingPending: false };
     this.slotRefs = new Map(); this.slotRefsByKey = new Map(); this.visitRefs = new Map();
-    this.bookedState = false; this.pendingBooked = false; this.rescheduledState = false; this.capturedState = false; this.callbackSuppressed = false; this.transferDone = false; this.pendingHandoff = null;
+    this.bookedState = false; this.pendingBooked = false; this.rescheduledState = false; this.capturedState = false; this.callbackSuppressed = false; this.callbackPhone = null; this.transferDone = false; this.pendingHandoff = null;
     this.capTimer = null; this.startTimer = null; this.silenceTimer = null; this.disconnectTimer = null; this.transferTimer = null;
     this._closing = false; this._finalizing = null; this.admissionPromise = this.admitCall();
   }
@@ -380,6 +380,7 @@ class RealtimeV2Bridge {
       }
     }
     const state = { confirmed: !['book_visit', 'reschedule_visit', 'transfer_to_office'].includes(item.name), status: 'ok' };
+    if (['log_callback', 'book_visit'].includes(item.name) && typeof args.callback_phone === 'string' && args.callback_phone.trim()) this.callbackPhone = args.callback_phone.trim();
     if (item.name === 'log_callback' && require('./realtime-v2-callbacks').isPhoneCallbackSuppressed(args)) this.callbackSuppressed = true;
     const ctx = this.buildToolCtx(state);
     const text = await executeRealtimeV2Tool(item.name, args, ctx), ok = ctx.toolFailed !== true;
@@ -398,12 +399,12 @@ class RealtimeV2Bridge {
     const costUsd = !this.startSent ? 0 : this.spentUsd();
     const audit = auditRealtimeTranscript({ spokenAgentTurns: this.spokenAgentTurns, toolResults: this.toolResults, writeOutcomes: this.writeOutcomes, now: new Date(this.deps.now()) });
     const st = this.classifyCloseState();
-    const eligible = this.isProduction && this.ready && !this.callbackSuppressed && ['callback_owed', 'no_action'].includes(st) && (st === 'callback_owed' || Boolean(this.fromPhone || this.turnIndex > 0));
+    const eligible = this.isProduction && this.ready && !this.callbackSuppressed && ['callback_owed', 'no_action'].includes(st) && Boolean(this.fromPhone || this.callbackPhone);
     return { summary: {
       engine: 'realtime_v2', model: this.model, voice: this.voice, close_state: st, close_reason: reason,
       turns: this.turnIndex, usage_seconds: Math.max(0, Math.round((this.deps.now() - this.startedAt) / 1000)),
       usage_confirmed: settled && this.usageConfirmed, ...(settled ? { cost_usd: costUsd } : {}),
-      audit_violation_count: audit.violations.length, failed: this.failed, ...(this.pendingBooked ? { booking_pending: true } : {}), ...(this.callbackSuppressed ? { contact_restricted: true } : {}), ...(eligible ? { callback_eligible: true } : {}), ...(this.isProduction ? { mode: 'production' } : {}),
+      audit_violation_count: audit.violations.length, failed: this.failed, ...(this.pendingBooked ? { booking_pending: true } : {}), ...(this.callbackSuppressed ? { contact_restricted: true } : {}), ...(this.callbackPhone && !this.fromPhone ? { callback_phone: this.callbackPhone } : {}), ...(eligible ? { callback_eligible: true } : {}), ...(this.isProduction ? { mode: 'production' } : {}),
     }, settled, costUsd: settled ? costUsd : null };
   }
 

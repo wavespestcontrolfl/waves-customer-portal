@@ -20,44 +20,40 @@ function mockRodentDb() {
 
 function buildScenarios() {
   const s = [], add = (pillar, name, fn) => s.push({ pillar, name, fn });
-  add('01_greeting', 'EN greeting uses Waves Pest Control', () => assert(/Waves Pest Control/i.test(defaultV2Greeting('en', ET_WED_NOON))));
-  add('01_greeting', 'ES greeting includes recording notice', () => assert(/grabada/i.test(defaultV2Greeting('es', ET_WED_2100))));
-  add('02_disclosure', 'Open-office AI transparency rule', () => assert(buildRealtimeV2Instructions({ officeOpen: true }).includes(AI_DISCLOSURE_RESPONSE_OPEN)));
-  add('02_disclosure', 'Closed-office AI disclosure rule', () => assert(buildRealtimeV2Instructions({ officeOpen: false }).includes(AI_DISCLOSURE_RESPONSE_CLOSED)));
-  add('03_model', 'Default realtime model is gpt-realtime-2.1', () => assert.strictEqual(OPENAI_VOICE_REALTIME, 'gpt-realtime-2.1'));
-  add('03_model', 'Instructions include rodent pricing rule', () => assert(/rodent trapping/i.test(buildRealtimeV2Instructions({ allowlistEnabled: true }))));
-  add('04_tools_gate', 'Closed office hides transfer_to_office tool', () => assert(!activeRealtimeV2Tools({ officeOpen: false, practiceLine: false }).some((t) => t.name === 'transfer_to_office')));
-  add('04_tools_gate', 'Open live office exposes transfer_to_office', () => {
-    const prev = process.env.GATE_VOICE_RELAY_TRANSFER;
-    try { process.env.GATE_VOICE_RELAY_TRANSFER = 'true'; assert(activeRealtimeV2Tools({ officeOpen: true, practiceLine: false }).some((t) => t.name === 'transfer_to_office')); }
-    finally { process.env.GATE_VOICE_RELAY_TRANSFER = prev; }
-  });
-  add('05_practice', 'Practice line excludes book_visit & transfer', () => {
-    const n = activeRealtimeV2Tools({ officeOpen: true, practiceLine: true }).map((t) => t.name);
-    assert(!n.includes('book_visit') && !n.includes('transfer_to_office'));
-  });
-  add('05_practice', 'Practice line refuses book_visit execution', async () => assert(/practice line/i.test(await executeRealtimeV2Tool('book_visit', {}, { practiceLine: true }))));
-  for (const svc of ALLOW_SERVICES) add('06_allowlist_yes', `Allowlist includes ${svc}`, () => assert(ALLOWLIST_SERVICE_KEYS.has(svc)));
-  for (const svc of BLOCKED_SERVICES) add('07_allowlist_no', `Allowlist blocks ${svc}`, () => assert.strictEqual(ALLOWLIST_SERVICE_KEYS.has(svc), false));
-  add('07_allowlist_no', 'Default allowlist daily cap is 4', () => assert.strictEqual(allowlistDailyCap(), 4));
-  add('08_pricing', 'Rodent trapping quotes $350 fixed', async () => assert(/350/.test(String(await executeRealtimeV2Tool('get_pricing', { service: 'rodent_trapping' }, { db: mockRodentDb() })))));
-  add('08_pricing', 'Unheld slot_ref rejected cleanly', async () => assert(/slot|find_slots/i.test(String(await executeRealtimeV2Tool('book_visit', { slot_ref: 'S99' }, { practiceLine: false, resolveSlotRef: () => null })))));
-  add('09_audit', 'Audit flags unverified booking claim', () => assert(auditRealtimeTranscript({ spokenAgentTurns: ['You are confirmed for Tuesday.'], toolResults: [], writeOutcomes: {} }).violations.length > 0));
-  add('09_audit', 'Audit passes grounded booking announcement', () => assert.strictEqual(auditRealtimeTranscript({ spokenAgentTurns: ['Your visit is confirmed.'], toolResults: [{ name: 'book_visit', ok: true, confirmed: true, atTurn: 0, text: 'Booked visit.' }], writeOutcomes: { confirmedBookingAtTurn: 0 } }).violations.length, 0));
-  add('10_economics', 'Flagship textOut billed at $24/1M', () => assert.strictEqual(realtimeResponseCostUsd({ input_tokens: 0, output_tokens: 500, output_token_details: { audio_tokens: 0, text_tokens: 500 } }, 'gpt-realtime-2.1'), 0.012));
-  add('10_economics', 'Mini billed at $10 in / $20 out', () => assert.strictEqual(realtimeResponseCostUsd({ input_tokens: 1000, output_tokens: 500 }, 'gpt-realtime-mini'), 0.02));
-  add('11_safety_caps', 'Unknown model & missing usage fail closed', () => { assert.strictEqual(realtimeResponseCostUsd({ input_tokens: 100, output_tokens: 50 }, 'mystery-v9'), null); assert.strictEqual(realtimeResponseCostUsd(null, 'gpt-realtime-2.1'), null); });
-  add('11_safety_caps', 'Hard startup & max call caps (10s / 8m)', () => { assert.strictEqual(STARTUP_DEADLINE_MS, 10000); assert.strictEqual(MAX_CALL_MS, 480000); });
-  add('12_callbacks', 'Urgent pest issue scores rank 3', () => assert.strictEqual(classifyCallbackPriority({ summary: 'Wasp swarm near porch' }).priority, 'urgent'));
-  add('12_callbacks', 'Booked needing confirmation scores rank 2', () => assert.strictEqual(classifyCallbackPriority({ closeState: 'booked', bookedNeedsConfirm: true }).rank, 2));
-  add('12_callbacks', 'Channel opt-out vs phone callback gate', () => { assert(isCallbackEligible({ closeState: 'callback_owed', liveMeta: { mode: 'production', engine: 'realtime_v2', callback_eligible: true } })); assert(!isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop texting me; call me instead', preferred_contact_method: 'phone' })); assert(isPhoneCallbackSuppressed({ do_not_contact_request: true })); });
-  add('13_sla', '29 biz min NOT overdue (<30)', () => assert.strictEqual(businessMinutesBetween('2026-06-24T13:00:00Z', '2026-06-24T13:29:00Z'), 29));
-  add('13_sla', 'Fri 5-6 PM & weekend rollover hit 30 biz min', () => { assert.strictEqual(businessMinutesBetween('2026-06-26T21:00:00Z', '2026-06-26T21:30:00Z'), OVERDUE_BUSINESS_MINUTES); assert.strictEqual(businessMinutesBetween('2026-06-26T21:50:00Z', '2026-06-29T12:20:00Z'), OVERDUE_BUSINESS_MINUTES); });
-  add('13_sla', 'After-hours counts 0 biz min', () => assert.strictEqual(businessMinutesBetween('2026-06-24T22:00:00Z', '2026-06-25T12:00:00Z'), 0));
-  add('14_after_hours', 'Master gate OFF stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: false, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_2100 }), { action: 'normal', reason: 'gate_off' }));
-  add('14_after_hours', 'Unopted v2StagedPickup stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_SAT_NOON }), { action: 'normal', reason: 'ring_staff_first' }));
-  add('15_staged_pickup', 'V2 ON + opt-in gives after-hours pickup', () => { assert.strictEqual(isAfterHoursOrWeekendET(ET_WED_NOON), false); assert.strictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_SAT_NOON }).reason, 'v2_after_hours_instant_pickup'); });
-  add('15_staged_pickup', 'V2 ON + opt-in daytime rings 18s overflow', () => { const d = decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_NOON }); assert.strictEqual(d.action, 'normal'); assert.strictEqual(resolveStagedDaytimeOverflowSec({}), 18); assert.strictEqual(d.ringTimeoutSec, 18); });
+  const cases = [
+    ['01_greeting', 'EN greeting uses Waves Pest Control', () => assert(/Waves Pest Control/i.test(defaultV2Greeting('en', ET_WED_NOON)))],
+    ['01_greeting', 'ES greeting includes recording notice', () => assert(/grabada/i.test(defaultV2Greeting('es', ET_WED_2100)))],
+    ['02_disclosure', 'Open-office AI transparency rule', () => assert(buildRealtimeV2Instructions({ officeOpen: true }).includes(AI_DISCLOSURE_RESPONSE_OPEN))],
+    ['02_disclosure', 'Closed-office AI disclosure rule', () => assert(buildRealtimeV2Instructions({ officeOpen: false }).includes(AI_DISCLOSURE_RESPONSE_CLOSED))],
+    ['03_model', 'Default realtime model is gpt-realtime-2.1', () => assert.strictEqual(OPENAI_VOICE_REALTIME, 'gpt-realtime-2.1')],
+    ['03_model', 'Instructions include rodent pricing rule', () => assert(/rodent trapping/i.test(buildRealtimeV2Instructions({ allowlistEnabled: true })))],
+    ['04_tools_gate', 'Closed office hides transfer_to_office tool', () => assert(!activeRealtimeV2Tools({ officeOpen: false, practiceLine: false }).some((t) => t.name === 'transfer_to_office'))],
+    ['04_tools_gate', 'Open live office exposes transfer_to_office', () => { const p = process.env.GATE_VOICE_RELAY_TRANSFER; try { process.env.GATE_VOICE_RELAY_TRANSFER = 'true'; assert(activeRealtimeV2Tools({ officeOpen: true, practiceLine: false }).some((t) => t.name === 'transfer_to_office')); } finally { process.env.GATE_VOICE_RELAY_TRANSFER = p; } }],
+    ['05_practice', 'Practice line excludes book_visit & transfer', () => { const n = activeRealtimeV2Tools({ officeOpen: true, practiceLine: true }).map((t) => t.name); assert(!n.includes('book_visit') && !n.includes('transfer_to_office')); }],
+    ['05_practice', 'Practice line refuses book_visit execution', async () => assert(/practice line/i.test(await executeRealtimeV2Tool('book_visit', {}, { practiceLine: true })))],
+    ...ALLOW_SERVICES.map((svc) => ['06_allowlist_yes', `Allowlist includes ${svc}`, () => assert(ALLOWLIST_SERVICE_KEYS.has(svc))]),
+    ...BLOCKED_SERVICES.map((svc) => ['07_allowlist_no', `Allowlist blocks ${svc}`, () => assert.strictEqual(ALLOWLIST_SERVICE_KEYS.has(svc), false)]),
+    ['07_allowlist_no', 'Default allowlist daily cap is 4', () => assert.strictEqual(allowlistDailyCap(), 4)],
+    ['08_pricing', 'Rodent trapping quotes $350 fixed', async () => assert(/350/.test(String(await executeRealtimeV2Tool('get_pricing', { service: 'rodent_trapping' }, { db: mockRodentDb() }))))],
+    ['08_pricing', 'Unheld slot_ref rejected cleanly', async () => assert(/slot|find_slots/i.test(String(await executeRealtimeV2Tool('book_visit', { slot_ref: 'S99' }, { practiceLine: false, resolveSlotRef: () => null }))))],
+    ['09_audit', 'Audit flags unverified booking claim', () => assert(auditRealtimeTranscript({ spokenAgentTurns: ['You are confirmed for Tuesday.'], toolResults: [], writeOutcomes: {} }).violations.length > 0)],
+    ['09_audit', 'Audit passes grounded booking announcement', () => assert.strictEqual(auditRealtimeTranscript({ spokenAgentTurns: ['Your visit is confirmed.'], toolResults: [{ name: 'book_visit', ok: true, confirmed: true, atTurn: 0, text: 'Booked visit.' }], writeOutcomes: { confirmedBookingAtTurn: 0 } }).violations.length, 0)],
+    ['10_economics', 'Flagship textOut billed at $24/1M', () => assert.strictEqual(realtimeResponseCostUsd({ input_tokens: 0, output_tokens: 500, output_token_details: { audio_tokens: 0, text_tokens: 500 } }, 'gpt-realtime-2.1'), 0.012)],
+    ['10_economics', 'Mini billed at $10 in / $20 out', () => assert.strictEqual(realtimeResponseCostUsd({ input_tokens: 1000, output_tokens: 500 }, 'gpt-realtime-mini'), 0.02)],
+    ['11_safety_caps', 'Unknown model & missing usage fail closed', () => { assert.strictEqual(realtimeResponseCostUsd({ input_tokens: 100, output_tokens: 50 }, 'mystery-v9'), null); assert.strictEqual(realtimeResponseCostUsd(null, 'gpt-realtime-2.1'), null); }],
+    ['11_safety_caps', 'Hard startup & max call caps (10s / 8m)', () => { assert.strictEqual(STARTUP_DEADLINE_MS, 10000); assert.strictEqual(MAX_CALL_MS, 480000); }],
+    ['12_callbacks', 'Urgent pest issue scores rank 3', () => assert.strictEqual(classifyCallbackPriority({ summary: 'Wasp swarm near porch' }).priority, 'urgent')],
+    ['12_callbacks', 'Booked needing confirmation scores rank 2', () => assert.strictEqual(classifyCallbackPriority({ closeState: 'booked', bookedNeedsConfirm: true }).rank, 2)],
+    ['12_callbacks', 'Channel opt-out vs phone callback gate', () => { assert(isCallbackEligible({ closeState: 'callback_owed', liveMeta: { mode: 'production', engine: 'realtime_v2', callback_eligible: true }, fromPhone: '+19415550100' })); assert(!isCallbackEligible({ closeState: 'no_action', liveMeta: { mode: 'production', engine: 'realtime_v2', callback_eligible: true, turns: 1 } })); assert(!isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop texting me; call me instead', preferred_contact_method: 'phone' })); assert(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'no me llames' })); }],
+    ['13_sla', '29 biz min NOT overdue (<30)', () => assert.strictEqual(businessMinutesBetween('2026-06-24T13:00:00Z', '2026-06-24T13:29:00Z'), 29)],
+    ['13_sla', 'Fri 5-6 PM & weekend rollover hit 30 biz min', () => { assert.strictEqual(businessMinutesBetween('2026-06-26T21:00:00Z', '2026-06-26T21:30:00Z'), OVERDUE_BUSINESS_MINUTES); assert.strictEqual(businessMinutesBetween('2026-06-26T21:50:00Z', '2026-06-29T12:20:00Z'), OVERDUE_BUSINESS_MINUTES); }],
+    ['13_sla', 'After-hours counts 0 biz min', () => assert.strictEqual(businessMinutesBetween('2026-06-24T22:00:00Z', '2026-06-25T12:00:00Z'), 0)],
+    ['14_after_hours', 'Master gate OFF stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: false, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_2100 }), { action: 'normal', reason: 'gate_off' })],
+    ['14_after_hours', 'Unopted v2StagedPickup stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_SAT_NOON }), { action: 'normal', reason: 'ring_staff_first' })],
+    ['15_staged_pickup', 'V2 ON + opt-in gives after-hours pickup', () => { assert.strictEqual(isAfterHoursOrWeekendET(ET_WED_NOON), false); assert.strictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_SAT_NOON }).reason, 'v2_after_hours_instant_pickup'); }],
+    ['15_staged_pickup', 'V2 ON + opt-in daytime rings 18s overflow', () => { const d = decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_NOON }); assert.strictEqual(d.action, 'normal'); assert.strictEqual(resolveStagedDaytimeOverflowSec({}), 18); assert.strictEqual(d.ringTimeoutSec, 18); }],
+  ];
+  cases.forEach(([p, n, fn]) => add(p, n, fn));
   return s;
 }
 

@@ -11,13 +11,28 @@ const {
   resolveStaffRingTimeoutSec, createVoiceV2CallbackCard, maybeCreateFromLiveComplete, sweepOverdueVoiceV2Callbacks,
 } = require('../services/voice-agent/realtime-v2-callbacks');
 
-function makeMockDb(rows = [], { failCardUpdate = false, settledCommits = [], settledBells = [] } = {}) {
+function makeMockDb(rows = [], { failCardUpdate = false, existingCommits = [], settledCommits = [], snoozedCommits = [], settledBells = [] } = {}) {
   const updates = [];
   const db = jest.fn((table) => {
+    let filterType = 'existing';
     const q = {
-      where: () => q, whereRaw: () => q, whereIn: () => q, whereNotNull: () => q, whereNull: () => q, orWhere: () => q,
+      where: (arg) => {
+        if (arg === 'snoozed_until') filterType = 'snooze';
+        else if (arg && arg.status === 'open') filterType = 'open';
+        return q;
+      },
+      whereRaw: () => q,
+      whereIn: (col, vals) => { if (col === 'status' || (Array.isArray(vals) && vals.includes('fulfilled'))) filterType = 'settled'; return q; },
+      whereNotNull: () => q, whereNull: () => q, orWhere: () => q, forUpdate: () => q,
       select: async () => (table === 'call_log' ? rows : []),
-      first: async () => (table === 'call_commitments' ? settledCommits[0] || null : (table === 'notifications' ? settledBells[0] || null : (table === 'call_log' ? { id: 'cl-lookup' } : null))),
+      first: async () => {
+        if (table === 'call_commitments') {
+          if (filterType === 'snooze') return snoozedCommits[0] || null;
+          if (filterType === 'settled') return settledCommits[0] || null;
+          return existingCommits[0] || null;
+        }
+        return table === 'notifications' ? (settledBells[0] || null) : (table === 'call_log' ? { id: 'cl-lookup' } : null);
+      },
       update: async (patch) => {
         if (table === 'call_log' && failCardUpdate) { const e = new Error('bind param leaked'); e.code = '23505'; throw e; }
         updates.push({ table, patch });
@@ -109,12 +124,26 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(notifySettled).not.toHaveBeenCalled();
     expect(settledUpdates.some((u) => u.table === 'notifications')).toBe(true);
     expect(settledUpdates.some((u) => u.table === 'call_commitments')).toBe(true);
+
+    // Existing commitment preserves evidence (upsert not called); active snooze & deduped bell do not increment alerted
+    mockUpsertCommitments.mockClear();
+    const { db: existDb } = makeMockDb(rows, { existingCommits: [{ id: 'c-1' }], snoozedCommits: [{ id: 'c-1' }] });
+    const notifyDedup = jest.fn(async () => ({ id: 'n-dedup', deduped: true }));
+    const existRes = await sweepOverdueVoiceV2Callbacks({ db: existDb, notificationService: { notifyAdmin: notifyDedup }, now: new Date('2026-06-24T13:30:00Z') });
+    expect(existRes).toEqual({ skipped: false, checked: 2, overdue: 0, alerted: 0 });
+    expect(mockUpsertCommitments).not.toHaveBeenCalled();
+
+    const { db: noSnoozeDb } = makeMockDb([rows[1]]);
+    const dedupOnly = await sweepOverdueVoiceV2Callbacks({ db: noSnoozeDb, notificationService: { notifyAdmin: notifyDedup }, now: new Date('2026-06-24T13:30:00Z') });
+    expect(dedupOnly).toEqual({ skipped: false, checked: 1, overdue: 1, alerted: 0 });
   });
 
-  test('isPhoneCallbackSuppressed distinguishes SMS/email opt-outs from phone refusals', () => {
+  test('isPhoneCallbackSuppressed distinguishes SMS/email opt-outs from phone/unfamiliar refusals', () => {
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop texting me; call me instead', preferred_contact_method: 'phone' })).toBe(false);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop emailing me' })).toBe(false);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'no me llames' })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'text only' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop calling me', preferred_contact_method: 'phone' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Take my phone number off your list' })).toBe(true);
     expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Do not contact me at all', preferred_contact_method: 'phone' })).toBe(true);
