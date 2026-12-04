@@ -1770,6 +1770,16 @@ export default function DispatchPageV2({
             // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.
             newCallerBooking={safeData.newCallerBooking === true}
             requireTimeChoice={newApptDefaults?.requireTimeChoice === true}
+            reminderConfig={{
+              isAdmin: isAdminRole,
+              currentUserId: fastCompleteOperatorId,
+              request: adminFetch,
+              onCreated: () => {
+                setShowNewAppt(false);
+                setNewApptDefaults(null);
+                setScheduleRefreshKey((k) => k + 1);
+              },
+            }}
             onClose={() => {
               setShowNewAppt(false);
               setNewApptDefaults(null);
@@ -2124,7 +2134,15 @@ export default function DispatchPageV2({
               technicianId: row.technicianId, estimatedDuration: row.estimatedDuration, heldAt: row.heldAt,
             })} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
-          <CalendarRemindersStrip date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch} refreshKey={scheduleRefreshKey} />
+          <CalendarRemindersStrip
+            date={date}
+            isAdmin={isAdminRole}
+            currentUserId={fastCompleteOperatorId}
+            request={adminFetch}
+            refreshKey={scheduleRefreshKey}
+            allowCreate={false}
+            hideWhenEmpty
+          />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
               so dispatchers can drag jobs between tech lanes and create a
               slot pre-bound to a specific tech — the core same-day

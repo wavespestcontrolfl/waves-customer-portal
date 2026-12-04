@@ -325,6 +325,7 @@ describe('a WDO line in the modal', () => {
       mount();
       await addWdoLine();
       await waitFor(() => expect(hint()?.textContent).toContain('$200.00'));
+      fireEvent.click(await screen.findByRole('button', { name: '+ Stack appointment discount' }));
       fireEvent.change(await screen.findByLabelText('Appointment discount'), { target: { value: 'd-credit' } });
       await waitFor(() => expect(previewPosts(fetcher).length).toBeGreaterThan(0));
       await waitFor(() => expect(saveButton().disabled).toBe(false));

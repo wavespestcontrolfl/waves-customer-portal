@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import CalendarRemindersStrip from './CalendarRemindersStrip';
+import CalendarRemindersStrip, { ReminderModalPanel } from './CalendarRemindersStrip';
 
 afterEach(cleanup);
 
@@ -289,5 +289,115 @@ describe('CalendarRemindersStrip', () => {
     });
     expect(screen.queryByText('Day 1 reminder')).toBeNull();
     expect(screen.getByText('Day 2 reminder')).toBeTruthy();
+  });
+
+  it('hides the strip when hideWhenEmpty is true and there are no reminders', async () => {
+    const request = vi.fn(async () => ({ reminders: [] }));
+
+    const { container } = render(
+      <CalendarRemindersStrip
+        date="2026-12-04"
+        isAdmin
+        currentUserId="admin-1"
+        allowCreate={false}
+        hideWhenEmpty
+        request={request}
+      />
+    );
+
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('shows active reminders without Add Reminder button when allowCreate is false', async () => {
+    const request = vi.fn(async () => ({
+      reminders: [
+        {
+          id: 'r4',
+          kind: 'reminder',
+          title: 'Pick up ant gel',
+          reminderDate: '2026-12-04',
+          assignedToId: 'admin-1',
+          assignedToName: 'Adam',
+          createdById: 'admin-1',
+          createdByName: 'Adam',
+          status: 'active',
+        },
+      ],
+    }));
+
+    render(
+      <CalendarRemindersStrip
+        date="2026-12-04"
+        isAdmin
+        currentUserId="admin-1"
+        allowCreate={false}
+        hideWhenEmpty
+        request={request}
+      />
+    );
+
+    expect(await screen.findByText('Pick up ant gel')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Add Reminder/i })).toBeNull();
+  });
+
+  it('ReminderModalPanel pre-fills time and teammate and posts a reminder', async () => {
+    const onCreated = vi.fn();
+    const request = vi.fn(async (path, opts) => {
+      if (path === '/admin/schedule/reminders/teammates') {
+        return {
+          teammates: [
+            { id: 't1', name: 'Adam', role: 'admin' },
+            { id: 't2', name: 'Sam', role: 'technician' },
+          ],
+        };
+      }
+      if (path === '/admin/schedule/reminders' && opts?.method === 'POST') {
+        return { reminder: { id: 'r5', status: 'active' } };
+      }
+      return {};
+    });
+
+    render(
+      <ReminderModalPanel
+        date="2026-12-04"
+        defaultTime="08:00:00"
+        defaultAssignedToId="t2"
+        isAdmin
+        currentUserId="t1"
+        request={request}
+        onCreated={onCreated}
+        onCancel={vi.fn()}
+      />
+    );
+
+    const teammateSelect = await screen.findByLabelText(/For teammate/i);
+    expect(teammateSelect.value).toBe('t2');
+    expect(screen.getByLabelText(/Time \(optional\)/i).value).toBe('08:00');
+
+    fireEvent.click(screen.getByRole('button', { name: /Drive-by/i }));
+    fireEvent.change(screen.getByLabelText(/What is the reminder/i), {
+      target: { value: 'Check Lakewood Ranch lawn' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save Reminder/i }));
+
+    await waitFor(() => {
+      expect(request).toHaveBeenCalledWith(
+        '/admin/schedule/reminders',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            kind: 'drive_by',
+            title: 'Check Lakewood Ranch lawn',
+            reminderDate: '2026-12-04',
+            reminderTime: '08:00',
+            address: null,
+            notes: null,
+            assignedToId: 't2',
+          }),
+        })
+      );
+    });
+    expect(onCreated).toHaveBeenCalledWith({ id: 'r5', status: 'active' });
   });
 });
