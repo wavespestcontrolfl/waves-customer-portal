@@ -1500,8 +1500,9 @@ async function confirmLegacyAssessment({ assessmentId, adjustedScores, propertyH
             } : {}),
           }),
       };
+      const autoResetPreTechBaseline = parseJsonObject(assessment.composite_scores)?.score_source === 'tech';
       const updated = !pending && propertyHistoryEnabled
-        ? await lawnAssessment.installConfirmedBaseline({ assessmentId, updateData }, { knex: conn })
+        ? await lawnAssessment.installConfirmedBaseline({ assessmentId, updateData, autoResetPreTechBaseline }, { knex: conn })
         : (await conn('lawn_assessments').where({ id: assessmentId }).update(updateData).returning('*'))[0];
       if (persistChecks) await persistChecks(updated, conn);
       return { assessment: updated, confirmed: !pending, missingScores, syntheticSubScores };

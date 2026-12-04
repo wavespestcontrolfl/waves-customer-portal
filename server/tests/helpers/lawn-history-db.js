@@ -13,7 +13,7 @@ async function createLawnHistoryDb() {
   await knex.raw('CREATE SCHEMA ??', [schema]);
   for (const table of [
     'customers', 'customer_properties', 'scheduled_services', 'service_records',
-    'lawn_assessments', 'lawn_baseline_resets', 'property_preferences', 'system_settings',
+    'lawn_assessments', 'lawn_assessment_runs', 'lawn_baseline_resets', 'property_preferences', 'system_settings',
     'turf_height_readings', 'lawn_water_intake_snapshots', 'lawn_assessment_photos', 'customer_turf_profiles',
   ]) {
     await knex.raw('CREATE TABLE ??.?? (LIKE public.?? INCLUDING ALL)', [schema, table, table]);
