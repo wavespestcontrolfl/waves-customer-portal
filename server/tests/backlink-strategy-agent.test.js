@@ -1,5 +1,4 @@
 const mockRecordSessionUsage = jest.fn();
-const mockStopAbandonedSession = jest.fn();
 const mockExecuteBacklinkTool = jest.fn();
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -8,10 +7,6 @@ jest.mock('../services/seo/backlink-strategy-agent-config', () => ({
   BACKLINK_STRATEGY_AGENT_CONFIG: { model: 'claude-sonnet-5-5' },
 }));
 jest.mock('../services/llm-dispatch-metrics', () => ({ recordSessionUsage: (...a) => mockRecordSessionUsage(...a) }));
-jest.mock('../services/agent-control/session-guard', () => {
-  const actual = jest.requireActual('../services/agent-control/session-guard');
-  return { ...actual, stopAbandonedSession: (...a) => mockStopAbandonedSession(...a) };
-});
 
 const { _test } = require('../services/seo/backlink-strategy-agent');
 
@@ -80,8 +75,6 @@ describe('backlink strategy managed agent session execution', () => {
     jest.resetModules();
     mockRecordSessionUsage.mockReset();
     mockRecordSessionUsage.mockResolvedValue(null);
-    mockStopAbandonedSession.mockReset();
-    mockStopAbandonedSession.mockResolvedValue(null);
     mockExecuteBacklinkTool.mockReset();
     process.env = {
       ...ORIGINAL_ENV,
@@ -140,7 +133,6 @@ describe('backlink strategy managed agent session execution', () => {
       targetsAdded: 3,
       report: 'Strategy complete: 3 added.',
     });
-    expect(mockStopAbandonedSession).not.toHaveBeenCalled();
     expect(mockRecordSessionUsage).toHaveBeenCalledWith(expect.objectContaining({
       laneId: 'agent_backlink',
       sessionId: 'sess-bl-1',
@@ -148,7 +140,7 @@ describe('backlink strategy managed agent session execution', () => {
     }));
   });
 
-  it('aborts with session_timeout, calls stopAbandonedSession, and records failure in ledger on deadline', async () => {
+  it('aborts with session_timeout and records failure in ledger for abandonment cleanup on deadline', async () => {
     process.env.BACKLINK_AGENT_TIMEOUT_MS = '25';
     global.fetch = jest.fn(async (url, opts = {}) => {
       const target = String(url);
@@ -172,11 +164,6 @@ describe('backlink strategy managed agent session execution', () => {
     const agent = loadAgent();
     await expect(agent.run()).rejects.toMatchObject({ code: 'session_timeout' });
 
-    expect(mockStopAbandonedSession).toHaveBeenCalledWith(expect.objectContaining({
-      laneId: 'agent_backlink',
-      sessionId: 'sess-bl-timeout',
-      failure: expect.objectContaining({ code: 'session_timeout' }),
-    }));
     expect(mockRecordSessionUsage).toHaveBeenCalledWith(expect.objectContaining({
       laneId: 'agent_backlink',
       sessionId: 'sess-bl-timeout',

@@ -15,7 +15,7 @@ const { executeBacklinkTool } = require('./backlink-strategy-tools');
 const { BACKLINK_STRATEGY_AGENT_CONFIG } = require('./backlink-strategy-agent-config');
 const { recordSessionUsage } = require('../llm-dispatch-metrics');
 const { isSessionTerminal, streamFailureOf } = require('../agent-control/session-events');
-const { sessionBudget, stopAbandonedSession } = require('../agent-control/session-guard');
+const { sessionBudget } = require('../agent-control/session-guard');
 const { readSessionFrames } = require('../agent-control/session-stream');
 
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
@@ -364,7 +364,6 @@ const BacklinkStrategyAgent = {
     } finally {
       closeStream(stream);
       runEndedAt = Date.now();
-      if (state.failure) await stopAbandonedSession({ laneId: 'agent_backlink', sessionId, failure: state.failure });
       await recordSessionUsage({ laneId: 'agent_backlink', sessionId, agentId: BACKLINK_STRATEGY_AGENT_ID, model: BACKLINK_STRATEGY_AGENT_CONFIG.model, startedAt: startTime, failure: state.failure });
     }
 
