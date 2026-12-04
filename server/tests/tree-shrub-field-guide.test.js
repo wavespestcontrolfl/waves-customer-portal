@@ -516,6 +516,7 @@ describe('soil drench, Green Garde root feeder, and NUTRIROOT reference rates', 
     const { nutriroot } = guide.products;
     expect(nutriroot.equipment).toEqual(['soil', 'root_feeder']);
     expect(nutriroot.mixRates.every((r) => !r.perGallon && typeof r.dose === 'string')).toBe(true);
+    expect(nutriroot.mixRates[1].dose).toMatch(/16 fl oz per gal water alone \(8 fl oz\/gal when tank-mixed\).*18 in on-center grid/i);
     expect(nutriroot.limits.join(' ')).toMatch(/June 1 to Sept\. 30/);
     expect(JSON.stringify(program.visits)).not.toMatch(/nutriroot/i);
   });
