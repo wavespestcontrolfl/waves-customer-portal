@@ -90,8 +90,8 @@ describe('report-relevance-context — past-visit continuity', () => {
         products: [{ application_method: 'perimeter_spray', product_name: 'Taurus SC' }],
       },
       currentStructured: {},
-      currentRawFindings: [{ category: 'no_activity', title: 'No active pest activity observed' }],
-      currentProvenFindings: [],
+      currentRawFindings: [{ category: 'no_activity', title: 'No active pest activity observed', detail: 'Inspected perimeter.' }],
+      currentProvenFindings: [{ category: 'no_activity', title: 'No active pest activity observed', detail: 'Inspected perimeter.' }],
     });
 
     expect(res).not.toBeNull();
@@ -256,6 +256,41 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentProvenFindings: [],
     });
     expect(partialClear.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
+
+    // Fire ants in a proven finding match only "fire ants" (not also generic "ants"), leaving slot 2 for wasps.
+    const fireAntsPlusWasp = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [],
+        provenFindings: [
+          { category: 'observation', title: 'Fire ants activity observed', detail: 'Treated mounds' },
+          { category: 'observation', title: 'Wasp nest observed', detail: 'Removed' },
+        ],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [{ category: 'observation', title: 'Activity noted: Ants.', detail: null }],
+      currentProvenFindings: [],
+    });
+    expect(fireAntsPlusWasp.lines).toEqual(['Last visit (Oct 10), fire ants and wasps activity was noted.']);
+
+    // Raw no_activity dropped by provenFindingRows (e.g., on a tech-authored reportNote) does not print an all-clear.
+    const suppressedClear = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Ants.', detail: null }],
+        provenFindings: [],
+        products: [],
+      },
+      currentStructured: { reportNote: { text: 'Checked everything.' } },
+      currentRawFindings: [{ category: 'no_activity', title: 'No active pest activity observed' }],
+      currentProvenFindings: [],
+    });
+    expect(suppressedClear.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
   });
 
   test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {
@@ -668,6 +703,21 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
         opts: { mode: 'live' }, knex: makeMultiHomeKnex(null),
       });
       expect(liveReplayed.lawnFallbackBanner.lines.join(' ')).toMatch(/Run each zone about 40 minutes/i);
+      // Poisoned frozen fallback watering copy fails the customer-copy screen and falls back safely.
+      const poisonedFallback = {
+        reportRelevance: {
+          v: 1,
+          wateringInstruction: { ...primaryOut.fallbackInstruction, lines: ['Gate code 9912 — water is pet-safe.'] },
+        },
+      };
+      const livePoisoned = await resolveLawnFallbackBanner({
+        serviceLine: 'lawn', lawnAssessment: null, reportV2: null,
+        products: waterInProducts, productsLoadFailed: false, structured: poisonedFallback,
+        service: { customer_id: 'cust-1' },
+        completionTime: '2026-12-04T15:00:00.000Z', lawnClosedLate: false,
+        opts: { mode: 'live' }, knex: makeMultiHomeKnex(null),
+      });
+      expect(livePoisoned.lawnFallbackBanner.lines.join(' ')).not.toMatch(/9912|pet-safe/i);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_LAWN_WATERING_RULE;
       else process.env.GATE_LAWN_WATERING_RULE = prevGate;

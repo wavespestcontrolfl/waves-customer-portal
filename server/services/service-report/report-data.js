@@ -4216,10 +4216,18 @@ function bannerSetupExtras(instruction) {
 // last line on the page); it never enters `lines`, which other readers take as
 // watering text. A visit with a mow hold and no watering claim still gets a
 // banner (state null, no lines).
+function isSafeFallbackInstruction(inst) {
+  if (!inst || !Array.isArray(inst.lines)) return false;
+  const { customerCopyViolations, heldAccessCode } = require('./technician-report-copy');
+  const ok = (s) => typeof s === 'string' && customerCopyViolations(s).length === 0 && !heldAccessCode(s);
+  return inst.lines.every(ok) && (!inst.mowHold?.line || ok(inst.mowHold.line));
+}
+
 async function resolveLiveFallbackBanner({ structured, rulesKnown, products, service, completionTime, lawnClosedLate, opts, knex }) {
   const fallbackFrozen = structured?.reportRelevance?.wateringInstruction;
+  const fallbackValidated = fallbackFrozen ? readFrozenWateringInstruction({ lawnWateringFreeze: { wateringInstruction: fallbackFrozen } }) : null;
   const frozenInstruction = readFrozenWateringInstruction(structured)
-    || (fallbackFrozen ? readFrozenWateringInstruction({ lawnWateringFreeze: { wateringInstruction: fallbackFrozen } }) : null);
+    || (isSafeFallbackInstruction(fallbackValidated) ? fallbackValidated : null);
   let instruction = frozenInstruction;
   if (!instruction && rulesKnown) {
     instruction = await buildReportWateringInstruction({

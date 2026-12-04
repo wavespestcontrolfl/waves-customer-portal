@@ -35,7 +35,7 @@ const ADVISORY_ONLY_RE = /^\s*(?:monitor|watch|check|inspect|keep|seal|trim|redu
 const FAST_ACTIVITY_RE = /^Activity noted:\s+([a-z][a-z ,]*?)(?:\s+at\s+([a-z][a-z ,/]*?))?\.$/i;
 const FAST_PEST_MAP = Object.freeze({ ants: 'ants', 'fire ants': 'fire ants', roaches: 'roaches', wasps: 'wasps', spiders: 'spiders', silverfish: 'silverfish' });
 const FAST_ZONE_MAP = Object.freeze({ 'lanai / patio': 'the lanai and patio', lanai: 'the lanai', patio: 'the patio', foundation: 'the foundation perimeter', 'front entry': 'the front entry', garage: 'the garage', 'eaves / soffits': 'the eaves and soffits', eaves: 'the eaves', soffits: 'the soffits', kitchen: 'the kitchen' });
-const PEST_TOKENS = Object.freeze([['fire ants', /\bfire\s+ants?\b/i], ['ants', /\bants?\b/i], ['roaches', /\b(?:cock)?roach(?:es)?\b/i], ['wasps', /\bwasps?\b/i], ['spiders', /\bspiders?\b/i], ['silverfish', /\bsilverfish\b/i]]);
+const PEST_TOKENS = Object.freeze([['fire ants', /\bfire\s+ants?\b/i], ['ants', /(?<!\bfire\s)\bants?\b/i], ['roaches', /\b(?:cock)?roach(?:es)?\b/i], ['wasps', /\bwasps?\b/i], ['spiders', /\bspiders?\b/i], ['silverfish', /\bsilverfish\b/i]]);
 const ZONE_TOKENS = Object.freeze([['the lanai', /\blanai\b/i], ['the patio', /\bpatio\b/i], ['the foundation perimeter', /\bfoundation\b/i], ['the front entry', /\b(?:front\s+entry|front\s+door|entryway)\b/i], ['the garage', /\bgarage\b/i], ['the eaves', /\beaves?\b/i], ['the soffits', /\bsoffits?\b/i], ['the kitchen', /\bkitchen\b/i]]);
 const SAFE_TS_LABELS = Object.freeze({ scale: 'scale', whitefly: 'whitefly', aphids: 'aphids', spider_mites: 'spider mites', caterpillars: 'caterpillars', sooty_mold: 'sooty mold', bed_weeds: 'bed weeds', cold_freeze_damage: 'cold-stress signs', chlorosis: 'leaf yellowing', leaf_spot: 'leaf-spot signs', heat_stress: 'heat stress', heat_drought_decline: 'dry-stress signs' });
 const LAWN_APPLIED_NOUN = Object.freeze({ herbicide: 'weed control', pre_emergent: 'weed prevention', fungicide: 'fungus protection', insecticide: 'insect control', fertilizer: 'fertilizer', supplement: 'color support' });
@@ -198,9 +198,10 @@ function summarizePestMethods(products) {
 }
 
 function isWholeVisitAllClear(structured, rawFindings, provenFindings) {
-  const all = [...(Array.isArray(rawFindings) ? rawFindings : []), ...(Array.isArray(provenFindings) ? provenFindings : [])].filter(Boolean);
-  if (all.some((f) => f.category !== 'no_activity')) return false;
-  return isNegatedActivity(structured) || all.some((f) => f.category === 'no_activity');
+  const raw = Array.isArray(rawFindings) ? rawFindings : [];
+  const proven = Array.isArray(provenFindings) ? provenFindings : [];
+  if (raw.some((f) => f && f.category !== 'no_activity') || proven.some((f) => f && f.category !== 'no_activity')) return false;
+  return isNegatedActivity(structured) || proven.some((f) => f?.category === 'no_activity');
 }
 
 function buildPestContinuity({ priorDateLabel, priorRawFindings, priorProvenFindings, priorProducts, currentStructured, currentRawFindings, currentProvenFindings }) {
@@ -318,11 +319,18 @@ function fetchHistoryPage({ knex, service, currentDate, page }) {
     .where('sr.customer_id', service.customer_id)
     .whereRaw("COALESCE(sr.status, 'completed') = 'completed'")
     .whereRaw('COALESCE(sr.is_callback, false) = false')
-    .where('sr.service_date', '<', currentDate)
+    .where('sr.service_date', '<=', currentDate)
     .modify((q) => { if (service.id) q.whereNot('sr.id', service.id); })
     .orderBy('sr.service_date', 'desc').orderBy('sr.started_at', 'desc').orderBy('sr.id', 'desc')
     .limit(HISTORY_PAGE_SIZE).offset(page * HISTORY_PAGE_SIZE)
-    .select('sr.id', 'sr.customer_id', 'sr.service_date', 'sr.service_line', 'sr.service_type', 'sr.is_callback', 'sr.status', 'sr.structured_notes', ...PROPERTY_SCOPE_COLUMNS.map((c) => `ss.${c}`));
+    .select('sr.id', 'sr.customer_id', 'sr.service_date', 'sr.started_at', 'sr.service_line', 'sr.service_type', 'sr.is_callback', 'sr.status', 'sr.structured_notes', ...PROPERTY_SCOPE_COLUMNS.map((c) => `ss.${c}`));
+}
+
+function sameDayOrder(row, service) {
+  const curTs = Date.parse(service?.started_at || '');
+  const rowTs = Date.parse(row?.started_at || '');
+  if (!Number.isFinite(curTs) || !Number.isFinite(rowTs) || rowTs === curTs) return 'uncertain';
+  return rowTs < curTs ? 'earlier' : 'later';
 }
 
 async function scanPriorHistoryPages({ knex, service, currentDate, serviceLine, currentScopeKey, caches }) {
@@ -331,6 +339,11 @@ async function scanPriorHistoryPages({ knex, service, currentDate, serviceLine, 
     const list = Array.isArray(rows) ? rows : [];
     for (const row of list) {
       if (!isEligiblePriorCandidate(row, serviceLine)) continue;
+      if (dateOnlyString(row.service_date) === currentDate) {
+        const order = sameDayOrder(row, service);
+        if (order === 'later') continue;
+        if (order === 'uncertain') return null;
+      }
       const rowScope = await resolveVisitPropertyScope(row, knex, caches);
       if (!rowScope?.key) return null;
       if (sameResolvedProperty(currentScopeKey, rowScope.key)) return row;
@@ -406,11 +419,15 @@ function buildFreezeRelevanceUpdateQuery(knex, serviceId, payload) {
     .update({ structured_notes: knex.raw("COALESCE(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ reportRelevance: payload })]) });
 }
 
+function isSafeWateringInstruction(inst) {
+  return Boolean(inst?.state && Array.isArray(inst.lines) && inst.lines.every(isSafeCustomerLine) && (!inst.mowHold?.line || isSafeCustomerLine(inst.mowHold.line)));
+}
+
 function assembleRelevancePayload(seasonal, continuity, watering) {
   const payload = { v: REPORT_RELEVANCE_VERSION };
   if (seasonal) payload.seasonal = seasonal;
   if (continuity) payload.continuity = continuity;
-  if (watering) payload.wateringInstruction = watering;
+  if (watering && isSafeWateringInstruction(watering)) payload.wateringInstruction = watering;
   return Object.keys(payload).length > 1 ? payload : null;
 }
 
