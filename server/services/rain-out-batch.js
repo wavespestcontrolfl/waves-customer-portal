@@ -23,12 +23,23 @@ const RainOut = require('./rain-out');
 const SmartRebooker = require('./rebooker');
 const rainPass = require('./auto-dispatch/rain-pass');
 const { loadReminderOffIds } = require('./auto-dispatch/reminder-off');
-const { getNwsHourlyRain } = require('./weather-forecast');
-const { withCatalogKeys, rainFitFor } = require('./scheduling/rain-fit');
+const weatherForecast = require('./weather-forecast');
+const { withCatalogKeys, rainFitFor, RAIN_AFTER_HOURS } = require('./scheduling/rain-fit');
 const { loadSeriesRows } = require('./scheduling/rain-plan-moves');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { datesMoveSeries } = require('./lawn-rounds');
 const { DAY_OPEN, DAY_CLOSE } = require('./auto-dispatch/candidate-slots');
+const { loadTechStartPoints, homeFromMap } = require('./scheduling/tech-start-point');
+const { chainDriveMinutes } = require('./auto-dispatch/route-model');
+const { resolveDryHours } = require('./auto-dispatch/dry-time');
+const { shiftBlockMinutes } = require('./scheduling/window-rules');
+const mowingDays = require('./auto-dispatch/mowing-days');
+const { normalizePreferences } = require('./auto-dispatch/preferences');
+const {
+  applyAssignable, assertAssignableTechnician, isOffDay, loadTechShifts, absentTechDays, shiftBounds,
+} = require('./technician-eligibility');
+const { categoriesForServices, assertCapabilitiesActive } = require('./technician-capabilities');
+const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-outdoor-hold');
 const { techScopedConfirmActive } = require('./scheduling/occupancy');
 const { buildRescheduleLink } = require('./reschedule-link');
@@ -38,7 +49,7 @@ const { last10 } = require('./messaging/deferred-recipient-identity');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { promiseMetaOf } = require('./time-promise');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
-const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday, validDateOnly } = require('../utils/date-only');
+const { addDateOnlyDays, dateOnlyString, validDateOnly } = require('../utils/date-only');
 
 const BATCH_STOP_KEY_PREFIX = 'schedule.rain_batch.stop:';
 const DEFERRED_ENTRY_POINT = 'rain_out_batch_deferred';
@@ -51,6 +62,7 @@ const MORNING_BLOCK = Object.freeze({ startMin: 8 * 60, endMin: 13 * 60, key: 'm
 const FULL_DAY_BLOCK = Object.freeze({ startMin: DAY_OPEN, endMin: DAY_CLOSE, key: 'full_day' });
 const MAX_LOOKAHEAD_DAYS = 7;
 const MAX_TARGET_DATE_AHEAD_DAYS = 2;
+const HIGH_DETOUR_MINUTES = 30;
 const { DRY_PCT } = rainPass;
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -150,14 +162,10 @@ function stopPoint(row) {
 }
 
 function memberEndMin(member, fallbackStartMin) {
-  const mStart = hhmmToMin(member.window_start);
-  const mEnd = hhmmToMin(member.window_end);
-  if (mStart != null && mEnd != null && mEnd > mStart) return mEnd;
-  const est = Number(member.estimated_duration_minutes);
-  if (mStart == null) {
-    return Number.isFinite(est) && est > 0 ? fallbackStartMin + Math.round(est) : fallbackStartMin;
-  }
-  return mStart + (Number.isFinite(est) && est > 0 ? Math.round(est) : 60);
+  const blk = shiftBlockMinutes(member || {});
+  if (blk.startMin != null && blk.endMin != null && blk.endMin > blk.startMin) return blk.endMin;
+  const est = Number(member?.estimated_duration_minutes);
+  return Number.isFinite(est) && est > 0 ? fallbackStartMin + Math.round(est) : fallbackStartMin;
 }
 
 function groupPhysicalStops(rows) {
@@ -212,55 +220,199 @@ function clashesTaken(taken, techId, date, start, end, techScoped = techScopedCo
   return taken.some((t) => t.date === date && (tech == null || t.tech == null || t.tech === tech) && overlaps(t, { start, end }));
 }
 
-function slotIsFree(stop, date, startMin, endMin, { occupancy, taken, rainOut }) {
-  if (clashesTaken(taken, stop.anchor.technician_id, date, startMin, endMin)) return false;
+function slotIsFree(stop, date, startMin, endMin, { occupancy, taken, rainOut, targetTechId = null }) {
+  const techId = targetTechId !== null ? targetTechId : stop.anchor.technician_id;
+  const origTechId = stop.anchor.technician_id ? String(stop.anchor.technician_id) : null;
+  const isCrossTech = Boolean(techId != null && String(techId) !== origTechId);
+  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  const techScoped = !(isGrouped && isCrossTech) && techScopedConfirmActive();
+  if (clashesTaken(taken, techId, date, startMin, endMin, techScoped)) return false;
   const conflicts = rainOut.conflictsForTarget(
     occupancy,
     stop.anchor.id,
     date,
     { start: minToHHMM(startMin), end: minToHHMM(endMin) },
-    { excludeServiceIds: stop.memberIds, technicianId: stop.anchor.technician_id },
+    { excludeServiceIds: stop.memberIds, technicianId: techScoped ? techId : null },
   );
   return conflicts.length === 0;
 }
 
-function spanRainVerdict(hourly, date, startMin, endMin) {
-  if (!Array.isArray(hourly)) return { dry: true, peak: null };
-  const storm = rainPass.spanStorm(hourly, date, startMin, endMin, [], { thunderMinPct: rainPass.THUNDER_DRY_PCT });
-  const dry = storm.complete && storm.peak < DRY_PCT && !storm.wetByStorm;
-  return { dry, peak: storm.peak ?? null };
+function spanRainVerdict(hourly, alerts, date, startMin, endMin, dryAfterHours = RAIN_AFTER_HOURS) {
+  if (!Array.isArray(hourly) || !Array.isArray(alerts)) {
+    return { dry: false, unknownForecast: true, peak: null, stormLabel: null };
+  }
+  const storm = rainPass.spanStorm(hourly, date, startMin, endMin, alerts, {
+    thunderMinPct: rainPass.THUNDER_DRY_PCT,
+    afterHours: dryAfterHours,
+  });
+  if (storm.wetByStorm || (storm.peak != null && storm.peak >= DRY_PCT)) {
+    return { dry: false, unknownForecast: false, peak: storm.peak ?? null, stormLabel: storm.stormLabel || null };
+  }
+  if (!storm.complete) {
+    return { dry: false, unknownForecast: true, peak: storm.peak ?? null, stormLabel: storm.stormLabel || null };
+  }
+  return { dry: true, unknownForecast: false, peak: storm.peak ?? null, stormLabel: null };
 }
 
-function findDryTargetForStop(stop, hourly, ctx) {
+function techFirstName(tech) {
+  const raw = String(tech?.name || '').trim();
+  return raw ? raw.split(/\s+/)[0] : null;
+}
+
+function matchesTechId(rowTechId, targetTechId) {
+  if (targetTechId == null) return rowTechId == null;
+  return rowTechId != null && String(rowTechId) === String(targetTechId);
+}
+
+function addedDriveMinutesForSlot(stop, techId, candDate, startMin, { occupancyCoords, taken, vacatedIds, techHomes }) {
+  if (!stop.point) return 0;
+  const origin = homeFromMap(techHomes, techId);
+  const memberSet = new Set(stop.memberIds.map(String));
+  const seenVisits = new Set();
+  const dayStops = [];
+  const pushStop = (item) => {
+    if (!item?.point) return;
+    const vk = item.visitId ? String(item.visitId) : null;
+    if (vk && seenVisits.has(vk)) return;
+    if (vk) seenVisits.add(vk);
+    dayStops.push(item);
+  };
+  for (const row of occupancyCoords || []) {
+    if (row.date !== candDate) continue;
+    if (memberSet.has(String(row.id)) || vacatedIds.has(String(row.id))) continue;
+    if (matchesTechId(row.technicianId, techId)) pushStop(row);
+  }
+  for (const t of taken || []) {
+    if (t.date === candDate && matchesTechId(t.tech, techId)) {
+      pushStop({ id: t.id, visitId: t.visitId || null, startMin: t.start, point: t.point });
+    }
+  }
+  dayStops.sort((a, b) => a.startMin - b.startMin);
+  const baseDrive = chainDriveMinutes(dayStops.map((s) => s.point), origin);
+  const withNew = [...dayStops, { id: stop.anchor.id, startMin, point: stop.point }]
+    .sort((a, b) => a.startMin - b.startMin);
+  const newDrive = chainDriveMinutes(withNew.map((s) => s.point), origin);
+  return Math.max(0, Math.round(newDrive - baseDrive));
+}
+
+function groupedOriginBlockedOnDate(stop, tech, candDate, ctx) {
+  const origId = normId(stop.anchor.technician_id);
+  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  return Boolean(isGrouped && origId && normId(tech.id) !== origId && ctx.absentTechDays?.has(`${origId}:${candDate}`));
+}
+
+function techCanTakeStopOnDate({ tech, candDate, startMin, endMin, stop, ctx }) {
+  if (groupedOriginBlockedOnDate(stop, tech, candDate, ctx)) return false;
+  if (tech.id != null) {
+    if (isOffDay(tech, candDate) || ctx.absentTechDays?.has(`${tech.id}:${candDate}`)) return false;
+    const shift = typeof ctx.techShifts === 'function' ? ctx.techShifts(tech.id, candDate) : null;
+    if (shift) {
+      const bounds = shiftBounds(shift, startMin, endMin);
+      if (bounds.openMin > startMin || bounds.closeMin < endMin) return false;
+    }
+    if (stop.blockedTechIds?.has(String(tech.id))) return false;
+  }
+  return !(stop.mowingRule && mowingDays.blocksDay(candDate, stop.mowingRule));
+}
+
+function eligibleTechsForStop(stop, ctx) {
+  const origId = stop.anchor.technician_id ? String(stop.anchor.technician_id) : null;
+  const pool = Array.isArray(ctx.assignableTechs) ? ctx.assignableTechs : [];
+  if (!pool.length) return [];
+  const ordered = [];
+  const own = origId ? pool.find((t) => String(t.id) === origId) : null;
+  if (own) ordered.push(own);
+  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  const groupedOrigBlocked = isGrouped && origId && !own;
+  if (ctx.allowCrossTech !== false && !groupedOrigBlocked) {
+    for (const tech of pool) {
+      if (!own || String(tech.id) !== String(own.id)) ordered.push(tech);
+    }
+  }
+  return ordered;
+}
+
+function pickBestCandidate(candidates) {
+  if (!candidates.length) return null;
+  const lowDetour = candidates.filter((c) => c.addedDriveMinutes <= HIGH_DETOUR_MINUTES);
+  const pool = lowDetour.length ? lowDetour : candidates;
+  pool.sort((a, b) => (a.score - b.score)
+    || (a.dayOffset - b.dayOffset)
+    || (Number(a.isCrossTech) - Number(b.isCrossTech))
+    || (a.startMin - b.startMin));
+  return pool[0];
+}
+
+function findDryTargetForStop(stop, hourly, alerts, ctx) {
   const { date, block, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut, sourceDateClosed = false } = ctx;
   const dur = stop.durationMin;
-  // Step A: later dry open hour on the SAME date (owner 2026-11-26: later same day first)
-  // Skip same-day packing when the source date itself is an owner blackout or Sunday.
+  const origTechId = stop.anchor.technician_id ? String(stop.anchor.technician_id) : null;
+  const techs = eligibleTechsForStop(stop, ctx);
+  let sawUnknownForecast = false;
+
+  const evalVerdict = (() => {
+    const cache = new Map();
+    return (candDate, start, end) => {
+      const k = `${candDate}|${start}|${end}`;
+      if (!cache.has(k)) cache.set(k, spanRainVerdict(hourly, alerts, candDate, start, end, stop.dryAfterHours));
+      return cache.get(k);
+    };
+  })();
+
+  const evalSlot = (tech, candDate, dayOffset, start, isSameDay) => {
+    const end = start + dur;
+    if (!techCanTakeStopOnDate({ tech, candDate, startMin: start, endMin: end, stop, ctx })) return null;
+    if (!slotIsFree(stop, candDate, start, end, { occupancy, taken, rainOut, targetTechId: tech.id })) return null;
+    const verdict = evalVerdict(candDate, start, end);
+    if (!verdict.dry) {
+      if (verdict.unknownForecast) sawUnknownForecast = true;
+      return null;
+    }
+    const targetTechId = tech.id != null ? String(tech.id) : null;
+    const isCrossTech = Boolean(targetTechId && targetTechId !== origTechId);
+    const addedDriveMinutes = addedDriveMinutesForSlot(stop, targetTechId, candDate, start, ctx);
+    const score = addedDriveMinutes + (dayOffset * 5) + (isCrossTech ? 4 : 0);
+    return {
+      date: candDate, startMin: start, endMin: end, rainChance: verdict.peak, isSameDay,
+      technicianId: targetTechId, technicianName: techFirstName(tech), isCrossTech,
+      addedDriveMinutes, highDetour: addedDriveMinutes > HIGH_DETOUR_MINUTES,
+      dryAfterHours: stop.dryAfterHours, dayOffset, score,
+    };
+  };
+
+  // Step A: later dry open hour on the SAME date (owner 2026-11-26: later same day first), route-optimized.
   if (block.key !== 'full_day' && !sourceDateClosed) {
     const earliestSameDay = Math.max(
       Math.ceil(block.endMin / 60) * 60,
       stop.startMin + 60,
       date === todayStr ? Math.ceil((nowMin + 60) / 60) * 60 : 0,
     );
-    for (let start = earliestSameDay; start + dur <= DAY_CLOSE; start += 60) {
-      if (!slotIsFree(stop, date, start, start + dur, { occupancy, taken, rainOut })) continue;
-      const verdict = spanRainVerdict(hourly, date, start, start + dur);
-      if (verdict.dry) {
-        return { date, startMin: start, endMin: start + dur, rainChance: verdict.peak, isSameDay: true };
+    const sameDayCandidates = [];
+    for (const tech of techs) {
+      for (let start = earliestSameDay; start + dur <= DAY_CLOSE; start += 60) {
+        const cand = evalSlot(tech, date, 0, start, true);
+        if (cand) sameDayCandidates.push(cand);
+      }
+    }
+    const bestSameDay = pickBestCandidate(sameDayCandidates);
+    if (bestSameDay) return { target: bestSameDay, unknownForecast: false };
+  }
+
+  // Step B: route-optimized dry open slot across eligible tech work days (nearest dry days + cross-tech spillover).
+  const futureCandidates = [];
+  for (let i = 0; i < lookaheadDates.length; i += 1) {
+    const candDate = lookaheadDates[i];
+    const dayOffset = i + 1;
+    for (const tech of techs) {
+      for (let start = DAY_OPEN; start + dur <= DAY_CLOSE; start += 60) {
+        const cand = evalSlot(tech, candDate, dayOffset, start, false);
+        if (cand) futureCandidates.push(cand);
       }
     }
   }
-  // Step B: earliest dry open hour on next dry work days (Monday-Saturday, non-blackout)
-  for (const candDate of lookaheadDates) {
-    for (let start = DAY_OPEN; start + dur <= DAY_CLOSE; start += 60) {
-      if (!slotIsFree(stop, candDate, start, start + dur, { occupancy, taken, rainOut })) continue;
-      const verdict = spanRainVerdict(hourly, candDate, start, start + dur);
-      if (verdict.dry) {
-        return { date: candDate, startMin: start, endMin: start + dur, rainChance: verdict.peak, isSameDay: false };
-      }
-    }
-  }
-  return null;
+  const bestFuture = pickBestCandidate(futureCandidates);
+  if (bestFuture) return { target: bestFuture, unknownForecast: false };
+  return { target: null, unknownForecast: sawUnknownForecast };
 }
 
 async function resolvePickEligibility(stop, { isFutureDate, now, rainOut }) {
@@ -334,14 +486,14 @@ async function stopIsRainOk(stop, { addonsByServiceId, conn, withCatalogKeysFn }
 }
 
 async function classifyStops({
-  stops, block, conn, withCatalogKeysFn, loadStopAddonsFn = defaultLoadStopAddons, groupMembersFailed = false,
+  stops, block, conn, withCatalogKeysFn, loadStopAddonsFn = defaultLoadStopAddons, groupMembersFailed = false, addonsUnreadable: callerAddonsFailed = false,
 }) {
   const keptIndoor = [];
   const keptOutsideBlock = [];
   const outdoorInBlock = [];
   const allMemberIds = stops.flatMap((s) => s.memberIds);
   let addonsByServiceId = new Map();
-  let addonsUnreadable = false;
+  let addonsUnreadable = Boolean(callerAddonsFailed);
   if (allMemberIds.length) {
     try {
       const addonRows = await loadStopAddonsFn(conn, allMemberIds);
@@ -398,18 +550,176 @@ async function splitReminderOffStops(outdoorStops, { conn, loadReminderOffIdsFn,
   return { reminderOn, callList };
 }
 
+async function defaultLoadAssignableTechs(conn) {
+  return applyAssignable(conn('technicians')).select('id', 'name', 'work_days', 'employment_status', 'field_dispatchable');
+}
+
+async function defaultLoadMowingPrefs(conn, customerIds) {
+  if (!Array.isArray(customerIds) || !customerIds.length) return [];
+  return conn('property_preferences').whereIn('customer_id', customerIds).select('customer_id', 'preferred_day', 'mowing_days');
+}
+
+async function defaultLoadTechBlockedCategories(conn, technicianIds) {
+  if (!Array.isArray(technicianIds) || !technicianIds.length) return new Map();
+  try {
+    const rows = await conn('technician_capabilities').whereIn('technician_id', technicianIds).where({ active: false }).select('technician_id', 'service_category');
+    const out = new Map();
+    for (const row of rows || []) {
+      const tid = String(row.technician_id);
+      if (!out.has(tid)) out.set(tid, new Set());
+      if (row.service_category) out.get(tid).add(row.service_category);
+    }
+    return out;
+  } catch (err) {
+    logger.warn(`[rain-out-batch] tech capability lookup failed: ${err.message}`);
+    return new Map();
+  }
+}
+
+async function defaultLoadOccupancyCoords(conn, { dateFrom, dateTo }) {
+  const rows = await conn('scheduled_services as ss')
+    .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('customer_properties as p', 'p.id', 'ss.property_id')
+    .whereBetween('ss.scheduled_date', [dateFrom, dateTo])
+    .where((q) => q.whereNull('ss.status').orWhereNotIn('ss.status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed']))
+    .whereNotNull('ss.window_start')
+    .select('ss.id', 'ss.visit_id', 'ss.technician_id', 'ss.scheduled_date', 'ss.window_start', 'ss.lat', 'ss.lng',
+      'p.latitude as property_latitude', 'p.longitude as property_longitude', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude');
+  return (rows || []).map((r) => ({
+    id: String(r.id), visitId: r.visit_id ? String(r.visit_id) : null,
+    technicianId: r.technician_id ? String(r.technician_id) : null,
+    date: dateOnlyString(r.scheduled_date) || '', startMin: hhmmToMin(r.window_start) ?? DAY_OPEN, point: stopPoint(r),
+  }));
+}
+
+async function resolveStopDryHours(stop, { addonsByServiceId, conn, resolveDryHoursFn }) {
+  let maxHours = null;
+  for (const m of stop.members) {
+    const items = [
+      { name: m.service_type, serviceKey: m.service_key_snapshot || null },
+      ...((addonsByServiceId.get(String(m.id)) || []).map((a) => ({ name: a.service_name, serviceKey: a.service_key_snapshot || null }))),
+    ];
+    for (const item of items) {
+      try {
+        const res = await resolveDryHoursFn(conn, { customerId: stop.anchor.customer_id, serviceType: item.name, serviceKey: item.serviceKey });
+        const hrs = Number(res?.hours);
+        if (Number.isFinite(hrs)) {
+          const clamped = Math.max(0, hrs);
+          maxHours = maxHours == null ? clamped : Math.max(maxHours, clamped);
+        }
+      } catch { /* fall back to RAIN_AFTER_HOURS */ }
+    }
+  }
+  return maxHours == null ? RAIN_AFTER_HOURS : maxHours;
+}
+
+async function resolveBlockedTechIdsForStop(stop, { addonsByServiceId, conn, blockedByTech, categoriesForServicesFn }) {
+  const blocked = new Set();
+  if (!blockedByTech?.size) return blocked;
+  try {
+    const items = stop.members.flatMap((m) => [
+      m,
+      ...(addonsByServiceId?.get(String(m.id)) || []).map((a) => ({
+        service_type: a.service_name,
+        service_key_snapshot: a.service_key_snapshot || null,
+      })),
+    ]);
+    const cats = (await categoriesForServicesFn(conn, items)) || [];
+    for (const [tid, offSet] of blockedByTech.entries()) {
+      if (cats.some((cat) => offSet.has(cat))) blocked.add(tid);
+    }
+  } catch { /* advisory capability check */ }
+  return blocked;
+}
+
+function stopHasLawnCareWork(stop, addonsByServiceId) {
+  if (stop.members.some((m) => mowingDays.isLawnCareService(m.service_type))) return true;
+  return stop.members.some((m) => (addonsByServiceId.get(String(m.id)) || []).some((a) => mowingDays.isLawnCareService(a.service_name)));
+}
+
+async function enrichStopsForPacking(reminderOn, { conn, d, addonsByServiceId, blockedByTech }) {
+  if (!reminderOn.length) return;
+  const lawnCustIds = [...new Set(
+    reminderOn.filter((s) => stopHasLawnCareWork(s, addonsByServiceId)).map((s) => s.anchor.customer_id).filter(Boolean),
+  )];
+  const prefRows = lawnCustIds.length ? await d.loadMowingPrefsFn(conn, lawnCustIds) : [];
+  const prefByCust = new Map((prefRows || []).map((r) => [String(r.customer_id), r]));
+
+  for (const stop of reminderOn) {
+    if (stopHasLawnCareWork(stop, addonsByServiceId)) {
+      const prefRow = prefByCust.get(String(stop.anchor.customer_id)) || null;
+      const norm = normalizePreferences(prefRow, stop.anchor.service_type);
+      stop.mowingRule = mowingDays.ruleFor(prefRow, norm.preferred_day_indexes);
+    } else {
+      stop.mowingRule = null;
+    }
+    stop.dryAfterHours = await resolveStopDryHours(stop, { addonsByServiceId, conn, resolveDryHoursFn: d.resolveDryHoursFn });
+    stop.blockedTechIds = await resolveBlockedTechIdsForStop(stop, { addonsByServiceId, conn, blockedByTech, categoriesForServicesFn: d.categoriesForServicesFn });
+  }
+}
+
+function resolveAlertsReader(deps) {
+  if (deps.activeAlerts) return deps.activeAlerts;
+  if (deps.hourlyRain) return async () => [];
+  return (lat, lng) => weatherForecast.getNwsActiveAlerts(lat, lng, { fetchTimeoutMs: weatherForecast.NWS_PATIENT_WAIT_MS });
+}
+
+const FORECAST_CONCURRENCY = 4;
+const FORECAST_DEADLINE_MS = 12000;
+
+function pointCacheKey(point) {
+  return point ? `${point.lat.toFixed(3)},${point.lng.toFixed(3)}` : null;
+}
+
+async function prefetchForecastsWithDeadline(stops, { readForecast, readAlerts, concurrency = FORECAST_CONCURRENCY, deadlineMs = FORECAST_DEADLINE_MS } = {}) {
+  const out = new Map();
+  const uniquePoints = new Map();
+  for (const s of stops || []) {
+    const key = pointCacheKey(s.point);
+    if (key && !uniquePoints.has(key)) uniquePoints.set(key, s.point);
+  }
+  const entries = [...uniquePoints.entries()];
+  if (!entries.length) return out;
+  let idx = 0;
+  let expired = false;
+  const runWorker = async () => {
+    while (!expired && idx < entries.length) {
+      const [key, point] = entries[idx];
+      idx += 1;
+      const [hourly, alerts] = await Promise.all([
+        readForecast(point).catch(() => null),
+        readAlerts ? readAlerts(point).catch(() => null) : Promise.resolve([]),
+      ]);
+      if (!expired) out.set(key, { hourly, alerts });
+    }
+  };
+  const workers = Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, runWorker));
+  let timer = null;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => { expired = true; resolve(); }, Math.max(25, Number(deadlineMs) || FORECAST_DEADLINE_MS));
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  await Promise.race([workers, deadline]);
+  if (timer) clearTimeout(timer);
+  return new Map(out);
+}
+
 function resolvePreviewDeps(conn, deps) {
+  const hourlyReader = deps.hourlyRain || ((lat, lng) => weatherForecast.getNwsHourlyRainPatient(lat, lng, { read: deps.nwsHourlyRain, backup: null }));
   return {
     rainOut: deps.rainOut || RainOut,
-    readForecast: createForecastReader(deps.hourlyRain || getNwsHourlyRain),
+    readForecast: createForecastReader(hourlyReader), readAlerts: createForecastReader(resolveAlertsReader(deps)),
     blackoutsFn: deps.blackoutDates || ((from, to) => getBlackoutDates(from, to, conn, { strict: false })),
-    loadStopsFn: deps.loadDayStops || loadDayStops,
-    loadGroupMembersFn: deps.loadGroupMembers || defaultLoadGroupMembers,
-    loadStopAddonsFn: deps.loadStopAddons || defaultLoadStopAddons,
-    loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
-    withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys,
-    loadSeriesFn: deps.loadSeries || loadSeriesRows,
+    loadStopsFn: deps.loadDayStops || loadDayStops, loadGroupMembersFn: deps.loadGroupMembers || defaultLoadGroupMembers,
+    loadStopAddonsFn: deps.loadStopAddons || defaultLoadStopAddons, loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
+    withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys, loadSeriesFn: deps.loadSeries || loadSeriesRows,
     loadHoldsFn: deps.loadActiveOutdoorHolds || loadActiveOutdoorHolds,
+    loadAssignableTechsFn: deps.loadAssignableTechs || defaultLoadAssignableTechs, loadTechShiftsFn: deps.loadTechShifts || loadTechShifts,
+    loadAbsentTechDaysFn: deps.loadAbsentTechDays || absentTechDays,
+    loadTechBlockedCategoriesFn: deps.loadTechBlockedCategories || defaultLoadTechBlockedCategories,
+    loadMowingPrefsFn: deps.loadMowingPrefs || defaultLoadMowingPrefs,
+    loadOccupancyCoordsFn: deps.loadOccupancyCoords || defaultLoadOccupancyCoords,
+    loadTechStartPointsFn: deps.loadTechStartPoints || loadTechStartPoints,
+    resolveDryHoursFn: deps.resolveDryHours || resolveDryHours, categoriesForServicesFn: deps.categoriesForServices || categoriesForServices,
   };
 }
 
@@ -423,39 +733,91 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
 }
 
 async function packMovableStops({
-  reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, seriesMap, callList, readForecast, rainOut, sourceDateClosed = false,
+  reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+  assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
+  seriesMap, callList, readForecast, readAlerts, forecastDeadlineMs = FORECAST_DEADLINE_MS, rainOut, sourceDateClosed = false,
 }) {
   const parts = etParts(now);
   const nowMin = parts.hour * 60 + parts.minute;
   const isTomorrow = date > todayStr;
+  const prefetched = await prefetchForecastsWithDeadline(reminderOn, { readForecast, readAlerts, deadlineMs: forecastDeadlineMs });
   const taken = [];
+  const vacatedIds = new Set();
   const movable = [];
   for (const stop of reminderOn) {
-    const hourly = await readForecast(stop.point);
-    const target = findDryTargetForStop(stop, hourly, {
-      date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut, sourceDateClosed,
+    const key = pointCacheKey(stop.point);
+    const cached = key ? prefetched.get(key) : null;
+    const hourly = cached ? cached.hourly : null;
+    const alerts = cached ? cached.alerts : (readAlerts ? null : []);
+    const search = findDryTargetForStop(stop, hourly, alerts, {
+      date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, occupancyCoords,
+      taken, vacatedIds, rainOut, sourceDateClosed, assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
     });
     const pick = await resolvePickEligibility(stop, { isFutureDate: isTomorrow, now, rainOut });
-    if (!target) {
-      callList.push({ ...stopSummaryBase(stop), ...pick, reason: 'no_dry_slot' });
+    if (!search.target) {
+      callList.push({
+        ...stopSummaryBase(stop),
+        ...pick,
+        reason: search.unknownForecast ? 'forecast_unknown' : 'no_dry_slot',
+      });
       continue;
     }
-    taken.push({ tech: stop.anchor.technician_id ? String(stop.anchor.technician_id) : null, date: target.date, start: target.startMin, end: target.endMin });
+    const { target } = search;
+    for (const mid of stop.memberIds) vacatedIds.add(String(mid));
+    taken.push({
+      id: String(stop.anchor.id), visitId: stop.anchor.visit_id ? String(stop.anchor.visit_id) : null,
+      tech: target.technicianId, date: target.date, start: target.startMin, end: target.endMin, point: stop.point,
+    });
     const anchorSeries = seriesMap?.get(String(stop.anchor.id)) || stop.anchor;
-    const planMoves = willMoveWholePlan(stop.anchor, target.date, anchorSeries) ? 'whole_plan' : 'one_visit';
+    const planMoves = target.isCrossTech
+      ? 'one_visit'
+      : (willMoveWholePlan(stop.anchor, target.date, anchorSeries) ? 'whole_plan' : 'one_visit');
     movable.push({
       ...stopSummaryBase(stop),
       ...pick,
       planMoves,
       target: {
-        date: target.date,
-        window: { start: minToHHMM(target.startMin), end: minToHHMM(target.endMin) },
-        rainChance: target.rainChance,
-        isSameDay: target.isSameDay,
+        date: target.date, window: { start: minToHHMM(target.startMin), end: minToHHMM(target.endMin) },
+        rainChance: target.rainChance, isSameDay: target.isSameDay, technicianId: target.technicianId,
+        technicianName: target.technicianName, isCrossTech: target.isCrossTech,
+        sourceTechnicianId: stop.anchor.technician_id ? String(stop.anchor.technician_id) : null,
+        approvedScope: planMoves,
+        addedDriveMinutes: target.addedDriveMinutes, highDetour: target.highDetour, dryAfterHours: target.dryAfterHours,
       },
     });
   }
   return movable;
+}
+
+async function loadAddonsMapForStops(conn, stops, loadStopAddonsFn) {
+  const addonsByServiceId = new Map();
+  const allMemberIds = stops.flatMap((s) => s.memberIds);
+  if (!allMemberIds.length) return { addonsByServiceId, addonsUnreadable: false };
+  try {
+    const addonRows = await loadStopAddonsFn(conn, allMemberIds);
+    for (const a of addonRows || []) {
+      const sid = String(a.scheduled_service_id);
+      if (!addonsByServiceId.has(sid)) addonsByServiceId.set(sid, []);
+      addonsByServiceId.get(sid).push(a);
+    }
+    return { addonsByServiceId, addonsUnreadable: false };
+  } catch (err) {
+    logger.warn(`[rain-out-batch] stop add-on lookup failed (treating stops as outdoor): ${err.message}`);
+    return { addonsByServiceId, addonsUnreadable: true };
+  }
+}
+
+async function loadTechPackingContext(conn, d, { date, scanEnd, now }) {
+  const assignableTechs = await d.loadAssignableTechsFn(conn);
+  const techIds = (assignableTechs || []).map((t) => String(t.id)).filter(Boolean);
+  const [techShifts, absentDays, blockedByTech, occupancyCoords, techHomes] = await Promise.all([
+    techIds.length ? d.loadTechShiftsFn(conn, { technicianIds: techIds, now }) : Promise.resolve(() => null),
+    techIds.length ? d.loadAbsentTechDaysFn(conn, { dateFrom: date, dateTo: scanEnd, technicianIds: techIds, includeOffDays: false }) : Promise.resolve(new Set()),
+    techIds.length ? d.loadTechBlockedCategoriesFn(conn, techIds) : Promise.resolve(new Map()),
+    d.loadOccupancyCoordsFn(conn, { dateFrom: date, dateTo: scanEnd }),
+    techIds.length ? d.loadTechStartPointsFn(conn, techIds) : Promise.resolve(new Map()),
+  ]);
+  return { assignableTechs, techShifts, absentDays, blockedByTech, occupancyCoords, techHomes };
 }
 
 /**
@@ -463,7 +825,7 @@ async function packMovableStops({
  */
 async function previewBatchRainOut({
   date, technicianId = null, block = 'morning', reasonCode = 'weather_rain',
-  now = new Date(), conn = db, deps = {},
+  allowCrossTech = true, now = new Date(), conn = db, deps = {},
 } = {}) {
   const todayStr = etDateString(now);
   const dateErr = validatePreviewDate(date, todayStr);
@@ -476,32 +838,48 @@ async function previewBatchRainOut({
   const loadedRows = await d.loadStopsFn(conn, date, technicianId);
   const expanded = await expandPreviewGroupMembers(loadedRows, { conn, loadGroupMembersFn: d.loadGroupMembersFn });
   const stops = groupPhysicalStops(expanded.rows);
+  const { addonsByServiceId, addonsUnreadable } = await loadAddonsMapForStops(conn, stops, d.loadStopAddonsFn);
   const { keptIndoor, keptOutsideBlock, outdoorInBlock } = await classifyStops({
     stops, block: resolvedBlock, conn, withCatalogKeysFn: d.withCatalogKeysFn,
-    loadStopAddonsFn: d.loadStopAddonsFn, groupMembersFailed: expanded.failed,
+    loadStopAddonsFn: async () => [...addonsByServiceId.values()].flat(),
+    groupMembersFailed: expanded.failed,
+    addonsUnreadable,
   });
 
   // Guard #2: pre-split reminders-off customers into the Office Call List BEFORE packing/writes.
   const { reminderOn, callList } = await splitReminderOffStops(outdoorInBlock, {
     conn, loadReminderOffIdsFn: d.loadReminderOffIdsFn, groupMembersFailed: expanded.failed,
   });
+  const packable = [];
+  if (addonsUnreadable) {
+    for (const s of reminderOn) callList.push({ ...stopSummaryBase(s), reason: 'addons_unreadable' });
+  } else {
+    packable.push(...reminderOn);
+  }
 
   const scanEnd = addDateOnlyDays(date, MAX_LOOKAHEAD_DAYS);
   const closed = await d.blackoutsFn(date, scanEnd);
-  const sourceDateClosed = closed.has(date) || dateOnlyWeekday(date) === 0;
+  const sourceDateClosed = closed.has(date);
   const lookaheadDates = Array.from({ length: MAX_LOOKAHEAD_DAYS }, (_, i) => addDateOnlyDays(date, i + 1))
-    .filter((day) => dateOnlyWeekday(day) !== 0 && !closed.has(day));
+    .filter((day) => !closed.has(day));
   const occupancy = await d.rainOut.loadOccupancy({ dateFrom: date, dateTo: scanEnd, nameScope: { mode: 'all' } });
-  const seriesMap = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && reminderOn.length
-    ? await d.loadSeriesFn(conn, reminderOn.map((s) => s.anchor.id))
+  const { assignableTechs, techShifts, absentDays, blockedByTech, occupancyCoords, techHomes } = await loadTechPackingContext(conn, d, { date, scanEnd, now });
+  await enrichStopsForPacking(packable, { conn, d, addonsByServiceId, blockedByTech });
+
+  const seriesMap = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && packable.length
+    ? await d.loadSeriesFn(conn, packable.map((s) => s.anchor.id))
     : new Map();
 
   const movable = await packMovableStops({
-    reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, seriesMap, callList,
-    readForecast: d.readForecast, rainOut: d.rainOut, sourceDateClosed,
+    reminderOn: packable, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+    assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
+    seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, forecastDeadlineMs: deps.forecastDeadlineMs,
+    rainOut: d.rainOut, sourceDateClosed,
   });
   const immediateText = isInsideBatchTextWindow(now);
   const activeOutdoorHolds = (await d.loadHoldsFn({ conn, todayEt: todayStr })).filter((h) => h.date === date);
+  const forecastUnknownCount = callList.filter((c) => c.reason === 'forecast_unknown').length;
+  const crossTechCount = movable.filter((m) => m.target?.isCrossTech).length;
 
   return {
     ok: true,
@@ -524,6 +902,8 @@ async function previewBatchRainOut({
       keptIndoorCount: keptIndoor.length,
       keptOutsideBlockCount: keptOutsideBlock.length,
       callListCount: callList.length,
+      forecastUnknownCount,
+      crossTechCount,
       pickLinkEligibleCount: movable.filter((m) => m.pickLinkEligible).length,
     },
   };
@@ -590,46 +970,41 @@ async function loadExistingClaimIds(conn, cleanBatchKey, requestedIds) {
   return found;
 }
 
-async function claimBatchStop(conn, batchKey, serviceId, now, { claimLeaseMs = DEFAULT_CLAIM_LEASE_MS, hasLiveOnSource = false, allowInsert = true } = {}) {
+async function takeoverExistingStopClaim(conn, key, existingRaw, existing, { batchKey, serviceId, leaseToken, now, claimLeaseMs, hasLiveOnSource, allowInsert, initialValue }) {
+  if (!existing) {
+    if (!allowInsert) return { status: 'missing', existing: null };
+    const won = existingRaw != null && await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
+    return won ? { status: 'claimed', leaseToken, raw: initialValue, priorState: null, existing: null } : { status: 'in_progress', existing: null };
+  }
+  if (existing.state === 'done') return { status: 'done', existing };
+  if (existing.state === 'incomplete') {
+    if (!hasLiveOnSource) return { status: 'incomplete', existing };
+    const won = await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
+    return won ? { status: 'claimed', leaseToken, raw: initialValue, priorState: 'incomplete', existing } : { status: 'in_progress', existing };
+  }
+  if (isClaimLeaseActive(existing, now, claimLeaseMs)) return { status: 'in_progress', existing };
+  const takeoverValue = buildClaimJson({ ...existing, state: existing.state }, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
+  const won = await tryTakeoverClaim(conn, key, existingRaw, takeoverValue, now);
+  return won ? { status: 'recovered', leaseToken, raw: takeoverValue, priorState: existing.state, existing } : { status: 'in_progress', existing };
+}
+
+async function claimBatchStop(conn, batchKey, serviceId, now, { claimLeaseMs = DEFAULT_CLAIM_LEASE_MS, hasLiveOnSource = false, allowInsert = true, plannedMembers = null } = {}) {
   const key = stopClaimKey(batchKey, serviceId);
   const leaseToken = crypto.randomUUID();
-  const initialValue = buildClaimJson({ state: 'in_progress' }, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
+  const baseFields = { state: 'in_progress' };
+  if (Array.isArray(plannedMembers) && plannedMembers.length) baseFields.plannedMembers = plannedMembers;
+  const initialValue = buildClaimJson(baseFields, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
   if (allowInsert) {
-    const inserted = await conn('system_settings')
-      .insert({ key, value: initialValue, updated_at: now })
-      .onConflict('key')
-      .ignore()
-      .returning('key');
+    const inserted = await conn('system_settings').insert({ key, value: initialValue, updated_at: now }).onConflict('key').ignore().returning('key');
     if (Array.isArray(inserted) && inserted.length > 0) {
       return { status: 'claimed', leaseToken, raw: initialValue, priorState: null, existing: null };
     }
   }
   const row = await conn('system_settings').where({ key }).first('value');
   const existingRaw = row?.value;
-  const existing = parseStopClaim(existingRaw);
-  if (!existing) {
-    if (!allowInsert) return { status: 'missing', existing: null };
-    const won = existingRaw != null && await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
-    return won
-      ? { status: 'claimed', leaseToken, raw: initialValue, priorState: null, existing: null }
-      : { status: 'in_progress', existing: null };
-  }
-  if (existing.state === 'done') return { status: 'done', existing };
-  if (existing.state === 'incomplete') {
-    if (!hasLiveOnSource) return { status: 'incomplete', existing };
-    const won = await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
-    return won
-      ? { status: 'claimed', leaseToken, raw: initialValue, priorState: 'incomplete', existing }
-      : { status: 'in_progress', existing };
-  }
-  if (isClaimLeaseActive(existing, now, claimLeaseMs)) {
-    return { status: 'in_progress', existing };
-  }
-  const takeoverValue = buildClaimJson({ ...existing, state: existing.state }, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
-  const won = await tryTakeoverClaim(conn, key, existingRaw, takeoverValue, now);
-  return won
-    ? { status: 'recovered', leaseToken, raw: takeoverValue, priorState: existing.state, existing }
-    : { status: 'in_progress', existing };
+  return takeoverExistingStopClaim(conn, key, existingRaw, parseStopClaim(existingRaw), {
+    batchKey, serviceId, leaseToken, now, claimLeaseMs, hasLiveOnSource, allowInsert, initialValue,
+  });
 }
 
 async function updateBatchStopRecord(conn, batchKey, serviceId, record, { expectedRaw = null, leaseToken = null, now = new Date(), claimLeaseMs = DEFAULT_CLAIM_LEASE_MS } = {}) {
@@ -1224,52 +1599,373 @@ function normalizeMoveWarnings(res) {
     : [];
 }
 
-async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
+const STRICT_SERIES_STOP_CODES = new Set([
+  'SLOT_TAKEN', 'SERIES_CHANGED', 'TECH_NOT_ASSIGNABLE',
+  'RAIN_OUT_MOWING_DAY_BLOCKED', 'RAIN_OUT_CAPABILITY_BLOCKED',
+]);
+
+async function tryMoveSeriesStrict({ job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn }) {
+  let preview = null;
+  if (typeof rebooker?.previewSeriesMove === 'function') {
+    try {
+      preview = await rebooker.previewSeriesMove(job.id, targetDateStr, newWindow, { conn: conn || db });
+    } catch (err) {
+      return { ok: false, error: err.message || 'Series preview failed', code: err.code || 'SERIES_PREVIEW_FAILED' };
+    }
+  }
+  try {
+    const seriesRes = await rebooker.rescheduleSeries(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
+      ...baseOpts,
+      sourceSurface: 'rain_out_batch',
+      expectScope: 'series',
+      notifyRequested: false,
+      expectAnchor: { scheduled_date: job.scheduled_date, window_start: job.window_start },
+      ...(Array.isArray(preview?.occurrences) ? { expectOccurrences: preview.occurrences } : {}),
+    });
+    if (!Array.isArray(seriesRes?.rescheduledOccurrences)) return null;
+    await runSeriesEffectsSafely({ seriesRes, jobId: job.id, targetDateStr, newWindow, actorUserId, qualityDates, applySeriesEffectsFn });
+    const warnings = normalizeMoveWarnings(seriesRes);
+    return {
+      ok: true, newDate: targetDateStr, newWindow, shiftedSeries: true, boardBroadcastBySeriesEffects: true,
+      ...(warnings.length ? { warnings } : {}),
+      ...extractVisitMoveOutcome(seriesRes, job),
+    };
+  } catch (err) {
+    if (err.statusCode === 409 || err.statusCode === 422 || STRICT_SERIES_STOP_CODES.has(err.code)) {
+      return { ok: false, error: err.message, code: err.code || (err.statusCode === 422 ? 'TECH_NOT_ASSIGNABLE' : 'SLOT_TAKEN') };
+    }
+    logger.warn(`[rain-out-batch] series shift failed for ${job.id} (${err.message}) — trying single strict move`);
+    return null;
+  }
+}
+
+function refuseBatchGuard(code, msg) {
+  return Object.assign(new Error(msg), { statusCode: 409, status: 409, code, isOperational: true });
+}
+
+function guardBlockMinutes(newWindow, service) {
+  const winStart = newWindow?.start ?? service?.window_start;
+  if (!winStart) {
+    const est = Number(service?.estimated_duration_minutes);
+    return { startMin: DAY_OPEN, endMin: DAY_OPEN + (Number.isFinite(est) && est > 0 ? Math.round(est) : 60) };
+  }
+  const row = {
+    window_start: winStart,
+    window_end: newWindow?.end !== undefined ? newWindow.end : (newWindow?.start ? null : service?.window_end),
+    estimated_duration_minutes: service?.estimated_duration_minutes,
+  };
+  const blk = shiftBlockMinutes(row);
+  return blk.startMin != null && blk.endMin != null ? blk : { startMin: DAY_OPEN, endMin: DAY_OPEN + 60 };
+}
+
+async function assertMowingAllowedForRows(trx, rows, targetDateStr, preloadedAddons = null) {
+  const rowIds = (rows || []).map((r) => r?.id).filter(Boolean);
+  const addons = preloadedAddons || (rowIds.length ? await defaultLoadStopAddons(trx, rowIds) : []);
+  const addonsBySvc = new Map();
+  for (const a of addons || []) {
+    const sid = String(a.scheduled_service_id);
+    if (!addonsBySvc.has(sid)) addonsBySvc.set(sid, []);
+    addonsBySvc.get(sid).push(a.service_name);
+  }
+  const byCustomer = new Map();
+  for (const r of rows || []) {
+    if (r?.customer_id && !byCustomer.has(String(r.customer_id))) byCustomer.set(String(r.customer_id), r);
+  }
+  const refuse = (rowId, why) => refuseBatchGuard('RAIN_OUT_MOWING_DAY_BLOCKED', `Cannot move stop ${rowId}: ${why}`);
+  for (const row of byCustomer.values()) {
+    const custRows = (rows || []).filter((x) => String(x?.customer_id || '') === String(row.customer_id));
+    const custTypes = custRows.flatMap((x) => [x.service_type, ...(addonsBySvc.get(String(x.id)) || [])]);
+    await mowingDays.assertDestinationClear(trx, row, targetDateStr, refuse, custTypes);
+  }
+}
+
+async function assertCapabilitiesWithAddons(trx, techId, rows, addons) {
+  if (!techId || !rows?.length) return [];
+  const items = [
+    ...rows,
+    ...(addons || []).map((a) => ({ service_type: a.service_name, service_key_snapshot: a.service_key_snapshot || null })),
+  ];
+  await assertCapabilitiesActive(trx, techId, items, (rowId, why) => refuseBatchGuard('RAIN_OUT_CAPABILITY_BLOCKED', `Cannot move stop ${rowId}: ${why}`));
+  return addons;
+}
+
+async function reloadServiceForGuard(trx, service) {
+  if (!service?.id) return service;
+  const live = await trx('scheduled_services').where({ id: service.id }).forShare().first(
+    'id', 'visit_id', 'technician_id', 'is_recurring', 'recurring_parent_id', 'service_type', 'service_id', 'service_key_snapshot',
+    'customer_id', 'window_start', 'window_end', 'estimated_duration_minutes',
+  );
+  return live || service;
+}
+
+async function assertExpectedSourceTechInTrx(trx, service, expectedSourceTechId, isAnchor) {
+  const row = await reloadServiceForGuard(trx, service);
+  if (expectedSourceTechId !== undefined && isAnchor && normId(row?.technician_id) !== expectedSourceTechId) {
+    throw refuseBatchGuard('SLOT_TAKEN', 'Technician assignment changed since preview');
+  }
+  return row;
+}
+
+async function reloadFullMembersInTrx(trx, members) {
+  const ids = (members || []).map((m) => m?.id).filter(Boolean);
+  if (!ids.length) return [];
+  const loaded = await trx('scheduled_services').whereIn('id', ids).forShare().select(
+    'id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot', 'technician_id',
+    'is_recurring', 'recurring_parent_id', 'window_start', 'window_end', 'estimated_duration_minutes',
+  );
+  return Array.isArray(loaded) && loaded.length ? loaded : members;
+}
+
+function memberTargetHours(m, targets) {
+  const tg = (targets || []).find((t) => String(t.id) === String(m.id));
+  if (!tg?.window && !m.window_start) return null;
+  const win = typeof tg?.window === 'string' && tg.window.includes('-')
+    ? { start: tg.window.split('-')[0], end: tg.window.split('-')[1] }
+    : (tg?.window && typeof tg.window === 'object' ? tg.window : null);
+  return guardBlockMinutes(win, m);
+}
+
+function guardMemberHours({ destination, service, anchorId, newWindow, nextVisit }) {
+  const isAnchor = String(service?.id || '') === String(anchorId);
+  if (nextVisit !== undefined && isAnchor) return guardBlockMinutes(newWindow, service);
+  if (destination) {
+    if (!destination.windowStart && !isAnchor && !service?.window_start) return null;
+    const win = isAnchor
+      ? newWindow
+      : (destination.windowStart ? { start: destination.windowStart, end: null } : null);
+    return guardBlockMinutes(win, service);
+  }
+  return service?.window_start ? guardBlockMinutes(null, service) : null;
+}
+
+async function resolveMoveGuardService({ trx, service, hasExpectedSourceTech, expectedSourceTechId, anchorId, isCrossTech, isAssignmentTx }) {
+  const pinExpected = hasExpectedSourceTech && String(service?.id || '') === String(anchorId);
+  if (!pinExpected && !(isCrossTech && isAssignmentTx) && !service?.window_start && service?.visit_id !== undefined) return service;
+  return assertExpectedSourceTechInTrx(trx, service, pinExpected ? expectedSourceTechId : undefined, pinExpected);
+}
+
+function resolveGuardDestTech({ technicianId, fallbackTechId, isCrossTech, fallbackServiceTechId }) {
+  if (isCrossTech && fallbackTechId) return fallbackTechId;
+  return technicianId ?? fallbackTechId ?? fallbackServiceTechId ?? null;
+}
+
+function resolveSeriesOccDate(sib, nextVisit, deltaDays) {
+  const nextId = nextVisit?.id ? String(nextVisit.id) : null;
+  if (nextId && String(sib.id) === nextId) {
+    return nextVisit.newDate === null ? null : dateOnlyString(nextVisit.newDate);
+  }
+  const rawDate = dateOnlyString(sib.scheduled_date);
+  return rawDate && deltaDays ? addDateOnlyDays(rawDate, deltaDays) : rawDate;
+}
+
+async function assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, occWindow = null }) {
+  const addons = await defaultLoadStopAddons(trx, [sib.id]);
+  const occTechId = sib.technician_id ?? null;
+  if (occTechId) {
+    const hours = occWindow !== null
+      ? (occWindow.start ? guardBlockMinutes(occWindow, sib) : null)
+      : (sib.window_start ? guardBlockMinutes(null, sib) : null);
+    await assertAssignableTechnician(occTechId, {
+      conn: trx,
+      date: occDate,
+      workDays: true,
+      ...(hours ? { hours } : {}),
+    });
+    await assertCapabilitiesWithAddons(trx, occTechId, [sib], addons);
+  }
+  await assertMowingAllowedForRows(trx, [sib], occDate, addons);
+}
+
+const SERIES_OCCURRENCE_COLS = [
+  'id', 'customer_id', 'visit_id', 'service_type', 'service_id', 'service_key_snapshot',
+  'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes',
+];
+
+async function loadCarriedPartnersByVisit(trx, rows, seenIds) {
+  const visitIds = [...new Set((rows || []).map((r) => r?.visit_id).filter(Boolean).map(String))];
+  const byVisit = new Map();
+  if (!visitIds.length) return byVisit;
+  const partners = await trx('scheduled_services')
+    .whereIn('visit_id', visitIds)
+    .where((q) => q.whereNull('status').orWhereNotIn('status', ['completed', 'cancelled']))
+    .forShare()
+    .select(...SERIES_OCCURRENCE_COLS);
+  for (const p of partners || []) {
+    if (!p?.visit_id || seenIds.has(String(p.id))) continue;
+    const vk = String(p.visit_id);
+    if (!byVisit.has(vk)) byVisit.set(vk, []);
+    byVisit.get(vk).push(p);
+  }
+  return byVisit;
+}
+
+function partnerShiftWindow(partner, anchor, newWindow) {
+  if (!partner?.window_start) return { start: null, end: null };
+  const origStart = hhmmToMin(anchor?.window_start);
+  const newStart = hhmmToMin(newWindow?.start);
+  const pStart = hhmmToMin(partner.window_start);
+  if (origStart == null || newStart == null || pStart == null || origStart === newStart) return null;
+  const delta = newStart - origStart;
+  const shiftedStart = Math.max(0, Math.min(23 * 60 + 59, pStart + delta));
+  const pEnd = hhmmToMin(partner.window_end);
+  const shiftedEnd = pEnd != null && pEnd > pStart ? Math.min(24 * 60, shiftedStart + (pEnd - pStart)) : null;
+  return { start: minToHHMM(shiftedStart), end: shiftedEnd != null ? minToHHMM(shiftedEnd) : null };
+}
+
+async function assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, newWindow, rebooker }) {
+  const preview = await rebooker.previewSeriesMove(service.id, targetDateStr, newWindow, { conn: trx });
+  const occs = preview?.occurrences || [];
+  const followerOccs = occs.filter((occ) => occ?.id && String(occ.id) !== String(service.id));
+  const rows = followerOccs.length
+    ? await trx('scheduled_services').whereIn('id', followerOccs.map((occ) => occ.id)).forShare().select(...SERIES_OCCURRENCE_COLS)
+    : [];
+  const byId = new Map((rows || []).map((r) => [String(r.id), r]));
+  const seenIds = new Set([String(service.id), ...byId.keys()]);
+  const partnersByVisit = await loadCarriedPartnersByVisit(trx, [service, ...(rows || [])], seenIds);
+  for (const partner of (service.visit_id ? partnersByVisit.get(String(service.visit_id)) || [] : [])) {
+    await assertOneSeriesOccurrenceInTrx({
+      trx, sib: partner, occDate: targetDateStr, occWindow: partnerShiftWindow(partner, service, newWindow),
+    });
+  }
+  for (const occ of followerOccs) {
+    const sib = byId.get(String(occ.id));
+    const occDate = dateOnlyString(occ.to_date);
+    if (!sib || !occDate) continue;
+    const occWindow = occ.to_start ? { start: occ.to_start, end: occ.to_end || null } : { start: null, end: null };
+    await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, occWindow });
+    for (const partner of (sib.visit_id ? partnersByVisit.get(String(sib.visit_id)) || [] : [])) {
+      await assertOneSeriesOccurrenceInTrx({
+        trx, sib: partner, occDate, occWindow: partnerShiftWindow(partner, sib, occWindow),
+      });
+    }
+  }
+}
+
+async function assertLegacySeriesFollowersInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId }) {
+  const baseDate = dateOnlyString(origDateStr || service.scheduled_date);
+  const fromMs = Date.parse(`${baseDate}T00:00:00Z`);
+  const toMs = Date.parse(`${targetDateStr}T00:00:00Z`);
+  const deltaDays = Number.isFinite(fromMs) && Number.isFinite(toMs) ? Math.round((toMs - fromMs) / 86400000) : 0;
+  const parentId = service.recurring_parent_id || service.id;
+  const siblings = await trx('scheduled_services')
+    .whereRaw('(id = ? OR recurring_parent_id = ?)', [parentId, parentId])
+    .whereNot({ id: service.id })
+    .where('scheduled_date', '>=', baseDate || targetDateStr)
+    .whereIn('status', RainOut.MOVABLE_STATUSES)
+    .forShare()
+    .select(...SERIES_OCCURRENCE_COLS);
+  if (!siblings?.length && nextVisit?.newDate) {
+    const addons = await defaultLoadStopAddons(trx, [service.id]);
+    const ownTechId = service.technician_id ?? fallbackTechId ?? null;
+    if (ownTechId) await assertAssignableTechnician(ownTechId, { conn: trx, date: nextVisit.newDate, workDays: true, hours: guardBlockMinutes(newWindow, service) });
+    await assertMowingAllowedForRows(trx, [service], nextVisit.newDate, addons);
+    return;
+  }
+  for (const sib of siblings || []) {
+    const occDate = resolveSeriesOccDate(sib, nextVisit, deltaDays);
+    if (occDate) await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate });
+  }
+}
+
+async function assertSeriesOccurrencesInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId, rebooker }) {
+  if (nextVisit === undefined || !service?.id) return;
+  if (typeof rebooker?.previewSeriesMove === 'function') {
+    await assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, newWindow, rebooker });
+    return;
+  }
+  await assertLegacySeriesFollowersInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId });
+}
+
+function buildBatchMoveGuards({ anchorId, origDateStr, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech, isGrouped, rebooker }) {
+  const { keepPlanTechnician } = require('./auto-dispatch/apply');
+  return {
+    moveGuard: async ({ trx, technicianId, service, destination, nextVisit }) => {
+      const isAssignmentTx = !isGrouped || (fallbackTechId != null && normId(technicianId) === String(fallbackTechId));
+      const srcCheck = await resolveMoveGuardService({
+        trx, service, hasExpectedSourceTech, expectedSourceTechId, anchorId, isCrossTech, isAssignmentTx,
+      });
+      const destTechId = resolveGuardDestTech({
+        technicianId, fallbackTechId, isCrossTech, fallbackServiceTechId: srcCheck?.technician_id,
+      });
+      const addons = srcCheck?.id ? await defaultLoadStopAddons(trx, [srcCheck.id]) : [];
+      if (destTechId) {
+        const hrs = guardMemberHours({ destination, service: srcCheck, anchorId, newWindow, nextVisit });
+        await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, ...(hrs ? { hours: hrs } : {}) });
+        await assertCapabilitiesWithAddons(trx, destTechId, [srcCheck], addons);
+      }
+      await assertMowingAllowedForRows(trx, [srcCheck], targetDateStr, addons);
+      await assertSeriesOccurrencesInTrx({ trx, service: srcCheck, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId: destTechId, rebooker });
+      if (isCrossTech && isAssignmentTx) await keepPlanTechnician(trx, [srcCheck], destTechId);
+    },
+    memberGuard: async ({ trx, members, targets }) => {
+      const fullMembers = await reloadFullMembersInTrx(trx, members);
+      const ids = fullMembers.map((m) => m?.id).filter(Boolean);
+      const addons = ids.length ? await defaultLoadStopAddons(trx, ids) : [];
+      const destTechId = isCrossTech && fallbackTechId ? fallbackTechId : (fallbackTechId ?? fullMembers[0]?.technician_id ?? null);
+      if (destTechId) {
+        for (const m of fullMembers) {
+          const hrs = memberTargetHours(m, targets);
+          if (hrs) await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: hrs });
+        }
+        await assertCapabilitiesWithAddons(trx, destTechId, fullMembers, addons);
+      }
+      await assertMowingAllowedForRows(trx, fullMembers, targetDateStr, addons);
+    },
+  };
+}
+
+const normId = (v) => (v != null && v !== '' ? String(v) : null);
+
+function resolveStrictMovePlan(job, target, targetDateStr) {
+  const targetTechId = normId(target?.technicianId);
+  const origTechId = normId(job?.technician_id);
+  const hasExpectedSourceTech = target?.sourceTechnicianId !== undefined;
+  const expectedSourceTechId = hasExpectedSourceTech ? normId(target.sourceTechnicianId) : undefined;
+  if (hasExpectedSourceTech && origTechId !== expectedSourceTechId) return { stale: true };
+  const isCrossTech = Boolean(targetTechId && targetTechId !== origTechId);
+  const forceSingle = target?.isCrossTech === true || target?.approvedScope === 'one_visit';
+  return { stale: false, targetTechId, hasExpectedSourceTech, expectedSourceTechId, isCrossTech, wantsSeries: !isCrossTech && !forceSingle && willMoveWholePlan(job, targetDateStr) };
+}
+
+async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn }) {
   const newWindow = anchorTargetWindow(job, target.window);
   const targetDateStr = dateOnlyString(target.date) || '';
-  const wantsSeries = willMoveWholePlan(job, targetDateStr);
+  const plan = resolveStrictMovePlan(job, target, targetDateStr);
+  if (plan.stale) {
+    return { ok: false, error: 'Technician assignment changed since preview', code: 'SLOT_TAKEN' };
+  }
+  const { moveGuard, memberGuard } = buildBatchMoveGuards({
+    anchorId: job.id, origDateStr: dateOnlyString(job.scheduled_date), expectedSourceTechId: plan.expectedSourceTechId,
+    hasExpectedSourceTech: plan.hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId: plan.targetTechId,
+    isCrossTech: plan.isCrossTech, isGrouped: Boolean(job?.visit_id), rebooker,
+  });
   const baseOpts = {
     allowLive: true,
     overlapAdvisory: false, // Guard #3: strict non-overlap inside the save transaction!
     placeInRoute: true,
     qualityDates,
+    moveGuard,
+    memberGuard,
     ...(actorUserId ? { actorId: actorUserId } : {}),
   };
-  if (wantsSeries) {
-    try {
-      const seriesRes = await rebooker.rescheduleSeries(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
-        ...baseOpts,
-        sourceSurface: 'rain_out_batch',
-        expectScope: 'series',
-        notifyRequested: false,
-        expectAnchor: { scheduled_date: job.scheduled_date, window_start: job.window_start },
-      });
-      if (Array.isArray(seriesRes?.rescheduledOccurrences)) {
-        await runSeriesEffectsSafely({ seriesRes, jobId: job.id, targetDateStr, newWindow, actorUserId, qualityDates, applySeriesEffectsFn });
-        const warnings = normalizeMoveWarnings(seriesRes);
-        return {
-          ok: true, newDate: targetDateStr, newWindow, shiftedSeries: true, boardBroadcastBySeriesEffects: true,
-          ...(warnings.length ? { warnings } : {}),
-          ...extractVisitMoveOutcome(seriesRes, job),
-        };
-      }
-    } catch (err) {
-      if (err.code === 'SLOT_TAKEN' || err.statusCode === 409) {
-        return { ok: false, error: err.message, code: err.code || 'SLOT_TAKEN' };
-      }
-      logger.warn(`[rain-out-batch] series shift failed for ${job.id} (${err.message}) — trying single strict move`);
-    }
+  if (plan.wantsSeries) {
+    const seriesOutcome = await tryMoveSeriesStrict({
+      job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn,
+    });
+    if (seriesOutcome) return seriesOutcome;
   }
   try {
     const moveRes = await rebooker.reschedule(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
       ...baseOpts,
       excludeServiceIds: [job.id],
       seriesPolicy: 'single',
+      ...(plan.isCrossTech ? { technicianId: plan.targetTechId } : {}),
       expect: { scheduled_date: job.scheduled_date, window_start: job.window_start },
     });
     const warnings = normalizeMoveWarnings(moveRes);
     return {
       ok: true, newDate: targetDateStr, newWindow, shiftedSeries: false,
+      ...(plan.isCrossTech ? { technicianId: plan.targetTechId, isCrossTech: true } : {}),
       ...(warnings.length ? { warnings } : {}),
       ...extractVisitMoveOutcome(moveRes, job),
     };
@@ -1407,7 +2103,9 @@ async function safeNotifyMovedStop(args) {
 }
 
 function hasValidMoveTarget(reqMove) {
-  return Boolean(reqMove?.target?.date && reqMove?.target?.window?.start && reqMove?.target?.window?.end);
+  if (!reqMove?.target?.date || !reqMove?.target?.window?.start || !reqMove?.target?.window?.end) return false;
+  if (reqMove.target.technicianId != null && typeof reqMove.target.technicianId !== 'string') return false;
+  return true;
 }
 
 function stopInResolvedBlock(job, resolvedBlock) {
@@ -1415,8 +2113,9 @@ function stopInResolvedBlock(job, resolvedBlock) {
   return startMin != null && startMin >= resolvedBlock.startMin && startMin < resolvedBlock.endMin;
 }
 
-function rowMatchesTarget(row, target) {
+function rowMatchesTarget(row, target, { matchTech = false } = {}) {
   if (!row || !target?.date || !target?.window?.start) return false;
+  if (matchTech && target.technicianId && String(row.technician_id || '') !== String(target.technicianId)) return false;
   return dateOnlyString(row.scheduled_date) === dateOnlyString(target.date)
     && String(row.window_start || '').slice(0, 5) === String(target.window.start).slice(0, 5);
 }
@@ -1456,7 +2155,7 @@ async function defaultLoadGroupMembers(conn, visitIds) {
     .whereIn('visit_id', visitIds)
     .where((q) => q.whereNull('status').orWhereNotIn('status', JOIN_INELIGIBLE_STATUSES))
     .select(
-      'id', 'customer_id', 'property_id', 'visit_id',
+      'id', 'customer_id', 'property_id', 'visit_id', 'technician_id', 'scheduled_date',
       'service_type', 'service_key_snapshot',
       'recurring_dispatch_due_date', 'window_start', 'window_end',
       'estimated_duration_minutes', 'status',
@@ -1880,7 +2579,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
     await releaseBatchStopClaim(conn, cleanBatchKey, id, leaseState.raw);
     return { id, ok: false, reason: 'bad_target' };
   }
-  const moved = await moveStopStrict({ job, target: reqMove.target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn });
+  const moved = await moveStopStrict({ job, target: reqMove.target, reasonCode, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn });
   if (!moved.ok) {
     await releaseBatchStopClaim(conn, cleanBatchKey, id, leaseState.raw);
     return { id, ok: false, error: moved.error, reason: moved.code || 'move_failed' };
@@ -2114,17 +2813,120 @@ function isWindowlessPickHandOffRow(row, sourceDate, now) {
   return Boolean(rowDate && rowDate >= sourceDate);
 }
 
+function buildPlannedMembersMap(requestedIds, liveById, memberIdsByAnchor, expandedRows) {
+  const rowById = new Map((expandedRows || []).map((r) => [String(r.id), r]));
+  const plannedByAnchor = new Map();
+  for (const id of requestedIds) {
+    const anchor = liveById.get(id);
+    const mids = memberIdsByAnchor.get(id) || [];
+    if (!anchor || (!anchor.visit_id && mids.length <= 1)) continue;
+    const anchorStartMin = hhmmToMin(anchor.window_start);
+    const list = [];
+    for (const mid of mids) {
+      const m = rowById.get(String(mid)) || (String(mid) === id ? anchor : null);
+      if (!m) continue;
+      const mStartMin = hhmmToMin(m.window_start);
+      list.push({
+        id: String(mid),
+        offsetMin: mStartMin != null && anchorStartMin != null ? mStartMin - anchorStartMin : null,
+      });
+    }
+    if (list.length) plannedByAnchor.set(id, list);
+  }
+  return plannedByAnchor;
+}
+
+async function loadRecoveryGroupById({ conn, currentRow, plannedMembers, loadGroupMembersFn, loadStopByIdFn }) {
+  const members = currentRow?.visit_id ? await loadGroupMembersFn(conn, [currentRow.visit_id]) : [];
+  const byId = new Map((members || []).map((m) => [String(m.id), m]));
+  if (currentRow?.id && !byId.has(String(currentRow.id))) byId.set(String(currentRow.id), currentRow);
+  for (const pm of plannedMembers || []) {
+    if (!byId.has(String(pm.id))) {
+      const row = await loadStopByIdFn(conn, pm.id);
+      if (row) byId.set(String(pm.id), row);
+    }
+  }
+  return byId;
+}
+
+function plannedMemberMatchesTarget(m, pm, { anchorId, target, targetDate, targetStartMin, targetTech }) {
+  if (!m) return false;
+  if (String(m.id) === String(anchorId)) return rowMatchesTarget(m, target, { matchTech: true });
+  if (dateOnlyString(m.scheduled_date) !== targetDate) return false;
+  if (targetTech && String(m.technician_id || '') !== targetTech) return false;
+  const mStart = hhmmToMin(m.window_start);
+  if (pm && pm.offsetMin !== undefined) {
+    if (pm.offsetMin == null) return m.window_start == null;
+    return targetStartMin == null || mStart === targetStartMin + pm.offsetMin;
+  }
+  return targetStartMin == null || mStart == null || mStart >= targetStartMin;
+}
+
+async function verifyGroupMembersRecovery({ conn, currentRow, target, plannedMembers, loadGroupMembersFn, loadStopByIdFn }) {
+  const hasGroup = Boolean(currentRow?.visit_id) || (Array.isArray(plannedMembers) && plannedMembers.length > 1);
+  if (!hasGroup) return { status: 'ok' };
+  let byId;
+  try {
+    byId = await loadRecoveryGroupById({ conn, currentRow, plannedMembers, loadGroupMembersFn, loadStopByIdFn });
+  } catch (err) {
+    logger.warn(`[rain-out-batch] grouped recovery lookup failed for ${currentRow?.id} (keeping claim retryable): ${err.message}`);
+    return { status: 'recheck_failed' };
+  }
+  const targetDate = dateOnlyString(target.date);
+  const targetStartMin = hhmmToMin(target.window.start);
+  const targetTech = target.technicianId ? String(target.technicianId) : null;
+  const checks = Array.isArray(plannedMembers) && plannedMembers.length
+    ? plannedMembers.map((pm) => ({ row: byId.get(String(pm.id)), pm }))
+    : [...byId.values()].map((row) => ({ row, pm: null }));
+  const ok = checks.length > 0 && checks.every(({ row, pm }) => (
+    plannedMemberMatchesTarget(row, pm, { anchorId: currentRow.id, target, targetDate, targetStartMin, targetTech })
+  ));
+  return { status: ok ? 'ok' : 'incomplete' };
+}
+
+async function markRecoveryIncomplete(conn, cleanBatchKey, id, claim, target, now, claimLeaseMs, message) {
+  const newDate = dateOnlyString(target.date) || '';
+  const newWindow = target.window ? { start: String(target.window.start).slice(0, 5), end: String(target.window.end).slice(0, 5) } : null;
+  await updateBatchStopRecord(conn, cleanBatchKey, id, {
+    state: 'incomplete',
+    mode: 'moved',
+    newDate,
+    newWindow,
+    needsAttention: { code: 'VISIT_MOVE_INCOMPLETE', message },
+    target,
+  }, { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now, claimLeaseMs });
+}
+
 async function resumeInProgressStop(id, claim, ctx) {
-  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, now, getNow } = ctx;
+  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, loadGroupMembersFn, now, getNow, claimLeaseMs } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const reqMove = moveById.get(id);
   const liveOnSource = liveById.get(id);
   const currentRow = liveOnSource || await loadStopByIdFn(conn, id).catch(() => null);
-  // Check whether the stop is ALREADY at the requested target BEFORE rerunning
-  // source-block checks: a same-day morning->afternoon move still appears in
-  // liveById on the source date, so checking liveOnSource first would reject
-  // its committed afternoon time as outside_block and drop its customer text.
-  if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target)) {
+  // Check whether date/window already moved (and whether tech reassignment
+  // + EVERY planned grouped sibling finished) BEFORE source-block checks.
+  if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target, { matchTech: false })) {
+    if (!rowMatchesTarget(currentRow, reqMove.target, { matchTech: true })) {
+      await markRecoveryIncomplete(
+        conn, cleanBatchKey, id, claim, reqMove.target, readNow(), claimLeaseMs,
+        'Move interrupted before technician reassignment finished — check Dispatch before texting.',
+      );
+      return { id, ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' };
+    }
+    const groupCheck = await verifyGroupMembersRecovery({
+      conn, currentRow, target: reqMove.target, plannedMembers: claim.existing?.plannedMembers,
+      loadGroupMembersFn, loadStopByIdFn,
+    });
+    if (groupCheck.status === 'recheck_failed') {
+      return { id, ok: false, retryable: true, reason: 'group_recheck_failed' };
+    }
+    if (groupCheck.status !== 'ok') {
+      await markRecoveryIncomplete(
+        conn, cleanBatchKey, id, claim, reqMove.target, readNow(), claimLeaseMs,
+        'Only part of this grouped stop finished moving — check Dispatch before texting.',
+      );
+      return { id, ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' };
+    }
     const moved = {
       newDate: dateOnlyString(reqMove.target.date) || '',
       newWindow: { start: String(reqMove.target.window.start).slice(0, 5), end: String(reqMove.target.window.end).slice(0, 5) },
@@ -2199,13 +3001,13 @@ function terminalClaimResult(id, claim) {
 }
 
 async function commitOneStop(id, ctx) {
-  const { liveById, cleanBatchKey, now, getNow, conn, claimLeaseMs, recoveryOnly } = ctx;
+  const { liveById, plannedMembersByAnchor, cleanBatchKey, now, getNow, conn, claimLeaseMs, recoveryOnly } = ctx;
   const skipped = preClaimSkipResult(id, ctx);
   if (skipped) return skipped;
   const claimNow = typeof getNow === 'function' ? getNow() : now;
   const hasLiveOnSource = liveById.has(id);
   const claim = await claimBatchStop(conn, cleanBatchKey, id, claimNow, {
-    claimLeaseMs, hasLiveOnSource, allowInsert: !recoveryOnly,
+    claimLeaseMs, hasLiveOnSource, allowInsert: !recoveryOnly, plannedMembers: plannedMembersByAnchor?.get(id) || null,
   });
   const terminal = terminalClaimResult(id, claim);
   if (terminal) return terminal;
@@ -2307,11 +3109,12 @@ async function prepareCommitStopContext({
   const { memberIdsByAnchor, expandedRows } = await expandGroupedReminderRows(requestedIds, liveRows, {
     conn, loadGroupMembersFn: d.loadGroupMembersFn,
   });
+  const plannedMembersByAnchor = buildPlannedMembersMap(requestedIds, liveById, memberIdsByAnchor, expandedRows);
   const reminderState = await loadCommitReminderOffState(expandedRows, { conn, loadReminderOffIdsFn: d.loadReminderOffIdsFn });
   return {
-    liveById, memberIdsByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
+    liveById, memberIdsByAnchor, plannedMembersByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now: startNow, getNow, conn,
-    rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn,
+    rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn, loadGroupMembersFn: d.loadGroupMembersFn,
     applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn,
     captureReminderGuardsFn: d.captureReminderGuardsFn, rearmReminderWindowsFn: d.rearmReminderWindowsFn,
     sendSmsFn: d.sendSmsFn, buildLinkFn: d.buildLinkFn,
