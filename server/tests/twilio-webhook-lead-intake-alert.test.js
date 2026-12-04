@@ -257,3 +257,15 @@ test('scope-vetoed lead_intake reply (terminal: true) continues once through nor
   expect(mockState.smsRetypes).toHaveLength(0);
   expect(ringSmsReplyBell).toHaveBeenCalledTimes(1);
 });
+
+test('known-customer consumed intake reply on a domain tracking line falls back to Activity alert when sms_reply bell fails', async () => {
+  const domainLine = numbers.domainTracking[0].number;
+  ringSmsReplyBell.mockResolvedValueOnce({ bellWritten: false, push: { sent: 0 } });
+
+  const res = await receive('Fire ants near our porch', domainLine);
+
+  expect(res.body).toBe('<Response></Response>');
+  expect(ringSmsReplyBell).toHaveBeenCalledTimes(1);
+  expect(mockOwnerAlert).toHaveBeenCalledTimes(1);
+  expect(mockOwnerAlert.mock.calls[0][0]).toBe('inbound-text');
+});

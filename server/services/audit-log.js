@@ -577,7 +577,7 @@ const ADMIN_PUSH_DELIVERY_ACTION = 'notification.admin_push.delivery';
 const AUDIT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PUSH_RECEIPT_DEVICES = 16;
 const KNOWN_PUSH_STATUS_CODE_RE = /^(?:apns|fcm)_status_\d{3}$/;
-const DEDUPE_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
+const TRIGGER_KEY_RE = /^[a-z][a-z0-9_:-]{0,63}$/i;
 const KNOWN_PUSH_PLATFORMS = new Set(['ios', 'android', 'web']);
 const KNOWN_PUSH_REASONS = new Set([
   'BadDeviceToken', 'Unregistered', 'DeviceTokenNotForTopic', 'ExpiredProviderToken',
@@ -609,9 +609,7 @@ function hashPushDedupeKey(dedupeKey) {
   if (typeof dedupeKey !== 'string') return {};
   const trimmed = dedupeKey.trim();
   if (!trimmed) return {};
-  const prefix = trimmed.split(':')[0];
   return {
-    ...(DEDUPE_KIND_RE.test(prefix) ? { dedupe_key_kind: prefix } : {}),
     dedupe_key_hash: crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16),
   };
 }
@@ -682,7 +680,7 @@ function buildAdminPushDeliveryMetadata({
     stats, counts, pushFailed, enabledCount, activeAdminCount,
   });
   return {
-    trigger_key: DEDUPE_KIND_RE.test(String(triggerKey || '')) ? String(triggerKey) : 'unknown',
+    trigger_key: TRIGGER_KEY_RE.test(String(triggerKey || '')) ? String(triggerKey) : 'unknown',
     ...hashPushDedupeKey(dedupeKey),
     dispatched_at: dispatchedAt || new Date().toISOString(),
     status: resolvedStatus,

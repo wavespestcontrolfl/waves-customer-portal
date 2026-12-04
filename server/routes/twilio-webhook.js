@@ -2176,10 +2176,10 @@ function bellLanded(stats) {
 const KNOWN_INBOUND_NOTIFY_TYPES = new Set(['location', 'gbp_tracking', 'tech_line', 'domain_tracking', 'van_tracking']);
 
 function shouldSendFallbackInboundAlert({
-  hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender, knownInboundNotified, repeatUnknownSender, From, To,
+  customer, hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender, knownInboundNotified, repeatUnknownSender, From, To,
 }) {
   return hasContent && !smsReaction && !courtesyOnly
-    && (!isTrackingLeadInbound || staffSender)
+    && (!isTrackingLeadInbound || staffSender || Boolean(customer))
     && !knownInboundNotified && !repeatUnknownSender
     && !(From === process.env.ADAM_PHONE && To === process.env.ADAM_PHONE);
 }
@@ -2233,7 +2233,7 @@ async function ringInboundNotifications(ctx) {
     }
     const repeatUnknownSender = await isRepeatUnknownSender({ customer, hasContent, smsLogEntry, From, MessageSid });
     if (shouldSendFallbackInboundAlert({
-      hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender,
+      customer, hasContent, smsReaction, courtesyOnly, isTrackingLeadInbound, staffSender,
       knownInboundNotified, repeatUnknownSender, From, To,
     })) {
       await recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount });

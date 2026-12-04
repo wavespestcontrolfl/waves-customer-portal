@@ -274,9 +274,9 @@ test('auditAdminPushDelivery hashes dedupeKey (never storing email/phone), caps 
   }));
 
   await auditAdminPushDelivery({
-    triggerKey: 'sms_reply',
+    triggerKey: 'estimate_deposit_reconcile_needed',
     notificationId: 'not-a-uuid',
-    dedupeKey: 'sms-phone:jordan@example.com:(941) 705-2360',
+    dedupeKey: '9417052360:jordan@example.com:(941) 705-2360',
     dispatchedAt: '2026-12-04T12:00:00.000Z',
     status: 'failed',
     stats: { subscriptions: 20, sent: 0, failed: 20, expired: 0, skipped: 0, results: twentyDevices },
@@ -285,8 +285,9 @@ test('auditAdminPushDelivery hashes dedupeKey (never storing email/phone), caps 
   expect(mockAuditInserts).toHaveLength(1);
   const row = mockAuditInserts[0];
   expect(row.resource_id).toBeNull();
+  expect(row.metadata.trigger_key).toBe('estimate_deposit_reconcile_needed');
   expect(row.metadata.dedupe_key).toBeUndefined();
-  expect(row.metadata.dedupe_key_kind).toBe('sms-phone');
+  expect(row.metadata.dedupe_key_kind).toBeUndefined();
   expect(row.metadata.dedupe_key_hash).toMatch(/^[0-9a-f]{16}$/);
   expect(JSON.stringify(row.metadata)).not.toMatch(/jordan@example\.com|941|705-2360/);
   expect(row.metadata.devices).toHaveLength(16);
@@ -389,8 +390,8 @@ test('keyed recipient lookup failure writes an error receipt and preserves retry
     trigger_key: 'sms_reply',
     status: 'error',
     error_tag: 'recipient_lookup',
-    dedupe_key_kind: 'sms-thread',
   });
+  expect(mockAuditInserts[0].metadata.dedupe_key_kind).toBeUndefined();
   expect(mockAuditInserts[0].metadata.dedupe_key_hash).toMatch(/^[0-9a-f]{16}$/);
 });
 
