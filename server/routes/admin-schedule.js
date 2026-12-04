@@ -10915,7 +10915,9 @@ async function scheduleCreateHandler(req, res, next) {
           description: `Series ${svc.id}; reviewed series ${separateProgram.existingSeriesIds.join(', ')}. Reason: ${separateProgram.reason.trim()}`,
         });
       }
-      await writeAddonsOrSplitSiblingsInTx({
+      if (multiServiceSplit.action !== 'split') {
+        await insertScheduledServiceAddons(trx, svc.id, pricing.addonLines, addonCols);
+      } else await writeAddonsOrSplitSiblingsInTx({
         trx, svc, splitDecision: multiServiceSplit, pricing, addonCols, cols, insertData,
         reqAdminUserId: req.technicianId, scheduledDate, splitAppointments,
         insertScheduledServiceAddons, createScheduledService, copyStampedServiceAddressFields,
