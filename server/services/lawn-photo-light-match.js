@@ -12,7 +12,7 @@ const logger = require('./logger');
 const { parseETDateTime } = require('../utils/datetime-et');
 const { convertHeicToJpeg } = require('./heic-to-jpeg');
 
-const METHOD_A_VERSION = 'method_a_v1';
+const METHOD_A_VERSION = 'method_a_v2';
 const DISPLAY_MAX_EDGE = 2400;
 const DISPLAY_JPEG_QUALITY = 90;
 const ANALYSIS_MAX_EDGE = 1200;
@@ -227,13 +227,16 @@ function analyzeHardscapeAnchor({ data, width, height }) {
 function computeMethodAGains(anchor, targetLinLum = DEFAULT_TARGET_LIN_LUM) {
   const [aR, aG, aB] = anchor.medLin;
   const anchorY = 0.2126 * aR + 0.7152 * aG + 0.0722 * aB;
-  const rawKR = clamp((1.01 * anchorY) / Math.max(0.02, aR), 0.78, 1.28);
-  const rawKG = clamp((1.00 * anchorY) / Math.max(0.02, aG), 0.85, 1.18);
-  const rawKB = clamp((0.97 * anchorY) / Math.max(0.02, aB), 0.76, 1.32);
+  // Owner 2026-12-04 ("clamp tint first"): keep exposure leveling (0.80..1.24x) full-strength
+  // while capping per-channel white-balance spread so warm concrete or split light never shifts
+  // grass, sky, or sidewalks noticeably cool/blue or fake-green.
+  const rawKR = clamp((1.01 * anchorY) / Math.max(0.02, aR), 0.92, 1.08);
+  const rawKG = clamp((1.00 * anchorY) / Math.max(0.02, aG), 0.96, 1.04);
+  const rawKB = clamp((0.97 * anchorY) / Math.max(0.02, aB), 0.92, 1.08);
   const wbNorm = 0.2126 * rawKR + 0.7152 * rawKG + 0.0722 * rawKB;
-  const kR = 1 + 0.85 * ((rawKR / wbNorm) - 1);
-  const kG = 1 + 0.85 * ((rawKG / wbNorm) - 1);
-  const kB = 1 + 0.85 * ((rawKB / wbNorm) - 1);
+  const kR = 1 + 0.45 * ((rawKR / wbNorm) - 1);
+  const kG = 1 + 0.45 * ((rawKG / wbNorm) - 1);
+  const kB = 1 + 0.45 * ((rawKB / wbNorm) - 1);
   const expGain = (!anchor.wetGuard && targetLinLum > 0)
     ? clamp(1 + 0.70 * ((targetLinLum / Math.max(0.04, anchorY)) - 1), 0.80, 1.24)
     : 1.0;
