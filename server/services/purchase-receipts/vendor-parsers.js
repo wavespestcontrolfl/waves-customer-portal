@@ -137,9 +137,17 @@ function parseGemplers(email, companions = []) {
 // orderNumber). Missing or split-shipment deliveries hold as no_items under
 // the delivery email's own id so a second package is never swallowed by an
 // earlier package's key.
+function extractHomeDepotTracking(email) {
+  const flat = stripHtml(email?.body_html || email?.body_text).replace(/\s+/g, ' ');
+  const fromText = flat.match(/Tracking\s*#:\s*([A-Z0-9]{8,})/i)?.[1];
+  if (fromText) return fromText;
+  const rawHtml = String(email?.body_html || '');
+  return rawHtml.match(/track(?:ing)?(?:Nums?|Number|Id)?(?:=|%3D)([A-Z0-9]{8,})/i)?.[1] || null;
+}
+
 function parseHomeDepotShipped(email) {
   const flat = stripHtml(email?.body_html || email?.body_text).replace(/\n+/g, ' ').replace(/\s+/g, ' ');
-  const shipmentId = flat.match(/Tracking\s*#:\s*([A-Z0-9]+)/i)?.[1] || null;
+  const shipmentId = extractHomeDepotTracking(email);
   const items = [];
   const itemRe = /([A-Za-z0-9$][^\n]{4,180}?)\s+SKU\s*#\s*\d+(?:\s+Internet\s*#\s*\d+)?\s+Qty:\s*(\d+)/gi;
   let m;
@@ -160,12 +168,16 @@ function homeDepotOrderToken(email) {
 
 function parseHomeDepot(email, companions = []) {
   const orderNumber = homeDepotOrderToken(email);
+  const deliveryTracking = extractHomeDepotTracking(email);
   let shipmentId = null;
   let items = [];
-  if (orderNumber) {
+  if (orderNumber && deliveryTracking) {
     const orderRe = new RegExp(`order\\s*#\\s*${escapeRe(orderNumber)}\\s+shipped\\b`, 'i');
-    const matches = companions.filter((c) => orderRe.test(normSubject(c)));
-    if (matches.length === 1) ({ shipmentId, items } = parseHomeDepotShipped(matches[0]));
+    const matched = companions
+      .filter((c) => orderRe.test(normSubject(c)))
+      .map(parseHomeDepotShipped)
+      .filter((p) => p.shipmentId && p.shipmentId.toUpperCase() === deliveryTracking.toUpperCase());
+    if (matched.length === 1) ({ shipmentId, items } = matched[0]);
   }
   const shipmentKey = items.length
     ? fallbackShipmentKey(email, shipmentId, orderNumber)

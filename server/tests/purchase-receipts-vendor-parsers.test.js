@@ -112,7 +112,7 @@ describe('purchase-receipts/vendor-parsers', () => {
       from_address: 'homedepot@order.homedepot.com',
       subject: 'Order # WH41048304 Delivered: Let us know how we did!',
       body_text: '',
-      body_html: '<p>Order # WH41048304 Your package was delivered today.</p>',
+      body_html: '<p>Order # WH41048304 Your package was delivered today. <a href="https://ups.com/track?trackNums=1Z0888D40301953767">Track Delivery</a></p>',
     };
     const shipped = {
       id: 'hd-ship-1',
@@ -122,7 +122,7 @@ describe('purchase-receipts/vendor-parsers', () => {
       body_html: '<p>Delivery by: UPS Tracking #: 1Z0888D40301953767 PULMIC 16.4 ft. Telescopic Sprayer Wand SKU #1016068737 Internet #342699520 Qty: 1 $179.99</p>',
     };
 
-    test('pairs Delivered email with single Shipped email including two priced items', () => {
+    test('pairs Delivered email with matching-tracking Shipped email including two priced items', () => {
       expect(isExtraVendorReceiptEmail(delivered)).toBe(true);
       expect(isExtraVendorReceiptEmail(shipped)).toBe(false);
       const twoItemShipped = {
@@ -142,10 +142,11 @@ describe('purchase-receipts/vendor-parsers', () => {
       });
     });
 
-    test('holds split deliveries (2+ shipping notices for same order) under a distinct delivery email key', () => {
-      const res = parseExtraVendorEmail(delivered, [shipped, { ...shipped, id: 'hd-ship-2' }]);
-      expect(res.parsed.items).toEqual([]);
-      expect(res.parsed.shipmentKey).toBe('hd-del-1');
+    test('holds delivery under its own email key when tracking is missing or does not match shipped notice', () => {
+      const noTracking = { ...delivered, body_html: '<p>Order # WH41048304 Your package was delivered today.</p>' };
+      expect(parseExtraVendorEmail(noTracking, [shipped]).parsed).toMatchObject({ items: [], shipmentKey: 'hd-del-1' });
+      const otherPkg = { ...delivered, id: 'hd-del-2', body_html: '<p>Tracking #: 1Z9999999999999999</p>' };
+      expect(parseExtraVendorEmail(otherPkg, [shipped]).parsed).toMatchObject({ items: [], shipmentKey: 'hd-del-2' });
     });
   });
 
