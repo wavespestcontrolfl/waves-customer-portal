@@ -121,16 +121,17 @@ async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, 
 }
 
 async function attachRunPhotosAndLighting({ visitRun, photoRowsByIndex, db, techScoringMode, photos, zones }) {
-  if (!visitRun) return visitRun;
   const photoIds = photoRowsByIndex.map((row) => row?.id || null);
   let updated = visitRun;
-  try {
-    updated = (await visitRuns.attachRunPhotos(visitRun.id, photoIds, db)) || visitRun;
-  } catch (attachErr) {
-    logger.error(`[lawn-assessment] visit run photo ids attach failed: ${attachErr.message}`);
+  if (visitRun) {
+    try {
+      updated = (await visitRuns.attachRunPhotos(visitRun.id, photoIds, db)) || visitRun;
+    } catch (attachErr) {
+      logger.error(`[lawn-assessment] visit run photo ids attach failed: ${attachErr.message}`);
+    }
   }
   if (techScoringMode) {
-    lightingTagger.scheduleVisitPhotoLighting({ runId: updated.id, photos, photoIds, zones: zones || [] });
+    lightingTagger.scheduleVisitPhotoLighting({ runId: updated?.id || null, photos, photoIds, zones: zones || [] });
   }
   return updated;
 }

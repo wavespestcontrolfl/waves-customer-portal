@@ -490,6 +490,31 @@ describe('background lighting tagger', () => {
     expect(res.body.scoringMode).toBe('tech');
     expect(res.body.displayScores.score_source).toBe('tech');
     expect(res.body.displayScores.turf_density).toBeNull();
+    expect(lightingTagger.scheduleVisitPhotoLighting).toHaveBeenCalledWith(expect.objectContaining({
+      runId: null,
+      photoIds: expect.any(Array),
+    }));
+
+    // Background photo quality sync still updates stored photo rows even without a runId.
+    const legacySync = await lightingTagger.tagVisitPhotoLighting(
+      {
+        runId: null,
+        photos: [{ data: 'YQ==' }],
+        photoIds: ['photo-legacy-1'],
+      },
+      {
+        knex: mockDb,
+        dispatch: jest.fn(async () => ({
+          ok: true,
+          json: { photo_quality: [{ photo: 1, quality: 'poor', lighting: 'full_sun', hard_shadows: 'no', issue: 'dark' }] },
+        })),
+      },
+    );
+    expect(legacySync.ok).toBe(true);
+    expect(updatedPhotos).toContainEqual({
+      whereObj: { id: 'photo-legacy-1' },
+      payload: expect.objectContaining({ customer_visible: false, quality_gate_passed: false, quality_score: 20 }),
+    });
 
     // Confirming that legacy tech row must not call recordTechCalibration.
     const app = express();

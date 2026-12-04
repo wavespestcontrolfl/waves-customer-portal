@@ -86,8 +86,9 @@ async function syncPhotoQualityRows(knex, rows, photoIds) {
 }
 
 /** Tag photo lighting and persist photo_quality on run + photo rows. */
-async function tagVisitPhotoLighting({ runId, photos = [], zones = [], photoIds = null }, deps = {}) {
-  if (!runId || !Array.isArray(photos) || !photos.length) return { ok: false, reason: 'missing_input' };
+async function tagVisitPhotoLighting({ runId = null, photos = [], zones = [], photoIds = null }, deps = {}) {
+  const hasPhotoIds = Array.isArray(photoIds) && photoIds.some(Boolean);
+  if ((!runId && !hasPhotoIds) || !Array.isArray(photos) || !photos.length) return { ok: false, reason: 'missing_input' };
   const knex = deps.knex || db;
   const dispatch = deps.dispatch || dispatchWithFallback;
   const images = photos.map((photo, index) => ({
@@ -113,21 +114,25 @@ async function tagVisitPhotoLighting({ runId, photos = [], zones = [], photoIds 
   if (!outcome?.ok) return { ok: false, reason: outcome?.reason || 'provider_failed' };
   const rows = normalizeLightingRows(outcome.json, photos.length);
   if (!rows) return { ok: false, reason: 'invalid_lighting_rows' };
-  const updated = await knex('lawn_assessment_runs')
-    .where({ id: runId })
-    .update({ photo_quality: JSON.stringify(rows), updated_at: knex.fn.now() });
+  let updated = 0;
+  if (runId) {
+    updated = await knex('lawn_assessment_runs')
+      .where({ id: runId })
+      .update({ photo_quality: JSON.stringify(rows), updated_at: knex.fn.now() });
+  }
   await syncPhotoQualityRows(knex, rows, photoIds);
-  return { ok: updated > 0, rows };
+  return { ok: runId ? updated > 0 : true, rows };
 }
 
 /** Fire-and-forget scheduler; skips in test env unless deps.dispatch is supplied. */
 function scheduleVisitPhotoLighting(args, deps = {}) {
   if (args?.enabled === false) return;
   if (process.env.NODE_ENV === 'test' && !deps.dispatch) return;
-  if (!args?.runId || !Array.isArray(args.photos) || !args.photos.length) return;
+  const hasPhotoIds = Array.isArray(args?.photoIds) && args.photoIds.some(Boolean);
+  if ((!args?.runId && !hasPhotoIds) || !Array.isArray(args?.photos) || !args.photos.length) return;
   setImmediate(() => {
     tagVisitPhotoLighting(args, deps).catch((err) => {
-      logger.warn?.(`[lawn-assessment] background photo lighting tag skipped for run ${args.runId}: ${err.message}`);
+      logger.warn?.(`[lawn-assessment] background photo lighting tag skipped for run ${args.runId || 'legacy'}: ${err.message}`);
     });
   });
 }

@@ -75,6 +75,10 @@ function confirmIncompleteMessage(compact) {
     : "Scores saved. Complete the missing scores before confirming.";
 }
 
+function pickConfirmReview(isNewAssessment, existingReview, nextReview) {
+  return isNewAssessment ? (nextReview || existingReview) : (existingReview || nextReview);
+}
+
 // Owner ruling 2026-09-24: an optional per-photo slot label. All optional —
 // no count requirement, no blocking. 'front' is the only slot the report's
 // before/after slider pairs across visits (server/services/lawn-visit-input.js
@@ -620,10 +624,9 @@ function LawnAssessmentCompletionBlock({
     onReady?.(false);
     setError("");
     try {
+      const isNewAssessment = !result?.assessment?.id;
       const activeResult = await ensureTechAssessment();
-      const reviewForConfirm = !result?.assessment?.id && activeResult.nextReview
-        ? activeResult.nextReview
-        : (visitReview || activeResult.nextReview);
+      const reviewForConfirm = pickConfirmReview(isNewAssessment, visitReview, activeResult.nextReview);
       const adjustedScores = Object.fromEntries(
         LAWN_ASSESSMENT_METRICS.map(({ key }) => [key, lawnScores.lawnScoreValue(techScores?.[key]) ?? null]),
       );
