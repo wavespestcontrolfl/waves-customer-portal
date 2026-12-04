@@ -184,6 +184,15 @@ describe('sentPatch: the handoff holds trusted facts only (Codex security review
     expect(odd.sentToClaude).toEqual(expect.objectContaining({ by: 'admin', kind: null, customerId: null, records: {}, was: { who: null, severity: 'fyi' } }));
     expect(sentPatch(row({ metadata: { severity: 'broken' } }), { by: null, at: AT }).severity).toBe('broken');
   });
+
+  test('a bell-visible ops-job ask keeps claudeQueue ops-job in was so 10-second Undo restores it', () => {
+    const opsAsk = row({ metadata: { who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job', opsJob: 'gate-removal', opsKind: 'ask' } });
+    expect(sendRefusal(opsAsk)).toBeNull();
+    const patch = sentPatch(opsAsk, { by: ADMIN_ID, at: AT });
+    expect(patch.claudeQueue).toBe(SENT_TO_CLAUDE_CLASS);
+    expect(patch.feed).toBe('activity');
+    expect(patch.sentToClaude.was).toEqual({ who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job' });
+  });
 });
 
 describe('sendAdminAlertToClaude', () => {
