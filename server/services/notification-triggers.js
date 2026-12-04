@@ -1682,12 +1682,17 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // every admin as opted in to bell + push — an explicit opt-out was
     // silently overridden whenever the query blipped. FAIL CLOSED: no prefs,
     // no delivery to anyone.
+    const pushDispatchedAt = new Date().toISOString();
     let prefs = [];
     try {
       prefs = await db('notification_preferences')
         .where({ trigger_key: triggerKey });
     } catch (e) {
       logger.error(`[notification-triggers] preferences lookup failed for '${triggerKey}' — delivering to nobody (fail closed): ${e.message}`);
+      await recordAdminPushReceipt({
+        triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+        messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'preferences_unavailable',
+      });
       return { bellWritten: false, push: null, prefsUnavailable: true };
     }
 
@@ -1743,7 +1748,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     } catch (e) {
       logger.warn(`[notification-triggers] technicians query failed: ${e.message}`);
       pushFailed = 'recipient_lookup';
-      if (dedupeKey) return { bellWritten: false, push: null, retryable: true };
+      if (dedupeKey) {
+        await recordAdminPushReceipt({
+          triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+          messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'recipient_lookup',
+        });
+        return { bellWritten: false, push: null, retryable: true };
+      }
     }
 
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
@@ -1926,6 +1937,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // Push: send to all admin/technician subscriptions whose user has push enabled.
     let pushLease = null;
     const subPersistPromises = [];
+    let receiptPushStats = null;
     try {
       const enabledUserIds = pushEnabledIds;
 
@@ -1935,6 +1947,11 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         const stillWanted = await Promise.resolve(beforePush({ dispatching: false })).catch(() => true);
         if (stillWanted === false) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
+          await recordAdminPushReceipt({
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, stats: stats.push,
+            enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
           return stats;
         }
       }
@@ -1944,7 +1961,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           triggerKey, dedupeKey, payload, refreshOnDedupe, pushOnly, pushOnDedupe, deliveredSubscriptionIds, enabledUserIds,
         });
         const leaseResult = leaseNonAcquiredResult(lease, stats);
-        if (leaseResult) return leaseResult;
+        if (leaseResult) {
+          await recordInFlightLeaseReceipt(leaseResult, {
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
+          return leaseResult;
+        }
         pushLease = lease.key ? lease : null;
         const newlyDeliveredIds = [];
         const confirmedSubIds = new Set();
@@ -2088,6 +2111,8 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           newlyDeliveredIds, persistedSubIds, confirmedSubIds, subPersistPromises,
           leaseLost: leaseGuard.isLost(), lookupFailed: leaseGuard.isLookupFailed(),
         });
+        // Preserve raw transport results for audit before normalizing the caller-facing sentinel.
+        receiptPushStats = stats.push;
         // Stopped before any device: nothing went. A fan-out beforeHandoff stopped part way keeps its count.
         if (stats.push?.superseded && !stats.push.sent && !leaseGuard.isAborted()) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
@@ -2102,6 +2127,11 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       // subscription lookup) must not read as a delivered push.
       if (dedupeKey) { stats.push = null; stats.retryable = true; stats.error = e.message; }
     }
+    await recordAdminPushReceipt({
+      triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+      dispatchedAt: pushDispatchedAt, pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed,
+      inFlight: stats.inFlight, enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
+    });
     return stats;
   } catch (err) {
     logger.error(`[notification-triggers] dispatch failed for ${triggerKey}: ${err.message}`);
@@ -2252,6 +2282,19 @@ async function markKeyedPushDeliveredSafe(pushLease) {
     await markPushDedupeDelivered(pushLease.key, pushLease.ownerToken, db);
   } catch (err) {
     logger.warn(`[notification-triggers] failed to mark keyed push delivered: ${err?.code || err?.message || 'error'}`);
+  }
+}
+
+async function recordInFlightLeaseReceipt(leaseResult, entry) {
+  if (!leaseResult?.inFlight) return;
+  await recordAdminPushReceipt({ ...entry, status: 'push_in_flight', inFlight: true });
+}
+
+async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
+  try {
+    await require('./audit-log').auditAdminPushDelivery({ ...rest, notificationId: bellRowId || alertRowId || null });
+  } catch (err) {
+    logger.warn(`[notification-triggers] push receipt audit failed (${err.code || err.name || 'error'})`);
   }
 }
 
