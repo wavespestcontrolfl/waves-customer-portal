@@ -1469,4 +1469,83 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(savepointCalls).toBe(1);
     expect(res).toEqual({ status: 'error', reason: '42P01' });
   });
+
+  test('attachPropertySizing fills missing fields from address-matched estimates while preserving property values and reviewed zeros', async () => {
+    const addr = { address_line1: '100 Main St', city: 'Bradenton', zip: '34205' };
+    const key = addressKey(addr);
+    const propWithPalm = {
+      id: 'prop-palm',
+      customer_id: 'cust-1',
+      is_primary: true,
+      ...addr,
+      palm_count: 4,
+      service_area_measurements: { addressKey: key },
+    };
+    const propReviewedZero = {
+      id: 'prop-zero',
+      customer_id: 'cust-2',
+      is_primary: true,
+      ...addr,
+      property_sqft: 0,
+      service_area_measurements: {
+        addressKey: key,
+        areas: { lawn: { sqft: 0, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 'tech-1' } },
+      },
+    };
+    const mockConn = (table) => {
+      const chain = {
+        whereIn: () => chain,
+        where: () => chain,
+        select: () => chain,
+        then: (resolve) => {
+          if (table === 'customer_properties') return resolve([propWithPalm, propReviewedZero]);
+          if (table === 'customers') return resolve([
+            { id: 'cust-1', ...addr },
+            { id: 'cust-2', ...addr },
+          ]);
+          if (table === 'estimates') {
+            return resolve([{
+              id: 'est-full',
+              address: '100 Main St, Bradenton, FL 34205',
+              estimate_data: { inputs: { homeSqFt: 3500, measuredTurfSf: 20000, palmCount: 2 } },
+            }]);
+          }
+          return resolve([]);
+        },
+      };
+      return chain;
+    };
+
+    const lawnWithPalmProp = {
+      id: 'svc-1',
+      customer_id: 'cust-1',
+      property_id: 'prop-palm',
+      source_estimate_id: 'est-full',
+      service_type: 'Lawn Care',
+      is_recurring: true,
+    };
+    const zeroLawnStop = {
+      id: 'svc-2',
+      customer_id: 'cust-2',
+      property_id: 'prop-zero',
+      source_estimate_id: 'est-full',
+      service_type: 'Lawn Care',
+      is_recurring: true,
+    };
+    await attachPropertySizing(mockConn, [lawnWithPalmProp, zeroLawnStop]);
+
+    expect(lawnWithPalmProp.property_sizing).toEqual({
+      palmCount: 4,
+      homeSqFt: 3500,
+      turfSqFt: 20000,
+    });
+    expect(plannedWorkMinutes(lawnWithPalmProp)).toBe(62); // 12 + 20*2.5
+
+    expect(zeroLawnStop.property_sizing).toEqual({
+      homeSqFt: 3500,
+      palmCount: 2,
+    });
+    expect(zeroLawnStop.property_sizing.turfSqFt).toBeUndefined();
+    expect(plannedWorkMinutes(zeroLawnStop)).toBe(25); // reviewed 0 suppresses 20k estimate restore
+  });
 });
