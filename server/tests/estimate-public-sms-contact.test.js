@@ -25,6 +25,10 @@ function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers
 
     const q = {
       join: () => q,
+      modify: (fn) => {
+        if (typeof fn === 'function') fn(q);
+        return q;
+      },
       whereRaw: (sql, bindings) => {
         if (String(sql).includes('from_phone') && Array.isArray(bindings) && Array.isArray(bindings[0])) {
           state.allowedFromDigits = new Set(bindings[0]);

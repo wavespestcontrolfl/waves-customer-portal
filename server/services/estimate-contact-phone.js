@@ -16,6 +16,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 
 const ESTIMATE_SMS_TEMPLATE_TYPES = ['estimate_sent', 'estimate_updated', 'estimate_sent_move'];
 const FAILED_SMS_STATUSES = ['failed', 'undelivered', 'blocked', 'canceled', 'cancelled'];
@@ -108,6 +109,7 @@ async function findEstimateAuditSmsPhone(database, estimate, allowedDigits) {
     .where({ 'mal.channel': 'sms', 'sl.direction': 'outbound' })
     .whereIn('sl.message_type', ESTIMATE_SMS_TEMPLATE_TYPES)
     .whereNotNull('mal.provider_message_id');
+  excludeUnresolvedSendReservations(query, 'sl');
   excludeFailedSms(query, 'sl.status');
   filterAllowedFromPhone(query, 'sl.from_phone', allowedDigits);
   const row = await query
@@ -129,6 +131,7 @@ async function findWebsiteLinkSmsPhone(database, estimate, allowedDigits) {
   const providerMessageId = parseWebsiteLinkProviderMessageId(estimate);
   if (!providerMessageId) return null;
   const query = database('sms_log')
+    .modify(excludeUnresolvedSendReservations)
     .where({ twilio_sid: providerMessageId, direction: 'outbound' });
   excludeFailedSms(query, 'status');
   filterAllowedFromPhone(query, 'from_phone', allowedDigits);
