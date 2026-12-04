@@ -8,18 +8,16 @@ import { customerMessageHref, stopPhone } from './customerMessageHref';
 import { stopSubtitle } from './timeWindow';
 import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
 
-// A row acts only on a press that began inside the open menu, once the menu has settled: the finger that
-// long-pressed the card, or the second tap of a double tap on ⋯, never lands on a row. Keyboard presses
-// (click detail 0) act at once.
+// A row acts only on a press that began inside the open menu after it settled, so the long-press finger or a quick
+// second tap on ⋯ never lands on a row. Keyboard presses (click detail 0) act at once.
 export const MENU_SETTLE_MS = 350;
 
 const rowClass = 'flex items-center gap-3 w-full min-h-[48px] text-left px-4 py-3 text-14 text-zinc-900 bg-white border-0 no-underline hover:bg-zinc-50 active:bg-zinc-100 u-focus-ring';
 const iconProps = { size: 18, strokeWidth: 1.5, className: 'text-zinc-500', 'aria-hidden': true };
 
-// The ⋯ stop menu on phone schedule cards (owner 2026-12-03). Each row closes the menu and opens a screen a person
-// finishes: the message sheet, the Waves-line call confirm (office) or the phone's dialer (technician), the move
-// window, or the visit's cancel panel. The menu itself never sends a text, places a call or changes the visit.
-// Open while `service` is set. `office` is the verified admin login; any other login gets the technician rows.
+// The ⋯ stop menu on phone schedule cards (owner 2026-12-03), open while `service` is set. Each row closes it and
+// opens a screen a person finishes (message sheet, Waves-line call confirm or dialer, move window, cancel panel):
+// the menu never texts, calls or changes a visit. `office` = verified admin login; others get technician rows.
 export default function QuickActionMenu({ service, office, onMessage, onReschedule, onCancel, onClose }) {
   const openedAt = useRef(0);
   const pressInside = useRef(false);

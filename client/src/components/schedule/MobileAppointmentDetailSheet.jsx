@@ -175,8 +175,7 @@ export default function MobileAppointmentDetailSheet({
   // onHoldChanged refetches the route after either one.
   visitHold = false,
   onHoldChanged,
-  // The phone stop menu's Cancel row (owner 2026-12-03) opens the sheet on this visit's cancel panel. A person
-  // still picks the text choice and taps Confirm; the page drops the flag on close or on any other visit.
+  // The phone stop menu's Cancel row (owner 2026-12-03): open on this visit's cancel panel; a person still confirms.
   openCancelPanel,
 }) {
   const [note, setNote] = useState(service?.notes || '');

@@ -645,8 +645,7 @@ export default function DispatchPageV2({
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
-  // Its Cancel row opens Details on that visit's cancel panel, once. The flag is the row it opened: closing
-  // Details or opening any other row drops it, so a later tap on the card opens Details as usual.
+  // Its Cancel row opens Details on that row's cancel panel once; closing Details or opening another row drops it.
   const [cancelPanelFor, setCancelPanelFor] = useState(null);
   useEffect(() => {
     setCancelPanelFor((row) => (row === detailService ? row : null));

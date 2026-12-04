@@ -273,7 +273,6 @@ function MapAndMoreButtons({ service, onOpenStopMenu, mapClassName, moreClassNam
           }}
           className={moreClassName}
           style={{ height: 56, width: 44, flex: '0 0 44px' }}
-          title="More actions"
           aria-haspopup="dialog"
           aria-label={name ? `More actions for ${name}` : 'More actions'}
         >
@@ -307,8 +306,7 @@ function AppointmentRow({ service, onEdit, onEnRoute, onProtocol, onViewAudit, o
 
   const [showTechPicker, setShowTechPicker] = useState(false);
   const techBtnRef = useRef(null);
-  // Long-press on the card opens the stop menu, like ⋯ (owner 2026-12-03). A press that moves 10 px, a scroll or
-  // a cancelled pointer drops it, so a scroll that starts on a card never opens the menu.
+  // Long-press opens the stop menu like ⋯ (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
   const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
   const endLongPress = useCallback(() => {
     const press = longPress.current;
