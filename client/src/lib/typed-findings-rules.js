@@ -196,6 +196,17 @@ export function isNoPesticideCloseoutAllowed(service, findingsValues, companionS
   return true;
 }
 
+export function priorTrapCountFromStations(stationProgram, items) {
+  if (stationProgram !== "trapping" || !Array.isArray(items) || items.length === 0) return null;
+  return items.length;
+}
+
+export function priorTrapCountFromStationState(stations) {
+  if (!stations || stations.program !== "trapping") return null;
+  const list = typeof stations.entries === "function" ? stations.entries() : stations.preloads;
+  return Array.isArray(list) && list.length > 0 ? list.length : null;
+}
+
 // Non-blocking count-out warning for rodent trapping and exclusion closeouts.
 export function rodentTrapCountOutWarning(schemaType, values, { priorTrapsSet = null } = {}) {
   if (schemaType !== "rodent_trapping" && schemaType !== "rodent_exclusion") return null;

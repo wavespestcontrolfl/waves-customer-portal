@@ -107,7 +107,7 @@ import { NO_STATION_GATE, NO_STATION_READ, StationCard, useStationChecks } from 
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
 import {
-  completionAreasForTypedFindings, parseApplicationAreas, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
+  completionAreasForTypedFindings, parseApplicationAreas, priorTrapCountFromStationState, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from '../../lib/typed-findings-rules';
 import {
@@ -1964,6 +1964,7 @@ function useTypedRecord(service, request, note = '') {
               scoreUnclear={draft?.facts?.scoreUnclear === true}
               readFailed={draft?.facts?.status === 'failed'}
               locked={locked || writing}
+              priorTrapsSet={priorTrapCountFromStationState(stations)}
               onChange={(key, value) => setTypedRecord((prev) => changeTypedRecord(prev, key, value))}
               onScore={(score) => setTypedRecord((prev) => scoreTypedRecord(prev, score))}
             />

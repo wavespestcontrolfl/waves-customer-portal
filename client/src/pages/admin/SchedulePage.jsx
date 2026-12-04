@@ -45,7 +45,7 @@ import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../.
 import { filterRankedProducts } from "../../lib/fast-complete-products";
 import {
   STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, isNoPesticideCloseoutAllowed, parseApplicationAreas,
-  rodentTrapCountOutWarning,
+  priorTrapCountFromStations, rodentTrapCountOutWarning,
   termiteRecordFromVisit, trapSetupConflicts, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from "../../lib/typed-findings-rules";
@@ -9908,6 +9908,7 @@ export function TypedFindingsSection({
   // { customerId, serviceId } of the visit: the finding mics send it so server
   // dictation spells this customer's name.
   dictationContext,
+  priorTrapsSet,
 }) {
   // Owner directive 2026-08-27: the desktop closeout mirrors the mobile
   // sheet — same monochrome tokens and Roboto chrome on both variants.
@@ -10107,7 +10108,7 @@ export function TypedFindingsSection({
       )}
       {primaryFields.map(renderField)}
       {(() => {
-        const trapWarning = rodentTrapCountOutWarning(schema?.type, values);
+        const trapWarning = rodentTrapCountOutWarning(schema?.type, values, { priorTrapsSet });
         return trapWarning ? (
           <div role="status" style={{ fontSize: 14, color: "#854d0e", background: "rgba(133, 77, 14, 0.1)", padding: "8px 10px", borderRadius: 6, marginBottom: 12 }}>
             {trapWarning}
@@ -21451,6 +21452,7 @@ export function CompletionPanel({
                 scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
                 voiceFill={typedVoiceFill}
                 sources={termiteRecord}
+                priorTrapsSet={priorTrapCountFromStations(stationProgram, stationPreloads)}
               />
             )}
             {/* Companion sections — one typed form per companion schema,
@@ -23969,6 +23971,7 @@ export function CompletionPanel({
               scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
               voiceFill={typedVoiceFill}
               sources={termiteRecord}
+              priorTrapsSet={priorTrapCountFromStations(stationProgram, stationPreloads)}
             />
           )}
           {/* Companion sections — one typed form per companion schema,

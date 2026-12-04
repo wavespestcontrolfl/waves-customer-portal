@@ -1,16 +1,26 @@
 import { describe, expect, test } from 'vitest';
 import {
   isNoPesticideCloseoutAllowed,
+  priorTrapCountFromStations,
+  priorTrapCountFromStationState,
   rodentTrapCountOutWarning,
   trapSetupConflicts,
   typedFieldRequiredNow,
 } from './typed-findings-rules';
 
 describe('rodent closeout, trap count-out, and exclusion requiredUnless rules', () => {
-  test('rodentTrapCountOutWarning warns on rodent_exclusion even without priorTrapsSet when final check lacks positive count', () => {
+  test('rodentTrapCountOutWarning warns on rodent_exclusion with and without priorTrapsSet', () => {
     expect(rodentTrapCountOutWarning('rodent_exclusion', {
       exclusion_work_completed: 'All traps removed (final check)',
     })).toMatch(/without recording Traps removed/i);
+
+    const prior = priorTrapCountFromStations('trapping', Array.from({ length: 8 }, (_, i) => ({ id: i + 1 })));
+    expect(prior).toBe(8);
+    expect(priorTrapCountFromStationState({ program: 'trapping', entries: () => [1, 2, 3, 4, 5, 6, 7, 8] })).toBe(8);
+    expect(rodentTrapCountOutWarning('rodent_exclusion', {
+      exclusion_work_completed: 'All traps removed (final check)',
+      traps_removed: 6,
+    }, { priorTrapsSet: prior })).toMatch(/Removed 6 of 8 traps/);
 
     expect(rodentTrapCountOutWarning('rodent_exclusion', {
       exclusion_work_completed: 'All traps removed (final check)',

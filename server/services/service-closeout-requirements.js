@@ -360,13 +360,19 @@ async function resolveCloseoutRequirementsSnapshotForCompletion({
   serviceId,
   catalogServiceId = null,
   serviceType = null,
+  serviceKey = null,
   now = new Date(),
 } = {}) {
   if (!serviceId) return null;
   try {
     const requirements = await trx.transaction(async (sp) => {
+      let resolvedKey = serviceKey || null;
+      if (!resolvedKey && typeof sp?.schema?.hasTable === 'function' && (await sp.schema.hasTable('scheduled_services'))) {
+        const snapRow = await sp('scheduled_services').where({ id: serviceId }).first('service_key_snapshot').catch(() => null);
+        resolvedKey = snapRow?.service_key_snapshot || null;
+      }
       const map = await resolveCloseoutRequirementsForJobs(
-        [{ id: serviceId, service_id: catalogServiceId, service_type: serviceType }],
+        [{ id: serviceId, service_id: catalogServiceId, service_type: serviceType, service_key_snapshot: resolvedKey }],
         { knex: sp, strict: true },
       );
       return map.get(serviceId) || null;
@@ -385,6 +391,11 @@ async function resolveCloseoutRequirementsSnapshotForCompletion({
 // frozenCloseoutRequirements off the record before probing) — this resolver
 // is live-catalog only (GH codex r3: an in-resolver frozen branch had no
 // production consumer).
+function fallbackCatalogRowForJob(job) {
+  const key = job.service_key_snapshot || job.service_key || job.metadata?.serviceKey || null;
+  return key ? { service_key: key } : {};
+}
+
 async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict = false } = {}) {
   const result = new Map();
   const serviceIds = [...new Set(jobs.map((job) => job.service_id).filter(Boolean))];
@@ -399,10 +410,7 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
     const q = knex('services').select(...REQUIREMENT_COLUMNS);
     q.where((qb) => {
       if (serviceIds.length) qb.whereIn('id', serviceIds);
-      if (serviceNames.length) {
-        if (serviceIds.length) qb.orWhereIn('name', serviceNames);
-        else qb.whereIn('name', serviceNames);
-      }
+      if (serviceNames.length) qb[serviceIds.length ? 'orWhereIn' : 'whereIn']('name', serviceNames);
     });
     const rows = strict ? await q : await q.catch(() => []);
     for (const row of rows) {
@@ -415,7 +423,7 @@ async function resolveCloseoutRequirementsForJobs(jobs = [], { knex = db, strict
   for (const job of jobs) {
     const serviceType = job.service_type || job.metadata?.serviceType || null;
     const catalogRow = byId.get(job.service_id) || byName.get(String(serviceType || '').trim().toLowerCase());
-    const own = normalizeRequirements(catalogRow || {}, serviceType);
+    const own = normalizeRequirements(catalogRow || fallbackCatalogRowForJob(job), serviceType);
     const extraRows = addOnRows.get(String(job.id)) || [];
     const extra = extraRows.map((row) => normalizeRequirements(row));
     const requirements = extra.length ? foldAddOnRequirements(own, extra) : own;

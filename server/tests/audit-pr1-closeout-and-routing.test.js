@@ -7,6 +7,7 @@ const {
   normalizeRequirements,
   isNoPesticideCloseoutEligible,
   hasRodentBaitRefillEvidence,
+  resolveCloseoutRequirementsForJobs,
 } = require('../services/service-closeout-requirements');
 const { PROJECT_TYPES } = require('../services/project-types');
 const {
@@ -71,6 +72,26 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
       expect(hasRodentBaitRefillEvidence({ station_actions: 'Cleaned, Refilled' })).toBe(true);
       expect(hasRodentBaitRefillEvidence({ bait_replaced: 'Yes' })).toBe(true);
       expect(hasRodentBaitRefillEvidence({ station_actions: 'Cleaned, Secured', bait_replaced: 'No' })).toBe(false);
+    });
+
+    test('resolveCloseoutRequirementsForJobs preserves service_key_snapshot when catalog lookup misses', async () => {
+      const emptyKnex = () => {
+        const b = {
+          select() { return b; },
+          where() { return b; },
+          whereIn() { return b; },
+          orWhereIn() { return b; },
+          catch() { return Promise.resolve([]); },
+          then(res) { return Promise.resolve([]).then(res); },
+        };
+        return b;
+      };
+      emptyKnex.schema = { hasTable: async () => false };
+      const map = await resolveCloseoutRequirementsForJobs(
+        [{ id: 'job-1', service_id: null, service_type: 'Tick Control Service', service_key_snapshot: 'tick_control' }],
+        { knex: emptyKnex, strict: true },
+      );
+      expect(map.get('job-1').requiresApplicationLog).toBe(true);
     });
   });
 
@@ -240,6 +261,19 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
         },
       });
       expect(res.body).not.toMatch(/removed all traps/i);
+
+      // Reviewed AI copy claiming 8 removed traps when traps_removed was updated to 6 must fall back to deterministic copy
+      const staleRemoval = buildTodaysResult({
+        projectType: 'rodent_exclusion',
+        reportTypeLabel: 'Rodent Exclusion',
+        values: {
+          exclusion_work_completed: 'All traps removed (final check)',
+          traps_removed: 6,
+        },
+        technicianReportBody: 'Removed 8 traps on final check.',
+      });
+      expect(staleRemoval.body).toContain('Removed 6 traps on final check.');
+      expect(staleRemoval.body).not.toContain('Removed 8 traps');
     });
 
     test('validateTypedFindings rejects positive traps_removed on Initial setup', () => {

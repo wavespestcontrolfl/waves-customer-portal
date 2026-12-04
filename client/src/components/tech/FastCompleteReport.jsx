@@ -848,8 +848,8 @@ function TypedRecordRow({ schemaType, field, record, unclear, readFailed, locked
   );
 }
 
-function TrapCountOutBanner({ schema, record }) {
-  const warning = rodentTrapCountOutWarning(schema?.type, record?.values);
+function TrapCountOutBanner({ schema, record, priorTrapsSet = null }) {
+  const warning = rodentTrapCountOutWarning(schema?.type, record?.values, { priorTrapsSet });
   if (!warning) return null;
   return <p className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>;
 }
@@ -858,7 +858,7 @@ function TrapCountOutBanner({ schema, record }) {
 // heard, a Change (or a box for a count or free text), the optional ones
 // behind "More detail" unless they hold a value, are required now or the
 // note left them unclear, and the activity score when it is the tech's.
-export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, locked, onChange, onScore }) {
+export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = false, readFailed = false, locked, onChange, onScore, priorTrapsSet = null }) {
   const [open, setOpen] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
   const titleId = useId();
@@ -871,7 +871,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
     <section className="tech-visit-card tech-lane-record" aria-labelledby={titleId}>
       <h3 id={titleId} className="tech-visit-section-title">{`${schema?.label || 'Visit'} record heard from you`}</h3>
       {readFailed && <p className="tech-visit-muted tech-visit-status--warn" role="status">Couldn’t read your note for this just now. Pick each one, or write the report again.</p>}
-      <TrapCountOutBanner schema={schema} record={record} />
+      <TrapCountOutBanner schema={schema} record={record} priorTrapsSet={priorTrapsSet} />
       {fields.filter((field) => showDetail || primary(field)).map((field) => (
         <TypedRecordRow
           key={field.key}

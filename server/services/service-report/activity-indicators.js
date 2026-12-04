@@ -2818,6 +2818,9 @@ function stationClaimedCounts(text, patterns) {
  *  - a missing, blank, or non-integer structured value is unverifiable,
  *    not wrong.
  */
+const TRAP_REMOVED_CLAIM_RE = /\b(?:removed|pulled|retrieved|picked\s+up|collected)\s+(\d{1,3})\s+(?:[a-z]+\s+){0,2}traps?\b/gi;
+const TRAP_REMOVED_PASSIVE_CLAIM_RE = /\b(\d{1,3})\s+(?:[a-z]+\s+){0,2}traps?\s+(?:was|were)\s+(?:removed|pulled|retrieved|picked\s+up|collected)\b/gi;
+
 function countContradictions(text, values = {}) {
   const str = normalizeWordNumbers(text);
   const found = [];
@@ -2836,6 +2839,11 @@ function countContradictions(text, values = {}) {
     if (claimed !== actual) found.push(`${kind}:claimed_${claimed}_recorded_${actual}`);
   };
   check(trapRosterClaims(str), values.traps_checked, 'trap_count_mismatch');
+  check(
+    claimedCounts(str, [TRAP_REMOVED_CLAIM_RE, TRAP_REMOVED_PASSIVE_CLAIM_RE]),
+    values.traps_removed,
+    'trap_removed_count_mismatch',
+  );
   check(
     claimedCounts(str, [CAPTURE_CLAIM_RE, CAUGHT_CLAIM_RE, CAUGHT_PASSIVE_CLAIM_RE]),
     values.captures,
@@ -3249,6 +3257,7 @@ function rodentStoryBodyContradiction(projectType, values = {}, text = '') {
   const body = String(text || '');
   if (!body.trim()) return false;
   if (projectType === 'rodent_exclusion') {
+    if (countContradictions(body, values).length > 0) return true;
     if (!values.exclusion_work_completed) return false;
     // strip denial phrasing first so "no repairs were completed" never
     // reads as a repairs-performed claim
