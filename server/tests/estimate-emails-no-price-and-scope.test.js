@@ -195,6 +195,28 @@ describe('Pre-Slab naming, stale service_interest recalc, Scope summary, and pri
       },
     };
     expect(inferEstimateServiceInterest(genericSameFamily, { preferStructured: true })).toBe('Termite');
+
+    const rawEngineLinePreslab = {
+      id: 'est-raw-preslab',
+      token: 'tok-raw-preslab',
+      category: 'COMMERCIAL',
+      pricing_authority: 'SERVER',
+      service_interest: 'Termite + Rodent',
+      estimate_data: {
+        engineResult: {
+          lineItems: [{ service: 'pre_slab_termiticide', slabSqFt: 5200, productLabel: 'Termidor SC', price: 2100 }],
+        },
+      },
+    };
+    expect(inferEstimateServiceInterest(rawEngineLinePreslab, { preferStructured: true })).toBe('Pre-Slab Termite Treatment');
+    const rawPayload = router._internals.estimateEmailPayload({
+      estimate: rawEngineLinePreslab,
+      firstName: 'Jordan',
+      viewUrl: 'https://portal.wavespestcontrol.com/estimate/tok-raw-preslab',
+      proposalMode: false,
+    });
+    expect(rawPayload.service_summary).toBe('Pre-Slab Termite Treatment');
+    expect(rawPayload.scope_summary).toBe('5,200 sq ft · Termidor SC · Commercial');
   });
 
   test('SERVER reprice replacing result while keeping older engineResult never resurfaces removed Pre-Slab treatment', () => {
@@ -291,6 +313,15 @@ describe('Pre-Slab naming, stale service_interest recalc, Scope summary, and pri
         },
       },
     })).toBe('4,800 sq ft · Termidor SC · Commercial');
+
+    expect(buildEstimateScopeSummary({
+      category: 'RESIDENTIAL',
+      estimate_data: {
+        result: {
+          recurring: { services: [{ service: 'pest_control', visitsPerYear: 4 }, { service: 'shrub_care' }] },
+        },
+      },
+    })).toBe('2 services · recurring plan');
   });
 
   test('migration 20261204033000 removes adjacent price rows, strips tokens across all 8 templates, adds Scope, and keeps deposit_abandoned untouched', () => {

@@ -106,6 +106,7 @@ function preSlabScope(data, container, estimate) {
 function recurringScope(data, container, estimate) {
   const recurring = container?.recurring || container?.results?.recurring || null;
   const services = Array.isArray(recurring?.services) ? recurring.services : [];
+  if (!services.length) return '';
   const commercial = String(estimate?.category || '').toUpperCase() === 'COMMERCIAL'
     || isCommercialData(data);
 
@@ -115,7 +116,8 @@ function recurringScope(data, container, estimate) {
   if (!explicitVisits.length) return '';
 
   const uniqueVisits = [...new Set(explicitVisits)];
-  const cadence = uniqueVisits.length === 1
+  const allServicesHaveKnownCadence = explicitVisits.length === services.length;
+  const cadence = allServicesHaveKnownCadence && uniqueVisits.length === 1
     ? `${uniqueVisits[0]} visit${uniqueVisits[0] === 1 ? '' : 's'}/yr`
     : `${services.length} services · recurring plan`;
   return commercial ? `Commercial · ${cadence}` : cadence;

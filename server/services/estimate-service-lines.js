@@ -520,6 +520,35 @@ function authoritativeStructuredData(data, pricingAuthority) {
   return { ...data, result: chosen || {}, engineResult: null };
 }
 
+function fallbackPreSlabRows(data) {
+  const containers = [data?.result, data?.engineResult].filter((c) => c && typeof c === 'object');
+  const rows = [];
+  for (const c of containers) {
+    const boxes = [
+      c.oneTime?.items, c.oneTime?.specItems,
+      c.results?.oneTime?.items, c.results?.oneTime?.specItems,
+      c.specItems, c.quoteRequiredItems, c.lineItems,
+    ];
+    for (const box of boxes) {
+      if (Array.isArray(box)) rows.push(...box.filter(isPreSlabOneTimeItem));
+    }
+  }
+  return rows;
+}
+
+function storedPreSlabLinesFromData(rawData, data, pricingAuthority) {
+  const { storedPreSlabTermiticideRows } = require('./estimate-result-container');
+  let rows = [];
+  try {
+    rows = storedPreSlabTermiticideRows(rawData, { pricingAuthority }) || [];
+  } catch {
+    rows = fallbackPreSlabRows(data);
+  }
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const amount = numberOrNull(...rows.map((row) => numberOrNull(row?.price, row?.amount, row?.total)));
+  return [{ key: 'termite', summaryLabel: 'Pre-Slab Termite Treatment', amount, amountBasis: 'one_time' }];
+}
+
 function structuredServiceLinesFromData(estimate = {}) {
   const rawData = parseEstimateData(estimate.estimateData ?? estimate.estimate_data);
   if (!rawData) return [];
@@ -531,7 +560,16 @@ function structuredServiceLinesFromData(estimate = {}) {
   const commercialPricedLines = commercialPricedLinesFromData(data)
     .filter((line) => !recurringKeys.has(line.key));
   const commercialLines = [...commercialPricedLines, ...commercialManualLines];
-  const oneTimeLines = oneTimeServicesFromData(data);
+  let oneTimeLines = oneTimeServicesFromData(data);
+  if (!oneTimeLines.some((line) => line.summaryLabel === 'Pre-Slab Termite Treatment')) {
+    const preSlabLines = storedPreSlabLinesFromData(rawData, data, pricingAuthority);
+    if (preSlabLines.length) {
+      oneTimeLines = [
+        ...oneTimeLines.filter((line) => line.key !== 'termite'),
+        ...preSlabLines,
+      ];
+    }
+  }
   if (commercialLines.length) {
     return [...commercialLines, ...recurringLines, ...oneTimeLines];
   }

@@ -92,12 +92,16 @@ postgres('estimate email "no visit needed" line migration (PostgreSQL)', () => {
     if (!template) throw new Error(`Template ${KEY} is not in the migrated public schema`);
     // A later data migration can publish on top of this one, so find this migration's own version anywhere in the
     // template's history, not only as the active one, and start from the version it replaced.
-    let version = await admin('email_template_versions').where({ id: template.active_version_id }).first();
-    const published = (await admin('email_template_versions').where({ template_id: template.id }))
-      .find((v) => v.validation_snapshot?.source === MARKER);
+    const versions = await admin('email_template_versions').where({ template_id: template.id });
+    let version = versions.find((v) => v.id === template.active_version_id);
+    const published = versions.find((v) => v.validation_snapshot?.source === MARKER);
     if (published) {
-      version = await admin('email_template_versions').where({ template_id: template.id, version_number: published.validation_snapshot.supersedes_version }).first();
+      version = versions.find((v) => v.version_number === published.validation_snapshot.supersedes_version);
     }
+    const noPrice = versions.find((v) => v.validation_snapshot?.source === 'migration:20261204033000');
+    const allowedSource = noPrice?.validation_snapshot?.prior_allowed ?? template.allowed_variables;
+    const optionalSource = noPrice?.validation_snapshot?.prior_optional ?? template.optional_variables;
+    const requiredSource = noPrice?.validation_snapshot?.prior_required ?? template.required_variables;
     // Where the migration already ran, take its variable and its fixture sample back out: that is the shipped state.
     const without = (list) => (list ?? []).filter((v) => v !== VARIABLE);
     const fixtures = (await admin('email_template_fixtures').where({ template_id: template.id }).orderBy('name'))
@@ -106,7 +110,7 @@ postgres('estimate email "no visit needed" line migration (PostgreSQL)', () => {
         return { name: f.name, is_default: f.is_default, payload };
       });
     pre = {
-      template: { ...template, allowed_variables: without(template.allowed_variables), optional_variables: without(template.optional_variables) },
+      template: { ...template, allowed_variables: without(allowedSource), optional_variables: without(optionalSource), required_variables: requiredSource },
       version,
       fixtures,
     };

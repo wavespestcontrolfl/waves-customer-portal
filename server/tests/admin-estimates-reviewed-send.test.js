@@ -2498,6 +2498,40 @@ describe('estimate PDF copy on the delivery email', () => {
     expect(retried.body.sent).toBe(true);
   });
 
+  test('reviewed send: recipient change between claim and PDF check aborts with 422 ESTIMATE_PDF_FAILED before SMS', async () => {
+    setGates(true);
+    row.status = 'sending';
+    const claimedEstimate = structuredClone(row);
+    claimedEstimate.customer_email = 'old@example.invalid';
+    row.customer_email = 'new@example.invalid';
+
+    await expect(router.sendEstimateNow(claimedEstimate, 'both', {
+      callerPreClaimed: true,
+      attachPdf: true,
+    })).rejects.toMatchObject({ statusCode: 422, code: 'ESTIMATE_PDF_FAILED' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(email.sendTemplate).not.toHaveBeenCalled();
+  });
+
+  test('reviewed send: older scheduled preview containing prices (without monthlyAverage) rejects as ESTIMATE_REVIEW_STALE before SMS', async () => {
+    setGates(false);
+    row.status = 'sending';
+    await expect(router.sendEstimateNow(structuredClone(row), 'both', {
+      callerPreClaimed: true,
+      reviewedMessages: {
+        sms: 'Synthetic SMS',
+        email: {
+          provider: 'sendgrid',
+          versionId: 'v-old-price',
+          subject: 'Your Waves Estimate',
+          text: 'Estimated price: $2,596.00 one-time\nView estimate',
+        },
+      },
+    })).rejects.toMatchObject({ code: 'ESTIMATE_REVIEW_STALE' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(email.sendTemplate).not.toHaveBeenCalled();
+  });
+
   // codex #6343 r6 P1/P2: the reviewed PDF decision travels with the review and
   // the schedule; a grouped estimate carries no PDF; the delivery fence also
   // requires the claimed 'sending' state.

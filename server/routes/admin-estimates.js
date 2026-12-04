@@ -1293,6 +1293,38 @@ async function reviewedUpdatedWordingStale(reviewedMessages, sendMethod) {
     && !updatedWording.updatedEmailTemplateUsable(await EmailTemplateLibrary.loadTemplateByKey(updatedWording.UPDATED_EMAIL_TEMPLATE_KEY));
 }
 
+// Rejects any reviewed/scheduled email preview whose rendered copy is now stale
+// (e.g. pre-deploy one-time, commercial, or monthly-average previews containing
+// prices that current open-estimate templates omit) before any channel sends.
+async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMethod, attachPdf }) {
+  const email = reviewedMessages?.email;
+  if (sendMethod === 'sms' || !email) return false;
+  if (email.monthlyAverage) return true;
+  const proposalMode = normalizeProposal(estimateRow).enabled;
+  const firstName = await estimateGreetingFirstName(db, estimateRow);
+  const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimateRow.token}`;
+  if (email.provider === 'smtp' && email.contentHash) {
+    const content = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated: email.updated === true });
+    return crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex') !== email.contentHash;
+  }
+  if (email.provider === 'sendgrid' && email.versionId && typeof email.text === 'string') {
+    const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimateRow, db, { attachPdf });
+    const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
+    const noVisitLine = require('../services/estimate-no-visit-line').noVisitLineFor(estimateRow, { proposalMode });
+    try {
+      const rendered = await EmailTemplateLibrary.renderVersion(
+        email.versionId,
+        estimateEmailPayload({ estimate: estimateRow, firstName, viewUrl, proposalMode, pdfNote, noVisitLine }),
+      );
+      if (rendered.text !== email.text) return true;
+      if (email.subject != null && rendered.subject !== email.subject) return true;
+    } catch {
+      return true;
+    }
+  }
+  return typeof email.text === 'string' && /\$/.test(email.text);
+}
+
 async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const firstName = await estimateGreetingFirstName(db, estimate);
   const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimate.token}`;
@@ -3345,9 +3377,10 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   let preBuiltDeliveryPdf = null;
   let preBuildValidThrough = null;
   if (sendMethod !== 'sms' && options.attachPdf === true && !normalizeProposal(estimate).enabled) {
+    const outboundEmail = String(estimate.customer_email || '').trim();
     const freshForPdf = await db('estimates').where({ id: estimate.id }).first() || estimate;
-    const recipientEmail = String(freshForPdf.customer_email || '').trim();
-    if (!recipientEmail) {
+    const freshEmail = String(freshForPdf.customer_email || '').trim();
+    if (!outboundEmail || !freshEmail) {
       await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
       throw Object.assign(
         new Error('Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".'),
@@ -3357,7 +3390,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     preBuildValidThrough = estimateExpiresAt(nowClock, freshForPdf);
     preBuiltDeliveryPdf = await emailPdfCopy().prepareDeliveryPdfCopy({
       freshEstimate: freshForPdf,
-      sendTo: recipientEmail,
+      sendTo: outboundEmail,
       validThrough: preBuildValidThrough,
       reviewedMessages: options.reviewedMessages,
       proposalMode: false,
@@ -3380,6 +3413,13 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // send_failed and aborts before any provider call.
   {
     const reviewedWordingStale = await reviewedUpdatedWordingStale(options.reviewedMessages, sendMethod);
+    const freshForReview = sendMethod !== 'sms' && options.reviewedMessages?.email
+      ? (await db('estimates').where({ id: estimate.id }).first() || estimate)
+      : estimate;
+    const reviewedEmailStale = await reviewedEmailContentStale(options.reviewedMessages, freshForReview, {
+      sendMethod,
+      attachPdf: attachPdfEffective,
+    });
     const invalidatedNow = await db.transaction(async (trx) => {
       // Group advisory lock BEFORE any row lock when siblings are claimed
       // below (pre-push audit P1 after r42): two grouped sends / extensions
@@ -3397,10 +3437,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       if (options.reviewedOffer && estimateOfferVersion(verdictRow) !== options.reviewedOffer) {
         return 'saved_offer_changed';
       }
-      if (reviewedWordingStale) return 'saved_offer_changed';
-      if (sendMethod !== 'sms' && options.reviewedMessages?.email?.monthlyAverage) {
-        return 'saved_offer_changed';
-      }
+      if (reviewedWordingStale || reviewedEmailStale) return 'saved_offer_changed';
       // The reviewed "no visit needed" line must still fit the row as locked here: an estimate made commercial after
       // the review (an edit the saved offer does not cover) never gets the home-and-yard sentence. A mismatch
       // refuses the send before any channel. A review with no line is never stale on this.
