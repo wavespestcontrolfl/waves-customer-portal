@@ -995,12 +995,13 @@ async function readEmails(conn, { customerId, asOf, customerEmail }, unread) {
 }
 
 async function readCalls(conn, { customerId, asOf }, unread) {
+  const { CALL_EXTRACTION_MAX_ATTEMPTS } = require('../../../config/call-extraction-retry');
   const rows = await conn('call_log')
     .where({ customer_id: customerId })
     .where('created_at', '<', asOf)
     // A sandbox test call is nobody's words (relay-protocol.js).
     .modify((qb) => whereNotSandboxCall(qb))
-    .select('direction', 'transcription', 'recording_sid', 'created_at', 'updated_at', 'call_outcome', 'processing_status', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status');
+    .select('direction', 'transcription', 'recording_sid', 'created_at', 'updated_at', 'call_outcome', 'processing_status', 'extraction_attempts', 'ai_extraction', 'ai_extraction_enriched', 'v2_extraction_status');
   const ours = rows.filter((row) => !NOT_THIS_CUSTOMER_OUTCOMES.includes(row.call_outcome) && !contextAggregator.isExcludedCall(row));
   return ours.map((row) => {
     // The transcript is written, and can be replaced or purged, after the
@@ -1008,11 +1009,13 @@ async function readCalls(conn, { customerId, asOf }, unread) {
     if (revisedLater(row, asOf, 'call', unread)) return [];
     const said = entry('call', 'both', row.created_at, row.transcription);
     // A recording nobody has turned into words yet: the record is incomplete.
-    // Exception: a terminal `no_transcription` call older than 24h (e.g. a
-    // brief hangup the pipeline already gave up on) must not freeze future
-    // moves forever; recent (<24h) or still-pending calls stay fail-closed.
+    // Exception: a retry-exhausted terminal `no_transcription` call older than
+    // 24h must not freeze future moves forever; recent (<24h), pending, or
+    // still-retryable calls stay fail-closed.
     const STALE_NO_TRANSCRIPTION_MS = 24 * 60 * 60 * 1000;
+    const retriesExhausted = Number(row.extraction_attempts || 0) >= Number(CALL_EXTRACTION_MAX_ATTEMPTS);
     const isStaleTerminalNoTranscription = row.processing_status === 'no_transcription'
+      && retriesExhausted
       && row.created_at
       && (asOf.getTime() - new Date(row.created_at).getTime()) >= STALE_NO_TRANSCRIPTION_MS;
     if (!said.length && row.recording_sid && !isStaleTerminalNoTranscription) {

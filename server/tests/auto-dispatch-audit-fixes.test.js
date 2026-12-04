@@ -134,7 +134,7 @@ describe('3. Proofreader stale terminal no_transcription call handling', () => {
     return chain;
   };
 
-  test('ignores >24h terminal no_transcription call but keeps recent or pending calls fail-closed', async () => {
+  test('ignores >24h retry-exhausted no_transcription call but keeps retryable, recent, or pending calls fail-closed', async () => {
     const asOf = new Date('2026-12-04T09:10:00Z');
     const unread = [];
     const rows = [
@@ -146,6 +146,17 @@ describe('3. Proofreader stale terminal no_transcription call handling', () => {
         updated_at: new Date('2026-10-24T15:47:00Z'),
         call_outcome: 'completed',
         processing_status: 'no_transcription',
+        extraction_attempts: 10,
+      },
+      {
+        direction: 'inbound',
+        transcription: null,
+        recording_sid: 'RE_OLD_RETRYABLE',
+        created_at: new Date('2026-10-24T15:46:47Z'),
+        updated_at: new Date('2026-10-24T15:47:00Z'),
+        call_outcome: 'completed',
+        processing_status: 'no_transcription',
+        extraction_attempts: 1,
       },
       {
         direction: 'inbound',
@@ -155,6 +166,7 @@ describe('3. Proofreader stale terminal no_transcription call handling', () => {
         updated_at: new Date('2026-12-04T05:01:00Z'),
         call_outcome: 'completed',
         processing_status: 'no_transcription',
+        extraction_attempts: 10,
       },
       {
         direction: 'inbound',
@@ -164,11 +176,12 @@ describe('3. Proofreader stale terminal no_transcription call handling', () => {
         updated_at: new Date('2026-11-01T15:01:00Z'),
         call_outcome: 'completed',
         processing_status: 'pending',
+        extraction_attempts: 10,
       },
     ];
 
     await proofreaderRecord._internals.readCalls(makeCallConn(rows), { customerId: 'c1', asOf }, unread);
-    expect(unread).toHaveLength(2);
+    expect(unread).toHaveLength(3);
     expect(unread.every((u) => u.reason === 'not_transcribed')).toBe(true);
   });
 });
@@ -277,12 +290,49 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(alerts[0].opts.dedupeKey).toBe('auto-dispatch-audit-issues:2026-12-04');
   });
 
-  test('deduplicates paired two-way-swap savings across both legs', () => {
-    const total = nightlyAuditEmail._private.sumNetDriveMinutes([
-      { scheduled_service_id: 'a', constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: 24 } } },
-      { scheduled_service_id: 'b', constraints_checked: { two_way_swap: { partner_id: 'a', road_saving_minutes: 24 } } },
+  test('deduplicates paired two-way-swap and two_stop_pair_clear savings and preserves estimate fallback', () => {
+    const swapTotal = nightlyAuditEmail._private.sumNetDriveMinutes([
+      { scheduled_service_id: 'a', constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: null, net_saving_minutes: 18 } } },
+      { scheduled_service_id: 'b', constraints_checked: { two_way_swap: { partner_id: 'a', road_saving_minutes: null, net_saving_minutes: 18 } } },
     ]);
-    expect(total).toBe(24);
+    expect(swapTotal).toBe(18);
+    const swapMeta = nightlyAuditEmail._private.driveSavedMinutes({
+      scheduled_service_id: 'a',
+      constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: null, net_saving_minutes: 18 } },
+    });
+    expect(swapMeta.source).toBe('est');
+
+    const pairClearTotal = nightlyAuditEmail._private.sumNetDriveMinutes([
+      { scheduled_service_id: 'x', constraints_checked: { two_stop_pair_clear: { partner_service_id: 'y', pair_drive_saving_minutes: 31 } } },
+      { scheduled_service_id: 'y', constraints_checked: { two_stop_pair_clear: { partner_service_id: 'x', pair_drive_saving_minutes: 31 } } },
+    ]);
+    expect(pairClearTotal).toBe(31);
+  });
+
+  test('does not suppress 2-hour overlapping jobs or >2 stops in the same hour as approved shared windows', () => {
+    const savedGate = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+    try {
+      const twoHourConflict = {
+        scheduled_date: '2026-12-18',
+        technician_id: 'tech-1',
+        id_a: 's1', visit_id_a: null, status_a: 'confirmed', start_a: '09:00:00', end_a: '11:00:00', dur_a: 120, svc_a: 'Quarterly Pest Control Service', rpv_a: null, held_a: null,
+        id_b: 's2', visit_id_b: null, status_b: 'confirmed', start_b: '09:00:00', end_b: '10:00:00', dur_b: 60, svc_b: 'Quarterly Pest Control Service', rpv_b: null, held_b: null,
+      };
+      expect(nightlyAuditEmail._private.isApprovedSharedOverlap(twoHourConflict)).toBe(false);
+
+      const threeInHour = {
+        scheduled_date: '2026-12-18',
+        technician_id: 'tech-1',
+        id_a: 's1', visit_id_a: null, status_a: 'confirmed', start_a: '09:00:00', end_a: '10:00:00', dur_a: 45, svc_a: 'Quarterly Pest Control Service', rpv_a: null, held_a: null,
+        id_b: 's2', visit_id_b: null, status_b: 'confirmed', start_b: '09:00:00', end_b: '10:00:00', dur_b: 45, svc_b: 'Quarterly Pest Control Service', rpv_b: null, held_b: null,
+      };
+      const counts = new Map([['2026-12-18|tech-1|09:00', new Set(['s1', 's2', 's3'])]]);
+      expect(nightlyAuditEmail._private.isApprovedSharedOverlap(threeInHour, counts)).toBe(false);
+    } finally {
+      if (savedGate === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = savedGate;
+    }
   });
 
   test('fails closed for non-internal email recipients', async () => {

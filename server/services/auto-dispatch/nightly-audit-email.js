@@ -19,7 +19,9 @@ const { isInternalEmailRecipient } = require('../../utils/internal-email-recipie
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { toDateStr } = require('./dates');
 const { heldSqlGuard } = require('../visit-hold');
-const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
+const {
+  sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
+} = require('../scheduling/shared-arrival-windows');
 
 const SEND_MARKER_KEY = 'auto-dispatch-audit-email';
 const DRIVE_DOLLARS_PER_MIN = 0.85;
@@ -53,23 +55,25 @@ function fmtTime(val) {
   return m[2] === '00' ? `${h12} ${suffix}` : `${h12}:${m[2]} ${suffix}`;
 }
 
+function finiteNum(val) {
+  return val != null && val !== '' && Number.isFinite(Number(val)) ? Number(val) : null;
+}
+
 function pairMoveMeta(row) {
   const c = row.constraints_checked || {};
   const swap = c.two_way_swap;
   if (swap && swap.partner_id) {
-    const min = Number.isFinite(Number(swap.road_saving_minutes))
-      ? Number(swap.road_saving_minutes)
-      : Number(swap.net_saving_minutes || 0);
+    const roadMin = finiteNum(swap.road_saving_minutes);
+    const estMin = finiteNum(swap.net_saving_minutes) ?? 0;
     const key = [String(row.scheduled_service_id || ''), String(swap.partner_id)].sort().join(':');
-    return { key: `swap:${key}`, minutes: min, source: 'road' };
+    return { key: `swap:${key}`, minutes: roadMin != null ? roadMin : estMin, source: roadMin != null ? 'road' : 'est' };
   }
-  const clear = c.two_stop_clear;
-  if (clear && clear.partner_id) {
-    const min = Number.isFinite(Number(clear.road_saving_minutes))
-      ? Number(clear.road_saving_minutes)
-      : Number(clear.net_saving_minutes || 0);
-    const key = [String(row.scheduled_service_id || ''), String(clear.partner_id)].sort().join(':');
-    return { key: `clear:${key}`, minutes: min, source: 'road' };
+  const clear = c.two_stop_pair_clear;
+  if (clear && clear.partner_service_id) {
+    const min = finiteNum(clear.pair_drive_saving_minutes) ?? 0;
+    const key = [String(row.scheduled_service_id || ''), String(clear.partner_service_id)].sort().join(':');
+    const source = clear.road_source ? 'road' : 'est';
+    return { key: `clear:${key}`, minutes: min, source };
   }
   return null;
 }
@@ -78,15 +82,14 @@ function driveSavedMinutes(row) {
   const pair = pairMoveMeta(row);
   if (pair) return { minutes: pair.minutes, source: pair.source, pairKey: pair.key };
   const snap = row.route_metrics_snapshot || {};
-  const road = snap.road && Number.isFinite(Number(snap.road.saving_minutes))
-    ? Number(snap.road.saving_minutes) : null;
+  const road = snap.road ? finiteNum(snap.road.saving_minutes) : null;
   if (road != null) return { minutes: road, source: 'road', pairKey: null };
   const repack = row.constraints_checked?.full_day_repack;
-  if (repack && Number.isFinite(Number(repack.road_saving_minutes))) {
-    return { minutes: Number(repack.road_saving_minutes), source: 'road', pairKey: null };
-  }
-  const model = Number.isFinite(Number(snap.drive_saving_minutes))
-    ? Number(snap.drive_saving_minutes) : null;
+  const repackRoad = repack ? finiteNum(repack.road_saving_minutes) : null;
+  if (repackRoad != null) return { minutes: repackRoad, source: 'road', pairKey: null };
+  const repackEst = repack ? finiteNum(repack.net_saving_minutes) : null;
+  if (repackEst != null) return { minutes: repackEst, source: 'est', pairKey: null };
+  const model = finiteNum(snap.drive_saving_minutes);
   return { minutes: model != null ? model : 0, source: 'est', pairKey: null };
 }
 
@@ -109,12 +112,38 @@ function customerLabel(row) {
   return row.city ? `${name} (${row.city})` : name;
 }
 
-function isApprovedSharedOverlap(row) {
+function isApprovedSharedOverlap(row, hourStopCounts = null) {
   if (!sharedArrivalWindowsLive()) return false;
   if (!row.start_a || !row.start_b || String(row.start_a) !== String(row.start_b)) return false;
-  const rowA = { id: row.id_a, technician_id: row.technician_id, visit_id: row.visit_id_a, status: row.status_a };
-  const rowB = { id: row.id_b, technician_id: row.technician_id, visit_id: row.visit_id_b, status: row.status_b };
-  return !isHardConflictRow(rowA, row.technician_id) && !isHardConflictRow(rowB, row.technician_id);
+  const hourKey = `${fmtDate(row.scheduled_date)}|${row.technician_id}|${String(row.start_a).slice(0, 5)}`;
+  const hourCount = hourStopCounts ? (hourStopCounts.get(hourKey)?.size || 2) : Number(row.hour_stop_count || 2);
+  if (hourCount > MAX_STOPS_PER_SHARED_HOUR) return false;
+  const rowA = {
+    id: row.id_a, technician_id: row.technician_id, visit_id: row.visit_id_a, status: row.status_a,
+    window_start: row.start_a, window_end: row.end_a, estimated_duration_minutes: row.dur_a,
+    service_type: row.svc_a, reservation_policy_version: row.rpv_a, held_at: row.held_a,
+  };
+  const rowB = {
+    id: row.id_b, technician_id: row.technician_id, visit_id: row.visit_id_b, status: row.status_b,
+    window_start: row.start_b, window_end: row.end_b, estimated_duration_minutes: row.dur_b,
+    service_type: row.svc_b, reservation_policy_version: row.rpv_b, held_at: row.held_b,
+  };
+  return !isHardConflictRow(rowA, row.technician_id)
+    && !isHardConflictRow(rowB, row.technician_id)
+    && canShareHour(rowA)
+    && canShareHour(rowB);
+}
+
+function buildHourStopCounts(rows) {
+  const counts = new Map();
+  for (const r of rows) {
+    if (!r.start_a || !r.start_b || String(r.start_a) !== String(r.start_b)) continue;
+    const key = `${fmtDate(r.scheduled_date)}|${r.technician_id}|${String(r.start_a).slice(0, 5)}`;
+    if (!counts.has(key)) counts.set(key, new Set());
+    counts.get(key).add(String(r.id_a));
+    counts.get(key).add(String(r.id_b));
+  }
+  return counts;
 }
 
 async function alreadySentToday(conn, todayEt) {
@@ -190,9 +219,13 @@ async function loadNightAuditData(conn, nowDate) {
   const overlapsRes = await conn.raw(`
     SELECT a.scheduled_date, a.technician_id, t.name AS tech,
            a.id AS id_a, a.visit_id AS visit_id_a, a.status AS status_a,
-           ca.first_name || ' ' || ca.last_name AS cust_a, a.window_start AS start_a,
+           a.window_start AS start_a, a.window_end AS end_a, a.estimated_duration_minutes AS dur_a,
+           a.service_type AS svc_a, a.reservation_policy_version AS rpv_a, a.held_at AS held_a,
+           ca.first_name || ' ' || ca.last_name AS cust_a,
            b.id AS id_b, b.visit_id AS visit_id_b, b.status AS status_b,
-           cb.first_name || ' ' || cb.last_name AS cust_b, b.window_start AS start_b
+           b.window_start AS start_b, b.window_end AS end_b, b.estimated_duration_minutes AS dur_b,
+           b.service_type AS svc_b, b.reservation_policy_version AS rpv_b, b.held_at AS held_b,
+           cb.first_name || ' ' || cb.last_name AS cust_b
     FROM scheduled_services a
     JOIN scheduled_services b
       ON a.scheduled_date = b.scheduled_date
@@ -210,7 +243,6 @@ async function loadNightAuditData(conn, nowDate) {
       ${heldSqlGuard('a')}
       ${heldSqlGuard('b')}
     ORDER BY a.scheduled_date, a.window_start
-    LIMIT 20
   `, [todayEt, horizonEnd]);
 
   const splitVisitsRes = await conn.raw(`
@@ -246,7 +278,9 @@ async function loadNightAuditData(conn, nowDate) {
     LIMIT 15
   `, [todayEt, horizonEnd]);
 
-  const overlaps = (overlapsRes.rows || []).filter((r) => !isApprovedSharedOverlap(r));
+  const rawOverlaps = overlapsRes.rows || [];
+  const hourStopCounts = buildHourStopCounts(rawOverlaps);
+  const overlaps = rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)).slice(0, 20);
 
   return {
     todayEt,
