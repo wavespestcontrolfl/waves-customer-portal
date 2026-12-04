@@ -148,16 +148,21 @@ postgres('estimate follow-up average fixture price restore migration (PostgreSQL
     await expect(migration.up(db)).resolves.toBeUndefined();
   });
 
-  test('the real migrated database keeps the new value on every template that shows the average', async () => {
+  test('the real migrated database reflects the post-no-price follow-up templates or pre-removal average values', async () => {
     const rows = await admin('email_template_fixtures as f')
       .join('email_templates as t', 't.id', 'f.template_id')
       .join('email_template_versions as v', 'v.id', 't.active_version_id')
       .whereIn('t.template_key', P.KEYS)
-      .select('t.template_key', 'f.payload', 'v.blocks', 'v.text_body');
+      .select('t.template_key', 'f.payload', 'v.blocks', 'v.text_body', 'v.validation_snapshot');
     expect(rows.length).toBeGreaterThanOrEqual(P.KEYS.length);
     for (const row of rows) {
-      expect(P.versionShowsAverage(row)).toBe(true);
-      expect(row.payload.price_summary).toBe(P.AVERAGE_PRICE);
+      if (row.validation_snapshot?.source === 'migration:20261204033000') {
+        expect(P.versionShowsAverage(row)).toBe(false);
+        expect(row.payload.price_summary).toBeUndefined();
+      } else {
+        expect(P.versionShowsAverage(row)).toBe(true);
+        expect(row.payload.price_summary).toBe(P.AVERAGE_PRICE);
+      }
     }
   });
 

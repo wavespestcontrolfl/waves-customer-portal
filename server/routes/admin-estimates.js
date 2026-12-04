@@ -75,6 +75,7 @@ const {
   inferEstimateServiceInterest,
   inferEstimateServiceLines,
 } = require('../services/estimate-service-lines');
+const { buildEstimateScopeSummary, sanitizeEmailServiceSummary } = require('../services/estimate-email-scope');
 const { normalizeProposal, computeProposalTotals, isCommercialProposalData, carryMistingIdentity } = require('../services/estimate-proposal');
 const { programRevenueIssue } = require('../../shared/proposal-bid.cjs');
 const { proposalExpiry, groupLinkViewableThrough, hasFixedBidValidity, assertBidSendDate, assertBidScheduleDate, earliestScheduledDelivery, latestReachableSchedule, validateBidFields, normalizeProjectCosting, FIXED_BID_VALIDITY_ABSENT_SQL } = require('../services/proposal-bid');
@@ -292,7 +293,7 @@ function estimateEmailIdempotencyKey(estimate, explicitAttemptKey = null) {
   return `estimate.delivery:${crypto.createHash('sha256').update(rawKey).digest('hex')}`;
 }
 
-const REVIEW_STALE_MESSAGE = 'The saved offer, its wording, its PDF copy or its monthly average changed before delivery. Review the current version; nothing was sent.';
+const REVIEW_STALE_MESSAGE = 'The saved offer, its wording, or its PDF copy changed before delivery. Review the current version; nothing was sent.';
 // For the one check that runs after the text may have gone out (the email build): it speaks of the email only.
 const REVIEWED_EMAIL_LINE_STALE_MESSAGE = 'The estimate changed after its email was reviewed, so the email was not sent. Review the current version, then send the email.';
 
@@ -338,28 +339,24 @@ const PROPOSAL_NEXT_STEP_SUMMARY = 'To get started, reply to this email or call 
 // preview, the verdict check and the send all use these).
 const emailPdfCopy = () => require('../services/estimate-email-pdf');
 
-function estimateEmailPayload({ estimate, firstName, viewUrl, priceLine, proposalMode = false, pdfNote = '', average = null, noVisitLine: decidedNoVisitLine }) {
-  const serviceSummary = inferEstimateServiceInterest({
+function estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode = false, pdfNote = '', noVisitLine: decidedNoVisitLine }) {
+  const serviceSummary = sanitizeEmailServiceSummary(inferEstimateServiceInterest({
     ...estimate,
     estimateData: estimate.estimate_data,
-  });
+  }, { preferStructured: true }), estimate);
+  const scopeSummary = buildEstimateScopeSummary(estimate);
   // The send passes the line it decided (for a reviewed send, the reviewed one: noVisitLineForSend), and the
   // preview passes '' to render the email without it. With no decision the row decides.
   const noVisitLine = decidedNoVisitLine ?? require('../services/estimate-no-visit-line').noVisitLineFor(estimate, { proposalMode });
   return {
     first_name: firstName,
     estimate_url: viewUrl,
-    price_summary: !proposalMode && average?.priceLine
-      ? moneySummary(estimate, { average })
-      : (priceLine || moneySummary(estimate, { allowTotals: proposalMode })),
     service_summary: serviceSummary || '',
     property_address: estimate.address || '',
-    // Monthly average: the "Averaged over the year ..." line rides
-    // in front of the next-step paragraph (the template has no block for it, and
-    // a template publish is not needed). Absent average = the sentence as before.
+    scope_summary: scopeSummary || '',
     next_step_summary: proposalMode
       ? PROPOSAL_NEXT_STEP_SUMMARY
-      : `${average?.note ? `${average.note} ` : ''}When you are ready, open the estimate and accept it online. We will collect the final setup details after that.`,
+      : 'When you are ready, open the estimate and accept it online. We will collect the final setup details after that.',
     // Only present when the PDF copy rides along:
     // an absent key renders no block, so a send without it is unchanged.
     ...(pdfNote ? { estimate_pdf_note: pdfNote } : {}),
@@ -674,10 +671,12 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
-function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, priorAttempts, scheduledAtIso }) {
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, priorAttempts, scheduledAtIso }) {
   if (idempotencyKey) return idempotencyKey;
   const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
-  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc) {
+  const hadPriorSlotPdf = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso
+    && (entry.scheduleReview?.attachPdf === true || entry.scheduleReview?.reviewedMessages?.email?.pdfCopy === true));
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf) {
     return crypto.randomUUID();
   }
   return null;
@@ -1145,13 +1144,12 @@ function escEmailHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
-function estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, updated = false }) {
+function estimateSmtpContent({ firstName, viewUrl, proposalMode, updated = false }) {
   const isUpdated = updated === true && !proposalMode;
   const ready = isUpdated ? 'Your updated Waves estimate is ready' : 'Your Waves estimate is ready';
   const heading = proposalMode ? 'Your Waves proposal is ready' : ready;
   const firstHtml = escEmailHtml(firstName);
   const viewUrlHtml = escEmailHtml(viewUrl);
-  const priceLineHtml = escEmailHtml(priceLine);
   const intro = proposalMode
     ? `${proposalFallbackIntro(firstHtml)} ${PROPOSAL_NEXT_STEP_SUMMARY}`
     : (isUpdated
@@ -1160,7 +1158,7 @@ function estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, upda
   const html = wrapEmail({
     preheader: proposalMode
       ? 'Your proposal is attached. Here is how to get started.'
-      : (priceLine && priceLine.startsWith('$') ? `${ready} — ${priceLineHtml}.` : `${ready} to review.`),
+      : (isUpdated ? 'Review your updated estimate, what is included, and the next step.' : 'Review your service estimate, what is included, and the next step.'),
     heading,
     intro,
     ctaHref: viewUrlHtml,
@@ -1209,26 +1207,7 @@ async function currentQuoteMoneySummary(estimate) {
   }
 }
 
-async function currentEstimateEmailPriceLine(estimate) {
-  if (normalizeProposal(estimate).enabled) return estimateEmailPriceLine(estimate);
-  return currentQuoteMoneySummary(estimate);
-}
 
-function estimateEmailPriceLine(estimate) {
-  if (!normalizeProposal(estimate).enabled) return moneySummary(estimate);
-  // This is the same first-year/recurring/one-time breakdown printed by
-  // the proposal PDF. It formats canonical totals; it never prices a quote.
-  const pt = computeProposalTotals(normalizeProposal(estimate));
-  const centsMoney = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return [
-    pt.monthlyEquivalent > 0 && `${centsMoney(pt.monthlyEquivalent)}/mo`,
-    pt.annualRecurring > 0 && `${centsMoney(pt.annualRecurring)}/yr recurring`,
-    pt.oneTime > 0 && `${centsMoney(pt.oneTime)} one-time`,
-    // The first-year total includes tax; say so the way the PDF's tax row does.
-    pt.hasTax && `${centsMoney(pt.totalTax)} tax (${(pt.taxRate * 100).toFixed(2)}%)`,
-    pt.firstYearTotal > 0 && `first-year total ${centsMoney(pt.firstYearTotal)}`,
-  ].filter(Boolean).join(' · ');
-}
 
 // Uses the same template renderers as delivery, without minting tracked links,
 // auditing a template issue, or calling a transport. Only the link is shortened
@@ -1314,16 +1293,46 @@ async function reviewedUpdatedWordingStale(reviewedMessages, sendMethod) {
     && !updatedWording.updatedEmailTemplateUsable(await EmailTemplateLibrary.loadTemplateByKey(updatedWording.UPDATED_EMAIL_TEMPLATE_KEY));
 }
 
-async function buildEstimateSendPreview(estimate) {
+// Rejects any reviewed/scheduled email preview whose rendered copy is now stale
+// (e.g. pre-deploy one-time, commercial, or monthly-average previews containing
+// prices that current open-estimate templates omit) before any channel sends.
+async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMethod, attachPdf }) {
+  const email = reviewedMessages?.email;
+  if (sendMethod === 'sms' || !email) return false;
+  if (email.monthlyAverage) return true;
+  const proposalMode = normalizeProposal(estimateRow).enabled;
+  const firstName = await estimateGreetingFirstName(db, estimateRow);
+  const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimateRow.token}`;
+  if (email.provider === 'smtp' && email.contentHash) {
+    const content = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated: email.updated === true });
+    return crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex') !== email.contentHash;
+  }
+  if (email.provider === 'sendgrid' && email.versionId && typeof email.text === 'string') {
+    const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimateRow, db, { attachPdf });
+    const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
+    const noVisit = require('../services/estimate-no-visit-line');
+    const noVisitLine = noVisit.noVisitLineForSend(
+      reviewedMessages,
+      noVisit.noVisitLineFor(estimateRow, { proposalMode }),
+    );
+    try {
+      const rendered = await EmailTemplateLibrary.renderVersion(
+        email.versionId,
+        estimateEmailPayload({ estimate: estimateRow, firstName, viewUrl, proposalMode, pdfNote, noVisitLine }),
+      );
+      if (rendered.text !== email.text) return true;
+      if (email.subject != null && rendered.subject !== email.subject) return true;
+    } catch {
+      return true;
+    }
+  }
+  return typeof email.text === 'string' && /\$/.test(email.text);
+}
+
+async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const firstName = await estimateGreetingFirstName(db, estimate);
   const viewUrl = `https://portal.wavespestcontrol.com/estimate/${estimate.token}`;
   const proposalMode = normalizeProposal(estimate).enabled;
-  const priceLine = await currentEstimateEmailPriceLine(estimate);
-  // Null when no average applies, so the email is unchanged.
-  const average = proposalMode ? null : await require('../services/estimate-monthly-average').emailAverageParts(estimate);
-  // The reviewed average copy is recorded with the review (and with a schedule built from it) so the send can
-  // refuse a changed one; absent = none (like pdfCopy, present only when there is one).
-  const averageText = require('../services/estimate-monthly-average').averageText(average);
   // The "no visit needed" line of this email. The review records it when it changes the email (below), and the
   // send refuses a reviewed line that no longer fits the estimate (estimate-no-visit-line.js). Absent = none.
   const noVisitLine = require('../services/estimate-no-visit-line').noVisitLineFor(estimate, { proposalMode });
@@ -1335,36 +1344,25 @@ async function buildEstimateSendPreview(estimate) {
   let email = null;
   const delivery = await deliveryEmailLibrary(proposalMode, updated);
   const library = delivery.library;
-  // The reviewed PDF decision, recorded on SendGrid AND SMTP-fallback previews
-  // (the SMTP email has no note line, but the file rides along the same way): a
-  // review or schedule without it means "no PDF" at send time.
-  const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimate);
+  // Standard first-send delivery defaults to link-only (attachPdf = false) so
+  // customers click through to see pricing. Operators can opt in via attachPdf.
+  const canAttachPdf = !proposalMode
+    && !!String(estimate.customer_email || '').trim()
+    && await emailPdfCopy().canAttachDeliveryPdf(estimate);
+  const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimate, db, { attachPdf: attachPdf === true });
   if (library?.activeVersion) {
-    // The reviewer sees the PDF line the customer
-    // gets when the copy is attached. The note is a payload variable, not
-    // template text, so the reviewed contentHash (a template-version hash)
-    // is unaffected; the messageVersion covers the previewed text, and the
-    // send re-runs this same builder, so a review and its send agree.
+    // The reviewer sees the PDF line the customer gets when the copy is attached.
     const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
     const renderWith = (line) => EmailTemplateLibrary.renderTemplate({
       template: library.template, version: library.activeVersion,
-      payload: estimateEmailPayload({ estimate, firstName, viewUrl, priceLine, proposalMode, pdfNote, average, noVisitLine: line }),
+      payload: estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode, pdfNote, noVisitLine: line }),
     });
     const rendered = renderWith(noVisitLine);
-    // The review keeps the "no visit needed" line only when the value changes this email: the same render without
-    // it reads differently in its subject, preview text, text or HTML. The updated-estimate email, a template an
-    // admin rewrote, and a row the renderer drops show nothing of it. A record there would let a later change of
-    // the estimate refuse a send whose reviewed email never had the sentence.
     const emailParts = ({ subject, previewText, text, html }) => JSON.stringify([subject, previewText, text, html]);
     const reviewedNoVisitLine = noVisitLine && emailParts(rendered) !== emailParts(renderWith('')) ? noVisitLine : '';
-    // `pdfCopy` is the reviewed PDF decision, kept with the review (and with a
-    // schedule built from it). Present only when true, so a send with no PDF
-    // keeps its review byte-identical to before; a review without it means "no
-    // PDF" (sendEstimateNowInner).
-    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(averageText ? { monthlyAverage: averageText } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}) };
+    email = { provider: 'sendgrid', subject: rendered.subject, text: rendered.text, versionId: library.activeVersion.id, contentHash: EmailTemplateLibrary.templateContentHash(library.template, library.activeVersion), ...(pdfCopy ? { pdfCopy: true } : {}), ...(reviewedNoVisitLine ? { noVisitLine: reviewedNoVisitLine } : {}), ...(delivery.updated ? { updated: true } : {}) };
   } else if (smtpFallbackAllowed()) {
-    const rendered = estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, updated });
-    // The content hash is of the SMTP content alone (no note), so it is unchanged.
+    const rendered = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated });
     email = { provider: 'smtp', subject: rendered.subject, text: rendered.text, contentHash: crypto.createHash('sha256').update(JSON.stringify(rendered)).digest('hex'), ...(pdfCopy ? { pdfCopy: true } : {}), ...(updated ? { updated: true } : {}) };
   }
   const messages = { sms: smsChoice.body || null, email, ...smsChoice.marker };
@@ -1377,6 +1375,9 @@ async function buildEstimateSendPreview(estimate) {
     smsBlockReason: estimateSmsPhoneProblem(estimate),
     updatedAt: estimate.updated_at,
     uncertainAttempt: uncertain,
+    proposalMode: !!proposalMode,
+    canAttachPdf: !!canAttachPdf,
+    attachPdf: !!(attachPdf && pdfCopy),
     groupVersions: estimate.estimate_group_id ? Object.fromEntries((await db('estimates')
       .where({ estimate_group_id: estimate.estimate_group_id }).whereNull('archived_at').orderBy('id').select('*'))
       .map((row) => [row.id, estimateOfferVersion(row)])) : null,
@@ -1449,7 +1450,7 @@ function normalizeSendCcList(cc, toEmail) {
 
 // updated (GATE_ESTIMATE_UPDATED_WORDING): send the updated-estimate email (template estimate.updated_delivery, or the
 // SMTP copy that says "updated"). The caller sets it only when that template can send, or from the review.
-async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idempotencyKey, attachments = [], pdf, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, average = null, updated = false, noVisitLine, cc }) {
+async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey, attachments = [], pdf, proposalMode = false, versionId = null, expectedContentHash = null, reviewedProvider = null, onDispatch = null, estimateIds = null, updated = false, noVisitLine, cc }) {
   const ccField = ccSpread(normalizeSendCcList(cc, estimate.customer_email));
   const provider = sendgrid.isConfigured() ? 'sendgrid' : 'smtp';
   const templateKey = deliveryTemplateKey(proposalMode, updated);
@@ -1458,7 +1459,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
   const pdfPieces = emailPdfCopy().deliverySendPieces(pdf);
   if (reviewedProvider && reviewedProvider !== provider) return { ok: false, error: 'The reviewed email provider changed. Review the message again before sending.' };
   if (reviewedProvider === 'smtp') {
-    const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, priceLine, proposalMode, updated: isUpdated });
+    const content = estimateSmtpContent({ firstName, viewUrl: `https://portal.wavespestcontrol.com/estimate/${estimate.token}`, proposalMode, updated: isUpdated });
     if (crypto.createHash('sha256').update(JSON.stringify(content)).digest('hex') !== expectedContentHash) return { ok: false, error: 'The reviewed email content changed. Review the message again before sending.' };
   }
   if (provider === 'sendgrid') {
@@ -1469,7 +1470,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
         ...(expectedContentHash ? { expectedContentHash } : {}),
         to: estimate.customer_email,
         ...ccField,
-        payload: estimateEmailPayload({ estimate, firstName, viewUrl, priceLine, proposalMode, pdfNote: pdfPieces.note, average, noVisitLine }),
+        payload: estimateEmailPayload({ estimate, firstName, viewUrl, proposalMode, pdfNote: pdfPieces.note, noVisitLine }),
         recipientType: estimate.customer_id ? 'customer' : 'lead',
         recipientId: estimate.customer_id || null,
         triggerEventId: `estimate_delivery:${estimate.id}`,
@@ -1517,7 +1518,7 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, priceLine, idem
       pass: process.env.GOOGLE_SMTP_PASSWORD,
     },
   });
-  const { html, text, subject: smtpSubject } = estimateSmtpContent({ firstName, viewUrl, priceLine, proposalMode, updated: isUpdated });
+  const { html, text, subject: smtpSubject } = estimateSmtpContent({ firstName, viewUrl, proposalMode, updated: isUpdated });
   // Convert SendGrid-shaped attachments ({ content: base64, type }) to
   // nodemailer's shape ({ content: Buffer, contentType }) for the SMTP path.
   const smtpAttachments = (Array.isArray(attachments) ? attachments : []).map((a) => ({
@@ -1973,7 +1974,8 @@ async function sendPreviewHandler(req, res, next) {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
-    const preview = await buildEstimateSendPreview(estimate);
+    const attachPdf = req.query?.attachPdf === 'true' || req.query?.attachPdf === '1';
+    const preview = await buildEstimateSendPreview(estimate, { attachPdf });
     try {
       assertEstimateSendable(estimate, { palmCountCleared: true });
       await assertMoveEstimateSendable(db, estimate);
@@ -2002,6 +2004,7 @@ async function sendEstimateHandler(req, res, next) {
     // The admin's own palm count from the aerial photo (satellite palm gate);
     // the gate reads only a whole number, anything else counts as not typed.
     const confirmedPalmCount = req.body?.confirmedPalmCount;
+    const attachPdf = req.body?.attachPdf === true && sendMethod !== 'sms';
 
     if (!['sms', 'email', 'both'].includes(sendMethod)) {
       return res.status(400).json({ error: 'Invalid sendMethod' });
@@ -2015,7 +2018,7 @@ async function sendEstimateHandler(req, res, next) {
       sendMethod,
       customerEmail: estimate.customer_email,
     });
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...ccBinding]);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2039,7 +2042,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     let reviewedMessages = null;
     if (req.body?.messageVersion) {
-      const preview = await buildEstimateSendPreview(estimate);
+      const preview = await buildEstimateSendPreview(estimate, { attachPdf });
       if (preview.messageVersion !== req.body.messageVersion) return res.status(409).json({ error: 'The delivery message changed. Close this dialog and review it again.', code: 'ESTIMATE_REVIEW_STALE' });
       reviewedMessages = preview.messages;
     }
@@ -2057,6 +2060,12 @@ async function sendEstimateHandler(req, res, next) {
       const smsProblem = estimateSmsPhoneProblem(estimate);
       if (smsProblem) return res.status(400).json({ error: smsProblem, code: 'INVALID_SMS_PHONE' });
     }
+    if (attachPdf && !String(estimate.customer_email || '').trim()) {
+      return res.status(400).json({
+        error: 'Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".',
+        code: 'PDF_REQUIRES_EMAIL',
+      });
+    }
 
     if (scheduledAt) {
       const scheduledTime = new Date(scheduledAt);
@@ -2066,7 +2075,7 @@ async function sendEstimateHandler(req, res, next) {
       if (scheduledTime <= new Date()) {
         return res.status(400).json({ error: 'scheduledAt must be in the future' });
       }
-      const scheduleMessages = reviewedMessages || (await buildEstimateSendPreview(estimate)).messages;
+      const scheduleMessages = reviewedMessages || (await buildEstimateSendPreview(estimate, { attachPdf })).messages;
       const requestedChannels = sendMethod === 'both' ? ['sms', 'email'] : [sendMethod];
       const unavailableChannels = requestedChannels.filter((channel) => !scheduleMessages[channel]);
       if (unavailableChannels.length) {
@@ -2116,10 +2125,14 @@ async function sendEstimateHandler(req, res, next) {
         // The typed palm count must match the row this schedule locks, not
         // only the pre-read (a revision may have landed in between).
         assertSatellitePalmCountTyped(lockedRow, { confirmedPalmCount });
+        if (attachPdf && !normalizeProposal(lockedRow).enabled
+          && !(await emailPdfCopy().deliveryPdfCopyDecision(lockedRow, trx, { attachPdf: true }))) {
+          return { pdfUnavailable: true };
+        }
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
-          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
         });
         const receipt = effectiveAttemptKey ? {
           key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
@@ -2130,6 +2143,7 @@ async function sendEstimateHandler(req, res, next) {
             reviewedGroupVersions: req.body?.groupVersions || null,
             acknowledgedUncertainAttemptKeys,
             confirmedPalmCount: pinnedPalmCount,
+            ...(attachPdf ? { attachPdf: true } : {}),
             ...ccField,
           },
         } : null;
@@ -2177,6 +2191,12 @@ async function sendEstimateHandler(req, res, next) {
         return { claimed };
       });
       if (scheduleOutcome.stale) return res.status(409).json({ error: 'The saved estimate changed before scheduling. Review the current offer.', code: 'ESTIMATE_REVIEW_STALE' });
+      if (scheduleOutcome.pdfUnavailable) {
+        return res.status(422).json({
+          code: 'ESTIMATE_PDF_FAILED',
+          error: 'Could not attach the estimate PDF copy (this estimate may be in a multi-property group or PDF generation is disabled). Uncheck "Attach estimate PDF copy".',
+        });
+      }
       if (scheduleOutcome.blockingSibling) {
         const { blockingSibling } = scheduleOutcome;
         return res.status(blockingSibling.statusCode).json({
@@ -2263,11 +2283,12 @@ async function sendEstimateHandler(req, res, next) {
     // records whether THIS request won it, so a losing request never resets
     // a concurrent winner's in-flight claim (codex #3248 r5).
     const claimState = { anchorClaimed: !estimate.estimate_group_id };
-    const releaseSendClaim = (failed = false) => (claimState.anchorClaimed
+    const releaseSendClaim = (failed = false, { restoreUpdatedAt = false } = {}) => (claimState.anchorClaimed
       ? db('estimates')
         .where({ id: estimate.id, status: 'sending' })
         .update({ status: failed && idempotencyKey && estimate.status === 'scheduled' ? 'send_failed' : estimate.status,
-          ...(failed && idempotencyKey && estimate.status === 'scheduled' ? { scheduled_at: null } : {}), updated_at: db.fn.now() })
+          ...(failed && idempotencyKey && estimate.status === 'scheduled' ? { scheduled_at: null } : {}),
+          updated_at: restoreUpdatedAt && estimate.updated_at ? estimate.updated_at : db.fn.now() })
         .catch((e) => logger.warn(`[admin-estimates] failed to release send claim for estimate ${estimate.id}: ${e.message}`))
       : Promise.resolve());
 
@@ -2283,11 +2304,13 @@ async function sendEstimateHandler(req, res, next) {
           reviewedOffer: req.body?.expectedEditVersion ? estimateOfferVersion(estimate) : null,
           reviewedEditVersion: req.body?.expectedEditVersion || null,
           reviewedGroupVersions: req.body?.groupVersions || null,
+          ...(attachPdf ? { attachPdf: true } : {}),
           ...ccField,
         },
       );
     } catch (e) {
-      await releaseSendClaim(true);
+      const preDispatchCleanAbort = e?.code === 'ESTIMATE_PDF_FAILED' || e?.code === 'PDF_REQUIRES_EMAIL';
+      await releaseSendClaim(!preDispatchCleanAbort && e?.statusCode !== 422, { restoreUpdatedAt: preDispatchCleanAbort });
       throw e;
     }
     if (!result.sent) {
@@ -2883,13 +2906,16 @@ async function claimGroupSiblingsForPublish(estimate, { callerPreClaimed = false
 // Hand claimed siblings back to their pre-claim status. Scoped to rows still
 // 'sending' so a sibling a concurrent accept moved off the claim keeps its
 // terminal state.
-async function releaseGroupSiblingClaims(claimedSiblings = []) {
+async function releaseGroupSiblingClaims(claimedSiblings = [], { restoreUpdatedAt = false } = {}) {
   for (const sibling of claimedSiblings) {
     try {
       const restored = await db('estimates')
         .where({ id: sibling.id, status: 'sending' })
         .whereRaw(REPRICE_PENDING_ABSENT_SQL)
-        .update({ status: sibling.status, updated_at: db.fn.now() });
+        .update({
+          status: sibling.status,
+          updated_at: restoreUpdatedAt && sibling.updated_at ? sibling.updated_at : db.fn.now(),
+        });
       // A sibling HELD while claimed (a clarify reply stamps the hold on a
       // 'sending' row by design, past the reach of the reply's own
       // unschedule, which touches 'scheduled' rows only) goes back as an
@@ -3357,6 +3383,42 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     for (const row of published) linkVisibleGroupIds.push(row.id);
   }
 
+  // When the operator explicitly opted into attaching the first-send PDF copy,
+  // build and verify it BEFORE stamping startedAt or sending SMS so a render failure
+  // aborts cleanly with 422 and never leaves an orphaned SMS or uncertain attempt.
+  const nowClock = typeof options.now === 'function' ? options.now : () => new Date();
+  const attachPdfEffective = options.attachPdf === true || options.reviewedMessages?.email?.pdfCopy === true;
+  let preBuiltDeliveryPdf = null;
+  let preBuildValidThrough = null;
+  if (sendMethod !== 'sms' && options.attachPdf === true && !normalizeProposal(estimate).enabled) {
+    const outboundEmail = String(estimate.customer_email || '').trim();
+    const freshForPdf = await db('estimates').where({ id: estimate.id }).first() || estimate;
+    const freshEmail = String(freshForPdf.customer_email || '').trim();
+    if (!outboundEmail || !freshEmail) {
+      await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+      throw Object.assign(
+        new Error('Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".'),
+        { statusCode: 400, code: 'PDF_REQUIRES_EMAIL' },
+      );
+    }
+    preBuildValidThrough = estimateExpiresAt(nowClock, freshForPdf);
+    preBuiltDeliveryPdf = await emailPdfCopy().prepareDeliveryPdfCopy({
+      freshEstimate: freshForPdf,
+      sendTo: outboundEmail,
+      validThrough: preBuildValidThrough,
+      reviewedMessages: options.reviewedMessages,
+      proposalMode: false,
+      attachPdf: true,
+    });
+    if (preBuiltDeliveryPdf.requiredFailed) {
+      await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+      throw Object.assign(
+        new Error('Could not generate the estimate PDF copy. Uncheck "Attach estimate PDF copy" or try again.'),
+        { statusCode: 422, code: 'ESTIMATE_PDF_FAILED' },
+      );
+    }
+  }
+
   // FINAL pre-delivery verdict re-read (codex P0, PR #3304): a linkage
   // invalidation can archive the row after this send claimed it — the
   // in-memory estimate still carries the FORMER lead's recipient and
@@ -3364,23 +3426,14 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // archived (or marked invalidated) since the claim releases back to
   // send_failed and aborts before any provider call.
   {
-    // FOR UPDATE inside a short transaction (codex P0, PR #3304 r19/r20):
-    // the same locked transaction that reads the verdict also STAMPS the
-    // delivery claim (estimatorEngine.delivering_at + delivering_token),
-    // making verdict-and-claim atomic. The reconciler and the identity
-    // quarantine refuse to commit an invalidation while the claim is fresh
-    // (deliveryClaimFresh in admin-estimate-persistence.js), so no marker
-    // can slip in between this lock releasing and the provider handoff —
-    // the lock itself is never held across provider calls.
-    // Monthly average: the reviewed average copy must still be what this send would carry
-    // (a price edit since the review or schedule). Resolved BEFORE the claim transaction because
-    // it reads billing state on other connections; a mismatch refuses the whole send below, before any channel.
     const reviewedWordingStale = await reviewedUpdatedWordingStale(options.reviewedMessages, sendMethod);
-    const reviewedAverageStale = sendMethod !== 'sms'
-      && await require('../services/estimate-monthly-average').reviewedAverageStale(
-        options.reviewedMessages,
-        async () => (await db('estimates').where({ id: estimate.id }).first()) || estimate,
-      );
+    const freshForReview = sendMethod !== 'sms' && options.reviewedMessages?.email
+      ? (await db('estimates').where({ id: estimate.id }).first() || estimate)
+      : estimate;
+    const reviewedEmailStale = await reviewedEmailContentStale(options.reviewedMessages, freshForReview, {
+      sendMethod,
+      attachPdf: attachPdfEffective,
+    });
     const invalidatedNow = await db.transaction(async (trx) => {
       // Group advisory lock BEFORE any row lock when siblings are claimed
       // below (pre-push audit P1 after r42): two grouped sends / extensions
@@ -3398,11 +3451,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       if (options.reviewedOffer && estimateOfferVersion(verdictRow) !== options.reviewedOffer) {
         return 'saved_offer_changed';
       }
-      // The reviewed PDF decision must still hold (a gate flip, or the estimate
-      // joining a group, since the review or schedule): never silently add or
-      // drop the file. Reviews that carry no decision mean "no PDF" and are not
-      // stale (codex #6343 r6).
-      if (reviewedAverageStale || reviewedWordingStale) return 'saved_offer_changed';
+      if (reviewedWordingStale || reviewedEmailStale) return 'saved_offer_changed';
       // The reviewed "no visit needed" line must still fit the row as locked here: an estimate made commercial after
       // the review (an edit the saved offer does not cover) never gets the home-and-yard sentence. A mismatch
       // refuses the send before any channel. A review with no line is never stale on this.
@@ -3412,7 +3461,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           return 'saved_offer_changed';
         }
       }
-      if (sendMethod !== 'sms' && emailPdfCopy().reviewedPdfDecisionStale(options.reviewedMessages, await emailPdfCopy().deliveryPdfCopyDecision(verdictRow, trx))) {
+      if (sendMethod !== 'sms' && emailPdfCopy().reviewedPdfDecisionStale(options.reviewedMessages, await emailPdfCopy().deliveryPdfCopyDecision(verdictRow, trx, { attachPdf: attachPdfEffective }))) {
         return 'saved_offer_changed';
       }
       let data;
@@ -3492,6 +3541,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     });
     if (invalidatedNow) {
       if (invalidatedNow === 'saved_offer_changed') {
+        await releaseGroupSiblingClaims(claimedGroupSiblings);
         throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
       }
       await db('estimates')
@@ -3533,7 +3583,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // This row's OWN offer deadline, never widened by a sibling (owner ruling
   // 2026-09-11 on #4309 round 7). Group entry access is a separate concept
   // and is recorded separately, below.
-  const nextExpiresAt = estimateExpiresAt(now, estimate);
+  const nextExpiresAt = preBuildValidThrough || estimateExpiresAt(now, estimate);
   // Group ENTRY access is independent of the anchor's own price eligibility:
   // whether the anchor is ordinary or carries a shorter fixed hold, its token
   // must outlive every published sibling's offer, whether a fixed date or
@@ -3580,11 +3630,6 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ? await shortenOrPassthrough(longUrl, { ...linkMeta, channel: 'email' })
     : longUrl;
   const firstName = await estimateGreetingFirstName(db, estimate);
-  // Residential sends use the compliant summary (codex 2642 r1: the old
-  // "$X/mo · $Y/yr" priceLine bypassed moneySummary's residential branch).
-  // Commercial proposals rebuild their own totals line below (freshPriceLine).
-  // The amount is the one the link shows (current membership), not the stored one.
-  const priceLine = await currentQuoteMoneySummary(estimate);
   // GATE_ESTIMATE_UPDATED_WORDING: a reviewed send delivers what was reviewed (its text body, and its email's
   // `updated` flag picks the template the review rendered). An unreviewed send (auto-send, a schedule built without
   // a review) decides here, from the row it delivers, before this delivery restamps the scope.
@@ -3758,9 +3803,10 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
         // email exactly as before (no PDF, no note) with a warning on the
         // channel result. The same validThrough pin as the proposal path keeps
         // the PDF's date equal to the link's.
-        const pdfCopy = await emailPdfCopy().prepareDeliveryPdfCopy({
+        const pdfCopy = preBuiltDeliveryPdf || await emailPdfCopy().prepareDeliveryPdfCopy({
           freshEstimate, sendTo: estimate.customer_email, validThrough: nextExpiresAt,
           reviewedMessages: options.reviewedMessages, proposalMode,
+          attachPdf: options.attachPdf === true,
         });
         if (proposalPdfFailed) {
           // The proposal email + template promise an attached PDF, and the
@@ -3768,10 +3814,6 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           // nothing attached — fail the channel and let the operator retry.
           channels.email = { ok: false, error: 'Proposal PDF generation failed; proposal email not sent' };
         } else {
-          // Render the email from the fresh row when it's a proposal, so the
-          // SendGrid price summary / details match the attached PDF if totals
-          // changed mid-send. The PDF was built from freshEstimate above.
-          const freshPriceLine = estimateEmailPriceLine(freshEstimate);
           // EVERY claimed member of a grouped send, not only the anchor: a
           // county warning landing on a sibling before the provider call
           // aborts the shared handoff (codex #4667 r20 P1).
@@ -3781,19 +3823,6 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             }
           }
           if (options.reviewedMessages && !options.reviewedMessages.email) throw new Error('The reviewed email template was unavailable. Review a new message before sending.');
-          // Monthly average: resolved from the row read just
-          // before this send (freshEstimate), not the row the request started
-          // with, so a price edit that landed during the send never ships a
-          // stale average. The review preview resolves from the row it read.
-          // Null for a commercial proposal.
-          const averageService = require('../services/estimate-monthly-average');
-          const average = proposalMode ? null : await averageService.emailAverageParts(freshEstimate);
-          // The early check (before the claim) stops the text too; this one covers an edit that landed between
-          // it and this build: the copy handed to the provider must be the copy the office reviewed. A mismatch
-          // fails the email channel (operator-visible, nothing dispatched, so not uncertain).
-          if (averageService.averageDiffersFromReview(options.reviewedMessages, average)) {
-            throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
-          }
           // The "no visit needed" line, from the same fresh row. The check in the claim stops both channels; this one
           // covers an edit that landed between it and this build. The text may have gone out by now, so the
           // message speaks of the email only. Nothing was dispatched, so the failure is not uncertain.
@@ -3809,8 +3838,6 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             estimate: proposalMode ? freshEstimate : estimate,
             firstName,
             viewUrl: emailViewUrl,
-            priceLine: proposalMode ? freshPriceLine : priceLine,
-            average,
             // The reviewed line for a reviewed or scheduled send; else the line of the row read just before this send.
             noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
             idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,

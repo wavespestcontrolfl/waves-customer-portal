@@ -620,148 +620,7 @@ async function releaseStage(estId, flag) {
   } catch { /* best-effort — the primary release above already succeeded */ }
 }
 
-function moneySummary(est = {}) {
-  // Residential estimate emails never restate a monthly or annual total
-  // (owner 2026-07-11) — the linked estimate page leads with per-application
-  // pricing, so the email defers to it. One-time totals stay (with cents).
-  // Authored commercial proposals are owner-EXEMPT (boards budget annually)
-  // and keep their totals in follow-ups too (codex 2642 r2: the drip jobs
-  // don't exclude proposal estimates).
-  const monthlyTotal = parseFloat(est.monthly_total || est.monthlyTotal || 0);
-  const annualTotal = parseFloat(est.annual_total || est.annualTotal || 0);
-  const oneTimeTotal = parseFloat(est.onetime_total || est.oneTimeTotal || est.onetimeTotal || 0);
-  const proposalEnabled = (() => {
-    try {
-      const data = typeof est.estimate_data === "string"
-        ? JSON.parse(est.estimate_data)
-        : (est.estimate_data || est.estimateData);
-      return !!data?.proposal?.enabled;
-    } catch {
-      return false;
-    }
-  })();
-  if (monthlyTotal > 0) {
-    if (proposalEnabled) {
-      return annualTotal > 0
-        ? `$${monthlyTotal.toFixed(2)}/mo · $${annualTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/yr`
-        : `$${monthlyTotal.toFixed(2)}/mo`;
-    }
-    return "Priced per application — full breakdown inside";
-  }
-  if (oneTimeTotal > 0) return `$${oneTimeTotal.toFixed(2)} one-time`;
-  return "";
-}
 
-// Monthly average (owner 2026-10-21): the follow-up emails that
-// render the price row (unviewed, viewed, final, expiring notice) show the same
-// average copy as the delivery email. `estimate_average_note` is the context sentence
-// (a paragraph block the templates carry, dropped when blank). Built from a row read
-// now by emailAverageParts, the delivery email's own resolver and eligibility
-// (commercial, quote-required, closed, prepay/monthly-billed, one-time-only all
-// withheld). Returns the payload UNCHANGED (same object) when no
-// average applies, or when the template's ACTIVE version cannot show the context
-// sentence, so those emails stay byte-identical. A template the migration skipped
-// (custom plain-text body, price block removed, publish race) would otherwise print
-// the average price row without its note.
-const monthlyAverageService = () => require("./estimate-monthly-average");
-
-// Returns the id of the ACTIVE version it validated, or null. The send is then pinned
-// to that exact version (sendDualChannel passes it as versionId), so an admin publish
-// between this check and the send cannot put the average copy into a version without
-// the tokens. sendTemplate with a versionId sends that version as long as its template
-// is active, even if a newer version has since become the active one.
-async function averageNoteVersionId(templateKey) {
-  const loaded = await EmailTemplateLibrary.loadTemplateByKey(templateKey);
-  const version = loaded?.activeVersion;
-  if (!version?.id) return null;
-  // Both tokens: the average price row replaces {{price_summary}} and the note rides
-  // in {{estimate_average_note}}; a version missing either would print half of the copy.
-  const tokens = ["{{price_summary}}", "{{estimate_average_note}}"];
-  const blocks = typeof version.blocks === "string" ? version.blocks : JSON.stringify(version.blocks || []);
-  if (!tokens.every((token) => blocks.includes(token))) return null;
-  const text = version.text_body;
-  const supported = text == null || !String(text).trim() || tokens.every((token) => String(text).includes(token));
-  return supported ? version.id : null;
-}
-
-// { payload, versionId, averageText }: set only when the average was applied.
-// averageText is the exact copy put in the email (the send-time check compares it).
-async function applyMonthlyAverage(payload, est, templateKey) {
-  const unchanged = { payload, versionId: null, averageText: null };
-  try {
-    const versionId = await averageNoteVersionId(templateKey);
-    if (!versionId) return unchanged;
-    const fresh = (await db("estimates").where({ id: est.id }).first()) || est;
-    const parts = await monthlyAverageService().emailAverageParts(fresh);
-    if (!parts) return unchanged;
-    return {
-      payload: { ...payload, price_summary: parts.priceLine, estimate_average_note: parts.note },
-      versionId,
-      averageText: monthlyAverageService().averageText(parts),
-    };
-  } catch (err) {
-    logger.warn(`[est-followup] monthly average skipped for estimate ${est?.id}: ${err.message}`);
-    return unchanged;
-  }
-}
-
-async function withMonthlyAverage(payload, est, templateKey) {
-  return (await applyMonthlyAverage(payload, est, templateKey)).payload;
-}
-
-// The email spec for sendDualChannel: carries `versionId` only when the average is in
-// the payload; otherwise the very same spec object comes back.
-async function withAverageEmail(email, est) {
-  const { payload, versionId, averageText } = await applyMonthlyAverage(email.payload, est, email.templateKey);
-  return versionId ? { ...email, payload, versionId, averageText } : email;
-}
-
-// Provider-boundary check for an email that carries the average: the estimate row is
-// read again right before the provider request (after the SMS leg and any PDF build),
-// and the send is vetoed unless the same resolver still gives the exact copy in the
-// email. A veto is a definite non-send (providerBoundaryBlocked); a read or resolver
-// failure is a definite non-send the library settles retryable
-// (providerBoundaryCheckFailed). Either way the caller releases the stage and the next
-// sweep sends fresh copy.
-function averageBoundaryCheck(estimateId, expectedText) {
-  return async () => {
-    let current;
-    try {
-      const row = await db("estimates").where({ id: estimateId }).first();
-      current = row ? monthlyAverageService().averageText(await monthlyAverageService().emailAverageParts(row)) : null;
-    } catch (err) {
-      const unavailable = new Error(`estimate ${estimateId} monthly average check unavailable: ${err.message}`);
-      unavailable.providerBoundaryCheckFailed = true;
-      unavailable.cause = err;
-      throw unavailable;
-    }
-    if (current !== expectedText) {
-      const veto = new Error(`estimate ${estimateId} not sent: monthly_average_changed`);
-      veto.providerBoundaryBlocked = true;
-      veto.reason = "monthly_average_changed";
-      throw veto;
-    }
-    return { ok: true };
-  };
-}
-
-// sendTemplate({ withProviderHandoff }) for an email with the average, composed with the
-// PDF fence when the attachment gate built one (both checks run, the PDF fence first).
-function averageProviderHandoff(estimateId, expectedText, pdfHandoff = null) {
-  const check = averageBoundaryCheck(estimateId, expectedText);
-  if (!pdfHandoff) {
-    return async (dispatch) => {
-      await dispatch(undefined, check);
-      return { ok: true };
-    };
-  }
-  return (dispatch) => pdfHandoff(async (database, pdfCheck) => {
-    await dispatch(database, async (args) => {
-      if (pdfCheck) await pdfCheck(args);
-      return check();
-    });
-  });
-}
 
 // Provider-boundary check: the one predicate (followupMayStillSend), run inside
 // the handoff, after every other await and right before the provider request.
@@ -832,16 +691,16 @@ function checkoutProviderHandoff(est, outcome, inner = null, ctx = {}) {
 }
 
 function estimateEmailPayload(est, firstName, estimateUrl, extra = {}) {
-  const serviceSummary = inferEstimateServiceInterest({
+  const { sanitizeEmailServiceSummary } = require('./estimate-email-scope');
+  const serviceSummary = sanitizeEmailServiceSummary(inferEstimateServiceInterest({
     ...est,
     estimateData: est.estimate_data,
-  });
+  }, { preferStructured: true }), est);
   return {
     first_name: firstName,
     estimate_url: estimateUrl,
     service_summary: serviceSummary || "",
     property_address: est.address || "",
-    price_summary: moneySummary(est),
     // Templates render "call {{company_phone}}" lines — a missing payload
     // value renders as an empty string in customer copy.
     company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
@@ -1069,9 +928,7 @@ async function sendDualChannel(est, { sms, email, stage = null }, outcome = null
       // carries the PDF copy plus its one-line note. Empty (document gate off, other
       // template, estimate no longer open, render failed) = sent as before.
       const pdfCopy = await openEstimateEmailPdf({ estimateId: est.id, templateKey: email.templateKey, recipient: est.customer_email });
-      const innerHandoff = email.averageText
-        ? averageProviderHandoff(est.id, email.averageText, pdfCopy.withProviderHandoff)
-        : pdfCopy.withProviderHandoff;
+      const innerHandoff = pdfCopy.withProviderHandoff;
       const result = await EmailTemplateLibrary.sendTemplate({
         templateKey: email.templateKey,
         // Set only with the monthly average: pins the send to the template version
@@ -1650,11 +1507,11 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "unviewed",
-            email: delivery.unviewed.emailEnabled ? await withAverageEmail({
+            email: delivery.unviewed.emailEnabled ? {
               templateKey: "estimate.unviewed_followup",
               stage: "unviewed",
               payload: estimateEmailPayload(est, firstName, emailUrl),
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -1736,11 +1593,11 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "viewed",
-            email: delivery.viewed.emailEnabled ? await withAverageEmail({
+            email: delivery.viewed.emailEnabled ? {
               templateKey: "estimate.viewed_followup",
               stage: "viewed",
               payload: estimateEmailPayload(est, firstName, emailUrl),
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -1823,11 +1680,11 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "final",
-            email: delivery.final.emailEnabled ? await withAverageEmail({
+            email: delivery.final.emailEnabled ? {
               templateKey: "estimate.followup_final",
               stage: "final",
               payload: estimateEmailPayload(est, firstName, emailUrl),
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -1941,14 +1798,14 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "expiring",
-            email: delivery.expiring.emailEnabled ? await withAverageEmail({
+            email: delivery.expiring.emailEnabled ? {
               templateKey: "estimate.expiring_notice",
               stage: "expiring",
               payload: {
                 ...estimateEmailPayload(est, firstName, emailUrl),
                 expires_at: expDate,
               },
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -2005,8 +1862,6 @@ module.exports.hasRepliedSince = hasRepliedSince;
 module.exports._private = {
   sendDualChannel,
   estimateEmailPayload,
-  withMonthlyAverage,
-  withAverageEmail,
   renderTemplate,
   deferredFollowupStillEligible,
   checkPaymentStepAbandoned,

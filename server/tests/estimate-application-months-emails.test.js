@@ -201,9 +201,9 @@ describe('delivery email: application months', () => {
       note: `${BREAKDOWN} Averaged over the year, bundle savings included. You pay after each application.`,
     });
     const payload = estimateEmailPayload({ estimate: pestMosquito, firstName: 'Pat', viewUrl: 'u', priceLine: moneySummary(pestMosquito), average });
-    expect(payload.price_summary).toBe('Priced per application · plan averages $113.10 a month');
-    expect(payload.next_step_summary).toBe(`${average.note} ${DEFAULT_NEXT}`);
-    expect(payload.next_step_summary).not.toMatch(/\/mo/);
+    expect(payload).not.toHaveProperty('price_summary');
+    expect(payload.next_step_summary).toBe(DEFAULT_NEXT);
+    expect(payload.next_step_summary).not.toMatch(/\/mo|Averaged/);
   });
 
   test('one-time wording still follows the averaged sentence', () => {
