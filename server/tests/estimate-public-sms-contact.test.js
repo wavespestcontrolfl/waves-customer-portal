@@ -289,4 +289,36 @@ describe('resolveEstimateContactPhone', () => {
     const outAudit = await resolveEstimateContactPhone({ id: 'est-mixed', customer_id: 'cust-1' }, { database: auditDb });
     expect(outAudit).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
   });
+
+  test('falls back to customer home line when the audit query throws', async () => {
+    const venice = TWILIO_NUMBERS.locations.venice.number;
+    const { addressKey } = require('../services/customer-property-address-keys');
+    const cust = {
+      id: 'cust-fallback',
+      address_line1: '500 Venice Ave',
+      address_line2: '',
+      city: 'Venice',
+      zip: '34285',
+      latitude: null,
+      longitude: null,
+      home_line_location_id: 'venice',
+      home_line_source: 'staff',
+    };
+    cust.home_line_address_key = addressKey(cust);
+    const throwingAuditDb = jest.fn((table) => {
+      if (table === 'messaging_audit_log as mal') {
+        throw new Error('temporary audit query timeout');
+      }
+      return makeMockDb({ customers: [cust] })(table);
+    });
+    const prevGate = process.env.GATE_HOME_LINE;
+    process.env.GATE_HOME_LINE = 'true';
+    try {
+      const out = await resolveEstimateContactPhone({ id: 'est-err', customer_id: 'cust-fallback' }, { database: throwingAuditDb });
+      expect(out).toEqual({ smsPhone: venice, smsPhoneDisplay: '(941) 297-3337' });
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_HOME_LINE;
+      else process.env.GATE_HOME_LINE = prevGate;
+    }
+  });
 });

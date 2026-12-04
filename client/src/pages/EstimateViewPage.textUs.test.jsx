@@ -114,6 +114,17 @@ describe('EstimateViewPage Text Us below Accept', () => {
       />,
     );
     expect(screen.queryByTestId('estimate-text-us-link')).toBeNull();
+
+    rerender(
+      <EstimateTextUsBar
+        smsPhone="+19412972606"
+        smsPhoneDisplay="(941) 297-2606"
+        referenceCode="EST-2026-0042"
+        ctaPhase="configure"
+        staleQuoteNote="This quote needs to be updated."
+      />,
+    );
+    expect(screen.queryByTestId('estimate-text-us-link')).toBeNull();
   });
 
   it('keeps Text Us available across quote, booking, and reviewing states in WebsiteEstimateFlow without duplication', () => {

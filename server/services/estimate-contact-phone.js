@@ -137,11 +137,14 @@ async function resolveEstimateContactPhone(estimate, { database = db } = {}) {
   try {
     const byEstimate = pick(await findEstimateAuditSmsPhone(database, estimate, allowedDigits));
     if (byEstimate) return byEstimate;
-
+  } catch (err) {
+    logger.warn(`[estimate-contact-phone] audit SMS lookup failed: ${err.message}`);
+  }
+  try {
     const byHomeLine = pick(await findCustomerHomeLine(database, estimate?.customer_id));
     if (byHomeLine) return byHomeLine;
   } catch (err) {
-    logger.warn(`[estimate-contact-phone] SMS phone lookup failed: ${err.message}`);
+    logger.warn(`[estimate-contact-phone] home-line lookup failed: ${err.message}`);
   }
   return { smsPhone: main, smsPhoneDisplay: formatUsPhoneDisplay(main) };
 }

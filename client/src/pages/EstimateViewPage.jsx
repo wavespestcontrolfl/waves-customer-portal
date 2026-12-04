@@ -157,10 +157,11 @@ export function EstimateTextUsBar(props) {
   const {
     smsPhone, smsPhoneDisplay, referenceCode, estimate,
     pdfDocumentMode, readOnlyPreview, ctaPhase,
-    inlineConfirmBusy, replacingPaymentMethod,
+    inlineConfirmBusy, replacingPaymentMethod, staleQuoteNote,
   } = props;
-  const hidden = pdfDocumentMode || readOnlyPreview || inlineConfirmBusy || replacingPaymentMethod || ctaPhase === 'submitting';
-  if (hidden) return null;
+  if ([pdfDocumentMode, readOnlyPreview, inlineConfirmBusy, replacingPaymentMethod, staleQuoteNote].some(Boolean) || ctaPhase === 'submitting') {
+    return null;
+  }
   const est = estimate || {};
   const resolvedPhone = smsPhone || est.smsPhone || WAVES_PHONE_TEL;
   const phoneDisplay = smsPhoneDisplay || est.smsPhoneDisplay || WAVES_PHONE_DISPLAY;
@@ -10793,6 +10794,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       ctaPhase={ctaPhase}
       inlineConfirmBusy={inlineConfirmBusy}
       replacingPaymentMethod={replacingPaymentMethod}
+      staleQuoteNote={staleQuoteNote}
     />
   );
 
