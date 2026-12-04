@@ -4135,12 +4135,14 @@ function resolveSingleFirstVisitBilling({
   reservationRow,
 }) {
   if (combinedCapacityLive || treatAsOneTime || tierBillsMonthly || billingTerm === 'prepay_annual') return null;
+  if (!reservationRow) return null;
   if (!Array.isArray(firstApplicationRowAmounts) || firstApplicationRowAmounts.length <= 1) return null;
-  if (reservationRow && require('../services/combined-visit-capacity').capacityFromReservation(reservationRow)) return null;
+  if (require('../services/combined-visit-capacity').capacityFromReservation(reservationRow)) return null;
   const { serviceKeyFor } = require('../services/recurring-appointment-seeder');
-  const requestedKey = (typeof firstVisitService === 'string' && firstVisitService.trim().toLowerCase())
-    || (reservationRow ? serviceKeyFor({ service_key: reservationRow.service_key_snapshot, service_type: reservationRow.service_type }) : '')
-    || '';
+  // Always trust the locked/held appointment's own service identity over req.body
+  // so a conflicting request body can never stamp the wrong price on an existing appointment.
+  const heldKey = serviceKeyFor({ service_key: reservationRow.service_key_snapshot, service_type: reservationRow.service_type }) || '';
+  const requestedKey = heldKey || (typeof firstVisitService === 'string' && firstVisitService.trim().toLowerCase()) || '';
   let matchedIndex = requestedKey
     ? firstApplicationRowAmounts.findIndex((r) => serviceKeyFor({ service: r.service, service_type: r.name }) === requestedKey)
     : -1;
@@ -4149,11 +4151,12 @@ function resolveSingleFirstVisitBilling({
   }
   if (matchedIndex === -1) matchedIndex = 0;
   const row = firstApplicationRowAmounts[matchedIndex];
-  if (!row || !(Number(row.amount) > 0)) return null;
+  const parsedAmount = row ? Number(row.amount) : NaN;
+  if (!row || !Number.isFinite(parsedAmount) || parsedAmount < 0) return null;
   const rowSlice = acceptPlanCreditSlice ? (Number(acceptPlanCreditSlice.rowSlices?.[matchedIndex]) || 0) : 0;
   return {
     serviceKey: serviceKeyFor({ service: row.service, service_type: row.name }) || requestedKey || null,
-    amount: row.amount,
+    amount: parsedAmount,
     rowSlice,
     row,
   };
@@ -13806,9 +13809,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // price the visit row carries (acceptVisitEstimatedPrice) and let
           // the draft refuse when even that is unresolved, instead of the
           // draft's old fallback to the monthly display rate (pre-push P0).
-          recurringFirstVisitAmount: (acceptPlanCreditSlice
-            ? (firstApplicationInvoiceAmount ?? recurringFirstVisitAmount)
-            : recurringFirstVisitAmount) ?? visitEstimatedPrice,
+          recurringFirstVisitAmount: (singleFirstVisitBilling
+            ? singleFirstVisitBilling.amount
+            : (acceptPlanCreditSlice
+              ? (firstApplicationInvoiceAmount ?? recurringFirstVisitAmount)
+              : recurringFirstVisitAmount)) ?? visitEstimatedPrice,
           effectiveBillingCadence,
           selectedFrequency,
           manualDiscountItemization: acceptManualDiscountItemization,
@@ -14270,6 +14275,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           createdCustomerId: customerCreatedThisAccept ? customerId : null,
           firstApplicationRowAmounts: firstApplicationRowAmounts.length ? firstApplicationRowAmounts : null,
           ...(singleFirstVisitBilling ? { singleFirstVisitBilling: true } : {}),
+          ...(process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true' ? { separateFirstVisitServices: true } : {}),
           // The converter's own STANDARD draft-invoice branch runs on the
           // GLOBAL pool (its internal db.transaction + ledger reads), which
           // cannot see this transaction's uncommitted customer/appointment

@@ -77,7 +77,7 @@ describe('resolveSingleFirstVisitBilling (bill when done for pay-per-visit bundl
   ];
   const planCreditSlice = { label: 'Bundle Credit', firstVisitSlice: 25, rowSlices: [10, 15] };
 
-  it('bills ONLY the chosen first service (and its own plan-credit slice) when combined capacity is off', () => {
+  it('bills ONLY the held first service (trusting the hold over conflicting body) and preserves $0 credited rows', () => {
     const lawnFirst = resolveSingleFirstVisitBilling({
       combinedCapacityLive: false,
       treatAsOneTime: false,
@@ -85,8 +85,8 @@ describe('resolveSingleFirstVisitBilling (bill when done for pay-per-visit bundl
       billingTerm: 'per_application',
       firstApplicationRowAmounts: rows,
       acceptPlanCreditSlice: planCreditSlice,
-      firstVisitService: 'lawn_care',
-      reservationRow: null,
+      firstVisitService: 'pest_control',
+      reservationRow: { service_key_snapshot: 'lawn_care_9', service_type: 'Lawn Care' },
     });
     expect(lawnFirst).toMatchObject({
       serviceKey: 'lawn_care',
@@ -109,11 +109,26 @@ describe('resolveSingleFirstVisitBilling (bill when done for pay-per-visit bundl
       amount: 129.00,
       rowSlice: 15,
     });
+
+    const zeroCredited = resolveSingleFirstVisitBilling({
+      combinedCapacityLive: false,
+      treatAsOneTime: false,
+      tierBillsMonthly: false,
+      billingTerm: 'per_application',
+      firstApplicationRowAmounts: [
+        { service: 'lawn_care', name: 'Lawn Care', amount: 0 },
+        { service: 'pest_control', name: 'Pest Control', amount: 129.00 },
+      ],
+      acceptPlanCreditSlice: planCreditSlice,
+      firstVisitService: 'lawn_care',
+      reservationRow: { service_key_snapshot: 'lawn_care_9', service_type: 'Lawn Care' },
+    });
+    expect(zeroCredited).toMatchObject({ serviceKey: 'lawn_care', amount: 0 });
   });
 
-  it('returns null when combined capacity is live, for one-time/monthly/prepay, or for legacy combined holds', () => {
+  it('returns null when combined capacity is live, when no reservationRow exists, or for one-time/monthly/prepay', () => {
     expect(resolveSingleFirstVisitBilling({
-      combinedCapacityLive: true,
+      combinedCapacityLive: false,
       treatAsOneTime: false,
       tierBillsMonthly: false,
       billingTerm: 'per_application',
@@ -123,6 +138,16 @@ describe('resolveSingleFirstVisitBilling (bill when done for pay-per-visit bundl
       reservationRow: null,
     })).toBeNull();
     expect(resolveSingleFirstVisitBilling({
+      combinedCapacityLive: true,
+      treatAsOneTime: false,
+      tierBillsMonthly: false,
+      billingTerm: 'per_application',
+      firstApplicationRowAmounts: rows,
+      acceptPlanCreditSlice: planCreditSlice,
+      firstVisitService: 'lawn_care',
+      reservationRow: { service_key_snapshot: 'lawn_care_9', service_type: 'Lawn Care' },
+    })).toBeNull();
+    expect(resolveSingleFirstVisitBilling({
       combinedCapacityLive: false,
       treatAsOneTime: false,
       tierBillsMonthly: true,
@@ -130,7 +155,7 @@ describe('resolveSingleFirstVisitBilling (bill when done for pay-per-visit bundl
       firstApplicationRowAmounts: rows,
       acceptPlanCreditSlice: planCreditSlice,
       firstVisitService: 'lawn_care',
-      reservationRow: null,
+      reservationRow: { service_key_snapshot: 'lawn_care_9', service_type: 'Lawn Care' },
     })).toBeNull();
   });
 });

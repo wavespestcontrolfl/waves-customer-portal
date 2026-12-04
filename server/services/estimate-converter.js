@@ -7488,6 +7488,19 @@ const EstimateConverter = {
             };
           }
         }
+        const directUnitRowAmount = (unit) => {
+          if (opts.singleFirstVisitBilling !== true || !Array.isArray(opts.firstApplicationRowAmounts)) return undefined;
+          const unitKey = RecurringAppointmentSeeder.serviceKeyFor({
+            service_key: unit?.catalogServiceKey || unit?.service?.serviceKey || unit?.service?.service,
+            service_type: unit?.service?.name,
+          });
+          if (!unitKey) return undefined;
+          const match = opts.firstApplicationRowAmounts.find((r) => (
+            RecurringAppointmentSeeder.serviceKeyFor({ service: r?.service, service_type: r?.name }) === unitKey
+          ));
+          const amt = match ? Number(match.amount) : NaN;
+          return Number.isFinite(amt) && amt >= 0 ? amt : undefined;
+        };
         for (const unit of promotedUnits) {
           if (!reservedStart?.scheduled_date) break;
           if (unitAlreadyReserved(unit)) continue;
@@ -7581,13 +7594,16 @@ const EstimateConverter = {
             // member keeps today's copy: its offer already needed one technician on
             // every line). Same day, no time: never one slot for two programs. The
             // note is customer-visible, so it says it in plain words.
+            const separateCompanion = opts.singleFirstVisitBilling === true || opts.separateFirstVisitServices === true;
+            const companionUnitPrice = directUnitRowAmount(unit) ?? reservedPerVisitSplit?.byUnit.get(unit);
+            if (opts.singleFirstVisitBilling === true && !combinedCapacity && companionUnitPrice !== undefined) {
+              standaloneRow.estimated_price = companionUnitPrice;
+            }
             if (sameTrip && !combinedCapacity) {
-              if (opts.singleFirstVisitBilling === true) {
+              if (separateCompanion) {
                 delete standaloneRow.window_start;
                 delete standaloneRow.window_end;
                 delete standaloneRow.technician_id;
-                const ownUnitPrice = reservedPerVisitSplit?.byUnit.get(unit);
-                if (Number(ownUnitPrice) > 0) standaloneRow.estimated_price = ownUnitPrice;
                 standaloneRow.notes = `${standaloneRow.notes} We will set the time for this program separately.`;
               } else {
                 const quotedZip = estimate?.address ? (require('../utils/address-normalizer').parseRawAddress(estimate.address).zip || null) : null;
@@ -7720,7 +7736,7 @@ const EstimateConverter = {
                   // The promoted parent is deliberately unpriced (the reserved
                   // row's first-application invoice covers the shared trip);
                   // its follow-ups bill this line's own per-visit amount.
-                  estimatedPrice: reservedPerVisitSplit?.byUnit.get(unit),
+                  estimatedPrice: companionUnitPrice,
                   annualPrepay: billingTerm === 'prepay_annual',
                 });
               } catch (seedErr) {
@@ -8417,7 +8433,7 @@ const EstimateConverter = {
           if (outcome.insertedId && !firstScheduledServiceId) {
             firstScheduledServiceId = outcome.insertedId;
             anchorScheduledDate = unitFirstDate || null;
-          } else if (outcome.insertedId && isAutoScheduledCombinedInvoiceSibling({
+          } else if (outcome.insertedId && opts.singleFirstVisitBilling !== true && isAutoScheduledCombinedInvoiceSibling({
             sharesCombinedInvoicePricing, unitFirstDate, anchorScheduledDate,
           })) {
             // P1-B: a second-or-later top-level recurring parent this loop
