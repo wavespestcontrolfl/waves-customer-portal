@@ -165,6 +165,17 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
     }, 'shrink baseline and clean legacy tests');
     const shrunk = pushResult(work, {}, 'HEAD:refs/heads/shrink-baseline');
     expect(shrunk.ok).toBe(true);
+
+    // Follow-up commit cannot re-raise cap back to main's old value after branch reduced it
+    writeAndCommit(work, {
+      [BASELINE]: JSON.stringify({
+        featureGatesMocks: { 'server/tests/legacy-fg.test.js': 1 },
+        sourceCharSlice: { 'server/tests/legacy-slice.test.js': 1 },
+      }, null, 2) + '\n',
+    }, 'try to restore reduced baseline cap');
+    const reRaised = pushResult(work, {}, 'HEAD:refs/heads/shrink-baseline');
+    expect(reRaised.ok).toBe(false);
+    expect(reRaised.stderr).toMatch(/test-guard-baselines\.json is shrink-only/);
   });
 
   test('blocks muted/focused tests with ZERO bypass even when ALLOW_GOLDEN_EDIT=1 is set', () => {

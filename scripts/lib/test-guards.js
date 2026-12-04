@@ -21,6 +21,7 @@ const TEST_RUNNER_PKGS = new Set(['vitest', '@jest/globals']);
 const TEST_ROOTS = new Set(['test', 'it', 'describe', 'suite']);
 const TEST_CHAIN_PROPS = new Set(['concurrent', 'sequential', 'each', 'failing']);
 const MUTED_PROPS = new Set(['skip', 'only', 'todo']);
+const COND_MUTED_PROPS = new Set(['skipIf', 'runIf']);
 const ALWAYS_MUTED_IDS = new Set(['xit', 'xtest', 'xdescribe', 'fdescribe', 'ftest']);
 const MOCK_OWNERS = new Set(['jest', 'vi']);
 const MOCK_METHODS = new Set(['mock', 'doMock', 'unstable_mockModule']);
@@ -30,13 +31,14 @@ const CONST_CAST_FNS = new Set(['Boolean', 'Number', 'String']);
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'tokens', 'comments', 'extra', 'leadingComments', 'trailingComments', 'innerComments']);
 const SCOPE_NODES = new Set(['Program', 'BlockStatement', 'FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'CatchClause', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
 
-const MUTED_PRECHECK_RX = /\??\.\s*(?:skip|only|todo)\b|\b(?:xit|xtest|xdescribe|fdescribe|ftest)\b|\bfit\s*\(|\b(?:test|it|describe|suite|global|globalThis)\s*\[|=\s*(?:test|it|describe|suite|global|globalThis)\b|\bReflect\s*\.\s*get\s*\(|['"`](?:vitest|@jest\/globals)['"`]/;
+const MUTED_PRECHECK_RX = /\??\.\s*(?:skip|only|todo|skipIf|runIf)\b|\b(?:xit|xtest|xdescribe|fdescribe|ftest)\b|\bfit\s*\(|\b(?:test|it|describe|suite|global|globalThis)\s*\[|=\s*(?:test|it|describe|suite|global|globalThis)\b|\bReflect\s*\.\s*get\s*\(|['"`](?:vitest|@jest\/globals)['"`]/;
 const FEATURE_GATES_SPEC_RX = /(?:^|\/)config\/feature-gates(?:\.[cm]?js)?$/;
 const NON_CODE_ASSET_RX = /(?:\.(?:json|md|txt|csv|sql|html|xml|png|jpg|jpeg|gif|pdf|svg|ya?ml|env|ics|wav|mp3)|fixtures?|__fixtures__|baseline)/i;
 
 function parseTestAst(src, filePath = '') {
   const ext = path.extname(filePath).toLowerCase();
-  const plugins = ext === '.ts' ? ['typescript'] : ext === '.tsx' ? ['jsx', 'typescript'] : ['jsx'];
+  const plugins = (ext === '.ts' || ext === '.mts' || ext === '.cts') ? ['typescript']
+    : (ext === '.tsx' ? ['jsx', 'typescript'] : ['jsx']);
   try { return babelParse(src, { sourceType: 'unambiguous', plugins }); } catch { return null; }
 }
 
@@ -71,42 +73,66 @@ function memberPropName(node) {
   return node.computed ? staticStringValue(node.property) : null;
 }
 
-function addPatternNames(pat, target) {
+function addPatternKind(pat, kind, map) {
   if (!pat) return;
-  if (pat.type === 'Identifier') target.add(pat.name);
-  else if (pat.type === 'AssignmentPattern') addPatternNames(pat.left, target);
-  else if (pat.type === 'RestElement') addPatternNames(pat.argument, target);
-  else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach((e) => addPatternNames(e, target));
-  else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach((p) => addPatternNames(p.type === 'RestElement' ? p.argument : p.value, target));
+  if (pat.type === 'Identifier') map.set(pat.name, kind);
+  else if (pat.type === 'AssignmentPattern') addPatternKind(pat.left, kind, map);
+  else if (pat.type === 'RestElement') addPatternKind(pat.argument, kind, map);
+  else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach((e) => addPatternKind(e, kind, map));
+  else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach((p) => addPatternKind(p.type === 'RestElement' ? p.argument : p.value, kind, map));
 }
 
-function addVarDeclNames(decl, target) {
+function isRunnerRequireCall(init) {
+  return isCallLike(init) && init.callee?.type === 'Identifier' && init.callee.name === 'require'
+    && TEST_RUNNER_PKGS.has(staticStringValue(init.arguments?.[0]));
+}
+
+function addVarDeclKinds(decl, map, rootAliases, runnerNs) {
   if (decl?.type !== 'VariableDeclaration') return;
-  for (const d of decl.declarations || []) addPatternNames(d.id, target);
-}
-
-function addStmtDeclNames(stmts, target) {
-  for (const s of stmts || []) {
-    if (s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') {
-      if (s.id?.type === 'Identifier') target.add(s.id.name);
+  for (const d of decl.declarations || []) {
+    const isRunnerReq = isRunnerRequireCall(d.init);
+    if (d.id?.type === 'Identifier') {
+      const isAlias = Boolean(d.init && (isRunnerReq || isTestRootChain(d.init, rootAliases, runnerNs)));
+      map.set(d.id.name, isAlias ? 'alias' : 'local');
+    } else if (isRunnerReq && d.id?.type === 'ObjectPattern') {
+      for (const p of d.id.properties || []) {
+        const local = p.type === 'ObjectProperty' && p.value?.type === 'Identifier' ? p.value.name : null;
+        if (local) map.set(local, rootAliases.has(local) ? 'alias' : 'local');
+      }
     } else {
-      addVarDeclNames(s, target);
+      addPatternKind(d.id, 'local', map);
     }
   }
 }
 
-function collectScopeDecls(node) {
-  const names = new Set();
-  if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
-    if (node.id?.type === 'Identifier') names.add(node.id.name);
-    (node.params || []).forEach((p) => addPatternNames(p, names));
+function addStmtDeclKinds(stmts, map, rootAliases, runnerNs) {
+  for (const s of stmts || []) {
+    if (s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') {
+      if (s.id?.type === 'Identifier') map.set(s.id.name, 'local');
+    } else if (s.type === 'ImportDeclaration') {
+      const pkg = staticStringValue(s.source);
+      const isRunner = Boolean(pkg && TEST_RUNNER_PKGS.has(pkg));
+      for (const sp of s.specifiers || []) {
+        if (sp.local?.name) map.set(sp.local.name, isRunner && rootAliases.has(sp.local.name) ? 'alias' : 'local');
+      }
+    } else {
+      addVarDeclKinds(s, map, rootAliases, runnerNs);
+    }
   }
-  if (node.type === 'CatchClause' && node.param) addPatternNames(node.param, names);
+}
+
+function collectScopeDecls(node, rootAliases = new Set(), runnerNs = new Set()) {
+  const map = new Map();
+  if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
+    if (node.id?.type === 'Identifier') map.set(node.id.name, 'local');
+    (node.params || []).forEach((p) => addPatternKind(p, 'local', map));
+  }
+  if (node.type === 'CatchClause' && node.param) addPatternKind(node.param, 'local', map);
   const stmts = Array.isArray(node.body) ? node.body : [];
-  addStmtDeclNames(stmts, names);
-  addVarDeclNames(node.init, names);
-  addVarDeclNames(node.left, names);
-  return names;
+  addStmtDeclKinds(stmts, map, rootAliases, runnerNs);
+  addVarDeclKinds(node.init, map, rootAliases, runnerNs);
+  addVarDeclKinds(node.left, map, rootAliases, runnerNs);
+  return map;
 }
 
 function isConstCastCall(node, constNames) {
@@ -128,15 +154,25 @@ function isConstantExpr(node, constNames = new Set()) {
   return isConstCastCall(node, constNames);
 }
 
-function isTestRootChain(node, rootAliases, runnerNs = new Set()) {
+function resolveScopeKind(name, scopes) {
+  for (let i = (scopes ? scopes.length : 0) - 1; i >= 0; i -= 1) {
+    if (scopes[i].has(name)) return scopes[i].get(name);
+  }
+  return null;
+}
+
+function isTestRootChain(node, rootAliases, runnerNs = new Set(), scopes = null) {
   if (!node) return false;
-  if (node.type === 'Identifier') return rootAliases.has(node.name);
-  if (isCallLike(node)) return isTestRootChain(node.callee, rootAliases, runnerNs);
+  if (node.type === 'Identifier') {
+    if (scopes && resolveScopeKind(node.name, scopes) === 'local') return false;
+    return rootAliases.has(node.name);
+  }
+  if (isCallLike(node)) return isTestRootChain(node.callee, rootAliases, runnerNs, scopes);
   if (isMemberLike(node)) {
     const prop = memberPropName(node);
     const isNsObj = node.object?.type === 'Identifier' && runnerNs.has(node.object.name);
     if ((isGlobalObj(node.object) || isNsObj) && prop && TEST_ROOTS.has(prop)) return true;
-    if (prop && TEST_CHAIN_PROPS.has(prop)) return isTestRootChain(node.object, rootAliases, runnerNs);
+    if (prop && TEST_CHAIN_PROPS.has(prop)) return isTestRootChain(node.object, rootAliases, runnerNs, scopes);
   }
   return false;
 }
@@ -231,10 +267,10 @@ function isGlobalMutedMember(node) {
   return (p && (ALWAYS_MUTED_IDS.has(p) || p === 'fit')) ? p : null;
 }
 
-function isReflectGetOnTestRoot(node, rootAliases, runnerNs) {
+function isReflectGetOnTestRoot(node, ctx) {
   return isCallLike(node) && isMemberLike(node.callee) && node.callee.object?.type === 'Identifier'
     && node.callee.object.name === 'Reflect' && memberPropName(node.callee) === 'get'
-    && isTestRootChain(node.arguments?.[0], rootAliases, runnerNs);
+    && isTestRootChain(node.arguments?.[0], ctx.rootAliases, ctx.runnerNs, ctx.scopes);
 }
 
 function isAllowedConditionalSkip(node, parent, ctx) {
@@ -242,23 +278,28 @@ function isAllowedConditionalSkip(node, parent, ctx) {
   if (parent.consequent !== node && parent.alternate !== node) return false;
   if (isConstantExpr(parent.test, ctx.constNames)) return false;
   const other = parent.consequent === node ? parent.alternate : parent.consequent;
-  return isTestRootChain(other, ctx.rootAliases, ctx.runnerNs);
+  return isTestRootChain(other, ctx.rootAliases, ctx.runnerNs, ctx.scopes);
+}
+
+function isAllowedSkipOrRunIf(node, parent, ctx) {
+  return isCallLike(parent) && parent.callee === node
+    && (parent.arguments || []).length >= 1 && !isConstantExpr(parent.arguments[0], ctx.constNames);
 }
 
 function mutedMemberReason(node, parent, ctx) {
-  if (!isMemberLike(node) || !isTestRootChain(node.object, ctx.rootAliases, ctx.runnerNs)) return null;
+  if (!isMemberLike(node) || !isTestRootChain(node.object, ctx.rootAliases, ctx.runnerNs, ctx.scopes)) return null;
   const prop = memberPropName(node);
   if (node.computed && prop === null) return 'dynamic computed property on test/it/describe/suite';
+  if (prop && COND_MUTED_PROPS.has(prop)) {
+    return isAllowedSkipOrRunIf(node, parent, ctx) ? null : `unconditional .${prop}() with constant/missing condition`;
+  }
   if (!prop || !MUTED_PROPS.has(prop)) return null;
   if (prop === 'skip' && isAllowedConditionalSkip(node, parent, ctx)) return null;
   return `unconditional .${prop} on test/it/describe/suite`;
 }
 
 function isDeclaredInScopes(name, scopes) {
-  for (let i = scopes.length - 1; i >= 0; i -= 1) {
-    if (scopes[i].has(name)) return true;
-  }
-  return false;
+  return resolveScopeKind(name, scopes) !== null;
 }
 
 function mutedSpecialReason(node, parent, ctx) {
@@ -270,27 +311,27 @@ function mutedSpecialReason(node, parent, ctx) {
   if (isCallLike(node) && node.callee?.type === 'Identifier' && node.callee.name === 'fit' && !isDeclaredInScopes('fit', ctx.scopes)) {
     return 'unconditional fit() focused test';
   }
-  if (node.type === 'VariableDeclarator' && node.id?.type === 'ObjectPattern' && isTestRootChain(node.init, ctx.rootAliases, ctx.runnerNs)) {
+  if (node.type === 'VariableDeclarator' && node.id?.type === 'ObjectPattern' && isTestRootChain(node.init, ctx.rootAliases, ctx.runnerNs, ctx.scopes)) {
     return 'destructuring from test/it/describe/suite is disallowed';
   }
   if (isGlobalDestructureMuted(node)) return 'destructuring test globals from global/globalThis is disallowed';
-  if (isReflectGetOnTestRoot(node, ctx.rootAliases, ctx.runnerNs)) return 'Reflect.get() on test/it/describe/suite is disallowed';
+  if (isReflectGetOnTestRoot(node, ctx)) return 'Reflect.get() on test/it/describe/suite is disallowed';
   return null;
 }
 
-function walkScopedAst(node, visit, scopes, parent = null) {
+function walkScopedAst(node, visit, ctx, parent = null) {
   if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) { for (const c of node) walkScopedAst(c, visit, scopes, parent); return; }
+  if (Array.isArray(node)) { for (const c of node) walkScopedAst(c, visit, ctx, parent); return; }
   const pushed = Boolean(node.type && SCOPE_NODES.has(node.type));
-  if (pushed) scopes.push(collectScopeDecls(node));
+  if (pushed) ctx.scopes.push(collectScopeDecls(node, ctx.rootAliases, ctx.runnerNs));
   if (!node.type || visit(node, parent) !== false) {
     for (const key of Object.keys(node)) {
       if (SKIP_KEYS.has(key)) continue;
       const val = node[key];
-      if (val && typeof val === 'object') walkScopedAst(val, visit, scopes, node.type ? node : parent);
+      if (val && typeof val === 'object') walkScopedAst(val, visit, ctx, node.type ? node : parent);
     }
   }
-  if (pushed) scopes.pop();
+  if (pushed) ctx.scopes.pop();
 }
 
 const resolveAst = (file, src, pre) => (typeof pre === 'function' ? pre() : (pre === undefined ? parseTestAst(src, file) : pre));
@@ -310,7 +351,7 @@ function checkMutedTestsInSource(file, src, preParsedAst = undefined) {
     if (!reason) return;
     const line = node.loc?.start?.line || 1;
     if (!seen.has(line)) { seen.add(line); hits.push({ line, reason, excerpt: lineExcerpt(lines, line) }); }
-  }, scopes);
+  }, ctx);
   return hits;
 }
 

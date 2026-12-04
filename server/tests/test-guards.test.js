@@ -58,6 +58,9 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
       ['renamed vitest test import + .only()', "import { test as myTest } from 'vitest'; myTest.only('a', () => {});"],
       ['namespace vitest import + .skip()', "import * as vt from 'vitest'; vt.describe.skip('a', () => {});"],
       ['require(@jest/globals) alias + .skip()', "const { it: myIt } = require('@jest/globals'); myIt.skip('a', () => {});"],
+      ['vitest skipIf(true)', "test.skipIf(true)('a', () => {});"],
+      ['vitest runIf(false)', "describe.runIf(false)('a', () => {});"],
+      ['vitest skipIf(const true)', "const OFF = true; it.skipIf(OFF)('a', () => {});"],
       ['unparseable syntax fails closed', "test.skip('broken' => {{{{"],
     ])('flags %s', (_label, src) => {
       const hits = checkMutedTestsInSource(SAMPLE_SERVER_TEST, src);
@@ -73,14 +76,22 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
           maybeTest('runs with db', () => expect(1).toBe(1));
         });
         function fit(minutes) { return minutes <= 60; }
-        test('local fit helper stays allowed', () => {
+        test('local fit helper and shadowed test param/const stay allowed', () => {
           const obj = { skip: true, only: false, xit: 1 };
+          const items = [{ skip: true }];
+          const test = { skip: true };
+          expect(items.filter((t) => t.skip)).toHaveLength(1);
+          expect(items.filter((test) => test.skip)).toHaveLength(1);
+          expect(test.skip).toBe(true);
           expect(fit(30)).toBe(true);
           expect(obj.skip).toBe(true);
         });
+        test.skipIf(!process.env.DATABASE_URL)('dynamic skipIf allowed', () => expect(1).toBe(1));
+        describe.runIf(Boolean(process.env.DATABASE_URL))('dynamic runIf allowed', () => {});
         test.each([1, 2])('row %i', (n) => expect(n).toBeGreaterThan(0));
       `;
       expect(checkMutedTestsInSource(SAMPLE_SERVER_TEST, safe)).toEqual([]);
+      expect(checkMutedTestsInSource(path.join(REPO_ROOT, 'client/src/demo.spec.mts'), "import { test } from 'vitest'; const n: number = 1; test('ts', () => expect(n).toBe(1));")).toEqual([]);
     });
   });
 

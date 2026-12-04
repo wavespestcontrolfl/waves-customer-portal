@@ -65,10 +65,13 @@ function loadBaselineFromRefs(cwd, refs) {
   return { featureGatesMocks: {}, sourceCharSlice: {} };
 }
 
-function isIdenticalToFreshMain(cwd, mainFresh, baseRef, headRef, relPath) {
+function entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, entry) {
   if (!mainFresh || !baseRef) return false;
-  const a = gitBlobOid(cwd, headRef, relPath);
-  return Boolean(a && a === gitBlobOid(cwd, baseRef, relPath));
+  const oldMatch = gitBlobOid(cwd, headRef, entry.oldPath) === gitBlobOid(cwd, baseRef, entry.oldPath);
+  const newMatch = entry.oldPath === entry.newPath
+    ? oldMatch
+    : gitBlobOid(cwd, headRef, entry.newPath) === gitBlobOid(cwd, baseRef, entry.newPath);
+  return oldMatch && newMatch;
 }
 
 function collectGoldenDiffs(cwd, fromRef, headRef, baseRef, mainFresh, locked, seen, hits) {
@@ -77,7 +80,7 @@ function collectGoldenDiffs(cwd, fromRef, headRef, baseRef, mainFresh, locked, s
   for (const e of parseNameStatusZ(raw)) {
     if (!locked.has(e.oldPath) && !locked.has(e.newPath)) continue;
     if (e.status === 'A' && (!baseRef || !gitBlobOid(cwd, baseRef, e.newPath))) continue;
-    if ((e.status === 'M' || e.status === 'A') && isIdenticalToFreshMain(cwd, mainFresh, baseRef, headRef, e.newPath)) continue;
+    if (entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e)) continue;
     const entry = `${e.status}\t${e.oldPath === e.newPath ? e.newPath : `${e.oldPath} -> ${e.newPath}`}`;
     if (!seen.has(entry)) { seen.add(entry); hits.push(entry); }
   }
@@ -111,14 +114,22 @@ function checkBaselineFileChange(cwd, baseRef, mergeBase, remoteSha, headRef, ma
     gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', ref, headRef, '--', BASELINE_REL]),
   ));
   if (entries.length === 0) return [];
-  if (entries.every((e) => e.status === 'M' || e.status === 'A') && isIdenticalToFreshMain(cwd, mainFresh, baseRef, headRef, BASELINE_REL)) return [];
+  if (entries.every((e) => entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e))) return [];
   if (entries.some((e) => e.status === 'D' || e.status.startsWith('R'))) return [`${BASELINE_REL} cannot be deleted or renamed without ALLOW_GOLDEN_EDIT=1`];
-  const baseRaw = gitBlobText(cwd, baseRef, BASELINE_REL) ?? gitBlobText(cwd, mergeBase, BASELINE_REL) ?? gitBlobText(cwd, remoteSha, BASELINE_REL);
   const headParsed = parseJson(gitBlobText(cwd, headRef, BASELINE_REL));
   if (!headParsed) return [`${BASELINE_REL} is not valid JSON`];
-  const baseParsed = parseJson(baseRaw);
-  if (!baseParsed) return [];
-  return checkBaselineGrowth(baseParsed, headParsed).map((r) => `${r.section}[${r.file}]: ${r.headVal} > ${r.baseVal} (${r.reason})`);
+  const compareRefs = [baseRef, mergeBase, remoteSha].filter(Boolean);
+  const seen = new Set();
+  const out = [];
+  for (const ref of compareRefs) {
+    const cmpParsed = parseJson(gitBlobText(cwd, ref, BASELINE_REL));
+    if (!cmpParsed) continue;
+    for (const r of checkBaselineGrowth(cmpParsed, headParsed)) {
+      const msg = `${r.section}[${r.file}]: ${r.headVal} > ${r.baseVal} (${r.reason})`;
+      if (!seen.has(msg)) { seen.add(msg); out.push(msg); }
+    }
+  }
+  return out;
 }
 
 function listChangedTestFiles(cwd, diffBase, headRef) {
