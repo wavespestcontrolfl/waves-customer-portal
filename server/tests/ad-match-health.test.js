@@ -10,7 +10,7 @@ const mockState = {
 jest.mock('../models/db', () => {
   const builder = (table) => {
     const q = {};
-    for (const m of ['leftJoin', 'where', 'whereNull', 'whereRaw', 'groupBy']) q[m] = jest.fn(() => q);
+    for (const m of ['leftJoin', 'where', 'whereNull', 'whereNotIn', 'whereRaw', 'groupBy']) q[m] = jest.fn(() => q);
     q.select = jest.fn(async () => {
       if (table === 'google_ads_conversion_uploads') return mockState.googleUploads;
       if (table === 'meta_conversion_uploads') return mockState.metaUploads;
@@ -30,6 +30,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/ads/google-ads', () => ({ getCustomer: jest.fn() }));
+jest.mock('../services/admin-alert-episodes', () => ({ openAdminAlertMetadata: jest.fn(async () => []) }));
 jest.mock('../services/ops-digest', () => ({
   ...jest.requireActual('../services/ops-digest'),
   inAppEnabled: jest.fn(() => true),
@@ -38,6 +39,7 @@ jest.mock('../services/ops-digest', () => ({
 }));
 
 const OpsDigest = require('../services/ops-digest');
+const Episodes = require('../services/admin-alert-episodes');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 const {
   runAdMatchHealth, DIGEST_KEY, SETTINGS_KEY, _private,
@@ -90,6 +92,7 @@ beforeEach(() => {
   mockState.leads = [];
   mockState.upserts = [];
   OpsDigest.inAppEnabled.mockReturnValue(true);
+  Episodes.openAdminAlertMetadata.mockResolvedValue([]);
   process.env.META_CAPI_PIXEL_ID = '1850861752369946';
   process.env.META_ADS_ACCESS_TOKEN = 'ads_tok';
   process.env.META_CAPI_ACCESS_TOKEN = 'capi_tok';
@@ -208,6 +211,28 @@ test('reader error keeps other checks running, preserves existing digest, and th
     .rejects.toThrow(/ad match health: Meta match read/);
   expect(OpsDigest.resolveOpsDigest).not.toHaveBeenCalled();
   expect(mockState.upserts[0].key).toBe(SETTINGS_KEY);
+});
+
+test('unconfigured or failing platform retains unresolved prior issues instead of retiring/overwriting them', async () => {
+  delete process.env.META_ADS_ACCESS_TOKEN;
+  delete process.env.META_CAPI_ACCESS_TOKEN;
+  Episodes.openAdminAlertMetadata.mockResolvedValue([
+    { opsKey: DIGEST_KEY, itemKeys: ['meta:Lead:low'] },
+  ]);
+  mockState.googleUploads = [{ conversion_type: 'qualified_lead', n: 5 }];
+  mockState.leads = Array.from({ length: 10 }, (_, i) => makeLead({ id: `k${i}` }));
+  const out = await runAdMatchHealth({
+    now: NOW,
+    customer: mockCustomerWith([{
+      offline_conversion_upload_conversion_action_summary: {
+        conversion_action_name: 'Waves - Qualified Lead',
+        daily_summaries: [{ upload_date: '2026-12-01 06:40:00', successful_count: 1 }],
+      },
+    }]),
+    fetchImpl: mockMetaFetch(),
+  });
+  expect(out.issues).toEqual(['google:Waves - Qualified Lead:low', 'meta:Lead:low']);
+  expect(OpsDigest.resolveOpsDigest).not.toHaveBeenCalled();
 });
 
 test('Meta stats pagination overflow throws instead of flagging truncated counts', async () => {

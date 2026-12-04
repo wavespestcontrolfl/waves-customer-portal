@@ -11,7 +11,7 @@ const { etDateString, addETDays, parseETDateTime } = require('../../utils/dateti
 const { getCustomer } = require('./google-ads');
 const { errorText } = require('./google-ads-config');
 const { isInternalTestContact } = require('../internal-test-customers');
-const { NON_ENGAGED_LEAD_STATUSES } = require('../lead-statuses');
+const { scopeToProspects } = require('../lead-statuses');
 const { cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { saveHealthSnapshot, syncEngineeringDigest } = require('./health-check-helpers');
 
@@ -27,7 +27,6 @@ const HIGH_MATCH_RATIO = 1.8;
 const MIN_RECEIVED_FOR_OVERCOUNT = 5;
 const MIN_LEADS_FOR_UNKNOWN_ALERT = 10;
 const UNKNOWN_PCT_THRESHOLD = 25;
-const JUNK_LEAD_STATUSES = [...NON_ENGAGED_LEAD_STATUSES, 'disqualified'];
 const UNKNOWN_NAMES = new Set(['', 'unknown', '(unknown)', 'other']);
 
 const GOOGLE_ACTION_CONFIG = [
@@ -163,12 +162,14 @@ function isUnknownSourceLead(row) {
 
 async function readUnknownSourceShare(now) {
   const sinceTs = parseETDateTime(`${etDateString(addETDays(now, -14))}T00:00`);
-  const rows = await db('leads as l')
-    .leftJoin('lead_sources as ls', 'ls.id', 'l.lead_source_id')
-    .whereNull('l.deleted_at').where('l.created_at', '>=', sinceTs)
-    .whereRaw(`LOWER(TRIM(COALESCE(l.status, ''))) NOT IN (${JUNK_LEAD_STATUSES.map(() => '?').join(', ')})`, JUNK_LEAD_STATUSES)
-    .select('l.id', 'l.customer_id', 'l.phone', 'l.email', 'l.first_name', 'l.last_name',
-      'l.lead_source_id', 'ls.name as source_name', 'ls.source_type as source_type');
+  const rows = await scopeToProspects(
+    db('leads as l')
+      .leftJoin('lead_sources as ls', 'ls.id', 'l.lead_source_id')
+      .whereNull('l.deleted_at').where('l.created_at', '>=', sinceTs)
+      .whereRaw("LOWER(TRIM(COALESCE(l.status, ''))) <> 'disqualified'"),
+    'l',
+  ).select('l.id', 'l.customer_id', 'l.phone', 'l.email', 'l.first_name', 'l.last_name',
+    'l.lead_source_id', 'ls.name as source_name', 'ls.source_type as source_type');
   const realLeads = rows.filter((r) => !isInternalTestContact({
     customerId: r.customer_id, phone: r.phone, email: r.email, firstName: r.first_name, lastName: r.last_name,
   }));
@@ -210,6 +211,23 @@ function composeMatchDigest(issues) {
   };
 }
 
+async function preservedUncheckedIssues({ google, meta, leads }) {
+  const uncheckedPrefixes = [];
+  if (!google || !google.configured) uncheckedPrefixes.push('google:');
+  if (!meta || !meta.configured) uncheckedPrefixes.push('meta:');
+  if (!leads) uncheckedPrefixes.push('leads:');
+  if (!uncheckedPrefixes.length) return [];
+  const rows = await require('../admin-alert-episodes').openAdminAlertMetadata(db, DIGEST_KEY);
+  const kept = new Set();
+  for (const metaRow of rows) {
+    if (metaRow?.opsKey !== DIGEST_KEY && metaRow?.dedupeKey !== DIGEST_KEY) continue;
+    for (const k of metaRow.itemKeys || []) {
+      if (uncheckedPrefixes.some((p) => k.startsWith(p))) kept.add(k);
+    }
+  }
+  return [...kept].sort().map((k) => ({ key: k, line: `- ${k} (retained while reader unavailable)` }));
+}
+
 async function runAdMatchHealth({ now = new Date(), customer = getCustomer(), fetchImpl = global.fetch } = {}) {
   const failures = [];
   const guard = async (label, fn) => {
@@ -225,7 +243,10 @@ async function runAdMatchHealth({ now = new Date(), customer = getCustomer(), fe
     guard('Meta match read', () => readMetaMatch(now, fetchImpl)),
     guard('Unknown source read', () => readUnknownSourceShare(now)),
   ]);
-  const issues = evaluateAll({ google, meta, leads });
+  const evaluated = evaluateAll({ google, meta, leads });
+  const retained = await preservedUncheckedIssues({ google, meta, leads });
+  const seenKeys = new Set(evaluated.map((i) => i.key));
+  const issues = [...evaluated, ...retained.filter((i) => !seenKeys.has(i.key))];
   const snapshot = {
     checkedAt: now.toISOString(), google, meta, leads,
     issueCount: issues.length, issues: issues.map((i) => i.key), errors: failures,
@@ -233,7 +254,8 @@ async function runAdMatchHealth({ now = new Date(), customer = getCustomer(), fe
   await saveHealthSnapshot(SETTINGS_KEY, 'Latest daily sent-vs-received ad match and unknown-source lead check', snapshot);
   const digest = await syncEngineeringDigest({
     key: DIGEST_KEY, subject: 'FIX: ad conversion match or lead sources need a look',
-    ...composeMatchDigest(issues), resolvedBy: 'ad-match-health:clean-run', preserveOnEmpty: failures.length > 0,
+    ...composeMatchDigest(issues), resolvedBy: 'ad-match-health:clean-run',
+    preserveOnEmpty: failures.length > 0 || !google?.configured || !meta?.configured,
   });
   logger.info(`[ad-match-health] issues=${issues.length} unknownPct=${leads?.unknownPct ?? 'n/a'}% errors=${failures.length}`);
   if (failures.length) throw new Error(`ad match health: ${failures.join('; ')}`);
