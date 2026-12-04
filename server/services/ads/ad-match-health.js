@@ -8,6 +8,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { getCustomer } = require('./google-ads');
 const { errorText, hasCredentials } = require('./google-ads-config');
 const { isInternalTestContact } = require('../internal-test-customers');
@@ -76,7 +77,7 @@ function aggregateGoogleSummaries(rows, firstDay, lastDay) {
     const name = s?.conversion_action_name;
     if (!name || s.client === 2 || s.client === 'GOOGLE_ADS_API' || s.client === 3 || s.client === 'GOOGLE_ADS_WEB_CLIENT') continue;
     for (const day of s.daily_summaries || []) {
-      const uploadDay = String(day.upload_date || '').slice(0, 10);
+      const uploadDay = dateOnlyString(day.upload_date);
       if (uploadDay && uploadDay >= firstDay && uploadDay <= lastDay) {
         totals.set(name, (totals.get(name) || 0) + (Number(day.successful_count) || 0));
       }
