@@ -72,7 +72,7 @@ beforeAll((done) => {
 });
 afterAll((done) => { server.close(done); });
 
-const GATES = ['GATE_BEST_TIME_HINTS', 'GATE_OPEN_TIMES_BOX', 'PICKER_ROAD_DAILY_CAP_CENTS'];
+const GATES = ['GATE_BEST_TIME_HINTS', 'PICKER_ROAD_DAILY_CAP_CENTS'];
 const ORIGINAL = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
 afterAll(() => {
   for (const name of GATES) {

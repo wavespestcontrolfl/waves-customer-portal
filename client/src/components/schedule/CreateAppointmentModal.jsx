@@ -40,7 +40,6 @@ import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
 import { useSlotConflicts } from './useSlotConflicts';
 import NearbyPropertyVisitsNotice from './NearbyPropertyVisitsNotice';
-import HourTechCompare from './HourTechCompare';
 import AvailabilityStrip, { stripCoversRouteWarning } from './AvailabilityStrip';
 import BigJobDurationWarning from './BigJobDurationWarning';
 import { useBestTimes } from './useBestTimes';
@@ -4737,8 +4736,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     appliedSuggestionRef.current = true;
   };
   const bestTimesTarget = addressOnlyTimes ? quickAddTarget : bookingPropertyTarget(selectedBookingProperty);
-  // One search answers the availability strip (days around the chosen date).
-  const { pickedByTech, availability } = useBestTimes({
+  // One search answers the open-times box.
+  const { availability } = useBestTimes({
     date: apptDate ? String(apptDate).split('T')[0] : null,
     customerId: selectedCustomer?.id,
     addressOnly: addressOnlyTimes,
@@ -4751,23 +4750,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     durationMinutes: slotCheckDuration > 0 ? slotCheckDuration : PRE_SERVICE_SEARCH_MINUTES,
     // Chosen technician scopes the search — auto mode searches all techs.
     technicianId: techMode === 'choose' && techId ? techId : undefined,
-    // The picked-hour verdict is priced on ONE technician's route. In Auto
-    // mode the booking's server-side matcher picks its own tech (or leaves
-    // the visit unassigned), and the typed hour has no chip to adopt the
-    // scored one — a cost for a route the booking will not use. Chips stay:
-    // picking one adopts its technician (Codex #4120 r5 P2).
-    pickedStart: techMode === 'choose' && techId ? windowStart : undefined,
-    // Auto mode: price the typed hour on every technician's route instead,
-    // so the operator can see who adds the least drive and pick them.
-    compareTechsAt: techMode === 'choose' ? undefined : windowStart,
     serviceTypes: services.map((svc) => svc?.name).filter(Boolean),
     // Same order as serviceTypes: the selected catalog row's key.
     serviceKeys: services.filter((svc) => svc?.name).map((svc) => (svc?.service_key ?? svc?.serviceKey) || ''),
-    bestRows: true,
-    // The open-times box (GATE_OPEN_TIMES_BOX): a row books its technician
-    // (adoptChipTechnician), so the list ranks every technician's route.
-    // Address-only: no row pins a technician, so no tech pick.
-    openTimes: true,
+    // A row books its technician (adoptChipTechnician), so the list ranks
+    // every technician's route. Address-only: no row pins a technician.
     techPick: !addressOnlyTimes,
     // The route check Edit uses, on a new stop at this address
     // (the server decides).
@@ -6494,9 +6481,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             style={{ marginBottom: 10 }}
           />
           <SlotConflictNotice
-            // The strip states the route problem itself; the
+            // The open-times box covers the route warning; the
             // double-booking notice (no `warning`) always stays.
-            conflicts={stripCoversRouteWarning(availability, { currentDate: apptDate ? String(apptDate).split('T')[0] : null, currentStart: windowStart })
+            conflicts={stripCoversRouteWarning(availability)
               ? (slotConflicts || []).filter((conflict) => !conflict.warning)
               : slotConflicts}
             // No line for the default hour behind "Choose a time" (requireTimeChoice): nothing is picked yet.
@@ -6505,7 +6492,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           />
           <AvailabilityStrip
             availability={availability}
-            bestRows
             techPick={!addressOnlyTimes}
             currentDate={apptDate ? String(apptDate).split('T')[0] : null}
             currentStart={windowStart}
@@ -6514,22 +6500,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               setApptDate(slot.date);
               setWindowStart(slot.start);
               adoptChipTechnician(slot);
-            }}
-            style={{ marginBottom: 10 }}
-          />
-          <HourTechCompare
-            // A partly committed booking is locked to retry or close: the
-            // remaining groups must keep the technician already chosen.
-            // Address-only: no rows, since each one pins its technician and
-            // no service is known yet (see adoptChipTechnician). The
-            // open-times box lists each technician's hours itself.
-            rows={partialCommitLocked || addressOnlyTimes || availability?.openTimes ? [] : pickedByTech}
-            onPick={(row) => {
-              // The drive was priced on this technician's route: picking
-              // the row books them, as the hint chips do.
-              setTechMode('choose');
-              setTechId(row.technicianId);
-              appliedSuggestionRef.current = true;
             }}
             style={{ marginBottom: 10 }}
           />

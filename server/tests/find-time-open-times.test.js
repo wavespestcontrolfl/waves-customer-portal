@@ -1,21 +1,18 @@
 /**
  * POST /admin/schedule/find-time — the open-times box's list
- * (GATE_OPEN_TIMES_BOX, owner 2026-10-25 layout A) — and GET /find-time/ui.
+ * (owner 2026-10-25 layout A).
  *
  * What this locks down:
  *  1. A summary request that asks for openTimes gets the open-times list
  *     (no gate: the Dispatch grid's lit hours use it too).
- *  2. The summary covers up to 28 days (not the strip's 14), lists
+ *  2. The summary covers up to 28 days (not the legacy 14), lists
  *     every technician's hours (a shared hour once per technician), scores no
  *     picked hour and builds no best-times rows.
  *  3. An outdoor booking's hours carry the rain tier the box sorts Best by;
  *     with no forecast they carry none.
- *  4. GET /ui says openTimes only when both GATE_OPEN_TIMES_BOX and
- *     GATE_BEST_TIME_HINTS are on.
- *  5. Across every route, a technician who cannot perform one of the
+ *  4. Across every route, a technician who cannot perform one of the
  *     booking's services is never listed (a row books its technician).
- *  6. The Dispatch grid's lit hours get the same search with the box's
- *     gate off.
+ *  5. The Dispatch grid's lit hours get the same search.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
@@ -85,7 +82,7 @@ beforeAll((done) => {
 });
 afterAll((done) => { server.close(done); });
 
-const GATES = ['GATE_BEST_TIME_HINTS', 'GATE_OPEN_TIMES_BOX', 'GATE_ADMIN_ARRIVAL_WINDOWS', 'GATE_SCHEDULING_CAPACITY'];
+const GATES = ['GATE_BEST_TIME_HINTS', 'GATE_ADMIN_ARRIVAL_WINDOWS', 'GATE_SCHEDULING_CAPACITY'];
 const ORIGINAL = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
 afterAll(() => {
   for (const name of GATES) {
@@ -190,15 +187,6 @@ test('an outdoor booking carries the rain tier for hours the forecast reads', as
   expect(blind.flatMap((day) => day.hours.map((hour) => hour.rain_tier))).toEqual([null, null, null]);
 });
 
-test('GET /ui answers openTimes only with both gates on', async () => {
-  const ui = async () => (await fetch(`${baseUrl}/admin/schedule/find-time/ui`)).json();
-  expect(await ui()).toEqual({ ok: true, openTimes: false });
-  process.env.GATE_OPEN_TIMES_BOX = 'true';
-  expect(await ui()).toEqual({ ok: true, openTimes: true });
-  delete process.env.GATE_BEST_TIME_HINTS;
-  expect(await ui()).toEqual({ ok: true, openTimes: false });
-});
-
 test('across every route, a technician who cannot do one of the services is left out', async () => {
   inactiveCapabilitiesForServices.mockResolvedValue([{ technician_id: 't2', service_type: 'Lawn Fertilization' }]);
   const body = await (await post({ ...LIST, serviceType: 'Pest Control', serviceTypes: ['Pest Control', 'Lawn Fertilization'] })).json();
@@ -218,8 +206,6 @@ test('the Dispatch grid\'s lit hours: the open-times search answers the board\'s
   expect(body.summary.open_times).toEqual({ from: '2026-09-01', to: '2026-09-01' });
   expect(body.summary.days.map((day) => day.date)).toEqual(['2026-09-01']);
   expect(body.summary.days[0].hours.map((hour) => hour.technician.id)).toEqual(['t1', 't2']);
-  // The pickers still ask for the box by its own gate.
-  expect(await (await fetch(`${baseUrl}/admin/schedule/find-time/ui`)).json()).toEqual({ ok: true, openTimes: false });
 });
 
 test('New Appointment (no visit yet): the box\'s search runs as the route check on a new stop', async () => {

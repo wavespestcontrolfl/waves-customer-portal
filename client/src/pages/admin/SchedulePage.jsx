@@ -206,7 +206,7 @@ import SlotConflictNotice from "../../components/schedule/SlotConflictNotice";
 import { useSlotConflicts } from "../../components/schedule/useSlotConflicts";
 import { appointmentHistory as buildAppointmentHistory } from "../../components/schedule/customerAppointments";
 
-import AvailabilityStrip, { availabilityVerdict, stripCoversRouteWarning } from "../../components/schedule/AvailabilityStrip";
+import AvailabilityStrip, { stripCoversRouteWarning } from "../../components/schedule/AvailabilityStrip";
 import IntelligenceBarShell from "../../components/admin/IntelligenceBarShell";
 import { useBestTimes } from "../../components/schedule/useBestTimes";
 import SeriesMoveNotice from "../../components/schedule/SeriesMoveNotice";
@@ -2216,29 +2216,15 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     durationEdit: true,
     technicianId: form.technicianId || undefined,
     excludeServiceIds: [service.id],
-    // The picked verdict prices ONE technician's route; with the visit set
-    // to Unassigned the gap-mode fallback would name and quote whichever
-    // technician's gap matches, and saving keeps the visit unassigned. Chips
-    // stay (picking one adopts its technician); no verdict (Codex #4120 r6 P2).
-    pickedStart: form.technicianId ? form.windowStart : undefined,
-    pickedEnd: form.windowEnd,
     // A re-picked Service address is where the save sends the visit —
     // score there, and re-score when the selection changes (Codex r7 P2).
     propertyId: selectedPropertyId || undefined,
-    // The same two best-times rows as New Appointment (owner 2026-10-08),
-    // ranked for what the save will book: the form's primary service (it can
-    // be re-picked here) and its add-on lines, in the same order as their
-    // catalog keys. The server adds a shared stop's other services when they
-    // move with it (moveScope).
+    // The open-times box: this form can change the
+    // technician, so the list ranks every technician's route.
     serviceTypes: editServices.map((item) => item.name),
     serviceKeys: editServices.map((item) => item.key || ""),
-    bestRows: true,
-    // The open-times box (GATE_OPEN_TIMES_BOX): this form can change the
-    // technician, so the list ranks every technician's route.
-    openTimes: true,
     techPick: true,
   });
-  const stripCurrent = { currentDate: form.scheduledDate, currentStart: form.windowStart };
   // A stop shared by two or more services (lawn + pest). update-details
   // writes ONE row, so a date, time or technician change on it would leave
   // the other services behind. The operator chooses here (owner rulings
@@ -2304,9 +2290,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // regroups by family), which "together" cannot then honour. The server
   // refuses a different address itself.
   const comboRegroupingEdit = form.serviceType !== comboOpened.serviceType || form.serviceKey !== comboOpened.serviceKey;
-  // A VERIFIED miss only (never "could not check"): Save stays enabled —
-  // the strip is advisory — but says what it is about to do.
-  const routeMissVerdict = slotEdited && availabilityVerdict(availability, stripCurrent)?.tone === "miss";
   // Estimate provenance: if this appointment was scheduled from an accepted
   // estimate, surface the same quote/deposit/charge card the New Appointment
   // modal and the appointment detail sheet show. The endpoint resolves the
@@ -5094,7 +5077,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   whiteSpace: "nowrap",
                 }}
               >
-                {saving ? "Saving..." : (routeMissVerdict ? "Save & take payment anyway" : "Save & take payment")}
+                {saving ? "Saving..." : "Save & take payment"}
               </button>{" "}
               <button
                 onClick={() => handleSave()}
@@ -5112,7 +5095,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   whiteSpace: "nowrap",
                 }}
               >
-                {saving ? "Saving..." : (routeMissVerdict ? "Save anyway" : "Save")}
+                {saving ? "Saving..." : "Save"}
               </button>{" "}
               <button
                 onClick={closeEditor}
@@ -6135,9 +6118,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 />
               )}{" "}
               <SlotConflictNotice
-                // The strip states the route problem itself; the
+                // The open-times box covers the route warning; the
                 // double-booking notice (no `warning`) always stays.
-                conflicts={stripCoversRouteWarning(availability, stripCurrent)
+                conflicts={stripCoversRouteWarning(availability)
                   ? slotConflicts.filter((conflict) => !conflict.warning)
                   : slotConflicts}
                 shiftWarning={slotShiftWarning}
@@ -6193,7 +6176,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     </div>
                   )}
                   <AvailabilityStrip
-                    bestRows
                     techPick
                     availability={availability}
                     currentDate={form.scheduledDate}
@@ -6925,7 +6907,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
             >
-              {saving ? "Saving..." : (routeMissVerdict ? "Save & take payment anyway" : "Save & take payment")}
+              {saving ? "Saving..." : "Save & take payment"}
             </button>
             <button
               type="button"
@@ -6944,7 +6926,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
             >
-              {saving ? "Saving..." : (routeMissVerdict ? "Save anyway" : "Save")}
+              {saving ? "Saving..." : "Save"}
             </button>
           </div>
         )}
@@ -9358,13 +9340,12 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     excludeServiceIds: [service.id],
     enabled: showManual && !!manualDate,
   });
-  // Advisory availability strip for the picked day — a chip only sets the
+  // Advisory open-times box for the picked day — a row only sets the
   // date and start select, never submits the reschedule.
   const { availability: manualAvailability } = useBestTimes({
     // Same route check as the manual save and the edit form: under
-    // GATE_ADMIN_ARRIVAL_WINDOWS the verdict and the chips must not endorse
-    // an hour the save would refuse for another customer's window
-    // (Codex #4120 r5 P1).
+    // GATE_ADMIN_ARRIVAL_WINDOWS the list must not endorse an hour the
+    // save would refuse for another customer's window (Codex #4120 r5 P1).
     arrivalWindows: true,
     date: manualDate,
     serviceId: service.id,
@@ -9375,12 +9356,6 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // The reschedule submit can't change assignment, so an unassigned
     // visit's all-tech detours would be unactionable — no tech, no hint.
     enabled: showManual && !!manualDate && !!(service.technicianId || service.technician_id),
-    pickedStart: manualTime,
-    // The same two best-times rows as New Appointment (owner 2026-10-08).
-    // The server reads what the visit books from its own rows (serviceId).
-    bestRows: true,
-    // The open-times box (GATE_OPEN_TIMES_BOX), on this visit's own route.
-    openTimes: true,
   });
 
   // One POST path for the suggested and custom pickers. A 409

@@ -179,7 +179,7 @@ async function guardHintStarts(slots, { today, sameDayFloorMin, step, spanMin, e
       return (toMin(s.start_time) ?? 0) >= floorFor(s.date) ? [s] : [];
     });
   }
-  // `byTech` (the open-times list, GATE_OPEN_TIMES_BOX): one start per
+  // `byTech` (the open-times list): one start per
   // technician, so the box can list the same hour on two routes.
   const dedupe = (list, byTech = false) => {
     const seenStarts = new Set();
@@ -403,7 +403,7 @@ async function scorePickedHourByTech({
 // a run of days around the picked one, so the search is bounded here rather
 // than by the 90-day ceiling the ranged Find-a-Time button gets.
 const SUMMARY_MAX_DAYS = 14;
-// The open-times box (GATE_OPEN_TIMES_BOX, owner 2026-10-25 "start"): 15
+// The open-times box (owner 2026-10-25 "start"): 15
 // dates out of the next four weeks.
 const OPEN_TIMES_MAX_DAYS = 28;
 
@@ -459,13 +459,13 @@ function hintSearchPlan({ hint, summary, openTimes = false, from, to, maxTo, tod
 }
 
 /**
- * True while New Appointment shows its open-times box: the box asks (GATE_OPEN_TIMES_BOX) and the hints answer
- * (GATE_BEST_TIME_HINTS; off, every hint search returns `gated`). Read at call time: the pickers ask it through
- * GET /admin/schedule/find-time/ui, and the route check's slot rule counts that list only while it is shown.
+ * True while New Appointment shows its open-times box: always shown while
+ * the hints answer (GATE_BEST_TIME_HINTS; off, every hint search returns `gated`).
+ * Read at call time so the route check's slot rule counts that list only while hints are live.
  */
 function openTimesBoxLive() {
   const { gateEnvValue } = require('../../config/feature-gates');
-  return gateEnvValue('GATE_BEST_TIME_HINTS') && gateEnvValue('GATE_OPEN_TIMES_BOX');
+  return gateEnvValue('GATE_BEST_TIME_HINTS');
 }
 
 /** Last date a summary search may cover: `from` + maxDays - 1. */
