@@ -177,22 +177,25 @@ export function UndoSendCountdownBar({ staged, onCancel, onFlush, driveway = nul
 export function StagedSheetBody({ submission, driveway = null, children }) {
   const staged = submission?.staged || null;
   const hadStagedRef = useRef(false);
+  const drivewayRef = useRef(driveway);
+  drivewayRef.current = driveway;
   useEffect(() => {
     if (staged) {
       hadStagedRef.current = true;
-      if (staged.id && (staged.status === 'pending' || staged.status === 'committing')) driveway?.onStaged?.(staged);
+      if (staged.id && (staged.status === 'pending' || staged.status === 'committing')) drivewayRef.current?.onStaged?.(staged);
     } else if (hadStagedRef.current) {
       hadStagedRef.current = false;
-      driveway?.onUndoCancelled?.();
+      drivewayRef.current?.onUndoCancelled?.();
     }
-  }, [staged, driveway]);
+  }, [staged?.id, staged?.status]);
+  const handleCancel = async () => { if (await submission.cancelStaged()) drivewayRef.current?.onUndoCancelled?.(); };
   return (
     <>
       {staged ? (
         <div className="tech-visit-body">
           <UndoSendCountdownBar
             staged={staged}
-            onCancel={submission.cancelStaged}
+            onCancel={handleCancel}
             onFlush={submission.flushStaged}
             driveway={driveway}
             busy={submission.submitting || submission.stageBusy}

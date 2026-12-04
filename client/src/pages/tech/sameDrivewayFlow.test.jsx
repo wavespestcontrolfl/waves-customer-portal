@@ -96,17 +96,30 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       await waitFor(() => expect(onCommitted).toHaveBeenCalledWith('svc-1'));
       await waitFor(() => expect(screen.getByTestId('count').textContent).toBe('0'));
 
-      // StagedSheetBody notifies driveway.onStaged even if user never taps Next
+      // StagedSheetBody notifies driveway.onStaged even if user never taps Next, and clears on cancel even if unmounted
       const onStaged = vi.fn();
+      const onUndoCancelled = vi.fn();
+      const cancelStaged = vi.fn().mockResolvedValue(true);
       render(
         <StagedSheetBody
-          submission={{ staged: { id: 'stg-2', status: 'pending', sendAfter: new Date(Date.now() + 50000).toISOString() }, cancelStage: vi.fn(), flushStage: vi.fn() }}
+          submission={{ staged: { id: 'stg-2', status: 'failed', lastError: 'Timeout' }, cancelStaged, flushStaged: vi.fn() }}
+          driveway={{ onStaged, onUndoCancelled }}
+        >
+          <div />
+        </StagedSheetBody>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Back to edit' }));
+      await waitFor(() => expect(onUndoCancelled).toHaveBeenCalledTimes(1));
+
+      render(
+        <StagedSheetBody
+          submission={{ staged: { id: 'stg-3', status: 'pending', sendAfter: new Date(Date.now() + 50000).toISOString() }, cancelStaged: vi.fn(), flushStaged: vi.fn() }}
           driveway={{ onStaged }}
         >
           <div />
         </StagedSheetBody>,
       );
-      expect(onStaged).toHaveBeenCalledWith(expect.objectContaining({ id: 'stg-2', status: 'pending' }));
+      expect(onStaged).toHaveBeenCalledWith(expect.objectContaining({ id: 'stg-3', status: 'pending' }));
     });
 
     it('extracts ONLY valid Customer home? answer from staged closeout (never chemicals or notes)', () => {

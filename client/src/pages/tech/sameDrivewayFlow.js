@@ -94,8 +94,7 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     const sendAfter = staged.sendAfter || null;
     const idempotencyKey = staged.idempotencyKey || staged.submittedBody?.idempotencyKey || null;
     setHoldsById((prev) => {
-      const cur = prev[id];
-      if (cur && cur.stageId === staged.id && cur.status === status && cur.sendAfter === sendAfter) return prev;
+      if (prev[id]?.stageId === staged.id) return prev;
       return { ...prev, [id]: { serviceId: id, serviceName: serviceLabelOf(serviceRow), stageId: staged.id, idempotencyKey, sendAfter, status, error: '', serviceRow } };
     });
   }, []);
