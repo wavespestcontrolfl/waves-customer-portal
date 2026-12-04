@@ -85,6 +85,7 @@ const PRODUCT_CLASS_ENTRIES = [
   ['Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide', FAMILY.SEDGEHAMMER],
   // The 75% formulation is a different label (not EPA 81880-24), so it does
   // not borrow SedgeHammer Plus's two-week sentence.
+  ['Sedgehammer 75%', FAMILY.SEDGE],
   ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', FAMILY.SEDGE],
   ['Dismiss', FAMILY.SEDGE],
   ['Dismiss 64 oz', FAMILY.SEDGE],
@@ -201,6 +202,7 @@ const PRODUCT_CLASS_ENTRIES = [
   // Growth regulator: its only honest line is mowing advice, which is out.
   ['Primo Maxx', null],
   ['Primo Maxx Plant Growth Regulator for Turf', null],
+  ['Quali-Pro T-Nex Plant Growth Regulator', null],
   // Soil support: gradual, no claim the owner has approved.
   ['LESCO CarbonPro-L w/ MobilEX Biostimulant Liquid Soil Amendment', null],
   ['Hydretain Liquid Humectant', null],

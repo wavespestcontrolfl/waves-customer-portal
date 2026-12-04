@@ -1610,13 +1610,44 @@ async function productIdentityEvidence(knex, submittedProducts = []) {
   }));
 }
 
+function productStatusInventoryBlock(product) {
+  if (product.active === false) {
+    return {
+      code: 'actual_inventory_product_inactive',
+      severity: 'block',
+      productId: product.id,
+      productName: product.name,
+      message: `${product.name} is inactive and cannot be completed.`,
+    };
+  }
+  if (product.tech_selectable === false) {
+    return {
+      code: 'actual_inventory_product_quarantined',
+      severity: 'block',
+      productId: product.id,
+      productName: product.name,
+      message: `${product.name} is not selectable for field applications.`,
+    };
+  }
+  return null;
+}
+
+function assertSelectableProductForCompletion(product) {
+  if (product.tech_selectable === false) {
+    const err = new Error(`Product is not selectable for field applications: ${product.name}`);
+    err.isOperational = true;
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
 async function actualProductInventoryBlocks(submittedProducts = [], database = db) {
   const productIds = [...new Set((submittedProducts || []).map((p) => p.productId).filter(Boolean))];
   if (!productIds.length) return [];
 
   const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
-    .select('id', 'name', 'active', 'inventory_on_hand', 'inventory_unit'), []);
+    .select('id', 'name', 'active', 'tech_selectable', 'inventory_on_hand', 'inventory_unit'), []);
   const productById = new Map(catalogProducts.map((product) => [String(product.id), product]));
   const blocks = [];
 
@@ -1624,14 +1655,9 @@ async function actualProductInventoryBlocks(submittedProducts = [], database = d
     if (!submitted?.productId) continue;
     const product = productById.get(String(submitted.productId));
     if (!product) continue;
-    if (product.active === false) {
-      blocks.push({
-        code: 'actual_inventory_product_inactive',
-        severity: 'block',
-        productId: product.id,
-        productName: product.name,
-        message: `${product.name} is inactive and cannot be completed.`,
-      });
+    const statusBlock = productStatusInventoryBlock(product);
+    if (statusBlock) {
+      blocks.push(statusBlock);
       continue;
     }
     if (product.inventory_on_hand == null || product.inventory_on_hand === '') continue;
@@ -9343,6 +9369,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               err.isOperational = true; err.statusCode = 400;
               throw err;
             }
+            assertSelectableProductForCompletion(product);
             if (product.active === false) {
               // Owner ruling 2026-11-26 (warn, never block): record applied
               // products even if deactivated in the catalog; warn tech & office.
@@ -17860,3 +17887,5 @@ module.exports.resolveOpenSetupFeeCoverage = resolveOpenSetupFeeCoverage;
 module.exports.buildUnmintedSetupFeeAlertBody = buildUnmintedSetupFeeAlertBody;
 module.exports.buildTerminalSetupFeeNote = buildTerminalSetupFeeNote;
 module.exports.buildTerminalManualBillingBody = buildTerminalManualBillingBody;
+module.exports.productStatusInventoryBlock = productStatusInventoryBlock;
+module.exports.assertSelectableProductForCompletion = assertSelectableProductForCompletion;

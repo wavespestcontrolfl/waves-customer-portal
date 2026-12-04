@@ -768,7 +768,8 @@ function mapProduct(product, vendorPricing = []) {
 const LAWN_PROTOCOL_PRODUCT_DEFINITIONS = [
   { key: 'prodiamine_65_wdg', label: 'Prodiamine 65 WDG', aliases: ['Prodiamine 65 WDG', 'Prodiamine'], type: 'pesticide', category: 'pre-emergent herbicide' },
   { key: 'celsius_wg', label: 'Celsius WG', aliases: ['Celsius WG', 'Celsius'], type: 'pesticide', category: 'post-emergent herbicide' },
-  { key: 'sedgehammer_plus', label: 'SedgeHammer Plus', aliases: ['Sedgehammer Plus', 'SedgeHammer Plus', 'Sedgehammer', 'SedgeHammer'], type: 'pesticide', category: 'sedge herbicide' },
+  { key: 'sedgehammer_75', label: 'Sedgehammer 75%', aliases: ['Sedgehammer 75%', 'SedgeHammer 75%'], catalogNames: ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide'], type: 'pesticide', category: 'sedge herbicide' },
+  { key: 'sedgehammer_plus', label: 'SedgeHammer Plus', aliases: ['Sedgehammer Plus', 'SedgeHammer Plus'], catalogNames: ['Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide'], type: 'pesticide', category: 'sedge herbicide' },
   { key: 'headway', label: 'Headway', aliases: ['Headway G', 'Headway'], type: 'pesticide', category: 'fungicide' },
   { key: 'lesco_24_0_11', label: 'LESCO 24-0-11', aliases: ['LESCO 24-0-11', '24-0-11'], type: 'fertilizer', category: 'fertilizer' },
   { key: 'lesco_24_2_11', label: 'LESCO 24-2-11', aliases: ['LESCO 24-2-11', '24-2-11'], type: 'fertilizer', category: 'fertilizer' },
@@ -961,33 +962,39 @@ function protocolTemplateCounts() {
   };
 }
 
+function buildInventoryListQuery(params, isAdminRequest) {
+  const { search, category, stock, sort = 'name' } = params;
+  // A technician's list carries no price or pricing flag, so a sort or a
+  // filter on one would give the hidden value back as an order or a subset.
+  const needsPricing = isAdminRequest ? params.needsPricing : undefined;
+  let query = db('products_catalog').orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name');
+  if (!isAdminRequest) query = query.where('tech_selectable', true);
+  if (search) query = query.where(function () {
+    this.whereILike('name', `%${search}%`).orWhereILike('active_ingredient', `%${search}%`);
+  });
+  if (category) query = query.where('category', category);
+  if (needsPricing === 'true') query = query.where('needs_pricing', true);
+  // "Priced" is the card's rule (GET /stats): a reviewed price. A product
+  // flagged for a price review lists under Needs Price, even while an older
+  // best_price remains (metrics audit 2026-11-01).
+  if (needsPricing === 'false') query = query.where('needs_pricing', false);
+  if (stock === 'low') {
+    query = query
+      .whereNotNull('inventory_on_hand')
+      .whereNotNull('low_stock_threshold')
+      .whereRaw('inventory_on_hand <= low_stock_threshold');
+  }
+  return query;
+}
+
 // =========================================================================
 // GET / — Dashboard: all products with pricing
 // =========================================================================
 router.get('/', async (req, res, next) => {
   try {
-    const { search, category, stock, sort = 'name', page = 1, limit = 50 } = req.query;
+    const { page = 1, limit = 50 } = req.query;
     const isAdminRequest = req.techRole === 'admin';
-    // A technician's list carries no price or pricing flag, so a sort or a
-    // filter on one would give the hidden value back as an order or a subset.
-    const needsPricing = isAdminRequest ? req.query.needsPricing : undefined;
-
-    let query = db('products_catalog').orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name');
-    if (search) query = query.where(function () {
-      this.whereILike('name', `%${search}%`).orWhereILike('active_ingredient', `%${search}%`);
-    });
-    if (category) query = query.where('category', category);
-    if (needsPricing === 'true') query = query.where('needs_pricing', true);
-    // "Priced" is the card's rule (GET /stats): a reviewed price. A product
-    // flagged for a price review lists under Needs Price, even while an older
-    // best_price remains (metrics audit 2026-11-01).
-    if (needsPricing === 'false') query = query.where('needs_pricing', false);
-    if (stock === 'low') {
-      query = query
-        .whereNotNull('inventory_on_hand')
-        .whereNotNull('low_stock_threshold')
-        .whereRaw('inventory_on_hand <= low_stock_threshold');
-    }
+    const query = buildInventoryListQuery(req.query, isAdminRequest);
 
     const offset = (parseInt(page) - 1) * parseInt(limit);
     const countQuery = query.clone().clearOrder().clearSelect().count('* as count');
@@ -4428,6 +4435,8 @@ router._test = {
   recalcBestPrice,
   vendorRowPricePerOz,
   approvedPerOzFields,
+  LAWN_PROTOCOL_PRODUCT_DEFINITIONS,
+  protocolProductReferences,
   scoreVendorRows,
   snapshotPricingFields,
 };
