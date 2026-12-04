@@ -198,6 +198,31 @@ describe('Pre-Slab naming, stale service_interest recalc, Scope summary, and pri
     }, { pricingAuthority: 'SERVER' });
     expect(serverRepricePersisted.service_interest).toBe('Pest Control');
 
+    const retainedInputReprice = buildEstimatePersistenceFields({
+      category: 'COMMERCIAL',
+      serviceInterest: 'Termite + Rodent',
+      estimateData: {
+        inputs: { svcTrenching: true, svcRodentTrap: true },
+        result: {
+          oneTime: { items: [{ service: 'trenching', name: 'Trenching', price: 900 }] },
+        },
+      },
+    }, { pricingAuthority: 'SERVER' });
+    expect(retainedInputReprice.service_interest).toBe('Termite');
+
+    const recurringWithAreaAddon = {
+      id: 'est-lawn-web-sweep',
+      token: 'tok-lawn-web-sweep',
+      category: 'RESIDENTIAL',
+      estimate_data: {
+        result: {
+          recurring: { services: [{ service: 'lawn_care', monthly: 75, visitsPerYear: 9 }] },
+          oneTime: { items: [{ service: 'area_addon', addOnKey: 'web_sweep', price: 95 }] },
+        },
+      },
+    };
+    expect(inferEstimateServiceInterest(recurringWithAreaAddon, { preferStructured: true })).toBe('Lawn Care + Web Sweep');
+
     const sameFamily = {
       id: 'est-termite-plus-preslab',
       token: 'tok-termite-plus-preslab',

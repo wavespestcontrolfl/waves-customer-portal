@@ -1310,7 +1310,11 @@ async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMe
   if (email.provider === 'sendgrid' && email.versionId && typeof email.text === 'string') {
     const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimateRow, db, { attachPdf });
     const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
-    const noVisitLine = require('../services/estimate-no-visit-line').noVisitLineFor(estimateRow, { proposalMode });
+    const noVisit = require('../services/estimate-no-visit-line');
+    const noVisitLine = noVisit.noVisitLineForSend(
+      reviewedMessages,
+      noVisit.noVisitLineFor(estimateRow, { proposalMode }),
+    );
     try {
       const rendered = await EmailTemplateLibrary.renderVersion(
         email.versionId,

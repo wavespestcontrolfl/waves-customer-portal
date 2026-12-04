@@ -567,8 +567,9 @@ function structuredServiceLinesFromData(estimate = {}) {
       oneTimeLines = [...oneTimeLines, ...preSlabLines];
     }
   }
+  const addOnLines = areaAddOnLinesFromData(rawData, pricingAuthority);
   if (commercialLines.length) {
-    return [...commercialLines, ...recurringLines, ...oneTimeLines];
+    return [...commercialLines, ...recurringLines, ...oneTimeLines, ...addOnLines];
   }
   if (recurringLines.length) {
     const recurringLabels = new Set(
@@ -580,10 +581,13 @@ function structuredServiceLinesFromData(estimate = {}) {
       const label = l.summaryLabel || SERVICE_LINE_LABELS[l.key];
       return Boolean(label && !recurringLabels.has(label));
     });
-    return [...recurringLines, ...extraOneTime];
+    return [...recurringLines, ...extraOneTime, ...addOnLines];
   }
 
-  const addOnLines = areaAddOnLinesFromData(rawData, pricingAuthority);
+  if (oneTimeLines.length) {
+    return [...oneTimeLines, ...addOnLines];
+  }
+
   return [...mergeOneTimeAndInputLines(estimate, rawData, oneTimeLines), ...addOnLines];
 }
 
