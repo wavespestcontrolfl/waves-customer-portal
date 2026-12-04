@@ -45,7 +45,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_ORIGINAL_PHOTO_BYTES = 20 * 1024 * 1024;
 const originalPhotoUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_ORIGINAL_PHOTO_BYTES, files: 1, fields: 0, parts: 1 },
+  limits: { fileSize: MAX_ORIGINAL_PHOTO_BYTES, files: 1, fields: 0 },
 }).single('photo');
 
 function runOriginalPhotoUpload(req, res) {
@@ -54,23 +54,30 @@ function runOriginalPhotoUpload(req, res) {
   });
 }
 
-async function authorizeOriginalPhotoUpload(req, photoId, conn = db, { lockVisit = false } = {}) {
-  const row = await conn('lawn_assessment_photos as lap')
+async function authorizeOriginalPhotoUpload(req, photoId) {
+  const row = await db('lawn_assessment_photos as lap')
     .leftJoin('lawn_assessments as la', 'lap.assessment_id', 'la.id')
     .where('lap.id', photoId)
     .first('lap.*', 'la.service_id as assessment_service_id');
   if (!row) return null;
   if (!(await technicianServicesCustomer(req, row.customer_id))) return null;
   if (row.assessment_service_id) {
-    let visitQuery = technicianCurrentVisitFilter(
+    const owned = await technicianCurrentVisitFilter(
       req,
-      conn('scheduled_services').where('scheduled_services.id', row.assessment_service_id),
-    );
-    if (lockVisit && typeof visitQuery.forUpdate === 'function') visitQuery = visitQuery.forUpdate();
-    const owned = await visitQuery.first('scheduled_services.id');
+      db('scheduled_services').where('scheduled_services.id', row.assessment_service_id),
+    ).first('scheduled_services.id');
     if (!owned) return null;
   }
   return row;
+}
+
+async function assertOriginalPhotoStillOwned(req, trx, photoRow) {
+  if (photoRow.assessment_service_id) {
+    await assertVisitStillOwned(req, trx, photoRow.assessment_service_id);
+  } else {
+    await assertCustomerVisitStillOwned(req, trx, photoRow.customer_id);
+  }
+  return true;
 }
 
 async function uploadAssessPhotoToS3({ photoData, assessmentId, customerId, index, mimeType, ext }) {
@@ -1773,12 +1780,13 @@ router.post('/photos/:photoId/original', async (req, res, next) => {
       detected: parsed.detected,
       photoService: PhotoService,
       db,
-      assertAuthorized: (trx) => authorizeOriginalPhotoUpload(req, photoId, trx, { lockVisit: true }).then(Boolean),
+      assertAuthorized: (trx) => assertOriginalPhotoStillOwned(req, trx, photoRow),
     });
     res.json(outcome);
   } catch (err) {
     if (ORIGINAL_CLIENT_ERROR_STATUSES.has(err?.status)) {
-      return res.status(err.status).json({ error: err.message });
+      const msg = err.status === 404 ? 'Photo not found' : err.message;
+      return res.status(err.status).json({ error: msg });
     }
     next(err);
   }
