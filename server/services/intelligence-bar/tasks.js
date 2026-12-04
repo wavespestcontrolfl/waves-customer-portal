@@ -99,11 +99,6 @@ function continuationError(task, receipts, { selectedTarget } = {}) {
       || (task.state === 'awaiting_approval' && !receipts.length)) {
     return { error: 'This task has no interrupted step to continue.', code: 'not_resumable' };
   }
-  // A history with tool-search blocks AND thinking blocks cannot be rewritten for
-  // a resume (a model change between the request and the resume): refuse it.
-  if (require('./tool-search').hasSearchAndThinking(task.checkpoint)) {
-    return { error: 'This saved request cannot be continued after a model change. Start the request again.', code: 'not_resumable' };
-  }
   // A task marked by the retired OpenAI backup (none is saved in production) is never
   // sent to Anthropic half-way through its history.
   if (task.request?.model_provider === 'openai_backup') {

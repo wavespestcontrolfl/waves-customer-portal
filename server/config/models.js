@@ -125,31 +125,6 @@ function anthropicAcceptsEffort(model, level) {
 // take the floor like Opus 5.5.
 const ANTHROPIC_THINKING_FLOOR_RE = /^claude-opus-[5-9](?![0-9])|^claude-sonnet-5(?![0-9])|^claude-sonnet-5-[0-9]|^claude-sonnet-[6-9](?![0-9])|^claude-(fable|mythos)-/;
 
-// Does `model` think by default (so its replies can carry thinking blocks even
-// when the caller sends no `thinking` parameter)? Wider than the floor list on
-// purpose, and fail-safe for new ids: every Claude family numbered 5 or later
-// (Opus, Sonnet, Haiku 5.5 with adaptive thinking on by default, and any
-// family added later), plus Fable and Mythos. The floor list stays the
-// max_tokens rule and is not changed by this. The Intelligence Bar's tool
-// search reads it: a model that thinks by default does not get tool search.
-const ANTHROPIC_THINKS_BY_DEFAULT_RE = /^claude-[a-z]+-[5-9](?![0-9])|^claude-(fable|mythos)-/;
-function anthropicThinksByDefault(model) {
-  const id = String(model || '');
-  return ANTHROPIC_THINKS_BY_DEFAULT_RE.test(id) || ANTHROPIC_THINKING_FLOOR_RE.test(id);
-}
-
-// Does `model` accept Anthropic's tool search tool (tool_search_tool_*_20251119)?
-// The list is the "Model compatibility" table of
-// platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool
-// (read 2026-10-13): Opus 4.5 and later, Sonnet 4.5 and later, Haiku 4.5 and
-// later, Fable and Mythos; "Claude Opus 4.1 and earlier models don't support
-// the tool search tool." An unknown id is NOT supported (fail closed: the
-// caller keeps its ordinary tool list).
-const ANTHROPIC_TOOL_SEARCH_RE = /^claude-(?:opus|sonnet|haiku)-4-(?:[5-9]|[1-9][0-9])(?![0-9])|^claude-(?:opus|sonnet|haiku)-[5-9](?![0-9])|^claude-(fable|mythos)-/;
-function anthropicSupportsToolSearch(model) {
-  return ANTHROPIC_TOOL_SEARCH_RE.test(String(model || ''));
-}
-
 // Does `model` accept a `role: "system"` message carrying `tool_addition`
 // blocks (mid-conversation tool changes)? The list is the one the tool-changes
 // beta names in platform.claude.com/docs/en/build-with-claude/
@@ -190,8 +165,8 @@ function anthropicThinkingAlwaysOn(model) {
 // switchboard can say what a selector returns to when its Railway override is
 // deleted. Each const below reads `process.env.X || DEFAULTS.KEY`.
 const DEFAULTS = Object.freeze({
-  FLAGSHIP: 'claude-opus-4-8',
-  WORKHORSE: 'claude-sonnet-5',
+  FLAGSHIP: 'claude-opus-5-5',
+  WORKHORSE: 'claude-sonnet-5-5',
   // Routine internal lanes that used to ride the flagship (owner 2026-10-04):
   // staff wiki Q&A, vendor invoice PDFs, lead synopsis. Expense categories
   // stay on the flagship (2026-10-04 bake-off: Sonnet 5.5 filed equipment as
@@ -202,12 +177,12 @@ const DEFAULTS = Object.freeze({
   // Not for Fable / Mythos: the two direct sites treat a refusal as a failed
   // read, with no second provider.
   ROUTINE: 'claude-sonnet-5-5',
-  FAST: 'claude-sonnet-5',
+  FAST: 'claude-sonnet-5-5',
   VOICE: 'claude-sonnet-5',
-  VISION: 'claude-opus-4-8',
-  DEEP: 'claude-opus-4-8',
+  VISION: 'claude-opus-5-5',
+  DEEP: 'claude-opus-5-5',
   EXTREME: 'claude-fable-5-1',
-  LAWN_CHALLENGE: 'claude-opus-4-8',
+  LAWN_CHALLENGE: 'claude-opus-5-5',
   // Live-call upset-caller check (owner 2026-11-16 "use haiku"): a tiny classifier read, Haiku 5.5.
   LIVE_CALL: 'claude-haiku-5-5',
   // SiteOne deals bell end-date read (owner 2026-11-19 "B"): one small extraction per deal email, Haiku 5.5.
@@ -234,8 +209,8 @@ const DEFAULTS = Object.freeze({
   // paths take effort from MODEL_ANTHROPIC_EFFORT; each Managed Agent keeps
   // the level it was registered with.
   CONTENT: 'claude-opus-5-5',
-  OPENAI_BALANCED: 'gpt-5.6-terra',
-  OPENAI_FAST: 'gpt-5.6-luna',
+  OPENAI_BALANCED: 'gpt-6.2-sol',
+  OPENAI_FAST: 'gpt-6.2-sol',
   // Structured reads a technician waits on: the Fast Complete fact readers
   // (voice, lane and typed voice fill). Each call has 10 s split across two
   // legs, so the first model gets about 5 s. This stays on Luna when
@@ -252,17 +227,17 @@ const DEFAULTS = Object.freeze({
   OPENAI_VOICE_REALTIME: 'gpt-realtime-2.1',
   OPENAI_REPORT_WRITER: 'gpt-5.6-sol',
   OPENAI_FRONTIER: 'gpt-6-astra',
-  OPENAI_ESTIMATE_VISION: 'gpt-6-sol',
-  OPENAI_IMAGE_SCREEN: 'gpt-5.6-sol',
+  OPENAI_ESTIMATE_VISION: 'gpt-6.2-sol',
+  OPENAI_IMAGE_SCREEN: 'gpt-6.2-sol',
   // Plant/tree/shrub/palm photo ID second opinion (owner ruling 2026-09-28,
   // replaces the 09-26 "no Claude" ruling for the PLANT ENGINE ONLY — the
   // pest engine's photoIdVision ladder is unchanged): Gemini 3.8 Flash first,
-  // GPT-6 Sol as the second opinion.
-  OPENAI_PLANT_ID: 'gpt-6-sol',
-  // Lawn visit assessment backup leg (owner ruling 2026-09-29): GPT-6 Sol
+  // GPT-6.2 Sol as the second opinion.
+  OPENAI_PLANT_ID: 'gpt-6.2-sol',
+  // Lawn visit assessment backup leg (owner ruling 2026-09-29): GPT-6.2 Sol
   // replaces Astra, matching the plant engine's second opinion — about a
   // third of Astra's cost and no worse on the hardest photo tests.
-  OPENAI_LAWN_ASSESSMENT: 'gpt-6-sol',
+  OPENAI_LAWN_ASSESSMENT: 'gpt-6.2-sol',
   // Lawn visit assessment name referee (owner ruling 2026-09-29): Claude Fable
   // 5.1 at high effort, a tie-break on grass type / finding names only, and
   // only when Gemini and the Sol second opinion disagreed. Dark behind
@@ -333,7 +308,7 @@ const DEFAULTS = Object.freeze({
   GEMINI_TEXT_BEST: 'gemini-3.5-flash',
   GEMINI_VISION_FALLBACK: 'gemini-3.8-flash',
   OPENAI_EMBEDDING: 'text-embedding-3-small',
-  SMS_SONNET: 'claude-sonnet-5',
+  SMS_SONNET: 'claude-sonnet-5-5',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
   GEMINI_IMAGE_STABLE: 'gemini-2.5-flash-image',
@@ -592,6 +567,7 @@ const MODEL_CATALOG = {
   // services/llm/deep.js, so only DEEP / EXTREME selectors may take it.
   'claude-fable-5-1': { label: 'Claude Fable 5.1', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
   'claude-fable-5': { label: 'Claude Fable 5', provider: 'anthropic', caps: ['text', 'vision'], status: 'legacy', requires: 'deep' },
+  'claude-haiku-5-5': { label: 'Claude Haiku 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
   'claude-haiku-4-5-20251001': { label: 'Claude Haiku 4.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' },
   'gpt-6.2-sol': { label: 'GPT-6.2 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
   'gpt-6-astra': { label: 'GPT-6 Astra', provider: 'openai', caps: ['text', 'vision'], status: 'current' },
@@ -976,8 +952,6 @@ module.exports = {
   ANTHROPIC_EFFORT_CAPABLE_RE,
   anthropicAcceptsEffort,
   ANTHROPIC_THINKING_FLOOR_RE,
-  anthropicThinksByDefault,
-  anthropicSupportsToolSearch,
   anthropicSupportsMidConversationTools,
   ANTHROPIC_FAST_MODE_PRICE_MULTIPLIER,
   ANTHROPIC_THINKING_REQUIRED_RE,

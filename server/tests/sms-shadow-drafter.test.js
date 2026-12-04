@@ -12,7 +12,7 @@ const {
   PROMPT_VERSION,
   INTENDED_ACTION_TYPES,
 } = require('../services/sms-shadow-drafter');
-const { CUSTOMER_SMS_HOUSE_VOICE, AGENT_CONFIG } = require('../services/ai-assistant/managed-agent-config');
+const { CUSTOMER_SMS_HOUSE_VOICE } = require('../services/sms-house-voice');
 
 // Independent-review P1 (PR #5331): the documented contract (module header,
 // ~lines 87-92) says gate-off buildSystemPromptWithProfile/buildFactsBlock
@@ -280,10 +280,9 @@ describe('sms shadow drafter — response parsing', () => {
 });
 
 describe('sms shadow drafter — prompt contract', () => {
-  test('system prompt embeds the exact house voice the live assistant uses', () => {
+  test('system prompt embeds the exact shared house voice', () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain(CUSTOMER_SMS_HOUSE_VOICE);
-    expect(AGENT_CONFIG.system).toContain(CUSTOMER_SMS_HOUSE_VOICE);
     // The draft is treated as customer-facing (it may be auto-sent once an
     // intent graduates), so the prompt must instruct send-safe output — NOT
     // the old "internal evaluation only, never sent" framing.
@@ -900,8 +899,7 @@ describe('v9 — natural voice + owner-approved voice profile', () => {
     // v10 owner additions: anti-AI-tic lines (em dashes, filler, performed warmth)
     expect(CUSTOMER_SMS_HOUSE_VOICE).toMatch(/No em dashes/);
     expect(CUSTOMER_SMS_HOUSE_VOICE).toMatch(/Never perform enthusiasm/);
-    // and the live assistant + drafter still share the exact text
-    expect(AGENT_CONFIG.system).toContain(CUSTOMER_SMS_HOUSE_VOICE);
+    // and the drafter still embeds the exact shared voice text
     expect(buildSystemPrompt()).toContain(CUSTOMER_SMS_HOUSE_VOICE);
   });
 

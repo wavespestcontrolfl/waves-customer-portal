@@ -1637,13 +1637,13 @@ async function lookupPropertyFromAI(address) {
     // default 2x-3x cost/latency multiplier on transient errors (degrades to null).
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, maxRetries: 0 });
 
-    const resp = await client.messages.create({
+    const resp = await ledgerCall('anthropic', MODELS.WORKHORSE, () => client.messages.create({
       model: MODELS.WORKHORSE,
-      // 8192, not 1536: WORKHORSE resolves to models with adaptive thinking on
+      // 8192 ceiling via anthropicMaxTokens(MODELS.WORKHORSE, 1536): WORKHORSE resolves to models with adaptive thinking on
       // by default, and max_tokens caps thinking + text TOGETHER. At 1536 the
       // thinking spend across 5 web searches exhausted the budget before the
       // JSON was written ("no text block in response", live 2026-07-27).
-      max_tokens: 8192,
+      max_tokens: anthropicMaxTokens(MODELS.WORKHORSE, 1536),
       tools: [{
         type: 'web_search_20250305',
         name: 'web_search',
@@ -1653,7 +1653,7 @@ async function lookupPropertyFromAI(address) {
         role: 'user',
         content: buildPropertyPrompt(address),
       }],
-    }, { timeout: timeoutMs });
+    }, { timeout: timeoutMs }), { laneId: 'property_trio' });
 
     const elapsedMs = Date.now() - t0;
     const textBlock = (resp.content || []).filter((b) => b.type === 'text').pop();

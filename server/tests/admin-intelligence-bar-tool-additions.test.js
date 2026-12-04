@@ -10,7 +10,6 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 process.env.ANTHROPIC_API_KEY = 'test-key';
 process.env.GATE_IB_PLATFORM = 'true';
-process.env.GATE_IB_TOOL_SEARCH = 'true';
 process.env.MODEL_FLAGSHIP = 'claude-opus-5-5';
 
 const mockMessagesCreate = jest.fn();

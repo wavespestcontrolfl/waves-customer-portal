@@ -623,10 +623,9 @@ const LANES = [
   // ── Managed agents (Anthropic only) ──
   L('agent_bi', 'Weekly BI briefing agent', 'bi-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
   L('agent_lead', 'Lead response agent', 'lead-response-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
-  L('agent_content', 'Content, blog writer, refresh agents', 'content/content-agent-config.js, content/agents/writer-agent-config.js, content/agents/refresh-agent-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
+  L('agent_content', 'Content, blog writer, refresh agents', 'content/agents/writer-agent-config.js, content/agents/refresh-agent-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
   L('agent_meta', 'Meta rewriter agent', 'content/agents/meta-rewriter-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
   L('agent_backlink', 'Backlink strategy agent', 'seo/backlink-strategy-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
-  L('agent_assistant', 'Customer assistant (managed)', 'ai-assistant/managed-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
 
   // ── Specialized / locked ──
   L('call_extraction', 'Call extraction V2', 'call-recording-processor.js', 'locked',
@@ -847,7 +846,6 @@ const LANE_AREA = {
   agent_content: 'agents',
   agent_meta: 'agents',
   agent_backlink: 'agents',
-  agent_assistant: 'agents',
   expense_categorize: 'office',
   tax_advisor: 'office',
   inventory_research: 'office',
@@ -1022,7 +1020,6 @@ const LANE_DESCRIBE = {
   agent_content: 'Content, blog writer and refresh',
   agent_meta: 'Rewrites page meta',
   agent_backlink: 'Backlink strategy',
-  agent_assistant: 'Customer assistant',
   expense_categorize: 'Categorises expenses',
   tax_advisor: 'Weekly tax advice',
   inventory_research: 'Matches vendors and researches prices',
@@ -1276,8 +1273,27 @@ function getSwitchboard() {
   };
 }
 
+function warnUncataloguedModels(log = console) {
+  try {
+    const { lanes } = getSwitchboard();
+    const missing = new Set();
+    for (const lane of lanes) {
+      if (lane.policy === 'locked') continue;
+      for (const leg of [lane.primary, lane.fallback, lane.retry, ...(lane.also || [])]) {
+        if (leg?.model && !MODEL_CATALOG[leg.model]) missing.add(`${lane.id}:${leg.model}`);
+      }
+    }
+    if (missing.size) {
+      log.warn(`[model-switchboard] WARN resolved model(s) missing from MODEL_CATALOG: ${[...missing].join(', ')}`);
+    }
+  } catch (err) {
+    log.warn(`[model-switchboard] catalog boot check failed: ${err.message}`);
+  }
+}
+
 module.exports = {
   getSwitchboard,
+  warnUncataloguedModels,
   resolveRef,
   providerOf,
   // exported for the drift test

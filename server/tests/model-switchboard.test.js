@@ -870,4 +870,24 @@ describe('voice_relay — picker vs runtime allowlist, and blast-radius attribut
       else process.env.GATE_CALL_EXTRACTION_SYSTEM_PROMPT = savedGate;
     }
   });
+
+  it('warnUncataloguedModels is silent on defaults and warns once for an uncatalogued non-locked model', () => {
+    const cleanLog = { warn: jest.fn() };
+    jest.resetModules();
+    require('../services/model-switchboard').warnUncataloguedModels(cleanLog);
+    expect(cleanLog.warn).not.toHaveBeenCalled();
+
+    const prevFlagship = process.env.MODEL_FLAGSHIP;
+    process.env.MODEL_FLAGSHIP = 'claude-uncatalogued-99';
+    try {
+      jest.resetModules();
+      const warnLog = { warn: jest.fn() };
+      require('../services/model-switchboard').warnUncataloguedModels(warnLog);
+      expect(warnLog.warn).toHaveBeenCalledTimes(1);
+      expect(warnLog.warn.mock.calls[0][0]).toContain('claude-uncatalogued-99');
+    } finally {
+      if (prevFlagship === undefined) delete process.env.MODEL_FLAGSHIP;
+      else process.env.MODEL_FLAGSHIP = prevFlagship;
+    }
+  });
 });
