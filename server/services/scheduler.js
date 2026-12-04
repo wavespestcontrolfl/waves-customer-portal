@@ -1093,6 +1093,14 @@ function initScheduledJobs() {
     return;
   }
 
+  cron.schedule('* * * * *', async () => {
+    try {
+      await require('./schedule-block-reminders').processDueScheduleBlockReminders();
+    } catch (err) {
+      logger.error(`[schedule-block-reminders] sweep failed: ${err.code || err.name}`);
+    }
+  }, { timezone: 'America/New_York' });
+
   // Public forecast history: first successful snapshot per city / ET day.
   // Afternoon retry fills weather gaps, never rewrites morning predictions.
   cron.schedule('15 8,14 * * *', async () => {

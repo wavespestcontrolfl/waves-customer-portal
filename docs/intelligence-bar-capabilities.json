@@ -43647,6 +43647,81 @@
         "review": "PR #9288 multi-home Access & Preferences selector: read-only GET of customer properties and property-scoped preferences for admin Customer 360 profile UI.",
         "reason": "Read-only admin UI fetch (adminAuthenticate + requireAdmin) for multi-home property selector and secondary-home preference display/refresh. No mutation, no customer send. Intelligence Bar parity remains unsupported and unverified."
       }
+    },
+    {
+      "id": "4fa5af565d24f63b050a0171",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/ScheduleBlockModal.jsx",
+        "line": 121,
+        "handler": "handleDelete"
+      },
+      "operation": {
+        "method": "DELETE",
+        "endpoint": "/admin/schedule/blocks/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ys_L_1WlG1SMii1cPbhK7d_92m4xQrkTskdn3Tl_mtY",
+      "evidence": [
+        "client/src/components/schedule/ScheduleBlockModal.test.jsx",
+        "server/tests/schedule-block-reminders.test.js",
+        "server/tests/schedule-block-reminders-postgres.test.js"
+      ],
+      "exception": {
+        "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
+        "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
+    },
+    {
+      "id": "8003ea4ad06696e5c1f7c597",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/ScheduleBlockModal.jsx",
+        "line": 86,
+        "handler": "handleSubmit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/schedule/blocks",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "Fv7qbWNnSjJ03a2YcFD0skFfsz1KfuvFuyymMHtWpEc",
+      "evidence": [
+        "client/src/components/schedule/ScheduleBlockModal.test.jsx",
+        "server/tests/schedule-block-reminders.test.js",
+        "server/tests/schedule-block-reminders-postgres.test.js"
+      ],
+      "exception": {
+        "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
+        "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
+    },
+    {
+      "id": "a4deeda4aebcee2ff2afba20",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/ScheduleBlockModal.jsx",
+        "line": 56,
+        "handler": "load"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/blocks",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "uGdcKHYZ-Jck3-kObA_xLmzm3bZ7JNlAQU40_ITMDxM",
+      "evidence": [
+        "client/src/components/schedule/ScheduleBlockModal.test.jsx",
+        "server/tests/schedule-block-reminders.test.js",
+        "server/tests/schedule-block-reminders-postgres.test.js"
+      ],
+      "exception": {
+        "review": "PR #9297 (2026-12-04): admin-only ScheduleBlockModal GET/POST/DELETE /api/admin/schedule/blocks for mid-day staff time blocks and phone push/bell reminders.",
+        "reason": "Dedicated Admin -> Schedule modal for staff personal time blocks and phone push alerts; Intelligence Bar write-tool exposure is intentionally out of scope for this PR."
+      }
     }
   ],
   "backend": {

@@ -254,6 +254,7 @@ jobs:
             tests/r2-cancel-plan-and-offboarding-2.test.js \
             tests/r2-customer-merge-and-account-attach-2.test.js \
             tests/referral-existing-customer-domestic-phone.test.js \
+            tests/schedule-block-reminders-postgres.test.js \
             tests/series-extend-anchor-exception-refuter.test.js \
             tests/series-extend-anchor-ignores-exception.test.js
           IB_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_ib_workflow_ci npx jest --ci --silent --runInBand tests/intelligence-bar-workflow-baseline-db.test.js
