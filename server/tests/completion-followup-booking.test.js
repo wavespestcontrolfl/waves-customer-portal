@@ -429,11 +429,12 @@ describe('route check on saves', () => {
 });
 
 describe('cancelled split-installment Visit 2 rebook preservation', () => {
-  function installSplitRebook({ priorChild, priorInvoice = null } = {}) {
+  function installSplitRebook({ priorChild, priorInvoice = null, priorInvoices = null } = {}) {
     const writes = [];
     const cols = {
-      ...COLS, estimated_price: {}, create_invoice_on_complete: {}, payer_id: {},
+      ...COLS, estimated_price: {}, create_invoice_on_complete: {}, payer_id: {}, prepaid_amount: {},
     };
+    const invoiceList = Array.isArray(priorInvoices) ? priorInvoices : (priorInvoice ? [priorInvoice] : []);
     const makeTxOrDb = (isTx) => (table) => {
       let filter = {};
       let notInStatuses = [];
@@ -450,6 +451,9 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
           filter = { ...filter, ...arg };
         }
       };
+      const matchingInvoices = () => invoiceList.filter(
+        (inv) => !notInStatuses.includes(inv.status) && !(inv.linkVia === 'service_record_id' && linkMode === 'direct'),
+      );
       const chain = {
         where: (w) => { evalWhereArg(w); return chain; },
         whereNull: () => chain,
@@ -463,13 +467,10 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
           writes.push({ table, row });
           return { returning: async () => [{ id: 'fu-split', scheduled_date: '2026-10-05', status: 'pending', technician_id: 'tech-1' }] };
         },
+        then: (onFulfilled, onRejected) => Promise.resolve(table === 'invoices' ? matchingInvoices() : []).then(onFulfilled, onRejected),
         first: async () => {
           if (table === 'service_records') return FROZEN;
-          if (table === 'invoices') {
-            if (!priorInvoice || notInStatuses.includes(priorInvoice.status)) return null;
-            if (priorInvoice.linkVia === 'service_record_id' && linkMode === 'direct') return null;
-            return priorInvoice;
-          }
+          if (table === 'invoices') return matchingInvoices()[0] || null;
           if (table === 'scheduled_services') {
             if (hasWhereIn && filter.followup_included === false) return priorChild;
             if (filter.followup_source_service_id) return null;
@@ -531,7 +532,7 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       priorChild: {
         id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null,
       },
-      priorInvoice: { id: 'inv-1', status: 'paid', linkVia: 'service_record_id' },
+      priorInvoice: { id: 'inv-1', status: 'paid', total: '175.00', linkVia: 'service_record_id' },
     });
     const out = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
     expect(out.status).toBe(200);
@@ -540,6 +541,29 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       estimated_price: 0,
       create_invoice_on_complete: false,
     }));
+
+    // Full prepayment on cancelled child -> does not double-charge
+    const prepaid = installSplitRebook({
+      priorChild: { id: 'old-fu-pre', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, prepaid_amount: '175.00' },
+    });
+    const prepaidOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(prepaidOut.status).toBe(200);
+    expect(prepaid.writes[0].row).toEqual(expect.objectContaining({ followup_included: true, estimated_price: 0 }));
+
+    // Partial paid invoice ($50 of $175) or paid + unsettled invoice -> holds 409 instead of waiving charge
+    for (const invs of [
+      [{ id: 'inv-part', status: 'paid', total: '50.00' }],
+      [{ id: 'inv-paid', status: 'paid', total: '175.00' }, { id: 'inv-extra', status: 'sent', total: '175.00' }],
+    ]) {
+      const heldSettle = installSplitRebook({
+        priorChild: { id: 'old-fu-mix', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true },
+        priorInvoices: invs,
+      });
+      const heldOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+      expect(heldOut.status).toBe(409);
+      expect(heldOut.body.code).toBe('followup_prior_invoice_pending_settlement');
+      expect(heldSettle.writes).toEqual([]);
+    }
   });
 
   test('refuses commit if resolved split billing drifts from approved IB card expectation', async () => {

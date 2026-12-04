@@ -113,7 +113,7 @@ async function bookCompletionFollowup(input = {}) {
     return pinDriftReply(existing, pins) || reply(200, { ...(dryRun ? { dryRun: true } : { success: true }), alreadyScheduled: true, appointment: { id: existing.id, scheduledDate: serviceDateOnly(existing.scheduled_date), status: existing.status } });
   }
 
-  const { priorBilling, holdReply } = await resolvePriorSplitFollowupBilling(db, svc.id);
+  const { priorBilling, holdReply } = await resolvePriorSplitFollowupBilling(db, svc.id, cols);
   if (holdReply) return holdReply;
   const insertData = buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technicianOverride, priorBilling });
   const badWindow = windowRefusal(insertData, expectedWindow);
@@ -376,34 +376,49 @@ function pinDriftReply(row, { expectedWindow, expectedTechnicianId, expectedCust
   });
 }
 
-async function resolvePriorSplitFollowupBilling(conn, sourceServiceId) {
+function pendingSettlementHold() {
+  return {
+    priorBilling: null,
+    holdReply: reply(409, {
+      error: 'The cancelled follow-up still has an unsettled invoice or prepayment — wait for settlement or check Billing Recovery.',
+      code: 'followup_prior_invoice_pending_settlement',
+    }),
+  };
+}
+
+function summarizePriorInvoices(invoices, priorCents) {
+  let paidCents = 0;
+  for (const inv of invoices) {
+    if (String(inv.status || '').toLowerCase() !== 'paid') return { hold: true, paidCents: 0 };
+    paidCents += Math.round(Number(inv.total ?? inv.amount_paid ?? 0) * 100);
+  }
+  return { hold: paidCents > 0 && paidCents < priorCents, paidCents };
+}
+
+async function resolvePriorSplitFollowupBilling(conn, sourceServiceId, cols = {}) {
   const InvoiceService = require('./invoice');
+  const selectCols = ['id', 'status', 'estimated_price', 'create_invoice_on_complete', 'payer_id'];
+  if (cols.prepaid_amount) selectCols.push('prepaid_amount');
   let query = conn('scheduled_services').where({ followup_source_service_id: sourceServiceId, followup_included: false });
   if (typeof query.whereIn === 'function') query = query.whereIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES);
   if (typeof query.orderBy === 'function') query = query.orderBy('created_at', 'desc');
-  const prior = await query.first('id', 'status', 'estimated_price', 'create_invoice_on_complete', 'payer_id');
-  const priorPrice = Number(prior && prior.estimated_price);
-  if (!prior || !FOLLOWUP_CHILD_INACTIVE_STATUSES.includes(String(prior.status || '').toLowerCase()) || !(priorPrice > 0)) {
+  const prior = await query.first(...selectCols);
+  const priorCents = Math.round(Number((prior && prior.estimated_price) || 0) * 100);
+  if (!prior || !FOLLOWUP_CHILD_INACTIVE_STATUSES.includes(String(prior.status || '').toLowerCase()) || priorCents <= 0) {
     return { priorBilling: null, holdReply: null };
   }
-  const activeInvoice = await InvoiceService
-    .unresolvedInvoicesForCancelledService(conn, prior.id)
-    .first('id', 'status');
-  if (activeInvoice) {
-    if (String(activeInvoice.status || '').toLowerCase() === 'paid') {
-      return { priorBilling: null, holdReply: null };
-    }
-    return {
-      priorBilling: null,
-      holdReply: reply(409, {
-        error: 'The cancelled follow-up still has an unsettled invoice — wait for cancellation or payment to settle and retry.',
-        code: 'followup_prior_invoice_pending_settlement',
-      }),
-    };
-  }
+  const prepaidCents = Math.round(Number(prior.prepaid_amount || 0) * 100);
+  if (prepaidCents >= priorCents) return { priorBilling: null, holdReply: null };
+  if (prepaidCents > 0) return pendingSettlementHold();
+
+  const unresolved = await InvoiceService.unresolvedInvoicesForCancelledService(conn, prior.id).select('id', 'status', 'total');
+  const summary = summarizePriorInvoices(Array.isArray(unresolved) ? unresolved : [], priorCents);
+  if (summary.hold) return pendingSettlementHold();
+  if (summary.paidCents >= priorCents) return { priorBilling: null, holdReply: null };
+
   return {
     priorBilling: {
-      estimated_price: Math.round(priorPrice * 100) / 100,
+      estimated_price: priorCents / 100,
       create_invoice_on_complete: prior.create_invoice_on_complete !== false,
       payer_id: prior.payer_id || null,
     },
@@ -509,7 +524,7 @@ async function followupPreview({ date, insertData, technicianOverride }) {
 }
 
 async function recheckCommitFollowupBilling(trx, { svc, cols, insertData, expectedBilling }) {
-  const { priorBilling, holdReply } = await resolvePriorSplitFollowupBilling(trx, svc.id);
+  const { priorBilling, holdReply } = await resolvePriorSplitFollowupBilling(trx, svc.id, cols);
   if (holdReply) throw followupConflict(holdReply.body.error, holdReply.body.code);
   applyFollowupBilling(insertData, cols, svc, priorBilling);
   if (billingDiffers(insertData, expectedBilling)) {
