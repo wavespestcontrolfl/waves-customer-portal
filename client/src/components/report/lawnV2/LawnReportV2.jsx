@@ -546,6 +546,7 @@ function LawnPhotoSetGrid({ set, print }) {
           <img
             src={p.url}
             alt={p.label || 'Lawn photo'}
+            loading="lazy"
             style={{ width: '100%', height: 150, objectFit: 'cover', borderRadius: 10, border: `1px solid ${BORDER}`, display: 'block' }}
           />
         );
@@ -1698,7 +1699,6 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
   const view = resolveProgressionSelection(frames, { selectedBeforeIdx, showLightMatched, print });
   if (!view) return null;
   const beforeTag = view.activeIdx === 0 ? 'First visit' : 'Earlier visit';
-  const H = 260;
 
   const setFromX = (clientX) => {
     const el = ref.current;
@@ -1771,7 +1771,7 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
           onPointerLeave={onUp}
           onKeyDown={onKeyDown}
           /* touchAction pan-y (not none): keeps vertical page scroll on phones */
-          style={{ position: 'relative', height: H, borderRadius: 12, overflow: 'hidden', border: `1px solid ${BORDER}`, cursor: 'ew-resize', touchAction: 'pan-y', userSelect: 'none' }}
+          style={{ position: 'relative', width: '100%', aspectRatio: '4 / 3', minHeight: 240, maxHeight: 420, borderRadius: 12, overflow: 'hidden', border: `1px solid ${BORDER}`, cursor: 'ew-resize', touchAction: 'pan-y', userSelect: 'none' }}
         >
           <img src={view.afterSrc} alt="Now" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
           <img src={view.beforeSrc} alt={beforeTag} draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', clipPath: `inset(0 ${100 - pos}% 0 0)` }} />

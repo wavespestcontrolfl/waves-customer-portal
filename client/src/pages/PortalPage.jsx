@@ -1004,7 +1004,7 @@ function BeforeAfterSlider({ beforeAfter }) {
          the divider, and pointercancel resets the drag when the browser
          claims a vertical gesture. */
       style={{
-        position: 'relative', width: '100%', height: 220, borderRadius: 14,
+        position: 'relative', width: '100%', aspectRatio: '4 / 3', minHeight: 220, maxHeight: 380, borderRadius: 14,
         overflow: 'hidden', cursor: 'ew-resize', userSelect: 'none', touchAction: 'pan-y',
       }}
     >
