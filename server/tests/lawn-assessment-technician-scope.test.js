@@ -250,6 +250,24 @@ describe('POST /photos/:photoId/original authorization and validation', () => {
     });
   });
 
+  test('rejects multipart requests containing extra text fields with 400 (fields: 0 limit)', async () => {
+    mockRole = 'admin';
+    db.mockImplementation(() => makeChain({
+      id: PHOTO_ID,
+      customer_id: CUSTOMER,
+      assessment_id: 'a-1',
+      assessment_service_id: null,
+      original_s3_key: null,
+    }));
+    await withServer(async (base) => {
+      const form = new FormData();
+      form.append('extra', 'should-be-rejected');
+      form.append('photo', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 0, 0, 0, 0, 0, 0, 0])], { type: 'image/jpeg' }), 'a.jpg');
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST', body: form });
+      expect(res.status).toBe(400);
+    });
+  });
+
   test('is allowlisted in technician-scope middleware under GATE_STAFF_DEFAULT_DENY', () => {
     const { technicianMayReach } = require('../middleware/technician-scope');
     expect(technicianMayReach('POST', `/api/admin/lawn-assessment/photos/${PHOTO_ID}/original`)).toBe(true);

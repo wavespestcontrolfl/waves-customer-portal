@@ -45,7 +45,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_ORIGINAL_PHOTO_BYTES = 20 * 1024 * 1024;
 const originalPhotoUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_ORIGINAL_PHOTO_BYTES, files: 1 },
+  limits: { fileSize: MAX_ORIGINAL_PHOTO_BYTES, files: 1, fields: 0, parts: 1 },
 }).single('photo');
 
 function runOriginalPhotoUpload(req, res) {
@@ -54,18 +54,20 @@ function runOriginalPhotoUpload(req, res) {
   });
 }
 
-async function authorizeOriginalPhotoUpload(req, photoId) {
-  const row = await db('lawn_assessment_photos as lap')
+async function authorizeOriginalPhotoUpload(req, photoId, conn = db, { lockVisit = false } = {}) {
+  const row = await conn('lawn_assessment_photos as lap')
     .leftJoin('lawn_assessments as la', 'lap.assessment_id', 'la.id')
     .where('lap.id', photoId)
     .first('lap.*', 'la.service_id as assessment_service_id');
   if (!row) return null;
   if (!(await technicianServicesCustomer(req, row.customer_id))) return null;
   if (row.assessment_service_id) {
-    const owned = await technicianCurrentVisitFilter(
+    let visitQuery = technicianCurrentVisitFilter(
       req,
-      db('scheduled_services').where('scheduled_services.id', row.assessment_service_id),
-    ).first('scheduled_services.id');
+      conn('scheduled_services').where('scheduled_services.id', row.assessment_service_id),
+    );
+    if (lockVisit && typeof visitQuery.forUpdate === 'function') visitQuery = visitQuery.forUpdate();
+    const owned = await visitQuery.first('scheduled_services.id');
     if (!owned) return null;
   }
   return row;
@@ -1731,6 +1733,23 @@ async function handleResumedOriginalArchive(res, photoRow) {
   return res.json(resumed);
 }
 
+const ORIGINAL_CLIENT_ERROR_STATUSES = new Set([400, 404, 503]);
+
+async function parseAndValidateOriginalUpload(req, res) {
+  try {
+    await runOriginalPhotoUpload(req, res);
+  } catch (uploadErr) {
+    const status = uploadErr?.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    const error = status === 413 ? 'Photo exceeds 20 MB original upload limit' : (uploadErr.message || 'Invalid photo upload');
+    return { status, error };
+  }
+  if (!req.file?.buffer?.length) return { status: 400, error: 'photo file is required' };
+  const detected = photoLightMatch.detectImageMimeFromMagicBytes(req.file.buffer);
+  if (!detected) return { status: 400, error: 'Unsupported photo format' };
+  if (!PhotoService?.putPhotoBuffer || !config.s3?.bucket) return { status: 503, error: 'Photo storage unavailable' };
+  return { buffer: req.file.buffer, detected };
+}
+
 // =========================================================================
 // POST /photos/:photoId/original — background ~4K original photo archiving
 // Multipart field: `photo` (max 20 MB). Write-once, idempotent, scoped to
@@ -1745,30 +1764,22 @@ router.post('/photos/:photoId/original', async (req, res, next) => {
     if (!photoRow) return res.status(404).json({ error: 'Photo not found' });
     if (photoRow.original_s3_key) return handleResumedOriginalArchive(res, photoRow);
 
-    try {
-      await runOriginalPhotoUpload(req, res);
-    } catch (uploadErr) {
-      const status = uploadErr?.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-      const msg = status === 413 ? 'Photo exceeds 20 MB original upload limit' : (uploadErr.message || 'Invalid photo upload');
-      return res.status(status).json({ error: msg });
-    }
-
-    if (!req.file?.buffer?.length) return res.status(400).json({ error: 'photo file is required' });
-    const detected = photoLightMatch.detectImageMimeFromMagicBytes(req.file.buffer);
-    if (!detected) return res.status(400).json({ error: 'Unsupported photo format' });
-    if (!PhotoService?.putPhotoBuffer || !config.s3?.bucket) {
-      return res.status(503).json({ error: 'Photo storage unavailable' });
-    }
+    const parsed = await parseAndValidateOriginalUpload(req, res);
+    if (parsed.error) return res.status(parsed.status).json({ error: parsed.error });
 
     const outcome = await photoLightMatch.processUploadedOriginal({
       photoRow,
-      buffer: req.file.buffer,
-      detected,
+      buffer: parsed.buffer,
+      detected: parsed.detected,
       photoService: PhotoService,
       db,
+      assertAuthorized: (trx) => authorizeOriginalPhotoUpload(req, photoId, trx, { lockVisit: true }).then(Boolean),
     });
     res.json(outcome);
   } catch (err) {
+    if (ORIGINAL_CLIENT_ERROR_STATUSES.has(err?.status)) {
+      return res.status(err.status).json({ error: err.message });
+    }
     next(err);
   }
 });
