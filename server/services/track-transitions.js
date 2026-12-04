@@ -34,6 +34,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const { etDateString } = require('../utils/datetime-et');
 const { isEnabled } = require('../config/feature-gates');
 const { sendTrackTextOnce } = require('./one-text-per-day');
+const { syncSameDrivewaySiblings } = require('./same-driveway-siblings');
 const visitLiveActivity = require('./visit-live-activity');
 
 const EN_ROUTE_GEOCODE_TIMEOUT_MS = 1200;
@@ -416,21 +417,27 @@ async function markEnRoute(serviceId, opts = {}) {
   // repairs a sibling left behind by a transient failure (codex #3603 r1).
   if (result && result.ok && !opts._visitSibling && result._row) {
     const smsOutcome = result.smsOutcome || (result.smsSent ? 'sent' : 'already_handled');
-    const fan = await applyVisitFanOut({
+    await applyStopFanOutOrDrivewaySync(result, {
       row: result._row, kind: 'en_route', actorType: opts.actorType || 'tech', actorId: opts.actorId || null,
       smsOutcome, notificationOwner: result.visitNotificationOwner === true, claimToken: result.visitClaimToken || null,
+      timestamp: result.enRouteAt,
     });
-    if (fan) {
-      result.visitFanOut = fan;
-      // The canonical result carries the stop's truth (codex r5): an
-      // incomplete fan-out is NOT ok — routes 409 ("tap again"), the admin
-      // alert recorder fires, and automatic callers (geofence / GPS / time
-      // clock) do not record success, so their next signal re-runs it.
-      if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
-    }
   }
   if (result) delete result._row;
   return result;
+}
+
+async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken, timestamp }) {
+  const fan = await applyVisitFanOut({ row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken });
+  if (fan) {
+    result.visitFanOut = fan;
+    if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
+    return;
+  }
+  if (row && !row.visit_id) {
+    const sibSync = await syncSameDrivewaySiblings(row, kind, { actorId, timestamp });
+    if (sibSync.siblingIds.length > 0) result.sameDrivewaySiblingsMoved = sibSync.siblingIds.length;
+  }
 }
 
 /**
@@ -1344,15 +1351,12 @@ async function markOnProperty(serviceId, opts = {}) {
     // start the siblings (codex r7); the real arrival (manual / time clock /
     // a later ENTER) fans out.
     if (!opts._visitSibling && !opts.suppressArrivalSms) {
-      const fan = await applyVisitFanOut({
+      await applyStopFanOutOrDrivewaySync(result, {
         row: svc, kind: 'on_site', actorType: opts.actorType || 'tech',
         actorId: opts.actorId || opts.actingTechId || null, smsOutcome: arrivalSms,
         notificationOwner: visitClaim === 'owner', claimToken,
+        timestamp: result.arrivedAt,
       });
-      if (fan) {
-        result.visitFanOut = fan;
-        if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
-      }
     }
   }
   return result;

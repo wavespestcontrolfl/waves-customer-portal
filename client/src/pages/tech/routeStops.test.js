@@ -167,3 +167,78 @@ describe('planned arrival display (shared arrival windows parity)', () => {
     expect(serviceWindowLabel({ windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: null })).toBe('9:00 AM–10:00 AM');
   });
 });
+
+describe('read-time same-driveway stop grouping (PR 1A, zero visit_id)', () => {
+  const baseRow = (id, overrides = {}) => ({
+    id,
+    status: 'confirmed',
+    customerId: 'cust-fibi',
+    propertyId: 'prop-421',
+    technicianId: 'tech-1',
+    scheduledDate: '2026-12-04',
+    windowStart: '06:00:00',
+    windowEnd: '07:00:00',
+    estimatedDuration: 60,
+    ...overrides,
+  });
+
+  it('groups independent same-property visits at the same start time or <=120m apart into one stop card', () => {
+    const stops = groupServicesIntoStops([
+      baseRow('foam', { windowStart: '06:00:00', windowEnd: '07:00:00', estimatedDuration: 60 }),
+      baseRow('bees', { windowStart: '06:00:00', windowEnd: '06:30:00', estimatedDuration: 30 }),
+    ]);
+    expect(stops).toHaveLength(1);
+    expect(stops[0].isVisit).toBe(true);
+    expect(stops[0].isDrivewayGroup).toBe(true);
+    expect(stops[0].key).toBe('driveway:cust-fibi:prop-421:2026-12-04:360');
+    expect(stops[0].services.map((s) => s.id)).toEqual(['foam', 'bees']);
+    expect(stopSummaryLabel(stops[0])).toBe('2 services · ~90 min');
+
+    const backToBack = groupServicesIntoStops([
+      baseRow('pest', { windowStart: '13:00:00', windowEnd: '14:00:00' }),
+      baseRow('lawn', { windowStart: '14:00:00', windowEnd: '15:00:00' }),
+    ]);
+    expect(backToBack).toHaveLength(1);
+    expect(backToBack[0].key).toBe('driveway:cust-fibi:prop-421:2026-12-04:780');
+
+    // Numeric clock sort ensures '8:00' precedes '10:00' (not lexicographical '10:00' < '8:00')
+    const unpadded = groupServicesIntoStops([
+      baseRow('late', { windowStart: '10:00' }),
+      baseRow('early', { windowStart: '8:00' }),
+    ]);
+    expect(unpadded).toHaveLength(1);
+    expect(unpadded[0].key).toBe('driveway:cust-fibi:prop-421:2026-12-04:480');
+  });
+
+  it('never groups different properties of the same customer (multi-home landlord) or NULL propertyId', () => {
+    const multiHome = groupServicesIntoStops([
+      baseRow('home-a', { propertyId: 'prop-421' }),
+      baseRow('home-b', { propertyId: 'prop-999' }),
+    ]);
+    expect(multiHome).toHaveLength(2);
+    expect(multiHome.every((s) => !s.isDrivewayGroup)).toBe(true);
+
+    const nullProp = groupServicesIntoStops([
+      baseRow('n1', { propertyId: null }),
+      baseRow('n2', { propertyId: null }),
+    ]);
+    expect(nullProp).toHaveLength(2);
+  });
+
+  it('keeps >120m gaps separate and prevents transitive chaining across 4-hour spans', () => {
+    const splitDay = groupServicesIntoStops([
+      baseRow('morning', { windowStart: '08:00:00' }),
+      baseRow('afternoon', { windowStart: '14:00:00' }),
+    ]);
+    expect(splitDay).toHaveLength(2);
+
+    const threeChain = groupServicesIntoStops([
+      baseRow('s1', { windowStart: '08:00:00' }),
+      baseRow('s2', { windowStart: '10:00:00' }),
+      baseRow('s3', { windowStart: '12:00:00' }),
+    ]);
+    expect(threeChain).toHaveLength(2);
+    expect(threeChain[0].services.map((s) => s.id)).toEqual(['s1', 's2']);
+    expect(threeChain[1].services.map((s) => s.id)).toEqual(['s3']);
+  });
+});
