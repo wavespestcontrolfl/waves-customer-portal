@@ -865,8 +865,9 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
     expect(stayOpen).toEqual({ checked: 1, closed: 0 });
     expect(openUpdates).toHaveLength(0);
 
-    // Settle once a genuinely delivered quote reaches the caller -> closes cleanly!
+    // Settle once a genuinely delivered quote reaches the caller — including an older quote created days before the call!
     const closedUpdates = [];
+    let settleEstimateState = null;
     const connDelivered = makeFakeConn({
       notifications: (op, state, patch) => {
         if (op === 'select') {
@@ -877,13 +878,18 @@ describe('lead-quote-sla-alarms runners & truthful auto-close', () => {
       },
       leads: () => [unquotedCall],
       call_log: () => [{ twilio_call_sid: 'CA-call-1', duration_seconds: 130, disposition: 'callback_task_created', answered_by: 'human', source: 'twilio' }],
-      estimates: () => [
-        { id: 'est-delivered', status: 'sent', customer_id: 'c-call-1', sent_at: '2026-12-03T23:20:00Z', handed_off_at: '2026-12-03T23:20:00Z', created_at: '2026-12-03T23:19:00Z' },
-      ],
+      estimates: (op, state) => {
+        settleEstimateState = state;
+        return [
+          // Quote created 10 days BEFORE the call, delivered AFTER the call -> must settle!
+          { id: 'est-older-delivered', status: 'sent', customer_id: 'c-call-1', sent_at: '2026-12-03T23:20:00Z', handed_off_at: '2026-12-03T23:20:00Z', created_at: '2026-11-23T14:00:00Z' },
+        ];
+      },
       scheduled_services: () => [],
     });
     const settled = await settleUnsentDraftQuotesAlarm({ now: new Date('2026-12-03T23:30:00Z'), conn: connDelivered });
     expect(settled).toEqual({ checked: 1, closed: 1 });
+    expect(settleEstimateState.created_at).toBeUndefined();
     expect(closedUpdates[0].resolution.binds[0]).toBe('All listed unquoted calls were quoted or closed');
   });
 });

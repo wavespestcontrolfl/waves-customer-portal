@@ -801,15 +801,13 @@ function composeUnsentDraftsAlert(drafts = [], unquotedCalls = []) {
   return { spec, composed, detail, total: Math.round(total) };
 }
 
-async function loadLaterSentEstimates(conn, since) {
+async function loadLaterSentEstimates(conn, since, { requireCreatedAfter = true } = {}) {
   const { handedOffWithin, HANDOFF_COLS } = require('./call-commitments');
-  return handedOffWithin(
-    conn('estimates')
-      .whereNull('archived_at')
-      .whereIn('status', ['sent', 'viewed', 'accepted'])
-      .where('created_at', '>', since),
-    since,
-  ).select(
+  const query = conn('estimates')
+    .whereNull('archived_at')
+    .whereIn('status', ['sent', 'viewed', 'accepted']);
+  if (requireCreatedAfter) query.where('created_at', '>', since);
+  return handedOffWithin(query, since).select(
     'estimates.customer_id', 'estimates.customer_phone', 'estimates.customer_email',
     'estimates.property_id', 'estimates.address', 'estimates.archived_at', 'estimates.created_at',
     ...HANDOFF_COLS(conn),
@@ -865,7 +863,7 @@ async function loadUnsentDraftsAndUnquotedCalls(conn, now) {
       .select('id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email', 'property_id', 'address',
         'service_interest', 'status', 'annual_total', 'onetime_total', 'monthly_total',
         'sent_at', 'archived_at', 'created_at'),
-    loadLaterSentEstimates(conn, since),
+    loadLaterSentEstimates(conn, since, { requireCreatedAfter: false }),
     loadQualifiedInboundCallLeadRows(conn, now),
   ]);
   const [bookedByCustomer, callLogBySid] = await Promise.all([
@@ -962,7 +960,7 @@ async function findStillUnquotedListedCallIds(conn, listedCallIds) {
   const earliestMs = Math.min(...openCalls.map((l) => asTime(leadInboundAt(l))).filter(Number.isFinite));
   const [sentRows, bookedByCustomer] = await Promise.all([
     Number.isFinite(earliestMs)
-      ? loadLaterSentEstimates(conn, new Date(earliestMs - UNQUOTED_CALL_ESTIMATE_SLACK_MS))
+      ? loadLaterSentEstimates(conn, new Date(earliestMs - UNQUOTED_CALL_ESTIMATE_SLACK_MS), { requireCreatedAfter: false })
       : [],
     loadBookedVisitsForDrafts(conn, openCalls),
   ]);
