@@ -28,6 +28,10 @@ jest.mock('../models/db', () => {
   db.fn = { now: jest.fn(() => new Date('2026-12-04T12:25:00Z')) };
   return db;
 });
+const mockDmCustomerCtor = jest.fn(() => ({ query: jest.fn(async () => []) }));
+jest.mock('google-ads-api', () => ({
+  GoogleAdsApi: jest.fn(() => ({ Customer: mockDmCustomerCtor })),
+}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/ads/google-ads', () => ({ getCustomer: jest.fn() }));
 jest.mock('../services/admin-alert-episodes', () => ({ openAdminAlertMetadata: jest.fn(async () => []) }));
@@ -128,11 +132,19 @@ test('healthy Google (multi-row summary), Meta, and lead sources retire digest a
         daily_summaries: [{ upload_date: '2026-12-02 06:40:10', successful_count: 8 }],
       },
     },
-    // Client 2 (adjustments) row with 0 successful_count must not overwrite Client 1
+    // Client 2 (adjustments) row with successful_count must be excluded from Data Manager counts
     {
       offline_conversion_upload_conversion_action_summary: {
         conversion_action_name: 'Waves - Completed Job Revenue',
-        daily_summaries: [{ upload_date: '2026-12-02 06:20:05', successful_count: 0, failed_count: 1 }],
+        client: 2,
+        daily_summaries: [{ upload_date: '2026-12-02 06:20:05', successful_count: 9, failed_count: 1 }],
+      },
+    },
+    {
+      offline_conversion_upload_conversion_action_summary: {
+        conversion_action_name: 'Waves - Qualified Lead',
+        client: 'GOOGLE_ADS_API',
+        daily_summaries: [{ upload_date: '2026-12-02 06:20:05', successful_count: 5 }],
       },
     },
   ]);
@@ -140,6 +152,7 @@ test('healthy Google (multi-row summary), Meta, and lead sources retire digest a
   const fetchImpl = mockMetaFetch({ Lead: 10, Purchase: 5, PageView: 1200 });
   const out = await runAdMatchHealth({ now: NOW, customer, fetchImpl });
 
+  expect(out.google.window).toBe('2026-11-27..2026-12-02');
   expect(out.issueCount).toBe(0);
   expect(fetchImpl.mock.calls[0][1].headers.Authorization).toBe('Bearer ads_tok');
   expect(OpsDigest.deliverOpsDigest).not.toHaveBeenCalled();
@@ -263,4 +276,22 @@ test('Meta stats pagination overflow throws instead of flagging truncated counts
   await expect(runAdMatchHealth({ now: NOW, customer: mockCustomerWith([]), fetchImpl: pagingFetch }))
     .rejects.toThrow(/Meta stats exceeded 10 pages/);
   expect(OpsDigest.deliverOpsDigest).not.toHaveBeenCalled();
+});
+
+test('resolveDataManagerCustomer uses GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID when distinct from GOOGLE_ADS_CUSTOMER_ID', () => {
+  process.env.GOOGLE_ADS_DEVELOPER_TOKEN = 'dev';
+  process.env.GOOGLE_ADS_CLIENT_ID = 'cid';
+  process.env.GOOGLE_ADS_CLIENT_SECRET = 'sec';
+  process.env.GOOGLE_ADS_REFRESH_TOKEN = 'ref';
+  process.env.GOOGLE_ADS_CUSTOMER_ID = '111-111-1111';
+  process.env.GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID = '222-222-2222';
+  process.env.GOOGLE_ADS_DATA_MANAGER_LOGIN_CUSTOMER_ID = '333-333-3333';
+
+  const handle = _private.resolveDataManagerCustomer();
+  expect(handle).toBeTruthy();
+  expect(mockDmCustomerCtor).toHaveBeenCalledWith({
+    customer_id: '2222222222',
+    refresh_token: 'ref',
+    login_customer_id: '3333333333',
+  });
 });

@@ -9,7 +9,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { getCustomer } = require('./google-ads');
-const { errorText } = require('./google-ads-config');
+const { errorText, hasCredentials } = require('./google-ads-config');
 const { isInternalTestContact } = require('../internal-test-customers');
 const { scopeToProspects } = require('../lead-statuses');
 const { cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
@@ -55,7 +55,7 @@ function compareCounts({ platform, label, wavesSent, platformRecorded }) {
 }
 
 function settledGoogleWindow(now) {
-  const firstDay = etDateString(addETDays(now, -8));
+  const firstDay = etDateString(addETDays(now, -7));
   const lastDay = etDateString(addETDays(now, -2));
   const afterLastDay = etDateString(addETDays(now, -1));
   return { firstDay, lastDay, sinceTs: parseETDateTime(`${firstDay}T00:00`), untilTs: parseETDateTime(`${afterLastDay}T00:00`) };
@@ -74,7 +74,7 @@ function aggregateGoogleSummaries(rows, firstDay, lastDay) {
   for (const row of rows || []) {
     const s = row.offline_conversion_upload_conversion_action_summary || row;
     const name = s?.conversion_action_name;
-    if (!name) continue;
+    if (!name || s.client === 2 || s.client === 'GOOGLE_ADS_API' || s.client === 3 || s.client === 'GOOGLE_ADS_WEB_CLIENT') continue;
     for (const day of s.daily_summaries || []) {
       const uploadDay = String(day.upload_date || '').slice(0, 10);
       if (uploadDay && uploadDay >= firstDay && uploadDay <= lastDay) {
@@ -98,7 +98,8 @@ async function readGoogleMatch(now, customer) {
       .whereRaw(`${tsExpr} >= ?`, [win.sinceTs]).whereRaw(`${tsExpr} < ?`, [win.untilTs])
       .groupBy('conversion_type').select('conversion_type', db.raw('count(*)::int AS n')),
     customer.query(`SELECT offline_conversion_upload_conversion_action_summary.conversion_action_name,
-      offline_conversion_upload_conversion_action_summary.daily_summaries FROM offline_conversion_upload_conversion_action_summary`),
+      offline_conversion_upload_conversion_action_summary.client, offline_conversion_upload_conversion_action_summary.daily_summaries
+      FROM offline_conversion_upload_conversion_action_summary`),
   ]);
   const sentByType = new Map(sentRows.map((r) => [r.conversion_type, Number(r.n) || 0]));
   const acceptedByName = aggregateGoogleSummaries(summaryRows, win.firstDay, win.lastDay);
@@ -242,7 +243,23 @@ async function preservedUncheckedIssues({ google, meta, leads }) {
   }
 }
 
-async function runAdMatchHealth({ now = new Date(), customer = getCustomer(), fetchImpl = global.fetch } = {}) {
+const cleanCid = (v) => String(v || '').replace(/[^\d]/g, '');
+
+function resolveDataManagerCustomer() {
+  const dmCid = cleanCid(process.env.GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID || process.env.GOOGLE_ADS_CUSTOMER_ID);
+  const dmLogin = cleanCid(process.env.GOOGLE_ADS_DATA_MANAGER_LOGIN_CUSTOMER_ID || process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID);
+  if (!dmCid || (dmCid === cleanCid(process.env.GOOGLE_ADS_CUSTOMER_ID) && dmLogin === cleanCid(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID))) {
+    return getCustomer();
+  }
+  if (!hasCredentials()) return null;
+  const { GoogleAdsApi } = require('google-ads-api');
+  const api = new GoogleAdsApi({
+    client_id: process.env.GOOGLE_ADS_CLIENT_ID, client_secret: process.env.GOOGLE_ADS_CLIENT_SECRET, developer_token: process.env.GOOGLE_ADS_DEVELOPER_TOKEN,
+  });
+  return api.Customer({ customer_id: dmCid, refresh_token: process.env.GOOGLE_ADS_REFRESH_TOKEN, ...(dmLogin ? { login_customer_id: dmLogin } : {}) });
+}
+
+async function runAdMatchHealth({ now = new Date(), customer = resolveDataManagerCustomer(), fetchImpl = global.fetch } = {}) {
   const failures = [];
   const guard = async (label, fn) => {
     try { return await fn(); } catch (err) {
@@ -280,6 +297,6 @@ module.exports = {
   runAdMatchHealth, DIGEST_KEY, SETTINGS_KEY,
   _private: {
     compareCounts, isUnknownSourceLead, aggregateGoogleSummaries, settledGoogleWindow, settledMetaWindow,
-    readGoogleMatch, readMetaMatch, readUnknownSourceShare, evaluateAll, composeMatchDigest,
+    resolveDataManagerCustomer, readGoogleMatch, readMetaMatch, readUnknownSourceShare, evaluateAll, composeMatchDigest,
   },
 };
