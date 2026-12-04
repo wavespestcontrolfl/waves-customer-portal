@@ -264,7 +264,7 @@ test('dedupedNoPush bell hit does not write a misleading duplicate receipt', asy
   expect(mockAuditInserts).toHaveLength(0);
 });
 
-test('auditAdminPushDelivery sanitizes phone numbers in dedupeKey, caps devices at 16, and coerces non-UUID resource_id to null', async () => {
+test('auditAdminPushDelivery hashes dedupeKey (never storing email/phone), caps devices at 16, and coerces non-UUID resource_id to null', async () => {
   const twentyDevices = Array.from({ length: 20 }, (_, i) => ({
     subscriptionId: `sub${String(i).padStart(5, '0')}-extra`,
     platform: 'ios',
@@ -276,7 +276,7 @@ test('auditAdminPushDelivery sanitizes phone numbers in dedupeKey, caps devices 
   await auditAdminPushDelivery({
     triggerKey: 'sms_reply',
     notificationId: 'not-a-uuid',
-    dedupeKey: 'sms-phone:9417052360:fbb9794b-30ef-42ce-af7b-da9291a9915e',
+    dedupeKey: 'sms-phone:jordan@example.com:(941) 705-2360',
     dispatchedAt: '2026-12-04T12:00:00.000Z',
     status: 'failed',
     stats: { subscriptions: 20, sent: 0, failed: 20, expired: 0, skipped: 0, results: twentyDevices },
@@ -285,7 +285,10 @@ test('auditAdminPushDelivery sanitizes phone numbers in dedupeKey, caps devices 
   expect(mockAuditInserts).toHaveLength(1);
   const row = mockAuditInserts[0];
   expect(row.resource_id).toBeNull();
-  expect(row.metadata.dedupe_key).toBe('sms-phone:#:fbb9794b-30ef-42ce-af7b-da9291a9915e');
+  expect(row.metadata.dedupe_key).toBeUndefined();
+  expect(row.metadata.dedupe_key_kind).toBe('sms-phone');
+  expect(row.metadata.dedupe_key_hash).toMatch(/^[0-9a-f]{16}$/);
+  expect(JSON.stringify(row.metadata)).not.toMatch(/jordan@example\.com|941|705-2360/);
   expect(row.metadata.devices).toHaveLength(16);
   expect(row.metadata.devices[0].sub).toBe('sub00000');
   // Arbitrary provider exception text must never be stored verbatim in audit_log.
@@ -386,6 +389,60 @@ test('keyed recipient lookup failure writes an error receipt and preserves retry
     trigger_key: 'sms_reply',
     status: 'error',
     error_tag: 'recipient_lookup',
-    dedupe_key: 'sms-thread:fbb9794b-30ef-42ce-af7b-da9291a9915e',
+    dedupe_key_kind: 'sms-thread',
+  });
+  expect(mockAuditInserts[0].metadata.dedupe_key_hash).toMatch(/^[0-9a-f]{16}$/);
+});
+
+test('two-device fan-out where first device fails and second is superseded preserves status failed', async () => {
+  mockApnsSend.mockReset();
+  mockApnsSend.mockResolvedValueOnce({ ok: false, failed: true, reason: 'ServiceUnavailable' });
+  let handoffChecks = 0;
+  const beforeHandoff = jest.fn(async () => (++handoffChecks === 1));
+
+  const stats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Read after first device failed',
+    twilioSid: 'SM-fail-then-superseded',
+  }, { beforeHandoff });
+
+  expect(stats.push).toEqual({ sent: 0, skipped: 'superseded_before_push' });
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    status: 'failed',
+    subscriptions: 2,
+    sent: 0,
+    failed: 1,
+    skipped: 1,
+    devices: [
+      { sub: '8f1a2487', platform: 'ios', outcome: 'failed', reason: 'ServiceUnavailable' },
+      { sub: '6ffa8cd9', platform: 'ios', outcome: 'skipped', reason: 'superseded' },
+    ],
+  });
+});
+
+test('pushOnly banner with payload.alertRowId links its receipt resource_id to that bell row', async () => {
+  mockApnsSend.mockReset();
+  mockApnsSend.mockResolvedValue({ ok: true });
+  mockDbState.subs = [mockDbState.subs[0]];
+  const existingBellId = '11111111-2222-4333-8444-555555555555';
+
+  const stats = await triggerNotification('new_lead', {
+    name: 'Jordan Sample',
+    source: 'GBP Lakewood Ranch',
+    service: 'Pest Control',
+    alertRowId: existingBellId,
+  }, { pushOnly: true });
+
+  expect(stats.bellWritten).toBe(false);
+  expect(stats.push.sent).toBe(1);
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].resource_id).toBe(existingBellId);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'new_lead',
+    status: 'sent',
+    push_only: true,
+    sent: 1,
   });
 });

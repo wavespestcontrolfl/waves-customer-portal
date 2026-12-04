@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
@@ -576,18 +577,16 @@ const ADMIN_PUSH_DELIVERY_ACTION = 'notification.admin_push.delivery';
 const AUDIT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PUSH_RECEIPT_DEVICES = 16;
 const KNOWN_PUSH_STATUS_CODE_RE = /^(?:apns|fcm)_status_\d{3}$/;
+const DEDUPE_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
 const KNOWN_PUSH_PLATFORMS = new Set(['ios', 'android', 'web']);
 const KNOWN_PUSH_REASONS = new Set([
-  // APNs reason strings
   'BadDeviceToken', 'Unregistered', 'DeviceTokenNotForTopic', 'ExpiredProviderToken',
   'InvalidProviderToken', 'TopicDisallowed', 'BadCertificate', 'BadCertificateEnvironment',
   'PayloadTooLarge', 'TooManyRequests', 'TooManyProviderTokenUpdates', 'InternalServerError',
   'ServiceUnavailable', 'Shutdown', 'IdleTimeout', 'MissingDeviceToken', 'MissingTopic',
   'BadTopic', 'BadExpirationDate', 'BadMessageId', 'BadPath', 'MethodNotAllowed', 'ExpiredToken',
-  // FCM error codes
   'UNREGISTERED', 'INVALID_ARGUMENT', 'SENDER_ID_MISMATCH', 'QUOTA_EXCEEDED',
   'UNAVAILABLE', 'INTERNAL', 'THIRD_PARTY_AUTH_ERROR', 'NOT_FOUND', 'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED',
-  // Internal transport & dispatch codes
   'unregistered', 'apns_not_configured', 'missing_device_token', 'apns_timeout', 'apns_sign_failed',
   'fcm_not_configured', 'fcm_token_unavailable', 'fcm_auth_failed', 'pre_send_check_blocked',
   'android_channel_disabled', 'push_not_configured', 'subscription_expired', 'send_window_closed',
@@ -606,21 +605,15 @@ function normalizePushReason(value) {
   return 'provider_error';
 }
 
-function sanitizePushCode(value, maxLen = 48) {
-  if (typeof value !== 'string') return null;
-  const cleaned = value.trim().replace(/[^A-Za-z0-9_.:-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, maxLen);
-  return cleaned || null;
-}
-
-function sanitizePushDedupeKey(dedupeKey) {
-  if (typeof dedupeKey !== 'string' || !dedupeKey.trim()) return null;
-  // Preserve UUIDs while masking any stray long digit run (e.g. phone numbers).
-  return dedupeKey
-    .trim()
-    .split(':')
-    .map((part) => (AUDIT_UUID_RE.test(part) ? part : part.replace(/\d{7,}/g, '#')))
-    .join(':')
-    .slice(0, 120);
+function hashPushDedupeKey(dedupeKey) {
+  if (typeof dedupeKey !== 'string') return {};
+  const trimmed = dedupeKey.trim();
+  if (!trimmed) return {};
+  const prefix = trimmed.split(':')[0];
+  return {
+    ...(DEDUPE_KIND_RE.test(prefix) ? { dedupe_key_kind: prefix } : {}),
+    dedupe_key_hash: crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16),
+  };
 }
 
 function deviceLegOutcome(leg) {
@@ -667,16 +660,32 @@ function countPushAttemptStats(stats) {
   };
 }
 
-function buildAdminPushDeliveryMetadata({ triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, errorTag }) {
-  const safeDedupe = sanitizePushDedupeKey(dedupeKey);
+function resolveAdminPushStatus({ stats, counts, pushFailed, enabledCount, activeAdminCount }) {
+  if (pushFailed) return 'error';
+  if (enabledCount === 0) return activeAdminCount > 0 ? 'push_disabled' : 'no_devices';
+  if (!stats) return 'no_devices';
+  if (counts.sent > 0) return 'sent';
+  if (counts.failed > 0 || counts.expired > 0) return 'failed';
+  if (stats.skipped === 'superseded_before_push' || stats.superseded) return 'superseded';
+  if (counts.skipped > 0) return 'skipped';
+  if (counts.deduped > 0) return 'deduped';
+  return counts.subscriptions > 0 ? 'failed' : 'no_devices';
+}
+
+function buildAdminPushDeliveryMetadata({
+  triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, enabledCount, activeAdminCount, errorTag,
+}) {
   const devices = summarizePushDevices(stats?.results);
-  const safeError = normalizePushReason(errorTag);
+  const safeError = normalizePushReason(errorTag || pushFailed);
   const counts = countPushAttemptStats(stats);
+  const resolvedStatus = status || resolveAdminPushStatus({
+    stats, counts, pushFailed, enabledCount, activeAdminCount,
+  });
   return {
-    trigger_key: sanitizePushCode(triggerKey, 64) || 'unknown',
-    ...(safeDedupe ? { dedupe_key: safeDedupe } : {}),
+    trigger_key: DEDUPE_KIND_RE.test(String(triggerKey || '')) ? String(triggerKey) : 'unknown',
+    ...hashPushDedupeKey(dedupeKey),
     dispatched_at: dispatchedAt || new Date().toISOString(),
-    status: sanitizePushCode(status, 32) || 'unknown',
+    status: resolvedStatus,
     push_only: Boolean(pushOnly),
     ...counts,
     ...(devices.length ? { devices } : {}),
@@ -695,9 +704,12 @@ async function auditAdminPushDelivery({
   notificationId = null,
   dedupeKey = null,
   dispatchedAt,
-  status,
+  status = null,
   pushOnly = false,
   stats = null,
+  pushFailed = null,
+  enabledCount = null,
+  activeAdminCount = 0,
   errorTag = null,
 }) {
   const safeNotificationId = AUDIT_UUID_RE.test(String(notificationId || '')) ? String(notificationId) : null;
@@ -707,7 +719,7 @@ async function auditAdminPushDelivery({
     resource_type: 'notification',
     resource_id: safeNotificationId,
     metadata: buildAdminPushDeliveryMetadata({
-      triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, errorTag,
+      triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, enabledCount, activeAdminCount, errorTag,
     }),
   });
 }

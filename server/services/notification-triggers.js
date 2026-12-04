@@ -1685,8 +1685,8 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     } catch (e) {
       logger.error(`[notification-triggers] preferences lookup failed for '${triggerKey}' — delivering to nobody (fail closed): ${e.message}`);
       await recordAdminPushReceipt({
-        triggerKey, bellRowId: null, dedupeKey, dispatchedAt: pushDispatchedAt,
-        pushOnly, pushFailed: 'preferences_unavailable',
+        triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+        dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'preferences_unavailable',
       });
       return { bellWritten: false, push: null, prefsUnavailable: true };
     }
@@ -1745,8 +1745,8 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       pushFailed = 'recipient_lookup';
       if (dedupeKey) {
         await recordAdminPushReceipt({
-          triggerKey, bellRowId: null, dedupeKey, dispatchedAt: pushDispatchedAt,
-          pushOnly, pushFailed: 'recipient_lookup',
+          triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
+          dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'recipient_lookup',
         });
         return { bellWritten: false, push: null, retryable: true };
       }
@@ -1934,7 +1934,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         if (stillWanted === false) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
           await recordAdminPushReceipt({
-            triggerKey, bellRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
             pushOnly, stats: stats.push, enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
           });
           return stats;
@@ -2107,7 +2107,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       if (dedupeKey) { stats.push = null; stats.retryable = true; stats.error = e.message; }
     }
     await recordAdminPushReceipt({
-      triggerKey, bellRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
+      triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
       pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed,
       enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
     });
@@ -2264,61 +2264,11 @@ async function markKeyedPushDeliveredSafe(pushLease) {
   }
 }
 
-function extractAttemptCounts(pushStats) {
-  if (Array.isArray(pushStats?.results)) {
-    const results = pushStats.results;
-    return {
-      subscriptions: Number(pushStats.subscriptions) || results.length,
-      sent: results.filter((r) => r?.sent && !r?.deduped).length,
-      deduped: results.filter((r) => r?.deduped).length,
-      failed: results.filter((r) => r?.failed).length,
-      expired: results.filter((r) => r?.expired).length,
-      skipped: results.filter((r) => r?.skipped).length,
-    };
-  }
-  return {
-    subscriptions: Number(pushStats?.subscriptions) || 0,
-    sent: Number(pushStats?.sent) || 0,
-    deduped: 0,
-    failed: Number(pushStats?.failed) || 0,
-    expired: Number(pushStats?.expired) || 0,
-    skipped: typeof pushStats?.skipped === 'number' ? pushStats.skipped : 0,
-  };
-}
-
-function classifyAdminPushStatus(pushStats) {
-  if (!pushStats) return 'no_devices';
-  const counts = extractAttemptCounts(pushStats);
-  if (pushStats.skipped === 'superseded_before_push' || (pushStats.superseded && counts.sent === 0)) {
-    return 'superseded';
-  }
-  if (counts.sent > 0) return 'sent';
-  if (counts.failed > 0 || counts.expired > 0) return 'failed';
-  if (counts.skipped > 0) return 'skipped';
-  if (counts.deduped > 0) return 'deduped';
-  if (counts.subscriptions > 0) return 'failed';
-  return 'no_devices';
-}
-
-function resolveAdminPushStatus({ stats, pushFailed, enabledCount, activeAdminCount }) {
-  if (pushFailed) return 'error';
-  if (enabledCount === 0) return activeAdminCount > 0 ? 'push_disabled' : 'no_devices';
-  return classifyAdminPushStatus(stats);
-}
-
-async function recordAdminPushReceipt({
-  bellRowId = null, stats = null, pushFailed = null, enabledCount = 0, activeAdminCount = 0, ...rest
-}) {
+async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
   try {
     const audit = require('./audit-log');
     if (typeof audit.auditAdminPushDelivery !== 'function') return;
-    await audit.auditAdminPushDelivery({
-      ...rest,
-      notificationId: bellRowId,
-      stats,
-      status: resolveAdminPushStatus({ stats, pushFailed, enabledCount, activeAdminCount }),
-      errorTag: pushFailed || null,
-    });
+    await audit.auditAdminPushDelivery({ ...rest, notificationId: bellRowId || alertRowId || null });
   } catch (err) {
     logger.warn(`[notification-triggers] push receipt audit failed (${err.code || err.name || 'error'})`);
   }
