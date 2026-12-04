@@ -103,7 +103,7 @@ describe('TechRedTagsPage', () => {
     expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ confirmCooldown: true });
   });
 
-  test('lists assigned truck red tags on /admin/today/red-tags', async () => {
+  test('lists assigned truck red tags and preserves the selected visit query across navigation links', async () => {
     vi.spyOn(global, 'fetch').mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -113,8 +113,23 @@ describe('TechRedTagsPage', () => {
       }),
     });
 
-    renderAt('/admin/today/red-tags');
+    renderAt('/admin/today/red-tags?visit=svc-123');
     expect(await screen.findByText('LESCO Crosscheck Plus')).toBeTruthy();
     expect(screen.getByText('Pull tag')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Today/i }).getAttribute('href')).toBe('/admin/today?visit=svc-123');
+    expect(screen.getByRole('link', { name: /LESCO Crosscheck Plus/i }).getAttribute('href')).toBe('/admin/today/red-tag/T2-CROSSCHECK-1?visit=svc-123');
+  });
+
+  test('preserves ?visit= on the All tags link from the single tag detail view', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        tag: { id: 't-1', tagCode: 'T2-CROSSCHECK-1', productName: 'LESCO Crosscheck Plus', packQuantity: 1, packUnit: 'gal', packLabel: '1 gal jug', state: 'on_bottle' },
+      }),
+    });
+
+    renderAt('/admin/today/red-tag/T2-CROSSCHECK-1?visit=svc-123');
+    expect(await screen.findByText('LESCO Crosscheck Plus')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /All tags/i }).getAttribute('href')).toBe('/admin/today/red-tags?visit=svc-123');
   });
 });

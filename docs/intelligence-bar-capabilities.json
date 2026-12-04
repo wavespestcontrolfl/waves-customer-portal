@@ -16709,7 +16709,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/pages/tech/TechRedTagsPage.jsx",
-        "line": 173,
+        "line": 176,
         "handler": "TechRedTagsPage"
       },
       "operation": {

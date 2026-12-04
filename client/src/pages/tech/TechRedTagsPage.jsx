@@ -2,7 +2,7 @@
 // /admin/today/red-tag/:code). Strictly POST-only pull: opening a QR link
 // never orders or mutates stock until the technician taps Confirm.
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, RefreshCw, Tag } from 'lucide-react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
@@ -46,7 +46,7 @@ function TagDetailCard({ tag, doneMsg, cooldownPrompt, submitting, onPull, onCan
   return (
     <div className="tf-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: mutedPill ? '#f4f4f5' : '#fef2f2', color: mutedPill ? '#27272a' : '#b91c1c', border: `1px solid ${mutedPill ? '#d4d4d8' : '#fecaca'}` }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 999, background: mutedPill ? '#f4f4f5' : '#18181b', color: mutedPill ? '#3f3f46' : '#ffffff', border: `1px solid ${mutedPill ? '#d4d4d8' : '#18181b'}` }}>
           <Tag size={13} /> {isInactive ? 'Inactive tag' : stateLabel(tag.state)}
         </span>
         <span className="tf-muted" style={{ fontSize: 13 }}>{tag.technicianName || 'Truck'}</span>
@@ -89,7 +89,7 @@ function TagDetailCard({ tag, doneMsg, cooldownPrompt, submitting, onPull, onCan
   );
 }
 
-function SingleTagCard({ code, base }) {
+function SingleTagCard({ code, base, visitQuery }) {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -141,7 +141,7 @@ function SingleTagCard({ code, base }) {
           <h1>Red Tag</h1>
           <p className="tf-muted">{code}</p>
         </div>
-        <Link className="tf-button" to={`${base}/red-tags`}><ArrowLeft size={16} /> All tags</Link>
+        <Link className="tf-button" to={`${base}/red-tags${visitQuery}`}><ArrowLeft size={16} /> All tags</Link>
       </div>
       {loading && <div className="tf-card" style={{ padding: 16 }}><p className="tf-muted">Loading tag…</p></div>}
       {error && <div className="tf-card" style={{ padding: 16 }} role="alert"><p style={{ color: '#b91c1c', fontWeight: 600 }}>{error}</p></div>}
@@ -161,7 +161,10 @@ function SingleTagCard({ code, base }) {
 
 export default function TechRedTagsPage() {
   const { code } = useParams();
+  const [searchParams] = useSearchParams();
   const base = useTechBasePath();
+  const visitParam = searchParams.get('visit');
+  const visitQuery = visitParam ? `?visit=${encodeURIComponent(visitParam)}` : '';
   const [tags, setTags] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -180,7 +183,7 @@ export default function TechRedTagsPage() {
   }, []);
 
   useEffect(() => { if (!code) loadList(); }, [code, loadList]);
-  if (code) return <SingleTagCard code={code} base={base} />;
+  if (code) return <SingleTagCard code={code} base={base} visitQuery={visitQuery} />;
 
   return (
     <div className="tf-page" style={{ paddingBottom: 160 }}>
@@ -191,7 +194,7 @@ export default function TechRedTagsPage() {
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" className="tf-button" onClick={loadList}><RefreshCw size={15} /></button>
-          <Link className="tf-button" to={base}><ArrowLeft size={15} /> Today</Link>
+          <Link className="tf-button" to={`${base}${visitQuery}`}><ArrowLeft size={15} /> Today</Link>
         </div>
       </div>
       {loading && <div className="tf-card" style={{ padding: 16 }}><p className="tf-muted">Loading truck tags…</p></div>}
@@ -201,14 +204,14 @@ export default function TechRedTagsPage() {
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {tags.map((t) => (
-          <Link key={t.id} to={`${base}/red-tag/${encodeURIComponent(t.tagCode)}`} className="tf-card" style={{ padding: 14, textDecoration: 'none', color: 'inherit', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <Link key={t.id} to={`${base}/red-tag/${encodeURIComponent(t.tagCode)}${visitQuery}`} className="tf-card" style={{ padding: 14, textDecoration: 'none', color: 'inherit', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <div>
               <div style={{ fontWeight: 700, fontSize: 15, color: '#09090b' }}>{t.productName}</div>
               <div className="tf-muted" style={{ fontSize: 13 }}>
                 {t.packLabel || `${t.packQuantity} ${t.packUnit}`} · {t.tagCode}
               </div>
             </div>
-            <span style={{ fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: t.state === 'on_bottle' ? '#fef2f2' : '#f4f4f5', color: t.state === 'on_bottle' ? '#b91c1c' : '#27272a', border: `1px solid ${t.state === 'on_bottle' ? '#fecaca' : '#d4d4d8'}`, whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 999, background: t.state === 'on_bottle' ? '#18181b' : '#f4f4f5', color: t.state === 'on_bottle' ? '#ffffff' : '#3f3f46', border: `1px solid ${t.state === 'on_bottle' ? '#18181b' : '#d4d4d8'}`, whiteSpace: 'nowrap' }}>
               {t.state === 'on_bottle' ? 'Pull tag' : stateLabel(t.state)}
             </span>
           </Link>
