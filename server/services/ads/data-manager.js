@@ -318,6 +318,7 @@ function redactedEventSummary(candidate, event) {
     transactionId: event.transactionId,
     conversionValue: event.conversionValue || null,
     currency: event.currency,
+    ...(candidate?.metadata?.valueSource ? { valueSource: candidate.metadata.valueSource } : {}),
     hasAdIdentifiers: !!event.adIdentifiers,
     matchKeys: matchKeys(candidate, event),
     source: {
