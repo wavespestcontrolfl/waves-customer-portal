@@ -350,11 +350,20 @@ function findDryTargetForStop(stop, hourly, alerts, ctx) {
   const techs = eligibleTechsForStop(stop, ctx);
   let sawUnknownForecast = false;
 
+  const evalVerdict = (() => {
+    const cache = new Map();
+    return (candDate, start, end) => {
+      const k = `${candDate}|${start}|${end}`;
+      if (!cache.has(k)) cache.set(k, spanRainVerdict(hourly, alerts, candDate, start, end, stop.dryAfterHours));
+      return cache.get(k);
+    };
+  })();
+
   const evalSlot = (tech, candDate, dayOffset, start, isSameDay) => {
     const end = start + dur;
     if (!techCanTakeStopOnDate({ tech, candDate, startMin: start, endMin: end, stop, ctx })) return null;
     if (!slotIsFree(stop, candDate, start, end, { occupancy, taken, rainOut, targetTechId: tech.id })) return null;
-    const verdict = spanRainVerdict(hourly, alerts, candDate, start, end, stop.dryAfterHours);
+    const verdict = evalVerdict(candDate, start, end);
     if (!verdict.dry) {
       if (verdict.unknownForecast) sawUnknownForecast = true;
       return null;
@@ -1752,22 +1761,43 @@ function resolveSeriesOccDate(sib, nextVisit, deltaDays) {
 async function assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, occWindow = null }) {
   const addons = await defaultLoadStopAddons(trx, [sib.id]);
   const occTechId = sib.technician_id ?? null;
-  if (occTechId && (occWindow?.start || sib.window_start)) {
+  if (occTechId) {
+    const hours = occWindow !== null
+      ? (occWindow.start ? guardBlockMinutes(occWindow, sib) : null)
+      : (sib.window_start ? guardBlockMinutes(null, sib) : null);
     await assertAssignableTechnician(occTechId, {
       conn: trx,
       date: occDate,
       workDays: true,
-      hours: guardBlockMinutes(occWindow, sib),
+      ...(hours ? { hours } : {}),
     });
+    await assertCapabilitiesWithAddons(trx, occTechId, [sib], addons);
   }
-  if (occTechId) await assertCapabilitiesWithAddons(trx, occTechId, [sib], addons);
   await assertMowingAllowedForRows(trx, [sib], occDate, addons);
 }
 
 const SERIES_OCCURRENCE_COLS = [
-  'id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot',
+  'id', 'customer_id', 'visit_id', 'service_type', 'service_id', 'service_key_snapshot',
   'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes',
 ];
+
+async function loadCarriedPartnersByVisit(trx, rows, seenFollowerIds) {
+  const visitIds = [...new Set((rows || []).map((r) => r?.visit_id).filter(Boolean).map(String))];
+  const byVisit = new Map();
+  if (!visitIds.length) return byVisit;
+  const partners = await trx('scheduled_services')
+    .whereIn('visit_id', visitIds)
+    .whereIn('status', RainOut.MOVABLE_STATUSES)
+    .forShare()
+    .select(...SERIES_OCCURRENCE_COLS);
+  for (const p of partners || []) {
+    if (!p?.visit_id || seenFollowerIds.has(String(p.id))) continue;
+    const vk = String(p.visit_id);
+    if (!byVisit.has(vk)) byVisit.set(vk, []);
+    byVisit.get(vk).push(p);
+  }
+  return byVisit;
+}
 
 async function assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, newWindow, rebooker }) {
   const preview = await rebooker.previewSeriesMove(service.id, targetDateStr, newWindow, { conn: trx });
@@ -1778,12 +1808,17 @@ async function assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, 
     .forShare()
     .select(...SERIES_OCCURRENCE_COLS);
   const byId = new Map((rows || []).map((r) => [String(r.id), r]));
+  const seenIds = new Set([String(service.id), ...byId.keys()]);
+  const partnersByVisit = await loadCarriedPartnersByVisit(trx, rows, seenIds);
   for (const occ of followerOccs) {
     const sib = byId.get(String(occ.id));
     const occDate = dateOnlyString(occ.to_date);
     if (!sib || !occDate) continue;
-    const occWindow = occ.to_start ? { start: occ.to_start, end: occ.to_end || null } : null;
+    const occWindow = occ.to_start ? { start: occ.to_start, end: occ.to_end || null } : { start: null, end: null };
     await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, occWindow });
+    for (const partner of (sib.visit_id ? partnersByVisit.get(String(sib.visit_id)) || [] : [])) {
+      await assertOneSeriesOccurrenceInTrx({ trx, sib: partner, occDate, occWindow: null });
+    }
   }
 }
 
@@ -2101,7 +2136,7 @@ async function defaultLoadGroupMembers(conn, visitIds) {
     .whereIn('visit_id', visitIds)
     .where((q) => q.whereNull('status').orWhereNotIn('status', JOIN_INELIGIBLE_STATUSES))
     .select(
-      'id', 'customer_id', 'property_id', 'visit_id',
+      'id', 'customer_id', 'property_id', 'visit_id', 'technician_id', 'scheduled_date',
       'service_type', 'service_key_snapshot',
       'recurring_dispatch_due_date', 'window_start', 'window_end',
       'estimated_duration_minutes', 'status',
@@ -2759,17 +2794,38 @@ function isWindowlessPickHandOffRow(row, sourceDate, now) {
   return Boolean(rowDate && rowDate >= sourceDate);
 }
 
+async function allGroupMembersMatchTarget(conn, currentRow, target, loadGroupMembersFn) {
+  if (!currentRow?.visit_id) return true;
+  const members = await loadGroupMembersFn(conn, [currentRow.visit_id]).catch(() => null);
+  if (!Array.isArray(members) || !members.length) return false;
+  const targetDate = dateOnlyString(target.date);
+  const targetStartMin = hhmmToMin(target.window.start);
+  const targetTech = target.technicianId ? String(target.technicianId) : null;
+  return members.every((m) => {
+    if (String(m.id) === String(currentRow.id)) return rowMatchesTarget(m, target, { matchTech: true });
+    if (dateOnlyString(m.scheduled_date) !== targetDate) return false;
+    if (targetTech && String(m.technician_id || '') !== targetTech) return false;
+    const mStart = hhmmToMin(m.window_start);
+    return targetStartMin == null || mStart == null || mStart >= targetStartMin;
+  });
+}
+
 async function resumeInProgressStop(id, claim, ctx) {
-  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, now, getNow } = ctx;
+  const { conn, cleanBatchKey, date, reasonCode, liveById, moveById, pickSet, loadStopByIdFn, loadGroupMembersFn, now, getNow } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
   const reqMove = moveById.get(id);
   const liveOnSource = liveById.get(id);
   const currentRow = liveOnSource || await loadStopByIdFn(conn, id).catch(() => null);
-  // Check whether the stop is ALREADY at the requested target BEFORE rerunning
-  // source-block checks: a same-day morning->afternoon move still appears in
-  // liveById on the source date, so checking liveOnSource first would reject
-  // its committed afternoon time as outside_block and drop its customer text.
+  // Check whether the stop (and all grouped visit siblings) ALREADY reached
+  // the requested target BEFORE rerunning source-block checks: a same-day
+  // move still appears on sourceDate, while an incomplete cross-tech group
+  // split must stop rather than send a completion text.
   if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target, { matchTech: true })) {
+    const groupComplete = await allGroupMembersMatchTarget(conn, currentRow, reqMove.target, loadGroupMembersFn);
+    if (!groupComplete) {
+      await releaseBatchStopClaim(conn, cleanBatchKey, id, claim.raw);
+      return { id, ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' };
+    }
     const moved = {
       newDate: dateOnlyString(reqMove.target.date) || '',
       newWindow: { start: String(reqMove.target.window.start).slice(0, 5), end: String(reqMove.target.window.end).slice(0, 5) },
@@ -2956,7 +3012,7 @@ async function prepareCommitStopContext({
   return {
     liveById, memberIdsByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now: startNow, getNow, conn,
-    rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn,
+    rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn, loadGroupMembersFn: d.loadGroupMembersFn,
     applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn,
     captureReminderGuardsFn: d.captureReminderGuardsFn, rearmReminderWindowsFn: d.rearmReminderWindowsFn,
     sendSmsFn: d.sendSmsFn, buildLinkFn: d.buildLinkFn,

@@ -150,72 +150,70 @@ function dateMinToEpochMs(date, totalMin) {
   return dt ? dt.getTime() : null;
 }
 
-function indexHourlyByEpochMs(hourly) {
+const HOURLY_INDEX_CACHE = new WeakMap();
+
+function getHourlyIndex(hourly) {
+  let cached = HOURLY_INDEX_CACHE.get(hourly);
+  if (cached) return cached;
   const byMs = new Map();
+  const byKey = new Map();
+  let hasDupKey = false;
   for (const h of hourly) {
     const t = hourStartMs(h);
     if (Number.isFinite(t)) byMs.set(t, h);
-  }
-  return byMs;
-}
-
-function usesEpochSpan(hourly, startMin, endMin, safeAfter) {
-  if (endMin + safeAfter * 60 > 24 * 60 || startMin < 4 * 60) return true;
-  const seen = new Set();
-  for (const h of hourly) {
     const k = String(h?.startTime || '').slice(0, 13);
-    if (seen.has(k)) return true;
-    seen.add(k);
+    if (byKey.has(k)) hasDupKey = true;
+    byKey.set(k, h);
   }
-  return false;
+  cached = { byMs, byKey, hasDupKey };
+  HOURLY_INDEX_CACHE.set(hourly, cached);
+  return cached;
 }
 
 function collectSpanHours(hourly, date, startMin, endMin, safeAfter) {
   const slots = [];
-  if (usesEpochSpan(hourly, startMin, endMin, safeAfter)) {
-    const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
-    const endBaseMs = dateMinToEpochMs(date, endMin);
-    if (startMs == null || endBaseMs == null) return null;
-    const byMs = indexHourlyByEpochMs(hourly);
-    const endMs = endBaseMs + safeAfter * HOUR_MS;
+  const { byMs, byKey, hasDupKey } = getHourlyIndex(hourly);
+  const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
+  const endBaseMs = dateMinToEpochMs(date, endMin);
+  const endMs = endBaseMs != null ? endBaseMs + safeAfter * HOUR_MS : null;
+  if (hasDupKey || endMin + safeAfter * 60 > 24 * 60 || startMin < 4 * 60) {
+    if (startMs == null || endMs == null) return null;
     for (let t = startMs; t < endMs; t += HOUR_MS) slots.push(byMs.get(t) || null);
     return { slots, startMs, endMs };
   }
-  const byKey = new Map(hourly.map((h) => [String(h?.startTime || '').slice(0, 13), h]));
   const lastMin = endMin + safeAfter * 60;
   for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
     const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
     slots.push(byKey.get(key) || null);
   }
-  const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
-  const endBaseMs = dateMinToEpochMs(date, endMin);
-  return { slots, startMs, endMs: endBaseMs != null ? endBaseMs + safeAfter * HOUR_MS : null };
+  return { slots, startMs, endMs };
+}
+
+function evaluateCollectedSpan(collected, thunderMinPct = null, parseThunder = null) {
+  let peak = null;
+  let complete = Boolean(collected);
+  let hasThunder = false;
+  for (const hour of collected?.slots || []) {
+    if (!hour || !Number.isFinite(hour.rainChance)) {
+      complete = false;
+    } else {
+      if (peak == null || hour.rainChance > peak) peak = hour.rainChance;
+      if (parseThunder && thunderMinPct != null && hour.rainChance >= thunderMinPct
+        && (hour.hasThunder === true || parseThunder(hour.shortForecast))) {
+        hasThunder = true;
+      }
+    }
+  }
+  return { peak, complete, hasThunder };
 }
 
 // The chance for every elapsed hour from `startMin` through `afterHours` (default RAIN_AFTER_HOURS) after
 // `endMin` (using UTC epoch steps across midnight & ET DST changes): { peak, complete }.
 function spanRain(hourly, date, startMin, endMin, { afterHours = RAIN_AFTER_HOURS } = {}) {
-  let peak = null;
-  if (!Array.isArray(hourly)) return { peak, complete: false };
+  if (!Array.isArray(hourly)) return { peak: null, complete: false };
   const safeAfter = Number.isFinite(Number(afterHours)) && Number(afterHours) >= 0 ? Number(afterHours) : RAIN_AFTER_HOURS;
-  const collected = collectSpanHours(hourly, date, startMin, endMin, safeAfter);
-  if (!collected) return { peak, complete: false };
-  let complete = true;
-  for (const hour of collected.slots) {
-    if (!hour || !Number.isFinite(hour.rainChance)) complete = false;
-    else if (peak == null || hour.rainChance > peak) peak = hour.rainChance;
-  }
+  const { peak, complete } = evaluateCollectedSpan(collectSpanHours(hourly, date, startMin, endMin, safeAfter));
   return { peak, complete };
-}
-
-function spanHasThunder(slots, thunderMinPct, parseThunder) {
-  if (!Array.isArray(slots)) return false;
-  for (const hour of slots) {
-    if (!hour) continue;
-    const isThunder = hour.hasThunder === true || parseThunder(hour.shortForecast);
-    if (isThunder && Number.isFinite(hour.rainChance) && hour.rainChance >= thunderMinPct) return true;
-  }
-  return false;
 }
 
 function classifySpanAlerts(alerts, wf, startMs, endMs) {
@@ -235,14 +233,13 @@ function classifySpanAlerts(alerts, wf, startMs, endMs) {
 //   - Alert-only: Heat / Wind advisories are returned in `advisories` and NEVER set `wetByStorm`.
 function spanStorm(hourly, date, startMin, endMin, alerts = null, { thunderMinPct = THUNDER_MOVE_PCT, afterHours = RAIN_AFTER_HOURS } = {}) {
   const safeAfter = Number.isFinite(Number(afterHours)) && Number(afterHours) >= 0 ? Number(afterHours) : RAIN_AFTER_HOURS;
-  const { peak, complete } = spanRain(hourly, date, startMin, endMin, { afterHours: safeAfter });
   const wf = require('../weather-forecast');
   const parseThunder = typeof wf.parseHasThunder === 'function' ? wf.parseHasThunder : () => false;
-  const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
-  const endBaseMs = dateMinToEpochMs(date, endMin);
-  const endMs = endBaseMs != null ? endBaseMs + safeAfter * HOUR_MS : null;
   const collected = Array.isArray(hourly) ? collectSpanHours(hourly, date, startMin, endMin, safeAfter) : null;
-  const hasThunder = spanHasThunder(collected?.slots, thunderMinPct, parseThunder);
+  const { peak, complete, hasThunder } = evaluateCollectedSpan(collected, thunderMinPct, parseThunder);
+  const startMs = collected?.startMs ?? dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
+  const endBaseMs = collected ? null : dateMinToEpochMs(date, endMin);
+  const endMs = collected?.endMs ?? (endBaseMs != null ? endBaseMs + safeAfter * HOUR_MS : null);
   const { severeAlerts, advisories } = classifySpanAlerts(alerts, wf, startMs, endMs);
   const wetByStorm = severeAlerts.length > 0 || hasThunder;
   const stormLabel = severeAlerts.length > 0 ? severeAlerts[0].event : (hasThunder ? 'thunderstorms' : null);

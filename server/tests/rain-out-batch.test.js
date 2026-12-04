@@ -3803,6 +3803,126 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
         service: longJob,
         destination: { date: '2026-12-02', windowStart: '14:00:00' },
       })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+
+      // 11) Carried grouped partner on a future series occurrence refuses mowing-day collision
+      const prevWorkDays2 = process.env.GATE_TECH_WORK_DAYS;
+      process.env.GATE_TECH_WORK_DAYS = 'true';
+      try {
+        const carriedRebooker = {
+          previewSeriesMove: jest.fn(async (_id, _d, _w, opts) => ({
+            collective: true,
+            occurrences: opts?.conn?._mode === 'windowless'
+              ? [{ id: 'svc-series-anchor', to_date: '2026-12-02', to_start: '09:00:00', to_end: '10:00:00' }, { id: 'svc-series-fol', to_date: '2026-12-16', to_start: null, to_end: null }]
+              : seriesOccurrences,
+          })),
+          rescheduleSeries: jest.fn(async () => ({ rescheduledOccurrences: seriesOccurrences })),
+          reschedule: jest.fn(async () => ({ ok: true })),
+        };
+        await RainOutBatch.commitBatchRainOut({
+          date: '2026-12-01',
+          block: 'morning',
+          reasonCode: 'weather_rain',
+          batchKey: 'batch-carried-partner',
+          moves: [{ serviceId: 'svc-series-anchor', target: { date: '2026-12-02', window: { start: '09:00', end: '10:00' } } }],
+          notifyCustomer: false,
+          now: MID_MORNING_ET,
+          conn: makeFakeConn(),
+          deps: { rebooker: carriedRebooker, syncRescheduleReminder: async () => true, loadDayStops: async () => [seriesJob], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+        });
+        const carriedGuard = carriedRebooker.rescheduleSeries.mock.calls[0][5].moveGuard;
+        const makePartnerTrx = ({ mode = 'carried', folTechWorkDays = null, mowingDaysList = ['Wed'] } = {}) => {
+          const rowsMap = {
+            scheduled_services: [
+              seriesJob,
+              makeStop({ id: 'svc-series-fol', visit_id: mode === 'carried' ? 'vis-fut' : null, technician_id: 'tech-matt', scheduled_date: '2026-12-15', window_start: '10:00:00', window_end: '11:00:00' }),
+              ...(mode === 'carried' ? [makeStop({ id: 'svc-fut-lawn', visit_id: 'vis-fut', service_type: 'Lawn Care Service', technician_id: 'tech-matt', scheduled_date: '2026-12-15', window_start: '11:00:00', window_end: '12:00:00' })] : []),
+            ],
+            technicians: [{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: folTechWorkDays, shift_start: '08:00:00', shift_end: '17:00:00' }],
+            technician_absences: [],
+            scheduled_service_addons: [],
+            technician_capabilities: [],
+            property_preferences: [{ customer_id: 'cust-1', mowing_days: mowingDaysList, preferred_day: null }],
+          };
+          const fn = (tbl) => {
+            const rows = rowsMap[tbl] || [];
+            let filtered = rows;
+            const q = {
+              where: (cond) => { if (cond?.id != null) filtered = rows.filter((r) => String(r.id) === String(cond.id)); return q; },
+              whereIn: (col, vals) => {
+                if ((col === 'id' || col === 'visit_id') && Array.isArray(vals)) {
+                  const set = new Set(vals.map(String));
+                  filtered = rows.filter((r) => set.has(String(r[col])));
+                }
+                return q;
+              },
+              whereNot: () => q, whereNull: () => q, whereNotNull: () => q, whereRaw: () => q, orWhereIn: () => q, forShare: () => q,
+              select: async () => filtered,
+              first: async () => filtered[0] || null,
+            };
+            return q;
+          };
+          fn._mode = mode;
+          return fn;
+        };
+        await expect(carriedGuard({
+          trx: makePartnerTrx({ mode: 'carried', mowingDaysList: ['Wed'] }),
+          technicianId: 'tech-matt',
+          service: seriesJob,
+          nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+        })).rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED' });
+
+        // Windowless assigned follower still checks workDays for occDate (2026-12-16 is Wed=3; [1,2] rejects off-day)
+        await expect(carriedGuard({
+          trx: makePartnerTrx({ mode: 'windowless', folTechWorkDays: [1, 2], mowingDaysList: [] }),
+          technicianId: 'tech-matt',
+          service: seriesJob,
+          nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+        })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', statusCode: 422 });
+      } finally {
+        if (prevWorkDays2 === undefined) delete process.env.GATE_TECH_WORK_DAYS;
+        else process.env.GATE_TECH_WORK_DAYS = prevWorkDays2;
+      }
+
+      // 12) Crashed grouped cross-tech resumeInProgressStop refuses completion SMS when sibling stayed on old tech
+      const crashedConn = makeFakeConn();
+      const crashedClaimKey = RainOutBatch.stopClaimKey('batch-grp-crash', 'svc-g-anchor');
+      crashedConn._settings.set(crashedClaimKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-grp-crash',
+        serviceId: 'svc-g-anchor',
+        leaseToken: 'dead-worker-grp',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+      }));
+      const crashedAnchor = makeStop({
+        id: 'svc-g-anchor', visit_id: 'vis-crash', technician_id: 'tech-matt',
+        scheduled_date: '2026-12-02', window_start: '10:00:00', window_end: '11:00:00',
+      });
+      const crashedSibling = makeStop({
+        id: 'svc-g-sib', visit_id: 'vis-crash', technician_id: 'tech-adam',
+        scheduled_date: '2026-12-02', window_start: '11:00:00', window_end: '12:00:00',
+      });
+      const sendSmsCrashMock = jest.fn(async () => ({ sent: true }));
+      const crashedRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-grp-crash',
+        moves: [{ serviceId: 'svc-g-anchor', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: crashedConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async () => crashedAnchor,
+          loadGroupMembers: async () => [crashedAnchor, crashedSibling],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(sendSmsCrashMock).not.toHaveBeenCalled();
+      expect(crashedRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
     } finally {
       if (prevShift === undefined) delete process.env.GATE_TECH_SHIFT_HOURS;
       else process.env.GATE_TECH_SHIFT_HOURS = prevShift;
