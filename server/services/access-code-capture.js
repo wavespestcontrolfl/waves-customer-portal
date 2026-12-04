@@ -1094,6 +1094,18 @@ async function upsertAutoActiveRow(trx, { customerId, propertyId, item, message,
   return rows[0] || null;
 }
 
+async function hasConflictingSourceRow(trx, { customerId, item, message }) {
+  const row = await trx('customer_access_codes')
+    .where({
+      customer_id: customerId, source_type: sourceTypeOf(message), source_id: message.id,
+      kind: item.kind, value_hash: item.value_hash,
+    })
+    .whereNot('status', 'found')
+    .whereRaw("coalesce(instructions, '') = ?", [item.instructions || ''])
+    .first('id');
+  return Boolean(row);
+}
+
 // Owner 2026-10-04 & 2026-12-04: auto-save clear access codes directly to active
 // without waiting for office review. Ambiguous multi-home or unscheduled visit codes
 // return { handled: false } so the caller keeps them in `found`.
@@ -1104,23 +1116,33 @@ async function tryAutoSaveItem(trx, { customerId, propertyId, item, message, now
     if (await hasNewerActiveStanding(trx, customerId, propertyId, item.kind, sourceAt, singleHome)) {
       return { handled: true, inserted: 0 };
     }
+    if (await hasConflictingSourceRow(trx, { customerId, item, message })) {
+      return { handled: true, inserted: 0 };
+    }
     const next = {
       kind: item.kind, life: 'standing', code: item.code, instructions: item.instructions,
       value_hash: item.value_hash, property_id: propertyId,
     };
-    const refused = await supersedeOrRefuse(trx, customerId, next, { adminUserId: null });
-    if (refused) return { handled: true, inserted: 0 };
-    const updated = await upsertAutoActiveRow(trx, {
-      customerId, propertyId, item, message, sourceAt, life: 'standing', scheduledServiceId: null,
-    });
-    if (!updated) return { handled: true, inserted: 0 };
-    const profileField = await syncProfileField(trx, customerId, next);
-    await retireReplacedRows(trx, customerId, updated, updated.id, null);
-    await audit(trx, null, 'access_code.auto_accepted', updated.id, {
-      customer_id: customerId, kind: item.kind, life: 'standing', source_type: sourceTypeOf(message),
-      profile_field: profileField, scheduled_service_id: null,
-    });
-    return { handled: true, inserted: 1 };
+    try {
+      return await trx.transaction(async (sp) => {
+        const refused = await supersedeOrRefuse(sp, customerId, next, { adminUserId: null });
+        if (refused) return { handled: true, inserted: 0 };
+        const updated = await upsertAutoActiveRow(sp, {
+          customerId, propertyId, item, message, sourceAt, life: 'standing', scheduledServiceId: null,
+        });
+        if (!updated) throw Object.assign(new Error('auto_save_conflict'), { autoSaveConflict: true });
+        const profileField = await syncProfileField(sp, customerId, next);
+        await retireReplacedRows(sp, customerId, updated, updated.id, null);
+        await audit(sp, null, 'access_code.auto_accepted', updated.id, {
+          customer_id: customerId, kind: item.kind, life: 'standing', source_type: sourceTypeOf(message),
+          profile_field: profileField, scheduled_service_id: null,
+        });
+        return { handled: true, inserted: 1 };
+      });
+    } catch (err) {
+      if (err && err.autoSaveConflict) return { handled: true, inserted: 0 };
+      throw err;
+    }
   }
   if (!isLive({ life: 'visit', status: 'active', scheduled_service_id: null, source_at: sourceAt }, now)) {
     return { handled: false, inserted: 0 };
