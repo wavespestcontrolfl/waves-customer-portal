@@ -4217,13 +4217,16 @@ function bannerSetupExtras(instruction) {
 // watering text. A visit with a mow hold and no watering claim still gets a
 // banner (state null, no lines).
 // Non-assessment lawn stops (e.g., lawn re-services): restore live watering banner without stale scores/photos (owner 2026-12-04).
+// Unfrozen legacy records pass scheduleUnconfirmed: true so reopening an older report never mutates minutes from later sprinkler edits.
 async function resolveLawnFallbackBanner({ serviceLine, lawnAssessment, reportV2, products, productsLoadFailed, structured, service, completionTime, lawnClosedLate, opts, knex }) {
   if (serviceLine !== 'lawn' || lawnAssessment?.scores || reportV2?.banner || opts.mode !== 'live' || !featureGates.lawnWateringRuleLive()) return {};
   try {
     const frozenInstruction = readFrozenWateringInstruction(structured);
     let instruction = frozenInstruction;
     if (!instruction && !products.wateringRuleLookupFailed && !products.catalogEnrichmentFailed && !productsLoadFailed) {
-      instruction = await buildReportWateringInstruction({ products, service, completionTime, lawnAssessment: null, knex, lateClose: lawnClosedLate });
+      instruction = await buildReportWateringInstruction({
+        products, service, completionTime, lawnAssessment: { waterContext: { scheduleUnconfirmed: true } }, knex, lateClose: lawnClosedLate,
+      });
     }
     if (instruction && frozenInstruction && !opts.wateringInstructionOut && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
       instruction = await waterInRainInstruction(instruction, { products, service });

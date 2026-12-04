@@ -15,6 +15,8 @@ const { provenFindingRows } = require('./finding-provenance');
 const { customerCopyViolations, heldAccessCode } = require('./technician-report-copy');
 const { checkWaterMowDeny, checkReentryPattern, checkSubDayDuration, checkBannedCopy, checkOverpromise, checkSafetyClaim } = require('./lawn-copy-guards');
 const { isSupportProduct } = require('./treatment-summary');
+const { storedVisitMemoryFor } = require('./lawn-visit-memory');
+const { isCockroachTypedReportType } = require('./pest-report-v2');
 const { watchListForMonth } = require('../../config/tree-shrub-watch-list');
 const { scorePests } = require('../pest-forecast/pests');
 
@@ -23,18 +25,20 @@ const MAX_PRIOR_CANDIDATES = 20;
 const EXCLUDED_LINES = new Set(['wdo_inspection', 'termite_slab_pretreat', 'waves_assessment']);
 const EXCLUDED_TYPED = new Set(['wdo_inspection', 'termite_slab_pretreat']);
 const MONTHS = Object.freeze(['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']);
+const MONTH_SET = new Set(MONTHS);
+const PRIOR_DATE_LABEL_RE = /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(?:[1-9]|[12]\d|3[01])$/;
 
-// Closed-vocabulary extractors for Pest continuity (never echo raw free text).
+// Closed-vocabulary extractors for Pest continuity (never echo raw free text
+// or widen a single observed area into two areas).
 const PEST_TOKENS = Object.freeze([
   ['fire ants', /\bfire\s+ants?\b/i], ['ants', /\bants?\b/i], ['roaches', /\b(?:cock)?roach(?:es)?\b/i],
   ['wasps', /\bwasps?\b/i], ['spiders', /\bspiders?\b/i], ['silverfish', /\bsilverfish\b/i],
 ]);
 const ZONE_TOKENS = Object.freeze([
-  ['the lanai and patio', /\b(?:lanai|patio)\b/i], ['the foundation perimeter', /\bfoundation\b/i],
+  ['the lanai', /\blanai\b/i], ['the patio', /\bpatio\b/i], ['the foundation perimeter', /\bfoundation\b/i],
   ['the front entry', /\b(?:front\s+entry|front\s+door|entryway)\b/i], ['the garage', /\bgarage\b/i],
-  ['the eaves and soffits', /\b(?:eaves?|soffits?)\b/i], ['the kitchen', /\bkitchen\b/i],
+  ['the eaves', /\beaves?\b/i], ['the soffits', /\bsoffits?\b/i], ['the kitchen', /\bkitchen\b/i],
 ]);
-// Excludes all referOnly / palm-decline / crown items and diagnosis-only palm diseases.
 const SAFE_TS_LABELS = Object.freeze({
   scale: 'scale', whitefly: 'whitefly', aphids: 'aphids', spider_mites: 'spider mites',
   caterpillars: 'caterpillars', sooty_mold: 'sooty mold', bed_weeds: 'bed weeds',
@@ -50,19 +54,15 @@ const PEST_METHOD_LABEL = Object.freeze({
   spot_treatment: 'targeted spot treatment', bait_placement: 'targeted bait placement',
   dust_application: 'void treatment', granular_broadcast: 'exterior granular barrier treatment',
 });
+const RODENT_CONSUMPTION_LABEL = Object.freeze({
+  none: 'no exterior bait consumption', light: 'light exterior bait consumption',
+  moderate: 'moderate exterior bait consumption', heavy: 'heavy exterior bait consumption',
+  empty: 'empty stations from exterior feeding',
+});
 
 const joinNatural = (items) => (!items?.length ? '' : items.length === 1 ? items[0] : items.length === 2 ? `${items[0]} and ${items[1]}` : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`);
-
-function isSafeCustomerLine(text) {
-  const s = String(text || '').replace(/\s+/g, ' ').trim();
-  return Boolean(s) && customerCopyViolations(s).length === 0 && !heldAccessCode(s);
-}
-
-function isSafeLawnLine(text) {
-  if (!isSafeCustomerLine(text)) return false;
-  const s = String(text || '').trim();
-  return [checkWaterMowDeny, checkReentryPattern, checkSubDayDuration, checkBannedCopy, checkOverpromise, checkSafetyClaim].every((fn) => fn(s).length === 0);
-}
+const isSafeCustomerLine = (text) => { const s = String(text || '').replace(/\s+/g, ' ').trim(); return Boolean(s) && customerCopyViolations(s).length === 0 && !heldAccessCode(s); };
+const isSafeLawnLine = (text) => isSafeCustomerLine(text) && [checkWaterMowDeny, checkReentryPattern, checkSubDayDuration, checkBannedCopy, checkOverpromise, checkSafetyClaim].every((fn) => fn(String(text).trim()).length === 0);
 
 function resolveEtMonth(serviceDate) {
   if (!serviceDate) return null;
@@ -73,11 +73,7 @@ function resolveEtMonth(serviceDate) {
   return Number.isInteger(m) && m >= 1 && m <= 12 ? m : null;
 }
 
-function shortDateLabel(serviceDate) {
-  const iso = dateOnlyString(serviceDate);
-  return iso ? (formatDateOnly(iso, { month: 'short', day: 'numeric', year: undefined, timeZone: 'UTC' }) || null) : null;
-}
-
+const shortDateLabel = (d) => { const iso = dateOnlyString(d); return iso ? (formatDateOnly(iso, { month: 'short', day: 'numeric', year: undefined, timeZone: 'UTC' }) || null) : null; };
 const SEASON_OF = (m) => (m === 12 || m <= 2 ? 'winter' : m <= 5 ? 'spring' : m <= 9 ? 'summer' : 'fall');
 
 const LAWN_SEASONAL = Object.freeze({
@@ -86,14 +82,12 @@ const LAWN_SEASONAL = Object.freeze({
   summer: 'Summer heat and humidity push turf growth hard across Southwest Florida while increasing pressure from chinch bugs, turf caterpillars, leaf spot, and summer weeds.',
   fall: 'Cooler fall nights and shorter daylight begin slowing Southwest Florida turf growth ahead of winter. Winter weeds start germinating as soil cools, and large patch fungus can appear in St. Augustine and zoysia turf.',
 });
-
 const TS_SEASONAL_LEAD = Object.freeze({
   winter: 'Cooler, drier Southwest Florida weather naturally slows new shrub growth.',
   spring: 'Warmer spring temperatures trigger tender new growth on Southwest Florida shrubs and hedges.',
   summer: 'Warm, humid Southwest Florida summer rains increase foliage disease and insect pressure on ornamentals.',
   fall: 'Fall brings cooler nights and shifting moisture across Southwest Florida landscapes.',
 });
-
 const PEST_SEASONAL = Object.freeze({
   winter: 'Cooler, drier Southwest Florida fronts slow outdoor foraging and push ants, spiders, and palmetto bugs toward warm foundations and door sweeps. Keeping the exterior barrier fresh helps block that winter move indoors.',
   spring: 'Warmer spring days ramp up ant trailing, spider webbing, and outdoor insect breeding across Southwest Florida yards. Routine perimeter care keeps rising pressure outside the structure.',
@@ -112,10 +106,8 @@ function pestSeasonalBody(month) {
   const topIndoorPush = scorePests(month, { hasWeather: false }).some((p) => p.key === 'ants' && p.baseline >= 6);
   return month <= 9 && topIndoorPush ? PEST_SEASONAL.summer : PEST_SEASONAL.fall;
 }
-
 const rodentSeasonalBody = (m) => (m === 11 || m === 12 || m <= 2 ? RODENT_SEASONAL.winter : m <= 5 ? RODENT_SEASONAL.spring : RODENT_SEASONAL.warm);
-
-const termiteSeasonalBody = (month) => (month >= 3 && month <= 5
+const termiteSeasonalBody = (m) => (m >= 3 && m <= 5
   ? 'Spring is peak subterranean termite swarm season in Southwest Florida on warm, humid evenings. Continuous station monitoring and inspections stay focused on early activity around the foundation.'
   : 'Subterranean termites forage underground year-round in Southwest Florida soil, even outside the spring swarm window. Ongoing monitoring keeps protection active between seasons.');
 
@@ -139,10 +131,11 @@ const SEASONAL_BUILDERS = Object.freeze({
 });
 
 function seasonalKeyFor(line, typed, hasLawnAssessment) {
-  if (!line || line === 'mosquito' || EXCLUDED_LINES.has(line) || EXCLUDED_TYPED.has(typed)) return null;
+  if (!line || line === 'mosquito' || EXCLUDED_LINES.has(line) || EXCLUDED_TYPED.has(typed) || isCockroachTypedReportType(typed)) return null;
   if (line === 'lawn') return hasLawnAssessment ? null : 'lawn';
   if (line === 'rodent' || typed.startsWith('rodent_')) return 'rodent';
   if (line === 'termite' || typed.startsWith('termite_')) return 'termite';
+  if (line === 'pest' && typed && typed !== 'one_time_pest') return null;
   return Object.prototype.hasOwnProperty.call(SEASONAL_BUILDERS, line) ? line : null;
 }
 
@@ -158,8 +151,7 @@ function buildSeasonalContext({ serviceLine = null, serviceDate = null, typedRep
 
 function extractClosedTokens(texts, tokenTable) {
   const joined = (Array.isArray(texts) ? texts : []).map((t) => String(t || '')).join(' . ');
-  if (!joined.trim()) return [];
-  return tokenTable.filter(([, re]) => re.test(joined)).map(([label]) => label);
+  return joined.trim() ? tokenTable.filter(([, re]) => re.test(joined)).map(([label]) => label) : [];
 }
 
 function collectPestSignals(structured, provenFindings) {
@@ -187,9 +179,9 @@ function buildPestContinuity({ priorDateLabel, priorStructured, priorProvenFindi
   const current = collectPestSignals(currentStructured, currentProvenFindings);
   const methods = summarizePestMethods(priorProducts);
   let priorSentence = null;
-  if (prior.pests.length && prior.zones.length) priorSentence = `Last visit (${priorDateLabel}), we treated ${joinNatural(prior.pests)} around ${joinNatural(prior.zones)}.`;
-  else if (prior.pests.length) priorSentence = `Last visit (${priorDateLabel}), we treated ${joinNatural(prior.pests)}.`;
-  else if (prior.zones.length) priorSentence = `Last visit (${priorDateLabel}), we focused treatment around ${joinNatural(prior.zones)}.`;
+  if (prior.pests.length && prior.zones.length) priorSentence = `Last visit (${priorDateLabel}), ${joinNatural(prior.pests)} activity was noted around ${joinNatural(prior.zones)}.`;
+  else if (prior.pests.length) priorSentence = `Last visit (${priorDateLabel}), ${joinNatural(prior.pests)} activity was noted.`;
+  else if (prior.zones.length && methods.length) priorSentence = `Last visit (${priorDateLabel}), we completed ${joinNatural(methods)} around ${joinNatural(prior.zones)}.`;
   else if (methods.length) priorSentence = `Last visit (${priorDateLabel}), we completed ${joinNatural(methods)}.`;
   if (!priorSentence) return null;
 
@@ -197,28 +189,19 @@ function buildPestContinuity({ priorDateLabel, priorStructured, priorProvenFindi
     || (Array.isArray(currentProvenFindings) && currentProvenFindings.some((f) => f?.category === 'no_activity'));
   const repeatedPest = prior.pests.find((p) => current.pests.includes(p));
   const todaySentence = repeatedPest
-    ? `Today we checked and treated ${repeatedPest} activity again.`
-    : (noActivityToday && (prior.pests.length || prior.zones.length)
-      ? 'Today we rechecked those areas with no active pest activity noted.'
-      : 'Today we followed up on those areas during your service.');
+    ? `Today we noted ${repeatedPest} activity again during your service.`
+    : (noActivityToday && (prior.pests.length || prior.zones.length) ? "Today's visit recorded no active pest activity." : null);
 
-  const lines = [priorSentence, todaySentence].filter(isSafeCustomerLine);
+  const lines = [priorSentence, todaySentence].filter(Boolean).filter(isSafeCustomerLine);
   return lines.length ? { title: `Since Your Last Visit (${priorDateLabel})`, priorDateLabel, lines } : null;
 }
 
 const intOrNull = (v) => (v === null || v === undefined || v === '' ? null : (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null));
-const RODENT_CONSUMPTION_LABEL = Object.freeze({
-  none: 'no exterior bait consumption', light: 'light exterior bait consumption',
-  moderate: 'moderate exterior bait consumption', heavy: 'heavy exterior bait consumption',
-  empty: 'empty stations from exterior feeding',
-});
-
 function readStationVisit(values) {
   const checked = intOrNull(values?.stations_checked);
   const label = RODENT_CONSUMPTION_LABEL[String(values?.bait_consumption || '').trim().toLowerCase()];
   return checked != null && checked > 0 && label ? { checked, label } : null;
 }
-
 function readTrappingVisit(values) {
   const checked = intOrNull(values?.traps_checked);
   const captures = intOrNull(values?.captures);
@@ -267,12 +250,8 @@ function classifyLawnProductKind(product = {}) {
 function extractLawnAppliedNouns(priorStructured, priorProducts) {
   const nouns = [];
   const add = (kind) => { const n = LAWN_APPLIED_NOUN[kind]; if (n && !nouns.includes(n)) nouns.push(n); };
-  const memoryMap = priorStructured?.lawnVisitMemory;
-  if (memoryMap && typeof memoryMap === 'object') {
-    for (const entry of Object.values(memoryMap)) {
-      for (const item of Array.isArray(entry?.applied) ? entry.applied : []) add(item?.kind);
-    }
-  }
+  const authoritative = storedVisitMemoryFor(priorStructured, priorStructured?.lawnAssessmentId);
+  for (const item of Array.isArray(authoritative?.applied) ? authoritative.applied : []) add(item?.kind);
   if (!nouns.length) {
     for (const row of Array.isArray(priorProducts) ? priorProducts : []) {
       if (!isSupportProduct({ name: row?.product_name || row?.name, category: row?.product_category || row?.category })) add(classifyLawnProductKind(row));
@@ -286,9 +265,7 @@ function buildNonAssessmentLawnContinuity({ priorDateLabel, priorStructured, pri
   if (!nouns.length) return null;
   const line = `Last lawn visit (${priorDateLabel}): applied ${joinNatural(nouns)}.`;
   const footnote = 'Shown from your prior visit record. Turf scores appear only on visits with a scored assessment.';
-  return isSafeLawnLine(line) && isSafeCustomerLine(footnote)
-    ? { title: 'Prior Lawn Treatment', priorDateLabel, lines: [line], footnote }
-    : null;
+  return isSafeLawnLine(line) && isSafeCustomerLine(footnote) ? { title: 'Prior Lawn Treatment', priorDateLabel, lines: [line], footnote } : null;
 }
 
 function buildVisitContinuity(opts = {}) {
@@ -324,8 +301,6 @@ function isEligiblePriorCandidate(row, serviceLine) {
   return notes.internalOnlyCompletion !== true && isPerformedVisitOutcome(notes.visitOutcome);
 }
 
-// Fail closed across dates: stop if a newer eligible same-line visit cannot be
-// placed to a property; judge same-day rows together so a proven match wins.
 async function pickPriorMatchByDay({ candidates, serviceLine, currentScopeKey, knex, caches }) {
   const eligible = (Array.isArray(candidates) ? candidates : []).filter((row) => isEligiblePriorCandidate(row, serviceLine));
   for (let idx = 0; idx < eligible.length;) {
@@ -379,7 +354,8 @@ function validateSeasonalSection(section) {
   const title = String(section.title || '').trim();
   const body = typeof section.body === 'string' ? section.body.trim() : '';
   if (!title || !body || !isSafeCustomerLine(title) || !isSafeCustomerLine(body)) return null;
-  const monthLabel = section.monthLabel ? String(section.monthLabel).trim() : null;
+  const monthLabel = section.monthLabel == null ? null : String(section.monthLabel).trim();
+  if (monthLabel && !MONTH_SET.has(monthLabel)) return null;
   return { title, ...(monthLabel ? { monthLabel } : {}), body };
 }
 
@@ -388,8 +364,9 @@ function validateContinuitySection(section) {
   const title = String(section.title || '').trim();
   const lines = section.lines.map((l) => String(l || '').trim()).filter(Boolean);
   const footnote = section.footnote ? String(section.footnote).trim() : null;
+  const priorDateLabel = section.priorDateLabel == null ? null : String(section.priorDateLabel).trim();
+  if (priorDateLabel && !PRIOR_DATE_LABEL_RE.test(priorDateLabel)) return null;
   if (!title || !lines.length || !isSafeCustomerLine(title) || !lines.every(isSafeCustomerLine) || (footnote && !isSafeCustomerLine(footnote))) return null;
-  const priorDateLabel = section.priorDateLabel ? String(section.priorDateLabel).trim() : null;
   return { title, ...(priorDateLabel ? { priorDateLabel } : {}), lines, ...(footnote ? { footnote } : {}) };
 }
 
@@ -416,6 +393,15 @@ function canFreezeRelevance(service, currentStructured) {
   return isPerformedVisitOutcome(currentStructured.visitOutcome) && !serviceRecordSuppressesCustomerArtifacts({ ...service, structured_notes: currentStructured });
 }
 
+function buildFreezeRelevanceUpdateQuery(knex, serviceId, payload) {
+  return knex('service_records')
+    .where({ id: serviceId })
+    .whereRaw("(COALESCE(structured_notes::jsonb, '{}'::jsonb) -> 'reportRelevance') IS NULL")
+    .update({
+      structured_notes: knex.raw("COALESCE(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ reportRelevance: payload })]),
+    });
+}
+
 async function freezeReportRelevanceForRecord({ service, scheduledService = null, structuredNotes = null, knex } = {}) {
   if (!knex) return null;
   const currentStructured = parseJsonObject(structuredNotes ?? service?.structured_notes);
@@ -436,12 +422,7 @@ async function freezeReportRelevanceForRecord({ service, scheduledService = null
   if (!seasonal && !continuity) return null;
 
   const payload = { v: REPORT_RELEVANCE_VERSION, ...(seasonal ? { seasonal } : {}), ...(continuity ? { continuity } : {}) };
-  const updated = await knex('service_records')
-    .where({ id: service.id })
-    .whereRaw("NOT (COALESCE(structured_notes::jsonb, '{}'::jsonb) ?? 'reportRelevance')")
-    .update({
-      structured_notes: knex.raw("COALESCE(structured_notes::jsonb, '{}'::jsonb) || jsonb_build_object('reportRelevance', ?::jsonb)", [JSON.stringify(payload)]),
-    });
+  const updated = await buildFreezeRelevanceUpdateQuery(knex, service.id, payload);
   return updated > 0 ? payload : null;
 }
 
@@ -455,5 +436,6 @@ async function foldFrozenReportRelevance(args = {}) {
 
 module.exports = {
   REPORT_RELEVANCE_VERSION, buildSeasonalContext, buildVisitContinuity, loadPriorSamePropertyVisit,
-  readFrozenReportRelevance, resolveLiveReportRelevance, freezeReportRelevanceForRecord, foldFrozenReportRelevance,
+  readFrozenReportRelevance, resolveLiveReportRelevance, buildFreezeRelevanceUpdateQuery,
+  freezeReportRelevanceForRecord, foldFrozenReportRelevance,
 };

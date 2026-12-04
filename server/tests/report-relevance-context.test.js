@@ -1,11 +1,14 @@
 'use strict';
 
+const createKnex = require('knex');
+const { VISIT_MEMORY_VERSION } = require('../services/service-report/lawn-visit-memory');
 const {
   REPORT_RELEVANCE_VERSION,
   buildSeasonalContext,
   buildVisitContinuity,
   loadPriorSamePropertyVisit,
   readFrozenReportRelevance,
+  buildFreezeRelevanceUpdateQuery,
   freezeReportRelevanceForRecord,
 } = require('../services/service-report/report-relevance-context');
 const { customerCopyViolations, heldAccessCode } = require('../services/service-report/technician-report-copy');
@@ -57,26 +60,29 @@ describe('report-relevance-context — SWFL seasonal notes', () => {
     }
   });
 
-  test('omits excluded lines, mosquito, and assessed lawn stops', () => {
+  test('omits excluded lines, mosquito, cockroach/specialty typed pest reports, and assessed lawn stops', () => {
     expect(buildSeasonalContext({ serviceLine: 'wdo_inspection', serviceDate: '2026-12-04' })).toBeNull();
     expect(buildSeasonalContext({ serviceLine: 'termite_slab_pretreat', serviceDate: '2026-12-04' })).toBeNull();
     expect(buildSeasonalContext({ serviceLine: 'termite', typedReportType: 'wdo_inspection', serviceDate: '2026-12-04' })).toBeNull();
+    expect(buildSeasonalContext({ serviceLine: 'pest', typedReportType: 'cockroach_treatment', serviceDate: '2026-12-04' })).toBeNull();
+    expect(buildSeasonalContext({ serviceLine: 'pest', typedReportType: 'german_cockroach', serviceDate: '2026-12-04' })).toBeNull();
+    expect(buildSeasonalContext({ serviceLine: 'pest', typedReportType: 'bed_bug', serviceDate: '2026-12-04' })).toBeNull();
     expect(buildSeasonalContext({ serviceLine: 'mosquito', serviceDate: '2026-12-04' })).toBeNull();
     expect(buildSeasonalContext({ serviceLine: 'lawn', hasLawnAssessment: true, serviceDate: '2026-12-04' })).toBeNull();
   });
 });
 
 describe('report-relevance-context — past-visit continuity', () => {
-  test('Pest continuity uses only closed tokens and never leaks raw notes, access codes, or prices', () => {
+  test('Pest continuity uses only closed tokens, stays observation-truthful, and never leaks raw notes, access codes, or prices', () => {
     const res = buildVisitContinuity({
       serviceLine: 'pest',
       priorVisit: {
         serviceDate: '2026-09-18',
         structuredNotes: {
           foundPests: ['Ghost Ants', 'Gate code 4471 $150'],
-          foundZones: ['Lanai / patio'],
+          foundZones: ['Patio'],
         },
-        provenFindings: [{ title: 'Ant trail along lanai; gate code 4471 billed $150', detail: 'secret' }],
+        provenFindings: [{ title: 'Ant trail along patio; gate code 4471 billed $150', detail: 'secret' }],
         products: [{ application_method: 'perimeter_spray', product_name: 'Taurus SC' }],
       },
       currentStructured: { activityFound: false },
@@ -85,10 +91,25 @@ describe('report-relevance-context — past-visit continuity', () => {
 
     expect(res).not.toBeNull();
     expect(res.title).toBe('Since Your Last Visit (Sep 18)');
-    expect(res.lines[0]).toBe('Last visit (Sep 18), we treated ants around the lanai and patio.');
-    expect(res.lines[1]).toBe('Today we rechecked those areas with no active pest activity noted.');
+    expect(res.lines[0]).toBe('Last visit (Sep 18), ants activity was noted around the patio.');
+    expect(res.lines[1]).toBe("Today's visit recorded no active pest activity.");
+    expect(res.lines[0]).not.toMatch(/lanai/i);
     const joined = res.lines.join(' ');
     expect(joined).not.toMatch(/4471|150|gate|taurus|secret/i);
+
+    // Empty current record never fabricates a follow-up sentence.
+    const emptyCur = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-09-18',
+        structuredNotes: { foundPests: ['Ants'] },
+        provenFindings: [],
+        products: [],
+      },
+      currentStructured: {},
+      currentProvenFindings: [],
+    });
+    expect(emptyCur.lines).toEqual(['Last visit (Sep 18), ants activity was noted.']);
   });
 
   test('Pest continuity flags ongoing watch when the same pest repeats today', () => {
@@ -103,7 +124,7 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentStructured: { activityFound: true, foundPests: ['Fire ants'] },
     });
 
-    expect(res.lines[1]).toBe('Today we checked and treated fire ants activity again.');
+    expect(res.lines[1]).toBe('Today we noted fire ants activity again during your service.');
   });
 
   test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {
@@ -161,6 +182,24 @@ describe('report-relevance-context — past-visit continuity', () => {
     expect(res.lines).toEqual(['Last lawn visit (Nov 10): applied fertilizer and weed control.']);
     expect(res.footnote).toContain('Turf scores appear only on visits with a scored assessment');
     expect(res.lines[0]).not.toMatch(/LESCO|Celsius|24-0-11|thiencarbazone/i);
+
+    // Authoritative lawnAssessmentId memory entry wins; superseded assessment entries are ignored.
+    const authRes = buildVisitContinuity({
+      serviceLine: 'lawn',
+      hasLawnAssessment: false,
+      priorVisit: {
+        serviceDate: '2026-11-10',
+        structuredNotes: {
+          lawnAssessmentId: 'la-active',
+          lawnVisitMemory: {
+            'la-superseded': { v: VISIT_MEMORY_VERSION, assessmentId: 'la-superseded', applied: [{ kind: 'fungicide' }] },
+            'la-active': { v: VISIT_MEMORY_VERSION, assessmentId: 'la-active', applied: [{ kind: 'fertilizer' }] },
+          },
+        },
+        products: [],
+      },
+    });
+    expect(authRes.lines).toEqual(['Last lawn visit (Nov 10): applied fertilizer.']);
   });
 
   test('Assessed lawn visit does not emit duplicate non-assessment lawn continuity', () => {
@@ -369,6 +408,15 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
     };
     expect(readFrozenReportRelevance(poisoned)).toBeNull();
 
+    // Malformed frozen monthLabel / priorDateLabel fail closed even if body is clean.
+    expect(readFrozenReportRelevance({
+      reportRelevance: {
+        v: REPORT_RELEVANCE_VERSION,
+        seasonal: { title: 'This Season', monthLabel: 'Gate code 4471', body: 'Cooler fronts push ants toward foundations.' },
+        continuity: { title: 'Since Last Visit', priorDateLabel: 'Code 9912', lines: ['Last visit we checked the perimeter.'] },
+      },
+    })).toBeNull();
+
     const valid = {
       reportRelevance: {
         v: REPORT_RELEVANCE_VERSION,
@@ -376,6 +424,14 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
       },
     };
     expect(readFrozenReportRelevance(valid)).toEqual(valid.reportRelevance);
+  });
+
+  test('buildFreezeRelevanceUpdateQuery compiles valid PostgreSQL SQL with no broken ?? jsonb placeholders', () => {
+    const pgKnex = createKnex({ client: 'pg' });
+    const compiled = buildFreezeRelevanceUpdateQuery(pgKnex, 'rec-sql-1', { v: 1 }).toSQL().toNative();
+    expect(compiled.sql).toContain("(COALESCE(structured_notes::jsonb, '{}'::jsonb) -> 'reportRelevance') IS NULL");
+    expect(compiled.sql).not.toContain('??');
+    expect(compiled.bindings).toEqual([JSON.stringify({ reportRelevance: { v: 1 } }), 'rec-sql-1']);
   });
 
   test('freezeReportRelevanceForRecord is first-writer-wins and skips already-frozen rows', async () => {
