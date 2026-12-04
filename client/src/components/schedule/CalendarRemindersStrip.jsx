@@ -200,8 +200,16 @@ function ReminderCard({
   );
 }
 
+function normalizeTimeInput(value) {
+  if (!value || typeof value !== "string") return "";
+  const match = value.match(/^(\d{2}:\d{2})/);
+  return match ? match[1] : "";
+}
+
 function AddReminderForm({
   date,
+  defaultTime = "",
+  defaultAssignedToId = "",
   isAdmin,
   currentUserId,
   teammates,
@@ -213,10 +221,10 @@ function AddReminderForm({
   const [kind, setKind] = useState("reminder");
   const [title, setTitle] = useState("");
   const [reminderDate, setReminderDate] = useState(date);
-  const [reminderTime, setReminderTime] = useState("");
+  const [reminderTime, setReminderTime] = useState(() => normalizeTimeInput(defaultTime));
   const [address, setAddress] = useState("");
   const [notes, setNotes] = useState("");
-  const [assignedToId, setAssignedToId] = useState(currentUserId || "");
+  const [assignedToId, setAssignedToId] = useState(defaultAssignedToId || currentUserId || "");
 
   useEffect(() => {
     setReminderDate(date);
@@ -448,6 +456,126 @@ function ReminderSectionList({
   );
 }
 
+export function ReminderModalPanel({
+  date,
+  defaultTime = "",
+  defaultAssignedToId = "",
+  isAdmin = false,
+  currentUserId = null,
+  request,
+  onCreated,
+  onCancel,
+  onSubmittingChange,
+}) {
+  const [teammates, setTeammates] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (!request) return undefined;
+    let cancelled = false;
+    Promise.resolve(request("/admin/schedule/reminders/teammates"))
+      .then((data) => {
+        if (!cancelled) {
+          setTeammates(Array.isArray(data?.teammates) ? data.teammates : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTeammates([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [request]);
+
+  const handleSubmit = async (payload) => {
+    if (!request) return;
+    setSubmitting(true);
+    onSubmittingChange?.(true);
+    setError(null);
+    try {
+      const data = await request("/admin/schedule/reminders", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      onCreated?.(data?.reminder || data);
+    } catch (err) {
+      setError(err?.message || "Could not save reminder.");
+    } finally {
+      setSubmitting(false);
+      onSubmittingChange?.(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <p className="text-[14px] text-zinc-600">
+        Non-blocking · no customer texts · no service report
+      </p>
+      <AddReminderForm
+        date={date}
+        defaultTime={defaultTime}
+        defaultAssignedToId={defaultAssignedToId}
+        isAdmin={isAdmin}
+        currentUserId={currentUserId}
+        teammates={teammates}
+        submitting={submitting}
+        error={error}
+        onSubmit={handleSubmit}
+        onCancel={onCancel}
+      />
+    </div>
+  );
+}
+
+function hasVisibleReminderContent({ pending, active, completed, showForm, error, loadError }) {
+  return (
+    pending.length > 0 ||
+    active.length > 0 ||
+    completed.length > 0 ||
+    showForm ||
+    Boolean(error) ||
+    Boolean(loadError)
+  );
+}
+
+function RemindersStripHeader({
+  pendingCount,
+  activeCount,
+  allowCreate,
+  showForm,
+  onToggleForm,
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-[15px] font-semibold text-zinc-900">Reminders &amp; Drive-Bys</h2>
+        <span className="text-[14px] text-zinc-500">Non-blocking · no texts</span>
+        {pendingCount > 0 && (
+          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[14px] font-medium text-amber-900">
+            {pendingCount} pending
+          </span>
+        )}
+        {activeCount > 0 && (
+          <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[14px] font-medium text-zinc-700">
+            {activeCount} active
+          </span>
+        )}
+      </div>
+      {allowCreate && (
+        <button
+          type="button"
+          onClick={onToggleForm}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-800 hover:bg-zinc-50"
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          Add Reminder
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function CalendarRemindersStrip({
   date,
   isAdmin = false,
@@ -455,6 +583,8 @@ export default function CalendarRemindersStrip({
   currentUserId = null,
   staff = null,
   refreshKey = 0,
+  allowCreate = true,
+  hideWhenEmpty = false,
   request,
 }) {
   const effectiveAdmin = isAdmin || role === "admin";
@@ -573,35 +703,22 @@ export default function CalendarRemindersStrip({
     [reminders, effectiveUserId, effectiveAdmin]
   );
 
+  if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active, completed, showForm, error, loadError })) {
+    return null;
+  }
+
   return (
     <section
       aria-label="Reminders and Drive-Bys"
       className="mb-3 rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-[15px] font-semibold text-zinc-900">Reminders &amp; Drive-Bys</h2>
-          <span className="text-[14px] text-zinc-500">Non-blocking · no texts</span>
-          {pending.length > 0 && (
-            <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[14px] font-medium text-amber-900">
-              {pending.length} pending
-            </span>
-          )}
-          {active.length > 0 && (
-            <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[14px] font-medium text-zinc-700">
-              {active.length} active
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={showForm ? () => setShowForm(false) : openForm}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-[14px] font-medium text-zinc-800 hover:bg-zinc-50"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add Reminder
-        </button>
-      </div>
+      <RemindersStripHeader
+        pendingCount={pending.length}
+        activeCount={active.length}
+        allowCreate={allowCreate}
+        showForm={showForm}
+        onToggleForm={showForm ? () => setShowForm(false) : openForm}
+      />
 
       {!showForm && error && (
         <div role="alert" className="mt-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-[14px] text-rose-900">

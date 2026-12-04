@@ -43414,6 +43414,56 @@
         "review": "Staff session hardening (PR feat/security-admin-sessions-20261129): client/src/lib/adminAuth.js notifyServerLogout calls POST /api/admin/auth/logout with credentials: 'include' and keepalive before deleting waves_admin_token so the server revokes access + refresh jtis, clears HttpOnly cookies, and disconnects live sockets. Covered by server/tests/staff-session-revocation-refresh.test.js and client logout tests.",
         "reason": "Staff session sign-out transport helper; not an Intelligence Bar operator action. Parity remains unsupported and unverified."
       }
+    },
+    {
+      "id": "2df02a68c29fe8be665b12e3",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 497,
+        "handler": "handleSubmit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/schedule/reminders",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "cA8N6SCvFdtDlfOEkJ_ayoZLrlu19IE9rZSf2l6ecdc",
+      "evidence": [
+        "server/tests/calendar-reminders.test.js",
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "client/src/components/schedule/CreateAppointmentModal.schedule-cleanup.test.jsx"
+      ],
+      "exception": {
+        "review": "Non-blocking Calendar Reminders & Drive-Bys modal tab (owner 2026-12-04 build both): tested in CalendarRemindersStrip.test.jsx and CreateAppointmentModal.schedule-cleanup.test.jsx",
+        "reason": "Creates a non-blocking reminder or drive-by via POST /admin/schedule/reminders from the New Appointment modal Reminder / Drive-By tab."
+      }
+    },
+    {
+      "id": "89897acb39a62d033e14cde9",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/CalendarRemindersStrip.jsx",
+        "line": 477,
+        "handler": "ReminderModalPanel"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/schedule/reminders/teammates",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BRalE9KlX-iVMVophn_VvNEmVYxhZztP-sM9hJWrevY",
+      "evidence": [
+        "server/tests/calendar-reminders.test.js",
+        "client/src/components/schedule/CalendarRemindersStrip.test.jsx",
+        "client/src/components/schedule/CreateAppointmentModal.schedule-cleanup.test.jsx"
+      ],
+      "exception": {
+        "review": "Non-blocking Calendar Reminders & Drive-Bys modal tab (owner 2026-12-04 build both): tested in CalendarRemindersStrip.test.jsx and CreateAppointmentModal.schedule-cleanup.test.jsx",
+        "reason": "Loads active teammate first-name options from GET /admin/schedule/reminders/teammates inside the New Appointment modal Reminder / Drive-By tab."
+      }
     }
   ],
   "backend": {
