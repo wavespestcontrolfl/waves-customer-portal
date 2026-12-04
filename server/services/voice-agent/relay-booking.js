@@ -408,7 +408,17 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
     }
   }).first('id');
   if (existing) return { status: 'requires_office_review' };
-  const [inserted] = await trx('customers').insert(buildAllowlistCustomerInsertRow(allowlistCustomerData, canonicalPhone)).returning('id');
+  const row = buildAllowlistCustomerInsertRow(allowlistCustomerData, canonicalPhone);
+  const { ensureCustomerAccount } = require('../../routes/admin-customers');
+  let account;
+  try {
+    account = await ensureCustomerAccount(trx, { firstName: row.first_name, lastName: row.last_name, phone: canonicalPhone });
+  } catch (err) {
+    if (err?.statusCode === 409 || err?.status === 409) return { status: 'requires_office_review' };
+    throw err;
+  }
+  if (!account || account.created !== true || !account.accountId) return { status: 'requires_office_review' };
+  const [inserted] = await trx('customers').insert({ account_id: account.accountId, is_primary_profile: true, profile_label: 'Primary', ...row }).returning('id');
   return inserted && inserted.id ? { customerId: inserted.id, created: true } : { status: 'missing_customer' };
 }
 
