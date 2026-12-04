@@ -452,7 +452,7 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       );
       expect(placeholderDual.merged.matched_service).toBe('General Pest Control');
 
-      // Conflicting specific picks: retained V1 specific_service_name wins for matched_service too
+      // Conflicting specific picks: retained V1 specific_service_name is never overwritten by V2
       const conflictDual = adoptV2PrimaryFields(
         { matched_service: 'Rodent Control', specific_service_name: 'Rodent Exclusion', requested_service: 'rodent exclusion' },
         {
@@ -464,7 +464,27 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
         },
       );
       expect(conflictDual.merged.specific_service_name).toBe('Rodent Exclusion');
-      expect(conflictDual.merged.matched_service).toBe('Rodent Exclusion');
+      expect(conflictDual.merged.matched_service).toBe('Rodent Control');
+
+      // Mosquito coarse alias upgrades to specific V2 pick
+      const mosquitoDual = adoptV2PrimaryFields(
+        { matched_service: 'Mosquito Control', requested_service: 'misting refill' },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'mosquito', specific_service_name: 'Mosquito Misting System Refill' },
+        },
+      );
+      expect(mosquitoDual.merged.matched_service).toBe('Mosquito Misting System Refill');
+
+      // Inspection-only with Waves Assessment preserves Waves Assessment when no family label exists
+      const inspectAssess = adoptV2PrimaryFields(
+        { matched_service: null, requested_service: null },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'inspection_only', specific_service_name: 'Waves Assessment' },
+        },
+      );
+      expect(inspectAssess.merged.matched_service).toBe('Waves Assessment');
 
       // When V1 retained Waves Assessment, V2's concrete catalog pick beats the generic family label
       const assessV1Dual = adoptV2PrimaryFields(

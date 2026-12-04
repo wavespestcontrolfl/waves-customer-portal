@@ -501,6 +501,8 @@ const { concreteServiceText } = require('./workable-lead-signal');
 const V2_CATEGORY_COARSE_ALIASES = {
   pest_general: 'General Pest Control',
   rodent: 'Rodent Control',
+  mosquito: 'Mosquito Control',
+  lawn_care: 'Lawn Care',
   stinging_insect: 'General Pest Control',
   exclusion: 'Rodent Control',
   palm_injection: 'Tree & Shrub Care',
@@ -515,11 +517,9 @@ function nonAssessmentServiceLabel(value) {
   return s && !/^waves\s+assessment$/i.test(s) ? s : null;
 }
 
-function preciseV2ServiceLabel(mergedSpecific, flatSpecific, v2CategoryLabel) {
-  return nonAssessmentServiceLabel(mergedSpecific)
-    || nonAssessmentServiceLabel(flatSpecific)
-    || v2CategoryLabel
-    || null;
+function preciseV2ServiceLabel(v1Specific, flatSpecific, v2CategoryLabel) {
+  if (nonAssessmentServiceLabel(v1Specific)) return null;
+  return nonAssessmentServiceLabel(flatSpecific) || v2CategoryLabel || null;
 }
 
 function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock, callerPhone = null } = {}) {
@@ -797,7 +797,11 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   try {
     v2CategoryLabel = require('./lead-service-interest').v2PrimaryLabelForCategory(v2Category);
   } catch (_e) { /* coarse map below still applies */ }
-  const v2ServiceLabel = nonAssessmentServiceLabel(flat.specific_service_name) || v2CategoryLabel || flat.matched_service;
+  const v2ServiceLabel = nonAssessmentServiceLabel(flat.specific_service_name)
+    || v2CategoryLabel
+    || flat.matched_service
+    || concreteServiceText(flat.specific_service_name)
+    || null;
   filler('matched_service', v2ServiceLabel);
   filler('requested_service', v2ServiceLabel);
   filler('specific_service_name', flat.specific_service_name);
@@ -810,9 +814,9 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // An explicit V2 catalog pick outranks the family label, and BOTH replace
   // the category's own coarse alias — with a catalog pick present, the
   // fillers alone left a V1 'General Pest Control' canonically mislabeled
-  // (codex r9 P2). Cross-family V1 labels and non-concrete Waves Assessment
-  // picks are still never overridden.
-  const preciseV2Label = preciseV2ServiceLabel(merged.specific_service_name, flat.specific_service_name, v2CategoryLabel);
+  // (codex r9 P2). Cross-family V1 labels and retained V1 specific picks are
+  // never overridden.
+  const preciseV2Label = preciseV2ServiceLabel(extracted.specific_service_name, flat.specific_service_name, v2CategoryLabel);
   if (preciseV2Label && coarseAlias) {
     for (const key of ['matched_service', 'requested_service']) {
       if (merged[key] === coarseAlias) adopt(key, preciseV2Label);
