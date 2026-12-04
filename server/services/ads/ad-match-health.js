@@ -92,7 +92,11 @@ const META_LIVE_STATUSES = ['sent', 'failed'];
 async function readGoogleMatch(now, customer) {
   if (!customer) return { configured: false, comparisons: [] };
   const win = settledGoogleWindow(now);
-  const tsExpr = 'COALESCE(sent_at, updated_at, created_at)';
+  // payload_summary.liveAttemptedAt records the live ingest timestamp across
+  // validate->live promotions and failed retries without being overwritten by
+  // reconcilePendingRequests (which updates sent_at/updated_at 24-48h later);
+  // legacy rows fall back to created_at.
+  const tsExpr = "COALESCE(NULLIF(payload_summary->>'liveAttemptedAt', '')::timestamptz, created_at)";
   const [sentRows, summaryRows] = await Promise.all([
     db('google_ads_conversion_uploads')
       .where('validate_only', false).whereIn('status', GOOGLE_LIVE_STATUSES)
