@@ -118,36 +118,50 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     expect(curly.bindings).toEqual(["%O'Neill%"]);
   });
 
-  test('scopes 1-2 letter tokens in digit-free multi-word queries to word-start on nameExprs only', () => {
-    const initSql = applyListSearch(pg('scheduled_services'), 'John c', {
+  test('scopes 1-2 letter tokens in digit-free multi-word queries to distinct name words while preserving whole-phrase matches', () => {
+    const initSql = applyListSearch(pg('scheduled_services'), 'Joren c', {
       nameExprs: ['customers.first_name', 'customers.last_name', 'customers.company_name'],
       textExprs: ['customers.first_name', 'customers.last_name', 'scheduled_services.service_type', 'customers.address_line1'],
       unitExistsSqls: [
         "EXISTS (SELECT 1 FROM scheduled_service_addons ssa WHERE ssa.scheduled_service_id = scheduled_services.id AND ssa.service_name ILIKE ? ESCAPE '\\')",
       ],
     }).toSQL();
-    expect(initSql.bindings).toContain('%John%');
-    expect(initSql.bindings).toContain('\\mc');
+    expect(initSql.bindings).toContain('%Joren%');
+    expect(initSql.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mc');
+    expect(initSql.bindings).toContain('\\mc[[:alnum:]]*[^[:alnum:]]+.*\\mJoren');
     expect(initSql.bindings).not.toContain('%c%');
 
-    // Trailing period on single-letter initial ("John C.") normalizes cleanly
-    const dotted = extractListSearchUnits('John C.');
-    expect(dotted.units).toEqual([
-      { text: 'John', phoneDigits: '' },
-      { text: 'C', phoneDigits: '' },
-    ]);
+    // Whole-phrase searches containing short words ("call me", "Main St") stay preserved
+    const phraseSms = applyListSearch(pg('messages'), 'call me', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'messages.body'],
+    }).toSQL();
+    expect(phraseSms.bindings).toContain('%call me%');
 
-    // 2-letter surname prefix ("John cr") stays on nameExprs (never matches "Boggy Creek Pl")
-    const twoChar = applyListSearch(pg('scheduled_services'), 'John cr', {
+    const phraseStreet = applyListSearch(pg('scheduled_services'), 'Main St', {
       nameExprs: ['customers.first_name', 'customers.last_name'],
       textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
     }).toSQL();
-    expect(twoChar.bindings).toContain('%John%');
-    expect(twoChar.bindings).toContain('\\mcr');
+    expect(phraseStreet.bindings).toContain('%Main St%');
+
+    // Trailing period on single-letter initial ("Joren C.") normalizes cleanly
+    const dotted = extractListSearchUnits('Joren C.');
+    expect(dotted.units).toEqual([
+      { text: 'Joren', phoneDigits: '' },
+      { text: 'C', phoneDigits: '' },
+    ]);
+
+    // 2-letter surname prefix ("Joren cr") stays on distinct name words (never matches "Synthetic Creek Pl")
+    const twoChar = applyListSearch(pg('scheduled_services'), 'Joren cr', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
+    }).toSQL();
+    expect(twoChar.bindings).toContain('%Joren%');
+    expect(twoChar.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mcr');
     expect(twoChar.bindings).not.toContain('%cr%');
 
-    // Digit-containing street addresses ("11350 78th St E") still search all textExprs
-    const addr = applyListSearch(pg('scheduled_services'), '11350 78th St E', {
+    // Digit-containing street addresses ("100 78th St E") still search all textExprs
+    const addr = applyListSearch(pg('scheduled_services'), '100 78th St E', {
       nameExprs: ['customers.first_name', 'customers.last_name'],
       textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
     }).toSQL();

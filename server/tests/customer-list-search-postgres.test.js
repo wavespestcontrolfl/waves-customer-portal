@@ -261,48 +261,71 @@ postgres('customer list search PostgreSQL behavior', () => {
     });
   });
 
-  test('does not false-match emails or street names on first-name + short surname prefix searches', async () => {
+  test('does not false-match emails, street names, or the same first-name word on short surname prefix searches', async () => {
     await withCustomers(async (trx) => {
       await trx('customers').insert([
         {
           id: '00000000-0000-4000-8000-000000000020',
-          first_name: 'John',
-          last_name: 'Cowley',
-          email: 'cowley@example.com',
-          address_line1: '13782 6th Pl East',
-          city: 'Bradenton',
+          first_name: 'Joren',
+          last_name: 'Corwin',
+          email: 'corwin@example.invalid',
+          address_line1: '101 Synthetic Pine Way',
+          city: 'Fixtureville',
         },
         {
           id: '00000000-0000-4000-8000-000000000021',
-          first_name: 'John',
-          last_name: 'Creaser',
-          email: 'creaser@example.com',
-          address_line1: '11350 78th St E',
-          city: 'Parrish',
+          first_name: 'Joren',
+          last_name: 'Crandall',
+          email: 'crandall@example.invalid',
+          address_line1: '202 Synthetic Oak Rd',
+          city: 'Fixtureville',
         },
         {
           id: '00000000-0000-4000-8000-000000000022',
-          first_name: 'John',
-          last_name: 'Sherman',
-          email: 'sherman@example.com',
-          address_line1: '7027 Boggy Creek Pl',
-          city: 'Parrish',
+          first_name: 'Joren',
+          last_name: 'Halstead',
+          email: 'halstead@example.com',
+          address_line1: '303 Synthetic Creek Pl',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000023',
+          first_name: 'Chris',
+          last_name: 'Halstead',
+          email: 'chris.halstead@example.com',
+          address_line1: '404 Synthetic Maple Ct',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000024',
+          first_name: 'Chris',
+          last_name: 'Corwin',
+          email: 'chris.corwin@example.invalid',
+          address_line1: '505 Synthetic Elm Dr',
+          city: 'Fixtureville',
         },
       ]);
 
-      expect(await matchingIds(trx, 'John c')).toEqual([
+      expect(await matchingIds(trx, 'Joren c')).toEqual([
         '00000000-0000-4000-8000-000000000020',
         '00000000-0000-4000-8000-000000000021',
       ]);
-      expect(await matchingIds(trx, 'John cr')).toEqual([
+      expect(await matchingIds(trx, 'Joren cr')).toEqual([
         '00000000-0000-4000-8000-000000000021',
       ]);
-      expect(await matchingIds(trx, 'John co')).toEqual([
+      expect(await matchingIds(trx, 'Joren co')).toEqual([
         '00000000-0000-4000-8000-000000000020',
       ]);
       // Reversed initial + last name still matches
-      expect(await matchingIds(trx, 'J Cowley')).toEqual([
+      expect(await matchingIds(trx, 'J Corwin')).toEqual([
         '00000000-0000-4000-8000-000000000020',
+      ]);
+      // "Chris C" and "C Chris" must NOT self-match "Chris Halstead"
+      expect(await matchingIds(trx, 'Chris C')).toEqual([
+        '00000000-0000-4000-8000-000000000024',
+      ]);
+      expect(await matchingIds(trx, 'C Chris')).toEqual([
+        '00000000-0000-4000-8000-000000000024',
       ]);
     });
   });

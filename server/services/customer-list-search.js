@@ -192,19 +192,32 @@ function applyCustomerSearchFilter(query, value, {
       ...(secondaryContacts ? SECONDARY_CONTACT_NAME_COLUMNS : []),
     ];
     if (mixedUnits.length > 1) {
+      const firstAnchor = mixedUnits.find((u) => !u.phoneDigits && !SHORT_NAME_TOKEN_RE.test(u.text)) || mixedUnits[0];
+      const nameHaystack = `CONCAT_WS(' ', ${nameColumns.map((col) => `COALESCE(${tableAlias}.${col}::text, '')`).join(', ')})`;
       this.orWhere(function customerSearchAllUnits() {
         mixedUnits.forEach((unit) => {
           const isShortNameToken = nameScopedShortTokens
             && !unit.phoneDigits
             && SHORT_NAME_TOKEN_RE.test(unit.text);
           if (isShortNameToken) {
-            const pattern = `\\m${escapeRegex(unit.text)}`;
-            this.where(function customerSearchShortNameUnit() {
-              nameColumns.forEach((col, idx) => {
-                const fn = idx === 0 ? 'whereRaw' : 'orWhereRaw';
-                this[fn](`COALESCE(${tableAlias}.${col}::text, '') ~* ?`, [pattern]);
+            if (firstAnchor && firstAnchor !== unit && !firstAnchor.phoneDigits) {
+              const a = escapeRegex(firstAnchor.text);
+              const b = escapeRegex(unit.text);
+              const forward = `\\m${a}[[:alnum:]]*[^[:alnum:]]+.*\\m${b}`;
+              const reverse = `\\m${b}[[:alnum:]]*[^[:alnum:]]+.*\\m${a}`;
+              this.where(function customerSearchDistinctNameWords() {
+                this.whereRaw(`${nameHaystack} ~* ?`, [forward])
+                  .orWhereRaw(`${nameHaystack} ~* ?`, [reverse]);
               });
-            });
+            } else {
+              const pattern = `\\m${escapeRegex(unit.text)}`;
+              this.where(function customerSearchShortNameUnit() {
+                nameColumns.forEach((col, idx) => {
+                  const fn = idx === 0 ? 'whereRaw' : 'orWhereRaw';
+                  this[fn](`COALESCE(${tableAlias}.${col}::text, '') ~* ?`, [pattern]);
+                });
+              });
+            }
             return;
           }
           this.where(function customerSearchUnit() {

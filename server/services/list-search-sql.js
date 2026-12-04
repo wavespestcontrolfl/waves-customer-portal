@@ -81,6 +81,18 @@ function addNameWordStartOrClauses(builder, nameExprs, token) {
   });
 }
 
+function addDistinctNameWordsClause(builder, nameExprs, tokenA, tokenB) {
+  const a = escapeRegex(tokenA);
+  const b = escapeRegex(tokenB);
+  const nameHaystack = `translate(CONCAT_WS(' ', ${nameExprs.map((expr) => `COALESCE(${expr}::text, '')`).join(', ')}), '${SQL_CURLY_FROM}', '${SQL_CURLY_TO}')`;
+  const forward = `\\m${a}[[:alnum:]]*[^[:alnum:]]+.*\\m${b}`;
+  const reverse = `\\m${b}[[:alnum:]]*[^[:alnum:]]+.*\\m${a}`;
+  builder.where(function distinctNameWords() {
+    this.whereRaw(`${nameHaystack} ~* ?`, [forward])
+      .orWhereRaw(`${nameHaystack} ~* ?`, [reverse]);
+  });
+}
+
 function addUnitExistsClauses(builder, unitExistsSqls, pattern) {
   for (const sql of unitExistsSqls) {
     builder.orWhereRaw(sql, [pattern]);
@@ -92,9 +104,11 @@ function addUnitExistsClauses(builder, unitExistsSqls, pattern) {
  * for admin daily list queries.
  *
  * When `nameExprs` is provided on a digit-free multi-word query (e.g. "John c"
- * or "John cr"), 1-2 letter tokens match word-start on name expressions only so
- * initials/short surname prefixes never false-match "Pest Control", "Lawn Care",
- * ".com" emails, street names ("Creek"), or message/transcript text.
+ * or "John cr"), 1-2 letter tokens match word-start on distinct name words only
+ * so initials/short surname prefixes never false-match "Pest Control", "Lawn Care",
+ * ".com" emails, street names ("Creek"), or self-match the first name ("Chris C"
+ * vs "Chris Smith"). Whole-phrase matches (e.g. "call me", "Main St") remain
+ * preserved on searchable text fields.
  */
 function applyListSearch(query, rawSearch, {
   nameExprs = [],
@@ -107,6 +121,8 @@ function applyListSearch(query, rawSearch, {
   if (!cleaned || !units.length) return query;
 
   const nameScopedShortTokens = units.length > 1 && nameExprs.length > 0 && !/\d/.test(cleaned);
+  const hasShortNameToken = nameScopedShortTokens
+    && units.some((unit) => !unit.phoneDigits && SHORT_NAME_TOKEN_RE.test(unit.text));
 
   return query.where(function listSearchOuter() {
     if (phoneOnlyDigits.length >= 3) {
@@ -115,15 +131,20 @@ function applyListSearch(query, rawSearch, {
       if (phoneExprs.length) addPhoneDigitsOrClauses(this, phoneExprs, phoneOnlyDigits, !textExprs.length);
       if (unitExistsSqls.length) addUnitExistsClauses(this, unitExistsSqls, fullPattern);
     } else {
+      const firstAnchor = units.find((u) => !u.phoneDigits && !SHORT_NAME_TOKEN_RE.test(u.text)) || units[0];
       this.where(function listSearchAllUnits() {
         units.forEach((unit) => {
           const isShortNameToken = nameScopedShortTokens
             && !unit.phoneDigits
             && SHORT_NAME_TOKEN_RE.test(unit.text);
           if (isShortNameToken) {
-            this.where(function listSearchShortNameUnit() {
-              addNameWordStartOrClauses(this, nameExprs, unit.text);
-            });
+            if (firstAnchor && firstAnchor !== unit && !firstAnchor.phoneDigits) {
+              addDistinctNameWordsClause(this, nameExprs, firstAnchor.text, unit.text);
+            } else {
+              this.where(function listSearchShortNameUnit() {
+                addNameWordStartOrClauses(this, nameExprs, unit.text);
+              });
+            }
             return;
           }
           const pattern = `%${escapeLikePattern(unit.text)}%`;
@@ -136,6 +157,14 @@ function applyListSearch(query, rawSearch, {
           });
         });
       });
+      // Preserve whole-phrase searches containing short words (e.g. "call me", "Main St").
+      if (hasShortNameToken && (textExprs.length || unitExistsSqls.length)) {
+        const fullPattern = `%${escapeLikePattern(cleaned)}%`;
+        this.orWhere(function listSearchWholePhrase() {
+          if (textExprs.length) addTextOrClauses(this, textExprs, fullPattern);
+          if (unitExistsSqls.length) addUnitExistsClauses(this, unitExistsSqls, fullPattern);
+        });
+      }
     }
     if (anyColumnValues?.col && Array.isArray(anyColumnValues.values) && anyColumnValues.values.length) {
       this.orWhereRaw(`${anyColumnValues.col} = ANY(?::text[])`, [anyColumnValues.values]);
