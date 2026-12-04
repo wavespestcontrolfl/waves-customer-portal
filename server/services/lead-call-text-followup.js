@@ -278,12 +278,17 @@ async function settleSend(requestId, outcome, { sentState, now }) {
 }
 
 async function resolveTextReplyBody({ customer, lead, digits, now }) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('leadTextFormAwareReply')) return null;
-  const candidate = formAwareTextBody({ customer, lead, now });
-  if (!candidate) return null;
-  if (await hasNewerQuoteOffer({ digits, leadCreatedAt: lead.created_at, now })) return null;
-  return candidate;
+  try {
+    const { isEnabled } = require('../config/feature-gates');
+    if (!isEnabled('leadTextFormAwareReply')) return null;
+    const candidate = formAwareTextBody({ customer, lead, now });
+    if (!candidate) return null;
+    if (await hasNewerQuoteOffer({ digits, leadCreatedAt: lead.created_at, now })) return null;
+    return candidate;
+  } catch (err) {
+    logger.warn(`[lead-call-text-followup] form-aware lookup failed for customer ${customer?.id} (${errCode(err)})`);
+    return null;
+  }
 }
 
 async function syncIntakeStatusAfterTextReply({ customer, lead, formAwareBody, now }) {
@@ -291,10 +296,10 @@ async function syncIntakeStatusAfterTextReply({ customer, lead, formAwareBody, n
   if (formAwareBody) {
     // Only stamp estimate_drafted when a linked draft exists; otherwise clear
     // intake to null so diagnostic replies route directly to the normal Inbox
-    // without falsely claiming a draft exists.
+    // without falsely claiming a draft exists. Never overwrite awaiting_address.
     const nextStatus = lead?.estimate_id ? 'estimate_drafted' : null;
     await db('customers').where({ id: customer.id })
-      .where((q) => q.whereNull('lead_intake_status').orWhereIn('lead_intake_status', ['awaiting_service', 'awaiting_address']))
+      .where((q) => q.whereNull('lead_intake_status').orWhere('lead_intake_status', 'awaiting_service'))
       .update({ lead_intake_status: nextStatus, updated_at: now });
   } else {
     await db('customers').where({ id: customer.id })
