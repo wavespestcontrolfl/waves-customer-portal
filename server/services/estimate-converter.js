@@ -7290,7 +7290,8 @@ const EstimateConverter = {
         const retiredPestPairPresent = separateReservedPrograms
           && ((reservedStandalone || []).some((unit) => unit.catalogServiceKey === 'termite_bait')
             || (combos || []).some((combo) => combo.route.primaryKey === 'termite_bait'));
-        const promotedRetiredPestUnits = !retiredPestPairPresent && !combinedCapacity ? [] : (remaining || [])
+        const separatePestPromotion = opts.separateFirstVisitServices === true || opts.singleFirstVisitBilling === true;
+        const promotedRetiredPestUnits = !retiredPestPairPresent && !combinedCapacity && !separatePestPromotion ? [] : (remaining || [])
           .filter((line) => {
             if (String(recurringServiceKey(line) || '') !== 'pest_control') return false;
             const lineName = line.name || line.serviceName || line.service_name || 'Pest Control';

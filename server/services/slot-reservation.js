@@ -2486,6 +2486,14 @@ async function commitReservation({
       }
     }
 
+    const lockedHeldService = !require('./combined-visit-capacity').capacityFromReservation(row)
+      ? heldFirstVisitServiceForRow(row)
+      : '';
+    if (firstVisitService && lockedHeldService && lockedHeldService !== String(firstVisitService).trim().toLowerCase()) {
+      const err = new Error('reservation service changed');
+      err.code = 'RESERVATION_EXPIRED';
+      throw err;
+    }
     const serviceProfile = await resolveReservationServiceProfile(client, row, {
       estimate,
       serviceMode,

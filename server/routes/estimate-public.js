@@ -4129,6 +4129,7 @@ function resolveSingleFirstVisitBilling({
   treatAsOneTime,
   tierBillsMonthly,
   billingTerm,
+  recurringServiceCount = 0,
   firstApplicationRowAmounts,
   acceptPlanCreditSlice,
   firstVisitService,
@@ -4136,26 +4137,28 @@ function resolveSingleFirstVisitBilling({
 }) {
   if (combinedCapacityLive || treatAsOneTime || tierBillsMonthly || billingTerm === 'prepay_annual') return null;
   if (!reservationRow) return null;
-  if (!Array.isArray(firstApplicationRowAmounts) || firstApplicationRowAmounts.length <= 1) return null;
   if (require('../services/combined-visit-capacity').capacityFromReservation(reservationRow)) return null;
+  const rows = Array.isArray(firstApplicationRowAmounts) ? firstApplicationRowAmounts : [];
+  const isMultiService = rows.length > 1 || recurringServiceCount > 1;
+  if (!isMultiService) return null;
+  if (rows.length <= 1) return { unavailable: true };
   const { serviceKeyFor } = require('../services/recurring-appointment-seeder');
-  // Always trust the locked/held appointment's own service identity over req.body
+  // Always trust the held/adopted appointment's joined catalog key or snapshot over req.body
   // so a conflicting request body can never stamp the wrong price on an existing appointment.
-  const heldKey = serviceKeyFor({ service_key: reservationRow.service_key_snapshot, service_type: reservationRow.service_type }) || '';
+  const heldKey = serviceKeyFor({
+    service_key: reservationRow.catalog_service_key || reservationRow.service_key_snapshot,
+    service_type: reservationRow.service_type,
+  }) || '';
   const requestedKey = heldKey || (typeof firstVisitService === 'string' && firstVisitService.trim().toLowerCase()) || '';
-  let matchedIndex = requestedKey
-    ? firstApplicationRowAmounts.findIndex((r) => serviceKeyFor({ service: r.service, service_type: r.name }) === requestedKey)
-    : -1;
-  if (matchedIndex === -1) {
-    matchedIndex = firstApplicationRowAmounts.findIndex((r) => serviceKeyFor({ service: r.service, service_type: r.name }) === 'pest_control');
-  }
-  if (matchedIndex === -1) matchedIndex = 0;
-  const row = firstApplicationRowAmounts[matchedIndex];
+  if (!requestedKey) return { unavailable: true };
+  const matchedIndex = rows.findIndex((r) => serviceKeyFor({ service: r.service, service_type: r.name }) === requestedKey);
+  if (matchedIndex === -1) return { unavailable: true };
+  const row = rows[matchedIndex];
   const parsedAmount = row ? Number(row.amount) : NaN;
-  if (!row || !Number.isFinite(parsedAmount) || parsedAmount < 0) return null;
+  if (!row || !Number.isFinite(parsedAmount) || parsedAmount < 0) return { unavailable: true };
   const rowSlice = acceptPlanCreditSlice ? (Number(acceptPlanCreditSlice.rowSlices?.[matchedIndex]) || 0) : 0;
   return {
-    serviceKey: serviceKeyFor({ service: row.service, service_type: row.name }) || requestedKey || null,
+    serviceKey: serviceKeyFor({ service: row.service, service_type: row.name }) || requestedKey,
     amount: parsedAmount,
     rowSlice,
     row,
@@ -12227,16 +12230,24 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         409,
       );
     }
-    const singleFirstVisitBilling = resolveSingleFirstVisitBilling({
+    const singleFirstVisitBillingResult = resolveSingleFirstVisitBilling({
       combinedCapacityLive: process.env.GATE_VISIT_COMBINED_CAPACITY === 'true',
       treatAsOneTime,
       tierBillsMonthly: selectedServiceTierBillsMonthly,
       billingTerm,
+      recurringServiceCount: Array.isArray(recurringSvcList) ? recurringSvcList.length : 0,
       firstApplicationRowAmounts,
       acceptPlanCreditSlice,
       firstVisitService: req.body?.firstVisitService,
       reservationRow: reservationRow || existingAppointmentRow,
     });
+    if (singleFirstVisitBillingResult?.unavailable) {
+      throw estimateAcceptError(
+        'This estimate\'s per-service pricing needs a quick refresh — please reload the page and try again, or call us and we\'ll book it for you.',
+        409,
+      );
+    }
+    const singleFirstVisitBilling = singleFirstVisitBillingResult;
     const firstApplicationInvoiceAmount = !treatAsOneTime && !selectedServiceTierBillsMonthly && billingTerm !== 'prepay_annual'
       ? (singleFirstVisitBilling
         ? singleFirstVisitBilling.amount
@@ -17381,7 +17392,9 @@ function acceptVisitEstimatedPrice({
 } = {}) {
   if (treatAsOneTime) return oneTimeTotal;
   if (billingTerm === 'prepay_annual') return null;
-  if (firstApplicationInvoiceAmount) return firstApplicationInvoiceAmount;
+  if (firstApplicationInvoiceAmount != null && Number.isFinite(Number(firstApplicationInvoiceAmount)) && Number(firstApplicationInvoiceAmount) >= 0) {
+    return Number(firstApplicationInvoiceAmount);
+  }
   if (tierBillsMonthly) return Number(tierPerApplicationPrice) > 0 ? tierPerApplicationPrice : null;
   return cadenceInferred ? cadenceAmount : null;
 }

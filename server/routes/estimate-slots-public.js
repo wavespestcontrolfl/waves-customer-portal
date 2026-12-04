@@ -543,12 +543,23 @@ function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selecte
     ...(check.multiDay ? { multiDay: true } : {}),
   };
   if (browse) {
+    let chooserMeta = {};
+    try {
+      const slotAvail = require('../services/estimate-slot-availability');
+      if (typeof slotAvail.resolveEstimateSlotProfile === 'function') {
+        const p = slotAvail.resolveEstimateSlotProfile(estimate, { serviceMode, selectedFrequency, serviceCadences, firstVisitService });
+        if (p?.firstVisitChoices?.length > 1) {
+          chooserMeta = { metadata: { serviceProfile: { firstVisitChoices: p.firstVisitChoices, selectedFirstService: p.selectedFirstService } } };
+        }
+      }
+    } catch { /* fail-open on mocked unit suites */ }
     return {
       status: 200,
       body: {
         primary: [], expander: [], availableSlots: [], summary: null,
         multiHourManualScheduling: true,
         ...durationFields,
+        ...chooserMeta,
         message: MULTI_HOUR_MANUAL_SCHEDULE_MESSAGE,
       },
     };
