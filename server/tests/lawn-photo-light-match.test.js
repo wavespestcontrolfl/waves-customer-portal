@@ -134,15 +134,17 @@ describe('Method A concrete-anchor light match', () => {
     expect(res.meta.expGain).toBe(1);
   });
 
-  test('detects bimodal split sun/shadow concrete and selects coherent cluster', async () => {
+  test('detects unequal bimodal split concrete (70% sun / 30% shade) and selects shaded mode for shaded turf', async () => {
     const buf = await makeSyntheticImage(240, 180, (x, y, w, h) => {
-      if (y < h * 0.5) return [92, 150, 62]; // sunlit turf
-      return x < w * 0.5 ? [112, 118, 126] : [214, 210, 200]; // shaded + sunlit concrete
+      if (y < h * 0.5) return [42, 78, 34]; // shaded dark turf (L* < 35)
+      return x < w * 0.3 ? [116, 120, 128] : [218, 214, 206]; // 30% shaded (L* ~50) + 70% sunlit (L* ~85)
     });
     const res = await lightMatch.applyMethodAToBuffer(buf);
     expect(res.applied).toBe(true);
     expect(res.meta.splitDetected).toBe(true);
     expect(res.meta.reason).toBe('split_light_mode_matched');
+    // Must anchor on the shaded 30% cluster (L* ~50), NOT the sunlit 70% cluster (L* ~85)
+    expect(res.meta.medLab[0]).toBeLessThan(62);
   });
 
   test('counts unique hits (not foreground-weighted duplicates) against the 2.2% anchor threshold', () => {
@@ -280,8 +282,45 @@ describe('processUploadedOriginal write-once archiving', () => {
     expect(updates[0].light_matched_s3_key).toBe('lawn-light-matched/a-1/p-1_display.jpg');
   });
 
+  test('rejects truncated/corrupt JPEG with 400 before uploading or claiming original_s3_key', async () => {
+    const truncatedJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 10, 0x45, 0x78, 0x69, 0x66, 0, 0]);
+    const putPhotoBuffer = jest.fn(async (key) => key);
+    const db = jest.fn();
+
+    await expect(lightMatch.processUploadedOriginal({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front', original_s3_key: null },
+      buffer: truncatedJpeg,
+      detected: { mime: 'image/jpeg', ext: 'jpg' },
+      photoService: { putPhotoBuffer },
+      db,
+    })).rejects.toMatchObject({ status: 400 });
+
+    expect(putPhotoBuffer).not.toHaveBeenCalled();
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test('abstaining lightMatchAssessPhoto clears stale light_matched_s3_key in the guarded update', async () => {
+    const pureGrass = await makeSyntheticImage(240, 180, () => [60, 130, 48]);
+    const updates = [];
+    const db = jest.fn(() => {
+      const chain = {
+        where: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        update: jest.fn(async (payload) => { updates.push(payload); return 1; }),
+      };
+      return chain;
+    });
+    await lightMatch.lightMatchAssessPhoto({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front' },
+      buffer: pureGrass,
+      photoService: { putPhotoBuffer: jest.fn() },
+      db,
+    });
+    expect(updates[0].light_matched_s3_key).toBeNull();
+  });
+
   test('deletes orphan S3 object and returns alreadyArchived on concurrent race loss', async () => {
-    const buf = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const buf = await makeSyntheticImage(120, 90, () => [60, 130, 48]);
     const putPhotoBuffer = jest.fn(async (key) => key);
     const deletePhoto = jest.fn(async () => {});
     const db = jest.fn(() => {

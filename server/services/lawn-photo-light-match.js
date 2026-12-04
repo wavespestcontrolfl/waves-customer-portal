@@ -182,14 +182,16 @@ function analyzeHardscapeAnchor({ data, width, height }) {
   }
 
   const Ls = candidates.map((c) => c.L);
-  const p50 = quantile(Ls, 0.5);
-  const splitSpan = quantile(Ls, 0.85) - quantile(Ls, 0.15);
+  const p15 = quantile(Ls, 0.15);
+  const p85 = quantile(Ls, 0.85);
+  const splitSpan = p85 - p15;
   const medTurfL = medianTurfLightness(data, width, height, step);
   const splitDetected = splitSpan > 22;
 
   let pool = candidates;
   if (splitDetected) {
-    const filtered = medTurfL < 47 ? candidates.filter((c) => c.L <= p50 + 4) : candidates.filter((c) => c.L >= p50 - 4);
+    const splitMid = (p15 + p85) / 2;
+    const filtered = medTurfL < 47 ? candidates.filter((c) => c.L < splitMid) : candidates.filter((c) => c.L >= splitMid);
     if (filtered.length >= 25) pool = filtered;
   }
 
@@ -316,7 +318,7 @@ async function lightMatchAssessPhoto({ photoRow, buffer, photoService, db }) {
   const updated = await db('lawn_assessment_photos')
     .where({ id: photoRow.id })
     .whereNull('display_s3_key')
-    .update({ ...(lightMatchedKey ? { light_matched_s3_key: lightMatchedKey } : {}), light_match_meta: JSON.stringify(result.meta) });
+    .update({ light_matched_s3_key: lightMatchedKey, light_match_meta: JSON.stringify(result.meta) });
   if (lightMatchedKey && updated === 0 && typeof photoService.deletePhoto === 'function') {
     try { await photoService.deletePhoto(lightMatchedKey); } catch { /* best-effort orphan cleanup */ }
     return { applied: false, superseded: true, lightMatchedKey: null, meta: result.meta };
@@ -324,8 +326,8 @@ async function lightMatchAssessPhoto({ photoRow, buffer, photoService, db }) {
   return { applied: result.applied, lightMatchedKey, meta: result.meta };
 }
 
-async function deriveDisplayAndLightMatch({ photoRow, buffer, photoService }) {
-  const display = await buildDisplayBuffer(buffer);
+async function deriveDisplayAndLightMatch({ photoRow, buffer, prebuiltDisplay = null, photoService }) {
+  const display = prebuiltDisplay || await buildDisplayBuffer(buffer);
   const displayKey = `lawn-display/${photoRow.assessment_id}/${photoRow.id}.jpg`;
   await photoService.putPhotoBuffer(displayKey, display.buffer, 'image/jpeg', {
     assessmentId: String(photoRow.assessment_id), photoId: String(photoRow.id), variant: 'display_2400',
@@ -352,9 +354,9 @@ async function deriveDisplayAndLightMatch({ photoRow, buffer, photoService }) {
   return { updates, lightMeta, display };
 }
 
-async function runDisplayDerivation({ photoRow, buffer, photoService, db }) {
+async function runDisplayDerivation({ photoRow, buffer, prebuiltDisplay = null, photoService, db }) {
   try {
-    const { updates } = await deriveDisplayAndLightMatch({ photoRow, buffer, photoService });
+    const { updates } = await deriveDisplayAndLightMatch({ photoRow, buffer, prebuiltDisplay, photoService });
     await db('lawn_assessment_photos').where({ id: photoRow.id }).update(updates);
     return { displayDerived: !!updates.display_s3_key, lightMatched: !!updates.light_matched_s3_key };
   } catch (err) {
@@ -385,6 +387,17 @@ async function processUploadedOriginal({ photoRow, buffer, detected, photoServic
     return resumeUnfinishedDisplay({ photoRow, photoService, db });
   }
 
+  // Validate full image decode before claiming original_s3_key so truncated/corrupt
+  // JPEG/PNG/WebP uploads cannot permanently poison the write-once archive slot.
+  let prebuiltDisplay = null;
+  if (detected?.ext !== 'heic') {
+    try {
+      prebuiltDisplay = await buildDisplayBuffer(buffer);
+    } catch {
+      throw Object.assign(new Error('Invalid or truncated photo image'), { status: 400 });
+    }
+  }
+
   const originalKey = `lawn-originals/${photoRow.assessment_id}/${photoRow.id}_${uuidv4().slice(0, 8)}.${detected.ext}`;
   await photoService.putPhotoBuffer(originalKey, buffer, detected.mime, {
     assessmentId: String(photoRow.assessment_id), photoId: String(photoRow.id), variant: 'original',
@@ -401,7 +414,7 @@ async function processUploadedOriginal({ photoRow, buffer, detected, photoServic
     return { ok: true, alreadyArchived: true };
   }
 
-  const derived = await runDisplayDerivation({ photoRow, buffer, photoService, db });
+  const derived = await runDisplayDerivation({ photoRow, buffer, prebuiltDisplay, photoService, db });
   return { ok: true, alreadyArchived: false, originalKey, ...derived };
 }
 
