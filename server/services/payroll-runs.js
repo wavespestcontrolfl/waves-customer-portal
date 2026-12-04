@@ -77,7 +77,8 @@ const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
 const { computePaycheck } = require('./payroll-calc');
 const { currentW4For, PayrollError } = require('./payroll-w4');
-const { simpleInputFor, simpleYtdBefore } = require('./payroll-simple');
+const { simpleInputFor, simpleYtdBefore, currentSimpleFor, PLAN_START } = require('./payroll-simple');
+const { normalizeWorkDays } = require('./technician-eligibility');
 const { csvRow } = require('./csv-generators');
 const { syncPayrollFilingsSafe } = require('./payroll-tax-calendar');
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
@@ -1148,6 +1149,118 @@ async function bankStatusByCheck(conn, rows) {
     : { state: pickable.has(id) ? 'needs_pick' : 'not_seen' }]));
 }
 
+const READINESS_CHECKS = [
+  {
+    code: 'simple_missing',
+    when: ({ simpleApplicable, simpleElection }) => simpleApplicable && !simpleElection,
+    message: "No SIMPLE IRA election on file — Waves' 2% employer contribution is $0 until entered in Payroll settings (even at 0% employee deferral).",
+  },
+  {
+    code: 'simple_not_participating',
+    when: ({ simpleApplicable, simpleElection }) => simpleApplicable && Boolean(simpleElection) && !simpleElection.participant,
+    message: "SIMPLE IRA is marked not participating — Waves' 2% nonelective contribution is $0. Eligible employees must be marked participating even at 0% deferral.",
+  },
+  {
+    code: 'minimum_week_missing',
+    when: ({ timeOffEnabled, hasMinimumFloor }) => timeOffEnabled && !hasMinimumFloor,
+    message: 'No weekly minimum-hour floor set — short weeks pay actual hours only.',
+  },
+  {
+    code: 'production_share_missing',
+    when: ({ shareEnabled, hasShareSettings }) => shareEnabled && !hasShareSettings,
+    message: 'No production share settings on file — production share pays $0.',
+  },
+  {
+    code: 'flsa_unset',
+    when: ({ tech }) => tech.flsa_overtime_covered == null,
+    message: 'Federal overtime coverage (FLSA) is not set on Payroll settings.',
+  },
+  {
+    code: 'pto_unset',
+    when: ({ timeOffEnabled, tech }) => timeOffEnabled && tech.pto_hours_per_year == null,
+    message: 'Annual PTO hours are not set — time-off bank accrues 0 h.',
+  },
+  {
+    code: 'work_days_unset',
+    when: ({ tech }) => !normalizeWorkDays(tech.work_days),
+    message: 'Work days are not set on the Team tab.',
+  },
+];
+
+/** Pure read-only readiness checks for one W-2 technician on a draft pay run. */
+function evaluateTechReadinessWarnings({
+  tech, payDate, simpleElection = null, hasMinimumFloor = false, hasShareSettings = false, timeOffEnabled = false, shareEnabled = false,
+}) {
+  if (!tech || tech.employment_type !== 'w2') return [];
+  const ctx = {
+    tech,
+    simpleApplicable: Boolean(payDate) && payDate >= PLAN_START,
+    simpleElection,
+    hasMinimumFloor,
+    hasShareSettings,
+    timeOffEnabled,
+    shareEnabled,
+  };
+  return READINESS_CHECKS.filter((rule) => rule.when(ctx)).map((rule) => ({
+    technicianId: tech.id,
+    code: rule.code,
+    name: tech.name,
+    message: rule.message,
+  }));
+}
+
+async function buildDraftReadinessWarnings(conn, run, rows) {
+  if (!rows.length) return [];
+  const ids = [...new Set(rows.map((row) => row.technician_id))];
+  const techs = (await conn('technicians')
+    .whereIn('id', ids)
+    .where({ employment_type: 'w2' })
+    .select('id', 'name', 'employment_type', 'flsa_overtime_covered', 'pto_hours_per_year', 'work_days'))
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  if (!techs.length) return [];
+
+  const w2Ids = techs.map((tech) => tech.id);
+  const timeOffEnabled = timeOffOn();
+  const shareEnabled = productionSharePay.shareOn();
+  const simpleApplicable = Boolean(run.pay_date) && run.pay_date >= PLAN_START;
+
+  // Sequential awaits on conn because draftRun/recomputeRun pass an open Knex transaction trx.
+  const minRows = timeOffEnabled
+    ? await conn('payroll_week_minimum_changes')
+      .whereIn('technician_id', w2Ids)
+      .where('from_week', '<=', run.week_start)
+      .distinctOn('technician_id')
+      .select('technician_id', 'hours')
+      .orderBy([{ column: 'technician_id' }, { column: 'from_week', order: 'desc' }])
+    : [];
+  const shareRows = shareEnabled
+    ? await conn('production_share_settings')
+      .where('from_week', '<=', run.week_start)
+      .where((q) => q.whereIn('technician_id', w2Ids).orWhereNull('technician_id'))
+      .select('technician_id')
+    : [];
+  const simpleByTech = new Map();
+  if (simpleApplicable) {
+    for (const id of w2Ids) {
+      simpleByTech.set(id, await currentSimpleFor(id, run.pay_date, conn));
+    }
+  }
+
+  const minFloorSet = new Set(minRows.filter((row) => row.hours != null).map((row) => row.technician_id));
+  const defaultShare = shareRows.some((row) => row.technician_id == null);
+  const shareSet = new Set(shareRows.filter((row) => row.technician_id != null).map((row) => row.technician_id));
+
+  return techs.flatMap((tech) => evaluateTechReadinessWarnings({
+    tech,
+    payDate: run.pay_date,
+    simpleElection: simpleByTech.get(tech.id) || null,
+    hasMinimumFloor: minFloorSet.has(tech.id),
+    hasShareSettings: defaultShare || shareSet.has(tech.id),
+    timeOffEnabled,
+    shareEnabled,
+  }));
+}
+
 async function runView(conn, runId, { evaluation = null } = {}) {
   const run = await loadRun(conn, runId);
   const rows = await loadCheckRows(conn, runId);
@@ -1193,13 +1306,15 @@ async function runView(conn, runId, { evaluation = null } = {}) {
   // plain notes about a December gift, a stay bonus or a season bonus that waits (tech-rewards-pay-lines.js waitNotes); present only when there is one
   const notes = run.status === 'voided' ? [] : await waitNotes(conn, runId);
   if (notes.length) view.techRewardsNotes = notes;
-  // Stops that need review in a draft's production shares: the owner reads this before he finalizes. Present only when there is one.
+  // Stops that need review in a draft's production shares and setup readiness warnings: read-only, draft only. Present only when non-empty.
   if (run.status === 'draft') {
     const reviewNotes = view.checks.flatMap((check) => [
       productionSharePay.reviewNote(check.name, check.productionShare && check.productionShare.needsReviewCount),
       productionSharePay.takeBackNote(check.name, check.productionShare && check.productionShare.takeBackToSetCount),
     ]).filter(Boolean);
     if (reviewNotes.length) view.productionShareNotes = reviewNotes;
+    const readinessWarnings = await buildDraftReadinessWarnings(conn, run, rows);
+    if (readinessWarnings.length) view.readinessWarnings = readinessWarnings;
   }
   return view;
 }
@@ -1889,6 +2004,8 @@ module.exports = {
   getOwnStub,
   exportCsv,
   withPaperPayments,
+  evaluateTechReadinessWarnings,
+  buildDraftReadinessWarnings,
   lockPayrollMutations,
   PAYROLL_LOCK_NS,
   PAYROLL_LOCK_KEY,
