@@ -11315,11 +11315,17 @@ const InvoiceService = {
       const term = String(search || "").trim();
       if (term) {
         applyListSearch(q, term, {
+          nameExprs: [
+            "customers.first_name",
+            "customers.last_name",
+            "customers.company_name",
+          ],
           textExprs: [
             "invoices.invoice_number",
             "invoices.title",
             "customers.first_name",
             "customers.last_name",
+            "customers.company_name",
             "CONCAT_WS(' ', customers.first_name, customers.last_name)",
             "customers.phone",
             "customers.email",

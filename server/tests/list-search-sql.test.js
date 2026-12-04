@@ -117,4 +117,98 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     expect(curly.sql).toContain('translate(COALESCE(customers.last_name::text');
     expect(curly.bindings).toEqual(["%O'Neill%"]);
   });
+
+  test('scopes 1-2 letter tokens in digit-free multi-word queries to distinct name words while preserving whole-phrase matches', () => {
+    const initSql = applyListSearch(pg('scheduled_services'), 'Joren c', {
+      nameExprs: ['customers.first_name', 'customers.last_name', 'customers.company_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'scheduled_services.service_type', 'customers.address_line1'],
+      unitExistsSqls: [
+        "EXISTS (SELECT 1 FROM scheduled_service_addons ssa WHERE ssa.scheduled_service_id = scheduled_services.id AND ssa.service_name ILIKE ? ESCAPE '\\')",
+      ],
+    }).toSQL();
+    expect(initSql.bindings).toContain('%Joren%');
+    expect(initSql.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mc');
+    expect(initSql.bindings).toContain('\\mc[[:alnum:]]*[^[:alnum:]]+.*\\mJoren');
+    expect(initSql.bindings).not.toContain('%c%');
+
+    // Same-field token matching preserves non-adjacent body phrases ("call me" in "please call or text me")
+    // while requiring distinct words so "Chris C" cannot match a message saying "Chris" alone.
+    const phraseSms = applyListSearch(pg('messages'), 'call me', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'messages.body'],
+    }).toSQL();
+    expect(phraseSms.bindings).toContain('%call me%');
+    expect(phraseSms.bindings).toContain('\\mcall[[:alnum:]]*[^[:alnum:]]+.*\\mme');
+
+    const phraseStreet = applyListSearch(pg('scheduled_services'), 'Main St', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
+    }).toSQL();
+    expect(phraseStreet.bindings).toContain('%Main St%');
+
+    // Standalone "C." stays literal; dotted initial in multi-word name ("Joren C.") normalizes to "C"
+    expect(extractListSearchUnits('C.').units).toEqual([{ text: 'C.', phoneDigits: '' }]);
+    const dottedSql = applyListSearch(pg('scheduled_services'), 'Joren C.', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'scheduled_services.service_type'],
+    }).toSQL();
+    expect(dottedSql.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mC');
+
+    // Mixed service + short surname ("pest Li") allows non-name anchor alongside name-word-start short token
+    const mixedServiceSql = applyListSearch(pg('scheduled_services'), 'pest Li', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'scheduled_services.service_type'],
+    }).toSQL();
+    expect(mixedServiceSql.sql).toContain('NOT (');
+    expect(mixedServiceSql.bindings).toContain('\\mpest');
+    expect(mixedServiceSql.bindings).toContain('\\mLi');
+
+    // Same-field token matching excludes email columns so "Chris C" cannot match "chris@example.com"
+    const invoiceEmailSql = applyListSearch(pg('invoices'), 'Chris C', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.email', 'invoices.title'],
+    }).toSQL();
+    expect(invoiceEmailSql.sql).not.toMatch(/customers\.email::text[^?]*~\*/);
+    expect(invoiceEmailSql.sql).toMatch(/invoices\.title::text[^?]*~\*/);
+
+    // Compound surnames ("De La Cruz" -> "Delacruz-Smith") match separator-insensitively on name columns,
+    // while 1-char initials ("Ann A") exclude first_name from compact matching so "Anna Smith" is not matched.
+    const compoundSql = applyListSearch(pg('invoices'), 'De La Cruz', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'invoices.title'],
+    }).toSQL();
+    expect(compoundSql.bindings).toContain('%delacruz%');
+
+    const annInitialSql = applyListSearch(pg('invoices'), 'Ann A', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'invoices.title'],
+    }).toSQL();
+    expect(annInitialSql.sql).not.toContain("regexp_replace(lower(COALESCE(customers.first_name::text, '')), '[^[:alnum:]]+', '', 'g') LIKE ?");
+
+    // Separate nameGroups (Reviews: reviewer_name vs linked customer name) never concatenate across both
+    const reviewSql = applyListSearch(pg('google_reviews'), 'Chris C', {
+      nameGroups: [['google_reviews.reviewer_name'], ['customers.first_name', 'customers.last_name']],
+      textExprs: ['google_reviews.reviewer_name', 'customers.first_name', 'customers.last_name'],
+    }).toSQL();
+    expect(reviewSql.sql).toContain("CONCAT_WS(' ', COALESCE(google_reviews.reviewer_name::text, ''))");
+    expect(reviewSql.sql).toContain("CONCAT_WS(' ', COALESCE(customers.first_name::text, ''), COALESCE(customers.last_name::text, ''))");
+
+    // 2-letter surname prefix ("Joren cr") stays on distinct name words (never matches "Synthetic Creek Pl")
+    const twoChar = applyListSearch(pg('scheduled_services'), 'Joren cr', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
+    }).toSQL();
+    expect(twoChar.bindings).toContain('%Joren%');
+    expect(twoChar.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mcr');
+    expect(twoChar.bindings).not.toContain('%cr%');
+
+    // Digit-containing street addresses ("100 78th St E") still search all textExprs
+    const addr = applyListSearch(pg('scheduled_services'), '100 78th St E', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.address_line1'],
+    }).toSQL();
+    expect(addr.bindings).toContain('%St%');
+    expect(addr.bindings).toContain('%E%');
+    expect(addr.bindings).not.toContain('\\mSt');
+  });
 });

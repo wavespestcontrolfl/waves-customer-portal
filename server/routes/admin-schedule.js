@@ -12055,9 +12055,15 @@ router.get('/list', async (req, res, next) => {
     // Search (customer name, phone, address, service type, and add-ons — token-AND)
     if (search) {
       q = applyListSearch(q, search, {
+        nameExprs: [
+          'customers.first_name',
+          'customers.last_name',
+          'customers.company_name',
+        ],
         textExprs: [
           'customers.first_name',
           'customers.last_name',
+          'customers.company_name',
           "CONCAT_WS(' ', customers.first_name, customers.last_name)",
           'scheduled_services.service_type',
           'COALESCE(scheduled_services.service_address_line1, customers.address_line1)',
@@ -12132,7 +12138,11 @@ router.get('/list', async (req, res, next) => {
     const customerSearchFuzzy = req.query.suggest === '1';
     let approximateServices = [];
     // All exact rows on this page, so no exact match also comes back as a suggestion (Codex r3).
-    if (customerSearchFuzzy && page === 1 && exactServices.length >= total && shouldSearchSoundAlike(search, total, exactServices)) {
+    // Gate sound-alike on distinct exact customers (not raw appointment count):
+    // a single recurring customer with 4+ upcoming visits should still allow
+    // "Did you mean" suggestions when searching a close spelling.
+    const exactCustomerCount = new Set(exactServices.map((s) => s.customer_id).filter(Boolean)).size;
+    if (customerSearchFuzzy && page === 1 && exactServices.length >= total && shouldSearchSoundAlike(search, exactCustomerCount, exactServices)) {
       const ranked = await findSoundAlikeCustomers(db, search, {
         // Projects the id only (every consumer clears and re-selects its own columns).
         scopeQuery: db('customers').select('customers.id').whereNull('customers.deleted_at').whereIn(

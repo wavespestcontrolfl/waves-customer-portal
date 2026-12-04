@@ -194,4 +194,23 @@ describe('customer list search', () => {
       phone: '+19415551234',
     });
   });
+
+  test('scopes 1-2 letter tokens in digit-free multi-word searches to distinct name words only', () => {
+    const techSql = applyCustomerSearchFilter(pg('customers'), 'Joren c', {
+      secondaryContacts: false,
+    }).toSQL();
+    expect(techSql.bindings).toContain('%Joren%');
+    expect(techSql.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mc');
+    expect(techSql.bindings).toContain('\\mc[[:alnum:]]*[^[:alnum:]]+.*\\mJoren');
+    expect(techSql.bindings).not.toContain('%c%');
+    expect(techSql.sql.toLowerCase()).not.toContain('secondary_contact_name');
+
+    const adminSql = applyCustomerSearchFilter(pg('customers'), 'Joren cr', {
+      secondaryContacts: true,
+    }).toSQL();
+    expect(adminSql.bindings).toContain('%Joren%');
+    expect(adminSql.bindings).toContain('\\mJoren[[:alnum:]]*[^[:alnum:]]+.*\\mcr');
+    expect(adminSql.bindings).not.toContain('%cr%');
+    expect(adminSql.sql.toLowerCase()).toContain('secondary_contact_name');
+  });
 });
