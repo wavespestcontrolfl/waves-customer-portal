@@ -177,28 +177,39 @@ function applyCustomerSearchFilter(query, value, {
     const nameScopedShortTokens = mixedUnits.length > 1 && !/\d/.test(search);
     const hasShortNameToken = nameScopedShortTokens
       && mixedUnits.some((unit) => !unit.phoneDigits && SHORT_NAME_TOKEN_RE.test(unit.text));
+    const hasSingleCharToken = nameScopedShortTokens
+      && mixedUnits.some((unit) => !unit.phoneDigits && unit.text.length === 1);
 
     // Compact name matching treats punctuation and whitespace as separators,
     // so O'Neill/O-Neill/ONeill and Anne-Marie/Anne Marie can find each other.
-    // Skip when whitespace separates a short initial/prefix token ("Ann A") so
-    // "anna" cannot bypass the distinct-word rule and falsely match "Anna Smith".
-    if (compactContains && !(hasShortNameToken && /\s/.test(search))) {
-      this.orWhereRaw(`${cols.forward} ILIKE ? ESCAPE '\\'`, [compactContains])
-        .orWhereRaw(`${cols.reverse} ILIKE ? ESCAPE '\\'`, [compactContains]);
+    // When whitespace separates a short initial/prefix token:
+    // - skip broad substring compact matching so "Ann A" cannot match "Anna Smith",
+    // - keep exact single-field compact match when all tokens are >=2 chars so
+    //   spaced compound surnames ("De La Cruz") still find "Delacruz".
+    if (compactContains) {
+      if (!(hasShortNameToken && /\s/.test(search))) {
+        this.orWhereRaw(`${cols.forward} ILIKE ? ESCAPE '\\'`, [compactContains])
+          .orWhereRaw(`${cols.reverse} ILIKE ? ESCAPE '\\'`, [compactContains]);
+      } else if (!hasSingleCharToken) {
+        this.orWhereRaw(`${cols.first} = ?`, [compactName])
+          .orWhereRaw(`${cols.last} = ?`, [compactName]);
+      }
     }
 
     // All-token / mixed name+phone fallback: preserve accents/original tokens
     // for Postgres ILIKE, while extracting formatted phone spans for digit match.
     // On digit-free multi-word queries (e.g. "John c" or "John cr"), 1-2 letter
-    // tokens match word-start on name columns only so initials/short prefixes
-    // never false-match ".com" emails, cities, or street names ("Creek").
-    const nameColumns = [
-      ...BASE_NAME_COLUMNS,
-      ...(secondaryContacts ? SECONDARY_CONTACT_NAME_COLUMNS : []),
+    // tokens match word-start within a single contact identity group (primary name
+    // or one secondary contact slot) so initials never cross contacts or false-match
+    // ".com" emails, cities, or street names ("Creek").
+    const nameGroups = [
+      BASE_NAME_COLUMNS,
+      ...(secondaryContacts ? SECONDARY_CONTACT_NAME_COLUMNS.map((col) => [col]) : []),
     ];
+    const groupSql = (group) => `CONCAT_WS(' ', ${group.map((col) => `COALESCE(${tableAlias}.${col}::text, '')`).join(', ')})`;
     if (mixedUnits.length > 1) {
       const firstAnchor = mixedUnits.find((u) => !u.phoneDigits && !SHORT_NAME_TOKEN_RE.test(u.text)) || mixedUnits[0];
-      const nameHaystack = `CONCAT_WS(' ', ${nameColumns.map((col) => `COALESCE(${tableAlias}.${col}::text, '')`).join(', ')})`;
+      const allNamesHay = groupSql(nameGroups.flat());
       this.orWhere(function customerSearchAllUnits() {
         mixedUnits.forEach((unit) => {
           const isShortNameToken = nameScopedShortTokens
@@ -214,12 +225,18 @@ function applyCustomerSearchFilter(query, value, {
               const anchorStart = `\\m${a}`;
               const shortStart = `\\m${b}`;
               this.where(function customerSearchDistinctNameWords() {
-                this.whereRaw(`${nameHaystack} ~* ?`, [forward])
-                  .orWhereRaw(`${nameHaystack} ~* ?`, [reverse])
-                  .orWhere(function anchorOutsideName() {
-                    this.whereRaw(`NOT (${nameHaystack} ~* ?)`, [anchorStart])
-                      .whereRaw(`${nameHaystack} ~* ?`, [shortStart]);
+                nameGroups.forEach((group, idx) => {
+                  const hay = groupSql(group);
+                  const fn = idx === 0 ? 'where' : 'orWhere';
+                  this[fn](function distinctInContactGroup() {
+                    this.whereRaw(`${hay} ~* ?`, [forward])
+                      .orWhereRaw(`${hay} ~* ?`, [reverse])
+                      .orWhere(function anchorOutsideAllNames() {
+                        this.whereRaw(`NOT (${allNamesHay} ~* ?)`, [anchorStart])
+                          .whereRaw(`${hay} ~* ?`, [shortStart]);
+                      });
                   });
+                });
                 if (stateMatch) {
                   this.orWhereRaw(`LOWER(COALESCE(${tableAlias}.state, '')) = LOWER(?)`, [unit.text]);
                 }
@@ -227,9 +244,9 @@ function applyCustomerSearchFilter(query, value, {
             } else {
               const pattern = `\\m${escapeRegex(unit.text)}`;
               this.where(function customerSearchShortNameUnit() {
-                nameColumns.forEach((col, idx) => {
+                nameGroups.forEach((group, idx) => {
                   const fn = idx === 0 ? 'whereRaw' : 'orWhereRaw';
-                  this[fn](`COALESCE(${tableAlias}.${col}::text, '') ~* ?`, [pattern]);
+                  this[fn](`${groupSql(group)} ~* ?`, [pattern]);
                 });
                 if (stateMatch) {
                   this.orWhereRaw(`LOWER(COALESCE(${tableAlias}.state, '')) = LOWER(?)`, [unit.text]);
@@ -248,6 +265,17 @@ function applyCustomerSearchFilter(query, value, {
           });
         });
       });
+
+      // Preserve non-contiguous primary-address token searches with short suffixes
+      // (e.g. "Oak Rd" -> "100 Oak Grove Rd"), including for technicians (homes: false).
+      if (hasShortNameToken) {
+        const primaryAddrSql = `CONCAT_WS(' ', ${tableAlias}.address_line1, ${tableAlias}.address_line2, ${tableAlias}.city, ${tableAlias}.state, ${tableAlias}.zip)`;
+        this.orWhere(function customerSearchPrimaryAddressTokens() {
+          mixedUnits.forEach((unit) => {
+            this.whereRaw(`${primaryAddrSql} ~* ?`, [`\\m${escapeRegex(unit.text)}`]);
+          });
+        });
+      }
     }
 
     if (phoneOnlyDigits.length >= 3) {

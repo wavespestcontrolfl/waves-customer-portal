@@ -163,6 +163,14 @@ describe('list-search-sql (PR 3 daily lists)', () => {
     expect(mixedServiceSql.bindings).toContain('\\mpest');
     expect(mixedServiceSql.bindings).toContain('\\mLi');
 
+    // Same-field token matching excludes email columns so "Chris C" cannot match "chris@example.com"
+    const invoiceEmailSql = applyListSearch(pg('invoices'), 'Chris C', {
+      nameExprs: ['customers.first_name', 'customers.last_name'],
+      textExprs: ['customers.first_name', 'customers.last_name', 'customers.email', 'invoices.title'],
+    }).toSQL();
+    expect(invoiceEmailSql.sql).not.toMatch(/customers\.email::text[^?]*~\*/);
+    expect(invoiceEmailSql.sql).toMatch(/invoices\.title::text[^?]*~\*/);
+
     // Separate nameGroups (Reviews: reviewer_name vs linked customer name) never concatenate across both
     const reviewSql = applyListSearch(pg('google_reviews'), 'Chris C', {
       nameGroups: [['google_reviews.reviewer_name'], ['customers.first_name', 'customers.last_name']],

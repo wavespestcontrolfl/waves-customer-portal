@@ -204,11 +204,14 @@ function applyListSearch(query, rawSearch, {
           });
         });
       });
-      // Preserve searches where all words appear in a single non-name field
+      // Preserve searches where all words appear in a single prose/address/service field
       // (e.g. "call me" in "please call or text me", or "Main St" in address).
+      // Exclude email/phone columns so "Chris C" cannot match "chris.halstead@example.com".
       if (hasShortNameToken && (textExprs.length || unitExistsSqls.length)) {
         const nameExprSet = new Set(groups.flat());
-        const nonNameExprs = textExprs.filter((expr) => !nameExprSet.has(expr) && !/CONCAT_WS/i.test(expr));
+        const nonNameExprs = textExprs.filter(
+          (expr) => !nameExprSet.has(expr) && !/CONCAT_WS|email|phone|endpoint/i.test(expr),
+        );
         const fullPattern = `%${escapeLikePattern(cleaned)}%`;
         this.orWhere(function listSearchSingleFieldOrPhrase() {
           if (nonNameExprs.length) {
