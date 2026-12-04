@@ -9878,6 +9878,7 @@ stream, or an unconfirmed row read mid-call, stamps `voicemail` (bounded, never
 clobbering terminal AI outcomes), queues inbox sync, and returns Waves
 voicemail `<Record>` (`?lang=es` preserved); (3) on normal completion, queues
 inbox sync and answers bare `<Response/>` (owner 2026-11-29 ruling).
+**Waves Front Desk V2 (`GATE_VOICE_REALTIME_V2` & `GATE_VOICE_AI_ALLOWLIST_BOOKING`, owner 2026-12-03, strict `'true'`, dark by default):** `voiceRealtimeV2Live()` enables the single-brain OpenAI Realtime V2 (`OPENAI_VOICE_REALTIME`, default `gpt-realtime-2.1`) prompt/audit and upcoming bridge + sandbox cell `73` behind `GATE_VOICE_GPT_LIVE_TEST` (`GATE_VOICE_AI_AGENT` remains `false` in production while off). `voiceAiAllowlistBookingLive()` enables Stage 3+ direct confirmed booking ONLY on the 3-service allowlist (`pest_general_*`, `one_time_pest_control`, `rodent_trapping`, `lawn_inspection`) inside served FL ZIPs up to `VOICE_AI_ALLOWLIST_DAILY_CAP` (default `4/day`, requires `GATE_VOICE_AI_BOOKING=true`, sends zero unasked customer SMS); when off, all bookings remain pending office review.
 `/api/public/secure-card/:token` (+ `/:token/complete`, `/:token/select-plan`, `/:token/replace-intent`) (GET + POST;
 "secure your appointment" card-on-file capture page for the
 appointment-card-request funnel — ALSO serves the standalone "set up

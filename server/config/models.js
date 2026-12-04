@@ -247,6 +247,9 @@ const DEFAULTS = Object.freeze({
   // (GATE_VOICE_GPT_LIVE_TEST, owner 2026-11-19). Its backend reasoning model is
   // OPENAI_FAST_INTERACTIVE above. Override: MODEL_OPENAI_VOICE_LIVE.
   OPENAI_VOICE_LIVE: 'gpt-live-1.1',
+  // Single-brain native tool-calling Realtime voice model for Waves Front Desk V2
+  // (GATE_VOICE_REALTIME_V2, owner 2026-12-03 "OK GO"). Override: MODEL_OPENAI_VOICE_REALTIME.
+  OPENAI_VOICE_REALTIME: 'gpt-realtime-2.1',
   OPENAI_REPORT_WRITER: 'gpt-5.6-sol',
   OPENAI_FRONTIER: 'gpt-6-astra',
   OPENAI_ESTIMATE_VISION: 'gpt-6-sol',
@@ -438,6 +441,7 @@ const OPENAI_FAST          = process.env.MODEL_OPENAI_FAST          || DEFAULTS.
 // Never derived from OPENAI_FAST: see DEFAULTS.OPENAI_FAST_INTERACTIVE.
 const OPENAI_FAST_INTERACTIVE = process.env.MODEL_OPENAI_FAST_INTERACTIVE || DEFAULTS.OPENAI_FAST_INTERACTIVE;
 const OPENAI_VOICE_LIVE = process.env.MODEL_OPENAI_VOICE_LIVE || DEFAULTS.OPENAI_VOICE_LIVE;
+const OPENAI_VOICE_REALTIME = process.env.MODEL_OPENAI_VOICE_REALTIME || DEFAULTS.OPENAI_VOICE_REALTIME;
 // Backwards-compatible export for older callers/env configuration. New routes
 // should select BALANCED or FAST explicitly instead of treating one model as
 // universally "best".
@@ -1007,6 +1011,7 @@ module.exports = {
   OPENAI_FAST,
   OPENAI_FAST_INTERACTIVE,
   OPENAI_VOICE_LIVE,
+  OPENAI_VOICE_REALTIME,
   OPENAI_REPORT_WRITER,
   OPENAI_FRONTIER,
   OPENAI_ESTIMATE_VISION,

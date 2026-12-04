@@ -237,6 +237,8 @@
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
  *   GATE_VOICE_GPT_LIVE_PRODUCTION=true (owner 2026-11-29 "promote marin", PR 1/2 + PR 2/2: routes production AI voice calls (/voice answers-first, Spanish press-2, and /call-complete backstop) to GPT-Live Marin (verified RelayConversation brain, LUT volume boost, 2.2s holding lines, real bookings/re-services/leads, office transfer handoffs, fail-open voicemail via /api/webhooks/twilio/live-complete, and VOICE_GPT_LIVE_MONTHLY_BUDGET_USD monthly spend cap defaulting to $50/mo ET). Strict 'true', read at call time via voiceGptLiveProductionLive(), dark by default. Kill = unset.)
+ *   GATE_VOICE_REALTIME_V2=true (owner 2026-12-03, "OK GO": switches GPT-Live voice sessions onto the single-brain OpenAI Realtime V2 bridge with 7 direct deterministic tools and sandbox cell 73; strict 'true', read at call time via voiceRealtimeV2Live(), dark by default; kill = unset.)
+ *   GATE_VOICE_AI_ALLOWLIST_BOOKING=true (owner 2026-12-03, "OK GO": unlocks Stage 3+ direct confirmed voice booking ONLY on the 3-service allowlist — General Pest initial/recurring, $350 Rodent Trapping, and Free Waves Assessment — inside served ZIPs up to VOICE_AI_ALLOWLIST_DAILY_CAP (default 4/day); needs GATE_VOICE_AI_BOOKING; off = pending office review only; kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
  *   GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL=true (text-back lane only: a 15s+ unknown caller whose voicemail recording held no speech — rejected or marker-only transcript — also gets the text; needs GATE_MISSED_CALL_TEXT_BACK; the missed-call bell is unchanged; dark by default)
@@ -9231,3 +9233,21 @@ module.exports.lsaLeadFeedbackMode = lsaLeadFeedbackMode;
 module.exports.lsaLeadFeedbackEnabled = lsaLeadFeedbackEnabled;
 module.exports.lsaLeadFeedbackLive = lsaLeadFeedbackLive;
 module.exports.auditGateEnv = auditGateEnv;
+
+// GATE_VOICE_REALTIME_V2 read at CALL time (owner 2026-12-03 "OK GO", DARK by default).
+// Strict `=== 'true'`. Routes sandbox cell 73 (and production when enabled) to the single-brain
+// OpenAI Realtime V2 voice bridge and 7 deterministic tools. Off = legacy bridge unchanged. Kill = unset.
+function voiceRealtimeV2Live() {
+  return process.env.GATE_VOICE_REALTIME_V2 === 'true';
+}
+// GATE_VOICE_REALTIME_V2 reader, on its own line so gate PRs never conflict.
+module.exports.voiceRealtimeV2Live = voiceRealtimeV2Live;
+
+// GATE_VOICE_AI_ALLOWLIST_BOOKING read at CALL time (owner 2026-12-03 "OK GO", DARK by default).
+// Strict `=== 'true'`. Enables direct confirmed booking for the 3-service allowlist (general pest,
+// rodent trapping, Waves Assessment) up to VOICE_AI_ALLOWLIST_DAILY_CAP. Off = pending office review. Kill = unset.
+function voiceAiAllowlistBookingLive() {
+  return process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING === 'true';
+}
+// GATE_VOICE_AI_ALLOWLIST_BOOKING reader, on its own line so gate PRs never conflict.
+module.exports.voiceAiAllowlistBookingLive = voiceAiAllowlistBookingLive;
