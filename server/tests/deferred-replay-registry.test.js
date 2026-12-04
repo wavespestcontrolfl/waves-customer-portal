@@ -1227,6 +1227,56 @@ describe('deferred-replay registry', () => {
     expect(stillOn.eligible).toBe(true);
   });
 
+  test('card request recheck (unified card-add live): blocks open cross-call consent hold for refreshed recipient', async () => {
+    const prevTrigger = process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
+    const { resolveExemption } = require('../services/appointment-card-request');
+    const unifiedSweep = require('../services/unified-card-add-sweep');
+    const holdSpy = jest.spyOn(unifiedSweep, 'hasOpenCrossCallConsentHold');
+    try {
+      delete process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
+      db.mockReturnValueOnce(firstChain({ status: 'confirmed', card_link_sent_at: null, customer_id: 'cust-1' }));
+      resolveExemption.mockResolvedValueOnce({ exempt: false });
+      const dark = await recheckDeferredReplay('appointment_card_request_deferred', { scheduled_service_id: 'ss-1' });
+      expect(dark.eligible).toBe(true);
+      expect(holdSpy).not.toHaveBeenCalled();
+
+      process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = 'live';
+      db.mockReturnValueOnce(firstChain({ status: 'confirmed', card_link_sent_at: null, customer_id: 'cust-1' }));
+      resolveExemption.mockResolvedValueOnce({ exempt: false });
+      db.mockReturnValueOnce(firstChain({ phone: '+19415559876' }));
+      holdSpy.mockResolvedValueOnce(true);
+      const held = await recheckDeferredReplay('appointment_card_request_deferred', {
+        scheduled_service_id: 'ss-1',
+        to_phone: '+19415550000',
+        refresh_customer_phone: true,
+      });
+      expect(held).toEqual({ eligible: false, reason: 'cross-call-consent-hold' });
+      expect(holdSpy).toHaveBeenCalledWith(db, { customerId: 'cust-1', phone: '+19415559876', throwOnError: true });
+
+      // Reassignment between enqueue and replay -> reject before checking consent holds of new owner
+      holdSpy.mockClear();
+      db.mockReturnValueOnce(firstChain({ status: 'confirmed', card_link_sent_at: null, customer_id: 'cust-new' }));
+      resolveExemption.mockResolvedValueOnce({ exempt: false });
+      const reassigned = await recheckDeferredReplay('appointment_card_request_deferred', {
+        scheduled_service_id: 'ss-1',
+        customer_id: 'cust-old',
+      });
+      expect(reassigned).toEqual({ eligible: false, reason: 'customer-changed' });
+      expect(holdSpy).not.toHaveBeenCalled();
+
+      // DB failure during consent lookup returns retryable fail-closed instead of terminal suppression
+      db.mockReturnValueOnce(firstChain({ status: 'confirmed', card_link_sent_at: null, customer_id: 'cust-1' }));
+      resolveExemption.mockResolvedValueOnce({ exempt: false });
+      holdSpy.mockRejectedValueOnce(new Error('db blip'));
+      const errRetry = await recheckDeferredReplay('appointment_card_request_deferred', { scheduled_service_id: 'ss-1' });
+      expect(errRetry).toMatchObject({ eligible: false, retryable: true });
+    } finally {
+      holdSpy.mockRestore();
+      if (prevTrigger === undefined) delete process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
+      else process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = prevTrigger;
+    }
+  });
+
   test('contact confirmation recheck (r19): the queued phone must still be an authorized, opted-in contact', async () => {
     const meta = { scheduled_service_id: 'ss-1', customer_id: 'cust-1', to_phone: '+19415557777' };
 

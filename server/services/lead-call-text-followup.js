@@ -147,8 +147,17 @@ async function newestLead(customerId) {
     .first('id', 'lead_type', 'service_interest', 'estimate_id', 'created_at');
 }
 
-async function hasNewerQuoteOffer({ digits, leadCreatedAt, now }) {
-  const cutoff = new Date(new Date(leadCreatedAt).getTime() + REPEAT_FORM_GRACE_MS);
+async function hasNewerFormSubmission({ customerId, digits, leadCreatedAt, now }) {
+  const leadAt = new Date(leadCreatedAt);
+  // A repeat form from an existing lead logs a customer_interactions note
+  // without creating a new lead row or sending a second quote SMS.
+  const repeatNote = await db('customer_interactions')
+    .where({ customer_id: customerId, subject: 'Form submission (existing customer)' })
+    .where('created_at', '>', leadAt)
+    .where('created_at', '<=', now)
+    .first('id');
+  if (repeatNote) return true;
+  const cutoff = new Date(leadAt.getTime() + REPEAT_FORM_GRACE_MS);
   const row = await db('sms_log')
     .where({ direction: 'outbound' })
     .whereRaw("RIGHT(regexp_replace(to_phone, '[^0-9]', '', 'g'), 10) = ?", [digits])
@@ -283,7 +292,7 @@ async function resolveTextReplyBody({ customer, lead, digits, now }) {
     if (!isEnabled('leadTextFormAwareReply')) return null;
     const candidate = formAwareTextBody({ customer, lead, now });
     if (!candidate) return null;
-    if (await hasNewerQuoteOffer({ digits, leadCreatedAt: lead.created_at, now })) return null;
+    if (await hasNewerFormSubmission({ customerId: customer.id, digits, leadCreatedAt: lead.created_at, now })) return null;
     return candidate;
   } catch (err) {
     logger.warn(`[lead-call-text-followup] form-aware lookup failed for customer ${customer?.id} (${errCode(err)})`);

@@ -25,33 +25,7 @@ function authHeaders() {
 const money = (n) => `$${Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const count = (n) => Number(n || 0).toLocaleString("en-US");
 
-// One rain call per date: every campaign row of a date carries the same call, so count each date once. The ads
-// follow the 2 PM call (cutoff_call); a later forecast can change `call`, never the ads.
-function rainText(rows) {
-  const byDate = new Map();
-  for (const r of rows) if (r.rain_day && !byDate.has(r.date)) byDate.set(r.date, r);
-  const called = [...byDate.values()].filter((r) => r.rain_day.cutoff_call === "rain");
-  if (!called.length) return "0";
-  const measured = called.filter((r) => r.rain_day.wet_day !== null && r.rain_day.wet_day !== undefined);
-  const wet = measured.filter((r) => r.rain_day.wet_day).length;
-  return `${called.length} called, ${wet} of ${measured.length} wet`;
-}
-
-// The period total counts every recorded day in the window, also a day with no ad row.
-function periodRainRows(data) {
-  if (!Array.isArray(data.rain_days)) return data.rows;
-  return data.rain_days.map(({ date, ...rain_day }) => ({ date, rain_day }));
-}
-
 const PLATFORM_NAMES = { google_ads: "Google Ads", google_lsa: "Google LSA", facebook: "Facebook" };
-
-function rainDayText(rain) {
-  if (!rain || (!rain.call && !rain.cutoff_call)) return "";
-  const unread = rain.scored ? "no rain reading" : "not measured yet"; // scored with no wet_day = final, ungraded
-  const measured = rain.wet_day === null || rain.wet_day === undefined ? unread : rain.wet_day ? "it rained" : "stayed dry";
-  if (!rain.cutoff_call) return `No 2 PM call (later forecast ${rain.call}), ${measured}`;
-  return `2 PM call ${rain.cutoff_call}, ${measured}`;
-}
 
 // Campaign lines, days added up. A customer is counted on one day only (the server credits their first lead), so the
 // day numbers add up without counting anyone twice.
@@ -71,7 +45,7 @@ export function rollUp(rows) {
   return out.sort((a, b) => b.total.spend - a.total.spend || a.campaign.localeCompare(b.campaign));
 }
 
-function Cells({ data, rain }) {
+function Cells({ data }) {
   return (
     <>
       <TD className="text-ui-body text-right whitespace-nowrap">{money(data.spend)}</TD>
@@ -85,7 +59,6 @@ function Cells({ data, rain }) {
       </TD>
       <TD className="text-ui-body text-right whitespace-nowrap">{money(data.paid90)}</TD>
       <TD className="text-ui-body text-right">{count(data.cancels)}</TD>
-      <TD className="text-ui-body whitespace-nowrap">{rain}</TD>
     </>
   );
 }
@@ -109,7 +82,7 @@ function CampaignRows({ group }) {
             {name}
           </button>
         </TD>
-        <Cells data={group.total} rain={rainText(group.days)} />
+        <Cells data={group.total} />
       </TR>
       {open &&
         group.days.map((day) => (
@@ -122,7 +95,7 @@ function CampaignRows({ group }) {
                 </div>
               )}
             </TD>
-            <Cells data={day} rain={rainDayText(day.rain_day)} />
+            <Cells data={day} />
           </TR>
         ))}
     </Fragment>
@@ -186,7 +159,7 @@ export default function AdsResultsCard() {
       <div className="text-ui-body text-ink-secondary [margin:4px_0_12px]">
         Leads from paid ads and what they paid. Paid means a paid invoice on or after the lead day. Plan / one-time
         is the customer today. Each customer counts once, on their first lead in the period shown, so a shorter period can move a customer
-        to another campaign. Calls are leads linked to a call (links start Aug 9, 2026). Rain days use the recorded 2 PM forecast call (test mode: the ads do not change yet).
+        to another campaign. Calls are leads linked to a call (links start Aug 9, 2026).
         Leads are tracked funnel leads: an LSA message or call with no
         funnel record is not counted here.
       </div>
@@ -194,7 +167,7 @@ export default function AdsResultsCard() {
       {state === "error" && <div className="text-ui-body text-ink-secondary">Ad results could not load: {message}</div>}
       {state === "ready" && groups.length === 0 && (
         <div className="text-ui-body text-ink-secondary">
-          No ad spend or leads in this period. Rain days: {rainText(periodRainRows(data))}.
+          No ad spend or leads in this period.
         </div>
       )}
       {state === "ready" && groups.length > 0 && (
@@ -211,7 +184,6 @@ export default function AdsResultsCard() {
               <TH className="text-ui-body text-right">Plan / one-time</TH>
               <TH className="text-ui-body text-right">Paid 90 d</TH>
               <TH className="text-ui-body text-right">Cancels</TH>
-              <TH className="text-ui-body">Rain days</TH>
             </TR>
           </THead>
           <TBody>
@@ -220,7 +192,7 @@ export default function AdsResultsCard() {
             ))}
             <TR>
               <TD className="text-ui-body font-medium">All campaigns</TD>
-              <Cells data={data.totals} rain={rainText(periodRainRows(data))} />
+              <Cells data={data.totals} />
             </TR>
           </TBody>
         </Table>

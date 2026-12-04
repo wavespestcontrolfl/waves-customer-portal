@@ -31,7 +31,7 @@ const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
-const { callStartedAt } = require('../utils/call-timeline');
+const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
 const { isInDesotoExclusion, isServedSouthHillsboroughTown } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
@@ -1725,11 +1725,32 @@ async function reopenParentOnCallbackCorrected(call, { callSid = null, procGener
 // customer just did, so it keeps the send-window hold (Fable review on
 // #5466). No call start = cannot prove freshness = fenced.
 const INBOUND_REPLY_MAX_CALL_AGE_MS = 24 * 60 * 60 * 1000;
+const CARD_ADD_CALL_END_WINDOW_MS = 10 * 60 * 1000;
 function isFreshInboundCall(call = {}, now = Date.now()) {
   if (isOutboundCall(call)) return false;
   const at = callStartedAt(call) || (call.created_at ? new Date(call.created_at) : null);
   const ms = at ? now - new Date(at).getTime() : Number.NaN;
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
+}
+
+// Quiet-hours bypass for after-hours card-add links (owner ruling 2026-12-04 "build 10 min"):
+// only inbound calls whose call end is within 10 minutes bypass 8 AM–8 PM ET quiet hours.
+function isWithinCardAddCallWindow(call = {}, now = Date.now(), maxAgeMs = CARD_ADD_CALL_END_WINDOW_MS) {
+  if (!String(call.direction || '').toLowerCase().startsWith('inbound')) return false;
+  const rawEnd = callMetadataObject(call)?.ended_at;
+  const hasValidEndStamp = typeof rawEnd === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(rawEnd) && Number.isFinite(Date.parse(rawEnd));
+  if (!hasValidEndStamp && callDurationSeconds(call) <= 0) return false;
+  const endedAt = callEndedAt(call);
+  if (!endedAt) return false;
+  const ageMs = now - endedAt.getTime();
+  return Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= maxAgeMs;
+}
+
+function cardAddCustomerInitiated(call = {}, now = Date.now()) {
+  if (require('../config/feature-gates').unifiedCardAddTriggerLive()) {
+    return isWithinCardAddCallWindow(call, now);
+  }
+  return isFreshInboundCall(call, now);
 }
 
 // Single source of truth for whether implied SMS/email consent may apply to
@@ -24334,10 +24355,9 @@ const CallRecordingProcessor = {
                 scheduledServiceId,
                 trigger: 'ai_call_pipeline',
                 recipientPhone: smsRecipient || null,
-                // Owner ruling 2026-09-30: the caller just phoned us, so the
-                // card ask answering that call goes out now, not at 8 AM.
-                // Outbound dials and stale reprocessed calls stay fenced.
-                customerInitiated: isFreshInboundCall(call),
+                // Owner ruling 2026-09-30 / 2026-12-04: inbound calls bypass 8 AM quiet hours,
+                // tightened to <= 10 min from call end once GATE_UNIFIED_CARD_ADD_TRIGGER is live.
+                customerInitiated: cardAddCustomerInitiated(call),
               });
             } catch (cardErr) {
               logger.warn(`[call-proc] card-request funnel failed for visit ${scheduledServiceId}: ${cardErr.message}`);
@@ -27685,6 +27705,7 @@ CallRecordingProcessor._test = {
   resolveCallSecondaryContacts,
   withoutAnsweringStaffName,
   isFreshInboundCall,
+  isWithinCardAddCallWindow,
   shouldWarnOwnershipLost,
   resolveCallBillingPayer,
   persistCallSecondaryContact,
@@ -27836,5 +27857,7 @@ CallRecordingProcessor.reconcileCorrectedCallbackVerdicts = reconcileCorrectedCa
 CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
 
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
+CallRecordingProcessor.isWithinCardAddCallWindow = isWithinCardAddCallWindow;
+CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;
 module.exports = CallRecordingProcessor;
 // Pure decision helper, exported for its unit test.

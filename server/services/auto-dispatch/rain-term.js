@@ -130,7 +130,7 @@ const trustFor = (lead) => LEAD_TRUST[lead] || 0;
 /**
  * One day's reading from an NWS hourly list: { wetness 0..1, complete }. wetness is null when
  * under half the work hours are in the list (an unread day is not a dry one); complete = every
- * work hour was read. NWS startTime carries the grid's own local hour, as ads/rain-mode.js reads it.
+ * work hour was read. NWS startTime carries the grid's own local hour.
  * Owner ruling 2026-11-26: hours with thunderstorms (hasThunder && PoP >= 40%) read full wetness (1.0),
  * and a day covered by an active NWS Tropical Storm / Hurricane / Severe Thunderstorm warning reads 1.0.
  */

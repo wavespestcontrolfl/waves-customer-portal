@@ -349,6 +349,40 @@ async function completionInvoiceOwnedBySender(meta, database = db) {
   return Boolean(row);
 }
 
+async function hasDeferredCardCrossCallHold(svc, meta) {
+  if (!svc?.customer_id || !require('../../config/feature-gates').unifiedCardAddTriggerLive()) return false;
+  let actualPhone = meta.to_phone || null;
+  if (meta.refresh_customer_phone === true) {
+    const liveCust = await db('customers').where({ id: svc.customer_id }).first('phone');
+    if (liveCust?.phone) actualPhone = liveCust.phone;
+  }
+  return require('../unified-card-add-sweep').hasOpenCrossCallConsentHold(db, {
+    customerId: svc.customer_id,
+    phone: actualPhone,
+    throwOnError: true,
+  });
+}
+
+async function deferredCardClaimOrRowBlockReason(svc, meta) {
+  if (meta.card_claim_stamp) {
+    const stampMs = new Date(meta.card_claim_stamp).getTime();
+    const currentMs = svc.card_link_sent_at ? new Date(svc.card_link_sent_at).getTime() : null;
+    if (currentMs !== stampMs) return 'claim-superseded';
+  }
+  if (!meta.card_row_token) return null;
+  const row = await db('appointment_card_requests').where({ scheduled_service_id: meta.scheduled_service_id, token: meta.card_row_token }).first('status', 'stripe_setup_intent_id');
+  if (!row) return 'card-row-missing';
+  return (String(row.status) !== 'pending' || row.stripe_setup_intent_id) ? 'card-captured' : null;
+}
+
+async function deferredCardCustomerBlockReason(svc, meta) {
+  if (!svc.customer_id) return null;
+  if (meta.customer_id && String(meta.customer_id) !== String(svc.customer_id)) return 'customer-changed';
+  const exemption = await require('../appointment-card-request').resolveExemption({ customerId: svc.customer_id, scheduledServiceId: meta.scheduled_service_id });
+  if (exemption?.exempt) return `exempt:${exemption.reason || 'policy'}`;
+  return (await hasDeferredCardCrossCallHold(svc, meta)) ? 'cross-call-consent-hold' : null;
+}
+
 const REGISTRY = {
   billing_retry_email_deferred: {
     // Email-only replay: the row is queued without a phone on purpose, so
@@ -1496,36 +1530,10 @@ const REGISTRY = {
           const { etDateString } = require('../../utils/datetime-et');
           if (ymd && ymd < etDateString()) return { eligible: false, reason: 'visit-past' };
         }
-        if (meta.card_claim_stamp) {
-          const stampMs = new Date(meta.card_claim_stamp).getTime();
-          const currentMs = svc.card_link_sent_at ? new Date(svc.card_link_sent_at).getTime() : null;
-          if (currentMs !== stampMs) return { eligible: false, reason: 'claim-superseded' };
-        }
-        if (meta.card_row_token) {
-          const row = await db('appointment_card_requests')
-            .where({ scheduled_service_id: meta.scheduled_service_id, token: meta.card_row_token })
-            .first('status', 'stripe_setup_intent_id');
-          if (!row) return { eligible: false, reason: 'card-row-missing' };
-          if (String(row.status) !== 'pending' || row.stripe_setup_intent_id) {
-            return { eligible: false, reason: 'card-captured' };
-          }
-        }
-        // Re-run the policy exemption the immediate path enforces: a
-        // third-party payer assigned (or autopay enrolled) while the row
-        // sat overnight means the homeowner must not be asked for a card.
-        // Same fail-closed direction as requestCardForAppointment —
-        // resolveExemption exempts on payer-lookup uncertainty, and an
-        // exempt verdict suppresses the replay (onTerminal releases the
-        // claim, so the previsit backstop re-evaluates fresh if policy
-        // changes back).
-        if (svc.customer_id) {
-          const { resolveExemption } = require('../appointment-card-request');
-          const exemption = await resolveExemption({
-            customerId: svc.customer_id,
-            scheduledServiceId: meta.scheduled_service_id,
-          });
-          if (exemption?.exempt) return { eligible: false, reason: `exempt:${exemption.reason || 'policy'}` };
-        }
+        const claimBlock = await deferredCardClaimOrRowBlockReason(svc, meta);
+        if (claimBlock) return { eligible: false, reason: claimBlock };
+        const customerBlock = await deferredCardCustomerBlockReason(svc, meta);
+        if (customerBlock) return { eligible: false, reason: customerBlock };
         return { eligible: true };
       } catch (err) {
         return failClosed('card-request', meta.scheduled_service_id, err);

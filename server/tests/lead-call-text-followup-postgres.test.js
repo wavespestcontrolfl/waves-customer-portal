@@ -37,7 +37,7 @@ jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('lead call/text follow-up on PostgreSQL', () => {
   let database;
   const schema = `lead_cb_${randomUUID().replaceAll('-', '')}`;
-  const tables = ['customers', 'leads', 'sms_log', 'lead_callback_requests', 'current_customer_quote_texts'];
+  const tables = ['customers', 'leads', 'sms_log', 'customer_interactions', 'lead_callback_requests', 'current_customer_quote_texts'];
 
   beforeAll(async () => {
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 3 } });
@@ -450,6 +450,27 @@ jest.setTimeout(30000);
       id: randomUUID(), customer_id: c.id, direction: 'outbound', from_phone: '+19412975749', to_phone: c.phone,
       message_body: "Hello Pat, Waves here. We got your quote request. Reply CALL and we'll call you shortly, or TEXT to handle it right here.",
       twilio_sid: `SM${randomUUID().replaceAll('-', '')}`, status: 'delivered', created_at: new Date(NIGHT.getTime() - 60000),
+    });
+    await reply(c, 'text', NIGHT);
+    expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('awaiting_service');
+  });
+
+  test('form-aware gate ON + repeat form interaction newer than lead row (no second SMS): fails closed', async () => {
+    const c = await lead('+19415550148', {
+      serviceInterest: 'Recurring Pest Control',
+      address: '101 Sample Way',
+      estimateId: randomUUID(),
+      leadCreatedAt: new Date(NIGHT.getTime() - 2 * 3600000),
+      intake: 'awaiting_service',
+    });
+    await database('customer_interactions').insert({
+      id: randomUUID(),
+      customer_id: c.id,
+      interaction_type: 'note',
+      subject: 'Form submission (existing customer)',
+      body: 'Repeat form for Recurring Lawn Care',
+      created_at: new Date(NIGHT.getTime() - 60000),
     });
     await reply(c, 'text', NIGHT);
     expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
