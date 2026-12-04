@@ -4,6 +4,8 @@ const createKnex = require('knex');
 const { VISIT_MEMORY_VERSION } = require('../services/service-report/lawn-visit-memory');
 const {
   REPORT_RELEVANCE_VERSION,
+  HISTORY_PAGE_SIZE,
+  MAX_HISTORY_PAGES,
   buildSeasonalContext,
   buildVisitContinuity,
   loadPriorSamePropertyVisit,
@@ -20,7 +22,7 @@ const {
   checkOverpromise,
   checkSafetyClaim,
 } = require('../services/service-report/lawn-copy-guards');
-const { stripLiveOnlyScheduleFields, buildReportWateringInstruction } = require('../services/service-report/report-data');
+const { stripLiveOnlyScheduleFields, buildReportWateringInstruction, resolveLawnFallbackBanner } = require('../services/service-report/report-data');
 
 const BANNED_PALM_RE = /\b(?:ganoderma|conks?|lethal\s+bronzing|fusarium|crown|spear|newest\s+fronds?)\b/i;
 
@@ -48,6 +50,9 @@ describe('report-relevance-context — SWFL seasonal notes', () => {
         if (spec.serviceLine === 'tree_shrub') {
           expect(BANNED_PALM_RE.test(res.body)).toBe(false);
         }
+        if (spec.serviceLine === 'termite') {
+          expect(res.body).not.toMatch(/continuous\s+station\s+monitoring|ongoing\s+monitoring|keeps\s+protection\s+active/i);
+        }
         if (spec.serviceLine === 'lawn') {
           expect(checkWaterMowDeny(res.body)).toEqual([]);
           expect(checkReentryPattern(res.body)).toEqual([]);
@@ -73,19 +78,19 @@ describe('report-relevance-context — SWFL seasonal notes', () => {
 });
 
 describe('report-relevance-context — past-visit continuity', () => {
-  test('Pest continuity uses only closed tokens, stays observation-truthful, and never leaks raw notes, access codes, or prices', () => {
+  test('Pest continuity reads real Fast Complete observation rows, pairs each pest with its own zone, and never leaks free text', () => {
+    // Proven finding with poisoned detail still yields only closed tokens.
     const res = buildVisitContinuity({
       serviceLine: 'pest',
       priorVisit: {
         serviceDate: '2026-09-18',
-        structuredNotes: {
-          foundPests: ['Ghost Ants', 'Gate code 4471 $150'],
-          foundZones: ['Patio'],
-        },
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Ants at lanai. Gate code 4471.', detail: null }],
         provenFindings: [{ title: 'Ant trail along patio; gate code 4471 billed $150', detail: 'secret' }],
         products: [{ application_method: 'perimeter_spray', product_name: 'Taurus SC' }],
       },
-      currentStructured: { activityFound: false },
+      currentStructured: {},
+      currentRawFindings: [{ category: 'no_activity', title: 'No active pest activity observed' }],
       currentProvenFindings: [],
     });
 
@@ -94,19 +99,55 @@ describe('report-relevance-context — past-visit continuity', () => {
     expect(res.lines[0]).toBe('Last visit (Sep 18), ants activity was noted around the patio.');
     expect(res.lines[1]).toBe("Today's visit recorded no active pest activity.");
     expect(res.lines[0]).not.toMatch(/lanai/i);
-    const joined = res.lines.join(' ');
-    expect(joined).not.toMatch(/4471|150|gate|taurus|secret/i);
+    expect(res.lines.join(' ')).not.toMatch(/4471|150|gate|taurus|secret/i);
+
+    // Real Fast Complete payload: bare observation row from activityCompletionFields() on BOTH visits.
+    const fastRepeated = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Fire ants at lanai / patio.', detail: null }],
+        provenFindings: [],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [{ category: 'observation', title: 'Activity noted: Fire ants at foundation.', detail: null }],
+      currentProvenFindings: [],
+    });
+    expect(fastRepeated.lines).toEqual([
+      'Last visit (Oct 10), fire ants activity was noted around the lanai and patio.',
+      'Today we noted fire ants activity again during your service.',
+    ]);
+
+    // Poisoned bare observation with extra text fails closed (never leaks raw note text).
+    const poisonedBare = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Ants at lanai. Gate code 9912.', detail: null }],
+        provenFindings: [],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [],
+      currentProvenFindings: [],
+    });
+    expect(poisonedBare).toBeNull();
 
     // Empty current record never fabricates a follow-up sentence.
     const emptyCur = buildVisitContinuity({
       serviceLine: 'pest',
       priorVisit: {
         serviceDate: '2026-09-18',
-        structuredNotes: { foundPests: ['Ants'] },
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Ants.', detail: null }],
         provenFindings: [],
         products: [],
       },
       currentStructured: {},
+      currentRawFindings: [],
       currentProvenFindings: [],
     });
     expect(emptyCur.lines).toEqual(['Last visit (Sep 18), ants activity was noted.']);
@@ -116,28 +157,54 @@ describe('report-relevance-context — past-visit continuity', () => {
       serviceLine: 'pest',
       priorVisit: {
         serviceDate: '2026-09-18',
-        structuredNotes: { activityFound: false, foundPests: ['Ants'], foundZones: ['Kitchen'] },
+        structuredNotes: { pestActivityRating: 0 },
+        rawFindings: [],
         provenFindings: [{ title: 'No ants in the kitchen', detail: 'Kitchen inspected, zero activity' }],
         products: [],
       },
-      currentStructured: { activityFound: false },
+      currentStructured: { pestActivityRating: 0 },
     });
     expect(negated).toBeNull();
   });
 
-  test('Pest continuity flags ongoing watch when the same pest repeats today', () => {
-    const res = buildVisitContinuity({
+  test('Pest continuity keeps each pest bound to its own finding location and never leaks a 3rd finding zone', () => {
+    const thirdZone = buildVisitContinuity({
       serviceLine: 'pest',
       priorVisit: {
         serviceDate: '2026-10-10',
-        structuredNotes: { foundPests: ['Fire ants'], foundZones: ['Foundation'] },
-        provenFindings: [],
+        structuredNotes: {},
+        rawFindings: [],
+        provenFindings: [
+          { title: 'Ant activity observed', detail: 'Treated' },
+          { title: 'Spider webbing observed', detail: 'Swept' },
+          { title: 'Wasp nest in garage', detail: 'Removed' },
+        ],
         products: [],
       },
-      currentStructured: { activityFound: true, foundPests: ['Fire ants'] },
+      currentStructured: {},
+      currentRawFindings: [],
+      currentProvenFindings: [],
     });
+    expect(thirdZone.lines).toEqual(['Last visit (Oct 10), ants and spiders activity was noted.']);
+    expect(thirdZone.lines[0]).not.toMatch(/garage/i);
 
-    expect(res.lines[1]).toBe('Today we noted fire ants activity again during your service.');
+    const distinctZones = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [],
+        provenFindings: [
+          { title: 'Ant trail on lanai', detail: 'Treated' },
+          { title: 'Wasp nest under eaves', detail: 'Removed' },
+        ],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [],
+      currentProvenFindings: [],
+    });
+    expect(distinctZones.lines).toEqual(['Last visit (Oct 10), ants around the lanai and wasps around the eaves were noted.']);
   });
 
   test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {
@@ -247,10 +314,12 @@ describe('report-relevance-context — past-visit continuity', () => {
 });
 
 describe('report-relevance-context — property scoping, freeze & read-time defense', () => {
-  function makeMockKnex({ candidates = [], findings = [], products = [], properties = {}, updateCount = 1 } = {}) {
+  function makeMockKnex({ candidates = [], findings = [], products = [], properties = {}, serviceDataById = {}, updateCount = 1 } = {}) {
     const updates = [];
+    const queries = [];
     const knex = (table) => {
-      const state = { table, where: {} };
+      const state = { table, where: {}, limit: null, offset: 0 };
+      queries.push(table);
       const chain = {
         leftJoin: () => chain,
         where: (a, b) => {
@@ -262,13 +331,19 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
         whereNot: () => chain,
         modify: (fn) => { fn(chain); return chain; },
         orderBy: () => chain,
-        limit: () => chain,
+        limit: (n) => { state.limit = n; return chain; },
+        offset: (n) => { state.offset = n; return chain; },
         first: async () => {
           if (table === 'customer_properties') return properties[state.where.id] || null;
+          if (table === 'service_records') return serviceDataById[state.where.id] || null;
           return null;
         },
         select: async (...cols) => {
-          if (table === 'service_records as sr') return candidates;
+          if (table === 'service_records as sr') {
+            expect(cols).not.toContain('sr.service_data');
+            const start = state.offset || 0;
+            return state.limit != null ? candidates.slice(start, start + state.limit) : candidates;
+          }
           if (table === 'service_findings') return findings;
           if (table === 'service_products') {
             expect(cols).toContain('product_category');
@@ -286,6 +361,7 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
     };
     knex.raw = (sql, bindings) => ({ sql, bindings });
     knex._updates = updates;
+    knex._queries = queries;
     return knex;
   }
 
@@ -424,6 +500,125 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
     expect(unconfirmed.lines.join(' ')).toMatch(/spray heads about 15 minutes.*rotors about 40 minutes/i);
     expect(confirmed.lines.join(' ')).toMatch(/Run each zone about 40 minutes/i);
     expect(confirmed.lines.join(' ')).not.toMatch(/spray heads/i);
+  });
+
+  test('resolveLawnFallbackBanner uses generic watering guidance for a secondary home and confirmed runtimes only on the primary home', async () => {
+    const prevGate = process.env.GATE_LAWN_WATERING_RULE;
+    process.env.GATE_LAWN_WATERING_RULE = 'true';
+    try {
+      const makeMultiHomeKnex = (scheduledRow) => (table) => ({
+        where: (w) => ({
+          first: async () => {
+            if (table === 'customers') {
+              return { address_line1: '100 Main St', address_line2: null, city: 'Sarasota', zip: '34236', has_multi_home: true };
+            }
+            if (table === 'scheduled_services') return scheduledRow;
+            if (table === 'customer_properties') return SAMPLE_PROPERTIES[w.id] || null;
+            if (table === 'property_preferences') {
+              return { customer_id: 'cust-1', irrigation_run_minutes: 30, watering_days: ['Mon', 'Thu'], irrigation_system_type: ['rotor'] };
+            }
+            return null;
+          },
+        }),
+        whereIn: () => ({ select: async () => [] }),
+      });
+      const waterInProducts = [{
+        product_name: 'Granular Treatment',
+        approved_report_product_facts: {
+          wateringRule: { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'default' },
+        },
+      }];
+
+      const secondaryOut = {};
+      await resolveLawnFallbackBanner({
+        serviceLine: 'lawn', lawnAssessment: null, reportV2: null,
+        products: waterInProducts, productsLoadFailed: false, structured: {},
+        service: { customer_id: 'cust-1', scheduled_service_id: 'ss-secondary' },
+        completionTime: '2026-12-04T15:00:00.000Z', lawnClosedLate: false,
+        opts: { wateringInstructionOut: secondaryOut },
+        knex: makeMultiHomeKnex({ property_id: 'prop-B' }),
+      });
+      expect(secondaryOut.fallbackInstruction.lines.join(' ')).toMatch(/about ¼ inch/i);
+      expect(secondaryOut.fallbackInstruction.lines.join(' ')).not.toMatch(/40 minutes|Run each zone/i);
+
+      const primaryOut = {};
+      await resolveLawnFallbackBanner({
+        serviceLine: 'lawn', lawnAssessment: null, reportV2: null,
+        products: waterInProducts, productsLoadFailed: false, structured: {},
+        service: { customer_id: 'cust-1', scheduled_service_id: 'ss-primary' },
+        completionTime: '2026-12-04T15:00:00.000Z', lawnClosedLate: false,
+        opts: { wateringInstructionOut: primaryOut },
+        knex: makeMultiHomeKnex({ property_id: 'prop-A' }),
+      });
+      expect(primaryOut.fallbackInstruction.lines.join(' ')).toMatch(/Run each zone about 40 minutes/i);
+      expect(primaryOut.fallbackInstruction.lines.join(' ')).not.toMatch(/spray heads/i);
+    } finally {
+      if (prevGate === undefined) delete process.env.GATE_LAWN_WATERING_RULE;
+      else process.env.GATE_LAWN_WATERING_RULE = prevGate;
+    }
+  });
+
+  test('freezeReportRelevanceForRecord skips history/findings lookups for assessed lawn and mosquito, and paginates bounded history', async () => {
+    const assessedKnex = makeMockKnex({ properties: SAMPLE_PROPERTIES });
+    const assessedRes = await freezeReportRelevanceForRecord({
+      service: {
+        id: 'rec-lawn-assessed', customer_id: 'cust-1', service_date: '2026-12-04', service_line: 'lawn',
+        structured_notes: { visitOutcome: 'completed', lawnAssessmentId: 'la-1' },
+      },
+      scheduledService: { property_id: 'prop-A' },
+      knex: assessedKnex,
+    });
+    expect(assessedRes).toBeNull();
+    expect(assessedKnex._queries).toEqual([]);
+
+    const mosquitoKnex = makeMockKnex({ properties: SAMPLE_PROPERTIES });
+    const mosquitoRes = await freezeReportRelevanceForRecord({
+      service: {
+        id: 'rec-mosq', customer_id: 'cust-1', service_date: '2026-12-04', service_line: 'mosquito',
+        structured_notes: { visitOutcome: 'completed' },
+      },
+      scheduledService: { property_id: 'prop-A' },
+      knex: mosquitoKnex,
+    });
+    expect(mosquitoRes).toBeNull();
+    expect(mosquitoKnex._queries).toEqual([]);
+
+    // Bounded pagination finds a same-property match past page 0 without loading sr.service_data on scanned pages.
+    const filler = Array.from({ length: HISTORY_PAGE_SIZE + 5 }, (_, i) => ({
+      id: `rec-other-${i}`, customer_id: 'cust-1', service_date: `2026-10-${String(30 - (i % 28)).padStart(2, '0')}`,
+      service_line: 'pest', is_callback: false, status: 'completed',
+      structured_notes: { visitOutcome: 'completed' }, property_id: 'prop-B',
+    }));
+    filler.push({
+      id: 'rec-page2-match', customer_id: 'cust-1', service_date: '2026-09-01',
+      service_line: 'pest', is_callback: false, status: 'completed',
+      structured_notes: { visitOutcome: 'completed' }, property_id: 'prop-A',
+    });
+    const pagedKnex = makeMockKnex({ properties: SAMPLE_PROPERTIES, candidates: filler, findings: [{ category: 'observation', title: 'Activity noted: Ants.', detail: null }] });
+    const found = await loadPriorSamePropertyVisit({
+      knex: pagedKnex,
+      service: { id: 'rec-cur', customer_id: 'cust-1', service_date: '2026-12-04' },
+      scheduledService: { property_id: 'prop-A' },
+      serviceLine: 'pest',
+    });
+    expect(found?.id).toBe('rec-page2-match');
+    expect(pagedKnex._queries.filter((t) => t === 'service_records as sr')).toHaveLength(2);
+
+    // Exceeding MAX_HISTORY_PAGES stops bounded scanning and fails closed.
+    const overflow = Array.from({ length: (HISTORY_PAGE_SIZE * MAX_HISTORY_PAGES) + 5 }, (_, i) => ({
+      id: `rec-ovf-${i}`, customer_id: 'cust-1', service_date: '2026-09-01',
+      service_line: 'pest', is_callback: false, status: 'completed',
+      structured_notes: { visitOutcome: 'completed' }, property_id: 'prop-B',
+    }));
+    const overflowKnex = makeMockKnex({ properties: SAMPLE_PROPERTIES, candidates: overflow });
+    const capped = await loadPriorSamePropertyVisit({
+      knex: overflowKnex,
+      service: { id: 'rec-cur', customer_id: 'cust-1', service_date: '2026-12-04' },
+      scheduledService: { property_id: 'prop-A' },
+      serviceLine: 'pest',
+    });
+    expect(capped).toBeNull();
+    expect(overflowKnex._queries.filter((t) => t === 'service_records as sr')).toHaveLength(MAX_HISTORY_PAGES);
   });
 
   test('readFrozenReportRelevance returns null on legacy records and rejects banned copy or access codes', () => {
