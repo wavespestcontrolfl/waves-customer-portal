@@ -1507,7 +1507,6 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
           // pull-forward math no longer justifies.
           {
             technicianId: slot.technician_id,
-            visitPolicy: 'single',
             expectAnchor: { scheduled_date: svc.scheduled_date, window_start: svc.window_start },
             sourceSurface: 'customer_web',
             ...holdRelease,
@@ -1538,7 +1537,6 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
           // applies GATE_SLOT_TRAVEL_GAP (the offers above were built under it).
           {
             technicianId: slot.technician_id,
-            visitPolicy: 'single',
             seriesPolicy: 'single',
             travelGap: true,
             // Single-visit ONLY — see buildAvailabilityForService above.

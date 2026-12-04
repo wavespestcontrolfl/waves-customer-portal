@@ -874,14 +874,14 @@ describe('retired grouped-stop block is removed from self-serve reschedule (owne
     expect(await eligibilityAsync({ status: 'en_route', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: false, reason: 'in_progress' });
     expect(mockDb).not.toHaveBeenCalled();
   });
-  test('POST /:token passes visitPolicy: single to both SmartRebooker.reschedule and SmartRebooker.rescheduleSeries', () => {
+  test('POST /:token does not pass visitPolicy: single so SmartRebooker retains locked commit checks', () => {
     const fs = require('fs');
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '../routes/reschedule-public.js'), 'utf8');
     const singleIdx = src.indexOf('await SmartRebooker.reschedule(');
     const seriesIdx = src.indexOf('await SmartRebooker.rescheduleSeries(');
-    expect(src.slice(seriesIdx, singleIdx)).toMatch(/visitPolicy:\s*'single'/);
-    expect(src.slice(singleIdx, singleIdx + 900)).toMatch(/visitPolicy:\s*'single'/);
+    expect(src.slice(seriesIdx, singleIdx)).not.toMatch(/visitPolicy:\s*'single'/);
+    expect(src.slice(singleIdx, singleIdx + 900)).not.toMatch(/visitPolicy:\s*'single'/);
   });
 });
 

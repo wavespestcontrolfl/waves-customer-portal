@@ -1201,8 +1201,10 @@ clears the picked time and reloads its list). The move's write also pins the
 technician and the length it judged, so a dispatch edit that lands between the
 move's read and its write answers this route's existing concurrent-change 409
 (`{ error, code: null }`) instead of being written over. No new status, field
-or code. Grouped-stop creation was retired 2026-10-22; `/api/public/reschedule/:token`
-moves rows with `visitPolicy: 'single'` (still subject to the shift check).
+or code. Grouped-stop creation was retired 2026-10-22; owner ruling 2026-12-03
+removed the upfront `groupedVisit` eligibility block on `GET /api/public/reschedule/:token`,
+while `POST` does not pass `visitPolicy: 'single'` so `SmartRebooker` retains its
+locked grouped/frozen commit checks before any shift check or write.
 So the stop's own shift check (D4 part 3b-2b: a technician's rain-out,
 auto-dispatch) adds no answer to a public route.
 A public reschedule that shifts a recurring plan is checked too (D4 part
@@ -8369,8 +8371,11 @@ reintroduce it. window_end is never returned — customer surfaces quote
 start + 2h only, and the range is derived server-side with
 `arrivalWindowRange()` so the page cannot drift from the reminders.
 `rescheduleToken` (the "See open times" CTA's destination, `/reschedule/
-:token`) is null — suppressing the card — for a grouped/frozen visit, a
-dispatch-owned unreviewed booking, or an inactive/cancelled account.
+:token`) is null — suppressing the card — for a dispatch-owned unreviewed
+booking or an inactive/cancelled account (grouped-stop creation was retired
+2026-10-22; owner ruling 2026-12-03 removed the upfront grouped-visit block from
+self-serve rescheduling while `SmartRebooker` retains its locked commit checks
+for any legacy `visit_id` row).
 `canMoveOnline` (dead-link guard, C3/C6, 2026-09-28) is an additional
 boolean, false when the visit itself already starts inside the self-serve
 MOVE notice window (`SELF_SERVE_MOVE_NOTICE_HOURS`, `visitInsideMoveNoticeWindow`,
