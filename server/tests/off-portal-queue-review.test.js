@@ -208,7 +208,10 @@ describe('3. Owner exception brief — dedupe, money split, and read-only safety
     const res = await ownerBrief.loadOwnerExceptionBrief(mockDb, now);
     expect(res.pendingPromptFixes).toBe(2);
     expect(queries).toHaveLength(4);
-    // 1. Price query excludes rescheduled/prepaid + checks live estimated_price + service_records invoice link
+    // 1. Price query joins customers for billing_mode/active + matches Phase 3 prepaid/live-price/invoice guards
+    expect(queries[0].sql).toMatch(/JOIN customers c ON c\.id = ss\.customer_id/);
+    expect(queries[0].sql).toMatch(/c\.billing_mode/);
+    expect(queries[0].sql).not.toMatch(/ss\.billing_mode/);
     expect(queries[0].sql).toMatch(/'rescheduled'/);
     expect(queries[0].sql).toMatch(/ss\.estimated_price IS NOT DISTINCT FROM/);
     expect(queries[0].sql).toMatch(/service_records sr ON sr\.id = i\.service_record_id/);

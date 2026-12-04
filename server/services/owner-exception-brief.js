@@ -14,6 +14,7 @@
  */
 const { RULE_PRICE_FIX, PENNY_ROUNDING_TOLERANCE_CENTS } = require('./data-hygiene/integrity-phase3');
 const { WAVES_KINDS, effectiveDueSql, staleAiRowSql } = require('./call-commitments');
+const { etDateString } = require('../utils/datetime-et');
 
 const URGENT_TRIAGE_REASONS = [
   'commercial_requires_quote',
@@ -110,19 +111,30 @@ function dedupeByCallId(rows = [], keyField = 'call_log_id') {
 }
 
 async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
+  const todayEt = etDateString(nowDate);
   const overdueCutoff = new Date(nowDate.getTime() - OVERDUE_HOURS * 60 * 60 * 1000);
   const promiseLookback = new Date(nowDate.getTime() - PROMISE_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
   const dueExpr = effectiveDueSql('cc', 'cl');
 
-  // 1. Live unbilled visit price fixes (matches Phase 3 visit eligibility + live price compare)
+  // 1. Live unbilled visit price fixes (matches Phase 3 visit + customer billing_mode eligibility)
   const priceRes = await conn.raw(`
     SELECT p.id, p.current_value, p.proposed_value, ss.property_id
     FROM data_hygiene_proposals p
     JOIN scheduled_services ss ON ss.id = p.resource_id
+    JOIN customers c ON c.id = ss.customer_id
     WHERE p.status = 'pending'
       AND p.rule_id = ?
-      AND ss.status NOT IN ('cancelled', 'canceled', 'completed', 'skipped', 'no_show', 'rescheduled')
-      AND COALESCE(LOWER(ss.billing_mode), '') NOT IN ('monthly', 'prepaid')
+      AND ss.scheduled_date >= ?
+      AND c.active = true
+      AND c.deleted_at IS NULL
+      AND c.churned_at IS NULL
+      AND COALESCE(ss.status, 'pending') NOT IN ('cancelled', 'canceled', 'completed', 'skipped', 'no_show', 'rescheduled')
+      AND COALESCE(ss.is_callback, false) = false
+      AND COALESCE(ss.followup_included, false) = false
+      AND ss.prepaid_at IS NULL
+      AND ss.annual_prepay_term_id IS NULL
+      AND COALESCE(ss.prepaid_amount, 0) <= 0
+      AND COALESCE(LOWER(c.billing_mode), '') NOT IN ('monthly', 'monthly_membership')
       AND ss.estimated_price IS NOT DISTINCT FROM NULLIF(p.current_value#>>'{}', '')::numeric
       AND NOT EXISTS (
         SELECT 1 FROM invoices i
@@ -131,7 +143,7 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
           AND i.archived_at IS NULL
           AND COALESCE(i.status, '') NOT IN ('void', 'cancelled', 'canceled')
       )
-  `, [RULE_PRICE_FIX]);
+  `, [RULE_PRICE_FIX, todayEt]);
 
   // 2. Blocking commercial quotes (no age ceiling) or >24h overdue urgent triage calls
   const triageRes = await conn.raw(`
@@ -172,7 +184,7 @@ async function loadOwnerExceptionBrief(conn, nowDate = new Date()) {
   return {
     priceSummary: summarizePriceProposals(priceRes?.rows || []),
     urgentCalls: dedupeByCallId(triageRes?.rows || []).slice(0, MAX_LINES_PER_BUCKET),
-    overduePromises: dedupeByCallId(promiseRes?.rows || []).slice(0, MAX_LINES_PER_BUCKET),
+    overduePromises: (promiseRes?.rows || []).slice(0, MAX_LINES_PER_BUCKET),
     pendingPromptFixes: Number(patchRes?.rows?.[0]?.cnt || 0),
   };
 }
