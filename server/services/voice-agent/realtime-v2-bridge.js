@@ -400,7 +400,7 @@ class RealtimeV2Bridge {
       engine: 'realtime_v2', model: this.model, voice: this.voice, close_state: this.classifyCloseState(), close_reason: reason,
       turns: this.turnIndex, usage_seconds: Math.max(0, Math.round((this.deps.now() - this.startedAt) / 1000)),
       usage_confirmed: settled && this.usageConfirmed, ...(settled ? { cost_usd: costUsd } : {}),
-      audit_violation_count: audit.violations.length, failed: this.failed, ...(this.isProduction ? { mode: 'production' } : {}),
+      audit_violation_count: audit.violations.length, failed: this.failed, ...(this.pendingBooked ? { booking_pending: true } : {}), ...(this.isProduction ? { mode: 'production' } : {}),
     }, settled, costUsd: settled ? costUsd : null };
   }
 

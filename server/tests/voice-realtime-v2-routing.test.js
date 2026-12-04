@@ -29,7 +29,9 @@ describe('realtime-v2 staged pickup routing (behind gateEnabled && v2Enabled)', 
     expect(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: CFG, now: ET_SUN_NOON }))
       .toEqual({ action: 'agent', reason: 'v2_after_hours_instant_pickup' });
     expect(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { ...CFG, v2StagedPickup: false }, now: ET_SUN_NOON }))
-      .toMatchObject({ action: 'normal', reason: 'ring_staff_first' });
+      .toEqual({ action: 'normal', reason: 'ring_staff_first' });
+    expect(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: '+19415550100' }, now: ET_SUN_NOON }))
+      .toEqual({ action: 'normal', reason: 'ring_staff_first' });
   });
 
   test('v2Enabled ON uses bounded daytime overflow seconds (default 18s, clamped 12-30s)', () => {

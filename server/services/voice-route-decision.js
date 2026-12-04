@@ -90,26 +90,33 @@ function isAnswerFirstScheduleActive(schedule, now = new Date()) {
  * @param {Date}    [args.now]              injectable clock for schedule evaluation.
  * @returns {{ action: 'normal'|'agent', reason: string }}
  */
+function isV2ProductionActive(config = {}, explicitEnabled = undefined) {
+  const ep = String(config?.agentEndpoint || '').trim();
+  if (!/^wss?:\/\//i.test(ep) || config?.v2StagedPickup === false) return false;
+  if (explicitEnabled !== undefined) return Boolean(explicitEnabled);
+  const gates = require('../config/feature-gates');
+  return Boolean(gates.voiceRealtimeV2Live() && gates.voiceGptLiveProductionLive?.() && process.env.OPENAI_API_KEY);
+}
+
 function decideVoiceRoute({ phase, gateEnabled, v2Enabled = undefined, config, noHumanAnswered, dialStatus, now } = {}) {
   if (!gateEnabled) return { action: 'normal', reason: 'gate_off' };
 
   const cfg = config && typeof config === 'object' ? config : {};
-  const v2On = v2Enabled === undefined ? Boolean(require('../config/feature-gates').voiceRealtimeV2Live()) : Boolean(v2Enabled);
+  const ep = cfg.agentEndpoint ? String(cfg.agentEndpoint).trim() : '';
 
   // Hard safety backstop: with no configured agent endpoint we can never hand a
   // live call to the agent, no matter what toggles say.
-  if (!cfg.agentEndpoint) return { action: 'normal', reason: 'no_agent_endpoint' };
+  if (!ep) return { action: 'normal', reason: 'no_agent_endpoint' };
 
   if (phase === 'initial') {
     if (cfg.aiAnswersFirst === true) return { action: 'agent', reason: 'answers_first_toggle' };
     if (isAnswerFirstScheduleActive(cfg.answerFirstSchedule, now)) {
       return { action: 'agent', reason: 'answers_first_schedule' };
     }
-    if (v2On && cfg.v2StagedPickup !== false && isAfterHoursOrWeekendET(now)) {
-      return { action: 'agent', reason: 'v2_after_hours_instant_pickup' };
-    }
-    if (v2On) {
-      return { action: 'normal', reason: 'ring_staff_first', ringTimeoutSec: resolveStagedDaytimeOverflowSec(cfg) };
+    if (isV2ProductionActive(cfg, v2Enabled)) {
+      return isAfterHoursOrWeekendET(now)
+        ? { action: 'agent', reason: 'v2_after_hours_instant_pickup' }
+        : { action: 'normal', reason: 'ring_staff_first', ringTimeoutSec: resolveStagedDaytimeOverflowSec(cfg) };
     }
     return { action: 'normal', reason: 'ring_staff_first' };
   }
@@ -135,5 +142,5 @@ function decideVoiceRoute({ phase, gateEnabled, v2Enabled = undefined, config, n
 
 module.exports = {
   decideVoiceRoute, isAnswerFirstScheduleActive, isNoAnswerStatus,
-  isAfterHoursOrWeekendET, resolveStagedDaytimeOverflowSec,
+  isAfterHoursOrWeekendET, resolveStagedDaytimeOverflowSec, isV2ProductionActive,
 };

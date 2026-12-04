@@ -8,7 +8,12 @@ const BIZ_START_MIN = 8 * 60;
 const BIZ_END_MIN = 17 * 60;
 const LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 const PRIORITY_RANK = Object.freeze({ urgent: 3, booked_needs_confirm: 2, standard: 1 });
+const PRIORITY_LABEL = Object.freeze({ urgent: 'URGENT callback', booked_needs_confirm: 'Confirm booking callback', standard: 'Staff callback' });
 const URGENT_RE = /\b(swarm|emergency|infest|biting|stung|wasps?|hornet|bed\s*bug|flea)\b/i;
+
+const sanitizeText = (v, max = 220) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+const errCode = (err) => String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32);
+const parseMeta = (m) => (typeof m === 'string' ? (() => { try { return JSON.parse(m); } catch { return {}; } })() : (m || {}));
 
 function classifyCallbackPriority({ closeState, urgent = false, bookedNeedsConfirm = false, summary = '' } = {}) {
   if (urgent === true || URGENT_RE.test(String(summary || ''))) return { priority: 'urgent', rank: PRIORITY_RANK.urgent };
@@ -20,20 +25,15 @@ function businessMinutesBetween(startInput, endInput = new Date()) {
   const start = startInput instanceof Date ? startInput : new Date(startInput);
   const end = endInput instanceof Date ? endInput : new Date(endInput);
   if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) return 0;
-  const startDateStr = etDateString(start);
-  const endDateStr = etDateString(end);
-  const startP = etParts(start);
-  const endP = etParts(end);
-  let total = 0;
-  let cur = start;
+  const startDateStr = etDateString(start), endDateStr = etDateString(end);
+  const startP = etParts(start), endP = etParts(end);
+  let total = 0, cur = start;
   for (let steps = 0; steps < 31; steps += 1) {
     const curDate = etDateString(cur);
     const p = steps === 0 ? startP : etParts(cur);
     if (p.dayOfWeek >= 1 && p.dayOfWeek <= 5) {
-      const sMin = curDate === startDateStr ? startP.hour * 60 + startP.minute : BIZ_START_MIN;
-      const eMin = curDate === endDateStr ? endP.hour * 60 + endP.minute : BIZ_END_MIN;
-      const lo = Math.max(BIZ_START_MIN, sMin);
-      const hi = Math.min(BIZ_END_MIN, eMin);
+      const lo = Math.max(BIZ_START_MIN, curDate === startDateStr ? startP.hour * 60 + startP.minute : BIZ_START_MIN);
+      const hi = Math.min(BIZ_END_MIN, curDate === endDateStr ? endP.hour * 60 + endP.minute : BIZ_END_MIN);
       if (hi > lo) total += hi - lo;
     }
     if (curDate >= endDateStr) break;
@@ -42,85 +42,102 @@ function businessMinutesBetween(startInput, endInput = new Date()) {
   return total;
 }
 
-const PRIORITY_LABEL = Object.freeze({ urgent: 'URGENT callback', booked_needs_confirm: 'Confirm booking callback', standard: 'Staff callback' });
-const sanitizeText = (v, max = 220) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
-
 async function createVoiceV2CallbackCard(opts = {}) {
   if (!voiceRealtimeV2Live()) return { skipped: true, reason: 'gate_off' };
   const callSid = opts.callSid;
   if (!callSid) return { skipped: true, reason: 'missing_call_sid' };
-  const db = opts.db || require('../../models/db');
-  const notify = opts.notificationService || require('../notification-service');
-  const closeState = opts.closeState || 'callback_owed';
-  const leadId = opts.capturedLeadId || null;
+  const db = opts.db || require('../../models/db'), notify = opts.notificationService || require('../notification-service');
+  const closeState = opts.closeState || 'callback_owed', leadId = opts.capturedLeadId || null;
   const nowDate = opts.now instanceof Date ? opts.now : new Date(opts.now || Date.now());
   const { priority, rank } = classifyCallbackPriority({ closeState, urgent: opts.urgent, bookedNeedsConfirm: opts.bookedNeedsConfirm, summary: opts.summary });
   const cleanSummary = sanitizeText(opts.summary) || 'Caller disconnected before booking';
   const card = { status: 'pending', priority, rank, close_state: closeState, lead_id: leadId, created_at: nowDate.toISOString(), summary: cleanSummary, outbound_ai_call: false };
-  await db('call_log').where({ twilio_call_sid: callSid })
-    .whereRaw("(metadata->'gpt_live'->'callback_card') IS NULL")
-    .update({
-      metadata: db.raw("jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb), true), '{gpt_live,callback_card}', ?::jsonb, true)", [JSON.stringify(card)]),
-      updated_at: new Date(),
-    }).catch((err) => logger.warn(`[voice-v2-callbacks] card write failed callSid=${callSid}: ${err.message}`));
-
+  try {
+    await db('call_log').where({ twilio_call_sid: callSid })
+      .whereRaw("(metadata->'gpt_live'->'callback_card') IS NULL")
+      .update({
+        metadata: db.raw("jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb), true), '{gpt_live,callback_card}', ?::jsonb, true)", [JSON.stringify(card)]),
+        updated_at: new Date(),
+      });
+  } catch (err) {
+    logger.warn(`[voice-v2-callbacks] card write failed callSid=${callSid} code=${errCode(err)}`);
+    return { skipped: false, persisted: false, card };
+  }
   const label = opts.callerName || (opts.fromPhone ? String(opts.fromPhone).slice(-4) : 'Caller');
   await notify.notifyAdmin('lead', `${PRIORITY_LABEL[priority]}: ${label}`, cleanSummary, {
-    dedupeKey: `voice_v2_callback:${callSid}`,
-    dedupeOpenOnly: false,
+    dedupeKey: `voice_v2_callback:${callSid}`, dedupeOpenOnly: false,
     link: leadId ? `/admin/leads?leadId=${leadId}` : '/admin/communications',
     metadata: { priority, rank, callSid, leadId, outboundAiCall: false, triggerKey: 'voice_v2_callback_card' },
   });
-  return { skipped: false, card };
+  return { skipped: false, persisted: true, card };
 }
 
-async function sweepOverdueVoiceV2Callbacks({
-  db = require('../../models/db'),
-  notificationService = require('../notification-service'),
-  now = new Date(),
-} = {}) {
+async function isCallbackSettled(db, row) {
+  if (row.id) {
+    const doneCommit = await db('call_commitments').where({ call_log_id: row.id }).whereIn('status', ['fulfilled', 'dismissed']).first('id').catch(() => null);
+    if (doneCommit) return true;
+  }
+  const doneBell = await db('notifications').where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' = ?", [`voice_v2_callback:${row.twilio_call_sid}`])
+    .whereNotNull('done_at').first('id').catch(() => null);
+  return Boolean(doneBell);
+}
+
+async function markCardFulfilled(db, callSid) {
+  await db('call_log').where({ twilio_call_sid: callSid }).update({
+    metadata: db.raw("jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb), true), '{gpt_live,callback_card,status}', '\"fulfilled\"'::jsonb, true)"),
+    updated_at: new Date(),
+  }).catch((err) => logger.warn(`[voice-v2-callbacks] settle write failed callSid=${callSid} code=${errCode(err)}`));
+}
+
+async function reconcileRowCard(row, meta, opts) {
+  const gptLive = meta.gpt_live || {};
+  if (gptLive.callback_card) return gptLive.callback_card;
+  const res = await createVoiceV2CallbackCard({
+    db: opts.db, notificationService: opts.notificationService, callSid: row.twilio_call_sid,
+    closeState: gptLive.close_state, fromPhone: row.from_phone || null, summary: row.call_summary || null,
+    bookedNeedsConfirm: gptLive.booking_pending === true, now: row.created_at,
+  });
+  return res.persisted ? res.card : null;
+}
+
+async function sweepOverdueVoiceV2Callbacks(opts = {}) {
   if (!voiceRealtimeV2Live()) return { skipped: true, checked: 0, overdue: 0, alerted: 0 };
-  const nowDate = now instanceof Date ? now : new Date(now);
+  const db = opts.db || require('../../models/db'), notify = opts.notificationService || require('../notification-service');
+  const nowDate = opts.now instanceof Date ? opts.now : new Date(opts.now || Date.now());
   const cutoff = new Date(nowDate.getTime() - LOOKBACK_MS);
-  const rows = await db('call_log')
-    .where('created_at', '>=', cutoff)
+  const rows = await db('call_log').where('created_at', '>=', cutoff)
+    .whereRaw("metadata->'gpt_live'->>'mode' = ?", ['production'])
     .whereRaw("metadata->'gpt_live'->>'engine' = ?", ['realtime_v2'])
     .whereIn(db.raw("metadata->'gpt_live'->>'close_state'"), ['callback_owed', 'no_action'])
-    .whereRaw("metadata->'gpt_live'->'callback_card'->>'status' = ?", ['pending'])
-    .select('twilio_call_sid', 'created_at', 'call_summary', 'metadata');
+    .whereRaw("(metadata->'gpt_live'->'callback_card' IS NULL OR metadata->'gpt_live'->'callback_card'->>'status' = ?)", ['pending'])
+    .select('id', 'twilio_call_sid', 'created_at', 'from_phone', 'call_summary', 'metadata');
 
-  let overdue = 0;
-  let alerted = 0;
+  let overdue = 0, alerted = 0;
   for (const row of rows) {
-    const meta = typeof row.metadata === 'string' ? (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })() : (row.metadata || {});
-    const card = meta?.gpt_live?.callback_card || {};
+    const meta = parseMeta(row.metadata);
+    if (await isCallbackSettled(db, row)) { await markCardFulfilled(db, row.twilio_call_sid); continue; }
+    const card = await reconcileRowCard(row, meta, { db, notificationService: notify });
+    if (!card) continue;
     const mins = businessMinutesBetween(card.created_at || row.created_at, nowDate);
     if (mins < OVERDUE_BUSINESS_MINUTES) continue;
     overdue += 1;
     try {
-      await notificationService.notifyAdmin(
-        'alert',
-        `Overdue voice callback (${mins} biz min)`,
-        String(card.summary || row.call_summary || 'Pending staff callback from Realtime V2 call').slice(0, 220),
-        {
-          dedupeKey: `voice_v2_callback_overdue:${row.twilio_call_sid}`,
-          dedupeOpenOnly: true,
-          link: card.lead_id ? `/admin/leads?leadId=${card.lead_id}` : '/admin/communications',
-          metadata: { callSid: row.twilio_call_sid, overdueBizMins: mins, priority: card.priority || 'standard', outboundAiCall: false },
-        },
-      );
+      await notify.notifyAdmin('alert', `Overdue voice callback (${mins} biz min)`, sanitizeText(card.summary || row.call_summary) || 'Pending staff callback', {
+        dedupeKey: `voice_v2_callback_overdue:${row.twilio_call_sid}`, dedupeOpenOnly: true,
+        link: card.lead_id ? `/admin/leads?leadId=${card.lead_id}` : '/admin/communications',
+        metadata: { callSid: row.twilio_call_sid, overdueBizMins: mins, priority: card.priority || 'standard', outboundAiCall: false },
+      });
       alerted += 1;
-    } catch (err) {
-      logger.warn(`[voice-v2-callbacks] overdue alert failed callSid=${row.twilio_call_sid}: ${err.message}`);
-    }
+    } catch (err) { logger.warn(`[voice-v2-callbacks] overdue alert failed callSid=${row.twilio_call_sid} code=${errCode(err)}`); }
   }
   return { skipped: false, checked: rows.length, overdue, alerted };
 }
 
 function resolveStaffRingTimeoutSec(routingConfig = {}, now = new Date()) {
   const base = Number(routingConfig?.ringTimeoutSec) || 30;
-  if (!voiceRealtimeV2Live()) return base;
-  const { isAfterHoursOrWeekendET, resolveStagedDaytimeOverflowSec } = require('../voice-route-decision');
+  const { isV2ProductionActive, isAfterHoursOrWeekendET, resolveStagedDaytimeOverflowSec } = require('../voice-route-decision');
+  if (!isV2ProductionActive(routingConfig)) return base;
   return isAfterHoursOrWeekendET(now) ? base : resolveStagedDaytimeOverflowSec(routingConfig);
 }
 
@@ -128,10 +145,9 @@ function maybeCreateFromLiveComplete({ db, callSid, liveMeta, row, body } = {}) 
   if (!callSid || !liveMeta || liveMeta.mode !== 'production' || liveMeta.engine !== 'realtime_v2') return Promise.resolve({ skipped: true });
   if (!['callback_owed', 'no_action'].includes(liveMeta.close_state)) return Promise.resolve({ skipped: true });
   return createVoiceV2CallbackCard({
-    db, callSid, closeState: liveMeta.close_state,
-    fromPhone: (row && row.from_phone) || (body && body.From) || null,
-    summary: (row && row.call_summary) || null,
-  }).catch((err) => logger.warn(`[voice-v2-callbacks] live-complete card failed callSid=${callSid}: ${err.message}`));
+    db, callSid, closeState: liveMeta.close_state, bookedNeedsConfirm: liveMeta.booking_pending === true,
+    fromPhone: (row && row.from_phone) || (body && body.From) || null, summary: (row && row.call_summary) || null,
+  }).catch((err) => logger.warn(`[voice-v2-callbacks] live-complete card failed callSid=${callSid} code=${errCode(err)}`));
 }
 
 module.exports = {
