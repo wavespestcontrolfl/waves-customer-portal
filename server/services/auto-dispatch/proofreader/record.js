@@ -1008,7 +1008,16 @@ async function readCalls(conn, { customerId, asOf }, unread) {
     if (revisedLater(row, asOf, 'call', unread)) return [];
     const said = entry('call', 'both', row.created_at, row.transcription);
     // A recording nobody has turned into words yet: the record is incomplete.
-    if (!said.length && row.recording_sid) unread.push({ channel: 'call', at: eastern(row.created_at), reason: 'not_transcribed' });
+    // Exception: a terminal `no_transcription` call older than 24h (e.g. a
+    // brief hangup the pipeline already gave up on) must not freeze future
+    // moves forever; recent (<24h) or still-pending calls stay fail-closed.
+    const STALE_NO_TRANSCRIPTION_MS = 24 * 60 * 60 * 1000;
+    const isStaleTerminalNoTranscription = row.processing_status === 'no_transcription'
+      && row.created_at
+      && (asOf.getTime() - new Date(row.created_at).getTime()) >= STALE_NO_TRANSCRIPTION_MS;
+    if (!said.length && row.recording_sid && !isStaleTerminalNoTranscription) {
+      unread.push({ channel: 'call', at: eastern(row.created_at), reason: 'not_transcribed' });
+    }
     return said;
   });
 }
@@ -1279,5 +1288,5 @@ async function buildCustomerRecord(conn, { customerId, serviceId = null, asOf = 
 }
 
 module.exports = {
-  buildCustomerRecord, MAX_ENTRY_CHARS, MAX_RECORD_CHARS, _internals: { maskHidTime, nearMasks },
+  buildCustomerRecord, MAX_ENTRY_CHARS, MAX_RECORD_CHARS, _internals: { maskHidTime, nearMasks, readCalls },
 };

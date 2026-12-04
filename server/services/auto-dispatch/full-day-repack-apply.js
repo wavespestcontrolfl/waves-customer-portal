@@ -160,7 +160,7 @@ async function tidyOriginRouteOrder(trx, deps, { origDate, techId, runNow }) {
       .update({ route_order: null });
     return;
   }
-  const ordered = effectiveDayOrder(rows).rows;
+  const ordered = effectiveDayOrder(rows);
   for (let i = 0; i < ordered.length; i += 1) {
     await trx('scheduled_services')
       .where({ id: ordered[i].id })

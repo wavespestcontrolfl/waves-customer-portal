@@ -53,6 +53,7 @@ const rainTerm = require('./rain-term');
 const twoStopClear = require('./two-stop-clear');
 const twoWaySwap = require('./two-way-swap');
 const fullDayRepack = require('./full-day-repack');
+const packageFollowupGuard = require('./package-followup-guard');
 const { applyAutoDispatchFullDayRepack } = require('./full-day-repack-apply');
 
 // Self-heal MISSING_GEO: geocode the customer (fills customers.latitude/longitude
@@ -1406,6 +1407,15 @@ function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   });
 }
 
+// Reminders-off lock + package follow-up guard (owner 2026-12-04): kept
+// together so evaluateServiceForRun stays within the complexity budget.
+async function checkPreDayMoveGuards(service, run) {
+  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
+  if (offSkip) return { skip: offSkip, pkgGuard: null };
+  const pkgGuard = await packageFollowupGuard.checkPackageFollowupGuard(service, db);
+  return { skip: pkgGuard.skip, pkgGuard };
+}
+
 // Pass 1 for one visit: eligibility (with the geo self-heal), the day-move
 // guard, the plan and preference gates and scoring — then, in dry_run, a
 // recommendation, or in apply mode a planned move for pass 2. Every early
@@ -1417,9 +1427,9 @@ async function evaluateServiceForRun(service, run) {
   if (gate.skip) return logLapsedPlanSkip(run, service, gate.skip);
   notePinOk(run, service, gate.elig);
   if (!gate.elig.eligible) return logIneligible(run, service, gate.elig, gate.planCheck);
-  // REMINDERS-OFF LOCK: a visit whose 24-hour reminder will not go out never moves (reminder-off.js).
-  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
-  if (offSkip) return logSkip(run, service, offSkip);
+  const preGuard = await checkPreDayMoveGuards(service, run);
+  if (preGuard.skip) return logSkip(run, service, preGuard.skip);
+  const { pkgGuard } = preGuard;
 
   // ── Day-move guard (only when a guard mode is active) ──
   const guard = dayMoveGuarded(guardMode, service)
@@ -1435,10 +1445,11 @@ async function evaluateServiceForRun(service, run) {
   if (personPlaced.degraded) run.guardReadDegraded = true;
   if (personPlaced.placed) return logSkip(run, service, personPlaced);
 
-  const prefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
-  if (config.requirePortalPreferences && !prefs.has_explicit_prefs) {
+  const rawPrefs = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, db, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
+  if (config.requirePortalPreferences && !rawPrefs.has_explicit_prefs) {
     return logSkip(run, service, { reason_code: 'NO_PORTAL_PREFERENCES', reason_description: 'Customer has no explicit scheduling preferences' });
   }
+  const { prefs, tierWindow: effectiveTierWindow } = packageFollowupGuard.applyPackageFollowupConstraints(pkgGuard, rawPrefs, guard.window);
 
   const ctx = {
     db,
@@ -1481,7 +1492,7 @@ async function evaluateServiceForRun(service, run) {
     recentLeftDates: recentLeftDatesFor(run, service),
     // ROUTE-TIERS: pre-intersected candidate window (null/absent when the
     // gate is off — candidate-slots then runs its legacy window math).
-    ...(guard.window ? { tierWindow: guard.window, tierMeta: guard.meta } : {}),
+    ...(effectiveTierWindow ? { tierWindow: effectiveTierWindow, tierMeta: guard.meta } : {}),
   };
   // At most N automatic day moves per visit: decided before any candidate search.
   const limited = await moveLimitGate(service, ctx, run, run.moveCounts);
