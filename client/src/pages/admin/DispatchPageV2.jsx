@@ -2140,8 +2140,8 @@ export default function DispatchPageV2({
             currentUserId={fastCompleteOperatorId}
             request={adminFetch}
             refreshKey={scheduleRefreshKey}
-            allowCreate={false}
-            hideWhenEmpty
+            allowCreate={!isAdminRole}
+            hideWhenEmpty={isAdminRole}
           />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
               so dispatchers can drag jobs between tech lanes and create a
