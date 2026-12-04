@@ -183,4 +183,43 @@ describe('realtime-v2-prompt & post-call truth audit', () => {
     expect(spanishFake.ok).toBe(false);
     expect(spanishFake.violations.filter((v) => v.code === 'unverified_write_claim')).toHaveLength(2);
   });
+
+  test('preserves decimal cents, binds per-price service/basis, scopes negation per clause, and allows Spanish de la manana', () => {
+    const centMismatch = auditRealtimeTranscript({
+      spokenAgentTurns: [{ text: 'General Pest is $50.99 per application.', atTurn: 0 }],
+      toolResults: [{ name: 'get_pricing', ok: true, atTurn: 0, text: 'General Pest is $50.10 per application.' }],
+    });
+    expect(centMismatch.ok).toBe(false);
+    expect(centMismatch.violations.map((v) => v.code)).toContain('ungrounded_price');
+
+    const centWordsMatch = auditRealtimeTranscript({
+      spokenAgentTurns: [{ text: 'General Pest is fifty dollars and ten cents per application.', atTurn: 0 }],
+      toolResults: [{ name: 'get_pricing', ok: true, atTurn: 0, text: 'General Pest is $50.10 per application.' }],
+    });
+    expect(centWordsMatch).toEqual({ ok: true, violations: [] });
+
+    const multiPriceCross = auditRealtimeTranscript({
+      spokenAgentTurns: [{ text: 'Rodent trapping is $50.', atTurn: 0 }],
+      toolResults: [{ name: 'get_pricing', ok: true, atTurn: 0, text: 'General Pest is $50 per application, and Rodent Trapping is $350 one time.' }],
+    });
+    expect(multiPriceCross.ok).toBe(false);
+    expect(multiPriceCross.violations.map((v) => v.code)).toContain('ungrounded_price');
+
+    const mixedNegatedClause = auditRealtimeTranscript({
+      spokenAgentTurns: [
+        { text: 'Your appointment is not confirmed, but I have rescheduled your visit.', atTurn: 0 },
+        { text: 'Su cita está confirmada y su otra solicitud está pendiente.', atTurn: 0 },
+      ],
+      toolResults: [],
+    });
+    expect(mixedNegatedClause.ok).toBe(false);
+    expect(mixedNegatedClause.violations.filter((v) => v.code === 'unverified_write_claim')).toHaveLength(2);
+
+    const spanishMorningClean = auditRealtimeTranscript({
+      spokenAgentTurns: [{ text: 'Tenemos una cita a las nueve de la mañana.', atTurn: 0 }],
+      toolResults: [{ name: 'find_slots', ok: true, atTurn: 0, text: 'Open times: Wednesday December 9 at 9:00 AM (slot_ref: S1)' }],
+      now: fixedNow,
+    });
+    expect(spanishMorningClean).toEqual({ ok: true, violations: [] });
+  });
 });

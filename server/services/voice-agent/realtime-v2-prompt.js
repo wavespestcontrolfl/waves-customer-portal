@@ -132,21 +132,47 @@ function toCents(dollars, rawTail = null) {
   return Number.isFinite(num) ? Math.round(num * 100) + parseCentsTail(rawTail) : null;
 }
 
-const detectTag = (text, pairs) => (pairs.find(([, re]) => re.test(text)) || [null])[0];
+const detectFirstTag = (text, pairs) => (pairs.find(([, re]) => re.test(text)) || [null])[0];
+
+function detectLastTag(text, pairs) {
+  let bestIdx = -1;
+  let bestTag = null;
+  for (const [tag, re] of pairs) {
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    for (const m of text.matchAll(g)) {
+      if (m.index >= bestIdx) { bestIdx = m.index; bestTag = tag; }
+    }
+  }
+  return bestTag;
+}
+
+function collectSentencePriceMatches(clause) {
+  const hits = [];
+  for (const m of clause.matchAll(DOLLAR_SYMBOL_RE)) hits.push({ index: m.index, end: m.index + m[0].length, raw: m[0], cents: toCents(m[1]) });
+  for (const m of clause.matchAll(DOLLAR_UNIT_RE)) hits.push({ index: m.index, end: m.index + m[0].length, raw: m[0], cents: toCents(m[1], m[2]) });
+  for (const m of clause.matchAll(SPOKEN_DOLLAR_RE)) {
+    const val = wordsToNumber(m[1]);
+    if (val != null) hits.push({ index: m.index, end: m.index + m[0].length, raw: m[0], cents: val * 100 + parseCentsTail(m[2]) });
+  }
+  return hits.filter((p) => p.cents !== null).sort((a, b) => a.index - b.index);
+}
 
 function extractPricesWithContext(text) {
   const out = [];
-  for (const clause of normalizeText(text).split(/[\r\n.;]+/)) {
-    const service = detectTag(clause, SERVICE_PATTERNS);
-    const basis = detectTag(clause, BASIS_PATTERNS);
-    for (const m of clause.matchAll(DOLLAR_SYMBOL_RE)) out.push({ raw: m[0], cents: toCents(m[1]), service, basis });
-    for (const m of clause.matchAll(DOLLAR_UNIT_RE)) out.push({ raw: m[0], cents: toCents(m[1], m[2]), service, basis });
-    for (const m of clause.matchAll(SPOKEN_DOLLAR_RE)) {
-      const val = wordsToNumber(m[1]);
-      if (val != null) out.push({ raw: m[0], cents: val * 100 + parseCentsTail(m[2]), service, basis });
+  for (const clause of normalizeText(text).split(/[\r\n;]+|\.(?!\d)/)) {
+    const hits = collectSentencePriceMatches(clause);
+    for (let i = 0; i < hits.length; i += 1) {
+      const prevEnd = i > 0 ? hits[i - 1].end : 0;
+      const nextStart = i + 1 < hits.length ? hits[i + 1].index : clause.length;
+      const pre = clause.slice(prevEnd, hits[i].index);
+      const post = clause.slice(hits[i].end, nextStart);
+      const postOwn = post.split(/[,;]|\s+\b(?:and|y)\b(?!\s+(?:cents?|centavos?|\d+\s+cents?))/i)[0];
+      const service = detectLastTag(pre, SERVICE_PATTERNS) || detectFirstTag(postOwn, SERVICE_PATTERNS);
+      const basis = detectFirstTag(postOwn, BASIS_PATTERNS) || detectLastTag(pre, BASIS_PATTERNS);
+      out.push({ raw: hits[i].raw, cents: hits[i].cents, service, basis });
     }
   }
-  return out.filter((p) => p.cents !== null);
+  return out;
 }
 
 const periodToAmPm = (p) => (/am|morning|manana/i.test(p) ? 'am' : (/pm|afternoon|evening|night|tarde|noche/i.test(p) ? 'pm' : '?'));
@@ -249,6 +275,7 @@ function extractDays(text, now = new Date()) {
     if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) push(m.index, m[0].length, `${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`, 'date', m[0]);
   }
   for (const m of src.matchAll(REL_DATE_RE)) {
+    if (/\b(?:de|por|en)\s+la\s+$/i.test(src.slice(Math.max(0, m.index - 12), m.index))) continue;
     const offset = /tomorrow|manana/i.test(m[1]) ? 1 : 0;
     const iso = etDateString(addETDays(now, offset));
     const [y, mo, d] = iso.split('-');
@@ -456,15 +483,17 @@ function checkTurnGrounding(rawText, turnAt, grounded, thresholds, violations, n
   for (const p of extractPricesWithContext(rawText)) {
     if (!priceEntryMatches(p, grounded.priceEntries)) violations.push({ code: 'ungrounded_price', detail: p.raw.trim() });
   }
-  for (const sentence of text.split(/[.!?]+/)) {
+  for (const sentence of text.split(/[!?]+|\.(?!\d)/)) {
     if (!sentence.trim()) continue;
     checkSentenceClocksAndDays(sentence, grounded, violations, now);
-    if (NEGATED_WRITE_RE.test(sentence)) continue;
-    if ((BOOKING_CLAIM_RE.test(sentence) || BOOKING_CLAIM_ES_RE.test(sentence)) && turnAt < thresholds.bookingTurn) {
-      violations.push({ code: 'unverified_write_claim', detail: `booking: ${sentence.trim().slice(0, 120)}` });
-    }
-    if ((RESCHEDULE_CLAIM_RE.test(sentence) || RESCHEDULE_CLAIM_ES_RE.test(sentence)) && turnAt < thresholds.rescheduleTurn) {
-      violations.push({ code: 'unverified_write_claim', detail: `reschedule: ${sentence.trim().slice(0, 120)}` });
+    for (const clause of sentence.split(/\s*[,;]\s*|\s+\b(?:and|but|however|though|y|pero|aunque)\b\s+/i)) {
+      if (!clause.trim() || NEGATED_WRITE_RE.test(clause)) continue;
+      if ((BOOKING_CLAIM_RE.test(clause) || BOOKING_CLAIM_ES_RE.test(clause)) && turnAt < thresholds.bookingTurn) {
+        violations.push({ code: 'unverified_write_claim', detail: `booking: ${clause.trim().slice(0, 120)}` });
+      }
+      if ((RESCHEDULE_CLAIM_RE.test(clause) || RESCHEDULE_CLAIM_ES_RE.test(clause)) && turnAt < thresholds.rescheduleTurn) {
+        violations.push({ code: 'unverified_write_claim', detail: `reschedule: ${clause.trim().slice(0, 120)}` });
+      }
     }
   }
   if (UNSAFE_EN_RE.test(text) || UNSAFE_ES_RE.test(text) || customerCopyViolations(rawText).length > 0) {
