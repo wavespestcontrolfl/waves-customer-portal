@@ -207,13 +207,14 @@ test('incomplete discovery (missing creds, >1000 rows, or query error) preserves
 
 test('final_mobile_urls are discovered alongside final_urls, and local rejections do not mask total egress outage', async () => {
   const mobileCustomer = {
-    query: jest.fn(async () => [{
+    query: jest.fn(async (sql) => (sql.includes('FROM asset_group') ? [] : [{
       campaign: { status: 2 }, ad_group: { status: 2 },
       ad_group_ad: { status: 2, ad: { final_urls: [], final_mobile_urls: ['https://www.wavespestcontrol.com/cockroach-control/'] } },
-    }]),
+    }])),
   };
   const { urls } = await _private.discoverAdUrls(mobileCustomer);
-  expect(urls).toEqual([{ url: 'https://www.wavespestcontrol.com/cockroach-control/', tier: 'active', source: 'google_ads' }]);
+  expect(urls).toHaveLength(1);
+  expect(urls[0]).toMatchObject({ url: 'https://www.wavespestcontrol.com/cockroach-control/', tier: 'active', source: 'google_ads' });
 
   const badAndDown = {
     query: jest.fn(async (sql) => (sql.includes('FROM asset_group') ? [] : [{
@@ -284,14 +285,30 @@ test('covers malformed ad URLs, Performance Max asset_group URLs, portal SPA she
   expect(partial.urls).toHaveLength(1);
 
   // Prior active alert on a paused core page that STILL fails during incomplete discovery stays open
+  // without counting the same failing URL twice as both failing and unchecked
   jest.clearAllMocks();
   Episodes.openAdminAlertMetadata.mockImplementation(async (_conn, key) => (key === ACTIVE_KEY
-    ? [{ dedupeKey: ACTIVE_KEY, itemKeys: ['page:https://www.wavespestcontrol.com/cockroach-control/'] }]
+    ? [{ dedupeKey: ACTIVE_KEY, itemKeys: ['page:https://www.wavespestcontrol.com/cockroach-control/', 'page:https://www.wavespestcontrol.com/other-unchecked/'] }]
     : []));
   const failingCore = healthyFetch({ 'https://www.wavespestcontrol.com/cockroach-control/': () => okResp('down', 500) });
   await runPaidPageHealth({ now: NOW, fetchImpl: failingCore, sleepImpl: instantSleep, customer: null, recheckDelayMs: 0 });
   expect(Episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
   expect(Episodes.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(1);
+  expect(Episodes.raiseAdminAlertWithReopen.mock.calls[0][3].metadata.count).toBe(2);
+  expect(Episodes.raiseAdminAlertWithReopen.mock.calls[0][3].detail).toContain('other-unchecked');
+
+  // Credential-bearing URLs are rejected without fetching and redacted, and HTTP 200 soft-404 pages fail
+  const spyCred = jest.fn(async () => okResp());
+  const credTargets = _private.mergeTargets([{ url: 'https://user:secret@www.wavespestcontrol.com/pest-control/', rawHasCredentials: true, tier: 'active', source: 'google_ads' }]);
+  const credRes = await _private.checkUrl(credTargets.find((t) => t.rawHasCredentials), { fetchImpl: spyCred });
+  expect(credRes.issues).toEqual(['URL credentials not allowed']);
+  expect(credRes.url).not.toContain('secret');
+  expect(spyCred).not.toHaveBeenCalled();
+
+  const soft404Res = await _private.checkUrl({ id: 's4', url: 'https://www.wavespestcontrol.com/pest-control/', tier: 'active' }, {
+    fetchImpl: jest.fn(async () => okResp(VALID_HTML.replace('<body>', '<body><h1>404 Not Found</h1>'))),
+  });
+  expect(soft404Res.issues).toEqual(['soft 404 page']);
 });
 
 test('total egress failure aborts without touching alerts or closing prior bells', async () => {
@@ -316,7 +333,12 @@ test('Google Ads discovery promotes enabled final_urls to active and flags >1000
   expect(merged.find((t) => t.url === 'https://www.wavespestcontrol.com/cockroach-control/').tier).toBe('active');
   expect(merged.find((t) => t.url === 'https://www.wavespestcontrol.com/termite-control/').tier).toBe('paused');
 
-  const bigCustomer = { query: jest.fn(async () => Array.from({ length: 1001 }, () => ({ campaign: { status: 2 }, ad_group: { status: 2 }, ad_group_ad: { status: 2, ad: { final_urls: [] } } }))) };
-  const truncated = await _private.discoverAdUrls(bigCustomer);
-  expect(truncated.incomplete).toBe(true);
+  const bigCustomer = {
+    query: jest.fn(async (sql) => (sql.includes('FROM asset_group') ? [] : Array.from({ length: 1001 }, (_, i) => ({
+      campaign: { status: 2 }, ad_group: { status: 2 }, ad_group_ad: { status: 2, ad: { final_urls: [`https://www.wavespestcontrol.com/p-${i}/`] } },
+    })))),
+  };
+  const full1001 = await _private.discoverAdUrls(bigCustomer);
+  expect(full1001.incomplete).toBe(false);
+  expect(full1001.urls).toHaveLength(1001);
 });

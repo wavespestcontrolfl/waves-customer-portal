@@ -18,6 +18,7 @@ const { composeAdminAlert, raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require
 const { hasNewItemKeys } = require('../ops-digest');
 const { isBlockedHostname, rejectingLookup } = require('../seo/contact-finder')._internals;
 const { saveHealthSnapshot, syncEngineeringDigest } = require('./health-check-helpers');
+const { extractTitle, notFoundHeading, SOFT_404_RE } = require('../content/content-registry-live-status');
 
 const ACTIVE_KEY = 'ads-health:paid-pages';
 const PAUSED_KEY = 'ads-paid-pages-paused';
@@ -29,7 +30,6 @@ const MAX_HOPS = 3;
 const TIMEOUT_MS = 12000;
 const RECHECK_DELAY_MS = 15000;
 const MAX_BODY_BYTES = 1024 * 1024;
-const MAX_DISCOVERY_ROWS = 1000;
 const CONCURRENCY = 4;
 const DETAIL_MAX_CHARS = 2000;
 const ALLOWED_HOSTS = new Set(['wavespestcontrol.com', 'www.wavespestcontrol.com', 'portal.wavespestcontrol.com']);
@@ -63,10 +63,21 @@ function requiredMarkers() {
   ];
 }
 
+function redactUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.username || u.password) { u.username = ''; u.password = ''; }
+    return u.toString();
+  } catch {
+    return String(raw || '').trim().replace(/:\/\/[^/@\s]+@/, '://***@');
+  }
+}
+
 function validateAllowedUrl(raw, base = undefined) {
   let u;
   try { u = new URL(raw, base); } catch { return { error: 'invalid URL' }; }
   if (!/^https?:$/.test(u.protocol)) return { error: `disallowed protocol: ${u.protocol}` };
+  if (u.username || u.password) return { error: 'URL credentials not allowed' };
   const host = u.hostname.toLowerCase();
   if (isBlockedHostname(host) || !ALLOWED_HOSTS.has(host)) return { error: `disallowed host: ${host}` };
   return { url: u.toString(), parsed: u };
@@ -78,26 +89,25 @@ function adRowUrls(row, { groupStatus, urlList }) {
   for (const raw of urlList) {
     const trimmed = String(raw || '').trim();
     if (!trimmed) continue;
-    let url = trimmed;
-    try { url = normalizeTargetUrl(trimmed); } catch { /* keep malformed URL so checkUrl reports it */ }
-    out.push({ url, tier: active ? 'active' : 'paused', source: 'google_ads' });
+    let url = redactUrl(trimmed);
+    try { const u = new URL(trimmed); if (!u.username && !u.password) url = normalizeTargetUrl(trimmed); } catch { /* keep redacted malformed URL */ }
+    out.push({ url, rawHasCredentials: /:\/\/[^/@\s]+@/.test(trimmed), tier: active ? 'active' : 'paused', source: 'google_ads' });
   }
   return out;
 }
 
 function settleDiscovery(result, mapRow) {
-  if (result.status === 'rejected') return { urls: [], truncated: false, error: errorText(result.reason) };
-  const rows = result.value || [];
-  return { urls: rows.slice(0, MAX_DISCOVERY_ROWS).flatMap(mapRow), truncated: rows.length > MAX_DISCOVERY_ROWS, error: null };
+  if (result.status === 'rejected') return { urls: [], error: errorText(result.reason) };
+  return { urls: (result.value || []).flatMap(mapRow), error: null };
 }
 
 async function discoverAdUrls(customer) {
   if (!customer) return { urls: [], incomplete: true, fatal: false, error: 'Google Ads client not configured' };
   const [adRes, assetRes] = await Promise.allSettled([
     customer.query(`SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.ad.final_urls, ad_group_ad.ad.final_mobile_urls
-      FROM ad_group_ad WHERE campaign.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND ad_group_ad.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
+      FROM ad_group_ad WHERE campaign.status != 'REMOVED' AND ad_group.status != 'REMOVED' AND ad_group_ad.status != 'REMOVED'`),
     customer.query(`SELECT campaign.status, asset_group.status, asset_group.final_urls, asset_group.final_mobile_urls
-      FROM asset_group WHERE campaign.status != 'REMOVED' AND asset_group.status != 'REMOVED' LIMIT ${MAX_DISCOVERY_ROWS + 1}`),
+      FROM asset_group WHERE campaign.status != 'REMOVED' AND asset_group.status != 'REMOVED'`),
   ]);
   const adPart = settleDiscovery(adRes, (row) => adRowUrls(row, {
     groupStatus: isEnabledEnum(row.ad_group?.status, enums.AdGroupStatus) && isEnabledEnum(row.ad_group_ad?.status, enums.AdGroupAdStatus),
@@ -109,27 +119,30 @@ async function discoverAdUrls(customer) {
   }));
   const errors = [adPart.error, assetPart.error].filter(Boolean);
   if (errors.length) logger.warn(`[paid-page-health] Google Ads discovery failed: ${errors.join('; ')}`);
-  const truncated = adPart.truncated || assetPart.truncated;
-  const error = errors.join('; ') || (truncated ? `Google Ads ad list exceeded ${MAX_DISCOVERY_ROWS} rows` : null);
-  return { urls: [...adPart.urls, ...assetPart.urls], incomplete: Boolean(errors.length || truncated), fatal: errors.length > 0, error };
+  return { urls: [...adPart.urls, ...assetPart.urls], incomplete: errors.length > 0, fatal: errors.length > 0, error: errors.join('; ') || null };
 }
 
 function mergeTargets(discovered) {
   const byUrl = new Map();
   for (const entry of [...CORE_CHECKS, ...discovered]) {
-    let key = String(entry.url || '').trim();
-    try { key = normalizeTargetUrl(key); } catch { /* preserve malformed key for checkUrl */ }
+    let key = redactUrl(entry.url);
+    try { if (!entry.rawHasCredentials) key = normalizeTargetUrl(key); } catch { /* preserve redacted key */ }
     const cur = byUrl.get(key);
-    if (!cur) byUrl.set(key, { id: key, url: key, tier: entry.tier, source: entry.source });
-    else { if (entry.tier === 'active') cur.tier = 'active'; if (entry.source === 'google_ads') cur.source = 'google_ads'; }
+    if (!cur) byUrl.set(key, { id: key, url: key, rawHasCredentials: Boolean(entry.rawHasCredentials), tier: entry.tier, source: entry.source });
+    else {
+      if (entry.tier === 'active') cur.tier = 'active';
+      if (entry.source === 'google_ads') cur.source = 'google_ads';
+      if (entry.rawHasCredentials) cur.rawHasCredentials = true;
+    }
   }
   return [...byUrl.values()];
 }
 
 function evaluateHtml(html, markers, finalUrl = null) {
   const issues = [];
-  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html || '');
-  if (!titleMatch || !titleMatch[1].trim()) issues.push('missing page title');
+  const title = extractTitle(html);
+  if (!title) issues.push('missing page title');
+  if (notFoundHeading(html) || SOFT_404_RE.test(title) || SOFT_404_RE.test(String(html || '').slice(0, 4000))) issues.push('soft 404 page');
   try {
     if (finalUrl && new URL(finalUrl).hostname.toLowerCase() === 'portal.wavespestcontrol.com') return issues;
   } catch { /* fall through to marker checks */ }
@@ -194,8 +207,10 @@ function nextRedirectUrl(currentUrl, location, expectedGclid) {
 }
 
 async function checkUrl(target, { fetchImpl = safeNodeFetch, markers = requiredMarkers() } = {}) {
+  const safeId = redactUrl(target.url);
+  if (target.rawHasCredentials) return { ...target, id: safeId, url: safeId, status: null, hops: 0, finalUrl: safeId, networkError: false, issues: ['URL credentials not allowed'] };
   const initialCheck = validateAllowedUrl(target.url);
-  if (initialCheck.error) return { ...target, status: null, hops: 0, finalUrl: target.url, networkError: false, issues: [initialCheck.error] };
+  if (initialCheck.error) return { ...target, id: safeId, url: safeId, status: null, hops: 0, finalUrl: safeId, networkError: false, issues: [initialCheck.error] };
   let currentUrl = withProbeGclid(initialCheck.url);
   const expectedGclid = new URL(currentUrl).searchParams.get('gclid');
   const visited = new Set([currentUrl]);
@@ -261,12 +276,14 @@ async function preservedUncheckedKeys(conn, alertKey, checkedUrls, prefix) {
 const formatFailureLines = (failures) => failures.map((f) => `- ${f.url} (${f.status ?? 'error'}, ${f.hops} hops): ${f.issues.join(', ')}`);
 
 function composeFailureCopy(failures, extraUncheckedKeys, { prefix, intro, uncheckedLabel, spec }) {
-  const itemKeys = [...new Set([...failures.map((f) => `${prefix}${f.id}`), ...extraUncheckedKeys])].sort();
+  const failedKeys = new Set(failures.map((f) => `${prefix}${f.id}`));
+  const trulyUnchecked = extraUncheckedKeys.filter((k) => !failedKeys.has(k));
+  const itemKeys = [...new Set([...failedKeys, ...trulyUnchecked])].sort();
   const confirmedCount = failures.length;
   const lines = [intro];
   if (confirmedCount) lines.push('', 'Failing pages:', ...formatFailureLines(failures));
-  if (extraUncheckedKeys.length) lines.push('', uncheckedLabel, ...extraUncheckedKeys.map((k) => `- ${k.slice(prefix.length)}`));
-  return { spec: spec(confirmedCount, extraUncheckedKeys.length), body: lines.join('\n').slice(0, DETAIL_MAX_CHARS), itemKeys, count: confirmedCount || extraUncheckedKeys.length };
+  if (trulyUnchecked.length) lines.push('', uncheckedLabel, ...trulyUnchecked.map((k) => `- ${k.slice(prefix.length)}`));
+  return { spec: spec(confirmedCount, trulyUnchecked.length), body: lines.join('\n').slice(0, DETAIL_MAX_CHARS), itemKeys, count: itemKeys.length };
 }
 
 function composeActiveAlert(failures, extraUncheckedKeys = []) {
