@@ -904,6 +904,7 @@ router.get('/photos/relevant', async (req, res, next) => {
     if (serviceType) {
       const line = (serviceType.toLowerCase().includes('lawn') || serviceType.toLowerCase().includes('turf')) ? 'lawn'
         : serviceType.toLowerCase().includes('tree') || serviceType.toLowerCase().includes('shrub') ? 'tree_shrub'
+        : serviceType.toLowerCase().includes('rodent') ? 'rodent'
         : serviceType.toLowerCase().includes('pest') ? 'pest'
         : serviceType.toLowerCase().includes('mosquito') ? 'mosquito'
         : serviceType.toLowerCase().includes('termite') ? 'termite' : null;

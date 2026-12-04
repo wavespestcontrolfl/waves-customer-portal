@@ -2,6 +2,7 @@
 
 const protocols = require('../config/protocols.json');
 const migration = require('../models/migrations/20261203231000_audit_rodent_kit_and_active_ppe');
+const ppeFixesMigration = require('../models/migrations/20261203232000_audit_ppe_label_corrections_and_mist_blower_key');
 
 // Retired or mismatched legacy product names that must NEVER reappear in protocols.json.
 const BANNED_STALE_PROTOCOL_NAMES = new Set([
@@ -120,10 +121,24 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
         expect(entry.ppe.length).toBeGreaterThan(20);
         expect(entry.ppe.length).toBeLessThanOrEqual(119);
       }
-      const talak = ACTIVE_USE_PPE_FILLS.find((e) => e.name === 'Atticus Talak 7.9 F');
+      const { PPE_LABEL_CORRECTIONS, AUDIT_ACTION: FIX_AUDIT_ACTION } = ppeFixesMigration._internals;
+      expect(FIX_AUDIT_ACTION.length).toBeLessThanOrEqual(96);
+      for (const entry of PPE_LABEL_CORRECTIONS) {
+        expect(entry.ppe.length).toBeLessThanOrEqual(119);
+      }
+      const talak = PPE_LABEL_CORRECTIONS.find((e) => e.name === 'Atticus Talak 7.9 F');
       expect(talak.ppe).toMatch(/rodding\/sub-slab/i);
-      expect(talak.ppe).toMatch(/unventilated/i);
+      expect(talak.ppe).toMatch(/overhead/i);
+      expect(talak.ppe).toMatch(/unvented goggles/i);
       expect(talak.ppe).toMatch(/respirator/i);
+      const cyper = PPE_LABEL_CORRECTIONS.find((e) => e.name === 'Cyper TC');
+      expect(cyper.epa).toBe('53883-92');
+      expect(cyper.ppe).toMatch(/barrier laminate or Viton/i);
+      expect(cyper.ppe).not.toMatch(/nitrile|neoprene/i);
+      const bifen = PPE_LABEL_CORRECTIONS.find((e) => e.name === 'Bifen XTS');
+      expect(bifen.ppe).toMatch(/unvented goggles/i);
+      expect(bifen.ppe).toMatch(/overhead/i);
+      expect(bifen.ppe).toMatch(/poorly ventilated/i);
       const gentrol = ACTIVE_USE_PPE_FILLS.find((e) => e.name === 'Gentrol Complete EC3');
       expect(gentrol.ppe).toMatch(/protective eyewear/i);
       expect(gentrol.ppe).toMatch(/>=14 mil/i);
@@ -176,7 +191,7 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
           {
             id: '44444444-4444-4444-8444-444444444444',
             name: INVATECH_EQUIPMENT_NAME,
-            status: 'active',
+            status: 'maintenance',
             kit_key: 'backpack_sprayer',
           },
         ],
@@ -256,6 +271,7 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
       knex.transaction = async (fn) => fn(knex);
 
       await migration.up(knex);
+      await ppeFixesMigration.up(knex);
       expect(state.equipment_checklists.some((r) => r.service_line === 'rodent')).toBe(true);
       const pestItems = JSON.parse(state.equipment_checklists.find((r) => r.service_line === 'pest').checklist_items);
       expect(pestItems[1].items[0].item).toContain('never for rodents');
@@ -282,7 +298,11 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
       // Idempotent rerun creates zero new rows or audit entries
       const auditsAfterFirst = state.audit_log.length;
       await migration.up(knex);
+      await ppeFixesMigration.up(knex);
       expect(state.audit_log.length).toBe(auditsAfterFirst);
+      expect(state.products_catalog.find((p) => p.name === 'Cyper TC').ppe_text).toMatch(/barrier laminate or Viton/i);
+      expect(state.products_catalog.find((p) => p.name === 'Atticus Talak 7.9 F').ppe_text).toMatch(/unvented goggles/i);
+      expect(state.products_catalog.find((p) => p.name === 'Bifen XTS').ppe_text).toMatch(/overhead/i);
 
       // Simulate a post-migration admin edit to the pest checklist: down() must preserve it
       const pestRow = state.equipment_checklists.find((r) => r.service_line === 'pest');
@@ -307,6 +327,7 @@ describe('PR 2 audit protocol safety, catalog-name lint, rodent kit & 11 active 
       expect(tsItems[0].items[1].required).toBe(false);
 
       // down() restores untouched checklists/kit_key/PPE (even after JSONB key reorder) while preserving admin-edited pest checklist
+      await ppeFixesMigration.down(knex);
       await migration.down(knex);
       expect(state.equipment_checklists.some((r) => r.service_line === 'rodent')).toBe(false);
       expect(JSON.parse(pestRow.checklist_items)).toEqual(customPest);
