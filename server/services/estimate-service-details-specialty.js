@@ -2,8 +2,17 @@
 
 const { hasIncludedReentryGuarantee, hasPurchasedTrenchingWarranty } = require('../../shared/estimate-purchased-warranty.cjs');
 const { WAVES_SUPPORT_PHONE_DISPLAY, WAVES_SUPPORT_PHONE_TEL } = require('../constants/business');
+const {
+  CLEANOUT_KEYS,
+  CLEANOUT_CATALOG_PATTERNS,
+  CLEANOUT_SERVICE_KEY_MAP,
+  CLEANOUT_DETAILS_COPY,
+  cleanoutGuideKeyForText,
+  customizeCleanoutContent,
+} = require('./estimate-service-details-cleanout');
 
 const SPECIALTY_CATALOG_PATTERNS = {
+  ...CLEANOUT_CATALOG_PATTERNS,
   bora_care: /bora[- ]?care|64405-1/i, termite_trenching: /termidor\s*sc|taurus\s*sc|7969-210|53883-279/i,
   pre_slab_termiticide: /termidor\s*sc|taurus\s*sc|7969-210|53883-279/i, termite_foam: /termidor.*foam|499-563/i,
   commercial_proposal: /advion\s*evolution|antapex|gentrol\s*complete|100-1484|91234-401|89459-119/i, rodent: /contrac|difethialone|bromadiolone|cholecalciferol/i,
@@ -21,6 +30,7 @@ const SERVICE_GUIDE_KEY_MAP = new Map([
   ['exclusion', 'rodent'], ['exclusion_v2', 'rodent'], ['rodent_trapping', 'rodent'], ['trap_only', 'rodent'], ['trap_only_retainer', 'rodent'],
   ['rodent_sanitation', 'rodent'], ['rodent_inspection', 'rodent'], ['rodent_dead_animal_removal', 'rodent'],
   ['rodent_bait_setup', 'rodent'], ['rodent_bait', 'rodent'], ['rodent_plugging', 'rodent'], ['rodent_wire_mesh', 'rodent'], ['rodent_bird_box', 'rodent'],
+  ...CLEANOUT_SERVICE_KEY_MAP,
 ]);
 const EXCLUDED_SPECIALTY_RE = /\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i;
 function parseDataSafe(raw) {
@@ -31,8 +41,8 @@ function parseDataSafe(raw) {
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 
-const SPECIALTY_GUIDE_KEYS = new Set(['bora_care', 'termite_trenching', 'pre_slab_termiticide', 'commercial_proposal', 'termite_foam', 'rodent']);
-const DYNAMIC_SPECIALTY_KEYS = new Set(['rodent', 'termite_trenching', 'commercial_proposal']);
+const SPECIALTY_GUIDE_KEYS = new Set(['bora_care', 'termite_trenching', 'pre_slab_termiticide', 'commercial_proposal', 'termite_foam', 'rodent', ...CLEANOUT_KEYS]);
+const DYNAMIC_SPECIALTY_KEYS = new Set(['rodent', 'termite_trenching', 'commercial_proposal', ...CLEANOUT_KEYS]);
 const posNum = (v) => v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) > 0;
 const PRICE_FIELDS_BY_KIND = { proposal_corrective: ['price', 'amount', 'total'], breakdown: ['amount', 'price', 'total'], recurring: ['mo', 'monthly', 'annual', 'setup', 'perTreatment', 'price', 'amount', 'total'], proposal_program: ['annual', 'mo', 'monthly', 'setup', 'perTreatment', 'price', 'amount', 'total'] };
 
@@ -86,18 +96,21 @@ function collectActivePricedRows(estData = {}, breakdown = null, extraRows = nul
   ];
 }
 
+const GENERIC_FALLBACK_RAW_KEYS = new Set(['', 'one_time', 'custom', 'area_addon', 'pest', 'commercial', 'other']);
+
 function specialtyGuideKeyForRow(row) {
   if (!row || typeof row !== 'object') return null;
   const raw = String(row.service || row.serviceKey || '').toLowerCase().trim();
   if (raw && SERVICE_GUIDE_KEY_MAP.has(raw)) return SERVICE_GUIDE_KEY_MAP.get(raw);
-  const text = `${row.service || ''} ${row.serviceKey || ''} ${row.label || ''} ${row.name || ''} ${row.description || ''}`;
+  if (!GENERIC_FALLBACK_RAW_KEYS.has(raw)) return null;
+  const text = `${row.label || ''} ${row.name || ''} ${row.description || ''}`;
   if (EXCLUDED_SPECIALTY_RE.test(text)) return null;
   if (/\bpre[- ]?slab\b|\bpreslab\b|\bslab\s+pre[- ]?treat\b/i.test(text)) return 'pre_slab_termiticide';
   if (/\btermite\s+trench\w*\b|\btrenching\b/i.test(text)) return 'termite_trenching';
   if (/\bbora[- ]?care\b|\bboracare\b/i.test(text)) return 'bora_care';
   if (/\b(?:termite|drywood)\s+foam\b|\bfoam\s+(?:drill|spot)\b/i.test(text)) return 'termite_foam';
   if (/\brodent\b|\bexclusion\b|\btrap_only\b|\bdead\s+rodent\b|\bdead\s+animal\b/i.test(text)) return 'rodent';
-  return null;
+  return cleanoutGuideKeyForText(text);
 }
 
 function addGuideKeys(keys, rows, kind = 'breakdown') {
@@ -326,7 +339,10 @@ function customizeSpecialtyContent(serviceKey, content, estimate, options = {}) 
   if (serviceKey === 'rodent') return applyRodentDynamicScope(content, estimate, options.pricedRows);
   if (serviceKey === 'termite_trenching') return applyTrenchingDynamicScope(content, estimate, options.pricedRows);
   if (serviceKey === 'commercial_proposal') return applyCommercialDynamicScope(content, estimate, options);
-  return content;
+  const resolvedRows = Array.isArray(options.pricedRows) ? options.pricedRows : collectActivePricedRows(parseDataSafe(estimate?.estimate_data), null, null, estimate);
+  return customizeCleanoutContent(serviceKey, content, estimate, { ...options, pricedRows: resolvedRows }, specialtyGuideKeyForRow);
 }
 
-module.exports = { DYNAMIC_SPECIALTY_KEYS, SPECIALTY_GUIDE_KEYS, SPECIALTY_DETAILS_COPY, SPECIALTY_CATALOG_PATTERNS, collectActivePricedRows, customizeSpecialtyContent, extractRodentSubScopes, rowHasPositivePrice, serviceDetailsBuildOpts, specialtyGuideKeyForRow, specialtyKeysForEstimateData };
+const ALL_SPECIALTY_DETAILS_COPY = { ...SPECIALTY_DETAILS_COPY, ...CLEANOUT_DETAILS_COPY };
+
+module.exports = { DYNAMIC_SPECIALTY_KEYS, SPECIALTY_GUIDE_KEYS, SPECIALTY_DETAILS_COPY: ALL_SPECIALTY_DETAILS_COPY, SPECIALTY_CATALOG_PATTERNS, collectActivePricedRows, customizeSpecialtyContent, extractRodentSubScopes, rowHasPositivePrice, serviceDetailsBuildOpts, specialtyGuideKeyForRow, specialtyKeysForEstimateData };
