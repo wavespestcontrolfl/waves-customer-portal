@@ -85,3 +85,23 @@ test('an exhausted tool loop fails the last round and returns the canned reply',
   expect(ledgerCallRejected).toHaveBeenCalledTimes(1);
   expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'tool_loop_exhausted');
 });
+
+test('round 5 sets tool_choice: none with the final-round wrap-up note and returns grounded reply without failing', async () => {
+  mockCreate
+    .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't1', name: 'no_such_tool', input: {} }] })
+    .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't2', name: 'no_such_tool', input: {} }] })
+    .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't3', name: 'no_such_tool', input: {} }] })
+    .mockResolvedValueOnce({ content: [{ type: 'tool_use', id: 't4', name: 'no_such_tool', input: {} }] })
+    .mockResolvedValueOnce({ content: [{ type: 'text', text: 'I checked what I could; our office will follow up shortly.' }] });
+
+  const result = await assistant.processMessage({ message: 'Hi', channel: 'portal_chat', channelIdentifier: 'sess-1' });
+
+  expect(mockCreate).toHaveBeenCalledTimes(5);
+  expect(mockCreate.mock.calls[0][0].tool_choice).toBeUndefined();
+  const fifthReq = mockCreate.mock.calls[4][0];
+  expect(fifthReq.tool_choice).toEqual({ type: 'none' });
+  expect(JSON.stringify(fifthReq.messages[fifthReq.messages.length - 1])).toContain('Tool step limit reached');
+  expect(result.reply).toBe('I checked what I could; our office will follow up shortly.');
+  expect(result.generated).toBe(true);
+  expect(ledgerCallRejected).not.toHaveBeenCalled();
+});
