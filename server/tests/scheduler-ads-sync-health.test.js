@@ -253,4 +253,12 @@ describe('Local Services Ads lead match, hourly at :12', () => {
     expect(mockJobOutcomes['google-lsa-feedback']).toBe('failed: feedback failed (1)');
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Google Local Services lead feedback failed: feedback failed (1)'));
   });
+
+  test('google-lsa-feedback does not run if google-lsa-leads fails', async () => {
+    gates.lsaLeadFeedbackEnabled.mockReturnValue(true);
+    googleLsaLeads.runLeadSync.mockRejectedValueOnce(new Error('read: invalid_grant'));
+    await leadsTick()();
+    expect(mockJobOutcomes['google-lsa-leads']).toBe('failed: read: invalid_grant');
+    expect(googleLsaFeedback.runLeadFeedback).not.toHaveBeenCalled();
+  });
 });

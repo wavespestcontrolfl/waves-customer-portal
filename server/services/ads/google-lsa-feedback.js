@@ -189,6 +189,16 @@ function parseJsonObject(val) {
   try { return JSON.parse(val) || {}; } catch { return {}; }
 }
 
+function sameJsonValue(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === b.length && a.every((v, i) => sameJsonValue(v, b[i]));
+  const keysA = Object.keys(a);
+  return keysA.length === Object.keys(b).length
+    && keysA.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameJsonValue(a[k], b[k]));
+}
+
 async function loadCallOwnedLead(lead, twilioCallSid) {
   if (!lead.lead_id || !twilioCallSid) return null;
   const l = await db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('twilio_call_sid', 'city', 'zip', 'address');
@@ -199,26 +209,30 @@ function confirmedAddressValidation(av) {
   return av && av.status === 'confirmed' && av.hasUnconfirmed !== true ? av : null;
 }
 
-function extractCallGeoPlace(confirmedAv, leadData) {
-  const norm = (confirmedAv && confirmedAv.normalized) || {};
-  const zip = normalizeFiveDigitZip(norm.postal_code || (confirmedAv && confirmedAv.zip) || leadData.zip);
-  if (!zip) return null;
-  return {
-    zip,
-    city: norm.city || leadData.city || null,
-    text: norm.formattedAddress || leadData.address || null,
-  };
+function placeFromConfirmedAv(confirmedAv) {
+  const norm = confirmedAv.normalized || {};
+  const zip = normalizeFiveDigitZip(norm.postal_code || confirmedAv.zip);
+  return zip ? { zip, city: norm.city || null, text: norm.formattedAddress || null, inArea: confirmedAv.inServiceArea } : null;
+}
+
+function placeFromCallLead(leadData) {
+  const zip = normalizeFiveDigitZip(leadData.zip);
+  return zip ? { zip, city: leadData.city || null, text: leadData.address || null } : null;
 }
 
 function resolveConfirmedOutOfAreaZip(call, av, callLead) {
   if (av && av.hasUnconfirmed === true) return null;
   const confirmedAv = confirmedAddressValidation(av);
   const leadData = callLead || {};
-  const place = extractCallGeoPlace(confirmedAv, leadData);
-  if (!place || namesSharedZipWithoutCity(place)) return null;
+  const leadPlace = placeFromCallLead(leadData);
+  const place = confirmedAv ? placeFromConfirmedAv(confirmedAv) : leadPlace;
+  if (!place) return null;
+  if (confirmedAv && leadPlace && leadPlace.zip !== place.zip) return null;
+  if (confirmedAv && place.inArea === true) return null;
+  if (namesSharedZipWithoutCity(place)) return null;
   if (isExcludedZip(place.zip) || namesExcludedPlace(place)) return place.zip;
-  const outSignal = (confirmedAv && confirmedAv.inServiceArea === false)
-    || (call.invalid_reason === 'out_of_area' && Boolean(leadData.zip));
+  const outSignal = (confirmedAv && place.inArea === false)
+    || (call.invalid_reason === 'out_of_area' && Boolean(leadPlace));
   return outSignal && !zipToCity(place.zip) ? place.zip : null;
 }
 
@@ -245,8 +259,10 @@ async function hasConsistentCustomerLink(lead) {
     lead.call_log_id ? db('call_log').where({ id: lead.call_log_id }).first('customer_id') : null,
     lead.lead_id ? db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('customer_id') : null,
   ]);
-  if (call?.customer_id && String(call.customer_id) !== expected) return false;
-  return !(portalLead?.customer_id && String(portalLead.customer_id) !== expected);
+  const callCid = call?.customer_id ? String(call.customer_id) : null;
+  const leadCid = portalLead?.customer_id ? String(portalLead.customer_id) : null;
+  if ((callCid && callCid !== expected) || (leadCid && leadCid !== expected)) return false;
+  return callCid === expected || leadCid === expected;
 }
 
 async function evaluateLeadRow(lead, now) {
@@ -280,7 +296,7 @@ async function syncRowDecision(row, decision, mode, now) {
     ? { ...decision.evidence, pre_submit_retries: oldEv.pre_submit_retries }
     : decision.evidence;
   const same = decision.survey_answer === row.existing_answer && decision.survey_reason === row.existing_reason
-    && JSON.stringify(nextEv) === JSON.stringify(oldEv);
+    && sameJsonValue(nextEv, oldEv);
   if (!same) {
     await db('lsa_lead_feedback').where({ id: row.existing_fb_id, status: 'decided' }).update({ ...decision, evidence: nextEv, mode, decided_at: now, updated_at: now });
   }
@@ -378,7 +394,7 @@ async function refreshQueuedDecision(row, fresh, now) {
   if (!decision) return { skipReason: 'evidence_stale' };
   const oldEv = parseJsonObject(row.evidence);
   const nextEv = oldEv.pre_submit_retries ? { ...decision.evidence, pre_submit_retries: oldEv.pre_submit_retries } : decision.evidence;
-  if (decision.survey_answer !== row.survey_answer || decision.survey_reason !== row.survey_reason || JSON.stringify(nextEv) !== JSON.stringify(oldEv)) {
+  if (decision.survey_answer !== row.survey_answer || decision.survey_reason !== row.survey_reason || !sameJsonValue(nextEv, oldEv)) {
     const patch = { ...decision, evidence: nextEv };
     await markFeedbackResult(row, patch, now);
     return { row: { ...row, ...patch } };

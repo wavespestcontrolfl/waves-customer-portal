@@ -9043,15 +9043,18 @@ function initScheduledJobs() {
   cron.schedule('12 * * * *', async () => {
     const googleLsa = require('./ads/google-lsa');
     if (!googleLsa.isConfigured()) return;
+    let syncCompleted = false;
     try {
       await runExclusive('google-lsa-leads', async () => {
         await require('./ads/google-lsa-leads').runLeadSync();
+        syncCompleted = true;
       });
     } catch (err) {
       // err.message is safe here: runLeadSync throws only Google's reason or a
       // database step, code and constraint (never a row's phone or name).
       logger.error(`Google Local Services lead match failed: ${err.message}`);
     }
+    if (!syncCompleted) return;
     try {
       const { lsaLeadFeedbackEnabled } = require('../config/feature-gates');
       if (typeof lsaLeadFeedbackEnabled === 'function' && lsaLeadFeedbackEnabled()) {

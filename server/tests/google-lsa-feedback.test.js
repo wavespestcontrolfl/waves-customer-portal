@@ -112,7 +112,7 @@ describe('GATE_LSA_LEAD_FEEDBACK modes and shadow guard', () => {
   test('shadow mode records decided feedback row and NEVER calls Google provideLeadFeedback', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'shadow';
     mockDbState.rows['lsa_leads as ll'] = [BASE_LEAD];
-    mockDbState.first = { scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
     const provideLeadFeedback = jest.fn();
     const query = jest.fn();
 
@@ -219,7 +219,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
       survey_reason: 'BOOKED_CUSTOMER',
       evidence: { scheduled_service_id: 'visit-cancelled' },
     };
-    mockDbState.first = { lsa_leads: BASE_LEAD, scheduled_services: { id: 'visit-new' } };
+    mockDbState.first = { lsa_leads: BASE_LEAD, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-new' } };
     mockDb.raw
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] })
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
@@ -268,7 +268,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
   test('live send re-evaluates queued shadow duplicate -> upgrades to booked_customer if customer later booked', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
     const row = { id: 'fb-1', lsa_lead_id: 'lsa-1', google_lead_id: BASE_LEAD.google_lead_id, survey_answer: 'VERY_DISSATISFIED', survey_reason: 'DUPLICATE' };
-    mockDbState.first = { lsa_leads: { ...BASE_LEAD, lead_created_at: daysAgo(3) }, scheduled_services: { id: 'visit-9' } };
+    mockDbState.first = { lsa_leads: { ...BASE_LEAD, lead_created_at: daysAgo(3) }, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-9' } };
     mockDb.raw
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] })
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
@@ -287,7 +287,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
   test('live send keeps status=sending on uncertain API timeout so reconciliation checks Google next run', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
     const row = { id: 'fb-1', lsa_lead_id: 'lsa-1', google_lead_id: BASE_LEAD.google_lead_id, survey_answer: 'VERY_SATISFIED', survey_reason: 'BOOKED_CUSTOMER' };
-    mockDbState.first = { lsa_leads: BASE_LEAD, scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { lsa_leads: BASE_LEAD, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
     mockDb.raw.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] });
     const query = jest.fn().mockResolvedValue([{ local_services_lead: { lead_charged: true, lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn().mockRejectedValueOnce(new Error('deadline_exceeded'));
@@ -330,6 +330,16 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     )).toBeNull();
     expect(resolveConfirmedOutOfAreaZip(
       { invalid_reason: 'out_of_area' },
+      { status: 'confirmed', hasUnconfirmed: false, inServiceArea: true, normalized: { postal_code: '34205', city: 'Bradenton', formattedAddress: '100 Main St, Bradenton FL 34205' } },
+      { zip: '34205', city: 'Punta Gorda', address: 'Punta Gorda, FL' },
+    )).toBeNull();
+    expect(resolveConfirmedOutOfAreaZip(
+      { invalid_reason: 'out_of_area' },
+      { status: 'confirmed', hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
+      { zip: '34205' },
+    )).toBeNull();
+    expect(resolveConfirmedOutOfAreaZip(
+      { invalid_reason: 'out_of_area' },
       { status: 'confirmed', hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
       null,
     )).toBe('33950');
@@ -340,8 +350,11 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     )).toBe('33950');
   });
 
-  test('evaluateLeadRow refuses mismatched call_log.customer_id or leads.customer_id', async () => {
+  test('evaluateLeadRow refuses mismatched or completely unlinked customer links', async () => {
     const lead = { ...BASE_LEAD, call_log_id: 'call-1', lead_id: 'lead-1', customer_id: 'cust-1', lead_created_at: hoursAgo(4) };
+    mockDbState.first = { call_log: { customer_id: null }, leads: { customer_id: null }, scheduled_services: { id: 'visit-1' } };
+    await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toBeNull();
+
     mockDbState.first = { call_log: { customer_id: 'cust-other' }, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
     await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toBeNull();
 
@@ -352,7 +365,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER' });
   });
 
-  test('syncRowDecision preserves pre_submit_retries when updating a re-evaluated decided row', async () => {
+  test('syncRowDecision compares evidence key-order-independently and preserves pre_submit_retries', async () => {
     const row = {
       id: 'lsa-1',
       google_lead_id: BASE_LEAD.google_lead_id,
@@ -374,7 +387,10 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     expect(mockDbState.updates[0].payload.evidence).toEqual({ scheduled_service_id: 'visit-2', pre_submit_retries: 2 });
 
     mockDbState.updates = [];
-    const unchanged = await syncRowDecision({ ...row, existing_evidence: { scheduled_service_id: 'visit-2', pre_submit_retries: 2 } }, decision, 'live', BASE_NOW);
+    const unchanged = await syncRowDecision({
+      ...row,
+      existing_evidence: { pre_submit_retries: 2, invoice_id: 'inv-1', scheduled_service_id: 'visit-2' },
+    }, { ...decision, evidence: { scheduled_service_id: 'visit-2', invoice_id: 'inv-1' } }, 'live', BASE_NOW);
     expect(unchanged).toBe('skipped');
     expect(mockDbState.updates).toHaveLength(0);
   });
