@@ -133,10 +133,10 @@ function replay(runs, corpus) {
 }
 
 async function loadCorpus() {
-  const planner = require('../services/content/internal-link-planner');
+  const loader = require('../services/content/astro-corpus-loader');
   const astroDir = process.env.ASTRO_REPO_DIR;
-  if (astroDir && planner.loadAstroCorpus) return planner.loadAstroCorpus(astroDir, { collections: ['blog'] });
-  return planner.loadAstroCorpusFromGitHub({ collections: ['blog'] });
+  if (astroDir && loader.loadAstroCorpus) return loader.loadAstroCorpus(astroDir, { collections: ['blog'] });
+  return loader.loadAstroCorpusFromGitHub({ collections: ['blog'] });
 }
 
 // SELECT only. The run, its composed brief (when one exists) and the queue

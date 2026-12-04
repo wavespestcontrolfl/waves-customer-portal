@@ -645,8 +645,8 @@ function evaluateDraftTargeting(draft = {}, { index, category = null, service = 
  * closed (no draft, no idea, no publish) rather than skipping the check.
  */
 async function loadLiveIndex() {
-  const planner = require('./internal-link-planner');
-  const corpus = await planner.loadAstroCorpusFromGitHub({ collections: ['blog'] });
+  const loader = require('./astro-corpus-loader');
+  const corpus = await loader.loadAstroCorpusFromGitHub({ collections: ['blog'] });
   if (!Array.isArray(corpus) || corpus.length === 0) throw new Error('empty_blog_corpus');
   return indexCorpus(corpus);
 }

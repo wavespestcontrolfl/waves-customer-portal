@@ -63,7 +63,6 @@
     "server/services/content/autonomous-pr-poller.js": 8,
     "server/services/content/autonomous-runner.js": 1,
     "server/services/content/editorial-evidence.js": 2,
-    "server/services/content/internal-link-pr-executor.js": 2,
     "server/services/content/seo-completion-gate.js": 2,
     "server/services/day-replan/rain-note.js": 1,
     "server/services/email/email-actions.js": 1,

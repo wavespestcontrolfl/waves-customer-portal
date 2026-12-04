@@ -26,7 +26,7 @@ function load({ post, corpus = [IN_WALL], corpusError = null }) {
   jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
   jest.doMock('../services/content-astro/github-client', () => ({ getFile: jest.fn().mockResolvedValue(null), listDirectory: jest.fn().mockResolvedValue([]) }));
   const loader = corpusError ? jest.fn().mockRejectedValue(new Error(corpusError)) : jest.fn().mockResolvedValue(corpus);
-  jest.doMock('../services/content/internal-link-planner', () => ({ loadAstroCorpusFromGitHub: loader }));
+  jest.doMock('../services/content/astro-corpus-loader', () => ({ loadAstroCorpusFromGitHub: loader }));
   const pub = require('../services/content-astro/astro-publisher');
   return { pub, updates, loader };
 }

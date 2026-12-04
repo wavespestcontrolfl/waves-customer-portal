@@ -1237,31 +1237,6 @@ async function finalizeMerged(run, prNumber, { autoMerged = false, mergeSha = nu
     }
   }
 
-  // Post-merge internal-link planning (new pages only) — reuses the
-  // astro-publisher target-shaped planner; honors the
-  // INTERNAL_LINK_PLAN_ON_BLOG_MERGE kill switch.
-  if (target.url && target.planLinks) {
-    try {
-      const publisher = require('../content-astro/astro-publisher');
-      if (publisher.internalLinkPlanningDisabled?.()) {
-        logger.info(`[autonomous-pr-poller] internal-link planning disabled by kill switch for ${target.url}`);
-      } else if (publisher.planInternalLinksForTarget) {
-        const result = await publisher.planInternalLinksForTarget(target);
-        if (result) {
-          patch.link_tasks_queued = result.queued || 0;
-          logger.info(`[autonomous-pr-poller] internal-link planning for ${result.url}: queued=${result.queued} candidates=${result.candidates}`);
-        } else {
-          // Planning could not run (no corpus): retry marker for the daily
-          // sweep (InternalLinkPrExecutor._replanUnplannedPublishes).
-          patch.link_planning_failed_at = new Date();
-        }
-      }
-    } catch (err) {
-      logger.warn(`[autonomous-pr-poller] internal-link planning failed for ${target.url}: ${err.message}`);
-      patch.link_planning_failed_at = new Date();
-    }
-  }
-
   if (Object.keys(patch).length) {
     try {
       await db('autonomous_runs').where('id', run.id).update({ ...patch, updated_at: new Date() });
@@ -2437,8 +2412,7 @@ async function pollPending() {
   let topicBlocked = { count: 0, retired: 0 };
   try { topicBlocked = await reconcileTopicBlockedPrs(require('../content-astro/github-client')); } catch (err) { logger.warn(`[autonomous-pr-poller] topic-blocked reconcile failed: ${err.message}`); }
   if (!rows.length) {
-    const internalLinks = await pollInternalLinkPr({ allowMerge: maxAutoMergesPerPoll() > 0 });
-    return { count: 0, results: [], topicBlocked, internalLinks, autoMerges: internalLinks?.status === 'merged' ? 1 : 0 };
+    return { count: 0, results: [], topicBlocked, autoMerges: 0 };
   }
 
   // Human review-queue actions (requeue/dismiss) update ONLY the
@@ -2485,32 +2459,8 @@ async function pollPending() {
     await trackPendingReason(run, r);
     results.push({ id: run.id, pr_url: run.astro_pr_url, ...r });
   }
-  const internalLinks = await pollInternalLinkPr({ allowMerge: autoMerges < maxAutoMerges });
-  if (internalLinks?.status === 'merged') autoMerges += 1;
   logger.info(`[autonomous-pr-poller] polled ${results.length} parked autonomous PR run(s) (${autoMerges} auto-merged)`);
-  return { count: results.length, results, autoMerges, topicBlocked, internalLinks };
-}
-
-// The internal-link lane rides this same tick (same lock, same per-tick
-// merge cap) instead of a second merger. Link PRs have no autonomous_runs
-// row — their lifecycle lives on content_internal_link_tasks — so the
-// executor owns task selection and its gates: previewGate above (shared),
-// a link-only diff pinned to a main SHA, and a Codex rule without the blog
-// lane's remediation loop (a link PR has nothing to remediate: findings
-// close it; silence merges after the grace window). Fail-soft: a link-lane
-// error never disturbs blog reconciliation.
-async function pollInternalLinkPr({ allowMerge }) {
-  try {
-    const executor = require('./internal-link-pr-executor');
-    const result = await executor.runAutoMerge({ allowMerge });
-    if (result?.status && !['no_open_pr', 'shadow', 'disabled'].includes(result.status)) {
-      logger.info(`[autonomous-pr-poller] internal-link PR: ${result.status}${result.reason ? ` (${result.reason})` : ''}${result.pr_number ? ` #${result.pr_number}` : ''}`);
-    }
-    return result;
-  } catch (err) {
-    logger.warn(`[autonomous-pr-poller] internal-link PR poll failed: ${err.message}`);
-    return { status: 'error', reason: err.message };
-  }
+  return { count: results.length, results, autoMerges, topicBlocked };
 }
 
 module.exports = {
@@ -2518,7 +2468,6 @@ module.exports = {
   pollRun,
   previewGate,
   _internals: {
-    pollInternalLinkPr,
     affiliateBeltVerdict,
     relatedPostsLivenessVerdict,
     autoMergeEnabled,

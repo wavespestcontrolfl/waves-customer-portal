@@ -25,7 +25,6 @@ const {
   agentSessionTimeoutMs,
   dailyBatchLimit,
   firstReturnedId,
-  queueInternalLinkTaskForDryRun,
   citabilityAdvisoryMessages,
 } = _internals;
 
@@ -61,108 +60,6 @@ describe('internal-link dry-run queue helpers', () => {
     expect(firstReturnedId([{ id: 'task_1' }])).toBe('task_1');
     expect(firstReturnedId(['task_2'])).toBe('task_2');
     expect(firstReturnedId([])).toBeNull();
-  });
-
-  test('refreshes retryable duplicate internal-link tasks for dry-run revalidation', async () => {
-    const insertReturning = jest.fn().mockResolvedValue([]);
-    const insertChain = {
-      insert: jest.fn(() => ({
-        onConflict: jest.fn(() => ({
-          ignore: jest.fn(() => ({ returning: insertReturning })),
-        })),
-      })),
-    };
-    const lookupChain = {
-      select: jest.fn(() => lookupChain),
-      where: jest.fn(() => lookupChain),
-      whereIn: jest.fn(() => lookupChain),
-      first: jest.fn().mockResolvedValue({ id: 'task_existing', status: 'skipped' }),
-    };
-    const updateChain = {
-      where: jest.fn(() => updateChain),
-      whereIn: jest.fn(() => updateChain),
-      update: jest.fn().mockResolvedValue(1),
-    };
-    db
-      .mockImplementationOnce(() => insertChain)
-      .mockImplementationOnce(() => lookupChain)
-      .mockImplementationOnce(() => updateChain);
-
-    const result = await queueInternalLinkTaskForDryRun({
-      source_file: 'src/content/blog/source.md',
-      target_url: '/target/',
-      anchor_text: 'target anchor',
-    }, 'opp_new');
-
-    expect(result).toEqual({ id: 'task_existing', inserted: false, refreshed: true });
-    expect(lookupChain.whereIn).toHaveBeenCalledWith('status', expect.arrayContaining(['skipped', 'failed', 'patch_candidate']));
-    expect(updateChain.whereIn).toHaveBeenCalledWith('status', expect.arrayContaining(['skipped', 'failed', 'patch_candidate']));
-    expect(updateChain.update).toHaveBeenCalledWith(expect.objectContaining({
-      status: 'queued',
-      opportunity_id: 'opp_new',
-      skip_reason: null,
-      failure_reason: null,
-    }));
-  });
-
-  test('a replan never re-queues a link the reader check or Codex rejected', async () => {
-    const insertChain = {
-      insert: jest.fn(() => ({ onConflict: jest.fn(() => ({ ignore: jest.fn(() => ({ returning: jest.fn().mockResolvedValue([]) })) })) })),
-    };
-    const lookupChain = {
-      select: jest.fn(() => lookupChain),
-      where: jest.fn(() => lookupChain),
-      whereIn: jest.fn(() => lookupChain),
-      first: jest.fn().mockResolvedValue(undefined),
-    };
-    db.mockImplementationOnce(() => insertChain).mockImplementationOnce(() => lookupChain);
-
-    await expect(queueInternalLinkTaskForDryRun({
-      source_file: 'src/content/blog/source.md',
-      target_url: '/target/',
-      anchor_text: 'target anchor',
-    }, 'opp_new')).resolves.toBeNull();
-
-    // Render the grouped condition the lookup applied against real knex SQL.
-    const grouped = lookupChain.where.mock.calls.map(([arg]) => arg).find((arg) => typeof arg === 'function');
-    const knex = require('knex')({ client: 'pg' });
-    const sql = knex('content_internal_link_tasks').where(grouped).toString();
-    expect(sql).toContain('"skip_reason" is null');
-    expect(sql).toContain('"skip_reason" not like \'llm_judge_rejected%\'');
-    expect(sql).toContain('"skip_reason" not like \'codex_findings%\'');
-  });
-
-  test('does not dry-run duplicates that leave retryable state before refresh update', async () => {
-    const insertReturning = jest.fn().mockResolvedValue([]);
-    const insertChain = {
-      insert: jest.fn(() => ({
-        onConflict: jest.fn(() => ({
-          ignore: jest.fn(() => ({ returning: insertReturning })),
-        })),
-      })),
-    };
-    const lookupChain = {
-      select: jest.fn(() => lookupChain),
-      where: jest.fn(() => lookupChain),
-      whereIn: jest.fn(() => lookupChain),
-      first: jest.fn().mockResolvedValue({ id: 'task_existing', status: 'skipped' }),
-    };
-    const updateChain = {
-      where: jest.fn(() => updateChain),
-      whereIn: jest.fn(() => updateChain),
-      update: jest.fn().mockResolvedValue(0),
-    };
-    db
-      .mockImplementationOnce(() => insertChain)
-      .mockImplementationOnce(() => lookupChain)
-      .mockImplementationOnce(() => updateChain);
-
-    await expect(queueInternalLinkTaskForDryRun({
-      source_file: 'src/content/blog/source.md',
-      target_url: '/target/',
-      anchor_text: 'target anchor',
-    }, 'opp_new')).resolves.toBeNull();
-    expect(updateChain.whereIn).toHaveBeenCalledWith('status', expect.arrayContaining(['skipped', 'failed', 'patch_candidate']));
   });
 });
 
@@ -2370,7 +2267,7 @@ function loadRunnerWith({
   // The pre-draft topic-targeting gate (step 2d) needs the live blog corpus
   // and fails CLOSED without one; default a benign stub loader under any
   // explicit planner so drafting-path tests keep reaching the writer.
-  jest.doMock('../services/content/internal-link-planner', () => ({
+  jest.doMock('../services/content/astro-corpus-loader', () => ({
     loadAstroCorpusFromGitHub: jest.fn().mockResolvedValue([{
       path: 'src/content/blog/pest-control/seasonal-ant-pressure.md',
       url: '/pest-control/seasonal-ant-pressure/',
@@ -2378,7 +2275,6 @@ function loadRunnerWith({
     }]),
     ...(linkPlanner || {}),
   }));
-  if (internalLinkExecutor) jest.doMock('../services/content/internal-link-pr-executor', () => internalLinkExecutor);
   if (protectedPages) jest.doMock('../services/content/protected-pages', () => protectedPages);
   if (factsSufficiency) jest.doMock('../services/content/facts-sufficiency', () => factsSufficiency);
   const mockOrLoadFail = (path, value) => {
@@ -2640,110 +2536,6 @@ describe('runNext claim failures', () => {
   });
 });
 
-describe('runNext internal-link post-merge verification', () => {
-  test('optionally verifies merged internal-link PRs before claiming a new opportunity', async () => {
-    const previousVerify = process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN;
-    process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN = 'true';
-    try {
-      const queue = {
-        claimNext: jest.fn().mockResolvedValue(null),
-      };
-      const internalLinkExecutor = {
-        runPostMergeVerification: jest.fn().mockResolvedValue({
-          count: 2,
-          results: [
-            { task_id: 'task-1', status: 'verified' },
-            { task_id: 'task-2', status: 'merged', failure_reason: 'internal_link_verify_empty_live_html' },
-          ],
-        }),
-      };
-      const runner = loadRunnerWith({ queue, briefBuilder: {}, internalLinkExecutor });
-
-      const result = await runner.runNext();
-
-      expect(internalLinkExecutor.runPostMergeVerification).toHaveBeenCalledWith({ limit: 10 });
-      expect(queue.claimNext).toHaveBeenCalled();
-      expect(result.outcome).toBe('skipped_no_opportunity');
-      expect(result.internal_link_verify_count).toBe(2);
-      expect(result.internal_link_verified_count).toBe(1);
-      expect(result.internal_link_verify_failed_count).toBe(1);
-    } finally {
-      if (previousVerify === undefined) delete process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN;
-      else process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN = previousVerify;
-    }
-  });
-
-  test('verification errors do not block opportunity claiming', async () => {
-    const previousVerify = process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN;
-    process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN = 'true';
-    try {
-      const claimedAt = new Date('2026-05-28T07:30:00Z');
-      const queue = {
-        claimNext: jest.fn().mockResolvedValue({
-          id: 'opp_verify_nonblocking',
-          action_type: 'add_internal_links',
-          claimed_at: claimedAt,
-        }),
-        pendingReview: jest.fn().mockResolvedValue(true),
-        release: jest.fn().mockResolvedValue(true),
-      };
-      const briefBuilder = {
-        compose: jest.fn().mockResolvedValue({
-          id: 'brief_verify_nonblocking',
-          action_type: 'add_internal_links',
-          page_type: 'internal-link',
-          target_url: '/pest-control-bradenton-fl/',
-          target_keyword: 'pest control bradenton',
-        }),
-      };
-      const linkPlanner = {
-        planForTarget: jest.fn().mockReturnValue([]),
-      };
-      const internalLinkExecutor = {
-        runPostMergeVerification: jest.fn().mockRejectedValue(new Error('GitHub unavailable')),
-      };
-      const runner = loadRunnerWith({ queue, briefBuilder, linkPlanner, internalLinkExecutor });
-
-      const result = await runner.runNext();
-
-      expect(result.internal_link_verify_error).toBe('GitHub unavailable');
-      expect(result.outcome).toBe('completed_pending_review');
-      expect(result.skip_reason).toBe('internal_links_dry_run_shadow');
-      expect(queue.pendingReview).toHaveBeenCalledWith('opp_verify_nonblocking', 'internal_links_dry_run_shadow', { claimToken: claimedAt });
-    } finally {
-      if (previousVerify === undefined) delete process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN;
-      else process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN = previousVerify;
-    }
-  });
-
-  test('verification timeouts do not block opportunity claiming', async () => {
-    const previousVerify = process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN;
-    const previousTimeout = process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_TIMEOUT_MS;
-    process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN = 'true';
-    process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_TIMEOUT_MS = '1';
-    try {
-      const queue = {
-        claimNext: jest.fn().mockResolvedValue(null),
-      };
-      const internalLinkExecutor = {
-        runPostMergeVerification: jest.fn(() => new Promise(() => {})),
-      };
-      const runner = loadRunnerWith({ queue, briefBuilder: {}, internalLinkExecutor });
-
-      const result = await runner.runNext();
-
-      expect(result.outcome).toBe('skipped_no_opportunity');
-      expect(result.internal_link_verify_error).toBe('internal_link_verify_timeout_1ms');
-      expect(queue.claimNext).toHaveBeenCalled();
-    } finally {
-      if (previousVerify === undefined) delete process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN;
-      else process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_BEFORE_RUN = previousVerify;
-      if (previousTimeout === undefined) delete process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_TIMEOUT_MS;
-      else process.env.AUTONOMOUS_INTERNAL_LINK_VERIFY_TIMEOUT_MS = previousTimeout;
-    }
-  });
-});
-
 describe('runNext Astro corpus loading', () => {
   test('loads uniqueness sibling pages from GitHub when ASTRO_REPO_DIR is unset', async () => {
     const previousAstroDir = process.env.ASTRO_REPO_DIR;
@@ -2817,55 +2609,6 @@ describe('runNext Astro corpus loading', () => {
     }
   });
 
-  test('a live internal-link run releases the claim when the corpus cannot load (retry, not "no candidates")', async () => {
-    const previousAstroDir = process.env.ASTRO_REPO_DIR;
-    const previousShadow = process.env.SHADOW_MODE_ADD_INTERNAL_LINKS;
-    delete process.env.ASTRO_REPO_DIR;
-    process.env.SHADOW_MODE_ADD_INTERNAL_LINKS = 'false';
-
-    try {
-      const claimedAt = new Date('2026-05-28T01:45:00Z');
-      const queue = {
-        claimNext: jest.fn().mockResolvedValue({
-          id: 'opp_links_optional_1',
-          action_type: 'add_internal_links',
-          claimed_at: claimedAt,
-        }),
-        pendingReview: jest.fn().mockResolvedValue(true),
-        skip: jest.fn().mockResolvedValue(true),
-        release: jest.fn().mockResolvedValue(true),
-      };
-      const briefBuilder = {
-        compose: jest.fn().mockResolvedValue({
-          id: 'brief_links_optional_1',
-          action_type: 'add_internal_links',
-          page_type: 'internal-link',
-          target_url: '/blog/ghost-ants/',
-          target_keyword: 'ghost ants',
-        }),
-      };
-      const linkPlanner = {
-        loadAstroCorpusFromGitHub: jest.fn().mockRejectedValue(new Error('GitHub token missing')),
-        planForTarget: jest.fn().mockReturnValue([]),
-      };
-      const runner = loadRunnerWith({ queue, briefBuilder, linkPlanner });
-
-      const result = await runner.runNext();
-
-      expect(result.outcome).toBe('failed');
-      expect(result.failure_message).toContain('GitHub token missing');
-      expect(linkPlanner.planForTarget).not.toHaveBeenCalled();
-      expect(queue.release).toHaveBeenCalledWith('opp_links_optional_1', { claimToken: claimedAt });
-      expect(queue.skip).not.toHaveBeenCalled();
-      expect(queue.pendingReview).not.toHaveBeenCalled();
-    } finally {
-      if (previousAstroDir === undefined) delete process.env.ASTRO_REPO_DIR;
-      else process.env.ASTRO_REPO_DIR = previousAstroDir;
-      if (previousShadow === undefined) delete process.env.SHADOW_MODE_ADD_INTERNAL_LINKS;
-      else process.env.SHADOW_MODE_ADD_INTERNAL_LINKS = previousShadow;
-    }
-  });
-
   test('required GitHub corpus load failures still fail closed for uniqueness gates', async () => {
     const previousAstroDir = process.env.ASTRO_REPO_DIR;
     const previousShadow = process.env.SHADOW_MODE_CREATE_CUSTOMER_QUESTION_PAGE;
@@ -2928,156 +2671,39 @@ describe('runNext Astro corpus loading', () => {
   });
 });
 
-describe('runNext internal-link shadow behavior', () => {
-  test('queues shadow internal-link tasks and runs dry-run validation so the queue can advance', async () => {
+describe('runNext retired internal-link robot behavior', () => {
+  test('cleanly skips legacy add_internal_links opportunities with internal_link_robot_retired', async () => {
     const claimedAt = new Date('2026-05-23T05:00:00Z');
     const queue = {
       claimNext: jest.fn().mockResolvedValue({
-        id: 'opp_links_1',
+        id: 'opp_links_retired_1',
         action_type: 'add_internal_links',
         claimed_at: claimedAt,
       }),
       complete: jest.fn().mockResolvedValue(true),
       pendingReview: jest.fn().mockResolvedValue(true),
+      skip: jest.fn().mockResolvedValue(true),
       release: jest.fn().mockResolvedValue(true),
     };
     const briefBuilder = {
       compose: jest.fn().mockResolvedValue({
-        id: 'brief_links_1',
+        id: 'brief_links_retired_1',
         action_type: 'add_internal_links',
         page_type: 'internal-link',
         target_url: 'https://www.wavespestcontrol.com/blog/ghost-ants-kitchen-florida/',
         target_keyword: 'ghost ants kitchen',
       }),
     };
-    const linkPlanner = {
-      planForTarget: jest.fn().mockReturnValue([
-        {
-          source_file: 'src/content/blog/ants-after-rain.md',
-          target_url: '/blog/ghost-ants-kitchen-florida/',
-          anchor_text: 'ghost ants in kitchens',
-        },
-      ]),
-    };
-    const internalLinkExecutor = {
-      runDryRun: jest.fn().mockResolvedValue({
-        count: 1,
-        results: [{ task_id: 'run_1', status: 'patch_candidate' }],
-      }),
-    };
-    const runner = loadRunnerWith({ queue, briefBuilder, linkPlanner, internalLinkExecutor });
+    const runner = loadRunnerWith({ queue, briefBuilder });
 
     const result = await runner.runNext();
 
-    expect(result.outcome).toBe('completed_pending_review');
-    expect(result.skip_reason).toBe('internal_links_dry_run_shadow');
-    expect(result.link_tasks_queued).toBe(1);
-    expect(briefBuilder.compose).toHaveBeenCalledWith('opp_links_1', {
-      persist: true,
-      skipSerp: true,
-    });
-    expect(linkPlanner.planForTarget).toHaveBeenCalledWith(expect.objectContaining({
-      url: 'https://www.wavespestcontrol.com/blog/ghost-ants-kitchen-florida/',
-      keyword: 'ghost ants kitchen',
-    }), expect.objectContaining({ opportunityId: 'opp_links_1' }));
-    expect(internalLinkExecutor.runDryRun).toHaveBeenCalledWith({ taskIds: ['run_1'], limit: 1 });
-    expect(queue.pendingReview).toHaveBeenCalledWith('opp_links_1', 'internal_links_dry_run_shadow', { claimToken: claimedAt });
+    expect(result.outcome).toBe('skipped_gate_fail');
+    expect(result.skip_reason).toBe('internal_link_robot_retired');
+    expect(queue.skip).toHaveBeenCalledWith('opp_links_retired_1', 'internal_link_robot_retired', { claimToken: claimedAt });
     expect(queue.complete).not.toHaveBeenCalled();
+    expect(queue.pendingReview).not.toHaveBeenCalled();
     expect(queue.release).not.toHaveBeenCalled();
-  });
-
-  test('a dry-run that only hit transient load failures releases the claim for retry', async () => {
-    const previousShadow = process.env.SHADOW_MODE_ADD_INTERNAL_LINKS;
-    process.env.SHADOW_MODE_ADD_INTERNAL_LINKS = 'false';
-    try {
-      const claimedAt = new Date('2026-05-23T05:10:00Z');
-      const queue = {
-        claimNext: jest.fn().mockResolvedValue({ id: 'opp_links_transient', action_type: 'add_internal_links', claimed_at: claimedAt }),
-        complete: jest.fn(), pendingReview: jest.fn(), skip: jest.fn(),
-        release: jest.fn().mockResolvedValue(true),
-      };
-      const briefBuilder = { compose: jest.fn().mockResolvedValue({ id: 'b', action_type: 'add_internal_links', page_type: 'internal-link', target_url: '/x/', target_keyword: 'x' }) };
-      const linkPlanner = { planForTarget: jest.fn().mockReturnValue([{ source_file: 's.md', target_url: '/x/', anchor_text: 'x' }]) };
-      const internalLinkExecutor = {
-        runDryRun: jest.fn().mockResolvedValue({ count: 1, results: [{ task_id: 'run_1', status: 'failed', failure_reason: 'GitHub 502' }] }),
-        isTransientLoadFailure: (r) => r === 'GitHub 502',
-      };
-      const runner = loadRunnerWith({ queue, briefBuilder, linkPlanner, internalLinkExecutor });
-      const result = await runner.runNext();
-      expect(result.outcome).toBe('deferred_gate_retry');
-      expect(queue.release).toHaveBeenCalledWith('opp_links_transient', { claimToken: claimedAt });
-      expect(queue.skip).not.toHaveBeenCalled();
-    } finally {
-      if (previousShadow === undefined) delete process.env.SHADOW_MODE_ADD_INTERNAL_LINKS;
-      else process.env.SHADOW_MODE_ADD_INTERNAL_LINKS = previousShadow;
-    }
-  });
-
-  test('an unshadowed run plans candidates and completes; it never opens or waits on a PR', async () => {
-    const previousShadow = process.env.SHADOW_MODE_ADD_INTERNAL_LINKS;
-    process.env.SHADOW_MODE_ADD_INTERNAL_LINKS = 'false';
-    try {
-      const claimedAt = new Date('2026-05-23T05:10:00Z');
-      const queue = {
-        claimNext: jest.fn().mockResolvedValue({
-          id: 'opp_links_live_1',
-          action_type: 'add_internal_links',
-          claimed_at: claimedAt,
-        }),
-        complete: jest.fn().mockResolvedValue(true),
-        pendingReview: jest.fn().mockResolvedValue(true),
-        release: jest.fn().mockResolvedValue(true),
-      };
-      const briefBuilder = {
-        compose: jest.fn().mockResolvedValue({
-          id: 'brief_links_live_1',
-          action_type: 'add_internal_links',
-          page_type: 'internal-link',
-          target_url: 'https://www.wavespestcontrol.com/pest-control-bradenton-fl/',
-          target_keyword: 'pest control bradenton fl',
-          city: 'Bradenton',
-          service: 'pest',
-        }),
-      };
-      const linkPlanner = {
-        planForTarget: jest.fn().mockReturnValue([
-          {
-            source_file: 'src/content/services/pest-control-quote-bradenton-fl.md',
-            target_url: '/pest-control-bradenton-fl/',
-            anchor_text: 'Bradenton pest control',
-          },
-        ]),
-      };
-      const internalLinkExecutor = {
-        runDryRun: jest.fn().mockResolvedValue({
-          count: 1,
-          results: [{ task_id: 'run_1', status: 'patch_candidate' }],
-        }),
-        runPrBatch: jest.fn().mockResolvedValue({
-          status: 'pr_open',
-          count: 1,
-          pr_url: 'https://github.com/wavespestcontrolfl/wavespestcontrol-astro/pull/88',
-        }),
-        requeueTransientDryRunFailures: jest.fn(async () => 0),
-      };
-      const runner = loadRunnerWith({ queue, briefBuilder, linkPlanner, internalLinkExecutor });
-
-      const result = await runner.runNext();
-
-      // Mixed results: transient failures are requeued before completing.
-      expect(internalLinkExecutor.requeueTransientDryRunFailures).toHaveBeenCalledWith([{ task_id: 'run_1', status: 'patch_candidate' }]);
-      // Shipping is the candidate sweep's job alone (one PR path).
-      expect(result.outcome).toBe('completed_planned');
-      expect(result.astro_pr_url).toBeUndefined();
-      expect(internalLinkExecutor.runDryRun).toHaveBeenCalledWith({ taskIds: ['run_1'], limit: 1 });
-      expect(internalLinkExecutor.runPrBatch).not.toHaveBeenCalled();
-      expect(queue.complete).toHaveBeenCalledWith('opp_links_live_1', expect.objectContaining({ claimToken: claimedAt }));
-      expect(queue.pendingReview).not.toHaveBeenCalled();
-      expect(queue.release).not.toHaveBeenCalled();
-    } finally {
-      if (previousShadow === undefined) delete process.env.SHADOW_MODE_ADD_INTERNAL_LINKS;
-      else process.env.SHADOW_MODE_ADD_INTERNAL_LINKS = previousShadow;
-    }
   });
 });
 
