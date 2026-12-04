@@ -16,6 +16,7 @@ const {
   customerLabelForField,
   validateTypedFindings,
 } = require('../services/service-report/activity-indicators');
+const { reportReconciliationIssues } = require('../services/service-report/report-reconciliation');
 const { FORMERLY_PUBLIC_KEYS } = require('../services/public-services-menu');
 const migration = require('../models/migrations/20261203230000_audit_closeout_truth_and_wildlife');
 
@@ -274,6 +275,30 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
       });
       expect(staleRemoval.body).toContain('Removed 6 traps on final check.');
       expect(staleRemoval.body).not.toContain('Removed 8 traps');
+
+      // Pre-submit reconciliation surfaces trap_removed_count_mismatch on both trapping and exclusion
+      const trappingIssues = reportReconciliationIssues({
+        technicianNotes: 'WHAT WE DID\nChecked 8 traps and removed 8 traps on final check.\nWHAT WE FOUND\nNo new captures.',
+        primaryFindingsType: 'rodent_trapping',
+        structuredFindings: { values: { traps_checked: 8, traps_removed: 6 } },
+      });
+      expect(trappingIssues).toEqual([
+        expect.objectContaining({
+          kind: 'trap_removed_count_mismatch',
+          message: expect.stringMatching(/8 traps removed.*6/),
+        }),
+      ]);
+      const exclIssues = reportReconciliationIssues({
+        technicianNotes: 'WHAT WE DID\nRemoved 8 traps on final check.\nWHAT WE FOUND\nNo remaining concerns.',
+        primaryFindingsType: 'rodent_exclusion',
+        structuredFindings: { values: { traps_removed: 6 } },
+      });
+      expect(exclIssues).toEqual([
+        expect.objectContaining({
+          kind: 'trap_removed_count_mismatch',
+          message: expect.stringMatching(/8 traps removed.*6/),
+        }),
+      ]);
     });
 
     test('validateTypedFindings rejects positive traps_removed on Initial setup', () => {

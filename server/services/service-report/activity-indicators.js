@@ -4172,6 +4172,7 @@ function trapScreenAcceptsBody({ typedSnapshot, companionSnapshots = [], staffVi
     && (!visibleTrapSnapshot || countContradictions(body, {
       traps_checked: visibleTrapSnapshot.values?.traps_checked,
       captures: visibleTrapSnapshot.values?.captures,
+      traps_removed: visibleTrapSnapshot.values?.traps_removed,
     }).length === 0);
 }
 
