@@ -425,6 +425,32 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
         title: 'New call lead',
         service: 'Cockroach Treatment Service',
       }));
+
+      // Same for rodent category (V1 coarse "Rodent Control" -> V2 "Rodent Trapping Service")
+      // and placeholder specific_service_name ("unknown") must never erase a valid V1 label.
+      const rodentDual = adoptV2PrimaryFields(
+        { matched_service: 'Rodent Control', requested_service: 'rats in attic' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'rodent',
+            specific_service_name: 'Rodent Trapping Service',
+          },
+        },
+      );
+      expect(rodentDual.merged.matched_service).toBe('Rodent Trapping Service');
+
+      const placeholderDual = adoptV2PrimaryFields(
+        { matched_service: 'General Pest Control', requested_service: 'bugs' },
+        {
+          ...v2Payload,
+          service_request: {
+            primary_service_category: 'pest_general',
+            specific_service_name: 'unknown',
+          },
+        },
+      );
+      expect(placeholderDual.merged.matched_service).toBe('General Pest Control');
     } finally {
       triggerSpy.mockRestore();
     }

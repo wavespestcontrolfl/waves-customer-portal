@@ -496,8 +496,20 @@ function mapCallNatureToLegacy(nature) {
 //     DIFFERENT values, merged.email is nulled and BOTH raw candidates ride
 //     on merged.email_candidates for the read-back card — never picked
 //     here. Equal-normalized values, V1-only, and V2-only are unaffected.
+const { concreteServiceText } = require('./workable-lead-signal');
+
+const V2_CATEGORY_COARSE_ALIASES = {
+  stinging_insect: 'General Pest Control',
+  exclusion: 'Rodent Control',
+  palm_injection: 'Tree & Shrub Care',
+};
+
+function coarseAliasForV2Category(v2Category, flatMatchedService) {
+  return V2_CATEGORY_COARSE_ALIASES[v2Category] || flatMatchedService || null;
+}
+
 function nonAssessmentServiceLabel(value) {
-  const s = typeof value === 'string' ? value.trim() : '';
+  const s = concreteServiceText(value);
   return s && !/^waves\s+assessment$/i.test(s) ? s : null;
 }
 
@@ -785,13 +797,7 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // outrank the actual wasp-nest family (codex r3 P2). Scoped to the exact
   // coarse alias per category so a cross-family V1 label (or the recurring
   // program from the owner backstop) is never overridden.
-  const V2_CATEGORY_COARSE_ALIASES = {
-    pest_general: 'General Pest Control',
-    stinging_insect: 'General Pest Control',
-    exclusion: 'Rodent Control',
-    palm_injection: 'Tree & Shrub Care',
-  };
-  const coarseAlias = V2_CATEGORY_COARSE_ALIASES[v2Category] || null;
+  const coarseAlias = coarseAliasForV2Category(v2Category, flat.matched_service);
   // An explicit V2 catalog pick outranks the family label, and BOTH replace
   // the category's own coarse alias — with a catalog pick present, the
   // fillers alone left a V1 'General Pest Control' canonically mislabeled
