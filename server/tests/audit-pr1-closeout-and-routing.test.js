@@ -6,6 +6,7 @@ const {
   EXPLICIT_KEY_APPLICATION_LOG,
   normalizeRequirements,
   isNoPesticideCloseoutEligible,
+  hasRodentBaitRefillEvidence,
 } = require('../services/service-closeout-requirements');
 const { PROJECT_TYPES } = require('../services/project-types');
 const {
@@ -66,6 +67,10 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
         'top_dressing',
         'wildlife_trapping',
       ]);
+      expect(isNoPesticideCloseoutEligible({ serviceType: 'Rodent Bait Station Check' })).toBe(true);
+      expect(hasRodentBaitRefillEvidence({ station_actions: 'Cleaned, Refilled' })).toBe(true);
+      expect(hasRodentBaitRefillEvidence({ bait_replaced: 'Yes' })).toBe(true);
+      expect(hasRodentBaitRefillEvidence({ station_actions: 'Cleaned, Secured', bait_replaced: 'No' })).toBe(false);
     });
   });
 
@@ -110,6 +115,13 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
         .toMatchObject({ programKey: 'palm_injection', reason: 'palm_lethal_bronzing', matchedVisit: expect.objectContaining({ visit: 4 }) });
       expect(matchServiceProtocol(protocols, 'Palm Injection Follow-Up', { serviceKey: 'palm_injection' }))
         .toMatchObject({ programKey: 'palm_injection', reason: 'palm_followup', matchedVisit: expect.objectContaining({ visit: 3 }) });
+      // Generic "Rodent Follow-Up" wording must NOT override explicit bait-station or exclusion-only keys
+      expect(matchServiceProtocol(protocols, 'Rodent Follow-Up', { serviceKey: 'rodent_bait_quarterly' }))
+        .toMatchObject({ programKey: 'rodent', reason: 'rodent_bait_station', matchedVisit: expect.objectContaining({ visit: 5 }) });
+      expect(matchServiceProtocol(protocols, 'Rodent Follow-Up', { serviceKey: 'rodent_exclusion_only' }))
+        .toMatchObject({ programKey: 'rodent', reason: 'rodent_exclusion', matchedVisit: expect.objectContaining({ visit: 3 }) });
+      expect(matchServiceProtocol(protocols, 'Rodent Follow-Up'))
+        .toMatchObject({ programKey: 'rodent', reason: 'rodent_followup', matchedVisit: expect.objectContaining({ visit: 4 }) });
     });
   });
 
@@ -164,6 +176,70 @@ describe('PR 1 audit closeout truth, trap count-out & explicit routing', () => {
       expect(res.headline).toContain('Final trap check and removal');
       expect(res.headline).not.toMatch(/repairs were completed/i);
       expect(res.body).toContain('Removed 8 traps on final check.');
+    });
+
+    test('rodent_exclusion trap-removal-only and combined inspection+removal skip repair fields and never claim repairs', () => {
+      const trapOnlyCheck = validateTypedFindings({
+        type: 'rodent_exclusion',
+        enforceRequired: true,
+        values: {
+          exclusion_work_completed: 'All traps removed (final check)',
+          traps_removed: 8,
+          remaining_concerns: 'No remaining concerns observed',
+        },
+      });
+      expect(trapOnlyCheck.ok).toBe(true);
+      expect(trapOnlyCheck.missing).toEqual([]);
+
+      const combined = buildTodaysResult({
+        projectType: 'rodent_exclusion',
+        reportTypeLabel: 'Rodent Exclusion',
+        values: {
+          exclusion_work_completed: 'Inspection only, All traps removed (final check)',
+          entry_points_addressed: 'Roof return gap',
+          traps_removed: 6,
+        },
+      });
+      expect(combined.headline).not.toMatch(/repairs were completed/i);
+      expect(combined.body).toContain('Possible entry points noted');
+      expect(combined.body).toContain('Removed 6 traps on final check.');
+    });
+
+    test('traps_removed of 0 with All traps removed chip is rejected and never publishes removed all traps', () => {
+      const trappingCheck = validateTypedFindings({
+        type: 'rodent_trapping',
+        values: {
+          species: 'Roof rat',
+          trap_visit_type: 'Follow-up check',
+          trap_actions: 'All traps removed (final check)',
+          traps_removed: 0,
+        },
+      });
+      expect(trappingCheck.ok).toBe(false);
+      expect(trappingCheck.errors.join(' ')).toMatch(/cannot be 0/i);
+
+      const exclCheck = validateTypedFindings({
+        type: 'rodent_exclusion',
+        values: {
+          exclusion_work_completed: 'All traps removed (final check)',
+          traps_removed: 0,
+        },
+      });
+      expect(exclCheck.ok).toBe(false);
+      expect(exclCheck.errors.join(' ')).toMatch(/cannot be 0/i);
+
+      const res = buildTodaysResult({
+        projectType: 'rodent_trapping',
+        reportTypeLabel: 'Rodent Trapping',
+        values: {
+          species: 'Roof rat',
+          trap_visit_type: 'Follow-up check',
+          traps_checked: 8,
+          trap_actions: 'All traps removed (final check)',
+          traps_removed: 0,
+        },
+      });
+      expect(res.body).not.toMatch(/removed all traps/i);
     });
 
     test('validateTypedFindings rejects positive traps_removed on Initial setup', () => {

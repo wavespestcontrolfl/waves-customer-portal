@@ -44,7 +44,7 @@ import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
 import { filterRankedProducts } from "../../lib/fast-complete-products";
 import {
-  STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, parseApplicationAreas,
+  STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, isNoPesticideCloseoutAllowed, parseApplicationAreas,
   rodentTrapCountOutWarning,
   termiteRecordFromVisit, trapSetupConflicts, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
@@ -12810,16 +12810,6 @@ export function CompletionPanel({
   const liveAdjustEligible = panelIsAdmin && !backfillQuietCloseout;
   const [visitOutcome, setVisitOutcome] = useState("completed");
   const [noPesticideApplied, setNoPesticideApplied] = useState(false);
-  const noPesticideEligible = (() => {
-    const key = String(service?.service_key_snapshot || service?.serviceKey || "").trim().toLowerCase();
-    if (key) {
-      return ["bed_bug_treatment", "bee_wasp_removal", "rodent_bait_quarterly", "rodent_bait_setup"].includes(key);
-    }
-    return /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i.test(String(service?.service_type || service?.serviceType || ""));
-  })();
-  useEffect(() => {
-    if ((selectedProducts.length > 0 || !noPesticideEligible) && noPesticideApplied) setNoPesticideApplied(false);
-  }, [selectedProducts.length, noPesticideEligible, noPesticideApplied]);
   const [customerRecap, setCustomerRecap] = useState("");
   const [recapSource, setRecapSource] = useState("template");
   const [recapStaleAfterEdit, setRecapStaleAfterEdit] = useState(false);
@@ -13357,6 +13347,10 @@ export function CompletionPanel({
   ].some(
     (values) => String(values?.trap_visit_type ?? "").trim() === "Initial setup",
   );
+  const noPesticideEligible = isNoPesticideCloseoutAllowed(service, findingsValues, companionState);
+  useEffect(() => {
+    if ((selectedProducts.length > 0 || !noPesticideEligible) && noPesticideApplied) setNoPesticideApplied(false);
+  }, [selectedProducts.length, noPesticideEligible, noPesticideApplied]);
   const [typedActivityScore, setTypedActivityScore] = useState(null);
   // Pin semantics (contract §4): while untouched, the score recomputes from
   // deriveScores[values[deriveField]]; the FIRST tap on the picker pins

@@ -695,7 +695,11 @@ function ruleFor(keyRule, rules, normalized, serviceType, programKey, keyless = 
   // Explicit later-stage wording ("Bed Bug Inspection Follow-Up") beats an
   // inspection stage rule, while heat/hybrid scope review always holds priority.
   if (later && named?.reason !== 'bed_bug_heat_scope_review') return later;
-  if (named?.explicitStage) return named;
+  // A rule with `followupOf` (e.g. rodent_followup) may only override an explicit
+  // catalog key that belongs to its follow-up chain — never rodent_bait_* or exclusion_only.
+  const explicitAllowed = named?.explicitStage
+    && (!named.followupOf || !keyRule || named.followupOf.includes(keyRule.reason));
+  if (explicitAllowed) return named;
   return later || keyRule || named;
 }
 

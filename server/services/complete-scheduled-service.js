@@ -566,13 +566,29 @@ function normalizeServiceTypeForTemplate(s) {
   return s.replace(/\s+services?$/i, '');
 }
 
-function validateNoPesticideApplied(noPesticideApplied, products, eligible = true) {
+function rodentBaitFindingsFromCompletion(completionProfile, structuredFindings, companionFindings) {
+  if (completionProfile?.findingsType === 'rodent_bait_station') return structuredFindings?.values || null;
+  if (!Array.isArray(companionFindings)) return null;
+  return companionFindings.find((entry) => entry?.type === 'rodent_bait_station')?.values || null;
+}
+
+function validateNoPesticideApplied(noPesticideApplied, products, eligible = true, context = null) {
   if (typeof noPesticideApplied !== 'boolean') {
     return { status: 400, body: { error: 'noPesticideApplied must be a boolean' } };
   }
   if (!noPesticideApplied) return null;
   if (!eligible) {
-    return { status: 400, body: { error: 'noPesticideApplied is only allowed for bed bug or bee/wasp visits' } };
+    return { status: 400, body: { error: 'noPesticideApplied is only allowed for bed bug, bee/wasp, or rodent bait station visits' } };
+  }
+  if (context) {
+    const rodentBaitValues = rodentBaitFindingsFromCompletion(
+      context.completionProfile,
+      context.structuredFindings,
+      context.companionFindings,
+    );
+    if (require('./service-closeout-requirements').hasRodentBaitRefillEvidence(rodentBaitValues)) {
+      return { status: 400, body: { error: 'noPesticideApplied cannot be true when rodent bait was refilled or replaced — log the bait product used' } };
+    }
   }
   if (Array.isArray(products)
     && products.some((p) => p && (p.productId || p.product_id || p.name || p.product_name))) {
@@ -4346,7 +4362,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
       serviceKey: completionProfile?.serviceKey || svc.service_key_snapshot,
       serviceType: svc.service_type,
     });
-    const noPesticideScopeErr = validateNoPesticideApplied(noPesticideApplied, products, noPesticideEligible);
+    const noPesticideScopeErr = validateNoPesticideApplied(
+      noPesticideApplied,
+      products,
+      noPesticideEligible,
+      { completionProfile, structuredFindings, companionFindings },
+    );
     if (noPesticideScopeErr) return noPesticideScopeErr;
     // Fast Complete's fixed re-service text. Asked for by the sheet, honored
     // only while both dark gates are on and the visit is (still) a pest

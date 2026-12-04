@@ -17,7 +17,7 @@ const NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS = new Set([
   'rodent_bait_quarterly',
   'rodent_bait_setup',
 ]);
-const NO_PESTICIDE_ELIGIBLE_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging/i;
+const NO_PESTICIDE_ELIGIBLE_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
 
 // Explicit per-key application-log truth (2026-12-03 full service-lane audit):
 // category/regex inference misclassified EPA rodenticide bait stations as no-log
@@ -39,6 +39,14 @@ function isNoPesticideCloseoutEligible({ serviceKey, serviceType } = {}) {
   const key = String(serviceKey || '').trim().toLowerCase();
   if (key) return NO_PESTICIDE_ELIGIBLE_SERVICE_KEYS.has(key);
   return NO_PESTICIDE_ELIGIBLE_RE.test(String(serviceType || ''));
+}
+
+function hasRodentBaitRefillEvidence(findingsValues) {
+  if (!findingsValues || typeof findingsValues !== 'object') return false;
+  if (String(findingsValues.bait_replaced || '').trim().toLowerCase() === 'yes') return true;
+  const actions = String(findingsValues.station_actions || '')
+    .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return actions.includes('refilled');
 }
 
 const INFERRED_SOURCES = new Set(['default', 'inferred_v1', 'fallback_inference']);
@@ -421,6 +429,7 @@ module.exports = {
   inferCloseoutDefaults,
   normalizeRequirements,
   isNoPesticideCloseoutEligible,
+  hasRodentBaitRefillEvidence,
   resolveCloseoutRequirementsForJobs,
   buildCloseoutRequirementsSnapshot,
   frozenCloseoutRequirements,

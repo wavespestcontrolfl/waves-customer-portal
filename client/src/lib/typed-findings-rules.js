@@ -14,13 +14,15 @@ import { isPerGallonUnit, tankOwnerRow } from "./product-rate-prefill";
 // tech gets the normal pre-submit prompt instead of a post-submit 422
 // (Codex P2).
 export function typedFieldRequiredNow(field, values) {
-  if (field?.required) return true;
   const rule = field?.requiredUnless;
-  if (!rule?.field) return false;
-  const driver = String(values?.[rule.field] ?? "").trim();
-  if (!driver) return false;
-  const excluded = Array.isArray(rule.values) ? rule.values : [rule.value];
-  return !excluded.includes(driver);
+  if (rule?.field) {
+    const driver = String(values?.[rule.field] ?? "").trim();
+    if (!driver) return Boolean(field?.required);
+    const excluded = Array.isArray(rule.values) ? rule.values : [rule.value];
+    const parts = driver.split(",").map((s) => s.trim()).filter(Boolean);
+    return parts.length > 0 && !parts.every((part) => excluded.includes(part));
+  }
+  return Boolean(field?.required);
 }
 
 // Mirrors the server's final-score vs findings cleared-boundary rule
@@ -166,23 +168,60 @@ function isFinalTrapRemovalChecked(values) {
   return joined.includes("all traps removed (final check)");
 }
 
+function hasRodentBaitRefill(values) {
+  if (!values || typeof values !== "object") return false;
+  if (String(values.bait_replaced ?? "").trim().toLowerCase() === "yes") return true;
+  return String(values.station_actions ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .includes("refilled");
+}
+
+const NO_PESTICIDE_ELIGIBLE_KEYS = new Set([
+  "bed_bug_treatment",
+  "bee_wasp_removal",
+  "rodent_bait_quarterly",
+  "rodent_bait_setup",
+]);
+const NO_PESTICIDE_ELIGIBLE_NAME_RE = /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging|rodent[\s_-]*bait/i;
+
+export function isNoPesticideCloseoutAllowed(service, findingsValues, companionState = null) {
+  const key = String(service?.service_key_snapshot || service?.serviceKey || "").trim().toLowerCase();
+  const baseEligible = key
+    ? NO_PESTICIDE_ELIGIBLE_KEYS.has(key)
+    : NO_PESTICIDE_ELIGIBLE_NAME_RE.test(String(service?.service_type || service?.serviceType || ""));
+  if (!baseEligible) return false;
+  if (hasRodentBaitRefill(findingsValues)) return false;
+  if (hasRodentBaitRefill(companionState?.rodent_bait_station?.values)) return false;
+  return true;
+}
+
 // Non-blocking count-out warning for rodent trapping and exclusion closeouts.
 export function rodentTrapCountOutWarning(schemaType, values, { priorTrapsSet = null } = {}) {
   if (schemaType !== "rodent_trapping" && schemaType !== "rodent_exclusion") return null;
   if (schemaType === "rodent_trapping" && String(values?.trap_visit_type ?? "").trim() === "Initial setup") return null;
   const expected = expectedTrapCount(values, priorTrapsSet);
-  if (expected == null) return null;
   const removed = parseOptionalCount(values?.traps_removed);
-  if (removed == null) {
-    return isFinalTrapRemovalChecked(values)
+  const finalMarked = isFinalTrapRemovalChecked(values);
+  if (finalMarked && removed == null) {
+    return expected != null
       ? `Marked all traps removed without recording Traps removed (expected ${expected}).`
-      : null;
+      : "Marked all traps removed without recording Traps removed — enter how many traps were removed.";
   }
-  if (removed < expected) {
+  if (finalMarked && removed === 0) {
+    return 'Traps removed is 0 while "All traps removed (final check)" is selected — enter the number removed or clear the final-check chip.';
+  }
+  if (expected != null && removed != null && removed < expected) {
     const remaining = expected - removed;
     return `Removed ${removed} of ${expected} traps — verify remaining ${remaining} trap${remaining === 1 ? "" : "s"} before leaving or keep open.`;
   }
   return null;
+}
+
+function trapRemovalZeroConflict(schemaType, values) {
+  if (schemaType !== "rodent_trapping" && schemaType !== "rodent_exclusion") return null;
+  if (parseOptionalCount(values?.traps_removed) !== 0 || !isFinalTrapRemovalChecked(values)) return null;
+  return 'Traps removed cannot be 0 when "All traps removed (final check)" is selected — enter the number removed or clear the final-check chip';
 }
 
 // Initial-setup constraints on rodent trapping, mirrored before submit so a
@@ -190,8 +229,10 @@ export function rodentTrapCountOutWarning(schemaType, values, { priorTrapsSet = 
 // #3159): the messages mirror validateTypedFindings in
 // activity-indicators.js. [] for any other form or visit.
 export function trapSetupConflicts(schemaType, values) {
-  if (schemaType !== "rodent_trapping" || String(values?.trap_visit_type ?? "").trim() !== "Initial setup") return [];
   const conflicts = [];
+  const zeroConflict = trapRemovalZeroConflict(schemaType, values);
+  if (zeroConflict) conflicts.push(zeroConflict);
+  if (schemaType !== "rodent_trapping" || String(values?.trap_visit_type ?? "").trim() !== "Initial setup") return conflicts;
   const followUpOnly = String(values?.trap_actions ?? "")
     .split(",")
     .map((s) => s.trim())

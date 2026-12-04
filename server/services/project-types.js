@@ -371,7 +371,7 @@ const PROJECT_TYPES = {
     // back to its generic sentence and the entry-points sentence carries the
     // location detail. Copy-map labels stay for stored snapshots.
     findingsFields: [
-      { key: 'entry_points_addressed', label: 'Entry points addressed', type: 'chips', section: 'Entry points', options: [
+      { key: 'entry_points_addressed', label: 'Entry points addressed', type: 'chips', section: 'Entry points', requiredUnless: { field: 'exclusion_work_completed', values: ['Inspection only', 'All traps removed (final check)'] }, options: [
         'Garage door gaps', 'AC line penetration', 'Plumbing / electrical penetration',
         'Roof return gap', 'Soffit / fascia gap', 'Vent / screen opening',
         'Door sweep gap', 'Weep hole / open masonry gap', 'Foundation gap', 'Other',
@@ -382,7 +382,7 @@ const PROJECT_TYPES = {
         'Temporary seal', 'Permanent exclusion repair', 'All traps removed (final check)', 'Inspection only',
       ] },
       { key: 'traps_removed', detail: true, label: 'Traps removed (final check)', type: 'count', section: 'Trap count-out' },
-      { key: 'exclusion_materials', label: 'Materials used', type: 'chips', section: 'Work completed', options: [
+      { key: 'exclusion_materials', label: 'Materials used', type: 'chips', section: 'Work completed', requiredUnless: { field: 'exclusion_work_completed', values: ['Inspection only', 'All traps removed (final check)'] }, options: [
         'Hardware cloth', 'Rodent-resistant mesh', 'Sealant', 'Foam + mesh backing',
         'Sheet metal', 'Door sweep / weatherstrip', 'Vent cover', 'Concrete / mortar patch', 'Other',
       ] },

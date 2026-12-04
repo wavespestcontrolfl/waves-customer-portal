@@ -1050,6 +1050,18 @@ function legacyAreasForFindingsType(type) {
   return new Set(LEGACY_COMPLETION_AREAS.categories[LEGACY_COMPLETION_AREAS.byFindingsType[type]] || []);
 }
 
+function validateRodentTrapRemoval(type, values, errors) {
+  if (type !== 'rodent_trapping' && type !== 'rodent_exclusion') return;
+  const rawRemoved = values.traps_removed;
+  const hasExplicitRemoved = rawRemoved != null && String(rawRemoved).trim() !== '';
+  if (!hasExplicitRemoved || parseNonNegativeInt(rawRemoved) !== 0) return;
+  const fieldKey = type === 'rodent_exclusion' ? 'exclusion_work_completed' : 'trap_actions';
+  const chips = String(values[fieldKey] || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (chips.includes('all traps removed (final check)')) {
+    errors.push('Traps removed cannot be 0 when "All traps removed (final check)" is selected — enter the number removed or clear the final-check chip');
+  }
+}
+
 function validateRodentTrappingSetup(values, errors) {
   const followUpOnly = String(values.trap_actions || '')
     .split(',').map((s) => s.trim()).filter(Boolean)
@@ -1343,6 +1355,7 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
   if (type === 'rodent_trapping' && String(values.trap_visit_type || '').trim() === 'Initial setup') {
     validateRodentTrappingSetup(values, errors);
   }
+  validateRodentTrapRemoval(type, values, errors);
   // rodent_sanitation publishes "contamination was cleaned and sanitized"
   // copy — with evidence_cleaned retired (2026-07-23), the work chips are
   // the only proof cleanup happened. A submission whose only work chip is
@@ -1484,7 +1497,9 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
     // selections but a plain trim check would accept it (Codex P2). A
     // required chips field needs at least one non-empty part.
     const fieldTypeByKey = new Map(fields.map((f) => [f.key, f.type]));
+    const skipExclusionRepairFields = type === 'rodent_exclusion' && exclusionNoRepairsOnly(values);
     for (const key of requiredFindingsFieldsFor(type, { companion })) {
+      if (skipExclusionRepairFields && (key === 'entry_points_addressed' || key === 'exclusion_materials')) continue;
       const value = values[key];
       const isEmpty = ['chips', 'multi_select'].includes(fieldTypeByKey.get(key))
         ? String(value ?? '').split(',').map((s) => s.trim()).filter(Boolean).length === 0
@@ -1582,8 +1597,11 @@ function trapCountPhrases(values, initialSetup) {
 }
 
 function trapRemovalPhrase(values, actions) {
-  const removed = parseNonNegativeInt(values.traps_removed);
+  const rawRemoved = values.traps_removed;
+  const hasExplicitRemoved = rawRemoved != null && String(rawRemoved).trim() !== '';
+  const removed = parseNonNegativeInt(rawRemoved);
   if (removed > 0) return `removed ${removed} trap${removed === 1 ? '' : 's'}`;
+  if (hasExplicitRemoved && removed === 0) return null;
   if (actions.includes('all traps removed (final check)')) return 'removed all traps';
   return actions.includes('trap removed') ? 'removed traps' : null;
 }
@@ -3185,6 +3203,7 @@ function exclusionTrapRemovalOnly(values = {}) {
 function buildExclusionStoryParts(values, { areas, points, materials, whatWeDid }) {
   const inspectionOnly = exclusionInspectionOnly(values);
   const trapOnly = exclusionTrapRemovalOnly(values);
+  const noRepairs = exclusionNoRepairsOnly(values);
   const removed = parseNonNegativeInt(values.traps_removed);
   const removedSentence = removed > 0
     ? `Removed ${removed} trap${removed === 1 ? '' : 's'} on final check.`
@@ -3192,12 +3211,13 @@ function buildExclusionStoryParts(values, { areas, points, materials, whatWeDid 
   let headline = 'Exclusion repairs were completed to reduce rodent access and help prevent re-entry.';
   if (inspectionOnly) headline = 'An exclusion inspection was completed to identify potential rodent access points.';
   else if (trapOnly) headline = 'Final trap check and removal was completed today.';
+  else if (noRepairs) headline = 'An exclusion inspection and final trap check were completed today.';
   const workNoun = inspectionOnly
     ? 'a rodent exclusion inspection'
-    : (trapOnly ? 'a final trap check and removal' : 'rodent exclusion work');
+    : (trapOnly ? 'a final trap check and removal' : (noRepairs ? 'a rodent exclusion inspection and final trap check' : 'rodent exclusion work'));
   const descriptive = [
     areas.length ? `Completed ${workNoun} today around the ${joinPhrases(areas)}.` : `Completed ${workNoun} today.`,
-    points.length ? `${inspectionOnly || trapOnly ? 'Possible entry points noted' : 'Entry points addressed'} included the ${joinPhrases(points)}.` : null,
+    points.length ? `${noRepairs ? 'Possible entry points noted' : 'Entry points addressed'} included the ${joinPhrases(points)}.` : null,
     whatWeDid,
     removedSentence,
     materials.length ? `Materials used included ${joinPhrases(materials)}.` : null,
