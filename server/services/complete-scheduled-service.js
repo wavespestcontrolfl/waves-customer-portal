@@ -7993,6 +7993,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           lateCloseReviewKept = lateCloseChoiceKept({ lateCloseEligible, requestReview, reviewAskAllowed, reviewSuppression });
           if (isBackfillCompletion && !lateCloseEligible) reviewFirstAskLock = null;
           const structuredNotes = {
+            ...require('./closeout-handoff').treatmentAddonOutcomesNotesField(completionInput?.body),
             ...(propertyAreaSnapshot ? { propertyServiceArea: propertyAreaSnapshot } : {}),
             // Frozen with the record itself, so no reader (recap-delivery's
             // video-recap refusal) can ever see this visit's record without
@@ -11412,8 +11413,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // hoisted BEFORE existing/pre-minted invoice lookups assign `invoice`, `payUrl`,
     // or `invoiceCreated` so unpaid invoices are never exposed to account credit,
     // autopay, card-hold capture, or pay-link SMS before office review.
-    const unrecordedChemicalAddOnHold = (lawnWarningFindings.length ? lawnWarningFindings : savedLawnWarningFindings(record))
-      .some((f) => f && f.code === areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE);
+    const addonBillingReview = await require('../services/closeout-handoff').evaluateAddOnBillingReview({
+      lawnWarningFindings,
+      savedFindings: savedLawnWarningFindings(record),
+      applicationRequiredCode: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
+      knex: db,
+      serviceId: svc.id,
+      completionInput,
+      record,
+      skipTreatmentCheck: Boolean(systemQuietCloseout || recapReviewOnly || isIncompleteVisit),
+    });
+    const unrecordedChemicalAddOnHold = addonBillingReview.hold;
     let existingCompletionInvoice = null;
     // GATE_REPORT_AFTER_PAY: the payment this visit is held on, as its
     // payment's closeout recorded it (linkReportAfterPayHold; null with the
@@ -12189,29 +12199,15 @@ async function completeScheduledService(completionInput, packetContext = null) {
       let holdAlertError = null;
       try {
         const { raiseAdminAlert } = require('../services/admin-alert-compose');
-        holdAlert = await raiseAdminAlert('billing', {
-          area: 'Billing',
-          action: 'review held invoice for unverified chemical add-on',
-          why: unpaidExistingOnChemicalHold
-            ? 'A chemical area add-on had no recorded application, so collection on the open invoice was held.'
-            : 'A chemical area add-on was completed without a recorded product application, so automatic invoicing was held.',
-          severity: 'needs-you',
-          who: 'person',
-          link: `/admin/customers?customerId=${svc.customer_id}`,
-          subject: { type: 'visit', id: String(svc.id) },
-          doneWhen: 'invoice_reviewed',
-        }, {
-          bell: true,
-          dedupeKey: `unrecorded_chemical_addon_billing:${svc.id}`,
-          detail: `Visit ${svc.id} (${svc.service_type || 'service'}) completed with a chemical add-on warning (no product application recorded). Confirm with the technician whether the add-on was applied before issuing or collecting the invoice.`,
-          metadata: {
-            scheduledServiceId: svc.id,
-            serviceRecordId: record?.id || null,
-            customerId: svc.customer_id,
-            heldInvoiceId: preMintedInvoice?.id || existingCompletionInvoice?.id || null,
-            reason: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
-          },
+        const { spec, options } = require('../services/closeout-handoff').buildAddOnBillingHoldAlertInput({
+          svc,
+          record,
+          review: addonBillingReview,
+          unpaidExistingOnChemicalHold,
+          heldInvoiceId: preMintedInvoice?.id || existingCompletionInvoice?.id || null,
+          applicationRequiredCode: areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
         });
+        holdAlert = await raiseAdminAlert('billing', spec, options);
       } catch (holdAlertErr) {
         holdAlertError = holdAlertErr;
       }
@@ -14472,6 +14468,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         svc, record, invoice, payUrl, alreadyPaid, invoiceCreated,
         issuedInvoiceCloseout, recapReviewOnly, visitPerformed, terminalCompletionInvoice, packetEffects, invoiceLookupFailed,
         unrecordedChemicalAddOnHold,
+        addonBillingReview,
         heldExistingInvoice: unpaidExistingOnChemicalHold ? (preMintedInvoice || existingCompletionInvoice) : null,
         quietBackfill: isBackfillCompletion,
         serviceDate: serviceDateOnly(record?.service_date),
@@ -17086,8 +17083,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         reviewEnrollment = await ReviewService.enrollPostService({
           customerId: svc.customer_id,
           serviceRecordId: record.id,
-          // What became of the report text (re-read from the record the delivery
-          // leg stamped); null = no anchor.
+          // GATE_REVIEW_ASK_AFTER_REPORT: what became of the report text (re-read
+          // from the record the delivery leg stamped); null = no anchor.
           reportTextAnchor: await ReviewService.reportTextAnchorForRecord(record.id),
           // Direct visit identity for plan resolution (codex #3235 r5 P1).
           scheduledServiceId: svc.id || null,
@@ -17484,6 +17481,18 @@ async function completeScheduledService(completionInput, packetContext = null) {
       isIncomplete: isIncompleteVisit,
       completionProfile,
     });
+    const skippedAddonAlertFailure = await require('../services/closeout-handoff').ensureSkippedAddonFollowupAlert({
+      svc,
+      record,
+      review: addonBillingReview,
+      billingHeld: Boolean(chemicalAddOnBillingHoldApplies || anyUnpaidHeldOnVisit),
+      confirmedCovered: Boolean(alreadyPaid || prepaidCovered || autopayCoversVisit || annualPrepayCovered),
+      billingAlertSent: Boolean(chemicalAddOnBillingHoldApplies),
+      completionInput,
+      completionAttempt,
+      CompletionAttempts,
+    });
+    if (skippedAddonAlertFailure) return skippedAddonAlertFailure;
 
     const responsePayload = {
       success: true,

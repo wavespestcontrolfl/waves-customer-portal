@@ -2,6 +2,7 @@ import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentC
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
+import { TreatmentAddonsSection, treatmentAddonsFromService, useTreatmentAddonsCheck } from "../../components/tech/TreatmentAddonsCheck";
 import { deriveLegacyPrimarySubmission, deriveLegacyAddonSubmission } from '@legacy-visit-money-submission';
 import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 // client/src/pages/admin/SchedulePage.jsx
@@ -12902,6 +12903,7 @@ export function CompletionPanel({
   const [tracedLinearFt, setTracedLinearFt] = useState(null);
   const [customerInteraction, setCustomerInteraction] = useState(DEFAULT_CUSTOMER_INTERACTION);
   const [customerConcern, setCustomerConcern] = useState("");
+  const addonCheck = useTreatmentAddonsCheck(treatmentAddonsFromService(service));
 
   // Bait station map (station-map-v1). Only station-typed completions
   // (termite or rodent, primary or companion) surface the station step — the
@@ -19222,6 +19224,7 @@ export function CompletionPanel({
       // The invoice fields of the body: the Fast Complete sheets build theirs
       // with the same helper (lib/completion-invoice-fields.js).
       Object.assign(body, completionInvoiceFields(service));
+      addonCheck.applyToCompletionBody(body);
       // Once the completion is KNOWN COMMITTED, every submit — automatic
       // retry or the manual one after give-up — replays the committed body
       // byte-for-byte through replayCommittedCompletion above; a fresh build
@@ -21932,7 +21935,9 @@ export function CompletionPanel({
                 — no manual "Customer recap" box or SMS preview here. */}
             {/* Customer interaction */}
             {!quickComplete && (
-              <Field label="Customer interaction">
+              <>
+                <TreatmentAddonsSection check={addonCheck} locked={submitting} />
+                <Field label="Customer interaction">
                 {" "}
                 {/* Single-choice → native select, same no-pills directive. */}
                 <ProjectFindingFieldInput
@@ -21958,6 +21963,7 @@ export function CompletionPanel({
                   />
                 )}
               </Field>
+              </>
             )}
             {/* Tech-side Pest Pressure rating — companion to the
                 customer-side capture; either source feeds the engine's
@@ -24431,7 +24437,9 @@ export function CompletionPanel({
               (CompletionRecap.generateRecap). Kept in lockstep with the mobile layout. */}
           {/* Customer Interaction */}
           {!quickComplete && (
-            <div style={{ marginBottom: 20 }}>
+            <>
+              <TreatmentAddonsSection check={addonCheck} locked={submitting} />
+              <div style={{ marginBottom: 20 }}>
               {" "}
               <label style={labelStyle}>Customer Interaction</label>{" "}
               {/* Single-choice \u2192 native select, same no-pills directive. */}
@@ -24458,6 +24466,7 @@ export function CompletionPanel({
                 />
               )}
             </div>
+            </>
           )}
           {/* Tech-side Pest Pressure rating — desktop variant. Mirrors the
               mobile picker at line ~7392. Same `techRatingAllowed`

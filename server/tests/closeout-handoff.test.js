@@ -352,6 +352,215 @@ describe('summarizeHandoffNote, loadLastTechHandoff, & handoffContextField', () 
   });
 });
 
+describe('treatmentAddonsContextField, evaluateAddOnBillingReview, buildAddOnBillingHoldAlertInput, & ensureSkippedAddonFollowupAlert (Same-Driveway PR 1C)', () => {
+  const {
+    isTreatmentAddon,
+    treatmentAddonsContextField,
+    evaluateAddOnBillingReview,
+    buildAddOnBillingHoldAlertInput,
+    ensureSkippedAddonFollowupAlert,
+  } = require('../services/closeout-handoff');
+
+  test('filters out billing-only items (Termite Bond, WaveGuard Membership) and area_addon_* while keeping treatments', () => {
+    expect(isTreatmentAddon({ service_key_snapshot: 'termite_bait_station', service_name: 'Termite Bait Station' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'rodent_bait_station', service_name: 'Rodent Bait Station' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'mosquito_treatment', service_name: 'Mosquito Treatment' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'mosquito_treatment', service_name: 'WaveGuard Mosquito Treatment' })).toBe(true);
+    expect(isTreatmentAddon({ service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' })).toBe(false);
+    expect(isTreatmentAddon({ service_key_snapshot: 'waveguard_membership', service_name: 'WaveGuard Membership' })).toBe(false);
+    expect(isTreatmentAddon({ service_key_snapshot: 'area_addon_fire_ant', service_name: 'Fire Ant Spot Treatment' })).toBe(false);
+  });
+
+  test('returns { treatmentAddons } when treatments exist, {} when none, and { treatmentAddonsUnavailable: true } on DB failure', async () => {
+    const fakeKnex = (rows) => () => ({
+      where() { return this; },
+      orderBy() { return this; },
+      select: async () => rows,
+    });
+    expect(await treatmentAddonsContextField(fakeKnex([
+      { id: 'a1', service_id: 's1', service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' },
+      { id: 'a2', service_id: 's2', service_key_snapshot: 'termite_bait_station', service_name: 'Termite Bait Station' },
+    ]), 'svc-1')).toEqual({
+      treatmentAddons: [{ id: 'a2', serviceId: 's2', serviceKey: 'termite_bait_station', serviceName: 'Termite Bait Station' }],
+    });
+    expect(await treatmentAddonsContextField(fakeKnex([
+      { id: 'a1', service_id: 's1', service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' },
+    ]), 'svc-1')).toEqual({});
+    const failingKnex = () => ({ where() { return this; }, orderBy() { return this; }, select: async () => { throw new Error('db down'); } });
+    expect(await treatmentAddonsContextField(failingKnex, 'svc-1')).toEqual({ treatmentAddonsUnavailable: true });
+  });
+
+  test('verifies every scheduled treatment add-on by ID (including snake_case/emoji names), holds on missing or skipped outcomes, and fails closed on DB errors', async () => {
+    const fakeKnex = (rows) => () => ({ where() { return this; }, select: async () => rows });
+    const rows = [
+      { id: 'a1', service_key_snapshot: 'termite_bond', service_name: 'Termite Bond' },
+      { id: 'a2', service_key_snapshot: 'termite_bait_station', service_name: 'termite_bait_station' },
+    ];
+    const missing = await evaluateAddOnBillingReview({ knex: fakeKnex(rows), serviceId: 'svc-1', completionInput: { body: {} } });
+    expect(missing.hold).toBe(true);
+    expect(missing.treatmentAddonHold).toBe(true);
+    expect(missing.missingRows).toHaveLength(1);
+    expect(missing.missingRows[0].label).toBe('Additional treatment');
+
+    // Explicit done outcome with a non-blank note for every treatment add-on allows normal billing
+    const allDone = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', status: 'done', note: 'Checked 12 stations' }] } },
+    });
+    expect(allDone.hold).toBe(false);
+    expect(allDone.skippedRows).toEqual([]);
+    expect(allDone.missingRows).toEqual([]);
+
+    // Done outcome with empty/blank or non-string note stays unconfirmed and holds billing
+    const blankDoneNote = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', status: 'done', note: '   ' }] } },
+    });
+    expect(blankDoneNote.hold).toBe(true);
+    expect(blankDoneNote.missingRows).toHaveLength(1);
+
+    const objectNote = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', status: 'done', note: { bogus: true } }] } },
+    });
+    expect(objectNote.hold).toBe(true);
+    expect(objectNote.missingRows).toHaveLength(1);
+
+    // Duplicate IDs with conflicting outcomes (not_done followed by done) MUST hold billing
+    const conflictingDupes = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: {
+        body: {
+          treatmentAddonOutcomes: [
+            { id: 'a2', status: 'not_done', reason: 'Locked gate' },
+            { id: 'a2', status: 'done', note: 'Attempted override' },
+          ],
+        },
+      },
+    });
+    expect(conflictingDupes.hold).toBe(true);
+    expect(conflictingDupes.missingRows).toHaveLength(1);
+
+    // Contradictory entry in notDoneTreatmentAddons carrying status:'done' MUST hold billing
+    const contradictoryNotDone = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { notDoneTreatmentAddons: [{ id: 'a2', status: 'done', note: 'Sneaky done' }] } },
+    });
+    expect(contradictoryNotDone.hold).toBe(true);
+    expect(contradictoryNotDone.missingRows).toHaveLength(1);
+
+    // Stale/wrong ID with matching name must NOT confirm a different scheduled row
+    const staleId = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'stale-99', serviceName: 'termite_bait_station', status: 'done', note: 'Done' }] } },
+    });
+    expect(staleId.hold).toBe(true);
+    expect(staleId.missingRows).toHaveLength(1);
+
+    const skippedSnake = await evaluateAddOnBillingReview({
+      knex: fakeKnex(rows), serviceId: 'svc-1',
+      completionInput: { body: { treatmentAddonOutcomes: [{ id: 'a2', serviceName: 'termite_bait_station', status: 'not_done', reason: 'Locked gate' }] } },
+    });
+    expect(skippedSnake.hold).toBe(true);
+    expect(skippedSnake.skippedRows).toHaveLength(1);
+    expect(skippedSnake.skippedRows[0].label).toBe('Additional treatment (Locked gate)');
+
+    const billingOnly = await evaluateAddOnBillingReview({
+      knex: fakeKnex([rows[0]]), serviceId: 'svc-1',
+      completionInput: { body: { notDoneTreatmentAddons: [{ id: 'a1', serviceName: 'Termite Bond' }] } },
+    });
+    expect(billingOnly.hold).toBe(false);
+    expect(billingOnly.skippedRows).toEqual([]);
+
+    const failingKnex = () => ({ where() { return this; }, select: async () => { throw new Error('db down'); } });
+    const dbErr = await evaluateAddOnBillingReview({ knex: failingKnex, serviceId: 'svc-1', completionInput: { body: {} } });
+    expect(dbErr.hold).toBe(true);
+    expect(dbErr.lookupFailed).toBe(true);
+  });
+
+  test('builds distinct billing-hold alert copy for skipped treatment add-ons vs unverified chemical add-ons', () => {
+    const svc = { id: 'svc-1', customer_id: 'cust-1', service_type: 'Quarterly Pest Control' };
+    const chemAlert = buildAddOnBillingHoldAlertInput({
+      svc, record: { id: 'rec-1' },
+      review: { hold: true, chemicalHold: true, treatmentAddonHold: false, skippedRows: [], missingRows: [] },
+      unpaidExistingOnChemicalHold: false, applicationRequiredCode: 'CHEMICAL_ADDON_APPLICATION_REQUIRED',
+    });
+    expect(chemAlert.spec.action).toBe('review held invoice for unverified chemical add-on');
+    expect(chemAlert.options.metadata.reason).toBe('CHEMICAL_ADDON_APPLICATION_REQUIRED');
+    expect(breaksAlertRules(chemAlert.spec.why)).toBe(false);
+
+    const skippedAlert = buildAddOnBillingHoldAlertInput({
+      svc, record: { id: 'rec-1' },
+      review: { hold: true, chemicalHold: false, treatmentAddonHold: true, skippedRows: [{ label: 'Rodent Bait Station (Locked gate)' }], missingRows: [] },
+      unpaidExistingOnChemicalHold: false, applicationRequiredCode: 'CHEMICAL_ADDON_APPLICATION_REQUIRED',
+    });
+    expect(skippedAlert.spec.action).toBe('review held invoice for skipped add-on');
+    expect(skippedAlert.spec.why).not.toMatch(/chemical/i);
+    expect(skippedAlert.options.metadata.reason).toBe('treatment_addon_not_done');
+    expect(skippedAlert.options.detail).toContain('Rodent Bait Station (Locked gate)');
+    expect(breaksAlertRules(skippedAlert.spec.why)).toBe(false);
+  });
+
+  test('raises verified office schedule bell for skipped or unconfirmed add-ons with accurate billing wording, and fails closed (503) on error', async () => {
+    const notifySpy = jest.spyOn(NotificationService, 'notifyAdmin').mockResolvedValue({ id: 'notif-1' });
+    const svc = {
+      id: '11111111-1111-4111-8111-111111111111',
+      customer_id: 'cust-1',
+      technician_id: 'tech-1',
+      scheduled_date: new Date(2026, 11, 10),
+      window_start: '09:00:00',
+      service_type: 'Quarterly Pest Control',
+      customer_first_name: 'Pat',
+      customer_last_name: 'Rivera',
+    };
+    const review = { skippedRows: [{ id: 'a2', label: 'Termite Bait Station (Locked back gate)' }], missingRows: [] };
+    try {
+      // Neutral wording when neither billingHeld nor confirmedCovered is proven
+      const okNeutral = await ensureSkippedAddonFollowupAlert({
+        svc, record: { id: 'rec-1' }, review, billingHeld: false, confirmedCovered: false,
+        completionInput: { actor: { technician: { name: 'Alex Tech' } } },
+      });
+      expect(okNeutral).toBeNull();
+      expect(notifySpy).toHaveBeenCalledWith(
+        'schedule',
+        'Schedule — follow up on skipped add-on treatment',
+        'Alex Tech skipped 1 add-on treatment for Pat Rivera',
+        expect.objectContaining({
+          bell: true,
+          link: '/admin/dispatch?tab=schedule&date=2026-12-10&appointment=11111111-1111-4111-8111-111111111111',
+          dedupeKey: 'tech_not_done_addon:11111111-1111-4111-8111-111111111111:2026-12-10:09:00',
+        }),
+      );
+      expect(breaksAlertRules(notifySpy.mock.calls[0][2])).toBe(false);
+      expect(notifySpy.mock.calls[0][3].detail).toContain('verify whether billing adjustment is needed');
+      expect(notifySpy.mock.calls[0][3].detail).not.toContain('already paid');
+
+      // Covered visit with unconfirmed (missingRows) add-on still raises follow-up when no billing alert covers it
+      const okUnconfirmed = await ensureSkippedAddonFollowupAlert({
+        svc, record: { id: 'rec-1' },
+        review: { skippedRows: [], missingRows: [{ id: 'a2', label: 'Termite Bait Station' }] },
+        billingHeld: false, confirmedCovered: true, billingAlertSent: false,
+      });
+      expect(okUnconfirmed).toBeNull();
+      expect(notifySpy).toHaveBeenCalledTimes(2);
+      expect(notifySpy.mock.calls[1][1]).toBe('Schedule — verify unconfirmed add-on treatment');
+      expect(notifySpy.mock.calls[1][3].detail).toContain('already paid or covered');
+
+      notifySpy.mockResolvedValueOnce(null);
+      const releaseMock = jest.fn(async () => true);
+      const fail503 = await ensureSkippedAddonFollowupAlert({
+        svc, record: { id: 'rec-1' }, review, billingHeld: false, confirmedCovered: true,
+        completionAttempt: { id: 'att-1' },
+        CompletionAttempts: { releaseCompletionAttemptForResume: releaseMock, STALE_SIDE_EFFECTS_MS: 300000 },
+      });
+      expect(releaseMock).toHaveBeenCalledTimes(1);
+      expect(fail503).toMatchObject({ status: 503, body: { code: 'skipped_addon_alert_failed', serviceRecordId: 'rec-1' } });
+    } finally {
+      notifySpy.mockRestore();
+    }
+  });
+});
+
 describe('flagShortDwellIfNeeded', () => {
   let prevPhase1Gate;
   beforeEach(() => {
