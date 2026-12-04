@@ -21,10 +21,10 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['LESCO 10-0-22 50% PolyPlus OPTI45 50% YaraRega Turfgrass Granular Fertilizer'], lbPer1000: 4.5 }))
       .toMatchObject({ spreader: 'LESCO rotary', setting: 12, basis: 'tested', text: 'Spreader: LESCO #12 (field tested)' });
   });
-  test('a label_minus_4 number reads 9½ and asks for a weigh test; the nearest row for the product wins', () => {
+  test('a reduced-rate math_estimate reads 9½ and asks for a weigh test; the nearest row for the product wins', () => {
     const name = ['LESCO 24-0-11 with PolyPlus OPTI'];
-    expect(spreaderSetting({ names: name, lbPer1000: 3.125 })).toMatchObject({ setting: 9.5, basis: 'label_minus_4', text: 'Spreader: LESCO #9½, label minus 4. Weigh test at first use.' });
-    expect(spreaderSetting({ names: name, lbPer1000: 4.1667 })).toMatchObject({ setting: 11, rowLbPer1000: 4.17 });
+    expect(spreaderSetting({ names: name, lbPer1000: 3.125 })).toMatchObject({ setting: 9.5, basis: 'math_estimate', text: 'Spreader: LESCO #9½, math estimate. Weigh test at first use.' });
+    expect(spreaderSetting({ names: name, lbPer1000: 4.1667 })).toMatchObject({ setting: 11, basis: 'label_minus_4', rowLbPer1000: 4.17 });
   });
   test('3% rule: a rate within 3% of a row takes its number; one further off, or no rate, gets none and a weigh test', () => {
     const name = ['LESCO 44-0-0 100% PolyPlus OPTI120'];
@@ -67,6 +67,7 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['The Andersons Humic DG'], lbPer1000: 1 })).toMatchObject({ setting: 10, basis: 'label_number' });
     expect(spreaderSetting({ names: ['The Andersons Humic DG'], lbPer1000: 2 })).toMatchObject({ setting: 12, basis: 'label_number' });
     expect(spreaderSetting({ names: ['The Andersons 17-0-3 Fertilizer with Grubout Plus'], lbPer1000: 3.4 })).toMatchObject({ setting: 12, basis: 'label_number' });
+    expect(spreaderInfoForProduct('The Andersons 17-0-3 Fertilizer with Grubout Plus').rows.every((r) => /7-ft swath/i.test(r.note))).toBe(true);
     // Products with no verified LESCO rotary setting stay weigh-test-only.
     for (const prod of ['Snapshot 2.5TG', 'Headway G', 'Talstar XTRA Granular', 'LESCO T-Storm 2G', 'Nufarm Arena 0.25G', 'LESCO 8-0-12 Palm', 'LESCO 0-0-16 Palm', 'LESCO 8-2-12 Palm']) {
       expect(spreaderSetting({ names: [prod], lbPer1000: 3 })).toMatchObject({ setting: null, text: NO_PRODUCT_NUMBER });

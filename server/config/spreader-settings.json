@@ -23,8 +23,8 @@
       "lbPer1000": 3.1,
       "setting": 9.5,
       "bagSetting": 15,
-      "basis": "label_minus_4",
-      "source": "LESCO 24-0-11 SGN 230 bag #15 at 4.17 lb; Fable 5.2 models bracket 2.8-3.2 lb at #9½ (<=0.78 lb N/1k)."
+      "basis": "math_estimate",
+      "source": "LESCO 24-0-11 SGN 230 bag prints #15 at 4.17 lb; #9½ is a reduced-rate math estimate for 3.1 lb/1k (Fable 5.2 models bracket 2.8-3.2 lb, <=0.78 lb N/1k)."
     },
     {
       "productMatch": "LESCO 24-0-11",
@@ -234,7 +234,7 @@
       "spreaderModel": "LESCO 705698 (7 ft swath)",
       "swathFt": 7,
       "source": "The Andersons EPA 228-610-9198 50-lb Pro label for LESCO 705698 (3 mph, 7 ft swath).",
-      "note": "Pesticide + fertilizer (imidacloprid + lambda-cyhalothrin). Verify truck spreader model & 40-lb bag table; 25 ft from water, water in within 24 h."
+      "note": "Requires a 7-ft swath on LESCO 705698 (standard 10-ft spacing under-applies ~30%). Pesticide + fertilizer (imidacloprid + lambda-cyhalothrin); verify truck spreader model & 40-lb bag table; 25 ft from water, water in within 24 h."
     },
     {
       "productMatch": "17-0-3 Fertilizer with Grubout Plus",
@@ -245,7 +245,7 @@
       "spreaderModel": "LESCO 705698 (7 ft swath)",
       "swathFt": 7,
       "source": "The Andersons EPA 228-610-9198 50-lb Pro label for LESCO 705698 (3 mph, 7 ft swath).",
-      "note": "Pesticide + fertilizer (imidacloprid + lambda-cyhalothrin). Verify truck spreader model & 40-lb bag table; 25 ft from water, water in within 24 h."
+      "note": "Requires a 7-ft swath on LESCO 705698 (standard 10-ft spacing under-applies ~30%). Pesticide + fertilizer (imidacloprid + lambda-cyhalothrin); verify truck spreader model & 40-lb bag table; 25 ft from water, water in within 24 h."
     },
     {
       "productMatch": "17-0-3 Fertilizer with Grubout Plus",
@@ -256,7 +256,7 @@
       "spreaderModel": "LESCO 705698 (7 ft swath)",
       "swathFt": 7,
       "source": "The Andersons EPA 228-610-9198 50-lb Pro label for LESCO 705698 (3 mph, 7 ft swath).",
-      "note": "4.6 lb/1k is the yearly maximum — verify truck spreader model & weigh test first use; 25 ft from water, water in within 24 h."
+      "note": "Requires a 7-ft swath on LESCO 705698 (standard 10-ft spacing under-applies ~30%). 4.6 lb/1k is the yearly maximum — verify truck spreader model & weigh test first use; 25 ft from water, water in within 24 h."
     }
   ],
   "weighTestOnly": [
