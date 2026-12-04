@@ -292,8 +292,8 @@ describe('realtime-v2-bridge & routing wiring', () => {
     await flushMicrotasks();
     expect(await bVad._finalizing).toMatchObject({ close_state: 'no_action', failed: false });
 
-    // 1d. Unrelated failed provider response marks failed=true immediately for voicemail fallback.
-    const tFail = makeWs(), oFail = makeWs(), { db: dbFail } = makeMockDb();
+    // 1d. Unrelated failed provider response marks failed=true immediately; pre-ready stop never stamps ai_handled; duplicate response.done preserves newer in-flight id.
+    const tFail = makeWs(), oFail = makeWs(), { db: dbFail, callUpdates: cuFail } = makeMockDb();
     const bFail = new RealtimeV2Bridge(tFail, { callSid: 'CA-fail', mode: 'production' }, { db: () => dbFail, openaiSocketFactory: () => oFail }).start();
     tFail.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-fail', streamSid: 'ST-f' } }));
     await flushMicrotasks();
@@ -301,6 +301,30 @@ describe('realtime-v2-bridge & routing wiring', () => {
     oFail.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'r-fail', status: 'failed', output: [], usage: { input_tokens: 100, output_tokens: 0 } } }));
     await flushMicrotasks();
     expect(await bFail._finalizing).toMatchObject({ close_reason: 'response_failed', failed: true });
+    expect(cuFail[0].call_outcome).toBeUndefined();
+
+    const tPre = makeWs(), { db: dbPre, callUpdates: cuPre } = makeMockDb();
+    const bPre = new RealtimeV2Bridge(tPre, { callSid: 'CA-pre', mode: 'production' }, { db: () => dbPre }).start();
+    tPre.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-pre', streamSid: 'ST-pre' } }));
+    tPre.emit('message', JSON.stringify({ event: 'stop' }));
+    await bPre._finalizing;
+    expect(cuPre[0].call_outcome).toBeUndefined();
+
+    const tDup = makeWs(), oDup = makeWs(), { db: dbDup } = makeMockDb();
+    const bDup = new RealtimeV2Bridge(tDup, { callSid: 'CA-dup', reservedUsd: 0.1 }, { db: () => dbDup, openaiSocketFactory: () => oDup }).start();
+    tDup.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-dup', streamSid: 'ST-dup' } }));
+    await flushMicrotasks();
+    oDup.emit('open'); oDup.emit('message', JSON.stringify({ type: 'session.updated' }));
+    oDup.emit('message', JSON.stringify({ type: 'response.created', response: { id: 'r-1' } }));
+    oDup.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'r-1', status: 'completed', output: [], usage: { input_tokens: 100, output_tokens: 0 } } }));
+    oDup.emit('message', JSON.stringify({ type: 'response.created', response: { id: 'r-2' } }));
+    oDup.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'r-1', status: 'completed', output: [], usage: { input_tokens: 100, output_tokens: 0 } } }));
+    expect(bDup.hasInFlightResponse).toBe(true);
+    bDup.spentTenThousandths = 1000; // exhaust budget -> say() must skip
+    bDup.buildToolCtx({}).say('Transferring.');
+    expect(oDup.sent.some((m) => m.response?.tool_choice === 'none')).toBe(false);
+    tDup.emit('message', JSON.stringify({ event: 'stop' }));
+    await bDup._finalizing;
 
     // 2. Startup timeout before session_ready marks failed=true for voicemail fallback.
     const tStart = makeWs();
@@ -391,6 +415,7 @@ describe('realtime-v2-bridge & routing wiring', () => {
     mockExecuteTool.mockImplementationOnce(async (_n, _a, ctx) => {
       ctx.noteLeadId('lead-captured-1');
       expect(ctx.leadId()).toBe('lead-captured-1');
+      expect(ctx.handoffFacts()).toMatchObject({ verificationTier: 'full', callerAttested: true, from: '+19415550101', turnCount: 0 });
       ctx.say('One moment, connecting you now.');
       await ctx.writeHandoff({ attempt: 'att-1' });
       await ctx.revertHandoff('att-1');
