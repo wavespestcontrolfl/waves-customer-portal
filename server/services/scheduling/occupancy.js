@@ -462,6 +462,7 @@ const DEFAULT_EXCLUDE_STATUSES = NOT_A_ROUTE_STOP_STATUSES;
 
 const CONFLICT_COLUMNS = [
   'id', 'customer_id', 'property_id', 'technician_id', 'scheduled_date',
+  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
   'window_start', 'window_end', 'status', 'service_type', 'service_key_snapshot',
   'estimated_duration_minutes', 'reservation_expires_at', 'source_estimate_id',
   'reservation_service_mix',

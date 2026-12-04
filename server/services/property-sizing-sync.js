@@ -321,15 +321,35 @@ function indexSizingTables({ props, turfs }) {
   return { turfByCustomer, propsByCustomer, propById };
 }
 
+function resolvePropertyForStopRow(row, propsByCustomer, propById) {
+  if (row.property_id) return propById.get(String(row.property_id)) || null;
+  const list = propsByCustomer.get(String(row.customer_id)) || [];
+  if (row.service_address_line1 && String(row.service_address_line1).trim()) {
+    const stamped = {
+      address_line1: row.service_address_line1,
+      address_line2: row.service_address_line2 || null,
+      city: row.service_address_city || null,
+      zip: row.service_address_zip || null,
+    };
+    const key = addressKey(stamped);
+    if (key) {
+      const exact = list.filter((p) => addressKey(p) === key);
+      if (exact.length === 1) return exact[0];
+    }
+    if (!stamped.city || !stamped.zip) {
+      const partial = list.filter((p) => partialAddressMatches(stamped, p));
+      if (partial.length === 1) return partial[0];
+    }
+    return null;
+  }
+  return list.find((p) => p.is_primary) || (list.length === 1 ? list[0] : null);
+}
+
 function attachSizingToRow(row, { turfByCustomer, propsByCustomer, propById }) {
   if (!row?.customer_id) return;
-  const cid = String(row.customer_id);
-  const list = propsByCustomer.get(cid) || [];
-  const prop = (row.property_id && propById.get(String(row.property_id)))
-    || list.find((p) => p.is_primary)
-    || (list.length === 1 ? list[0] : null);
+  const prop = resolvePropertyForStopRow(row, propsByCustomer, propById);
   if (!prop) return;
-  const turfSqft = prop.is_primary ? (turfByCustomer.get(cid) ?? null) : null;
+  const turfSqft = prop.is_primary ? (turfByCustomer.get(String(row.customer_id)) ?? null) : null;
   const sizing = sizingFromPropertyRow(prop, turfSqft);
   if (sizing) row.property_sizing = sizing;
 }

@@ -162,6 +162,7 @@ async function loadVisitSiblings(conn, target, serviceId) {
     .whereNot('scheduled_services.id', serviceId)
     .whereNotIn('scheduled_services.status', TERMINAL_ROW_STATUSES)
     .select(...COLUMNS.map(c => `scheduled_services.${c}`), ...serviceLocationSelects(conn), ...CUSTOMER_PREMISE_ALIASES);
+  await require('../property-sizing-sync').attachPropertySizing(conn, rows);
   return Promise.all(rows.map(async (row) => {
     const location = await resolveServiceLocation(row, undefined, { cacheOnly: conn.isTransaction === true });
     return { ...row, lat: location.lat, lng: location.lng };
@@ -302,13 +303,13 @@ async function loadArrivalRouteContext({
   // `alone`: the caller is about to split this service off its visit and
   // move only it ("Separate" in Edit appointment), so it is an ordinary
   // single visit for this check. Same gate; off, a grouped row is unverified.
+  const { attachPropertySizing } = require('../property-sizing-sync');
+  await attachPropertySizing(conn, [target, ...rows]);
   const movedTarget = hasLiveSibling && !prospective
     ? await resolveMovedVisitTarget(conn, { target, stored, serviceId, unit, alone }) : null;
   const grouped = hasLiveSibling && !movedTarget;
   (movedTarget?.memberIds || []).forEach(id => excluded.add(String(id)));
   const activeTarget = dateOnly(stored.scheduled_date) === date && ['en_route', 'on_site'].includes(stored.status);
-  const { attachPropertySizing } = require('../property-sizing-sync');
-  await attachPropertySizing(conn, [target, ...rows]);
   const dayRows = exemptFromPlanning(rows.filter(row => !excluded.has(String(row.id))
     && (row.window_start || row.time_window || ['completed', 'en_route', 'on_site'].includes(row.status))
     && !(excludeEstimateId && row.source_estimate_id === excludeEstimateId && row.reservation_expires_at

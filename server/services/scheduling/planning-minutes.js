@@ -94,7 +94,7 @@ function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
     return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
   }
   if (/rodent/.test(name)) {
-    if (/follow[- ]?up|trap check|trap[- ]only|retainer|bait station/.test(name)) return PLANNING_MINUTES.rodentCheck;
+    if (/follow[- ]?up|trap check|trap[- ]only|retainer|bait\s*station|\brodent[\s_]+bait\b/.test(name)) return PLANNING_MINUTES.rodentCheck;
     if (/trapping/.test(name)) {
       return sizedServiceMinutes('rodentTrapping', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTrapping;
     }

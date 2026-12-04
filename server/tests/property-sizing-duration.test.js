@@ -449,4 +449,231 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       sourceEstimateId: 'est-new',
     });
   });
+
+  test('attachPropertySizing resolves stamped service_address before primary fallback and refuses unmatched fallback', async () => {
+    const props = [
+      {
+        id: 'prop-primary',
+        customer_id: 'cust-1',
+        is_primary: true,
+        address_line1: '100 Main St',
+        city: 'Bradenton',
+        zip: '34205',
+        service_area_measurements: {
+          addressKey: addressKey({ address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }),
+          estimateSizing: { homeSqFt: 2500 },
+        },
+      },
+      {
+        id: 'prop-secondary',
+        customer_id: 'cust-1',
+        is_primary: false,
+        address_line1: '200 Bay Dr',
+        city: 'Sarasota',
+        zip: '34236',
+        service_area_measurements: {
+          addressKey: addressKey({ address_line1: '200 Bay Dr', city: 'Sarasota', zip: '34236' }),
+          estimateSizing: { homeSqFt: 5500, turfSqFt: 12000 },
+        },
+      },
+    ];
+    const mockConn = (table) => {
+      const chain = {
+        whereIn: () => chain,
+        where: () => chain,
+        select: async () => {
+          if (table === 'customer_properties') return props;
+          if (table === 'customer_turf_profiles') return [{ customer_id: 'cust-1', lawn_sqft: 4000 }];
+          return [];
+        },
+      };
+      return chain;
+    };
+
+    const exactSecondary = {
+      customer_id: 'cust-1',
+      service_address_line1: '200 Bay Dr',
+      service_address_city: 'Sarasota',
+      service_address_zip: '34236',
+    };
+    const partialSecondary = {
+      customer_id: 'cust-1',
+      service_address_line1: '200 Bay Dr',
+    };
+    const unmatchedStamped = {
+      customer_id: 'cust-1',
+      service_address_line1: '999 Other Rd',
+      service_address_city: 'Venice',
+      service_address_zip: '34285',
+    };
+    const unstamped = { customer_id: 'cust-1' };
+
+    await attachPropertySizing(mockConn, [exactSecondary, partialSecondary, unmatchedStamped, unstamped]);
+
+    expect(exactSecondary.property_sizing).toEqual({ homeSqFt: 5500, turfSqFt: 12000 });
+    expect(partialSecondary.property_sizing).toEqual({ homeSqFt: 5500, turfSqFt: 12000 });
+    expect(unmatchedStamped.property_sizing).toBeUndefined();
+    expect(unstamped.property_sizing).toEqual({ homeSqFt: 2500, turfSqFt: 4000 });
+  });
+
+  test('loadArrivalRouteContext attaches property_sizing to target and siblings under unit and alone modes', async () => {
+    const arrivalRoute = require('../services/scheduling/arrival-route');
+    const makeStop = (id, over = {}) => ({
+      id,
+      visit_id: 'visit-1',
+      technician_id: 'tech-1',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      scheduled_date: '2035-03-08',
+      status: 'confirmed',
+      window_start: '09:00:00',
+      window_end: '09:15:00',
+      estimated_duration_minutes: 15,
+      route_order: 1,
+      created_at: '2035-01-01T00:00:00Z',
+      lat: 27.5,
+      lng: -82.5,
+      ...over,
+    });
+    const targetRow = makeStop('svc-a', { service_type: 'Pest Control' });
+    const siblingRow = makeStop('svc-b', { service_type: 'Lawn Care', is_recurring: true });
+    const propRow = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Main St',
+      city: 'Bradenton',
+      zip: '34205',
+      service_area_measurements: {
+        addressKey: addressKey({ address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }),
+        estimateSizing: { homeSqFt: 4500, turfSqFt: 12000 },
+      },
+    };
+
+    const buildConn = () => {
+      const conn = (table) => {
+        const state = { byId: false };
+        const chain = {};
+        for (const m of ['leftJoin', 'whereNot', 'whereNotIn', 'whereIn', 'whereNull', 'orWhereNull', 'orderBy', 'andWhere']) {
+          chain[m] = () => chain;
+        }
+        chain.where = (arg) => {
+          if (arg === 'scheduled_services.id') state.byId = true;
+          return chain;
+        };
+        chain.first = async (...cols) => {
+          if (table !== 'scheduled_services') return null;
+          if (state.byId) return { ...targetRow };
+          return cols[0] === 'id' ? { id: siblingRow.id } : null;
+        };
+        chain.select = () => chain;
+        chain.then = (resolve, reject) => {
+          const rows = table === 'scheduled_services'
+            ? [{ ...siblingRow }]
+            : table === 'customer_properties'
+              ? [propRow]
+              : [];
+          return Promise.resolve(rows).then(resolve, reject);
+        };
+        return chain;
+      };
+      conn.isTransaction = false;
+      conn.raw = (sql) => sql;
+      return conn;
+    };
+
+    const unitCtx = await arrivalRoute.loadArrivalRouteContext({
+      conn: buildConn(),
+      serviceId: 'svc-a',
+      date: '2035-03-08',
+      unit: true,
+    });
+    expect(unitCtx.grouped).toBe(false);
+    expect(unitCtx.target.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
+    expect(unitCtx.target.siblingWorkMinutes).toBe(42); // 12 + 12*2.5 sized lawn care
+
+    const aloneCtx = await arrivalRoute.loadArrivalRouteContext({
+      conn: buildConn(),
+      serviceId: 'svc-a',
+      date: '2035-03-08',
+      alone: true,
+    });
+    expect(aloneCtx.grouped).toBe(false);
+    expect(aloneCtx.target.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
+    expect(aloneCtx.rows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 12000 });
+  });
+
+  test('engine keys and display labels resolve identical sized minutes across all 8 combined keys', async () => {
+    const sizing = {
+      homeSqFt: 4500,
+      turfSqFt: 8000,
+      bedSqFt: 1500,
+      atticSqFt: 2500,
+      mosquitoSqFt: 10000,
+      palmCount: 6,
+      treeCount: 4,
+    };
+    const cases = [
+      ['pest_control', 'Pest Control', 45],
+      ['lawn_care', 'Lawn Care', 37],
+      ['tree_shrub', 'Tree & Shrub', 24],
+      ['mosquito', 'Mosquito Control', 30],
+      ['termite_bait', 'Termite Bait Stations', 30],
+      ['rodent_bait', 'Rodent Bait Stations', 20],
+      ['palm_injection', 'Palm Injection', 40],
+      ['foam_recurring', 'Recurring Termite Foam Service', 45],
+    ];
+
+    for (const [key, label, expected] of cases) {
+      const byKey = expectedMinutesForServicesSync([{ category: key, durationMinutes: 60 }], 60, { newVisit: true, propertySizing: sizing });
+      const byLabel = expectedMinutesForServicesSync([{ label, durationMinutes: 60 }], 60, { newVisit: true, propertySizing: sizing });
+      expect(byKey).toBe(expected);
+      expect(byLabel).toBe(byKey);
+    }
+
+    const comboByKeys = expectedMinutesForServicesSync(
+      [{ category: 'pest_control', durationMinutes: 60 }, { category: 'rodent_bait', durationMinutes: 60 }],
+      180,
+      { newVisit: true, propertySizing: sizing },
+    );
+    const comboByLabels = expectedMinutesForServicesSync(
+      [{ label: 'Pest Control', durationMinutes: 60 }, { label: 'Rodent Bait Stations', durationMinutes: 60 }],
+      180,
+      { newVisit: true, propertySizing: sizing },
+    );
+    expect(comboByKeys).toBe(65); // 45m sized pest newVisit + 20m rodent check
+    expect(comboByLabels).toBe(comboByKeys);
+
+    const fakeDb = (table) => {
+      const chain = {
+        where: () => chain,
+        whereIn: () => chain,
+        select: async () => (table === 'customer_properties' ? [{
+          id: 'prop-1',
+          customer_id: 'cust-1',
+          is_primary: true,
+          address_line1: '100 Main St',
+          city: 'Bradenton',
+          zip: '34205',
+          service_area_measurements: {
+            addressKey: addressKey({ address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }),
+            estimateSizing: sizing,
+          },
+        }] : []),
+        first: async () => null,
+      };
+      return chain;
+    };
+    const fromHoldMix = await reservationInternals.candidateExpectedMinutesFromRow(
+      fakeDb,
+      {
+        id: 'hold-mix',
+        customer_id: 'cust-1',
+        property_id: 'prop-1',
+        reservation_service_mix: { version: 2, services: ['pest_control', 'rodent_bait'], durations: [60, 60] },
+      },
+      180,
+    );
+    expect(fromHoldMix).toBe(comboByKeys);
+  });
 });
