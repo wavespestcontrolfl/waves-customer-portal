@@ -5133,27 +5133,26 @@ function nonAssessmentService(value) {
 }
 
 function callAlertServiceLabel(extracted, v2Extraction = null) {
-  if (v2Extraction && isV2Extraction(v2Extraction)) {
-    const v2Flat = flatView(v2Extraction);
-    const v2Category = v2Extraction.service_request?.primary_service_category || null;
-    const specific = nonAssessmentService(v2Flat.specific_service_name);
-    if (specific) return specific;
-    const familyLabel = v2Category ? concreteServiceText(v2PrimaryLabelForCategory(v2Category)) : '';
-    if (familyLabel) return familyLabel;
-    if (v2Category === 'termite') {
-      return hasTermiteWorkCue(extracted?.requested_service) || hasTermiteWorkCue(extracted?.matched_service)
-        ? 'Termite Service'
-        : 'Termite Inspection';
-    }
-    return concreteServiceText(v2Flat.matched_service)
-      || nonAssessmentService(extracted?.matched_service)
-      || concreteServiceText(extracted?.requested_service)
-      || null;
+  const ext = extracted || {};
+  const fallback = [
+    nonAssessmentService(ext.matched_service),
+    concreteServiceText(ext.requested_service),
+  ];
+  if (!isV2Extraction(v2Extraction)) {
+    return [nonAssessmentService(ext.specific_service_name), ...fallback].find(Boolean) || null;
   }
-  return nonAssessmentService(extracted?.specific_service_name)
-    || nonAssessmentService(extracted?.matched_service)
-    || concreteServiceText(extracted?.requested_service)
-    || null;
+  const v2Flat = flatView(v2Extraction);
+  const v2Category = (v2Extraction.service_request || {}).primary_service_category;
+  const termiteLabel = v2Category === 'termite'
+    ? (hasTermiteWorkCue([ext.requested_service, ext.matched_service].filter(Boolean).join(' ')) ? 'Termite Service' : 'Termite Inspection')
+    : null;
+  return [
+    nonAssessmentService(v2Flat.specific_service_name),
+    concreteServiceText(v2PrimaryLabelForCategory(v2Category)),
+    termiteLabel,
+    concreteServiceText(v2Flat.matched_service),
+    ...fallback,
+  ].find(Boolean) || null;
 }
 
 function voicemailCallbackAlertPlan({ extracted = {}, v2Extraction = null, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
