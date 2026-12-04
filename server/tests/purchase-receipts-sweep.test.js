@@ -608,3 +608,64 @@ describe('SiteOne invoices in the sweep', () => {
     expect(processReceiptLine).not.toHaveBeenCalled();
   });
 });
+
+describe('processReceiptEmail (extra vendors)', () => {
+  beforeEach(() => {
+    process.env.GATE_PURCHASE_RECEIPT_RESTOCK = 'true';
+    process.env.PURCHASE_RECEIPT_SINCE = '2026-09-26T05:49:45Z';
+  });
+
+  const dmoAuth = 'mx.google.com; dkim=pass header.i=@domyown.com; dmarc=pass header.from=domyown.com';
+  const dmoShipped = {
+    id: 'dmo-s1',
+    from_address: 'support@domyown.com',
+    subject: 'Your Order has Shipped!',
+    received_at: '2026-12-05T15:00:00Z',
+    authentication_results: dmoAuth,
+    body_text: '*Order ID:* 20570287 *Shipment ID:* 57273462\n*This shipment contains:*\nAntapex WSG Insecticide - CASE (4 x 200g Jars)\nOther Items That May Interest You',
+  };
+  const dmoConf = {
+    id: 'dmo-c1',
+    from_address: 'support@domyown.com',
+    subject: 'Order Confirmation',
+    received_at: '2026-12-04T15:00:00Z',
+    authentication_results: dmoAuth,
+    body_text: 'Order Confirmation #20570287\nAntapex WSG Insecticide - CASE (4 x 200g Jars)\n*2 x case (4 x 200g jars)*\n',
+  };
+
+  test('skips pre-cutoff extra-vendor emails so older orders are never replayed', async () => {
+    const preCutoff = { ...dmoShipped, received_at: '2026-11-30T23:00:10Z' };
+    expect(await processReceiptEmail(preCutoff, { notify: jest.fn(), companions: [dmoConf] })).toEqual({ skipped: 'before_since' });
+    expect(processReceiptLine).not.toHaveBeenCalled();
+  });
+
+  test('refuses unauthenticated extra-vendor emails', async () => {
+    const spoofed = { ...dmoShipped, authentication_results: 'dkim=pass header.i=@evil.example' };
+    expect(await processReceiptEmail(spoofed, { notify: jest.fn(), companions: [dmoConf] })).toEqual({ skipped: 'unauthenticated' });
+    expect(processReceiptLine).not.toHaveBeenCalled();
+  });
+
+  test('logs authenticated DoMyOwn shipment with paired confirmation quantity', async () => {
+    mockState.outcomes = [loggedTaurus()];
+    const result = await processReceiptEmail(dmoShipped, { notify: jest.fn(), companions: [dmoConf] });
+    expect(result.logged).toHaveLength(1);
+    expect(processReceiptLine).toHaveBeenCalledWith(expect.objectContaining({
+      vendor: 'domyown',
+      orderNumber: '20570287',
+      shipmentKey: '57273462',
+      item: { title: 'Antapex WSG Insecticide - CASE (4 x 200g Jars)', quantity: 2 },
+    }));
+  });
+
+  test('ignores spoofed companion confirmation and holds quantity as unverified', async () => {
+    mockState.outcomes = [{ status: 'unverified' }];
+    const spoofedConf = { ...dmoConf, authentication_results: 'dkim=fail header.i=@evil.example' };
+    const result = await processReceiptEmail(dmoShipped, { notify: jest.fn(), companions: [spoofedConf] });
+    expect(result.unverified).toHaveLength(1);
+    expect(processReceiptLine).toHaveBeenCalledWith(expect.objectContaining({
+      vendor: 'domyown',
+      holdAs: 'unverified',
+      item: { title: 'Antapex WSG Insecticide - CASE (4 x 200g Jars)', quantity: 0 },
+    }));
+  });
+});

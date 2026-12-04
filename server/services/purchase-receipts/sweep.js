@@ -50,7 +50,12 @@ const logger = require('../logger');
 const { gateEnvValue, gateEnvTimestamp } = require('../../config/feature-gates');
 const { hasAlignedAuth } = require('../email/inbox-hygiene');
 const { domainFromAddress } = require('../email/spam-blocker');
-const { parseAmazonDeliveredEmail, AMAZON_DELIVERY_FROM } = require('./amazon-delivery-parser');
+const { parseAmazonDeliveredEmail, isAmazonDeliveredEmail, AMAZON_DELIVERY_FROM } = require('./amazon-delivery-parser');
+const {
+  EXTRA_VENDOR_FROMS, EXTRA_VENDOR_CUTOFF, findExtraVendorSpec, isExtraVendorReceiptEmail,
+} = require('./vendor-parsers');
+
+const isReceiptTriggerEmail = (email) => isAmazonDeliveredEmail(email) || isExtraVendorReceiptEmail(email);
 const { processReceiptLine, parseMultipack, PACK_CLAIM_RE } = require('./receipt-processor');
 const { alertUndeliveredShipments, closeDeliveredUndeliveredBells } = require('./undelivered-shipments');
 const siteOne = require('./siteone-invoices');
@@ -286,34 +291,62 @@ function authenticated(email) {
   return hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address));
 }
 
+async function fetchCompanionEmails(spec, email) {
+  if (!spec.companion) return [];
+  const receivedMs = new Date(email.received_at).getTime();
+  const start = new Date(receivedMs - spec.companion.lookbackDays * 24 * 60 * 60 * 1000);
+  const end = new Date(receivedMs + 5 * 60 * 1000);
+  const rows = await db('emails')
+    .select('id', 'gmail_id', 'from_address', 'subject', 'body_text', 'body_html', 'received_at', 'authentication_results')
+    .whereIn(db.raw('LOWER(from_address)'), spec.companion.froms)
+    .whereRaw('subject ILIKE ?', [spec.companion.subjectLike])
+    .where('received_at', '>=', start)
+    .where('received_at', '<=', end)
+    .orderBy('received_at', 'desc')
+    .limit(20);
+  return rows.filter(authenticated);
+}
+
 /**
- * Process every item on ONE already-fetched Amazon Delivered email row. Safe
- * to call multiple times for the same email (idempotent via
- * purchase_receipt_lines).
+ * Process every item on ONE already-fetched Amazon Delivered or extra-vendor
+ * receipt email row. Safe to call multiple times for the same email
+ * (idempotent via purchase_receipt_lines).
  */
-async function processReceiptEmail(email, { notify: notifyAdmin } = {}) {
+async function processReceiptEmail(email, { notify: notifyAdmin, companions } = {}) {
   if (!gateEnvValue(GATE)) return { skipped: 'gated' };
   const since = gateEnvTimestamp(SINCE_ENV);
   if (!since) return { skipped: 'no_since' };
+  const receivedAt = new Date(email.received_at);
   // A missing or unreadable received_at fails this comparison too.
-  if (!(new Date(email.received_at) >= since)) return { skipped: 'before_since' };
+  if (!(receivedAt >= since)) return { skipped: 'before_since' };
 
-  const parsed = parseAmazonDeliveredEmail(email);
-  if (!parsed) return { skipped: 'not_a_delivery_email' };
+  const amazonParsed = parseAmazonDeliveredEmail(email);
+  const extraSpec = amazonParsed ? null : findExtraVendorSpec(email);
+  if (!amazonParsed && !extraSpec) return { skipped: 'not_a_delivery_email' };
 
-  // From/subject are spoofable; only an aligned SPF/DKIM pass for
-  // amazon.com earns any inventory write. Fail closed — checked before any
-  // purchase_receipt_lines row is written, not just before the movement.
+  if (extraSpec && !(receivedAt >= EXTRA_VENDOR_CUTOFF)) return { skipped: 'before_since' };
+
+  // From/subject are spoofable; only an aligned SPF/DKIM pass for the
+  // sender's domain earns any inventory write. Fail closed — checked before
+  // any purchase_receipt_lines row is written, not just before the movement.
   if (!authenticated(email)) {
     logger.warn(`[purchase-receipts] email ${email.id} claims to be from ${email.from_address} but failed sender authentication — refusing to process`);
     return { skipped: 'unauthenticated' };
+  }
+
+  let receipt = AMAZON;
+  let parsed = amazonParsed;
+  if (extraSpec) {
+    receipt = { vendor: extraSpec.vendor, noun: extraSpec.noun, label: extraSpec.label };
+    const paired = companions !== undefined ? companions.filter(authenticated) : await fetchCompanionEmails(extraSpec, email);
+    parsed = extraSpec.parse(email, paired);
   }
 
   const summary = emptySummary();
   const lines = amazonEmailLines(email, parsed);
   for (const [index, line] of lines.entries()) {
     await recordLineOutcome({
-      ...line, receipt: AMAZON, email, orderNumber: parsed.orderNumber, shipmentKey: parsed.shipmentKey, lineNo: index + 1, notifyAdmin, summary,
+      ...line, receipt, email, orderNumber: parsed.orderNumber, shipmentKey: parsed.shipmentKey, lineNo: index + 1, notifyAdmin, summary,
     });
   }
   return summary;
@@ -459,11 +492,19 @@ async function runPurchaseReceiptRestockSweep({ notify: notifyAdmin } = {}) {
   const now = Date.now();
   const floor = new Date(Math.max(since.getTime(), now - SWEEP_LOOKBACK_MS));
 
+  const extraFloor = new Date(Math.max(floor.getTime(), EXTRA_VENDOR_CUTOFF.getTime()));
   const emails = await db('emails')
     .select('id', 'gmail_id', 'from_address', 'subject', 'body_text', 'body_html', 'received_at', 'authentication_results')
-    .whereRaw('LOWER(from_address) = ?', [AMAZON_DELIVERY_FROM])
-    .whereRaw('subject ILIKE ?', ['Delivered:%'])
     .where('received_at', '>=', floor)
+    .where((qb) => {
+      qb.where((amazonQb) => {
+        amazonQb.whereRaw('LOWER(from_address) = ?', [AMAZON_DELIVERY_FROM])
+          .whereRaw('subject ILIKE ?', ['Delivered:%']);
+      }).orWhere((extraQb) => {
+        extraQb.whereIn(db.raw('LOWER(from_address)'), EXTRA_VENDOR_FROMS)
+          .where('received_at', '>=', extraFloor);
+      });
+    })
     .orderBy('received_at', 'asc');
 
   const totals = { emailsScanned: emails.length, ...emptySummary() };
@@ -490,7 +531,7 @@ async function runPurchaseReceiptRestockSweep({ notify: notifyAdmin } = {}) {
 }
 
 module.exports = {
-  processReceiptEmail, runPurchaseReceiptRestockSweep, summarize, openRestockRequestNote,
+  processReceiptEmail, runPurchaseReceiptRestockSweep, summarize, openRestockRequestNote, isReceiptTriggerEmail,
   // Reused by inventory-agent.js's drainAgentQueue (never duplicated) — a
   // line the agent gate stranded is restored to the status it would have
   // held under without the agent, and rings the SAME "not added" bell text.

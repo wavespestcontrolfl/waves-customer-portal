@@ -95,7 +95,15 @@ const AGENT_GATE = 'GATE_INVENTORY_AGENT';
 const AGENT_HANDOFF_STATUSES = ['unmatched', 'needs_size', 'size_mismatch'];
 
 // Vendor -> the product_inventory_movements.metadata.source its restocks carry.
-const SOURCES = { amazon: 'amazon_delivery', siteone: 'siteone_invoice' };
+const SOURCES = {
+  amazon: 'amazon_delivery',
+  siteone: 'siteone_invoice',
+  domyown: 'domyown_shipment',
+  gemplers: 'gemplers_shipment',
+  homedepot: 'homedepot_delivery',
+  stickermule: 'stickermule_delivery',
+  tipco: 'tipco_delivery',
+};
 const DUPLICATE_RESTOCK_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 const UNKNOWN_ORDER = 'unknown';
 const HANDED_TO_PERSON = Object.freeze({ skipped: true, reason: 'asked_to_log_by_hand' });
