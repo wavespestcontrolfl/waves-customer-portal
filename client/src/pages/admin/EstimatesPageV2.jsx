@@ -1,5 +1,4 @@
 import {
-  CustomerSmsProvider,
   useCustomerSms,
   openEstimateMessages,
 } from "../../components/admin/customer360/CustomerSmsPanel";
@@ -5544,10 +5543,8 @@ function EstimatesWorkspace() {
 }
 export default function EstimatesPageV2() {
   return (
-    <CustomerSmsProvider>
-      <EstimateSendProvider>
-        <EstimatesWorkspace />
-      </EstimateSendProvider>
-    </CustomerSmsProvider>
+    <EstimateSendProvider>
+      <EstimatesWorkspace />
+    </EstimateSendProvider>
   );
 }

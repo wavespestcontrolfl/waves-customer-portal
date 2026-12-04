@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
+import { CustomerSmsProvider } from './customer360/CustomerSmsPanel';
 
 vi.mock('./StickyActionBar', async (importOriginal) => ({
   ...await importOriginal(),
@@ -77,8 +78,15 @@ afterEach(() => {
 });
 
 function mount(role, props) {
-  localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
-  render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} {...props} /></MemoryRouter>);
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: `staff-${role}`, role }));
+  const isAdmin = role === 'admin';
+  render(
+    <MemoryRouter>
+      <CustomerSmsProvider isAdmin={isAdmin} markReadOnOpen={isAdmin} userId={`staff-${role}`}>
+        <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} {...props} />
+      </CustomerSmsProvider>
+    </MemoryRouter>,
+  );
 }
 
 const urls = () => fetch.mock.calls.map(([url]) => String(url));
@@ -107,22 +115,26 @@ describe('overlay tabs', () => {
 });
 
 describe('overlay header links', () => {
-  it('gives a technician no Book or Invoice link, and a Text link that names the customer', async () => {
+  it('gives a technician no Book or Invoice link, and Text opens the in-place SMS panel scoped by customerId without marking read', async () => {
     mount('technician');
     await screen.findAllByText(/Avery/);
     expect(screen.queryByRole('link', { name: 'Book Appt' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Invoice' })).not.toBeInTheDocument();
-    const href = screen.getAllByRole('link', { name: 'Text' })[0].getAttribute('href');
-    expect(href).toContain('customerId=customer-a');
-    expect(href).toContain('thread=customer-a');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Text' })[0]);
+    expect(await screen.findByText('Please use the side door')).toBeInTheDocument();
+    expect(urls().some((url) => url.includes('/admin/communications/log?customerId=customer-a'))).toBe(true);
+    expect(urls().some((url) => url.includes('phone='))).toBe(false);
+    expect(urls().some((url) => url.includes('/admin/communications/messages/read'))).toBe(false);
   });
 
-  it('keeps Book, Invoice and the plain Text link for an admin', async () => {
+  it('keeps Book and Invoice for an admin and opens the in-place SMS panel via /comms', async () => {
     mount('admin');
     await screen.findAllByText(/Avery/);
     expect(screen.getByRole('link', { name: 'Book Appt' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Invoice' })).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: 'Text' })[0].getAttribute('href')).toBe('/admin/communications?phone=%2B15555550103&action=sms');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Text' })[0]);
+    expect(await screen.findByRole('dialog', { name: 'Messages with Avery Customer' })).toBeInTheDocument();
+    await waitFor(() => expect(urls().some((url) => url.includes('/admin/customers/customer-a/comms'))).toBe(true));
   });
 });
 

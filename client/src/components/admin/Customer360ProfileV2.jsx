@@ -80,6 +80,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { CustomerActionBar, customerEstimateHref } from "./StickyActionBar";
+import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import Customer360Sections, { CUSTOMER_360_SECTIONS, CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
@@ -306,12 +307,6 @@ function defaultAnnualPrepayStart(activeTerm) {
     return dateInputValue(activeTerm.termStart) || today;
   }
   return end && end >= today ? addDaysInput(end, 1) : today;
-}
-// A technician's Text link names the customer: the server refuses a technician's text with no customer.
-// An admin's link is unchanged.
-function customerTextHref(c, isAdmin) {
-  const base = `/admin/communications?phone=${encodeURIComponent(c.phone)}&action=sms`;
-  return isAdmin ? base : `${base}&customerId=${encodeURIComponent(c.id)}&thread=${encodeURIComponent(c.id)}`;
 }
 function fmtNumber(v, digits = 3) {
   const n = Number(v);
@@ -5869,6 +5864,10 @@ const OFFICE_ONLY_OVERLAY_TABS = new Set(["billing", "contracts"]);
 // Names the overlay dialog. Only one customer overlay is open at a time.
 const CUSTOMER_OVERLAY_TITLE_ID = "customer-overlay-title";
 
+function c360SmsTarget(c, customerId) {
+  return { id: c.id || customerId, firstName: c.firstName, lastName: c.lastName, phone: c.phone };
+}
+
 function CustomerOverlayHeader({
   c,
   isAdmin,
@@ -5879,6 +5878,8 @@ function CustomerOverlayHeader({
   customerId,
   setAnnualPrepayInvoiceOpen,
 }) {
+  const openMessages = useCustomerSms();
+  const smsCustomer = c360SmsTarget(c, customerId);
   const customerName = [c.firstName, c.lastName]
     .filter(Boolean)
     .join(" ")
@@ -5986,12 +5987,14 @@ function CustomerOverlayHeader({
             {c.phone && (
               <>
                 {" "}
-                <a
-                  href={customerTextHref(c, isAdmin)}
+                <button
+                  data-ui-text-action
+                  type="button"
+                  onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}
                   className="inline-flex items-center h-8 px-3.5 text-ui-caption ui-label font-medium rounded-sm bg-zinc-900 text-white no-underline hover:bg-zinc-800 u-focus-ring border-0"
                 >
                   Text
-                </a>{" "}
+                </button>{" "}
                 {isAdmin && (
                   <button data-ui-text-action
                     type="button"
@@ -8903,6 +8906,9 @@ function CustomerProfileMobileActions({
   setAnnualPrepayOpen,
   customerId,
 }) {
+  const openMessages = useCustomerSms();
+  const smsCustomer = c360SmsTarget(c, customerId);
+  const canTextCustomer = canMessageCustomer(smsCustomer, isAdmin);
   return (
     <>
       {/* Mobile sticky action bar (mirrors desktop pills) */}
@@ -8944,13 +8950,15 @@ function CustomerProfileMobileActions({
               <Sparkles size={18} strokeWidth={1.75} />
             </button>
           )}
-          {c.phone && (
-            <a
-              href={customerTextHref(c, isAdmin)}
+          {canTextCustomer && (
+            <button
+              data-ui-text-action
+              type="button"
+              onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}
               className="inline-flex items-center h-11 px-3.5 text-ui-caption ui-label font-medium rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 no-underline u-focus-ring"
             >
               Text
-            </a>
+            </button>
           )}
           {c.phone && (
             <CallBridgeLink

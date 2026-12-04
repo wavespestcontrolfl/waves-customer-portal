@@ -2,18 +2,23 @@ import CustomerHealthGrade from "./CustomerHealthGrade";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
 import { Fragment, useEffect, useRef } from "react";
 import { ArrowDown, ArrowUp, MoreHorizontal, Phone, MessageSquare, PenLine, Trash2 } from "lucide-react";
-import { Button, buttonStyles, Table, THead, TBody, TR, TH, TD } from "../ui";
+import { Button, Table, THead, TBody, TR, TH, TD } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
+import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
 
-// A technician's Messages link names the customer: the server refuses a technician's text with no customer.
-// An admin's link is unchanged.
-const messagesHref = (customer, canEdit) => {
-  const base = `/admin/communications?phone=${encodeURIComponent(customer.phone)}`;
-  return canEdit ? base : `${base}&customerId=${encodeURIComponent(customer.id)}&thread=${encodeURIComponent(customer.id)}`;
-};
-
-export default function CustomerDirectoryTable({ customers, onOpen, onEdit, onDelete, onCall, canEdit, sortBy, sortDir, onSort, editingId, editor, visibleColumns = ["customer", "property", "tier", "nextService", "attention", "actions"] }) {
+export default function CustomerDirectoryTable({ customers, onOpen, onEdit, onDelete, onCall, onMessage, canEdit, sortBy, sortDir, onSort, editingId, editor, visibleColumns = ["customer", "property", "tier", "nextService", "attention", "actions"] }) {
   const root = useRef(null);
+  const openCustomerSms = useCustomerSms();
+  const handleMessage = (customer) => {
+    if (onMessage) {
+      onMessage(customer);
+      return;
+    }
+    openCustomerSms?.(
+      { id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone },
+      { layout: "sheet" },
+    );
+  };
   const visible = new Set(visibleColumns);
   const visibleColumnCount = 2 + ["property", "tier", "nextService", "attention"].filter((column) => visible.has(column)).length;
   useEffect(() => {
@@ -97,7 +102,9 @@ export default function CustomerDirectoryTable({ customers, onOpen, onEdit, onDe
                 }}>
                   {customer.phone && <>
                     {onCall && <Button variant="ghost" className="ui-menu-action" onClick={() => onCall(customer)}><Phone size={16} />Call via Waves</Button>}
-                    <a href={messagesHref(customer, canEdit)} className={buttonStyles({ variant: "ghost", density: "comfortable", className: "ui-menu-action" })}><MessageSquare size={16} />Messages</a>
+                    {canMessageCustomer(customer, canEdit) && (
+                      <Button variant="ghost" className="ui-menu-action" onClick={() => handleMessage(customer)}><MessageSquare size={16} />Messages</Button>
+                    )}
                   </>}
                   {canEdit && <>
                     <Button variant="ghost" className="ui-menu-action" onClick={() => onEdit(customer)}><PenLine size={16} />Edit customer</Button>
