@@ -96,4 +96,25 @@ describe('auditGateEnv', () => {
       invalid: ['GATE_SMS_PROMPT_B1=maybe'],
     });
   });
+
+  test('GATE_NAMED_COMPETITOR_AUTOPUBLISH fails closed when unset or anything other than true', () => {
+    const prior = process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+    const load = () => {
+      let mod;
+      jest.isolateModules(() => { mod = require('../config/feature-gates'); });
+      return mod.isEnabled('namedCompetitorAutopublish');
+    };
+    try {
+      for (const bad of [undefined, '', 'false', '1', 'TRUE']) {
+        if (bad === undefined) delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+        else process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = bad;
+        expect(load()).toBe(false);
+      }
+      process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = 'true';
+      expect(load()).toBe(true);
+    } finally {
+      if (prior === undefined) delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+      else process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = prior;
+    }
+  });
 });

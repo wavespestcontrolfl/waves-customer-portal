@@ -127,7 +127,6 @@ describe('text guards', () => {
 describe('the drafter prompt and its identity', () => {
   beforeEach(() => {
     setEnv('GATE_SMS_REAL_ANSWERS', 'true');
-    setEnv('GATE_SMS_AGENT_COMPLAINTS', undefined);
     setEnv('GATE_SMS_PROMPT_AUTOPROMOTE', 'true');
   });
 
@@ -151,22 +150,20 @@ describe('the drafter prompt and its identity', () => {
     expect(drafter.currentPromptVersionBase()).not.toMatch(/[A-Z]$/);
   });
 
-  test('the tag joins the category tags and the voice profile still composes after the block', () => {
-    setEnv('GATE_SMS_AGENT_COMPLAINTS', 'true');
+  test('the tag joins the voice input tags and the voice profile still composes after the block', () => {
     patch.setActivePatchSnapshot(snapshot('G'));
-    expect(drafter.currentPromptVersion()).toMatch(/\+ceG$/);
+    expect(drafter.currentPromptVersion()).toMatch(/\+eG$/);
     const withProfile = drafter.buildSystemPromptWithProfile('Warm and brief.');
     expect(withProfile.applied).toBe(true);
     expect(withProfile.system).toContain(block().text);
   });
 
-  test('longest live combination (next-of-series base, four categories, voice pin; edit learning is always on) plus a patch fits 40 and is applied', () => {
+  test('longest live combination (next-of-series base, voice pin; edit learning is always on) plus a patch fits 40 and is applied', () => {
     setEnv('GATE_SMS_OFFERS_SCHEDULER', 'true');
-    for (const name of ['GATE_SMS_AGENT_COMPLAINTS', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'GATE_SMS_AGENT_LEGAL']) setEnv(name, 'true');
     setEnv('GATE_SMS_VOICE_PROFILE_PIN', '4');
     const base = drafter.currentPromptVersionBase();
-    expect(base).toBe('house_voice_v12_real_answers94_n+bcelmv');
-    expect(base).toHaveLength(39);
+    expect(base).toBe('house_voice_v12_real_answers94_n+ev');
+    expect(base).toHaveLength(35);
     patch.setActivePatchSnapshot(snapshot('C'));
     const live = drafter.currentPromptVersion();
     expect(live).toBe(`${base}C`);

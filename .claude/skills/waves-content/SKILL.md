@@ -177,8 +177,9 @@ this skill.
   HomeTeam/TAEXX, Turner, Massey, TruGreen, Aptive, Truly Nolen — the last
   two added 2026-09-28). Otherwise it skips as
   `named_competitor_off_list`; naming anyone else needs a new owner ruling.
-  Kill switch: `GATE_NAMED_COMPETITOR_AUTOPUBLISH=false` (skips every
-  named-competitor blog as `named_competitor_disabled`).
+  Default OFF/kill switch: `GATE_NAMED_COMPETITOR_AUTOPUBLISH` (must be `'true'`
+  to autopublish; unset or `'false'` skips every named-competitor blog as
+  `named_competitor_disabled`).
 - The portal already has a full autonomous content engine
   (`server/services/content*` + seo services) — audit the gap first, never
   rebuild it. Competitor-intercept briefs run fully autonomous; the

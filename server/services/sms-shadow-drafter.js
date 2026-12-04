@@ -399,11 +399,8 @@ function withVoiceInputTags(base, categoryTags = []) {
 }
 function currentPromptVersionBase() {
   if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return withVoiceInputTags(PROMPT_VERSION);
-  const activeCategoryTags = REAL_ANSWERS_HANDOFF_CATEGORIES
-    .filter((c) => gateEnvValue(c.gate))
-    .map((c) => c.tag);
   const base = realAnswersBaseVersion();
-  const version = withVoiceInputTags(base, activeCategoryTags);
+  const version = withVoiceInputTags(base, []);
   if (version.length > PROMPT_VERSION_COLUMN_MAX) {
     // Fail closed to the bare identity rather than risk a DB write erroring
     // out mid-draft — a truncated-to-the-wrong-thing label is a smaller
@@ -447,30 +444,15 @@ const INTENDED_ACTION_TYPES = [
   'send_estimate_link',
 ];
 
-// v12 real-answers hand-off categories (owner ruling 2026-09-27). Each has
-// its own dark, default-off gate — ON removes exactly that category from
-// the HELD-FOR-A-PERSON list in the real-answers prompt (realAnswersHandoffBullets).
+// v12 real-answers hand-off categories (owner ruling 2026-09-27, permanently
+// locked off-limits to AI auto-answering per owner ruling 2026-12-04).
 // Cancellations are NOT in this list: the owner ruling drops cancellations
-// out of escalation entirely (see the cancellation bullet below), independent
-// of any of these four gates.
-// `tag` is the stable identifier currentPromptVersion() folds into the
-// effective version string when a category gate is on (see below) — kept
-// separate from `label` (the human-readable prompt text) so a future
-// wording tweak to `label` can never silently change what graduation/
-// sealed-eval treat as "the same version". Single characters ON PURPOSE
-// (pre-push audit P1 round 3): prompt_version is varchar(40) across
-// message_drafts, agent_decisions, shadow_draft_judgments,
-// sms_pathology_entries and sms_sealed_eval_runs, and REAL_ANSWERS_PROMPT_VERSION
-// alone is 29 chars — a full-word tag like 'billing_disputes' would already
-// overflow the column with just ONE category gate on. Concatenated with no
-// separator (currentPromptVersion() sorts them, so order is still
-// deterministic) every one of these codes must stay a single character, or
-// the worst case (all four gates on) must still fit in `29 + 1 + N` chars.
+// out of escalation entirely (see the cancellation bullet below).
 const REAL_ANSWERS_HANDOFF_CATEGORIES = [
-  { gate: 'GATE_SMS_AGENT_COMPLAINTS', label: 'complaints', tag: 'c' },
-  { gate: 'GATE_SMS_AGENT_BILLING_DISPUTES', label: 'billing disputes', tag: 'b' },
-  { gate: 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', label: 'chemical/medical concerns', tag: 'm' },
-  { gate: 'GATE_SMS_AGENT_LEGAL', label: 'legal threats', tag: 'l' },
+  { label: 'complaints', tag: 'c' },
+  { label: 'billing disputes', tag: 'b' },
+  { label: 'chemical/medical concerns', tag: 'm' },
+  { label: 'legal threats', tag: 'l' },
 ];
 
 // The CANCELLATIONS bullet (owner ruling 2026-10-09, then 2026-11-25 DRAFT KINDS). A cancellation is never an ACK and never gets a promise:
@@ -562,69 +544,32 @@ const { stripTrackLinks } = require('./sms-track-links');
 const { sanitizeTechNames } = require('./live-eta-destination');
 const { normalizeGsmPunctuation } = require('./messaging/gsm-normalize');
 
-// The real-answers ALSO-section hand-off bullets: a dynamic HELD-FOR-A-PERSON
-// line (only the categories whose own gate is still off), one instruction
-// bullet per category whose gate IS on (Codex-proofed against silent
-// no-ops: "each category gate removes exactly its category" is the test
-// contract), and the CANCELLATIONS bullet, which is unconditional — owner
-// ruling: cancellations are never escalated as their own category anymore.
+// The real-answers ALSO-section hand-off bullets: all four sensitive
+// categories are permanently held for a person (owner ruling 2026-12-04),
+// plus the LABEL FACTS timing carve-out and the unconditional CANCELLATIONS
+// and PEST REPORTS rules.
 // Deliberately time-INVARIANT text (see followupSlaPhrase's comment above):
 // points at the facts' "FOLLOW-UP SLA RIGHT NOW" line rather than
 // interpolating the live value, so this string — and the system prompt hash
 // sms-gratitude-qualification.js pins — never changes at the 8am/8pm ET
 // boundary.
 function realAnswersHandoffBullets() {
-  const held = REAL_ANSWERS_HANDOFF_CATEGORIES.filter((c) => !gateEnvValue(c.gate));
   const lines = [
-    held.length
-      ? `- HELD FOR A PERSON: ${held.map((c) => c.label).join(', ')}. Return ABSTAIN with {"type":"escalate","note":"needs_person"} in intended_actions, unless the facts answer a separate part of the text (then answer only that part). Never resolve it, never acknowledge it with a promise, and never promise a reply, a follow-up or any timing.`
-      : "- Every category that used to hold for a person now answers from the facts instead — see the category rules below.",
-  ];
-  if (gateEnvValue('GATE_SMS_AGENT_COMPLAINTS')) {
-    // Codex r6 P1: a free callback is an entitlement, not a courtesy — the
-    // existing mechanism (reservice-scheduler.reserviceLanesForCustomer)
-    // grants it only to eligible active pest/lawn lanes and the customer
-    // books it on the /reservice page, which shows its OWN availability.
-    // Eligibility therefore rides in as a per-draft FACT, and the offer
-    // routes to that link through an escalation a teammate owns — never
-    // generic OPEN TIMES, never a promise the facts don't back.
-    lines.push('- COMPLAINTS: answer from the facts and acknowledge what happened. Offer a free re-service ONLY when FREE RE-SERVICE in the facts says eligible, and only for the service line(s) it lists — then add {"type":"escalate","note":"send_reservice_link"} to intended_actions so a teammate texts their free re-service booking link (that page shows its own real availability; NEVER quote OPEN TIMES for a re-service). When FREE RE-SERVICE says a line is ALREADY BOOKED, never offer a new link, OPEN TIMES or a paid visit for it: acknowledge and refer to the appointment already on the schedule (the date/window in the fact), and offer help with that appointment. When it says not eligible, or is absent, never offer or imply a free visit: acknowledge what happened without a promise, add {"type":"escalate","note":"needs_person"}, and promise no reply, follow-up or timing (return ABSTAIN when the facts let you say nothing more).');
-  }
-  if (gateEnvValue('GATE_SMS_AGENT_BILLING_DISPUTES')) {
-    lines.push('- BILLING DISPUTES: answer from the facts only — state the real numbers from BILLING, never resolve the dispute or offer a credit/refund/discount that is not in the facts.');
-  }
-  if (gateEnvValue('GATE_SMS_AGENT_CHEMICAL_MEDICAL')) {
-    lines.push('- CHEMICAL/MEDICAL CONCERNS: answer from the facts only.');
-  }
-  if (gateEnvValue('GATE_SMS_AGENT_LEGAL')) {
-    lines.push('- LEGAL THREATS: answer from the facts only.');
-  }
-  if (!gateEnvValue('GATE_SMS_AGENT_CHEMICAL_MEDICAL')) {
+    `- HELD FOR A PERSON: ${REAL_ANSWERS_HANDOFF_CATEGORIES.map((c) => c.label).join(', ')}. Return ABSTAIN with {"type":"escalate","note":"needs_person"} in intended_actions, unless the facts answer a separate part of the text (then answer only that part). Never resolve it, never acknowledge it with a promise, and never promise a reply, a follow-up or any timing.`,
     // Owner ruling 2026-09-30: timing answered from LABEL FACTS is not a
-    // chemical/medical concern (the gate itself is unchanged).
-    lines.push('- Keyed to the KIND asked (LABEL FACTS sentences: "keep people and pets off treated areas ..." is the re-entry kind, "rain won\'t wash it off ..." is the rainfast kind): a question ONLY about when people or pets can go back out is NOT a chemical/medical concern when LABEL FACTS has a re-entry sentence, and a question ONLY about rain washing it off is NOT one when LABEL FACTS has a rainfast sentence - answer by copying that sentence word for word and do not hand it off. A rainfast sentence never excuses a people/pets question, nor a re-entry sentence a rain question. A people/pets timing question with no re-entry sentence (or none on file) is held for a person as before; a rain-only question with no rainfast sentence is answered from the COMPANY FACTS rain line. Symptoms, illness, exposure, or anyone or any pet that touched, ate, or breathed something always HOLD for a person.');
-  }
+    // chemical/medical concern (the hold itself is unchanged).
+    '- Keyed to the KIND asked (LABEL FACTS sentences: "keep people and pets off treated areas ..." is the re-entry kind, "rain won\'t wash it off ..." is the rainfast kind): a question ONLY about when people or pets can go back out is NOT a chemical/medical concern when LABEL FACTS has a re-entry sentence, and a question ONLY about rain washing it off is NOT one when LABEL FACTS has a rainfast sentence - answer by copying that sentence word for word and do not hand it off. A rainfast sentence never excuses a people/pets question, nor a re-entry sentence a rain question. A people/pets timing question with no re-entry sentence (or none on file) is held for a person as before; a rain-only question with no rainfast sentence is answered from the COMPANY FACTS rain line. Symptoms, illness, exposure, or anyone or any pet that touched, ate, or breathed something always HOLD for a person.',
+  ];
   // PEST REPORTS (owner ruling 2026-09-29): "pests came back" / "still
   // seeing X after service" is NOT a complaint for hand-off purposes —
-  // unconditional, independent of GATE_SMS_AGENT_COMPLAINTS (an ANGRY tone,
-  // property damage, or a dispute over what happened is still a complaint
-  // and stays on the HELD-FOR-A-PERSON list above while that gate is off).
-  // Same entitlement mechanism and wording contract as the COMPLAINTS rule
+  // unconditional (an ANGRY tone, property damage, or a dispute over what
+  // happened is still a complaint and stays on the HELD-FOR-A-PERSON list above).
+  // Same entitlement mechanism and wording contract as a free re-service
   // (FREE RE-SERVICE fact, per-service-line, re-service link never OPEN
-  // TIMES) so the two rules can never drift on what "eligible" means — but
-  // ineligible routes to a normal PAID visit via OPEN TIMES instead of an
-  // unconditional escalate, since staff replay showed these get booked, not
-  // just acknowledged.
-  // The tie-break's OWN wording must track whether complaints are actually
-  // held right now (Codex round-1 review: the fixed-gates test "all four
-  // category gates on leaves nothing HELD" checks for the literal substring
-  // "HELD FOR A PERSON" anywhere in the prompt — with GATE_SMS_AGENT_COMPLAINTS
-  // on, a complaint is no longer held at all, it is answered per the
-  // COMPLAINTS rule above, so saying "held for a person" here would be both
-  // wrong and would falsely trip that invariant).
-  const pestComplaintTieBreak = gateEnvValue('GATE_SMS_AGENT_COMPLAINTS')
-    ? 'follow the COMPLAINTS rule above instead of this one'
-    : 'it is HELD FOR A PERSON while that category is still held above';
+  // TIMES), but ineligible routes to a normal PAID visit via OPEN TIMES
+  // instead of an unconditional escalate, since staff replay showed these
+  // get booked, not just acknowledged.
+  const pestComplaintTieBreak = 'it is HELD FOR A PERSON while that category is still held above';
   // No deterministic regex backstop enforces this tie-break (removed
   // 2026-09-29 after several audit/Codex rounds kept finding new complaint
   // shapes a regex missed — anger, cancel threats, damage attribution,
@@ -1887,8 +1832,7 @@ function pestComplaintTieBreakLabels() {
 }
 const RESERVICE_HANDOFF_EXTRA_SOURCE = "legal\\w*|lawyer|attorney|lawsuit|sue|suing|chemical\\w*|toxic|poisoned|poisoning|allerg\\w*|hospital|medical|exposure|exposed|sick(?!\\s+(?:of|and\\s+tired)\\b)";
 const reserviceHandoffRe = (withAnger) => new RegExp(`\\b(?:${[...PEST_COMPLAINT_TIEBREAK.filter((c) => withAnger || !c.anger).map((c) => c.source), RESERVICE_HANDOFF_EXTRA_SOURCE].join('|')})\\b`, 'i');
-const RESERVICE_HANDOFF_TEXT_RE = reserviceHandoffRe(false); // complaints answered (gate on): true hand-offs only
-const RESERVICE_HANDOFF_WITH_ANGER_RE = reserviceHandoffRe(true); // complaints held (gate off): the prompt's whole tie-break
+const RESERVICE_HANDOFF_WITH_ANGER_RE = reserviceHandoffRe(true); // complaints permanently held: the prompt's whole tie-break
 // Codex round-39 P2: an EXPLICIT, affirmed refusal of a visit / callback / link ("Ants are back, but please don't send anyone",
 // "don't send me a link", "I don't want a visit", "no need to send anyone", "no thanks") suppresses the owed offer, and the reply may not
 // promise one. First-person / imperative only — "you never send anyone" is a complaint, not a refusal. mentionsAffirmed drops a
@@ -1913,11 +1857,10 @@ function reserviceRefusalAffirmed(text) {
 // ADDRESSEE ("can you cancel on Friday", "I told you to cancel") have no past / obligation lead and stay requests.
 const RESERVICE_CANCEL_DESCRIBED_RE = /\b(?:(?:(?:your|the|a|our)\s+)?(?:tech\w*|office|team|crew|company|staff|dispatcher|rep|guy|lady|girl|person|someone|somebody|they|he|she|you|u|waves)|(?:i|we)(?=\s+(?:(?:already|just)\s+)?had\s+to\b))\s+(?:(?:already|just|always|never|also|actually|then)\s+)*(?:had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+(?:(?:(?:already|just|always|never|also|actually|then|had|has|called|said|told|texted|emailed|needed|decided|wanted|tried|did|got|ended|asked|came|went|kept)\s+){0,2})(?:to\s+)?cancel(?:l?ing)?\b/gi;
 function reserviceOfferSuppressed(inboundMessage) {
-  const handoffRe = gateEnvValue('GATE_SMS_AGENT_COMPLAINTS') ? RESERVICE_HANDOFF_TEXT_RE : RESERVICE_HANDOFF_WITH_ANGER_RE;
   const text = String(inboundMessage || '').replace(RESERVICE_CANCEL_DESCRIBED_RE, (m) => ' '.repeat(m.length));
   // Codex round-24 P2: only an AFFIRMED hand-off clause suppresses the offer — "I don't need a refund" or
   // "I don't want to cancel" mentions the term to negate it (the scheduler's clause-level negation rule).
-  return require('./reservice-scheduler').mentionsAffirmed(text, handoffRe) || reserviceRefusalAffirmed(inboundMessage);
+  return require('./reservice-scheduler').mentionsAffirmed(text, RESERVICE_HANDOFF_WITH_ANGER_RE) || reserviceRefusalAffirmed(inboundMessage);
 }
 function reserviceOfferOwed({ inboundMessage, lanes, context }) {
   if (reserviceOfferSuppressed(inboundMessage)) return false;

@@ -7,9 +7,9 @@
  *    the-facts + real offers (OPEN TIMES / book_appointment, exact amounts /
  *    send_payment_link, portal/estimate links); PROMPT_VERSION bumps to
  *    house_voice_v12_real_answers.
- *  - HELD-FOR-A-PERSON hand-off list narrows exactly by whichever per-category
- *    gate (GATE_SMS_AGENT_COMPLAINTS / _BILLING_DISPUTES / _CHEMICAL_MEDICAL /
- *    _LEGAL) is on; cancellations are never in that list.
+ *  - HELD-FOR-A-PERSON hand-off list permanently holds complaints, billing
+ *    disputes, chemical/medical concerns, and legal threats (owner 2026-12-04);
+ *    cancellations are never in that list.
  *  - fetchOpenTimesBlock: gated, scheduling-intent + city gated, fully
  *    fail-safe (error/timeout/missing input -> null, never throws).
  *  - buildFactsBlock renders the OPEN TIMES section only when handed one.
@@ -47,7 +47,7 @@ const GATE = 'GATE_SMS_REAL_ANSWERS';
 // The service identity lane's answer for a text that names no job: the
 // visit ladder decides, as it did before the model picked the job.
 const IDENTITY_NONE = { ok: true, json: { about: 'none', visit: null, service: null } };
-const CATEGORY_GATES = REAL_ANSWERS_HANDOFF_CATEGORIES.map((c) => c.gate);
+const CATEGORY_GATES = ['GATE_SMS_AGENT_COMPLAINTS', 'GATE_SMS_AGENT_BILLING_DISPUTES', 'GATE_SMS_AGENT_CHEMICAL_MEDICAL', 'GATE_SMS_AGENT_LEGAL'];
 const ALL_GATES = [GATE, ...CATEGORY_GATES];
 
 function clearGates() {
@@ -270,48 +270,15 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
     } finally { if (prior !== undefined) process.env.GATE_SMS_REAL_ANSWERS = prior; }
   });
 
-  test('each category gate removes exactly that category from HELD and adds its own instruction', () => {
-    process.env.GATE_SMS_AGENT_COMPLAINTS = 'true';
-    let prompt = buildSystemPrompt();
-    expect(prompt).toMatch(/HELD FOR A PERSON: billing disputes, chemical\/medical concerns, legal threats\./);
-    // Codex r6 P1: the offer is gated on the FREE RE-SERVICE eligibility fact
-    expect(prompt).toContain('- COMPLAINTS: answer from the facts and acknowledge what happened. Offer a free re-service ONLY when FREE RE-SERVICE in the facts says eligible');
-    expect(prompt).not.toContain('BILLING DISPUTES: answer from the facts only');
-    delete process.env.GATE_SMS_AGENT_COMPLAINTS;
-
-    process.env.GATE_SMS_AGENT_BILLING_DISPUTES = 'true';
-    prompt = buildSystemPrompt();
-    expect(prompt).toMatch(/HELD FOR A PERSON: complaints, chemical\/medical concerns, legal threats\./);
-    expect(prompt).toContain(
-      '- BILLING DISPUTES: answer from the facts only — state the real numbers from BILLING, never resolve the dispute or offer a credit/refund/discount that is not in the facts.'
-    );
-    delete process.env.GATE_SMS_AGENT_BILLING_DISPUTES;
-
-    process.env.GATE_SMS_AGENT_CHEMICAL_MEDICAL = 'true';
-    prompt = buildSystemPrompt();
-    expect(prompt).toMatch(/HELD FOR A PERSON: complaints, billing disputes, legal threats\./);
-    expect(prompt).toContain('- CHEMICAL/MEDICAL CONCERNS: answer from the facts only.');
-    delete process.env.GATE_SMS_AGENT_CHEMICAL_MEDICAL;
-
-    process.env.GATE_SMS_AGENT_LEGAL = 'true';
-    prompt = buildSystemPrompt();
-    expect(prompt).toMatch(/HELD FOR A PERSON: complaints, billing disputes, chemical\/medical concerns\./);
-    expect(prompt).toContain('- LEGAL THREATS: answer from the facts only.');
-    delete process.env.GATE_SMS_AGENT_LEGAL;
-  });
-
-  test('a category gate never appears when off, and all four on leaves nothing HELD', () => {
-    let prompt = buildSystemPrompt();
+  test('all four sensitive categories stay permanently HELD FOR A PERSON even if legacy env vars are set true', () => {
+    for (const g of CATEGORY_GATES) process.env[g] = 'true';
+    const prompt = buildSystemPrompt();
+    expect(prompt).toMatch(/HELD FOR A PERSON: complaints, billing disputes, chemical\/medical concerns, legal threats\./);
     expect(prompt).not.toContain('COMPLAINTS: answer from the facts');
     expect(prompt).not.toContain('BILLING DISPUTES: answer from the facts only');
     expect(prompt).not.toContain('CHEMICAL/MEDICAL CONCERNS: answer from the facts only.');
     expect(prompt).not.toContain('LEGAL THREATS: answer from the facts only.');
-
-    for (const g of CATEGORY_GATES) process.env[g] = 'true';
-    prompt = buildSystemPrompt();
-    expect(prompt).not.toContain('HELD FOR A PERSON');
-    expect(prompt).toContain('Every category that used to hold for a person now answers from the facts instead');
-    // the cancellation rule is unconditional regardless of the category gates
+    expect(prompt).not.toContain('Every category that used to hold for a person now answers from the facts instead');
     expect(prompt).toContain('CANCELLATIONS are never escalated as their own category');
   });
 
@@ -330,48 +297,14 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
     expect(currentPromptVersion()).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+e`);
   });
 
-  test('currentPromptVersion() folds in whichever category gates are ALSO on — a different combination is a different version (pre-push audit P1 round 2)', () => {
-    // Flipping a category gate changes the RENDERED prompt (it moves that
-    // category off HELD-FOR-A-PERSON and swaps in its own instruction) —
-    // without this, every combination would share the bare v12 identity,
-    // pooling graduation evidence and sealed-eval exam-pass checks across
-    // genuinely different behaviors.
-    process.env.GATE_SMS_AGENT_COMPLAINTS = 'true';
-    const complaintsOnly = currentPromptVersion();
-    // Single-char tags (pre-push audit P1 round 3): prompt_version is
-    // varchar(40) across message_drafts/agent_decisions/shadow_draft_
-    // judgments/sms_pathology_entries/sms_sealed_eval_runs, and the bare
-    // REAL_ANSWERS_PROMPT_VERSION is already 29 chars — a full-word tag
-    // would overflow the column with just one category gate on.
-    expect(complaintsOnly).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+ce`);
-    expect(complaintsOnly.length).toBeLessThanOrEqual(40);
-
-    process.env.GATE_SMS_AGENT_BILLING_DISPUTES = 'true';
-    const complaintsAndBilling = currentPromptVersion();
-    // sorted, so flip ORDER never changes the identity
-    expect(complaintsAndBilling).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+bce`);
-    expect(complaintsAndBilling).not.toBe(complaintsOnly);
-    expect(complaintsAndBilling.length).toBeLessThanOrEqual(40);
-
-    delete process.env.GATE_SMS_AGENT_COMPLAINTS;
-    const billingOnly = currentPromptVersion();
-    expect(billingOnly).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+be`);
-    expect(billingOnly).not.toBe(complaintsOnly);
-    expect(billingOnly).not.toBe(complaintsAndBilling);
-
-    delete process.env.GATE_SMS_AGENT_BILLING_DISPUTES;
-    expect(currentPromptVersion()).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+e`); // back to the bare identity plus the e tag
-  });
-
-  test('the worst case (all four category gates on) still fits the varchar(40) prompt_version columns (pre-push audit P1 round 3)', () => {
+  test('currentPromptVersion() never adds category suffix tags even when legacy category env vars are set', () => {
     for (const g of CATEGORY_GATES) process.env[g] = 'true';
-    const allFour = currentPromptVersion();
-    expect(allFour).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+bcelm`);
-    expect(allFour.length).toBe(38); // '7_m' + '+bcelm': the compact scheme (#5610) leaves room under PROMPT_VERSION_COLUMN_MAX
-    expect(allFour.length).toBeLessThanOrEqual(40);
+    const version = currentPromptVersion();
+    expect(version).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+e`);
+    expect(version.length).toBeLessThanOrEqual(40);
   });
 
-  test('generateGroundedDraft stamps the SAME category-aware identity currentPromptVersion() would compute', async () => {
+  test('generateGroundedDraft stamps the SAME hardened identity currentPromptVersion() computes', async () => {
     process.env.GATE_SMS_AGENT_LEGAL = 'true';
     process.env.SHADOW_DRAFT_VERIFY = 'false';
     process.env.SHADOW_FEWSHOT = 'false';
@@ -390,7 +323,7 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
           intent: { intent: 'GENERAL' }, schedulingIntent: false, voiceProfile: null,
         });
         expect(result.promptVersion).toBe(drafter.currentPromptVersion());
-        expect(result.promptVersion).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+l`);
+        expect(result.promptVersion).toBe(`${REAL_ANSWERS_PROMPT_VERSION}`);
       });
     } finally {
       delete process.env.SHADOW_DRAFT_VERIFY;
@@ -1995,18 +1928,16 @@ describe('replyQuotesUngroundedAmount — amounts are authorized by MEANING (Cod
 });
 
 describe('free re-service is an entitlement resolved through the existing mechanism (Codex r6 P1)', () => {
-  const prior = { ra: process.env.GATE_SMS_REAL_ANSWERS, c: process.env.GATE_SMS_AGENT_COMPLAINTS };
+  const prior = { ra: process.env.GATE_SMS_REAL_ANSWERS };
   const restore = () => {
-    for (const [k, v] of [['GATE_SMS_REAL_ANSWERS', prior.ra], ['GATE_SMS_AGENT_COMPLAINTS', prior.c]]) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
+    if (prior.ra === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = prior.ra;
   };
-  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; process.env.GATE_SMS_AGENT_COMPLAINTS = 'true'; });
+  beforeEach(() => { process.env.GATE_SMS_REAL_ANSWERS = 'true'; });
   afterEach(() => { restore(); });
 
   const CONTEXT = { summary: 'Dana — Quarterly Pest, Venice', upcomingServices: [] };
 
-  test('prompt: the complaint rule offers a free re-service only off the FREE RE-SERVICE fact, via the re-service link, never OPEN TIMES', () => {
+  test('prompt: PEST REPORTS rule offers a free re-service only off the FREE RE-SERVICE fact, via the re-service link, never OPEN TIMES', () => {
     const { buildSystemPrompt } = require('../services/sms-shadow-drafter');
     const prompt = buildSystemPrompt();
     expect(prompt).toContain('Offer a free re-service ONLY when FREE RE-SERVICE in the facts says eligible');
@@ -3049,12 +2980,12 @@ describe('free re-service is an entitlement resolved through the existing mechan
         expect(validateReserviceOffer({ reply: '', factsBlock: facts(['pest']), intendedActions: [{ type: 'escalate', note: 'followup_promised' }], inboundMessage: report }).ok).toBe(false);
       });
 
-      // Codex round-20 P2: only the customer's own true hand-off words suppress the offer — never intent, never frustration.
-      test('plain frustration and pest wording keep the offer owed; refund/cancel/damage/legal/chemical wording suppresses it', () => {
-        process.env.GATE_SMS_AGENT_COMPLAINTS = 'true'; // complaints are ANSWERED (offered the re-service), not held
+      // Codex round-20 P2: only the customer's own true hand-off words suppress the offer; complaints are permanently held.
+      test('plain frustration and pest wording keep the offer owed when not angry; refund/cancel/damage/legal/chemical wording suppresses it', () => {
         const { validateReserviceOffer } = require('../services/sms-shadow-drafter');
         const owed = (inboundMessage) => validateReserviceOffer({ reply: 'Sorry.', factsBlock: facts(['pest']), intendedActions: [], inboundMessage }).ok === false;
-        for (const m of ['the ants came back', "I'm frustrated, the roaches are back", 'so upset, ants are back again', 'angry and disappointed, the ants are still showing up', "I'm sick of these roaches, they're back", 'sick and tired of the ants coming back', 'the roach poison is not working, they are back']) expect(owed(m)).toBe(true);
+        for (const m of ['the ants came back', 'the roach poison is not working, they are back']) expect(owed(m)).toBe(true);
+        for (const m of ["I'm frustrated, the roaches are back", 'so upset, ants are back again', 'angry and disappointed, the ants are still showing up', "I'm sick of these roaches, they're back", 'sick and tired of the ants coming back']) expect(owed(m)).toBe(false);
         for (const m of ['the ants came back, I want a refund', 'roaches are back, cancel my service', 'ants are back and you charged me twice', 'the ants are back, I am calling my lawyer', 'your spray killed my plants, the ants are back and there is damage', 'ants are back and my dog got sick from the chemical']) expect(owed(m)).toBe(false);
       });
 
@@ -3079,29 +3010,25 @@ describe('free re-service is an entitlement resolved through the existing mechan
         expect(validateReserviceOffer({ reply: 'Sorry.', factsBlock: facts(['pest']), intendedActions: [], inboundMessage: text }).ok).toBe(!expected);
       });
 
-      // Codex round-23 P2: the owed-offer exception agrees with the prompt's complaint tie-break and the complaint gate.
-      test('"I\'m angry — the ants are back": owed with GATE_SMS_AGENT_COMPLAINTS on (complaints answered), NOT owed with it off (the prompt HOLDS the complaint)', () => {
+      // Codex round-23 P2: complaints stay permanently held even if legacy GATE_SMS_AGENT_COMPLAINTS='true'.
+      test('"I\'m angry — the ants are back": permanently held even if legacy GATE_SMS_AGENT_COMPLAINTS is set', () => {
         const drafter = require('../services/sms-shadow-drafter');
         const check = (m) => drafter.validateReserviceOffer({ reply: 'So sorry to hear that.', factsBlock: facts(['pest']), intendedActions: [{ type: 'escalate' }], inboundMessage: m }).ok;
         const angry = ["I'm angry—the ants are back", 'furious, the roaches are back again', 'this is unacceptable, ants everywhere again', "I'm sick of these ants, they're back"];
-        delete process.env.GATE_SMS_AGENT_COMPLAINTS;
         for (const m of angry) expect(check(m)).toBe(true);
         expect(drafter.buildSystemPrompt()).toContain('HELD FOR A PERSON while that category is still held above');
         process.env.GATE_SMS_AGENT_COMPLAINTS = 'true';
-        for (const m of angry) expect(check(m)).toBe(false);
-        // a plain pest report is owed either way
-        for (const on of [true, false]) {
-          if (on) process.env.GATE_SMS_AGENT_COMPLAINTS = 'true'; else delete process.env.GATE_SMS_AGENT_COMPLAINTS;
+        try {
+          for (const m of angry) expect(check(m)).toBe(true);
           expect(check('the ants are back')).toBe(false);
+        } finally {
+          delete process.env.GATE_SMS_AGENT_COMPLAINTS;
         }
-        delete process.env.GATE_SMS_AGENT_COMPLAINTS;
       });
 
       test('the tie-break wording in the prompt is rendered from the SAME list the exception reads', () => {
-        process.env.GATE_SMS_AGENT_COMPLAINTS = 'true';
         const { buildSystemPrompt } = require('../services/sms-shadow-drafter');
         expect(buildSystemPrompt()).toContain('anger, property damage, a refund/credit demand, a dispute over what happened or over billing, or a threat to cancel over it');
-        delete process.env.GATE_SMS_AGENT_COMPLAINTS;
       });
 
       // Codex round-24 P2: only an AFFIRMED hand-off clause suppresses the owed offer.

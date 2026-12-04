@@ -734,6 +734,10 @@ describe('blog Astro frontmatter validation', () => {
 
   test('normalizes raw autonomous blog frontmatter before schema validation', async () => {
     jest.clearAllMocks();
+    const fg = require('../config/feature-gates');
+    const realIsEnabled = fg.isEnabled;
+    const gateSpy = jest.spyOn(fg, 'isEnabled').mockImplementation((g) => (g === 'namedCompetitorAutopublish' ? true : realIsEnabled(g)));
+    try {
     gh.createBranch.mockResolvedValue({});
     gh.getFile.mockResolvedValue(null);
     gh.putFile.mockResolvedValue({ commit: { sha: 'file-sha' } });
@@ -782,6 +786,9 @@ describe('blog Astro frontmatter validation', () => {
     expect(parsed.data).not.toHaveProperty('page_type');
     expect(parsed.data).not.toHaveProperty('service');
     expect(parsed.data).not.toHaveProperty('operator_brief_id');
+    } finally {
+      gateSpy.mockRestore();
+    }
   });
 
   test('stamps a missing autonomous canonical from the emitted slug', async () => {

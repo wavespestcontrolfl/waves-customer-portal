@@ -45,7 +45,6 @@ const {
 const labelFactsLib = jest.requireActual('../services/sms-label-facts');
 
 const GATE = 'GATE_SMS_REAL_ANSWERS';
-const CHEM = 'GATE_SMS_AGENT_CHEMICAL_MEDICAL';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const context = { summary: 'Test customer', upcomingServices: [{ type: 'Quarterly Pest', date: '2026-06-19', window: '8-10am' }] };
 const NOW = new Date('2026-06-10T15:00:00Z');
@@ -59,7 +58,6 @@ const product = (over = {}) => ({
 
 afterEach(() => {
   delete process.env[GATE];
-  for (const c of REAL_ANSWERS_HANDOFF_CATEGORIES) delete process.env[c.gate];
 });
 
 describe('gate off — byte-identical', () => {
@@ -2725,23 +2723,25 @@ describe('prompt rules and hand-off narrowing', () => {
     expect(rendered).toContain("rain won't wash it off");
   });
 
-  test('chemical/medical gate ON: no carve-out bullet is added (the gate handles it)', () => {
+  test('chemical/medical carve-out bullet stays active even if legacy env var is set', () => {
     process.env[GATE] = 'true';
-    process.env[CHEM] = 'true';
-    const { system } = buildSystemPromptWithProfile();
-    expect(system).not.toContain('is NOT a chemical/medical concern');
+    process.env.GATE_SMS_AGENT_CHEMICAL_MEDICAL = 'true';
+    try {
+      const { system } = buildSystemPromptWithProfile();
+      expect(system).toContain('is NOT a chemical/medical concern');
+      expect(system).not.toContain('CHEMICAL/MEDICAL CONCERNS: answer from the facts only.');
+    } finally {
+      delete process.env.GATE_SMS_AGENT_CHEMICAL_MEDICAL;
+    }
   });
 
-  test('prompt version: cumulative cflvp (LABEL + VISIT STATUS & OPEN LOOPS + PAYMENT FACTS), prefix kept, fits the column with all four tags', () => {
+  test('prompt version: cumulative cflvp (LABEL + VISIT STATUS & OPEN LOOPS + PAYMENT FACTS), prefix kept, fits the column', () => {
     process.env[GATE] = 'true';
     // #5331 (payment facts) minted 5_cflvp; #5610 (missed visit) the compact '7_m' (one cumulative key, LABEL FACTS included)
     expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers93_n');
     expect(currentPromptVersion()).toBe('house_voice_v12_real_answers93_n+e');
     expect(REAL_ANSWERS_PROMPT_VERSION.startsWith(require('../services/sms-shadow-drafter').REAL_ANSWERS_VERSION_FAMILY)).toBe(true); // gratitude discovery LIKE 'family%'
-    for (const c of REAL_ANSWERS_HANDOFF_CATEGORIES) process.env[c.gate] = 'true';
-    const all = currentPromptVersion();
-    expect(all).toBe('house_voice_v12_real_answers93_n+bcelm');
-    expect(all.length).toBeLessThanOrEqual(40);
+    expect(currentPromptVersion().length).toBeLessThanOrEqual(40);
   });
 });
 

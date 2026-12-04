@@ -1,8 +1,8 @@
 /**
  * YouTube Data API v3 Auto-Posting + YouTube Analytics Stats service.
  *
- * - Service-layer building block (no scheduler or route calls uploadShortClip
- *   yet; follow-up PR wires the posting workflow).
+ * - Wired to `POST /api/admin/social-media/youtube/upload/:momentId` and
+ *   `client/src/components/social/YouTubeShortsCard.jsx` (still gated dark).
  * - Uploads technician-approved field video clips (`visual_service_moments`
  *   with `media_type = 'video'` and `youtube_ok_at IS NOT NULL`) as YouTube
  *   Shorts via Data API v3 resumable upload.

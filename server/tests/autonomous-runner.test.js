@@ -4021,7 +4021,7 @@ describe('named-competitor autopublish gate', () => {
     });
 
     test('approved names only (incl. the TAEXX and bare HomeTeam spellings) publish and record the names the list cleared', async () => {
-      delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+      process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = 'true';
       const publisher = chokepointPublisher(911, () => ['HomeTeam', 'Orkin']);
       const { runner, queue } = namedCompetitorScenario({
         publisher, comparisonGate: realGate,
@@ -4203,20 +4203,23 @@ describe('named-competitor autopublish gate', () => {
       expect(tooLong.queue.skip).toHaveBeenCalledWith('opp_named_1', 'named_competitor_unverified_names', { claimToken: tooLong.claimedAt });
     });
 
-    test('kill switch off: an approved-names-only draft is skipped exactly as before (named_competitor_disabled)', async () => {
-      process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = 'false';
-      const publisher = prPublisher(914);
-      const { runner, queue, claimedAt } = namedCompetitorScenario({
-        publisher, comparisonGate: realGate,
-        operatorBrief: brief('Orkin'),
-        body: 'Orkin offers recurring residential plans.',
-      });
+    test('kill switch off or unset: an approved-names-only draft is skipped (named_competitor_disabled)', async () => {
+      for (const value of ['false', undefined]) {
+        if (value === undefined) delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+        else process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = value;
+        const publisher = prPublisher(914);
+        const { runner, queue, claimedAt } = namedCompetitorScenario({
+          publisher, comparisonGate: realGate,
+          operatorBrief: brief('Orkin'),
+          body: 'Orkin offers recurring residential plans.',
+        });
 
-      const result = await runner.runNext();
+        const result = await runner.runNext();
 
-      expect(result).toMatchObject({ outcome: 'skipped', skip_reason: 'named_competitor_disabled' });
-      expect(publisher.publishOrUpdatePage).not.toHaveBeenCalled();
-      expect(queue.skip).toHaveBeenCalledWith('opp_named_1', 'named_competitor_disabled', { claimToken: claimedAt });
+        expect(result).toMatchObject({ outcome: 'skipped', skip_reason: 'named_competitor_disabled' });
+        expect(publisher.publishOrUpdatePage).not.toHaveBeenCalled();
+        expect(queue.skip).toHaveBeenCalledWith('opp_named_1', 'named_competitor_disabled', { claimToken: claimedAt });
+      }
     });
   });
 
@@ -4230,6 +4233,8 @@ describe('named-competitor autopublish gate', () => {
     }) };
     const { runner, queue } = namedCompetitorScenario({
       publisher, intercept: false,
+      comparisonGate: { evaluate: jest.fn().mockReturnValue({ pass: true, findings: [], requiresHumanReview: false, namedCompetitors: [] }) },
+      operatorBrief: { working_title: 'Rain Gauge Setup for SWFL Lawns', primary_kw: 'rain gauge setup', thesis: 'Set up a rain gauge on SWFL lawns.' },
       contentGuardrails: { evaluate: () => ({ pass: true, findings: [] }), affiliateProductIdsIn: () => ['rain-gauge'] },
       body: '## Equipment\n\n<AffiliateLink product="rain-gauge" placement="primary-rec">Rain gauge</AffiliateLink>',
     });
