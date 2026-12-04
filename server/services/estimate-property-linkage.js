@@ -677,6 +677,7 @@ async function linkAcceptedEstimateProperty({
       propertyId,
       estimateId,
       estimateData: estimate.estimate_data,
+      estimateAddress: estimate.address || null,
     });
 
     // refreshMultiHome false: the caller runs the has_multi_home flip as its own

@@ -552,6 +552,8 @@ async function findCapacitySlots(opts) {
           ...(opts.isRecurring === true ? { is_recurring: true } : {}),
           ...(opts.isCallback === true ? { is_callback: true } : {}),
           ...prospectiveFollowUpFields(opts),
+          ...(opts.isNewVisit === true ? { is_new_visit: true } : {}),
+          ...(opts.propertySizing ? { property_sizing: opts.propertySizing } : {}),
           // Several services under one joined label name no single planning-minutes row (placedVisitMinutes).
           ...(requestedServices.length > 1 ? { combined_services: true } : {}) } }),
       });

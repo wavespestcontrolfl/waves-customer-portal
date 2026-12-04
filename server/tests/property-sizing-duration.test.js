@@ -1187,4 +1187,128 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       turfSqFt: 11000,
     });
   });
+
+  test('attachPropertySizing rejects cross-customer property_id references', async () => {
+    const props = [
+      {
+        id: 'prop-cust-b',
+        customer_id: 'cust-b',
+        is_primary: true,
+        address_line1: '500 Palm Way',
+        city: 'Sarasota',
+        zip: '34236',
+        service_area_measurements: {
+          addressKey: addressKey({ address_line1: '500 Palm Way', city: 'Sarasota', zip: '34236' }),
+          estimateSizing: { homeSqFt: 6200, turfSqFt: 15000 },
+        },
+      },
+    ];
+    const mockConn = (table) => {
+      const chain = {
+        whereIn: () => chain,
+        where: () => chain,
+        select: async () => (table === 'customer_properties' ? props : []),
+      };
+      return chain;
+    };
+
+    const rowCustA = { customer_id: 'cust-a', property_id: 'prop-cust-b' };
+    const rowCustB = { customer_id: 'cust-b', property_id: 'prop-cust-b' };
+    await attachPropertySizing(mockConn, [rowCustA, rowCustB]);
+
+    expect(rowCustA.property_sizing).toBeUndefined();
+    expect(rowCustB.property_sizing).toEqual({ homeSqFt: 6200, turfSqFt: 15000 });
+  });
+
+  test('plannedWorkMinutes and evaluateArrivalPlacement preserve 37m first-visit lawn allowance via is_new_visit', () => {
+    const { placedVisitMinutes } = require('../services/scheduling/planning-minutes');
+    const { evaluateArrivalPlacement, workDuration } = require('../services/scheduling/arrival-route');
+
+    const prospectiveTarget = {
+      id: 'new-lawn',
+      technician_id: 'tech-1',
+      lat: 27.3364,
+      lng: -82.5307,
+      window_start: '09:00:00',
+      window_end: '10:00:00',
+      estimated_duration_minutes: 60,
+      service_type: 'Lawn Care',
+      is_recurring: true,
+      is_new_visit: true,
+      property_sizing: { turfSqFt: 8000 },
+    };
+
+    expect(placedVisitMinutes(prospectiveTarget, 60)).toBe(37);
+    expect(plannedWorkMinutes(prospectiveTarget)).toBe(37); // NOT 32m recurring lawn!
+    expect(workDuration(prospectiveTarget)).toBe(37);
+
+    // At 09:00 with a 09:35 boundary (575m), 37m work overruns while 32m would have fit; 09:40 (580m) succeeds.
+    const tightFit = evaluateArrivalPlacement(
+      { target: prospectiveTarget, rows: [], date: '2035-03-08', grouped: false, prospective: true },
+      { windowStart: '09:00', windowEnd: '10:00', durationMinutes: 60, bufferMinutes: 0, dayEndMin: 9 * 60 + 35 },
+    );
+    expect(tightFit.feasible).toBe(false);
+
+    const exactFit = evaluateArrivalPlacement(
+      { target: prospectiveTarget, rows: [], date: '2035-03-08', grouped: false, prospective: true },
+      { windowStart: '09:00', windowEnd: '10:00', durationMinutes: 60, bufferMinutes: 0, dayEndMin: 9 * 60 + 40 },
+    );
+    expect(exactFit.feasible).toBe(true);
+  });
+
+  test('unsized monthly pest prospective stops still set is_new_visit so make-room and route-check plan 40m (not 25m)', () => {
+    const { placedVisitMinutes } = require('../services/scheduling/planning-minutes');
+    const { _internals: availInternals } = require('../services/estimate-slot-availability');
+
+    const profileUnsized = {
+      services: [{ service: 'pest_control', label: 'Monthly Pest Control Service' }],
+      propertySizing: null,
+    };
+    const offerProspective = availInternals.prospectiveServiceFields(profileUnsized);
+    const heldProspective = reservationInternals.heldProspectiveService({ service_type: 'Monthly Pest Control Service' }, null);
+    const reserveProspective = reservationInternals.reserveProspectiveService(profileUnsized);
+
+    for (const target of [offerProspective, heldProspective, reserveProspective]) {
+      expect(target.is_new_visit).toBe(true);
+      expect(target.property_sizing).toBeUndefined();
+      expect(placedVisitMinutes(target, 60)).toBe(40);
+      expect(plannedWorkMinutes(target)).toBe(40);
+    }
+  });
+
+  test('estimate acceptance address mismatch rejects stale quote measurements when property address changed', async () => {
+    const prop = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '999 Renamed Blvd',
+      city: 'Sarasota',
+      state: 'FL',
+      zip: '34236',
+      service_area_measurements: {},
+    };
+    let updates = 0;
+    const conn = (table) => {
+      const chain = {
+        where: () => chain,
+        forUpdate: () => chain,
+        first: async () => (table === 'customer_properties' ? prop : null),
+        select: async () => (table === 'customer_properties' ? [prop] : []),
+        update: async () => { updates += 1; return 1; },
+      };
+      return chain;
+    };
+    conn.fn = { now: () => 'NOW()' };
+    conn.transaction = async (fn) => fn(conn);
+
+    const res = await syncPropertySizingFromEstimate(conn, {
+      customerId: 'cust-1',
+      propertyId: 'prop-1',
+      estimateId: 'est-old-addr',
+      estimateData: { inputs: { homeSqFt: 4000 } },
+      estimateAddress: '100 Old Pine Ave, Bradenton, FL 34205',
+    });
+    expect(res).toEqual({ status: 'skipped', reason: 'address_mismatch' });
+    expect(updates).toBe(0);
+  });
 });

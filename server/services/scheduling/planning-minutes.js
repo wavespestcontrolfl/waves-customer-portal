@@ -200,7 +200,7 @@ function plannedWorkMinutes(stop) {
   // 04:10 run (Nov 2 2026, the night the move checks ran out of time).
   if (!stop.preserveCapacity && !planningTableLive()) return null;
   if (stop.memberIds) return Number(stop.estimated_duration_minutes) || null;
-  const planned = tableMinutes(stop);
+  const planned = tableMinutes(stop, { newVisit: stop.is_new_visit === true });
   if (planned != null) return Math.max(planned, deliberateEstimate(stop));
   // A joined label ("Quarterly Pest + Termite Bait Station Service") names no
   // single row, but its stored long estimate is still real work (as before

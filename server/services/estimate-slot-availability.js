@@ -2369,9 +2369,10 @@ function routeCheckModeFor(userOpts) {
 // to the full 60-min window in live `plan` mode.
 function prospectiveServiceFields(serviceProfile) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
-  const sizingFields = serviceProfile?.propertySizing
-    ? { property_sizing: serviceProfile.propertySizing, is_new_visit: true }
-    : {};
+  const sizingFields = {
+    is_new_visit: true,
+    ...(serviceProfile?.propertySizing ? { property_sizing: serviceProfile.propertySizing } : {}),
+  };
   if (!services.length) {
     return {
       ...(serviceProfile?.serviceLabel ? { service_type: serviceProfile.serviceLabel } : {}),
@@ -2952,6 +2953,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
       // The resolved whole-visit credit (above) — find-time must not
       // re-derive it from one service key.
       expectedMinutes: candidateExpectedMinutes,
+      isNewVisit: true,
+      propertySizing: serviceProfile.propertySizing || null,
       // false = the conservative drive model, none of the Google allowance (find-time travelAllowance).
       providerTravel: paidCalls,
       // Customer-facing day close (scheduling/customer-windows.js) — find-time's

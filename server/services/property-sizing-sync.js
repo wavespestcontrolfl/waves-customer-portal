@@ -414,7 +414,10 @@ function indexSizingTables({ props, turfs, customers }) {
 }
 
 function resolvePropertyForStopRow(row, propsByCustomer, propById) {
-  if (row.property_id) return propById.get(String(row.property_id)) || null;
+  if (row.property_id) {
+    const byId = propById.get(String(row.property_id)) || null;
+    return byId && String(byId.customer_id) === String(row.customer_id) ? byId : null;
+  }
   const list = propsByCustomer.get(String(row.customer_id)) || [];
   if (row.service_address_line1 && String(row.service_address_line1).trim()) {
     const stamped = {

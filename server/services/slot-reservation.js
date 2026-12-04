@@ -944,7 +944,8 @@ function heldProspectiveService(row, estimate = null) {
   return {
     ...(serviceType ? { service_type: serviceType } : {}),
     ...(combined ? { combined_services: true } : {}),
-    ...(sizing ? { property_sizing: sizing, is_new_visit: true } : {}),
+    is_new_visit: true,
+    ...(sizing ? { property_sizing: sizing } : {}),
   };
 }
 
@@ -1196,9 +1197,16 @@ function assertSeasonalSelectionInSeason(serviceProfile, date, slotId = null) {
 
 function reserveProspectiveService(serviceProfile, fallbackType = null) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  const sizingFields = {
+    is_new_visit: true,
+    ...(serviceProfile?.propertySizing ? { property_sizing: serviceProfile.propertySizing } : {}),
+  };
   if (!services.length) {
     const label = serviceProfile?.serviceLabel || fallbackType || null;
-    return label ? { service_type: label } : {};
+    return {
+      ...(label ? { service_type: label } : {}),
+      ...sizingFields,
+    };
   }
   const label = services.map((s) => s.label || s.service).filter(Boolean).join(' ')
     || serviceProfile?.serviceLabel
@@ -1207,6 +1215,7 @@ function reserveProspectiveService(serviceProfile, fallbackType = null) {
   return {
     ...(label ? { service_type: label } : {}),
     ...(services.length > 1 ? { combined_services: true } : {}),
+    ...sizingFields,
   };
 }
 
@@ -1455,7 +1464,9 @@ async function reserveSlot({
           // plans the same planning-minutes row at reserve as it did in the offer ("Quarterly Pest
           // Control" is recurring; the bare key is not). Several services name no single row.
           service_type: profile.services.map(service => service.label || service.service).join(' '),
-          ...(profile.services.length > 1 ? { combined_services: true } : {}) },
+          ...(profile.services.length > 1 ? { combined_services: true } : {}),
+          is_new_visit: true,
+          ...(profile.propertySizing ? { property_sizing: profile.propertySizing } : {}) },
         windowStart, windowEnd: addMinutesToTime(windowStart, profile.durationMinutes), durationMinutes: profile.durationMinutes });
     }
 
@@ -3442,5 +3453,6 @@ module.exports = {
     extendMakeRoomState,
     moveMakeRoomStops,
     heldProspectiveService,
+    reserveProspectiveService,
   },
 };
