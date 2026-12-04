@@ -153,6 +153,12 @@ const FINAL_ROUND_NOTE = '[Step limit reached. Do not call a tool. Answer now: s
 function finalRoundMessages(messages) {
   return withTurnEndingText(messages, FINAL_ROUND_NOTE);
 }
+function stripLegacyCheckpoint(messages) {
+  return typeof IbTasks.stripLegacySearchBlocks === 'function' ? IbTasks.stripLegacySearchBlocks(messages) : messages;
+}
+function legacyReferencedNames(messages) {
+  return typeof IbTasks.legacySearchReferencedNames === 'function' ? IbTasks.legacySearchReferencedNames(messages) : [];
+}
 // What the gap collector needs beside a tool result: the round, and whether
 // this call proposed a card or committed an owner-direct write.
 function gapToolMeta(round, proposedCard, result) {
@@ -4019,7 +4025,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         images, taskContext ? { ...pageData, validated_task_context: ModelContext.modelContext(taskContext) } : pageData) },
     ];
 
-    let currentMessages = req.ibResumedTask?.checkpoint?.length ? [...req.ibResumedTask.checkpoint] : messages;
+    let currentMessages = req.ibResumedTask?.checkpoint?.length ? [...stripLegacyCheckpoint(req.ibResumedTask.checkpoint)] : messages;
     if (req.ibResumedTask) {
       currentMessages = ToolAdditions.withoutTrailingAddition(currentMessages);
       currentMessages.push({ role: 'user', content: `Continue the original request using these server-verified step outcomes and current target context. Completed steps must not be repeated. A step whose outcome is expired never ran: propose it again if it is still wanted. Stop dependent work if a prerequisite has not completed.\n${JSON.stringify({ receipts: req.ibResumeReceipts, taskContext: ModelContext.modelContext(taskContext) })}` });
@@ -4054,7 +4060,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         .flatMap(block => { try { return JSON.parse(block.content)?.capabilities || []; } catch { return []; } })
         .filter(capability => capability?.availability === 'loaded').map(capability => capability.id);
       const invokedNames = blocks.filter(block => block.type === 'tool_use').map(block => block.name);
-      const previouslyLoaded = [...invokedNames, ...discoveredNames].map(name => ActionRegistry.actions.get(name))
+      const searchedNames = legacyReferencedNames(req.ibResumedTask.checkpoint);
+      const previouslyLoaded = [...invokedNames, ...discoveredNames, ...searchedNames].map(name => ActionRegistry.actions.get(name))
         .filter(Boolean).filter(a => ActionRegistry.allowed(a, actionScope)).map(a => apiToolDefinition(a.definition));
       // With tool additions they come in a system message after the continuation
       // turn and `tools` stays as the saved thinking blocks saw it (tool-additions.js restore).

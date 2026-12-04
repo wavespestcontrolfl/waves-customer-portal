@@ -129,7 +129,7 @@ const SELECTORS = [
   { key: 'OPENAI_LAWN_ASSESSMENT', env: 'MODEL_OPENAI_LAWN_ASSESSMENT', description: 'Lawn visit assessment backup leg (Sol)', accepts: { providers: ['openai'], cap: 'vision' } },
   { key: 'OPENAI_FAST', env: 'MODEL_OPENAI_FAST', description: 'Cheap structured classification (Luna)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_FAST_INTERACTIVE', env: 'MODEL_OPENAI_FAST_INTERACTIVE', description: 'Fast Complete fact readers a technician waits on (Luna; does not follow OPENAI_FAST)', accepts: { providers: ['openai'], cap: 'text' } },
-  { key: 'OPENAI_SMS_DRAFT', env: 'MODEL_OPENAI_SMS_DRAFT', description: 'Sealed-eval Luna leg (follows OPENAI_FAST unless set)', derivesFrom: 'OPENAI_FAST', accepts: { providers: ['openai'], cap: 'text' }, lock: { kind: 'measurement', label: 'Measurement probe', detail: 'frozen exam leg; changing it invalidates the sealed-eval ranking' } },
+  { key: 'OPENAI_SMS_DRAFT', env: 'MODEL_OPENAI_SMS_DRAFT', description: 'Sealed-eval Luna leg (pinned to Luna off OPENAI_FAST unless MODEL_OPENAI_SMS_DRAFT is set)', accepts: { providers: ['openai'], cap: 'text' }, lock: { kind: 'measurement', label: 'Measurement probe', detail: 'frozen exam leg; changing it invalidates the sealed-eval ranking' } },
   { key: 'OPENAI_EVENTS_INGEST', env: 'MODEL_EVENTS_INGEST', description: 'Community events ingestion primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_EVENTS_EDITORIAL', env: 'MODEL_EVENTS_EDITORIAL', description: 'Community events normalizing primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_CSR_COACH', env: 'MODEL_CSR_COACH', description: 'CSR call coaching primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
@@ -1074,7 +1074,7 @@ function resolveSelectors() {
       codeDefault: MODELS.DEFAULTS[sel.key] || null,
       unpinnedModel: overrideEnv ? afterUnpin || MODELS.DEFAULTS[sel.key] || null : null,
       // `derivesFrom`: config/models.js defaults this selector to another one
-      // (OPENAI_SMS_DRAFT = MODEL_OPENAI_SMS_DRAFT || OPENAI_FAST), so while
+      // (OPENAI_EVENTS_INGEST = MODEL_EVENTS_INGEST || OPENAI_BALANCED), so while
       // it is not set in env, a change to the parent moves it too.
       derivesFrom: sel.derivesFrom || null,
       derived: !!sel.derivesFrom && !overrideEnv,

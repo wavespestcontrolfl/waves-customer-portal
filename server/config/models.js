@@ -164,6 +164,9 @@ function anthropicThinkingAlwaysOn(model) {
 // Code defaults for every env-overridable selector, in one place so the admin
 // switchboard can say what a selector returns to when its Railway override is
 // deleted. Each const below reads `process.env.X || DEFAULTS.KEY`.
+// Note: Updated tier defaults (2026-12-04) match live Railway prod env overrides
+// (zero prod spend delta; approved via harness-audit cleanup ruling), while
+// OPENAI_SMS_DRAFT remains pinned independently to Luna.
 const DEFAULTS = Object.freeze({
   FLAGSHIP: 'claude-opus-5-5',
   WORKHORSE: 'claude-sonnet-5-5',
@@ -308,6 +311,7 @@ const DEFAULTS = Object.freeze({
   GEMINI_TEXT_BEST: 'gemini-3.5-flash',
   GEMINI_VISION_FALLBACK: 'gemini-3.8-flash',
   OPENAI_EMBEDDING: 'text-embedding-3-small',
+  OPENAI_SMS_DRAFT: 'gpt-5.6-luna',
   SMS_SONNET: 'claude-sonnet-5-5',
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
@@ -508,7 +512,7 @@ const EMBEDDING_DIMS = 1536; // must match knowledge_embeddings vector(1536)
 // The drafter's adversarial fact-check verifier runs on DEEP: with a mini
 // model drafting, the verify loop is the safety net, so it gets the
 // deepest-reasoning model (falls back to FLAGSHIP on refusal).
-const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || OPENAI_FAST;
+const OPENAI_SMS_DRAFT = process.env.MODEL_OPENAI_SMS_DRAFT || DEFAULTS.OPENAI_SMS_DRAFT;
 const SMS_SONNET       = process.env.MODEL_SMS_SONNET       || DEFAULTS.SMS_SONNET;
 
 // Path 1 overflow rebalance (owner 2026-12-01): follow OPENAI_BALANCED / OPENAI_FAST with per-lane env overrides.

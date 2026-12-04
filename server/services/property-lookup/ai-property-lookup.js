@@ -1658,6 +1658,7 @@ async function lookupPropertyFromAI(address) {
     const elapsedMs = Date.now() - t0;
     const textBlock = (resp.content || []).filter((b) => b.type === 'text').pop();
     if (!textBlock?.text) {
+      ledgerCallRejected(resp, 'empty_text');
       logger.warn('[ai-property] no text block in response', {
         elapsedMs,
         blockTypes: (resp.content || []).map((b) => b.type),
@@ -1667,6 +1668,7 @@ async function lookupPropertyFromAI(address) {
 
     const parsed = parsePropertyJSON(textBlock.text);
     if (!parsed) {
+      ledgerCallRejected(resp, 'invalid_json');
       logger.warn('[ai-property] could not parse JSON', {
         elapsedMs,
         textLength: textBlock.text.length,

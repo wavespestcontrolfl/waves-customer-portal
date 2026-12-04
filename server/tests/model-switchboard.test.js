@@ -200,12 +200,17 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('models the registry alias: OPENAI_SMS_DRAFT follows OPENAI_FAST until set', () => {
+  it('keeps OPENAI_SMS_DRAFT pinned to Luna off OPENAI_FAST and tracks derived selectors like OPENAI_EVENTS_INGEST', () => {
     const { selectors } = sb.getSwitchboard();
     const smsDraft = selectors.find((s) => s.key === 'OPENAI_SMS_DRAFT');
-    expect(smsDraft.derivesFrom).toBe('OPENAI_FAST');
-    expect(smsDraft.derived).toBe(!process.env.MODEL_OPENAI_SMS_DRAFT);
-    expect(MODELS.OPENAI_SMS_DRAFT).toBe(process.env.MODEL_OPENAI_SMS_DRAFT || MODELS.OPENAI_FAST);
+    expect(smsDraft.derivesFrom).toBeNull();
+    expect(smsDraft.derived).toBe(false);
+    expect(MODELS.OPENAI_SMS_DRAFT).toBe(process.env.MODEL_OPENAI_SMS_DRAFT || 'gpt-5.6-luna');
+
+    const ingest = selectors.find((s) => s.key === 'OPENAI_EVENTS_INGEST');
+    expect(ingest.derivesFrom).toBe('OPENAI_BALANCED');
+    expect(ingest.derived).toBe(!process.env.MODEL_EVENTS_INGEST);
+    expect(MODELS.OPENAI_EVENTS_INGEST).toBe(process.env.MODEL_EVENTS_INGEST || MODELS.OPENAI_BALANCED);
   });
 
   it('call extraction follows CALL_EXTRACTION_PROVIDER like the processor does (fallback flips)', () => {
