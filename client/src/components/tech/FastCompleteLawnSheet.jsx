@@ -1178,13 +1178,13 @@ function useProductRows(ctx, catalog) {
 
 // ── what is missing, and the body ───────────────────────────────────────────
 
-// The three reasons that read as the button's own label (owner 2026-10-04).
+// The three reasons that read as the button's own label (owner 2026-10-04, updated 2026-12-04).
 export const ADD_PHOTO = 'Add a photo';
-export const ANALYZE_PHOTOS = 'Analyze the photos';
+export const SCORE_LAWN = 'Score the lawn';
 export const CONFIRM_ASSESSMENT = 'Confirm the assessment';
 // The full form's own wording for a visit with no product (SchedulePage).
 export const ADD_PRODUCTS = 'Products applied required';
-const LABEL_REASONS = new Set([ADD_PHOTO, ANALYZE_PHOTOS, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
+const LABEL_REASONS = new Set([ADD_PHOTO, SCORE_LAWN, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
 
 const unusableMessage = (reason) => (reason === 'property_check_failed' ? PROPERTY_CHECK_MESSAGE : PROPERTY_SCOPE_MESSAGE);
 // Optional: only a typed length outside the server's range holds Complete.
@@ -1210,11 +1210,9 @@ function footerFor({ barAction, missingReason, submission, submit }) {
 
 function barActionFor({ missingReason, dictationPending, progress, block }) {
   if (dictationPending) return null;
-  if (progress.analyzing) return { label: 'Analyzing...', disabled: true };
   if (progress.confirming) return { label: 'Confirming...', disabled: true };
   const step = {
     [ADD_PHOTO]: ['canAddPhoto', 'openPhotoPicker'],
-    [ANALYZE_PHOTOS]: ['canAnalyze', 'analyze'],
     [CONFIRM_ASSESSMENT]: ['canConfirm', 'confirm'],
   }[missingReason];
   if (!step) return null;
@@ -1295,7 +1293,7 @@ const noProductNoteJoined = (note, rows, newSod) => {
   return text.includes(newSod.noProductNote) ? text : [text, newSod.noProductNote].filter(Boolean).join(' ');
 };
 
-function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos, assessed, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
+function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos, assessed, canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
   const missingSpot = rows.find((row) => row.spotRule && !row.spotExempt && !(row.spotArea > 0) && !hasAmount(row));
   // GATE_LAWN_TROUBLE_AREAS: a spot row names its place. A missing place holds Complete; a place the maps do not take (a take-all
@@ -1311,7 +1309,7 @@ function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, fo
     [assessmentReady === false, 'Wait for the lawn check to finish.'],
     [unusable, unusableMessage(ctx.assessment?.unusableReason)],
     [!assessmentId && !assessed && photos === 0, ADD_PHOTO],
-    [!assessmentId && !assessed, ANALYZE_PHOTOS],
+    [!assessmentId && !canConfirm, SCORE_LAWN],
     [!assessmentId, CONFIRM_ASSESSMENT],
     // The server says the new sod holds every planned product, so an empty list is honest.
     [!rows.length && !noProductOk, ADD_PRODUCTS],
@@ -2054,7 +2052,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
   // The photo step reports back: the confirmed assessment's id (null until
   // there is one), whether a lookup, analysis or confirm is in flight, and how
   // many photos are held / whether an analysis result is on screen.
-  const [progress, setProgress] = useState({ photos: 0, assessed: false });
+  const [progress, setProgress] = useState({ photos: 0, assessed: false, canConfirm: false });
   const block = useRef(null);
   // The tips are ranked by this visit's assessment, so they are read again each
   // time an analysis or confirm settles.
@@ -2109,7 +2107,7 @@ function LawnFastForm({ service, request, catalog, ctx, propertyAreas, submissio
   const tetrinoWarnings = tetrinoWarningsOf({ scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });
   // While the rooted tick is saved and the holds are read again, the sheet waits (a released line is not yet back).
   const previewGuard = usePreviewGuardCheck(ctx, locked);
-  const missingReason = previewGuard.missingReason(missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos: progress.photos, assessed: progress.assessed, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }));
+  const missingReason = previewGuard.missingReason(missingRequirement({ sodWait, tetrinoBusy: tetrinoScoutBusy, noProductOk: noProductOkOf(newSod) || tetrinoScoutOnly, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photos: progress.photos, assessed: progress.assessed, canConfirm: progress.canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }));
   const barAction = barActionFor({ missingReason, dictationPending, progress, block });
   const footerWarnings = [...limitWarningsOf(rows), ...heldPlaceWarningsOf(rows), ...tetrinoWarnings, ...missingAreaWarningsOf(rows, lawnSqft)];
   const buildBody = () => completionBody({ newSod, form, rows, ctx: sheetCtx, assessmentId, gaugeHeightIn, lawnSqft, propertyAreas: propertyAreas.data, explicitArea: propertyAreas.explicit, typed, tipsAvailable, guideCards: guideCardsOf(guide), guideChecks, chinchTap, tetrinoScout: sheetCtx.tetrinoScout && tetrinoRecorded ? tetrinoScout : null, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) });

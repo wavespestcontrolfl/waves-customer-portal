@@ -203,10 +203,10 @@ async function addPhoto() {
   fireEvent.change(input, { target: { files: [new File(['a'], 'a.jpg', { type: 'image/jpeg' })] } });
   await screen.findByLabelText('Slot for photo 1');
 }
-// Photos in, then Analyze lawn: the four scores show (each a box). Nothing is confirmed yet.
+// Photos in + Healthy band: the four scores show. Nothing is confirmed yet.
 async function analyzeOnly() {
   await addPhoto();
-  fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+  fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
   await screen.findByLabelText('Density score');
 }
 

@@ -1,14 +1,9 @@
 // client/src/components/lawn/LawnAssessmentCompletionBlock.jsx
 //
-// The lawn photo, analyze and confirm step of a lawn completion: the shot list
-// (or the three legacy slots), Analyze lawn, the four scores and Confirm
-// assessment (the evidence review is not shown here), with the optional mowing
-// height reading. Moved out of pages/admin/SchedulePage.jsx unchanged so the
-// full completion form and the lawn Fast Complete sheet share ONE
-// implementation. Two differences from the code as it stood in SchedulePage:
-// the fetcher is the `request` prop (SchedulePage passes its own adminFetch),
-// and the text that was 12 or 13px is now 14px (the portal brand gate allows
-// nothing smaller on a new file).
+// The lawn photo and scoring step of a lawn completion: three optional photo
+// slots (3-photo cap), quick-start score bands with +/-5 steppers, and Confirm
+// assessment (which records photos + tech scores in one confirm step). Shared by
+// SchedulePage's full completion form and FastCompleteLawnSheet.
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import lawnScores from '@lawn-scores';
 import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
@@ -22,37 +17,67 @@ const PILL = "!rounded-full !uppercase !tracking-[0.3px]";
 const PILL_OUTLINE = `${PILL} !border !border-[#111111]`;
 const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
 import LawnLastVisitScores from "./LawnLastVisitScores";
-import CloseUpPrompt, { BLADE_CROWN, closeUpBlocked, useCloseUpPrompt } from "./CloseUpPrompt";
-import { SHOTS as LAWN_SHOTS, SHOT_CAP as LAWN_SHOT_CAP, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads, shotIsFull, shotListHint } from "../../lib/lawn-photo-shots";
+import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads, shotIsFull } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
 import { adminFetch } from "../../utils/admin-fetch";
 
-// The lawn sheet's (compact) shot list: four named slots, one short line each
-// (owner 2026-10-05). Each maps onto an existing shot key and the server is not
-// told anything new. "Back or side" tags the back overview; a photo already
-// tagged with the side overview (or any hidden key: older visit, the generic Add
-// turf photos button) still shows in its photo tile and counts as a photo.
-// `keys` are the tags that make a slot read "(added)".
-const COMPACT_SLOTS = [
+// Owner ruling 2026-12-04: trim closeout photo capture to three optional slots
+// and a 3-photo cap (Front, Back or side, Problem spot).
+const QUICK_PHOTO_CAP = 3;
+const QUICK_SLOTS = [
   { key: "front", keys: ["front"], label: "Front", instruction: "Whole front lawn from the mailbox or driveway." },
-  { key: "back", keys: ["back", "side"], label: "Back or side", instruction: "Whole back lawn, or one side if gated." },
-  { key: "close_up", keys: ["close_up"], label: "Close-up", instruction: "Straight down, a foot up, typical spot." },
-  { key: "trouble", keys: ["trouble"], label: "Problem area", instruction: "Only when something looks wrong." },
+  { key: "back", keys: ["back", "side"], label: "Back or side", instruction: "Optional: back lawn, or one side if gated." },
+  { key: "trouble", keys: ["trouble"], label: "Problem spot", instruction: "Optional: only when something looks wrong." },
 ];
 
-// The four scores the tech reviews and may change until the assessment is
-// confirmed (owner ruling 2026-10-04), matching the customer report's
-// consolidated diagnosis (Density / Weeds / Color / Stress-Damage). The AI still
-// assesses the underlying fungus/thatch/insect/drought/mechanical signals — those
-// stay on the assessment row for analytics + folding into stress_damage — but the
-// tech corrects one "Condition" score directly. There are no separate Fungus or
-// Thatch fields: one the AI left blank takes its "no finding" score at confirm.
 export const LAWN_ASSESSMENT_METRICS = [
   { key: "turf_density", label: "Density" },
   { key: "weed_suppression", label: "Weed control" },
   { key: "color_health", label: "Color" },
   { key: "stress_damage", label: "Condition" },
 ];
+
+// Quick-start band values matching the Option 1 owner calibration (2026-12-04).
+export const LAWN_SCORE_BANDS = [
+  { key: "needs_work", label: "Needs work", value: 55 },
+  { key: "watch", label: "Watch", value: 68 },
+  { key: "healthy", label: "Healthy", value: 80 },
+  { key: "strong", label: "Strong", value: 90 },
+];
+
+const EMPTY_TECH_SCORES = {
+  turf_density: null,
+  weed_suppression: null,
+  color_health: null,
+  stress_damage: null,
+};
+
+function allScoresEntered(scores) {
+  return LAWN_ASSESSMENT_METRICS.every((metric) => lawnScores.lawnScoreValue(scores?.[metric.key]) != null);
+}
+
+function mergeConfirmedResult(base, savedAssessment, visitAssessment) {
+  return {
+    ...base,
+    assessment: savedAssessment || base.assessment,
+    visitAssessment: visitAssessment ?? base.visitAssessment,
+  };
+}
+
+function confirmErrorReadyState(err) {
+  const status = Number(err?.status);
+  return status >= 400 && status < 500 ? true : "failed";
+}
+
+function confirmIncompleteMessage(compact) {
+  return compact
+    ? "Fill all four scores before confirming."
+    : "Scores saved. Complete the missing scores before confirming.";
+}
+
+function pickConfirmReview(isNewAssessment, existingReview, nextReview) {
+  return isNewAssessment ? (nextReview || existingReview) : (existingReview || nextReview);
+}
 
 // Owner ruling 2026-09-24: an optional per-photo slot label. All optional —
 // no count requirement, no blocking. 'front' is the only slot the report's
@@ -189,15 +214,105 @@ function resolveAiScores(assessment = {}, visitAssessment, serverAiScores) {
 }
 
 // What the block's buttons can do right now: one rule for the in-flow buttons,
-// the sheet's bar button and the ref handle. A photo still being read (from any
-// picker) holds Analyze, so it never runs on fewer photos than the tech picked.
-function abilities({ disabled, hasResult, confirmed, analyzing, confirming, modeKnown, photoCount, photoCap, readsInFlight }) {
-  const idle = !disabled && !analyzing;
+// the sheet's bar button and the ref handle. A photo still being read holds Confirm
+// until all picked files finish decoding and all 4 scores are entered.
+function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, photoCount, photoCap, readsInFlight, scoresReady }) {
+  const idle = !disabled && !confirming;
   return {
     addPhoto: !hasResult && idle && modeKnown && photoCount < photoCap,
-    analyze: !hasResult && idle && photoCount > 0 && readsInFlight === 0,
-    confirm: hasResult && !confirmed && !disabled && !confirming,
+    analyze: false,
+    confirm: !confirmed && !disabled && !confirming && (hasResult || (scoresReady && photoCount > 0 && readsInFlight === 0)),
   };
+}
+
+function ScoreBandPicker({ techScores, disabled, onPickBand }) {
+  const activeValue = LAWN_SCORE_BANDS.find((band) => (
+    LAWN_ASSESSMENT_METRICS.every((metric) => lawnScores.lawnScoreValue(techScores?.[metric.key]) === band.value)
+  ))?.value ?? null;
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="lawn-score-bands">
+      <div className="text-14 text-zinc-500">Quick start (sets all 4 — fine-tune below)</div>
+      <div className="grid grid-cols-2 gap-2">
+        {LAWN_SCORE_BANDS.map((band) => {
+          const active = activeValue === band.value;
+          return (
+            <button
+              key={band.key}
+              type="button"
+              disabled={disabled}
+              aria-pressed={active}
+              onClick={() => onPickBand(band.value)}
+              className={`flex min-h-[44px] items-center justify-between gap-2 whitespace-nowrap rounded-[12px] border px-3 py-2 text-left text-14 font-medium text-zinc-900 disabled:opacity-50 ${
+                active ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"
+              }`}
+            >
+              <span>{band.label}</span>
+              <span className="tabular-nums text-zinc-500">{band.value}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function LawnScoreRows({ metrics, scoreSource, techScores, result, confirmed, busy, stepHandlers, onFillScore }) {
+  return (
+    <ul aria-label="Lawn scores" className="m-0 list-none divide-y divide-[#E5E5E5] rounded-[16px] border border-[#E5E5E5] bg-white p-0">
+      {metrics.map((metric) => {
+        const value = lawnScores.lawnScoreValue(scoreSource?.[metric.key]);
+        const aiValue = lawnScores.lawnScoreValue(result?.aiScores?.[metric.key]);
+        return (
+          <li key={metric.key} className="flex min-h-[56px] items-center justify-between gap-3 px-3 py-2">
+            <div className="min-w-0">
+              <div className="text-14 font-medium text-zinc-900">{metric.label}</div>
+              {!confirmed && aiValue != null && aiValue !== value && (
+                <div data-testid={`lawn-ai-score-${metric.key}`} className="text-14 text-zinc-500">AI {aiValue}</div>
+              )}
+            </div>
+            {confirmed ? (
+              <div className="text-16 font-medium text-zinc-900">
+                {value == null ? "—" : `${value}/100`}
+              </div>
+            ) : (
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  variant="secondary"
+                  aria-label={`Lower ${metric.label} score by 5`}
+                  disabled={busy}
+                  className={`ui-icon-action !min-w-[44px] !px-2 !text-14 ${PILL_OUTLINE}`}
+                  {...stepHandlers(metric.key, -5)}
+                >
+                  {"\u22125"}
+                </Button>
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={100}
+                  value={techScores?.[metric.key] ?? ""}
+                  disabled={busy}
+                  aria-label={`${metric.label} score`}
+                  placeholder="0-100"
+                  onChange={(e) => onFillScore(metric.key, e.target.value)}
+                  className={`!w-[72px] ${FIELD} text-center font-medium [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+                />
+                <Button
+                  variant="secondary"
+                  aria-label={`Raise ${metric.label} score by 5`}
+                  disabled={busy}
+                  className={`ui-icon-action !min-w-[44px] !px-2 !text-14 ${PILL_OUTLINE}`}
+                  {...stepHandlers(metric.key, 5)}
+                >
+                  +5
+                </Button>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function LawnAssessmentCompletionBlock({
@@ -272,18 +387,15 @@ function LawnAssessmentCompletionBlock({
   // Photos being decoded right now (total, and per tapped shot): counted so two
   // quick picks cannot each decode a full batch.
   const inFlightRef = useRef({ total: 0, byShot: {} });
-  const photoCap = shotList ? LAWN_SHOT_CAP : 3;
+  const photoCap = QUICK_PHOTO_CAP;
   const [result, setResult] = useState(null);
   const [visitReview, setVisitReview] = useState(null);
-  const [techScores, setTechScores] = useState(null);
-  // Keys the technician actually typed this session. Only these are posted:
-  // the server keeps the saved value of an omitted key, and resending a
-  // server-derived value (e.g. Stress) would read as an explicit entry and
-  // freeze it.
+  const [techScores, setTechScores] = useState(() => ({ ...EMPTY_TECH_SCORES }));
+  // Keys the technician actually typed or stepped this session.
   const [typedKeys, setTypedKeys] = useState(() => new Set());
   const [confirmedId, setConfirmedId] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
+  const analyzing = false;
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const fileRef = useRef(null);
@@ -298,7 +410,7 @@ function LawnAssessmentCompletionBlock({
     setReadingShots([]);
     setResult(null);
     setVisitReview(null);
-    setTechScores(null);
+    setTechScores({ ...EMPTY_TECH_SCORES });
     setTypedKeys(new Set());
     setConfirmedId(null);
     setError("");
@@ -374,9 +486,10 @@ function LawnAssessmentCompletionBlock({
         inFlight: inFlightRef.current.total,
         inFlightForShot: pendingZone ? (inFlightRef.current.byShot[pendingZone] || 0) : 0,
         shot: pendingZone,
+        cap: photoCap,
       }));
     } else {
-      picked = files.slice(0, Math.max(0, 3 - photosRef.current.length));
+      picked = files.slice(0, Math.max(0, photoCap - photosRef.current.length));
     }
     if (!files.length || (picked.length === 0 && skipped.length === 0)) return;
     setError(describeAddResult({ rejected: skipped }));
@@ -397,14 +510,12 @@ function LawnAssessmentCompletionBlock({
       }
       // One pure decision over the list as it is right now: photo cap, size
       // limits, per-shot room and tagging. Nothing is pre-checked outside it.
-      const outcome = addLawnPhotos(photosRef.current, nextPhotos, { shot: pendingZone, shotList });
+      const outcome = addLawnPhotos(photosRef.current, nextPhotos, { shot: pendingZone, shotList, cap: photoCap });
       const message = describeAddResult({ rejected: [...skipped, ...outcome.rejected], untagged: outcome.untagged });
       if (message) setError(message);
       if (outcome.photos.length === photosRef.current.length) return;
       setPhotos(outcome.photos);
       setResult(null);
-      setTechScores(null);
-      setTypedKeys(new Set());
       setConfirmedId(null);
       onConfirmed?.(null);
     } catch (err) {
@@ -456,157 +567,132 @@ function LawnAssessmentCompletionBlock({
     });
   }
 
-  async function analyze() {
-    if (!service?.customerId || photos.length === 0) return;
-    setAnalyzing(true);
-    // Same suspension as the confirmation POST: the vision analysis can run
-    // long, and a report generated mid-analysis would carry an explicit-null
-    // assessment state for scores that are about to be reviewed.
-    onReady?.(false);
-    setError("");
-    try {
-      const capturedPhotos = photos;
-      const response = await request("/admin/lawn-assessment/assess", {
-        method: "POST",
-        body: JSON.stringify({
-          customerId: service.customerId,
-          serviceId: service.id,
-          photos: capturedPhotos.map((photo) => ({
-            data: photo.data.split(",")[1],
-            mimeType: photo.mimeType || "image/jpeg",
-            ...(photo.zone ? { zone: photo.zone } : {}),
-            ...(labelPick && photo.zone && photo.labelKey && photo.labelKey !== photo.zone ? { labelKey: photo.labelKey } : {}),
-            ...(photo.captureExif ? { captureExif: photo.captureExif } : {}),
-          })),
-          // Extra context for the vision model (see buildVisionPrompt server-side).
-          turfHeightIn: gaugeHeightIn,
-          technicianNotes,
-        }),
-      });
-      if (response.success === false) {
-        setError(response.message || "Assessment failed. Retake photos and try again.");
-        return;
-      }
-      void uploadOriginalPhotosInBackground(response.photoIds, capturedPhotos);
-      const scores = response.adjustedScores || response.displayScores || {};
-      // The Last visit row on this read's score scale: a retake can change the scale
-      // (GATE_LAWN_SCORE_SCALE_V2), so the earlier lookup's row is replaced.
-      if (Object.prototype.hasOwnProperty.call(response, "lastVisit")) setLastVisit(response.lastVisit ?? null);
-      setResult({ ...response, aiScores: resolveAiScores(response.assessment, response.visitAssessment) });
-      setVisitReview(createVisitReview(response.visitAssessment, response.assessment?.observations !== undefined ? response.assessment.observations : response.observations));
-      setTechScores({ ...scores });
-      setTypedKeys(new Set());
-      setConfirmedId(null);
-      onConfirmed?.(null);
-    } catch (err) {
-      setError(err.message || "Assessment failed");
-    } finally {
-      setAnalyzing(false);
-      // Settled either way: post-analysis the row is unconfirmed (or the
-      // analysis failed with photos pending) — explicit null IS the true
-      // "review outstanding" state.
-      onReady?.(true);
+  function applyBand(bandValue) {
+    const next = {};
+    const keys = new Set(typedKeys);
+    for (const metric of LAWN_ASSESSMENT_METRICS) {
+      next[metric.key] = bandValue;
+      keys.add(metric.key);
     }
+    setTypedKeys(keys);
+    setTechScores(next);
+  }
+
+  // Ensures a visit assessment + uploaded photo rows exist before confirming.
+  // Saved into state immediately so any retry of /confirm never duplicates uploads.
+  async function ensureTechAssessment() {
+    if (result?.assessment?.id) return result;
+    const capturedPhotos = photos;
+    const response = await request("/admin/lawn-assessment/assess", {
+      method: "POST",
+      body: JSON.stringify({
+        customerId: service.customerId,
+        serviceId: service.id,
+        scoringMode: "tech",
+        photos: capturedPhotos.map((photo) => ({
+          data: photo.data.split(",")[1],
+          mimeType: photo.mimeType || "image/jpeg",
+          ...(photo.zone ? { zone: photo.zone } : {}),
+          ...(labelPick && photo.zone && photo.labelKey && photo.labelKey !== photo.zone ? { labelKey: photo.labelKey } : {}),
+          ...(photo.captureExif ? { captureExif: photo.captureExif } : {}),
+        })),
+        turfHeightIn: gaugeHeightIn,
+        technicianNotes,
+      }),
+    });
+    if (response?.success === false || !response?.assessment?.id) {
+      const err = new Error(response?.message || "Assessment failed. Retake photos and try again.");
+      err.status = 422;
+      throw err;
+    }
+    void uploadOriginalPhotosInBackground(response.photoIds, capturedPhotos);
+    if (Object.prototype.hasOwnProperty.call(response, "lastVisit")) setLastVisit(response.lastVisit ?? null);
+    const nextResult = { ...response, aiScores: resolveAiScores(response.assessment, response.visitAssessment) };
+    const nextReview = createVisitReview(
+      response.visitAssessment,
+      response.assessment?.observations !== undefined ? response.assessment.observations : response.observations,
+    );
+    setResult(nextResult);
+    setVisitReview(nextReview);
+    return { ...nextResult, nextReview };
   }
 
   async function confirm() {
-    if (!result?.assessment?.id) return;
+    if (!can.confirm) return;
+    if (!result?.assessment?.id && !service?.customerId) return;
     setConfirming(true);
-    // Readiness is suspended while the confirmation POST is in flight — the
-    // parent's id is stale until it lands, and generating meanwhile would
-    // send an explicit null that suppresses the assessment being confirmed.
     onReady?.(false);
     setError("");
     try {
+      const isNewAssessment = !result?.assessment?.id;
+      const activeResult = await ensureTechAssessment();
+      const reviewForConfirm = pickConfirmReview(isNewAssessment, visitReview, activeResult.nextReview);
+      const adjustedScores = isNewAssessment
+        ? Object.fromEntries(LAWN_ASSESSMENT_METRICS.map(({ key }) => [key, lawnScores.lawnScoreValue(techScores?.[key]) ?? null]))
+        : Object.fromEntries([...typedKeys].map((key) => [key, techScores?.[key] ?? null]));
       const { confirmed: confirmationComplete, assessment: savedAssessment, visitAssessment } = await request("/admin/lawn-assessment/confirm", {
         method: "POST",
         body: JSON.stringify({
-          assessmentId: result.assessment.id,
-          adjustedScores: Object.fromEntries([...typedKeys].map((key) => [key, techScores?.[key] ?? null])),
-          ...visitReviewPayload(visitReview),
+          assessmentId: activeResult.assessment.id,
+          adjustedScores,
+          ...visitReviewPayload(reviewForConfirm),
         }),
       });
-      setResult((prev) => ({
-        ...prev,
-        assessment: savedAssessment || prev.assessment,
-        visitAssessment: visitAssessment ?? prev.visitAssessment,
-      }));
-      // Show what the server actually saved.
+      setResult((prev) => mergeConfirmedResult(prev || activeResult, savedAssessment, visitAssessment));
       if (savedAssessment) {
-        const saved = parseAssessmentScores(savedAssessment);
-        setTechScores(saved);
+        setTechScores(parseAssessmentScores(savedAssessment));
         setTypedKeys(new Set());
       }
       if (visitAssessment) {
         setVisitReview(createVisitReview(visitAssessment, savedAssessment?.observations));
       }
-      const assessmentId = confirmationComplete === false ? null : savedAssessment?.id || result.assessment.id;
+      const nextId = savedAssessment?.id || activeResult.assessment.id;
+      const assessmentId = confirmationComplete === false ? null : nextId;
       setConfirmedId(assessmentId);
       onConfirmed?.(assessmentId);
       onReady?.(true);
-      setError(assessmentId ? "" : compact
-        ? "The photos did not give a full read. Fill any blank score, or tap Retake and analyze again."
-        : "Scores saved. Complete the missing scores before confirming.");
+      setError(assessmentId ? "" : confirmIncompleteMessage(compact));
     } catch (err) {
       setError(err.message || "Confirm failed");
-      // A definitive 4xx rejection means the write did NOT commit — null is
-      // the true state (retake still pending), so readiness returns true and
-      // the explicit-null payload keeps any superseded row suppressed.
-      // Ambiguous failures (network, 5xx, lost response) report failed: the
-      // write may have committed, so the server grounds from DB truth.
-      const definitiveRejection =
-        Number(err?.status) >= 400 && Number(err?.status) < 500;
-      onReady?.(definitiveRejection ? true : "failed");
+      onReady?.(confirmErrorReadyState(err));
     } finally {
       setConfirming(false);
     }
   }
 
-  // The - and + buttons beside a score (owner 2026-10-05): one step per tap,
-  // clamped 0 to 100, and a held press repeats. A step counts as typed, so it
-  // posts like a typed number. From a blank score the step starts at the AI read
-  // (0 when it left none).
+  // The -5 and +5 buttons beside a score: one step per tap, clamped 0 to 100.
+  // From a blank score the step starts at 50 (or the AI score if a legacy row exists).
   function stepScore(key, delta) {
     setTypedKeys((prev) => new Set(prev).add(key));
     setTechScores((prev) => {
-      if (!prev) return prev;
-      const current = Number(prev[key]);
-      const base = prev[key] != null && prev[key] !== "" && Number.isFinite(current)
+      const obj = prev || EMPTY_TECH_SCORES;
+      const current = Number(obj[key]);
+      const base = obj[key] != null && obj[key] !== "" && Number.isFinite(current)
         ? current
-        : lawnScores.lawnScoreValue(result?.aiScores?.[key]) ?? 0;
-      return { ...prev, [key]: Math.max(0, Math.min(100, Math.round(base) + delta)) };
+        : lawnScores.lawnScoreValue(result?.aiScores?.[key]) ?? 50;
+      return { ...obj, [key]: Math.max(0, Math.min(100, Math.round(base) + delta)) };
     });
   }
-  // A step button steps once per tap (or Enter/Space). There is no hold-to-
-  // repeat: a timer that keeps stepping between events outlived every state
-  // change a technician can make with a second finger (confirm, retake, a
-  // slide away), and each review round found another such edge. A tap is
-  // the one gesture the owner asked for ("+ or -").
   function stepHandlers(key, delta) {
     return { onClick: () => stepScore(key, delta) };
   }
 
   const scoreSource = techScores || result?.adjustedScores || result?.displayScores || null;
+  const scoresReady = allScoresEntered(techScores);
   const hasResult = !!result?.assessment?.id;
-  const closeUp = useCloseUpPrompt({ enabled: closeUpPrompt, shotList, photos, hasResult });
   const confirmed = !!confirmedId;
-  // What each button can do right now: the in-flow buttons' own disabled rules,
-  // reported to the sheet and enforced again by the handle below. A photo still
-  // being read holds Analyze for the sheet's button, so it cannot run on fewer
-  // photos than the tech just added.
-  const can = abilities({ disabled, hasResult, confirmed, analyzing, confirming, modeKnown, photoCount: photos.length, photoCap, readsInFlight });
+  const can = abilities({ disabled, hasResult, confirmed, confirming, modeKnown, photoCount: photos.length, photoCap, readsInFlight, scoresReady });
   function openPhotoPicker() {
     pendingShotRef.current = null;
     fileRef.current?.click();
   }
   useImperativeHandle(ref, () => ({
-    analyze: () => { if (can.analyze) analyze(); },
     confirm: () => { if (can.confirm) confirm(); },
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
   }));
   useEffect(() => {
-    onProgress?.({ photos: photos.length, assessed: hasResult, canAddPhoto: can.addPhoto, canAnalyze: can.analyze, canConfirm: can.confirm, analyzing, confirming });
-  }, [photos.length, hasResult, can.addPhoto, can.analyze, can.confirm, analyzing, confirming]);
+    onProgress?.({ photos: photos.length, assessed: hasResult, scoresReady, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
+  }, [photos.length, hasResult, scoresReady, can.addPhoto, can.confirm, confirming]);
   // The lawn sheet (compact, with the shot list) shows lawn length as one more
   // row under the photo slots; everywhere else it stays beside the photo button.
   const gaugeInSlots = compact && shotList && !hasResult;
@@ -618,7 +704,7 @@ function LawnAssessmentCompletionBlock({
       min="0.5"
       max="8"
       value={gaugeHeightIn ?? ""}
-      disabled={disabled || analyzing}
+      disabled={disabled || confirming}
       placeholder="e.g. 4"
       aria-label="Lawn length in inches"
       onChange={(e) => onGaugeHeight?.(e.target.value === "" ? null : Number(e.target.value))}
@@ -651,7 +737,7 @@ function LawnAssessmentCompletionBlock({
               variant="secondary"
               className={PILL_OUTLINE}
               onClick={openPhotoPicker}
-              disabled={disabled || photos.length >= photoCap || analyzing || !modeKnown}
+              disabled={disabled || photos.length >= photoCap || confirming || !modeKnown}
             >
               Add turf photos
             </Button>
@@ -669,11 +755,10 @@ function LawnAssessmentCompletionBlock({
       </div>
       {!hasResult && (
         <>
-          {/* GATE_LAWN_SHOT_LIST: the named shots, one line of how-to each. A
-              shot's Add button brings the photo in already tagged with it. */}
+          {/* GATE_LAWN_SHOT_LIST: three optional quick shots (Front, Back or side, Problem spot). */}
           {shotList && (
             <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="m-0 flex list-none flex-col gap-2 p-0">
-              {(compact ? COMPACT_SLOTS : LAWN_SHOTS).map((shot) => {
+              {QUICK_SLOTS.map((shot) => {
                 const added = photos.some((photo) => (shot.keys || [shot.key]).includes(photo.zone));
                 return (
                   <li
@@ -692,7 +777,7 @@ function LawnAssessmentCompletionBlock({
                       variant="secondary"
                       className={PILL_OUTLINE}
                       aria-label={`Add photo for ${shot.label}`}
-                      disabled={disabled || analyzing || photos.length >= photoCap || shotIsFull(photos, shot.key) || readingShots.includes(shot.key)}
+                      disabled={disabled || confirming || photos.length >= photoCap || shotIsFull(photos, shot.key) || readingShots.includes(shot.key)}
                       onClick={() => { pendingShotRef.current = shot.key; fileRef.current?.click(); }}
                     >
                       Add
@@ -722,9 +807,10 @@ function LawnAssessmentCompletionBlock({
                   />
                   <button
                     type="button"
+                    disabled={disabled || confirming}
                     onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== index))}
                     aria-label="Remove assessment photo"
-                    className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white"
+                    className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white disabled:opacity-50"
                   >
                     x
                   </button>
@@ -732,7 +818,7 @@ function LawnAssessmentCompletionBlock({
                       Only one photo may hold "front" at a time (setPhotoZone). */}
                   <Select
                     value={photo.zone || ""}
-                    disabled={disabled || analyzing}
+                    disabled={disabled || confirming}
                     onChange={(e) => setPhotoZone(index, e.target.value || null)}
                     aria-label={`Slot for photo ${index + 1}`}
                     className={`mt-1 !pl-2 !pr-6 !text-14 ${FIELD}`}
@@ -764,103 +850,27 @@ function LawnAssessmentCompletionBlock({
               ))}
             </div>
           )}
-          {/* A soft hint, never a requirement (owner 2026-10-02): the report's
-              "since your last visit" score line needs 2+ usable photos on both
-              visits (lawn-progress.js COMPARABLE_LEVELS), so a 1-photo visit
-              can never show it. Analyze stays enabled at one photo. */}
-          {shotList && !compact && shotListHint(photos) && (
-            <div data-testid="lawn-shot-list-hint" className="text-14 leading-snug text-zinc-500">
-              {shotListHint(photos)}
-            </div>
-          )}
-          {!shotList && photos.length < 2 && (
-            <div data-testid="lawn-photo-nudge" className="text-14 leading-snug text-zinc-500">
-              2 or 3 photos work best: front, close-up and any trouble spot. With one photo, next visit&apos;s report can&apos;t show whether the lawn improved.
-            </div>
-          )}
-          <CloseUpPrompt
-            open={closeUp.open}
-            onAdd={() => { pendingShotRef.current = BLADE_CROWN; fileRef.current?.click(); }}
-            addDisabled={closeUpBlocked({ disabled, analyzing, photos, photoCap, readingShots, isFull: shotIsFull })}
-            onDismiss={closeUp.dismiss}
-            buttonClassName={PILL_OUTLINE}
-          />
-          <Button
-            className={PILL}
-            onClick={analyze}
-            disabled={!can.analyze}
-          >
-            {analyzing ? "Analyzing..." : "Analyze lawn"}
-          </Button>
         </>
       )}
-      {hasResult && (
+      {!loading && (
         <>
-          <ul aria-label="Lawn scores" className="m-0 list-none divide-y divide-[#E5E5E5] rounded-[16px] border border-[#E5E5E5] bg-white p-0">
-            {LAWN_ASSESSMENT_METRICS.map((metric) => {
-              const value = lawnScores.lawnScoreValue(scoreSource?.[metric.key]);
-              // The AI's own read, from result.aiScores (the run's immutable
-              // snapshot, or the server's read for a legacy no-run row; see
-              // resolveAiScores) — shown under a score the tech changed or
-              // emptied, so the original stays in view.
-              const aiValue = lawnScores.lawnScoreValue(result?.aiScores?.[metric.key]);
-              const busy = disabled || confirming;
-              return (
-                <li key={metric.key} className="flex min-h-[56px] items-center justify-between gap-3 px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="text-14 font-medium text-zinc-900">{metric.label}</div>
-                    {!confirmed && aiValue != null && aiValue !== value && (
-                      <div data-testid={`lawn-ai-score-${metric.key}`} className="text-14 text-zinc-500">AI {aiValue}</div>
-                    )}
-                  </div>
-                  {confirmed ? (
-                    <div className="text-16 font-medium text-zinc-900">
-                      {value == null ? "—" : `${value}/100`}
-                    </div>
-                  ) : (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        variant="secondary"
-                        aria-label={`Lower ${metric.label} score`}
-                        disabled={busy}
-                        className={`ui-icon-action !text-18 ${PILL_OUTLINE}`}
-                        {...stepHandlers(metric.key, -1)}
-                      >
-                        {"\u2212"}
-                      </Button>
-                      <Input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        max={100}
-                        value={techScores?.[metric.key] ?? ""}
-                        disabled={busy}
-                        aria-label={`${metric.label} score`}
-                        placeholder="0-100"
-                        onChange={(e) => fillScore(metric.key, e.target.value)}
-                        className={`!w-[72px] ${FIELD} text-center font-medium [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
-                      />
-                      <Button
-                        variant="secondary"
-                        aria-label={`Raise ${metric.label} score`}
-                        disabled={busy}
-                        className={`ui-icon-action !text-18 ${PILL_OUTLINE}`}
-                        {...stepHandlers(metric.key, 1)}
-                      >
-                        +
-                      </Button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {/* The evidence review (photo quality, observation, photo findings,
-              technician details) is not shown while completing a visit (owner
-              2026-10-04: the technician takes photos, the AI reads them, the
-              report is built). Confirm still sends the default review, which
-              keeps every finding, so the report and tip ranking are unchanged.
-              The office can still edit a review on the Lawn assessment page. */}
+          {!confirmed && (
+            <ScoreBandPicker
+              techScores={techScores}
+              disabled={disabled || confirming}
+              onPickBand={applyBand}
+            />
+          )}
+          <LawnScoreRows
+            metrics={LAWN_ASSESSMENT_METRICS}
+            scoreSource={scoreSource}
+            techScores={techScores}
+            result={result}
+            confirmed={confirmed}
+            busy={disabled || confirming}
+            stepHandlers={stepHandlers}
+            onFillScore={fillScore}
+          />
           <div className="flex gap-2">
             {confirmed ? (
               <div className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 text-14 font-medium text-zinc-900">
@@ -887,22 +897,25 @@ function LawnAssessmentCompletionBlock({
                 {confirming ? "Confirming..." : "Confirm assessment"}
               </Button>
             )}
-            <Button
-              variant="secondary"
-              className={PILL_OUTLINE}
-              onClick={() => {
-                setPhotos([]);
-                setResult(null);
-                setTechScores(null);
-                setTypedKeys(new Set());
-                setConfirmedId(null);
-                setError("");
-                onConfirmed?.(null);
-              }}
-              disabled={disabled || analyzing || confirming}
-            >
-              Retake
-            </Button>
+            {(hasResult || confirmed || photos.length > 0) && (
+              <Button
+                variant="secondary"
+                className={PILL_OUTLINE}
+                onClick={() => {
+                  setPhotos([]);
+                  setResult(null);
+                  setVisitReview(null);
+                  setTechScores({ ...EMPTY_TECH_SCORES });
+                  setTypedKeys(new Set());
+                  setConfirmedId(null);
+                  setError("");
+                  onConfirmed?.(null);
+                }}
+                disabled={disabled || confirming}
+              >
+                Retake
+              </Button>
+            )}
           </div>
         </>
       )}

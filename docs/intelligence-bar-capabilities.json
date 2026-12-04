@@ -8637,6 +8637,26 @@
       "status": "unmapped"
     },
     {
+      "id": "32c90a07905128f979fc61cd",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
+        "line": 563,
+        "handler": "ensureTechAssessment"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/lawn-assessment/assess",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "hQY6aWsF5ruxDqqwbi42JoJHhIJvbbnkeDBaj4cG8E8",
+      "exception": {
+        "review": "Option 1 tech lawn scoring (owner 2026-12-04): ensureTechAssessment runs inside confirm() via POST /admin/lawn-assessment/assess with scoringMode: 'tech' (skips blocking AI scoring, stores photos + tech_scored run, schedules async lighting tagger). Replaces separate Analyze lawn handler. Tests: lawn-tech-scoring-option1.test.js, LawnAssessmentCompletionBlock.test.jsx, SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx.",
+        "reason": "Technician closeout photo upload paired with 5-second tech scoring in the completion step; not an Intelligence Bar action."
+      }
+    },
+    {
       "id": "32da1cfe657ecee2000de361",
       "module": "shared admin",
       "ui": {
@@ -19533,26 +19553,6 @@
       "exception": {
         "review": "GATE_DAY_ONLY_PROMISE part E (dark): a read-only GET of the existing GET /admin/schedule/:id/visit-summary, the same read Edit appointment already makes on open (SchedulePage.jsx readComboVisit). The office editors (Edit appointment, Reschedule) and the visit sheet, opened on a row from a feed that does not carry the office fields, read the visit's customerAskedTime, told and reminder24hOn from the reply's `office` key before they open, so the \"Customer asked for this time\" box starts from the stored choice. With the gate off the hook makes no request and the reply is exactly today's {visit}. Nothing is written, sent or charged.",
         "reason": "A UI hydration read for an office-only screen control; the Intelligence Bar has no tool that needs it and the endpoint is not in the reviewed read catalog. It grants no capability and stays in the unsupported/unverified denominator."
-      }
-    },
-    {
-      "id": "75c690fa5955bac5ba120ca1",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 469,
-        "handler": "analyze"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/lawn-assessment/assess",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "_AB9Hz8K8rgUhEPM6W6j_PyM3uJfWD99FTyOYZjjqvw",
-      "exception": {
-        "review": "Same move (PR #5824): Analyze lawn is the unchanged POST /admin/lawn-assessment/assess the step has always made (photos, optional shot zone, mowing height, notes); the technician then reviews and confirms. Tests: SchedulePage.lawn-photo-zones.test.jsx, SchedulePage.lawn-shot-list.test.jsx, FastCompleteLawnSheet.test.jsx. PR #6261 (2026-10-09): with GATE_LAWN_PHOTO_LABEL_PICK on, the same request also carries an optional per-photo labelKey (a closed shot key the server re-validates and drops if unknown; it only picks which customer wording prints under a photo). Owner 2026-12-03 capture PR 1: also forwards optional per-photo captureExif parsed from JPEG APP1 before canvas resize (server sanitizes bounds and uses real shutter time for taken_at). Tests: photo-exif.test.js, lawn-photo-light-match.test.js, LawnAssessmentCompletionBlock.test.jsx.",
-        "reason": "Technician photo analysis in the completion step, now shared with the lawn Fast Complete sheet; authorization and scoring unchanged. Not an Intelligence Bar tool; optional captureExif is strictly passive camera shutter metadata on the same photo upload."
       }
     },
     {
@@ -31289,7 +31289,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/lawn/LawnAssessmentCompletionBlock.jsx",
-        "line": 430,
+        "line": 612,
         "handler": "confirm"
       },
       "operation": {
@@ -31298,10 +31298,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "N14wT4KE5mA_Ioq7jRiIqv86qVGoXG2hXwcnOH1Voeo",
+      "reviewedFingerprint": "gFJHVrx4514hix-SP2vXg8DPTBZoFih6iJEf1Tnwkqs",
       "exception": {
-        "review": "Same move (PR #5824): Confirm assessment is the unchanged POST /admin/lawn-assessment/confirm (typed AI-blank fills and the evidence review only). Tests: LawnAssessmentConfirmation.test.jsx, LawnVisitReview.test.jsx, FastCompleteLawnSheet.test.jsx.",
-        "reason": "The technician confirmation of what the photos showed, now shared with the lawn Fast Complete sheet; payload and authorization unchanged. Not an Intelligence Bar tool; capability parity remains unsupported/unverified and in the mapping backlog."
+        "review": "Option 1 tech lawn scoring (owner 2026-12-04): Confirm assessment ensures the tech_scored row exists via ensureTechAssessment and then posts all four tech scores to POST /admin/lawn-assessment/confirm (idempotent retry skips /assess if assessment.id is already stored). Tests: lawn-tech-scoring-option1.test.js, LawnAssessmentCompletionBlock.test.jsx, FastCompleteLawnSheet.test.jsx.",
+        "reason": "Technician confirmation of lawn scores in the completion step, now shared with the lawn Fast Complete sheet; authorization unchanged and not an Intelligence Bar tool."
       }
     },
     {

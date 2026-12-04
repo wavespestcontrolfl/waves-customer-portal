@@ -5,8 +5,8 @@
  * /preview-lawn-fast-lane.html?state=<start|photos|analyzed|confirmed|empty-products>.
  * NOT part of the app build (no rollup input) — never a public route.
  *
- *   start           nothing entered: the note, the shot list, Analyze lawn
- *   photos          three photos in their slots, not analyzed
+ *   start           nothing entered: the note, the 3 quick photo slots, quick-start score bands
+ *   photos          three photos in their slots, ready to pick a score band or step scores
  *   analyzed        the four scores shown and editable, not yet confirmed
  *   confirmed       assessment confirmed, a note typed, a tip and a blog post
  *                   picked, products on: Complete is on
@@ -196,8 +196,8 @@ async function request(path, options = {}) {
     return { shotListEnabled: true, assessment: null };
   }
   if (path.endsWith('/lawn-assessment/assess')) {
-    await wait(900);
-    return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, adjustedScores: SCORES, observations: ASSESSMENT.observations };
+    await wait(300);
+    return { success: true, scoringMode: 'tech', assessment: { ...ASSESSMENT, id: 'assess-preview-tech', score_scale: 2 }, visitAssessment: REVIEW, adjustedScores: {}, observations: 'No observations noted.' };
   }
   if (path.endsWith('/lawn-assessment/confirm')) {
     await wait(400);
@@ -259,7 +259,7 @@ function typeInto(el, value) {
 async function arrange() {
   if (STATE === 'start' || STATE === 'empty-products') return;
   if (STATE === 'photos') {
-    for (const shot of ['Front overview', 'Back overview', 'Canopy close-up']) {
+    for (const shot of ['Front', 'Back or side', 'Problem spot']) {
       const add = await until(() => { const b = buttonLabeled(`Add photo for ${shot}`); return b && !b.disabled ? b : null; });
       if (!add) return;
       add.click();
