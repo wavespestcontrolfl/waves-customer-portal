@@ -183,5 +183,40 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.queryByLabelText(/Shown to the customer as/)).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it('quietly archives full-res original files in the background after Analyze without blocking or showing errors on failure', async () => {
+    class FixtureFileReader { readAsDataURL() { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); } }
+    class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
+    const bgFetch = vi.fn(async () => ({ ok: false, status: 400, statusText: 'Bad Request', clone: () => ({ json: async () => ({ error: 'ignored' }) }) }));
+    vi.stubGlobal('FileReader', FixtureFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+    vi.stubGlobal('fetch', bgFetch);
+
+    const ref = React.createRef();
+    const onProgress = vi.fn();
+    const request = vi.fn(async (path) => (path.endsWith('/assess')
+      ? {
+          success: true,
+          assessment: { id: 'la-bg' },
+          adjustedScores: { turf_density: 80, weed_suppression: 80, color_health: 80, stress_damage: 80 },
+          photoIds: [{ id: 'photo-uuid-1', index: 0 }],
+        }
+      : { shotListEnabled: true, assessment: null }));
+
+    mount({ ref, compact: true, onProgress, request });
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['raw-bytes'], 'IMG_4K.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 1, canAnalyze: true })));
+
+    await act(async () => { await ref.current.analyze(); });
+    await waitFor(() => expect(bgFetch).toHaveBeenCalledWith(
+      '/api/admin/lawn-assessment/photos/photo-uuid-1/original',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) }),
+    ));
+    // Even though the background upload returned 400, the technician sees no error banner and can confirm.
+    expect(screen.queryByText('ignored')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirm assessment' })).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
 });
 

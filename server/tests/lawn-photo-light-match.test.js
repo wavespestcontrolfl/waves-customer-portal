@@ -365,4 +365,74 @@ describe('processUploadedOriginal write-once archiving', () => {
     expect(putPhotoBuffer).toHaveBeenCalledTimes(1);
     expect(deletePhoto).toHaveBeenCalledTimes(1);
   });
+
+  test('deletes staged S3 object and rejects with 404 if assertAuthorized fails during claim transaction', async () => {
+    const buf = await makeSyntheticImage(120, 90, () => [60, 130, 48]);
+    const putPhotoBuffer = jest.fn(async (key) => key);
+    const deletePhoto = jest.fn(async () => {});
+    const update = jest.fn();
+    const db = jest.fn(() => ({ where: jest.fn(() => ({ whereNull: jest.fn(() => ({ update })) })) }));
+    db.transaction = jest.fn(async (cb) => cb(db));
+
+    await expect(lightMatch.processUploadedOriginal({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front', original_s3_key: null },
+      buffer: buf,
+      detected: { mime: 'image/jpeg', ext: 'jpg' },
+      photoService: { putPhotoBuffer, deletePhoto },
+      db,
+      assertAuthorized: async () => false,
+    })).rejects.toMatchObject({ status: 404 });
+
+    expect(putPhotoBuffer).toHaveBeenCalledTimes(1);
+    expect(deletePhoto).toHaveBeenCalledTimes(1);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test('deletes superseded _assess.jpg derivative after display update commits', async () => {
+    const buf = await makeSyntheticImage(240, 180, (_x, y, _w, h) => (
+      y < h * 0.6 ? [65, 118, 52] : [132, 144, 168]
+    ));
+    const putPhotoBuffer = jest.fn(async (key) => key);
+    const deletePhoto = jest.fn(async () => {});
+    const db = jest.fn(() => {
+      const chain = {
+        where: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        first: jest.fn(async () => ({ light_matched_s3_key: 'lawn-light-matched/a-1/p-1_assess.jpg' })),
+        update: jest.fn(() => ({ returning: jest.fn(async () => [{ id: 'p-1' }]) })),
+      };
+      return chain;
+    });
+
+    const outcome = await lightMatch.processUploadedOriginal({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front', original_s3_key: null },
+      buffer: buf,
+      detected: { mime: 'image/jpeg', ext: 'jpg' },
+      photoService: { putPhotoBuffer, deletePhoto },
+      db,
+    });
+
+    expect(outcome.displayDerived).toBe(true);
+    expect(deletePhoto).toHaveBeenCalledWith('lawn-light-matched/a-1/p-1_assess.jpg');
+  });
+
+  test('keeps S3 object when claim transaction throws a lost-commit error and DB cannot confirm rollback', async () => {
+    const buf = await makeSyntheticImage(120, 90, () => [60, 130, 48]);
+    const putPhotoBuffer = jest.fn(async (key) => key);
+    const deletePhoto = jest.fn(async () => {});
+    const db = jest.fn(() => ({
+      where: jest.fn(() => ({ first: jest.fn(async () => { throw new Error('db unreachable'); }) })),
+    }));
+    db.transaction = jest.fn(async () => { throw new Error('connection reset'); });
+
+    await expect(lightMatch.processUploadedOriginal({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front', original_s3_key: null },
+      buffer: buf,
+      detected: { mime: 'image/jpeg', ext: 'jpg' },
+      photoService: { putPhotoBuffer, deletePhoto },
+      db,
+    })).rejects.toThrow('connection reset');
+
+    expect(deletePhoto).not.toHaveBeenCalled();
+  });
 });

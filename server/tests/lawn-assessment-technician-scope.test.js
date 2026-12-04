@@ -13,7 +13,7 @@ jest.mock('../models/db', () => {
   fn.transaction = jest.fn();
   return fn;
 });
-jest.mock('../config', () => ({ jwt: { secret: 'test-secret' } }));
+jest.mock('../config', () => ({ jwt: { secret: 'test-secret' }, s3: { bucket: 'test-bucket' } }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => false), gateEnvValue: jest.fn(() => false) }));
 jest.mock('../middleware/admin-auth', () => {
@@ -33,6 +33,13 @@ jest.mock('../services/lawn-assessment', () => ({
   getCustomerHistory: (...a) => mockGetCustomerHistory(...a),
   getBaseline: (...a) => mockGetBaseline(...a),
   resetBaseline: (...a) => mockResetBaseline(...a),
+}));
+const mockPutPhotoBuffer = jest.fn(async (key) => key);
+const mockDeletePhoto = jest.fn(async () => {});
+jest.mock('../services/photos', () => ({
+  putPhotoBuffer: (...a) => mockPutPhotoBuffer(...a),
+  deletePhoto: (...a) => mockDeletePhoto(...a),
+  getPhotoBuffer: jest.fn(),
 }));
 jest.mock('../services/lawn-intelligence', () => ({ flagBaselineRecapture: jest.fn(async () => {}) }));
 
@@ -166,5 +173,147 @@ describe('POST /assess binds to the submitted visit', () => {
       expect(res.status).toBe(404);
     });
     expect(scope.technicianCurrentVisitFilter).toHaveBeenCalled();
+  });
+});
+
+describe('POST /photos/:photoId/original authorization and validation', () => {
+  const PHOTO_ID = '33333333-2222-4333-8444-555555555555';
+  const SERVICE_ID = '44444444-2222-4333-8444-555555555555';
+
+  const makeChain = (row) => {
+    const chain = {};
+    for (const m of ['where', 'whereNotIn', 'whereIn', 'whereNull', 'join', 'leftJoin', 'select', 'orderBy']) chain[m] = jest.fn(() => chain);
+    chain.first = jest.fn(async () => row);
+    return chain;
+  };
+
+  test('rejects invalid UUID photoId with 400 before touching DB', async () => {
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/not-a-uuid/original`, { method: 'POST' });
+      expect(res.status).toBe(400);
+    });
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test('returns 404 for a technician who does not service the photo customer', async () => {
+    mockServices = false;
+    db.mockImplementation(() => makeChain({
+      id: PHOTO_ID,
+      customer_id: CUSTOMER,
+      assessment_id: 'a-1',
+      assessment_service_id: SERVICE_ID,
+      original_s3_key: null,
+    }));
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST' });
+      expect(res.status).toBe(404);
+    });
+  });
+
+  test('returns 404 when the parent assessment belongs to another technician visit', async () => {
+    mockServices = true;
+    const scope = require('../services/technician-visit-scope');
+    scope.technicianCurrentVisitFilter.mockImplementation((req, q) => q);
+    db.mockImplementation((table) => makeChain(
+      String(table).startsWith('lawn_assessment_photos')
+        ? { id: PHOTO_ID, customer_id: CUSTOMER, assessment_id: 'a-1', assessment_service_id: SERVICE_ID, original_s3_key: null }
+        : null,
+    ));
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST' });
+      expect(res.status).toBe(404);
+    });
+    expect(scope.technicianCurrentVisitFilter).toHaveBeenCalled();
+  });
+
+  test('returns idempotent 200 alreadyArchived when original_s3_key and display_s3_key are already stored', async () => {
+    mockRole = 'admin';
+    db.mockImplementation((table) => makeChain(
+      String(table).startsWith('lawn_assessment_photos')
+        ? { id: PHOTO_ID, customer_id: CUSTOMER, assessment_id: 'a-1', assessment_service_id: null, original_s3_key: 'lawn-originals/a-1/p.jpg', display_s3_key: 'lawn-display/a-1/p.jpg' }
+        : { id: SERVICE_ID },
+    ));
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, alreadyArchived: true, displayDerived: true });
+    });
+  });
+
+  test('rejects spoofed non-image magic bytes with 400', async () => {
+    mockRole = 'admin';
+    db.mockImplementation(() => makeChain({
+      id: PHOTO_ID,
+      customer_id: CUSTOMER,
+      assessment_id: 'a-1',
+      assessment_service_id: null,
+      original_s3_key: null,
+    }));
+    await withServer(async (base) => {
+      const form = new FormData();
+      form.append('photo', new Blob(['not a real jpeg file at all'], { type: 'image/jpeg' }), 'fake.jpg');
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST', body: form });
+      expect(res.status).toBe(400);
+    });
+  });
+
+  test('rejects multipart requests containing extra text fields with 400 (fields: 0 limit)', async () => {
+    mockRole = 'admin';
+    db.mockImplementation(() => makeChain({
+      id: PHOTO_ID,
+      customer_id: CUSTOMER,
+      assessment_id: 'a-1',
+      assessment_service_id: null,
+      original_s3_key: null,
+    }));
+    await withServer(async (base) => {
+      const form = new FormData();
+      form.append('extra', 'should-be-rejected');
+      form.append('photo', new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 0, 0, 0, 0, 0, 0, 0])], { type: 'image/jpeg' }), 'a.jpg');
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST', body: form });
+      expect(res.status).toBe(400);
+    });
+  });
+
+  test('accepts a valid single-photo JPEG upload through multer and stores it in S3', async () => {
+    mockRole = 'admin';
+    const sharp = require('sharp');
+    const validJpeg = await sharp({ create: { width: 120, height: 90, channels: 3, background: { r: 60, g: 130, b: 48 } } })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    const chain = {
+      where: jest.fn(() => chain),
+      whereNull: jest.fn(() => chain),
+      leftJoin: jest.fn(() => chain),
+      forUpdate: jest.fn(() => chain),
+      first: jest.fn(async () => ({
+        id: PHOTO_ID,
+        customer_id: CUSTOMER,
+        assessment_id: 'a-1',
+        assessment_service_id: null,
+        zone: 'front',
+        original_s3_key: null,
+        display_s3_key: null,
+      })),
+      update: jest.fn(() => ({ returning: jest.fn(async () => [{ id: PHOTO_ID }]) })),
+    };
+    db.mockImplementation(() => chain);
+    db.transaction = jest.fn(async (cb) => cb(db));
+
+    await withServer(async (base) => {
+      const form = new FormData();
+      form.append('photo', new Blob([validJpeg], { type: 'image/jpeg' }), 'IMG_4001.jpg');
+      const res = await fetch(`${base}/photos/${PHOTO_ID}/original`, { method: 'POST', body: form });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, alreadyArchived: false, displayDerived: true });
+    });
+    expect(mockPutPhotoBuffer).toHaveBeenCalled();
+  });
+
+  test('is allowlisted in technician-scope middleware under GATE_STAFF_DEFAULT_DENY', () => {
+    const { technicianMayReach } = require('../middleware/technician-scope');
+    expect(technicianMayReach('POST', `/api/admin/lawn-assessment/photos/${PHOTO_ID}/original`)).toBe(true);
+    expect(technicianMayReach('GET', `/api/admin/lawn-assessment/photos/${PHOTO_ID}/original`)).toBe(false);
+    expect(technicianMayReach('DELETE', `/api/admin/lawn-assessment/photos/${PHOTO_ID}/original`)).toBe(false);
   });
 });

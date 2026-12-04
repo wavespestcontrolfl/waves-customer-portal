@@ -366,8 +366,17 @@ async function deriveDisplayAndLightMatch({ photoRow, buffer, prebuiltDisplay = 
 
 async function runDisplayDerivation({ photoRow, buffer, prebuiltDisplay = null, photoService, db }) {
   try {
+    const priorQuery = typeof db === 'function' ? db('lawn_assessment_photos').where({ id: photoRow.id }) : null;
+    const prior = typeof priorQuery?.first === 'function'
+      ? await priorQuery.first('light_matched_s3_key').catch(() => null)
+      : null;
     const { updates } = await deriveDisplayAndLightMatch({ photoRow, buffer, prebuiltDisplay, photoService });
     await db('lawn_assessment_photos').where({ id: photoRow.id }).update(updates);
+    const supersededKey = prior?.light_matched_s3_key;
+    if (supersededKey && supersededKey !== updates.light_matched_s3_key && supersededKey.endsWith('_assess.jpg')
+      && typeof photoService.deletePhoto === 'function') {
+      try { await photoService.deletePhoto(supersededKey); } catch { /* best-effort superseded cleanup */ }
+    }
     return { displayDerived: !!updates.display_s3_key, lightMatched: !!updates.light_matched_s3_key };
   } catch (err) {
     logger.warn(`[lawn-photo-light-match] Display/light-match skipped for ${photoRow.id} (original archived): ${err.message}`);
@@ -408,7 +417,36 @@ async function resumeUnfinishedDisplay({ photoRow, photoService, db }) {
   }
 }
 
-async function processUploadedOriginal({ photoRow, buffer, detected, photoService, db }) {
+async function claimOriginalKey({ photoRow, originalKey, db, assertAuthorized }) {
+  const runClaim = async (conn) => {
+    if (typeof assertAuthorized === 'function') {
+      const ok = await assertAuthorized(conn);
+      if (!ok) throw Object.assign(new Error('Photo not found'), { status: 404 });
+    }
+    return conn('lawn_assessment_photos')
+      .where({ id: photoRow.id })
+      .whereNull('original_s3_key')
+      .update({ original_s3_key: originalKey })
+      .returning('id');
+  };
+  return typeof db.transaction === 'function' ? db.transaction(runClaim) : runClaim(db);
+}
+
+async function cleanupUncommittedOriginal({ photoRow, originalKey, err, photoService, db }) {
+  if (typeof photoService.deletePhoto !== 'function') return;
+  if (err?.status === 404) {
+    try { await photoService.deletePhoto(originalKey); } catch { /* best-effort orphan cleanup */ }
+    return;
+  }
+  // On non-404 DB errors (e.g. lost commit ack), verify the row did NOT commit
+  // this key before deleting; defer cleanup if the DB cannot confirm.
+  const persisted = await db('lawn_assessment_photos').where({ id: photoRow.id }).first('original_s3_key').catch(() => null);
+  if (persisted && persisted.original_s3_key !== originalKey) {
+    try { await photoService.deletePhoto(originalKey); } catch { /* best-effort orphan cleanup */ }
+  }
+}
+
+async function processUploadedOriginal({ photoRow, buffer, detected, photoService, db, assertAuthorized = null }) {
   if (photoRow.original_s3_key) {
     if (photoRow.display_s3_key) {
       return { ok: true, alreadyArchived: true, originalKey: photoRow.original_s3_key, displayDerived: true };
@@ -425,11 +463,13 @@ async function processUploadedOriginal({ photoRow, buffer, detected, photoServic
     assessmentId: String(photoRow.assessment_id), photoId: String(photoRow.id), variant: 'original',
   });
 
-  const claimed = await db('lawn_assessment_photos')
-    .where({ id: photoRow.id })
-    .whereNull('original_s3_key')
-    .update({ original_s3_key: originalKey })
-    .returning('id');
+  let claimed;
+  try {
+    claimed = await claimOriginalKey({ photoRow, originalKey, db, assertAuthorized });
+  } catch (err) {
+    await cleanupUncommittedOriginal({ photoRow, originalKey, err, photoService, db });
+    throw err;
+  }
 
   if (!Array.isArray(claimed) || !claimed.length) {
     try { await photoService.deletePhoto(originalKey); } catch { /* best-effort orphan cleanup */ }

@@ -24,6 +24,8 @@ const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
 import LawnLastVisitScores from "./LawnLastVisitScores";
 import CloseUpPrompt, { BLADE_CROWN, closeUpBlocked, useCloseUpPrompt } from "./CloseUpPrompt";
 import { SHOTS as LAWN_SHOTS, SHOT_CAP as LAWN_SHOT_CAP, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads, shotIsFull, shotListHint } from "../../lib/lawn-photo-shots";
+import { extractPhotoExif } from "../../lib/photo-exif";
+import { adminFetch } from "../../utils/admin-fetch";
 
 // The lawn sheet's (compact) shot list: four named slots, one short line each
 // (owner 2026-10-05). Each maps onto an existing shot key and the server is not
@@ -75,7 +77,7 @@ const LAWN_PHOTO_ZONES = [
 // likewise no longer reaches the planner's drought-prep selection — both are
 // deliberate owner rulings, not oversights.
 
-function resizeLawnAssessmentImage(dataUrl, maxEdge = 1600, quality = 0.85) {
+function resizeLawnAssessmentImage(dataUrl, maxEdge = 1600, quality = 0.90) {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -93,7 +95,8 @@ function resizeLawnAssessmentImage(dataUrl, maxEdge = 1600, quality = 0.85) {
   });
 }
 
-function readLawnAssessmentPhoto(file) {
+async function readLawnAssessmentPhoto(file) {
+  const captureExif = await extractPhotoExif(file).catch(() => null);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = async () => {
@@ -103,11 +106,39 @@ function readLawnAssessmentPhoto(file) {
         preview: resized,
         name: file.name,
         mimeType: resized.match(/data:([^;]+)/)?.[1] || file.type || "image/jpeg",
+        rawFile: file,
+        ...(captureExif ? { captureExif } : {}),
       });
     };
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
+}
+
+// Quietly archive full-res phone originals in the background after /assess
+// succeeds. Sequential with one silent retry on network/5xx error; never
+// blocks closeout or surfaces an error banner on weak cell signal.
+async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos) {
+  if (!Array.isArray(photoIds) || !photoIds.length) return;
+  for (const entry of photoIds) {
+    const rawFile = capturedPhotos?.[entry?.index]?.rawFile;
+    if (!entry?.id || !rawFile) continue;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const body = new FormData();
+        body.append("photo", rawFile, rawFile.name || "lawn-original.jpg");
+        await adminFetch(`/admin/lawn-assessment/photos/${entry.id}/original`, {
+          method: "POST",
+          body,
+          redirectOn401: false,
+        });
+        break;
+      } catch (err) {
+        if (attempt === 1 || (err?.status >= 400 && err?.status < 500)) break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+  }
 }
 
 function parseAssessmentScores(row = {}) {
@@ -434,16 +465,18 @@ function LawnAssessmentCompletionBlock({
     onReady?.(false);
     setError("");
     try {
+      const capturedPhotos = photos;
       const response = await request("/admin/lawn-assessment/assess", {
         method: "POST",
         body: JSON.stringify({
           customerId: service.customerId,
           serviceId: service.id,
-          photos: photos.map((photo) => ({
+          photos: capturedPhotos.map((photo) => ({
             data: photo.data.split(",")[1],
             mimeType: photo.mimeType || "image/jpeg",
             ...(photo.zone ? { zone: photo.zone } : {}),
             ...(labelPick && photo.zone && photo.labelKey && photo.labelKey !== photo.zone ? { labelKey: photo.labelKey } : {}),
+            ...(photo.captureExif ? { captureExif: photo.captureExif } : {}),
           })),
           // Extra context for the vision model (see buildVisionPrompt server-side).
           turfHeightIn: gaugeHeightIn,
@@ -454,6 +487,7 @@ function LawnAssessmentCompletionBlock({
         setError(response.message || "Assessment failed. Retake photos and try again.");
         return;
       }
+      void uploadOriginalPhotosInBackground(response.photoIds, capturedPhotos);
       const scores = response.adjustedScores || response.displayScores || {};
       // The Last visit row on this read's score scale: a retake can change the scale
       // (GATE_LAWN_SCORE_SCALE_V2), so the earlier lookup's row is replaced.
