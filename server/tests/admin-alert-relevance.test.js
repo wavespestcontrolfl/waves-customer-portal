@@ -774,6 +774,13 @@ describe('class rules', () => {
       expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
       mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, accept_witness_at: AFTER_BELL }];
       expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
+      // Two open leads sharing the same phone: phone-only unowned estimate must NOT close either.
+      mockTables.leads = [
+        lead({ id: LEAD, phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new' }),
+        lead({ id: uid(88), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new' }),
+      ];
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, handed_off_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
     });
 
     test('a quote handed off after the call started closes it, even one handed off BEFORE the bell was written; the witness is asked from the call start', async () => {
@@ -792,17 +799,31 @@ describe('class rules', () => {
       }
     });
 
-    test('when the call customer has a phone on file, call-quote close checks whereEstimateOnCustomerRecord so an unowned manual estimate matching that phone closes the AI draft bell', async () => {
+    test('when the call customer has a phone on file, call-quote close checks whereEstimateOnCustomerRecord only when the phone uniquely identifies that customer', async () => {
       const row = callBell();
       mockTables[callTable] = [callRow()];
       mockTables.customers = [{ id: CUST, phone: '+19415550199' }];
       mockTables.estimates = [{ id: uid(534), customer_id: null, customer_phone: '+19415550199' }];
-      const spy = jest.spyOn(require('../services/call-commitments'), 'whereEstimateOnCustomerRecord');
+      const commitments = require('../services/call-commitments');
+      const onRecordSpy = jest.spyOn(commitments, 'whereEstimateOnCustomerRecord');
+      const ownedSpy = jest.spyOn(commitments, 'whereEstimateCustomerOwnership');
       try {
         expect((await reasonFor(row)).reason).toBe('Estimate was sent');
-        expect(spy).toHaveBeenCalledWith(expect.anything(), { id: CUST, phone: '+19415550199' });
+        expect(onRecordSpy).toHaveBeenCalledWith(expect.anything(), { id: CUST, phone: '+19415550199' });
+
+        // Two customers sharing the same phone: fall back to explicit ownership only (never phone-only).
+        onRecordSpy.mockClear();
+        ownedSpy.mockClear();
+        mockTables.customers = [
+          { id: CUST, phone: '+19415550199' },
+          { id: uid(97), phone: '+19415550199' },
+        ];
+        await reasonFor(row);
+        expect(onRecordSpy).not.toHaveBeenCalled();
+        expect(ownedSpy).toHaveBeenCalledWith(expect.anything(), CUST);
       } finally {
-        spy.mockRestore();
+        onRecordSpy.mockRestore();
+        ownedSpy.mockRestore();
       }
     });
 

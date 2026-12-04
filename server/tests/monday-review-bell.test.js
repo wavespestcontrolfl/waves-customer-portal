@@ -402,8 +402,45 @@ describe('assembly', () => {
     };
     const [mixedLeadList] = buildLists({ staleContacts: mixedWithLead });
     expect(mixedLeadList.phrase).toBe('2 unanswered contacts or leads open 3+ days');
+    expect(mixedLeadList.link).toBe('/admin/communications?needsResponse=true');
     expect(mixedLeadList.detail).toContain('/admin/leads (leads)');
     expect(() => require('../services/admin-alert-compose').composeAdminAlert(composeReview([mixedLeadList]).spec)).not.toThrow();
+
+    // Emails + leads with zero SMS must open the email tab, never the empty SMS queue.
+    const emailAndLead = {
+      kind: 'stale-open-contacts',
+      count: 2,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_email', name: 'Customer Four', title: 'New email from Customer Four', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
+        { category: 'new_lead', classKey: 'new_lead', name: 'Prospect One', title: 'New call lead', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [emailLeadList] = buildLists({ staleContacts: emailAndLead });
+    expect(emailLeadList.link).toBe('/admin/communications#tab=email');
+    expect(emailLeadList.detail).toContain('/admin/communications#tab=email (emails) and /admin/leads (leads)');
+    expect(composeReview([emailLeadList]).spec.link).toBe('/admin/communications#tab=email');
+
+    // Tracking-line texts carry category new_lead with classKey tracking_text: route to SMS, not Leads.
+    const trackingOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', classKey: 'tracking_text', name: '', title: 'Text on website line', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [trackingList] = buildLists({ staleContacts: trackingOnly });
+    expect(trackingList).toMatchObject({
+      key: 'staleContacts',
+      count: 1,
+      phrase: '1 unanswered text or email open 3+ days',
+      link: '/admin/communications?needsResponse=true',
+    });
+    expect(trackingList.detail).toContain('Page: /admin/communications?needsResponse=true');
+    expect(trackingList.detail).not.toContain('/admin/leads');
 
     episodes.openAdminAlertKeys.mockResolvedValue(['monday-review:2026-11-02']);
     const unknownOut = await review.runMondayReview({

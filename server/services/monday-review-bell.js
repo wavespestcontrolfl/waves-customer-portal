@@ -213,9 +213,8 @@ function fellOffList(alerts) {
 }
 
 function staleContactsCopy(count, capped, { hasSms, hasEmail, hasLead }) {
-  const emailOnly = hasEmail && !hasSms && !hasLead;
   const leadOnly = hasLead && !hasSms && !hasEmail;
-  const link = emailOnly ? '/admin/communications#tab=email' : (leadOnly ? '/admin/leads' : '/admin/communications?needsResponse=true');
+  const link = hasSms ? '/admin/communications?needsResponse=true' : (hasEmail ? '/admin/communications#tab=email' : '/admin/leads');
   const pages = [
     hasSms && '/admin/communications?needsResponse=true (texts)',
     hasEmail && '/admin/communications#tab=email (emails)',
@@ -245,10 +244,11 @@ function staleContactsList(stale) {
   const entries = stale.entries || [];
   const shown = entries.slice(0, ENTRY_SHOWN);
   const more = stale.count - shown.length;
+  const isTrackingText = (e) => e.classKey === 'tracking_text';
   const { link, phrase, header } = staleContactsCopy(stale.count, stale.capped, {
-    hasSms: entries.some((e) => e.category === 'inbound_sms'),
+    hasSms: entries.some((e) => e.category === 'inbound_sms' || isTrackingText(e)),
     hasEmail: entries.some((e) => e.category === 'inbound_email'),
-    hasLead: entries.some((e) => e.category === 'new_lead'),
+    hasLead: entries.some((e) => e.category === 'new_lead' && !isTrackingText(e)),
   });
   return {
     key: 'staleContacts',

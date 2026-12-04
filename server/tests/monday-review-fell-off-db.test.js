@@ -336,18 +336,37 @@ maybeDescribe('monday review fell-off list (live Postgres)', () => {
       const ancientCust = await addCustomer('AncientSilent');
       await textAlert(ancientCust, { name: 'AncientSilent', sentDaysAgo: 40, closed: false });
 
+      // Tracking-line text from unknown sender (category new_lead, no leadId, ?message=SM...) -> included with classKey 'tracking_text'.
+      const trackingSid = `SM${RUN}${randomUUID().replace(/-/g, '').slice(0, 20)}`;
+      await addSms({
+        direction: 'inbound', from_phone: phone(), to_phone: '+15550000002', twilio_sid: trackingSid, customer_id: null,
+        status: 'received', created_at: ago(5), message_body: 'Do you service my street?',
+      });
+      await insertAlert({
+        category: 'new_lead',
+        title: `Tracking text Fell${RUN}`,
+        link: `/admin/communications?message=${trackingSid}`,
+        created_at: ago(5),
+        done_at: null,
+        done_by: null,
+        resolution: null,
+        metadata: { triggerKey: 'new_lead', payload: { twilioSid: trackingSid } },
+      });
+
       const out = await fellOff.loadStaleOpenContacts({ now: NOW });
       const titles = mine(out).map((e) => e.title);
       expect(out.kind).toBe('stale-open-contacts');
       expect(titles.some((t) => t.includes('Tango'))).toBe(true);
       expect(titles.some((t) => t.includes('Zebra'))).toBe(true);
       expect(titles.some((t) => t.includes('OldReopened'))).toBe(true);
+      expect(titles.some((t) => t.includes('Tracking text'))).toBe(true);
       expect(titles.some((t) => t.includes('AncientSilent'))).toBe(false);
       expect(titles.some((t) => t.includes('DeltaTwo'))).toBe(false);
       expect(titles.some((t) => t.includes('FreshTwo'))).toBe(false);
       expect(titles.some((t) => t.includes('HeldTwo'))).toBe(false);
       expect(mine(out).find((e) => e.title.includes('Zebra')).category).toBe('inbound_email');
       expect(mine(out).find((e) => e.title.includes('Tango')).category).toBe('inbound_sms');
+      expect(mine(out).find((e) => e.title.includes('Tracking text'))).toMatchObject({ category: 'new_lead', classKey: 'tracking_text' });
     });
   });
 });

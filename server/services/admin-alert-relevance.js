@@ -597,24 +597,79 @@ function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   return customerIds.length ? { startedAt, customerIds } : null;
 }
 
+const CLOSED_LEAD_STATUSES = ['won', 'lost', 'unresponsive', 'disqualified', 'duplicate', 'handled'];
+
+function addRecipient(recipients, key, id) {
+  if (!key || !id) return;
+  if (!recipients.has(key)) recipients.set(key, new Set());
+  recipients.get(key).add(id);
+}
+
+async function loadCustomersByPhoneKey(conn, phoneKeys) {
+  const { phoneIdentityKey } = require('../utils/phone');
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  const customersByPeer = new Map();
+  if (!phoneKeys.length) return customersByPeer;
+  const keySet = new Set(phoneKeys);
+  const matched = await conn('customers').whereNull('deleted_at')
+    .whereRaw(`(${phoneIdentitySql('phone')} = ANY(?) OR ${phoneIdentitySql('secondary_phone')} = ANY(?))`, [phoneKeys, phoneKeys])
+    .select('id', 'phone', 'secondary_phone');
+  for (const c of matched) {
+    const cid = String(c.id);
+    for (const rawPhone of [c.phone, c.secondary_phone]) {
+      const peer = phoneIdentityKey(rawPhone);
+      if (!peer || !keySet.has(peer)) continue;
+      const list = customersByPeer.get(peer) || [];
+      if (!list.includes(cid)) customersByPeer.set(peer, [...list, cid]);
+    }
+  }
+  return customersByPeer;
+}
+
+// Distinct live recipients per canonical phone (live customers + open leads) so unowned phone-only
+// estimates never close alerts when two customers or open requests share one phone number.
+async function loadPhoneRecipients(conn, phoneKeys) {
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  const recipients = new Map();
+  if (!phoneKeys.length) return recipients;
+  const keySet = new Set(phoneKeys);
+  const customersByPhone = await loadCustomersByPhoneKey(conn, phoneKeys);
+  for (const [key, ids] of customersByPhone) for (const id of ids) addRecipient(recipients, key, `customer:${id}`);
+  const activeLeads = await conn('leads').whereNull('deleted_at')
+    .whereRaw(`${phoneIdentitySql('phone')} = ANY(?)`, [phoneKeys])
+    .whereRaw("COALESCE(status, '') <> ALL(?::text[])", [CLOSED_LEAD_STATUSES])
+    .select('id', 'phone', 'customer_id', 'status');
+  for (const l of activeLeads) {
+    if (CLOSED_LEAD_STATUSES.includes(String(l.status || '').toLowerCase())) continue;
+    const key = canonicalPhoneKey(l.phone);
+    if (!key || !keySet.has(key)) continue;
+    addRecipient(recipients, key, l.customer_id ? `customer:${String(l.customer_id)}` : `lead:${String(l.id)}`);
+  }
+  return recipients;
+}
+
 async function loadLeadPhoneQuotes(rows, data, conn) {
-  const leadPhoneKeys = [...new Set([...data.leads.values()]
-    .filter((l) => !l.deleted_at)
-    .map((l) => canonicalPhoneKey(l.phone))
-    .filter(Boolean))];
-  if (!leadPhoneKeys.length) return;
   const bellTimes = rows
     .filter((row) => classify(row)?.key === 'new_lead' && row.created_at)
     .map((row) => new Date(row.created_at))
     .filter((d) => !Number.isNaN(d.getTime()));
   if (!bellTimes.length) return;
+  const liveLeads = [...data.leads.values()].filter((l) => !l.deleted_at);
+  const leadPhoneKeys = [...new Set(liveLeads.map((l) => canonicalPhoneKey(l.phone)).filter(Boolean))];
+  if (!leadPhoneKeys.length) return;
+  const recipients = await loadPhoneRecipients(conn, leadPhoneKeys);
+  for (const l of liveLeads) {
+    addRecipient(recipients, canonicalPhoneKey(l.phone), l.customer_id ? `customer:${String(l.customer_id)}` : `lead:${String(l.id)}`);
+  }
+  const uniquePhoneKeys = leadPhoneKeys.filter((k) => recipients.get(k)?.size === 1);
+  if (!uniquePhoneKeys.length) return;
   const earliestBellAt = new Date(Math.min(...bellTimes.map((d) => d.getTime())));
   const { ESTIMATE_OWNER_SQL, HANDOFF_COLS, handedOffWithin, latestHandoffAt } = require('./call-commitments');
   const { phoneIdentitySql } = require('./sms-response-policy');
   const phoneQuotes = await handedOffWithin(
     conn('estimates')
       .whereNull('customer_id')
-      .whereRaw(`(${ESTIMATE_OWNER_SQL} IS NULL AND ${phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ANY(?::text[]))`, [leadPhoneKeys]),
+      .whereRaw(`(${ESTIMATE_OWNER_SQL} IS NULL AND ${phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ANY(?::text[]))`, [uniquePhoneKeys]),
     earliestBellAt,
   ).select('customer_phone', ...HANDOFF_COLS(conn));
   for (const r of phoneQuotes) {
@@ -634,6 +689,9 @@ async function resolveOutcomeMovedOn(conn, subjects, targetMap) {
     ? await conn('customers').whereIn('id', allCustomerIds).select('id', 'phone')
     : [];
   const phoneByCustomer = new Map(customerRows.map((c) => [String(c.id), c.phone || '']));
+  const phoneKeys = [...new Set([...phoneByCustomer.values()].map(canonicalPhoneKey).filter(Boolean))];
+  const recipients = await loadPhoneRecipients(conn, phoneKeys);
+  for (const [cid, phone] of phoneByCustomer) addRecipient(recipients, canonicalPhoneKey(phone), `customer:${cid}`);
   for (const [id, { startedAt, customerIds }] of subjects) {
     if (customerIds.some((c) => booked.get(c) && new Date(booked.get(c)).getTime() > startedAt.getTime())) {
       targetMap.set(id, 'A visit was booked');
@@ -641,8 +699,10 @@ async function resolveOutcomeMovedOn(conn, subjects, targetMap) {
     }
     for (const customerId of customerIds) {
       const phone = phoneByCustomer.get(customerId) || '';
+      const phoneKey = canonicalPhoneKey(phone);
+      const uniqueOwner = Boolean(phoneKey && recipients.get(phoneKey)?.size === 1 && recipients.get(phoneKey).has(`customer:${customerId}`));
       const base = handedOffWithin(conn('estimates'), startedAt);
-      const query = canonicalPhoneKey(phone)
+      const query = uniqueOwner
         ? whereEstimateOnCustomerRecord(base, { id: customerId, phone })
         : whereEstimateCustomerOwnership(base, customerId);
       if (await query.first('estimates.id')) {
@@ -692,24 +752,8 @@ function smsThreadPeerOf(row) {
 }
 
 async function loadSmsPeerCustomers(bells, conn) {
-  const { phoneIdentityKey } = require('../utils/phone');
-  const { phoneIdentitySql } = require('./sms-response-policy');
   const peers = [...new Set(bells.map(smsThreadPeerOf).filter(Boolean))];
-  const customersByPeer = new Map();
-  if (!peers.length) return customersByPeer;
-  const matched = await conn('customers').whereNull('deleted_at')
-    .whereRaw(`(${phoneIdentitySql('phone')} = ANY(?) OR ${phoneIdentitySql('secondary_phone')} = ANY(?))`, [peers, peers])
-    .select('id', 'phone', 'secondary_phone');
-  for (const c of matched) {
-    const cid = String(c.id);
-    for (const rawPhone of [c.phone, c.secondary_phone]) {
-      const peer = phoneIdentityKey(rawPhone);
-      if (!peer) continue;
-      const list = customersByPeer.get(peer) || [];
-      if (!list.includes(cid)) customersByPeer.set(peer, [...list, cid]);
-    }
-  }
-  return customersByPeer;
+  return loadCustomersByPhoneKey(conn, peers);
 }
 
 function settledSmsEstimateReason(est) {

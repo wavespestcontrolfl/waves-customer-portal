@@ -1232,12 +1232,46 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         metadata: { triggerKey: 'new_lead', payload: { leadId: leadC.id } } });
       await insert('estimates', { status: 'sent', customer_id: null, customer_phone: phoneC, sent_at: after, estimate_data: delivered(mins(bellAt, -60)) });
 
+      // Two customers sharing phoneD + one unowned estimate on phoneD -> closes NEITHER; explicit ownership still closes its owner.
+      const phoneD = '+15555558614';
+      const custD1 = await customerWith(phoneD);
+      const custD2 = await customerWith(phoneD);
+      const callSidD1 = sid('CA');
+      const callSidD2 = sid('CA');
+      await insert('call_log', { direction: 'inbound', from_phone: phoneD, to_phone: BIZ, customer_id: custD1.id, status: 'completed', twilio_call_sid: callSidD1, created_at: callStart });
+      await insert('call_log', { direction: 'inbound', from_phone: phoneD, to_phone: BIZ, customer_id: custD2.id, status: 'completed', twilio_call_sid: callSidD2, created_at: callStart });
+      const draftBellD1 = await bell({ category: 'lead', link: '/admin/estimates', created_at: bellAt,
+        metadata: { estimator_engine: true, callSid: callSidD1 } });
+      const draftBellD2 = await bell({ category: 'lead', link: '/admin/estimates', created_at: bellAt,
+        metadata: { estimator_engine: true, callSid: callSidD2 } });
+      await insert('estimates', { status: 'viewed', customer_id: null, customer_phone: phoneD, sent_at: after, estimate_data: delivered(after) });
+
+      // Two open unlinked leads sharing phoneE + one unowned estimate on phoneE -> closes NEITHER.
+      const phoneE = '+15555558615';
+      const leadE1 = await insert('leads', { first_name: 'Prospect', phone: phoneE, status: 'new', customer_id: null });
+      const leadE2 = await insert('leads', { first_name: 'Prospect', phone: phoneE, status: 'new', customer_id: null });
+      const leadBellE1 = await bell({ category: 'new_lead', link: `/admin/leads?lead=${leadE1.id}`, created_at: bellAt,
+        metadata: { triggerKey: 'new_lead', payload: { leadId: leadE1.id } } });
+      const leadBellE2 = await bell({ category: 'new_lead', link: `/admin/leads?lead=${leadE2.id}`, created_at: bellAt,
+        metadata: { triggerKey: 'new_lead', payload: { leadId: leadE2.id } } });
+      await insert('estimates', { status: 'viewed', customer_id: null, customer_phone: phoneE, sent_at: after, estimate_data: delivered(after) });
+
       await sweep();
       expect(await get(leadBellA.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
       expect(await get(draftBellA.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
       expect((await get(leadBellB.id)).done_at).toBeNull();
       expect((await get(draftBellB.id)).done_at).toBeNull();
       expect((await get(leadBellC.id)).done_at).toBeNull();
+      expect((await get(draftBellD1.id)).done_at).toBeNull();
+      expect((await get(draftBellD2.id)).done_at).toBeNull();
+      expect((await get(leadBellE1.id)).done_at).toBeNull();
+      expect((await get(leadBellE2.id)).done_at).toBeNull();
+
+      // Explicit ownership on a shared phone still closes the owned customer's bell and leaves the other open.
+      await insert('estimates', { status: 'viewed', customer_id: custD1.id, customer_phone: phoneD, sent_at: after, estimate_data: delivered(after) });
+      await sweep();
+      expect(await get(draftBellD1.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
+      expect((await get(draftBellD2.id)).done_at).toBeNull();
     }, 30000);
   });
 });

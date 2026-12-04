@@ -144,7 +144,7 @@ async function loadFellOffAlerts({ now = new Date(), database = db, limit = CAND
 async function loadStaleOpenContacts({ now = new Date(), database = db, limit = CANDIDATE_LIMIT } = {}) {
   const { customersForAlerts } = require('./admin-alert-customer');
   const { isInternalTestCustomerId } = require('./internal-test-customers');
-  const { bellEventAt } = require('./admin-alert-relevance');
+  const { bellEventAt, classify } = require('./admin-alert-relevance');
   const nowMs = now.getTime();
   const quietCutoff = new Date(nowMs - QUIET_HOURS * HOUR_MS);
   const rows = await database('notifications')
@@ -169,6 +169,7 @@ async function loadStaleOpenContacts({ now = new Date(), database = db, limit = 
   const verdicts = await judgeRows(kept, database, now);
   const entries = kept.filter((row) => !verdicts.get(String(row.id)).handled).map((row) => ({
     category: row.category || null,
+    classKey: classify(row)?.key || null,
     name: named.get(String(row.id))?.name || '',
     title: String(row.title || '').trim(),
     at: bellEventAt(row) || toDate(row.created_at) || now,
