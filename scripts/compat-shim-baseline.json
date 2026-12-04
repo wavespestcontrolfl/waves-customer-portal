@@ -27,7 +27,6 @@
     "server/services/admin-estimate-persistence.js": 1,
     "server/services/admin-unread.js": 1,
     "server/services/ads/budget-manager.js": 3,
-    "server/services/ads/rain-mode.js": 3,
     "server/services/ads/route-areas.js": 1,
     "server/services/ads/route-fill.js": 3,
     "server/services/agent-control/auto-run-recorder.js": 1,

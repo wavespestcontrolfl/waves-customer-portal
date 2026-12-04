@@ -175,8 +175,7 @@ const GAP_RULE_RANGES = Object.freeze({
 });
 /**
  * The day the ads sell at `now` (ET wall clock): Sunday -> Monday (people plan their week ahead on Sunday; no
- * time-of-day logic), weekday before 2 PM -> today, from 2 PM -> tomorrow. The budget run checks this day's capacity,
- * and the rain-day record (ads/rain-mode.js) forecasts it.
+ * time-of-day logic), weekday before 2 PM -> today, from 2 PM -> tomorrow. The budget run checks this day's capacity.
  */
 function soldDay(now) {
   const { dayOfWeek, hour } = etParts(now);
