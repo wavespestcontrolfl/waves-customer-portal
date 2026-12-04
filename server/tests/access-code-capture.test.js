@@ -9,7 +9,7 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn((name, work) => work()) }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn() }));
 
-const { flagsAccess, verifyItems, valueHash, buildPrompt, readAccessCodes, KINDS, suggestedHome, resolveHomeFromText } = require('../services/access-code-capture');
+const { flagsAccess, verifyItems, valueHash, buildPrompt, readAccessCodes, KINDS, suggestedHome, resolveHomeFromText, resolveHomeForItem } = require('../services/access-code-capture');
 const { dispatchWithFallback } = require('../services/llm/call');
 
 describe('flagsAccess', () => {
@@ -389,5 +389,12 @@ describe('resolveHomeFromText', () => {
 
   test('resolves a multi-home account by unique street address', () => {
     expect(resolveHomeFromText(homes, 'Gate code 4821 for 5723 Nutmeg Ave')).toBe('h-srq2');
+  });
+
+  test('fails closed when a message names one home street and another home city, but resolves per item quote', () => {
+    const full = 'Gate code 4821 for 421 Spring Avenue and Sarasota door code is 9911';
+    expect(resolveHomeFromText(homes, full)).toBeNull();
+    expect(resolveHomeForItem(homes, { quote: 'Gate code 4821 for 421 Spring Avenue' }, full)).toBe('h-ami');
+    expect(resolveHomeForItem(homes, { quote: 'Sarasota door code is 9911' }, full)).toBeNull();
   });
 });

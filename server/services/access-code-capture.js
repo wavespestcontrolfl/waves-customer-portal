@@ -839,26 +839,15 @@ async function suggestedHome(conn, body) {
   return matches.length === 1 ? { customerId: matches[0].customer_id, propertyId: matches[0].id } : none;
 }
 
-// Resolve a customer's active home from the message text. Single-home accounts
-// resolve directly; multi-home accounts resolve when the text uniquely names
-// one home's street address or uniquely names one home's city.
+// Resolve a customer's active home from a text span. Single-home accounts
+// resolve directly; multi-home accounts resolve only when the text uniquely
+// identifies one home (by street address or unique city) without also naming
+// another home's city or address.
 function resolveHomeFromText(liveProperties, body) {
   if (!Array.isArray(liveProperties) || !liveProperties.length) return null;
   if (liveProperties.length === 1) return liveProperties[0].id;
   const text = String(body || '');
   if (!text.trim()) return null;
-  const { addresses } = addressesIn(text);
-  if (addresses.length) {
-    const addrMatches = liveProperties.filter((home) => {
-      const [number, ...street] = addressWords(stripTrailingUnit(home.address_line1));
-      const unit = unitKey(streetEmbeddedUnitKey(home.address_line1) || home.address_line2);
-      const zip = normalizeZip(home.zip);
-      return addresses.some((a) => a.number === number && a.street.join(' ') === street.join(' ')
-        && (!a.unit || a.unit === unit)
-        && (!a.zip || a.zip === zip));
-    });
-    if (addrMatches.length === 1) return addrMatches[0].id;
-  }
   const namedCities = new Set();
   const cityMatches = [];
   for (const home of liveProperties) {
@@ -870,8 +859,36 @@ function resolveHomeFromText(liveProperties, body) {
       cityMatches.push(home);
     }
   }
+  const { addresses } = addressesIn(text);
+  const distinctAddrs = new Set(addresses.map((a) => `${a.number} ${a.street.join(' ')} ${a.unit || ''}`));
+  if (distinctAddrs.size > 1) return null;
+  if (addresses.length) {
+    const addrMatches = liveProperties.filter((home) => {
+      const [number, ...street] = addressWords(stripTrailingUnit(home.address_line1));
+      const unit = unitKey(streetEmbeddedUnitKey(home.address_line1) || home.address_line2);
+      const zip = normalizeZip(home.zip);
+      return addresses.some((a) => a.number === number && a.street.join(' ') === street.join(' ')
+        && (!a.unit || a.unit === unit)
+        && (!a.zip || a.zip === zip));
+    });
+    if (addrMatches.length === 1) {
+      const matchedCity = String(addrMatches[0].city || '').trim().toLowerCase();
+      const mentionsOtherCity = [...namedCities].some((c) => c !== matchedCity);
+      return mentionsOtherCity ? null : addrMatches[0].id;
+    }
+    return null;
+  }
   if (namedCities.size === 1 && cityMatches.length === 1) return cityMatches[0].id;
   return null;
+}
+
+// Resolve a home for a specific extracted item: prefer its own supporting quote
+// so a multi-home message naming two homes never bleeds one home onto another
+// item, then fall back to the full body (which fails closed if >1 home is named).
+function resolveHomeForItem(liveProperties, item, fullBody) {
+  if (!Array.isArray(liveProperties) || !liveProperties.length) return null;
+  if (liveProperties.length === 1) return liveProperties[0].id;
+  return resolveHomeFromText(liveProperties, item?.quote) || resolveHomeFromText(liveProperties, fullBody);
 }
 
 const canonicalLower = (v) => String(v || '').trim().replace(/\s+/g, '').toLowerCase();
@@ -1035,6 +1052,48 @@ async function autoVisitFor(trx, customerId, propertyId, { from, now, singleHome
   return visit ? { id: visit.id, propertyId: visit.property_id || propertyId } : null;
 }
 
+// True when a strictly newer source-backed or staff-decided active standing code
+// already exists for this home and kind — older calls/emails must never overwrite
+// a newer credential.
+async function hasNewerActiveStanding(trx, customerId, propertyId, kind, sourceAt, singleHome) {
+  const q = trx('customer_access_codes')
+    .where({ customer_id: customerId, kind, status: 'active', life: 'standing' })
+    .whereNot('source_type', 'profile')
+    .where(function sameHome() {
+      this.where('property_id', propertyId);
+      if (singleHome) this.orWhereNull('property_id');
+    })
+    .whereRaw('COALESCE(source_at, decided_at, created_at) > ?', [sourceAt]);
+  return Boolean(await q.first('id'));
+}
+
+async function upsertAutoActiveRow(trx, { customerId, propertyId, item, message, sourceAt, life, scheduledServiceId }) {
+  const sourceType = sourceTypeOf(message);
+  const pending = await trx('customer_access_codes')
+    .where({
+      customer_id: customerId, source_type: sourceType, source_id: message.id,
+      kind: item.kind, value_hash: item.value_hash, status: 'found',
+    })
+    .whereRaw("coalesce(instructions, '') = ?", [item.instructions || ''])
+    .forUpdate()
+    .first('id');
+  if (pending) {
+    const [updated] = await trx('customer_access_codes').where({ id: pending.id }).update({
+      property_id: propertyId, life, scheduled_service_id: scheduledServiceId,
+      source_quote: item.quote, status: 'active', decided_by: null,
+      decided_at: trx.fn.now(), updated_at: trx.fn.now(),
+    }).returning('*');
+    return updated || null;
+  }
+  const rows = await trx('customer_access_codes').insert({
+    customer_id: customerId, property_id: propertyId, kind: item.kind, code: item.code,
+    instructions: item.instructions, life, scheduled_service_id: scheduledServiceId, status: 'active',
+    source_type: sourceType, source_id: message.id, source_quote: item.quote,
+    source_at: sourceAt, value_hash: item.value_hash, decided_by: null, decided_at: trx.fn.now(),
+  }).onConflict().ignore().returning('*');
+  return rows[0] || null;
+}
+
 // Owner 2026-10-04 & 2026-12-04: auto-save clear access codes directly to active
 // without waiting for office review. Ambiguous multi-home or unscheduled visit codes
 // return { handled: false } so the caller keeps them in `found`.
@@ -1042,20 +1101,19 @@ async function tryAutoSaveItem(trx, { customerId, propertyId, item, message, now
   if (!propertyId) return { handled: false, inserted: 0 };
   const sourceAt = new Date(message.created_at);
   if (item.life === 'standing') {
+    if (await hasNewerActiveStanding(trx, customerId, propertyId, item.kind, sourceAt, singleHome)) {
+      return { handled: true, inserted: 0 };
+    }
     const next = {
       kind: item.kind, life: 'standing', code: item.code, instructions: item.instructions,
       value_hash: item.value_hash, property_id: propertyId,
     };
     const refused = await supersedeOrRefuse(trx, customerId, next, { adminUserId: null });
     if (refused) return { handled: true, inserted: 0 };
-    const rows = await trx('customer_access_codes').insert({
-      customer_id: customerId, property_id: propertyId, kind: item.kind, code: item.code,
-      instructions: item.instructions, life: 'standing', status: 'active',
-      source_type: sourceTypeOf(message), source_id: message.id, source_quote: item.quote,
-      source_at: sourceAt, value_hash: item.value_hash, decided_by: null, decided_at: trx.fn.now(),
-    }).onConflict().ignore().returning('*');
-    if (!rows.length) return { handled: true, inserted: 0 };
-    const updated = rows[0];
+    const updated = await upsertAutoActiveRow(trx, {
+      customerId, propertyId, item, message, sourceAt, life: 'standing', scheduledServiceId: null,
+    });
+    if (!updated) return { handled: true, inserted: 0 };
     const profileField = await syncProfileField(trx, customerId, next);
     await retireReplacedRows(trx, customerId, updated, updated.id, null);
     await audit(trx, null, 'access_code.auto_accepted', updated.id, {
@@ -1071,14 +1129,11 @@ async function tryAutoSaveItem(trx, { customerId, propertyId, item, message, now
   if (!visit) return { handled: false, inserted: 0 };
   const next = { kind: item.kind, life: 'visit', value_hash: item.value_hash, instructions: item.instructions };
   if (await visitTwin(trx, customerId, next, visit.id)) return { handled: true, inserted: 0 };
-  const rows = await trx('customer_access_codes').insert({
-    customer_id: customerId, property_id: visit.propertyId, kind: item.kind, code: item.code,
-    instructions: item.instructions, life: 'visit', scheduled_service_id: visit.id, status: 'active',
-    source_type: sourceTypeOf(message), source_id: message.id, source_quote: item.quote,
-    source_at: sourceAt, value_hash: item.value_hash, decided_by: null, decided_at: trx.fn.now(),
-  }).onConflict().ignore().returning('*');
-  if (!rows.length) return { handled: true, inserted: 0 };
-  await audit(trx, null, 'access_code.auto_accepted', rows[0].id, {
+  const updated = await upsertAutoActiveRow(trx, {
+    customerId, propertyId: visit.propertyId, item, message, sourceAt, life: 'visit', scheduledServiceId: visit.id,
+  });
+  if (!updated) return { handled: true, inserted: 0 };
+  await audit(trx, null, 'access_code.auto_accepted', updated.id, {
     customer_id: customerId, kind: item.kind, life: 'visit', source_type: sourceTypeOf(message),
     profile_field: null, scheduled_service_id: visit.id,
   });
@@ -1089,14 +1144,16 @@ async function autoLinkSuggestedRows(conn, candidates, now) {
   for (const cand of candidates) {
     const linked = await link(conn, cand.id, { customerId: cand.customerId, adminUserId: null });
     if (!linked?.ok) continue;
+    const row = await conn('customer_access_codes').where({ id: cand.id }).first('kind', 'source_at', 'created_at');
+    const homes = await conn('customer_properties').where({ customer_id: cand.customerId, active: true }).count({ n: '*' }).first();
+    const singleHome = Number(homes?.n || 0) === 1;
+    const from = row?.source_at ? new Date(row.source_at) : now;
     if (cand.life === 'standing') {
+      if (row && await hasNewerActiveStanding(conn, cand.customerId, cand.propertyId, row.kind, from, singleHome)) continue;
       await accept(conn, cand.id, { adminUserId: null, propertyId: cand.propertyId, now });
       continue;
     }
-    const row = await conn('customer_access_codes').where({ id: cand.id }).first('source_at', 'created_at');
-    const homes = await conn('customer_properties').where({ customer_id: cand.customerId, active: true }).count({ n: '*' }).first();
-    const from = row?.source_at ? new Date(row.source_at) : now;
-    const visit = await autoVisitFor(conn, cand.customerId, cand.propertyId, { from, now, singleHome: Number(homes?.n || 0) === 1 });
+    const visit = await autoVisitFor(conn, cand.customerId, cand.propertyId, { from, now, singleHome });
     if (visit) {
       await accept(conn, cand.id, { adminUserId: null, propertyId: cand.propertyId, scheduledServiceId: visit.id, now });
     }
@@ -1118,11 +1175,12 @@ async function fileFoundItems(conn, { message }, items, receipt, { now = new Dat
     // number or ZIP is never a code.
     const liveProperties = await trx('customer_properties').where({ customer_id: customer.id, active: true })
       .select('id', 'address_line1', 'address_line2', 'city', 'zip');
-    const propertyId = resolveHomeFromText(liveProperties, message.spoken_text ?? message.message_body);
+    const fullBody = message.spoken_text ?? message.message_body;
     const { refuse } = digitsToRefuse(message, liveProperties);
     items = items.filter((item) => !item.code || !NUMERIC_CODE.test(item.code) || !refuse.has(digitsOf(item.code)));
     let toInsert = [];
     const multiHome = liveProperties.length > 1;
+    const itemPropertyId = (item) => resolveHomeForItem(liveProperties, item, fullBody);
     if (items.length) {
       const prefs = await trx('property_preferences').where({ customer_id: customer.id }).first() || {};
       // A retired or dismissed value the customer sends again is news, and so is
@@ -1135,12 +1193,13 @@ async function fileFoundItems(conn, { message }, items, receipt, { now = new Dat
         .select('a.kind', 'a.value_hash', 'a.status', 'a.life', 'a.instructions', 'a.property_id', 'a.scheduled_service_id', 'a.source_at', 'a.created_at', 'ss.status as service_status'))
         .filter((r) => isLive(r, now));
       // Only a live STANDING row on the same home makes a new item redundant.
-      const covered = (item) => !!propertyId && existing.some((r) => r.status === 'active' && r.kind === item.kind
-        && !!r.property_id && r.property_id === propertyId
+      const covered = (item, homeId) => !!homeId && existing.some((r) => r.status === 'active' && r.kind === item.kind
+        && !!r.property_id && r.property_id === homeId
         && r.value_hash === item.value_hash && r.life === 'standing' && item.life === 'standing'
         && normalizeText(r.instructions) === normalizeText(item.instructions));
       toInsert = items.filter((item) => {
-        if (covered(item)) return false;
+        const homeId = itemPropertyId(item);
+        if (covered(item, homeId)) return false;
         // Already on the profile: the strict rule saved it, nothing is lost.
         const field = PROFILE_FIELD[item.kind];
         // Only a standing item is covered by the profile value; a visit-only code
@@ -1153,15 +1212,16 @@ async function fileFoundItems(conn, { message }, items, receipt, { now = new Dat
     let inserted = 0;
     const pendingFallback = [];
     for (const item of toInsert) {
+      const homeId = itemPropertyId(item);
       const autoRes = await tryAutoSaveItem(trx, {
-        customerId: customer.id, propertyId, item, message, now, singleHome: !multiHome,
+        customerId: customer.id, propertyId: homeId, item, message, now, singleHome: !multiHome,
       });
       if (autoRes.handled) inserted += autoRes.inserted;
-      else pendingFallback.push(item);
+      else pendingFallback.push({ item, homeId });
     }
     if (pendingFallback.length) {
-      const rows = await trx('customer_access_codes').insert(pendingFallback.map((item) => ({
-        customer_id: customer.id, property_id: propertyId, kind: item.kind, code: item.code,
+      const rows = await trx('customer_access_codes').insert(pendingFallback.map(({ item, homeId }) => ({
+        customer_id: customer.id, property_id: homeId, kind: item.kind, code: item.code,
         instructions: item.instructions, life: item.life, status: 'found', source_type: sourceTypeOf(message),
         source_id: message.id, source_quote: item.quote, source_at: new Date(message.created_at),
         value_hash: item.value_hash,
@@ -2700,6 +2760,7 @@ module.exports = {
   VERIFICATION_CONTEXT,
   suggestedHome,
   resolveHomeFromText,
+  resolveHomeForItem,
   listForVisit,
   VERSION,
   KINDS,
