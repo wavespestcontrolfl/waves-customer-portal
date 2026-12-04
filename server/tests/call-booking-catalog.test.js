@@ -18,6 +18,7 @@ const {
   resolveCallBookingPrice,
   callServiceBooksAtPrice,
   resolveCallFollowUpPlan,
+  resolveTwoVisitSplitInstallment,
   callBookingInvoiceOnComplete,
   callFollowUpBillingShape,
   callBookingDateOnly,
@@ -2871,5 +2872,266 @@ describe('existing-customer lawn/pest callback & structured V2 re-service intent
       services: CATALOG,
       v2Extraction: null,
     })?.service_key).toBe('rodent_general_one_time');
+  });
+});
+
+describe('resolveTwoVisitSplitInstallment & split billing shape (owner 2026-12-04)', () => {
+  const ROACH_ROW = {
+    id: 'svc-roach',
+    service_key: 'cockroach_control',
+    name: 'Cockroach Treatment Service',
+    billing_type: 'one_time',
+    pricing_type: 'fixed',
+    base_price: '350.00',
+    requires_follow_up: true,
+    follow_up_interval_days: 14,
+  };
+  const NON_PACKAGE_ROW = {
+    id: 'svc-ot-pest',
+    service_key: 'one_time_pest_control',
+    name: 'One-Time Pest Control Service',
+    billing_type: 'one_time',
+    pricing_type: 'fixed',
+    base_price: '250.00',
+    requires_follow_up: false,
+  };
+
+  function makeSplitV2({ quotedPriceUsd = 350, halfQuote = 'You can split it up, so you can do $175 and $175.', unitHalf = 'per_application' } = {}) {
+    return {
+      service_request: {
+        price_offered_by_staff: true,
+        price_accepted_by_caller: true,
+        price_is_final: true,
+        quoted_price_usd: quotedPriceUsd,
+        prices: [
+          {
+            unit: 'one_time',
+            accepted: true,
+            stated_by: 'agent',
+            amount_usd: 350,
+            amount_max_usd: null,
+            evidence_quote: 'It takes two treatments and the cost of that is $350.',
+            caller_response: 'accepted',
+          },
+          {
+            unit: unitHalf,
+            accepted: true,
+            stated_by: 'agent',
+            amount_usd: 175,
+            amount_max_usd: null,
+            evidence_quote: halfQuote,
+            caller_response: 'accepted',
+          },
+        ],
+      },
+    };
+  }
+
+  test('splits agreed $350 two-treatment package into $175 + $175 in both quoted_price_usd orientations', () => {
+    for (const totalPrice of [350, 175]) {
+      const split = resolveTwoVisitSplitInstallment({
+        totalPrice,
+        priceSource: 'transcript',
+        catalogRow: ROACH_ROW,
+        v2Extraction: makeSplitV2({ quotedPriceUsd: totalPrice }),
+        hasFollowUpPlan: true,
+      });
+      expect(split).toEqual({ totalPrice: 350, visit1Price: 175, visit2Price: 175 });
+      expect(split.visit1Price + split.visit2Price).toBe(split.totalPrice);
+    }
+
+    expect(callFollowUpBillingShape(350, { splitInstallmentPrice: 175 })).toEqual({
+      estimated_price: 175,
+      followup_included: false,
+      create_invoice_on_complete: true,
+    });
+    expect(callFollowUpBillingShape(350)).toEqual({
+      estimated_price: 0,
+      followup_included: true,
+      create_invoice_on_complete: false,
+    });
+
+    const acceptedNoExtra = resolveTwoVisitSplitInstallment({
+      totalPrice: 350,
+      priceSource: 'transcript',
+      catalogRow: ROACH_ROW,
+      v2Extraction: makeSplitV2({ halfQuote: 'Two payments of $175 each visit with no extra fees.' }),
+      hasFollowUpPlan: true,
+    });
+    expect(acceptedNoExtra).toEqual({ totalPrice: 350, visit1Price: 175, visit2Price: 175 });
+  });
+
+  test('rejects look-alike escalation quote ("$350 for the first one, and $175 each treatment after that")', () => {
+    for (const halfQuote of [
+      'It is $350 for the first one, and $175 each treatment after that.',
+      'You can split it: $350 for the first one, and $175 each treatment after that.',
+      'Extra $175 for the second visit.',
+    ]) {
+      const lookalike = resolveTwoVisitSplitInstallment({
+        totalPrice: 350,
+        priceSource: 'transcript',
+        catalogRow: ROACH_ROW,
+        v2Extraction: makeSplitV2({ halfQuote }),
+        hasFollowUpPlan: true,
+      });
+      expect(lookalike).toBeNull();
+    }
+  });
+
+  test('rejects unaccepted quotes, excluded total quotes, lone $175, non-package services, and calls without follow-up plan', () => {
+    const unaccepted = makeSplitV2();
+    unaccepted.service_request.prices[1].caller_response = 'no_response';
+    unaccepted.service_request.prices[1].accepted = false;
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: unaccepted, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    const excludedTotal = makeSplitV2();
+    excludedTotal.service_request.prices[0].evidence_quote = 'Additional $350 fee total.';
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: excludedTotal, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    const patch = require('../services/call-booking-catalog').buildSplitVisit1Patch({
+      notes: 'Price quoted on call: $350.00.',
+      internal_notes: 'Staff check.',
+    }, { totalPrice: 350, visit1Price: 175, visit2Price: 175 });
+    expect(patch.estimated_price).toBe(175);
+    expect(patch.notes).toBe('First $175.00 installment of $350.00 two-treatment package.');
+    expect(patch.internal_notes).toContain('Split-installment two-visit package ($175.00 + $175.00 = $350.00).');
+    const loneHalf = {
+      service_request: {
+        price_offered_by_staff: true,
+        price_accepted_by_caller: true,
+        price_is_final: true,
+        quoted_price_usd: 175,
+        prices: [
+          {
+            unit: 'per_application',
+            accepted: true,
+            stated_by: 'agent',
+            amount_usd: 175,
+            amount_max_usd: null,
+            evidence_quote: 'You can split it for $175 and $175.',
+            caller_response: 'accepted',
+          },
+        ],
+      },
+    };
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 175, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: loneHalf, hasFollowUpPlan: true,
+    })).toBeNull();
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: NON_PACKAGE_ROW, v2Extraction: makeSplitV2(), hasFollowUpPlan: true,
+    })).toBeNull();
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: makeSplitV2(), hasFollowUpPlan: false,
+    })).toBeNull();
+  });
+
+  test('rejects negated split cues, single "$175 dollars" double-counting, multi-service/property, ambiguous extra quotes, and cent drift', () => {
+    for (const halfQuote of [
+      'We cannot split payments, it is $175.',
+      "We don't do installments for $175.",
+      'It is $175 dollars.',
+      'Split the $350 between two cards today, $175 on each.',
+      'Split it into two payments today, $175 and $175.',
+      'Two payments of $175 today.',
+    ]) {
+      expect(resolveTwoVisitSplitInstallment({
+        totalPrice: 350,
+        priceSource: 'transcript',
+        catalogRow: ROACH_ROW,
+        v2Extraction: makeSplitV2({ halfQuote }),
+        hasFollowUpPlan: true,
+      })).toBeNull();
+    }
+
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350,
+      priceSource: 'transcript',
+      catalogRow: ROACH_ROW,
+      v2Extraction: makeSplitV2({ halfQuote: '$175 dollars today and $175 dollars on visit 2.' }),
+      hasFollowUpPlan: true,
+    })).toEqual({ totalPrice: 350, visit1Price: 175, visit2Price: 175 });
+
+    const multiService = makeSplitV2();
+    multiService.service_request.secondary_categories = ['mosquito'];
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: multiService, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    const multiProp = makeSplitV2();
+    multiProp.property = { additional_properties: [{ address: '2 Oak St' }] };
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: multiProp, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    const mismatchedName = makeSplitV2();
+    mismatchedName.service_request.specific_service_name = 'Mosquito Control Service';
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: mismatchedName, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    const thirdQuote = makeSplitV2();
+    thirdQuote.service_request.prices.push({
+      unit: 'one_time',
+      accepted: true,
+      stated_by: 'agent',
+      amount_usd: 99,
+      amount_max_usd: null,
+      evidence_quote: 'Outdoor spray is $99.',
+      caller_response: 'accepted',
+    });
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: thirdQuote, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    const nonPackageTotalQuote = makeSplitV2();
+    nonPackageTotalQuote.service_request.prices[0].evidence_quote = 'Mosquito quote is $350.';
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: nonPackageTotalQuote, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 349.99, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: makeSplitV2({ quotedPriceUsd: 349.99 }), hasFollowUpPlan: true,
+    })).toBeNull();
+
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350,
+      priceSource: 'transcript',
+      catalogRow: ROACH_ROW,
+      v2Extraction: makeSplitV2({ halfQuote: 'Split it into two payments of $175, charged to my card each visit.' }),
+      hasFollowUpPlan: true,
+    })).toEqual({ totalPrice: 350, visit1Price: 175, visit2Price: 175 });
+
+    for (const mismatchedHalf of [
+      'First visit is $150 and second visit is $200.',
+      'First visit is $175 and second visit is $200.',
+      'Split the $350 across two cards, $175 on each.',
+      '$175 from you and $175 from your roommate.',
+      'Split it $175 from you and $175 from your roommate.',
+      'Split it into $175 Friday and $175 Saturday.',
+    ]) {
+      expect(resolveTwoVisitSplitInstallment({
+        totalPrice: 350,
+        priceSource: 'transcript',
+        catalogRow: ROACH_ROW,
+        v2Extraction: makeSplitV2({ halfQuote: mismatchedHalf }),
+        hasFollowUpPlan: true,
+      })).toBeNull();
+    }
+
+    const mismatchedTotalQuote = makeSplitV2();
+    mismatchedTotalQuote.service_request.prices[0].evidence_quote = 'It takes two treatments and the cost of that is $400.';
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: mismatchedTotalQuote, hasFollowUpPlan: true,
+    })).toBeNull();
+
+    const centDriftTotal = makeSplitV2();
+    centDriftTotal.service_request.prices[0].amount_usd = 350.01;
+    expect(resolveTwoVisitSplitInstallment({
+      totalPrice: 350.01, priceSource: 'transcript', catalogRow: ROACH_ROW, v2Extraction: centDriftTotal, hasFollowUpPlan: true,
+    })).toBeNull();
   });
 });

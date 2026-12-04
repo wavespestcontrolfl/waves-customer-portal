@@ -258,7 +258,7 @@ const { stampInvalidReason } = require('./call-invalid-reason');
 const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
-const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, resolveCallBookingCatalogService, resolveCallBookingPrice, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
+const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
 const { validateAddress, SERVICE_STATE } = require('./address-validation');
@@ -21709,17 +21709,13 @@ const CallRecordingProcessor = {
                   // A pending office-review primary is not a booking yet: it
                   // gets no package child here (office-confirm booking is a
                   // follow-up change), so this writer keeps the pending shape.
-                  const packageFollowUp = require('../config/feature-gates').packageFollowupAutobookLive()
-                    && fresh
-                    && primaryIsPackage
-                    // isUnreviewedDispatchOwned, not only the pending shape: a
-                    // voice booking the rebooker moved stays 'confirmed' with
-                    // customer_confirmed false and is still unreviewed.
-                    && !require('./call-booking-source-actions').isUnreviewedDispatchOwned(primaryRow);
+                  const unreviewedPrimary = require('./call-booking-source-actions').isUnreviewedDispatchOwned(primaryRow);
+                  const splitEligible = fresh && primaryIsPackage && !unreviewedPrimary;
+                  const packageFollowUp = require('../config/feature-gates').packageFollowupAutobookLive() && splitEligible;
                   // …and a visit 2 nobody discussed is not written at all
                   // until then: a pending child still arms reminders through
                   // the sweep, for a treatment the office has not approved.
-                  if (callFollowUpPlan.packageOnly && require('./call-booking-source-actions').isUnreviewedDispatchOwned(primaryRow)) return null;
+                  if (callFollowUpPlan.packageOnly && unreviewedPrimary) return null;
                   const primaryActualDate = callBookingDateOnly(primaryRow.scheduled_date);
                   if (primaryActualDate && primaryActualDate !== scheduledDate) {
                     fuPlan = resolveCallFollowUpPlan({
@@ -21760,6 +21756,13 @@ const CallRecordingProcessor = {
                     const endMin = Math.min(fuH * 60 + fuM + blockMin, 23 * 60 + 59);
                     fuWindowEnd = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
                   }
+                  const splitInstallment = resolveTwoVisitSplitInstallment({
+                    totalPrice: priceInfo.price,
+                    priceSource: priceInfo.source,
+                    catalogRow: callBookingCatalogRow,
+                    v2Extraction: v2ApprovedExtraction,
+                    hasFollowUpPlan: fresh && primaryIsPackage && require('../config/feature-gates').callSplitInstallmentLive() === true,
+                  });
                   try {
                     return await trx.transaction(async (sp) => {
                       // The follow-up inherits the primary's tech; if that tech
@@ -21893,7 +21896,7 @@ const CallRecordingProcessor = {
                           // on visit 1 covers both treatments, and
                           // followup_included is what stops its completion
                           // from owing a third visit.
-                          ...callFollowUpBillingShape(packageFollowUp ? 0 : priceInfo.price),
+                          ...callFollowUpBillingShape(packageFollowUp ? 0 : priceInfo.price, { splitInstallment }),
                           followup_source_service_id: primaryRow.id,
                           estimated_duration_minutes: fuDurationMin,
                           // Customer-safe only: once dispatch confirms this row
@@ -21905,14 +21908,19 @@ const CallRecordingProcessor = {
                           // so the child needs no marker in notes.
                           notes: [
                             'Follow-up treatment (visit 2) booked from your phone call.',
-                            priceInfo.price != null || packageFollowUp ? 'Included in the package price on the initial visit.' : null,
+                            splitInstallment
+                              ? `Second $${splitInstallment.visit2Price.toFixed(2)} installment of your $${splitInstallment.totalPrice.toFixed(2)} two-treatment package.`
+                              : (priceInfo.price != null || packageFollowUp ? 'Included in the package price on the initial visit.' : null),
                           ].filter(Boolean).join(' '),
                           internal_notes: [
                             packageFollowUp
                               ? 'Treatment 2 of a two-treatment package, booked from the phone call at the same time as visit 1. The customer gets reminders and can reschedule.'
                               : 'Booked from phone call — confirm exact time with the customer before dispatch.',
+                            splitInstallment
+                              ? `${require('./call-booking-catalog').SPLIT_INSTALLMENT_VISIT2_MARKER} ($${splitInstallment.visit2Price.toFixed(2)} of $${splitInstallment.totalPrice.toFixed(2)}).`
+                              : null,
                             `Call SID: ${callSid}.`,
-                          ].join(' '),
+                          ].filter(Boolean).join(' '),
                           booking_source: 'phone_call',
                           source_call_log_id: call.id,
                           source_action: packageFollowUp
@@ -21929,6 +21937,15 @@ const CallRecordingProcessor = {
                         .onConflict('idempotency_key')
                         .ignore()
                         .returning('*');
+                      if (fuRow && splitInstallment) {
+                        const v1Patch = require('./call-booking-catalog').buildSplitVisit1Patch(primaryRow, splitInstallment);
+                        await sp('scheduled_services').where({ id: primaryRow.id }).update(v1Patch);
+                        Object.assign(primaryRow, {
+                          estimated_price: v1Patch.estimated_price,
+                          notes: v1Patch.notes,
+                          internal_notes: v1Patch.internal_notes,
+                        });
+                      }
                       return fuRow || null;
                     });
                   } catch (fuErr) {
@@ -22306,7 +22323,23 @@ const CallRecordingProcessor = {
                 // The price the visit is saved with: the call's own (a price
                 // agreed on the call, else the catalog's), or a WDO
                 // inspection's table price when this is the home it was read at.
-                const bookedPriceInfo = wdoCallPriceForBooking(priceInfo, wdoTableBefore, propertyLinkage);
+                const rawBookedPriceInfo = wdoCallPriceForBooking(priceInfo, wdoTableBefore, propertyLinkage);
+                const gates = require('../config/feature-gates');
+                const preInsertSplit = (!streetLevelPending
+                  && Boolean(callFollowUpPlan)
+                  && (!callFollowUpPlan.packageOnly || gates.packageFollowupAutobookLive() === true)
+                  && gates.callSplitInstallmentLive() === true)
+                  ? resolveTwoVisitSplitInstallment({
+                    totalPrice: rawBookedPriceInfo.price,
+                    priceSource: rawBookedPriceInfo.source,
+                    catalogRow: callBookingCatalogRow,
+                    v2Extraction: v2ApprovedExtraction,
+                    hasFollowUpPlan: true,
+                  })
+                  : null;
+                const bookedPriceInfo = preInsertSplit
+                  ? { ...rawBookedPriceInfo, price: preInsertSplit.totalPrice }
+                  : rawBookedPriceInfo;
                 // codex P1: resolveCallBookingPropertyLinkage returns a null
                 // address with holdReason set when the on-file proof was
                 // rejected (computed against a different customer than

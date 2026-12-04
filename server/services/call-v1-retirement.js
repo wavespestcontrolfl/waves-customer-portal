@@ -49,6 +49,13 @@ function resolveV2ConcreteRequestedService(v2Extraction, normalized) {
     || null;
 }
 
+function preferConcreteSpecificService(normalized) {
+  const concreteSpecific = concreteServiceText(normalized.specific_service_name);
+  if (concreteSpecific && !/^waves\s+assessment$/i.test(concreteSpecific)) {
+    normalized.matched_service = concreteSpecific;
+  }
+}
+
 function synthesizeExtractedFromV2(v2Extraction, {
   flatView,
   normalizeCallExtraction,
@@ -67,6 +74,9 @@ function synthesizeExtractedFromV2(v2Extraction, {
   // (e.g. "other" when no service was discussed). Match pre-retirement V1/adopt
   // behavior by clearing non-service placeholders unless a concrete service label exists.
   normalized.requested_service = resolveV2ConcreteRequestedService(v2Extraction, normalized);
+  // Prefer a concrete non-assessment catalog pick over the coarse category fallback
+  // (e.g. "Cockroach Treatment Service" instead of "General Pest Control" for pest_general).
+  preferConcreteSpecificService(normalized);
   // Map V2 superset sentiments (`angry`, `urgent_distress`, `confused`) into the
   // 4-value legacy enum expected by call_log.sentiment and CallRecordingsPanel.jsx.
   const mappedSentiment = mapSentimentToLegacy(v2Extraction.sentiment_and_lead?.sentiment ?? normalized.sentiment);
