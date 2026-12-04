@@ -18,7 +18,7 @@ function makeBuilder(table) {
     if (op === 'insert') mockDbState.inserts.push({ table, payload: args[0] });
     return b;
   };
-  for (const op of ['where', 'whereNot', 'whereNull', 'whereNotNull', 'whereIn', 'whereNotIn', 'whereRaw', 'leftJoin', 'join', 'orderBy', 'limit', 'select', 'onConflict', 'ignore', 'update', 'insert']) {
+  for (const op of ['where', 'whereNot', 'whereNull', 'whereNotNull', 'whereIn', 'whereNotIn', 'whereRaw', 'leftJoin', 'join', 'orderBy', 'limit', 'select', 'onConflict', 'ignore', 'update', 'insert', 'delete']) {
     b[op] = jest.fn(chain(op));
   }
   b.count = jest.fn(() => b);
@@ -161,6 +161,7 @@ describe('Deterministic evaluation rules, precedence, and settle windows', () =>
     process.env.ADAM_PHONE = '+19415553489';
     expect(isSandboxOrTestContact({ consumer_phone: '+19415553489' })).toBe(true);
     expect(isSandboxOrTestContact({ consumer_phone: '+19412412993' })).toBe(true);
+    expect(isSandboxOrTestContact({ consumer_phone: null, consumer_phone_hash: Feedback.hashPhoneIdentity('+19412412993') })).toBe(true);
     expect(isSandboxOrTestContact({ consumer_name: 'Adam Martinez' })).toBe(true);
     expect(isSandboxOrTestContact(BASE_LEAD, [{ email: 'appreview+demo@wavespestcontrol.com' }])).toBe(true);
     expect(evaluateLeadFeedback({ lead: BASE_LEAD, now: BASE_NOW, booking: { scheduledServiceId: 'v-1' }, testContacts: [{ email: 'appreview+demo@wavespestcontrol.com' }] })).toBeNull();
@@ -171,6 +172,7 @@ describe('Deterministic evaluation rules, precedence, and settle windows', () =>
     expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(20) }, now: BASE_NOW, ...dup })).toBeNull();
     expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(30), charged: false }, now: BASE_NOW, ...dup })).toBeNull();
     expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(30), credit_state: 'CREDITED' }, now: BASE_NOW, ...dup })).toBeNull();
+    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(30), credit_state: 'UNKNOWN' }, now: BASE_NOW, ...dup })).toBeNull();
     expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(30) }, now: BASE_NOW, ...dup })).toEqual({
       survey_answer: 'VERY_DISSATISFIED',
       survey_reason: 'DUPLICATE',

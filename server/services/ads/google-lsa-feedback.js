@@ -3,10 +3,12 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { lsaLeadFeedbackMode } = require('../../config/feature-gates');
 const { phoneIdentityKey } = require('../../utils/phone');
+const { zipToCity } = require('../../utils/zip-to-city');
 const { etDateString } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { isInternalTestContact } = require('../internal-test-customers');
-const { namesExcludedPlace } = require('../service-area');
+const { namesExcludedPlace, namesSharedZipWithoutCity } = require('../service-area');
+const { isExcludedZip } = require('../excluded-localities');
 const { errorText } = require('./google-ads-config');
 
 const HOUR_MS = 3600 * 1000;
@@ -22,7 +24,7 @@ const STALE_SENDING_MS = 10 * 60 * 1000;
 const DEFAULT_SANDBOX_LAST10 = '9412412993';
 const VOIDED_INVOICE_STATUSES = ['void', 'refunded', 'canceled', 'cancelled'];
 const OPEN_ESTIMATE_STATUSES = ['draft', 'scheduled', 'sending', 'sent', 'viewed', 'send_failed'];
-const CREDIT_PENDING_OR_CREDITED = new Set([2, 3, 'PENDING', 'CREDITED']);
+const ELIGIBLE_UNCREDITED_STATES = new Set([null, undefined, 0, 'UNSPECIFIED', 4, 'NOT_CHARGED']);
 const CREDIT_ISSUANCE_DECISION = {
   0: 'UNSPECIFIED',
   1: 'UNKNOWN',
@@ -42,15 +44,21 @@ function sandboxLast10() {
   return digits.length >= 10 ? digits.slice(-10) : DEFAULT_SANDBOX_LAST10;
 }
 
+function matchesSandboxPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 && digits.slice(-10) === sandboxLast10();
+}
+
 function isSandboxOrTestContact(lead, contacts = []) {
   const candidates = [{ customerId: lead?.customer_id, phone: lead?.consumer_phone }, ...contacts];
-  if (candidates.some((c) => c && isInternalTestContact(c))) return true;
+  if (candidates.some((c) => c && (isInternalTestContact(c) || matchesSandboxPhone(c.phone)))) return true;
+  const sandboxHash = hashPhoneIdentity(sandboxLast10());
+  if (lead?.consumer_phone_hash && sandboxHash && lead.consumer_phone_hash === sandboxHash) return true;
   if (lead?.consumer_name) {
     const parts = String(lead.consumer_name).trim().split(/\s+/);
     if (isInternalTestContact({ firstName: parts[0], lastName: parts.slice(1).join(' ') })) return true;
   }
-  const digits = String(lead?.consumer_phone || '').replace(/\D/g, '');
-  return digits.length >= 10 && digits.slice(-10) === sandboxLast10();
+  return false;
 }
 
 function normalizeFiveDigitZip(raw) {
@@ -81,19 +89,20 @@ function evaluatePositive(ageMs, windowIsClosed, booking) {
 }
 
 function evaluateNegative(lead, ageMs, duplicatePrior, geoInfo) {
-  if (!lead.customer_id || lead.charged !== true || Boolean(lead.credit_state)) return null;
+  // Defer negative ratings until customer_id is linked and credit state is resolved.
+  if (!lead.customer_id || lead.charged !== true || !ELIGIBLE_UNCREDITED_STATES.has(lead.credit_state)) return null;
   if (ageMs >= DUPLICATE_SETTLE_MS && duplicatePrior?.id) {
     return { survey_answer: 'VERY_DISSATISFIED', survey_reason: 'DUPLICATE', rule_id: 'duplicate_30d_v1', rule_version: 1, evidence: { prior_lsa_lead_id: duplicatePrior.id } };
   }
-  if (ageMs >= GEO_SETTLE_MS && !geoInfo?.hasOpenEstimate && geoInfo?.confirmedOutOfArea) {
-    return { survey_answer: 'VERY_DISSATISFIED', survey_reason: 'GEO_MISMATCH', rule_id: 'geo_mismatch_v1', rule_version: 1, evidence: geoInfo.evidence || {} };
+  if (ageMs >= GEO_SETTLE_MS && !geoInfo?.hasOpenEstimate && geoInfo?.confirmedOutOfArea && geoInfo?.evidence?.service_zip) {
+    return { survey_answer: 'VERY_DISSATISFIED', survey_reason: 'GEO_MISMATCH', rule_id: 'geo_mismatch_v1', rule_version: 1, evidence: geoInfo.evidence };
   }
   return null;
 }
 
 /**
  * Pure deterministic decision function for one LSA call lead.
- * Positive booking always wins over negative rules; requires affirmative call-owned out-of-area proof for GEO_MISMATCH.
+ * Positive booking always wins over negative rules; requires affirmative call-owned ZIP proof for GEO_MISMATCH.
  */
 function evaluateLeadFeedback({ lead, now = new Date(), windowIsClosed = true, hasPriorRelationship = false, booking = null, duplicatePrior = null, geoInfo = null, testContacts = [] }) {
   if (!isEligibleBase(lead, now, testContacts) || hasPriorRelationship) return null;
@@ -127,9 +136,11 @@ async function fetchTestContacts(lead) {
 
 async function fetchPriorRelationship(customerId, leadCreatedAt) {
   if (!customerId) return false;
-  const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('customer_since', 'pipeline_stage');
+  const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('customer_since', 'member_since', 'pipeline_stage');
+  const leadEtDate = etDateString(leadCreatedAt);
   const sinceDate = dateOnlyString(customer?.customer_since);
-  if (sinceDate && sinceDate < etDateString(leadCreatedAt)) return true;
+  const memberDate = dateOnlyString(customer?.member_since);
+  if ((sinceDate && sinceDate < leadEtDate) || (memberDate && memberDate < leadEtDate)) return true;
   if (['active_customer', 'won', 'at_risk', 'churned'].includes(String(customer?.pipeline_stage || '').toLowerCase())) {
     const priorVisit = await db('scheduled_services').where({ customer_id: customerId }).where('created_at', '<', leadCreatedAt).whereNot('status', 'cancelled').first('id');
     if (priorVisit) return true;
@@ -178,6 +189,23 @@ function parseJsonObject(val) {
   try { return JSON.parse(val) || {}; } catch { return {}; }
 }
 
+async function loadCallOwnedLead(lead, twilioCallSid) {
+  if (!lead.lead_id || !twilioCallSid) return null;
+  const l = await db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('twilio_call_sid', 'city', 'zip', 'address');
+  return l?.twilio_call_sid === twilioCallSid ? l : null;
+}
+
+function resolveConfirmedOutOfAreaZip(call, av, callLead) {
+  const zip = normalizeFiveDigitZip(av.normalized?.postal_code || av.zip || callLead?.zip);
+  if (!zip || av.hasUnconfirmed === true) return null;
+  const city = av.normalized?.city || callLead?.city || null;
+  const text = av.normalized?.formattedAddress || callLead?.address || null;
+  if (namesSharedZipWithoutCity({ city, zip, text })) return null;
+  const excluded = isExcludedZip(zip) || namesExcludedPlace({ city, zip, text });
+  const outByGeocode = av.inServiceArea === false && !zipToCity(zip);
+  return excluded || outByGeocode || (call.invalid_reason === 'out_of_area' && !zipToCity(zip)) ? zip : null;
+}
+
 async function fetchCallGeoInfo(lead) {
   if (!lead.call_log_id) return { confirmedOutOfArea: false, hasOpenEstimate: false, evidence: null };
   const [call, openEst] = await Promise.all([
@@ -187,17 +215,11 @@ async function fetchCallGeoInfo(lead) {
   const hasOpenEstimate = Boolean(openEst);
   if (!call) return { confirmedOutOfArea: false, hasOpenEstimate, evidence: null };
   const av = parseJsonObject(call.ai_address_validation);
-  let callLead = null;
-  if (lead.lead_id && call.twilio_call_sid) {
-    const l = await db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('twilio_call_sid', 'city', 'zip', 'address');
-    if (l?.twilio_call_sid === call.twilio_call_sid) callLead = l;
-  }
-  const excludedLeadPlace = callLead && namesExcludedPlace({ city: callLead.city, zip: callLead.zip, text: callLead.address });
-  const avOut = av.inServiceArea === false;
-  const callOut = call.invalid_reason === 'out_of_area';
-  if (!avOut && !callOut && !excludedLeadPlace) return { confirmedOutOfArea: false, hasOpenEstimate, evidence: null };
-  const zip = normalizeFiveDigitZip(av.zip || callLead?.zip);
-  return { confirmedOutOfArea: true, hasOpenEstimate, evidence: { call_log_id: call.id, ...(zip ? { service_zip: zip } : {}) } };
+  const callLead = await loadCallOwnedLead(lead, call.twilio_call_sid);
+  const zip = resolveConfirmedOutOfAreaZip(call, av, callLead);
+  return zip
+    ? { confirmedOutOfArea: true, hasOpenEstimate, evidence: { call_log_id: call.id, service_zip: zip } }
+    : { confirmedOutOfArea: false, hasOpenEstimate, evidence: null };
 }
 
 async function evaluateLeadRow(lead, now) {
@@ -213,24 +235,44 @@ async function evaluateLeadRow(lead, now) {
   return evaluateLeadFeedback({ lead, now, windowIsClosed: windowClosed(lead, now), hasPriorRelationship, booking, duplicatePrior, geoInfo, testContacts });
 }
 
+async function syncRowDecision(row, decision, mode, now) {
+  if (!row.existing_fb_id) {
+    if (!decision) return 'skipped';
+    const inserted = await db('lsa_lead_feedback')
+      .insert({ lsa_lead_id: row.id, google_lead_id: row.google_lead_id, mode, status: 'decided', ...decision, decided_at: now, created_at: now, updated_at: now })
+      .onConflict('lsa_lead_id').ignore().returning('id');
+    return inserted?.length ? 'decided' : 'skipped';
+  }
+  if (!decision) {
+    await db('lsa_lead_feedback').where({ id: row.existing_fb_id, status: 'decided' }).delete();
+    return 'skipped';
+  }
+  const same = decision.survey_answer === row.existing_answer && decision.survey_reason === row.existing_reason
+    && JSON.stringify(decision.evidence) === JSON.stringify(parseJsonObject(row.existing_evidence));
+  if (!same) {
+    await db('lsa_lead_feedback').where({ id: row.existing_fb_id, status: 'decided' }).update({ ...decision, mode, decided_at: now, updated_at: now });
+  }
+  return same ? 'skipped' : 'decided';
+}
+
 async function evaluateAndRecordPending(account, now) {
   const since = new Date(now.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
   await backfillMissingPhoneHashes(account, new Date(since.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS));
   const candidates = await db('lsa_leads as ll').leftJoin('lsa_lead_feedback as fb', 'fb.lsa_lead_id', 'll.id')
-    .whereNull('fb.id').where('ll.account_id', String(account)).where({ 'll.lead_type': 'calls', 'll.match_basis': 'phone_time' })
+    .where((q) => q.whereNull('fb.id').orWhere('fb.status', 'decided'))
+    .where('ll.account_id', String(account)).where({ 'll.lead_type': 'calls', 'll.match_basis': 'phone_time' })
     .whereRaw('COALESCE(ll.google_feedback_submitted, false) = false').where('ll.lead_created_at', '>=', since)
-    .orderBy('ll.lead_created_at', 'asc').select('ll.*');
+    .orderBy('ll.lead_created_at', 'asc')
+    .select('ll.*', 'fb.id as existing_fb_id', 'fb.survey_answer as existing_answer', 'fb.survey_reason as existing_reason', 'fb.evidence as existing_evidence');
 
   let decided = 0;
   let skipped = 0;
   const mode = lsaLeadFeedbackMode();
-  for (const lead of candidates) {
-    const decision = await evaluateLeadRow(lead, now);
-    if (!decision) { skipped += 1; continue; }
-    const inserted = await db('lsa_lead_feedback')
-      .insert({ lsa_lead_id: lead.id, google_lead_id: lead.google_lead_id, mode, status: 'decided', ...decision, decided_at: now, created_at: now, updated_at: now })
-      .onConflict('lsa_lead_id').ignore().returning('id');
-    if (inserted?.length) decided += 1;
+  for (const row of candidates) {
+    const decision = await evaluateLeadRow(row, now);
+    const outcome = await syncRowDecision(row, decision, mode, now);
+    if (outcome === 'decided') decided += 1;
+    else skipped += 1;
   }
   return { evaluated: candidates.length, decided, skipped };
 }
@@ -290,16 +332,16 @@ async function markFeedbackResult(row, fields, now) {
 async function requeuePreSubmitTransient(row, err, now) {
   const ev = parseJsonObject(row.evidence);
   const retries = (Number(ev.pre_submit_retries) || 0) + 1;
-  const nextEv = { ...ev, pre_submit_retries: retries };
   const status = retries >= MAX_PRE_SUBMIT_RETRIES ? 'failed' : 'decided';
-  await markFeedbackResult(row, { status, evidence: nextEv, error_message: errorText(err) }, now);
+  await markFeedbackResult(row, { status, evidence: { ...ev, pre_submit_retries: retries }, error_message: errorText(err) }, now);
 }
 
 async function refreshQueuedDecision(row, fresh, now) {
   const lsaLead = await db('lsa_leads').where({ id: row.lsa_lead_id }).first('*');
   if (!lsaLead) return { skipReason: 'lsa_lead_missing' };
-  const hasCredit = CREDIT_PENDING_OR_CREDITED.has(fresh.credit_details?.credit_state);
-  const hydrated = { ...lsaLead, charged: fresh.lead_charged, credit_state: hasCredit ? 'CREDITED' : null, google_feedback_submitted: fresh.lead_feedback_submitted };
+  const rawCredit = fresh.credit_details?.credit_state;
+  const creditState = ELIGIBLE_UNCREDITED_STATES.has(rawCredit) ? null : (rawCredit ?? 'UNKNOWN');
+  const hydrated = { ...lsaLead, charged: fresh.lead_charged, credit_state: creditState, google_feedback_submitted: fresh.lead_feedback_submitted };
   const decision = await evaluateLeadRow(hydrated, now);
   if (!decision) return { skipReason: 'evidence_stale' };
   const oldEv = parseJsonObject(row.evidence);
@@ -332,8 +374,10 @@ async function verifyAndSendOne(customer, row, now) {
     return { outcome: 'failed', stopRun: true };
   }
   if (refreshed.skipReason) {
-    await markFeedbackResult(row, { status: 'failed', error_message: refreshed.skipReason }, now);
-    return { outcome: 'failed', stopRun: false };
+    // Delete stale unsubmitted rows so later replacement bookings within 30 days remain eligible.
+    if (refreshed.skipReason === 'evidence_stale') await db('lsa_lead_feedback').where({ id: row.id, status: 'sending' }).delete();
+    else await markFeedbackResult(row, { status: 'failed', error_message: refreshed.skipReason }, now);
+    return { outcome: 'skipped', stopRun: false };
   }
   try {
     const response = await customer.localsLeadServices.provideLeadFeedback(buildProvideLeadFeedbackRequest(refreshed.row));
