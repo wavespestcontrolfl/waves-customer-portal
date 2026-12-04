@@ -96,12 +96,20 @@ function collectActivePricedRows(estData = {}, breakdown = null, extraRows = nul
   ];
 }
 
-const GENERIC_FALLBACK_RAW_KEYS = new Set(['', 'one_time', 'custom', 'area_addon', 'pest', 'commercial', 'other']);
+const GENERIC_FALLBACK_RAW_KEYS = new Set(['', 'one_time', 'custom', 'pest', 'commercial', 'other']);
+
+function isWaspExcludingHoneybee(row) {
+  const txt = `${row?.service || ''} ${row?.label || ''} ${row?.name || ''} ${row?.description || ''}`;
+  return /\bhoney\s*bees?\b|\bbeehive\b/i.test(txt) && !/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b/i.test(txt);
+}
 
 function specialtyGuideKeyForRow(row) {
   if (!row || typeof row !== 'object') return null;
   const raw = String(row.service || row.serviceKey || '').toLowerCase().trim();
-  if (raw && SERVICE_GUIDE_KEY_MAP.has(raw)) return SERVICE_GUIDE_KEY_MAP.get(raw);
+  if (raw && SERVICE_GUIDE_KEY_MAP.has(raw)) {
+    const mapped = SERVICE_GUIDE_KEY_MAP.get(raw);
+    return mapped === 'wasp' && isWaspExcludingHoneybee(row) ? null : mapped;
+  }
   if (!GENERIC_FALLBACK_RAW_KEYS.has(raw)) return null;
   const text = `${row.label || ''} ${row.name || ''} ${row.description || ''}`;
   if (EXCLUDED_SPECIALTY_RE.test(text)) return null;
@@ -110,7 +118,8 @@ function specialtyGuideKeyForRow(row) {
   if (/\bbora[- ]?care\b|\bboracare\b/i.test(text)) return 'bora_care';
   if (/\b(?:termite|drywood)\s+foam\b|\bfoam\s+(?:drill|spot)\b/i.test(text)) return 'termite_foam';
   if (/\brodent\b|\bexclusion\b|\btrap_only\b|\bdead\s+rodent\b|\bdead\s+animal\b/i.test(text)) return 'rodent';
-  return cleanoutGuideKeyForText(text);
+  const k = cleanoutGuideKeyForText(text);
+  return k === 'wasp' && isWaspExcludingHoneybee(row) ? null : k;
 }
 
 function addGuideKeys(keys, rows, kind = 'breakdown') {

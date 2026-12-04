@@ -5513,15 +5513,19 @@ const GUIDE_TEXT_MATCHERS = [
   [/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b|\bstinging\s+insect/i, 'wasp'],
 ];
 
-const GENERIC_GUIDE_RAW_KEYS = new Set(['', 'one_time', 'custom', 'area_addon', 'pest', 'commercial', 'other']);
+const GENERIC_GUIDE_RAW_KEYS = new Set(['', 'one_time', 'custom', 'pest', 'commercial', 'other']);
 
 function guideKeyForOneTimeItem(item) {
   if (!guideRowHasPositivePrice(item)) return null;
   const raw = String(item.service || item.serviceKey || '').toLowerCase().trim();
-  if (raw && ONE_TIME_SPECIALTY_GUIDE_MAP[raw]) return ONE_TIME_SPECIALTY_GUIDE_MAP[raw];
-  if (!GENERIC_GUIDE_RAW_KEYS.has(raw)) return null;
   const text = `${item.label || ''} ${item.name || ''} ${item.description || ''}`;
-  if (/\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i.test(text)) return null;
+  const isHoneybee = /\bhoney\s*bees?\b|\bbeehive\b/i.test(text) && !/\bwasps?\b|\bhornets?\b|\byellow\s*jackets?\b/i.test(text);
+  if (raw && ONE_TIME_SPECIALTY_GUIDE_MAP[raw]) {
+    const mapped = ONE_TIME_SPECIALTY_GUIDE_MAP[raw];
+    return mapped === 'wasp' && isHoneybee ? null : mapped;
+  }
+  if (!GENERIC_GUIDE_RAW_KEYS.has(raw)) return null;
+  if (/\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i.test(text) || isHoneybee) return null;
   const match = GUIDE_TEXT_MATCHERS.find(([re]) => re.test(text));
   return match ? match[1] : null;
 }
@@ -5560,9 +5564,14 @@ export function ProposalGuideRows({ proposal, token, terminalState, preview, ena
   const priced = rows.filter(guideRowHasPositivePrice);
   if (!priced.length) return null;
   const disabled = terminalState === 'expired' || terminalState === 'declined';
-  const keys = Array.isArray(proposal.guideKeys) && proposal.guideKeys.length ? [...new Set(['commercial_proposal', ...proposal.guideKeys])] : ['commercial_proposal'];
-  const seen = new Set(keys);
-  for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k && !seen.has(k)) { seen.add(k); keys.push(k); } }
+  const keys = Array.isArray(proposal.guideKeys)
+    ? [...new Set(proposal.guideKeys)]
+    : (() => {
+      const s = new Set(['commercial_proposal']);
+      for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k) s.add(k); }
+      return [...s];
+    })();
+  if (!keys.length) return null;
   const rodentReentry = priced.some((r) => hasIncludedReentryGuarantee(r));
   const trenchingWarranty = priced.some((r) => hasPurchasedTrenchingWarranty(r));
   const pestRecurringOnly = proposal.pestRecurringOnly === true;

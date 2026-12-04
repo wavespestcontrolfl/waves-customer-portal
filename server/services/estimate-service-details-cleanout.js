@@ -215,6 +215,7 @@ function applyBedBug(content, rows, estimate) {
     next = {
       ...next,
       ctaMicro: 'Subcontracted thermal treatment · Licensed partner scheduling · Prep checklist required',
+      ...(!hasChem ? { showProducts: false, products: [] } : {}),
       included: next.included.map((l) => (l.includes('GreenTech') ? 'Controlled thermal bed bug treatment performed by our licensed thermal partner across scoped areas' : l)),
       sections: next.sections.map((s) => ({ ...s, bullets: s.bullets.map((b) => (b.includes('GreenTech') ? 'Remove aerosols, pressurized cans, wax candles, oil paintings, medications, indoor plants, and pets before thermal service.' : b)) })),
       faq: [next.faq[0], { q: 'How is subcontracted heat scheduled?', a: 'Our thermal partner coordinates pre-service preparation and exact treatment zone planning ahead of arrival.' }, next.faq[2]],
@@ -235,15 +236,27 @@ function applyBedBug(content, rows, estimate) {
 }
 
 function applyFlea(content, rows) {
-  const text = rows.map(rowText).join(' ');
-  const interiorOnly = /\bflea_interior|\binterior\b/i.test(text) && !/\bflea_yard|\byard\b|\bexterior\b/i.test(text);
+  const text = rows.map((r) => `${rowText(r)} ${r.exteriorStatus || ''}`).join(' ').toLowerCase();
+  const interiorOnly = /\bnot_included\b|\bflea_interior\b/i.test(text) || (/\binterior\b/i.test(text) && !/\bflea_yard|\byard\b|\bexterior\b/i.test(text));
+  const yardOnly = /\bflea_yard\b/i.test(text) && !/\binterior\b|\bflea_interior\b|\bboth\b/i.test(text) && !/\bnot_included\b/i.test(text);
   const warrantyOk = rows.some((r) => r.warrantyEligible === true || r.warrantyType === 'conditional_retreat');
-  let next = !interiorOnly ? content : {
-    ...content,
-    ctaMicro: 'Interior IGR life-cycle treatment · Pet vet coordination required · Daily vacuuming 10–14 days',
-    included: content.included.filter((line) => !/Exterior treatment/i.test(line)),
-    process: content.process.map((s) => s.replace(', mow exterior turf (if yard is included), clear pet waste,', '')).map((s) => s.replace(' and outdoor grass', '')),
-  };
+  let next = content;
+  if (yardOnly) {
+    next = {
+      ...content,
+      tagline: 'Targeted outdoor IGR and shaded yard harborage treatment to interrupt exterior flea development.',
+      ctaMicro: 'Exterior shaded yard flea treatment · Mow & clear toys/pet waste before arrival · Keep pets off until dry',
+      included: ['Exterior application across shaded lawn margins, crawl edges, decks, and pet harborages quoted on your estimate', '14-day follow-up yard check when included on your quote'],
+      process: ['Treat pets with vet-approved flea control on or before visit day', 'Mow turf, clear toys and pet waste before arrival so spray reaches shaded soil level', 'Keep people and pets off treated lawn until completely dry — your technician confirms re-entry'],
+    };
+  } else if (interiorOnly) {
+    next = {
+      ...content,
+      ctaMicro: 'Interior IGR life-cycle treatment · Pet vet coordination required · Daily vacuuming 10–14 days',
+      included: content.included.filter((line) => !/Exterior treatment/i.test(line)),
+      process: content.process.map((s) => s.replace(', mow exterior turf (if yard is included), clear pet waste,', '')).map((s) => s.replace(' and outdoor grass', '')),
+    };
+  }
   if (warrantyOk) {
     next = { ...next, sections: (next.sections || []).map((sec) => ({ ...sec, bullets: sec.bullets.map((b) => (/Retreatment coverage applies ONLY/i.test(b) ? 'Includes quoted follow-up retreatment coverage once both the prep checklist and vet-approved pet treatment are completed.' : b)) })) };
   }

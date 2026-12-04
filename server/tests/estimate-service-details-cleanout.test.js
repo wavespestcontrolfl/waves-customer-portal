@@ -133,6 +133,28 @@ describe('specialty cleanout service-details guides (PR 2B)', () => {
     });
     expect(subcontractHeat.included.join('\n')).not.toContain('GreenTech ePro 600');
     expect(subcontractHeat.faq.map((q) => q.a).join('\n')).not.toContain('GreenTech ePro 600');
+    expect(subcontractHeat.products).toEqual([]);
+    expect(subcontractHeat.showProducts).toBe(false);
+
+    const yardOnlyFlea = await buildServiceDetailsContent('flea', {
+      estimate_data: { result: { oneTime: { items: [{ service: 'flea_yard', label: 'Yard Only Flea', price: 195 }] } } },
+    });
+    expect(yardOnlyFlea.included.join('\n')).not.toContain('Indoor broadcast');
+
+    const addonAndHoneybee = await estimateServiceDetailsScope({
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [
+              { service: 'area_addon', label: 'Flea Yard Add-On', price: 79 },
+              { service: 'stinging_insect_v2', label: 'Live Honeybee Relocation', price: 450 },
+            ],
+          },
+        },
+      },
+    });
+    expect(addonAndHoneybee.keys.has('flea')).toBe(false);
+    expect(addonAndHoneybee.keys.has('wasp')).toBe(false);
 
     const chemicalBedBug = await buildServiceDetailsContent('bed_bug', {
       estimate_data: { result: { oneTime: { items: [{ service: 'bed_bug_chemical', label: 'Bed Bug Chemical Treatment', price: 950 }] } } },
