@@ -1030,14 +1030,10 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
       oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData, pricingAuthority, showOneTimeOption),
       singleBigJobDuration,
     );
-  const serviceLabel = preferredLabel
+  const serviceLabel = (userOpts.firstVisitService ? preferredLabel : '')
     || formatServiceProfileLabel(services)
     || estimate.service_interest
     || (serviceMode === 'one_time' ? 'One-time service' : 'Estimate service');
-
-  const bookedServices = (!reservationServiceMix && serviceMode !== 'one_time' && primaryBookedService)
-    ? [primaryBookedService]
-    : services;
 
   return attachEstimateProfileSizing({
     serviceMode,
@@ -1045,7 +1041,7 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     mosquitoCadence: mosquitoAxis || null,
     durationMinutes,
     serviceLabel,
-    services: bookedServices,
+    services,
     ...firstVisitFields,
     ...(reservationServiceMix ? { reservationServiceMix } : {}),
   }, estData);

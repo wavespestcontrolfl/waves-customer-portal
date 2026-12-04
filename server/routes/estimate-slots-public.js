@@ -546,11 +546,9 @@ function multiHourScheduleRefusal(estimate, { serviceMode = 'recurring', selecte
     let chooserMeta = {};
     try {
       const slotAvail = require('../services/estimate-slot-availability');
-      if (typeof slotAvail.resolveEstimateSlotProfile === 'function') {
-        const p = slotAvail.resolveEstimateSlotProfile(estimate, { serviceMode, selectedFrequency, serviceCadences, firstVisitService });
-        if (p?.firstVisitChoices?.length > 1) {
-          chooserMeta = { metadata: { serviceProfile: { firstVisitChoices: p.firstVisitChoices, selectedFirstService: p.selectedFirstService } } };
-        }
+      const p = slotAvail.resolveEstimateSlotProfile(estimate, { serviceMode, selectedFrequency, serviceCadences, firstVisitService });
+      if (p?.firstVisitChoices?.length > 1) {
+        chooserMeta = { metadata: { serviceProfile: { firstVisitChoices: p.firstVisitChoices, selectedFirstService: p.selectedFirstService } } };
       }
     } catch { /* fail-open on mocked unit suites */ }
     return {

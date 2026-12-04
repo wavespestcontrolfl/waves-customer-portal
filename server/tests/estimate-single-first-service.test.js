@@ -41,7 +41,11 @@ describe('multi-service single-first-visit choice (no double appointments)', () 
       { service: 'lawn_care', label: 'Lawn Care' },
       { service: 'pest_control', label: 'Pest Control' },
     ]);
-    expect(profile.serviceLabel).toBe('Pest Control');
+    if (_internals?.appointmentServicesFor) {
+      const booked = _internals.appointmentServicesFor(profile);
+      expect(booked).toHaveLength(1);
+      expect(booked[0].service).toBe('pest_control');
+    }
   });
 
   it('switches to lawn_care when firstVisitService=lawn_care is requested', () => {

@@ -37,6 +37,10 @@ const isAreaAddOnEngineKey = (key) => key === AREA_ADDON_ENGINE_KEY || key === '
 
 function primaryProfileService(serviceProfile = {}) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  if (serviceProfile?.selectedFirstService && !serviceProfile?.reservationServiceMix) {
+    const chosen = services.find((svc) => svc?.service === serviceProfile.selectedFirstService);
+    if (chosen) return chosen;
+  }
   const pestFirst = (rows) => rows.find((svc) => svc?.service === 'pest_control') || rows[0] || null;
   const hosts = services.filter((svc) => svc && !isAreaAddOnEngineKey(svc.engineKey));
   return pestFirst(hosts) || pestFirst(services);

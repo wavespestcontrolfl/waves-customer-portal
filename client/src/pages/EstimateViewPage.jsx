@@ -9924,10 +9924,14 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // A refused plan quote (staleQuoteNote) books nothing: the picker, the pick-a-time prompts, the sticky
   // booking bar and every "book" button read this one condition, so the banner's portal link is the
   // only way forward (codex pre-push P1).
-  const canShowSlotPicker = (
-    acceptance.mode === 'standard_slot_pick'
-    || (acceptance.mode === 'multi_hour_office_schedule' && serviceMode !== 'one_time' && Array.isArray(services) && services.length > 1)
-  ) && !staleQuoteNote;
+  const canShowSlotPicker = acceptance.mode === 'standard_slot_pick' && !staleQuoteNote;
+  const canShowFirstVisitSlotPicker = canShowSlotPicker || (
+    acceptance.mode === 'multi_hour_office_schedule'
+    && serviceMode !== 'one_time'
+    && Array.isArray(services)
+    && services.length > 1
+    && !staleQuoteNote
+  );
   // Resolve the tier label unconditionally; whether the badge actually renders
   // is decided by per-section eligibility (server-authoritative
   // section.waveGuardTierEligible — true iff the section covers >=1 WaveGuard
@@ -11289,9 +11293,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     <div id={BOOKING_SECTION_ID} style={{ scrollMarginTop: 76 }}>
             {/* Florida consumer notice: right above the accept controls; absent when the server does not ask for it. */}
             <ConsumerNoticeSign token={token} consumerNotice={cta?.consumerNotice} onRefusal={(status, body) => refuseStaleQuoteRef.current(status, body)} />
-            {canShowSlotPicker && pickTimePrompt > 0 && !selectedSlotId
+            {canShowFirstVisitSlotPicker && pickTimePrompt > 0 && !selectedSlotId
               ? <SlotIssueBanner key={pickTimePrompt} kind="pick_time" /> : null}
-            {canShowSlotPicker ? (
+            {canShowFirstVisitSlotPicker ? (
               // SlotPicker takes no disabled prop, so freeze it from out here
               // while a reserve/accept is in flight (ctaPhase 'submitting'
               // renders this configure layout): pointer-events blocks taps,
