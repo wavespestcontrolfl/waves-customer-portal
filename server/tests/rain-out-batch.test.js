@@ -48,15 +48,15 @@ function makeStop(overrides = {}) {
     recurring_dispatch_due_date: null,
     date_exception: false,
     date_exception_cadence_date: null,
-    lat: 27.45,
-    lng: -82.55,
+    lat: overrides.lat ?? 27.45,
+    lng: overrides.lng ?? -82.55,
     service_address_zip: '34211',
     first_name: overrides.first_name || 'Jane',
     last_name: overrides.last_name || 'Doe',
     phone: overrides.phone || '+19415551234',
     zip: '34211',
-    customer_latitude: 27.45,
-    customer_longitude: -82.55,
+    customer_latitude: overrides.customer_latitude ?? 27.45,
+    customer_longitude: overrides.customer_longitude ?? -82.55,
     customer_active: true,
     customer_deleted_at: null,
     property_latitude: null,
@@ -128,6 +128,25 @@ function makeFakeConn() {
           return [1];
         },
       };
+    }
+    if (table === 'technicians' || table === 'technician_absences' || table === 'property_preferences'
+      || table === 'scheduled_services' || table === 'scheduled_services as ss'
+      || table === 'scheduled_service_addons' || table === 'technician_capabilities') {
+      const rows = table === 'technicians' ? [{ id: 'tech-1', name: 'Tech One', work_days: null }] : [];
+      const chain = {
+        where: () => chain,
+        whereIn: () => chain,
+        whereBetween: () => chain,
+        whereNotNull: () => chain,
+        whereNull: () => chain,
+        leftJoin: () => chain,
+        join: () => chain,
+        forShare: () => chain,
+        first: async () => rows[0] || null,
+        select: async () => rows,
+        then: (resolve) => resolve(rows),
+      };
+      return chain;
     }
     throw new Error(`Unexpected table ${table}`);
   };
@@ -1425,6 +1444,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       block: 'morning',
       reasonCode: 'weather_rain',
       now: MID_MORNING_ET,
+      conn: makeFakeConn(),
       deps: {
         loadDayStops: async () => [windowedIndoor],
         loadGroupMembers: async () => [windowedIndoor, windowlessOutdoor],
@@ -1455,6 +1475,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       block: 'morning',
       reasonCode: 'weather_rain',
       now: MID_MORNING_ET,
+      conn: makeFakeConn(),
       deps: {
         loadDayStops: async () => [windowedIndoor],
         loadGroupMembers: async () => [windowedIndoor, windowlessOutdoor],
@@ -1730,6 +1751,7 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
       block: 'morning',
       reasonCode: 'weather_rain',
       now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
       deps: {
         loadDayStops: async () => [stop],
         loadStopAddons: async () => [],
@@ -2661,10 +2683,9 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
         customerPickOffer: async () => ({ available: false, reason: 'not_needed' }),
       },
       loadSeries: async () => new Map([['svc-r20-rec', recurringPest]]),
-      hourlyRain: async () => new Map([
-        ['2026-12-01T13:00', 80], ['2026-12-01T14:00', 80], ['2026-12-01T15:00', 80], ['2026-12-01T16:00', 80], ['2026-12-01T17:00', 80],
-        ['2026-12-02T08:00', 0], ['2026-12-02T09:00', 0],
-      ]),
+      hourlyRain: async () => makeHourly({
+        '2026-12-01T13': 80, '2026-12-01T14': 80, '2026-12-01T15': 80, '2026-12-01T16': 80, '2026-12-01T17': 80,
+      }),
       loadActiveOutdoorHolds: async () => [],
       withCatalogKeys: async (rows) => rows.map((r) => ({ ...r, catalog_service_key: 'pest_control' })),
       loadStopAddons: async () => new Map(),
@@ -2936,5 +2957,1138 @@ describe('Codex Round 2 regressions (duration, partial grouped stops, day-only p
     });
     expect(sendFn).not.toHaveBeenCalled();
     expect(errRes).toMatchObject({ sent: false, blocked: true, code: 'SLOT_GUARD_LOOKUP_FAILED', retryable: true });
+  });
+});
+
+describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (2026-12-04)', () => {
+  const prevWorkDays = process.env.GATE_TECH_WORK_DAYS;
+  const prevSeries = process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+  afterEach(() => {
+    if (prevWorkDays === undefined) delete process.env.GATE_TECH_WORK_DAYS;
+    else process.env.GATE_TECH_WORK_DAYS = prevWorkDays;
+    if (prevSeries === undefined) delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+    else process.env.GATE_COLLECTIVE_SERIES_ANCHOR = prevSeries;
+  });
+
+  function baseWeatherDeps(overrides = {}) {
+    return {
+      loadGroupMembers: async () => [],
+      loadStopAddons: async () => [],
+      loadReminderOffIds: async () => new Set(),
+      withCatalogKeys: async (items) => items,
+      blackoutDates: async () => new Set(),
+      loadSeries: async () => new Map(),
+      loadActiveOutdoorHolds: async () => [],
+      loadTechShifts: async () => () => null,
+      loadAbsentTechDays: async () => new Set(),
+      loadTechBlockedCategories: async () => new Map(),
+      loadMowingPrefs: async () => [],
+      loadOccupancyCoords: async () => [],
+      categoriesForServices: async () => [],
+      activeAlerts: async () => [],
+      rainOut: {
+        loadOccupancy: async () => ({ byDate: {} }),
+        conflictsForTarget: () => [],
+        customerPickOffer: async () => ({ available: false, unavailableReason: 'not_recurring_plan_visit' }),
+        MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+      },
+      ...overrides,
+    };
+  }
+
+  test('respects technician work_days (skips Matt Fri/Sat, allows Adam Sunday, blank work_days unrestricted)', async () => {
+    process.env.GATE_TECH_WORK_DAYS = 'true';
+    // Thu Dec 3 full day wet; Fri Dec 4 & Sat Dec 5 off for Matt [1,2,3,4], Sun Dec 6 off for Matt, Mon Dec 7 open;
+    // Adam [0,3,4,5,6] works Sun Dec 6 when Fri/Sat are wet.
+    const mattStop = makeStop({
+      id: 'svc-matt-thu', technician_id: 'tech-matt', scheduled_date: '2026-12-03', window_start: '08:00:00', window_end: '09:00:00',
+    });
+    const hoursAll = [];
+    for (let d = 3; d <= 10; d += 1) {
+      const ymd = `2026-12-${String(d).padStart(2, '0')}`;
+      for (let h = 6; h <= 20; h += 1) {
+        hoursAll.push({ startTime: `${ymd}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance: d === 3 ? 85 : 10, hasThunder: false });
+      }
+    }
+    const previewMatt = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-03',
+      block: 'full_day',
+      allowCrossTech: false,
+      now: new Date('2026-12-03T11:15:00Z'),
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [mattStop],
+        loadAssignableTechs: async () => [{ id: 'tech-matt', name: 'Matt', work_days: [1, 2, 3, 4], employment_status: 'active', field_dispatchable: true }],
+        hourlyRain: async () => hoursAll,
+      }),
+    });
+    // Fri Dec 4, Sat Dec 5, Sun Dec 6 are off for Matt -> lands on Mon Dec 7
+    expect(previewMatt.movable[0].target.date).toBe('2026-12-07');
+
+    // Adam works Sun Dec 6 (Wed-Sun [0,3,4,5,6]); when Sat Dec 5 full day rains out, Sun Dec 6 is allowed!
+    const adamStop = makeStop({
+      id: 'svc-adam-sat', technician_id: 'tech-adam', scheduled_date: '2026-12-05', window_start: '08:00:00', window_end: '09:00:00',
+    });
+    const previewAdam = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-05',
+      block: 'full_day',
+      allowCrossTech: false,
+      now: new Date('2026-12-05T11:15:00Z'),
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [adamStop],
+        loadAssignableTechs: async () => [{ id: 'tech-adam', name: 'Adam', work_days: [0, 3, 4, 5, 6], employment_status: 'active', field_dispatchable: true }],
+        hourlyRain: async () => hoursAll,
+      }),
+    });
+    expect(previewAdam.movable[0].target.date).toBe('2026-12-06');
+  });
+
+  test('blocks customer mowing day and day before for Lawn Care (day after allowed), leaves Pest untouched', async () => {
+    // Source Tue Dec 1 full day wet; Lawn Care customer mows Thu Dec 3 -> Wed Dec 2 (day before) & Thu Dec 3 blocked -> lands Fri Dec 4!
+    const lawnStop = makeStop({
+      id: 'svc-lawn-mow', customer_id: 'cust-mow', service_type: 'Every 6 Weeks Lawn Care Service', scheduled_date: '2026-12-01',
+    });
+    const pestStop = makeStop({
+      id: 'svc-pest-mow', customer_id: 'cust-mow', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00',
+    });
+    const sharedDeps = (stops) => baseWeatherDeps({
+      loadDayStops: async () => stops,
+      loadAssignableTechs: async () => [{ id: 'tech-1', name: 'Adam', work_days: null }],
+      loadMowingPrefs: async () => [{ customer_id: 'cust-mow', mowing_days: ['Thu'], preferred_day: null }],
+      hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+    });
+    const previewLawn = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01', block: 'full_day', now: EARLY_MORNING_ET, conn: makeFakeConn(), deps: sharedDeps([lawnStop]),
+    });
+    const previewPest = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01', block: 'full_day', now: EARLY_MORNING_ET, conn: makeFakeConn(), deps: sharedDeps([pestStop]),
+    });
+    expect(previewLawn.movable[0].target.date).toBe('2026-12-04');
+    expect(previewPest.movable[0].target.date).toBe('2026-12-02');
+  });
+
+  test('blocks landing slot on active NWS severe storm alert while keeping heat/wind advisories alert-only', async () => {
+    const stop = makeStop({ id: 'svc-alert-1', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' });
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [stop],
+        loadAssignableTechs: async () => [{ id: 'tech-1', name: 'Adam', work_days: null }],
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+        activeAlerts: async () => [
+          {
+            event: 'Severe Thunderstorm Warning',
+            category: 'severe_storm',
+            moveTrigger: true,
+            onset: '2026-12-01T18:00:00Z', // 13:00 ET
+            expires: '2026-12-01T19:00:00Z', // 14:00 ET
+          },
+          {
+            event: 'Heat Advisory',
+            category: 'heat_advisory',
+            moveTrigger: false,
+            onset: '2026-12-01T19:00:00Z', // 14:00 ET
+            expires: '2026-12-01T22:00:00Z',
+          },
+        ],
+      }),
+    });
+    // 13:00 blocked by Severe Thunderstorm Warning (overlaps 13:00-14:00); 14:00 has Heat Advisory only -> lands at 14:00!
+    expect(preview.movable[0].target).toMatchObject({ date: '2026-12-01', window: { start: '14:00', end: '15:00' } });
+  });
+
+  test('fails closed to forecast_unknown (never dry) when hourly forecast is null or incomplete', async () => {
+    const stop = makeStop({ id: 'svc-unknown-wx', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' });
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [stop],
+        loadAssignableTechs: async () => [{ id: 'tech-1', name: 'Adam', work_days: null }],
+        hourlyRain: async () => null,
+      }),
+    });
+    expect(preview.movable).toEqual([]);
+    expect(preview.callList).toEqual([expect.objectContaining({ serviceId: 'svc-unknown-wx', reason: 'forecast_unknown' })]);
+    expect(preview.summary.forecastUnknownCount).toBe(1);
+  });
+
+  test('enforces per-product label dry times on landing slots (4h spray avoids 16:00 storm, 0h granular allows 13:00)', async () => {
+    const sprayStop = makeStop({ id: 'svc-4h-spray', service_type: 'Every 6 Weeks Lawn Care Service', window_start: '08:00:00', window_end: '09:00:00' });
+    const granularStop = makeStop({ id: 'svc-0h-gran', service_type: 'Granular Lawn Feed', service_key_snapshot: 'lawn_granular', window_start: '09:00:00', window_end: '10:00:00' });
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [sprayStop, granularStop],
+        loadAssignableTechs: async () => [{ id: 'tech-1', name: 'Adam', work_days: null }],
+        resolveDryHours: async (_conn, { serviceKey, serviceType }) => (serviceKey === 'lawn_granular' ? { hours: 0, source: 'service_rule' } : (/lawn/i.test(serviceType) ? { hours: 4, source: 'last_visit_products' } : { hours: 2, source: 'service_rule' })),
+        // Dec 1 16:00 is wet (80%) -> 13:00-14:00 + 4h = 18:00 hits 16:00 rain, so 4h spray skips Dec 1 and goes to Dec 2! 0h granular fits Dec 1 13:00!
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80, '2026-12-01T16': 80 }),
+      }),
+    });
+    expect(preview.movable.find((m) => m.serviceId === 'svc-4h-spray').target).toMatchObject({ date: '2026-12-02', dryAfterHours: 4 });
+    expect(preview.movable.find((m) => m.serviceId === 'svc-0h-gran').target).toMatchObject({ date: '2026-12-01', window: { start: '13:00', end: '14:00' }, dryAfterHours: 0 });
+  });
+
+  test('routes cross-tech spillover by free local GPS drive minutes (0 Google Maps calls) and forces single-visit on commit', async () => {
+    process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+    // Guard: Google route client & paid Google Maps fetch must NEVER be called by rain-out batch preview or commit
+    const routeOptimizer = require('../services/route-optimizer');
+    const matrixSpy = typeof routeOptimizer.getRouteMatrix === 'function'
+      ? jest.spyOn(routeOptimizer, 'getRouteMatrix').mockImplementation(() => { throw new Error('PAID_GOOGLE_ROUTES_CALLED'); })
+      : null;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      throw new Error(`UNEXPECTED_NETWORK_FETCH:${url}`);
+    });
+
+    // Wet stop in Parrish (27.58, -82.41) on Adam's morning route.
+    // Dec 2: Adam is working in far south Venice (27.08, -82.44), whereas Matt is already in Parrish (27.585, -82.415)!
+    const wetStop = makeStop({
+      id: 'svc-parrish-wet', technician_id: 'tech-adam', scheduled_date: '2026-12-01',
+      window_start: '08:00:00', window_end: '09:00:00', is_recurring: true, recurring_pattern: 'quarterly',
+      lat: 27.58, lng: -82.41, customer_latitude: 27.58, customer_longitude: -82.41,
+    });
+    let preview;
+    let commitRes;
+    const rebookerMock = { reschedule: jest.fn(async () => ({ ok: true })), rescheduleSeries: jest.fn() };
+    try {
+      preview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'full_day',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [wetStop],
+          loadAssignableTechs: async () => [
+            { id: 'tech-adam', name: 'Adam', work_days: null },
+            { id: 'tech-matt', name: 'Matt', work_days: null },
+          ],
+          loadOccupancyCoords: async () => [
+            { id: 'occ-adam-venice', visitId: null, technicianId: 'tech-adam', date: '2026-12-02', startMin: 8 * 60, point: { lat: 27.08, lng: -82.44 } },
+            { id: 'occ-matt-parrish', visitId: null, technicianId: 'tech-matt', date: '2026-12-02', startMin: 8 * 60, point: { lat: 27.585, lng: -82.415 } },
+          ],
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          loadSeries: async () => new Map([['svc-parrish-wet', wetStop]]),
+        }),
+      });
+      commitRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'full_day',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-cross-tech-1',
+        moves: [{ serviceId: 'svc-parrish-wet', target: preview.movable[0].target }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: {
+          rebooker: rebookerMock,
+          syncRescheduleReminder: async () => true,
+          loadDayStops: async () => [wetStop],
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+    } finally {
+      expect(fetchSpy).not.toHaveBeenCalled();
+      if (matrixSpy) expect(matrixSpy).not.toHaveBeenCalled();
+      if (matrixSpy) matrixSpy.mockRestore();
+      fetchSpy.mockRestore();
+    }
+
+    expect(preview.movable[0]).toMatchObject({
+      serviceId: 'svc-parrish-wet',
+      planMoves: 'one_visit',
+      target: {
+        date: '2026-12-02',
+        technicianId: 'tech-matt',
+        technicianName: 'Matt',
+        isCrossTech: true,
+      },
+    });
+    expect(preview.movable[0].target.addedDriveMinutes).toBeLessThan(10);
+
+    // Commit forces single-visit reschedule (never rescheduleSeries!) with target technicianId
+    expect(commitRes.ok).toBe(true);
+    expect(rebookerMock.rescheduleSeries).not.toHaveBeenCalled();
+    expect(rebookerMock.reschedule).toHaveBeenCalledWith(
+      'svc-parrish-wet',
+      '2026-12-02',
+      preview.movable[0].target.window,
+      'weather_rain',
+      'admin',
+      expect.objectContaining({ seriesPolicy: 'single', technicianId: 'tech-matt' }),
+    );
+  });
+
+  test('enforces real tech shifts, default capability checks including add-ons, excludes unassignable original tech, fails closed on null alerts, and checks >4h dry time across midnight', async () => {
+    const prevJobChecks = process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
+    try {
+      // 1) Configured shift + unassignable original tech + Pest stop with Lawn add-on blocking Adam (lawn off)
+      const pestWithLawnAddon = makeStop({
+        id: 'svc-pest-addon', technician_id: 'tech-inactive', scheduled_date: '2026-12-01',
+        window_start: '08:00:00', window_end: '09:00:00', service_type: 'Quarterly Pest Control Service',
+      });
+      const fakeCapabilitiesConn = (table) => {
+        if (table === 'technician_capabilities') {
+          const q = {
+            whereIn() { return q; },
+            where() { return q; },
+            select: async () => [{ technician_id: 'tech-adam', service_category: 'lawn' }],
+          };
+          return q;
+        }
+        return makeFakeConn()(table);
+      };
+      const shiftPreview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'full_day',
+        now: EARLY_MORNING_ET,
+        conn: fakeCapabilitiesConn,
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [pestWithLawnAddon],
+          loadStopAddons: async () => [{ scheduled_service_id: 'svc-pest-addon', service_name: 'Lawn Care Service', service_key_snapshot: 'lawn_care' }],
+          loadAssignableTechs: async () => [
+            { id: 'tech-adam', name: 'Adam', work_days: null }, // blocked by lawn add-on capability!
+            { id: 'tech-matt', name: 'Matt', work_days: null }, // shift 10:00-14:00 only!
+          ],
+          loadTechBlockedCategories: undefined, // exercise REAL defaultLoadTechBlockedCategories + featureGates.techJobTypeChecksLive
+          categoriesForServices: undefined, // exercise REAL technician-capabilities.categoriesForServices on primary + add-on
+          loadTechShifts: async () => () => ({ startMin: 10 * 60, endMin: 14 * 60 }),
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+        }),
+      });
+      // Must NOT move to inactive original tech, Adam (blocked by lawn add-on), or Matt 08:00 (outside 10:00-14:00 shift).
+      expect(shiftPreview.movable[0].target).toMatchObject({
+        date: '2026-12-02',
+        technicianId: 'tech-matt',
+        window: { start: '10:00', end: '11:00' },
+      });
+
+      // 2) Unavailable active alert feed (null) fails closed to forecast_unknown
+      const alertFailPreview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [makeStop({ id: 'svc-alert-null', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          activeAlerts: async () => null,
+        }),
+      });
+      expect(alertFailPreview.movable).toHaveLength(0);
+      expect(alertFailPreview.callList[0]).toMatchObject({ serviceId: 'svc-alert-null', reason: 'forecast_unknown' });
+
+      // 3) >4h dry time (24h Blindside Herbicide) checks overnight rain across midnight and rejects 12-01 13:00 before 12-02 02:00 rain
+      const hoursCrossMidnight = [];
+      for (let d = 1; d <= 3; d += 1) {
+        const ymd = `2026-12-0${d}`;
+        for (let h = 0; h <= 23; h += 1) {
+          const rain = (ymd === '2026-12-01' && h === 8) || (ymd === '2026-12-02' && h === 2) ? 80 : 10;
+          hoursCrossMidnight.push({ startTime: `${ymd}T${String(h).padStart(2, '0')}:00:00-05:00`, rainChance: rain });
+        }
+      }
+      const dry24Preview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [makeStop({ id: 'svc-blindside', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', service_type: 'Lawn Care Service' })],
+          resolveDryHours: async () => ({ hours: 24, source: 'last_visit_products' }),
+          hourlyRain: async () => hoursCrossMidnight,
+        }),
+      });
+      expect(dry24Preview.movable[0].target).toMatchObject({ date: '2026-12-02', dryAfterHours: 24 });
+    } finally {
+      if (prevJobChecks === undefined) delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+      else process.env.GATE_TECH_JOB_TYPE_CHECKS = prevJobChecks;
+    }
+  });
+
+  test('round-0 guards: empty assignable roster lands on callList, startPoints + unassigned drive exclusion, backup:null, stale source & approvedScope, and live moveGuard/memberGuard rejections', async () => {
+    // 1) Empty assignable roster puts both assigned & unassigned stops on Call List
+    const emptyPoolPreview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [
+          makeStop({ id: 'svc-assigned', technician_id: 'tech-adam', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' }),
+          makeStop({ id: 'svc-unassigned', technician_id: null, scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00' }),
+        ],
+        loadAssignableTechs: async () => [],
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80, '2026-12-01T09': 80 }),
+      }),
+    });
+    expect(emptyPoolPreview.movable).toHaveLength(0);
+    expect(emptyPoolPreview.callList.map((c) => c.serviceId)).toEqual(['svc-assigned', 'svc-unassigned']);
+
+    // 2) Technician start points rank routes AND unassigned stops do not lower a tech's drive score
+    const homePreview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'full_day',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [makeStop({
+          id: 'svc-south-venice', technician_id: 'tech-adam', scheduled_date: '2026-12-01',
+          window_start: '08:00:00', window_end: '09:00:00', lat: 27.08, lng: -82.44, customer_latitude: 27.08, customer_longitude: -82.44,
+        })],
+        loadAssignableTechs: async () => [
+          { id: 'tech-adam', name: 'Adam', work_days: null },
+          { id: 'tech-matt', name: 'Matt', work_days: null },
+        ],
+        // Adam has a nearby UNASSIGNED stop on Dec 2 in Venice, which must NOT count toward Adam's drive!
+        // Meanwhile Matt's home start point is right next to Venice (27.085, -82.445) while Adam starts in Parrish!
+        loadOccupancyCoords: async () => [
+          { id: 'occ-unassigned', visitId: null, technicianId: null, date: '2026-12-02', startMin: 8 * 60, point: { lat: 27.081, lng: -82.441 } },
+        ],
+        loadTechStartPoints: async () => new Map([
+          ['tech-adam', { lat: 27.58, lng: -82.41 }],
+          ['tech-matt', { lat: 27.085, lng: -82.445 }],
+        ]),
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+      }),
+    });
+    expect(homePreview.movable[0].target).toMatchObject({
+      date: '2026-12-02',
+      technicianId: 'tech-matt',
+      sourceTechnicianId: 'tech-adam',
+      approvedScope: 'one_visit',
+    });
+
+    // 3) Default NWS reader always sets backup: null (zero Open-Meteo calls)
+    const wf = require('../services/weather-forecast');
+    const nwsSpy = jest.spyOn(wf, 'getNwsHourlyRainPatient').mockResolvedValue(makeHourly({ '2026-12-01T08': 80 }));
+    try {
+      await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [makeStop({ id: 'svc-nws-only', technician_id: 'tech-1', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+          activeAlerts: async () => [],
+        }),
+      });
+      expect(nwsSpy).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), expect.objectContaining({ backup: null }));
+    } finally {
+      nwsSpy.mockRestore();
+    }
+
+    // 4) Stale sourceTechnicianId refuses commit & approvedScope='one_visit' blocks rescheduleSeries even when reassigned
+    process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+    const rebookMock = { reschedule: jest.fn(async () => ({ ok: true })), rescheduleSeries: jest.fn() };
+    const preAssignedStop = makeStop({
+      id: 'svc-reassigned', technician_id: 'tech-matt', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00',
+      is_recurring: true, recurring_pattern: 'quarterly', service_type: 'Lawn Care Service',
+    });
+    const staleRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-stale-src',
+      moves: [{ serviceId: 'svc-reassigned', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt', sourceTechnicianId: 'tech-adam', approvedScope: 'one_visit' } }],
+      notifyCustomer: false,
+      now: MID_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: { rebooker: rebookMock, loadDayStops: async () => [preAssignedStop], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+    });
+    expect(staleRes.results[0]).toMatchObject({ id: 'svc-reassigned', ok: false, reason: 'SLOT_TAKEN' });
+    expect(staleRes.failedCount).toBe(1);
+    expect(rebookMock.rescheduleSeries).not.toHaveBeenCalled();
+    expect(rebookMock.reschedule).not.toHaveBeenCalled();
+
+    const scopedSingleRes = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-scope-single',
+      moves: [{ serviceId: 'svc-reassigned', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt', approvedScope: 'one_visit' } }],
+      notifyCustomer: false,
+      now: MID_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: { rebooker: rebookMock, syncRescheduleReminder: async () => true, loadDayStops: async () => [preAssignedStop], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+    });
+    expect(scopedSingleRes.results[0]).toMatchObject({ id: 'svc-reassigned', ok: true, shiftedSeries: false });
+    expect(rebookMock.rescheduleSeries).not.toHaveBeenCalled();
+    const { moveGuard, memberGuard } = rebookMock.reschedule.mock.calls[0][5];
+
+    // Verify moveGuard rejects mowing-day conflict inside trx & capability check runs via memberGuard
+    const prevJobChecks = process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
+    try {
+      const guardTrx = (tbl) => {
+        const rowsMap = {
+          technicians: [{ id: 'tech-matt', name: 'Matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: null }],
+          technician_absences: [],
+          technician_shifts: [],
+          scheduled_services: [preAssignedStop],
+          scheduled_service_addons: [],
+          technician_capabilities: [{ technician_id: 'tech-matt', service_category: 'lawn', active: true, capability_level: 'qualified' }],
+          property_preferences: [{ customer_id: 'cust-1', mowing_days: ['Wed'], preferred_day: null }],
+        };
+        const r = rowsMap[tbl] || [];
+        const q = { where: () => q, whereIn: () => q, whereNull: () => q, orWhereIn: () => q, forShare: () => q, select: async () => r, first: async () => r[0] || null };
+        return q;
+      };
+      guardTrx.isTransaction = true;
+      await expect(moveGuard({ trx: guardTrx, technicianId: 'tech-matt', service: preAssignedStop }))
+        .rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED', statusCode: 409 });
+      await expect(memberGuard({ trx: guardTrx, members: [{ id: preAssignedStop.id, customer_id: 'cust-1' }] }))
+        .rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED', statusCode: 409 });
+    } finally {
+      if (prevJobChecks === undefined) delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+      else process.env.GATE_TECH_JOB_TYPE_CHECKS = prevJobChecks;
+    }
+
+    // 5) Unreadable add-ons hold affected outdoor/unknown-dry stops in callList with reason addons_unreadable
+    delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    const ungroupedAddonErr = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [makeStop({ id: 'svc-addon-err', technician_id: 'tech-1', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+        loadStopAddons: async () => { throw new Error('addons table timeout'); },
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+      }),
+    });
+    expect(ungroupedAddonErr.keptIndoor).toHaveLength(0);
+    expect(ungroupedAddonErr.movable).toHaveLength(0);
+    expect(ungroupedAddonErr.callList[0]).toMatchObject({ serviceId: 'svc-addon-err', reason: 'addons_unreadable' });
+
+    // 6) Grouped cross-tech occupancy matches tech-blind commit & memberGuard checks derived sibling hours
+    const prevMultiTech = process.env.GATE_MULTI_TECH_CONFIRM;
+    const prevWorkDays = process.env.GATE_TECH_WORK_DAYS;
+    process.env.GATE_MULTI_TECH_CONFIRM = 'true';
+    process.env.GATE_TECH_WORK_DAYS = 'true';
+    try {
+      const groupedPreview = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [
+            makeStop({ id: 'svc-g1', visit_id: 'vis-g', technician_id: 'tech-adam', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' }),
+            makeStop({ id: 'svc-g2', visit_id: 'vis-g', technician_id: 'tech-adam', scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00' }),
+          ],
+          loadAssignableTechs: async () => [
+            { id: 'tech-adam', name: 'Adam', work_days: [3, 4, 5, 6, 0] }, // off Tue Dec 1 & blocked after -> crosses to Matt
+            { id: 'tech-matt', name: 'Matt', work_days: null },
+          ],
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          rainOut: {
+            loadOccupancy: async () => ({ rows: [], byDate: {} }),
+            conflictsForTarget: (occ, id, d, win, opts) => {
+              // Tech-blind grouped cross-tech move to Matt must pass technicianId: null even when GATE_MULTI_TECH_CONFIRM is true
+              expect(opts.technicianId).toBeNull();
+              return d === '2026-12-01' && win.start === '13:00' ? [{ id: 'other-tech-clash' }] : [];
+            },
+            customerPickOffer: async () => ({ available: false, unavailableReason: 'grouped_stop' }),
+            MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          },
+        }),
+      });
+      expect(groupedPreview.movable[0].target).toMatchObject({ technicianId: 'tech-matt', date: '2026-12-01', window: { start: '14:00' } });
+    } finally {
+      if (prevMultiTech === undefined) delete process.env.GATE_MULTI_TECH_CONFIRM;
+      else process.env.GATE_MULTI_TECH_CONFIRM = prevMultiTech;
+      if (prevWorkDays === undefined) delete process.env.GATE_TECH_WORK_DAYS;
+      else process.env.GATE_TECH_WORK_DAYS = prevWorkDays;
+    }
+
+    // memberGuard rejects if second sibling's derived window extends past shift end
+    const prevShiftGate = process.env.GATE_TECH_SHIFT_HOURS;
+    process.env.GATE_TECH_SHIFT_HOURS = 'true';
+    try {
+      await expect(memberGuard({
+        trx: (tbl) => {
+          const rowsMap = {
+            technicians: [{ id: 'tech-matt', name: 'Matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: null, shift_start: '08:00:00', shift_end: '15:00:00' }],
+            technician_absences: [],
+            scheduled_services: [
+              makeStop({ id: 'svc-m1', customer_id: 'cust-pest', service_type: 'Quarterly Pest Control Service' }),
+              makeStop({ id: 'svc-m2', customer_id: 'cust-pest', service_type: 'Quarterly Pest Control Service' }),
+            ],
+            scheduled_service_addons: [],
+            technician_capabilities: [],
+          };
+          const r = rowsMap[tbl] || [];
+          const q = { where: () => q, whereIn: () => q, whereNull: () => q, whereNotNull: () => q, orWhereIn: () => q, forShare: () => q, select: async () => r, first: async () => r[0] || null };
+          return q;
+        },
+        members: [{ id: 'svc-m1' }, { id: 'svc-m2' }],
+        targets: [
+          { id: 'svc-m1', window: '10:00-11:00' },
+          { id: 'svc-m2', window: '14:30-15:30' },
+        ],
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+    } finally {
+      if (prevShiftGate === undefined) delete process.env.GATE_TECH_SHIFT_HOURS;
+      else process.env.GATE_TECH_SHIFT_HOURS = prevShiftGate;
+    }
+
+    // 7) Shared forecast deadline fails closed & stops dequeuing later uncached points cleanly
+    let fetchedSecond = false;
+    const deadlinePreview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        forecastDeadlineMs: 40,
+        loadDayStops: async () => [
+          ...Array.from({ length: 5 }, (_, i) => makeStop({
+            id: `svc-slow-${i}`, technician_id: 'tech-1', scheduled_date: '2026-12-01',
+            window_start: '08:00:00', window_end: '09:00:00',
+            lat: 27.1 + i * 0.1, lng: -82.4, customer_latitude: 27.1 + i * 0.1, customer_longitude: -82.4,
+          })),
+        ],
+        hourlyRain: (lat) => {
+          if (lat > 27.45) fetchedSecond = true;
+          return new Promise(() => {});
+        },
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(fetchedSecond).toBe(false);
+    expect(deadlinePreview.movable).toHaveLength(0);
+    expect(deadlinePreview.callList[0]).toMatchObject({ serviceId: 'svc-slow-0', reason: 'forecast_unknown' });
+
+    // 8) Pest stop with a Lawn Care add-on blocks mowing day in BOTH preview and commit transaction guards
+    const pestAddonLawnPreview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [makeStop({ id: 'svc-pest-lawn-addon', technician_id: 'tech-1', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+        loadStopAddons: async () => [{ scheduled_service_id: 'svc-pest-lawn-addon', service_name: 'Lawn Care Service', service_key_snapshot: 'lawn_care' }],
+        loadMowingPrefs: async () => [{ customer_id: 'cust-1', mowing_days: ['Wed'], preferred_day: null }],
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+      }),
+    });
+    // Cannot move same-day afternoon Dec 1 (day before Wed Dec 2 mowing) or Dec 2 (Wed mowing) -> lands Thu Dec 3
+    expect(pestAddonLawnPreview.movable[0].target.date).toBe('2026-12-03');
+
+    // 9) Ungrouped moveGuard enforces atomic DB sourceTechnicianId pin, sibling destination window vs alignMember window, and series nextVisit mowing block
+    const ungroupedMove = await RainOutBatch.commitBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      reasonCode: 'weather_rain',
+      batchKey: 'batch-ungrouped-pin',
+      moves: [{ serviceId: 'svc-reassigned', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-adam', sourceTechnicianId: 'tech-matt', approvedScope: 'one_visit' } }],
+      notifyCustomer: false,
+      now: MID_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: { rebooker: rebookMock, syncRescheduleReminder: async () => true, loadDayStops: async () => [preAssignedStop], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+    });
+    expect(ungroupedMove.results[0].ok).toBe(true);
+    const uGuard = rebookMock.reschedule.mock.calls[1][5].moveGuard;
+    const stalePinTrx = (tbl) => {
+      const r = tbl === 'scheduled_services' ? [{ ...preAssignedStop, technician_id: 'tech-other' }] : [];
+      const q = { where: () => q, whereIn: () => q, whereNot: () => q, whereRaw: () => q, forShare: () => q, select: async () => r, first: async () => r[0] || null };
+      return q;
+    };
+    await expect(uGuard({ trx: stalePinTrx, technicianId: 'tech-adam', service: preAssignedStop }))
+      .rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+
+    // Series nextVisit landing on customer mowing day refuses before writing occurrences
+    const seriesTrx = (tbl) => {
+      const rowsMap = {
+        scheduled_services: [preAssignedStop],
+        technicians: [{ id: 'tech-matt', name: 'Matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: null }],
+        technician_absences: [],
+        scheduled_service_addons: [],
+        technician_capabilities: [],
+        property_preferences: [{ customer_id: 'cust-1', mowing_days: ['Thu'], preferred_day: null }],
+      };
+      const r = rowsMap[tbl] || [];
+      const q = { where: () => q, whereIn: () => q, whereNot: () => q, whereNull: () => q, whereNotNull: () => q, whereRaw: () => q, orWhereIn: () => q, forShare: () => q, select: async () => r, first: async () => r[0] || null };
+      return q;
+    };
+    seriesTrx.isTransaction = true;
+    // Anchor moves cleanly to Tue Dec 2 (Thu mowing blocks Wed Dec 3 / Thu Dec 4), but nextVisit lands Wed Dec 9 (day before Thu mowing) -> rejected!
+    await expect(moveGuard({
+      trx: seriesTrx,
+      technicianId: 'tech-matt',
+      service: preAssignedStop,
+      nextVisit: { id: 'svc-fut-1', currentDate: '2026-12-08', newDate: '2026-12-09' },
+    })).rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED' });
+
+    // 10) Duration extension (90-min job in 14:00-15:00), strict series 422 stop, and previewSeriesMove follower + anchor hours
+    const prevShift = process.env.GATE_TECH_SHIFT_HOURS;
+    const prevJobCheck = process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    process.env.GATE_TECH_SHIFT_HOURS = 'true';
+    process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
+    try {
+      const longJob = makeStop({
+        id: 'svc-long-90', technician_id: 'tech-short', service_type: 'Quarterly Pest Control Service',
+        scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', estimated_duration_minutes: 90,
+      });
+      const previewLong = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [longJob],
+          loadTechShifts: async () => () => ({ startMin: 8 * 60, endMin: 15 * 60, source: 'roster' }),
+          loadAssignableTechs: async () => [{
+            id: 'tech-short', name: 'ShortShift', role: 'technician', employment_status: 'active',
+            field_dispatchable: true, active: true, work_days: null, shift_start: '08:00:00', shift_end: '15:00:00',
+          }],
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          rainOut: {
+            loadOccupancy: async () => ({ rows: [], byDate: {} }),
+            conflictsForTarget: (occ, id, d, win) => (d === '2026-12-01' && win.start < '14:00' ? [{ id: 'busy-1300' }] : []),
+            customerPickOffer: async () => ({ available: false }),
+            MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          },
+        }),
+      });
+      // 13:00 busy, 14:00 + 90m = 15:30 exceeds 15:00 shift end -> cannot land at 14:00 on 2026-12-01
+      expect(previewLong.movable[0].target.date).toBe('2026-12-02');
+
+      // Series 422 TECH_NOT_ASSIGNABLE stays fatal (no single fallback) & previewSeriesMove forwards expectOccurrences
+      const seriesOccurrences = [
+        { id: 'svc-series-anchor', to_date: '2026-12-02', to_start: '14:30:00', to_end: '15:30:00' },
+        { id: 'svc-series-fol', to_date: '2026-12-16', to_start: '10:00:00', to_end: '11:00:00' },
+      ];
+      const seriesRebooker = {
+        previewSeriesMove: jest.fn(async () => ({ collective: true, occurrences: seriesOccurrences })),
+        rescheduleSeries: jest.fn(async () => {
+          throw Object.assign(new Error('Outside shift'), { statusCode: 422, code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+        }),
+        reschedule: jest.fn(async () => ({ ok: true })),
+      };
+      const seriesJob = makeStop({
+        id: 'svc-series-anchor', is_recurring: true, recurring_pattern: 'quarterly', technician_id: 'tech-matt',
+        scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00',
+      });
+      const seriesCommit = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-series-strict-422',
+        moves: [{ serviceId: 'svc-series-anchor', target: { date: '2026-12-02', window: { start: '14:30', end: '15:30' } } }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: { rebooker: seriesRebooker, syncRescheduleReminder: async () => true, loadDayStops: async () => [seriesJob], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+      });
+      expect(seriesRebooker.previewSeriesMove).toHaveBeenCalledTimes(1);
+      expect(seriesRebooker.rescheduleSeries.mock.calls[0][5].expectOccurrences).toEqual(seriesOccurrences);
+      expect(seriesRebooker.reschedule).not.toHaveBeenCalled();
+      expect(seriesCommit.results[0]).toMatchObject({ ok: false, reason: 'TECH_NOT_ASSIGNABLE' });
+
+      // moveGuard checks anchor newWindow when destination is omitted AND validates only previewSeriesMove follower's OWN tech
+      const sGuard = seriesRebooker.rescheduleSeries.mock.calls[0][5].moveGuard;
+      const makeSeriesGuardTrx = (techRows, serviceRows) => {
+        const rowsMap = {
+          scheduled_services: serviceRows,
+          technicians: techRows,
+          technician_absences: [],
+          scheduled_service_addons: [],
+          technician_capabilities: [],
+          property_preferences: [],
+        };
+        const fn = (tbl) => {
+          const rows = rowsMap[tbl] || [];
+          let filtered = rows;
+          const q = {
+            where: (cond) => {
+              if (cond && typeof cond === 'object' && cond.id != null) {
+                filtered = rows.filter((r) => String(r.id) === String(cond.id));
+              }
+              return q;
+            },
+            whereIn: (col, vals) => {
+              if (col === 'id' && Array.isArray(vals)) {
+                const set = new Set(vals.map(String));
+                filtered = rows.filter((r) => set.has(String(r.id)));
+              }
+              return q;
+            },
+            whereNot: () => q,
+            whereNull: () => q,
+            whereNotNull: () => q,
+            whereRaw: () => q,
+            orWhereIn: () => q,
+            forShare: () => q,
+            select: async () => filtered,
+            first: async () => filtered[0] || null,
+          };
+          return q;
+        };
+        return fn;
+      };
+      // Anchor moved from 09:00 to 14:30-15:30 on a tech ending 15:00 -> rejected on anchor's newWindow
+      await expect(sGuard({
+        trx: makeSeriesGuardTrx([{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '15:00:00' }], [seriesJob]),
+        technicianId: 'tech-matt',
+        service: seriesJob,
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+
+      // Anchor fits 08:00-17:00, unassigned follower (technician_id: null) is NOT rejected against anchor's tech-matt shift/capability
+      await expect(sGuard({
+        trx: makeSeriesGuardTrx(
+          [{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '17:00:00' }],
+          [seriesJob, { ...makeStop({ id: 'svc-series-fol', scheduled_date: '2026-12-15', window_start: '10:00:00', window_end: '11:00:00' }), technician_id: null }],
+        ),
+        technicianId: 'tech-matt',
+        service: seriesJob,
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).resolves.toBeUndefined();
+
+      // Follower with its own distinct tech ('tech-other') checks tech-other's 10:30 shift end against occ 10:00-11:00
+      const distinctFollowerTrx = makeSeriesGuardTrx(
+        [
+          { id: 'tech-other', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '10:30:00' },
+          { id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '17:00:00' },
+        ],
+        [seriesJob, makeStop({ id: 'svc-series-fol', technician_id: 'tech-other', scheduled_date: '2026-12-15', window_start: '10:00:00', window_end: '11:00:00' })],
+      );
+      await expect(sGuard({
+        trx: distinctFollowerTrx,
+        technicianId: 'tech-matt',
+        service: seriesJob,
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+
+      // Long 90m moveGuard checks 14:00 + 90m = 15:30 against 15:00 shift end on single move
+      const singleGuardTrx = makeSeriesGuardTrx(
+        [{ id: 'tech-short', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '15:00:00' }],
+        [longJob],
+      );
+      const longGuardRebooker = { reschedule: jest.fn(async () => ({ ok: true })), rescheduleSeries: jest.fn() };
+      const longGuardCommit = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-long-90-guard',
+        moves: [{ serviceId: 'svc-long-90', target: { date: '2026-12-02', window: { start: '14:00', end: '15:00' } } }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: {
+          rebooker: longGuardRebooker,
+          syncRescheduleReminder: async () => true,
+          loadDayStops: async () => [longJob],
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(longGuardCommit.results[0].ok).toBe(true);
+      const longMoveGuard = longGuardRebooker.reschedule.mock.calls[0][5].moveGuard;
+      await expect(longMoveGuard({
+        trx: singleGuardTrx,
+        technicianId: 'tech-short',
+        service: longJob,
+        destination: { date: '2026-12-02', windowStart: '14:00:00' },
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+
+      // 11) Carried grouped partner on a future series occurrence refuses mowing-day collision
+      const prevWorkDays2 = process.env.GATE_TECH_WORK_DAYS;
+      process.env.GATE_TECH_WORK_DAYS = 'true';
+      let carriedGuard;
+      try {
+        const carriedRebooker = {
+          previewSeriesMove: jest.fn(async (_id, _d, _w, opts) => ({
+            collective: true,
+            occurrences: opts?.conn?._mode === 'windowless'
+              ? [{ id: 'svc-series-anchor', to_date: '2026-12-02', to_start: '09:00:00', to_end: '10:00:00' }, { id: 'svc-series-fol', to_date: '2026-12-16', to_start: null, to_end: null }]
+              : seriesOccurrences,
+          })),
+          rescheduleSeries: jest.fn(async () => ({ rescheduledOccurrences: seriesOccurrences })),
+          reschedule: jest.fn(async () => ({ ok: true })),
+        };
+        await RainOutBatch.commitBatchRainOut({
+          date: '2026-12-01',
+          block: 'morning',
+          reasonCode: 'weather_rain',
+          batchKey: 'batch-carried-partner',
+          moves: [{ serviceId: 'svc-series-anchor', target: { date: '2026-12-02', window: { start: '09:00', end: '10:00' } } }],
+          notifyCustomer: false,
+          now: MID_MORNING_ET,
+          conn: makeFakeConn(),
+          deps: { rebooker: carriedRebooker, syncRescheduleReminder: async () => true, loadDayStops: async () => [seriesJob], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+        });
+        carriedGuard = carriedRebooker.rescheduleSeries.mock.calls[0][5].moveGuard;
+        const makePartnerTrx = ({ mode = 'carried', folTechWorkDays = null, mowingDaysList = ['Wed'] } = {}) => {
+          const rowsMap = {
+            scheduled_services: [
+              seriesJob,
+              makeStop({ id: 'svc-series-fol', visit_id: mode === 'carried' ? 'vis-fut' : null, technician_id: 'tech-matt', scheduled_date: '2026-12-15', window_start: '10:00:00', window_end: '11:00:00' }),
+              ...(mode === 'carried' ? [makeStop({ id: 'svc-fut-lawn', visit_id: 'vis-fut', service_type: 'Lawn Care Service', technician_id: 'tech-matt', scheduled_date: '2026-12-15', window_start: '11:00:00', window_end: '12:00:00' })] : []),
+            ],
+            technicians: [{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: folTechWorkDays, shift_start: '08:00:00', shift_end: '17:00:00' }],
+            technician_absences: [],
+            scheduled_service_addons: [],
+            technician_capabilities: [],
+            property_preferences: [{ customer_id: 'cust-1', mowing_days: mowingDaysList, preferred_day: null }],
+          };
+          const fn = (tbl) => {
+            const rows = rowsMap[tbl] || [];
+            let filtered = rows;
+            const q = {
+              where: (cond) => { if (cond?.id != null) filtered = rows.filter((r) => String(r.id) === String(cond.id)); return q; },
+              whereIn: (col, vals) => {
+                if ((col === 'id' || col === 'visit_id') && Array.isArray(vals)) {
+                  const set = new Set(vals.map(String));
+                  filtered = rows.filter((r) => set.has(String(r[col])));
+                }
+                return q;
+              },
+              whereNot: () => q, whereNull: () => q, whereNotNull: () => q, whereRaw: () => q, orWhereIn: () => q, forShare: () => q,
+              select: async () => filtered,
+              first: async () => filtered[0] || null,
+            };
+            return q;
+          };
+          fn._mode = mode;
+          return fn;
+        };
+        await expect(carriedGuard({
+          trx: makePartnerTrx({ mode: 'carried', mowingDaysList: ['Wed'] }),
+          technicianId: 'tech-matt',
+          service: seriesJob,
+          nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+        })).rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED' });
+
+        // Windowless assigned follower still checks workDays for occDate (2026-12-16 is Wed=3; [1,2] rejects off-day)
+        await expect(carriedGuard({
+          trx: makePartnerTrx({ mode: 'windowless', folTechWorkDays: [1, 2], mowingDaysList: [] }),
+          technicianId: 'tech-matt',
+          service: seriesJob,
+          nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+        })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', statusCode: 422 });
+      } finally {
+        if (prevWorkDays2 === undefined) delete process.env.GATE_TECH_WORK_DAYS;
+        else process.env.GATE_TECH_WORK_DAYS = prevWorkDays2;
+      }
+
+      // 12) Crashed grouped cross-tech resumeInProgressStop refuses completion SMS when sibling stayed on old tech
+      const crashedConn = makeFakeConn();
+      const crashedClaimKey = RainOutBatch.stopClaimKey('batch-grp-crash', 'svc-g-anchor');
+      crashedConn._settings.set(crashedClaimKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-grp-crash',
+        serviceId: 'svc-g-anchor',
+        leaseToken: 'dead-worker-grp',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+      }));
+      const crashedAnchor = makeStop({
+        id: 'svc-g-anchor', visit_id: 'vis-crash', technician_id: 'tech-matt',
+        scheduled_date: '2026-12-02', window_start: '10:00:00', window_end: '11:00:00',
+      });
+      const crashedSibling = makeStop({
+        id: 'svc-g-sib', visit_id: 'vis-crash', technician_id: 'tech-adam',
+        scheduled_date: '2026-12-02', window_start: '11:00:00', window_end: '12:00:00',
+      });
+      const sendSmsCrashMock = jest.fn(async () => ({ sent: true }));
+      const crashedRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-grp-crash',
+        moves: [{ serviceId: 'svc-g-anchor', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: crashedConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async () => crashedAnchor,
+          loadGroupMembers: async () => [crashedAnchor, crashedSibling],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(sendSmsCrashMock).not.toHaveBeenCalled();
+      expect(crashedRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
+
+      // Transient lookup error during grouped recovery preserves the claim (does not delete/drop notice)
+      const recheckFailConn = makeFakeConn();
+      const recheckKey = RainOutBatch.stopClaimKey('batch-grp-recheck', 'svc-g-anchor');
+      recheckFailConn._settings.set(recheckKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-grp-recheck',
+        serviceId: 'svc-g-anchor',
+        leaseToken: 'dead-worker-grp2',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+        plannedMembers: [{ id: 'svc-g-anchor', offsetMin: 0 }, { id: 'svc-g-sib', offsetMin: 60 }],
+      }));
+      const recheckFailRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-grp-recheck',
+        moves: [{ serviceId: 'svc-g-anchor', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: recheckFailConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async () => crashedAnchor,
+          loadGroupMembers: async () => { throw new Error('db connection reset'); },
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(sendSmsCrashMock).not.toHaveBeenCalled();
+      expect(recheckFailRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, retryable: true, reason: 'group_recheck_failed' });
+      expect(recheckFailConn._settings.get(recheckKey)).toBeDefined();
+
+      // Detached sibling missing from loadGroupMembers is still caught by plannedMembers
+      const detachedConn = makeFakeConn();
+      const detachedKey = RainOutBatch.stopClaimKey('batch-grp-detached', 'svc-g-anchor');
+      detachedConn._settings.set(detachedKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-grp-detached',
+        serviceId: 'svc-g-anchor',
+        leaseToken: 'dead-worker-grp3',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+        plannedMembers: [{ id: 'svc-g-anchor', offsetMin: 0 }, { id: 'svc-g-detached', offsetMin: 60 }],
+      }));
+      const detachedRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-grp-detached',
+        moves: [{ serviceId: 'svc-g-anchor', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: detachedConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async (_conn, stopId) => (stopId === 'svc-g-detached'
+            ? makeStop({ id: 'svc-g-detached', visit_id: null, technician_id: 'tech-adam', scheduled_date: '2026-12-01', window_start: '09:00:00' })
+            : crashedAnchor),
+          loadGroupMembers: async () => [crashedAnchor],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(detachedRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
+
+      // 13) Anchor's own visit_id partner with NULL status is retained by reloadServiceForGuard & blocks mowing day
+      const anchorWithPartner = makeStop({
+        id: 'svc-series-anchor', visit_id: 'vis-anchor', is_recurring: true, recurring_pattern: 'quarterly',
+        technician_id: 'tech-matt', scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00',
+      });
+      await expect(carriedGuard({
+        trx: (tbl) => {
+          const nullStatusPartner = { ...makeStop({ id: 'svc-anch-lawn', visit_id: 'vis-anchor', service_type: 'Lawn Care Service', technician_id: 'tech-matt', scheduled_date: '2026-12-01', window_start: '10:00:00', window_end: '11:00:00' }), status: null };
+          const rowsMap = {
+            scheduled_services: [anchorWithPartner, nullStatusPartner],
+            technicians: [{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '17:00:00' }],
+            technician_absences: [],
+            scheduled_service_addons: [],
+            technician_capabilities: [],
+            property_preferences: [{ customer_id: 'cust-1', mowing_days: ['Wed'], preferred_day: null }],
+          };
+          const rows = rowsMap[tbl] || [];
+          let filtered = rows;
+          const q = {
+            where: (cond) => { if (cond?.id != null) filtered = rows.filter((r) => String(r.id) === String(cond.id)); return q; },
+            whereIn: (col, vals) => {
+              if ((col === 'id' || col === 'visit_id') && Array.isArray(vals)) {
+                const set = new Set(vals.map(String));
+                filtered = rows.filter((r) => set.has(String(r[col])));
+              }
+              return q;
+            },
+            whereNot: () => q, whereNull: () => q, whereNotNull: () => q, whereRaw: () => q, orWhereIn: () => q, forShare: () => q,
+            select: async () => filtered,
+            first: async () => filtered[0] || null,
+          };
+          return q;
+        },
+        technicianId: 'tech-matt',
+        // Simulate caller passing a thin service row without visit_id so reloadServiceForGuard must restore visit_id!
+        service: { id: 'svc-series-anchor', customer_id: 'cust-1', technician_id: 'tech-matt' },
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED' });
+
+      // Transient previewSeriesMove failure returns SERIES_PREVIEW_FAILED without single fallback
+      const prevErrRebooker = {
+        previewSeriesMove: jest.fn(async () => { throw new Error('preview db timeout'); }),
+        rescheduleSeries: jest.fn(),
+        reschedule: jest.fn(),
+      };
+      const prevErrCommit = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-preview-err',
+        moves: [{ serviceId: 'svc-series-anchor', target: { date: '2026-12-02', window: { start: '09:00', end: '10:00' } } }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: { rebooker: prevErrRebooker, syncRescheduleReminder: async () => true, loadDayStops: async () => [seriesJob], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+      });
+      expect(prevErrRebooker.rescheduleSeries).not.toHaveBeenCalled();
+      expect(prevErrRebooker.reschedule).not.toHaveBeenCalled();
+      expect(prevErrCommit.results[0]).toMatchObject({ ok: false, reason: 'SERIES_PREVIEW_FAILED' });
+
+      // Interrupted cross-tech future-date move (date/window moved, still on old tech-adam) marks claim incomplete (not alreadyMoved)
+      const splitTechConn = makeFakeConn();
+      const splitTechKey = RainOutBatch.stopClaimKey('batch-split-tech', 'svc-split-tech');
+      splitTechConn._settings.set(splitTechKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-split-tech',
+        serviceId: 'svc-split-tech',
+        leaseToken: 'dead-worker-split',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+      }));
+      const splitTechRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-split-tech',
+        moves: [{ serviceId: 'svc-split-tech', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: splitTechConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async () => makeStop({ id: 'svc-split-tech', visit_id: 'vis-split', technician_id: 'tech-adam', scheduled_date: '2026-12-02', window_start: '10:00:00' }),
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(splitTechRes.results[0]).toMatchObject({ id: 'svc-split-tech', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
+      expect(JSON.parse(splitTechConn._settings.get(splitTechKey)).state).toBe('incomplete');
+    } finally {
+      if (prevShift === undefined) delete process.env.GATE_TECH_SHIFT_HOURS;
+      else process.env.GATE_TECH_SHIFT_HOURS = prevShift;
+      if (prevJobCheck === undefined) delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+      else process.env.GATE_TECH_JOB_TYPE_CHECKS = prevJobCheck;
+    }
   });
 });

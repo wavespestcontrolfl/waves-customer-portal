@@ -4,10 +4,13 @@
 
 const COMMS_ROUTE_PATH = ['', 'admin', 'communications'].join('/');
 
+// The stop's customer phone, as every schedule action reads it (Message, the stop menu's Call).
+export function stopPhone(service) {
+  return String(service?.customerPhone || service?.customer_phone || service?.phone || '').trim();
+}
+
 export function customerMessageHref(service, { requireCustomerId = false } = {}) {
-  const phone = String(
-    service?.customerPhone || service?.customer_phone || service?.phone || '',
-  ).trim();
+  const phone = stopPhone(service);
   if (!phone) return null;
 
   const customerId = String(

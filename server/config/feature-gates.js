@@ -6,6 +6,8 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_UNIFIED_CARD_ADD_TRIGGER=true (owner 2026-12-04 "build 10 min, audit blocks", ~$0.40/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | live. Enables unified 10-min card-add window + daytime 10-min sweep + pre-8 AM alert. Kill: unset or set GATE_UNIFIED_CARD_ADD_TRIGGER=off.)
+ *   GATE_UNIFIED_CARD_ADD_SINCE=true (ISO timestamp cutoff paired with GATE_UNIFIED_CARD_ADD_TRIGGER so flip day skips pre-flip bookings; missing/invalid fails closed. Owner 2026-12-04. Kill: unset GATE_UNIFIED_CARD_ADD_TRIGGER.)
  *   GATE_ESTIMATE_PRODUCT_DOCS=true (owner 2026-12-03 "also is there a way to attach labels from estimantes?" + "ok do all", $0/mo: instant kill switch, LIVE by default [process.env.GATE_ESTIMATE_PRODUCT_DOCS !== 'false']. Enables the optional Product labels & SDS attachment picker in Admin Estimate Send Dialog + GET /api/admin/estimates/:id/product-docs + SSRF-safe attachment fetch in POST /api/admin/estimates/:id/send [max 4 PDFs]. Read at call time via estimateProductDocsLive(). Off ['false'] = GET returns {enabled:false,maxDocs:4,products:[]}, picker hides, and non-empty productDocs in /send refuses 403 PRODUCT_DOCS_DISABLED. Kill = set GATE_ESTIMATE_PRODUCT_DOCS=false.)
  *   GATE_MEMBER_FREE_TIER1_WASP=true (owner 2026-12-02 "all rec", $0 extra spend, dark by default: honors $0 standalone Tier-1 Paper Wasp / Mud Dauber quotes for existing active recurring pest members [priorQualifyingServices includes pest_control], capped at 2 free visits per Eastern calendar year with fail-closed usage verification; saved quotes preserve quote-time pricing via memberFreeTier1Wasp / legacyMemberFreeTier1Wasp stamps. Read at call time via memberFreeTier1WaspLive(), strict 'true'. Off = existing recurring pest members pay standard 15%-off Tier-1 rate [$127.50] on standalone quotes. Kill = unset.)
  *   GATE_CALL_SCREEN_POP=true (owner 2026-12-02 "ok go, put a gate on this, dark to start", $0/mo extra API spend, 0 customer comms: enables the global admin inbound call screen-pop for office manager Virginia [desktop docked drawer + thin top bar] and Adam in the field [iPhone lock-screen push banner + 390px call sheet]. Puts Priority 1 [customer's open booked visits + best 5 free staff-engine slots] first and Priority 2 [unanswered texts, open call commitments, recent call/text summaries, open quotes, balance due, redacted property notes] second; stays open after hang-up; matches customers, multi-property accounts, and open leads. Admin-only [admins:only socket room + adminOnly APNs push]; never shown to technicians while driving. Read at call time via callScreenPopLive(), strict 'true', dark by default. Off = /api/admin/auth/me omits callScreenPopEnabled, /api/admin/call-screen-pop/active returns {enabled:false,calls:[]} with zero DB queries, /:callId returns 404 {enabled:false}, and voice webhooks emit zero socket/push events. Kill = unset.)
@@ -239,7 +241,7 @@
  *   GATE_VOICE_AI_AGENT=true    (enable bilingual AI voice backstop on unanswered calls)
  *   GATE_VOICE_GPT_LIVE_PRODUCTION=true (owner 2026-11-29 "promote marin", PR 1/2 + PR 2/2: routes production AI voice calls (/voice answers-first, Spanish press-2, and /call-complete backstop) to GPT-Live Marin (verified RelayConversation brain, LUT volume boost, 2.2s holding lines, real bookings/re-services/leads, office transfer handoffs, fail-open voicemail via /api/webhooks/twilio/live-complete, and VOICE_GPT_LIVE_MONTHLY_BUDGET_USD monthly spend cap defaulting to $50/mo ET). Strict 'true', read at call time via voiceGptLiveProductionLive(), dark by default. Kill = unset.)
  *   GATE_VOICE_REALTIME_V2=true (owner 2026-12-03, "OK GO": scaffolded in prompt PR with no runtime caller yet — enabling now is a no-op until follow-up PRs wire the OpenAI Realtime V2 bridge and sandbox cell 73 behind GATE_VOICE_GPT_LIVE_TEST; strict 'true', read at call time via voiceRealtimeV2Live(), dark by default; kill = unset.)
- *   GATE_VOICE_AI_ALLOWLIST_BOOKING=true (owner 2026-12-03, "OK GO": scaffolded in relay-booking.js commit gate — wired to realtime-v2-tools.js in sibling PR; unlocks Stage 3+ direct confirmed voice booking ONLY on the 3-service allowlist — General Pest initial/recurring, $350 Rodent Trapping, and Free Waves Assessment — inside served ZIPs up to VOICE_AI_ALLOWLIST_DAILY_CAP [default 4/day]; needs GATE_VOICE_AI_BOOKING; off = pending office review only; kill = unset.)
+ *   GATE_VOICE_AI_ALLOWLIST_BOOKING=true (owner 2026-12-03, "OK GO": wired in realtime-v2-tools.js; unlocks Stage 3+ direct confirmed voice booking ONLY on the 3-service allowlist — General Pest initial/recurring, $350 Rodent Trapping, and Free Waves Assessment — inside served ZIPs up to VOICE_AI_ALLOWLIST_DAILY_CAP [default 4/day]; needs GATE_VOICE_AI_BOOKING; off = pending office review only; kill = unset.)
  *   GATE_OUTBOUND_VOICEMAIL_SMS=true (admin click-to-call that hits the customer's voicemail hangs up and texts "sorry we missed you" instead)
  *   GATE_MISSED_CALL_TEXT_BACK=true (unknown caller waits 15s+, no answer, no voicemail — texts them back from the line they called)
  *   GATE_MISSED_CALL_TEXT_BACK_EMPTY_VOICEMAIL=true (text-back lane only: a 15s+ unknown caller whose voicemail recording held no speech — rejected or marker-only transcript — also gets the text; needs GATE_MISSED_CALL_TEXT_BACK; the missed-call bell is unchanged; dark by default)
@@ -389,6 +391,7 @@
  *   GATE_LAWN_WATERING_FORECAST=true (lawn watering banner forecast + rain close-out, needs GATE_LAWN_WATERING_RULE: at completion a water-in instruction whose property forecast says at least the water-in amount of rain falls inside its window freezes ONE conditional sentence (instruction.forecast, in INCHES, never a probability) that the LIVE web banner shows beside the unchanged lines; on the live view only, radar-measured (MRMS) rain on whole days inside the window that reaches the water-in amount closes the banner with a measured-inches line. Holds never get either. The PDF, email, watering text, hero and assistant never change; ships DARK, read at call time via lawnWateringForecastLive(); off = byte-identical payload)
  *   GATE_LAWN_WATERING_TEXT_FORECAST=true (lawn watering forecast from two sources, needs GATE_LAWN_WATERING_FORECAST: the water-in rain sentence is frozen only when Open-Meteo's amount AND an NWS hourly "rain likely" hour agree in the window; a timed hold then a water-in gets the sentence for rain after the hold ends; the watering text carries the frozen sentence. Off = today: Open-Meteo alone, plain water-in only, live banner only)
  *   GATE_LAWN_WATERING_TEXT_HOURS=true (owner 2026-12-03, "fix all" Option 1A, superseding 2026-11-15 evening window: the short lawn watering text after a visit names the lawful morning watering window instead of the clock deadline — "Sat morning between 12:01 and 4 AM" under SWFWMD Modified Phase III, switching automatically to "Sat morning at 6 AM" when county rules allow 06:00 through max(10:00, 06:00 + prescribed cycle) or carry no hour restriction. Never recommends evening 8 PM to midnight watering, and keeps every hold/drying, long-window and no-change sentence unchanged. The window is the first ET morning window inside [max(holdUntil || completedAt, nowMs), waterInBy] within 5 calendar days of completion that fits the prescribed cycle duration, classified by lawn-watering-time-line.js afterVisitMorningWindowKind (which requires positive maxDaysPerWeek and fails closed on malformed allowedHours); a same-day deadline with no morning window, a zero-day policy, a prescribed cycle that overruns the verified window, a visit stamped at another address, a text carrying the rain sentence, a text that would pass 2 segments, or any failed/missing policy lookup keeps the "by <deadline>" wording and still sends. Customer text, so strict `=== 'true'`, read at call time via lawnWateringTextHoursLive(); needs GATE_LAWN_WATERING_SMS and GATE_LAWN_WATERING_RULE. Off = no extra reads and byte-identical legacy texts. Kill = unset.)
+ *   GATE_LAWN_WATERING_TEXT_VOICE=true (owner 2026-12-04, "ok good", Fable advised: natural deterministic tech-voice lawn watering text opening with "Hey, it's <TechFirst> with Waves." from the completing technician (fallback "Hey, it's Waves.") and placing the condition-only re-entry line FIRST ("Keep people and pets off the lawn until it's dry (your tech confirms timing)." / "...until it dries, is watered in, and dries again (your tech confirms timing).") from verified frozenReentryForRecord (never weaker than the report, honors reentryAdjusted, never "safe" or fixed minutes, fails closed on unknown/default), followed by natural watering steps using saved portal minutes/inches and lawful morning hours (including after a rain checkpoint when one fits). Strictly GSM-7 ASCII within 2 segments with safety-preserving priority trim (never drops hold or keep-off; falls back to legacy short text on unknown shapes). Customer text, so strict `=== 'true'`, read at call time via lawnWateringTextVoiceLive(); needs GATE_LAWN_WATERING_SMS and GATE_LAWN_WATERING_RULE. Off = no extra reads and byte-identical legacy texts. Kill = unset.)
  *   GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND=true (owner 2026-10-26, Rule 5E-14.105(1), F.A.C.: after the office's Mark accepted (or the Intelligence Bar accept) commits on an estimate with a termite line, and the customer has no signed FDACS-13692 on file, the consumer_notice.fdacs_13692 Document Request is issued (or the open one reused) and its signing link is sent by email and text through the Document Requests delivery; a failure rings the office bell. Read at call time via manualAcceptConsumerNoticeSendLive(), strict 1/true/on, dark by default; off = Mark accepted sends nothing new.)
  *   GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE=true (daily catch-up for the Mark accepted consumer notice send, needs GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND: the send runs detached after the accept commits, so a restart in between loses it with no bell. The 6:10 AM ET document run re-runs the same send for an office accept from the last 21 days (none before the send went live on 2026-10-26) when no email or text of a 13692 Document Request went out since the accept and the office got no bell for it. Read at call time via manualAcceptConsumerNoticeReconcileLive(), strict 1/true/on, dark by default; off = no catch-up.)
  *   GATE_LAWN_COVERAGE_HIDE_DEFAULT_ZONES=true (lawn report: no Lawn Coverage section when the visit's coverage zones were only the schematic defaults (no technician-marked zone) AT COMPLETION; owner 2026-10-06; the verdict is frozen once at completion by the lawn write gate into service_records.structured_notes.lawnCoverageVerdict { v: 1, defaultsOnly, frozenAt }, first writer wins, only while the gate is live and the zone / geometry reads succeeded; a render and the PDF key (':covhide=1' only for a frozen defaultsOnly true) read that frozen value and never the live zone rows; a visit with no frozen verdict, such as an older visit, renders exactly as with the gate off; ships DARK, read at call time via lawnCoverageHideDefaultZonesLive(); off = byte-identical payload)
@@ -6133,6 +6136,14 @@ function lawnWateringTextHoursLive() {
   return process.env.GATE_LAWN_WATERING_TEXT_HOURS === 'true';
 }
 
+// GATE_LAWN_WATERING_TEXT_VOICE read at CALL time, strict `=== 'true'`, dark in every environment (it changes a live
+// customer text, owner 2026-12-04 "ok good"). Sends the natural deterministic tech-voice lawn watering text with the
+// completing tech's first name and the condition-only "people and pets" keep-off line first (from verified
+// frozenReentryForRecord), strictly GSM-7 within 2 segments. Off = no extra reads, legacy text byte for byte.
+function lawnWateringTextVoiceLive() {
+  return process.env.GATE_LAWN_WATERING_TEXT_VOICE === 'true';
+}
+
 // GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND read at CALL time (same 1/true/on
 // convention as gateEnvValue). Owner 2026-10-26: a phone sale the office marks
 // accepted gets the FDACS-13692 by email and text. Off = nothing is sent.
@@ -7671,6 +7682,7 @@ module.exports.lawnWateringRuleLive = lawnWateringRuleLive;
 module.exports.lawnWateringForecastLive = lawnWateringForecastLive;
 module.exports.lawnWateringTextForecastLive = lawnWateringTextForecastLive;
 module.exports.lawnWateringTextHoursLive = lawnWateringTextHoursLive;
+module.exports.lawnWateringTextVoiceLive = lawnWateringTextVoiceLive;
 module.exports.lawnCoverageHideDefaultZonesLive = lawnCoverageHideDefaultZonesLive;
 module.exports.lawnProgramDetailLive = lawnProgramDetailLive;
 module.exports.lawnVisitMemoryLive = lawnVisitMemoryLive;
@@ -9231,3 +9243,33 @@ function callSplitInstallmentLive() {
 }
 // GATE_CALL_SPLIT_INSTALLMENT reader, on its own line so gate PRs never conflict.
 module.exports.callSplitInstallmentLive = callSplitInstallmentLive;
+
+// GATE_UNIFIED_CARD_ADD_TRIGGER read at CALL time (owner 2026-12-04 "build 10 min"):
+// 'off' | 'shadow' | 'live', dark by default. Requires GATE_UNIFIED_CARD_ADD_SINCE (valid ISO timestamp)
+// so flip day never blasts pre-flip bookings. Off = byte-identical legacy card-add triggers & 10:26 AM sweep.
+function unifiedCardAddTriggerMode() {
+  const value = String(process.env.GATE_UNIFIED_CARD_ADD_TRIGGER || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'live' ? value : 'off';
+}
+function unifiedCardAddTriggerEnabled() {
+  return unifiedCardAddTriggerMode() !== 'off';
+}
+function unifiedCardAddTriggerLive() {
+  return unifiedCardAddTriggerMode() === 'live';
+}
+const STRICT_ISO_WITH_OFFSET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+function unifiedCardAddSinceDate() {
+  const raw = String(process.env.GATE_UNIFIED_CARD_ADD_SINCE || '').trim();
+  if (!STRICT_ISO_WITH_OFFSET_RE.test(raw)) return null;
+  const parsed = new Date(raw);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const [y, m, d] = raw.slice(0, 10).split('-').map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
+  return parsed;
+}
+// GATE_UNIFIED_CARD_ADD_TRIGGER readers, on their own lines so gate PRs never conflict.
+module.exports.unifiedCardAddTriggerMode = unifiedCardAddTriggerMode;
+module.exports.unifiedCardAddTriggerEnabled = unifiedCardAddTriggerEnabled;
+module.exports.unifiedCardAddTriggerLive = unifiedCardAddTriggerLive;
+module.exports.unifiedCardAddSinceDate = unifiedCardAddSinceDate;
