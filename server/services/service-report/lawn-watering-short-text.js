@@ -26,6 +26,7 @@
 const { formatInches, _private: { formatWhen, WEEKDAYS } } = require('./lawn-watering-instruction');
 const { afterVisitMorningWindowKind } = require('../lawn-watering-time-line');
 const { etDateString, etParts, parseETDateTime, addETDays } = require('../../utils/datetime-et');
+const { countSegments } = require('../messaging/segment-counter');
 
 const DRY_LABEL = 'today’s treatment has dried';
 const NONE_TEXT = 'No change. Keep your usual schedule.';
@@ -174,7 +175,9 @@ function morningWindowPhrase(instruction, policyAt, opts) {
   const deadline = Date.parse(instruction.waterInBy);
   if (![baseFloor, completed, deadline].every(Number.isFinite)) return null;
   const nowMs = opts && opts.nowMs;
-  const floor = Number.isFinite(nowMs) ? Math.max(baseFloor, nowMs) : baseFloor;
+  const minStartMs = opts && opts.minStartMs;
+  let floor = Number.isFinite(nowMs) ? Math.max(baseFloor, nowMs) : baseFloor;
+  if (Number.isFinite(minStartMs)) floor = Math.max(floor, minStartMs);
   if (floor > deadline) return null;
   const cycleMinutes = prescribedCycleMinutes(instruction);
   const sixAmMinutes = Math.max(MIN_SIX_AM_RUN_MINUTES, cycleMinutes);
@@ -219,4 +222,163 @@ function shortForecastSentence(instruction, fullLine) {
   return ascii(`Rain forecast: about ${rain} by ${checkpoint}. If ${amount} falls by then, skip the run. If not, run it.`);
 }
 
-module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase };
+// ── Natural tech-voice lawn watering text (GATE_LAWN_WATERING_TEXT_VOICE, owner 2026-12-04) ──
+
+const GSM7_FIRST_NAME_RE = /^[A-Za-z][A-Za-z'-]{0,19}$/;
+const KEEP_OFF_LINES = Object.freeze({
+  dry: "Keep people and pets off the lawn until it's dry (your tech confirms timing).",
+  watered_in_and_dry: "Keep people and pets off the lawn until it dries, is watered in, and dries again (your tech confirms timing).",
+});
+
+function cleanTechFirstName(raw) {
+  const first = String(raw || '').trim().split(/\s+/)[0] || '';
+  return GSM7_FIRST_NAME_RE.test(first) ? first : null;
+}
+
+function keepOffLineFor(reentryRule) {
+  return (typeof reentryRule === 'string' && KEEP_OFF_LINES[reentryRule]) || null;
+}
+
+function humanWhenPhrase(morningWindow, byLabel, includeOffDay) {
+  if (morningWindow && morningWindow.endsWith(` ${EARLY_MORNING_PHRASE}`)) {
+    const day = morningWindow.slice(0, -(EARLY_MORNING_PHRASE.length + 1));
+    return includeOffDay ? `${day} morning (12:01-4 AM, ok on an off day)` : `${day} morning (12:01-4 AM)`;
+  }
+  if (morningWindow) {
+    return includeOffDay ? `${morningWindow} (ok on an off day)` : morningWindow;
+  }
+  return includeOffDay ? `by ${byLabel} (ok on an off day)` : `by ${byLabel}`;
+}
+
+function humanRunDetail(instruction, when, preferInches) {
+  const m = instruction.minutes || {};
+  if (instruction.amountOnly === true || preferInches) {
+    const amount = formatInches(instruction.waterInInches);
+    return amount ? `about ${amount} ${when}` : null;
+  }
+  if (posNum(m.measured)) return `about ${m.measured} min per zone ${when}`;
+  const spray = posNum(m.spray);
+  const rotor = posNum(m.rotor);
+  if (spray && rotor) return `${when}: spray zones about ${spray} min, rotors about ${rotor} min`;
+  if (spray || rotor) return `about ${spray || rotor} min per zone ${when}`;
+  if (m.unknown === true) return `one full cycle per zone ${when}`;
+  return null;
+}
+
+function parseHoldInfo(instruction) {
+  const until = label(instruction.holdUntilLabel);
+  if (!until) return null;
+  if (!instruction.holdUntil) {
+    return until === DRY_LABEL ? { dryOnly: true } : null;
+  }
+  const waitsForDry = typeof instruction.holdUntilPlanLabel === 'string' && instruction.holdUntilPlanLabel !== until;
+  return { dryOnly: false, until, waitsForDry };
+}
+
+function humanForecastLine(instruction, forecastLine) {
+  if (!forecastLine || !instruction || !instruction.forecast) return null;
+  const { forecast } = instruction;
+  const rain = formatInches(forecast.inches);
+  const amount = formatInches(instruction.waterInInches);
+  const checkpoint = label(forecast.checkpointLabel);
+  if (!rain || !amount || !checkpoint) return null;
+  if (forecast.afterHold === true) {
+    const from = label(instruction.holdUntilLabel);
+    if (!from) return null;
+    return `About ${rain} of rain is forecast between ${from} and ${checkpoint} - if ${amount} falls, skip watering; if not, run it.`;
+  }
+  return `About ${rain} of rain is forecast by ${checkpoint} - if ${amount} falls, skip watering; if not, run it.`;
+}
+
+function humanHoldPrefix(hold) {
+  if (hold.dryOnly) return 'Hold off watering until the treatment is dry.';
+  return hold.waitsForDry
+    ? `Hold off watering until ${hold.until} and it's dry.`
+    : `Hold off watering until ${hold.until}.`;
+}
+
+function humanHoldRunLead(hold) {
+  if (hold.dryOnly) return 'Let it dry first, then run';
+  return hold.waitsForDry
+    ? `Hold off watering until ${hold.until} and it's dry, then run`
+    : `Hold off watering until ${hold.until}, then run`;
+}
+
+function buildHumanLongWindowParts(instruction, hold, by) {
+  const amount = formatInches(instruction.waterInInches);
+  if (!amount) return null;
+  const parts = [];
+  if (hold) parts.push(humanHoldPrefix(hold));
+  parts.push(`${hold ? 'Then get' : 'Get'} about ${amount} of water by ${by}. ${COUNTS}`);
+  return parts;
+}
+
+function buildHumanActionParts(instruction, opts) {
+  const { state } = instruction;
+  if (state === 'none') return ['No watering change today - keep your normal schedule.'];
+  const hold = state !== 'water_in' ? parseHoldInfo(instruction) : null;
+  if (state !== 'water_in' && !hold) return null;
+  if (state === 'hold') return [humanHoldPrefix(hold)];
+  const by = label(instruction.waterInByLabel);
+  if (!by) return null;
+  if (instruction.longWindow === true) return buildHumanLongWindowParts(instruction, hold, by);
+  const when = humanWhenPhrase(opts.morningWindow, by, opts.includeOffDay);
+  const detail = humanRunDetail(instruction, when, opts.preferInches);
+  if (!detail) return null;
+  const parts = [hold ? `${humanHoldRunLead(hold)} ${detail}.` : `Run ${detail}.`];
+  if (instruction.later) {
+    const later = laterSentence(instruction);
+    if (!later) return null;
+    parts.push(later);
+  }
+  const rain = opts.includeRain && opts.forecastLine ? humanForecastLine(instruction, opts.forecastLine) : null;
+  if (rain) parts.push(rain);
+  return parts;
+}
+
+function assembleHumanBody(instruction, opts) {
+  const tech = opts.tech;
+  const lead = opts.shortLead
+    ? (tech ? `${tech} at Waves:` : 'Waves:')
+    : (tech ? `Hey, it's ${tech} with Waves.` : "Hey, it's Waves.");
+  const keepOff = opts.keepOff;
+  const actionParts = buildHumanActionParts(instruction, opts);
+  if (!actionParts) return null;
+  return ascii([lead, keepOff, ...actionParts].filter(Boolean).join(' '));
+}
+
+const TRIM_PASSES = Object.freeze([
+  { shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
+  { shortLead: false, includeOffDay: false, includeRain: true, preferInches: false },
+  { shortLead: true, includeOffDay: false, includeRain: true, preferInches: false },
+  { shortLead: true, includeOffDay: false, includeRain: false, preferInches: false },
+  { shortLead: true, includeOffDay: false, includeRain: false, preferInches: true },
+]);
+
+/**
+ * Natural, deterministic tech-voice lawn watering text (GATE_LAWN_WATERING_TEXT_VOICE, owner 2026-12-04).
+ * Pure: no db, no clock, no gate. Always GSM-7 ASCII within `maxSegments` (default 2), using safety-preserving
+ * priority trimming (never drops hold or keep-off; returns null for unknown shapes or anything still over budget).
+ * @returns {string|null}
+ */
+function humanWateringText(instruction, {
+  morningWindow = null,
+  techFirstName = null,
+  reentryRule = null,
+  forecastLine = null,
+  maxSegments = 2,
+} = {}) {
+  if (!instruction || typeof instruction !== 'object') return null;
+  if (!['none', 'hold', 'water_in', 'hold_then_water_in'].includes(instruction.state)) return null;
+  const tech = cleanTechFirstName(techFirstName);
+  const keepOff = keepOffLineFor(reentryRule);
+  for (const pass of TRIM_PASSES) {
+    const body = assembleHumanBody(instruction, { ...pass, morningWindow, forecastLine, tech, keepOff });
+    if (!body) continue;
+    const { encoding, segmentCount } = countSegments(body);
+    if (encoding === 'GSM_7' && segmentCount <= maxSegments) return body;
+  }
+  return null;
+}
+
+module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText };
