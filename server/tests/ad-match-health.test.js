@@ -10,7 +10,7 @@ const mockState = {
 jest.mock('../models/db', () => {
   const builder = (table) => {
     const q = {};
-    for (const m of ['leftJoin', 'where', 'whereNull', 'whereNotIn', 'whereRaw', 'groupBy']) q[m] = jest.fn(() => q);
+    for (const m of ['leftJoin', 'where', 'whereIn', 'whereNull', 'whereNotIn', 'whereRaw', 'groupBy']) q[m] = jest.fn(() => q);
     q.select = jest.fn(async () => {
       if (table === 'google_ads_conversion_uploads') return mockState.googleUploads;
       if (table === 'meta_conversion_uploads') return mockState.metaUploads;
@@ -233,6 +233,21 @@ test('unconfigured or failing platform retains unresolved prior issues instead o
   });
   expect(out.issues).toEqual(['google:Waves - Qualified Lead:low', 'meta:Lead:low']);
   expect(OpsDigest.resolveOpsDigest).not.toHaveBeenCalled();
+
+  // Resolved Google issue with no open Meta issues retires cleanly even when Meta is unconfigured
+  jest.clearAllMocks();
+  Episodes.openAdminAlertMetadata.mockResolvedValue([{ opsKey: DIGEST_KEY, itemKeys: ['google:Waves - Qualified Lead:low'] }]);
+  await runAdMatchHealth({
+    now: NOW,
+    customer: mockCustomerWith([{
+      offline_conversion_upload_conversion_action_summary: {
+        conversion_action_name: 'Waves - Qualified Lead',
+        daily_summaries: [{ upload_date: '2026-12-01 06:40:00', successful_count: 5 }],
+      },
+    }]),
+    fetchImpl: mockMetaFetch(),
+  });
+  expect(OpsDigest.resolveOpsDigest).toHaveBeenCalledTimes(1);
 });
 
 test('Meta stats pagination overflow throws instead of flagging truncated counts', async () => {

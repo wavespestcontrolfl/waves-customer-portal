@@ -85,13 +85,17 @@ function aggregateGoogleSummaries(rows, firstDay, lastDay) {
   return totals;
 }
 
+const GOOGLE_LIVE_STATUSES = ['sent', 'pending', 'failed', 'partial_success'];
+const META_LIVE_STATUSES = ['sent', 'failed'];
+
 async function readGoogleMatch(now, customer) {
   if (!customer) return { configured: false, comparisons: [] };
   const win = settledGoogleWindow(now);
+  const tsExpr = 'COALESCE(sent_at, updated_at, created_at)';
   const [sentRows, summaryRows] = await Promise.all([
     db('google_ads_conversion_uploads')
-      .where('validate_only', false).where('status', 'sent')
-      .where('sent_at', '>=', win.sinceTs).where('sent_at', '<', win.untilTs)
+      .where('validate_only', false).whereIn('status', GOOGLE_LIVE_STATUSES)
+      .whereRaw(`${tsExpr} >= ?`, [win.sinceTs]).whereRaw(`${tsExpr} < ?`, [win.untilTs])
       .groupBy('conversion_type').select('conversion_type', db.raw('count(*)::int AS n')),
     customer.query(`SELECT offline_conversion_upload_conversion_action_summary.conversion_action_name,
       offline_conversion_upload_conversion_action_summary.daily_summaries FROM offline_conversion_upload_conversion_action_summary`),
@@ -139,10 +143,11 @@ async function readMetaMatch(now, fetchImpl = global.fetch) {
   const token = metaToken();
   if (!pixelId || !token) return { configured: false, comparisons: [], pageViews: null };
   const win = settledMetaWindow(now);
+  const tsExpr = 'COALESCE(sent_at, updated_at, created_at)';
   const [sentRows, metaCounts] = await Promise.all([
     db('meta_conversion_uploads')
-      .where('test_mode', false).where('status', 'sent')
-      .where('sent_at', '>=', win.sinceTs).where('sent_at', '<', win.untilTs)
+      .where('test_mode', false).whereIn('status', META_LIVE_STATUSES)
+      .whereRaw(`${tsExpr} >= ?`, [win.sinceTs]).whereRaw(`${tsExpr} < ?`, [win.untilTs])
       .groupBy('event_name').select('event_name', db.raw('count(*)::int AS n')),
     fetchMetaPixelStats({ pixelId, token, startS: win.startS, endS: win.endS, fetchImpl }),
   ]);
@@ -216,16 +221,25 @@ async function preservedUncheckedIssues({ google, meta, leads }) {
   if (!google || !google.configured) uncheckedPrefixes.push('google:');
   if (!meta || !meta.configured) uncheckedPrefixes.push('meta:');
   if (!leads) uncheckedPrefixes.push('leads:');
-  if (!uncheckedPrefixes.length) return [];
-  const rows = await require('../admin-alert-episodes').openAdminAlertMetadata(db, DIGEST_KEY);
-  const kept = new Set();
-  for (const metaRow of rows) {
-    if (metaRow?.opsKey !== DIGEST_KEY && metaRow?.dedupeKey !== DIGEST_KEY) continue;
-    for (const k of metaRow.itemKeys || []) {
-      if (uncheckedPrefixes.some((p) => k.startsWith(p))) kept.add(k);
+  if (!uncheckedPrefixes.length) return { issues: [], knownPrior: true };
+  try {
+    const rows = await require('../admin-alert-episodes').openAdminAlertMetadata(db, DIGEST_KEY);
+    const matching = rows.filter((m) => m?.opsKey === DIGEST_KEY || m?.dedupeKey === DIGEST_KEY);
+    const knownPrior = matching.every((m) => Array.isArray(m.itemKeys));
+    const kept = new Set();
+    for (const metaRow of matching) {
+      for (const k of metaRow.itemKeys || []) {
+        if (uncheckedPrefixes.some((p) => k.startsWith(p))) kept.add(k);
+      }
     }
+    return {
+      issues: [...kept].sort().map((k) => ({ key: k, line: `- ${k} (retained while reader unavailable)` })),
+      knownPrior,
+    };
+  } catch (err) {
+    logger.warn(`[ad-match-health] prior digest lookup failed: ${err.message}`);
+    return { issues: [], knownPrior: false };
   }
-  return [...kept].sort().map((k) => ({ key: k, line: `- ${k} (retained while reader unavailable)` }));
 }
 
 async function runAdMatchHealth({ now = new Date(), customer = getCustomer(), fetchImpl = global.fetch } = {}) {
@@ -246,7 +260,7 @@ async function runAdMatchHealth({ now = new Date(), customer = getCustomer(), fe
   const evaluated = evaluateAll({ google, meta, leads });
   const retained = await preservedUncheckedIssues({ google, meta, leads });
   const seenKeys = new Set(evaluated.map((i) => i.key));
-  const issues = [...evaluated, ...retained.filter((i) => !seenKeys.has(i.key))];
+  const issues = [...evaluated, ...retained.issues.filter((i) => !seenKeys.has(i.key))];
   const snapshot = {
     checkedAt: now.toISOString(), google, meta, leads,
     issueCount: issues.length, issues: issues.map((i) => i.key), errors: failures,
@@ -255,7 +269,7 @@ async function runAdMatchHealth({ now = new Date(), customer = getCustomer(), fe
   const digest = await syncEngineeringDigest({
     key: DIGEST_KEY, subject: 'FIX: ad conversion match or lead sources need a look',
     ...composeMatchDigest(issues), resolvedBy: 'ad-match-health:clean-run',
-    preserveOnEmpty: failures.length > 0 || !google?.configured || !meta?.configured,
+    preserveOnEmpty: failures.length > 0 || !retained.knownPrior,
   });
   logger.info(`[ad-match-health] issues=${issues.length} unknownPct=${leads?.unknownPct ?? 'n/a'}% errors=${failures.length}`);
   if (failures.length) throw new Error(`ad match health: ${failures.join('; ')}`);
