@@ -2420,17 +2420,22 @@ export function OneTimeBreakdownCard({ breakdown, excludeServices = [], prepayWa
           section renders these rows, so the section's own row never shows).
           Only when the caller opted in — callers skip it when a recurring
           lawn section already carries the row. */}
-      {serviceDetailsRequest && oneTimeLawnGuideOffered({ items }) ? (
-        <ServiceDetailsRequestRow
-          token={serviceDetailsRequest.token}
-          serviceKey="lawn_care"
-          customerEmail={serviceDetailsRequest.customerEmail}
-          customerPhone={serviceDetailsRequest.customerPhone}
-          disabled={serviceDetailsRequest.disabled === true}
-          preview={serviceDetailsRequest.preview === true}
-          scope="one_time"
-        />
-      ) : null}
+      {serviceDetailsRequest && oneTimeLawnGuideOffered({ items }) ? (() => {
+        const oneTimeLawnItems = items.filter((item) => item && ONE_TIME_LAWN_GUIDE_SERVICES.has(item.service));
+        const oneTimeLawnMechanicalOnly = oneTimeLawnItems.length > 0 && oneTimeLawnItems.every((item) => item.service !== 'one_time_lawn');
+        return (
+          <ServiceDetailsRequestRow
+            token={serviceDetailsRequest.token}
+            serviceKey="lawn_care"
+            customerEmail={serviceDetailsRequest.customerEmail}
+            customerPhone={serviceDetailsRequest.customerPhone}
+            disabled={serviceDetailsRequest.disabled === true}
+            preview={serviceDetailsRequest.preview === true}
+            scope="one_time"
+            mechanicalOnly={oneTimeLawnMechanicalOnly}
+          />
+        );
+      })() : null}
     </div>
   );
 }
@@ -5323,9 +5328,59 @@ const SERVICE_CARD_HEADLINES = {
 // render the row (SERVICE_DETAILS_KEYS mirrors SERVICE_DETAILS_COPY).
 const SERVICE_DETAILS_KEYS = new Set(['pest_control', 'mosquito', 'termite_bait', 'lawn_care', 'tree_shrub']);
 
-// Universally-recognized icons for the details-packet actions (inline SVG,
-// currentColor — same pattern as QuestionsEscapeHatch's ChatIcon). The pills
-// are icon-ONLY (owner 2026-07-11) — the label lives in aria-label/title.
+const SERVICE_DETAILS_GUIDE_META = {
+  pest_control: {
+    label: 'Pest Protection',
+    bullets: [
+      'Inspects the exterior perimeter and treats eaves, accessible entry points, and harborage zones based on inspection findings, weather, and label directions; interior coverage depends on your selected plan (exterior-only plans can contact the office to add interior visits).',
+      'Someone needs to be home or provide access when interior service is scheduled; no need to be home for exterior-only visits.',
+      'Keep people and pets off treated surfaces until dry — your tech confirms product timing on site.',
+    ],
+  },
+  lawn_care: {
+    label: 'Lawn Care',
+    bullets: [
+      'Covers the recurring lawn services listed on your estimate (matched to your turf) — mowing is not included.',
+      'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow the product instructions in your visit report.',
+      'Weed control results develop over 10–14 days when included; stubborn weeds may need a follow-up spot round.',
+    ],
+    oneTimeBullets: [
+      'Covers the one-time lawn treatment listed on your quote — mowing is not included and no ongoing visits are billed unless you choose a plan.',
+      'Clear the yard before service, follow the mowing wait in your visit report (wait 2 uncut days after weed sprays), and follow your county watering schedule.',
+      'Keep people and pets off treated turf until liquid sprays dry or granular products are watered in — follow your tech’s product instructions on site.',
+    ],
+    mechanicalOnlyBullets: [
+      'Covers the mechanical turf work listed on your quote only (such as plugging, dethatching, or top-dressing) — no ongoing chemical program.',
+      'Clear toys, furniture, and pet waste before arrival, and flag shallow sprinkler heads, valve boxes, or invisible pet fences.',
+      'Follow the watering and mowing instructions on your visit report so fresh turf work settles cleanly.',
+    ],
+  },
+  mosquito: {
+    label: 'Mosquito Defense',
+    bullets: [
+      'Targets shaded foliage and resting zones around your yard plus standing-water checks.',
+      'Empty flower saucers, toys, and tarps holding water before service to help treatments last.',
+      'Keep people and pets off treated foliage until dry — your tech confirms re-entry on site.',
+    ],
+  },
+  tree_shrub: {
+    label: 'Tree & Shrub',
+    bullets: [
+      'Inspects ornamentals and palms for scale, whitefly, mites, and nutrient stress at every visit.',
+      'Applies targeted sprays or root-zone drenches matched to the plants on your property.',
+      'Follow your technician’s product instructions in your visit report before allowing people and pets back onto treated plants or soil (until sprays dry or drenches are watered in).',
+    ],
+  },
+  termite_bait: {
+    label: 'Termite Defense',
+    bullets: [
+      'In-ground perimeter bait stations installed below grade with locked lids — no interior disruption.',
+      'Stations are checked on schedule and cartridges are replaced based on consumption and condition.',
+      'Keep landscaping and mulch from burying station caps, and never move or open a station.',
+    ],
+  },
+};
+
 function PdfDocIcon() {
   return (
     <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -5335,27 +5390,11 @@ function PdfDocIcon() {
     </svg>
   );
 }
-function EnvelopeIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2" y="4" width="20" height="16" rx="2" />
-      <path d="m22 7-10 6L2 7" />
-    </svg>
-  );
-}
-function ChatBubbleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-    </svg>
-  );
-}
 
-// Details-packet action pill — the page's gold CTA treatment (gc-section-cta),
-// icon-only: square-ish padding keeps a ≥44px tap target without a text label.
+// Details-packet action pill — labeled gold CTA button (`DO SIMPLE BUTTON`).
 const DETAILS_ACTION_STYLE = (disabled) => ({
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-  padding: '12px 16px', fontSize: 14, fontWeight: 700,
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+  padding: '12px 18px', fontSize: 14, fontWeight: 700,
   textDecoration: 'none',
   pointerEvents: disabled ? 'none' : 'auto', opacity: disabled ? 0.6 : 1,
 });
@@ -5364,104 +5403,48 @@ const DETAILS_ACTION_STYLE = (disabled) => ({
 // for the one-time variant of the guide; the server honors it only when a
 // one-time lawn row is on the estimate, so a lawn toggle estimate in one-time
 // mode never serves the recurring program guide under the one-time row.
-function ServiceDetailsRequestRow({ token, serviceKey, customerEmail, customerPhone, disabled = false, preview = false, scope = null }) {
-  const [state, setState] = useState({ status: 'idle', channel: null, message: '' });
+function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview = false, scope = null, mechanicalOnly = false }) {
   if (!SERVICE_DETAILS_KEYS.has(serviceKey)) return null;
-  const send = async (channel) => {
-    // Staff draft preview mirrors the customer layout for parity but never
-    // fires a real send: the estimate hasn't reached the customer yet, and
-    // the PDF endpoint 404s on drafts by design. The buttons render inert.
-    if (preview || state.status === 'sending') return;
-    setState({ status: 'sending', channel, message: '' });
-    try {
-      const r = await fetch(`${API_BASE}/estimates/${token}/service-details/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ service: serviceKey, channel, ...(scope === 'one_time' ? { scope } : {}) }),
-      });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok || !body.ok) {
-        setState({ status: 'error', channel, message: body.error || 'Could not send right now — call or text us and we\u2019ll get it to you.' });
-        return;
-      }
-      setState({ status: 'sent', channel, message: '' });
-    } catch {
-      setState({ status: 'error', channel, message: 'Could not send right now — call or text us and we\u2019ll get it to you.' });
-    }
-  };
-  const sentLabel = state.channel === 'email'
-    ? `Sent! Check ${customerEmail || 'your email'}.`
-    : 'Sent! Check your texts for the link.';
+  const meta = SERVICE_DETAILS_GUIDE_META[serviceKey] || { label: 'Service', bullets: [] };
+  const bullets = serviceKey === 'lawn_care' && scope === 'one_time'
+    ? (mechanicalOnly ? meta.mechanicalOnlyBullets : meta.oneTimeBullets)
+    : meta.bullets;
+  const pdfHref = preview
+    ? undefined
+    : `${API_BASE}/estimates/${token}/service-details/${serviceKey}/pdf${scope === 'one_time' ? '?scope=one_time' : ''}`;
   return (
-    <div style={{ borderTop: `1px solid ${ESTIMATE_BORDER}`, marginTop: 16, paddingTop: 14, textAlign: 'center' }}>
-      <div style={{ fontSize: 14, color: ESTIMATE_MUTED, lineHeight: 1.45, marginBottom: 10 }}>
-        Want the fine print? Get the full details PDF.
-      </div>
-      {state.status === 'sent' ? (
-        <div style={{ fontSize: 14, fontWeight: 700, color: W.green }}>
-          <span aria-hidden="true" style={{ marginRight: 6 }}>&#10003;</span>{sentLabel}
-        </div>
-      ) : (
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-          {/* Direct view — opens the same tokenized PDF the send flows
-              deliver, in a new tab where the browser's own print / download
-              / share (incl. the mobile share sheet) take over. Rendered
-              first so customers aren't forced through a send to read it.
-              All three actions wear the page's gold CTA pill
-              (gc-section-cta) as icon-only buttons (owner 2026-07-11) —
-              the intro line above supplies the context, aria-label/title
-              carry the action name. */}
-          <a
-            className="gc-section-cta"
-            data-glass-pill=""
-            href={preview ? undefined : `${API_BASE}/estimates/${token}/service-details/${serviceKey}/pdf${scope === 'one_time' ? '?scope=one_time' : ''}`}
-            target={preview ? undefined : '_blank'}
-            rel={preview ? undefined : 'noopener noreferrer'}
-            onClick={preview ? (e) => e.preventDefault() : undefined}
-            aria-label="View the PDF"
-            title="View the PDF"
-            style={{ ...DETAILS_ACTION_STYLE(preview ? false : disabled), ...(preview ? { cursor: 'pointer' } : null) }}
-          >
-            <PdfDocIcon />
-          </a>
-          {customerEmail ? (
-            <button
-              type="button"
-              className="gc-section-cta"
-              data-glass-pill=""
-              disabled={!preview && (disabled || state.status === 'sending')}
-              onClick={preview ? undefined : () => send('email')}
-              aria-label="Email me the PDF"
-              title="Email me the PDF"
-              style={DETAILS_ACTION_STYLE(preview ? false : (disabled || state.status === 'sending'))}
-            >
-              <EnvelopeIcon />
-            </button>
-          ) : null}
-          {customerPhone ? (
-            <button
-              type="button"
-              className="gc-section-cta"
-              data-glass-pill=""
-              disabled={!preview && (disabled || state.status === 'sending')}
-              onClick={preview ? undefined : () => send('sms')}
-              aria-label="Text me the link"
-              title="Text me the link"
-              style={DETAILS_ACTION_STYLE(preview ? false : (disabled || state.status === 'sending'))}
-            >
-              <ChatBubbleIcon />
-            </button>
-          ) : null}
-          {preview ? (
-            <div style={{ flexBasis: '100%', fontSize: 14, color: ESTIMATE_MUTED, marginTop: 4, fontStyle: 'italic' }}>
-              Preview only. This is exactly what the customer sees; the buttons become active once the estimate is sent.
-            </div>
-          ) : null}
-        </div>
-      )}
-      {state.status === 'error' ? (
-        <div style={{ fontSize: 14, color: W.noticeText, fontWeight: 600, marginTop: 8 }}>{state.message}</div>
+    <div style={{ borderTop: `1px solid ${ESTIMATE_BORDER}`, marginTop: 16, paddingTop: 14 }}>
+      {bullets.length > 0 ? (
+        <details style={{ marginBottom: 12, textAlign: 'left', background: '#F8FAFC', borderRadius: 10, padding: '8px 12px', border: `1px solid ${ESTIMATE_BORDER}` }}>
+          <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: COLORS.navy }}>
+            What to expect &amp; how to prepare
+          </summary>
+          <ul style={{ margin: '8px 0 2px', paddingLeft: 18, fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.45 }}>
+            {bullets.map((line) => (
+              <li key={line} style={{ marginBottom: 4 }}>{line}</li>
+            ))}
+          </ul>
+        </details>
       ) : null}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+        <a
+          className="gc-section-cta"
+          data-glass-pill=""
+          href={pdfHref}
+          target={preview ? undefined : '_blank'}
+          rel={preview ? undefined : 'noopener noreferrer'}
+          onClick={preview ? (e) => e.preventDefault() : undefined}
+          style={{ ...DETAILS_ACTION_STYLE(preview ? false : disabled), ...(preview ? { cursor: 'pointer' } : null) }}
+        >
+          <PdfDocIcon />
+          <span>Read {meta.label} Guide (PDF)</span>
+        </a>
+        {preview ? (
+          <div style={{ flexBasis: '100%', fontSize: 14, color: ESTIMATE_MUTED, marginTop: 4, fontStyle: 'italic', textAlign: 'center' }}>
+            Preview only. This is exactly what the customer sees; the button becomes active once the estimate is sent.
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

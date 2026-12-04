@@ -85,6 +85,7 @@ jest.mock('../routes/estimate-public', () => ({
   composeEstimateDataPayload: jest.fn((...args) => require('./helpers/estimate-document-payload').documentPayloadFromRow(...args)),
   findLinkedUpcomingAppointment: jest.fn(async () => null), adoptionServiceModesForContract: jest.fn(() => []),
   acceptanceServiceLists: jest.fn(), bookingServiceFor: jest.fn(),
+  availableServiceGuidesForEstimate: jest.fn(async () => []),
   buildPricingBundle: jest.fn(async () => ({ services: [] })),
   estimateClosedOnline: jest.fn(() => false),
 }));

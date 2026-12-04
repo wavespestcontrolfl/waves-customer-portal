@@ -455,4 +455,79 @@ describe('saved estimate send confirmation',()=>{
   expect(bodies[1]).not.toHaveProperty('productDocs');
   expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
  });
+
+ it('offers unchecked Service Guide PDF toggle, enforces max 1 attachment with Estimate PDF, and sends attachServiceGuideKey on email',async()=>{
+  const previewWithGuides={
+   ...preview,
+   canAttachPdf:true,
+   availableServiceGuides:[
+    {key:'pest_control',label:'Pest Protection'},
+    {key:'lawn_care',label:'Lawn Care'},
+   ],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{email:{ok:true,real:true}}});
+   return json(previewWithGuides);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+
+  const estBox=screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i});
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Service Guide PDF \(no estimate total\)/i});
+  expect(estBox).not.toBeChecked();
+  expect(guideBox).not.toBeChecked();
+  expect(screen.getByText(/Choose either the Estimate PDF or one Service Guide PDF/i)).toBeInTheDocument();
+
+  fireEvent.click(estBox);
+  expect(estBox).toBeChecked();
+  fireEvent.click(guideBox);
+  expect(guideBox).toBeChecked();
+  expect(estBox).not.toBeChecked();
+
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText('Select Service Guide PDF'),{target:{value:'lawn_care'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.attachServiceGuideKey).toBe('lawn_care');
+  expect(body).not.toHaveProperty('attachPdf');
+ });
+
+ it('unlocks controls and clears attachServiceGuideKey after a pre-dispatch 403 SERVICE_GUIDE_DISABLED response',async()=>{
+  let posts=0;
+  const previewWithGuides={
+   ...preview,
+   canAttachPdf:true,
+   availableServiceGuides:[{key:'pest_control',label:'Pest Protection'}],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){
+    posts++;
+    if(posts===1) return json({code:'SERVICE_GUIDE_DISABLED',error:'Service Guide PDF attachments are currently disabled.'},403);
+    return json({sent:true,channels:{email:{ok:true,real:true}}});
+   }
+   return json(previewWithGuides);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  const guideBox=screen.getByRole('checkbox',{name:/Attach Pest Protection Guide PDF \(no estimate total\)/i});
+  fireEvent.click(guideBox);
+  expect(guideBox).toBeChecked();
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Service Guide PDF attachments are currently disabled.');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Retrying checks the same attempt');
+  expect(guideBox).not.toBeChecked();
+
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  expect(await screen.findByText(/provider accepted; delivery not confirmed/)).toBeInTheDocument();
+  const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  expect(bodies).toHaveLength(2);
+  expect(bodies[0].attachServiceGuideKey).toBe('pest_control');
+  expect(bodies[1]).not.toHaveProperty('attachServiceGuideKey');
+  expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
+ });
 });

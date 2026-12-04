@@ -970,31 +970,30 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
   const request = { token: 'tok-otl', customerEmail: 'a@b.com', customerPhone: '+19415551234', disabled: false, preview: false };
   const lawnBreakdown = (service) => ({ total: 450, items: [{ service, label: 'Lawn work', amount: 450, kind: 'charge' }] });
 
-  it.each(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing'])('offers the lawn_care guide on a one-time %s row', (service) => {
+  it.each(['one_time_lawn', 'plugging', 'dethatching', 'top_dressing'])('offers the lawn_care guide on a one-time %s row with one clear button', (service) => {
     render(<OneTimeBreakdownCard breakdown={lawnBreakdown(service)} serviceDetailsRequest={request} />);
-    const link = screen.getByLabelText('View the PDF').closest('a');
+    const link = screen.getByRole('link', { name: /Read Lawn Care Guide \(PDF\)/i });
     // The one-time card asks for the one-time variant of the guide.
     expect(link.getAttribute('href')).toMatch(/\/estimates\/tok-otl\/service-details\/lawn_care\/pdf\?scope=one_time$/);
-    expect(screen.getByRole('button', { name: /Email me the PDF/ })).toBeInTheDocument();
+    expect(screen.getByText(/What to expect & how to prepare/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Email me the PDF/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Text me the link/ })).not.toBeInTheDocument();
   });
 
-  it('the email send carries the one-time scope hint', async () => {
-    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, channel: 'email' }) }));
-    const prior = global.fetch;
-    global.fetch = fetchMock;
-    try {
-      render(<OneTimeBreakdownCard breakdown={lawnBreakdown('plugging')} serviceDetailsRequest={request} />);
-      fireEvent.click(screen.getByRole('button', { name: /Email me the PDF/ }));
-      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ service: 'lawn_care', channel: 'email', scope: 'one_time' });
-    } finally {
-      global.fetch = prior;
-    }
+  it('scopes inline lawn summary to mechanical-only work vs one-time lawn treatment', () => {
+    const { rerender } = render(<OneTimeBreakdownCard breakdown={lawnBreakdown('plugging')} serviceDetailsRequest={request} />);
+    expect(screen.getByText(/Covers the mechanical turf work listed on your quote only/i)).toBeInTheDocument();
+    expect(screen.queryByText(/seasonal fertilization/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/weed control/i)).not.toBeInTheDocument();
+
+    rerender(<OneTimeBreakdownCard breakdown={lawnBreakdown('one_time_lawn')} serviceDetailsRequest={request} />);
+    expect(screen.getByText(/Covers the one-time lawn treatment listed on your quote/i)).toBeInTheDocument();
+    expect(screen.queryByText(/seasonal fertilization/i)).not.toBeInTheDocument();
   });
 
   it('renders no guide row when the caller did not opt in', () => {
     render(<OneTimeBreakdownCard breakdown={lawnBreakdown('plugging')} />);
-    expect(screen.queryByLabelText('View the PDF')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
   });
 
   it('renders no guide row for one-time work that is not a lawn line', () => {
@@ -1002,7 +1001,7 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
       breakdown={{ total: 150, items: [{ service: 'one_time_pest', label: 'One-time pest treatment', amount: 150, kind: 'charge' }] }}
       serviceDetailsRequest={request}
     />);
-    expect(screen.queryByLabelText('View the PDF')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
   });
 
   it('oneTimeLawnGuideOffered only matches the four lawn specialty keys', () => {
@@ -2673,25 +2672,20 @@ describe('ServiceSection — details-packet preview parity', () => {
     />,
   );
 
-  it('links View the PDF and shows no preview caption on a live estimate', () => {
+  it('links Read Guide PDF with collapsible prep summary and no preview caption on a live estimate', () => {
     renderRow(false);
-    // Icon-only pill (owner 2026-07-11): the action name lives in aria-label.
-    const link = screen.getByLabelText('View the PDF').closest('a');
+    const link = screen.getByRole('link', { name: /Read Lawn Care Guide \(PDF\)/i });
     expect(link.getAttribute('href')).toContain('/estimates/tok-123/service-details/lawn_care/pdf');
+    expect(screen.getByText(/What to expect & how to prepare/i)).toBeInTheDocument();
     expect(screen.queryByText(/Preview only\./)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Email me the PDF/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Text me the link/ })).not.toBeInTheDocument();
   });
 
-  it('renders the row inert with a preview caption in the staff draft preview', () => {
+  it('renders the simple button inert with a preview caption in the staff draft preview', () => {
     renderRow(true);
-    // View the PDF renders for customer-view parity but carries no href — a
-    // draft has no public PDF, so the link must not be able to navigate to a
-    // 404.
-    const link = screen.getByLabelText('View the PDF').closest('a');
+    const link = screen.getByText(/Read Lawn Care Guide \(PDF\)/i).closest('a');
     expect(link.getAttribute('href')).toBeNull();
-    // The send buttons still render (parity) but the caption makes clear they
-    // are inert until the estimate is sent.
-    expect(screen.getByRole('button', { name: /Email me the PDF/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Text me the link/ })).toBeInTheDocument();
     expect(screen.getByText(/Preview only\./)).toBeInTheDocument();
   });
 });
