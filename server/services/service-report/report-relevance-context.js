@@ -12,6 +12,7 @@ const { PROPERTY_SCOPE_COLUMNS } = require('./same-line-visit');
 const { parseJsonObject, serviceRecordSuppressesCustomerArtifacts } = require('../pest-pressure/history-filter');
 const { isPerformedVisitOutcome } = require('../pest-pressure/first-visit');
 const { provenFindingRows } = require('./finding-provenance');
+const { CLEAN_VISIT_FINDINGS } = require('./no-activity-finding');
 const { customerCopyViolations, heldAccessCode } = require('./technician-report-copy');
 const { checkWaterMowDeny, checkReentryPattern, checkSubDayDuration, checkBannedCopy, checkOverpromise, checkSafetyClaim } = require('./lawn-copy-guards');
 const { isSupportProduct } = require('./treatment-summary');
@@ -156,11 +157,11 @@ function pushPestPairs(pairs, incoming) {
 
 function provenFindingPairs(f) {
   if (!f || f.category === 'no_activity' || f.category === 'conducive_condition') return [];
-  const text = `${f.title || ''} ${f.detail || ''}`.trim();
-  if (!text || NEGATION_RE.test(text) || ADVISORY_ONLY_RE.test(f.title || '') || !OBSERVED_ACTIVITY_RE.test(text)) return [];
-  const fPests = tokensIn(text, PEST_TOKENS);
+  const title = String(f.title || '').trim();
+  if (!title || NEGATION_RE.test(title) || ADVISORY_ONLY_RE.test(title) || !OBSERVED_ACTIVITY_RE.test(title)) return [];
+  const fPests = tokensIn(title, PEST_TOKENS);
   if (!fPests.length) return [];
-  const fZones = tokensIn(text, ZONE_TOKENS);
+  const fZones = tokensIn(title, ZONE_TOKENS);
   const zone = fZones.length === 1 ? fZones[0] : null;
   return fPests.map((pest) => ({ pest, zone }));
 }
@@ -197,11 +198,14 @@ function summarizePestMethods(products) {
   return labels;
 }
 
+const CANONICAL_PEST_CLEAR_TITLE = CLEAN_VISIT_FINDINGS.pest.title.toLowerCase();
+
 function isWholeVisitAllClear(structured, rawFindings, provenFindings) {
   const raw = Array.isArray(rawFindings) ? rawFindings : [];
   const proven = Array.isArray(provenFindings) ? provenFindings : [];
   if (raw.some((f) => f && f.category !== 'no_activity') || proven.some((f) => f && f.category !== 'no_activity')) return false;
-  return isNegatedActivity(structured) || proven.some((f) => f?.category === 'no_activity');
+  return isNegatedActivity(structured)
+    || proven.some((f) => f?.category === 'no_activity' && String(f.title || '').trim().toLowerCase() === CANONICAL_PEST_CLEAR_TITLE);
 }
 
 function buildPestContinuity({ priorDateLabel, priorRawFindings, priorProvenFindings, priorProducts, currentStructured, currentRawFindings, currentProvenFindings }) {
@@ -420,7 +424,10 @@ function buildFreezeRelevanceUpdateQuery(knex, serviceId, payload) {
 }
 
 function isSafeWateringInstruction(inst) {
-  return Boolean(inst?.state && Array.isArray(inst.lines) && inst.lines.every(isSafeCustomerLine) && (!inst.mowHold?.line || isSafeCustomerLine(inst.mowHold.line)));
+  if (!inst?.state || !Array.isArray(inst.lines)) return false;
+  if (inst.later?.lines !== undefined && !Array.isArray(inst.later.lines)) return false;
+  const all = [...inst.lines, ...(inst.later?.lines || []), ...(inst.mowHold?.line ? [inst.mowHold.line] : [])];
+  return all.every((s) => typeof s === 'string' && isSafeCustomerLine(s));
 }
 
 function assembleRelevancePayload(seasonal, continuity, watering) {

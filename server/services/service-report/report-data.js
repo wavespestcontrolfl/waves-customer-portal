@@ -4218,9 +4218,11 @@ function bannerSetupExtras(instruction) {
 // banner (state null, no lines).
 function isSafeFallbackInstruction(inst) {
   if (!inst || !Array.isArray(inst.lines)) return false;
+  if (inst.later?.lines !== undefined && !Array.isArray(inst.later.lines)) return false;
   const { customerCopyViolations, heldAccessCode } = require('./technician-report-copy');
   const ok = (s) => typeof s === 'string' && customerCopyViolations(s).length === 0 && !heldAccessCode(s);
-  return inst.lines.every(ok) && (!inst.mowHold?.line || ok(inst.mowHold.line));
+  const all = [...inst.lines, ...(inst.later?.lines || []), ...(inst.mowHold?.line ? [inst.mowHold.line] : [])];
+  return all.every(ok);
 }
 
 async function resolveLiveFallbackBanner({ structured, rulesKnown, products, service, completionTime, lawnClosedLate, opts, knex }) {

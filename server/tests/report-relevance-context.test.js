@@ -90,8 +90,8 @@ describe('report-relevance-context — past-visit continuity', () => {
         products: [{ application_method: 'perimeter_spray', product_name: 'Taurus SC' }],
       },
       currentStructured: {},
-      currentRawFindings: [{ category: 'no_activity', title: 'No active pest activity observed', detail: 'Inspected perimeter.' }],
-      currentProvenFindings: [{ category: 'no_activity', title: 'No active pest activity observed', detail: 'Inspected perimeter.' }],
+      currentRawFindings: [{ category: 'no_activity', title: 'No activity observed this visit', detail: 'All inspected zones were clear.' }],
+      currentProvenFindings: [{ category: 'no_activity', title: 'No activity observed this visit', detail: 'All inspected zones were clear.' }],
     });
 
     expect(res).not.toBeNull();
@@ -290,7 +290,37 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentRawFindings: [{ category: 'no_activity', title: 'No active pest activity observed' }],
       currentProvenFindings: [],
     });
-    expect(suppressedClear.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
+    // Area-specific no_activity ("Garage clear") never becomes a whole-visit all-clear.
+    const garageClear = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [{ category: 'observation', title: 'Activity noted: Ants.', detail: null }],
+        provenFindings: [],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [{ category: 'no_activity', title: 'Garage clear', detail: 'Garage inspected.' }],
+      currentProvenFindings: [{ category: 'no_activity', title: 'Garage clear', detail: 'Garage inspected.' }],
+    });
+    expect(garageClear.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
+
+    // Detail advisory ("Monitor the garage for spiders") never leaks onto a title-only ant finding.
+    const titleOnly = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [],
+        provenFindings: [{ category: 'observation', title: 'Ant trail observed', detail: 'Monitor the garage for spiders' }],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [],
+      currentProvenFindings: [],
+    });
+    expect(titleOnly.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
   });
 
   test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {
