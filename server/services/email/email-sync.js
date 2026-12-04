@@ -615,11 +615,11 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
   try {
     const { gateEnvValue } = require('../../config/feature-gates');
     if (gateEnvValue('GATE_PURCHASE_RECEIPT_RESTOCK')) {
-      const { isAmazonDeliveredEmail } = require('../purchase-receipts/amazon-delivery-parser');
-      if (isAmazonDeliveredEmail(email)) {
+      const sweep = require('../purchase-receipts/sweep');
+      if (sweep.isReceiptTriggerEmail(email)) {
         setImmediate(() => {
-          require('../purchase-receipts/sweep').processReceiptEmail(email).catch((err) => {
-            logger.error(`[email-sync] Amazon delivery restock failed for ${email.id}: ${err?.message || err}`);
+          sweep.processReceiptEmail(email).catch((err) => {
+            logger.error(`[email-sync] purchase receipt restock failed for ${email.id}: ${err?.message || err}`);
           });
         });
       }
