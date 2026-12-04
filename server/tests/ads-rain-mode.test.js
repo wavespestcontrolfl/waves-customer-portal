@@ -475,5 +475,30 @@ describe('recordRun', () => {
     }));
     expect(rainMode.countWetHours(nullThunder, '2026-11-25')).toEqual({ wet: 0, missing: 4 });
   });
+
+  test('elapsed-hour retention preserves prior thunder classification once morning hours fall off NWS', async () => {
+    const morningHrs = Array.from({ length: 9 }, (_, i) => ({
+      startTime: `2026-12-01T${String(8 + i).padStart(2, '0')}:00:00-05:00`,
+      rainChance: i < 4 ? 50 : 10,
+      hasThunder: i < 4,
+    }));
+    const afternoonOnly = morningHrs.slice(4); // 8-11 AM dropped by noon
+    const conn = fakeConn({ campaigns });
+    const run1 = await rainMode.recordRun({
+      now: new Date('2026-12-01T12:30:00Z'), // 07:30 ET
+      conn,
+      read: jest.fn(async () => morningHrs),
+      fetchRain: jest.fn(),
+    });
+    expect(run1.call).toBe('rain');
+    const run2 = await rainMode.recordRun({
+      now: new Date('2026-12-01T17:30:00Z'), // 12:30 ET (after 8-11 AM dropped)
+      conn,
+      read: jest.fn(async () => afternoonOnly),
+      fetchRain: jest.fn(),
+    });
+    expect(run2.forecast_call).toBe('rain');
+    expect(run2.call).toBe('rain');
+  });
 });
 

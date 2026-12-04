@@ -91,20 +91,21 @@ function rainClassOf(campaign) {
 /** Work hours of `day` at seasonal threshold (movePctForDate: 60% Nov–May, 70% Jun–Oct, or thunder at >= 50%), and the hours with no reading. */
 const THUNDER_WET_PCT = 50;
 
-function resolveWorkHourState({ hours, day, idx, hourNum, threshold, priorChances, nowEtDay, nowEtHour, parseThunder }) {
+function resolveWorkHourState({ hours, day, idx, hourNum, threshold, priorChances, priorThunder, nowEtDay, nowEtHour, parseThunder }) {
   const key = `${day}T${String(hourNum).padStart(2, '0')}`;
   const hour = hours.find((h) => String(h?.startTime || '').slice(0, 13) === key);
   let chance = hour && Number.isFinite(hour.rainChance) ? hour.rainChance : null;
   const elapsed = Boolean(nowEtDay && (day < nowEtDay || (day === nowEtDay && hourNum < nowEtHour)));
+  let isThunder = chance != null && Boolean(hour && (hour.hasThunder === true || parseThunder(hour.shortForecast)));
   if (chance == null && elapsed && Array.isArray(priorChances) && Number.isFinite(priorChances[idx])) {
     chance = priorChances[idx];
+    isThunder = Boolean(Array.isArray(priorThunder) && priorThunder[idx] === true);
   }
-  const isThunder = Boolean(hour && (hour.hasThunder === true || parseThunder(hour.shortForecast)));
   const isWet = chance != null && (chance >= threshold || (isThunder && chance >= THUNDER_WET_PCT));
-  return { chance, isWet };
+  return { chance, isThunder: chance != null ? isThunder : null, isWet };
 }
 
-function countWetHoursDetailed(hours, day, { thresholdPct = movePctForDate(day), priorChances = null, now = null } = {}) {
+function countWetHoursDetailed(hours, day, { thresholdPct = movePctForDate(day), priorChances = null, priorThunder = null, now = null } = {}) {
   const parseThunder = typeof weatherForecast.parseHasThunder === 'function' ? weatherForecast.parseHasThunder : () => false;
   const threshold = Number.isFinite(thresholdPct) ? thresholdPct : RAIN_PCT;
   const nowEtDay = now ? etDateString(now) : null;
@@ -112,15 +113,17 @@ function countWetHoursDetailed(hours, day, { thresholdPct = movePctForDate(day),
   let wet = 0;
   let missing = 0;
   const effectiveChances = [];
+  const effectiveThunder = [];
   for (let m = DAY_OPEN, idx = 0; m < DAY_CLOSE; m += HOUR, idx += 1) {
-    const { chance, isWet } = resolveWorkHourState({
-      hours, day, idx, hourNum: Math.floor(m / HOUR), threshold, priorChances, nowEtDay, nowEtHour, parseThunder,
+    const { chance, isThunder, isWet } = resolveWorkHourState({
+      hours, day, idx, hourNum: Math.floor(m / HOUR), threshold, priorChances, priorThunder, nowEtDay, nowEtHour, parseThunder,
     });
     effectiveChances.push(chance);
+    effectiveThunder.push(isThunder);
     if (chance == null) missing += 1;
     else if (isWet) wet += 1;
   }
-  return { wet, missing, chances: effectiveChances };
+  return { wet, missing, chances: effectiveChances, thunder: effectiveThunder };
 }
 
 function countWetHours(hours, day, opts = {}) {
@@ -134,7 +137,7 @@ function appendUniqueEvents(target, events) {
   }
 }
 
-async function evaluateZoneForecast({ zone, day, coords, read, alertReader, overlaps, thresholdPct, priorChances, now }) {
+async function evaluateZoneForecast({ zone, day, coords, read, alertReader, overlaps, thresholdPct, priorChances, priorThunder, now }) {
   const [hours, zoneAlerts] = await Promise.all([
     getNwsHourlyRainPatient(coords.lat, coords.lng, { read }),
     alertReader ? Promise.resolve().then(() => alertReader(coords.lat, coords.lng)).catch(() => null) : Promise.resolve(null),
@@ -143,11 +146,11 @@ async function evaluateZoneForecast({ zone, day, coords, read, alertReader, over
   const severe = active.filter((a) => a.moveTrigger === true);
   const adv = active.filter((a) => a.category === 'heat_advisory' || a.category === 'wind_advisory');
   const counted = Array.isArray(hours)
-    ? countWetHoursDetailed(hours, day, { thresholdPct, priorChances, now })
+    ? countWetHoursDetailed(hours, day, { thresholdPct, priorChances, priorThunder, now })
     : null;
   const total = (DAY_CLOSE - DAY_OPEN) / HOUR;
   if ((!counted || counted.missing >= total) && severe.length === 0) {
-    return { unread: true, severe, adv, area: null, chances: null };
+    return { unread: true, severe, adv, area: null, chances: null, thunder: null };
   }
   const resolvedChances = counted ? counted.chances : (Array.isArray(hours) ? workHours.workHourChances(hours, day) : null);
   let rain = null;
@@ -158,6 +161,7 @@ async function evaluateZoneForecast({ zone, day, coords, read, alertReader, over
     severe,
     adv,
     chances: resolvedChances,
+    thunder: counted ? counted.thunder : null,
     area: {
       zone,
       wet: counted ? counted.wet : 0,
@@ -176,11 +180,12 @@ async function evaluateZoneForecast({ zone, day, coords, read, alertReader, over
  * Hurricane / Severe Thunderstorm warnings overlapping work hours settle the area as wet (`rain: true`). Heat and wind
  * advisories are kept as informational advisories only (never trigger a rain day). The call needs MIN_AREAS settled areas.
  */
-async function forecastDay(day, { read = getNwsHourlyRain, readAlerts, priorChancesByZone = null, now = null } = {}) {
+async function forecastDay(day, { read = getNwsHourlyRain, readAlerts, priorChancesByZone = null, priorThunderByZone = null, now = null } = {}) {
   const zones = Object.keys(ZONE_COORDS);
   const areas = [];
   const unread = [];
   const chances = {};
+  const thunder = {};
   const stormAlerts = [];
   const advisories = [];
   const thresholdPct = movePctForDate(day);
@@ -195,7 +200,8 @@ async function forecastDay(day, { read = getNwsHourlyRain, readAlerts, priorChan
   // No one waits on this cron: the patient NWS read (long wait, one retry). The first prod ticks (2026-11-24) lost 4 of
   // 6 areas to the 2.5 s default at the busy top of the hour.
   const results = await Promise.all(zones.map((zone) => evaluateZoneForecast({
-    zone, day, coords: ZONE_COORDS[zone], read, alertReader, overlaps, thresholdPct, priorChances: priorChancesByZone?.[zone] || null, now,
+    zone, day, coords: ZONE_COORDS[zone], read, alertReader, overlaps, thresholdPct,
+    priorChances: priorChancesByZone?.[zone] || null, priorThunder: priorThunderByZone?.[zone] || null, now,
   })));
   results.forEach((res, idx) => {
     const zone = zones[idx];
@@ -203,6 +209,7 @@ async function forecastDay(day, { read = getNwsHourlyRain, readAlerts, priorChan
     appendUniqueEvents(advisories, res.adv);
     if (res.unread) { unread.push(zone); return; }
     if (res.chances) chances[zone] = res.chances;
+    if (res.thunder) thunder[zone] = res.thunder;
     areas.push(res.area);
   });
   areas.sort((a, b) => zones.indexOf(a.zone) - zones.indexOf(b.zone));
@@ -218,6 +225,7 @@ async function forecastDay(day, { read = getNwsHourlyRain, readAlerts, priorChan
     areas,
     unread,
     chances,
+    thunder,
     ...(stormAlerts.length ? { storm_alerts: stormAlerts } : {}),
     ...(advisories.length ? { advisories } : {}),
   };
@@ -359,6 +367,7 @@ function nextDayRow(prior, { day, forecast, call, cutoffRun, at }) {
   // The readings behind the call in force, unmerged: the run that settled it (this one, or an earlier one carried forward).
   if (forecast.call !== 'unknown' && forecast.chances) next.call_chances = forecast.chances;
   if (forecast.chances && Object.keys(forecast.chances).length) next.latest_chances = mergeChances(next.latest_chances, forecast.chances);
+  if (forecast.thunder && Object.keys(forecast.thunder).length) next.latest_thunder = mergeChances(next.latest_thunder, forecast.thunder);
   // A settled cutoff is never replaced; one written as 'unknown' by the earlier code may be, by a settled call before the day.
   if ((!next.cutoff_at || next.cutoff_call === 'unknown') && cutoffRun && call !== 'unknown') {
     Object.assign(next, { cutoff_call: call, cutoff_at: at, cutoff_chances: next.call_chances || null });
@@ -402,10 +411,10 @@ async function recordRun({ now = new Date(), conn = db, read, readAlerts, fetchR
   const problems = [];
   const day = soldDay(now);
   const days = await loadDays(conn);
-  const priorChancesByZone = days[day]?.latest_chances || null;
-  const forecast = await forecastDay(day, { read, readAlerts, priorChancesByZone, now });
+  const savedDay = days[day] || {};
+  const forecast = await forecastDay(day, { read, readAlerts, priorChancesByZone: savedDay.latest_chances || null, priorThunderByZone: savedDay.latest_thunder || null, now });
   // An unknown forecast never replaces the day's last settled call (made at 2 PM the day before, or later).
-  const call = forecast.call === 'unknown' ? (days[day]?.call || 'unknown') : forecast.call;
+  const call = forecast.call === 'unknown' ? (savedDay.call || 'unknown') : forecast.call;
   // Record only: LSA and Facebook campaigns are classified too (rain_class set by hand), and nothing is written to a platform.
   const rows = await conn('ad_campaigns').where((q) => q.whereIn('platform', RAIN_PLATFORMS));
   const campaigns = rows
