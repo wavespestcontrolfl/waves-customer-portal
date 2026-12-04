@@ -129,14 +129,15 @@ function movePctForDate(date) {
   return WET_SEASON_MONTHS.has(Number(match[1])) ? MOVE_PCT : DRY_SEASON_MOVE_PCT;
 }
 
-// The chance for every hour from `startMin` through RAIN_AFTER_HOURS after
+// The chance for every hour from `startMin` through `afterHours` (default RAIN_AFTER_HOURS) after
 // `endMin`: { peak, complete }. `complete` is false when any hour has no
 // reading, so a caller never takes an unread hour for a dry one.
-function spanRain(hourly, date, startMin, endMin) {
+function spanRain(hourly, date, startMin, endMin, { afterHours = RAIN_AFTER_HOURS } = {}) {
   let peak = null;
   if (!Array.isArray(hourly)) return { peak, complete: false };
+  const safeAfter = Number.isFinite(Number(afterHours)) && Number(afterHours) >= 0 ? Number(afterHours) : RAIN_AFTER_HOURS;
   let complete = true;
-  const lastMin = Math.min(24 * 60, endMin + RAIN_AFTER_HOURS * 60);
+  const lastMin = Math.min(24 * 60, endMin + safeAfter * 60);
   for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
     const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
     const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
@@ -146,34 +147,35 @@ function spanRain(hourly, date, startMin, endMin) {
   return { peak, complete };
 }
 
+function spanHasThunder(hourly, date, startMin, lastMin, thunderMinPct, parseThunder) {
+  if (!Array.isArray(hourly)) return false;
+  for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
+    const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
+    const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
+    if (!hour) continue;
+    const isThunder = hour.hasThunder === true || parseThunder(hour.shortForecast);
+    if (isThunder && Number.isFinite(hour.rainChance) && hour.rainChance >= thunderMinPct) return true;
+  }
+  return false;
+}
+
 // Companion storm/hazard check over the same span (owner ruling 2026-11-26):
 //   - Move triggers: rain >= movePctForDate(date) (checked by caller), thunder/lightning (hasThunder && PoP >= thunderMinPct),
 //     or an active NWS Tropical Storm / Hurricane / Severe Thunderstorm / Tornado / Flash Flood alert overlapping the span.
 //   - Alert-only: Heat / Wind advisories are returned in `advisories` and NEVER set `wetByStorm`.
-function spanStorm(hourly, date, startMin, endMin, alerts = null, { thunderMinPct = THUNDER_MOVE_PCT } = {}) {
-  const { peak, complete } = spanRain(hourly, date, startMin, endMin);
+function spanStorm(hourly, date, startMin, endMin, alerts = null, { thunderMinPct = THUNDER_MOVE_PCT, afterHours = RAIN_AFTER_HOURS } = {}) {
+  const safeAfter = Number.isFinite(Number(afterHours)) && Number(afterHours) >= 0 ? Number(afterHours) : RAIN_AFTER_HOURS;
+  const { peak, complete } = spanRain(hourly, date, startMin, endMin, { afterHours: safeAfter });
   const wf = require('../weather-forecast');
   const parseThunder = typeof wf.parseHasThunder === 'function' ? wf.parseHasThunder : () => false;
-  const lastMin = Math.min(24 * 60, endMin + RAIN_AFTER_HOURS * 60);
-  let hasThunder = false;
-  if (Array.isArray(hourly)) {
-    for (let m = Math.floor(startMin / 60) * 60; m < lastMin; m += 60) {
-      const key = `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}`;
-      const hour = hourly.find((h) => String(h.startTime).slice(0, 13) === key);
-      if (!hour) continue;
-      const isThunder = hour.hasThunder === true || parseThunder(hour.shortForecast);
-      if (isThunder && Number.isFinite(hour.rainChance) && hour.rainChance >= thunderMinPct) {
-        hasThunder = true;
-        break;
-      }
-    }
-  }
+  const lastMin = Math.min(24 * 60, endMin + safeAfter * 60);
+  const hasThunder = spanHasThunder(hourly, date, startMin, lastMin, thunderMinPct, parseThunder);
   const startH = Math.floor(startMin / 60);
   const startDt = parseETDateTime(`${date}T${String(startH).padStart(2, '0')}:00`);
   const startMs = startDt ? startDt.getTime() : null;
   const endMs = startMs != null ? startMs + (lastMin - startH * 60) * 60 * 1000 : null;
-  const overlaps = typeof wf.alertOverlapsWindow === 'function'
-    ? (a) => (startMs != null && endMs != null ? wf.alertOverlapsWindow(a, startMs, endMs) : true)
+  const overlaps = typeof wf.alertOverlapsWindow === 'function' && startMs != null && endMs != null
+    ? (a) => wf.alertOverlapsWindow(a, startMs, endMs)
     : () => true;
   const active = (Array.isArray(alerts) ? alerts : []).filter(overlaps);
   const severeAlerts = active.filter((a) => a.moveTrigger === true);

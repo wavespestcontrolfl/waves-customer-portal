@@ -23,12 +23,23 @@ const RainOut = require('./rain-out');
 const SmartRebooker = require('./rebooker');
 const rainPass = require('./auto-dispatch/rain-pass');
 const { loadReminderOffIds } = require('./auto-dispatch/reminder-off');
-const { getNwsHourlyRain } = require('./weather-forecast');
-const { withCatalogKeys, rainFitFor } = require('./scheduling/rain-fit');
+const { getNwsHourlyRainPatient, getNwsActiveAlerts, NWS_PATIENT_WAIT_MS } = require('./weather-forecast');
+const { withCatalogKeys, rainFitFor, RAIN_AFTER_HOURS } = require('./scheduling/rain-fit');
 const { loadSeriesRows } = require('./scheduling/rain-plan-moves');
 const { getBlackoutDates } = require('./scheduling/blackout-dates');
 const { datesMoveSeries } = require('./lawn-rounds');
 const { DAY_OPEN, DAY_CLOSE } = require('./auto-dispatch/candidate-slots');
+const { HQ } = require('./auto-dispatch/geo');
+const { chainDriveMinutes } = require('./auto-dispatch/route-model');
+const { resolveDryHours } = require('./auto-dispatch/dry-time');
+const mowingDays = require('./auto-dispatch/mowing-days');
+const { normalizePreferences } = require('./auto-dispatch/preferences');
+const {
+  applyAssignable, isOffDay, loadTechShifts, absentTechDays, shiftNotHolding,
+  techJobTypeChecksLive,
+} = require('./technician-eligibility');
+const { categoriesForServices } = require('./technician-capabilities');
+const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-outdoor-hold');
 const { techScopedConfirmActive } = require('./scheduling/occupancy');
 const { buildRescheduleLink } = require('./reschedule-link');
@@ -38,7 +49,7 @@ const { last10 } = require('./messaging/deferred-recipient-identity');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { promiseMetaOf } = require('./time-promise');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
-const { addDateOnlyDays, dateOnlyString, dateOnlyWeekday, validDateOnly } = require('../utils/date-only');
+const { addDateOnlyDays, dateOnlyString, validDateOnly } = require('../utils/date-only');
 
 const BATCH_STOP_KEY_PREFIX = 'schedule.rain_batch.stop:';
 const DEFERRED_ENTRY_POINT = 'rain_out_batch_deferred';
@@ -51,6 +62,7 @@ const MORNING_BLOCK = Object.freeze({ startMin: 8 * 60, endMin: 13 * 60, key: 'm
 const FULL_DAY_BLOCK = Object.freeze({ startMin: DAY_OPEN, endMin: DAY_CLOSE, key: 'full_day' });
 const MAX_LOOKAHEAD_DAYS = 7;
 const MAX_TARGET_DATE_AHEAD_DAYS = 2;
+const HIGH_DETOUR_MINUTES = 30;
 const { DRY_PCT } = rainPass;
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -212,55 +224,178 @@ function clashesTaken(taken, techId, date, start, end, techScoped = techScopedCo
   return taken.some((t) => t.date === date && (tech == null || t.tech == null || t.tech === tech) && overlaps(t, { start, end }));
 }
 
-function slotIsFree(stop, date, startMin, endMin, { occupancy, taken, rainOut }) {
-  if (clashesTaken(taken, stop.anchor.technician_id, date, startMin, endMin)) return false;
+function slotIsFree(stop, date, startMin, endMin, { occupancy, taken, rainOut, targetTechId = null }) {
+  const techId = targetTechId !== null ? targetTechId : stop.anchor.technician_id;
+  if (clashesTaken(taken, techId, date, startMin, endMin)) return false;
   const conflicts = rainOut.conflictsForTarget(
     occupancy,
     stop.anchor.id,
     date,
     { start: minToHHMM(startMin), end: minToHHMM(endMin) },
-    { excludeServiceIds: stop.memberIds, technicianId: stop.anchor.technician_id },
+    { excludeServiceIds: stop.memberIds, technicianId: techId },
   );
   return conflicts.length === 0;
 }
 
-function spanRainVerdict(hourly, date, startMin, endMin) {
-  if (!Array.isArray(hourly)) return { dry: true, peak: null };
-  const storm = rainPass.spanStorm(hourly, date, startMin, endMin, [], { thunderMinPct: rainPass.THUNDER_DRY_PCT });
-  const dry = storm.complete && storm.peak < DRY_PCT && !storm.wetByStorm;
-  return { dry, peak: storm.peak ?? null };
+function spanRainVerdict(hourly, alerts, date, startMin, endMin, dryAfterHours = RAIN_AFTER_HOURS) {
+  if (!Array.isArray(hourly)) {
+    return { dry: false, unknownForecast: true, peak: null, stormLabel: null };
+  }
+  const storm = rainPass.spanStorm(hourly, date, startMin, endMin, alerts || [], {
+    thunderMinPct: rainPass.THUNDER_DRY_PCT,
+    afterHours: dryAfterHours,
+  });
+  if (storm.wetByStorm || (storm.peak != null && storm.peak >= DRY_PCT)) {
+    return { dry: false, unknownForecast: false, peak: storm.peak ?? null, stormLabel: storm.stormLabel || null };
+  }
+  if (!storm.complete) {
+    return { dry: false, unknownForecast: true, peak: storm.peak ?? null, stormLabel: storm.stormLabel || null };
+  }
+  return { dry: true, unknownForecast: false, peak: storm.peak ?? null, stormLabel: null };
 }
 
-function findDryTargetForStop(stop, hourly, ctx) {
+function techFirstName(tech) {
+  const raw = String(tech?.name || '').trim();
+  return raw ? raw.split(/\s+/)[0] : null;
+}
+
+function matchesTechId(rowTechId, targetTechId) {
+  if (targetTechId == null) return rowTechId == null;
+  return rowTechId == null || String(rowTechId) === String(targetTechId);
+}
+
+function addedDriveMinutesForSlot(stop, techId, candDate, startMin, { occupancyCoords, taken, vacatedIds }) {
+  if (!stop.point) return 0;
+  const memberSet = new Set(stop.memberIds.map(String));
+  const seenVisits = new Set();
+  const dayStops = [];
+  const pushStop = (item) => {
+    if (!item?.point) return;
+    const vk = item.visitId ? String(item.visitId) : null;
+    if (vk && seenVisits.has(vk)) return;
+    if (vk) seenVisits.add(vk);
+    dayStops.push(item);
+  };
+  for (const row of occupancyCoords || []) {
+    if (row.date !== candDate) continue;
+    if (memberSet.has(String(row.id)) || vacatedIds.has(String(row.id))) continue;
+    if (matchesTechId(row.technicianId, techId)) pushStop(row);
+  }
+  for (const t of taken || []) {
+    if (t.date === candDate && matchesTechId(t.tech, techId)) {
+      pushStop({ id: t.id, visitId: t.visitId || null, startMin: t.start, point: t.point });
+    }
+  }
+  dayStops.sort((a, b) => a.startMin - b.startMin);
+  const baseDrive = chainDriveMinutes(dayStops.map((s) => s.point), HQ);
+  const withNew = [...dayStops, { id: stop.anchor.id, startMin, point: stop.point }]
+    .sort((a, b) => a.startMin - b.startMin);
+  const newDrive = chainDriveMinutes(withNew.map((s) => s.point), HQ);
+  return Math.max(0, Math.round(newDrive - baseDrive));
+}
+
+function techCanTakeStopOnDate({ tech, candDate, startMin, endMin, stop, ctx }) {
+  if (tech.id != null) {
+    if (isOffDay(tech, candDate)) return false;
+    if (ctx.absentTechDays?.has(`${tech.id}:${candDate}`)) return false;
+    const shift = typeof ctx.techShifts === 'function' ? ctx.techShifts(tech.id, candDate) : null;
+    if (shift && shiftNotHolding(shift, { startMin, endMin })) return false;
+    if (stop.blockedTechIds?.has(String(tech.id))) return false;
+  }
+  if (stop.mowingRule && mowingDays.blocksDay(candDate, stop.mowingRule)) return false;
+  return true;
+}
+
+function eligibleTechsForStop(stop, ctx) {
+  const origId = stop.anchor.technician_id ? String(stop.anchor.technician_id) : null;
+  const pool = Array.isArray(ctx.assignableTechs) && ctx.assignableTechs.length
+    ? ctx.assignableTechs
+    : [{ id: origId, name: null, work_days: null }];
+  const ordered = [];
+  if (origId) {
+    const own = pool.find((t) => String(t.id) === origId);
+    ordered.push(own || { id: origId, name: null, work_days: null });
+  }
+  if (ctx.allowCrossTech !== false) {
+    for (const tech of pool) {
+      if (!origId || String(tech.id) !== origId) ordered.push(tech);
+    }
+  }
+  return ordered;
+}
+
+function pickBestCandidate(candidates) {
+  if (!candidates.length) return null;
+  const lowDetour = candidates.filter((c) => c.addedDriveMinutes <= HIGH_DETOUR_MINUTES);
+  const pool = lowDetour.length ? lowDetour : candidates;
+  pool.sort((a, b) => (a.score - b.score)
+    || (a.dayOffset - b.dayOffset)
+    || (Number(a.isCrossTech) - Number(b.isCrossTech))
+    || (a.startMin - b.startMin));
+  return pool[0];
+}
+
+function findDryTargetForStop(stop, hourly, alerts, ctx) {
   const { date, block, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut, sourceDateClosed = false } = ctx;
   const dur = stop.durationMin;
-  // Step A: later dry open hour on the SAME date (owner 2026-11-26: later same day first)
-  // Skip same-day packing when the source date itself is an owner blackout or Sunday.
+  const origTechId = stop.anchor.technician_id ? String(stop.anchor.technician_id) : null;
+  const techs = eligibleTechsForStop(stop, ctx);
+  let sawUnknownForecast = false;
+
+  const evalSlot = (tech, candDate, dayOffset, start, isSameDay) => {
+    const end = start + dur;
+    if (!techCanTakeStopOnDate({ tech, candDate, startMin: start, endMin: end, stop, ctx })) return null;
+    if (!slotIsFree(stop, candDate, start, end, { occupancy, taken, rainOut, targetTechId: tech.id })) return null;
+    const verdict = spanRainVerdict(hourly, alerts, candDate, start, end, stop.dryAfterHours);
+    if (!verdict.dry) {
+      if (verdict.unknownForecast) sawUnknownForecast = true;
+      return null;
+    }
+    const targetTechId = tech.id != null ? String(tech.id) : null;
+    const isCrossTech = Boolean(targetTechId && targetTechId !== origTechId);
+    const addedDriveMinutes = addedDriveMinutesForSlot(stop, targetTechId, candDate, start, ctx);
+    const score = addedDriveMinutes + (dayOffset * 5) + (isCrossTech ? 4 : 0);
+    return {
+      date: candDate, startMin: start, endMin: end, rainChance: verdict.peak, isSameDay,
+      technicianId: targetTechId, technicianName: techFirstName(tech), isCrossTech,
+      addedDriveMinutes, highDetour: addedDriveMinutes > HIGH_DETOUR_MINUTES,
+      dryAfterHours: stop.dryAfterHours, dayOffset, score,
+    };
+  };
+
+  // Step A: later dry open hour on the SAME date (owner 2026-11-26: later same day first), route-optimized.
   if (block.key !== 'full_day' && !sourceDateClosed) {
     const earliestSameDay = Math.max(
       Math.ceil(block.endMin / 60) * 60,
       stop.startMin + 60,
       date === todayStr ? Math.ceil((nowMin + 60) / 60) * 60 : 0,
     );
-    for (let start = earliestSameDay; start + dur <= DAY_CLOSE; start += 60) {
-      if (!slotIsFree(stop, date, start, start + dur, { occupancy, taken, rainOut })) continue;
-      const verdict = spanRainVerdict(hourly, date, start, start + dur);
-      if (verdict.dry) {
-        return { date, startMin: start, endMin: start + dur, rainChance: verdict.peak, isSameDay: true };
+    const sameDayCandidates = [];
+    for (const tech of techs) {
+      for (let start = earliestSameDay; start + dur <= DAY_CLOSE; start += 60) {
+        const cand = evalSlot(tech, date, 0, start, true);
+        if (cand) sameDayCandidates.push(cand);
+      }
+    }
+    const bestSameDay = pickBestCandidate(sameDayCandidates);
+    if (bestSameDay) return { target: bestSameDay, unknownForecast: false };
+  }
+
+  // Step B: route-optimized dry open slot across eligible tech work days (nearest dry days + cross-tech spillover).
+  const futureCandidates = [];
+  for (let i = 0; i < lookaheadDates.length; i += 1) {
+    const candDate = lookaheadDates[i];
+    const dayOffset = i + 1;
+    for (const tech of techs) {
+      for (let start = DAY_OPEN; start + dur <= DAY_CLOSE; start += 60) {
+        const cand = evalSlot(tech, candDate, dayOffset, start, false);
+        if (cand) futureCandidates.push(cand);
       }
     }
   }
-  // Step B: earliest dry open hour on next dry work days (Monday-Saturday, non-blackout)
-  for (const candDate of lookaheadDates) {
-    for (let start = DAY_OPEN; start + dur <= DAY_CLOSE; start += 60) {
-      if (!slotIsFree(stop, candDate, start, start + dur, { occupancy, taken, rainOut })) continue;
-      const verdict = spanRainVerdict(hourly, candDate, start, start + dur);
-      if (verdict.dry) {
-        return { date: candDate, startMin: start, endMin: start + dur, rainChance: verdict.peak, isSameDay: false };
-      }
-    }
-  }
-  return null;
+  const bestFuture = pickBestCandidate(futureCandidates);
+  if (bestFuture) return { target: bestFuture, unknownForecast: false };
+  return { target: null, unknownForecast: sawUnknownForecast };
 }
 
 async function resolvePickEligibility(stop, { isFutureDate, now, rainOut }) {
@@ -398,10 +533,138 @@ async function splitReminderOffStops(outdoorStops, { conn, loadReminderOffIdsFn,
   return { reminderOn, callList };
 }
 
+async function defaultLoadAssignableTechs(conn) {
+  return applyAssignable(conn('technicians'))
+    .select('id', 'name', 'work_days', 'employment_status', 'field_dispatchable');
+}
+
+async function defaultLoadMowingPrefs(conn, customerIds) {
+  if (!Array.isArray(customerIds) || !customerIds.length) return [];
+  return conn('property_preferences')
+    .whereIn('customer_id', customerIds)
+    .select('customer_id', 'preferred_day', 'mowing_days');
+}
+
+async function defaultLoadTechBlockedCategories(conn, technicianIds) {
+  if (!techJobTypeChecksLive() || !Array.isArray(technicianIds) || !technicianIds.length) return new Map();
+  try {
+    const rows = await conn('technician_capabilities')
+      .whereIn('technician_id', technicianIds)
+      .where({ active: false })
+      .select('technician_id', 'service_category');
+    const out = new Map();
+    for (const row of rows || []) {
+      const tid = String(row.technician_id);
+      if (!out.has(tid)) out.set(tid, new Set());
+      if (row.service_category) out.get(tid).add(row.service_category);
+    }
+    return out;
+  } catch (err) {
+    logger.warn(`[rain-out-batch] tech capability lookup failed: ${err.message}`);
+    return new Map();
+  }
+}
+
+async function defaultLoadOccupancyCoords(conn, { dateFrom, dateTo }) {
+  const rows = await conn('scheduled_services as ss')
+    .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    .leftJoin('customer_properties as p', 'p.id', 'ss.property_id')
+    .whereBetween('ss.scheduled_date', [dateFrom, dateTo])
+    .where((q) => q.whereNull('ss.status').orWhereNotIn('ss.status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed']))
+    .whereNotNull('ss.window_start')
+    .select(
+      'ss.id', 'ss.visit_id', 'ss.technician_id', 'ss.scheduled_date', 'ss.window_start',
+      'ss.lat', 'ss.lng',
+      'p.latitude as property_latitude', 'p.longitude as property_longitude',
+      'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
+    );
+  return (rows || []).map((r) => ({
+    id: String(r.id), visitId: r.visit_id ? String(r.visit_id) : null,
+    technicianId: r.technician_id ? String(r.technician_id) : null,
+    date: dateOnlyString(r.scheduled_date) || '', startMin: hhmmToMin(r.window_start) ?? DAY_OPEN, point: stopPoint(r),
+  }));
+}
+
+async function resolveStopDryHours(stop, { addonsByServiceId, conn, resolveDryHoursFn }) {
+  let maxHours = null;
+  for (const m of stop.members) {
+    const items = [
+      { name: m.service_type, serviceKey: m.service_key_snapshot || null },
+      ...((addonsByServiceId.get(String(m.id)) || []).map((a) => ({
+        name: a.service_name, serviceKey: a.service_key_snapshot || null,
+      }))),
+    ];
+    for (const item of items) {
+      try {
+        const res = await resolveDryHoursFn(conn, {
+          customerId: stop.anchor.customer_id,
+          serviceType: item.name,
+          serviceKey: item.serviceKey,
+        });
+        const hrs = Number(res?.hours);
+        if (Number.isFinite(hrs)) {
+          const clamped = Math.min(4, Math.max(0, hrs));
+          maxHours = maxHours == null ? clamped : Math.max(maxHours, clamped);
+        }
+      } catch { /* fall back to RAIN_AFTER_HOURS */ }
+    }
+  }
+  return maxHours == null ? RAIN_AFTER_HOURS : maxHours;
+}
+
+async function resolveBlockedTechIdsForStop(stop, { conn, blockedByTech, categoriesForServicesFn }) {
+  const blocked = new Set();
+  if (!blockedByTech?.size) return blocked;
+  try {
+    const cats = (await categoriesForServicesFn(conn, stop.members)) || [];
+    for (const [tid, offSet] of blockedByTech.entries()) {
+      if (cats.some((cat) => offSet.has(cat))) blocked.add(tid);
+    }
+  } catch { /* advisory capability check */ }
+  return blocked;
+}
+
+async function enrichStopsForPacking(reminderOn, {
+  conn, d, addonsByServiceId, blockedByTech,
+}) {
+  if (!reminderOn.length) return;
+  const lawnCustIds = [...new Set(
+    reminderOn
+      .filter((s) => s.members.some((m) => mowingDays.isLawnCareService(m.service_type)))
+      .map((s) => s.anchor.customer_id)
+      .filter(Boolean),
+  )];
+  const prefRows = lawnCustIds.length ? await d.loadMowingPrefsFn(conn, lawnCustIds) : [];
+  const prefByCust = new Map((prefRows || []).map((r) => [String(r.customer_id), r]));
+
+  for (const stop of reminderOn) {
+    if (stop.members.some((m) => mowingDays.isLawnCareService(m.service_type))) {
+      const prefRow = prefByCust.get(String(stop.anchor.customer_id)) || null;
+      const norm = normalizePreferences(prefRow, stop.anchor.service_type);
+      stop.mowingRule = mowingDays.ruleFor(prefRow, norm.preferred_day_indexes);
+    } else {
+      stop.mowingRule = null;
+    }
+    stop.dryAfterHours = await resolveStopDryHours(stop, {
+      addonsByServiceId, conn, resolveDryHoursFn: d.resolveDryHoursFn,
+    });
+    stop.blockedTechIds = await resolveBlockedTechIdsForStop(stop, {
+      conn, blockedByTech, categoriesForServicesFn: d.categoriesForServicesFn,
+    });
+  }
+}
+
 function resolvePreviewDeps(conn, deps) {
+  const hourlyReader = deps.hourlyRain
+    ? deps.hourlyRain
+    : (lat, lng) => getNwsHourlyRainPatient(lat, lng, { read: deps.nwsHourlyRain });
+  const alertsReader = deps.activeAlerts
+    ? deps.activeAlerts
+    : (lat, lng) => getNwsActiveAlerts(lat, lng, { fetchTimeoutMs: NWS_PATIENT_WAIT_MS });
   return {
     rainOut: deps.rainOut || RainOut,
-    readForecast: createForecastReader(deps.hourlyRain || getNwsHourlyRain),
+    readForecast: createForecastReader(hourlyReader),
+    readAlerts: createForecastReader(alertsReader),
     blackoutsFn: deps.blackoutDates || ((from, to) => getBlackoutDates(from, to, conn, { strict: false })),
     loadStopsFn: deps.loadDayStops || loadDayStops,
     loadGroupMembersFn: deps.loadGroupMembers || defaultLoadGroupMembers,
@@ -410,6 +673,14 @@ function resolvePreviewDeps(conn, deps) {
     withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys,
     loadSeriesFn: deps.loadSeries || loadSeriesRows,
     loadHoldsFn: deps.loadActiveOutdoorHolds || loadActiveOutdoorHolds,
+    loadAssignableTechsFn: deps.loadAssignableTechs || defaultLoadAssignableTechs,
+    loadTechShiftsFn: deps.loadTechShifts || loadTechShifts,
+    loadAbsentTechDaysFn: deps.loadAbsentTechDays || absentTechDays,
+    loadTechBlockedCategoriesFn: deps.loadTechBlockedCategories || defaultLoadTechBlockedCategories,
+    loadMowingPrefsFn: deps.loadMowingPrefs || defaultLoadMowingPrefs,
+    loadOccupancyCoordsFn: deps.loadOccupancyCoords || defaultLoadOccupancyCoords,
+    resolveDryHoursFn: deps.resolveDryHours || resolveDryHours,
+    categoriesForServicesFn: deps.categoriesForServices || categoriesForServices,
   };
 }
 
@@ -423,39 +694,87 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
 }
 
 async function packMovableStops({
-  reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, seriesMap, callList, readForecast, rainOut, sourceDateClosed = false,
+  reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+  assignableTechs, techShifts, absentTechDays: absentDays, allowCrossTech,
+  seriesMap, callList, readForecast, readAlerts, rainOut, sourceDateClosed = false,
 }) {
   const parts = etParts(now);
   const nowMin = parts.hour * 60 + parts.minute;
   const isTomorrow = date > todayStr;
   const taken = [];
+  const vacatedIds = new Set();
   const movable = [];
   for (const stop of reminderOn) {
-    const hourly = await readForecast(stop.point);
-    const target = findDryTargetForStop(stop, hourly, {
-      date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, taken, rainOut, sourceDateClosed,
+    const [hourly, alerts] = await Promise.all([
+      readForecast(stop.point),
+      readAlerts ? readAlerts(stop.point).catch(() => []) : Promise.resolve([]),
+    ]);
+    const search = findDryTargetForStop(stop, hourly, alerts, {
+      date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, occupancyCoords,
+      taken, vacatedIds, rainOut, sourceDateClosed, assignableTechs, techShifts, absentTechDays: absentDays, allowCrossTech,
     });
     const pick = await resolvePickEligibility(stop, { isFutureDate: isTomorrow, now, rainOut });
-    if (!target) {
-      callList.push({ ...stopSummaryBase(stop), ...pick, reason: 'no_dry_slot' });
+    if (!search.target) {
+      callList.push({
+        ...stopSummaryBase(stop),
+        ...pick,
+        reason: search.unknownForecast ? 'forecast_unknown' : 'no_dry_slot',
+      });
       continue;
     }
-    taken.push({ tech: stop.anchor.technician_id ? String(stop.anchor.technician_id) : null, date: target.date, start: target.startMin, end: target.endMin });
+    const { target } = search;
+    for (const mid of stop.memberIds) vacatedIds.add(String(mid));
+    taken.push({
+      id: String(stop.anchor.id), visitId: stop.anchor.visit_id ? String(stop.anchor.visit_id) : null,
+      tech: target.technicianId, date: target.date, start: target.startMin, end: target.endMin, point: stop.point,
+    });
     const anchorSeries = seriesMap?.get(String(stop.anchor.id)) || stop.anchor;
-    const planMoves = willMoveWholePlan(stop.anchor, target.date, anchorSeries) ? 'whole_plan' : 'one_visit';
+    const planMoves = target.isCrossTech
+      ? 'one_visit'
+      : (willMoveWholePlan(stop.anchor, target.date, anchorSeries) ? 'whole_plan' : 'one_visit');
     movable.push({
       ...stopSummaryBase(stop),
       ...pick,
       planMoves,
       target: {
-        date: target.date,
-        window: { start: minToHHMM(target.startMin), end: minToHHMM(target.endMin) },
-        rainChance: target.rainChance,
-        isSameDay: target.isSameDay,
+        date: target.date, window: { start: minToHHMM(target.startMin), end: minToHHMM(target.endMin) },
+        rainChance: target.rainChance, isSameDay: target.isSameDay, technicianId: target.technicianId,
+        technicianName: target.technicianName, isCrossTech: target.isCrossTech, addedDriveMinutes: target.addedDriveMinutes,
+        highDetour: target.highDetour, dryAfterHours: target.dryAfterHours,
       },
     });
   }
   return movable;
+}
+
+async function loadAddonsMapForStops(conn, stops, loadStopAddonsFn) {
+  const addonsByServiceId = new Map();
+  const allMemberIds = stops.flatMap((s) => s.memberIds);
+  if (!allMemberIds.length) return { addonsByServiceId, addonsUnreadable: false };
+  try {
+    const addonRows = await loadStopAddonsFn(conn, allMemberIds);
+    for (const a of addonRows || []) {
+      const sid = String(a.scheduled_service_id);
+      if (!addonsByServiceId.has(sid)) addonsByServiceId.set(sid, []);
+      addonsByServiceId.get(sid).push(a);
+    }
+    return { addonsByServiceId, addonsUnreadable: false };
+  } catch (err) {
+    logger.warn(`[rain-out-batch] stop add-on lookup failed (treating stops as outdoor): ${err.message}`);
+    return { addonsByServiceId, addonsUnreadable: true };
+  }
+}
+
+async function loadTechPackingContext(conn, d, { date, scanEnd, now }) {
+  const assignableTechs = await d.loadAssignableTechsFn(conn);
+  const techIds = (assignableTechs || []).map((t) => String(t.id)).filter(Boolean);
+  const [techShifts, absentDays, blockedByTech, occupancyCoords] = await Promise.all([
+    techIds.length ? d.loadTechShiftsFn(conn, { technicianIds: techIds, now }) : Promise.resolve(() => null),
+    techIds.length ? d.loadAbsentTechDaysFn(conn, { dateFrom: date, dateTo: scanEnd, technicianIds: techIds, includeOffDays: false }) : Promise.resolve(new Set()),
+    techIds.length ? d.loadTechBlockedCategoriesFn(conn, techIds) : Promise.resolve(new Map()),
+    d.loadOccupancyCoordsFn(conn, { dateFrom: date, dateTo: scanEnd }),
+  ]);
+  return { assignableTechs, techShifts, absentDays, blockedByTech, occupancyCoords };
 }
 
 /**
@@ -463,7 +782,7 @@ async function packMovableStops({
  */
 async function previewBatchRainOut({
   date, technicianId = null, block = 'morning', reasonCode = 'weather_rain',
-  now = new Date(), conn = db, deps = {},
+  allowCrossTech = true, now = new Date(), conn = db, deps = {},
 } = {}) {
   const todayStr = etDateString(now);
   const dateErr = validatePreviewDate(date, todayStr);
@@ -476,9 +795,11 @@ async function previewBatchRainOut({
   const loadedRows = await d.loadStopsFn(conn, date, technicianId);
   const expanded = await expandPreviewGroupMembers(loadedRows, { conn, loadGroupMembersFn: d.loadGroupMembersFn });
   const stops = groupPhysicalStops(expanded.rows);
+  const { addonsByServiceId, addonsUnreadable } = await loadAddonsMapForStops(conn, stops, d.loadStopAddonsFn);
   const { keptIndoor, keptOutsideBlock, outdoorInBlock } = await classifyStops({
     stops, block: resolvedBlock, conn, withCatalogKeysFn: d.withCatalogKeysFn,
-    loadStopAddonsFn: d.loadStopAddonsFn, groupMembersFailed: expanded.failed,
+    loadStopAddonsFn: async () => [...addonsByServiceId.values()].flat(),
+    groupMembersFailed: expanded.failed || addonsUnreadable,
   });
 
   // Guard #2: pre-split reminders-off customers into the Office Call List BEFORE packing/writes.
@@ -488,20 +809,28 @@ async function previewBatchRainOut({
 
   const scanEnd = addDateOnlyDays(date, MAX_LOOKAHEAD_DAYS);
   const closed = await d.blackoutsFn(date, scanEnd);
-  const sourceDateClosed = closed.has(date) || dateOnlyWeekday(date) === 0;
+  const sourceDateClosed = closed.has(date);
   const lookaheadDates = Array.from({ length: MAX_LOOKAHEAD_DAYS }, (_, i) => addDateOnlyDays(date, i + 1))
-    .filter((day) => dateOnlyWeekday(day) !== 0 && !closed.has(day));
+    .filter((day) => !closed.has(day));
   const occupancy = await d.rainOut.loadOccupancy({ dateFrom: date, dateTo: scanEnd, nameScope: { mode: 'all' } });
+  const { assignableTechs, techShifts, absentDays, blockedByTech, occupancyCoords } = await loadTechPackingContext(conn, d, { date, scanEnd, now });
+  await enrichStopsForPacking(reminderOn, {
+    conn, d, addonsByServiceId, blockedByTech,
+  });
+
   const seriesMap = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && reminderOn.length
     ? await d.loadSeriesFn(conn, reminderOn.map((s) => s.anchor.id))
     : new Map();
 
   const movable = await packMovableStops({
-    reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, seriesMap, callList,
-    readForecast: d.readForecast, rainOut: d.rainOut, sourceDateClosed,
+    reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+    assignableTechs, techShifts, absentTechDays: absentDays, allowCrossTech,
+    seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, rainOut: d.rainOut, sourceDateClosed,
   });
   const immediateText = isInsideBatchTextWindow(now);
   const activeOutdoorHolds = (await d.loadHoldsFn({ conn, todayEt: todayStr })).filter((h) => h.date === date);
+  const forecastUnknownCount = callList.filter((c) => c.reason === 'forecast_unknown').length;
+  const crossTechCount = movable.filter((m) => m.target?.isCrossTech).length;
 
   return {
     ok: true,
@@ -524,6 +853,8 @@ async function previewBatchRainOut({
       keptIndoorCount: keptIndoor.length,
       keptOutsideBlockCount: keptOutsideBlock.length,
       callListCount: callList.length,
+      forecastUnknownCount,
+      crossTechCount,
       pickLinkEligibleCount: movable.filter((m) => m.pickLinkEligible).length,
     },
   };
@@ -1224,10 +1555,39 @@ function normalizeMoveWarnings(res) {
     : [];
 }
 
+async function tryMoveSeriesStrict({ job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
+  try {
+    const seriesRes = await rebooker.rescheduleSeries(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
+      ...baseOpts,
+      sourceSurface: 'rain_out_batch',
+      expectScope: 'series',
+      notifyRequested: false,
+      expectAnchor: { scheduled_date: job.scheduled_date, window_start: job.window_start },
+    });
+    if (!Array.isArray(seriesRes?.rescheduledOccurrences)) return null;
+    await runSeriesEffectsSafely({ seriesRes, jobId: job.id, targetDateStr, newWindow, actorUserId, qualityDates, applySeriesEffectsFn });
+    const warnings = normalizeMoveWarnings(seriesRes);
+    return {
+      ok: true, newDate: targetDateStr, newWindow, shiftedSeries: true, boardBroadcastBySeriesEffects: true,
+      ...(warnings.length ? { warnings } : {}),
+      ...extractVisitMoveOutcome(seriesRes, job),
+    };
+  } catch (err) {
+    if (err.code === 'SLOT_TAKEN' || err.statusCode === 409) {
+      return { ok: false, error: err.message, code: err.code || 'SLOT_TAKEN' };
+    }
+    logger.warn(`[rain-out-batch] series shift failed for ${job.id} (${err.message}) — trying single strict move`);
+    return null;
+  }
+}
+
 async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
   const newWindow = anchorTargetWindow(job, target.window);
   const targetDateStr = dateOnlyString(target.date) || '';
-  const wantsSeries = willMoveWholePlan(job, targetDateStr);
+  const targetTechId = target?.technicianId != null && target.technicianId !== '' ? String(target.technicianId) : null;
+  const origTechId = job?.technician_id != null && job.technician_id !== '' ? String(job.technician_id) : null;
+  const isCrossTech = Boolean(targetTechId && targetTechId !== origTechId);
+  const wantsSeries = !isCrossTech && willMoveWholePlan(job, targetDateStr);
   const baseOpts = {
     allowLive: true,
     overlapAdvisory: false, // Guard #3: strict non-overlap inside the save transaction!
@@ -1236,40 +1596,23 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
     ...(actorUserId ? { actorId: actorUserId } : {}),
   };
   if (wantsSeries) {
-    try {
-      const seriesRes = await rebooker.rescheduleSeries(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
-        ...baseOpts,
-        sourceSurface: 'rain_out_batch',
-        expectScope: 'series',
-        notifyRequested: false,
-        expectAnchor: { scheduled_date: job.scheduled_date, window_start: job.window_start },
-      });
-      if (Array.isArray(seriesRes?.rescheduledOccurrences)) {
-        await runSeriesEffectsSafely({ seriesRes, jobId: job.id, targetDateStr, newWindow, actorUserId, qualityDates, applySeriesEffectsFn });
-        const warnings = normalizeMoveWarnings(seriesRes);
-        return {
-          ok: true, newDate: targetDateStr, newWindow, shiftedSeries: true, boardBroadcastBySeriesEffects: true,
-          ...(warnings.length ? { warnings } : {}),
-          ...extractVisitMoveOutcome(seriesRes, job),
-        };
-      }
-    } catch (err) {
-      if (err.code === 'SLOT_TAKEN' || err.statusCode === 409) {
-        return { ok: false, error: err.message, code: err.code || 'SLOT_TAKEN' };
-      }
-      logger.warn(`[rain-out-batch] series shift failed for ${job.id} (${err.message}) — trying single strict move`);
-    }
+    const seriesOutcome = await tryMoveSeriesStrict({
+      job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, qualityDates, applySeriesEffectsFn,
+    });
+    if (seriesOutcome) return seriesOutcome;
   }
   try {
     const moveRes = await rebooker.reschedule(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
       ...baseOpts,
       excludeServiceIds: [job.id],
       seriesPolicy: 'single',
+      ...(isCrossTech ? { technicianId: targetTechId } : {}),
       expect: { scheduled_date: job.scheduled_date, window_start: job.window_start },
     });
     const warnings = normalizeMoveWarnings(moveRes);
     return {
       ok: true, newDate: targetDateStr, newWindow, shiftedSeries: false,
+      ...(isCrossTech ? { technicianId: targetTechId, isCrossTech: true } : {}),
       ...(warnings.length ? { warnings } : {}),
       ...extractVisitMoveOutcome(moveRes, job),
     };
@@ -1407,7 +1750,9 @@ async function safeNotifyMovedStop(args) {
 }
 
 function hasValidMoveTarget(reqMove) {
-  return Boolean(reqMove?.target?.date && reqMove?.target?.window?.start && reqMove?.target?.window?.end);
+  if (!reqMove?.target?.date || !reqMove?.target?.window?.start || !reqMove?.target?.window?.end) return false;
+  if (reqMove.target.technicianId != null && typeof reqMove.target.technicianId !== 'string') return false;
+  return true;
 }
 
 function stopInResolvedBlock(job, resolvedBlock) {
@@ -1417,6 +1762,7 @@ function stopInResolvedBlock(job, resolvedBlock) {
 
 function rowMatchesTarget(row, target) {
   if (!row || !target?.date || !target?.window?.start) return false;
+  if (target.technicianId && String(row.technician_id || '') !== String(target.technicianId)) return false;
   return dateOnlyString(row.scheduled_date) === dateOnlyString(target.date)
     && String(row.window_start || '').slice(0, 5) === String(target.window.start).slice(0, 5);
 }

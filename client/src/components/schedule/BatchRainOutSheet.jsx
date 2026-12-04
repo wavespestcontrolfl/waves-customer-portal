@@ -110,8 +110,24 @@ function targetDayLabel(target, todayDate, tomorrowDate) {
   return target.date;
 }
 
+function driveDetourTone(target, driveMin) {
+  return target?.highDetour || driveMin >= 25
+    ? 'bg-amber-50 text-amber-800 border-amber-200'
+    : 'bg-zinc-50 text-zinc-600 border-zinc-200';
+}
+
+function DriveBadge({ target }) {
+  const driveMin = target?.addedDriveMinutes;
+  if (!Number.isFinite(driveMin)) return null;
+  return (
+    <span className={`px-1.5 py-0.5 rounded border font-medium ${driveDetourTone(target, driveMin)}`}>
+      +{driveMin}m drive
+    </span>
+  );
+}
+
 function StopSlotBadge({ stop, usePick, notifyCustomer, todayDate = '', tomorrowDate = '', commitOutcome = null }) {
-  if (commitOutcome && commitOutcome.ok === false && !commitOutcome.skippedCallList) {
+  if (commitOutcome?.ok === false && !commitOutcome.skippedCallList) {
     const detail = commitOutcome.error || commitOutcome.reason || 'move_failed';
     return (
       <span className="px-2 py-0.5 rounded bg-red-50 text-red-800 border border-red-200 font-medium">
@@ -126,12 +142,22 @@ function StopSlotBadge({ stop, usePick, notifyCustomer, todayDate = '', tomorrow
       </span>
     );
   }
-  const dayLabel = targetDayLabel(stop.target, todayDate, tomorrowDate);
-  const rainSuffix = stop.target?.rainChance != null ? ` (${stop.target.rainChance}%)` : '';
+  const target = stop.target;
+  const dayLabel = targetDayLabel(target, todayDate, tomorrowDate);
+  const rainSuffix = target?.rainChance == null ? '' : ` (${target.rainChance}%)`;
+  const crossTechLabel = target?.isCrossTech ? `→ ${target.technicianName || 'Other tech'}` : null;
   return (
-    <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
-      {dayLabel} {formatClock(stop.target?.window?.start)}{rainSuffix}
-    </span>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+        {dayLabel} {formatClock(target?.window?.start)}{rainSuffix}
+      </span>
+      {crossTechLabel && (
+        <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 font-medium">
+          {crossTechLabel}
+        </span>
+      )}
+      <DriveBadge target={target} />
+    </div>
   );
 }
 
@@ -169,6 +195,13 @@ function MovableStopRow({ stop, checked, usePick, notifyCustomer, todayDate = ''
   );
 }
 
+function callListReasonLabel(reason) {
+  if (reason === 'reminders_off') return 'Reminders OFF — call manually';
+  if (reason === 'forecast_unknown') return 'Forecast unavailable — verify before moving';
+  if (reason === 'no_dry_slot') return 'No dry open slot found';
+  return reason;
+}
+
 function CallListBox({ callList }) {
   if (!callList?.length) return null;
   return (
@@ -183,7 +216,7 @@ function CallListBox({ callList }) {
               <strong>{formatClock(item.currentWindow?.start)}</strong> · {item.customerName} ({item.serviceType})
             </span>
             <span className="text-amber-800">
-              {item.reason === 'reminders_off' ? 'Reminders OFF — call manually' : item.reason}
+              {callListReasonLabel(item.reason)}
               {item.customerPhone ? ` · ${item.customerPhone}` : ''}
             </span>
           </li>
@@ -194,15 +227,21 @@ function CallListBox({ callList }) {
 }
 
 function SafetyBanners({ preview, notifyCustomer }) {
-  if (!notifyCustomer) return null;
+  const unknownCount = preview?.summary?.forecastUnknownCount || 0;
+  if (!notifyCustomer && unknownCount === 0) return null;
   return (
     <>
-      {preview.textWindow && !preview.textWindow.immediate && (
+      {unknownCount > 0 && (
+        <div className="p-2.5 rounded bg-amber-50 border border-amber-300 text-xs text-amber-950">
+          Forecast unavailable for <strong>{unknownCount}</strong> stop{unknownCount === 1 ? '' : 's'} — held in the Office Call List instead of assuming dry weather.
+        </div>
+      )}
+      {notifyCustomer && preview.textWindow && !preview.textWindow.immediate && (
         <div className="p-2.5 rounded bg-sky-50 border border-sky-200 text-xs text-sky-900">
           Before 7:30 AM ET (or after 8 PM ET): rain-out texts will queue automatically and send at 7:30 AM ET so nobody wakes up early.
         </div>
       )}
-      {preview.isTomorrow && (
+      {notifyCustomer && preview.isTomorrow && (
         <div className="p-2.5 rounded bg-zinc-50 border border-zinc-200 text-xs text-zinc-700">
           Moving tomorrow&apos;s route uses &ldquo;rain is expected tomorrow&rdquo; wording (never &ldquo;today&rdquo;).
         </div>
