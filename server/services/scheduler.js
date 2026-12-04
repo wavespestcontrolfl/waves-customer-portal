@@ -8821,6 +8821,20 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 6:30 AM ET — Paid-page health check (landing pages, redirects, tags).
+  // Re-checks failures once after 15s; active failures ring the Leads bell,
+  // paused-only failures route to Claude's engineering queue. Zero alerts when
+  // clean. See server/services/ads/paid-page-health.js.
+  // =========================================================================
+  cron.schedule('30 6 * * *', async () => {
+    try {
+      await runExclusive('paid-page-health', () => require('./ads/paid-page-health').runPaidPageHealth());
+    } catch (err) {
+      logger.error(`Paid-page health check failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // 6:06, 14:06 and 15:06 ET — Schedule rain record (record only, $0; owner 2026-11-23, plan v2). What the rain rule
   // would do to the next work day's schedule: a same-day re-time, or a one-off move to another day when the whole day
   // is wet, at most 10 a day. The 14:06 run is the 2 PM cutoff (frozen); 15:06 only retries a cutoff that failed; 6:06 on

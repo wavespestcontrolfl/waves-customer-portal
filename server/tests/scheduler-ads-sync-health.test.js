@@ -58,6 +58,9 @@ jest.mock('../services/ads/google-lsa-leads', () => ({ runLeadSync: jest.fn() })
 jest.mock('../services/ads/google-lsa-feedback', () => ({
   runLeadFeedback: jest.fn().mockResolvedValue({ mode: 'shadow', evaluated: 0, decided: 0, sent: 0, skipped: 0, failed: 0 }),
 }));
+jest.mock('../services/ads/paid-page-health', () => ({
+  runPaidPageHealth: jest.fn().mockResolvedValue({ total: 8, activeFailed: 0, pausedFailed: 0 }),
+}));
 
 const cron = require('../utils/scheduled-cron');
 const logger = require('../services/logger');
@@ -69,6 +72,7 @@ const metaAds = require('../services/ads/meta-ads');
 const googleLsa = require('../services/ads/google-lsa');
 const googleLsaLeads = require('../services/ads/google-lsa-leads');
 const googleLsaFeedback = require('../services/ads/google-lsa-feedback');
+const paidPageHealth = require('../services/ads/paid-page-health');
 const { initScheduledJobs } = require('../services/scheduler');
 
 function tick(expr, marker) {
@@ -260,5 +264,14 @@ describe('Local Services Ads lead match, hourly at :12', () => {
     await leadsTick()();
     expect(mockJobOutcomes['google-lsa-leads']).toBe('failed: read: invalid_grant');
     expect(googleLsaFeedback.runLeadFeedback).not.toHaveBeenCalled();
+  });
+});
+
+describe('Daily morning paid-page (6:30 ET) health cron', () => {
+  test('6:30 ET tick runs paid-page-health under runExclusive', async () => {
+    await tick('30 6 * * *', 'paid-page-health')();
+    expect(runExclusive).toHaveBeenCalledWith('paid-page-health', expect.any(Function));
+    expect(paidPageHealth.runPaidPageHealth).toHaveBeenCalledTimes(1);
+    expect(mockJobOutcomes['paid-page-health']).toBe('success');
   });
 });
