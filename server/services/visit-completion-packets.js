@@ -1780,7 +1780,7 @@ async function enrollVisitCompletionReviewOnce(packetId, database = db, { delive
   }
   const first = members[0];
   const result = await require('./review-request').enrollPostService({
-    // GATE_REVIEW_ASK_AFTER_REPORT: the combined summary text anchors the ask.
+    // The combined summary text anchors the review ask.
     reportTextAnchor: await require('./review-request').reportTextAnchorForVisit(packet.visit_id, database),
     customerId: visit.customer_id, serviceRecordId: first.record_id, scheduledServiceId: first.id,
     serviceType: first.service_type, technicianId: visit.technician_id,

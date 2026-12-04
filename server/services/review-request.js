@@ -85,14 +85,14 @@ const TECH_FALLBACK_SMS = "Your tech";
 // Legacy (non-cadence) post-service ask: a separate text this long after
 // completion when the operator picks no timing.
 const LEGACY_REVIEW_DELAY_MINUTES = 120;
-// GATE_REVIEW_ASK_AFTER_REPORT (owner 2026-10-22): the Automatic Day-0 ask is
-// due this many minutes after enrollment (the report text, or the payment
-// that lifts the unpaid-invoice hold), for every service line.
+// The Automatic Day-0 ask is due this many minutes after enrollment (the
+// report text, or the payment that lifts the unpaid-invoice hold), for every
+// service line.
 const REVIEW_AFTER_REPORT_DELAY_MINUTES = 10;
 
 /**
- * GATE_REVIEW_ASK_AFTER_REPORT: when is the Automatic Day-0 ask due, given what
- * is known about the report text? `anchor` = { status, at }:
+ * When is the Automatic Day-0 ask due, given what is known about the report
+ * text? `anchor` = { status, at }:
  *   sent  the completion text went out at `at` (default now)   -> max(now, at) + 10 min
  *   paid  enrolled at payment; that text went out long before  -> now + 10 min
  * Anything else (no anchor) returns null: the caller keeps the smart send
@@ -124,9 +124,6 @@ function reportTextAnchorFromNotes(notes, { atPayment = false } = {}) {
 function structuredNotesObject(raw) {
   if (typeof raw !== "string") return raw || {};
   try { return JSON.parse(raw); } catch { return {}; }
-}
-function reviewAskAfterReportOn() {
-  return require("../config/feature-gates").reviewAskAfterReportLive();
 }
 
 // GATE_REVIEW_ASK_RESULTS_VISIT (owner 2026-11-20, Tech Rewards Plan D6 R2): lawn and
@@ -862,18 +859,16 @@ function calculateReviewSendPlan(completedAt, serviceType, { jitter: withJitter 
   return { at, kind, bucket, earliestAt, latestAt };
 }
 
-// processReviewSequences runs at :14 and :44 (scheduler.js — kept in step by
-// review-sequences.test.js). A cadence row's next_run_at is when it becomes
-// ELIGIBLE; the text goes out at the first tick on or after it. The Reviews
-// page shows that tick, not the eligibility instant (codex #4140 r4 P2).
-const REVIEW_CADENCE_TICK_MINUTES = [14, 44];
-// GATE_REVIEW_SENDER_EVERY_5_MIN: the same job on every fifth minute of its
-// own offset (scheduler.js registers these minutes and runs only on the live table).
+// processReviewSequences runs every 5 minutes on its own offset (:04 ... :59;
+// scheduler.js — kept in step by review-sequences.test.js). A cadence row's
+// next_run_at is when it becomes ELIGIBLE; the text goes out at the first tick
+// on or after it. The Reviews page shows that tick, not the eligibility
+// instant (codex #4140 r4 P2).
 const REVIEW_EVERY_5_TICK_MINUTES = [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59];
-// The minutes processReviewSequences runs on now: one table for the cron
+// The minutes processReviewSequences runs on: one table for the cron
 // filter, the Reviews page ticks and the completion panel preview.
 function reviewCadenceTickMinutes() {
-  return require("../config/feature-gates").isEnabled("reviewSenderEvery5Min") ? REVIEW_EVERY_5_TICK_MINUTES : REVIEW_CADENCE_TICK_MINUTES;
+  return REVIEW_EVERY_5_TICK_MINUTES;
 }
 // The legacy (cadences-off) path: processScheduled runs on the scheduler's
 // `*/15` cron (kept in step by review-sequences.test.js), and a legacy row's
@@ -2004,8 +1999,7 @@ const ReviewService = {
     // Completion panel "Customer asked for the link": { by, at, source }.
     // Recorded on the sequence; the ask still goes at the next cadence tick.
     customerRequested = null,
-    // GATE_REVIEW_ASK_AFTER_REPORT: what happened to the report text
-    // ({ status: 'sent'|'paid', at }). Gate off: ignored.
+    // What happened to the report text ({ status: 'sent'|'paid', at }).
     reportTextAnchor = null,
   }) {
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
@@ -2037,14 +2031,12 @@ const ReviewService = {
           return { started: false, reason: resultsSkip };
         }
       }
-      // GATE_REVIEW_ASK_AFTER_REPORT is cadence mode only: this legacy path
-      // ignores it (no anchor, no +10), exactly as before.
+      // Cadence mode only: this legacy path uses delayMinutes / legacyDelayMinutes.
       return this.create({
         customerId,
         serviceRecordId,
         triggeredBy,
-        // GATE_REVIEW_ASK_AFTER_REPORT: a caller's historical default (120)
-        // gives way to the 10-minute rule; an explicit operator delay stays.
+        // A caller's historical default (120) or an explicit operator delay.
         delayMinutes: delayMinutes !== undefined && delayMinutes !== null ? delayMinutes : legacyDelayMinutes,
         techName,
         serviceType,
@@ -2091,12 +2083,11 @@ const ReviewService = {
       // mode (Codex P2, r2). 0 = "Now" → first cron tick.
       const explicitDelay = Number(delayMinutes);
       const explicitTiming = delayMinutes !== undefined && delayMinutes !== null && Number.isFinite(explicitDelay);
-      // GATE_REVIEW_ASK_AFTER_REPORT: Automatic = 10 minutes after the report
-      // text for every service line (afterReportDueAt): sent -> after its send,
-      // paid -> after payment. Any other report (held for the morning, the App,
-      // failed, blocked, unknown) keeps the smart window. Explicit timing above
-      // still wins.
-      const reportDueAt = !explicitTiming && reviewAskAfterReportOn() ? afterReportDueAt(reportTextAnchor) : null;
+      // Automatic = 10 minutes after the report text for every service line
+      // (afterReportDueAt): sent -> after its send, paid -> after payment. Any
+      // other report (held for the morning, the App, failed, blocked, unknown)
+      // keeps the smart window. Explicit timing above still wins.
+      const reportDueAt = !explicitTiming ? afterReportDueAt(reportTextAnchor) : null;
       const afterReport = reportDueAt !== null;
       const firstTouchAt = explicitTiming
         ? new Date(Date.now() + Math.max(0, explicitDelay) * 60000)
@@ -2139,11 +2130,11 @@ const ReviewService = {
     }
   },
 
-  // GATE_REVIEW_ASK_AFTER_REPORT anchor for the completion enrollment: what
-  // became of the record's report text. Null when the gate is off, on a failed
-  // lookup, or when no confirmable text left (the smart window then applies).
+  // Anchor for the completion enrollment: what became of the record's report
+  // text. Null on a failed lookup or when no confirmable text left (the smart
+  // window then applies).
   async reportTextAnchorForRecord(serviceRecordId) {
-    if (!serviceRecordId || !reviewAskAfterReportOn()) return null;
+    if (!serviceRecordId) return null;
     try {
       const row = await db("service_records").where({ id: serviceRecordId }).first("structured_notes");
       return reportTextAnchorFromNotes(structuredNotesObject(row?.structured_notes));
@@ -2153,32 +2144,31 @@ const ReviewService = {
     }
   },
 
-  // GATE_REVIEW_ASK_AFTER_REPORT for a report the send window held for the
-  // morning: enrollment kept the smart window (no confirmable text yet). When
-  // the held report's replay is accepted as a TEXT, the untouched Day-0 ask
-  // still planned on that window is re-planned to 10 minutes from now, in one
-  // conditional write: earlier when its window was later, later when its window
-  // was sooner (the 10-minute floor after a delayed replay). A row the runner
-  // has claimed (next_run_at NULL) is skipped; a re-run (finalize-only retry)
-  // finds the row already 'after_report' and does nothing. The channel is the
-  // replay's own (first pass) or read from the accepted provider id (a Twilio
-  // SMS/MMS SID; an App push has none), so crash recovery still applies it.
-  // Anything unconfirmed — the App, no provider proof, cadences off, an
-  // explicit or customer-requested timing, a decision another deferral
-  // rewrote — leaves the smart window. Never throws.
-  // GATE_REVIEW_ASK_AFTER_REPORT: when an untouched Day-0 post-service
-  // smart-window ask may go, given its own held report: still queued
-  // (completionSmsStatus 'deferred') -> re-check in 5 minutes; delivered under
-  // 10 minutes ago (completionSmsDeferredDeliveredAt, stamped by the replay's
-  // finalize) -> 10 minutes after that delivery. This is the 10-minute floor
-  // from the runner's side, so it holds even before (or without) the replay's
+  // For a report the send window held for the morning: enrollment kept the
+  // smart window (no confirmable text yet). When the held report's replay is
+  // accepted as a TEXT, the untouched Day-0 ask still planned on that window
+  // is re-planned to 10 minutes from now, in one conditional write: earlier
+  // when its window was later, later when its window was sooner (the
+  // 10-minute floor after a delayed replay). A row the runner has claimed
+  // (next_run_at NULL) is skipped; a re-run (finalize-only retry) finds the
+  // row already 'after_report' and does nothing. The channel is the replay's
+  // own (first pass) or read from the accepted provider id (a Twilio SMS/MMS
+  // SID; an App push has none), so crash recovery still applies it. Anything
+  // unconfirmed — the App, no provider proof, cadences off, an explicit or
+  // customer-requested timing, a decision another deferral rewrote — leaves
+  // the smart window. Never throws.
+  // When an untouched Day-0 post-service smart-window ask may go, given its
+  // own held report: still queued (completionSmsStatus 'deferred') -> re-check
+  // in 5 minutes; delivered under 10 minutes ago
+  // (completionSmsDeferredDeliveredAt, stamped by the replay's finalize) ->
+  // 10 minutes after that delivery. This is the 10-minute floor from the
+  // runner's side, so it holds even before (or without) the replay's
   // pullAskAfterHeldReport. Null otherwise. Bounded at 24 hours from
   // enrollment; a failed read never holds (the ask keeps today's behavior).
   async _heldReportQueuedRetryAt(seq) {
     if (!seq.service_record_id || seq.started_by !== "post_service" || Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return null;
     if (seq.customer_requested || parseDecision(seq.decision)?.reason !== "smart_window" || Date.now() - new Date(seq.started_at || 0).getTime() > 24 * 3600000) return null;
     try {
-      if (!reviewAskAfterReportOn()) return null;
       const row = await db("service_records").where({ id: seq.service_record_id }).first("structured_notes");
       const notes = structuredNotesObject(row?.structured_notes);
       if (notes.completionSmsStatus === "deferred") return new Date(Date.now() + 5 * 60000);
@@ -2204,7 +2194,7 @@ const ReviewService = {
   async pullAskAfterHeldReport(serviceRecordId, { channel = null, deliveredAt = Date.now() } = {}) {
     if (!serviceRecordId || !["sms", "mms"].includes(channel)) return { pulled: 0 };
     try {
-      if (!reviewAskAfterReportOn() || !require("../config/feature-gates").isEnabled("reviewSequences")) return { pulled: 0 };
+      if (!require("../config/feature-gates").isEnabled("reviewSequences")) return { pulled: 0 };
       const pending = () => db("review_sequences")
         .where({ service_record_id: serviceRecordId, status: "active", current_step: 0, touches_sent: 0, started_by: "post_service" })
         .whereNull("customer_requested")
@@ -2235,7 +2225,7 @@ const ReviewService = {
   // are sent or suppressed, so a 'sent' effect anchors the ask to that text; a
   // suppressed or missing one keeps the smart window.
   async reportTextAnchorForVisit(visitId, database = db) {
-    if (!visitId || !reviewAskAfterReportOn()) return null;
+    if (!visitId) return null;
     try {
       // A summary held by quiet hours counts too: its 8 AM replay is a plain
       // text (deferSummarySms queues SMS, no App routing), and this enrollment
@@ -2299,9 +2289,9 @@ const ReviewService = {
         return { enrolled: false, reason: "visit_outcome" };
       }
       const delayMinutes = this.completionReviewDelay(notes);
-      // GATE_REVIEW_ASK_AFTER_REPORT: a report text that went out at completion
-      // went long before this payment, so the ask is due 10 minutes after it;
-      // any other report keeps the smart window from the payment.
+      // A report text that went out at completion went long before this payment,
+      // so the ask is due 10 minutes after it; any other report keeps the smart
+      // window from the payment.
       const reportTextAnchor = reportTextAnchorFromNotes(notes, { atPayment: true });
       // Legacy create() dedupes by service_record_id; the cadence path
       // dedupes per service record too (startReviewSequence) on top of the
@@ -2313,7 +2303,7 @@ const ReviewService = {
         triggeredBy: "auto",
         delayMinutes,
         legacyDelayMinutes: LEGACY_REVIEW_DELAY_MINUTES,
-        ...(reviewAskAfterReportOn() && reportTextAnchor ? { reportTextAnchor } : {}),
+        ...(reportTextAnchor ? { reportTextAnchor } : {}),
         customerRequested: notes.customerRequestedReview && typeof notes.customerRequestedReview === "object"
           ? notes.customerRequestedReview
           : null,
@@ -8793,7 +8783,6 @@ ReviewService.__private = {
   isExplicitlyUncertainOutcome,
   calculateReviewSendPlan,
   nextCadenceTickAt,
-  REVIEW_CADENCE_TICK_MINUTES,
   REVIEW_EVERY_5_TICK_MINUTES,
   reviewCadenceTickMinutes,
   reportTextAnchorFromNotes,

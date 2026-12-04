@@ -17086,8 +17086,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         reviewEnrollment = await ReviewService.enrollPostService({
           customerId: svc.customer_id,
           serviceRecordId: record.id,
-          // GATE_REVIEW_ASK_AFTER_REPORT: what became of the report text (re-read
-          // from the record the delivery leg stamped); null = no anchor.
+          // What became of the report text (re-read from the record the delivery
+          // leg stamped); null = no anchor.
           reportTextAnchor: await ReviewService.reportTextAnchorForRecord(record.id),
           // Direct visit identity for plan resolution (codex #3235 r5 P1).
           scheduledServiceId: svc.id || null,
