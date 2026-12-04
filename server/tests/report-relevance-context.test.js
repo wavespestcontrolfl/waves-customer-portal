@@ -337,6 +337,19 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentProvenFindings: [],
     });
     expect(titleOnly.lines).toEqual(['Last visit (Oct 10), ants activity was noted.']);
+
+    // Qualified/uncertain or historical titles never become confirmed observations.
+    expect(buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [],
+        provenFindings: [{ category: 'observation', title: 'Possible ant activity in garage', detail: 'Needs check' }],
+        products: [],
+      },
+      currentStructured: {},
+    })).toBeNull();
   });
 
   test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {

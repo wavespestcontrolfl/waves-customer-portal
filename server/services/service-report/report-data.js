@@ -4225,7 +4225,7 @@ function isSafeFallbackInstruction(inst) {
   return all.every(ok);
 }
 
-async function resolveLiveFallbackBanner({ structured, rulesKnown, products, service, completionTime, lawnClosedLate, opts, knex }) {
+async function resolveLiveFallbackBanner({ structured, rulesKnown, products, service, completionTime, lawnClosedLate, knex }) {
   const fallbackFrozen = structured?.reportRelevance?.wateringInstruction;
   const fallbackValidated = fallbackFrozen ? readFrozenWateringInstruction({ lawnWateringFreeze: { wateringInstruction: fallbackFrozen } }) : null;
   const frozenInstruction = readFrozenWateringInstruction(structured)
@@ -4235,9 +4235,6 @@ async function resolveLiveFallbackBanner({ structured, rulesKnown, products, ser
     instruction = await buildReportWateringInstruction({
       products, service, completionTime, lawnAssessment: { waterContext: { scheduleUnconfirmed: true } }, knex, forCompletion: true, lateClose: lawnClosedLate,
     });
-  }
-  if (instruction && frozenInstruction && rulesKnown && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
-    instruction = await waterInRainInstruction(instruction, { products, service });
   }
   const banner = buildWateringBanner(instruction, null);
   return banner ? { lawnFallbackBanner: banner } : {};

@@ -30,7 +30,7 @@ const EXCLUDED_TYPED = new Set(['wdo_inspection', 'termite_slab_pretreat']);
 const MONTHS = Object.freeze(['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']);
 const MONTH_SET = new Set(MONTHS);
 const PRIOR_DATE_LABEL_RE = /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(?:[1-9]|[12]\d|3[01])$/;
-const NEGATION_RE = /\b(?:no|none|zero|without|not|absent|clear|negative)\b/i;
+const NEGATION_RE = /\b(?:no|none|zero|without|not|absent|clear|negative|possible|possibly|suspected|potential|potentially|prior|previous|past|old|historical|reported)\b/i;
 const OBSERVED_ACTIVITY_RE = /\b(?:activity|observed|noted|found|seen|active|trail(?:ing)?|nest|infest\w*|webbing|droppings|swarm\w*|mounds?|live|present|spotted)\b/i;
 const ADVISORY_ONLY_RE = /^\s*(?:monitor|watch|check|inspect|keep|seal|trim|reduce|remove|prevent)\b/i;
 const FAST_ACTIVITY_RE = /^Activity noted:\s+([a-z][a-z ,]*?)(?:\s+at\s+([a-z][a-z ,/]*?))?\.$/i;
@@ -356,6 +356,16 @@ async function scanPriorHistoryPages({ knex, service, currentDate, serviceLine, 
   return null;
 }
 
+async function frozenAddressMatchesScope(serviceData, currentScopeKey, knex, caches) {
+  const addr = serviceData.reportIdentitySnapshot?.address;
+  if (!addr?.line1) return true;
+  const fScope = await resolveVisitPropertyScope({
+    service_address_line1: addr.line1, service_address_line2: addr.line2,
+    service_address_city: addr.city, service_address_zip: addr.zip,
+  }, knex, caches);
+  return sameResolvedProperty(currentScopeKey, fScope?.key);
+}
+
 async function loadPriorSamePropertyVisit({ knex, service, scheduledService = null, serviceLine }) {
   const currentDate = knex && service?.customer_id ? dateOnlyString(service.service_date) : null;
   if (!currentDate) return null;
@@ -367,14 +377,16 @@ async function loadPriorSamePropertyVisit({ knex, service, scheduledService = nu
   const [findingRows, productRows, dataRow] = await Promise.all([
     serviceLine === 'pest' ? knex('service_findings').where({ service_record_id: match.id }).select('id', 'title', 'detail', 'recommendation', 'category').catch(() => []) : [],
     serviceLine === 'pest' || serviceLine === 'lawn' ? knex('service_products').where({ service_record_id: match.id }).select('product_name', 'application_method', 'product_category', 'active_ingredient').catch(() => []) : [],
-    serviceLine === 'rodent' ? knex('service_records').where({ id: match.id }).first('service_data').catch(() => null) : null,
+    knex('service_records').where({ id: match.id }).first('service_data').catch(() => null),
   ]);
+  const serviceData = parseJsonObject(dataRow?.service_data ?? match.service_data);
+  if (!(await frozenAddressMatchesScope(serviceData, currentScope.key, knex, caches))) return null;
   const rawFindings = Array.isArray(findingRows) ? findingRows : [];
   return {
     id: match.id, serviceDate: match.service_date, structuredNotes: parseJsonObject(match.structured_notes),
     rawFindings, provenFindings: provenFindingRows(rawFindings, match.structured_notes),
     products: Array.isArray(productRows) ? productRows : [],
-    typedSnapshot: serviceLine === 'rodent' ? priorTypedSnapshotIfCustomerVisible(match.structured_notes, dataRow?.service_data ?? match.service_data) : null,
+    typedSnapshot: serviceLine === 'rodent' ? priorTypedSnapshotIfCustomerVisible(match.structured_notes, serviceData) : null,
   };
 }
 
