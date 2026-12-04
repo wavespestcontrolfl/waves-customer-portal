@@ -11193,3 +11193,6 @@ Palm Injections public assessment & `GATE_PALM_PRICING_V2` (2026-12-02 owner "al
 
 
 
+
+Lawn photo Method A same-light display gate (`GATE_LAWN_PHOTO_LIGHT_MATCH`, owner 2026-12-03, `server/config/feature-gates.js`, `server/services/lawn-photo-light-match.js`, migration `20261203200000_lawn_photo_originals_and_light_match.js`):
+- `GATE_LAWN_PHOTO_LIGHT_MATCH` (`lawnPhotoLightMatchLive()`, strict `'true'`, ships DARK by default): PR 1a adds only the additive schema columns on `lawn_assessment_photos`, the dark gate registration, `PhotoService.putPhotoBuffer`, and the Method A concrete/stucco neutral-anchor light-match engine. No public route payload, report, PDF, or customer communication changes in this PR.
