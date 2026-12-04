@@ -9698,6 +9698,7 @@ async function reconcileFrozenMembershipSnapshot(estimate, { strictMembership = 
     // membership lapse deliberately reprices at non-member tier.
     const reprice = await serverRecomputeFromEstimateData(estData, {
       replaySavedPricingKnobs: true,
+      recurringCustomer: Boolean(activeMember),
       ...(verifiedWaiverKeys ? { setupWaiverPriorQualifyingServices: verifiedWaiverKeys } : {}),
     });
     if (reprice.recomputed) {
@@ -21064,6 +21065,7 @@ function extractEngineInputs(estData) {
   if (Array.isArray(estData.priorQualifyingServices) && estData.priorQualifyingServices.length) {
     out.priorQualifyingServices = estData.priorQualifyingServices;
   }
+  require('../services/estimate-client-identity-fields').preserveStoredNonMemberRecurringFlag(out, estData);
   // Account-wide setup-waiver evidence (codex #3591 r34 P1): persisted
   // separately from the property-scoped tier list, same server-only
   // round-trip rule — a grouped/secondary-property rodent quote must not

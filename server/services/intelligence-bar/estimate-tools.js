@@ -1454,11 +1454,17 @@ function normalizeAgentEngineInputs(engineInputs) {
 }
 
 function buildAgentPricingInput(rawEngineInput, accountPricing) {
-  const engineInput = normalizeAgentEngineInputs(rawEngineInput);
+  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput) };
   const priorQualifyingServices = accountPricing.priorQualifyingServices || [];
-  return priorQualifyingServices.length
-    ? { ...engineInput, priorQualifyingServices }
-    : engineInput;
+  if (priorQualifyingServices.length) engineInput.priorQualifyingServices = priorQualifyingServices;
+  const isMember = priorQualifyingServices.length > 0
+    || Boolean(accountPricing.membershipSnapshot)
+    || (Array.isArray(accountPricing.activeServices) && accountPricing.activeServices.length > 0);
+  require('../estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(engineInput, {
+    recurringCustomer: isMember,
+    priorQualifyingServices,
+  });
+  return engineInput;
 }
 
 // Every service key generateEstimate actually consumes. The engine silently
@@ -3026,6 +3032,7 @@ function agentEstimatePayload(input, preview, existingData = {}, accountPricing 
       engineInputs: input.engineInputs,
       engineResult: preview.engineResult,
       agentDraft: true,
+      noInCartRecurringPerk: true,
       lead_id: input.leadId,
       ...(accountPricing.membershipSnapshot ? { membershipSnapshot: accountPricing.membershipSnapshot } : {}),
       ...(accountPricing.priorQualifyingServices.length
