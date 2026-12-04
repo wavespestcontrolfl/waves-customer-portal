@@ -26,6 +26,16 @@ function hasUrlBoundary(candidate, clean) {
   return next === '/' || next === '?' || next === '#';
 }
 
+function normalizedHost(value) {
+  const clean = normalizeIndexedUrl(value);
+  if (!clean) return '';
+  try {
+    return new URL(`https://${clean}`).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
 // A SERP location can be a named place (location_name) or a "lat,lng[,radius]"
 // coordinate (location_coordinate). Some small markets (e.g. Parrish, FL) aren't
 // in DataForSEO's named-location DB and 40501 on location_name, so callers can
@@ -99,6 +109,30 @@ function normalizeGotoOrganic(data) {
     }
   }
   return data;
+}
+
+function siteSearchVerdict(result, clean) {
+  if (!result || !Array.isArray(result.items)) return 'unknown';
+  const target = normalizeIndexedUrl(clean);
+  const targetHost = normalizedHost(target);
+  if (!target || !targetHost) return 'unknown';
+
+  const organic = result.items.filter((i) => i && (i.type === 'organic' || i.type == null));
+  if (organic.length === 0) return 'not_indexed';
+
+  let sawTargetHost = false;
+  for (const item of organic) {
+    if (isGotoItem(item)) {
+      const site = breadcrumbSite(item.breadcrumb);
+      if (site && site.host.replace(/^www\./, '') === targetHost) return 'indexed';
+      continue;
+    }
+    const u = normalizeIndexedUrl(item.url || '');
+    if (u === target || hasUrlBoundary(u, target)) return 'indexed';
+    if (u && normalizedHost(u) === targetHost) sawTargetHost = true;
+  }
+
+  return sawTargetHost ? 'not_indexed' : 'unknown';
 }
 
 class DataForSEO {
@@ -322,10 +356,11 @@ class DataForSEO {
   }
 
   // Is an (external) URL in Google's index? Uses a `site:` SERP lookup.
-  // Returns 'indexed' | 'not_indexed' | 'unknown' (call failed / not configured).
-  async checkIndexed(url) {
+  // Returns { verdict: 'indexed' | 'not_indexed' | 'unknown', cost }.
+  async checkIndexedDetailed(url) {
     try {
       const clean = normalizeIndexedUrl(url);
+      if (!clean) return { verdict: 'unknown', cost: 0 };
       const data = await this.request('/serp/google/organic/live/advanced', [{
         keyword: `site:${clean}`,
         location_name: 'Bradenton,Florida,United States',
@@ -333,21 +368,25 @@ class DataForSEO {
         device: 'desktop',
         os: 'macos',
       }]);
-      const result = data?.tasks?.[0]?.result?.[0];
-      if (!result || !Array.isArray(result.items)) return 'unknown';
-      const items = result.items;
-      const found = items.some((i) => {
-        const u = normalizeIndexedUrl(i.url || '');
-        return u === clean || hasUrlBoundary(u, clean);
-      });
-      return found ? 'indexed' : 'not_indexed';
+      const task = data?.tasks?.[0];
+      const cost = Number(task?.cost) || 0;
+      const verdict = siteSearchVerdict(task?.result?.[0], clean);
+      return { verdict, cost };
     } catch {
-      return 'unknown';
+      return { verdict: 'unknown', cost: 0 };
     }
+  }
+
+  // Is an (external) URL in Google's index? Uses a `site:` SERP lookup.
+  // Returns 'indexed' | 'not_indexed' | 'unknown' (call failed / not configured).
+  async checkIndexed(url) {
+    const { verdict } = await this.checkIndexedDetailed(url);
+    return verdict;
   }
 }
 
 module.exports = new DataForSEO();
 module.exports.DataForSEO = DataForSEO;
 module.exports.serpLocation = serpLocation;
-module.exports._test = { hasUrlBoundary, normalizeIndexedUrl, normalizeGotoOrganic };
+module.exports.normalizeIndexedUrl = normalizeIndexedUrl;
+module.exports._test = { hasUrlBoundary, normalizeIndexedUrl, normalizeGotoOrganic, siteSearchVerdict };
