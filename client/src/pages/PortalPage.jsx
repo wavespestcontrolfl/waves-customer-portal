@@ -9619,7 +9619,14 @@ function AwayWatchSection({ enabled, prefs, updateField, withdrawPair, error, st
   );
 }
 
-function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty }) {
+function PropertyTab({
+  customer,
+  propertyId = null,
+  propertyLabel = null,
+  isSecondaryProperty = false,
+  wateringPlanCustomerId,
+  onOpenWateringProperty,
+}) {
   const portalGlass = usePortalGlass();
   const compact = useIsMobile(760);
   const [prefs, setPrefs] = useState(null);
@@ -9661,6 +9668,9 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
   // Identity these edits belong to. The whole portal tree remounts on any
   // property/customer change, so capturing once at mount is sufficient.
   const editsCustomerIdRef = useRef(customer?.id);
+  // Capture propertyId at mount so a property switch mid-edit can never write to another home.
+  const editsPropertyIdRef = useRef(propertyId || null);
+  const [inheritedFromPrimary, setInheritedFromPrimary] = useState(false);
   const [serverHasLawnCare, setServerHasLawnCare] = useState(null);
   const [serverHasLawnService, setServerHasLawnService] = useState(null);
   // A legacy row stored "off" by the retired toggle: the report and Monday
@@ -9679,25 +9689,30 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
   const loadPropertyPreferences = useCallback(() => {
     setLoading(true);
     setLoadError('');
-    api.getPropertyPreferences()
+    const targetPropertyId = editsPropertyIdRef.current;
+    const req = targetPropertyId
+      ? api.getPropertyPreferences(targetPropertyId)
+      : api.getPropertyPreferences();
+    req
       .then(d => {
         setPrefs(d.preferences);
         lastSavedRef.current = d.preferences;
         screenStampRef.current = d.preferences?.irrigationHomeChangedAt ?? null;
+        setInheritedFromPrimary(Boolean(d.inherited));
         // Server-side lawn eligibility (tier / turf type OR recurring lawn
         // service evidence) — the same test the PUT applies to Weekly
         // Inches, so the field never renders and then drops on save.
         if (typeof d.hasLawnCare === 'boolean') setServerHasLawnCare(d.hasLawnCare);
         if (typeof d.hasLawnService === 'boolean') setServerHasLawnService(d.hasLawnService);
         setIrrigationSuppressed(d.irrigationSuppressed === true);
-        setAwayWatchEnabled(d.awayWatchEnabled === true);
+        setAwayWatchEnabled(!isSecondaryProperty && d.awayWatchEnabled === true);
         setLoading(false);
       })
       .catch(err => {
         setLoadError(err?.message || 'Could not load property preferences.');
         setLoading(false);
       });
-  }, []);
+  }, [isSecondaryProperty]);
 
   useEffect(() => {
     loadPropertyPreferences();
@@ -9752,7 +9767,13 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
         const savingIrrigationRevision = irrigationEditRevision.current;
         const savingAwayWatchRevision = awayWatchPairRevision.current;
         try {
-          const result = await api.updatePropertyPreferences(toSave);
+          const targetPropertyId = editsPropertyIdRef.current;
+          const result = targetPropertyId
+            ? await api.updatePropertyPreferences(toSave, targetPropertyId)
+            : await api.updatePropertyPreferences(toSave);
+          if (typeof result?.inherited === 'boolean') {
+            setInheritedFromPrimary(result.inherited);
+          }
           const rejectedFields = Array.isArray(result?.rejected) ? result.rejected : [];
           if (SPRINKLER_TIMER_FIELDS.some((field) => field in toSave)) {
             timerRefusedRef.current = rejectedFields.some((r) => SPRINKLER_TIMER_FIELDS.includes(r.field));
@@ -10277,6 +10298,29 @@ function PropertyTab({ customer, wateringPlanCustomerId, onOpenWateringProperty 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'relative' }}>
+      {isSecondaryProperty && (
+        <div
+          data-testid="secondary-property-prefs-banner"
+          style={{
+            padding: '12px 14px',
+            borderRadius: 12,
+            background: '#FAF6EE',
+            border: '1px solid #E5D9C3',
+            color: B.glassNavy,
+            fontSize: 14,
+            lineHeight: 1.45,
+          }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 2 }}>
+            {propertyLabel ? `Editing settings for ${propertyLabel}` : 'Editing settings for this property'}
+          </div>
+          <div style={{ color: muted }}>
+            {inheritedFromPrimary
+              ? 'Showing settings from your primary home. Any change here saves only to this property.'
+              : 'Showing custom settings for this property. Contact preference stays account-wide.'}
+          </div>
+        </div>
+      )}
       {saveStatus && (
         <div style={{
           padding: '12px 14px',
@@ -20091,12 +20135,18 @@ export default function PortalPage() {
         {activeTab === 'billing' && <BillingTab key={`billing-${propertyRenderKey}`} customer={customer} refreshCustomer={refreshCustomer} onSwitchTab={switchTab} focusPaymentMethods={new URLSearchParams(location.search).get('focus') === 'payment-methods'} openAddCard={new URLSearchParams(location.search).get('add_card') === '1'} />}
         {activeTab === 'refer' && <ReferTab key={`refer-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
         {activeTab === 'documents' && <DocumentsTab key={`documents-${propertyRenderKey}`} customer={customer} onSwitchTab={switchTab} />}
-        {activeTab === 'property' && (savedSecondarySelection
+        {activeTab === 'property' && ((propertyUnavailable || (savedSecondarySelection && !selectedProperty?.propertyId))
           ? <PropertyProfileScopedNotice key={`property-notice-${propertyRenderKey}`} primaryEntry={profilePrimaryEntry} onSwitch={profilePrimaryEntry ? () => selectProperty(profilePrimaryEntry.id, { tab: 'property' }) : undefined} />
-          : <PropertyTab key={`property-${propertyRenderKey}`} customer={customer}
-            wateringPlanCustomerId={wateringPlanCustomerId}
-            onOpenWateringProperty={wateringPlanProperty ? () => selectProperty(wateringPlanProperty.id, { tab: 'property' }) : undefined}
-          />)}
+          : <PropertyTab
+              key={`property-${propertyRenderKey}`}
+              customer={customer}
+              propertyId={selectedProperty?.propertyId || null}
+              propertyLabel={activeProperty?.label || activeProperty?.addressLine1 || null}
+              isSecondaryProperty={Boolean(savedSecondarySelection)}
+              wateringPlanCustomerId={wateringPlanCustomerId}
+              onOpenWateringProperty={wateringPlanProperty ? () => selectProperty(wateringPlanProperty.id, { tab: 'property' }) : undefined}
+            />
+        )}
         {/* A deep link (a push tap) can land before the first probe answers: show the page unless the server said it is off. */}
         {activeTab === 'messages' && !messagesGate.off && <PortalMessages onUnread={messagesGate.setUnread} />}
         {activeTab === 'learn' && <LearnTab key={`learn-${propertyRenderKey}`} customer={customer} onOpenPhotoId={photoIdAvailable ? () => setShowPhotoId(true) : null} scope={{ currentEntry: activeProperty, savedScope: portalProperties.some((p) => p.key), selectedPropertyId: selectedProperty?.propertyId || null, onSavedScopeUnavailable: refreshProperties }} />}

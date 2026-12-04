@@ -7356,7 +7356,7 @@ function AccessPrefsSodReadBlock({ p, sodInfo }) {
   );
 }
 
-function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled }) {
+function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hideNewSod = false }) {
   const code = (value) =>
     isAdmin || !value ? value : "Shown in the tech app on service day";
   const hasHoa = ACCESS_PREFS_HOA_ROWS.some(([, key]) => p[key]);
@@ -7446,7 +7446,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled }) 
       />
       <AccessPrefRow label="Mowing Notes" value={p.mowing_notes} />
 
-      {isAdmin && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
+      {isAdmin && !hideNewSod && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
 
       {hasHoa && (
         <>
@@ -7622,7 +7622,7 @@ function AccessPrefsTimer({ d, set, setDraft, fieldErrors }) {
   );
 }
 
-function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets, isAdmin, sodInfo, hasSavedSod, sodUnchanged, awayWatchEnabled }) {
+function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets, isAdmin, sodInfo, hasSavedSod, sodUnchanged, awayWatchEnabled, hideNewSod = false }) {
   const f = { d, set, fieldErrors };
   // Entering sensitivity details turns the flag on — techs only see the
   // warning when the flag is set.
@@ -7693,7 +7693,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsSelect {...f} label="Mowing Time" field="mowingTimeOfDay" options={ACCESS_PREFS_MOWING_TIME_OPTIONS} />
       <AccessPrefsTextInput {...f} multiline label="Mowing Notes" field="mowingNotes" />
 
-      {isAdmin && (
+      {isAdmin && !hideNewSod && (
         <AccessPrefsNewSod {...f} setDraft={setDraft} sodInfo={sodInfo} hasSavedSod={hasSavedSod} sodUnchanged={sodUnchanged} />
       )}
 
@@ -8119,6 +8119,68 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
+  // Multi-home selector (admin only, shown only when customer has >1 active home).
+  const [activeHomes, setActiveHomes] = useState([]);
+  const [selectedPropertyId, setSelectedPropertyId] = useState(null);
+  const [scopedPrefs, setScopedPrefs] = useState(null);
+  const [scopedInherited, setScopedInherited] = useState(false);
+  const [scopedLoading, setScopedLoading] = useState(false);
+  const [scopedError, setScopedError] = useState("");
+  const scopedReqSeq = useRef(0);
+
+  useEffect(() => {
+    setSelectedPropertyId(null);
+    setScopedPrefs(null);
+    setScopedInherited(false);
+    setScopedError("");
+    if (!isAdmin || !customerId) {
+      setActiveHomes([]);
+      return undefined;
+    }
+    let cancelled = false;
+    adminFetch(`/admin/customers/${customerId}/properties`)
+      .then((data) => {
+        if (cancelled) return;
+        const rows = Array.isArray(data?.properties) ? data.properties.filter((p) => p && p.active !== false) : [];
+        rows.sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)));
+        setActiveHomes(rows);
+      })
+      .catch(() => { if (!cancelled) setActiveHomes([]); });
+    return () => { cancelled = true; };
+  }, [customerId, isAdmin]);
+
+  const selectedHome = selectedPropertyId ? activeHomes.find((h) => h.id === selectedPropertyId) : null;
+  const isSecondarySelected = Boolean(selectedHome && !selectedHome.is_primary && activeHomes.length > 1);
+  const effectivePrefs = isSecondarySelected ? (scopedPrefs || {}) : (prefs || {});
+
+  const loadScopedPrefs = useCallback((propId) => {
+    const seq = ++scopedReqSeq.current;
+    setScopedLoading(true);
+    setScopedError("");
+    adminFetch(`/admin/customers/${customerId}/property-preferences?propertyId=${encodeURIComponent(propId)}`)
+      .then((data) => {
+        if (seq !== scopedReqSeq.current) return;
+        setScopedPrefs(data?.preferences || {});
+        setScopedInherited(Boolean(data?.inherited));
+        setScopedLoading(false);
+      })
+      .catch((e) => {
+        if (seq !== scopedReqSeq.current) return;
+        setScopedError(e?.message || "Could not load preferences for this property.");
+        setScopedLoading(false);
+      });
+  }, [customerId]);
+
+  useEffect(() => {
+    if (!isSecondarySelected || !selectedPropertyId) {
+      setScopedPrefs(null);
+      setScopedInherited(false);
+      setScopedError("");
+      setScopedLoading(false);
+      return;
+    }
+    loadScopedPrefs(selectedPropertyId);
+  }, [isSecondarySelected, selectedPropertyId, loadScopedPrefs]);
   // The snapshot the form opened with — diffed against on Save so only
   // fields actually touched in THIS edit go in the PUT body.
   const initialDraftRef = useRef(null);
@@ -8136,7 +8198,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   const sodSeq = useRef(0);
 
   useEffect(() => {
-    if (!isAdmin) return undefined;
+    if (!isAdmin || isSecondarySelected) return undefined;
     const mine = ++sodSeq.current;
     // Not loaded yet is its own state: the lines of the last answer (or none) must not stand beside a newer record.
     setSodInfo({ loading: true });
@@ -8150,7 +8212,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       .catch(() => { if (mine === sodSeq.current) setSodInfo({ failed: true }); });
     return () => { sodSeq.current += 1; };
   }, [
-    customerId, isAdmin,
+    customerId, isAdmin, isSecondarySelected,
     prefs?.sod_laid_on, prefs?.sod_covers, prefs?.sod_area, prefs?.sod_rooted_on,
   ]);
 
@@ -8158,9 +8220,9 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     setDraft((prev) => ({ ...prev, [key]: value }));
 
   const openEdit = () => {
-    const snapshot = accessPrefsDraftFromRow(prefs);
+    const snapshot = accessPrefsDraftFromRow(effectivePrefs);
     initialDraftRef.current = snapshot;
-    renderStampRef.current = prefs?.irrigation_home_changed_at ?? null;
+    renderStampRef.current = effectivePrefs?.irrigation_home_changed_at ?? null;
     timerTriedRef.current = [];
     setDraft(snapshot);
     setFieldErrors({});
@@ -8198,6 +8260,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       return ACCESS_PREFS_TIMER_KEYS.map((k) => shown[k] ?? "").join("|");
     };
     if (sendsTimer) body.controllerTimerSeen = [...new Set([timerKey(initialDraftRef.current), ...timerTriedRef.current])];
+    if (isSecondarySelected && selectedPropertyId) body.propertyId = selectedPropertyId;
     let response;
     try {
       response = await adminFetch(
@@ -8258,6 +8321,11 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     // Refresh before closing: if the reload fails the editor stays open
     // with the error rather than dropping staff onto a stale read view.
     try {
+      if (isSecondarySelected && selectedPropertyId) {
+        const refreshed = await adminFetch(`/admin/customers/${customerId}/property-preferences?propertyId=${encodeURIComponent(selectedPropertyId)}`);
+        setScopedPrefs(refreshed?.preferences || {});
+        setScopedInherited(Boolean(refreshed?.inherited));
+      }
       await onSaved?.();
     } catch (reloadErr) {
       setErr(`Saved, but the profile couldn't refresh — reload the page to see it. (${reloadErr?.message || "refresh failed"})`);
@@ -8269,10 +8337,60 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     setErr(`${failedCount} field${failedCount > 1 ? "s" : ""} could not be saved — fix and try again. Everything else was saved.`);
   };
 
+  const homeSelectorBar = isAdmin && activeHomes.length > 1 ? (
+    <div className="mb-3" data-testid="admin-multihome-prefs-selector">
+      <div className="flex flex-wrap gap-1.5 mb-1.5">
+        {activeHomes.map((h) => {
+          const isPrimary = Boolean(h.is_primary);
+          const active = isPrimary ? !isSecondarySelected : selectedPropertyId === h.id;
+          const label = h.label || h.address_line1 || (isPrimary ? "Primary" : "Secondary");
+          return (
+            <button
+              key={h.id}
+              type="button"
+              onClick={() => {
+                if (draft) closeEditor();
+                setSelectedPropertyId(isPrimary ? null : h.id);
+              }}
+              className={`px-2.5 py-1 rounded-xs text-ui-label border-hairline transition-colors ${
+                active
+                  ? "bg-zinc-900 text-white border-zinc-900 font-medium"
+                  : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50"
+              }`}
+            >
+              {label}{isPrimary ? " (Primary)" : ""}
+            </button>
+          );
+        })}
+      </div>
+      {isSecondarySelected && (
+        <div className="px-2.5 py-1.5 rounded-xs bg-zinc-50 border-hairline border-zinc-200 text-ui-label text-zinc-700">
+          {scopedLoading
+            ? "Loading settings for this property..."
+            : scopedError
+              ? <span className="text-alert-fg">{scopedError}</span>
+              : scopedInherited
+                ? "Inherited from primary home — first save creates per-home settings."
+                : "Custom per-home settings (contact preference stays account-wide)."}
+        </div>
+      )}
+    </div>
+  ) : null;
+
   if (!draft) {
     return (
       <>
-        <AccessPrefsReadView p={prefs || {}} isAdmin={isAdmin} onEdit={openEdit} sodInfo={sodInfo} awayWatchEnabled={awayWatchEnabled} />
+        {homeSelectorBar}
+        {!scopedLoading && !scopedError && (
+          <AccessPrefsReadView
+            p={effectivePrefs}
+            isAdmin={isAdmin}
+            onEdit={openEdit}
+            sodInfo={isSecondarySelected ? null : sodInfo}
+            awayWatchEnabled={isSecondarySelected ? false : awayWatchEnabled}
+            hideNewSod={isSecondarySelected}
+          />
+        )}
         {isAdmin && <CustomerNeighborhoodBlock customerId={customerId} />}
         {isAdmin && <CustomerAccessCodesBlock customerId={customerId} />}
       </>
@@ -8281,6 +8399,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
 
   return (
     <div>
+      {homeSelectorBar}
       {" "}
       <div className="flex items-center justify-between mb-2">
         <SectionTitle className="mb-0">Access &amp; Preferences</SectionTitle>
@@ -8298,12 +8417,13 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
           set={set}
           setDraft={setDraft}
           fieldErrors={fieldErrors}
-          hasStructuredPets={Array.isArray(prefs?.pets_structured) && prefs.pets_structured.length > 0}
+          hasStructuredPets={Array.isArray(effectivePrefs?.pets_structured) && effectivePrefs.pets_structured.length > 0}
           isAdmin={isAdmin}
-          awayWatchEnabled={awayWatchEnabled}
-          sodInfo={sodInfo}
-          hasSavedSod={!!prefs?.sod_laid_on}
+          awayWatchEnabled={isSecondarySelected ? false : awayWatchEnabled}
+          sodInfo={isSecondarySelected ? null : sodInfo}
+          hasSavedSod={Boolean(!isSecondarySelected && effectivePrefs?.sod_laid_on)}
           sodUnchanged={ACCESS_PREFS_SOD_KEYS.every((k) => (draft?.[k] ?? "") === (initialDraftRef.current?.[k] ?? ""))}
+          hideNewSod={isSecondarySelected}
         />
       </fieldset>
       <div className="flex items-center justify-end gap-2 mt-3 pt-3 border-t border-hairline border-zinc-200">
