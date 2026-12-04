@@ -297,6 +297,19 @@ html[data-keyboard-open] .customer-sms-sheet {
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+/* One-tap quick-reply chip row in the schedule message sheet: single sideways-
+   scrolling strip with hidden scrollbar and isolated horizontal pan so touches
+   never trigger parent gestures. */
+.quick-reply-strip {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+}
+.quick-reply-strip::-webkit-scrollbar {
+  display: none;
+}
+
 /* Horizontal-scroll affordance for wide admin tables. Overlay scrollbars on
    macOS/iOS give no hint that a table continues to the right (Inventory hides
    ~45% of its columns, Pricing Reality Check ~60%). Pure-CSS scroll shadows:

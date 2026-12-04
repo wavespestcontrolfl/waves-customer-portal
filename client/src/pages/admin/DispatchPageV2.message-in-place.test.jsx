@@ -25,6 +25,7 @@ const STOP_FULL = {
   id: 'svc-1',
   customerId: '11111111-1111-4111-8111-111111111111',
   customerName: 'Avery Sample',
+  customerFirstName: 'Avery',
   customerPhone: '+19415550101',
   address: '123 Palm Ave, Bradenton',
   serviceType: 'General Pest Control',
@@ -49,7 +50,18 @@ const STOP_NO_CUSTOMER_ID = {
   id: 'svc-no-cid',
   customerId: '',
   customerName: 'Phone Only Customer',
+  customerFirstName: null,
   customerPhone: '+19415550199',
+};
+
+const STOP_NEW_CALLER = {
+  ...STOP_FULL,
+  id: 'svc-new-caller',
+  customerId: '',
+  customerName: 'New caller',
+  customerFirstName: null,
+  customerPhone: '+19415550188',
+  awaitingCustomerLink: true,
 };
 
 function LocationProbe() {
@@ -262,6 +274,7 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     expect(buildScheduleMessageTarget(STOP_NO_CUSTOMER_ID, false)).toBeNull();
     expect(buildScheduleMessageTarget(STOP_NO_CUSTOMER_ID, true)).toEqual({
       customer: { id: null, firstName: 'Phone Only Customer', lastName: '', phone: '+19415550199' },
+      greetingFirstName: null,
       subtitle: '9:00–10:00 AM · 123 Palm Ave, Bradenton',
     });
     expect(buildScheduleMessageTarget(STOP_FULL, false)).toEqual({
@@ -271,8 +284,60 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
         lastName: '',
         phone: '+19415550101',
       },
+      greetingFirstName: 'Avery',
       subtitle: '9:00–10:00 AM · 123 Palm Ave, Bradenton',
     });
+    expect(buildScheduleMessageTarget(STOP_NEW_CALLER, true)).toEqual({
+      customer: { id: null, firstName: 'New caller', lastName: '', phone: '+19415550188' },
+      greetingFirstName: null,
+      subtitle: '9:00–10:00 AM · 123 Palm Ave, Bradenton',
+    });
+  });
+
+  it('shows quick-reply chips for both admin and technician logins with the customer record first name and never sends on tap', async () => {
+    adminFetch.mockImplementation(async (url) => {
+      if (url.startsWith('/admin/schedule?date=')) {
+        return { date: '2026-09-12', services: [STOP_FULL], technicians: [], products: [], types: [] };
+      }
+      if (url.includes('/comms') || url.includes('/communications/log')) {
+        return { comms: [], messages: [] };
+      }
+      return { products: [] };
+    });
+
+    for (const role of ['admin', 'technician']) {
+      sessionStorage.clear();
+      const { unmount } = renderDispatch({ role });
+      fireEvent.click(await screen.findByRole('button', { name: 'Message Avery Sample' }));
+      const box = await screen.findByLabelText(/Message to Avery Sample/);
+      fireEvent.click(screen.getByRole('button', { name: 'Running behind' }));
+      expect(box).toHaveValue(
+        "Hi Avery, it's Waves. We're running about 15 minutes behind. Sorry for the wait!",
+      );
+      expect(adminFetch.mock.calls.some(([u]) => u === '/admin/communications/sms')).toBe(false);
+      unmount();
+    }
+  });
+
+  it('falls back to "Hi there" for a New caller stop and never produces "Hi New"', async () => {
+    adminFetch.mockImplementation(async (url) => {
+      if (url.startsWith('/admin/schedule?date=')) {
+        return { date: '2026-09-12', services: [STOP_NEW_CALLER], technicians: [], products: [], types: [] };
+      }
+      if (url.includes('/communications/log')) {
+        return { messages: [] };
+      }
+      return { products: [] };
+    });
+
+    renderDispatch({ role: 'admin' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Message New caller' }));
+    const box = await screen.findByLabelText(/Message to New caller/);
+    fireEvent.click(screen.getByRole('button', { name: 'Gate locked' }));
+    expect(box).toHaveValue(
+      "Hi there, it's Waves. Your back gate is locked. If you can unlock it in the next few minutes, reply here and we'll treat the backyard before we leave.",
+    );
+    expect(box.value).not.toContain('Hi New');
   });
 
   it('keeps the typed draft open across schedule re-renders while the SMS sheet is open', async () => {

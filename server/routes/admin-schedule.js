@@ -909,10 +909,11 @@ function stripTechOwnerOnlyMoney(req, rows) {
 // against the live visit, so the mobile week list needs the same fields the day
 // list has or its visits fall back to the long form. Needs the row to select
 // property_id, address_line1/2, city, state, zip, visit_lat/visit_lng,
-// customer_phone and check_in_time (the day feed's `scheduled_services.*` and
-// the week feed's explicit select both do).
+// first_name, customer_phone and check_in_time (the day feed's
+// `scheduled_services.*` and the week feed's explicit select both do).
 function visitPremiseFields(s) {
   return {
+    customerFirstName: String(s.first_name || '').trim() || null,
     customerPhone: s.customer_phone,
     // The visit's premise (null = never stamped with a property). The tech
     // Fast Complete sheet checks it against the live visit, so a stale row
@@ -31850,6 +31851,7 @@ module.exports.buildAppointmentPricing = buildAppointmentPricing;
 // new-caller booking route (admin-schedule-new-caller.js), which books by
 // address before a customer exists.
 module.exports.newCallerRowFields = newCallerRowFields;
+module.exports.visitPremiseFields = visitPremiseFields;
 // The percent-discount exclusion predicate (termite bond, rodent bait,
 // bed bug, Bora-Care, pre-slab, ...) — consumed lazily by the IB
 // create_appointment member-discount auto-apply (tools.js) so its automatic

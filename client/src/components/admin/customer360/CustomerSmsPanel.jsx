@@ -26,6 +26,7 @@ import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
 import { combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
+import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
@@ -260,6 +261,95 @@ function CustomerSmsHeader({ name, phone, subtitle, fullConversationHref, sendin
   );
 }
 
+function QuickReplyStrip({ chips, draft, sending, onSelect }) {
+  if (!Array.isArray(chips) || !chips.length) return null;
+  const trimmedDraft = draft.trim();
+  return (
+    <div
+      role="group"
+      aria-label="Quick replies"
+      className="quick-reply-strip flex flex-nowrap items-center gap-2 overflow-x-auto -mx-4 px-4 py-1 mb-2"
+    >
+      {chips.map((chip) => {
+        const active = trimmedDraft === chip.fullText;
+        return (
+          <button
+            key={chip.id || chip.label}
+            type="button"
+            disabled={sending}
+            aria-pressed={active}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onSelect(chip)}
+            className={cn(
+              "min-h-[44px] shrink-0 whitespace-nowrap rounded-full border-hairline px-3.5 text-14 font-medium transition-colors u-focus-ring disabled:opacity-50",
+              active
+                ? "bg-zinc-900 border-zinc-900 text-white"
+                : "bg-zinc-50 border-zinc-300 text-zinc-900 hover:bg-zinc-100 active:bg-zinc-200",
+            )}
+          >
+            {chip.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function CustomerSmsComposer({
+  name,
+  phone,
+  draft,
+  sending,
+  sendError,
+  sentNote,
+  nameCheck,
+  quickReplies,
+  onDraftChange,
+  onQuickReplySelect,
+  onSend,
+}) {
+  return (
+    <div
+      className="shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3"
+      style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))" }}
+    >
+      {phone ? (
+        <>
+          <QuickReplyStrip chips={quickReplies} draft={draft} sending={sending} onSelect={onQuickReplySelect} />
+          <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
+          <Textarea
+            id="c360-sms-draft"
+            rows={quickReplyDraftRows(quickReplies, draft)}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                onSend();
+              }
+            }}
+            placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
+            className="text-16"
+            disabled={sending}
+          />
+          <GreetingNameNote check={nameCheck} disabled={sending} />
+          <div className="flex items-center justify-between gap-3 mt-2">
+            <div className="min-w-0 text-14" aria-live="polite">
+              {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
+              {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
+            </div>
+            <Button onClick={onSend} disabled={sending || !draft.trim()} className="shrink-0">
+              {sending ? "Sending…" : "Send text"}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className="text-14 text-ink-secondary">This customer has no mobile number on file, so a text cannot be sent.</div>
+      )}
+    </div>
+  );
+}
+
 export default function CustomerSmsPanel({
   customer,
   open,
@@ -272,6 +362,7 @@ export default function CustomerSmsPanel({
   markReadOnOpen = true,
   isAdmin = true,
   subtitle = "",
+  quickReplies = null,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
@@ -441,10 +532,18 @@ export default function CustomerSmsPanel({
   }, [open, identity, load]);
 
   const onDraftChange = (value) => {
+    draftRef.current = value;
     setDraft(value);
     if (identity) writeDraft(identity, value);
     if (sendError) setSendError("");
     if (sentNote) setSentNote("");
+  };
+
+  const handleQuickReplyTap = (chip) => {
+    if (sendingRef.current) return;
+    const next = applyQuickReply(draftRef.current, chip, quickReplies);
+    onDraftChange(next);
+    setLiveNote(`${chip.label} reply inserted.`);
   };
 
   const send = async () => {
@@ -537,43 +636,19 @@ export default function CustomerSmsPanel({
       ) : null}
       <div role="status" aria-live="polite" className="sr-only">{liveNote}</div>
 
-      <div
-        className="shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3"
-        style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))" }}
-      >
-        {phone ? (
-          <>
-            <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
-            <Textarea
-              id="c360-sms-draft"
-              rows={2}
-              value={draft}
-              onChange={(e) => onDraftChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send();
-                }
-              }}
-              placeholder="Type a message… (Enter to send, Shift+Enter for a new line)"
-              className="text-16"
-              disabled={sending}
-            />
-            <GreetingNameNote check={nameCheck} disabled={sending} />
-            <div className="flex items-center justify-between gap-3 mt-2">
-              <div className="min-w-0 text-14" aria-live="polite">
-                {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
-                {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
-              </div>
-              <Button onClick={send} disabled={sending || !draft.trim()} className="shrink-0">
-                {sending ? "Sending…" : "Send text"}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <div className="text-14 text-ink-secondary">This customer has no mobile number on file, so a text cannot be sent.</div>
-        )}
-      </div>
+      <CustomerSmsComposer
+        name={name}
+        phone={phone}
+        draft={draft}
+        sending={sending}
+        sendError={sendError}
+        sentNote={sentNote}
+        nameCheck={nameCheck}
+        quickReplies={quickReplies}
+        onDraftChange={onDraftChange}
+        onQuickReplySelect={handleQuickReplyTap}
+        onSend={send}
+      />
     </div>
   );
 
