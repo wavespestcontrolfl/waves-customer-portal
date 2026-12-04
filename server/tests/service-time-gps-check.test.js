@@ -22,8 +22,8 @@ describe('monthly GPS service-time drift check', () => {
   test('ignores minor jitter under 25% or under 8 minutes', () => {
     const rows = [
       ...Array.from({ length: 12 }, () => ({
-        service_type: 'Quarterly Pest Control Service', // planned 35m -> +6m (17%) stays quiet
-        gps_on_site_minutes: 41,
+        service_type: 'Quarterly Pest Control Service', // planned 25m -> +6m (24%) stays quiet
+        gps_on_site_minutes: 31,
         shared_stop_count: 1,
       })),
       ...Array.from({ length: 10 }, () => ({
@@ -38,7 +38,7 @@ describe('monthly GPS service-time drift check', () => {
 
   test('flags real drift when n >= 10, diff >= 8m, and ratio >= 25%', () => {
     const rows = Array.from({ length: 11 }, () => ({
-      service_type: 'Quarterly Pest Control Service', // planned 35m -> median 48m (+13m, +37%)
+      service_type: 'Quarterly Pest Control Service', // planned 25m -> median 48m (+23m, +92%)
       gps_on_site_minutes: 48,
       shared_stop_count: 1,
     }));
@@ -47,17 +47,17 @@ describe('monthly GPS service-time drift check', () => {
     expect(drifts[0]).toMatchObject({
       key: 'quarterly_pest',
       n: 11,
-      planMinutes: 35,
+      planMinutes: 25,
       gpsMedian: 48,
-      diffMinutes: 13,
+      diffMinutes: 23,
     });
     const alert = composeGpsDriftAlert(drifts, '2026-12');
     expect(alert.items).toBe(1);
     expect(alert.spec.area).toBe('Schedule');
-    expect(alert.detail).toContain('Quarterly Pest: GPS 48m vs plan 35m (+13m, n=11)');
+    expect(alert.detail).toContain('Quarterly Pest: GPS 48m vs plan 25m (+23m, n=11)');
   });
 
-  test('separates quarterly pest callbacks (15m) from regular quarterly pest (35m) regardless of row order', () => {
+  test('separates quarterly pest callbacks (15m) from regular quarterly pest (25m) regardless of row order', () => {
     const callbacks = Array.from({ length: 10 }, () => ({
       service_type: 'Quarterly Pest Control Service',
       is_callback: true,
@@ -67,7 +67,7 @@ describe('monthly GPS service-time drift check', () => {
     const regulars = Array.from({ length: 10 }, () => ({
       service_type: 'Quarterly Pest Control Service',
       is_callback: false,
-      gps_on_site_minutes: 35,
+      gps_on_site_minutes: 25,
       shared_stop_count: 1,
     }));
     const a = findServiceTimeDrifts([...callbacks, ...regulars]);
@@ -77,7 +77,7 @@ describe('monthly GPS service-time drift check', () => {
     expect(a.summaries).toEqual(b.summaries);
     expect(a.summaries.map((s) => `${s.key}:${s.planMinutes}`).sort()).toEqual([
       'pest_reservice:15',
-      'quarterly_pest:35',
+      'quarterly_pest:25',
     ]);
   });
 
@@ -92,13 +92,13 @@ describe('monthly GPS service-time drift check', () => {
       ...Array.from({ length: 10 }, () => ({
         service_type: 'Bi-Monthly Lawn Care Service',
         is_recurring: true,
-        gps_on_site_minutes: 25,
+        gps_on_site_minutes: 20,
         shared_stop_count: 1,
       })),
       ...Array.from({ length: 10 }, () => ({
         service_type: 'Pest Control Service',
         is_recurring: true,
-        gps_on_site_minutes: 35,
+        gps_on_site_minutes: 25,
         shared_stop_count: 1,
       })),
       ...Array.from({ length: 10 }, () => ({
@@ -119,8 +119,8 @@ describe('monthly GPS service-time drift check', () => {
     expect(drifts).toHaveLength(0);
     expect(summaries.map((s) => [s.key, s.planMinutes, s.n])).toEqual([
       ['misting_plan', 50, 10],
-      ['quarterly_pest', 35, 10],
-      ['recurring_lawn', 25, 10],
+      ['quarterly_pest', 25, 10],
+      ['recurring_lawn', 20, 10],
       ['rodent_check', 20, 10],
     ]);
   });

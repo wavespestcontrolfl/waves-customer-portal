@@ -50,9 +50,9 @@ describe('the planning table under plan-only mode', () => {
 
   test.each([
     // Owner 2026-11-26 per-service table.
-    ['Quarterly Pest Control Service', 35],
-    ['Bi-Monthly Pest Control Service', 30],
-    ['Every 6 Weeks Lawn Care Service', 25],
+    ['Quarterly Pest Control Service', 25],
+    ['Bi-Monthly Pest Control Service', 25],
+    ['Every 6 Weeks Lawn Care Service', 20],
     ['One-Time Pest Control Service', 40],
     ['Pest Control Re-Service', 15],
     ['Waves Assessment', 25],
@@ -79,7 +79,7 @@ describe('the planning table under plan-only mode', () => {
     expect(workDuration(row('Quarterly Pest Control Service', { estimated_duration_minutes: 120 }))).toBe(120);
   });
 
-  test('the same row with the gate off keeps the whole hour; with capacity on it plans 35', () => {
+  test('the same row with the gate off keeps the whole hour; with capacity on it plans 25', () => {
     const pest = row('Quarterly Pest Control Service');
     setGate(undefined);
     expect(plannedWorkMinutes(pest)).toBeNull();
@@ -87,13 +87,13 @@ describe('the planning table under plan-only mode', () => {
     setGate('false');
     expect(workDuration(pest)).toBe(60);
     setGate('true');
-    expect(workDuration(pest)).toBe(35);
+    expect(workDuration(pest)).toBe(25);
   });
 
   test('the visit being placed plans the table when its allowance is the hour or less', () => {
     const pest = { service_type: 'Quarterly Pest Control Service' };
     setGate('plan');
-    expect(placedVisitMinutes(pest, 60)).toBe(35);
+    expect(placedVisitMinutes(pest, 60)).toBe(25);
     expect(placedVisitMinutes({ service_type: 'One-Time Pest Control Service' }, 90)).toBeNull();
     setGate(undefined);
     expect(placedVisitMinutes(pest, 60)).toBeNull();
@@ -126,19 +126,19 @@ describe('whole days on the shared arrival simulation (hour mode rules)', () => 
     expect(place(fullDay, 14 * 60, 25).feasible).toBe(true);
   });
 
-  // One stop at 15:00 and a new one at 17:00, 30 minutes from each other and from the office.
-  // The day's work ends 17:35, inside today's 8 PM limit; the drive home ends 18:05.
+  // One stop at 15:00 and a new one at 17:00 (25m plan), 40 minutes from the office.
+  // The day's work ends 17:25, inside today's 8 PM limit; the drive home ends 18:05.
   const lateDay = [quarterly('s0', 15 * 60, { route_order: 1 })];
 
   test('plan-only mode keeps a 5 PM last stop: the 8 PM limit stays', () => {
     setGate('plan');
-    expect(place(lateDay, 17 * 60, 30).feasible).toBe(true);
+    expect(place(lateDay, 17 * 60, 40).feasible).toBe(true);
   });
 
   test('capacity mode refuses the same stop: its day ends at 6 PM, drive home included', () => {
     setGate('true');
-    expect(place(lateDay, 17 * 60, 30).feasible).toBe(false);
-    // 25 minutes home ends the day at 18:00 exactly, so the 6 PM end is what refused it.
-    expect(place(lateDay, 17 * 60, 25).feasible).toBe(true);
+    expect(place(lateDay, 17 * 60, 40).feasible).toBe(false);
+    // 35 minutes home ends the day at 18:00 exactly, so the 6 PM end is what refused it.
+    expect(place(lateDay, 17 * 60, 35).feasible).toBe(true);
   });
 });

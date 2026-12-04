@@ -64,9 +64,9 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
   });
 
   test('sizedServiceMinutes computes each service formula and clamps to [15, 180]', () => {
-    // Pest: 25m up to 2,500 sf + 5m/1k sf; quarterly plan adds +10m talk offset, newVisit adds +10m
-    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(35);
-    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: true })).toBe(48);
+    // Pest: 25m up to 2,500 sf + 5m/1k sf (monthly plan scales from 20m); newVisit adds +10m
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(25);
+    expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: true })).toBe(38);
     expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 5000 }, { plan: false })).toBe(38);
     expect(sizedServiceMinutes('oneTimePest', { homeSqFt: 5000 }, { newVisit: true })).toBe(48);
 
@@ -1546,7 +1546,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       palmCount: 2,
     });
     expect(zeroLawnStop.property_sizing.turfSqFt).toBeUndefined();
-    expect(plannedWorkMinutes(zeroLawnStop)).toBe(25); // reviewed 0 suppresses 20k estimate restore
+    expect(plannedWorkMinutes(zeroLawnStop)).toBe(20); // reviewed 0 suppresses 20k estimate restore
   });
 
   test('partialAddressMatches reuses canonical street/unit/ZIP keys while enforcing unit and locality guards', async () => {
@@ -1768,5 +1768,22 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       estimateAddress: '123 Oak St, Bradenton, FL 34210',
     });
     expect(sharedZip).toMatchObject({ status: 'updated', propertyId: 'prop-zip-only' });
+  });
+
+  test('unifies 25m recurring pest / 20m recurring lawn base plan times while keeping first-visit buffers', () => {
+    expect(SERVICE_TIME_STANDARDS.quarterlyPest).toEqual({ planMinutes: 25, workMinutes: 25 });
+    expect(SERVICE_TIME_STANDARDS.biMonthlyPest).toEqual({ planMinutes: 25, workMinutes: 25 });
+    expect(SERVICE_TIME_STANDARDS.monthlyPest).toEqual({ planMinutes: 20, workMinutes: 20 });
+    expect(SERVICE_TIME_STANDARDS.recurringLawn).toEqual({ planMinutes: 20, workMinutes: 20 });
+    expect(SERVICE_TIME_STANDARDS.lawnRound).toEqual({ planMinutes: 20, workMinutes: 20 });
+
+    expect(sizedServiceMinutes('biMonthlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(25);
+    expect(sizedServiceMinutes('monthlyPest', { homeSqFt: 2400 }, { plan: true })).toBe(20);
+    expect(sizedServiceMinutes('monthlyPest', { homeSqFt: 3500 }, { plan: true })).toBe(25);
+    expect(newVisitMinutes('Lawn Care', 60)).toBe(25);
+    expect(newVisitMinutes('Pest Control', 60, { homeSqFt: 2400 })).toBe(35);
+    expect(plannedWorkMinutes({ service_type: 'One-Time Lawn Care Service', is_recurring: false })).toBe(20);
+    expect(plannedWorkMinutes({ service_type: 'Bi-Monthly Pest Control Service', is_recurring: true })).toBe(25);
+    expect(plannedWorkMinutes({ service_type: 'Monthly Pest Control Service', is_recurring: true })).toBe(20);
   });
 });

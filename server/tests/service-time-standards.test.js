@@ -7,8 +7,11 @@ const {
 
 describe('canonical service time standards', () => {
   test('maintains single source of truth for plan vs pure work minutes', () => {
-    expect(SERVICE_TIME_STANDARDS.quarterlyPest).toEqual({ planMinutes: 35, workMinutes: 25 });
-    expect(SERVICE_TIME_STANDARDS.recurringLawn).toEqual({ planMinutes: 25, workMinutes: 20 });
+    expect(SERVICE_TIME_STANDARDS.quarterlyPest).toEqual({ planMinutes: 25, workMinutes: 25 });
+    expect(SERVICE_TIME_STANDARDS.biMonthlyPest).toEqual({ planMinutes: 25, workMinutes: 25 });
+    expect(SERVICE_TIME_STANDARDS.monthlyPest).toEqual({ planMinutes: 20, workMinutes: 20 });
+    expect(SERVICE_TIME_STANDARDS.recurringLawn).toEqual({ planMinutes: 20, workMinutes: 20 });
+    expect(SERVICE_TIME_STANDARDS.lawnRound).toEqual({ planMinutes: 20, workMinutes: 20 });
     expect(SERVICE_TIME_STANDARDS.monthlyLawn).toEqual({ planMinutes: 20, workMinutes: 20 });
     expect(SERVICE_TIME_STANDARDS.oneTimePest).toEqual({ planMinutes: 40, workMinutes: 30 });
     expect(SERVICE_TIME_STANDARDS.semiannualPest).toEqual({ planMinutes: 40, workMinutes: 30 });

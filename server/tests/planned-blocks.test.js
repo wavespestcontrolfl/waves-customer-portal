@@ -30,10 +30,10 @@ describe('attachPlannedBlocks', () => {
     const services = [row('a', '08:00', A), row('b', '10:00', B)];
     attachPlannedBlocks(services, EARLY);
     const [a, b] = services;
-    // Recurring pest plans 35 minutes, not the booked hour.
-    expect(a).toMatchObject({ plannedArrivalMin: 8 * 60, plannedMinutes: 35 });
-    // 08:00 + 35 min + the drive A to B is before 10:00: the van waits for the window.
-    expect(b).toMatchObject({ plannedArrivalMin: 10 * 60, plannedMinutes: 35 });
+    // Recurring pest plans 25 minutes, not the booked hour.
+    expect(a).toMatchObject({ plannedArrivalMin: 8 * 60, plannedMinutes: 25 });
+    // 08:00 + 25 min + the drive A to B is before 10:00: the van waits for the window.
+    expect(b).toMatchObject({ plannedArrivalMin: 10 * 60, plannedMinutes: 25 });
   });
 
   it('runs the first drive from the departure: an 08:00 van to an 08:00 stop lands after the drive', () => {
@@ -90,14 +90,14 @@ describe('attachPlannedBlocks', () => {
     for (const id of ['done', 'cx', 'sk', 'ns', 'untimed']) {
       expect(by[id]).toMatchObject({ plannedArrivalMin: null, plannedMinutes: null });
     }
-    expect(by.ok).toMatchObject({ plannedArrivalMin: 11 * 60, plannedMinutes: 35 });
+    expect(by.ok).toMatchObject({ plannedArrivalMin: 11 * 60, plannedMinutes: 25 });
   });
 
   it('leaves a stop with no pin, and every stop after the unmeasurable leg, unplanned', () => {
     process.env.GATE_SCHEDULING_CAPACITY = 'plan';
     const services = [row('a', '08:00', A), row('nopin', '10:00', null), row('after', '11:00', B)];
     attachPlannedBlocks(services, EARLY);
-    expect(services[0]).toMatchObject({ plannedArrivalMin: 8 * 60, plannedMinutes: 35 });
+    expect(services[0]).toMatchObject({ plannedArrivalMin: 8 * 60, plannedMinutes: 25 });
     expect(services[1]).toMatchObject({ plannedArrivalMin: null, plannedMinutes: null });
     expect(services[2]).toMatchObject({ plannedArrivalMin: null, plannedMinutes: null });
     const lone = [row('x', '09:00', null)];
@@ -112,9 +112,9 @@ describe('attachPlannedBlocks', () => {
       row('g2', '10:00', A, { visitId: 'v1', serviceTypeRaw: 'Lawn Care' }),
     ];
     attachPlannedBlocks(services, EARLY);
-    expect(services[0]).toMatchObject({ plannedArrivalMin: 10 * 60, plannedMinutes: 35 });
-    // Owner 2026-11-26 per-service table: the recurring pest member plans 35, the lawn member 25.
-    expect(services[1]).toMatchObject({ plannedArrivalMin: 10 * 60 + 35, plannedMinutes: 25 });
+    expect(services[0]).toMatchObject({ plannedArrivalMin: 10 * 60, plannedMinutes: 25 });
+    // Owner 2026-12-04: the recurring pest member plans 25, the lawn member 20.
+    expect(services[1]).toMatchObject({ plannedArrivalMin: 10 * 60 + 25, plannedMinutes: 20 });
   });
 
   it('draws a group member booked an hour later at its own modeled start, not the group arrival', () => {
@@ -151,9 +151,9 @@ describe('attachPlannedBlocks', () => {
     attachPlannedBlocks(services, EARLY);
     const by = Object.fromEntries(services.map((s) => [s.id, s]));
     expect(by.g1.plannedArrivalMin).toBe(8 * 60);
-    expect(by.g2.plannedArrivalMin).toBe(8 * 60 + 35);
-    // The group is worked once (08:00 + 35 pest + 25 lawn, owner 2026-11-26 per-service table), then one drive to the other stop.
-    expect(by.mid.plannedArrivalMin).toBe(8 * 60 + 60 + Math.max(1, driveMin(A, B)));
+    expect(by.g2.plannedArrivalMin).toBe(8 * 60 + 25);
+    // The group is worked once (08:00 + 25 pest + 20 lawn, owner 2026-12-04), then one drive to the other stop.
+    expect(by.mid.plannedArrivalMin).toBe(8 * 60 + 45 + Math.max(1, driveMin(A, B)));
   });
 
   it('counts a same-customer co-visit once: one stop, its work not doubled', () => {
@@ -182,7 +182,7 @@ describe('attachPlannedBlocks', () => {
     const services = [row('a', '08:00', A)];
     attachPlannedBlocks(services, { ...EARLY, blockedIntervals: blockedIntervalsFor(blocks, 't1') });
     // 08:00 is blocked: the stop starts when the block ends.
-    expect(services[0]).toMatchObject({ plannedArrivalMin: 9 * 60, plannedMinutes: 35 });
+    expect(services[0]).toMatchObject({ plannedArrivalMin: 9 * 60, plannedMinutes: 25 });
   });
 
   it('reads the day\'s schedule blocks only in capacity mode, in one query', async () => {

@@ -33,20 +33,20 @@ describe('planning minutes table', () => {
     estimated_duration_minutes: 60, ...extra });
 
   test.each([
-    // Owner 2026-10-30 / 2026-12-02 GPS calibration: quarterly pest plans 35.
-    ['Quarterly Pest Control Service', {}, 35],
-    ['Pest Control Service', { is_recurring: true }, 35],
+    // Owner 2026-12-04: recurring pest plans 25, recurring/monthly lawn plans 20.
+    ['Quarterly Pest Control Service', {}, 25],
+    ['Pest Control Service', { is_recurring: true }, 25],
     ['Semiannual Pest Control Service', {}, 40],
     ['One-Time Pest Control', { is_recurring: true }, 40],
     ['Pest Control Service', {}, 40],
-    // Owner 2026-11-26 / 2026-12-02 GPS-calibrated per-service table.
-    ['Bi-Monthly Pest Control Service', {}, 30],
-    ['Monthly Pest Control Service', {}, 25],
-    ['Every 6 Weeks Lawn Care Service', {}, 25],
-    ['Bi-Monthly Lawn Care Service', {}, 25],
+    // Owner 2026-12-04 unified base plan times for both trucks.
+    ['Bi-Monthly Pest Control Service', {}, 25],
+    ['Monthly Pest Control Service', {}, 20],
+    ['Every 6 Weeks Lawn Care Service', {}, 20],
+    ['Bi-Monthly Lawn Care Service', {}, 20],
     ['Monthly Lawn Care Service', {}, 20],
-    ['One-Time Lawn Care Service', {}, 25],
-    ['Lawn Care', {}, 25],
+    ['One-Time Lawn Care Service', {}, 20],
+    ['Lawn Care', {}, 20],
     ['Quarterly Pest Control Service', { is_callback: true }, 15],
     ['Pest Re-Service', {}, 15],
     ['Lawn Care Re-Service', {}, 15],
@@ -54,7 +54,7 @@ describe('planning minutes table', () => {
     ['Lawn Insect Spot Treatment', {}, 15],
     ['Shell, Rock & Paver Weed Control', {}, 15],
     ['Lawn Soil Test Service', {}, 15],
-    ['Lawn Fertilization & Weed Control', {}, 25],
+    ['Lawn Fertilization & Weed Control', {}, 20],
     ['Rodent Trapping Follow-Up Visit Service', { is_callback: true }, 20],
     ['Lawn Assessment', {}, 25],
     ['Waves Assessment', {}, 25],
@@ -82,8 +82,8 @@ describe('planning minutes table', () => {
     ['Rodent Trapping Follow Up', { is_callback: true }, 20],
     ['Trap-Only Monitoring', {}, 20],
     ['Palmetto Roach Knockdown', {}, 35],
-    ['Pest Control Every Other Month', {}, 30],
-    ['Pest Control Every 2 Months', {}, 30],
+    ['Pest Control Every Other Month', {}, 25],
+    ['Pest Control Every 2 Months', {}, 25],
     ['Semiannual Palm Injection Service', {}, 25],
     ['Flea Control Service', {}, 30],
     ['Flea Control Service', { notes: 'Visit 2 follow-up spray' }, 15],
@@ -133,7 +133,7 @@ describe('planning minutes table', () => {
       { window_start: '09:00', window_end: '11:00', estimated_duration_minutes: 120 }))).toBe(120);
     // A wide window with the default estimate charges the table, not the span.
     expect(plannedWorkMinutes(row('Quarterly Pest Control Service',
-      { window_start: '13:00', window_end: '16:00', estimated_duration_minutes: 60 }))).toBe(35);
+      { window_start: '13:00', window_end: '16:00', estimated_duration_minutes: 60 }))).toBe(25);
   });
 
   test('gate off and the placed visit are not planned; a route group keeps its members\' sum', () => {
@@ -150,8 +150,8 @@ describe('planning minutes table', () => {
     const target = stop('existing', 9 * 60, 60, { service_type: 'Quarterly Pest Control Service', technician_id: null });
     const fit = evaluateArrivalPlacement({ date, now, rows: [], target, travel },
       { windowStart: '09:00', windowEnd: '10:00', durationMinutes: 0 });
-    expect(fit.target.estimated_duration_minutes).toBe(35);
-    expect(workDuration(fit.target)).toBe(35);
+    expect(fit.target.estimated_duration_minutes).toBe(25);
+    expect(workDuration(fit.target)).toBe(25);
     // A stored estimate above the hour is real work and keeps its allowance.
     const long = { ...target, estimated_duration_minutes: 120 };
     const longFit = evaluateArrivalPlacement({ date, now, rows: [], target: long, travel },
@@ -287,8 +287,8 @@ describe('preserveCapacity (a version-2 hold accepted after a gate rollback)', (
     // ...but a row arrival-route.js stamped for a persisted preserveCapacity
     // path (a reservation_policy_version===2 hold committing while
     // GATE_SCHEDULING_CAPACITY is rolled back) keeps its owner minutes.
-    expect(plannedWorkMinutes({ ...pest, preserveCapacity: true })).toBe(35);
-    expect(workDuration({ ...pest, preserveCapacity: true })).toBe(35);
+    expect(plannedWorkMinutes({ ...pest, preserveCapacity: true })).toBe(25);
+    expect(workDuration({ ...pest, preserveCapacity: true })).toBe(25);
   });
 
   // The night search stamps every stop of every simulation step, and the gate read is two
@@ -302,7 +302,7 @@ describe('preserveCapacity (a version-2 hold accepted after a gate rollback)', (
       jest.doMock('../config/feature-gates', () => ({ ...jest.requireActual('../config/feature-gates'), schedulingPlanMinutesOnly }));
       const planning = require('../services/scheduling/planning-minutes');
       const pest = { service_type: 'Quarterly Pest Control Service', estimated_duration_minutes: 60 };
-      expect(planning.plannedWorkMinutes({ ...pest, preserveCapacity: true })).toBe(35);
+      expect(planning.plannedWorkMinutes({ ...pest, preserveCapacity: true })).toBe(25);
       expect(capacityEnabled).not.toHaveBeenCalled();
       expect(schedulingPlanMinutesOnly).not.toHaveBeenCalled();
       expect(planning.plannedWorkMinutes(pest)).toBeNull();
@@ -346,10 +346,10 @@ describe('placedVisitMinutes (the visit being placed)', () => {
   const pest = { service_type: 'Quarterly Pest Control Service' };
 
   test('the table applies when it names the service and the allowance is the legacy hour or less', () => {
-    expect(placedVisitMinutes(pest, 60)).toBe(35);
-    expect(placedVisitMinutes(pest, 30)).toBe(35);
-    // Owner 2026-11-26 / 2026-12-02 per-service table.
-    expect(placedVisitMinutes({ service_type: 'Lawn Care Service', is_recurring: true }, 60)).toBe(25);
+    expect(placedVisitMinutes(pest, 60)).toBe(25);
+    expect(placedVisitMinutes(pest, 30)).toBe(25);
+    // Owner 2026-12-04 unified base plan times for both trucks.
+    expect(placedVisitMinutes({ service_type: 'Lawn Care Service', is_recurring: true }, 60)).toBe(20);
     expect(placedVisitMinutes({ service_type: 'One-Time Pest Control' }, 60)).toBe(40);
     expect(placedVisitMinutes({ service_type: 'Pest Re-Service' }, 60)).toBe(15);
     expect(placedVisitMinutes({ service_type: 'Rodent Control' }, 60)).toBe(30);
@@ -375,7 +375,7 @@ describe('placedVisitMinutes (the visit being placed)', () => {
   test('gate off: nothing, unless the persisted preserveCapacity path asks (a version-2 hold)', () => {
     delete process.env.GATE_SCHEDULING_CAPACITY;
     expect(placedVisitMinutes(pest, 60)).toBeNull();
-    expect(placedVisitMinutes(pest, 60, { preserveCapacity: true })).toBe(35);
+    expect(placedVisitMinutes(pest, 60, { preserveCapacity: true })).toBe(25);
   });
 });
 
@@ -384,18 +384,18 @@ describe('buildPlacementTarget plans the placed visit (capacity mode)', () => {
   const quarterly = { service_type: 'Quarterly Pest Control Service', is_recurring: true, estimated_duration_minutes: 60 };
   const placed = (context, duration = 60) => buildPlacementTarget({ date, now, rows: [], travel, ...context }, ...win, duration);
 
-  test('a recurring pest visit from /book or the picker (allowance 60) plans 35 and reads the table', () => {
+  test('a recurring pest visit from /book or the picker (allowance 60) plans 25 and reads the table', () => {
     const target = placed({ prospective: true, target: quarterly });
-    expect(target.estimated_duration_minutes).toBe(35);
+    expect(target.estimated_duration_minutes).toBe(25);
     expect(target.planning_exempt).toBe(false);
-    expect(workDuration(target)).toBe(35);
+    expect(workDuration(target)).toBe(25);
     // The window it is tested at stays the hour: only the plan changes.
     expect(target).toMatchObject({ window_start: '09:00', window_end: '10:00' });
   });
 
-  test('an existing recurring row being saved plans the same 35 as the offer did', () => {
-    expect(placed({ target: quarterly }, 0).estimated_duration_minutes).toBe(35);
-    expect(placed({ target: quarterly }, 60).estimated_duration_minutes).toBe(35);
+  test('an existing recurring row being saved plans the same 25 as the offer did', () => {
+    expect(placed({ target: quarterly }, 0).estimated_duration_minutes).toBe(25);
+    expect(placed({ target: quarterly }, 60).estimated_duration_minutes).toBe(25);
   });
 
   test('a one-time visit with 90 add-on minutes keeps 90; so do dead-rodent attic and pest + termite', () => {
@@ -420,13 +420,13 @@ describe('buildPlacementTarget plans the placed visit (capacity mode)', () => {
     expect(off).toMatchObject({ estimated_duration_minutes: 60, planning_exempt: true });
     expect(off).not.toHaveProperty('preserveCapacity');
     const held = placed({ prospective: true, target: quarterly, preserveCapacity: true });
-    expect(held).toMatchObject({ estimated_duration_minutes: 35, planning_exempt: false, preserveCapacity: true });
-    expect(workDuration(held)).toBe(35);
+    expect(held).toMatchObject({ estimated_duration_minutes: 25, planning_exempt: false, preserveCapacity: true });
+    expect(workDuration(held)).toBe(25);
   });
 
   test('a whole visit adds its siblings\' work to the tapped member\'s planned minutes', () => {
     const unit = { ...quarterly, siblingWorkMinutes: 35 };
-    expect(placed({ target: unit }).estimated_duration_minutes).toBe(70);
+    expect(placed({ target: unit }).estimated_duration_minutes).toBe(60);
   });
 
   test('a combined prospective visit (several services under one joined label) keeps its allowance', () => {
