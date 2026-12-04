@@ -386,21 +386,20 @@ async function resolvePriorSplitFollowupBilling(conn, sourceServiceId) {
   if (!prior || !FOLLOWUP_CHILD_INACTIVE_STATUSES.includes(String(prior.status || '').toLowerCase()) || !(priorPrice > 0)) {
     return { priorBilling: null, holdReply: null };
   }
-  const activeInvoice = await conn('invoices')
-    .where({ scheduled_service_id: prior.id })
-    .whereNotIn('status', InvoiceService.CANCELLED_SERVICE_RESOLVED_STATUSES)
+  const activeInvoice = await InvoiceService
+    .unresolvedInvoicesForCancelledService(conn, prior.id)
     .first('id', 'status');
   if (activeInvoice) {
-    if (InvoiceService.CANCELLED_SERVICE_VOIDABLE_STATUSES.includes(String(activeInvoice.status || '').toLowerCase())) {
-      return {
-        priorBilling: null,
-        holdReply: reply(409, {
-          error: 'The cancelled follow-up still has an open invoice awaiting void — wait a moment for cancellation to settle and retry.',
-          code: 'followup_prior_invoice_pending_void',
-        }),
-      };
+    if (String(activeInvoice.status || '').toLowerCase() === 'paid') {
+      return { priorBilling: null, holdReply: null };
     }
-    return { priorBilling: null, holdReply: null };
+    return {
+      priorBilling: null,
+      holdReply: reply(409, {
+        error: 'The cancelled follow-up still has an unsettled invoice — wait for cancellation or payment to settle and retry.',
+        code: 'followup_prior_invoice_pending_settlement',
+      }),
+    };
   }
   return {
     priorBilling: {

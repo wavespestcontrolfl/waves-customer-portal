@@ -434,57 +434,54 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
     const cols = {
       ...COLS, estimated_price: {}, create_invoice_on_complete: {}, payer_id: {},
     };
-    db.mockImplementation((table) => {
+    const makeTxOrDb = (isTx) => (table) => {
       let filter = {};
       let notInStatuses = [];
       let hasWhereIn = false;
+      let linkMode = 'none';
+      const evalWhereArg = (arg) => {
+        if (typeof arg === 'function') {
+          const qb = {
+            where: (w) => { if (w && w.scheduled_service_id) linkMode = 'direct'; return qb; },
+            orWhereIn: (col) => { if (col === 'service_record_id') linkMode = 'either'; return qb; },
+          };
+          arg(qb);
+        } else if (arg) {
+          filter = { ...filter, ...arg };
+        }
+      };
       const chain = {
-        where: (w) => { filter = { ...filter, ...(w || {}) }; return chain; },
+        where: (w) => { evalWhereArg(w); return chain; },
         whereNull: () => chain,
         whereIn: () => { hasWhereIn = true; return chain; },
         whereNotIn: (_col, vals) => { notInStatuses = Array.isArray(vals) ? vals : []; return chain; },
         orderBy: () => chain,
-        select: async () => [],
+        select: () => chain,
+        forUpdate: () => chain,
         columnInfo: async () => cols,
+        insert: (row) => {
+          writes.push({ table, row });
+          return { returning: async () => [{ id: 'fu-split', scheduled_date: '2026-10-05', status: 'pending', technician_id: 'tech-1' }] };
+        },
         first: async () => {
           if (table === 'service_records') return FROZEN;
           if (table === 'invoices') {
-            return priorInvoice && !notInStatuses.includes(priorInvoice.status) ? priorInvoice : null;
+            if (!priorInvoice || notInStatuses.includes(priorInvoice.status)) return null;
+            if (priorInvoice.linkVia === 'service_record_id' && linkMode === 'direct') return null;
+            return priorInvoice;
           }
           if (table === 'scheduled_services') {
             if (hasWhereIn && filter.followup_included === false) return priorChild;
             if (filter.followup_source_service_id) return null;
-            return SOURCE;
+            return isTx ? { customer_id: 'cust-1' } : SOURCE;
           }
           return null;
         },
       };
       return chain;
-    });
-    db.transaction = jest.fn(async (fn) => fn((table) => {
-      let txFilter = {};
-      let txNotIn = [];
-      let txWhereIn = false;
-      const q = {
-        where: (w) => { txFilter = { ...txFilter, ...(w || {}) }; return q; },
-        whereIn: () => { txWhereIn = true; return q; },
-        whereNotIn: (_col, vals) => { txNotIn = Array.isArray(vals) ? vals : []; return q; },
-        orderBy: () => q,
-        forUpdate: () => q,
-        first: async () => {
-          if (table === 'invoices') {
-            return priorInvoice && !txNotIn.includes(priorInvoice.status) ? priorInvoice : null;
-          }
-          if (txWhereIn && txFilter.followup_included === false) return priorChild;
-          return { customer_id: 'cust-1' };
-        },
-        insert: (row) => {
-          writes.push({ table, row });
-          return { returning: async () => [{ id: 'fu-split', scheduled_date: '2026-10-05', status: 'pending', technician_id: 'tech-1' }] };
-        },
-      };
-      return q;
-    }));
+    };
+    db.mockImplementation(makeTxOrDb(false));
+    db.transaction = jest.fn(async (fn) => fn(makeTxOrDb(true)));
     return { writes };
   }
 
@@ -519,20 +516,22 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
     const { InvoiceService } = { InvoiceService: require('../services/invoice') };
     expect(InvoiceService.CANCELLED_SERVICE_RESOLVED_STATUSES).toEqual(expect.arrayContaining(['canceled', 'cancelled']));
 
-    const pendingVoid = installSplitRebook({
-      priorChild: { id: 'old-fu-void', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null },
-      priorInvoice: { id: 'inv-sent', status: 'sent' },
-    });
-    const held = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
-    expect(held.status).toBe(409);
-    expect(held.body.code).toBe('followup_prior_invoice_pending_void');
-    expect(pendingVoid.writes).toEqual([]);
+    for (const unsettledStatus of ['sent', 'sending', 'processing']) {
+      const pendingSettle = installSplitRebook({
+        priorChild: { id: 'old-fu-void', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null },
+        priorInvoice: { id: `inv-${unsettledStatus}`, status: unsettledStatus },
+      });
+      const held = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+      expect(held.status).toBe(409);
+      expect(held.body.code).toBe('followup_prior_invoice_pending_settlement');
+      expect(pendingSettle.writes).toEqual([]);
+    }
 
     const paid = installSplitRebook({
       priorChild: {
         id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null,
       },
-      priorInvoice: { id: 'inv-1', status: 'paid' },
+      priorInvoice: { id: 'inv-1', status: 'paid', linkVia: 'service_record_id' },
     });
     const out = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
     expect(out.status).toBe(200);

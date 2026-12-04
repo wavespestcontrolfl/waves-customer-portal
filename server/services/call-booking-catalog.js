@@ -1334,7 +1334,8 @@ const SPLIT_INSTALLMENT_NEGATED_RE = /\b(?:can(?:not|'t)|won't|will\s+not|don't|
 const SPLIT_INSTALLMENT_CUE_RE = /\b(?:split(?:\s+it)?(?:\s+up)?(?:\s+into\s+(?:two|2))?|two\s+(?:equal\s+)?(?:payments?|installments?)|(?:in|into)\s+(?:two|2)\s+(?:payments?|installments?)|installments?\s+of|payments?\s+of)\b/i;
 const SPLIT_INSTALLMENT_EXCLUDE_RE = /\b(?:after\s+that|additional|follow[- ]?up\s+is)\b|(?<!\bno\s)\bextra\b/i;
 const SPLIT_SAME_DAY_OR_TENDER_RE = /\b(?:(?:two|2|multiple|different|both|separate|each)\s+cards?|(?:between|across|on)\s+(?:two|2|multiple|different|both|separate)\s+(?:cards?|payment\s+methods?)|cash\s+and\s+card|card\s+and\s+cash|split[- ]?tender|up\s*front|all\s+today|both\s+(?:payments?\s+)?today|payments?\s+today|same\s+day)\b/i;
-const SPLIT_VISIT_CADENCE_RE = /\b(?:per\s+(?:visit|treatment|application|time)|each\s+(?:visit|treatment|application|time)|(?:first|1st|today|now)[^.]{0,40}(?:second|2nd|next|follow[- ]?up|back|later|in\s+(?:two|2)\s+weeks|14\s+days)|(?:second|2nd|next|follow[- ]?up)\s+(?:visit|treatment|one))\b/i;
+const SPLIT_PERSON_SPLIT_RE = /\b(?:from\s+(?:you|me|him|her|them|each\s+person|your\s+(?:roommate|partner|spouse|tenant|landlord|neighbor))|roommates?|between\s+(?:us|you\s+and|people|tenants|roommates)|each\s+(?:person|tenant|roommate|unit))\b/i;
+const SPLIT_VISIT_CADENCE_RE = /\b(?:per\s+(?:visit|treatment|application|time)|each\s+(?:visit|treatment|application|time)|(?:first|1st|today|now)[^.]{0,40}(?:second|2nd|next|follow[- ]?up|back|later|visit\s+(?:2|two)|treatment\s+(?:2|two)|in\s+(?:two|2)\s+weeks|14\s+days)|(?:second|2nd|next|follow[- ]?up)\s+(?:visit|treatment|one)|(?:visit|treatment)\s+(?:2|two))\b/i;
 const SPLIT_TWO_TREATMENT_TOTAL_RE = /\b(?:two|2)\s+(?:treatments?|visits?|applications?)\b/i;
 const SPLIT_PACKAGE_TOTAL_RE = /\b(?:two|2|both|total|package|cleanout|treatments?|visits?)\b/i;
 const MONEY_TOKEN_RE = /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:\s*(?:dollars?|bucks)\b)?|\b(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:dollars?|bucks)\b/gi;
@@ -1342,6 +1343,13 @@ const MONEY_TOKEN_RE = /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:\s*(?:dollars?|buc
 function toExactCents(amount) {
   const sanitized = sanitizeQuotedCallPrice(amount);
   return sanitized === null ? null : Math.round(sanitized * 100);
+}
+
+function hasDisqualifiedSplitText(text) {
+  return SPLIT_INSTALLMENT_EXCLUDE_RE.test(text)
+    || SPLIT_INSTALLMENT_NEGATED_RE.test(text)
+    || SPLIT_SAME_DAY_OR_TENDER_RE.test(text)
+    || SPLIT_PERSON_SPLIT_RE.test(text);
 }
 
 function extractQuoteCents(quote) {
@@ -1372,11 +1380,11 @@ function evidenceSupportsSplitAmounts(halfQuote, totalQuote, halfCents, totalCen
 function hasAffirmativeSplitCue(halfQuote, halfCents, totalQuote = '') {
   const text = String(halfQuote || '');
   const totalText = String(totalQuote || '');
-  if (!text || SPLIT_INSTALLMENT_EXCLUDE_RE.test(text) || SPLIT_INSTALLMENT_NEGATED_RE.test(text)) return false;
-  if (SPLIT_SAME_DAY_OR_TENDER_RE.test(text) || SPLIT_SAME_DAY_OR_TENDER_RE.test(totalText)) return false;
+  if (!text || hasDisqualifiedSplitText(text) || hasDisqualifiedSplitText(totalText)) return false;
   const hasSplit = SPLIT_INSTALLMENT_CUE_RE.test(text);
   const repeats = quoteRepeatsExactCents(text, halfCents);
-  return (hasSplit || repeats) && (SPLIT_VISIT_CADENCE_RE.test(text) || (repeats && SPLIT_TWO_TREATMENT_TOTAL_RE.test(totalText)));
+  return (SPLIT_VISIT_CADENCE_RE.test(text) && (hasSplit || repeats))
+    || (hasSplit && repeats && SPLIT_TWO_TREATMENT_TOTAL_RE.test(totalText));
 }
 
 function isSinglePackageSplitContext(v2Extraction, catalogRow) {
@@ -1395,8 +1403,7 @@ function isUsableAgentQuoteEntry(entry) {
   if (!entry || entry.stated_by !== 'agent' || entry.amount_max_usd != null) return false;
   if (isPlanRateV2Price(entry) || isRejectedV2Price(entry)) return false;
   if (entry.caller_response !== 'accepted' && entry.accepted !== true) return false;
-  const quote = String(entry.evidence_quote || '');
-  if (SPLIT_INSTALLMENT_EXCLUDE_RE.test(quote) || SPLIT_INSTALLMENT_NEGATED_RE.test(quote)) return false;
+  if (hasDisqualifiedSplitText(String(entry.evidence_quote || ''))) return false;
   return toExactCents(entry.amount_usd) !== null;
 }
 

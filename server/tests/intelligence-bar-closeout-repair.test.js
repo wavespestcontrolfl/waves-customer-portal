@@ -725,7 +725,10 @@ describe('book_followup — the Dispatch follow-up action as a repair step', () 
     expect(preview.steps[0]).toEqual(expect.objectContaining({
       followup_included: false, estimated_price: 175, create_invoice_on_complete: true, payer_id: 'payer-1',
     }));
-    expect(preview.steps[0].effect).toContain('$175.00 remaining installment, billed at completion, payer payer-1');
+    expect(preview.steps[0].effect).toContain(
+      'Book the PENDING $175.00 follow-up visit (remaining installment, billed at completion, payer payer-1; the Dispatch follow-up action) on 2026-10-05 09:00–10:00 with Adam',
+    );
+    expect(preview.steps[0].effect).not.toContain('$0');
 
     bookCompletionFollowup.mockImplementation(async (args) => (args.dryRun ? SPLIT_WOULD
       : { status: 200, body: { success: true, alreadyScheduled: false, appointment: { id: 'fu-1', scheduledDate: '2026-10-05', status: 'pending' } } }));

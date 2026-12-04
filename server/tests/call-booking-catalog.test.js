@@ -3109,6 +3109,8 @@ describe('resolveTwoVisitSplitInstallment & split billing shape (owner 2026-12-0
       'First visit is $150 and second visit is $200.',
       'First visit is $175 and second visit is $200.',
       'Split the $350 across two cards, $175 on each.',
+      '$175 from you and $175 from your roommate.',
+      'Split it $175 from you and $175 from your roommate.',
     ]) {
       expect(resolveTwoVisitSplitInstallment({
         totalPrice: 350,

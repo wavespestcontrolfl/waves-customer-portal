@@ -787,11 +787,11 @@ function stepsKey(steps) {
 
 const money = (n) => `$${Number(n).toFixed(2)}`;
 
-function followupBillingDisclosure(s) {
-  if (s.followup_included !== false || !(Number(s.estimated_price) > 0)) return '';
+function followupEffectLabel(s) {
+  if (s.followup_included !== false || !(Number(s.estimated_price) > 0)) return STEP_EFFECTS.book_followup.label;
   const billed = s.create_invoice_on_complete ? ', billed at completion' : '';
   const payer = s.payer_id ? `, payer ${s.payer_id}` : '';
-  return ` (${money(s.estimated_price)} remaining installment${billed}${payer})`;
+  return `Book the PENDING ${money(s.estimated_price)} follow-up visit (remaining installment${billed}${payer}; the Dispatch follow-up action)`;
 }
 
 // The card line for one step — server wording, never model text.
@@ -805,7 +805,7 @@ function stepEffect(s) {
   if (s.step === 'book_followup') {
     const window = s.window_start ? ` ${String(s.window_start).slice(0, 5)}–${String(s.window_end || '').slice(0, 5)}` : '';
     const who = s.technician_name || (s.technician_id ? "the source visit's technician" : 'no technician (unassigned)');
-    return `${label}${followupBillingDisclosure(s)} on ${s.date}${window} with ${who}${s.overlap ? ' (overlaps another appointment on the schedule — both are kept)' : ''} — nothing is sent now; it is registered for the usual appointment reminders, which go out per the customer's reminder settings`;
+    return `${followupEffectLabel(s)} on ${s.date}${window} with ${who}${s.overlap ? ' (overlaps another appointment on the schedule — both are kept)' : ''} — nothing is sent now; it is registered for the usual appointment reminders, which go out per the customer's reminder settings`;
   }
   if (s.step === 'send_invoice') {
     const legs = [s.recipients.length && `email to ${s.recipients.join(', ')}`, s.text_to && `text the pay link to ${s.text_to}`].filter(Boolean);
