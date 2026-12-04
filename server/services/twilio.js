@@ -883,6 +883,12 @@ const TwilioService = {
       }
       if (ownsProviderHandoffReservation) to = providerCoordination.normalizeRecipient(to);
 
+const fallbackProvenanceStamp = (opts) => ({
+  ...(opts.operatorInitiated === true ? { operator_initiated: true } : {}),
+  ...(opts.sms30007Fallback === true ? { sms_30007_fallback: true } : {}),
+  ...(opts.fallbackForTwilioSid ? { fallback_for_twilio_sid: opts.fallbackForTwilioSid } : {}),
+});
+
       const providerSmsMetadata = () => ({
         pre_handoff_stamp: true,
         ...(options.notificationEventKey ? { notificationEventKey: options.notificationEventKey } : {}),
@@ -906,6 +912,7 @@ const TwilioService = {
         // automated senders, so readers that need "a human wrote this"
         // (gratitude manual closures) key on this flag, never on the type.
         ...(options.humanAuthored === true ? { human_authored: true } : {}),
+        ...fallbackProvenanceStamp(options),
         ...(isKnownOwnerPhone(to) ? { to_owner_phone_at_send: true } : {}),
         // A typed send with no media option (the /schedule-sms dispatch)
         // records explicit zero media when none was sent, so readers can
@@ -1161,6 +1168,7 @@ const TwilioService = {
           // of the same-shaped key.
           ...(options.billingDeliveryLeg ? { billingDeliveryLeg: options.billingDeliveryLeg } : {}),
           ...(options.humanAuthored === true ? { human_authored: true } : {}),
+        ...fallbackProvenanceStamp(options),
           ...(sentToKnownOwnerPhone ? { to_owner_phone_at_send: true } : {}),
           ...(options.media ? { media: options.media } : (options.humanAuthored === true && !sendIsMms ? { media: [] } : {})),
           ...(options.agentDecisionId ? { agent_decision_id: options.agentDecisionId } : {}),
