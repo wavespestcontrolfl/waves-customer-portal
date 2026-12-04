@@ -14,7 +14,7 @@ const routing = require('../services/admin-alert-routing');
 const NotificationService = require('../services/notification-service');
 const bellPolicy = require('../services/notification-bell-policy');
 
-const { classifyClaudeQueue, stampClaudeQueue, CLAUDE_QUEUE_CLASSES } = routing;
+const { classifyClaudeQueue, stampClaudeQueue, isActivityOnlyClaudeQueue, CLAUDE_QUEUE_CLASSES } = routing;
 
 beforeEach(() => { bellPolicy.bellAllowed.mockClear(); });
 
@@ -102,6 +102,29 @@ describe('stampClaudeQueue', () => {
     const out = stampClaudeQueue({ category: 'system', metadata: { ...canary.metadata, who: 'person', severity: 'needs-you', quiet: false } });
     expect(out).toMatchObject({ who: 'claude', severity: 'broken', feed: 'activity' });
   });
+
+  test('non-FYI ops-job asks stay in the main bell (no feed activity) unless caller set feed activity; fyi stays Activity-only', () => {
+    const ask = stampClaudeQueue({ category: 'system', metadata: { opsJob: 'gate-removal', opsKind: 'ask', dedupeKey: 'k1' } });
+    expect(ask).toMatchObject({ who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job', dedupeKey: 'k1' });
+    expect(ask).not.toHaveProperty('feed');
+    // Idempotent for bell-visible ops-job asks too (notifyAdmin -> create).
+    expect(stampClaudeQueue({ category: 'system', metadata: ask })).toBe(ask);
+
+    // Caller-explicit feed: 'activity' (e.g. Dec 3 quieted daily jobs like appt-sweep-ask) stays Activity-only.
+    const quietAsk = stampClaudeQueue({ category: 'system', metadata: { opsJob: 'appt-sweep-ask', opsKind: 'ask', feed: 'activity' } });
+    expect(quietAsk).toMatchObject({ feed: 'activity', who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job' });
+    expect(stampClaudeQueue({ category: 'system', metadata: quietAsk })).toBe(quietAsk);
+
+    // opsKind: 'fyi' stays Activity-only.
+    const fyi = stampClaudeQueue({ category: 'system', metadata: { opsJob: 'tech-tips', opsKind: 'fyi' } });
+    expect(fyi).toMatchObject({ feed: 'activity', who: 'claude', severity: 'fyi', claudeQueue: 'ops-job' });
+    expect(stampClaudeQueue({ category: 'system', metadata: fyi })).toBe(fyi);
+
+    expect(isActivityOnlyClaudeQueue({ className: 'ops-job', severity: 'needs-you' })).toBe(false);
+    expect(isActivityOnlyClaudeQueue({ className: 'ops-job', severity: 'needs-you', feed: 'activity' })).toBe(true);
+    expect(isActivityOnlyClaudeQueue({ className: 'ops-job', severity: 'fyi' })).toBe(true);
+    expect(isActivityOnlyClaudeQueue({ className: 'sms-draft-canary', severity: 'broken' })).toBe(true);
+  });
 });
 
 describe('create()', () => {
@@ -118,6 +141,16 @@ describe('create()', () => {
     expect(out.id).toBe('n1');
     expect(bellPolicy.bellAllowed).not.toHaveBeenCalled();
     expect(JSON.parse(inserted[0].metadata)).toMatchObject({ feed: 'activity', who: 'claude', severity: 'broken' });
+  });
+
+  test('a bell-visible ops-job ask is written without feed activity and still skips the bell policy drop', async () => {
+    const { conn, inserted } = recorder();
+    const out = await NotificationService.create(make({ category: 'system', connection: conn, metadata: { opsJob: 'gate-removal', opsKind: 'ask' } }));
+    expect(out.id).toBe('n1');
+    expect(bellPolicy.bellAllowed).not.toHaveBeenCalled();
+    const stored = JSON.parse(inserted[0].metadata);
+    expect(stored).toMatchObject({ who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job' });
+    expect(stored).not.toHaveProperty('feed');
   });
 
   test('an unrouted row still meets the bell policy (silenced = no row)', async () => {
@@ -156,6 +189,23 @@ describe('refresh merge', () => {
     const out = mergeRefreshMetadata({ dedupeKey: 'k', reason: 'old' }, routed, false);
     expect(out).toMatchObject({ feed: 'activity', who: 'claude' });
     expect(out).not.toHaveProperty('rungAt');
+  });
+
+  test('a bell-visible ops-job ask drops stale feed activity and quiet on refresh (fyi -> ask), while fyi or explicit feed activity moves off the bell', () => {
+    const existingFyi = { dedupeKey: 'k', feed: 'activity', quiet: true, who: 'claude', severity: 'fyi', claudeQueue: 'ops-job', opsJob: 'j', opsKind: 'fyi' };
+    const nextAsk = { dedupeKey: 'k', who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job', opsJob: 'j', opsKind: 'ask' };
+    for (const ring of [true, false]) {
+      const out = mergeRefreshMetadata(existingFyi, nextAsk, ring);
+      expect(out).toMatchObject({ who: 'claude', severity: 'needs-you', claudeQueue: 'ops-job', opsKind: 'ask' });
+      expect(out).not.toHaveProperty('feed');
+      expect(out).not.toHaveProperty('quiet');
+    }
+
+    const backToFyi = mergeRefreshMetadata(nextAsk, { ...nextAsk, opsKind: 'fyi', severity: 'fyi', feed: 'activity' }, false);
+    expect(backToFyi).toMatchObject({ feed: 'activity', severity: 'fyi', claudeQueue: 'ops-job' });
+
+    const quietedAsk = mergeRefreshMetadata(nextAsk, { ...nextAsk, feed: 'activity' }, false);
+    expect(quietedAsk).toMatchObject({ feed: 'activity', severity: 'needs-you', claudeQueue: 'ops-job' });
   });
 
   test('a routed row refreshed by an emission that no longer routes returns to the bell: routing fields cleared', () => {

@@ -348,6 +348,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/services/:id/dictation/availability` | tech-track |
 | POST | `/api/tech/services/:id/en-route` | tech-track |
 | GET | `/api/tech/services/:id/geocode` | tech-track |
+| POST | `/api/tech/services/:id/not-done-alert` | tech-track |
 | POST | `/api/tech/services/:id/on-site` | tech-track |
 | GET | `/api/tech/services/:id/photo-marks` | tech-track |
 | PUT | `/api/tech/services/:id/photo-marks` | tech-track |

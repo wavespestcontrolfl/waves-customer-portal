@@ -24,7 +24,7 @@ jest.mock('../services/review-request', () => ({
   firstAskLockVisit: jest.fn(),
   alreadyReviewedForVisit: jest.fn(),
   firstAskOptOutReasons: jest.fn(() => ['complaint_on_site', 'already_left_review']),
-  __private: { reviewCadenceTickMinutes: () => [14, 44], LEGACY_REVIEW_TICK_MINUTES: [0, 15, 30, 45], calculateReviewSendPlan: jest.fn() },
+  __private: { reviewCadenceTickMinutes: () => [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59], LEGACY_REVIEW_TICK_MINUTES: [0, 15, 30, 45], calculateReviewSendPlan: jest.fn() },
 }));
 jest.mock('../services/review-visit-day', () => ({ lateCloseAskKeptForVisit: jest.fn() }));
 jest.mock('../services/google-business', () => ({}));

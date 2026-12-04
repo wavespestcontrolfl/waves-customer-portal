@@ -49,6 +49,23 @@ describe("ProtocolMixTable approved generic display", () => {
     expect(screen.queryByText(/\(or \)/)).toBeNull();
   });
 
+  it("renders spreader dial text on granular mix rows", () => {
+    render(
+      <ProtocolMixTable
+        mixRates={[
+          {
+            product: "Topchoice Granular Insecticide",
+            where: "Full lawn",
+            dose: "2 lb per 1,000 sq ft",
+            spreader: { text: "Spreader: LESCO #8, start number. Weigh test at first use." },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Spreader: LESCO #8, start number. Weigh test at first use.")).toBeTruthy();
+  });
+
   it("splits lawn protocol steps cleanly for generic display", () => {
     expect(formatGenericTag("Navigator SC")).toBe(" (or Navigator SC)");
     expect(formatGenericTag("formerly Alpine WSG")).toBe(" (formerly Alpine WSG)");

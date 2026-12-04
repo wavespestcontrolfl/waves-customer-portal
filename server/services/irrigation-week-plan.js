@@ -26,7 +26,7 @@ const logger = require('./logger');
 const WATERING_COPY = require('../../shared/watering-copy.json');
 const { buildWeekPlan, defaultEventMinutes, HEAD_LABELS, normalizeRuntimeInputs, WEEK_PLAN_CONSTANTS } = require('@waves/irrigation-runtime');
 const { resolveRateTable, ratesForTable, rateTableInputs } = require('./irrigation-rates');
-const { irrigationWaterSavedLive, waterSavedForDecision, waterSavedSentence } = require('./irrigation-water-saved');
+const { waterSavedForDecision, waterSavedSentence } = require('./irrigation-water-saved');
 const { queuedRowInFlight, QUEUED_IN_FLIGHT_MS, ABORTED_BEFORE_DISPATCH } = require('./email-template-library');
 const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { wateringTimeLine } = require('./lawn-watering-time-line');
@@ -105,7 +105,7 @@ function decideWeekPlan({
   systemType = null,
   explicitInchesPerWeek = null,
   rainSensor = false,
-  // Phase 2 (GATE_IRRIGATION_WATER_DOLLARS): the portal's water-source answer, withheld after a move until re-saved.
+  // The portal's water-source answer, withheld after a move until re-saved.
   waterSource = null,
   county = null,
   // The home the plan is decided for (address + coordinates the sweep used);
@@ -128,9 +128,9 @@ function decideWeekPlan({
   rateTable = undefined,
   // Lawn area on file (customer_turf_profiles.lawn_sqft) for the "water you saved" gallons; null = no sentence.
   lawnSqft = null,
-  // The frozen "water you saved" block ('irrigation-water-saved.js'). Omitted = a NEW decision: the live
-  // GATE_IRRIGATION_WATER_SAVINGS decides and the block is computed from this decision's inputs. A replay passes the
-  // snapshot's stored block (or null for a row without one), so a gate flip or a lawn-size edit never re-decides it.
+  // The frozen "water you saved" block ('irrigation-water-saved.js'). Omitted = a NEW decision:
+  // the block is computed from this decision's inputs. A replay passes the snapshot's stored
+  // block (or null for a row without one), so a lawn-size edit never re-decides it.
   waterSaved = undefined,
   now = new Date(),
 } = {}) {
@@ -199,17 +199,15 @@ function decideWeekPlan({
   const runtime = normalizeRuntimeInputs({ runMinutes, wateringDays, systemType });
   const waterSavedBlock = waterSaved !== undefined
     ? (waterSaved || null)
-    : (irrigationWaterSavedLive()
-      ? waterSavedForDecision({
-        lawnSqft, runMinutes, wateringDays, systemType, explicitInchesPerWeek, rates: ratesForTable(table),
-        // A run / conditional plan: the prescribed run is what gets skipped; a hold skips the customer's normal run.
-        planDepthInches: plan.action !== 'hold' ? (plan.depthInches ?? null) : null,
-        planEvents: plan.action !== 'hold' ? (plan.events ?? null) : null,
-        waterSource,
-        county,
-        restriction,
-      })
-      : null);
+    : waterSavedForDecision({
+      lawnSqft, runMinutes, wateringDays, systemType, explicitInchesPerWeek, rates: ratesForTable(table),
+      // A run / conditional plan: the prescribed run is what gets skipped; a hold skips the customer's normal run.
+      planDepthInches: plan.action !== 'hold' ? (plan.depthInches ?? null) : null,
+      planEvents: plan.action !== 'hold' ? (plan.events ?? null) : null,
+      waterSource,
+      county,
+      restriction,
+    });
   // Everything the decision was made from, for the snapshot (the report
   // renders comparisons from these, never from today's prefs).
   const decisionInputs = {
@@ -411,7 +409,7 @@ function renderWeekPlanEmail(plan, { firstName = 'there', grassLabel = 'lawn', r
       ? 'before each run, if ½" or more has fallen since your previous permitted watering day (skipped or not — since the start of the week, for the first), skip that run.'
       : 'if we get ½" or more of rain before your run, skip it.'));
   }
-  // "Water you saved" (GATE_IRRIGATION_WATER_SAVINGS): the block frozen in this decision's snapshot, never recomputed
+  // "Water you saved": the block frozen in this decision's snapshot, never recomputed
   // here. Last, after the rain rule, so the number sits beside the skip it describes.
   const saved = waterSavedSentence(waterSaved, plan);
   if (saved) notes.push(saved);

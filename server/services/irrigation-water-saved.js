@@ -11,11 +11,10 @@
  * putting down half an inch. The lawn area is never defaulted:
  * no lawn_sqft on file, no sentence (owner call still open on a default area).
  *
- * FREEZE RULE (same shape as the head rate table, irrigation-rates.js): the gate is read only when a NEW
- * week-plan decision is made, and the block is written into the snapshot's decisionInputs.waterSaved (the key
- * is absent when the gate is off or nothing could be computed, so a gate-off snapshot is byte-identical to
- * before). Replay and every renderer of a STORED plan take the block from the snapshot and never recompute it:
- * a lawn-size edit or a gate flip after publication cannot change, or withhold, an instruction already sent.
+ * FREEZE RULE (same shape as the head rate table, irrigation-rates.js): the block is computed only when a NEW
+ * week-plan decision is made and written into the snapshot's decisionInputs.waterSaved (the key is absent when
+ * nothing could be computed). Replay and every renderer of a STORED plan take the block from the snapshot and
+ * never recompute it: a lawn-size edit after publication cannot change, or withhold, an instruction already sent.
  *
  * Dollars are deliberately NOT here: the water source (county, reclaimed, well) is not on file, and a dollar
  * figure printed to a well or reclaimed customer would be wrong by an order of magnitude (phase 2).
@@ -36,19 +35,6 @@ const MAX_LAWN_SQFT = 200000;
 // Printed figures are rounded to the nearest 50 gallons: an estimate must not read like a meter.
 const ROUND_GALLONS_TO = 50;
 
-// GATE_IRRIGATION_WATER_SAVINGS read at CALL time, strict `=== 'true'` (customer copy), so an unset variable is
-// the kill switch. Read here, not in config/feature-gates.js, so the pure renderers pull in no heavy module.
-function irrigationWaterSavedLive() {
-  return process.env.GATE_IRRIGATION_WATER_SAVINGS === 'true';
-}
-
-// GATE_IRRIGATION_WATER_DOLLARS (phase 2, owner 2026-10-23 "ok go"): the dollar range beside the gallons, printed only
-// when the customer answered "county water" in the portal (a well lawn saves pump electricity, a reclaimed lawn a
-// dollar or two: a dollar figure there would be wrong by 10x to 100x). Strict `=== 'true'`, read at call time.
-function irrigationWaterDollarsLive() {
-  return process.env.GATE_IRRIGATION_WATER_DOLLARS === 'true';
-}
-
 // Marginal $ per 1,000 gallons by county, from the utilities' published schedules (2026). `low` = a dedicated
 // irrigation meter (water only, lowest tier); `high` = irrigation on the house meter (an upper water tier plus
 // sewer). Which meter a customer has is not on file, so the sentence prints the range.
@@ -67,11 +53,10 @@ function dollars(gallons, perThousand) {
 }
 
 /**
- * The dollar block for a county-water customer, or null: not asked / not county water, no county rate on file,
- * or the gate is off. Figures are whole dollars for the displayed gallons.
+ * The dollar block for a county-water customer, or null when not asked / not county water or no county rate on file.
+ * Figures are whole dollars for the displayed gallons.
  */
 function waterDollarsForBlock({ gallonsPerRun, gallonsPerWeek }, { waterSource, county } = {}) {
-  if (!irrigationWaterDollarsLive()) return null;
   if (String(waterSource || '').trim().toLowerCase() !== WATER_SOURCE_COUNTY) return null;
   const key = String(county || '').trim().replace(/\s+county$/i, '');
   const rate = WATER_RATES_PER_1000_GAL[key.charAt(0).toUpperCase() + key.slice(1).toLowerCase()];
@@ -167,7 +152,7 @@ function waterSavedForDecision({ lawnSqft, runMinutes = null, wateringDays = nul
     // From the DISPLAYED per-run figure, so the two printed numbers always add up (codex #6498 r1 P2).
     gallonsPerWeek: perRun * runs,
   };
-  // Phase 2: the dollar range, frozen with the block (key absent unless county water + a county rate + the gate).
+  // Phase 2: the dollar range, frozen with the block (key absent unless county water + a county rate).
   const money = waterDollarsForBlock(block, { waterSource, county });
   return money ? { ...block, dollars: money } : block;
 }
@@ -242,8 +227,6 @@ function waterSavedSetupSentence(block, { scheduleDetailsOnFile = false } = {}) 
 }
 
 module.exports = {
-  irrigationWaterSavedLive,
-  irrigationWaterDollarsLive,
   waterDollarsForBlock,
   WATER_RATES_PER_1000_GAL,
   waterSavedForDecision,

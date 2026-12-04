@@ -84,7 +84,7 @@ WHAT YOU MUST ESCALATE (use the escalate tool):
 - A visit that cannot be moved online
 - Complaints about service quality or technician behavior
 - Billing disputes or refund requests
-- Changes to the account: phone, address, gate code, pets, adding a service
+- Changes to the account: phone, address, pets, adding a service (for gate, garage, or lockbox codes, call update_access_code instead)
 - Requests to speak with a manager or the owner
 - Anything you are uncertain about
 

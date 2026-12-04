@@ -1748,8 +1748,21 @@ async function calculateJobCost(scheduledServiceId, db, {
   const costRates = techCostRatesOn()
     ? await require('./tech-cost-rates').loadVisitRates(db, svc.technician_id, visitDateString(svc.scheduled_date))
     : null;
+  const driveAllocation = recordNotes.visitDriveCostAllocation;
+  const {
+    marked,
+    effectiveStartTime,
+    effectiveAllocatedLabor,
+    ownsDriveCost,
+  } = await require('./same-driveway-siblings').applySameDrivewayCostShare(db, svc, {
+    driveAllocation,
+    allocatedLaborMinutes,
+    untrustedLifecycleSpan,
+    overrideLaborMinutes,
+  });
+  allocatedLaborMinutes = effectiveAllocatedLabor;
   const measuredLabor = await calcLaborCost(
-    db, scheduledServiceId, svc.technician_id, svc.actual_start_time, svc.actual_end_time, laborRate,
+    db, scheduledServiceId, svc.technician_id, effectiveStartTime, svc.actual_end_time, laborRate,
     { untrustedLifecycleSpan, explicitLaborMinutes, overrideLaborMinutes, allocatedLaborMinutes, estimatedLaborMinutes },
   );
   const {
@@ -1765,14 +1778,6 @@ async function calculateJobCost(scheduledServiceId, db, {
   });
   const { productsCost, breakdown } = await loadVisitProductsCost(db, svc, record);
   const expensesCost = await calcExpenses(db, scheduledServiceId);
-  // A versioned combined-closeout marker freezes one drive-cost owner for the
-  // physical stop. The owner carries exactly one configured stop cost and all
-  // other marked members carry zero on completion and every later recalculation.
-  // Unmarked records outside a new packet retain the legacy one-cost-per-visit
-  // behavior; same-stop retained reports receive the packet marker at save.
-  const driveAllocation = recordNotes.visitDriveCostAllocation;
-  const marked = driveAllocation?.version === 1;
-  const ownsDriveCost = marked ? svc.id === driveAllocation.ownerServiceId : true;
   let laborCost = baseLaborCost;
   let driveCost = 0;
   let costRatesApplied = null;

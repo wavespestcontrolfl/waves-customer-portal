@@ -125,7 +125,6 @@ async function technicianOwnVisitOnly(req, res, next) {
 
 router.get('/send-time-preview', adminAuthenticate, requireTechOrAdmin, technicianOwnVisitOnly, async (req, res, next) => {
   try {
-    const serviceType = typeof req.query.serviceType === 'string' ? req.query.serviceType.slice(0, 100) : '';
     // Effective availability, not the feature gate alone (codex #4140 r15
     // P1): the cadence cron (and the legacy 15-minute scheduler) registers
     // only while the master GATE_CRON_JOBS is on — with it dark an enrolled
@@ -137,19 +136,17 @@ router.get('/send-time-preview', adminAuthenticate, requireTechOrAdmin, technici
     // below is only for the plan the panel previews (codex #4140 r17 P2).
     const reviewCadenceGate = isEnabled('reviewSequences');
     const reviewSequencesEnabled = reviewCadenceGate && schedulerEnabled;
-    // GATE_REVIEW_ASK_AFTER_REPORT (owner 2026-10-22): Automatic = about
-    // REVIEW_AFTER_REPORT_DELAY_MINUTES after the report text, every service
-    // line — the same rule enrollPostService applies, so the panel previews
-    // the decision dispatch will make. Explicit timings never reach this.
-    // Cadence mode only: the legacy path ignores the gate.
-    const afterReport = reviewSequencesEnabled && require('../config/feature-gates').reviewAskAfterReportLive();
+    // In cadence mode, Automatic is about REVIEW_AFTER_REPORT_DELAY_MINUTES
+    // after the report text for every service line — the same rule
+    // enrollPostService applies, so the panel previews the decision dispatch
+    // will make. Explicit timings never reach this; the legacy path uses its
+    // 120-minute delay.
+    const afterReport = reviewSequencesEnabled;
     const afterReportMinutes = ReviewService.REVIEW_AFTER_REPORT_DELAY_MINUTES;
     const afterReportAt = new Date(Date.now() + afterReportMinutes * 60000);
     const plan = afterReport
       ? { at: afterReportAt, bucket: `after_report:+${afterReportMinutes}m`, earliestAt: afterReportAt, latestAt: afterReportAt }
-      : reviewSequencesEnabled
-        ? ReviewService.__private.calculateReviewSendPlan(new Date(), serviceType, { jitter: false })
-        : null;
+      : null;
     const at = plan ? plan.at : new Date(Date.now() + ReviewService.LEGACY_REVIEW_DELAY_MINUTES * 60000);
     const serviceReportV1Delivery = await serviceRecordsHaveReportTemplateColumn();
     // The keys only a gate adds about the visit named by serviceId; each is absent while its gate is
@@ -180,8 +177,8 @@ router.get('/send-time-preview', adminAuthenticate, requireTechOrAdmin, technici
       // Names the rule behind `at`; the panel compares buckets, not instants
       // (a relative answer moves with every request) — codex #4140 r4 P1.
       bucket: plan ? plan.bucket : `legacy:+${ReviewService.LEGACY_REVIEW_DELAY_MINUTES}m`,
-      // GATE_REVIEW_ASK_AFTER_REPORT: the panel words Automatic as "about N
-      // minutes after the report text" instead of the smart send window.
+      // The panel words Automatic as "about N minutes after the report text"
+      // in cadence mode.
       afterReport,
       afterReportMinutes: afterReport ? afterReportMinutes : null,
       // The eligibility range live enrollment's jitter can land in; the
@@ -202,8 +199,7 @@ router.get('/send-time-preview', adminAuthenticate, requireTechOrAdmin, technici
       // and enrolls a sequence nothing ticks — the panel must say "paused",
       // not "[review link inserted]" (r17 P2).
       bundlesImmediateAsk: !reviewCadenceGate && serviceReportV1Delivery === false,
-      // processReviewSequences runs on fixed minutes of the hour (:14/:44, or
-      // every 5 minutes with GATE_REVIEW_SENDER_EVERY_5_MIN);
+      // processReviewSequences runs every 5 minutes on its offset (:04 ... :59);
       // the panel uses them to say when a custom time actually goes out
       // (codex #4140 r5 P2).
       cadenceTickMinutesOfHour: ReviewService.__private.reviewCadenceTickMinutes(),

@@ -1745,6 +1745,11 @@ router.post('/status', async (req, res) => {
           sid: MessageSid, status: MessageStatus, errorCode: ErrorCode, to: To,
         }))
         .catch((e) => logger.error(`[twilio-status] dead number alert failed: ${e.message}`));
+      await Promise.resolve()
+        .then(() => require('../services/twilio-failure-alerts').closeCarrierFilterAlertOnSmsDelivery({
+          sid: MessageSid, status: MessageStatus, to: To,
+        }))
+        .catch((e) => logger.error(`[twilio-status] 30007 auto-close failed: ${e.message}`));
       if (isFailureStatus(MessageStatus)) {
         notifyTwilioFailure({
           channel: 'sms',

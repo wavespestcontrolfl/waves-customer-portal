@@ -29,6 +29,20 @@ beforeEach(() => {
       walesOrder: [{ step: 1, code: 'PREFILL', label: 'Pre-fill tank 25-50%' }],
       rinsateRules: ['Never dump on storm drains.'],
       routeWarnings: [],
+      calculators: {
+        spreaderCatalog: {
+          spreader: 'LESCO rotary',
+          firstUseRule: 'First-use weigh test: weigh product in and out.',
+          handheldRule: 'LESCO 5 lb handheld uses a 1-5 dial.',
+          rows: [
+            { productMatch: 'LESCO 10-0-22', lbPer1000: 4.5, setting: 12, settingLabel: '#12', basis: 'tested', basisLabel: 'Field tested' },
+            { productMatch: 'Heritage G', lbPer1000: 2, setting: 10.5, settingLabel: '#10½', basis: 'label_number', basisLabel: 'Label number' },
+            { productMatch: 'Heritage G', lbPer1000: 3, setting: 13.5, settingLabel: '#13½', basis: 'label_number', basisLabel: 'Label number' },
+          ],
+          weighTestOnly: [{ productMatch: 'Snapshot 2.5TG', reason: 'Weigh bed dose (1 lb = 3 cups).' }],
+          noNumber: [{ productMatch: 'Advion Insect Granule', reason: 'Hand shaker on tunnel spots only.' }],
+        },
+      },
       products: [
         { id: 'p1', name: 'CrossCheck Plus', epaRegNumber: '279-3206', signalWord: 'CAUTION', activeIngredient: 'Bifenthrin', sdsUrl: '/labels/crosscheck-sds.pdf' },
       ],
@@ -76,7 +90,16 @@ it('opens the Mix drawer with morning route loads and offline top-off/spreader t
 
   fireEvent.click(screen.getByRole('tab', { name: 'Spreader & T&S' }));
   expect(screen.getByText(/135 lb total → 3 whole 50-lb bag/i)).toBeInTheDocument();
+  expect(screen.getByText(/LESCO #12 \(field tested\)/i)).toBeInTheDocument();
   expect(screen.getByText(/1\.3 lb/i)).toBeInTheDocument();
+
+  const prodSelect = screen.getByLabelText('Granular product');
+  fireEvent.change(prodSelect, { target: { value: 'Snapshot 2.5TG' } });
+  expect(screen.getByText(/Weigh bed dose \(1 lb = 3 cups\)/i)).toBeInTheDocument();
+
+  fireEvent.change(prodSelect, { target: { value: 'Heritage G' } });
+  expect(screen.getByText(/No dial number at 4\.5 lb\/1,000/i)).toBeInTheDocument();
+  expect(screen.getByText(/#10½ at 2 lb \(Label number\)/i)).toBeInTheDocument();
 });
 
 it('opens the Walk-up Quote QR drawer from the 1-tap Quote QR pill', async () => {

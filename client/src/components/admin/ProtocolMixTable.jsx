@@ -103,6 +103,7 @@ export default function ProtocolMixTable({ mixRates, sprayers, products = null }
                   })()}
                   {row.labelRateMissing ? <div className="text-alert-fg">Label rate not on file</div> : null}
                   {row.dose ? <div>Dose, not a tank mix: <span className="font-mono u-nums">{row.dose}</span></div> : null}
+                  {row.spreader?.text ? <div className="font-medium text-ink-primary">{row.spreader.text}</div> : null}
                   {row.note ? <div>{row.note}</div> : null}
                   {row.sprayVolume ? <div>{row.sprayVolume}</div> : null}
                   {row.limit ? <div className="text-ink-tertiary">{row.limit}</div> : null}

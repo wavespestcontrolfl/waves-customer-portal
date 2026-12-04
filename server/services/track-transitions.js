@@ -34,6 +34,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const { etDateString } = require('../utils/datetime-et');
 const { isEnabled } = require('../config/feature-gates');
 const { sendTrackTextOnce } = require('./one-text-per-day');
+const { syncSameDrivewaySiblings } = require('./same-driveway-siblings');
 const visitLiveActivity = require('./visit-live-activity');
 
 const EN_ROUTE_GEOCODE_TIMEOUT_MS = 1200;
@@ -416,21 +417,29 @@ async function markEnRoute(serviceId, opts = {}) {
   // repairs a sibling left behind by a transient failure (codex #3603 r1).
   if (result && result.ok && !opts._visitSibling && result._row) {
     const smsOutcome = result.smsOutcome || (result.smsSent ? 'sent' : 'already_handled');
-    const fan = await applyVisitFanOut({
+    await applyStopFanOutOrDrivewaySync(result, {
       row: result._row, kind: 'en_route', actorType: opts.actorType || 'tech', actorId: opts.actorId || null,
       smsOutcome, notificationOwner: result.visitNotificationOwner === true, claimToken: result.visitClaimToken || null,
+      timestamp: result.enRouteAt, syncSameDriveway: opts.syncSameDriveway,
     });
-    if (fan) {
-      result.visitFanOut = fan;
-      // The canonical result carries the stop's truth (codex r5): an
-      // incomplete fan-out is NOT ok — routes 409 ("tap again"), the admin
-      // alert recorder fires, and automatic callers (geofence / GPS / time
-      // clock) do not record success, so their next signal re-runs it.
-      if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
-    }
   }
   if (result) delete result._row;
   return result;
+}
+
+async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken, syncSameDriveway }) {
+  const fan = await applyVisitFanOut({ row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken });
+  if (fan) {
+    result.visitFanOut = fan;
+    if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
+    return;
+  }
+  if (syncSameDriveway === true && row && !row.visit_id) {
+    const sibSync = await syncSameDrivewaySiblings(row, kind, {
+      actorType, actorId, transition: { markEnRoute, markOnProperty },
+    });
+    if (sibSync.siblingIds.length > 0) result.sameDrivewaySiblingsMoved = sibSync.siblingIds.length;
+  }
 }
 
 /**
@@ -617,20 +626,40 @@ async function flipUnlessStreetLevelHeld(serviceId, write) {
   });
 }
 
-async function markEnRouteCore(serviceId, opts = {}) {
-  const svc = await loadService(serviceId);
-  if (!svc) return { ok: false, reason: 'not_found' };
-  // Visit-sibling expected-state fence (codex #3603 r9): a fan-out write
-  // for a row that no longer is the row the fan-out locked (rescheduled /
-  // detached in between) is refused rather than applied to the new attempt.
+function matchesExpectedTechnician(row, opts) {
+  return !opts.expectTechnicianId || String(row?.technician_id || '') === String(opts.expectTechnicianId);
+}
+
+function enRouteExpectFailure(svc, opts) {
+  if (!matchesExpectedTechnician(svc, opts)) return 'technician_changed';
   if (opts._visitSibling && opts.expect) {
     const e = opts.expect;
     if (String(svc.visit_id || '') !== String(e.visitId || '')
         || (scheduledDayOf(svc) || '') !== String(e.scheduledDate || '')
         || String(svc.status) !== String(e.status)) {
-      return { ok: false, reason: 'sibling_state_changed' };
+      return 'sibling_state_changed';
     }
   }
+  return null;
+}
+
+function enRouteFlipQuery(trx, { serviceId, svc, opts, staleFlipClears, now }) {
+  const flip = trx('scheduled_services')
+    .where({ id: serviceId, track_state: 'scheduled' })
+    .where('status', svc.status)
+    .where('scheduled_date', svc.scheduled_date);
+  if (opts.expectTechnicianId) flip.where('technician_id', opts.expectTechnicianId);
+  return flip.update({ ...staleFlipClears, track_state: 'en_route', en_route_at: now, updated_at: now });
+}
+
+async function markEnRouteCore(serviceId, opts = {}) {
+  const svc = await loadService(serviceId);
+  if (!svc) return { ok: false, reason: 'not_found' };
+  // Visit-sibling expected-state + technician-assignment fence: a fan-out write
+  // for a row that was rescheduled, detached, or reassigned in between is
+  // refused rather than applied to the new attempt or technician.
+  const expectFailure = enRouteExpectFailure(svc, opts);
+  if (expectFailure) return { ok: false, reason: expectFailure };
 
   if (svc.cancelled_at) return { ok: false, reason: 'already_cancelled' };
   // Terminal operational status rejects here, not just at the routes: the
@@ -820,13 +849,9 @@ async function markEnRouteCore(serviceId, opts = {}) {
   // en_route — and the stale-clear variant would additionally erase its
   // lifecycle columns. A tuple change makes the write miss; the race path
   // below re-reads and reports whatever state won, with no side effects.
-  const updated = await flipUnlessStreetLevelHeld(serviceId, (trx) => trx('scheduled_services')
-    .where({ id: serviceId, track_state: 'scheduled' })
-    .where('status', svc.status)
-    .where('scheduled_date', svc.scheduled_date)
-    .update({
-      ...staleFlipClears, track_state: 'en_route', en_route_at: now, updated_at: now,
-    }));
+  const updated = await flipUnlessStreetLevelHeld(serviceId, (trx) => enRouteFlipQuery(trx, {
+    serviceId, svc, opts, staleFlipClears, now,
+  }));
   if (updated === null) {
     logger.info(`[track-transitions] markEnRoute skipped for ${serviceId}: street_level_hold`);
     return { ok: false, reason: 'street_level_hold' };
@@ -835,12 +860,15 @@ async function markEnRouteCore(serviceId, opts = {}) {
 
   if (updated === 0) {
     // Someone else won the race. Re-read and report THEIR state — not a
-    // blanket success: the status/date CAS can also miss when a concurrent
-    // reschedule or completion moved the tuple while track_state stayed
-    // 'scheduled'. In that shape nobody went en route and no SMS fired, so
-    // claiming ok would make the caller report a flip that never happened —
-    // surface a conflict instead and let the caller retry on fresh state.
+    // blanket success: the status/date/technician CAS can also miss when a
+    // concurrent reschedule, reassignment, or completion moved the tuple while
+    // track_state stayed 'scheduled'. In that shape nobody went en route and
+    // no SMS fired, so claiming ok would make the caller report a flip that
+    // never happened — surface a conflict instead and let the caller retry.
     const fresh = await loadService(serviceId);
+    if (!matchesExpectedTechnician(fresh, opts)) {
+      return { ok: false, reason: 'technician_changed' };
+    }
     if (fresh?.track_state === 'scheduled') {
       return { ok: false, reason: 'concurrent_update' };
     }
@@ -1344,15 +1372,12 @@ async function markOnProperty(serviceId, opts = {}) {
     // start the siblings (codex r7); the real arrival (manual / time clock /
     // a later ENTER) fans out.
     if (!opts._visitSibling && !opts.suppressArrivalSms) {
-      const fan = await applyVisitFanOut({
+      await applyStopFanOutOrDrivewaySync(result, {
         row: svc, kind: 'on_site', actorType: opts.actorType || 'tech',
         actorId: opts.actorId || opts.actingTechId || null, smsOutcome: arrivalSms,
         notificationOwner: visitClaim === 'owner', claimToken,
+        timestamp: result.arrivedAt, syncSameDriveway: opts.syncSameDriveway,
       });
-      if (fan) {
-        result.visitFanOut = fan;
-        if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
-      }
     }
   }
   return result;

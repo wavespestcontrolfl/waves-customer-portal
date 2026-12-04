@@ -299,6 +299,24 @@ function linksAreWhole(instructions, bodyText, quote = '') {
 }
 
 const trimmedOrNull = (v) => (typeof v === 'string' && v.trim()) || null;
+// Owner 2026-10-05 & 2026-12-04: a credential-less item is kept only when it
+// carries an actual visitor/QR pass URL (blocks blank intro texts and guard-list remarks).
+const hasPassLink = (instructions) => Boolean(instructions && URL_RE.test(instructions));
+
+function verifyCodeToken(code, quote, bodyText, { refuse, phones }) {
+  // Whole token in the quote AND in the full text: a quote cropped to "4821"
+  // out of "#4821" must not strip the symbol or shorten the code.
+  if (code.length > MAX_CODE || !MODEL_CODE_SHAPE.test(code) || !codeIsWholeTokenIn(code, quote)
+    || !codeIsWholeTokenIn(code, bodyText)) return false;
+  const digits = digitsOf(code);
+  // Only a numeric code can be a house number or ZIP; "A4455" is a code.
+  if (NUMERIC_CODE.test(code) && refuse.has(digits)) return false;
+  // A phone number is never a code, with or without its country prefix: ten
+  // or more digits are refused outright, and seven or more that end one of
+  // the message's own numbers too.
+  if (digits.length >= 10) return false;
+  return !phones.some((phone) => digits.length >= 7 && phone.endsWith(digits));
+}
 
 // One item against the current message; the kept item or null.
 function verifyItem(item, bodyText, { refuse, phones }) {
@@ -307,30 +325,21 @@ function verifyItem(item, bodyText, { refuse, phones }) {
   if (!quote || quote.length > MAX_QUOTE || !bodyText.includes(quote)) return null;
   const code = trimmedOrNull(item.code);
   const instructions = trimmedOrNull(item.instructions);
-  if (instructions && instructions.length > MAX_INSTRUCTIONS) return null;
-  // Directions are the customer's own words too: they must stand in the text,
-  // so a grounded code never carries invented steps into a one-tap save.
-  if (instructions && !bodyText.toLowerCase().includes(normalizeText(instructions).toLowerCase())) return null;
-  // A pass link is kept verbatim: a link cropped part-way is a different
-  // address, so every link in the directions must be a whole link of the text.
-  if (instructions && !linksAreWhole(instructions, bodyText, item.kind === 'pass' ? quote : '')) return null;
+  if (instructions) {
+    if (instructions.length > MAX_INSTRUCTIONS) return null;
+    // Directions are the customer's own words too: they must stand in the text,
+    // so a grounded code never carries invented steps into a one-tap save.
+    if (!bodyText.toLowerCase().includes(normalizeText(instructions).toLowerCase())) return null;
+    // A pass link is kept verbatim: a link cropped part-way is a different
+    // address, so every link in the directions must be a whole link of the text.
+    if (!linksAreWhole(instructions, bodyText, item.kind === 'pass' ? quote : '')) return null;
+  }
   if (code) {
-    // Whole token in the quote AND in the full text: a quote cropped to "4821"
-    // out of "#4821" must not strip the symbol or shorten the code.
-    if (code.length > MAX_CODE || !MODEL_CODE_SHAPE.test(code) || !codeIsWholeTokenIn(code, quote)
-      || !codeIsWholeTokenIn(code, bodyText)) return null;
-    const digits = digitsOf(code);
-    // Only a numeric code can be a house number or ZIP; "A4455" is a code.
-    if (NUMERIC_CODE.test(code) && refuse.has(digits)) return null;
-    // A phone number is never a code, with or without its country prefix: ten
-    // or more digits are refused outright, and seven or more that end one of
-    // the message's own numbers too.
-    if (digits.length >= 10) return null;
-    if (phones.some((phone) => digits.length >= 7 && phone.endsWith(digits))) return null;
-  // Owner 2026-10-05: only real credentials are captured. An item with no code
-  // is kept only for a visitor or QR pass (its link or how to show it); a guard
-  // list, an open gate or other directions without a code are dropped.
-  } else if (!instructions || item.kind !== 'pass') return null;
+    if (!verifyCodeToken(code, quote, bodyText, { refuse, phones })) return null;
+  // Owner 2026-10-05 & 2026-12-04: only real credentials are captured. An item
+  // with no code is kept only for a visitor or QR pass that carries a real link;
+  // guard lists, blank intros, and open-gate remarks without digits or a link are dropped.
+  } else if (item.kind !== 'pass' || !hasPassLink(instructions)) return null;
   return { kind: item.kind, code, instructions, life: item.life, quote, value_hash: valueHash(code, instructions) };
 }
 
@@ -694,8 +703,8 @@ function verifyCallItem(item, ctx) {
   if (instructions && (instructions.length > MAX_INSTRUCTIONS || !whole.toLowerCase().includes(normalizeText(instructions).toLowerCase())
     || !linksAreWhole(instructions, whole, item.kind === 'pass' ? quote : ''))) return null;
   const code = trimmedOrNull(item.code);
-  // As for texts: an item with no code is kept only for a visitor or QR pass.
-  if (code ? !callCodeStands(code, quote, quoted, ctx) : (!instructions || item.kind !== 'pass')) return null;
+  // As for texts: an item with no code is kept only for a visitor/QR pass with a real link.
+  if (code ? !callCodeStands(code, quote, quoted, ctx) : (item.kind !== 'pass' || !hasPassLink(instructions))) return null;
   const verdict = callContextVerdict(item, quote, whole);
   return verdict && { kind: verdict.kind, code, instructions, life: verdict.life, quote, value_hash: valueHash(code, instructions) };
 }
@@ -830,6 +839,58 @@ async function suggestedHome(conn, body) {
   return matches.length === 1 ? { customerId: matches[0].customer_id, propertyId: matches[0].id } : none;
 }
 
+// Resolve a customer's active home from a text span. Single-home accounts
+// resolve directly; multi-home accounts resolve only when the text uniquely
+// identifies one home (by street address or unique city) without also naming
+// another home's city or address.
+function resolveHomeFromText(liveProperties, body) {
+  if (!Array.isArray(liveProperties) || !liveProperties.length) return null;
+  if (liveProperties.length === 1) return liveProperties[0].id;
+  const text = String(body || '');
+  if (!text.trim()) return null;
+  const namedCities = new Set();
+  const cityMatches = [];
+  for (const home of liveProperties) {
+    const city = String(home.city || '').trim();
+    if (city.length < 3) continue;
+    const escaped = city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    if (new RegExp(`(?<![A-Za-z])${escaped}(?![A-Za-z])`, 'i').test(text)) {
+      namedCities.add(city.toLowerCase());
+      cityMatches.push(home);
+    }
+  }
+  const { addresses } = addressesIn(text);
+  const distinctAddrs = new Set(addresses.map((a) => `${a.number} ${a.street.join(' ')} ${a.unit || ''}`));
+  if (distinctAddrs.size > 1) return null;
+  if (addresses.length) {
+    const addrMatches = liveProperties.filter((home) => {
+      const [number, ...street] = addressWords(stripTrailingUnit(home.address_line1));
+      const unit = unitKey(streetEmbeddedUnitKey(home.address_line1) || home.address_line2);
+      const zip = normalizeZip(home.zip);
+      return addresses.some((a) => a.number === number && a.street.join(' ') === street.join(' ')
+        && (!a.unit || a.unit === unit)
+        && (!a.zip || a.zip === zip));
+    });
+    if (addrMatches.length === 1) {
+      const matchedCity = String(addrMatches[0].city || '').trim().toLowerCase();
+      const mentionsOtherCity = [...namedCities].some((c) => c !== matchedCity);
+      return mentionsOtherCity ? null : addrMatches[0].id;
+    }
+    return null;
+  }
+  if (namedCities.size === 1 && cityMatches.length === 1) return cityMatches[0].id;
+  return null;
+}
+
+// Resolve a home for a specific extracted item: prefer its own supporting quote
+// so a multi-home message naming two homes never bleeds one home onto another
+// item, then fall back to the full body (which fails closed if >1 home is named).
+function resolveHomeForItem(liveProperties, item, fullBody) {
+  if (!Array.isArray(liveProperties) || !liveProperties.length) return null;
+  if (liveProperties.length === 1) return liveProperties[0].id;
+  return resolveHomeFromText(liveProperties, item?.quote) || resolveHomeFromText(liveProperties, fullBody);
+}
+
 const canonicalLower = (v) => String(v || '').trim().replace(/\s+/g, '').toLowerCase();
 
 // A source is a text (sms_log), a call (call_log) or an email (emails); a call
@@ -952,45 +1013,204 @@ async function fileUnlinkedItems(trx, message, items, receipt) {
   const filed = new Set((await filedRows.select('kind', 'value_hash', 'instructions')).map(rowKey));
   const toInsert = items.filter((item) => !filed.has(rowKey(item)));
   let inserted = 0;
+  let autoLink = [];
+  const suggested = items.length ? await suggestedHome(trx, message.spoken_text ?? message.message_body) : { customerId: null, propertyId: null };
   if (toInsert.length) {
     // An unlinked row keeps the suggested home in property_id (no customer
     // reads it until the row is linked), so the card shows that home's address.
-    const suggested = await suggestedHome(trx, message.spoken_text ?? message.message_body);
     const rows = await trx('customer_access_codes').insert(toInsert.map((item) => ({
       customer_id: null, ...sender, suggested_customer_id: suggested.customerId,
       property_id: suggested.propertyId,
       kind: item.kind, code: item.code, instructions: item.instructions, life: item.life, status: 'found',
       source_type: sourceTypeOf(message), source_id: message.id, source_quote: item.quote, source_at: new Date(message.created_at),
       value_hash: item.value_hash,
-    }))).onConflict().ignore().returning('id');
+    }))).onConflict().ignore().returning(['id', 'life']);
     inserted = rows.length;
   }
+  if (suggested.customerId && suggested.propertyId) {
+    // Include any previously filed unlinked `found` rows from this source so a retry
+    // after a transient link/accept failure resumes automatic activation.
+    const waiting = await trx('customer_access_codes')
+      .where({ source_type: sourceTypeOf(message), source_id: message.id, status: 'found' })
+      .whereNull('customer_id')
+      .select('id', 'life');
+    autoLink = waiting.map((r) => ({ id: r.id, customerId: suggested.customerId, propertyId: suggested.propertyId, life: r.life }));
+  }
   await recordExtractionAttempt({ ...receipt, trx, status: items.length ? 'ok' : 'no_fields', proposal_count: inserted });
-  return inserted;
+  return { inserted, autoLink };
 }
 
-async function fileFoundItems(conn, { message }, items, receipt) {
-  return conn.transaction(async (trx) => {
+async function autoVisitFor(trx, customerId, propertyId, { from, now, singleHome }) {
+  const startDay = [etDateString(from), etDateString(now)].sort()[1];
+  const endDay = etDateString(addETDays(from, VISIT_WINDOW_DAYS));
+  const q = trx('scheduled_services')
+    .where({ customer_id: customerId })
+    .whereRaw(`COALESCE(status, 'pending') NOT IN (${ENDED_VISIT_STATUSES.map(() => '?').join(', ')})`, ENDED_VISIT_STATUSES)
+    .whereBetween('scheduled_date', [startDay, endDay])
+    .orderBy('scheduled_date', 'asc')
+    .orderBy('id', 'asc');
+  if (singleHome) {
+    q.where((w) => w.where('property_id', propertyId).orWhereNull('property_id'));
+  } else {
+    q.where('property_id', propertyId);
+  }
+  const visit = await q.forUpdate().first('id', 'property_id');
+  return visit ? { id: visit.id, propertyId: visit.property_id || propertyId } : null;
+}
+
+// True when a strictly newer source-backed or staff-decided active standing code
+// already exists for this home and kind — older calls/emails must never overwrite
+// a newer credential.
+async function hasNewerActiveStanding(trx, customerId, propertyId, kind, sourceAt, singleHome) {
+  const q = trx('customer_access_codes')
+    .where({ customer_id: customerId, kind, status: 'active', life: 'standing' })
+    .whereNot('source_type', 'profile')
+    .where(function sameHome() {
+      this.where('property_id', propertyId);
+      if (singleHome) this.orWhereNull('property_id');
+    })
+    .whereRaw('COALESCE(source_at, decided_at, created_at) > ?', [sourceAt]);
+  return Boolean(await q.first('id'));
+}
+
+async function upsertAutoActiveRow(trx, { customerId, propertyId, item, message, sourceAt, life, scheduledServiceId }) {
+  const sourceType = sourceTypeOf(message);
+  const pending = await trx('customer_access_codes')
+    .where({
+      customer_id: customerId, source_type: sourceType, source_id: message.id,
+      kind: item.kind, value_hash: item.value_hash, status: 'found',
+    })
+    .whereRaw("coalesce(instructions, '') = ?", [item.instructions || ''])
+    .forUpdate()
+    .first('id');
+  if (pending) {
+    const [updated] = await trx('customer_access_codes').where({ id: pending.id }).update({
+      property_id: propertyId, life, scheduled_service_id: scheduledServiceId,
+      source_quote: item.quote, status: 'active', decided_by: null,
+      decided_at: trx.fn.now(), updated_at: trx.fn.now(),
+    }).returning('*');
+    return updated || null;
+  }
+  const rows = await trx('customer_access_codes').insert({
+    customer_id: customerId, property_id: propertyId, kind: item.kind, code: item.code,
+    instructions: item.instructions, life, scheduled_service_id: scheduledServiceId, status: 'active',
+    source_type: sourceType, source_id: message.id, source_quote: item.quote,
+    source_at: sourceAt, value_hash: item.value_hash, decided_by: null, decided_at: trx.fn.now(),
+  }).onConflict().ignore().returning('*');
+  return rows[0] || null;
+}
+
+async function hasConflictingSourceRow(trx, { customerId, item, message }) {
+  const row = await trx('customer_access_codes')
+    .where({
+      customer_id: customerId, source_type: sourceTypeOf(message), source_id: message.id,
+      kind: item.kind, value_hash: item.value_hash,
+    })
+    .whereNot('status', 'found')
+    .whereRaw("coalesce(instructions, '') = ?", [item.instructions || ''])
+    .first('id');
+  return Boolean(row);
+}
+
+// Owner 2026-10-04 & 2026-12-04: auto-save clear access codes directly to active
+// without waiting for office review. Ambiguous multi-home or unscheduled visit codes
+// return { handled: false } so the caller keeps them in `found`.
+async function tryAutoSaveItem(trx, { customerId, propertyId, item, message, now, singleHome }) {
+  if (!propertyId) return { handled: false, inserted: 0 };
+  const sourceAt = new Date(message.created_at);
+  if (item.life === 'standing') {
+    if (await hasNewerActiveStanding(trx, customerId, propertyId, item.kind, sourceAt, singleHome)) {
+      return { handled: true, inserted: 0 };
+    }
+    if (await hasConflictingSourceRow(trx, { customerId, item, message })) {
+      return { handled: true, inserted: 0 };
+    }
+    const next = {
+      kind: item.kind, life: 'standing', code: item.code, instructions: item.instructions,
+      value_hash: item.value_hash, property_id: propertyId,
+    };
+    try {
+      return await trx.transaction(async (sp) => {
+        const refused = await supersedeOrRefuse(sp, customerId, next, { adminUserId: null });
+        if (refused) return { handled: true, inserted: 0 };
+        const updated = await upsertAutoActiveRow(sp, {
+          customerId, propertyId, item, message, sourceAt, life: 'standing', scheduledServiceId: null,
+        });
+        if (!updated) throw Object.assign(new Error('auto_save_conflict'), { autoSaveConflict: true });
+        const profileField = await syncProfileField(sp, customerId, next);
+        await retireReplacedRows(sp, customerId, updated, updated.id, null);
+        await audit(sp, null, 'access_code.auto_accepted', updated.id, {
+          customer_id: customerId, kind: item.kind, life: 'standing', source_type: sourceTypeOf(message),
+          profile_field: profileField, scheduled_service_id: null,
+        });
+        return { handled: true, inserted: 1 };
+      });
+    } catch (err) {
+      if (err && err.autoSaveConflict) return { handled: true, inserted: 0 };
+      throw err;
+    }
+  }
+  if (!isLive({ life: 'visit', status: 'active', scheduled_service_id: null, source_at: sourceAt }, now)) {
+    return { handled: false, inserted: 0 };
+  }
+  const visit = await autoVisitFor(trx, customerId, propertyId, { from: sourceAt, now, singleHome });
+  if (!visit) return { handled: false, inserted: 0 };
+  const next = { kind: item.kind, life: 'visit', value_hash: item.value_hash, instructions: item.instructions };
+  if (await visitTwin(trx, customerId, next, visit.id)) return { handled: true, inserted: 0 };
+  const updated = await upsertAutoActiveRow(trx, {
+    customerId, propertyId: visit.propertyId, item, message, sourceAt, life: 'visit', scheduledServiceId: visit.id,
+  });
+  if (!updated) return { handled: true, inserted: 0 };
+  await audit(trx, null, 'access_code.auto_accepted', updated.id, {
+    customer_id: customerId, kind: item.kind, life: 'visit', source_type: sourceTypeOf(message),
+    profile_field: null, scheduled_service_id: visit.id,
+  });
+  return { handled: true, inserted: 1 };
+}
+
+async function autoLinkSuggestedRows(conn, candidates, now) {
+  for (const cand of candidates) {
+    const linked = await link(conn, cand.id, { customerId: cand.customerId, adminUserId: null });
+    if (!linked?.ok) continue;
+    const row = await conn('customer_access_codes').where({ id: cand.id }).first('kind', 'source_at', 'created_at');
+    const homes = await conn('customer_properties').where({ customer_id: cand.customerId, active: true }).count({ n: '*' }).first();
+    const singleHome = Number(homes?.n || 0) === 1;
+    const from = row?.source_at ? new Date(row.source_at) : now;
+    if (cand.life === 'standing') {
+      if (row && await hasNewerActiveStanding(conn, cand.customerId, cand.propertyId, row.kind, from, singleHome)) continue;
+      await accept(conn, cand.id, { adminUserId: null, propertyId: cand.propertyId, now });
+      continue;
+    }
+    const visit = await autoVisitFor(conn, cand.customerId, cand.propertyId, { from, now, singleHome });
+    if (visit) {
+      await accept(conn, cand.id, { adminUserId: null, propertyId: cand.propertyId, scheduledServiceId: visit.id, now });
+    }
+  }
+}
+
+async function fileFoundItems(conn, { message }, items, receipt, { now = new Date() } = {}) {
+  const result = await conn.transaction(async (trx) => {
     // The model call ran outside any lock. Before a write: its
     // activation time still holds, the customer is locked (the same order as
     // the office writers), and the text still belongs to that customer with
     // the same words. A merge or an edit in between leaves no receipt, so the
     // next pass reads the text again from its current state.
-    if (!(await sourceStillCurrent(trx, message, receipt))) return 0;
+    if (!(await sourceStillCurrent(trx, message, receipt))) return { inserted: 0, autoLink: [] };
     if (!message.customer_id) return fileUnlinkedItems(trx, message, items, receipt);
     const customer = { id: message.customer_id };
     // Re-read under the customer lock: a property added, moved or closed during
     // the model call changes which home the code belongs to, and its house
     // number or ZIP is never a code.
     const liveProperties = await trx('customer_properties').where({ customer_id: customer.id, active: true })
-      .select('id', 'address_line1', 'zip');
-    const propertyId = liveProperties.length === 1 ? liveProperties[0].id : null;
+      .select('id', 'address_line1', 'address_line2', 'city', 'zip');
+    const fullBody = message.spoken_text ?? message.message_body;
     const { refuse } = digitsToRefuse(message, liveProperties);
     items = items.filter((item) => !item.code || !NUMERIC_CODE.test(item.code) || !refuse.has(digitsOf(item.code)));
     let toInsert = [];
+    const multiHome = liveProperties.length > 1;
+    const itemPropertyId = (item) => resolveHomeForItem(liveProperties, item, fullBody);
     if (items.length) {
       const prefs = await trx('property_preferences').where({ customer_id: customer.id }).first() || {};
-      const multiHome = liveProperties.length > 1;
       // A retired or dismissed value the customer sends again is news, and so is
       // a visit code whose visit has ended (the live list no longer shows it):
       // only a row still waiting or still live makes a new one redundant.
@@ -999,44 +1219,50 @@ async function fileFoundItems(conn, { message }, items, receipt) {
         .where('a.customer_id', customer.id).whereIn('a.status', ['found', 'active']).whereRaw(OWNED_SOURCE_SQL)
         .whereIn('a.value_hash', items.map((i) => i.value_hash))
         .select('a.kind', 'a.value_hash', 'a.status', 'a.life', 'a.instructions', 'a.property_id', 'a.scheduled_service_id', 'a.source_at', 'a.created_at', 'ss.status as service_status'))
-        .filter((r) => isLive(r));
-      // Only a live STANDING row makes a new item redundant. A visit row never
-      // does: the same door code sent for a second appointment is evidence for
-      // that appointment, and it must still reach the office when the first
-      // visit ends. New directions with a known code ("press 2 first") are news
-      // too. One text still yields one row per kind and value (unique index).
-      // Only a DECIDED (active) row covers: a waiting row from another text may
-      // still be corrected away, and each text must keep its own evidence.
-      // On a multi-home account a found code may be for another home: nothing
-      // already on file covers it, and the office picks its home.
-      const covered = (item) => !multiHome && existing.some((r) => r.status === 'active' && r.kind === item.kind
-        && !!r.property_id && r.property_id === liveProperties[0]?.id
+        .filter((r) => isLive(r, now));
+      // Only a live STANDING row on the same home makes a new item redundant.
+      const covered = (item, homeId) => !!homeId && existing.some((r) => r.status === 'active' && r.kind === item.kind
+        && !!r.property_id && r.property_id === homeId
         && r.value_hash === item.value_hash && r.life === 'standing' && item.life === 'standing'
         && normalizeText(r.instructions) === normalizeText(item.instructions));
       toInsert = items.filter((item) => {
-        if (covered(item)) return false;
+        const homeId = itemPropertyId(item);
+        if (covered(item, homeId)) return false;
         // Already on the profile: the strict rule saved it, nothing is lost.
         const field = PROFILE_FIELD[item.kind];
         // Only a standing item is covered by the profile value; a visit-only code
-        // for this visit still reaches the office.
+        // for this visit still reaches the tech/office.
         return multiHome || !(field && item.code && item.life === 'standing' && !item.instructions
           && canonicalLower(prefs[field]) === canonicalLower(item.code));
       });
     }
     await reconcileSource(trx, message, items);
     let inserted = 0;
-    if (toInsert.length) {
-      const rows = await trx('customer_access_codes').insert(toInsert.map((item) => ({
-        customer_id: customer.id, property_id: propertyId, kind: item.kind, code: item.code,
+    const pendingFallback = [];
+    for (const item of toInsert) {
+      const homeId = itemPropertyId(item);
+      const autoRes = await tryAutoSaveItem(trx, {
+        customerId: customer.id, propertyId: homeId, item, message, now, singleHome: !multiHome,
+      });
+      if (autoRes.handled) inserted += autoRes.inserted;
+      else pendingFallback.push({ item, homeId });
+    }
+    if (pendingFallback.length) {
+      const rows = await trx('customer_access_codes').insert(pendingFallback.map(({ item, homeId }) => ({
+        customer_id: customer.id, property_id: homeId, kind: item.kind, code: item.code,
         instructions: item.instructions, life: item.life, status: 'found', source_type: sourceTypeOf(message),
         source_id: message.id, source_quote: item.quote, source_at: new Date(message.created_at),
         value_hash: item.value_hash,
       }))).onConflict().ignore().returning('id');
-      inserted = rows.length;
+      inserted += rows.length;
     }
     await recordExtractionAttempt({ ...receipt, trx, status: items.length ? 'ok' : 'no_fields', proposal_count: inserted });
-    return inserted;
+    return { inserted, autoLink: [] };
   });
+  if (result.autoLink.length) {
+    await autoLinkSuggestedRows(conn, result.autoLink, now);
+  }
+  return result.inserted;
 }
 
 // The completed-receipt test of a sweep's candidate query: this source has a
@@ -1124,7 +1350,7 @@ async function runAccessCodeNet({ now = new Date(), conn = db, read = readAccess
         tally.read += 1;
         const extracted = await read(context);
         const items = verifyItems(extracted.items, context.message, context);
-        tally.found += await fileFoundItems(conn, context, items, receipt);
+        tally.found += await fileFoundItems(conn, context, items, receipt, { now });
       } catch (err) {
         tally.failed += 1;
         try {
@@ -1586,7 +1812,7 @@ async function runOwnerPass(spec, { now, conn, read, since }) {
       tally.read += 1;
       const extracted = await read(context);
       const items = await spec.verify(extracted.items, context, conn, row);
-      tally.found += await fileFoundItems(conn, context, items, receipt);
+      tally.found += await fileFoundItems(conn, context, items, receipt, { now });
     } catch (err) {
       tally.failed += 1;
       try {
@@ -2561,7 +2787,10 @@ async function addByStaff(conn, { customerId, kind, life, code, instructions, sc
 module.exports = {
   VERIFICATION_CONTEXT,
   suggestedHome,
+  resolveHomeFromText,
+  resolveHomeForItem,
   listForVisit,
+  sourceStillOwned,
   VERSION,
   KINDS,
   LIVES,

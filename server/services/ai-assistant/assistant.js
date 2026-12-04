@@ -455,7 +455,7 @@ WHAT YOU MUST ESCALATE (use the escalate tool):
 - A visit that cannot be moved online
 - Complaints about service quality or technician behavior
 - Billing disputes or refund requests
-- Changes to the account: email, phone, address, gate code, pets, adding a service
+- Changes to the account: email, phone, address, pets, adding a service (for gate, garage, or lockbox codes, call update_access_code instead)
 - Requests to speak with a manager or the owner
 - Anything you are uncertain about
 
@@ -562,7 +562,7 @@ WHAT YOU MUST ESCALATE (use the escalate tool):`);
 function withEmailChange(prompt) {
   return prompt
     .replace('- Hand the conversation to the Waves team (escalate)', '- Send a confirmed email change to the Waves team (request_email_change)\n- Hand the conversation to the Waves team (escalate)')
-    .replace('- Changes to the account: email, phone, address, gate code, pets, adding a service', '- Changes to the account: phone, address, gate code, pets, adding a service')
+    .replace('- Changes to the account: email, phone, address, pets, adding a service (for gate, garage, or lockbox codes, call update_access_code instead)', '- Changes to the account: phone, address, pets, adding a service (for gate, garage, or lockbox codes, call update_access_code instead)')
     .replace('WHAT YOU MUST ESCALATE (use the escalate tool):', `EMAIL CHANGE:
 When the customer asks to change the email on their account, you cannot change it; the team does. If they have not typed the new address, ask for it. Then call request_email_change with the address exactly as they typed it and customer_confirmed false, and read the address back as it tells you. Only when the customer's next message confirms that address, call request_email_change again with customer_confirmed true: that sends it to the team. If they correct the address, start again with the corrected one. Never say the email has been changed, and never state or guess the email currently on the account.
 

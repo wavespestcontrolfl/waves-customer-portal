@@ -1697,14 +1697,20 @@ const ACK_ONLY_RE = /^(?:ok(?:ay)?|k|yes|yeah|yep|yup|no|nope|thanks|thank you|t
 const CODE_ONLY_RE = /^(?:gate|door|lock(?:box)?|pin|code)?\s*[:#-]?\s*[#*]?\d{3,8}[#*]?\s*$/i;
 const LOGISTICS_ONLY_RE = /^(?:(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)\s+is\s+(?:perfect|fine|good|great)|i(?:'?ll| will)\s+be\s+sure\s+to\s+confirm|confirm(?:ed)?(?:\s+for\s+(?:tomorrow|today|\w+day))?|(?:can|could)\s+we\s+(?:move|reschedule|push)(?:\s+to\s+\w+day)?|what\s+time\b|when\s+are\s+you\b|are\s+you\s+on\s+(?:your\s+)?way|on\s+my\s+way)[.!?\s]*$/i;
 
+const CANCEL_ACCOUNT_RE = /\b(?:can(?:cel|cle)(?:l?ing|l?ed|lation)?\s+(?:(?:my|our|the|all|this)\s+)?(?:services?|accounts?|plans?|memberships?|subscriptions?|autopay|auto[- ]?pay|recurring)|stop(?:ping)?\s+(?:(?:my|our|the)\s+)?(?:services?|accounts?|plans?|memberships?|visits?|autopay|auto[- ]?pay)|(?:not|don'?t|do\s+not)\s+renew(?:ing)?|discontinu(?:e|ing)\s+(?:(?:my|our|the)\s+)?(?:services?|accounts?|plans?)|end(?:ing)?\s+(?:my|our|the)\s+(?:services?|accounts?|plans?|memberships?)|(?:take|pull)\s+(?:me|us)\s+off\s+(?:the\s+)?(?:route|schedule|plan))\b/i;
+const CANCEL_ASK_RE = /\b(?:want|need|like|please|can\s+(?:we|you|i)|could\s+(?:we|you))\s+(?:to\s+)?can(?:cel|cle)\b/i;
+const RESCHEDULE_CONTEXT_RE = /\b(?:reschedul\w*|rebook\w*|move\s+(?:it|our|my|the)\s+(?:to\b|visit|appointment|service|time|day)|push\s+(?:it|our|my|the)\s+(?:back|out|to))\b/i;
+
 const FRICTION_SIGNALS = [
   ["billing_dispute", /\b(?:charge is wrong|wrong charge|overcharg\w*|double[- ]?charg\w*|unauthorized charge|billing\s+(?:dispute|error|issue|mistake)|wrong\s+(?:bill|invoice|amount|price)|turned off auto[- ]?pay|stop charging|refund|disput(?:e|ing)\s+(?:this|the|a|my)?\s*(?:charge|bill|invoice|payment))\b/i],
-  ["complaint", /\b(?:totally disagree|not happy|unhappy|disappointed|terrible|horrible|awful|worst|unacceptable|ridiculous|waste of\s+(?:money|time)|never showed|no[- ]?show|nobody showed|didn'?t show up|did not show up|missed\s+(?:the|my|our)\s+(?:window|appointment)|outside of\s+(?:your\s+)?(?:normal\s+)?scope|want to cancel|cancel(?:ing|ling)?\s+(?:my|our|the)\s+(?:service|account|plan|membership|autopay|auto[- ]?pay)|go elsewhere|find another\s+(?:company|pest)|better business bureau|bbb|1[- ]?star|one[- ]?star|bad review|furious|frustrated)\b/i],
+  ["complaint", /\b(?:totally disagree|not happy|unhappy|disappointed|terrible|horrible|awful|worst|unacceptable|ridiculous|waste of\s+(?:money|time)|never showed|no[- ]?show|nobody showed|didn'?t show up|did not show up|missed\s+(?:the|my|our)\s+(?:window|appointment)|outside of\s+(?:your\s+)?(?:normal\s+)?scope|go elsewhere|find another\s+(?:company|pest)|better business bureau|bbb|1[- ]?star|one[- ]?star|bad review|furious|frustrated)\b/i],
 ];
 
 function detectFrictionSignal(text) {
   const s = String(text || "").trim();
   if (!s) return null;
+  if (CANCEL_ACCOUNT_RE.test(s)) return "cancellation";
+  if (CANCEL_ASK_RE.test(s) && !RESCHEDULE_CONTEXT_RE.test(s)) return "cancellation";
   const hit = FRICTION_SIGNALS.find(([, re]) => re.test(s));
   return hit ? hit[0] : null;
 }
@@ -1972,7 +1978,82 @@ class HeldTouch extends Error {
 // never cut mid-word: the name fields are uncapped, and a long one pushed the
 // line past two segments, where the sender swaps in the old template (#6423 r4).
 const FIXED_DAY0_NAME_MAX = 20;
-function fixedDay0Line({ firstName, techName, stepKind }) {
+const DAY0_SAMPLE_URL = "portal.wavespestcontrol.com/l/1234567890123";
+// Owner 2026-12-01 + 2026-12-04: rotate natural Waves closings (never say
+// "Google review", never repeat "helps" / "a lot") by customer's last closing.
+const DAY0_CLOSINGS = Object.freeze([
+  "Mind dropping a quick review?",
+  "Got a sec to share your take?",
+  "Drop a few words here:",
+  "Share how it went here:",
+  "Mind leaving a quick note?",
+  "Tell folks how it went:",
+  "Share how we did:",
+]);
+const DAY0_SHORTEST_CLOSING = "Share how we did:";
+const DAY0_SERVICE_TOPICS = Object.freeze([
+  [/\b(?:bee|wasp|hornet|yellow\s*jacket)\b/i, "on that nest"],
+  [/\bmosquito\b/i, "for the mosquito visit"],
+  [/\b(?:tree|shrub|ornamental)\b/i, "for the trees and shrubs"],
+  [/\blawn\b/i, "for the lawn"],
+  [/\b(?:rodent|trap(?:ping)?)\b/i, "for the rodent visit"],
+  [/\b(?:cock)?roach\b/i, "for the roach visit"],
+  [/\bflea\b/i, "for the flea visit"],
+]);
+const DAY0_OBS_PEST_TOPICS = Object.freeze([
+  [/\bfire\s+ants?\b/i, "for the fire ants"],
+  [/\bants?\b/i, "for the ants"],
+  [/\bwasps?\b/i, "for the wasps"],
+  [/\bspiders?\b/i, "for the spiders"],
+  [/\b(?:cock)?roach(?:es)?\b/i, "for the roaches"],
+  [/\bchinch\s+bugs?\b/i, "for the chinch bugs"],
+]);
+const DAY0_OBS_NEGATED_RE = /\b(?:no|none|not|zero|without|clear\s+of|absent)\b/i;
+
+function pickDay0Closing({ priorBodies = [], customerId = null } = {}) {
+  const newest = (Array.isArray(priorBodies) ? priorBodies : []).find((b) => typeof b === "string" && b.trim());
+  if (newest) {
+    const lower = newest.toLowerCase();
+    const idx = DAY0_CLOSINGS.findIndex((c) => lower.includes(c.toLowerCase()));
+    if (idx >= 0) return DAY0_CLOSINGS[(idx + 1) % DAY0_CLOSINGS.length];
+  }
+  if (customerId != null && String(customerId).trim()) {
+    const s = String(customerId);
+    let sum = 0;
+    for (let i = 0; i < s.length; i += 1) sum = (sum + s.charCodeAt(i)) % DAY0_CLOSINGS.length;
+    return DAY0_CLOSINGS[sum];
+  }
+  return DAY0_CLOSINGS[0];
+}
+
+function safeDay0Topic({ serviceType = null, observations = [] } = {}) {
+  const svc = String(serviceType || "");
+  if (/\bbed\s*bug\b/i.test(svc) || isTermiteService(svc)) return null;
+  for (const [re, phrase] of DAY0_SERVICE_TOPICS) {
+    if (re.test(svc)) return phrase;
+  }
+  const found = new Set();
+  for (const raw of Array.isArray(observations) ? observations : []) {
+    const text = String(raw || "").trim();
+    if (!text || DAY0_OBS_NEGATED_RE.test(text) || /\btermite\b/i.test(text)) continue;
+    for (const [re, phrase] of DAY0_OBS_PEST_TOPICS) {
+      if (re.test(text)) {
+        found.add(phrase);
+        break;
+      }
+    }
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+function fitsOneGsmSegment(templateBody) {
+  const { countSegments } = require("./messaging/segment-counter");
+  const rendered = String(templateBody || "").replace("{review_url}", DAY0_SAMPLE_URL);
+  const seg = countSegments(rendered);
+  return seg.encoding === "GSM_7" && seg.segmentCount === 1;
+}
+
+function fixedDay0Line({ firstName, techName, stepKind, customerId = null, priorBodies = [], serviceType = null, observations = [] }) {
   const { gsmSafeName } = require("./messaging/gsm-normalize");
   const fit = (n) => (n.length <= FIXED_DAY0_NAME_MAX ? n : "");
   const name = firstName ? fit(gsmSafeName(firstName, "")) : "";
@@ -1980,8 +2061,44 @@ function fixedDay0Line({ firstName, techName, stepKind }) {
   const hello = name ? `Hi ${name}, ` : "Hi, ";
   // Owner 2026-11-04: texts say "Waves", never "Waves Pest Control".
   const who = tech ? `it's ${tech} from Waves.` : "it's Waves.";
-  const thanks = stepKind === "day_after" ? "Thanks for having us out!" : "Thanks for having us out today!";
-  return `${hello}${who} ${thanks} Mind dropping a quick review? {review_url}`;
+  const closing = pickDay0Closing({ priorBodies, customerId });
+  const topic = safeDay0Topic({ serviceType, observations });
+  const plainThanks = stepKind === "day_after" ? "Thanks for having us out!" : "Thanks for having us out today!";
+  if (topic) {
+    const topicThanks = stepKind === "day_after" ? `Thanks for having us out ${topic}!` : `Thanks for having us out ${topic} today!`;
+    const withTopic = `${hello}${who} ${topicThanks} ${closing} {review_url}`;
+    if (fitsOneGsmSegment(withTopic)) return withTopic;
+  }
+  const plain = `${hello}${who} ${plainThanks} ${closing} {review_url}`;
+  if (fitsOneGsmSegment(plain)) return plain;
+  return `${hello}${who} ${plainThanks} ${DAY0_SHORTEST_CLOSING} {review_url}`;
+}
+
+async function loadDay0Hints({ customerId, serviceRecordId }) {
+  const priorBodies = [];
+  let observations = [];
+  if (customerId) {
+    try {
+      const rows = await db("review_requests")
+        .where({ customer_id: customerId, channel: "sms" })
+        .whereNotNull("custom_body")
+        .orderBy("created_at", "desc")
+        .limit(3)
+        .select("custom_body");
+      for (const r of rows || []) {
+        if (r?.custom_body) priorBodies.push(r.custom_body);
+      }
+    } catch { /* best-effort rotation history */ }
+  }
+  if (serviceRecordId) {
+    try {
+      const row = await db("service_records").where({ id: serviceRecordId }).first("structured_notes");
+      let sn = row?.structured_notes;
+      if (typeof sn === "string") sn = JSON.parse(sn);
+      if (Array.isArray(sn?.observations)) observations = sn.observations;
+    } catch { /* best-effort closed-vocabulary observations only */ }
+  }
+  return { priorBodies, observations };
 }
 
 async function runAttemptLoop(prompt, { customerId, sequenceStep, stepKind }) {
@@ -2008,14 +2125,19 @@ async function runAttemptLoop(prompt, { customerId, sequenceStep, stepKind }) {
   return { outcome: "fallback", reason: "no_draft" };
 }
 
-async function commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo, frictionChecked = false }) {
+async function commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, serviceRecordId, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo, frictionChecked = false }) {
   const friction = frictionChecked ? null : await checkRecentFriction(customer);
   if (friction) {
     logger.info(`[review-drafter] comms review held on recent friction (customerId=${customer.id} step=${sequenceStep ?? 0} source=${friction.source} signal=${friction.signal})`);
     return { outcome: "held", reason: "recent_friction", body: null, sentences: [], friction };
   }
-  const ctx = await gatherCommsContext({ customer, sequenceId, sequenceStep, serviceDate, scheduledServiceId });
-  const day0Fallback = smsStepKind !== "followup" ? fixedDay0Line({ firstName, techName, stepKind: smsStepKind }) : null;
+  const [ctx, hints] = await Promise.all([
+    gatherCommsContext({ customer, sequenceId, sequenceStep, serviceDate, scheduledServiceId }),
+    smsStepKind !== "followup" ? loadDay0Hints({ customerId: customer.id, serviceRecordId }) : Promise.resolve({ priorBodies: [], observations: [] }),
+  ]);
+  const day0Fallback = smsStepKind !== "followup"
+    ? fixedDay0Line({ firstName, techName, stepKind: smsStepKind, customerId: customer.id, priorBodies: hints.priorBodies, serviceType, observations: hints.observations })
+    : null;
   if (!hasSubstantiveCommsDetail(ctx)) {
     logger.info(`[review-drafter] comms review skipped AI — no substantive detail (customerId=${customer.id} step=${sequenceStep ?? 0})`);
     return { outcome: "fallback", reason: "no_comms_detail", ...(day0Fallback ? { fallbackBody: day0Fallback } : {}) };
@@ -2047,16 +2169,15 @@ function resolveTechVoiceFirstName({ customer, recipientFirstName, recipientName
   return personFirstName(recipientFirstName || customer?.first_name);
 }
 
-function fallbackOnTechVoiceError({ channel, customer, recipientFirstName, recipientName, techName, sequenceStep, serviceDate }) {
+function fallbackOnTechVoiceError({ channel, customer, recipientFirstName, recipientName, techName, sequenceStep, serviceDate, serviceType }) {
   if (channel === "email" || !featureGates.reviewAskDay0CommsLive?.()) return { outcome: "fallback", reason: "draft_error" };
   const smsStep = resolveStepKind(sequenceStep, serviceDate ? etCalendarDaysBetween(serviceDate, new Date()) : null);
   if (smsStep === "followup") return { outcome: "fallback", reason: "draft_error" };
   const firstName = resolveTechVoiceFirstName({ customer, recipientFirstName, recipientName });
-  return { outcome: "fallback", reason: "draft_error", fallbackBody: fixedDay0Line({ firstName, techName, stepKind: smsStep }) };
+  return { outcome: "fallback", reason: "draft_error", fallbackBody: fixedDay0Line({ firstName, techName, stepKind: smsStep, customerId: customer?.id, serviceType }) };
 }
 
 async function holdIfRecentFriction(args) {
-  if (!isEnabled("reviewAskTechVoice") || !featureGates.reviewAskDay0CommsLive?.()) return false;
   if (args?.channel === "email" || !args?.customer?.id) return false;
   let friction = null;
   try {
@@ -2083,10 +2204,21 @@ async function techVoiceOutcome({ customer, recipientFirstName, recipientName, s
     const serviceDaysAgo = serviceDate ? etCalendarDaysBetween(serviceDate, new Date()) : null;
     const smsStepKind = resolveStepKind(sequenceStep, serviceDaysAgo);
     if (channel !== "email" && featureGates.reviewAskDay0CommsLive?.()) {
-      return await commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo, frictionChecked });
+      return await commsOutcome({ customer, firstName, serviceType, techName, sequenceStep, serviceDate, serviceRecordId, scheduledServiceId, sequenceId, smsStepKind, serviceDaysAgo, frictionChecked });
     }
     if (channel !== "email" && smsStepKind !== "followup") {
-      return { outcome: "drafted", body: fixedDay0Line({ firstName, techName, stepKind: smsStepKind }), sentences: [], reason: "fixed_day0" };
+      const friction = frictionChecked ? null : await checkRecentFriction(customer);
+      if (friction) {
+        logger.info(`[review-drafter] day0 review held on recent friction (customerId=${customer.id} step=${sequenceStep ?? 0} source=${friction.source} signal=${friction.signal})`);
+        return { outcome: "held", reason: "recent_friction", body: null, sentences: [], friction };
+      }
+      const hints = await loadDay0Hints({ customerId: customer.id, serviceRecordId });
+      return {
+        outcome: "drafted",
+        body: fixedDay0Line({ firstName, techName, stepKind: smsStepKind, customerId: customer.id, priorBodies: hints.priorBodies, serviceType, observations: hints.observations }),
+        sentences: [],
+        reason: "fixed_day0",
+      };
     }
     const ctx = await gatherTechVoiceContext({ customer, serviceRecordId, sequenceId, sequenceStep, serviceDate });
     const stepKind = channel === "email" ? "email" : "followup";
@@ -2110,7 +2242,7 @@ async function techVoiceOutcome({ customer, recipientFirstName, recipientName, s
     return await runAttemptLoop(prompt, { customerId: customer.id, sequenceStep, stepKind });
   } catch (err) {
     logger.error(`[review-drafter] tech voice failed (customerId=${customer?.id} errType=${err?.name || "Error"}): ${err.message}`);
-    return fallbackOnTechVoiceError({ channel, customer, recipientFirstName, recipientName, techName, sequenceStep, serviceDate });
+    return fallbackOnTechVoiceError({ channel, customer, recipientFirstName, recipientName, techName, sequenceStep, serviceDate, serviceType });
   }
 }
 
@@ -2261,7 +2393,7 @@ const ReviewAskDrafter = {
   verifyEmailIntro,
   verifyTechVoiceDraft,
   etCalendarDayOf,
-  __private: { redraftNote, buildSystemPrompt, buildEmailIntroSystemPrompt, buildTechVoiceSystemPrompt, buildCommsTechVoiceSystemPrompt, buildCommsTechVoiceFacts, commsOwnWords, gatherCommsContext, detectFrictionSignal, checkRecentFriction, hasSubstantiveCommsDetail, normalizeSmsPunctuation, etCalendarDaysBetween, etCalendarDayOf, resolveStepKind, personFirstName, unknownProperNoun, ungroundedTerm, detailSupportedByQuote, factCheckTechVoice, repeatCheckTechVoice, isAskOnlySentence, isGreetingOnlySentence, legCapture, quoteSharesContent, sentenceClauses, callerTurns, notTechVoice, timingUnsupported, listsTreatedAreas, techVoiceSentences, buildTechVoiceFacts, customerOwnWords, fixedDay0Line },
+  __private: { redraftNote, buildSystemPrompt, buildEmailIntroSystemPrompt, buildTechVoiceSystemPrompt, buildCommsTechVoiceSystemPrompt, buildCommsTechVoiceFacts, commsOwnWords, gatherCommsContext, detectFrictionSignal, checkRecentFriction, hasSubstantiveCommsDetail, normalizeSmsPunctuation, etCalendarDaysBetween, etCalendarDayOf, resolveStepKind, personFirstName, unknownProperNoun, ungroundedTerm, detailSupportedByQuote, factCheckTechVoice, repeatCheckTechVoice, isAskOnlySentence, isGreetingOnlySentence, legCapture, quoteSharesContent, sentenceClauses, callerTurns, notTechVoice, timingUnsupported, listsTreatedAreas, techVoiceSentences, buildTechVoiceFacts, customerOwnWords, fixedDay0Line, pickDay0Closing, safeDay0Topic, DAY0_CLOSINGS },
 };
 
 module.exports = ReviewAskDrafter;
