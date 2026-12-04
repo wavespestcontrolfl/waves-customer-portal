@@ -11,12 +11,7 @@ const SPECIALTY_CATALOG_PATTERNS = {
 const NON_RESIDENTIAL_SAFETY = {
   heading: 'Pets, people & property — how applications are controlled',
   paragraphs: ['Every pesticide product Waves Pest Control applies is EPA-registered and used strictly in accordance with its legally binding label directions for site, rate, protective measures, and re-entry.'],
-  bullets: [
-    'Read the signal word on any product card below: DANGER (highest acute-hazard category), WARNING (moderate), or CAUTION (lowest). Consult the full label for complete precautions.',
-    'Treatments target only where pests contact or harbor — bare wood, soil trenches, foundation joints, wall voids, or commercial harborages — away from food surfaces and pet bowls.',
-    'Re-entry follows the label condition (such as complete drying), not a fixed clock time. Keep people and pets off treated surfaces until dry — your technician confirms timing on site.',
-    'Waves Pest Control, LLC operates under Florida pest-control business license JB351547 and records every applied product on your digital service report.',
-  ],
+  bullets: ['Read the signal word on any product card below: DANGER (highest acute-hazard category), WARNING (moderate), or CAUTION (lowest). Consult the full label for complete precautions.', 'Treatments target only where pests contact or harbor — bare wood, soil trenches, foundation joints, wall voids, or commercial harborages — away from food surfaces and pet bowls.', 'Re-entry follows the label condition (such as complete drying), not a fixed clock time. Keep people and pets off treated surfaces until dry — your technician confirms timing on site.', 'Waves Pest Control, LLC operates under Florida pest-control business license JB351547 and records every applied product on your digital service report.'],
   closing: 'EPA registration does not mean risk-free exposure. We follow the label as law and document every applied product and site precaution in writing.',
 };
 const SERVICE_GUIDE_KEY_MAP = new Map([
@@ -39,12 +34,7 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const SPECIALTY_GUIDE_KEYS = new Set(['bora_care', 'termite_trenching', 'pre_slab_termiticide', 'commercial_proposal', 'termite_foam', 'rodent']);
 const DYNAMIC_SPECIALTY_KEYS = new Set(['rodent', 'termite_trenching', 'commercial_proposal']);
 const posNum = (v) => v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) > 0;
-const PRICE_FIELDS_BY_KIND = {
-  proposal_corrective: ['price', 'amount', 'total'],
-  breakdown: ['amount', 'price', 'total'],
-  recurring: ['mo', 'monthly', 'annual', 'setup', 'perTreatment', 'price', 'amount', 'total'],
-  proposal_program: ['annual', 'mo', 'monthly', 'setup', 'perTreatment', 'price', 'amount', 'total'],
-};
+const PRICE_FIELDS_BY_KIND = { proposal_corrective: ['price', 'amount', 'total'], breakdown: ['amount', 'price', 'total'], recurring: ['mo', 'monthly', 'annual', 'setup', 'perTreatment', 'price', 'amount', 'total'], proposal_program: ['annual', 'mo', 'monthly', 'setup', 'perTreatment', 'price', 'amount', 'total'] };
 
 function rowHasPositivePrice(row, kind = 'breakdown') {
   if (!row || typeof row !== 'object') return false;
@@ -133,35 +123,38 @@ function specialtyKeysForEstimateData(estData = {}, breakdown = null, extraRows 
   return keys;
 }
 
+function trappingScopeBullets(rodentRows) {
+  const trRows = rodentRows.filter((r) => !/\btrap_only\b|\btrap_only_retainer\b/i.test(`${r.service || ''} ${r.label || ''}`) && /\brodent_trapping\b|\btrapping\b/i.test(`${r.service || ''} ${r.label || ''} ${r.description || ''}`));
+  const legacy = trRows.some((r) => r.unlimitedCallbacks === true || (r.includedFollowUps ?? r.includedCallbacks) == null || (r.includedFollowUps ?? r.includedCallbacks) === '');
+  if (legacy) return ['Up to 8 interior attic snap traps placed along active travel routes and mapped in your report', 'Setup visit plus follow-up trap checks until activity stops per your quoted trapping plan'];
+  const n = Math.max(...trRows.map((r) => Number(r.includedFollowUps ?? r.includedCallbacks)).filter((v) => Number.isInteger(v) && v >= 0), 1);
+  const s = n === 1 ? '' : 's';
+  return ['Up to 8 interior attic snap traps placed along active travel routes and mapped in your report', `Setup visit plus ${n} trap-check visit${s} when you report a catch, sound, or odor (additional checks beyond ${n} billed separately)`];
+}
+
 function extractRodentSubScopes(estimate = {}, pricedRows = null) {
   const rowText = (r) => `${r.service || ''} ${r.serviceKey || ''} ${r.label || ''} ${r.name || ''} ${r.description || ''}`.toLowerCase();
   const sourceRows = Array.isArray(pricedRows) ? pricedRows : collectActivePricedRows(parseDataSafe(estimate?.estimate_data), null, null, estimate);
   const rodentRows = sourceRows.filter((r) => specialtyGuideKeyForRow(r) === 'rodent');
-  if (!rodentRows.length) return { hasAny: false, retainer: false, trapping: false, exclusion: false, sanitation: false, deadAnimal: false, inspection: false, bait: false, reentryGuarantee: false };
+  if (!rodentRows.length) return { hasAny: false, retainer: false, trapping: false, exclusion: false, sanitation: false, deadAnimal: false, inspection: false, bait: false, reentryGuarantee: false, trappingBullets: [] };
   const has = (re) => rodentRows.some((r) => re.test(rowText(r)));
+  const trapping = rodentRows.some((r) => !/\btrap_only\b|\btrap_only_retainer\b/i.test(rowText(r)) && /\brodent_trapping\b|\btrapping\b/i.test(rowText(r)));
   return {
-    hasAny: true,
-    retainer: has(/\btrap_only\b|\btrap_only_retainer\b/),
-    trapping: rodentRows.some((r) => !/\btrap_only\b|\btrap_only_retainer\b/i.test(rowText(r)) && /\brodent_trapping\b|\btrapping\b/i.test(rowText(r))),
-    exclusion: has(/rodent_exclusion|\bexclusion\b|wire_mesh|bird_box|rodent_plugging/),
-    sanitation: has(/rodent_sanitation|\bsanitation\b/),
-    deadAnimal: has(/rodent_dead_animal_removal|dead_animal|dead\s+rodent/),
-    inspection: has(/rodent_inspection/),
-    bait: has(/rodent_bait/),
+    hasAny: true, retainer: has(/\btrap_only\b|\btrap_only_retainer\b/), trapping, trappingBullets: trapping ? trappingScopeBullets(rodentRows) : [],
+    exclusion: has(/rodent_exclusion|\bexclusion\b|wire_mesh|bird_box|rodent_plugging/), sanitation: has(/rodent_sanitation|\bsanitation\b/),
+    deadAnimal: has(/rodent_dead_animal_removal|dead_animal|dead\s+rodent/), inspection: has(/rodent_inspection/), bait: has(/rodent_bait/),
     reentryGuarantee: rodentRows.some((r) => hasIncludedReentryGuarantee(r)),
   };
 }
-
 const RODENT_SCOPE_SPECS = [
   ['inspection', ['Exterior roofline, soffit, utility, and garage entry-point survey plus interior/attic evidence check'], ['Walk the exterior roofline and inspect attic areas to map active entry openings and travel paths']],
   ['retainer', ['Up to 8 interior attic snap traps placed in active areas and checked and cleared on your quoted schedule (monthly 12-month agreement or prepaid annual plan, as quoted)'], ['Place interior trap lines along active travel routes and service them on your scheduled check visits']],
-  ['trapping', ['Up to 8 interior attic snap traps placed along active travel routes and mapped in your report', 'Setup visit plus return trap checks when you report a catch, sound, or odor (extra checks beyond your plan are billed separately)'], ['Set and map interior snap traps in active travel zones and confirm follow-up check triggers with you']],
+  ['trapping', null, ['Set and map interior snap traps in active travel zones and confirm follow-up check triggers with you']],
   ['exclusion', ['Entry-point sealing across scoped rooflines, soffits, vents, and utility penetrations using galvanized steel mesh, sheet metal, mortar, or hardware cloth (never spray foam alone)', 'Photo documentation of every sealed opening recorded in your service report'], ['Seal accessible exterior entry points with material matched to each opening and photograph each closure']],
   ['sanitation', ['PPE-protected removal of accessible droppings and nesting debris, followed by EPA-registered antimicrobial surface treatment'], ['Clear accessible nesting debris in scoped areas and apply antimicrobial treatment']],
   ['deadAnimal', ['Targeted search and removal of accessible dead rodents with localized odor treatment at the source (14-day single-return callback if flies or odor pinpoint an unfound carcass)'], ['Search suspected harborages, remove accessible remains, and treat the affected zone for odor']],
   ['bait', ['Tamper-resistant exterior rodent bait stations placed and serviced on the quoted schedule'], ['Place and anchor exterior bait stations along perimeter travel routes with activity logged at each visit']],
 ];
-
 function applyRodentDynamicScope(content, estimate, pricedRows = null) {
   const scopes = extractRodentSubScopes(estimate, pricedRows);
   const showProducts = scopes.bait;
@@ -170,7 +163,7 @@ function applyRodentDynamicScope(content, estimate, pricedRows = null) {
   const process = [];
   for (const [key, incLines, procLines] of RODENT_SCOPE_SPECS) {
     if (!scopes[key]) continue;
-    included.push(...incLines);
+    included.push(...(key === 'trapping' ? scopes.trappingBullets : incLines));
     if (key === 'exclusion' && scopes.reentryGuarantee) included.push('Includes a 1-year re-entry guarantee covering up to 4 callback visits within 12 months if rodents re-enter through work Waves sealed');
     process.push(...procLines);
   }
@@ -178,13 +171,8 @@ function applyRodentDynamicScope(content, estimate, pricedRows = null) {
   const warrantyLine = scopes.reentryGuarantee
     ? 'Your quote includes our 1-year re-entry guarantee on original exclusion points (up to 4 callback visits within 12 months; annual renewal optional where offered).'
     : 'Trapping-only, spot sealing, sanitation, and dead-animal visits carry no 1-year re-entry guarantee unless a separate written whole-home exclusion warranty is explicitly stated on your quote.';
-  const sections = (content.sections || []).map((sec) => (sec.heading !== 'Scope, warranty & access limits' ? sec : {
-    ...sec,
-    bullets: [warrantyLine, 'Waves Pest Control does not open finished walls or ceilings without separate written authorization.', 'Provide clear attic-hatch and perimeter access and trim tree limbs touching the roofline before exclusion day where accessible.'],
-  }));
-  const ctaMicro = scopes.reentryGuarantee
-    ? 'Whole-home exclusion · Includes 1-year re-entry guarantee · Photo-documented closures'
-    : (scopes.retainer || scopes.bait ? 'Scoped to your quoted work · Schedule & agreement follow your quote · Photo-documented report' : 'Scoped to your quoted items · No ongoing contract · Photo-documented service report');
+  const sections = (content.sections || []).map((sec) => (sec.heading !== 'Scope, warranty & access limits' ? sec : { ...sec, bullets: [warrantyLine, 'Waves Pest Control does not open finished walls or ceilings without separate written authorization.', 'Provide clear attic-hatch and perimeter access and trim tree limbs touching the roofline before exclusion day where accessible.'] }));
+  const ctaMicro = scopes.reentryGuarantee ? 'Whole-home exclusion · Includes 1-year re-entry guarantee · Photo-documented closures' : (scopes.retainer || scopes.bait ? 'Scoped to your quoted work · Schedule & agreement follow your quote · Photo-documented report' : 'Scoped to your quoted items · No ongoing contract · Photo-documented service report');
   return { ...content, included, process, sections, showProducts, products: showProducts ? content.products : [], ctaMicro };
 }
 
@@ -252,7 +240,9 @@ const SPECIALTY_DETAILS_COPY = {
   commercial_proposal: {
     title: 'Commercial Pest Management — Service Details',
     tagline: 'Structured Integrated Pest Management (IPM), compliance logbooks, and discreet commercial service coordinated around your operating hours.',
-    ctaHeadline: 'Questions about your commercial proposal?',
+    ctaHeadline: 'Ready to approve your commercial proposal?',
+    ctaButtonLabel: 'Review & approve your commercial proposal',
+    ctaSubtext: 'Once approved online, our commercial team coordinates scheduling directly with your facility contact.',
     ctaMicro: 'Custom commercial scope · Audit-ready service reports · Governed by your signed commercial agreement',
     safetyOverride: NON_RESIDENTIAL_SAFETY,
     included: ['Exterior perimeter barrier, structural exclusion monitoring, and targeted interior treatment in sensitive or active zones scoped in your proposal', 'Digital service logs recording inspected zones, trap/monitor counts, sanitation or structural recommendations, and exact EPA-registered products used', 'Flexible service scheduling coordinated around staff, customer, or production hours with documented check-in/check-out', 'Safety Data Sheets (SDS), EPA label access, and Certificates of Insurance (COI) available on request for compliance binders'],
@@ -315,6 +305,8 @@ function applyCommercialDynamicScope(content, estimate, options = {}) {
   if (options.pestRecurringOnly === undefined && hasRecurringPest) return content;
   return {
     ...content,
+    showProducts: false,
+    products: [],
     tagline: 'Structured commercial service, digital compliance documentation, and coordination around your facility schedule.',
     included: ['Work performed strictly to the scoped commercial items and corrective work listed on your proposal', 'Digital service logs recording inspected areas, treatments applied, findings, and exact EPA-registered products used', 'Flexible scheduling coordinated around facility staff, customers, and site access instructions', 'Safety Data Sheets (SDS), EPA label access, and Certificates of Insurance (COI) available on request'],
     process: ['Confirm scoped facility areas, site contacts, and safety or compliance rules ahead of arrival', 'Perform the scoped commercial treatment or corrective work outlined in your approved proposal', 'Deliver a digital service report with treatment records and findings for compliance files'],

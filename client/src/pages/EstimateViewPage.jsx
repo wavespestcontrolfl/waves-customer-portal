@@ -5534,7 +5534,7 @@ export function ProposalGuideRows({ proposal, token, terminalState, preview, ena
   const priced = rows.filter(guideRowHasPositivePrice);
   if (!priced.length) return null;
   const disabled = terminalState === 'expired' || terminalState === 'declined';
-  const keys = ['commercial_proposal'];
+  const keys = Array.isArray(proposal.guideKeys) && proposal.guideKeys.length ? [...new Set(['commercial_proposal', ...proposal.guideKeys])] : ['commercial_proposal'];
   const seen = new Set(keys);
   for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k && !seen.has(k)) { seen.add(k); keys.push(k); } }
   const rodentReentry = priced.some((r) => hasIncludedReentryGuarantee(r));

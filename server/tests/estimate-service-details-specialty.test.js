@@ -235,6 +235,19 @@ describe('specialty service-details guides (PR 2A)', () => {
     const scopeOneTimeCom = await estimateServiceDetailsScope(oneTimeCommercial);
     const comContent = await buildServiceDetailsContent('commercial_proposal', oneTimeCommercial, { pestRecurringOnly: scopeOneTimeCom.pestRecurringOnly });
     expect(collectStrings(comContent.process).join('\n')).not.toContain('Ongoing scheduled IPM');
+    expect(comContent.ctaButtonLabel).toBe('Review & approve your commercial proposal');
+    expect(comContent.showProducts).toBe(false);
+    expect(comContent.products).toEqual([]);
+
+    const legacyTrap = await buildServiceDetailsContent('rodent', {
+      estimate_data: { result: { oneTime: { items: [{ service: 'rodent_trapping', label: 'Legacy Trapping', price: 450, unlimitedCallbacks: true }] } } },
+    });
+    expect(legacyTrap.included.join('\n')).toContain('until activity stops');
+
+    const cappedTrap = await buildServiceDetailsContent('rodent', {
+      estimate_data: { result: { oneTime: { items: [{ service: 'rodent_trapping', label: 'Rodent Trapping', price: 450, includedFollowUps: 2 }] } } },
+    });
+    expect(cappedTrap.included.join('\n')).toContain('2 trap-check visits');
 
     const mixedProposal = {
       estimate_data: {

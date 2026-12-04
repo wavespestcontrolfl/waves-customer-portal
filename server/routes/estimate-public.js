@@ -31825,16 +31825,13 @@ async function estimateServiceDetailsScope(estimate, { preferOneTime = false } =
   const keys = new Set(recurring.map(recurringServiceKey).filter((k) => k && !SPECIALTY_GUIDE_KEYS.has(k)));
   const recurringLawn = keys.has('lawn_care');
   let breakdown = null;
+  let bundle = null;
   try {
-    try {
-      breakdown = (await buildPricingBundle(estimate))?.oneTimeBreakdown || null;
-    } catch { /* replay failed: fall back to the stored breakdown */ }
-    if (!breakdown) breakdown = normalizeOneTimeBreakdown(estData);
-    if (breakdown && Array.isArray(breakdown.items) && breakdown.items.length) {
-      try {
-        breakdown = attachPublicPricingContract({ oneTimeBreakdown: breakdown }, estimate, estData)?.oneTimeBreakdown || breakdown;
-      } catch { /* keep un-reconciled breakdown if helper lacks fields */ }
-    }
+    try { bundle = await buildPricingBundle(estimate); } catch { /* replay failed: fall back to the stored breakdown */ }
+    const rawBd = bundle?.oneTimeBreakdown || normalizeOneTimeBreakdown(estData);
+    breakdown = rawBd?.items?.length
+      ? (attachPublicPricingContract(bundle || { oneTimeBreakdown: rawBd }, estimate, estData)?.oneTimeBreakdown || rawBd)
+      : rawBd;
   } catch { /* malformed one-time data: fail closed */ }
   for (const k of specialtyKeysForEstimateData(estData, breakdown, recurring, estimate)) keys.add(k);
   const pricedRows = collectActivePricedRows(estData, breakdown, recurring, estimate);
@@ -33324,6 +33321,10 @@ async function composeEstimateDataPayload(estimate, {
               includes: work.includes,
             })),
           } : {}),
+          ...(proposalForView.enabled === true ? (() => {
+            const gk = [...require('../services/estimate-service-details-specialty').specialtyKeysForEstimateData({ proposal: proposalForView }, null, [], estimate)];
+            return gk.length ? { guideKeys: gk } : {};
+          })() : {}),
           ...(proposalForView.customerResponsibilities
             ? { customerResponsibilities: proposalForView.customerResponsibilities } : {}),
           ...(proposalForView.commercialTerms ? {

@@ -1059,12 +1059,13 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(screen.queryByText(/IPM monitoring, and interior sensitive zones/i)).not.toBeInTheDocument();
 
     rerender(<ProposalGuideRows
-      proposal={{ enabled: true, pestRecurringOnly: true, programs: [{ service: 'pest', label: 'Commercial IPM', pricePerApplication: 185, frequencyPerYear: 12 }] }}
+      proposal={{ enabled: true, pestRecurringOnly: true, guideKeys: ['commercial_proposal', 'rodent'], correctiveWork: [{ label: 'Seal attic vents', amount: 850 }], programs: [{ service: 'pest', label: 'Commercial IPM', pricePerApplication: 185, frequencyPerYear: 12 }] }}
       token="tok-prop2"
       terminalState="ready"
       enabled
     />);
     expect(screen.getByText(/IPM monitoring, and interior sensitive zones/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
   });
 });
 
