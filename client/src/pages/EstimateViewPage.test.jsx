@@ -1085,6 +1085,9 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(screen.getByRole('link', { name: /Read Wasp & Hornet Guide \(PDF\)/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Read Mosquito Misting Guide \(PDF\)/i })).toBeInTheDocument();
 
+    rerender(<OneTimeBreakdownCard breakdown={{ total: 299, items: [{ service: 'rodent_guarantee', label: 'Rodent Guarantee Service', amount: 299 }] }} serviceDetailsRequest={request} />);
+    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
+
     rerender(<OneTimeBreakdownCard breakdown={{ total: 529, items: [{ service: 'area_addon', label: 'Flea Yard Add-On', amount: 79 }, { service: 'stinging_insect_v2', label: 'Live Honeybee Relocation', amount: 450 }] }} serviceDetailsRequest={request} />);
     expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
   });

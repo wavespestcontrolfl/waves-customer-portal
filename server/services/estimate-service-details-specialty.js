@@ -29,7 +29,7 @@ const SERVICE_GUIDE_KEY_MAP = new Map([
   ['termite_foam', 'termite_foam'], ['foam_drill', 'termite_foam'], ['rodent', 'rodent'], ['rodent_exclusion', 'rodent'],
   ['exclusion', 'rodent'], ['exclusion_v2', 'rodent'], ['rodent_trapping', 'rodent'], ['trap_only', 'rodent'], ['trap_only_retainer', 'rodent'],
   ['rodent_sanitation', 'rodent'], ['rodent_inspection', 'rodent'], ['rodent_dead_animal_removal', 'rodent'],
-  ['rodent_bait_setup', 'rodent'], ['rodent_bait', 'rodent'], ['rodent_plugging', 'rodent'], ['rodent_wire_mesh', 'rodent'], ['rodent_bird_box', 'rodent'],
+  ['rodent_bait_setup', 'rodent'], ['rodent_bait', 'rodent'], ['rodent_monitoring', 'rodent'], ['rodent_guarantee', 'rodent'], ['rodent_guarantee_combo', 'rodent'], ['rodent_plugging', 'rodent'], ['rodent_wire_mesh', 'rodent'], ['rodent_bird_box', 'rodent'],
   ...CLEANOUT_SERVICE_KEY_MAP,
 ]);
 const EXCLUDED_SPECIALTY_RE = /\b(wdo|wdo_inspection|wood\s+destroying\s+organism|palm_injection|lethal\s+bronzing)\b/i;

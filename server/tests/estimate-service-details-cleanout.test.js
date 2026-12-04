@@ -169,6 +169,7 @@ describe('specialty cleanout service-details guides (PR 2B)', () => {
               { service: 'flea_package', label: 'Flea Package', price: 325 },
               { service: 'stinging_insect_v2', label: 'Stinging Insect Service', price: 215 },
               { service: 'mosquito_misting_installation', label: 'Misting System Install', price: 3200 },
+              { service: 'rodent_guarantee_combo', label: 'Rodent Guarantee Combo', price: 399 },
             ],
           },
         },
@@ -177,6 +178,7 @@ describe('specialty cleanout service-details guides (PR 2B)', () => {
     expect(engineKeys.keys.has('flea')).toBe(true);
     expect(engineKeys.keys.has('wasp')).toBe(true);
     expect(engineKeys.keys.has('mosquito_misting')).toBe(true);
+    expect(engineKeys.keys.has('rodent')).toBe(true);
 
     const vehicleScope = await estimateServiceDetailsScope({
       estimate_data: { result: { oneTime: { items: [{ service: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment (2 Visits)', price: 325 }] } } },
