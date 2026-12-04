@@ -7243,7 +7243,9 @@ async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadS
         name: callerName || (phone ? maskPhone(phone) : null),
         source: leadSourceRow?.name || null,
         zip: extracted.zip || null,
-        service: extracted.matched_service || extracted.requested_service || null,
+        service: concreteServiceText(extracted.matched_service)
+          || concreteServiceText(extracted.requested_service)
+          || null,
         phone,
         message: !!extracted.call_summary,
         leadId,
@@ -27523,6 +27525,7 @@ function legacyDisputeServiceIntent(extracted) {
 }
 
 CallRecordingProcessor._test = {
+  notifyNewCallLead,
   eitherSpellingSuppressed,
   callMakeupStep,
   fileNameSpellingCard,

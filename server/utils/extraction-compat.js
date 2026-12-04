@@ -496,6 +496,34 @@ function mapCallNatureToLegacy(nature) {
 //     DIFFERENT values, merged.email is nulled and BOTH raw candidates ride
 //     on merged.email_candidates for the read-back card — never picked
 //     here. Equal-normalized values, V1-only, and V2-only are unaffected.
+const { concreteServiceText } = require('./workable-lead-signal');
+
+const V2_CATEGORY_COARSE_ALIASES = {
+  pest_general: 'General Pest Control',
+  rodent: 'Rodent Control',
+  mosquito: 'Mosquito Control',
+  lawn_care: 'Lawn Care',
+  stinging_insect: 'General Pest Control',
+  exclusion: 'Rodent Control',
+  palm_injection: 'Tree & Shrub Care',
+};
+
+function coarseAliasForV2Category(v2Category) {
+  return V2_CATEGORY_COARSE_ALIASES[v2Category] || null;
+}
+
+function nonAssessmentServiceLabel(value) {
+  const s = concreteServiceText(value);
+  return s && !/^waves\s+assessment$/i.test(s) ? s : null;
+}
+
+function preciseV2ServiceLabel(v1Specific, flatSpecific, v2CategoryLabel) {
+  const v1Pick = nonAssessmentServiceLabel(v1Specific);
+  const v2Pick = nonAssessmentServiceLabel(flatSpecific);
+  if (v1Pick && v1Pick.toLowerCase() !== (v2Pick || '').toLowerCase()) return null;
+  return v2Pick || v2CategoryLabel || null;
+}
+
 function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock, callerPhone = null } = {}) {
   const adoptedFields = [];
   if (!isV2Extraction(v2Extraction)) return { merged: extracted, adoptedFields };
@@ -771,7 +799,11 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   try {
     v2CategoryLabel = require('./lead-service-interest').v2PrimaryLabelForCategory(v2Category);
   } catch (_e) { /* coarse map below still applies */ }
-  const v2ServiceLabel = flat.specific_service_name || v2CategoryLabel || flat.matched_service;
+  const v2ServiceLabel = nonAssessmentServiceLabel(flat.specific_service_name)
+    || v2CategoryLabel
+    || flat.matched_service
+    || concreteServiceText(flat.specific_service_name)
+    || null;
   filler('matched_service', v2ServiceLabel);
   filler('requested_service', v2ServiceLabel);
   filler('specific_service_name', flat.specific_service_name);
@@ -780,17 +812,13 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // outrank the actual wasp-nest family (codex r3 P2). Scoped to the exact
   // coarse alias per category so a cross-family V1 label (or the recurring
   // program from the owner backstop) is never overridden.
-  const V2_CATEGORY_COARSE_ALIASES = {
-    stinging_insect: 'General Pest Control',
-    exclusion: 'Rodent Control',
-    palm_injection: 'Tree & Shrub Care',
-  };
-  const coarseAlias = V2_CATEGORY_COARSE_ALIASES[v2Category] || null;
+  const coarseAlias = coarseAliasForV2Category(v2Category);
   // An explicit V2 catalog pick outranks the family label, and BOTH replace
   // the category's own coarse alias — with a catalog pick present, the
   // fillers alone left a V1 'General Pest Control' canonically mislabeled
-  // (codex r9 P2). Cross-family V1 labels are still never overridden.
-  const preciseV2Label = flat.specific_service_name || v2CategoryLabel || null;
+  // (codex r9 P2). Cross-family V1 labels and retained V1 specific picks are
+  // never overridden.
+  const preciseV2Label = preciseV2ServiceLabel(extracted.specific_service_name, flat.specific_service_name, v2CategoryLabel);
   if (preciseV2Label && coarseAlias) {
     for (const key of ['matched_service', 'requested_service']) {
       if (merged[key] === coarseAlias) adopt(key, preciseV2Label);
