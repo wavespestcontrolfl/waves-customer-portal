@@ -492,7 +492,7 @@ jest.setTimeout(30000);
       expect(metadata.missed_call_screen_quiet_shadow).toBeUndefined();
     });
   });
-  describe('repeat silent caller (GATE_MISSED_CALL_SPAM_REPEAT)', () => {
+  describe('repeat silent caller', () => {
     const CALLER = '+17275550611';
     // The staff cell a form-callback bridge rings first (pre-push audit r20).
     const STAFF_CELL = '+19415550100';
@@ -515,8 +515,8 @@ jest.setTimeout(30000);
       if (message) await database('messages').insert({ id: randomUUID(), conversation_id: id, created_at: new Date(Date.now() - 30 * 60 * 1000), ...message });
     };
 
-    test('gate on: the third silent call from one number keeps its bell row, sends no push, is titled likely robocall, and settles', async () => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+    test('the third silent call from one number keeps its bell row, sends no push, is titled likely robocall, and settles', async () => {
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
       const row = judged();
       await database('call_log').insert(row);
@@ -588,7 +588,7 @@ jest.setTimeout(30000);
       ['a staff reply still sending, its reservation the only row', () => database('sms_log').insert({ id: randomUUID(), direction: 'outbound', from_phone: GBP_LINE, to_phone: CALLER, message_type: 'manual', message_body: 'Hi, Waves returning your call', status: 'sending', metadata: { manual_send_reservation: true }, created_at: new Date() })],
       ['a reply in a customer thread a promotion moved it to', () => inbox(null, { channel: 'sms', direction: 'inbound', body: 'who is this', metadata: { sms_contact_phone: CALLER } }, { contact_phone: null, unknown_contact: false, customer_id: LINKED_CUSTOMER })],
     ])('%s that lands after the check read the record leaves the push alone (pre-push audit r13, r14, r15, r16, r18, r20, r21, r22)', async (label, lateWrite) => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
       const inserted = judged();
       await database('call_log').insert(inserted);
@@ -606,7 +606,7 @@ jest.setTimeout(30000);
       ['one of the two qualifying hang-ups, no longer fully attested', 'same line', (history) => database('call_log').where({ id: history[0].id }).update({ metadata: { stir_verstat: 'TN-Validation-Passed-B' } })],
       ['the only qualifying hang-up, on another GBP line, deleted', 'other line', (history) => database('call_log').where({ id: history[0].id }).del()],
     ])('%s after the check leaves the push alone (%s; pre-push audit r17)', async (label, lines, lateWrite) => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       const history = lines === 'same line'
         ? [prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]
         : [prior(CALLER, 60 * 24 * 2, { to_phone: SECOND_GBP_LINE })];
@@ -622,7 +622,7 @@ jest.setTimeout(30000);
     });
 
     test('with no late change the same stamp write quiets the call', async () => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
       const inserted = judged();
       await database('call_log').insert(inserted);
@@ -634,7 +634,7 @@ jest.setTimeout(30000);
     // The re-push skips a call by its quiet marker, so the marker is the
     // decision of the pass that rang the bell (pre-push audit r16).
     test('a pass whose delivery failed leaves no quiet marker on the call a later pass pushes (pre-push audit r16)', async () => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
       const row = judged();
       await database('call_log').insert(row);
@@ -660,7 +660,7 @@ jest.setTimeout(30000);
     });
 
     test('a push retry keeps the first pass\'s decision: it never quiets the push or marks the call (pre-push audit r16)', async () => {
-      isEnabled.mockImplementation((name) => ['missedCallSpamRepeat', 'missedCallUnknownCallers', 'missedCallPushCheck'].includes(name));
+      isEnabled.mockImplementation((name) => ['missedCallUnknownCallers', 'missedCallPushCheck'].includes(name));
       await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
       // The first pass rang an ordinary bell whose push reached no phone; the
       // history matches the rule by the retry (a hang-up left the voicemail grace).
@@ -680,51 +680,11 @@ jest.setTimeout(30000);
       expect(metadata.missed_call_settled_at).toEqual(expect.any(String));
     });
 
-    // The shadow read is the evidence for the gate flip, so a later pass of the
-    // call replaces an earlier pass's shadow with its own result (pre-push audit r26).
-    test('gate off: a pass whose delivery failed leaves no repeat shadow on the call a later pass finds no repeat on (pre-push audit r26)', async () => {
-      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
-      await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
-      const row = judged();
-      await database('call_log').insert(row);
-      // Pass 1 stamps the shadow, then its delivery fails before any bell row.
-      triggerNotification.mockImplementationOnce(async () => { throw new Error('push service down'); });
-      await ringMissedCallIfUnanswered(row.twilio_call_sid);
-      let { metadata } = await stored(row);
-      expect(metadata.missed_call_spam_repeat_shadow).toBe(true);
-      expect(metadata.missed_call_notified_at).toBeUndefined();
-      // The caller texts before the next pass, which finds no repeat.
-      await inbox(CALLER, { channel: 'sms', direction: 'inbound', body: 'who is this' });
-      reports({ bellWritten: true, push: { sent: 1, subscriptions: 1 } });
-      expect(await ringMissedCallIfUnanswered(row.twilio_call_sid)).toBe(true);
-      ({ metadata } = await stored(row));
-      expect(metadata.missed_call_spam_repeat_shadow).toBeUndefined();
-      expect(metadata.missed_call_spam_wave).toBeUndefined();
-      expect(metadata.missed_call_settled_at).toEqual(expect.any(String));
-    });
-
-    test('gate off: the call rings as before, titled unknown caller, stamped for the shadow read', async () => {
-      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
-      await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
-      const row = judged();
-      await database('call_log').insert(row);
-      reports({ bellWritten: true, push: { sent: 1, subscriptions: 1 } });
-      await ringMissedCallIfUnanswered(row.twilio_call_sid);
-      const [, payload, opts] = triggerNotification.mock.calls[0];
-      expect(payload.name).toBe('unknown caller (GBP — Parrish)');
-      expect(payload.pushName).toBeUndefined();
-      expect(payload.pushQuieted).toBe(false);
-      expect(await opts.beforePush({ dispatching: true })).toBe(true);
-      const { metadata } = await stored(row);
-      expect(metadata.missed_call_spam_wave).toBeUndefined();
-      expect(metadata.missed_call_spam_repeat_shadow).toBe(true);
-    });
-
     // No bell row (bells off for every admin, or the insert failed): pushGuard
     // lets the quiet call's push go, and that lone alert keeps the ordinary
     // caller title; the likely robocall title is the bell row's (pre-push audit r23).
-    test('gate on: with no bell row written the quiet call still pushes, titled as an ordinary missed call (pre-push audit r23)', async () => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+    test('with no bell row written the quiet call still pushes, titled as an ordinary missed call (pre-push audit r23)', async () => {
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       await database('call_log').insert([prior(CALLER, 60 * 24 * 3), prior(CALLER, 60 * 24)]);
       const row = judged();
       await database('call_log').insert(row);
@@ -867,8 +827,8 @@ jest.setTimeout(30000);
       expect(await repeat(row)).toBe(true);
     });
 
-    test.each(['passed', 'gated', 'failed'])('gate on: a call the press-1 screen touched (%s) is never quieted by this rule, and such history never counts (pre-push audit)', async (screen) => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+    test.each(['passed', 'gated', 'failed'])('a call the press-1 screen touched (%s) is never quieted by this rule, and such history never counts (pre-push audit)', async (screen) => {
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       await database('call_log').insert(prior(CALLER, 60 * 24 * 2, { to_phone: SECOND_GBP_LINE }));
       const row = judged({ metadata: { location: 'GBP — Parrish', preconnect_screen: screen } });
       await database('call_log').insert(row);
@@ -1340,7 +1300,7 @@ jest.setTimeout(30000);
     });
 
     test('a repeat check that errors pushes as usual', async () => {
-      isEnabled.mockImplementation((name) => name === 'missedCallSpamRepeat' || name === 'missedCallUnknownCallers');
+      isEnabled.mockImplementation((name) => name === 'missedCallUnknownCallers');
       await database('call_log').insert(prior(CALLER, 60 * 24 * 2, { to_phone: SECOND_GBP_LINE }));
       const row = judged();
       await database('call_log').insert(row);
