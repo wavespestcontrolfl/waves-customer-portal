@@ -715,7 +715,7 @@ async function sendSmsHandler(req, res, next) {
     // texted us on within 30 days, else their home line, else main
     // (services/home-line.js staffTextSender). Off: the old derivation.
     const resolveStaffSender = async (customerId) => (homeLineLive()
-      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId })).fromNumber
+      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) })).fromNumber
       : TwilioService.deriveOutboundNumber({ customerId }));
     let providerCoordinationFromNumber = null;
     let providerCoordinationCustomerId = trustedCustomerId || null;
@@ -2144,7 +2144,7 @@ router.get('/sender', async (req, res, next) => {
       const ownKey = phoneIdentityKey(owner?.phone);
       if (!ownKey || ownKey !== phoneIdentityKey(phone)) return res.json({ fromNumber: null });
     }
-    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId });
+    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) });
     const line = TWILIO_NUMBERS.findByNumber(fromNumber);
     // replaceableLines: the composer applies fromNumber only while its own
     // line is empty or one of these, so a recruiting / tech / tracking line

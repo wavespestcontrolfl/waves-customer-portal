@@ -1512,6 +1512,14 @@ router.post('/sms', async (req, res) => {
     let knownInboundNotified = await require('../services/sms-reply-alert-delivery').ringUnknownOfficeText({
       customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, From, MessageSid, message: Body, mediaCount: inboundMedia.length,
     });
+    // Owner 2026-12-03 ("track web sms leads"): cold unknown-sender inbound
+    // texts to hub website/GBP/paid/office lines create one deduplicated lead
+    // row (no customer shell, no outbound text). Spokes & van wrap stay untouched.
+    await require('../services/sms-inbound-lead').captureHubInboundSmsLead({
+      customer, staffSender, smsReaction, courtesyOnly, isAiNumber,
+      fromPhone: From, toPhone: To, body: Body, mediaCount: inboundMedia.length,
+      messageSid: MessageSid, smsLogEntry, numberConfig,
+    });
     if (customer && (Body || inboundMedia.length) && shouldNotifyKnownInbound && !smsReaction && !courtesyOnly) {
       try {
         const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body || `${inboundMedia.length} photo${inboundMedia.length === 1 ? '' : 's'}`, leadPreference: intakeLeadPreference });

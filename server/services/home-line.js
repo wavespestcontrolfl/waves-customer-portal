@@ -91,22 +91,41 @@ function homeLineCallerId(customer) {
 // while the person texted us there within this window.
 const CONVERSATION_WINDOW_DAYS = 30;
 
+// Hub-owned lines that receive direct customer/website/GBP/paid texts and can
+// reply in-thread (owner 2026-12-03). Explicitly excludes the 16 spoke domains,
+// van wrap, tech lines, and recruiting lines so spokes remain brand-isolated.
+function hubReplyConversationLines(TWILIO_NUMBERS) {
+  const hubDomains = (TWILIO_NUMBERS.domainTracking || [])
+    .filter((d) => /(^|\.)wavespestcontrol\.com$/i.test(String(d.domain || '').trim()))
+    .map((d) => d.number);
+  return [...new Set([
+    TWILIO_NUMBERS.mainLine.number,
+    ...Object.values(TWILIO_NUMBERS.locations || {}).map((l) => l.number),
+    ...hubDomains,
+    ...Object.values(TWILIO_NUMBERS.gbpTracking || {}).map((g) => g.number),
+    ...Object.values(TWILIO_NUMBERS.paidTracking || {}).map((p) => p.number),
+  ].filter(Boolean))];
+}
+
 /**
  * The line a staff-composed text to this person leaves from under
- * GATE_HOME_LINE (home-line PR 3, owner ruling 2026-10-02):
- *   1. the Waves line (an office line or the main line) they last texted
- *      within the last 30 days — keep the conversation where it is;
+ * GATE_HOME_LINE (home-line PR 3, owner ruling 2026-10-02, widened 2026-12-03):
+ *   1. the hub Waves line (office, main, hub website-only, GBP, or paid line)
+ *      they last texted within the last 30 days — keep the conversation where it
+ *      started (technicians keep office + main only via includeHubTracking=false);
  *   2. else their home line (homeLineCallerId; Bradenton when the address
  *      names no office);
  *   3. else the main line (no customer record).
  * Callers check homeLineLive() first; gate off keeps the old derivation.
  *
- * @param {{ phone: string, customerId?: string|null, database?: Function, now?: Date }} args
+ * @param {{ phone: string, customerId?: string|null, includeHubTracking?: boolean, database?: Function, now?: Date }} args
  * @returns {Promise<{ fromNumber: string, reason: 'conversation'|'home_line'|'main' }>}
  */
-async function staffTextSender({ phone, customerId = null, database = db, now = new Date() }) {
+async function staffTextSender({ phone, customerId = null, includeHubTracking = true, database = db, now = new Date() }) {
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
-  const customerLines = [TWILIO_NUMBERS.mainLine.number, ...Object.values(TWILIO_NUMBERS.locations).map((l) => l.number)];
+  const conversationLines = includeHubTracking
+    ? hubReplyConversationLines(TWILIO_NUMBERS)
+    : [TWILIO_NUMBERS.mainLine.number, ...Object.values(TWILIO_NUMBERS.locations).map((l) => l.number)];
   // Full-number identity (NANP: with or without the leading 1; international:
   // the whole number), never a bare last-10 suffix that could match an
   // unrelated sender — the same rule as findSingleCustomerForPhone.
@@ -117,7 +136,7 @@ async function staffTextSender({ phone, customerId = null, database = db, now = 
     const last = await database('sms_log')
       .modify(excludeUnresolvedSendReservations)
       .where('direction', 'inbound')
-      .whereIn('to_phone', customerLines)
+      .whereIn('to_phone', conversationLines)
       .where('created_at', '>=', since)
       .whereRaw("regexp_replace(coalesce(from_phone, ''), '[^0-9]', '', 'g') = ANY (?::text[])", [candidates])
       .orderBy('created_at', 'desc')
@@ -131,4 +150,10 @@ async function staffTextSender({ phone, customerId = null, database = db, now = 
   return { fromNumber, reason: fromNumber === TWILIO_NUMBERS.mainLine.number ? 'main' : 'home_line' };
 }
 
-module.exports = { stampHomeLines, homeLineCallerId, staffTextSender, CONVERSATION_WINDOW_DAYS };
+module.exports = {
+  stampHomeLines,
+  homeLineCallerId,
+  staffTextSender,
+  hubReplyConversationLines,
+  CONVERSATION_WINDOW_DAYS,
+};

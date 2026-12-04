@@ -201,6 +201,13 @@ const LEAD_WRITERS = [
     identityResolver: 'none',
     reason: PENDING_RULING_REASON,
   },
+  {
+    file: 'services/sms-inbound-lead.js',
+    anchor: "const [lead] = await trx('leads').insert({",
+    context: 'captureHubInboundSmsLead — cold unknown-sender inbound SMS to a hub website/GBP/paid/office line (owner 2026-12-03)',
+    identityResolver: 'findOpenSmsLeadByPhone',
+    note: 'per-phone advisory lock + full-number open-lead dedupe; never creates a customer row or sends outbound SMS',
+  },
 ];
 
 // Dynamic-table inserts — `db(tableVar).insert(` where the table name is a
