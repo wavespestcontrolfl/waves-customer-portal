@@ -389,3 +389,13 @@ describe('/call-status', () => {
     expect(cp.closeForCallerEnd).not.toHaveBeenCalled();
   });
 });
+
+describe('/conference-wait drain handler', () => {
+  test('serves plain ringback TwiML without any spoken fact for in-flight deploy calls', async () => {
+    const res = await post('/conference-wait', { query: { fact: '3' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('<Play loop="0">/audio/ringback-us.wav</Play>');
+    expect(res.body).toContain('<Redirect method="POST">/api/webhooks/twilio/conference-wait</Redirect>');
+    expect(res.body).not.toContain('<Say');
+  });
+});

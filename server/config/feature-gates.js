@@ -2589,11 +2589,12 @@ const gates = {
 
   // Owner-authorized unattended blog publishing (fail-closed by default,
   // owner 2026-12-04: unset/false/non-'true' disables competitor autopublishing;
-  // comparison/content checks remain mandatory).
+  // read at CALL/merge time so unsetting or flipping stops merges live without
+  // reloading the process; comparison/content checks remain mandatory).
   // On ('true'), a blog still publishes only when every named competitor is on
   // the owner list (competitor-facts OWNER_APPROVED_AUTOPUBLISH_IDS, rulings
   // 2026-09-27 D2 + 2026-09-28).
-  namedCompetitorAutopublish: process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH === 'true',
+  get namedCompetitorAutopublish() { return process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH === 'true'; },
 
   // Affiliate links in blog bodies (owner monetization pilot 2026-08-31).
   // When ON, content-guardrails resolves <AffiliateLink product="…"> tags

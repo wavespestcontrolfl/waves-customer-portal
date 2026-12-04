@@ -4868,6 +4868,16 @@ router.post('/conference-enter', async (req, res) => {
   }
 });
 
+// Temporary drain handler for any in-flight Twilio conference whose waitUrl
+// pointed at /conference-wait across deploy; returns plain ringback TwiML.
+const WAIT_ROUTE = '/api/webhooks/twilio/conference-wait';
+router.post('/conference-wait', (req, res) => {
+  const twiml = new VoiceResponse();
+  twiml.play({ loop: 0 }, CONFERENCE_RINGBACK_URL);
+  twiml.redirect({ method: 'POST' }, WAIT_ROUTE);
+  return sendTwiml(res, twiml);
+});
+
 // POST /conference-staff-screen — a staff leg answered: the same press-1 screen as today's legs.
 router.post('/conference-staff-screen', (req, res) => {
   const parentSid = String(req.query.parent || '');

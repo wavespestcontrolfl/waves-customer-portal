@@ -117,4 +117,21 @@ describe('auditGateEnv', () => {
       else process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = prior;
     }
   });
+
+  test('GATE_NAMED_COMPETITOR_AUTOPUBLISH reads env live after module load so disabling stops it without reload', () => {
+    const prior = process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+    try {
+      process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = 'true';
+      let mod;
+      jest.isolateModules(() => { mod = require('../config/feature-gates'); });
+      expect(mod.isEnabled('namedCompetitorAutopublish')).toBe(true);
+      process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = 'false';
+      expect(mod.isEnabled('namedCompetitorAutopublish')).toBe(false);
+      delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+      expect(mod.isEnabled('namedCompetitorAutopublish')).toBe(false);
+    } finally {
+      if (prior === undefined) delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+      else process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = prior;
+    }
+  });
 });

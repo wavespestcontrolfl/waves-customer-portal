@@ -1952,6 +1952,32 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     });
   });
 
+  test('governed run: unsetting GATE_NAMED_COMPETITOR_AUTOPUBLISH after module load blocks auto-merge without reloading', async () => {
+    process.env.AUTONOMOUS_BLOG_AUTO_MERGE = 'true';
+    const prior = process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+    try {
+      process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = 'true';
+      setupDb({ pending: [makeRun({ brief_id: 'brief-1' })], briefs: INTERCEPT_BRIEFS, runFirst: governedRun() });
+      greenMergePath();
+      gh.mergePr.mockResolvedValue({ merged: true });
+      indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
+      const mergedRes = await poller.pollPending();
+      expect(gh.mergePr).toHaveBeenCalledTimes(1);
+      expect(mergedRes.results[0]).toMatchObject({ merged: true, autoMerged: true });
+
+      jest.clearAllMocks();
+      delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+      setupDb({ pending: [makeRun({ brief_id: 'brief-1' })], briefs: INTERCEPT_BRIEFS, runFirst: governedRun() });
+      greenMergePath();
+      const heldRes = await poller.pollPending();
+      expect(gh.mergePr).not.toHaveBeenCalled();
+      expect(heldRes.results[0]).toMatchObject({ pending: true, reason: 'named_competitor_autopublish_revoked' });
+    } finally {
+      if (prior === undefined) delete process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH;
+      else process.env.GATE_NAMED_COMPETITOR_AUTOPUBLISH = prior;
+    }
+  });
+
   // Owner rulings 2026-09-27 (D2) + 2026-09-28: the merge-time recheck
   // holds the persisted verdict to the owner list too — an off-list name or
   // a verdict recorded before names were persisted leaves the PR for a human.
