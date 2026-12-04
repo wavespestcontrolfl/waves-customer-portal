@@ -150,10 +150,10 @@ describeDb('geo-grid weak neighborhoods through PostgreSQL', () => {
         published_content: JSON.stringify({ gbp_bradenton: 'The Lake Club failed', gbp_sarasota: 'Artistry live' }),
       },
       {
-        title: 'Old Post (> 21d)',
+        title: 'Old Post (> 90d)',
         source_type: 'rss',
         status: 'published',
-        published_at: new Date('2026-11-01T14:00:00Z'),
+        published_at: new Date('2026-08-01T14:00:00Z'),
         platforms_posted: JSON.stringify([{ platform: 'gbp', location: 'bradenton', success: true }]),
         published_content: JSON.stringify({ gbp_bradenton: 'The Lake Club old post' }),
       },

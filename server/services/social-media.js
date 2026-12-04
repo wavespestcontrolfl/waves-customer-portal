@@ -896,9 +896,24 @@ function stripGbpPhones(text) {
     .trim();
 }
 
+function fitWithinGbpLimit(prefix, rest, limit = PLATFORM_LENGTH_LIMITS.gbp) {
+  const full = `${prefix}${rest}`;
+  if (full.length <= limit) return full;
+  const paras = rest.split(/\n{2,}/);
+  const tail = paras.length > 1 ? `\n\n${paras[paras.length - 1]}` : '';
+  const body = paras.length > 1 ? paras.slice(0, -1).join('\n\n') : rest;
+  const budget = limit - prefix.length - tail.length;
+  if (budget > 40) {
+    const clipped = body.slice(0, budget).replace(/\s+\S*$/, '').trim();
+    if (clipped) return `${prefix}${clipped}${tail}`;
+  }
+  const hardBudget = Math.max(0, limit - prefix.length);
+  return `${prefix}${rest.slice(0, hardBudget).replace(/\s+\S*$/, '').trim()}`;
+}
+
 // Deterministic line-1 weak-neighborhood guard ($0 spend, no extra model calls):
 // if the model omitted the targeted neighborhood from sentence 1, prepend a clean
-// cue while preserving any leading blog-share emoji and staying <= 1,500 chars.
+// cue while preserving any leading blog-share emoji and trimming cleanly <= 1,500 chars.
 function ensureGbpNeighborhoodLead(text, neighborhood, { preserveLeadingEmoji = false } = {}) {
   const body = String(text || '').trim();
   const name = String(neighborhood || '').trim();
@@ -909,12 +924,10 @@ function ensureGbpNeighborhoodLead(text, neighborhood, { preserveLeadingEmoji = 
   if (preserveLeadingEmoji) {
     const match = body.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s+/u);
     if (match) {
-      const candidate = `${match[1]} ${prefix}${body.slice(match[0].length)}`;
-      return candidate.length <= PLATFORM_LENGTH_LIMITS.gbp ? candidate : body;
+      return fitWithinGbpLimit(`${match[1]} ${prefix}`, body.slice(match[0].length));
     }
   }
-  const candidate = `${prefix}${body}`;
-  return candidate.length <= PLATFORM_LENGTH_LIMITS.gbp ? candidate : body;
+  return fitWithinGbpLimit(prefix, body);
 }
 
 // LinkedIn also shows an article card under a post with a link: the card

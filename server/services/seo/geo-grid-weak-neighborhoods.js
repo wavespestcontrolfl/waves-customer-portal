@@ -12,7 +12,7 @@ const { addETDays } = require('../../utils/datetime-et');
 const DEFAULT_KEYWORD = 'pest control';
 const WEAK_RANK_THRESHOLD = 3;
 const MAX_MATCH_MILES = 5.0;
-const DEFAULT_LOOKBACK_DAYS = 21;
+const DEFAULT_LOOKBACK_DAYS = 90;
 const DEFAULT_POSTS_PER_NEIGHBORHOOD = 2;
 const EARTH_RADIUS_MILES = 3958.8;
 
@@ -168,19 +168,37 @@ function textMentionsNeighborhood(text, neighborhoodName) {
   return new RegExp(`(^|[^a-z0-9])${escapeRegex(needle)}($|[^a-z0-9])`, 'i').test(hay);
 }
 
-// Keep posts paired (e.g. 2 per neighborhood) on the first pass AND every
-// subsequent cycle: once all ranked neighborhoods reach 2, target quota moves to 4.
+// Sequential paired rotation from newest-first GBP history: keep posting on the
+// most recently targeted neighborhood until it has `postsPerNeighborhood` (2)
+// consecutive posts, then advance to the next weakest neighborhood (wrapping
+// around cleanly so older posts expiring never starve later neighborhoods).
 function selectWeakNeighborhoodFromHistory(ranked = [], recentTexts = [], { postsPerNeighborhood = DEFAULT_POSTS_PER_NEIGHBORHOOD } = {}) {
   if (!Array.isArray(ranked) || !ranked.length) return null;
   const per = Math.max(1, Number(postsPerNeighborhood) || DEFAULT_POSTS_PER_NEIGHBORHOOD);
   const texts = Array.isArray(recentTexts) ? recentTexts.filter(Boolean) : [];
-  const scored = ranked.map((item) => ({
-    ...item,
-    recentPosts: texts.reduce((n, txt) => n + (textMentionsNeighborhood(txt, item.name) ? 1 : 0), 0),
-  }));
-  const minCycles = Math.min(...scored.map((item) => Math.floor(item.recentPosts / per)));
-  const targetQuota = (minCycles + 1) * per;
-  return scored.find((item) => item.recentPosts < targetQuota) || scored[0];
+  const counts = ranked.map((item) => texts.reduce((n, txt) => n + (textMentionsNeighborhood(txt, item.name) ? 1 : 0), 0));
+
+  let lastIdx = -1;
+  let consecutive = 0;
+  for (const txt of texts) {
+    const matchIdx = ranked.findIndex((item) => textMentionsNeighborhood(txt, item.name));
+    if (matchIdx === -1) continue;
+    if (lastIdx === -1) {
+      lastIdx = matchIdx;
+      consecutive = 1;
+    } else if (matchIdx === lastIdx) {
+      consecutive += 1;
+    } else {
+      break;
+    }
+  }
+
+  let pickIdx = 0;
+  if (lastIdx !== -1) {
+    const completedPairs = consecutive % per === 0;
+    pickIdx = completedPairs ? (lastIdx + 1) % ranked.length : lastIdx;
+  }
+  return { ...ranked[pickIdx], recentPosts: counts[pickIdx] };
 }
 
 function safeJsonParse(raw, fallback) {
@@ -269,8 +287,7 @@ async function pickWeakNeighborhood(officeOrCity, {
     const ranked = rankWeakNeighborhoods(officeId, pins);
     if (!ranked.length) return null;
 
-    let recentTexts = [];
-    try { recentTexts = await fetchRecentGbpPostTexts(knex, officeId, { lookbackDays, now }); } catch { recentTexts = []; }
+    const recentTexts = await fetchRecentGbpPostTexts(knex, officeId, { lookbackDays, now });
     return selectWeakNeighborhoodFromHistory(ranked, recentTexts, { postsPerNeighborhood });
   } catch {
     return null;

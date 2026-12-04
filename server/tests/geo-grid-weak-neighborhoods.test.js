@@ -87,37 +87,23 @@ describe('geo-grid-weak-neighborhoods pure helpers', () => {
     expect(textMentionsNeighborhood('The Lake Club near Lakewood Ranch sees chinch bugs.', 'The Lake Club')).toBe(true);
   });
 
-  test('selectWeakNeighborhoodFromHistory keeps posts paired across first and second cycles', () => {
+  test('selectWeakNeighborhoodFromHistory rotates sequentially in pairs across cycles and >21d windows without starving later neighborhoods', () => {
     const ranked = [
       { name: 'The Lake Club', officeId: 'bradenton', catalogIndex: 8, weakPins: 3, missedPins: 3, severitySum: 75 },
       { name: 'Waterside', officeId: 'bradenton', catalogIndex: 9, weakPins: 2, missedPins: 2, severitySum: 50 },
+      { name: 'Tara', officeId: 'bradenton', catalogIndex: 10, weakPins: 1, missedPins: 1, severitySum: 25 },
     ];
 
+    // Newest-first history (matching SQL ORDER BY published_at DESC)
     expect(selectWeakNeighborhoodFromHistory(ranked, [])).toMatchObject({ name: 'The Lake Club', recentPosts: 0 });
-    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 1'])).toMatchObject({ name: 'The Lake Club', recentPosts: 1 });
-    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 1', 'The Lake Club post 2'])).toMatchObject({ name: 'Waterside', recentPosts: 0 });
-    expect(selectWeakNeighborhoodFromHistory(ranked, [
-      'The Lake Club post 1',
-      'The Lake Club post 2',
-      'Waterside post 1',
-      'Waterside post 2',
-    ])).toMatchObject({ name: 'The Lake Club', recentPosts: 2 });
-    // After post #3 for The Lake Club, keep it paired for post #4 before moving back to Waterside
-    expect(selectWeakNeighborhoodFromHistory(ranked, [
-      'The Lake Club post 1',
-      'The Lake Club post 2',
-      'Waterside post 1',
-      'Waterside post 2',
-      'The Lake Club post 3',
-    ])).toMatchObject({ name: 'The Lake Club', recentPosts: 3 });
-    expect(selectWeakNeighborhoodFromHistory(ranked, [
-      'The Lake Club post 1',
-      'The Lake Club post 2',
-      'Waterside post 1',
-      'Waterside post 2',
-      'The Lake Club post 3',
-      'The Lake Club post 4',
-    ])).toMatchObject({ name: 'Waterside', recentPosts: 2 });
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['Unrelated review post', 'The Lake Club post 1'])).toMatchObject({ name: 'The Lake Club', recentPosts: 1 });
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 2', 'The Lake Club post 1'])).toMatchObject({ name: 'Waterside', recentPosts: 0 });
+    // Even after The Lake Club's older posts age out of the window, Waterside's pair advances to Tara (never starving Tara)
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['Waterside post 2', 'Waterside post 1'])).toMatchObject({ name: 'Tara', recentPosts: 0 });
+    // After Tara's pair completes, wraps cleanly back to The Lake Club and keeps cycle-2 posts paired
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['Tara post 2', 'Tara post 1', 'Waterside post 2', 'Waterside post 1'])).toMatchObject({ name: 'The Lake Club', recentPosts: 0 });
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 3', 'Tara post 2', 'Tara post 1'])).toMatchObject({ name: 'The Lake Club', recentPosts: 1 });
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 4', 'The Lake Club post 3', 'Tara post 2'])).toMatchObject({ name: 'Waterside', recentPosts: 0 });
   });
 
   test('extractGbpTextsForOffice counts successful publishToAll and content_engine GBP rows and skips failed attempts', () => {
@@ -161,11 +147,33 @@ describe('geo-grid-weak-neighborhoods pure helpers', () => {
     expect(sarasotaTexts).toEqual(['Artistry live post']);
   });
 
-  test('pickWeakNeighborhood returns null for outer cities without querying DB', async () => {
+  test('pickWeakNeighborhood returns null for outer cities without querying DB, and fails open to null on history query errors', async () => {
     const mockKnex = jest.fn();
     const res = await pickWeakNeighborhood('North Port', { cityLabel: 'North Port', knex: mockKnex });
     expect(res).toBeNull();
     expect(mockKnex).not.toHaveBeenCalled();
+
+    // If geo_grid_ranks succeeds but social_media_posts errors, return null
+    // instead of restarting targeting at the first neighborhood.
+    const failingHistoryKnex = jest.fn((table) => {
+      if (table === 'social_media_posts') throw new Error('history read timeout');
+      return {
+        where() { return this; },
+        groupBy() { return this; },
+        havingRaw() { return this; },
+        orderBy() { return this; },
+        whereRaw() { return this; },
+        select() {
+          return {
+            whereRaw() { return this; },
+            first: async () => ({ scan_run_id: '2026-12-01T10:00:00Z', keyword: 'pest control' }),
+            then: (resolve) => resolve([{ latitude: 27.3910, longitude: -82.3920, found_in_pack: false, map_pack_rank: null }]),
+          };
+        },
+      };
+    });
+    const failed = await pickWeakNeighborhood('bradenton', { knex: failingHistoryKnex });
+    expect(failed).toBeNull();
   });
 });
 
@@ -198,7 +206,7 @@ describe('GBP 150-220 word prompts, line-1 weak neighborhood, and phone/word-cou
     expect(out.split('\n\n')).toHaveLength(3);
   });
 
-  test('generateContent(gbp) deterministically enforces line-1 neighborhood while preserving leading blog emoji when model omits it', async () => {
+  test('generateContent(gbp) deterministically enforces line-1 neighborhood on normal and near-1,500-char drafts while preserving emoji and CTA', async () => {
     dispatchWithFallback.mockResolvedValue({
       ok: true,
       text: '🌱 Lakewood Ranch lawns are showing crispy St. Augustine patches along driveways.\n\nFull breakdown on the blog.',
@@ -214,6 +222,27 @@ describe('GBP 150-220 word prompts, line-1 weak neighborhood, and phone/word-cou
     });
 
     expect(out.startsWith('🌱 The Lake Club homeowners: Lakewood Ranch lawns')).toBe(true);
+
+    // Near-limit 1,490-char draft omitting neighborhood must still keep lead, CTA, and <= 1,500 chars
+    const longBody = 'Checking sunny turf edges along driveways catches chinch bug feeding early. '.repeat(19).trim();
+    const nearLimit = `${longBody}\n\nSchedule an inspection.`;
+    expect(nearLimit.length).toBeGreaterThan(1450);
+    expect(nearLimit.length).toBeLessThanOrEqual(1500);
+    dispatchWithFallback.mockResolvedValue({ ok: true, text: nearLimit });
+
+    const trimmed = await SocialMediaService.generateContent('gbp', {
+      title: 'Chinch Bugs in St. Augustine',
+      description: 'How to spot chinch bugs early.',
+      link: 'https://www.wavespestcontrol.com/pest-control-bradenton-fl/',
+      locationName: 'Lakewood Ranch',
+      source: 'manual',
+      neighborhood: 'The Lake Club',
+    });
+
+    expect(trimmed.startsWith('The Lake Club homeowners: ')).toBe(true);
+    expect(trimmed.endsWith('Schedule an inspection.')).toBe(true);
+    expect(trimmed.length).toBeLessThanOrEqual(1500);
+    expect(SocialMediaService.validateContent(trimmed, 'gbp').valid).toBe(true);
   });
 
   test('generateContent(gbp) non-blogShare keeps service CTA, 150-220 word target, and falls back to city when neighborhood is null', async () => {
