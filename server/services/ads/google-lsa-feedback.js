@@ -11,8 +11,11 @@ const { namesExcludedPlace, namesSharedZipWithoutCity } = require('../service-ar
 const { isExcludedZip } = require('../excluded-localities');
 const { errorText } = require('./google-ads-config');
 const { STATUSES: AV_STATUSES } = require('../address-validation');
+const { customerVisibleBookingWhere, isUnreviewedDispatchOwned } = require('../call-booking-source-actions');
+const { excludeHeld } = require('../visit-hold');
 
 const RESOLVED_AV_STATUSES = new Set([AV_STATUSES.VALIDATED_ACCEPT, AV_STATUSES.CORRECTED, AV_STATUSES.OUT_OF_SERVICE_AREA]);
+const CONFIRMED_VISIT_STATUSES = ['confirmed', 'en_route', 'on_site', 'completed'];
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -152,15 +155,20 @@ async function fetchPriorRelationship(customerId, leadCreatedAt) {
   return Boolean(priorVisit || priorEst || priorInv);
 }
 
+function isConfirmedVisit(visit) {
+  if (!visit || isUnreviewedDispatchOwned(visit)) return false;
+  return !visit.status || CONFIRMED_VISIT_STATUSES.includes(String(visit.status).toLowerCase());
+}
+
 function classifyVisitAttribution(rawVisit, callId) {
-  if (!rawVisit) return { visit: null, explicitVisit: false };
+  if (!isConfirmedVisit(rawVisit)) return { visit: null, explicitVisit: false };
   if (!rawVisit.source_call_log_id) return { visit: rawVisit, explicitVisit: false };
   if (!callId || String(rawVisit.source_call_log_id) !== callId) return { visit: null, explicitVisit: false };
   return { visit: rawVisit, explicitVisit: true };
 }
 
 function resolveOwnedVisit(ownedVisit, rawVisit, callId) {
-  if (ownedVisit?.id) return { visit: ownedVisit, explicitVisit: true };
+  if (ownedVisit?.id && isConfirmedVisit(ownedVisit)) return { visit: ownedVisit, explicitVisit: true };
   return classifyVisitAttribution(rawVisit, callId);
 }
 
@@ -190,6 +198,20 @@ function resolveBookingAttribution({ lead, callId, ownedVisit, rawVisit, ownedEs
   };
 }
 
+function confirmedVisitQuery(customerId, leadCreatedAt, callId = null) {
+  const filter = callId ? { customer_id: customerId, source_call_log_id: callId } : { customer_id: customerId };
+  return excludeHeld(
+    db('scheduled_services')
+      .where(filter)
+      .whereIn('status', CONFIRMED_VISIT_STATUSES)
+      .whereNull('cancelled_at')
+      .where(customerVisibleBookingWhere)
+      .where('created_at', '>=', leadCreatedAt)
+      .orderBy('created_at', 'asc'),
+    'scheduled_services',
+  ).first('id', 'status', 'source_action', 'customer_confirmed', 'source_call_log_id', 'created_at');
+}
+
 async function fetchPostLeadBooking(lead, leadCreatedAt) {
   const customerId = lead?.customer_id;
   if (!customerId) return { booking: null, bookingAmbiguous: false };
@@ -197,8 +219,8 @@ async function fetchPostLeadBooking(lead, leadCreatedAt) {
   const callId = lead.call_log_id ? String(lead.call_log_id) : null;
   const portalLead = lead.lead_id ? await db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('id', 'estimate_id') : null;
   const [ownedVisit, rawVisit, ownedEstimate, estimate, invoice, siblingRow] = await Promise.all([
-    callId ? db('scheduled_services').where({ customer_id: customerId, source_call_log_id: callId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'created_at') : null,
-    db('scheduled_services').where({ customer_id: customerId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'created_at'),
+    callId ? confirmedVisitQuery(customerId, leadCreatedAt, callId) : null,
+    confirmedVisitQuery(customerId, leadCreatedAt),
     portalLead?.estimate_id ? db('estimates').where({ id: portalLead.estimate_id, customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) >= ?', [leadCreatedAt]).first('id', 'created_at', 'accepted_at') : null,
     db('estimates').where({ customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'created_at', 'accepted_at'),
     db('invoices').where({ customer_id: customerId, status: 'paid' }).whereNull('archived_at').whereNotIn('status', VOIDED_INVOICE_STATUSES).whereRaw('COALESCE(paid_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'scheduled_service_id', 'created_at'),

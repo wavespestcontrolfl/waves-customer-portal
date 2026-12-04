@@ -433,6 +433,20 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     };
     await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER', evidence: { estimate_id: 'est-owned' } });
 
+    // Unconfirmed pending voice-agent booking request (and unreviewed moved confirmed row) never count as BOOKED_CUSTOMER.
+    for (const unconfirmedVisit of [
+      { id: 'visit-pending', status: 'pending', source_action: 'voice_agent', customer_confirmed: false, source_call_log_id: 'call-2' },
+      { id: 'visit-unreviewed', status: 'confirmed', source_action: 'voice_agent', customer_confirmed: false, source_call_log_id: 'call-2' },
+    ]) {
+      mockDbState.first = {
+        call_log: { customer_id: 'cust-1' },
+        leads: { id: 'lead-2', customer_id: 'cust-1' },
+        lsa_leads: null,
+        scheduled_services: postVisit(unconfirmedVisit),
+      };
+      await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toBeNull();
+    }
+
     // Explicit source_call_log_id matching THIS lead's call proves ownership even when an earlier visit belongs to another call.
     mockDbState.first = {
       call_log: { customer_id: 'cust-1' },
@@ -440,9 +454,10 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
       lsa_leads: { id: 'lsa-1', lead_created_at: hoursAgo(8) },
       scheduled_services: (ops) => {
         if (!ops.some((o) => o.op === 'where' && o.args[0] === 'created_at' && o.args[1] === '>=')) return null;
+        expect(ops.some((o) => o.op === 'whereIn' && o.args[0] === 'status' && o.args[1].includes('confirmed') && !o.args[1].includes('pending'))).toBe(true);
         const callFilter = ops.find((o) => o.op === 'where' && o.args[0] && typeof o.args[0] === 'object' && 'source_call_log_id' in o.args[0]);
-        if (callFilter?.args[0].source_call_log_id === 'call-2') return { id: 'visit-2', source_call_log_id: 'call-2' };
-        return { id: 'visit-1', source_call_log_id: 'call-1' };
+        if (callFilter?.args[0].source_call_log_id === 'call-2') return { id: 'visit-2', status: 'confirmed', customer_confirmed: true, source_call_log_id: 'call-2' };
+        return { id: 'visit-1', status: 'confirmed', customer_confirmed: true, source_call_log_id: 'call-1' };
       },
     };
     await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER', evidence: { scheduled_service_id: 'visit-2' } });
