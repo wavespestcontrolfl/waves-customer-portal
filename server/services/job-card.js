@@ -1211,36 +1211,46 @@ const TANK_TWO_RE = /tank\s*#\s*2\b/i;
 const isTankOne = (name) => TANK_ONE_RE.test(String(name || ''));
 const isTankTwo = (name) => TANK_TWO_RE.test(String(name || ''));
 
-function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null) {
+function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null, { allowCrossLineTanks = false } = {}) {
   if (!serviceLine) return true;
   if (assignedSystemId && String(row.id) === String(assignedSystemId)) return true;
+  if (row.system_type === 'mist_blower') return serviceLine === 'mosquito';
+  if (allowCrossLineTanks) return true;
   if (serviceLine === 'lawn') return !(row.system_type === 'tank' && isTankTwo(row.name));
   if (serviceLine === 'tree_shrub') return !(row.system_type === 'tank' && isTankOne(row.name));
   return row.system_type !== 'tank';
+}
+
+const MIST_BLOWER_WORKING_FILL_GAL = 3;
+
+function rigWorkingVolumeGal(row) {
+  const cap = Number(row?.tank_capacity_gal);
+  if (!Number.isFinite(cap) || cap <= 0) return cap;
+  return row.system_type === 'mist_blower' && cap > MIST_BLOWER_WORKING_FILL_GAL ? MIST_BLOWER_WORKING_FILL_GAL : cap;
 }
 
 // The Tank section's rig list — every active rig with a tank capacity on
 // file, tanks before backpacks, scoped by service line when provided so
 // pest/mosquito/specialty stops never show 110-gal truck tanks and lawn /
 // tree & shrub stay on their own calibrated tank + backpacks.
-function rigOptions(systems, { serviceLine = null, assignedSystemId = null } = {}) {
+function rigOptions(systems, { serviceLine = null, assignedSystemId = null, allowCrossLineTanks = false } = {}) {
   return systems
-    .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId))
+    .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId, { allowCrossLineTanks }))
     .sort((a, b) => (a.system_type === 'tank' ? 0 : 1) - (b.system_type === 'tank' ? 0 : 1))
-    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: Number(row.tank_capacity_gal) }));
+    .map((row) => ({ equipmentSystemId: row.id, name: row.name || null, tankCapacityGal: rigWorkingVolumeGal(row) }));
 }
 
 function scopeCalibrationsForServiceLine(rows, serviceLine) {
   if (!serviceLine) return rows;
   if (serviceLine === 'lawn') {
-    return rows.filter((row) => !(row.system_type === 'tank' && isTankTwo(row.system_name)));
+    return rows.filter((row) => row.system_type !== 'mist_blower' && !(row.system_type === 'tank' && isTankTwo(row.system_name)));
   }
   if (serviceLine === 'tree_shrub') {
     // Tree & Shrub uses Tank #2 (4.0 gal/1,000), never Tank #1 (2.0) or a 2.0 backpack default,
     // so an offline Tank #2 never silently doubles chemical concentration.
     return rows.filter((row) => row.system_type === 'tank' && !isTankOne(row.system_name));
   }
-  const nonTank = rows.filter((row) => row.system_type !== 'tank');
+  const nonTank = rows.filter((row) => row.system_type !== 'tank' && (serviceLine === 'mosquito' || row.system_type !== 'mist_blower'));
   if (nonTank.length <= 1) return nonTank;
   const carriers = new Set(nonTank.map((row) => Number(row.carrier_gal_per_1000 || 0)));
   if (carriers.size !== 1) return nonTank;
@@ -1286,7 +1296,7 @@ function tankFromCalibrations(rows, fallbackCarrierGalPer1000 = null) {
     source: rigCarrier > 0 ? 'rig' : (carrier > 0 ? 'protocol_default' : null),
     reason: carrier > 0 ? null : 'No carrier rate on file',
     carrierGalPer1000: carrier > 0 ? carrier : null,
-    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? Number(cal.tank_capacity_gal) : null,
+    tankCapacityGal: rigCarrier > 0 && cal?.tank_capacity_gal != null ? rigWorkingVolumeGal(cal) : null,
     expiresAt: rigCarrier > 0 ? (cal?.expires_at || null) : null,
     systemName: rigCarrier > 0 ? (cal?.system_name || null) : null,
   };
@@ -2366,6 +2376,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // mix, and so does an unknown that is only a missing forecast.
   attachFieldGuideWarnings([procedure, ...addons.map(addon => addon.procedure)], { blocks, catalog, products, sprayCheck, labelSources });
 
+  const assignedSystemId = await resolveAssignedSystemId(dbh, facts.rig, calibrations);
   const nonSpray = isNonSprayVisit(facts, cards);
 
   return {
@@ -2385,7 +2396,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     // copies are bounded.
     notes: facts.notes,
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
-    tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId: facts.rig.equipmentSystemId }) },
+    tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: cards,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
@@ -2474,7 +2485,11 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     loadRigCalibrations(dbh),
     equipmentSystemId || assigned.equipmentSystemId ? loadRigSystems(dbh, { strict: Boolean(equipmentSystemId) }) : [],
   ]);
-  const pickedRig = equipmentSystemId ? rigOptions(systems).find((r) => r.equipmentSystemId === equipmentSystemId) || null : null;
+  const assignedSystemId = await resolveAssignedSystemId(dbh, assigned, rigs);
+  const pickedRig = equipmentSystemId
+    ? rigOptions(systems, { serviceLine: detectServiceLine(svc.service_type), assignedSystemId, allowCrossLineTanks: true })
+      .find((r) => r.equipmentSystemId === equipmentSystemId) || null
+    : null;
   if (equipmentSystemId && !pickedRig) return null;
   const rigSys = mixRigSystem({ equipmentSystemId, assigned, systems, rigs });
   const tank = await resolveMixTank(dbh, rigs, { pickedRig, equipmentSystemId, technicianId, svc, fallback: planProtocolDefaultCarrier(lawnPlan?.plan) });
@@ -2691,7 +2706,7 @@ const MAX_VOL_QUAL_RE = /^(?:at\s+most|no\s+more\s+than|up\s+to|max(?:imum)?)(?:
 const MIN_VOL_QUAL_RE = /^(?:at\s+least|min(?:imum)?)(?:\s+of)?$/i;
 const APPROX_VOL_QUAL_RE = /^(?:about|approx(?:\.|imately)?|around|~)$/i;
 const roundDbPrecision = (v) => Math.round(Number(v) * 1000) / 1000;
-const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', rig: 'rig_100_gal' };
+const SPRAYER_KEY_ALIASES = { bg: 'bg_1_gal', flowzone: 'flowzone_4_gal', mist_blower: 'mist_blower_3_gal', rig: 'rig_100_gal' };
 const normalizeSprayerKey = (key) => SPRAYER_KEY_ALIASES[key] || key;
 
 function planProtocolDefaultCarrier(plan) {
@@ -2718,6 +2733,12 @@ async function loadCalibrationSystemId(dbh, calibrationId, activeRigs = []) {
   if (fromActive?.equipment_system_id) return fromActive.equipment_system_id;
   const row = await dbh('equipment_calibrations').where({ id: calibrationId }).first('equipment_system_id').catch(() => null);
   return row?.equipment_system_id || null;
+}
+
+async function resolveAssignedSystemId(dbh, assigned, activeRigs = []) {
+  if (assigned?.equipmentSystemId) return assigned.equipmentSystemId;
+  if (!assigned?.calibrationId) return null;
+  return loadCalibrationSystemId(dbh, assigned.calibrationId, activeRigs);
 }
 
 function resolveDilutionBands(product, { ratePer1000, plannedRate, protocolLine }) {
@@ -2861,7 +2882,7 @@ function fieldGuideAllowedSprayers(row, fieldGuide) {
   if (!fieldGuide?.products || !row?.product) return null;
   const prod = Object.values(fieldGuide.products).find((p) => p?.name === row.product);
   const mapped = [...new Set((prod?.equipment || []).map((k) => FIELD_GUIDE_SPRAYER_EQUIPMENT[k]).filter(Boolean))];
-  return mapped.length && mapped.length < 3 ? mapped : null;
+  return mapped.length ? mapped : null;
 }
 
 function rowAllowedSprayers(row, fieldGuide = null) {
@@ -2989,14 +3010,19 @@ function attachFieldGuideWarnings(procedures, { blocks, catalog, products, spray
   }
 }
 
+const RIG_SPRAYER_MATCHERS = [
+  { key: 'rig_100_gal', type: 'tank', minCap: 50, re: /\brig\b|truck|skid|100\s*gal|110\s*gal/ },
+  { key: 'mist_blower_3_gal', type: 'mist_blower', re: /mist\s*blower|mister\s*duster|invatech/ },
+  { key: 'bg_1_gal', maxCap: 2, re: /b\s*&?\s*g|hand\s*pump|\b1\s*gal/ },
+  { key: 'flowzone_4_gal', type: 'backpack', minCap: 3, re: /flowzone|backpack|\b4\s*gal/ },
+];
+
 function rigSprayerKey(tank, assignedSys, rigName) {
   const type = String(assignedSys?.system_type || '').toLowerCase();
   const name = String(assignedSys?.name || rigName || '').toLowerCase();
   const cap = Number(assignedSys?.tank_capacity_gal ?? tank?.tankCapacityGal ?? 0);
-  if (type === 'tank' || cap >= 50 || /\brig\b|truck|skid|100\s*gal|110\s*gal/.test(name)) return 'rig_100_gal';
-  if (/b\s*&?\s*g|hand\s*pump|\b1\s*gal/.test(name) || (cap > 0 && cap <= 2)) return 'bg_1_gal';
-  if (/flowzone|backpack|\b4\s*gal/.test(name) || cap >= 3 || type === 'backpack') return 'flowzone_4_gal';
-  return null;
+  const hit = RIG_SPRAYER_MATCHERS.find((m) => (m.type && type === m.type) || (m.minCap && cap >= m.minCap) || (m.maxCap && cap > 0 && cap <= m.maxCap) || m.re.test(name));
+  return hit ? hit.key : null;
 }
 
 function rigAppliesToMixRow(row, rigKey) {
