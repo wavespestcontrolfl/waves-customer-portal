@@ -261,7 +261,14 @@ function resolveRefs(row, data) {
   return { refs, visit, lead, estimate, customer };
 }
 
-const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false });
+const emptyData = () => ({ visits: new Map(), leads: new Map(), estimates: new Map(), leadVisits: new Map(), leadQuotes: new Map(), leadPhoneQuotes: new Map(), quoteHandedOff: new Set(), bookingMovedOn: new Map(), callQuoteMovedOn: new Map(), callQuoteFailed: false, smsQuoteMovedOn: new Map(), smsQuoteFailed: false, promises: new Map(), consents: new Map(), customers: new Map(), contacts: new Map(), contact: new Map(), noteVisits: new Map(), bounceRecords: new Map(), contactFailed: false });
+
+function canonicalPhoneKey(raw) {
+  const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
+  const phone = typeof raw === 'string' ? raw : '';
+  if (!phoneMatchDigits(phone).length || require('./external-phone').isSentinelPhone(phone)) return null;
+  return phoneIdentityKey(phone) || null;
+}
 const byId = (rows) => new Map(rows.map((r) => [String(r.id), r]));
 
 // The latest valid time per customer across rows (a bad time is skipped).
@@ -590,17 +597,56 @@ function callQuoteSubject(row, calls, data, linkedLeads, sidLeads) {
   return customerIds.length ? { startedAt, customerIds } : null;
 }
 
+async function loadLeadPhoneQuotes(rows, data, conn) {
+  const leadPhoneKeys = [...new Set([...data.leads.values()]
+    .filter((l) => !l.deleted_at)
+    .map((l) => canonicalPhoneKey(l.phone))
+    .filter(Boolean))];
+  if (!leadPhoneKeys.length) return;
+  const bellTimes = rows
+    .filter((row) => classify(row)?.key === 'new_lead' && row.created_at)
+    .map((row) => new Date(row.created_at))
+    .filter((d) => !Number.isNaN(d.getTime()));
+  if (!bellTimes.length) return;
+  const earliestBellAt = new Date(Math.min(...bellTimes.map((d) => d.getTime())));
+  const { ESTIMATE_OWNER_SQL, handedOffWithin } = require('./call-commitments');
+  const { phoneIdentitySql } = require('./sms-response-policy');
+  const phoneQuotes = await handedOffWithin(
+    conn('estimates')
+      .whereNull('customer_id')
+      .whereRaw(`(${ESTIMATE_OWNER_SQL} IS NULL AND ${phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ANY(?::text[]))`, [leadPhoneKeys]),
+    earliestBellAt,
+  ).select('customer_phone', 'sent_at', 'accepted_at');
+  for (const r of phoneQuotes) {
+    const key = canonicalPhoneKey(r.customer_phone);
+    const atRaw = r.sent_at || r.accepted_at;
+    const at = atRaw ? new Date(atRaw) : null;
+    if (!key || !at || Number.isNaN(at.getTime())) continue;
+    const prev = data.leadPhoneQuotes.get(key);
+    if (!prev || at > prev) data.leadPhoneQuotes.set(key, at);
+  }
+}
+
 async function resolveOutcomeMovedOn(conn, subjects, targetMap) {
   const allCustomerIds = [...new Set([...subjects.values()].flatMap((s) => s.customerIds))];
   const booked = await bookedVisitsByCustomer(conn, allCustomerIds);
-  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const { handedOffWithin, whereEstimateCustomerOwnership, whereEstimateOnCustomerRecord } = require('./call-commitments');
+  const customerRows = allCustomerIds.length
+    ? await conn('customers').whereIn('id', allCustomerIds).select('id', 'phone')
+    : [];
+  const phoneByCustomer = new Map(customerRows.map((c) => [String(c.id), c.phone || '']));
   for (const [id, { startedAt, customerIds }] of subjects) {
     if (customerIds.some((c) => booked.get(c) && new Date(booked.get(c)).getTime() > startedAt.getTime())) {
       targetMap.set(id, 'A visit was booked');
       continue;
     }
     for (const customerId of customerIds) {
-      if (await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), startedAt), customerId).first('estimates.id')) {
+      const phone = phoneByCustomer.get(customerId) || '';
+      const base = handedOffWithin(conn('estimates'), startedAt);
+      const query = canonicalPhoneKey(phone)
+        ? whereEstimateOnCustomerRecord(base, { id: customerId, phone })
+        : whereEstimateCustomerOwnership(base, customerId);
+      if (await query.first('estimates.id')) {
         targetMap.set(id, 'Estimate was sent');
         break;
       }
@@ -852,6 +898,7 @@ async function loadSubjects(rows, conn = db) {
     const quotes = await conn('estimates').whereIn('customer_id', leadCustomerIds).whereNotNull('sent_at').select('customer_id', 'sent_at');
     keepLatestPerCustomer(data.leadQuotes, quotes, 'sent_at');
   }
+  await loadLeadPhoneQuotes(rows, data, conn);
   return data;
 }
 
@@ -861,6 +908,7 @@ function subjectFor(row, data, todayET) {
   // A repeat-form alert is about its own customer, with or without a lead row.
   const repeatCustomer = repeatFormCustomerId(resolved.refs.meta);
   const leadCustomer = repeatCustomer || (resolved.lead?.customer_id ? String(resolved.lead.customer_id) : null);
+  const leadPhoneKey = resolved.lead && !resolved.lead.deleted_at ? canonicalPhoneKey(resolved.lead.phone) : null;
   return {
     ...resolved,
     meta: resolved.refs.meta,
@@ -875,6 +923,7 @@ function subjectFor(row, data, todayET) {
     promiseOf: (id) => data.promises.get(id),
     leadBookedAt: leadCustomer ? data.leadVisits.get(leadCustomer) : null,
     leadQuotedAt: leadCustomer ? data.leadQuotes.get(leadCustomer) : null,
+    leadPhoneQuotedAt: leadPhoneKey ? data.leadPhoneQuotes.get(leadPhoneKey) : null,
     // The latest consent the bell's customer recorded at the current text
     // version (loaded for stale-consent bells only).
     consentRecordedAt: (() => { const id = idTextOrNull(resolved.refs.meta.customerId); return id ? data.consents.get(id) : null; })(),
@@ -963,7 +1012,7 @@ function newLeadMovedOn(s) {
   // before the bell is even written, which no time comparison could see. A lead
   // reopened since is not 'handled', so it reads relevant again.
   if (lead.status === 'handled') return 'Request was handled';
-  if (after(s.estimate?.sent_at) || after(s.leadQuotedAt)) return 'Estimate was sent';
+  if (after(s.estimate?.sent_at) || after(s.leadQuotedAt) || after(s.leadPhoneQuotedAt)) return 'Estimate was sent';
   if (after(s.leadBookedAt)) return 'A visit was booked';
   return null;
 }

@@ -650,6 +650,28 @@ describe('estimate accepted bell', () => {
     expect(`Estimates — ${payload.adminAction}`.length).toBeLessThanOrEqual(MAX_HEADLINE_CHARS);
   });
 
+  test('a long one-time service name shortens the service label first so the customer full name stays intact', () => {
+    const payload = buildAcceptNotificationPayload({
+      customerName: 'Samira Alvarez',
+      treatAsOneTime: true,
+      serviceLabel: 'Bora-Care Wood Treatment Service',
+    });
+    expect(payload.adminAction).toContain('Samira Alvarez accepted ');
+    expect(payload.adminAction).toContain('Bora-Care Wood');
+    expect(`Estimates — ${payload.adminAction}`.length).toBeLessThanOrEqual(MAX_HEADLINE_CHARS);
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
+    expect(() => composeAdminAlert({
+      area: 'Estimates',
+      action: payload.adminAction,
+      why: payload.adminWhy,
+      severity: 'needs-you',
+      link: '/admin/estimates?estimateId=e2',
+      subject: { type: 'estimate', id: 'e2' },
+      doneWhen: 'visit_booked',
+      who: 'person',
+    })).not.toThrow();
+  });
+
   test('the composed alert passes the rule (composeAdminAlert throws under test on a breach)', () => {
     const { composeAdminAlert } = require('../services/admin-alert-compose');
     const payload = buildAcceptNotificationPayload({ customerName: 'John Cowley', waveguardTier: 'Silver', monthlyTotal: 104.98, proposedMonthlyTotal: 92.4 });

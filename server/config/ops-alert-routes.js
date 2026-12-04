@@ -71,6 +71,9 @@ const OWNER_ROUTES = [
 // Engineering audience: broken plumbing & hygiene digests, Activity feed only — never the bell.
 const ENGINEERING_ROUTES = [
   { id: 'c01-job-health', area: 'Jobs' },
+  // Owner 2026-12-04 ("ok go"): recurring-anomalies summary carries no body line and
+  // duplicates schedule-integrity-watchdog's per-customer alerts — keep in Activity.
+  { id: 'c03-recurring-anomalies', area: 'Recurring anomalies' },
   { id: 'c19-prefs-reconciler', area: 'Preferences' },
   { id: 'c32-gate-drift', area: 'Gates' },
   { id: 'c35-error-signatures', area: 'Errors' },

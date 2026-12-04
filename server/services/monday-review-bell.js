@@ -212,26 +212,50 @@ function fellOffList(alerts) {
   };
 }
 
-// Unanswered customer texts and emails still open after 3 quiet days (owner 2026-12-04 "fast path":
-// inbound_sms / inbound_email no longer close via quiet-72h, so this list flags any that sat unanswered 3+ days).
+function staleContactsCopy(count, capped, { hasSms, hasEmail, hasLead }) {
+  const emailOnly = hasEmail && !hasSms && !hasLead;
+  const leadOnly = hasLead && !hasSms && !hasEmail;
+  const link = emailOnly ? '/admin/communications#tab=email' : (leadOnly ? '/admin/leads' : '/admin/communications?needsResponse=true');
+  const pages = [
+    hasSms && '/admin/communications?needsResponse=true (texts)',
+    hasEmail && '/admin/communications#tab=email (emails)',
+    hasLead && '/admin/leads (leads)',
+  ].filter(Boolean);
+  const pageNote = pages.length > 1 ? `Pages: ${pages.join(' and ')}` : `Page: ${link}`;
+  const countStr = `${count}${capped ? '+' : ''}`;
+  if (leadOnly) {
+    return {
+      link,
+      phrase: `${countStr} ${plural(count, 'unworked lead', 'unworked leads')} open 3+ days`,
+      header: `Unworked leads still open after 3 days: ${countStr}. ${pageNote}`,
+    };
+  }
+  const noun = hasLead
+    ? `unanswered ${plural(count, 'contact or lead', 'contacts or leads')}`
+    : `unanswered ${plural(count, 'text or email', 'texts or emails')}`;
+  const label = hasLead ? 'Unanswered customer contacts and leads' : 'Unanswered customer texts and emails';
+  return { link, phrase: `${countStr} ${noun} open 3+ days`, header: `${label} still open after 3 days: ${countStr}. ${pageNote}` };
+}
+
+// Unanswered customer texts, emails, and unworked new leads still open after 3 quiet days
+// (owner 2026-12-04 "fast path" + Dec 4 notification audit "ok go": inbound_sms / inbound_email / new_lead
+// no longer close via quiet-72h, so this list flags any that sat open 3+ days without follow-up).
 function staleContactsList(stale) {
   const { entryLine, ENTRY_SHOWN } = require('./monday-review-fell-off');
   const entries = stale.entries || [];
   const shown = entries.slice(0, ENTRY_SHOWN);
   const more = stale.count - shown.length;
-  const hasSms = entries.some((e) => e.category === 'inbound_sms');
-  const hasEmail = entries.some((e) => e.category === 'inbound_email');
-  const emailOnly = hasEmail && !hasSms;
-  const link = emailOnly ? '/admin/communications#tab=email' : '/admin/communications?needsResponse=true';
-  const pageNote = hasSms && hasEmail
-    ? 'Pages: /admin/communications?needsResponse=true (texts) and /admin/communications#tab=email (emails)'
-    : `Page: ${link}`;
+  const { link, phrase, header } = staleContactsCopy(stale.count, stale.capped, {
+    hasSms: entries.some((e) => e.category === 'inbound_sms'),
+    hasEmail: entries.some((e) => e.category === 'inbound_email'),
+    hasLead: entries.some((e) => e.category === 'new_lead'),
+  });
   return {
     key: 'staleContacts',
     count: stale.count,
-    phrase: `${stale.count}${stale.capped ? '+' : ''} unanswered ${plural(stale.count, 'text or email', 'texts or emails')} open 3+ days`,
+    phrase,
     detail: [
-      `Unanswered customer texts and emails still open after 3 days: ${stale.count}${stale.capped ? '+' : ''}. ${pageNote}`,
+      header,
       ...uncheckedNote(stale),
       ...shown.map((entry) => entryLine(entry, shortDate)),
       ...(more > 0 ? [`   +${more} more`] : []),

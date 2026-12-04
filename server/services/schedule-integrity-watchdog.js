@@ -800,22 +800,31 @@ async function runInner({ now = new Date() } = {}) {
   // The bell's version is its finding (findingKey: issues, pattern, planned and recorded counts),
   // so a standing bell rings again only when the finding changes. (The evidenceKey moves with every
   // routine visit edit, so it rang the same standing gap again, unread and no longer Done.)
-  alerts.push(...acceptedGaps.map((gap) => [
-      // Stable per estimate+family — NOT the evidenceKey (that hashes every
-      // family row's row_revision/scheduled_date and churns on every
-      // routine edit, which minted a fresh row daily for the same standing
-      // gap). The findingKey rides as dedupeVersion below: a version change
-      // re-surfaces this ONE row unread instead of adding a second.
-      `accepted-schedule:${gap.estimateId}:${gap.serviceFamily}`,
-      gap.customerName ? `Accepted recurring plan needs schedule review — ${gap.customerName}` : 'Accepted recurring plan needs schedule review',
-      `The accepted ${gap.serviceFamily.replace(/_/g, ' ')} plan calls for ${gap.pattern.replace(/_/g, ' ')} service (${gap.expectedVisits} applications). ` +
-        `The linked schedule has ${gap.recordedVisits} working/completed applications. Review: ${gap.issues.map((issue) => issue.replace(/_/g, ' ')).join('; ')}. ` +
-        'Check any later amendment or cancellation before changing appointments or prices.',
-      { estimate_id: gap.estimateId, customer_id: gap.customerId, issues: gap.issues,
-        expected_pattern: gap.pattern, expected_visits: gap.expectedVisits, appointment_ids: gap.appointmentIds },
-      { link: `/admin/customers?customerId=${encodeURIComponent(gap.customerId)}`, refreshOnDedupe: true,
-        ...findingVersion(gap.findingKey) },
-  ]));
+  alerts.push(...acceptedGaps.map((gap) => {
+      const familyLabel = gap.serviceFamily.replace(/_/g, ' ');
+      const patternLabel = gap.pattern.replace(/_/g, ' ');
+      const issueLabel = gap.issues.map((issue) => issue.replace(/_/g, ' ')).join('; ');
+      // Lead with the review reason + counts so the 110-char bell preview never cuts off
+      // before naming why the schedule needs review (e.g., 4/4 visits with spacing drift).
+      const body = `Review: ${issueLabel} (${familyLabel}, ${patternLabel}: ${gap.recordedVisits}/${gap.expectedVisits} visits).`;
+      const detail = `The accepted ${familyLabel} plan calls for ${patternLabel} service (${gap.expectedVisits} applications). ` +
+        `The linked schedule has ${gap.recordedVisits} working/completed applications. Review: ${issueLabel}. ` +
+        'Check any later amendment or cancellation before changing appointments or prices.';
+      return [
+        // Stable per estimate+family — NOT the evidenceKey (that hashes every
+        // family row's row_revision/scheduled_date and churns on every
+        // routine edit, which minted a fresh row daily for the same standing
+        // gap). The findingKey rides as dedupeVersion below: a version change
+        // re-surfaces this ONE row unread instead of adding a second.
+        `accepted-schedule:${gap.estimateId}:${gap.serviceFamily}`,
+        gap.customerName ? `Accepted recurring plan needs schedule review — ${gap.customerName}` : 'Accepted recurring plan needs schedule review',
+        body,
+        { estimate_id: gap.estimateId, customer_id: gap.customerId, issues: gap.issues,
+          expected_pattern: gap.pattern, expected_visits: gap.expectedVisits, appointment_ids: gap.appointmentIds },
+        { link: `/admin/customers?customerId=${encodeURIComponent(gap.customerId)}`, detail, refreshOnDedupe: true,
+          ...findingVersion(gap.findingKey) },
+      ];
+    }));
 
   // Last: a churned customer's leftover work never starves the money pages
   // above under the per-run cap.

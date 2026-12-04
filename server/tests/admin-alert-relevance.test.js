@@ -53,7 +53,7 @@ jest.mock('../models/db', () => {
     const q = { table, calls: [] };
     let cap = null;
     const b = {};
-    for (const m of ['select', 'leftJoin', 'orderBy', 'groupBy', 'max', 'whereNotIn', 'forShare', 'forUpdate', 'whereNotExists', 'groupByRaw']) {
+    for (const m of ['select', 'leftJoin', 'orderBy', 'groupBy', 'max', 'whereNotIn', 'forShare', 'forUpdate', 'whereNotExists', 'whereExists', 'orWhereExists', 'orWhere', 'orWhereRaw', 'groupByRaw']) {
       b[m] = (...args) => { q.calls.push([m, ...args]); return b; };
     }
     b.limit = (n) => { cap = n; q.calls.push(['limit', n]); return b; };
@@ -761,6 +761,14 @@ describe('class rules', () => {
       ]) expect(classify(other)).toBeNull();
     });
 
+    test('new lead: an unowned manual quote handed off to the lead\'s phone after the bell closes it; a pre-bell one does not', async () => {
+      mockTables.leads = [lead({ phone: '+19415550199', estimate_id: null })];
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBeNull();
+      mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: AFTER_BELL }];
+      expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
+    });
+
     test('a quote handed off after the call started closes it, even one handed off BEFORE the bell was written; the witness is asked from the call start', async () => {
       const row = callBell();
       mockTables[callTable] = [callRow()];
@@ -774,6 +782,20 @@ describe('class rules', () => {
         expect(JSON.stringify(witnessQueries().pop().calls)).toContain(CUST);
       } finally {
         witness.mockRestore();
+      }
+    });
+
+    test('when the call customer has a phone on file, call-quote close checks whereEstimateOnCustomerRecord so an unowned manual estimate matching that phone closes the AI draft bell', async () => {
+      const row = callBell();
+      mockTables[callTable] = [callRow()];
+      mockTables.customers = [{ id: CUST, phone: '+19415550199' }];
+      mockTables.estimates = [{ id: uid(534), customer_id: null, customer_phone: '+19415550199' }];
+      const spy = jest.spyOn(require('../services/call-commitments'), 'whereEstimateOnCustomerRecord');
+      try {
+        expect((await reasonFor(row)).reason).toBe('Estimate was sent');
+        expect(spy).toHaveBeenCalledWith(expect.anything(), { id: CUST, phone: '+19415550199' });
+      } finally {
+        spy.mockRestore();
       }
     });
 

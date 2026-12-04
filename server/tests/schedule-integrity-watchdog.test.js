@@ -664,16 +664,20 @@ describe('accepted-plan schedule detection', () => {
     expect(last).toMatchObject({ dedupeKey: 'accepted-schedule:e-9:lawn_care', dedupeVersion: 'finding:finding-round-4' });
   });
 
-  test('includes the customer name in the accepted-plan bell title when present', async () => {
+  test('includes the customer name in the accepted-plan bell title and leads the body with the review reason inside 110 chars', async () => {
     const gap = {
-      estimateId: 'e-10', customerId: 'c-10', customerName: 'Karen Rossi', serviceFamily: 'lawn_care', pattern: 'lawn_rounds_9',
-      expectedVisits: 9, recordedVisits: 9, issues: ['application_spacing_needs_review'], evidenceKey: 'ev-10', findingKey: 'fk-10', appointmentIds: ['s-10'],
+      estimateId: 'e-10', customerId: 'c-10', customerName: 'Karen Rossi', serviceFamily: 'pest_control', pattern: 'quarterly',
+      expectedVisits: 4, recordedVisits: 4, issues: ['application_spacing_needs_review'], evidenceKey: 'ev-10', findingKey: 'fk-10', appointmentIds: ['s-10'],
     };
     findAcceptedRecurringScheduleGaps.mockResolvedValueOnce([gap]);
     makeDbMock();
     expect(await runInner({ now: NOW })).toMatchObject({ acceptedScheduleGaps: 1, alerted: 1 });
-    const [, title] = NotificationService.notifyAdmin.mock.calls[0];
+    const [, title, body, opts] = NotificationService.notifyAdmin.mock.calls[0];
     expect(title).toBe('Accepted recurring plan needs schedule review — Karen Rossi');
+    expect(body).toBe('Review: application spacing needs review (pest control, quarterly: 4/4 visits).');
+    expect(body.length).toBeLessThanOrEqual(110);
+    expect(opts.detail).toContain('The accepted pest control plan calls for quarterly service (4 applications).');
+    expect(opts.detail).toContain('Review: application spacing needs review.');
   });
 
   test('the combined-booking check runs as the last pass of the watchdog tick, after the accepted-plan alerts', async () => {

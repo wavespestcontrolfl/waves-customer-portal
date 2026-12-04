@@ -23965,28 +23965,46 @@ async function fireBundleQuoteRequestedNotification({ estimate, suggestedService
 // bell's detail. `adminDoneWhen` is set only where a person has a real next step (the row is
 // needs-you); an accept with "nothing to do" carries none and is raised as an FYI row. adminTitle stays as the long-form title for any reader of the payload.
 // Where the accepted price differs from the price first sent, the why labels it "originally quoted".
+function oneTimeAcceptPlanLabels(serviceLabel, customerName) {
+  const names = require('../services/admin-alert-names');
+  const { cutAtWord, MAX_HEADLINE_CHARS } = require('../services/admin-alert-compose');
+  const cleanLabel = names.tidyName(serviceLabel);
+  const cleanName = names.tidyName(customerName || 'A customer');
+  const maxLabelRoom = MAX_HEADLINE_CHARS - 'Estimates — '.length - cleanName.length - ' accepted '.length;
+  const labels = [cleanLabel];
+  const withoutService = cleanLabel.replace(/\s+Service$/i, '').trim();
+  if (withoutService && withoutService !== cleanLabel) labels.push(withoutService);
+  if (maxLabelRoom >= 12 && cleanLabel.length > maxLabelRoom) {
+    const shortened = cutAtWord(cleanLabel, maxLabelRoom);
+    if (shortened && !labels.includes(shortened)) labels.push(shortened);
+  }
+  labels.push('a one-time quote');
+  return labels;
+}
+
+function acceptPlanLabels(args, monthlyText) {
+  const tier = args.waveguardTier || 'Bronze';
+  if (args.invoiceKind === 'annual_prepay_deferred') return ['the termite plan'];
+  if (args.treatAsOneTime) return oneTimeAcceptPlanLabels(args.serviceLabel || 'One-time service', args.customerName || '');
+  if (String(tier).trim().toLowerCase() === 'commercial') return [`commercial ${monthlyText}`, 'a commercial plan'];
+  const isSelfPayPrepay = args.billingTerm === 'prepay_annual' && !args.payerBilled && !args.invoiceSettledByCredit && !args.billByInvoice;
+  if (isSelfPayPrepay) {
+    const withAmt = args.annualPrepayAmount != null ? ` ${fmtMoney(args.annualPrepayAmount)}` : '';
+    return [`${tier} annual prepay${withAmt}`, `${tier} annual prepay`];
+  }
+  return [`${tier} ${monthlyText}`, `${tier}`];
+}
+
 function buildAcceptNotificationPayload(args = {}) {
   const copy = buildAcceptNotificationCopy(args);
-  const {
-    customerName = '', waveguardTier = 'Bronze', monthlyTotal = 0, proposedMonthlyTotal = null,
-    serviceLabel = 'One-time service', treatAsOneTime = false, billByInvoice = false, billingTerm = 'standard',
-    annualPrepayAmount = null, invoiceKind = null, payerBilled = false, invoiceSettledByCredit = false,
-  } = args;
-  const { monthlyText, proposedNote } = acceptedMonthlyDisplay(monthlyTotal, proposedMonthlyTotal);
-  const commercial = !treatAsOneTime && String(waveguardTier || '').trim().toLowerCase() === 'commercial';
-  const plans = [];
-  if (invoiceKind === 'annual_prepay_deferred') plans.push('the termite plan');
-  else if (treatAsOneTime) plans.push(require('../services/admin-alert-names').tidyName(serviceLabel));
-  else if (commercial) plans.push(`commercial ${monthlyText}`, 'a commercial plan');
-  else if (billingTerm === 'prepay_annual' && !payerBilled && !invoiceSettledByCredit && !billByInvoice) {
-    plans.push(`${waveguardTier} annual prepay${annualPrepayAmount != null ? ` ${fmtMoney(annualPrepayAmount)}` : ''}`, `${waveguardTier} annual prepay`);
-  } else plans.push(`${waveguardTier} ${monthlyText}`, `${waveguardTier}`);
+  const { monthlyText, proposedNote } = acceptedMonthlyDisplay(args.monthlyTotal || 0, args.proposedMonthlyTotal ?? null);
   const names = require('../services/admin-alert-names');
-  const adminAction = names.fitAction('Estimates', customerName || 'A customer', plans.map((plan) => (name) => `${name} accepted ${plan}`));
-  // Only a recurring plan carries a monthly price to compare.
-  const quoted = proposedNote && !treatAsOneTime && invoiceKind !== 'annual_prepay_deferred' && billingTerm !== 'prepay_annual'
-    ? `; originally quoted ${fmtMoney(proposedMonthlyTotal)}/mo` : '';
   const { cutAtWord, MAX_WHY_CHARS } = require('../services/admin-alert-compose');
+  const plans = acceptPlanLabels(args, monthlyText);
+  const adminAction = names.fitAction('Estimates', args.customerName || 'A customer', plans.map((plan) => (name) => `${name} accepted ${plan}`));
+  // Only a recurring plan carries a monthly price to compare.
+  const isRecurringCompare = proposedNote && !args.treatAsOneTime && args.invoiceKind !== 'annual_prepay_deferred' && args.billingTerm !== 'prepay_annual';
+  const quoted = isRecurringCompare ? `; originally quoted ${fmtMoney(args.proposedMonthlyTotal)}/mo` : '';
   const next = copy.adminNext || 'Open the estimate';
   const adminWhy = `${next}${quoted}.`.length <= MAX_WHY_CHARS ? `${next}${quoted}.` : cutAtWord(`${next}.`, MAX_WHY_CHARS);
   return { ...copy, adminAction, adminWhy };

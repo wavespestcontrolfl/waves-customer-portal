@@ -371,6 +371,40 @@ describe('assembly', () => {
     expect(emailList.detail).toContain('Page: /admin/communications#tab=email');
     expect(composeReview([emailList]).spec.link).toBe('/admin/communications#tab=email');
 
+    const leadOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', name: 'Prospect One', title: 'New call lead', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [leadList] = buildLists({ staleContacts: leadOnly });
+    expect(leadList).toMatchObject({
+      key: 'staleContacts',
+      count: 1,
+      phrase: '1 unworked lead open 3+ days',
+      link: '/admin/leads',
+    });
+    expect(leadList.detail).toContain('Page: /admin/leads');
+    expect(composeReview([leadList]).spec.link).toBe('/admin/leads');
+
+    const mixedWithLead = {
+      kind: 'stale-open-contacts',
+      count: 2,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'inbound_sms', name: 'Customer Three', title: 'SMS from Customer Three', at: new Date('2026-10-29T15:00:00Z'), unchecked: false },
+        { category: 'new_lead', name: 'Prospect One', title: 'New call lead', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [mixedLeadList] = buildLists({ staleContacts: mixedWithLead });
+    expect(mixedLeadList.phrase).toBe('2 unanswered contacts or leads open 3+ days');
+    expect(mixedLeadList.detail).toContain('/admin/leads (leads)');
+    expect(() => require('../services/admin-alert-compose').composeAdminAlert(composeReview([mixedLeadList]).spec)).not.toThrow();
+
     episodes.openAdminAlertKeys.mockResolvedValue(['monday-review:2026-11-02']);
     const unknownOut = await review.runMondayReview({
       now: MONDAY,
