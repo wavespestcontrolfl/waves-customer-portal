@@ -95,7 +95,7 @@ test('a billing ask in the portal returns the reply with an Open Billing button'
   const result = await assistant.processMessage({ message: 'Explain my last charge', channel: 'portal_chat', channelIdentifier: 'sess-1' });
 
   const first = mockCreate.mock.calls[0][0];
-  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'request_email_change', 'escalate']);
+  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'escalate']);
   expect(first.system[0].text).toMatch(/inside the customer portal/);
   expect(result.escalated).toBe(false);
   expect(result.reply).toBe('Your Billing page lists every payment with its receipt.');
@@ -509,7 +509,7 @@ test('visit facts in portal chat: structured facts to the model, the summary on 
   const result = await assistant.processMessage({ message: 'What was done last visit?', channel: 'portal_chat', channelIdentifier: 'sess-1', customerId: 'cust-1' });
 
   const first = mockCreate.mock.calls[0][0];
-  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'request_email_change', 'escalate']);
+  expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'request_email_change', 'escalate']);
   expect(first.system[0].text).toMatch(/PAST VISITS:/);
   expect(first.system[0].text).toMatch(/COMPANY FACTS \(owner-approved/);
   // Payments gate off: the billing section is still the page-button one.
@@ -572,7 +572,7 @@ describe('GATE_PORTAL_CHAT_RESERVICE', () => {
     const result = await pestTurn({ secondaryProperty: false });
 
     const first = mockCreate.mock.calls[0][0];
-    expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'offer_reservice', 'request_email_change', 'escalate']);
+    expect(toolNames(first)).toEqual(['get_upcoming_services', 'get_pest_advice', 'offer_reschedule_link', 'open_portal_section', 'get_recent_visits', 'update_access_code', 'offer_reservice', 'request_email_change', 'escalate']);
     expect(first.system[0].text).toMatch(/PESTS BACK BETWEEN VISITS:/);
     expect(first.system[0].text).toMatch(/\(offer_reservice\)/);
     expect(mockPageState).toHaveBeenCalledWith('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', db);
