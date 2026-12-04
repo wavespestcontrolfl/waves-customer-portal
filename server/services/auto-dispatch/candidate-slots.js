@@ -110,6 +110,7 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.customer_id',
   'scheduled_services.property_id',
   'scheduled_services.source_estimate_id',
+  'scheduled_services.recurring_parent_id',
   'scheduled_services.route_order',
   'scheduled_services.created_at',
   'scheduled_services.reservation_policy_version',
@@ -225,6 +226,7 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     notes: service.notes,
     estimated_duration_minutes: service.estimated_duration_minutes,
     ...(service.property_sizing ? { property_sizing: service.property_sizing } : {}),
+    ...(service.is_new_visit === true ? { is_new_visit: true } : {}),
     window_start: service.window_start,
     window_end: service.window_end,
     preserveCapacity: preservesCapacity(service),
@@ -408,7 +410,7 @@ async function loadGroupContext(db, service) {
       db('scheduled_services')
         .whereIn('id', siblingIds)
         .select(
-          'id', 'customer_id', 'property_id',
+          'id', 'customer_id', 'property_id', 'source_estimate_id', 'recurring_parent_id',
           'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
           'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
           'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',

@@ -57,24 +57,28 @@ function firstBoundedInt(candidates, bounds) {
   return null;
 }
 
-function quotedPalmTreatmentCount(data, inp, eng) {
+function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
   const result = parseJsonObject(data.result);
   const resPalm = result.results?.injection;
   const lineItems = [result.lineItems, data.engineResult?.lineItems].filter(Array.isArray).flat();
   const palmLine = lineItems.find(
     (row) => row && String(row.service || '').toLowerCase() === 'palm_injection' && row.quoteRequired !== true,
   );
-  const reqSvc = parseJsonObject(data.engineRequest?.services);
-  const inpSvc = parseJsonObject(inp.services);
-  const engSvc = parseJsonObject(eng.services);
+  const serviceBlocks = [data.engineRequest?.services, inp.services, eng.services, draftEng.services]
+    .map(parseJsonObject)
+    .flatMap((svc) => [svc.palmInjection?.palmCount, svc.palm?.palmCount]);
   return firstBoundedInt([
     resPalm && resPalm.quoteRequired !== true ? (resPalm.palmCount ?? resPalm.palms) : null,
     palmLine?.palmCount ?? palmLine?.palms,
-    reqSvc.palmInjection?.palmCount ?? reqSvc.palm?.palmCount,
-    inpSvc.palmInjection?.palmCount ?? inpSvc.palm?.palmCount,
-    engSvc.palmInjection?.palmCount ?? engSvc.palm?.palmCount,
+    ...serviceBlocks,
     inp.palmTreatmentCount,
+    draftEng.palmTreatmentCount,
   ], BOUNDS.palmTreatmentCount);
+}
+
+function setBoundedField(out, key, candidates) {
+  const value = firstBoundedInt(candidates, BOUNDS[key]);
+  if (value !== null) out[key] = value;
 }
 
 /**
@@ -87,6 +91,7 @@ function extractEstimateSizing(estimateData) {
   const inp = parseJsonObject(data.inputs);
   const eng = parseJsonObject(data.engineInputs);
   const engSingle = parseJsonObject(data.engineInput);
+  const draftEng = parseJsonObject(data.automation?.draftEstimateAutomation?.engineInput);
   const reqProf = parseJsonObject(data.engineRequest?.profile);
   const prop = parseJsonObject(data.property);
   const resProp = parseJsonObject(data.result?.property);
@@ -95,55 +100,42 @@ function extractEstimateSizing(estimateData) {
   const confirmedLawn = confirmedLawnSqftFromEstimate(data)?.sqft ?? null;
 
   const out = {};
-  const homeSqFt = firstBoundedInt([
+  setBoundedField(out, 'homeSqFt', [
     inp.homeSqFt, inp.footprint, eng.homeSqFt, eng.footprint, engSingle.homeSqFt, engSingle.footprint,
-    reqProf.homeSqFt, reqProf.footprint,
+    draftEng.homeSqFt, draftEng.footprint, reqProf.homeSqFt, reqProf.footprint,
     prop.homeSqFt, prop.livingAreaSqFt, prop.footprintSqFt, prop.footprint,
     resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
     engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
-  ], BOUNDS.homeSqFt);
-  if (homeSqFt !== null) out.homeSqFt = homeSqFt;
-
-  const turfSqFt = firstBoundedInt([
+  ]);
+  setBoundedField(out, 'turfSqFt', [
     confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
     inp.measuredTurfSf, inp.lawnSqFt, inp.turfSf, eng.measuredTurfSf, eng.lawnSqFt, eng.turfSf,
-    engSingle.measuredTurfSf, engSingle.lawnSqFt,
+    engSingle.measuredTurfSf, engSingle.lawnSqFt, draftEng.measuredTurfSf, draftEng.lawnSqFt, draftEng.turfSf,
     prop.turfSf, prop.lawnSqFt, resProp.turfSf, resProp.lawnSqFt, engProp.turfSf, engProp.lawnSqFt,
     lawnMeta.lsf, lawnMeta.turfSf,
-  ], BOUNDS.turfSqFt);
-  if (turfSqFt !== null) out.turfSqFt = turfSqFt;
-
-  const bedSqFt = firstBoundedInt([
+  ]);
+  setBoundedField(out, 'bedSqFt', [
     inp.bedArea, inp.bedSqFt, inp.ornamentalBedSqFt, eng.bedArea, eng.bedSqFt,
-    engSingle.bedArea, engSingle.bedSqFt, reqProf.bedArea, reqProf.estimatedBedAreaSf,
+    engSingle.bedArea, engSingle.bedSqFt, draftEng.bedArea, draftEng.bedSqFt, draftEng.ornamentalBedSqFt,
+    reqProf.bedArea, reqProf.estimatedBedAreaSf,
     prop.bedArea, prop.bedSqFt, resProp.bedArea, engProp.bedArea,
-  ], BOUNDS.bedSqFt);
-  if (bedSqFt !== null) out.bedSqFt = bedSqFt;
-
-  const atticSqFt = firstBoundedInt([
-    inp.atticSqFt, inp.atticSf, eng.atticSqFt, eng.atticSf, reqProf.atticSqFt,
-    prop.atticSqFt, prop.atticSf, resProp.atticSqFt, engProp.atticSqFt,
-  ], BOUNDS.atticSqFt);
-  if (atticSqFt !== null) out.atticSqFt = atticSqFt;
-
-  const mosquitoSqFt = firstBoundedInt([
-    inp.mosquitoTreatableSqFt, inp.treatableSqFt, eng.mosquitoTreatableSqFt, reqProf.mosquitoTreatableSqFt,
+  ]);
+  setBoundedField(out, 'atticSqFt', [
+    inp.atticSqFt, inp.atticSf, eng.atticSqFt, eng.atticSf, draftEng.atticSqFt, draftEng.atticSf,
+    reqProf.atticSqFt, prop.atticSqFt, prop.atticSf, resProp.atticSqFt, engProp.atticSqFt,
+  ]);
+  setBoundedField(out, 'mosquitoSqFt', [
+    inp.mosquitoTreatableSqFt, inp.treatableSqFt, eng.mosquitoTreatableSqFt,
+    draftEng.mosquitoTreatableSqFt, draftEng.treatableSqFt, reqProf.mosquitoTreatableSqFt,
     prop.mosquitoTreatableSqFt, resProp.mosquitoTreatableSqFt, engProp.mosquitoTreatableSqFt,
-  ], BOUNDS.mosquitoSqFt);
-  if (mosquitoSqFt !== null) out.mosquitoSqFt = mosquitoSqFt;
-
-  const palmCount = firstBoundedInt([
-    inp.palmCount, eng.palmCount, reqProf.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
-  ], BOUNDS.palmCount);
-  if (palmCount !== null) out.palmCount = palmCount;
-
-  const palmTreatmentCount = quotedPalmTreatmentCount(data, inp, eng);
-  if (palmTreatmentCount !== null) out.palmTreatmentCount = palmTreatmentCount;
-
-  const treeCount = firstBoundedInt([
-    inp.treeCount, eng.treeCount, reqProf.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
-  ], BOUNDS.treeCount);
-  if (treeCount !== null) out.treeCount = treeCount;
+  ]);
+  setBoundedField(out, 'palmCount', [
+    inp.palmCount, eng.palmCount, draftEng.palmCount, reqProf.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
+  ]);
+  setBoundedField(out, 'palmTreatmentCount', [quotedPalmTreatmentCount(data, inp, eng, draftEng)]);
+  setBoundedField(out, 'treeCount', [
+    inp.treeCount, eng.treeCount, draftEng.treeCount, reqProf.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
+  ]);
 
   return Object.keys(out).length ? out : null;
 }
@@ -209,9 +201,14 @@ function partialAddressMatches(parsed, property) {
   if (!parsedBase || parsedBase !== propBase) return false;
   const pZip = normalizeZip(parsed.zip);
   const propZip = normalizeZip(property.zip);
+  const pCity = normStreet(parsed.city);
+  const propCity = normStreet(property.city);
   if (pZip && propZip && pZip !== propZip) return false;
-  if (pZip && propZip) return true;
-  return !parsed.city || !property.city || normStreet(parsed.city) === normStreet(property.city);
+  if (pCity && propCity && pCity !== propCity) return false;
+  if (pZip || pCity) {
+    return Boolean((pZip && propZip && pZip === propZip) || (pCity && propCity && pCity === propCity));
+  }
+  return true;
 }
 
 function sameEstimateAddress(estimateAddress, property) {
@@ -506,9 +503,16 @@ function estimateMatchesStopAddress(est, row, customer) {
   return Boolean(stopAddr && stopAddr.address_line1 && sameEstimateAddress(est.address, stopAddr));
 }
 
+function isInitialEstimateStop(row) {
+  return Object.hasOwn(row, 'recurring_parent_id')
+    && row.recurring_parent_id == null
+    && row.is_callback !== true
+    && row.followup_included !== true;
+}
+
 function applyHoldEstimateRow(row, entry, meta, customerById) {
   const isHold = row.customer_id == null || String(row.customer_id).trim() === '';
-  if (isHold) row.is_new_visit = true;
+  if (isHold || isInitialEstimateStop(row)) row.is_new_visit = true;
   if (!entry || !entry.sizing) return;
   const fallbackRef = row.property_id ? null : (customerById?.get(String(row.customer_id)) || null);
   const addrRef = isHold ? null : (meta?.prop || fallbackRef);
@@ -516,6 +520,7 @@ function applyHoldEstimateRow(row, entry, meta, customerById) {
   const filtered = unseenSizingFields(entry.sizing, meta?.excluded);
   if (!filtered) return;
   const merged = mergeSizingFields(row.property_sizing || {}, filtered, true);
+  if (filtered.palmTreatmentCount != null) merged.palmTreatmentCount = filtered.palmTreatmentCount;
   if (Object.keys(merged).length) row.property_sizing = merged;
 }
 

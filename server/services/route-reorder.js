@@ -1131,7 +1131,7 @@ async function writeTechDayOrder(conn, { dateStr, techId, techStops, finalOrdere
           customer_city: 'customers.city',
           customer_state: 'customers.state',
           customer_zip: 'customers.zip' },
-        'scheduled_services.service_type', 'scheduled_services.is_recurring',
+        'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.recurring_parent_id',
         'scheduled_services.is_callback', 'scheduled_services.followup_included',
         'scheduled_services.notes',
         'scheduled_services.route_order', 'technicians.ramp_extra_minutes as ramp_extra_minutes', ...guardedCoordSelects(trx));
@@ -1526,7 +1526,7 @@ async function runRouteReorder(opts = {}, conn = db) {
             'scheduled_services.estimated_duration_minutes',
             'scheduled_services.auto_dispatch_locked', 'scheduled_services.auto_dispatch_excluded',
             'scheduled_services.service_type',
-            'scheduled_services.is_recurring', 'scheduled_services.is_callback',
+            'scheduled_services.is_recurring', 'scheduled_services.recurring_parent_id', 'scheduled_services.is_callback',
             'scheduled_services.followup_included', 'scheduled_services.notes',
             'scheduled_services.zone', 'scheduled_services.created_at',
             ...guardedCoordSelects(conn),

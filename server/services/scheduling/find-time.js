@@ -1613,6 +1613,7 @@ async function queryFindTimeServices({ dateFrom, dateTo, noCustomerReads = false
       ...FIND_TIME_SERVICE_COLUMNS,
       'scheduled_services.property_id',
       'scheduled_services.source_estimate_id',
+      'scheduled_services.recurring_parent_id',
       'scheduled_services.service_address_line1',
       'scheduled_services.service_address_line2',
       'scheduled_services.service_address_city',

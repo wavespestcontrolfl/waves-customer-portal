@@ -1649,4 +1649,124 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     await attachPropertySizing(mockConn, [rowStamped]);
     expect(rowStamped.property_sizing).toEqual({ homeSqFt: 3200 });
   });
+
+  test('preserves first-visit is_new_visit on committed initial stop and prefers appointment palmTreatmentCount over later property quote', async () => {
+    const props = [
+      {
+        id: 'prop-palm',
+        customer_id: 'cust-palm',
+        is_primary: true,
+        address_line1: '10 Palm Ln',
+        city: 'Sarasota',
+        zip: '34236',
+        service_area_measurements: {
+          addressKey: addressKey({ address_line1: '10 Palm Ln', city: 'Sarasota', zip: '34236' }),
+          estimateSizing: { turfSqFt: 8000, palmTreatmentCount: 2 },
+        },
+      },
+    ];
+    const estimates = [
+      {
+        id: 'est-palm-10',
+        address: '10 Palm Ln, Sarasota, FL 34236',
+        estimate_data: { inputs: { palmTreatmentCount: 10, measuredTurfSf: 8000 } },
+      },
+    ];
+    const mockConn = (table) => {
+      let inIds = null;
+      const chain = {
+        where: () => chain,
+        whereIn: (_col, ids) => { inIds = ids; return chain; },
+        select: async () => {
+          if (table === 'customer_properties') return props;
+          if (table === 'estimates') return estimates.filter((e) => !inIds || inIds.includes(e.id));
+          return [];
+        },
+      };
+      return chain;
+    };
+
+    const initialVisit = {
+      id: 'svc-init',
+      customer_id: 'cust-palm',
+      property_id: 'prop-palm',
+      source_estimate_id: 'est-palm-10',
+      recurring_parent_id: null,
+      is_recurring: true,
+      is_callback: false,
+      followup_included: false,
+      service_type: 'Every 6 Weeks Lawn Care Service',
+    };
+    const recurringChild = {
+      ...initialVisit,
+      id: 'svc-child',
+      recurring_parent_id: 'svc-init',
+    };
+    const callbackStop = {
+      ...initialVisit,
+      id: 'svc-cb',
+      is_callback: true,
+    };
+    await attachPropertySizing(mockConn, [initialVisit, recurringChild, callbackStop]);
+
+    expect(initialVisit.is_new_visit).toBe(true);
+    expect(recurringChild.is_new_visit).toBeUndefined();
+    expect(callbackStop.is_new_visit).toBeUndefined();
+    expect(initialVisit.property_sizing.palmTreatmentCount).toBe(10);
+    expect(initialVisit.property_sizing.turfSqFt).toBe(8000);
+    expect(plannedWorkMinutes(initialVisit)).toBe(37);
+    expect(plannedWorkMinutes(recurringChild)).toBe(32);
+  });
+
+  test('extractEstimateSizing reads automation.draftEstimateAutomation.engineInput and partialAddressMatches requires shared locality', async () => {
+    const draftSizing = extractEstimateSizing({
+      automation: {
+        draftEstimateAutomation: {
+          engineInput: { homeSqFt: 3500, measuredTurfSf: 8000, bedArea: 1500, palmTreatmentCount: 6 },
+        },
+      },
+    });
+    expect(draftSizing).toEqual({ homeSqFt: 3500, turfSqFt: 8000, bedSqFt: 1500, palmTreatmentCount: 6 });
+
+    const prop = {
+      id: 'prop-zip-only',
+      customer_id: 'cust-loc',
+      is_primary: true,
+      address_line1: '123 Oak St',
+      city: null,
+      state: 'FL',
+      zip: '34210',
+      service_area_measurements: {},
+    };
+    const mockConn = (table) => {
+      const chain = {
+        where: () => chain,
+        forUpdate: () => chain,
+        first: async () => prop,
+        select: async () => (table === 'customer_properties' ? [prop] : []),
+        update: async () => 1,
+      };
+      return chain;
+    };
+    mockConn.fn = { now: () => 'NOW()' };
+    mockConn.transaction = async (fn) => fn(mockConn);
+
+    // City-only estimate against ZIP-only property has no shared locality -> skip
+    const disjointLocality = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-loc',
+      estimateId: 'est-city-only',
+      estimateData: { inputs: { homeSqFt: 3000 } },
+      estimateAddress: '123 Oak St, Sarasota, FL',
+    });
+    expect(disjointLocality).toEqual({ status: 'skipped', reason: 'address_mismatch' });
+
+    // Shared ZIP matches cleanly
+    const sharedZip = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-loc',
+      estimateId: 'est-zip-match',
+      estimateData: { inputs: { homeSqFt: 3000 } },
+      estimateAddress: '123 Oak St, Bradenton, FL 34210',
+    });
+    expect(sharedZip).toMatchObject({ status: 'updated', propertyId: 'prop-zip-only' });
+  });
 });
