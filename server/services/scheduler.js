@@ -11421,6 +11421,14 @@ function initScheduledJobs() {
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
+  // FRIDAYS 7:17 AM ET — Zero-tech-work full-auto inventory shadow estimator
+  // (owner 2026-12-03 "build full auto", $0 shadow-only, zero orders placed).
+  const runAutoInventoryShadowTick = () => runExclusive('auto-inventory-shadow', () => (
+    require('./procurement/auto-inventory-shadow').runAutoInventoryShadowSweep()
+  )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
+  cron.schedule('17 7 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
+  registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
+
   logger.info('Scheduled jobs initialized');
 }
 
