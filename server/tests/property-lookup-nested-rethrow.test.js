@@ -18,6 +18,7 @@ jest.mock('../services/logger', () => ({
 
 const {
   lookupPropertyFromCountyByParcel,
+  searchCountyParcelByAddress,
   _private: aiPrivate,
 } = require('../services/property-lookup/ai-property-lookup');
 
@@ -86,7 +87,7 @@ beforeEach(() => {
     if (u.includes('pao-model-buildings.php')) return okJson(MANATEE_BUILDINGS);
     if (u.includes('pao-model-features.php')) return failManateeFeatures ? http503() : okJson({ cols: [], rows: [] });
     if (u.includes('bldgdetail')) return failSarasotaBuildingDetail ? http503() : okHtml('<ul><li>Year Built: 2005</li></ul>');
-    if (u.includes('agis3.charlottecountyfl.gov')) return failCharlotteOwnership ? http503() : okJson({ features: [] });
+    if (u.includes('agis.charlottecountyfl.gov')) return failCharlotteOwnership ? http503() : okJson({ features: [] });
     if (u.includes('ccappraiser.com')) return okHtml(CHARLOTTE_DETAIL_HTML);
     throw new Error(`unexpected fetch in test: ${u}`);
   });
@@ -147,6 +148,52 @@ describe('Charlotte ownership GIS outage', () => {
     await expect(
       fetchCharlotteParcelDetails(CHARLOTTE_SEARCH, CHARLOTTE_SEARCH.situsAddress, TIMEOUT_MS, Date.now(), { rethrowErrors: true }),
     ).rejects.toThrow('County lookup HTTP 503');
+    const ownershipCall = global.fetch.mock.calls.find(([url]) => String(url).includes('agis.charlottecountyfl.gov'));
+    expect(ownershipCall?.[0]).toContain('CCGIS_Web_Layers2022/MapServer/17');
+  });
+
+  it('treats ArcGIS Web Adaptor HTTP-200 status=error JSON as an ownership outage', async () => {
+    const baseFetch = global.fetch;
+    global.fetch = jest.fn(async (url, init) => {
+      if (String(url).includes('agis.charlottecountyfl.gov')) {
+        return okJson({ status: 'error', messages: ['Could not access any server machines.'] });
+      }
+      return baseFetch(url, init);
+    });
+
+    const degraded = await fetchCharlotteParcelDetails(CHARLOTTE_SEARCH, CHARLOTTE_SEARCH.situsAddress, TIMEOUT_MS);
+    expect(degraded).toBeTruthy();
+    expect(degraded.lotSize > 0).toBe(false);
+
+    await expect(
+      fetchCharlotteParcelDetails(CHARLOTTE_SEARCH, CHARLOTTE_SEARCH.situsAddress, TIMEOUT_MS, Date.now(), { rethrowErrors: true }),
+    ).rejects.toThrow('Charlotte ownership GIS error: Could not access any server machines.');
+  });
+
+  it('treats ArcGIS standard HTTP-200 error payload as an ownership outage', async () => {
+    const baseFetch = global.fetch;
+    global.fetch = jest.fn(async (url, init) => {
+      if (String(url).includes('agis.charlottecountyfl.gov')) {
+        return okJson({ error: { code: 500, message: 'Service unavailable' } });
+      }
+      return baseFetch(url, init);
+    });
+
+    await expect(
+      fetchCharlotteParcelDetails(CHARLOTTE_SEARCH, CHARLOTTE_SEARCH.situsAddress, TIMEOUT_MS, Date.now(), { rethrowErrors: true }),
+    ).rejects.toThrow('Charlotte ownership GIS error: Service unavailable');
+  });
+
+  it('rejects Charlotte address search on ArcGIS HTTP-200 status=error JSON', async () => {
+    global.fetch = jest.fn(async () => okJson({
+      status: 'error',
+      messages: ['Could not access any server machines.'],
+    }));
+
+    await expect(
+      searchCountyParcelByAddress('Charlotte', '100 EXAMPLE LN, PORT CHARLOTTE, FL', { timeoutMs: TIMEOUT_MS }),
+    ).rejects.toThrow('Charlotte address GIS error: Could not access any server machines.');
+    expect(global.fetch.mock.calls[0][0]).toContain('CCGIS_Web_Layers2022/MapServer/1');
   });
 });
 

@@ -89,6 +89,16 @@ describe('lookupPoolPermitsByParcel', () => {
     expect(logger.warn).toHaveBeenCalled();
   });
 
+  test('fail-open: ArcGIS HTTP-200 status=error returns null (retry later), not empty checked object', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ status: 'error', messages: ['Could not access any server machines.'] }),
+    }));
+    await expect(lookupPoolPermitsByParcel({ county: 'Charlotte', parcelId: '402216307002' }))
+      .resolves.toBeNull();
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
   test('Sarasota and unknown counties are unsupported — null without fetching', async () => {
     global.fetch = jest.fn();
     await expect(lookupPoolPermitsByParcel({ county: 'Sarasota', parcelId: '0069140016' })).resolves.toBeNull();

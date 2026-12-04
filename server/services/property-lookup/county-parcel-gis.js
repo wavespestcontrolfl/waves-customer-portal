@@ -24,8 +24,8 @@
  *               CUR_ROLL_YEAR=2026 live; type text in CUR_MAN_LUC_DESC.
  *   - Sarasota: ags3.scgov.net .../Hosted/Parcels/FeatureServer/0 (polygon);
  *               numeric DOR code in stcd, no stories field.
- *   - Charlotte: agis3.charlottecountyfl.gov .../CCGISLayers/MapServer/27
- *               (Ownership polygon); type text in description, usecode = DOR;
+ *   - Charlotte: agis.charlottecountyfl.gov .../CCGIS_Web_Layers2022/MapServer/17
+ *               (Property Ownership polygon); type text in description, usecode = DOR;
  *               no living/year/stories (those stay with the PAO scraper).
  *
  * Tunables:
@@ -473,7 +473,7 @@ const COUNTY_LAYERS = {
     parseOwners: (g) => [g('name1'), g('name_add2')],
   },
   Charlotte: {
-    url: 'https://agis3.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGISLayers/MapServer/27/query',
+    url: 'https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query',
     outFields: [
       'ACCOUNT', 'FullPropertyAddress', 'propertyaddress',
       'usecode', 'description', 'landuse', 'subneighborhood', 'CONDOID',
@@ -615,6 +615,17 @@ function paoParcelIdFrom(parcelId) {
   return /^\d+$/.test(raw) ? raw : null;
 }
 
+function arcgisErrorMessage(data) {
+  if (data?.error) {
+    return data.error.message || (data.error.code != null ? String(data.error.code) : 'ArcGIS error');
+  }
+  if (data?.status === 'error') {
+    const msg = Array.isArray(data.messages) ? data.messages.filter(Boolean).join('; ') : '';
+    return msg || 'ArcGIS server error';
+  }
+  return null;
+}
+
 function recordGisDiagError(diag, county, err, aborted) {
   if (!diag) return;
   if (!Array.isArray(diag.errors)) diag.errors = [];
@@ -648,7 +659,8 @@ async function queryCountyLayer(county, lat, lng, timeoutMs, diag = null, includ
     const resp = await fetch(`${layer.url}?${params.toString()}`, { signal: controller.signal });
     if (!resp.ok) throw new Error(`${county} parcel GIS ${resp.status}`);
     const data = await resp.json();
-    if (data?.error) throw new Error(`${county} parcel GIS error: ${data.error.message || data.error.code}`);
+    const gisErr = arcgisErrorMessage(data);
+    if (gisErr) throw new Error(`${county} parcel GIS error: ${gisErr}`);
 
     const features = Array.isArray(data?.features) ? data.features : [];
     if (!features.length) return null;
@@ -855,7 +867,8 @@ async function lookupSarasotaPlatNames(platNumber, options = {}) {
     const resp = await fetch(`${SARASOTA_PLAT_URL}?${params.toString()}`, { signal: controller.signal });
     if (!resp.ok) throw new Error(`Sarasota plat GIS ${resp.status}`);
     const data = await resp.json();
-    if (data?.error) throw new Error(`Sarasota plat GIS error: ${data.error.message || data.error.code}`);
+    const gisErr = arcgisErrorMessage(data);
+    if (gisErr) throw new Error(`Sarasota plat GIS error: ${gisErr}`);
     const names = [...new Set((data?.features || []).map((f) => cleanStr(f?.attributes?.sub_name)).filter(Boolean))].sort();
     if (names.length) platNameCache.set(id, names);
     return names;
@@ -935,7 +948,8 @@ async function lookupCountyParcelAttributesById(county, parcelId, options = {}) 
     const resp = await fetch(`${layer.url}?${params.toString()}`, { signal: controller.signal });
     if (!resp.ok) throw new Error(`${county} parcel-id GIS ${resp.status}`);
     const data = await resp.json();
-    if (data?.error) throw new Error(`${county} parcel-id GIS error: ${data.error.message || data.error.code}`);
+    const gisErr = arcgisErrorMessage(data);
+    if (gisErr) throw new Error(`${county} parcel-id GIS error: ${gisErr}`);
     const attrs = data?.features?.[0]?.attributes;
     if (!attrs) return null;
     const parsed = layer.parse(ciAttr(attrs));
@@ -990,7 +1004,8 @@ async function lookupCountyParcelsByAddress(county, { houseNumber, streetWord },
     if (!resp.ok) throw new Error(`${county} address GIS ${resp.status}`);
     // An answer that is not an ArcGIS object throws here too: an outage.
     const data = await resp.json();
-    if (data.error) throw new Error(`${county} address GIS error: ${data.error.message || data.error.code}`);
+    const gisErr = arcgisErrorMessage(data);
+    if (gisErr) throw new Error(`${county} address GIS error: ${gisErr}`);
     const truncated = Boolean(data.exceededTransferLimit);
     const lots = truncated ? [] : (data.features || [])
       .map((f) => ({
@@ -1080,7 +1095,8 @@ async function querySitusLike(county, layerUrl, fields, likeBody, timeoutMs, dia
     const resp = await fetch(`${layerUrl}?${params.toString()}`, { signal: controller.signal });
     if (!resp.ok) throw new Error(`${county} street GIS ${resp.status}`);
     const data = await resp.json();
-    if (data?.error) throw new Error(`${county} street GIS error: ${data.error.message || data.error.code}`);
+    const gisErr = arcgisErrorMessage(data);
+    if (gisErr) throw new Error(`${county} street GIS error: ${gisErr}`);
     const situs = [];
     const zips = [];
     for (const f of data?.features || []) {
@@ -1211,7 +1227,8 @@ async function querySubdivisionLivingSqft(county, whereName, deadlineMs, { exact
     } finally {
       clearTimeout(timer);
     }
-    if (data?.error) throw new Error(`subdivision layer error: ${data.error.message || data.error.code}`);
+    const gisErr = arcgisErrorMessage(data);
+    if (gisErr) throw new Error(`subdivision layer error: ${gisErr}`);
     const features = Array.isArray(data?.features) ? data.features : [];
     for (const f of features) {
       const attrs = ciAttr(f?.attributes || {});

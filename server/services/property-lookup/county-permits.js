@@ -86,6 +86,10 @@ async function queryArcgis(url, where, outFields, timeoutMs) {
     if (!resp.ok) throw new Error(`permit layer ${resp.status}`);
     const data = await resp.json();
     if (data?.error) throw new Error(`permit layer error: ${data.error.message || data.error.code}`);
+    if (data?.status === 'error') {
+      const msg = Array.isArray(data.messages) ? data.messages.filter(Boolean).join('; ') : '';
+      throw new Error(`permit layer error: ${msg || 'ArcGIS server error'}`);
+    }
     return Array.isArray(data?.features) ? data.features.map((f) => f?.attributes || {}) : [];
   } finally {
     clearTimeout(timer);
