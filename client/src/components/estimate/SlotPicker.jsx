@@ -197,7 +197,7 @@ function FirstVisitServiceChooser({ serviceMode, data, firstVisitService, onChan
       <div style={{ fontSize: 14, fontWeight: 700, color: W.blueDeeper, marginBottom: 4 }}>
         Which service would you like first?
       </div>
-      <div style={{ fontSize: 13, color: W.textCaption, marginBottom: 10 }}>
+      <div style={{ fontSize: 14, color: W.textCaption, marginBottom: 10 }}>
         We schedule each service separately so we can get you in sooner.
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
