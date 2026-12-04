@@ -1344,6 +1344,7 @@ export const COMPLETION_RESUME_OWED_CODES = new Set([
   "proposal_terms_unread",               // an invoice-mode commercial proposal's Net terms could not be read; the resume re-reads them and mints
   "held_payment_lookup_failed",          // GATE_REPORT_AFTER_PAY: the payment holding the visit could not be read; the resume re-reads it before any invoice is linked
   "chemical_addon_billing_alert_failed", // unrecorded chemical add-on billing review alert failed to save; the resume retries saving the alert
+  "skipped_addon_alert_failed",          // skipped/unconfirmed add-on office follow-up alert failed to save; the resume retries saving the alert
 ]);
 export function completionResumeOwedError(error) {
   // The 503 is part of the contract: a reused code on any other status is
@@ -19694,6 +19695,8 @@ export function CompletionPanel({
       effectivePromiseSignature,
       // a late no-card answer drops the card actions the report may already describe
       noCardConfirmed,
+      // changing an add-on from Done to Not done (or editing its done note) changes what the report may describe
+      addonCheck.answers,
     ]);
   }
   useEffect(() => {
@@ -19714,7 +19717,7 @@ export function CompletionPanel({
   }, [areasServiced, observationsText, recommendationsText,
     customerInteraction, customerConcern, clientPestRating,
     servicePhotos, typedPhotoSummary, generating, lawnAssessmentId, lawnAssessmentRevision,
-    aiReportIncludeComms, selectedProducts, serviceTypeForArea, effectivePromiseSignature, noCardConfirmed]);
+    aiReportIncludeComms, selectedProducts, serviceTypeForArea, effectivePromiseSignature, noCardConfirmed, addonCheck.answers]);
   // The installed report was written with promise marks that no longer
   // hold (a restored draft whose promise was reworded since, which the
   // restore's fresh watcher baseline cannot see): an untouched report clears
