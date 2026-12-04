@@ -1828,6 +1828,7 @@ export default function DispatchPageV2({
         onClose={() => setShowBlockModal(false)}
         defaultDate={date}
         technicians={technicians}
+        apiUrl={API_BASE}
       />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}

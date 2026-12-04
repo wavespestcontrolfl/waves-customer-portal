@@ -1,5 +1,8 @@
-const SKIP = !process.env.DATABASE_URL;
-const describeDb = SKIP ? describe.skip : describe;
+const IS_SAFE_TEST_DB = Boolean(
+  process.env.DATABASE_URL
+  && /(test|ci|scratch|qa)/i.test(new URL(process.env.DATABASE_URL).pathname),
+);
+const describeDb = IS_SAFE_TEST_DB ? describe : describe.skip;
 
 const { randomUUID } = require('node:crypto');
 const http = require('node:http');
@@ -108,7 +111,7 @@ describeDb('schedule-block-reminders (Postgres)', () => {
       window_start: '13:30:00',
       estimated_duration_minutes: 60,
       service_type: 'General Pest Control',
-      status: 'scheduled',
+      status: 'confirmed',
     });
 
     await expect(service.createBlock({
@@ -163,15 +166,25 @@ describeDb('schedule-block-reminders (Postgres)', () => {
   });
 
   test('claims at-start (0 min) reminders right after start time while block is still active', async () => {
+    // Derive start (2 min ago) and end (30 min ahead) from Postgres ET clock so the
+    // ordinary future-start predicate is FALSE and only the 0-min grace window matches.
+    const { rows: [win] } = await db.raw(`
+      SELECT
+        to_char((NOW() AT TIME ZONE 'America/New_York') - interval '2 minutes', 'YYYY-MM-DD') AS d,
+        to_char((NOW() AT TIME ZONE 'America/New_York') - interval '2 minutes', 'HH24:MI:SS') AS st,
+        to_char((NOW() AT TIME ZONE 'America/New_York') + interval '30 minutes', 'HH24:MI:SS') AS en
+    `);
+    // Guard midnight wraparound in Eastern time (only runs cleanly when start < end on same day).
+    if (win.st >= win.en) return;
     const [atStart] = await db('tech_schedule_blocks').insert({
       technician_id: techId,
-      date: '2099-06-15',
-      start_time: '00:00:00',
-      end_time: '23:59:00',
+      date: win.d,
+      start_time: win.st,
+      end_time: win.en,
       block_type: 'blocked',
       title: 'At Start Reminder',
       reminder_minutes_before: 0,
-      reminder_at: new Date(Date.now() - 30_000),
+      reminder_at: db.raw("NOW() - interval '2 minutes'"),
     }).returning('*');
 
     const claimed = await service.claimDueBlocks(db);

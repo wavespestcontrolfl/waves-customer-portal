@@ -9,7 +9,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { recordAuditEvent } = require('./audit-log');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { occupiedRows } = require('./scheduling/visit-capacity');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -68,15 +69,15 @@ async function countOverlappingVisits(conn, technicianId, date, startMin, endMin
   const rows = await conn('scheduled_services')
     .where({ technician_id: technicianId, scheduled_date: date })
     .whereNotIn('status', CLOSED_VISIT_STATUSES)
-    .select('id', 'window_start', 'estimated_duration_minutes');
+    .select(
+      'id', 'customer_id', 'technician_id', 'scheduled_date',
+      'window_start', 'window_end', 'estimated_duration_minutes', 'reservation_service_mix',
+    );
 
   let conflicts = 0;
-  for (const r of rows) {
-    const vStart = parseTimeToMinutes(r.window_start);
-    if (vStart === null) continue;
-    const dur = Number(r.estimated_duration_minutes) > 0 ? Number(r.estimated_duration_minutes) : 60;
-    const vEnd = vStart + dur;
-    if (vStart < endMin && vEnd > startMin) conflicts += 1;
+  for (const r of occupiedRows(rows)) {
+    if (r.startMin === null || r.endMin === null) continue;
+    if (r.startMin < endMin && r.endMin > startMin) conflicts += 1;
   }
   return conflicts;
 }
@@ -105,6 +106,10 @@ function validateBlockInput({ technicianId, date, startTime, endTime, title, not
   if (startMin === null || endMin === null || endMin <= startMin) {
     throw new ScheduleBlockError(400, 'End time must be after start time.');
   }
+  const normStart = normalizeTime(startTime);
+  if (parseETDateTime(`${date}T${normStart}`) <= new Date()) {
+    throw new ScheduleBlockError(400, 'Start time must be in the future.');
+  }
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle || cleanTitle.length > 80) {
     throw new ScheduleBlockError(400, 'Title is required and must be 80 characters or fewer.');
@@ -113,7 +118,7 @@ function validateBlockInput({ technicianId, date, startTime, endTime, title, not
   return {
     startMin,
     endMin,
-    normStart: normalizeTime(startTime),
+    normStart,
     normEnd: normalizeTime(endTime),
     cleanTitle,
     cleanNotes: trimmedNotes ? trimmedNotes.slice(0, 255) : null,
@@ -309,7 +314,7 @@ async function deliverBlockReminder(block, deps = {}) {
       tag,
     });
   } catch (pushErr) {
-    logger.warn(`[schedule-block-reminders] push failed for block ${block.id}: ${pushErr.message}`);
+    logger.warn(`[schedule-block-reminders] push failed for block ${block.id} (${pushErr.code || pushErr.name})`);
   }
 
   return { delivered: true, role: tech.role };
@@ -328,7 +333,7 @@ async function processDueScheduleBlockReminders(deps = {}) {
       if (res.delivered) delivered += 1;
     } catch (err) {
       errors += 1;
-      logger.error(`[schedule-block-reminders] delivery failed for block ${block.id}: ${err.message}`);
+      logger.error(`[schedule-block-reminders] delivery failed for block ${block.id} (${err.code || err.name})`);
     }
   }
   logger.info(`[schedule-block-reminders] claimed=${claimed.length} delivered=${delivered} errors=${errors}`);

@@ -115,6 +115,29 @@ describe('schedule-block-reminders unit guards', () => {
     });
   });
 
+  test('createBlock detects overlaps across explicit window_end and combined v2 appointments', async () => {
+    const mix = { version: 2, allocatedServiceIds: ['v1', 'v2', 'v3'] };
+    const date = `${NEXT_YEAR}-03-02`;
+    const db = makeMockDb({
+      tech: { id: TECH_ID, name: 'Matt', role: 'technician' },
+      visits: [
+        { id: 'v1', customer_id: 'c1', technician_id: TECH_ID, scheduled_date: date, window_start: '09:00:00', window_end: null, estimated_duration_minutes: 60, reservation_service_mix: mix },
+        { id: 'v2', customer_id: 'c1', technician_id: TECH_ID, scheduled_date: date, window_start: '09:00:00', window_end: null, estimated_duration_minutes: 60, reservation_service_mix: mix },
+        { id: 'v3', customer_id: 'c1', technician_id: TECH_ID, scheduled_date: date, window_start: '09:00:00', window_end: null, estimated_duration_minutes: 60, reservation_service_mix: mix },
+      ],
+    });
+
+    await expect(createBlock({
+      technicianId: TECH_ID,
+      date,
+      startTime: '10:30',
+      endTime: '11:00',
+      title: 'Mid-combo block',
+      reminderMinutesBefore: 15,
+      actorId: ADMIN_ID,
+    }, db)).rejects.toMatchObject({ status: 409, code: 'OVERLAPS_SCHEDULED_VISITS' });
+  });
+
   test('deleteBlock returns 404 when row has null title or does not exist', async () => {
     const db = makeMockDb({ tech: null, deletedRow: null });
     await expect(deleteBlock(BLOCK_ID, ADMIN_ID, db)).rejects.toBeInstanceOf(ScheduleBlockError);
