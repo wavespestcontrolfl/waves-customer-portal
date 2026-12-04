@@ -199,16 +199,28 @@ describe('procurement/auto-inventory-shadow', () => {
     expect(reuseAttempt.precededPct).toBe(25);
     expect(reuseAttempt.readyForLive).toBe(false);
 
-    // 4 covered buys in week 1 ONLY (1 observed week < 4!) -> readyForLive MUST stay false!
-    const week1Only = shadow.scoreShadowAgainstReceipts({
-      shadowRows: [{ technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-13', recommended_containers: 4, estimated_spend_cents: 4 * 8663 }],
+    // 4 off-schedule runs in the SAME ET week -> still only 1 observed week -> readyForLive false!
+    const sameWeekRuns = shadow.scoreShadowAgainstReceipts({
+      shadowRows: ['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12'].map((d) => ({
+        technician_id: TECH_1, product_id: TAURUS_ID, run_date: d, recommended_containers: 4, estimated_spend_cents: 4 * 8663,
+      })),
       actualReceipts: [14, 15, 16, 17].map((d) => ({
         technicianId: TECH_1, productId: TAURUS_ID, date: `2026-11-${d}`, containers: 1, actualLineCents: 8663, purchaseKey: `siteone:W1-${d}`, isTermiteJob: false,
       })),
     });
-    expect(week1Only.observedWeeks).toBe(1);
-    expect(week1Only.precededPct).toBe(100);
-    expect(week1Only.readyForLive).toBe(false);
+    expect(sameWeekRuns.observedWeeks).toBe(1);
+    expect(sameWeekRuns.readyForLive).toBe(false);
+
+    // One invoice with lines attributed to different/null techs = 1 purchase, never split!
+    const splitTechInv = shadow.scoreShadowAgainstReceipts({
+      shadowRows: [{ technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-13', recommended_containers: 2, estimated_spend_cents: 2 * 8663 }],
+      actualReceipts: [
+        { technicianId: TECH_1, productId: TAURUS_ID, date: '2026-11-15', containers: 1, actualLineCents: 8663, purchaseKey: 'siteone:SHARED', isTermiteJob: false },
+        { technicianId: null, productId: CROSSCHECK_ID, date: '2026-11-15', containers: 1, actualLineCents: 3090, purchaseKey: 'siteone:SHARED', isTermiteJob: false },
+      ],
+    });
+    expect(splitTechInv.actualBaseBuys).toBe(1);
+    expect(splitTechInv.precededCount).toBe(0);
 
     // 2 invoices with BOTH products = 2 buys (never 4); 4 distinct buys with 4 matching weekly recs = readyForLive true
     const shadowRows = ['2026-11-13', '2026-11-20', '2026-11-27', '2026-12-03'].map((d) => ({
@@ -425,16 +437,27 @@ describe('procurement/auto-inventory-shadow', () => {
       product_inventory_movements: [
         // Pre-baseline garage bottle transferred onto TECH_1 on Nov 8 (no unassigned restock in replay yet -> MUST credit +1.0!)
         { id: 'm-pre-xfer', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'tech_transfer', quantity: 78, unit: 'fl_oz', created_at: '2026-11-08T14:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: null } },
-        // Nov 10 unassigned restock when ONLY TECH_1 was active -> stays credited to TECH_1 even after TECH_2 joins!
+        // Nov 10 unassigned restock when ONLY TECH_1 was active -> inferred to TECH_1
         { id: 'm-nov10', product_id: TAURUS_ID, technician_id: null, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-11-10T14:00:00Z' },
-        // Nov 11 garage transfer of that same Nov 10 bottle -> deduplicated against m-nov10 (+0 net)!
-        { id: 'm-nov11-xfer', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'tech_transfer', quantity: 78, unit: 'fl_oz', created_at: '2026-11-11T14:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: null } },
+        // Nov 11 garage transfer (fromTechnicianId: null -> TECH_2) reconciles across trucks: TECH_1 yields inferred bottle to TECH_2 (ZERO double-credit!)
+        { id: 'm-nov11-xfer', product_id: TAURUS_ID, technician_id: TECH_2, movement_type: 'tech_transfer', quantity: 78, unit: 'fl_oz', created_at: '2026-11-11T14:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: null } },
+        // Damaged/lost write-off on TECH_2 (-0.5 bottle) + undone write-off (ignored)
+        { id: 'm-loss', product_id: TAURUS_ID, technician_id: TECH_2, movement_type: 'damaged_lost', quantity: -39, unit: 'fl_oz', created_at: '2026-11-12T14:00:00Z' },
+        // Amazon delivery email without order_date -> credits stock on TECH_2 (+1.0) but withholds scorecard timing credit!
+        { id: 'm-amz', product_id: TAURUS_ID, technician_id: TECH_2, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-12-01T14:00:00Z', metadata: { emailId: 'e-amz' } },
       ],
+      purchase_receipt_lines: [{ id: 'prl-amz', movement_id: 'm-amz', email_id: 'e-amz', vendor: 'amazon', order_number: 'AMZ-1', shipment_key: 'sh-1', line_no: 1 }],
+      emails: [{ id: 'e-amz', received_at: '2026-12-01T14:00:00Z' }],
     });
     const res = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:17:00Z'), notify: async () => ({ id: 'a-5' }) });
     const t1 = res.recommendations.find((r) => r.technicianId === TECH_1);
-    // 1.0 base - 0.0205 (v-solo) + 1.0 (pre-baseline garage transfer) + 1.0 (Nov 10 unassigned solo buy) + 0 (Nov 11 deduped) = 2.9795
-    expect(t1.estimatedContainers).toBeCloseTo(2.9795, 3);
+    const t2 = res.recommendations.find((r) => r.technicianId === TECH_2);
+    // TECH_1: 1.0 base - 0.0205 (v-solo) + 1.0 (pre-baseline transfer) + 1.0 (Nov 10 inferred) - 1.0 (rebalanced to TECH_2) = 1.9795
+    expect(t1.estimatedContainers).toBeCloseTo(1.9795, 3);
+    // TECH_2: 1.0 base + 1.0 (received from garage transfer) - 0.5 (damaged_lost) + 1.0 (m-amz) = 2.5
+    expect(t2.estimatedContainers).toBe(2.5);
+    // Amazon delivery email without order_date is excluded from prediction scoring (only m-nov10 dated Nov 10 is in scorecard)
+    expect(res.scorecard.actualBaseBuys).toBe(1);
   });
 
   test('buildObservedIntervalRates merges split same-day receipts and clamp alert passes admin alert rules', async () => {
