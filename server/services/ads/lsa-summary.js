@@ -89,6 +89,34 @@ function lsaPerformanceMaxPresent(campaigns) {
   return (campaigns || []).some((c) => c.campaign_type === 'google_lsa' && parseMeta(c.metadata).performance_max_present === true);
 }
 
+async function feedbackCounts(start, end) {
+  const { lsaLeadFeedbackMode } = require('../../config/feature-gates');
+  const mode = typeof lsaLeadFeedbackMode === 'function' ? lsaLeadFeedbackMode() : 'off';
+  if (mode === 'off') return null;
+  if (!(await db.schema.hasTable('lsa_lead_feedback'))) return null;
+  const row = await db('lsa_lead_feedback')
+    .where('decided_at', '>=', start)
+    .where('decided_at', '<', end)
+    .select(
+      db.raw("COUNT(*) FILTER (WHERE status = 'decided') AS decided"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'sent') AS sent"),
+      db.raw("COUNT(*) FILTER (WHERE status = 'failed') AS failed"),
+      db.raw("COUNT(*) FILTER (WHERE survey_reason = 'BOOKED_CUSTOMER') AS booked"),
+      db.raw("COUNT(*) FILTER (WHERE survey_reason = 'DUPLICATE') AS duplicate"),
+      db.raw("COUNT(*) FILTER (WHERE survey_reason = 'GEO_MISMATCH') AS geo_mismatch"),
+    )
+    .first();
+  return {
+    mode,
+    decided: toInt(row?.decided),
+    sent: toInt(row?.sent),
+    failed: toInt(row?.failed),
+    booked: toInt(row?.booked),
+    duplicate: toInt(row?.duplicate),
+    geoMismatch: toInt(row?.geo_mismatch),
+  };
+}
+
 /**
  * lsaSummary(campaigns, { since, until }) -> object | null
  * `since` and `until` are the Eastern dates (YYYY-MM-DD) /campaigns uses:
@@ -101,12 +129,17 @@ async function lsaSummary(campaigns, { since, until, excludeRows = (qb) => qb })
     const start = parseETDateTime(`${since}T00:00`);
     const end = parseETDateTime(`${until}T00:00`);
     if (!(await db.schema.hasTable('lsa_leads'))) return null;
-    const [leads, won] = await Promise.all([leadCounts(start, end), wonCounts(since, until, excludeRows)]);
+    const [leads, won, feedback] = await Promise.all([
+      leadCounts(start, end),
+      wonCounts(since, until, excludeRows),
+      feedbackCounts(start, end).catch(() => null),
+    ]);
     const spend = lsaSpend(campaigns);
     const performanceMaxPresent = lsaPerformanceMaxPresent(campaigns);
     return {
       ...leads,
       ...won,
+      ...(feedback ? { feedback } : {}),
       spend,
       costPerWon: performanceMaxPresent ? null : costPerWon(spend, won.booked),
       ...(performanceMaxPresent ? { performanceMaxPresent: true, cplUnavailableReason: 'Performance Max ran alongside Local Services — standalone CPL is unavailable' } : {}),

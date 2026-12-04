@@ -99,6 +99,9 @@ function mapLead(row, conversation, account) {
   if (!id) return null;
   const contact = lead.contact_details || {};
   const credit = lead.credit_details?.credit_state;
+  const phone = consumerPhone(contact.phone_number);
+  const { hashPhoneIdentity } = require('./google-lsa-feedback');
+  const phoneHash = hashPhoneIdentity(phone);
   return {
     google_lead_id: id,
     account_id: account,
@@ -106,11 +109,14 @@ function mapLead(row, conversation, account) {
     lead_status: LEAD_STATUS[lead.lead_status] || (typeof lead.lead_status === 'string' ? lead.lead_status : null),
     category_id: lead.category_id ? String(lead.category_id) : null,
     service_id: lead.service_id ? String(lead.service_id) : null,
-    consumer_phone: consumerPhone(contact.phone_number),
+    consumer_phone: phone,
     consumer_name: contact.consumer_name ? String(contact.consumer_name) : null,
     lead_created_at: parseAccountTime(lead.creation_date_time),
     charged: typeof lead.lead_charged === 'boolean' ? lead.lead_charged : null,
     credit_state: CREDIT_STATE[credit] || (typeof credit === 'string' ? credit : null),
+    ...(typeof lead.lead_feedback_submitted === 'boolean' ? { google_feedback_submitted: lead.lead_feedback_submitted } : {}),
+    // Preserve stored phone hash if Google later wipes contact_details on aged leads.
+    ...(phoneHash ? { consumer_phone_hash: phoneHash } : {}),
     // Only when Google's conversation read gave this lead's call: an upsert
     // never replaces a stored call time with a gap.
     ...(conversation ? { call_started_at: conversation.startedAt, call_duration_seconds: conversation.durationSeconds } : {}),
@@ -187,7 +193,8 @@ function leadQuery(since, until) {
       local_services_lead.contact_details,
       local_services_lead.creation_date_time,
       local_services_lead.lead_charged,
-      local_services_lead.credit_details.credit_state
+      local_services_lead.credit_details.credit_state,
+      local_services_lead.lead_feedback_submitted
     FROM local_services_lead
     WHERE local_services_lead.creation_date_time >= '${since} 00:00:00'
       AND local_services_lead.creation_date_time <= '${until} 23:59:59'
@@ -755,7 +762,16 @@ async function runLeadSync() {
   // A lead that failed is retried next run; the throw puts it in job_health.
   if (relabel.failed) throw new Error(`database step relabel, ${relabel.failed} lead(s) failed`);
   if (repoint.failed) throw new Error(`database step repoint, ${repoint.failed} lead(s) failed`);
-  return { configured: true, leads: stored, ...counts, refilled, relabel, linked, repoint };
+  let feedback = null;
+  try {
+    feedback = await require('./google-lsa-feedback').runLeadFeedback({ account, customer });
+    if (feedback && feedback.mode !== 'off') {
+      logger.info(`[google-lsa-leads] Feedback (${feedback.mode}): evaluated ${feedback.evaluated}, decided ${feedback.decided}, sent ${feedback.sent}, skipped ${feedback.skipped}, failed ${feedback.failed}`);
+    }
+  } catch (err) {
+    logger.warn(`[google-lsa-leads] feedback step failed: ${errorText(err)}`);
+  }
+  return { configured: true, leads: stored, ...counts, refilled, relabel, linked, repoint, feedback };
 }
 
 // ---------------------------------------------------------------------------

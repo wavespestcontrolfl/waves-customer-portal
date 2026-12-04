@@ -58,7 +58,7 @@ beforeEach(() => {
 describe('Google field names and query shape', () => {
   test('the lead query selects the v23 lead fields, the whole contact_details message and both edges', () => {
     const gaql = leadQuery('2026-10-24', '2026-11-23');
-    for (const f of ['resource_name', 'id', 'lead_type', 'lead_status', 'category_id', 'service_id', 'contact_details', 'creation_date_time', 'lead_charged', 'credit_details.credit_state']) {
+    for (const f of ['resource_name', 'id', 'lead_type', 'lead_status', 'category_id', 'service_id', 'contact_details', 'creation_date_time', 'lead_charged', 'credit_details.credit_state', 'lead_feedback_submitted']) {
       expect(gaql).toContain(`local_services_lead.${f}`);
     }
     expect(gaql).toContain("creation_date_time >= '2026-10-24 00:00:00'");
@@ -577,6 +577,40 @@ describe('runLeadSync', () => {
     mockRows.lsa_leads = [];
     const out = await Leads.runLeadSync();
     expect(out.leads).toBe(1);
+  });
+
+  test('maps consumer_phone_hash when present, omits when wiped, and isolates feedback step errors', async () => {
+    const withPhone = mapLead({
+      local_services_lead: {
+        resource_name: 'customers/1/localServicesLeads/9',
+        lead_type: 3,
+        creation_date_time: '2026-11-20 14:05:09',
+        contact_details: { phone_number: '9415550142' },
+        lead_feedback_submitted: true,
+      },
+    }, null, ACCOUNT);
+    expect(withPhone.consumer_phone_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(withPhone.google_feedback_submitted).toBe(true);
+
+    const wiped = mapLead({
+      local_services_lead: {
+        resource_name: 'customers/1/localServicesLeads/10',
+        lead_type: 3,
+        creation_date_time: '2026-11-20 14:05:09',
+      },
+    }, null, ACCOUNT);
+    expect('consumer_phone_hash' in wiped).toBe(false);
+
+    const fbMod = require('../services/ads/google-lsa-feedback');
+    const spy = jest.spyOn(fbMod, 'runLeadFeedback').mockRejectedValueOnce(new Error('feedback_boom'));
+    mockQuery
+      .mockResolvedValueOnce([{ local_services_lead: { resource_name: 'customers/1/localServicesLeads/11', lead_type: 3, creation_date_time: '2026-11-20 14:05:09' } }])
+      .mockResolvedValueOnce([]);
+    mockRows.lsa_leads = [];
+    const out = await Leads.runLeadSync();
+    expect(out.configured).toBe(true);
+    expect(out.feedback).toBeNull();
+    spy.mockRestore();
   });
 });
 
