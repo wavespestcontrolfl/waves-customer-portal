@@ -31820,26 +31820,36 @@ const MECHANICAL_LAWN_GUIDE_SERVICES = new Set(['plugging', 'dethatching', 'top_
 async function estimateServiceDetailsScope(estimate, { preferOneTime = false } = {}) {
   const estData = parseEstimateDataSafe(estimate);
   const estResult = estData?.result || estData?.engineResult || estData || {};
-  const keys = new Set(
-    recurringServicesWithSupplements(estResult).map(recurringServiceKey).filter(Boolean),
-  );
+  const recurring = recurringServicesWithSupplements(estResult);
+  const { SPECIALTY_GUIDE_KEYS, specialtyKeysForEstimateData, collectActivePricedRows } = require('../services/estimate-service-details-specialty');
+  const keys = new Set(recurring.map(recurringServiceKey).filter((k) => k && !SPECIALTY_GUIDE_KEYS.has(k)));
   const recurringLawn = keys.has('lawn_care');
-  if (recurringLawn && !preferOneTime) return { keys, lawnScope: 'recurring', mechanicalOnly: false };
-  let lawnRows = [];
+  let breakdown = null;
   try {
-    let breakdown = null;
     try {
       breakdown = (await buildPricingBundle(estimate))?.oneTimeBreakdown || null;
     } catch { /* replay failed: fall back to the stored breakdown */ }
     if (!breakdown) breakdown = normalizeOneTimeBreakdown(estData);
-    const items = Array.isArray(breakdown?.items) ? breakdown.items : [];
-    lawnRows = items.filter((item) => ONE_TIME_LAWN_GUIDE_SERVICES.has(item?.service));
-  } catch { /* malformed one-time data: no widening (fail closed) */ }
+    if (breakdown && Array.isArray(breakdown.items) && breakdown.items.length) {
+      try {
+        breakdown = attachPublicPricingContract({ oneTimeBreakdown: breakdown }, estimate, estData)?.oneTimeBreakdown || breakdown;
+      } catch { /* keep un-reconciled breakdown if helper lacks fields */ }
+    }
+  } catch { /* malformed one-time data: fail closed */ }
+  for (const k of specialtyKeysForEstimateData(estData, breakdown, recurring, estimate)) keys.add(k);
+  const pricedRows = collectActivePricedRows(estData, breakdown, recurring, estimate);
+  const { normalizeProposal } = require('../services/estimate-proposal');
+  const pestRecurringOnly = estData?.proposal?.enabled === true
+    ? proposalPestRecurringOnly(normalizeProposal(estimate), estimate)
+    : undefined;
+  if (recurringLawn && !preferOneTime) return { keys, lawnScope: 'recurring', mechanicalOnly: false, pricedRows, pestRecurringOnly };
+  const items = Array.isArray(breakdown?.items) ? breakdown.items : [];
+  const lawnRows = items.filter((item) => ONE_TIME_LAWN_GUIDE_SERVICES.has(item?.service));
   if (lawnRows.length) {
     keys.add('lawn_care');
-    return { keys, lawnScope: 'one_time', mechanicalOnly: lawnRows.every((item) => MECHANICAL_LAWN_GUIDE_SERVICES.has(item.service)) };
+    return { keys, lawnScope: 'one_time', mechanicalOnly: lawnRows.every((item) => MECHANICAL_LAWN_GUIDE_SERVICES.has(item.service)), pricedRows, pestRecurringOnly };
   }
-  return { keys, lawnScope: recurringLawn ? 'recurring' : null, mechanicalOnly: false };
+  return { keys, lawnScope: recurringLawn ? 'recurring' : null, mechanicalOnly: false, pricedRows, pestRecurringOnly };
 }
 
 async function availableServiceGuidesForEstimate(estimate) {
@@ -31886,7 +31896,8 @@ router.get('/:token/service-details/:serviceKey/pdf', dataLimiter, async (req, r
     if (!detailsScope || !detailsScope.keys.has(serviceKey)) {
       return res.status(404).json({ error: 'Not found' });
     }
-    const content = await buildServiceDetailsContent(serviceKey, estimate, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
+    const { serviceDetailsBuildOpts } = require('../services/estimate-service-details-specialty');
+    const content = await buildServiceDetailsContent(serviceKey, estimate, serviceDetailsBuildOpts(serviceKey, detailsScope));
     const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
     const buffer = await renderServiceDetailsPdf(content);
     if (req.method === 'GET' && shouldCountView(req, clientIp(req), estimate)) {
@@ -32032,7 +32043,8 @@ router.post('/:token/service-details/send', serviceDetailsSendLimiter, async (re
 
     if (channel === 'email') {
       if (!contact.customerEmail) return res.status(400).json({ error: 'No email on this estimate' });
-      const content = await buildServiceDetailsContent(serviceKey, estimate, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
+      const { serviceDetailsBuildOpts } = require('../services/estimate-service-details-specialty');
+      const content = await buildServiceDetailsContent(serviceKey, estimate, serviceDetailsBuildOpts(serviceKey, detailsScope));
       const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
       const buffer = await renderServiceDetailsPdf(content);
       if (!(await stillOnCustomerSurface())) return res.status(404).json({ error: 'Estimate not found' });

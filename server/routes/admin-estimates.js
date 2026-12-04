@@ -758,7 +758,8 @@ async function prepareServiceGuideBeforeSend(estimate, sendMethod, rawKey, claim
     const { renderServiceDetailsPdf } = require('../services/pdf/service-details-pdf');
     const { estimateServiceDetailsScope } = require('./estimate-public');
     const detailsScope = await estimateServiceDetailsScope(freshForGuide, { preferOneTime: validated.scope === 'one_time' });
-    const content = await buildServiceDetailsContent(validated.key, freshForGuide, { lawnScope: detailsScope.lawnScope, mechanicalOnly: detailsScope.mechanicalOnly });
+    const { serviceDetailsBuildOpts } = require('../services/estimate-service-details-specialty');
+    const content = await buildServiceDetailsContent(validated.key, freshForGuide, serviceDetailsBuildOpts(validated.key, detailsScope));
     const buffer = await renderServiceDetailsPdf(content);
     if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('Empty service guide PDF buffer');
     return {

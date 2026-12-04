@@ -8,7 +8,7 @@ import { setGlassDefault } from '../lib/estimate-glass-copy';
 import WavesShell from '../components/brand/WavesShell';
 import TrustFooter from '../components/brand/TrustFooter';
 import { applicationMonthsBreakdown } from '../lib/estimateMonthlyAverage';
-import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, getServiceLabel, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, reportShowcaseVariantForServices } from './EstimateViewPage';
+import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, getServiceLabel, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, reportShowcaseVariantForServices } from './EstimateViewPage';
 import oneTimeCopyModule from '../../../server/services/estimate-one-time-copy.js';
 
 const { oneTimeOnlyIntelligenceCopy, resolveOneTimeServiceCopy } = oneTimeCopyModule;
@@ -1008,6 +1008,54 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(oneTimeLawnGuideOffered({ items: [{ service: 'top_dressing' }] })).toBe(true);
     expect(oneTimeLawnGuideOffered({ items: [{ service: 'lawn_care' }, { service: 'termite_foam' }] })).toBe(false);
     expect(oneTimeLawnGuideOffered(null)).toBe(false);
+  });
+
+  it('renders specialty guide buttons (bora_care, termite_trenching, rodent with/without reentry) and excludes wdo/palm', () => {
+    const { rerender } = render(<OneTimeBreakdownCard
+      breakdown={{ total: 2400, items: [{ service: 'bora_care', label: 'Bora-Care', amount: 1200 }, { service: 'termite_trenching', label: 'Termite Trenching', amount: 1200 }] }}
+      serviceDetailsRequest={request}
+    />);
+    expect(screen.getByRole('link', { name: /Read Bora-Care Wood Treatment Guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/bora_care/pdf');
+    expect(screen.getByRole('link', { name: /Read Termite Trenching Guide \(PDF\)/i }).getAttribute('href')).toContain('/service-details/termite_trenching/pdf');
+
+    rerender(<OneTimeBreakdownCard
+      breakdown={{ total: 550, items: [{ service: 'rodent_trapping', label: 'Rodent Trapping', amount: 550 }] }}
+      serviceDetailsRequest={request}
+    />);
+    expect(screen.getByRole('link', { name: /Read Rodent Remediation Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByText(/carry no 1-year re-entry guarantee unless explicitly included/i)).toBeInTheDocument();
+
+    rerender(<OneTimeBreakdownCard
+      breakdown={{ total: 2800, items: [{ service: 'rodent_exclusion', label: 'Rodent Exclusion', amount: 2800, includesReentryGuarantee: true, reentryGuaranteeMonths: 12 }] }}
+      serviceDetailsRequest={request}
+    />);
+    expect(screen.getByText(/Includes a 1-year re-entry guarantee covering up to 4 callback visits/i)).toBeInTheDocument();
+
+    rerender(<OneTimeBreakdownCard
+      breakdown={{ total: 1650, items: [{ service: 'termite_trenching', label: 'Termite Trenching', amount: 1650, warrantyTier: 'one_year', warrantyAdder: 0 }] }}
+      serviceDetailsRequest={request}
+    />);
+    expect(screen.getByText(/includes the termite retreatment warranty tier on your quote/i)).toBeInTheDocument();
+
+    rerender(<OneTimeBreakdownCard
+      breakdown={{ total: 0, items: [
+        { service: 'rodent_trapping', label: 'Rodent Trapping', amount: 550 },
+        { service: 'rodent_exclusion', label: 'Whole-Home Exclusion', amount: null, quoteRequired: true, includesReentryGuarantee: true },
+        { service: 'bora_care', label: 'Bora-Care', amount: null, quoteRequired: true },
+      ] }}
+      serviceDetailsRequest={request}
+    />);
+    expect(screen.queryByText(/Includes a 1-year re-entry guarantee covering up to 4 callback visits/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Read Bora-Care/i })).not.toBeInTheDocument();
+
+    rerender(<ProposalGuideRows
+      proposal={{ enabled: true, buildings: [{ lineItems: [{ description: 'Pre-Slab Soil Treatment', quantity: 1, unitPrice: 1800 }] }] }}
+      token="tok-prop"
+      terminalState="ready"
+      enabled
+    />);
+    expect(screen.getByRole('link', { name: /Read Commercial Service Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Read Pre-Slab Termite Guide \(PDF\)/i })).toBeInTheDocument();
   });
 });
 
