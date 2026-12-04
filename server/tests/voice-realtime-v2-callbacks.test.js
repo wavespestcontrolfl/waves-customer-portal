@@ -14,21 +14,17 @@ const {
 function makeMockDb(rows = [], { failCardUpdate = false, existingCommits = [], settledCommits = [], snoozedCommits = [], settledBells = [] } = {}) {
   const updates = [];
   const db = jest.fn((table) => {
-    let filterType = 'existing';
     const q = {
-      where: (arg) => {
-        if (arg === 'snoozed_until') filterType = 'snooze';
-        else if (arg && arg.status === 'open') filterType = 'open';
-        return q;
-      },
+      where: () => q,
       whereRaw: () => q,
-      whereIn: (col, vals) => { if (col === 'status' || (Array.isArray(vals) && vals.includes('fulfilled'))) filterType = 'settled'; return q; },
-      whereNotNull: () => q, whereNull: () => q, orWhere: () => q, forUpdate: () => q,
+      whereIn: () => q,
+      whereNotNull: () => q, whereNull: () => q, orWhere: () => q, orWhereExists: () => q, forUpdate: () => q,
       select: async () => (table === 'call_log' ? rows : []),
-      first: async () => {
+      first: async (col) => {
         if (table === 'call_commitments') {
-          if (filterType === 'snooze') return snoozedCommits[0] || null;
-          if (filterType === 'settled') return settledCommits[0] || null;
+          if (String(col) === 'id') return existingCommits[0] || null;
+          if (snoozedCommits.length) return { ...snoozedCommits[0], status: 'open' };
+          if (settledCommits.length) return { status: 'fulfilled', ...settledCommits[0] };
           return existingCommits[0] || null;
         }
         return table === 'notifications' ? (settledBells[0] || null) : (table === 'call_log' ? { id: 'cl-lookup' } : null);
@@ -127,11 +123,22 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
 
     // Existing commitment preserves evidence (upsert not called); active snooze & deduped bell do not increment alerted
     mockUpsertCommitments.mockClear();
-    const { db: existDb } = makeMockDb(rows, { existingCommits: [{ id: 'c-1' }], snoozedCommits: [{ id: 'c-1' }] });
+    const { db: existDb } = makeMockDb(rows, { existingCommits: [{ id: 'c-1', status: 'open', snoozed_until: '2026-06-24T15:00:00Z' }], snoozedCommits: [{ id: 'c-1', snoozed_until: '2026-06-24T15:00:00Z' }] });
     const notifyDedup = jest.fn(async () => ({ id: 'n-dedup', deduped: true }));
     const existRes = await sweepOverdueVoiceV2Callbacks({ db: existDb, notificationService: { notifyAdmin: notifyDedup }, now: new Date('2026-06-24T13:30:00Z') });
     expect(existRes).toEqual({ skipped: false, checked: 2, overdue: 0, alerted: 0 });
     expect(mockUpsertCommitments).not.toHaveBeenCalled();
+
+    // Reopened commitment restores fulfilled card to pending and includes commitment_id + versioned dedupeKey on bell
+    const reopenedRow = { id: 9, twilio_call_sid: 'CA-reopen', from_phone: '+19415550109', created_at: new Date('2026-06-24T11:00:00Z'), call_summary: 'Reopened callback', metadata: { gpt_live: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: true, callback_card: { status: 'fulfilled', commitment_synced: true, notified_at: '2026-06-24T11:05:00Z', created_at: '2026-06-24T11:01:00Z' } } } };
+    const { db: reopenDb } = makeMockDb([reopenedRow], { existingCommits: [{ id: 'c-reopen', status: 'open', reviewed_at: '2026-06-24T12:00:00Z' }] });
+    const notifyReopen = jest.fn(async () => ({ id: 'n-reopen' }));
+    expect(await sweepOverdueVoiceV2Callbacks({ db: reopenDb, notificationService: { notifyAdmin: notifyReopen }, now: new Date('2026-06-24T12:35:00Z') }))
+      .toEqual({ skipped: false, checked: 1, overdue: 1, alerted: 1 });
+    expect(notifyReopen).toHaveBeenCalledWith('alert', expect.stringContaining('35 biz min'), 'Reopened callback', expect.objectContaining({
+      dedupeKey: expect.stringMatching(/^voice_v2_callback_overdue:CA-reopen:v\d+$/),
+      metadata: expect.objectContaining({ commitment_id: 'c-reopen' }),
+    }));
 
     const { db: noSnoozeDb } = makeMockDb([rows[1]]);
     const dedupOnly = await sweepOverdueVoiceV2Callbacks({ db: noSnoozeDb, notificationService: { notifyAdmin: notifyDedup }, now: new Date('2026-06-24T13:30:00Z') });

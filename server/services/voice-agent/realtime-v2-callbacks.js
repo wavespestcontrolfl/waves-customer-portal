@@ -2,7 +2,6 @@
 const logger = require('../logger');
 const { voiceRealtimeV2Live } = require('../../config/feature-gates');
 const { etParts, etDateString, addETDays } = require('../../utils/datetime-et');
-
 const OVERDUE_BUSINESS_MINUTES = 30, BIZ_START_MIN = 480, BIZ_END_MIN = 1080, LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 const PRIORITY_RANK = Object.freeze({ urgent: 3, booked_needs_confirm: 2, standard: 1 });
 const PRIORITY_LABEL = Object.freeze({ urgent: 'URGENT callback', booked_needs_confirm: 'Confirm booking callback', standard: 'Staff callback' });
@@ -14,12 +13,10 @@ const OTHER_CH_RE = /\b(?:text\w*|sms|messag\w*|e-?mail\w*)\b/i;
 const TOTAL_STOP_RE = /\b(?:contact\w*|communicat\w*|reach\w*|bother\w*|remove\b|unsubscribe\b|opt(?:\s+(?:me|us))?\s*out\b|leave\s+(?:me|us)\s+alone|take\s+(?:me|us|[^,;.!?]{0,20}?)\s+off)\b/i;
 const POS_DONT_CALL_RE = /\b(?:don'?t|do not|never)\s+(?:ever\s+)?(?:forget|fail|hesitate)\s+to\s+call\b/i;
 const ONLY_NON_PHONE_RE = /\b(?:text|sms|e-?mail)s?\s+only\b|\bno\s+(?:me\s+)?llam\w*|\bsin\s+llamadas\b/i;
-
 const sanitizeText = (v, max = 220) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
 const errCode = (err) => String((err && (err.code || err.name)) || 'error').replace(/[^\w.-]/g, '').slice(0, 32);
 const parseMeta = (m) => (typeof m === 'string' ? (() => { try { return JSON.parse(m); } catch { return {}; } })() : (m || {}));
-const bellKeys = (callSid) => [`voice_v2_callback:${callSid}`, `voice_v2_callback_overdue:${callSid}`];
-
+const whereCallBell = (q, conn, callSid) => q.where((w) => w.where(conn.raw("metadata->>'dedupeKey'"), `voice_v2_callback:${callSid}`).orWhereRaw("metadata->>'dedupeKey' LIKE ?", [`voice_v2_callback_overdue:${callSid}%`]));
 function inspectStopClause(c) {
   const [stopped, kept = ''] = c.split(/\s+\b(?:except(?:\s+for)?|other than|besides|unless|only)\b/i);
   const keptPhone = PHONE_CH_RE.test(kept), head = STOP_HEAD_RE.test(stopped);
@@ -28,7 +25,6 @@ function inspectStopClause(c) {
   const nonPhoneOnlyStop = head && OTHER_CH_RE.test(stopped) && !PHONE_CH_RE.test(stopped) && !TOTAL_STOP_RE.test(stopped);
   return { declinedPhone, totalStop, nonPhoneOnlyStop, keptPhone };
 }
-
 function isPhoneCallbackSuppressed(args = {}) {
   const pref = String(args.preferred_contact_method || '').trim().toLowerCase();
   if (pref === 'email' || pref === 'sms') return true;
@@ -83,7 +79,7 @@ async function notifyAndStampBell(db, notify, opts, card, summary, stampedAt = n
   try {
     sent = Boolean(await notify.notifyAdmin('lead', `${PRIORITY_LABEL[card.priority]}: ${label}`, summary, {
       dedupeKey: `voice_v2_callback:${opts.callSid}`, dedupeOpenOnly: false, link: card.lead_id ? `/admin/leads?leadId=${card.lead_id}` : '/admin/communications',
-      metadata: { priority: card.priority, rank: card.rank, callSid: opts.callSid, leadId: card.lead_id, outboundAiCall: false, triggerKey: 'voice_v2_callback_card' },
+      metadata: { priority: card.priority, rank: card.rank, callSid: opts.callSid, leadId: card.lead_id, ...(opts.commitmentId ? { commitment_id: opts.commitmentId } : {}), outboundAiCall: false, triggerKey: 'voice_v2_callback_card' },
     }));
   } catch (err) { logger.warn(`[voice-v2-callbacks] lead notify failed callSid=${opts.callSid} code=${errCode(err)}`); }
   if (!sent) return false;
@@ -93,23 +89,24 @@ async function notifyAndStampBell(db, notify, opts, card, summary, stampedAt = n
 }
 const resolveCallLogId = async (db, callSid, explicitId) => explicitId || (await db('call_log').where({ twilio_call_sid: callSid }).first('id').catch(() => null))?.id || null;
 async function ensureCommitmentCard(db, { callLogId, card, cleanSummary }) {
-  if (!callLogId) return false;
+  if (!callLogId) return { ok: false, commitmentId: null };
   try {
     return await db.transaction(async (trx) => {
       await require('../../utils/triage-locks').lockTriageCall(trx, callLogId);
-      const existing = await trx('call_commitments').where({ call_log_id: callLogId, party: 'waves', kind: 'callback' }).first('id'), callbackCards = require('../callback-cards');
-      let ok = true;
+      const q = () => trx('call_commitments').where({ call_log_id: callLogId, party: 'waves', kind: 'callback' });
+      let existing = await q().first('id'), ok = true;
       if (!existing) {
         const res = await require('../call-commitments').upsertCommitments(trx, callLogId, [{
           party: 'waves', kind: 'callback', channel: 'call', origin: 'realtime_v2',
           description: `[${card.priority}] ${cleanSummary}`.slice(0, 2000), due_at: null, due_basis: null, confidence: 0.95, evidence: [],
         }], { generation: null, extractorVersion: 'realtime-v2' });
         ok = Boolean(res?.written);
+        if (ok) existing = await q().first('id').catch(() => null);
       }
-      if (ok && callbackCards.enabled()) await callbackCards.prepareCallbackCards(trx, { callId: callLogId });
-      return ok;
+      if (ok && require('../callback-cards').enabled()) await require('../callback-cards').prepareCallbackCards(trx, { callId: callLogId });
+      return { ok, commitmentId: existing?.id || null };
     });
-  } catch (err) { logger.warn(`[voice-v2-callbacks] commitment write failed callId=${callLogId} code=${errCode(err)}`); return false; }
+  } catch (err) { logger.warn(`[voice-v2-callbacks] commitment write failed callId=${callLogId} code=${errCode(err)}`); return { ok: false, commitmentId: null }; }
 }
 async function createVoiceV2CallbackCard(opts = {}) {
   if (!voiceRealtimeV2Live()) return { skipped: true, reason: 'gate_off' };
@@ -127,90 +124,92 @@ async function createVoiceV2CallbackCard(opts = {}) {
       updated_at: new Date(),
     });
   } catch (err) { logger.warn(`[voice-v2-callbacks] card write failed callSid=${callSid} code=${errCode(err)}`); return { skipped: false, persisted: false, card }; }
-  const commitmentSynced = await ensureCommitmentCard(db, { callLogId: await resolveCallLogId(db, callSid, opts.callLogId), card, cleanSummary });
+  const { ok: commitmentSynced, commitmentId } = await ensureCommitmentCard(db, { callLogId: await resolveCallLogId(db, callSid, opts.callLogId), card, cleanSummary });
   if (commitmentSynced) { card.commitment_synced = true; await stampJsonPath(db, callSid, '{gpt_live,callback_card,commitment_synced}', true).catch(() => {}); }
-  const notified = await notifyAndStampBell(db, notify, opts, card, cleanSummary, nowDate);
-  return { skipped: false, persisted: true, notified, commitmentSynced, card };
+  const notified = await notifyAndStampBell(db, notify, { ...opts, commitmentId }, card, cleanSummary, nowDate);
+  return { skipped: false, persisted: true, notified, commitmentSynced, commitmentId, card };
 }
 
-async function isCallbackSettled(conn, row, lock = false) {
-  if (row.id) {
-    const cq = conn('call_commitments').where({ call_log_id: row.id, party: 'waves', kind: 'callback' }).whereIn('status', ['fulfilled', 'dismissed']);
-    if (lock && typeof cq.forUpdate === 'function') cq.forUpdate();
-    if (await cq.first('id').catch(() => null)) return true;
-  }
-  const bq = conn('notifications').where({ recipient_type: 'admin' }).whereIn(conn.raw("metadata->>'dedupeKey'"), bellKeys(row.twilio_call_sid))
-    .whereNotNull('done_at').whereRaw("COALESCE(done_by, '') NOT IN ('retention', 'quiet-72h')");
+async function fetchCommitment(conn, callLogId, lock = false) {
+  if (!callLogId) return null;
+  const q = conn('call_commitments').where({ call_log_id: callLogId, party: 'waves', kind: 'callback' });
+  if (lock && typeof q.forUpdate === 'function') q.forUpdate();
+  return q.first('id', 'status', 'reviewed_at', 'snoozed_until').catch(() => null);
+}
+async function isCallbackSettled(conn, row, commitRow, lock = false) {
+  if (commitRow && ['fulfilled', 'dismissed'].includes(commitRow.status)) return true;
+  const bq = whereCallBell(conn('notifications').where({ recipient_type: 'admin' }), conn, row.twilio_call_sid)
+    .whereNotNull('done_at').whereRaw("COALESCE(done_by, '') NOT IN ('retention', 'quiet-72h')").whereRaw("COALESCE(done_by, '') NOT LIKE 'callback:%'");
+  if (commitRow?.status === 'open' && commitRow.reviewed_at) bq.where('done_at', '>', new Date(commitRow.reviewed_at));
   if (lock && typeof bq.forUpdate === 'function') bq.forUpdate();
   return Boolean(await bq.first('id').catch(() => null));
 }
-async function closeIfSettled(db, row) {
+async function inspectAndCloseIfSettled(db, row) {
   try {
     return await db.transaction(async (trx) => {
       if (row.id) await require('../../utils/triage-locks').lockTriageCall(trx, row.id);
-      if (!await isCallbackSettled(trx, row, true)) return false;
+      const commitRow = await fetchCommitment(trx, row.id, true);
+      if (!await isCallbackSettled(trx, row, commitRow, true)) return { settled: false, commitRow };
       await trx('call_log').where({ twilio_call_sid: row.twilio_call_sid }).update({
         metadata: trx.raw("jsonb_set(jsonb_set(COALESCE(metadata, '{}'::jsonb), '{gpt_live}', COALESCE(metadata->'gpt_live', '{}'::jsonb), true), '{gpt_live,callback_card}', COALESCE(metadata->'gpt_live'->'callback_card', '{}'::jsonb) || '{\"status\":\"fulfilled\"}'::jsonb, true)"),
         updated_at: new Date(),
       });
-      await trx('notifications').where({ recipient_type: 'admin' }).whereIn(trx.raw("metadata->>'dedupeKey'"), bellKeys(row.twilio_call_sid))
-        .whereNull('done_at').update({ done_at: new Date(), read_at: trx.raw('COALESCE(read_at, NOW())') });
+      await whereCallBell(trx('notifications').where({ recipient_type: 'admin' }), trx, row.twilio_call_sid).whereNull('done_at').update({ done_at: new Date(), read_at: trx.raw('COALESCE(read_at, NOW())') });
       if (row.id) await trx('call_commitments').where({ call_log_id: row.id, party: 'waves', kind: 'callback', status: 'open' }).update({ human_state: 'confirmed', status: 'fulfilled', fulfillment: JSON.stringify({ kind: 'manual', basis: 'admin_bell_closed' }), fulfilled_at: new Date(), updated_at: new Date() });
-      return true;
+      return { settled: true, commitRow };
     });
-  } catch (err) { logger.warn(`[voice-v2-callbacks] settle write failed callSid=${row.twilio_call_sid} code=${errCode(err)}`); return false; }
+  } catch (err) { logger.warn(`[voice-v2-callbacks] settle write failed callSid=${row.twilio_call_sid} code=${errCode(err)}`); return { settled: false, commitRow: null }; }
 }
 function resolveCallCompletedAt(row, meta) {
   if (meta?.ended_at) { const d = new Date(meta.ended_at); if (!Number.isNaN(d.getTime())) return d; }
-  const { callEndedAt } = require('../call-commitments');
-  if (row?.duration_seconds || row?.bridged_at) { const d = callEndedAt?.(row); if (d) return d; }
+  const d = (row?.duration_seconds || row?.bridged_at) ? require('../call-commitments').callEndedAt?.(row) : null;
+  if (d) return d;
   const created = row?.created_at ? new Date(row.created_at) : null;
-  if (!created || Number.isNaN(created.getTime())) return new Date();
-  return new Date(created.getTime() + Math.max(0, Number(meta?.gpt_live?.usage_seconds) || 0) * 1000);
+  return created && !Number.isNaN(created.getTime()) ? new Date(created.getTime() + Math.max(0, Number(meta?.gpt_live?.usage_seconds) || 0) * 1000) : new Date();
 }
-async function isCallbackSnoozed(db, row, nowDate) {
-  return Boolean(row.id && await db('call_commitments').where({ call_log_id: row.id, party: 'waves', kind: 'callback', status: 'open' }).where('snoozed_until', '>', nowDate).first('id').catch(() => null));
-}
-async function syncExistingCard(row, card, leadId, opts) {
+async function syncExistingCard(row, card, leadId, commitRow, opts) {
   const summary = sanitizeText(card.summary || row.call_summary) || 'Pending staff callback';
-  if (!card.commitment_synced && row.id && await ensureCommitmentCard(opts.db, { callLogId: row.id, card, cleanSummary: summary })) {
-    card.commitment_synced = true;
-    await stampJsonPath(opts.db, row.twilio_call_sid, '{gpt_live,callback_card,commitment_synced}', true).catch(() => {});
+  if (commitRow?.status === 'open' && card.status === 'fulfilled') {
+    card.status = 'pending'; card.created_at = new Date(commitRow.reviewed_at || Date.now()).toISOString();
+    await stampJsonPath(opts.db, row.twilio_call_sid, '{gpt_live,callback_card}', card).catch(() => {});
   }
-  if (!card.notified_at) await notifyAndStampBell(opts.db, opts.notificationService, { callSid: row.twilio_call_sid, fromPhone: row.from_phone || null }, { ...card, lead_id: card.lead_id || leadId }, summary).then((ok) => { if (ok) card.notified_at = new Date().toISOString(); });
-  return card;
+  if (!card.commitment_synced && row.id) {
+    const sync = await ensureCommitmentCard(opts.db, { callLogId: row.id, card, cleanSummary: summary });
+    if (sync.ok) { card.commitment_synced = true; await stampJsonPath(opts.db, row.twilio_call_sid, '{gpt_live,callback_card,commitment_synced}', true).catch(() => {}); }
+    if (!commitRow && sync.commitmentId) commitRow = { id: sync.commitmentId };
+  }
+  if (!card.notified_at) await notifyAndStampBell(opts.db, opts.notificationService, { callSid: row.twilio_call_sid, fromPhone: row.from_phone || null, commitmentId: commitRow?.id || null }, { ...card, lead_id: card.lead_id || leadId }, summary).then((ok) => { if (ok) card.notified_at = new Date().toISOString(); });
+  return { card, commitmentId: commitRow?.id || null };
 }
-async function reconcileRowCard(row, meta, opts) {
+async function reconcileRowCard(row, meta, commitRow, opts) {
   const gptLive = meta.gpt_live || {}, leadId = meta.relay_lead_id || gptLive.callback_card?.lead_id || null;
-  if (gptLive.callback_card) return syncExistingCard(row, gptLive.callback_card, leadId, opts);
+  if (gptLive.callback_card) return syncExistingCard(row, gptLive.callback_card, leadId, commitRow, opts);
   const phone = row.from_phone || gptLive.callback_phone || null;
-  if (!isCallbackEligible({ closeState: gptLive.close_state, liveMeta: gptLive, fromPhone: phone })) return null;
-  const res = await createVoiceV2CallbackCard({
-    db: opts.db, notificationService: opts.notificationService, callLogId: row.id, callSid: row.twilio_call_sid, capturedLeadId: leadId,
-    closeState: gptLive.close_state, fromPhone: phone, summary: row.call_summary || null,
-    bookedNeedsConfirm: gptLive.booking_pending === true, contactRestricted: gptLive.contact_restricted === true, now: resolveCallCompletedAt(row, meta),
-  });
-  return res.persisted ? res.card : null;
+  if (!isCallbackEligible({ closeState: gptLive.close_state, liveMeta: gptLive, fromPhone: phone })) return { card: null, commitmentId: null };
+  const res = await createVoiceV2CallbackCard({ db: opts.db, notificationService: opts.notificationService, callLogId: row.id, callSid: row.twilio_call_sid, capturedLeadId: leadId, closeState: gptLive.close_state, fromPhone: phone, summary: row.call_summary || null, bookedNeedsConfirm: gptLive.booking_pending === true, contactRestricted: gptLive.contact_restricted === true, now: resolveCallCompletedAt(row, meta) });
+  return { card: res.persisted ? res.card : null, commitmentId: res.commitmentId || commitRow?.id || null };
 }
-
+const isSnoozed = (commitRow, nowDate) => Boolean(commitRow?.status === 'open' && commitRow.snoozed_until && new Date(commitRow.snoozed_until) > nowDate);
+const overdueDedupeKey = (callSid, commitRow) => {
+  const ts = commitRow?.snoozed_until || commitRow?.reviewed_at;
+  return `voice_v2_callback_overdue:${callSid}${ts ? `:v${new Date(ts).getTime()}` : ''}`;
+};
 async function processSweepRow(db, notify, row, nowDate) {
-  const meta = parseMeta(row.metadata);
-  if (await closeIfSettled(db, row) || await isCallbackSnoozed(db, row, nowDate)) return { overdue: 0, alerted: 0 };
-  const card = await reconcileRowCard(row, meta, { db, notificationService: notify });
+  const meta = parseMeta(row.metadata), { settled, commitRow } = await inspectAndCloseIfSettled(db, row);
+  if (settled || isSnoozed(commitRow, nowDate)) return { overdue: 0, alerted: 0 };
+  const { card, commitmentId } = await reconcileRowCard(row, meta, commitRow, { db, notificationService: notify });
   if (!card) return { overdue: 0, alerted: 0 };
   const mins = businessMinutesBetween(card.created_at || resolveCallCompletedAt(row, meta), nowDate);
   if (mins < OVERDUE_BUSINESS_MINUTES) return { overdue: 0, alerted: 0 };
   const leadRef = card.lead_id || meta.relay_lead_id;
   try {
     const sent = await notify.notifyAdmin('alert', `Overdue voice callback (${mins} biz min)`, sanitizeText(card.summary || row.call_summary) || 'Pending staff callback', {
-      dedupeKey: `voice_v2_callback_overdue:${row.twilio_call_sid}`, dedupeOpenOnly: true,
-      link: leadRef ? `/admin/leads?leadId=${leadRef}` : '/admin/communications',
-      metadata: { callSid: row.twilio_call_sid, overdueBizMins: mins, priority: card.priority || 'standard', outboundAiCall: false },
+      dedupeKey: overdueDedupeKey(row.twilio_call_sid, commitRow), dedupeOpenOnly: true, link: leadRef ? `/admin/leads?leadId=${leadRef}` : '/admin/communications',
+      metadata: { callSid: row.twilio_call_sid, ...(commitmentId ? { commitment_id: commitmentId } : {}), overdueBizMins: mins, priority: card.priority || 'standard', outboundAiCall: false },
     });
     return { overdue: 1, alerted: (sent && !sent.deduped && !sent.suppressed) ? 1 : 0 };
   } catch (err) { logger.warn(`[voice-v2-callbacks] overdue alert failed callSid=${row.twilio_call_sid} code=${errCode(err)}`); return { overdue: 1, alerted: 0 }; }
 }
-
 async function sweepOverdueVoiceV2Callbacks(opts = {}) {
   if (!voiceRealtimeV2Live()) return { skipped: true, checked: 0, overdue: 0, alerted: 0 };
   const db = opts.db || require('../../models/db'), notify = opts.notificationService || require('../notification-service');
@@ -220,7 +219,8 @@ async function sweepOverdueVoiceV2Callbacks(opts = {}) {
     .whereRaw("COALESCE(metadata->'gpt_live'->>'contact_restricted', 'false') <> 'true'")
     .whereIn(db.raw("metadata->'gpt_live'->>'close_state'"), ['callback_owed', 'no_action'])
     .where((q) => q.whereRaw("metadata->'gpt_live'->'callback_card'->>'status' = ?", ['pending'])
-      .orWhere((q2) => q2.whereRaw("(metadata->'gpt_live'->'callback_card') IS NULL").where('created_at', '>=', cutoff).whereRaw("metadata->'gpt_live'->>'callback_eligible' = ?", ['true'])))
+      .orWhere((q2) => q2.whereRaw("(metadata->'gpt_live'->'callback_card') IS NULL").where('created_at', '>=', cutoff).whereRaw("metadata->'gpt_live'->>'callback_eligible' = ?", ['true']))
+      .orWhereExists(function openC() { this.select(1).from('call_commitments as cc').whereRaw('cc.call_log_id = call_log.id').where({ 'cc.party': 'waves', 'cc.kind': 'callback', 'cc.status': 'open' }); }))
     .select('id', 'twilio_call_sid', 'created_at', 'bridged_at', 'duration_seconds', 'direction', 'from_phone', 'call_summary', 'metadata');
   let overdue = 0, alerted = 0;
   for (const row of rows) { const r = await processSweepRow(db, notify, row, nowDate); overdue += r.overdue; alerted += r.alerted; }
