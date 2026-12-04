@@ -15,9 +15,9 @@ const CLEANOUT_SERVICE_KEY_MAP = new Map([
   ['roach_2_visit', 'german_roach'], ['roach_4_visit', 'german_roach'], ['commercial_roach', 'german_roach'],
   ['bed_bug', 'bed_bug'], ['bedbug', 'bed_bug'], ['bed_bug_heat', 'bed_bug'], ['bed_bug_chemical', 'bed_bug'],
   ['bed_bug_hybrid', 'bed_bug'], ['bed_bugs', 'bed_bug'],
-  ['flea', 'flea'], ['flea_treatment', 'flea'], ['flea_cleanout', 'flea'], ['flea_interior', 'flea'], ['flea_yard', 'flea'], ['flea_tick', 'flea'],
-  ['wasp', 'wasp'], ['wasp_nest', 'wasp'], ['wasp_hornet', 'wasp'], ['hornet', 'wasp'], ['yellow_jacket', 'wasp'], ['yellowjacket', 'wasp'], ['stinging_insect', 'wasp'],
-  ['mosquito_misting', 'mosquito_misting'], ['mosquito_misting_install', 'mosquito_misting'], ['mosquito_misting_service', 'mosquito_misting'],
+  ['flea', 'flea'], ['flea_treatment', 'flea'], ['flea_cleanout', 'flea'], ['flea_interior', 'flea'], ['flea_yard', 'flea'], ['flea_tick', 'flea'], ['flea_package', 'flea'],
+  ['wasp', 'wasp'], ['wasp_nest', 'wasp'], ['wasp_hornet', 'wasp'], ['hornet', 'wasp'], ['yellow_jacket', 'wasp'], ['yellowjacket', 'wasp'], ['stinging_insect', 'wasp'], ['stinging_insect_v2', 'wasp'],
+  ['mosquito_misting', 'mosquito_misting'], ['mosquito_misting_install', 'mosquito_misting'], ['mosquito_misting_installation', 'mosquito_misting'], ['mosquito_misting_service', 'mosquito_misting'],
   ['mosquito_misting_refill', 'mosquito_misting'], ['mosquito_misting_system', 'mosquito_misting'], ['misting_system', 'mosquito_misting'],
   ['misting_install', 'mosquito_misting'], ['misting_service', 'mosquito_misting'],
 ]);
@@ -196,14 +196,40 @@ function applyGermanRoach(content, rows) {
   };
 }
 
-function applyBedBug(content, rows) {
-  const text = rows.map(rowText).join(' ');
+function parseEstSafe(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw) || {}; } catch { return {}; }
+}
+
+function applyBedBug(content, rows, estimate) {
+  const estData = parseEstSafe(estimate && estimate.estimate_data);
+  const text = rows.map((r) => `${rowText(r)} ${r.detail || ''} ${r.equipment || ''}`).join(' ').toLowerCase();
+  const rawEq = rows.map((r) => r.equipment).find(Boolean) || (estData.bedBug && estData.bedBug.equipment) || '';
+  const isSubcontract = /\bsubcontract\b/i.test(`${text} ${rawEq}`);
   const hasHeat = /\b(bed_bug_heat|hybrid|heat|thermal|greentech)\b/i.test(text);
   const hasChem = /\b(bed_bug_chemical|chemical|hybrid)\b/i.test(text);
   const warrantyOk = rows.some((r) => r.warrantyEligible === true);
   let next = content;
-  if (hasHeat && !hasChem) next = { ...next, ctaMicro: 'GreenTech ePro 600 thermal zones (up to 600 sq ft/zone) · 10–14 day verification · Prep checklist required', showProducts: false, products: [] };
-  else if (!hasHeat && hasChem) next = { ...next, ctaMicro: 'Residual chemical cycle · 10–14 day egg-hatch follow-up · Prep checklist required', included: next.included.map((l) => (l.includes('GreenTech') ? 'Residual liquid and dust treatments targeted across bedroom seams, box springs, baseboards, and harborage voids' : l)) };
+  if (hasHeat && isSubcontract) {
+    next = {
+      ...next,
+      ctaMicro: 'Subcontracted thermal treatment · Licensed partner scheduling · Prep checklist required',
+      included: next.included.map((l) => (l.includes('GreenTech') ? 'Controlled thermal bed bug treatment performed by our licensed thermal partner across scoped areas' : l)),
+      sections: next.sections.map((s) => ({ ...s, bullets: s.bullets.map((b) => (b.includes('GreenTech') ? 'Remove aerosols, pressurized cans, wax candles, oil paintings, medications, indoor plants, and pets before thermal service.' : b)) })),
+      faq: [next.faq[0], { q: 'How is subcontracted heat scheduled?', a: 'Our thermal partner coordinates pre-service preparation and exact treatment zone planning ahead of arrival.' }, next.faq[2]],
+    };
+  } else if (hasHeat && !hasChem) {
+    next = { ...next, ctaMicro: 'GreenTech ePro 600 thermal zones (up to 600 sq ft/zone) · 10–14 day verification · Prep checklist required', showProducts: false, products: [] };
+  } else if (!hasHeat && hasChem) {
+    next = {
+      ...next,
+      ctaMicro: 'Residual chemical cycle · 10–14 day egg-hatch follow-up · Prep checklist required',
+      included: next.included.map((l) => (l.includes('GreenTech') ? 'Residual liquid and dust treatments targeted across bedroom seams, box springs, baseboards, and harborage voids' : l)),
+      sections: next.sections.map((s) => ({ ...s, bullets: s.bullets.map((b) => (b.includes('GreenTech') ? 'Vacuum, bag and hot-wash linens, and clear mattresses/baseboards before arrival so liquid and dust applications reach every seam.' : b)) })),
+      faq: [next.faq[0], { q: 'Why does chemical treatment include a 10–14 day follow-up?', a: 'Insect eggs are shielded until hatch; the 10–14 day visit inspects monitors and targets newly emerged nymphs cleanly.' }, next.faq[2]],
+    };
+  }
   if (warrantyOk) next = { ...next, ctaMicro: `${next.ctaMicro} · Written 30-day callback when prep is complete`, included: [...next.included, 'Written 30-day treated-area callback coverage when the full pre-service prep checklist is completed before arrival'] };
   return next;
 }
@@ -211,7 +237,7 @@ function applyBedBug(content, rows) {
 function applyFlea(content, rows) {
   const text = rows.map(rowText).join(' ');
   const interiorOnly = /\bflea_interior|\binterior\b/i.test(text) && !/\bflea_yard|\byard\b|\bexterior\b/i.test(text);
-  const warrantyOk = rows.some((r) => r.warrantyEligible === true || Boolean(r.warrantyType));
+  const warrantyOk = rows.some((r) => r.warrantyEligible === true || r.warrantyType === 'conditional_retreat');
   let next = !interiorOnly ? content : {
     ...content,
     ctaMicro: 'Interior IGR life-cycle treatment · Pet vet coordination required · Daily vacuuming 10–14 days',
@@ -235,15 +261,25 @@ function applyWasp(content, rows) {
   };
 }
 
-function applyMisting(content, rows) {
-  const text = rows.map((r) => `${rowText(r)} ${r.solution || ''} ${r.refillProduct || ''} ${r.formula || ''}`).join(' ').toLowerCase();
+function resolveMistingSolution(rows, estData) {
+  const mist = (estData && estData.misting && estData.misting.refill && estData.misting.refill.solution)
+    || (estData && estData.pricingKnobs && estData.pricingKnobs.refillSolution) || '';
+  const rowSol = rows.map((r) => `${rowText(r)} ${r.detail || ''} ${r.solution || ''} ${r.refillProduct || ''} ${r.formula || ''} ${(r.pricingKnobs && r.pricingKnobs.refillSolution) || ''}`).join(' ');
+  const raw = `${mist} ${rowSol}`.toLowerCase();
+  if (/\b(natural|botanical|pyrethrin|essential|cedar|rosemary)\b/i.test(raw)) return 'natural';
+  if (/\b(standard|premium|permethrin|sector|riposte)\b/i.test(raw)) return 'synthetic';
+  return 'unknown';
+}
+
+function applyMisting(content, rows, estimate) {
+  const estData = parseEstSafe(estimate && estimate.estimate_data);
+  const text = rows.map(rowText).join(' ');
   const install = /\binstall\b/i.test(text);
   const service = /\bservice\b|\brefill\b|\brecharge\b|\bprogram\b/i.test(text);
-  const isBotanical = /\bbotanical|\bessential|\bcedar|\brosemary/i.test(text);
-  const isPerm = /\bpermethrin|\bsector/i.test(text);
-  let products = content.products || [];
-  if (isBotanical && !isPerm) products = products.filter((p) => !/permethrin|sector/i.test(`${p.name || ''} ${p.active_ingredient || ''}`));
-  else if (isPerm && !isBotanical) products = products.filter((p) => !/botanical|rosemary|cedar/i.test(`${p.name || ''} ${p.active_ingredient || ''}`));
+  const sol = resolveMistingSolution(rows, estData);
+  const products = sol === 'natural'
+    ? (content.products || []).filter((p) => !/permethrin|sector/i.test(`${p.name || ''} ${p.active_ingredient || ''}`))
+    : (sol === 'synthetic' ? (content.products || []).filter((p) => !/botanical|rosemary|cedar/i.test(`${p.name || ''} ${p.active_ingredient || ''}`)) : []);
   const micro = install && !service ? 'Custom misting installation · GFCI + hose spigot needed · Dawn/dusk pollinator-aware timing' : (service && !install ? 'Scheduled misting refill & check · Follows your quoted maintenance plan · Nozzle/filter calibration' : content.ctaMicro);
   return { ...content, ctaMicro: micro, products, showProducts: products.length > 0 && content.showProducts !== false };
 }
@@ -254,7 +290,7 @@ function customizeCleanoutContent(serviceKey, content, estimate, options = {}, k
   const fn = CUSTOMIZERS[serviceKey];
   if (!fn) return content;
   const rows = filterScopeRows(serviceKey, options.pricedRows, keyFn);
-  return rows.length ? fn(content, rows) : content;
+  return rows.length ? fn(content, rows, estimate) : content;
 }
 
 module.exports = {

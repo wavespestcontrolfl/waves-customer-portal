@@ -1072,9 +1072,9 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
         { service: 'german_roach', label: 'German Roach Cleanout', amount: 425 },
         { service: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment (2 Visits)', amount: 325 },
         { service: 'bed_bug_heat', label: 'Bed Bug Heat', amount: 1200 },
-        { service: 'flea', label: 'Flea Treatment', amount: 325 },
-        { service: 'wasp', label: 'Wasp Nest', amount: 195 },
-        { service: 'mosquito_misting_install', label: 'Mosquito Misting Install', amount: 3200 },
+        { service: 'flea_package', label: 'Flea Treatment', amount: 325 },
+        { service: 'stinging_insect_v2', label: 'Wasp Nest', amount: 195 },
+        { service: 'mosquito_misting_installation', label: 'Mosquito Misting Install', amount: 3200 },
       ] }}
       serviceDetailsRequest={request}
     />);

@@ -115,10 +115,38 @@ describe('specialty cleanout service-details guides (PR 2B)', () => {
 
     db.__rows.products = [{ id: 'p-ms', name: 'Sector Misting Concentrate', epa_reg_number: '1021-2562', active_ingredient: 'Permethrin' }];
     const botanicalMisting = await buildServiceDetailsContent('mosquito_misting', {
-      estimate_data: { result: { oneTime: { items: [{ service: 'mosquito_misting_service', label: 'Botanical Misting Refill', solution: 'botanical', price: 199 }] } } },
+      estimate_data: { misting: { refill: { solution: 'natural' } }, result: { oneTime: { items: [{ service: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan', price: 199 }] } } },
     });
     expect(botanicalMisting.products).toEqual([]);
     expect(botanicalMisting.showProducts).toBe(false);
+
+    const subcontractHeat = await buildServiceDetailsContent('bed_bug', {
+      estimate_data: { result: { oneTime: { items: [{ service: 'bed_bug', label: 'Whole-Home Thermal Treatment', equipment: 'SUBCONTRACT', price: 2900 }] } } },
+    });
+    expect(subcontractHeat.included.join('\n')).not.toContain('GreenTech ePro 600');
+    expect(subcontractHeat.faq.map((q) => q.a).join('\n')).not.toContain('GreenTech ePro 600');
+
+    const chemicalBedBug = await buildServiceDetailsContent('bed_bug', {
+      estimate_data: { result: { oneTime: { items: [{ service: 'bed_bug_chemical', label: 'Bed Bug Chemical Treatment', price: 950 }] } } },
+    });
+    expect(chemicalBedBug.sections[0].bullets.join('\n')).not.toContain('GreenTech');
+
+    const engineKeys = await estimateServiceDetailsScope({
+      estimate_data: {
+        result: {
+          oneTime: {
+            items: [
+              { service: 'flea_package', label: 'Flea Package', price: 325 },
+              { service: 'stinging_insect_v2', label: 'Stinging Insect Service', price: 215 },
+              { service: 'mosquito_misting_installation', label: 'Misting System Install', price: 3200 },
+            ],
+          },
+        },
+      },
+    });
+    expect(engineKeys.keys.has('flea')).toBe(true);
+    expect(engineKeys.keys.has('wasp')).toBe(true);
+    expect(engineKeys.keys.has('mosquito_misting')).toBe(true);
 
     const vehicleScope = await estimateServiceDetailsScope({
       estimate_data: { result: { oneTime: { items: [{ service: 'vehicle_german_roach', label: 'Vehicle German Roach Treatment (2 Visits)', price: 325 }] } } },
