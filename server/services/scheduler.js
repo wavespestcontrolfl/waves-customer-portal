@@ -9008,16 +9008,39 @@ function initScheduledJobs() {
   // with Google's reason, so the job reads failed.
   // =========================================================================
   cron.schedule('12 * * * *', async () => {
+    const googleLsa = require('./ads/google-lsa');
+    if (!googleLsa.isConfigured()) return;
+    let syncCompleted = false;
     try {
-      const googleLsa = require('./ads/google-lsa');
-      if (!googleLsa.isConfigured()) return;
       await runExclusive('google-lsa-leads', async () => {
         await require('./ads/google-lsa-leads').runLeadSync();
+        syncCompleted = true;
       });
     } catch (err) {
       // err.message is safe here: runLeadSync throws only Google's reason or a
       // database step, code and constraint (never a row's phone or name).
       logger.error(`Google Local Services lead match failed: ${err.message}`);
+    }
+    if (!syncCompleted) return;
+    try {
+      const { lsaLeadFeedbackEnabled } = require('../config/feature-gates');
+      if (typeof lsaLeadFeedbackEnabled === 'function' && lsaLeadFeedbackEnabled()) {
+        const customer = googleLsa.getCustomer();
+        if (customer) {
+          await runExclusive('google-lsa-feedback', async () => {
+            const fb = await require('./ads/google-lsa-feedback').runLeadFeedback({
+              account: googleLsa._private.customerId(),
+              customer,
+            });
+            if (fb && fb.mode !== 'off') {
+              logger.info(`[google-lsa-feedback] (${fb.mode}): evaluated ${fb.evaluated}, decided ${fb.decided}, sent ${fb.sent}, skipped ${fb.skipped}, failed ${fb.failed}`);
+            }
+            if (fb?.failed) throw new Error(`feedback failed (${fb.failed})`);
+          });
+        }
+      }
+    } catch (err) {
+      logger.error(`Google Local Services lead feedback failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
