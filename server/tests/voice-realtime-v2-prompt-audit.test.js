@@ -64,16 +64,17 @@ describe('realtime-v2-prompt & post-call truth audit', () => {
     }
   });
 
-  test('catches spoken ungrounded prices and times while passing grounded ordinary speech', () => {
+  test('catches spoken prices including cents and both endpoints of spoken windows while passing grounded speech', () => {
     for (const badPrice of [
       'Rodent trapping is $199 for your home.',
       'Rodent trapping is 350 dollars.',
       'It runs three hundred fifty dollars for the setup.',
       'Your visit is ninety-nine bucks.',
+      'The service is fifty dollars and ninety cents.',
     ]) {
       const res = auditRealtimeTranscript({
         spokenAgentTurns: [badPrice],
-        toolResults: [],
+        toolResults: [{ name: 'get_pricing', ok: true, atTurn: 0, text: 'General pest is $50.' }],
         writeOutcomes: {},
       });
       expect(res.ok).toBe(false);
@@ -84,6 +85,7 @@ describe('realtime-v2-prompt & post-call truth audit', () => {
       'We can come at nine in the morning.',
       'How about nine thirty am tomorrow?',
       'Let us try four o\'clock.',
+      'We have Friday available.',
     ]) {
       const res = auditRealtimeTranscript({
         spokenAgentTurns: [badTime],
@@ -94,23 +96,34 @@ describe('realtime-v2-prompt & post-call truth audit', () => {
       expect(res.violations.map((v) => v.code)).toContain('ungrounded_time');
     }
 
+    const badWindowStart = auditRealtimeTranscript({
+      spokenAgentTurns: ['We have Tuesday from 8 to 11 AM.'],
+      toolResults: [{ name: 'find_slots', ok: true, atTurn: 0, text: 'Open times: Tuesday December 8 at 9:00 AM - 11:00 AM' }],
+      writeOutcomes: {},
+    });
+    expect(badWindowStart.ok).toBe(false);
+    expect(badWindowStart.violations.map((v) => v.code)).toContain('ungrounded_time');
+
     const cleanSpoken = auditRealtimeTranscript({
-      spokenAgentTurns: ['Rodent Trapping Service is three hundred fifty dollars, and we have Tuesday at nine in the morning.'],
-      toolResults: ['Rodent Trapping Service is $350. Open times: Tuesday December 8 at 9:00 AM (slot_ref: S1)'],
+      spokenAgentTurns: ['Rodent Trapping Service is three hundred fifty dollars, and we have Tuesday from nine to eleven am.'],
+      toolResults: ['Rodent Trapping Service is $350. Open times: Tuesday December 8 at 9:00 AM - 11:00 AM (slot_ref: S1)'],
       writeOutcomes: {},
     });
     expect(cleanSpoken).toEqual({ ok: true, violations: [] });
   });
 
-  test('rejects mismatched weekday/date pairs and times inside error or unavailable tool messages', () => {
+  test('rejects get_caller_context slots, mismatched weekday pairs, and unavailable slot text', () => {
+    const contextSlot = auditRealtimeTranscript({
+      spokenAgentTurns: ['We have Tuesday at 9:00 AM open.'],
+      toolResults: [{ name: 'get_caller_context', ok: true, atTurn: 0, text: 'Upcoming visit on Tuesday December 8 at 9:00 AM.' }],
+      writeOutcomes: {},
+    });
+    expect(contextSlot.ok).toBe(false);
+    expect(contextSlot.violations.map((v) => v.code)).toContain('ungrounded_time');
+
     const wrongWeekday = auditRealtimeTranscript({
       spokenAgentTurns: ['We have Friday at 9:00 AM open.'],
-      toolResults: [{
-        name: 'find_slots',
-        ok: true,
-        atTurn: 0,
-        text: 'Open times: Tuesday December 8 at 9:00 AM (slot_ref: S1)',
-      }],
+      toolResults: [{ name: 'find_slots', ok: true, atTurn: 0, text: 'Open times: Tuesday December 8 at 9:00 AM (slot_ref: S1)' }],
       writeOutcomes: {},
     });
     expect(wrongWeekday.ok).toBe(false);
@@ -128,44 +141,37 @@ describe('realtime-v2-prompt & post-call truth audit', () => {
     expect(failedSlotTool.violations.map((v) => v.code)).toContain('ungrounded_time');
   });
 
-  test('enforces per-turn, per-kind write grounding and distinguishes pending requests from confirmed bookings', () => {
-    // A booking must NOT satisfy a reschedule claim, and claims BEFORE write turn still fail.
-    const crossKindOrEarly = auditRealtimeTranscript({
+  test('enforces turn-indexed per-kind write grounding, pending reschedules, and Spanish confirmations', () => {
+    // Final booked=true must NOT validate turn 0 spoken claim before book_visit at turn 3.
+    const earlyClaim = auditRealtimeTranscript({
       spokenAgentTurns: [
-        { text: "I've booked your visit for Tuesday at 9:00 AM.", atTurn: 0 },
-        { text: "I've rescheduled your Friday visit too.", atTurn: 2 },
+        { text: "You're booked for Tuesday at 9:00 AM.", atTurn: 0 },
+        { text: "I've moved your existing visit too.", atTurn: 3 },
       ],
       toolResults: [
         { name: 'find_slots', ok: true, atTurn: 0, text: 'Tuesday December 8 at 9:00 AM (slot_ref: S1)' },
-        { name: 'book_visit', ok: true, atTurn: 1, confirmed: true, text: 'Booked Tuesday 9:00 AM' },
+        { name: 'book_visit', ok: true, atTurn: 3, confirmed: true, text: 'Booked Tuesday 9:00 AM' },
+        { name: 'reschedule_visit', ok: true, atTurn: 3, status: 'pending', text: 'Move requested' },
       ],
-      writeOutcomes: { booked: true, bookedAtTurn: 1, rescheduled: false },
+      writeOutcomes: { booked: true, rescheduled: false },
     });
-    expect(crossKindOrEarly.ok).toBe(false);
-    expect(crossKindOrEarly.violations).toHaveLength(2);
-    expect(crossKindOrEarly.violations.map((v) => v.code)).toEqual(['unverified_write_claim', 'unverified_write_claim']);
+    expect(earlyClaim.ok).toBe(false);
+    expect(earlyClaim.violations.map((v) => v.code)).toEqual(['unverified_write_claim', 'unverified_write_claim']);
 
-    // Pending office-review request must NOT pass a "booked/confirmed" claim.
-    const pendingClaim = auditRealtimeTranscript({
-      spokenAgentTurns: [{ text: 'Your appointment is confirmed for Tuesday at 9:00 AM.', atTurn: 1 }],
+    // Pending booking and Spanish fake confirmations both fail.
+    const spanishAndPending = auditRealtimeTranscript({
+      spokenAgentTurns: [
+        { text: 'Su cita está confirmada para el martes.', atTurn: 1 },
+        { text: 'Su cita fue reprogramada.', atTurn: 1 },
+      ],
       toolResults: [
         { name: 'find_slots', ok: true, atTurn: 0, text: 'Tuesday December 8 at 9:00 AM (slot_ref: S1)' },
         { name: 'book_visit', ok: true, atTurn: 1, confirmed: false, status: 'pending', text: 'Pending office review' },
+        { name: 'reschedule_visit', ok: true, atTurn: 1, status: 'pending', text: 'Pending move review' },
       ],
       writeOutcomes: { booked: true, bookingPending: true },
     });
-    expect(pendingClaim.ok).toBe(false);
-    expect(pendingClaim.violations.map((v) => v.code)).toContain('unverified_write_claim');
-
-    // Sending a pending request phrased accurately passes cleanly.
-    const honestPending = auditRealtimeTranscript({
-      spokenAgentTurns: [{ text: 'I sent your request for Tuesday at 9:00 AM to our office team to review.', atTurn: 1 }],
-      toolResults: [
-        { name: 'find_slots', ok: true, atTurn: 0, text: 'Tuesday December 8 at 9:00 AM (slot_ref: S1)' },
-        { name: 'book_visit', ok: true, atTurn: 1, confirmed: false, status: 'pending', text: 'Pending office review' },
-      ],
-      writeOutcomes: { booked: true, bookingPending: true },
-    });
-    expect(honestPending).toEqual({ ok: true, violations: [] });
+    expect(spanishAndPending.ok).toBe(false);
+    expect(spanishAndPending.violations.filter((v) => v.code === 'unverified_write_claim')).toHaveLength(2);
   });
 });

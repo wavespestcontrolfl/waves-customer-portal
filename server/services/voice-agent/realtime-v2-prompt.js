@@ -6,7 +6,7 @@
  * - Preserves Spanish recording disclosure via relay-protocol.spanishWelcomeGreeting.
  * - If caller asks "Is this AI?", say yes immediately and offer a live office person.
  * - Never ask caller to spell email addresses by voice.
- * - Never invent a dollar price, appointment window/date, or booking/reschedule confirmation.
+ * - Never invent a price, appointment window/date, or booking/reschedule confirmation.
  * - Distinguish pending office-review requests from confirmed allowlist bookings.
  * - Never say "safe", "pet-safe", or "EPA-approved"; always "per application".
  */
@@ -20,26 +20,30 @@ const AI_DISCLOSURE_RESPONSE_CLOSED =
   "Yes, I'm the Waves automated assistant — the office is closed right now, or I can have a Waves team member call you back when we open.";
 
 const UNSAFE_WORD_RE = /\b(?:safe|pet[-\s]?safe|kid[-\s]?safe|child[-\s]?safe|eco[-\s]?friendly|epa[-\s]?approved)\b/i;
-const BOOKING_CLAIM_RE = /\b(?:(?:i(?:'ve| have)?|we(?:'ve| have)?)\s+(?:booked|confirmed|scheduled)|you(?:'re| are)\s+(?:booked|confirmed|scheduled)|your\s+(?:appointment|visit)\s+is\s+(?:booked|confirmed|scheduled)|all\s+set\s+for\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|\d))\b/i;
+const BOOKING_CLAIM_RE = /\b(?:(?:i(?:'ve| have)?|we(?:'ve| have)?)\s+(?:booked|confirmed|scheduled)|you(?:'re| are)\s+(?:booked|confirmed|scheduled)|your\s+(?:appointment|visit)\s+is\s+(?:booked|confirmed|scheduled)|all\s+set\s+for\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d))\b/i;
+const BOOKING_CLAIM_ES_RE = /\b(?:(?:su|tu)\s+cita\s+(?:est[áa]\s+|qued[óo]\s+)?(?:confirmad[ao]|agendad[ao]|reservad[ao]|programad[ao])|(?:he|hemos|le)\s+(?:confirmado|agendado|reservado|programado)\s+(?:su|tu)?\s*cita|ya\s+est[áa]\s+(?:confirmad[ao]|agendad[ao]|reservad[ao]))\b/i;
 const RESCHEDULE_CLAIM_RE = /\b(?:(?:i(?:'ve| have)?|we(?:'ve| have)?)\s+(?:moved|rescheduled)|your\s+(?:appointment|visit)\s+(?:is|has\s+been)\s+(?:moved|rescheduled)|moved\s+you\s+to\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d))\b/i;
+const RESCHEDULE_CLAIM_ES_RE = /\b(?:(?:su|tu)\s+cita\s+(?:fue|est[áa]|ha\s+sido|qued[óo])\s+(?:reprogramad[ao]|reagendad[ao]|cambiad[ao]|movid[ao])|(?:he|hemos|le)\s+(?:reprogramado|reagendado|cambiado|movido)\s+(?:su|tu)?\s*cita)\b/i;
 const FAILED_RESULT_RE = /\b(?:not\s+available|no\s+open\s+(?:slots|times)|no\s+slots\s+available|no\s+availability|not\s+open|unavailable|already\s+(?:taken|booked)|could\s+not\s+finish|cannot\s+(?:move|book|reschedule)|outside\s+served)\b/i;
+const DATE_OFFER_CUE_RE = /\b(?:available|availability|opening|openings|slot|slots|window|windows|appointment|visit|come\s+out|fit\s+you\s+in|how\s+about|work\s+for\s+you|disponible|espacio|horario|cita)\b|\b(?:we\s+have|tenemos)\s+(?:on\s+|el\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes|s[áa]bado|domingo)\b/i;
 
+const NUM_WORD = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
+const CENT_TAIL = `(?:\\s+(?:and\\s+)?(${NUM_WORD}(?:[\\s-]+(?:and[\\s-]+)?${NUM_WORD})*|\\d{1,2})\\s+cents?)?`;
 const DOLLAR_SYMBOL_RE = /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g;
-const DOLLAR_UNIT_RE = /\b(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:dollars?|bucks?)\b/gi;
-const NUM_WORD_PAT = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
-const SPOKEN_DOLLAR_RE = new RegExp(`\\b(${NUM_WORD_PAT}(?:[\\s-]+(?:and[\\s-]+)?${NUM_WORD_PAT})*)\\s+(?:dollars?|bucks?)\\b`, 'gi');
+const DOLLAR_UNIT_RE = new RegExp(`\\b(\\d+(?:,\\d{3})*(?:\\.\\d{1,2})?)\\s*(?:dollars?|bucks?)${CENT_TAIL}\\b`, 'gi');
+const SPOKEN_DOLLAR_RE = new RegExp(`\\b(${NUM_WORD}(?:[\\s-]+(?:and[\\s-]+)?${NUM_WORD})*)\\s+(?:dollars?|bucks?)${CENT_TAIL}\\b`, 'gi');
 
-const NUMERIC_CLOCK_RE = /\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*(am|pm)\b/gi;
-const NUMERIC_PART_CLOCK_RE = /\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*(in\s+the\s+morning|in\s+the\s+afternoon|in\s+the\s+evening|at\s+night)\b/gi;
-const NUMERIC_OCLOCK_RE = /\b(1[0-2]|[1-9])\s+o['’]?clock\b/gi;
-const WORD_HOUR_PAT = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
-const WORD_MIN_PAT = "(?:o['’]?clock|oh\\s+(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)";
-const WORD_PERIOD_PAT = '(?:am|pm|in\\s+the\\s+morning|in\\s+the\\s+afternoon|in\\s+the\\s+evening|at\\s+night)';
-const WORD_CLOCK_RE = new RegExp(`\\b(?:(half\\s+past)\\s+)?(${WORD_HOUR_PAT})(?:\\s+(${WORD_MIN_PAT}))?\\s+(${WORD_PERIOD_PAT})\\b`, 'gi');
-const WORD_OCLOCK_RE = new RegExp(`\\b(${WORD_HOUR_PAT})\\s+o['’]?clock\\b`, 'gi');
+const PART_PAT = '(?:am|pm|in\\s+the\\s+morning|in\\s+the\\s+afternoon|in\\s+the\\s+evening|at\\s+night|de\\s+la\\s+ma[ñn]ana|de\\s+la\\s+tarde|de\\s+la\\s+noche)';
+const WH_PAT = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
+const WM_PAT = "(?:o['’]?clock|oh\\s+(?:one|two|three|four|five|six|seven|eight|nine)|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)";
+const NUM_RANGE_RE = new RegExp(`\\b(1[0-2]|[1-9])(?::([0-5]\\d))?\\s*(?:-|to|through|until)\\s*(1[0-2]|[1-9])(?::([0-5]\\d))?\\s*(${PART_PAT})\\b`, 'gi');
+const WORD_RANGE_RE = new RegExp(`\\b(${WH_PAT})(?:\\s+(${WM_PAT}))?\\s*(?:-|to|through|until)\\s*(${WH_PAT})(?:\\s+(${WM_PAT}))?\\s*(${PART_PAT})\\b`, 'gi');
+const NUMERIC_CLOCK_RE = new RegExp(`\\b(1[0-2]|[1-9])(?::([0-5]\\d))?\\s*(${PART_PAT})\\b`, 'gi');
+const WORD_CLOCK_RE = new RegExp(`\\b(?:(half\\s+past)\\s+)?(${WH_PAT})(?:\\s+(${WM_PAT}))?\\s+(${PART_PAT})\\b`, 'gi');
+const OCLOCK_RE = new RegExp(`\\b(1[0-2]|[1-9]|${WH_PAT})\\s+o['’]?clock\\b`, 'gi');
 const NOON_RE = /\b(?:12\s+|twelve\s+)?noon\b/gi;
 
-const WEEKDAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi;
+const WEEKDAY_RE = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes|s[áa]bado|domingo)\b/gi;
 const ISO_DATE_RE = /\b(20\d{2})-(\d{2})-(\d{2})\b/g;
 const MONTH_DAY_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?\b/gi;
 const SLASH_DATE_RE = /\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g;
@@ -54,12 +58,14 @@ const MONTH_NUMS = {
   jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
   jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
 };
-const SLOT_TOOLS = new Set(['find_slots', 'get_caller_context', 'book_visit', 'reschedule_visit']);
+const ES_WEEKDAYS = {
+  lunes: 'monday', martes: 'tuesday', miercoles: 'wednesday', jueves: 'thursday',
+  viernes: 'friday', sabado: 'saturday', domingo: 'sunday',
+};
+const SLOT_TOOLS = new Set(['find_slots', 'book_visit', 'reschedule_visit']);
 const PRICE_TOOLS = new Set(['get_pricing', 'get_caller_context', 'book_visit']);
 
-function normalizeMeridiemDots(text) {
-  return String(text || '').replace(/\b([ap])\.m\.?/gi, '$1m');
-}
+const normalizeDots = (text) => String(text || '').replace(/\b([ap])\.m\.?/gi, '$1m');
 
 function defaultV2Greeting(language = 'en-US', now = new Date()) {
   if (/^es\b/i.test(String(language || '').trim())) return spanishWelcomeGreeting();
@@ -81,27 +87,33 @@ function wordsToNumber(phrase) {
   return words.length ? total + cur : null;
 }
 
-function normalizePriceToken(raw) {
-  const num = Number(String(raw || '').replace(/[^0-9.]/g, ''));
-  return Number.isFinite(num) ? num.toFixed(2).replace(/\.00$/, '') : null;
+function parseCentsTail(rawTail) {
+  if (!rawTail) return 0;
+  const n = /^\d+$/.test(rawTail.trim()) ? Number(rawTail) : wordsToNumber(rawTail);
+  return Number.isFinite(n) && n >= 0 && n < 100 ? n : 0;
+}
+
+function toCents(dollars, rawTail = null) {
+  const num = Number(String(dollars || '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(num) ? Math.round(num * 100) + parseCentsTail(rawTail) : null;
 }
 
 function extractPrices(text) {
   const out = [];
   const src = String(text || '');
-  for (const m of src.matchAll(DOLLAR_SYMBOL_RE)) out.push({ raw: m[0], norm: normalizePriceToken(m[1]) });
-  for (const m of src.matchAll(DOLLAR_UNIT_RE)) out.push({ raw: m[0], norm: normalizePriceToken(m[1]) });
+  for (const m of src.matchAll(DOLLAR_SYMBOL_RE)) out.push({ raw: m[0], cents: toCents(m[1]) });
+  for (const m of src.matchAll(DOLLAR_UNIT_RE)) out.push({ raw: m[0], cents: toCents(m[1], m[2]) });
   for (const m of src.matchAll(SPOKEN_DOLLAR_RE)) {
     const val = wordsToNumber(m[1]);
-    if (val != null) out.push({ raw: m[0], norm: String(val) });
+    if (val != null) out.push({ raw: m[0], cents: val * 100 + parseCentsTail(m[2]) });
   }
-  return out.filter((p) => p.norm !== null);
+  return out.filter((p) => p.cents !== null);
 }
 
 function periodToAmPm(period) {
   const p = String(period || '').toLowerCase().trim();
-  if (p === 'am' || p === 'in the morning') return 'am';
-  if (p === 'pm' || /afternoon|evening|night/.test(p)) return 'pm';
+  if (p === 'am' || /morning|ma[ñn]ana/.test(p)) return 'am';
+  if (p === 'pm' || /afternoon|evening|night|tarde|noche/.test(p)) return 'pm';
   return '?';
 }
 
@@ -112,29 +124,44 @@ function parseMinWords(rawMin, isHalfPast) {
   return val != null && val >= 0 && val < 60 ? String(val).padStart(2, '0') : '00';
 }
 
+function inferRangeStartMer(startHr, endHr, endMer) {
+  if (endMer !== 'pm') return endMer;
+  return (Number(startHr) !== 12 && (Number(endHr) === 12 || Number(startHr) > Number(endHr))) ? 'am' : 'pm';
+}
+
 function extractClocks(text) {
   const out = [];
-  const seen = new Set();
-  const add = (index, raw, hour, min, mer) => {
+  const covered = new Set();
+  const add = (index, raw, hour, min, mer, markSpan = false) => {
     const token = `${Number(hour)}:${String(min || '00').padStart(2, '0')}${mer}`;
-    const key = `${index}:${token}`;
-    if (seen.has(key)) return;
-    seen.add(key);
     out.push({ index, raw, token });
+    if (markSpan) for (let i = index; i < index + raw.length; i += 1) covered.add(i);
   };
-  const src = normalizeMeridiemDots(text);
-  for (const m of src.matchAll(NUMERIC_CLOCK_RE)) add(m.index, m[0], m[1], m[2], periodToAmPm(m[3]));
-  for (const m of src.matchAll(NUMERIC_PART_CLOCK_RE)) add(m.index, m[0], m[1], m[2], periodToAmPm(m[3]));
-  for (const m of src.matchAll(NUMERIC_OCLOCK_RE)) add(m.index, m[0], m[1], '00', '?');
+  const src = normalizeDots(text);
+  for (const m of src.matchAll(NUM_RANGE_RE)) {
+    const em = periodToAmPm(m[5]);
+    add(m.index, m[0], m[1], m[2], inferRangeStartMer(m[1], m[3], em), true);
+    add(m.index + 1, m[0], m[3], m[4], em, false);
+  }
+  for (const m of src.matchAll(WORD_RANGE_RE)) {
+    const sh = WORD_NUMS[m[1].toLowerCase()];
+    const eh = WORD_NUMS[m[3].toLowerCase()];
+    const em = periodToAmPm(m[5]);
+    if (sh && eh) {
+      add(m.index, m[0], sh, parseMinWords(m[2], false), inferRangeStartMer(sh, eh, em), true);
+      add(m.index + 1, m[0], eh, parseMinWords(m[4], false), em, false);
+    }
+  }
+  for (const m of src.matchAll(NUMERIC_CLOCK_RE)) if (!covered.has(m.index)) add(m.index, m[0], m[1], m[2], periodToAmPm(m[3]), true);
   for (const m of src.matchAll(WORD_CLOCK_RE)) {
     const hr = WORD_NUMS[m[2].toLowerCase()];
-    if (hr) add(m.index, m[0], hr, parseMinWords(m[3], Boolean(m[1])), periodToAmPm(m[4]));
+    if (hr && !covered.has(m.index)) add(m.index, m[0], hr, parseMinWords(m[3], Boolean(m[1])), periodToAmPm(m[4]), true);
   }
-  for (const m of src.matchAll(WORD_OCLOCK_RE)) {
-    const hr = WORD_NUMS[m[1].toLowerCase()];
-    if (hr) add(m.index, m[0], hr, '00', '?');
+  for (const m of src.matchAll(OCLOCK_RE)) {
+    const hr = /^\d+$/.test(m[1]) ? Number(m[1]) : WORD_NUMS[m[1].toLowerCase()];
+    if (hr && !covered.has(m.index)) add(m.index, m[0], hr, '00', '?', true);
   }
-  for (const m of src.matchAll(NOON_RE)) add(m.index, m[0], 12, '00', 'pm');
+  for (const m of src.matchAll(NOON_RE)) if (!covered.has(m.index)) add(m.index, m[0], 12, '00', 'pm', true);
   return out.sort((a, b) => a.index - b.index);
 }
 
@@ -143,26 +170,31 @@ function isoWeekday(y, m, d) {
   return Number.isNaN(dt.getTime()) ? null : dt.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }).toLowerCase();
 }
 
+function normalizeWeekday(raw) {
+  const key = String(raw || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return ES_WEEKDAYS[key] || key;
+}
+
 function extractDays(text) {
   const out = [];
   const src = String(text || '');
   for (const m of src.matchAll(WEEKDAY_RE)) {
-    out.push({ index: m.index, end: m.index + m[0].length, token: m[1].toLowerCase(), kind: 'weekday' });
+    out.push({ index: m.index, end: m.index + m[0].length, token: normalizeWeekday(m[1]), kind: 'weekday', raw: m[0] });
   }
   for (const m of src.matchAll(ISO_DATE_RE)) {
-    out.push({ index: m.index, end: m.index + m[0].length, token: `${m[2]}-${m[3]}`, kind: 'date' });
+    out.push({ index: m.index, end: m.index + m[0].length, token: `${m[2]}-${m[3]}`, kind: 'date', raw: m[0] });
     const wd = isoWeekday(m[1], m[2], m[3]);
-    if (wd) out.push({ index: m.index, end: m.index + m[0].length, token: wd, kind: 'weekday' });
+    if (wd) out.push({ index: m.index, end: m.index + m[0].length, token: wd, kind: 'weekday', raw: m[0] });
   }
   for (const m of src.matchAll(MONTH_DAY_RE)) {
     const mo = MONTH_NUMS[m[1].slice(0, 3).toLowerCase()];
-    if (mo) out.push({ index: m.index, end: m.index + m[0].length, token: `${mo}-${String(m[2]).padStart(2, '0')}`, kind: 'date' });
+    if (mo) out.push({ index: m.index, end: m.index + m[0].length, token: `${mo}-${String(m[2]).padStart(2, '0')}`, kind: 'date', raw: m[0] });
   }
   for (const m of src.matchAll(SLASH_DATE_RE)) {
     const mo = Number(m[1]);
     const dy = Number(m[2]);
     if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
-      out.push({ index: m.index, end: m.index + m[0].length, token: `${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`, kind: 'date' });
+      out.push({ index: m.index, end: m.index + m[0].length, token: `${String(mo).padStart(2, '0')}-${String(dy).padStart(2, '0')}`, kind: 'date', raw: m[0] });
     }
   }
   return out.sort((a, b) => a.index - b.index);
@@ -202,7 +234,7 @@ function buildRealtimeV2Instructions({ officeOpen = null, callerContextLines = [
     'NON-NEGOTIABLE RULES:',
     `1. Opening & AI question: Never volunteer that you are automated. If asked "Is this AI?" or similar, answer immediately: "${aiReply}"`,
     '2. Zero guessed prices or times: Speak ONLY exact dollar figures from get_pricing/get_caller_context and exact open dates/windows from find_slots.',
-    '3. Confirmation accuracy: Never say "booked", "confirmed", or "scheduled" unless book_visit returned explicit confirmed status on THIS call (for pending requests, say it was sent for office review). Never say "moved" or "rescheduled" unless reschedule_visit succeeded on THIS call.',
+    '3. Confirmation accuracy: Never say "booked", "confirmed", or "scheduled" unless book_visit returned explicit confirmed status on THIS call (for pending requests, say it was sent for office review). Never say "moved" or "rescheduled" unless reschedule_visit returned confirmed status on THIS call.',
     '4. Compliance: Never say "safe", "pet-safe", or "EPA-approved". Say "per application", never "per visit". Never ask callers to spell email addresses by voice.',
     `5. ${bookingRule}`,
     `6. ${officeRule}`,
@@ -217,20 +249,15 @@ function buildRealtimeV2Instructions({ officeOpen = null, callerContextLines = [
   ].filter(Boolean).join('\n');
 }
 
-function itemTurnOf(item, fallback) {
-  if (item && typeof item === 'object' && item.atTurn != null) return Number(item.atTurn);
-  if (item && typeof item === 'object' && item.turnIndex != null) return Number(item.turnIndex);
-  return fallback;
-}
-
-function isSuccessfulTool(item) {
-  if (!item || typeof item !== 'object') return true;
-  return item.ok !== false && !item.error;
-}
+const itemTurnOf = (item, fallback) => (item && typeof item === 'object' && (item.atTurn ?? item.turnIndex) != null ? Number(item.atTurn ?? item.turnIndex) : fallback);
+const isSuccessfulTool = (item) => !item || typeof item !== 'object' || (item.ok !== false && !item.error);
 
 function recordLineSlots(segment, grounded) {
   if (FAILED_RESULT_RE.test(segment)) return;
   const groups = groupDays(extractDays(segment));
+  for (const g of groups) {
+    for (const d of g.tokens) grounded.days.add(`${d.kind}:${d.token}`);
+  }
   for (const c of extractClocks(segment)) {
     if (c.token.endsWith('?')) continue;
     grounded.clocks.add(c.token);
@@ -244,13 +271,13 @@ function recordLineSlots(segment, grounded) {
 }
 
 function collectGroundedUpTo(toolResults, turnAt) {
-  const grounded = { prices: new Set(), clocks: new Set(), dayClocks: new Set(), dayKinds: new Set() };
+  const grounded = { prices: new Set(), clocks: new Set(), days: new Set(), dayClocks: new Set(), dayKinds: new Set() };
   for (const item of Array.isArray(toolResults) ? toolResults : []) {
     if (itemTurnOf(item, -1) > turnAt || !isSuccessfulTool(item)) continue;
     const name = item && typeof item === 'object' ? item.name : null;
-    const text = normalizeMeridiemDots((item && (item.output || item.text)) || item || '');
+    const text = normalizeDots((item && (item.output || item.text)) || item || '');
     if ((!name || PRICE_TOOLS.has(name)) && !/could\s+not\s+finish/i.test(text)) {
-      for (const p of extractPrices(text)) grounded.prices.add(p.norm);
+      for (const p of extractPrices(text)) grounded.prices.add(p.cents);
     }
     if (!name || SLOT_TOOLS.has(name)) {
       for (const seg of text.split(/[\r\n;]+/)) recordLineSlots(seg, grounded);
@@ -268,86 +295,93 @@ function clockInSet(clockToken, clockSet, prefix = '') {
 function dayMatchesClock(clauseDays, clockToken, grounded) {
   if (grounded.dayClocks.size === 0 || !clauseDays.length) return true;
   const comparable = clauseDays.filter((d) => grounded.dayKinds.has(d.kind));
-  if (!comparable.length) return true;
-  return comparable.every((d) => clockInSet(clockToken, grounded.dayClocks, `${d.token}|`));
+  return !comparable.length || comparable.every((d) => clockInSet(clockToken, grounded.dayClocks, `${d.token}|`));
 }
 
-function checkSentenceClocks(sentence, grounded, violations) {
+function checkSentenceClocksAndDays(sentence, grounded, violations) {
   let activeDays = [];
+  let hadClock = false;
   for (const clause of sentence.split(/[,;]|\b(?:and|or)\b/i)) {
     const groups = groupDays(extractDays(clause));
     if (groups.length) activeDays = groups[groups.length - 1].tokens;
     for (const c of extractClocks(clause)) {
+      hadClock = true;
       const clauseDays = groups.length ? groups[0].tokens : activeDays;
       if (!clockInSet(c.token, grounded.clocks) || !dayMatchesClock(clauseDays, c.token, grounded)) {
         violations.push({ code: 'ungrounded_time', detail: c.raw.trim() });
       }
     }
   }
-}
-
-function outcomeBookingTurn(o) {
-  if (o.confirmedBookingAtTurn != null) return Number(o.confirmedBookingAtTurn);
-  if (o.bookedAtTurn != null && o.bookingPending !== true) return Number(o.bookedAtTurn);
-  return o.booked === true && o.bookingPending !== true ? -1 : Infinity;
-}
-
-function outcomeRescheduleTurn(o) {
-  if (o.rescheduledAtTurn != null) return Number(o.rescheduledAtTurn);
-  return o.rescheduled === true ? -1 : Infinity;
-}
-
-function isToolBookingConfirmed(item) {
-  return item.name === 'book_visit' && item.confirmed === true && item.status !== 'pending';
-}
-
-function isToolRescheduleConfirmed(item) {
-  const text = String(item.output || item.text || '');
-  return item.name === 'reschedule_visit' && item.confirmed !== false && !FAILED_RESULT_RE.test(text);
-}
-
-function resolveWriteThresholds(toolResults, writeOutcomes = {}) {
-  const o = writeOutcomes || {};
-  let bookingTurn = outcomeBookingTurn(o);
-  let rescheduleTurn = outcomeRescheduleTurn(o);
-  for (const item of Array.isArray(toolResults) ? toolResults : []) {
-    if (!item || typeof item !== 'object' || !isSuccessfulTool(item)) continue;
-    const t = itemTurnOf(item, -1);
-    if (isToolBookingConfirmed(item)) bookingTurn = Math.min(bookingTurn, t);
-    if (isToolRescheduleConfirmed(item)) rescheduleTurn = Math.min(rescheduleTurn, t);
+  if (!hadClock && DATE_OFFER_CUE_RE.test(sentence) && !/office\s+(?:is\s+)?open/i.test(sentence)) {
+    for (const d of extractDays(sentence)) {
+      if (!grounded.days.has(`${d.kind}:${d.token}`)) violations.push({ code: 'ungrounded_time', detail: d.raw.trim() });
+    }
   }
+}
+
+function hasTurnIndexedData(turns, tools) {
+  const hasTurn = (arr) => arr.some((x) => x && typeof x === 'object' && (x.atTurn ?? x.turnIndex) != null);
+  return hasTurn(turns) || hasTurn(tools);
+}
+
+function isConfirmedToolWrite(item, toolName) {
+  if (!item || typeof item !== 'object' || !isSuccessfulTool(item)) return false;
+  if (item.name !== toolName || item.confirmed !== true || item.status === 'pending') return false;
+  return !FAILED_RESULT_RE.test(String(item.output || item.text || ''));
+}
+
+function resolveWriteThresholds(turns, toolResults, writeOutcomes = {}) {
+  const o = writeOutcomes || {};
+  const indexed = hasTurnIndexedData(turns, toolResults);
+  const tools = Array.isArray(toolResults) ? toolResults : [];
+  let toolBook = Infinity;
+  let toolMove = Infinity;
+  for (const item of tools) {
+    const t = itemTurnOf(item, -1);
+    if (isConfirmedToolWrite(item, 'book_visit')) toolBook = Math.min(toolBook, t);
+    if (isConfirmedToolWrite(item, 'reschedule_visit')) toolMove = Math.min(toolMove, t);
+  }
+  let bookingTurn = toolBook;
+  if (o.confirmedBookingAtTurn != null) bookingTurn = Math.min(bookingTurn, Number(o.confirmedBookingAtTurn));
+  else if (o.bookedAtTurn != null && o.bookingPending !== true) bookingTurn = Math.min(bookingTurn, Number(o.bookedAtTurn));
+  else if (!indexed && !tools.some((x) => x && x.name === 'book_visit') && o.booked === true && o.bookingPending !== true) bookingTurn = -1;
+
+  let rescheduleTurn = toolMove;
+  if (o.rescheduledAtTurn != null) rescheduleTurn = Math.min(rescheduleTurn, Number(o.rescheduledAtTurn));
+  else if (!indexed && !tools.some((x) => x && x.name === 'reschedule_visit') && o.rescheduled === true) rescheduleTurn = -1;
+
   return { bookingTurn, rescheduleTurn };
 }
 
 function checkTurnGrounding(text, turnAt, grounded, thresholds, violations) {
   for (const p of extractPrices(text)) {
-    if (!grounded.prices.has(p.norm)) violations.push({ code: 'ungrounded_price', detail: p.raw.trim() });
+    if (!grounded.prices.has(p.cents)) violations.push({ code: 'ungrounded_price', detail: p.raw.trim() });
   }
-  for (const sentence of normalizeMeridiemDots(text).split(/[.!?]+/)) {
-    if (sentence.trim()) checkSentenceClocks(sentence, grounded, violations);
+  for (const sentence of normalizeDots(text).split(/[.!?]+/)) {
+    if (sentence.trim()) checkSentenceClocksAndDays(sentence, grounded, violations);
   }
   if (UNSAFE_WORD_RE.test(text) || customerCopyViolations(text).length > 0) {
     violations.push({ code: 'banned_safety_claim', detail: text.slice(0, 140) });
   }
-  if (BOOKING_CLAIM_RE.test(text) && turnAt < thresholds.bookingTurn) {
+  if ((BOOKING_CLAIM_RE.test(text) || BOOKING_CLAIM_ES_RE.test(text)) && turnAt < thresholds.bookingTurn) {
     violations.push({ code: 'unverified_write_claim', detail: `booking: ${text.slice(0, 120)}` });
   }
-  if (RESCHEDULE_CLAIM_RE.test(text) && turnAt < thresholds.rescheduleTurn) {
+  if ((RESCHEDULE_CLAIM_RE.test(text) || RESCHEDULE_CLAIM_ES_RE.test(text)) && turnAt < thresholds.rescheduleTurn) {
     violations.push({ code: 'unverified_write_claim', detail: `reschedule: ${text.slice(0, 120)}` });
   }
 }
 
 function auditRealtimeTranscript({ spokenAgentTurns = [], toolResults = [], writeOutcomes = {} } = {}) {
-  const thresholds = resolveWriteThresholds(toolResults, writeOutcomes);
-  const violations = [];
   const turns = Array.isArray(spokenAgentTurns) ? spokenAgentTurns : [];
+  const tools = Array.isArray(toolResults) ? toolResults : [];
+  const thresholds = resolveWriteThresholds(turns, tools, writeOutcomes);
+  const violations = [];
   for (let i = 0; i < turns.length; i += 1) {
     const turn = turns[i];
     const text = String((turn && turn.text) || turn || '').trim();
     if (!text) continue;
     const turnAt = itemTurnOf(turn, i);
-    const grounded = collectGroundedUpTo(toolResults, turnAt);
-    checkTurnGrounding(text, turnAt, grounded, thresholds, violations);
+    checkTurnGrounding(text, turnAt, collectGroundedUpTo(tools, turnAt), thresholds, violations);
   }
   return { ok: violations.length === 0, violations };
 }
