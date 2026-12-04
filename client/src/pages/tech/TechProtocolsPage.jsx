@@ -65,6 +65,7 @@ const SERVICE_FILTERS = [
   { key: '', label: 'All' },
   { key: 'lawn', label: 'Lawn' },
   { key: 'pest', label: 'Pest' },
+  { key: 'rodent', label: 'Rodent' },
   { key: 'tree_shrub', label: 'Tree & Shrub' },
   { key: 'mosquito', label: 'Mosquito' },
   { key: 'termite', label: 'Termite' },

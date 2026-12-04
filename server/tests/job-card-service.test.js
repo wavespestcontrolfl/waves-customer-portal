@@ -4565,8 +4565,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     expect(cappedAntapexCalc.warnings).toContain('Protocol dilution exceeds verified catalog label rate — confirm label before mixing.');
     expect(cappedAntapexCalc.warnings).toContain('Protocol spray volume: 1 gal per 1,000 sq ft');
 
-    // A procedure's own conditional product line (Summit Bti Dunks on mosquito visits) stays conditional even when its mixRates row does not repeat "if needed".
-    const bti = { id: 'bti', name: 'Summit Bti Dunks', epa_reg_number: '6218-47', application_method: 'granular', inventory_on_hand: 0, inventory_unit: 'each', label_verified_at: '2027-12-01', active: true };
+    // A procedure's own conditional product line (Summit Mosquito Dunk Tablets on mosquito visits) stays conditional even when its mixRates row does not repeat "if needed".
+    const bti = { id: 'bti', name: 'Summit Mosquito Dunk Tablets', epa_reg_number: '6218-87', application_method: 'granular', inventory_on_hand: 0, inventory_unit: 'each', label_verified_at: '2027-12-01', active: true };
     const mosquitoBtiDb = dbFor({
       scheduled_services: [{ id: 'svc26', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-03-10', service_type: 'Mosquito Control', service_category: 'mosquito', service_key: 'mosquito_monthly', latitude: 27.33, longitude: -82.53, first_name: 'A', last_name: 'B' }],
       property_preferences: [{}],
