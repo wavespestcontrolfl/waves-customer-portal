@@ -1374,4 +1374,21 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(lawnStop.plannedMinutes).toBe(62); // 12 + 20*2.5, not flat 25m!
     expect(nextStop.plannedArrivalMin).toBe(9 * 60 + 62);
   });
+
+  test('auto-dispatch rowToDayStop preserves property_sizing and is_new_visit on live hold stops', () => {
+    const { _internals: { rowToDayStop } } = require('../services/auto-dispatch/candidate-slots');
+    const stop = rowToDayStop({
+      id: 'hold-20k',
+      window_start: '09:00:00',
+      window_end: '10:00:00',
+      service_type: 'Lawn Care',
+      is_recurring: true,
+      estimated_duration_minutes: 60,
+      property_sizing: { turfSqFt: 20000 },
+      is_new_visit: true,
+    });
+    expect(stop.property_sizing).toEqual({ turfSqFt: 20000 });
+    expect(stop.is_new_visit).toBe(true);
+    expect(plannedWorkMinutes(stop)).toBe(67);
+  });
 });

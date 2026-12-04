@@ -158,7 +158,7 @@ async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
       // Apply mode's version hash reads these (the shadow plan ignores them).
       'scheduled_services.scheduled_date', 'scheduled_services.customer_confirmed', 'scheduled_services.updated_at',
       // The columns the move's CAS pins (apply mode): the stored location, not the guarded pin the planner reads.
-      'scheduled_services.property_id', 'scheduled_services.service_address_state', 'scheduled_services.recurring_dispatch_due_date',
+      'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_state', 'scheduled_services.recurring_dispatch_due_date',
       conn.raw('scheduled_services.lat AS raw_lat'), conn.raw('scheduled_services.lng AS raw_lng'),
       ...guardedCoordSelects(conn),
       ...TOLD_LOCK_SELECT,

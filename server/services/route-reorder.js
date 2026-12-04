@@ -1514,7 +1514,7 @@ async function runRouteReorder(opts = {}, conn = db) {
               customer_zip: 'customers.zip',
             },
             'scheduled_services.route_order', 'scheduled_services.window_start',
-            'scheduled_services.window_end', 'scheduled_services.visit_id', 'scheduled_services.property_id',
+            'scheduled_services.window_end', 'scheduled_services.visit_id', 'scheduled_services.property_id', 'scheduled_services.source_estimate_id',
             'scheduled_services.time_window',
             // measureDayQuality's double-booking pairs skip version-2
             // combined bookings (visit-capacity allocationKey needs the mix

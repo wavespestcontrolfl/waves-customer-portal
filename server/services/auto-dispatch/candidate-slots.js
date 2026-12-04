@@ -109,6 +109,7 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.visit_id',
   'scheduled_services.customer_id',
   'scheduled_services.property_id',
+  'scheduled_services.source_estimate_id',
   'scheduled_services.route_order',
   'scheduled_services.created_at',
   'scheduled_services.reservation_policy_version',
@@ -198,6 +199,7 @@ function rowToDayStop(r) {
     notes: r.notes,
     estimated_duration_minutes: r.estimated_duration_minutes,
     ...(r.property_sizing ? { property_sizing: r.property_sizing } : {}),
+    ...(r.is_new_visit === true ? { is_new_visit: true } : {}),
   };
 }
 
