@@ -80,6 +80,11 @@ describe('previsitCardInviteEligible', () => {
       .toEqual({ send: false, reason: 'existing_plan_member' });
   });
 
+  test('a visit whose arrival window already started never receives the backstop text', () => {
+    expect(previsitCardInviteEligible({ ...base, visitStarted: true }))
+      .toEqual({ send: false, reason: 'visit_started' });
+  });
+
   test('the recurring exclusion is in the QUERY and rechecked under the lock — not only completed history', () => {
     const sweep = require('fs').readFileSync(
       require.resolve('../services/previsit-card-request-sweep'), 'utf8',
@@ -249,6 +254,71 @@ describe('sweep gating', () => {
     delete process.env.GATE_PREVISIT_CARD_SWEEP;
     const explodingDb = () => { throw new Error('db must not be touched while dark'); };
     await expect(runSweep(explodingDb)).resolves.toEqual({ skipped: true, reason: 'gate_off' });
+  });
+
+  test('runSweep keeps legacy behavior when unified gate is off and enforces scheduledServiceApptTime fail-closed when enabled', () => {
+    const sweep = require('fs').readFileSync(
+      require.resolve('../services/previsit-card-request-sweep'), 'utf8',
+    );
+    expect(sweep).toContain('unifiedCardAddTriggerEnabled()');
+    expect(sweep).toContain('scheduledServiceApptTime');
+    expect(sweep).toContain('visitStarted');
+  });
+
+  test('runSweep skips scheduledServiceApptTime with GATE_UNIFIED_CARD_ADD_TRIGGER off and enforces it when shadow', async () => {
+    const prevTrigger = process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
+    const prevSweep = process.env.GATE_PREVISIT_CARD_SWEEP;
+    const cardReq = require('../services/appointment-card-request');
+    const reminders = require('../services/appointment-reminders');
+    const candidate = {
+      id: 'sv-1', customer_id: 'cu-1', scheduled_date: '2026-12-04', status: 'confirmed',
+      is_callback: false, service_type: 'One-Time Pest Control Service', source_action: null,
+      card_link_sent_at: null, call_sms_cleared_at: null, call_sms_cleared_recipient: null,
+      customer_waveguard_tier: null, customer_monthly_rate: null,
+    };
+    const makeMockDb = () => {
+      const chain = {
+        join: () => chain,
+        leftJoin: () => chain,
+        where: () => chain,
+        whereNull: () => chain,
+        whereNotNull: () => chain,
+        whereNotIn: () => chain,
+        whereIn: () => chain,
+        whereRaw: () => chain,
+        whereBetween: () => chain,
+        whereNotExists: () => chain,
+        orderBy: () => chain,
+        select: () => chain,
+        limit: () => Promise.resolve([candidate]),
+        first: async () => null,
+      };
+      const dbh = jest.fn(() => chain);
+      dbh.raw = jest.fn((sql) => sql);
+      dbh.transaction = jest.fn(async (fn) => fn(dbh));
+      return dbh;
+    };
+    try {
+      process.env.GATE_PREVISIT_CARD_SWEEP = 'true';
+      delete process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
+      jest.spyOn(cardReq, 'isSecureCardLaneReady').mockResolvedValue(true);
+      const apptSpy = jest.spyOn(reminders, 'scheduledServiceApptTime').mockResolvedValue(new Date('2026-12-04T12:00:00.000Z'));
+      jest.spyOn(cardReq, 'requestCardForAppointment').mockResolvedValue({ requested: true, action: 'sent' });
+
+      await runSweep(makeMockDb());
+      expect(apptSpy).not.toHaveBeenCalled();
+
+      process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = 'shadow';
+      apptSpy.mockRejectedValueOnce(new Error('lookup down'));
+      await expect(runSweep(makeMockDb())).resolves.toMatchObject({ skipped: 1, attempts: 0 });
+      expect(apptSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.restoreAllMocks();
+      if (prevTrigger === undefined) delete process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
+      else process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = prevTrigger;
+      if (prevSweep === undefined) delete process.env.GATE_PREVISIT_CARD_SWEEP;
+      else process.env.GATE_PREVISIT_CARD_SWEEP = prevSweep;
+    }
   });
 });
 
