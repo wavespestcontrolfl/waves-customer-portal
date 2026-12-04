@@ -55,8 +55,7 @@ import { Plus } from "lucide-react";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
-import { customerMessageHref } from "../../components/schedule/customerMessageHref";
-import { stopSubtitle } from "../../components/schedule/timeWindow";
+import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
 import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
@@ -400,26 +399,7 @@ function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose
   );
 }
 
-function firstTrimmed(values) {
-  for (const v of values) {
-    const s = String(v ?? "").trim();
-    if (s) return s;
-  }
-  return "";
-}
-
-export function buildScheduleMessageTarget(svc, isAdminRole) {
-  if (!svc || !customerMessageHref(svc, { requireCustomerId: !isAdminRole })) return null;
-  const id = firstTrimmed([svc.customerId, svc.customer_id]) || null;
-  const phone = firstTrimmed([svc.customerPhone, svc.customer_phone, svc.phone]);
-  const firstName = firstTrimmed([svc.customerName, svc.customer_name]);
-  const greetingFirstName = id ? (firstTrimmed([svc.customerFirstName]) || null) : null;
-  return {
-    customer: { id, firstName, lastName: "", phone },
-    greetingFirstName,
-    subtitle: stopSubtitle(svc),
-  };
-}
+export { buildScheduleMessageTarget };
 
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   const quickReplies = useMemo(

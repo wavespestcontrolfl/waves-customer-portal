@@ -31,6 +31,7 @@ import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
 import { etDateString, formatETDate, formatETTime } from "../../../lib/timezone";
+import { NUMBER_LABEL_MAP } from "../../../constants/phoneNumbers";
 
 const NOOP = () => {};
 
@@ -266,11 +267,30 @@ function resolveThreadUrl({ customerId, phone, isAdmin }) {
   return `/admin/communications/log?phone=${encodeURIComponent(phone)}&limit=100`;
 }
 
-function buildFullConversationHref(customerId, phone, hasMessages) {
+function buildFullConversationHref(customerId, phone, hasMessages, fromNumber = "") {
+  const fromParam = fromNumber ? `&fromNumber=${encodeURIComponent(fromNumber)}` : "";
   if (customerId && hasMessages) {
-    return `/admin/communications?thread=${encodeURIComponent(customerId)}`;
+    return `/admin/communications?thread=${encodeURIComponent(customerId)}${fromParam}#tab=sms`;
   }
-  return `/admin/communications?phone=${encodeURIComponent(phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}&action=sms`;
+  return `/admin/communications?phone=${encodeURIComponent(phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}${fromParam}&action=sms#tab=sms`;
+}
+
+function buildHeaderSubtitle(subtitle, fromNumber) {
+  if (subtitle) return subtitle;
+  if (!fromNumber) return "";
+  return `Sending from ${NUMBER_LABEL_MAP[fromNumber] || fromNumber}`;
+}
+
+function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk }) {
+  if (leadId) return { message: body, to };
+  return {
+    to,
+    body,
+    ...(customerId ? { customerId } : {}),
+    ...(fromNumber ? { fromNumber } : {}),
+    messageType: "manual",
+    ...reviewSendFields(reviewAsk, body),
+  };
 }
 
 function panelLayoutConfig(isMobile, layout) {
@@ -445,6 +465,7 @@ export default function CustomerSmsPanel({
   markReadOnOpen = true,
   isAdmin = true,
   subtitle = "",
+  fromNumber,
   quickReplies = null,
   link,
 }) {
@@ -678,7 +699,7 @@ export default function CustomerSmsPanel({
     try {
       const result = await adminFetch(leadId ? `/admin/leads/${leadId}/send-sms` : "/admin/communications/sms", {
         method: "POST",
-        body: JSON.stringify(leadId ? { message: body, to } : { to, body, ...(customerId ? { customerId } : {}), messageType: "manual", ...reviewSendFields(reviewAsk, body) }),
+        body: JSON.stringify(buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewAsk })),
       });
       if (!isAcceptedSms(result)) {
         throw new Error(result?.reason || result?.error || "Text was not handed to the provider. Your draft is retained.");
@@ -705,7 +726,8 @@ export default function CustomerSmsPanel({
 
   if (!open || !identity) return null;
 
-  const fullConversationHref = buildFullConversationHref(customerId, phone, messages.length > 0);
+  const fullConversationHref = buildFullConversationHref(customerId, phone, messages.length > 0, fromNumber);
+  const headerSubtitle = buildHeaderSubtitle(subtitle, fromNumber);
 
   const panel = (
     <div
@@ -724,7 +746,7 @@ export default function CustomerSmsPanel({
       <CustomerSmsHeader
         name={name}
         phone={phone}
-        subtitle={subtitle}
+        subtitle={headerSubtitle}
         fullConversationHref={fullConversationHref}
         sending={sending}
         onLinkClick={(event) => {

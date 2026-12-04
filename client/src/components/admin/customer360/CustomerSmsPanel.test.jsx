@@ -335,7 +335,7 @@ describe("CustomerSmsPanel", () => {
     const onClose = vi.fn();
     render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={onClose} />);
     await screen.findByText("Can you come Friday?");
-    expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute("href", "/admin/communications?thread=cust-a");
+    expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute("href", "/admin/communications?thread=cust-a#tab=sms");
     fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
   });
@@ -522,7 +522,7 @@ describe("CustomerSmsPanel", () => {
     await screen.findByText("No messages yet.");
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
-      "/admin/communications?phone=%2B19415550101&customerId=cust-a&action=sms",
+      "/admin/communications?phone=%2B19415550101&customerId=cust-a&action=sms#tab=sms",
     );
 
     rerender(
@@ -531,7 +531,7 @@ describe("CustomerSmsPanel", () => {
     await screen.findByText("No messages yet.");
     expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
       "href",
-      "/admin/communications?phone=%2B19415550103&action=sms",
+      "/admin/communications?phone=%2B19415550103&action=sms#tab=sms",
     );
   });
 
@@ -697,6 +697,71 @@ describe("CustomerSmsPanel", () => {
     await screen.findByText("No messages yet.");
     fireEvent.click(screen.getByRole("link", { name: "Open full conversation" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes fromNumber to POST /sms, shows the sending line, and carries fromNumber + #tab=sms in Open full conversation", async () => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path.includes("/comms")) return thread();
+      if (path === "/admin/communications/sms") return { sent: true, providerMessageId: "SMeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" };
+      return { success: true };
+    });
+    render(
+      <CustomerSmsPanel
+        customer={CUSTOMER_A}
+        fromNumber="+19412975749"
+        layout="sheet"
+        open
+        onClose={vi.fn()}
+      />,
+    );
+    await screen.findByText("Can you come Friday?");
+    expect(screen.getByText(/Sending from/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
+      "href",
+      "/admin/communications?thread=cust-a&fromNumber=%2B19412975749#tab=sms",
+    );
+    fireEvent.change(screen.getByLabelText(/Message to Avery Sample/), { target: { value: "Calling you back shortly" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    await waitFor(() => {
+      const sendCall = adminFetch.mock.calls.find(([p]) => p === "/admin/communications/sms");
+      expect(sendCall).toBeTruthy();
+      expect(JSON.parse(sendCall[1].body)).toEqual({
+        to: "+19415550101",
+        body: "Calling you back shortly",
+        customerId: "cust-a",
+        fromNumber: "+19412975749",
+        messageType: "manual",
+      });
+    });
+  });
+
+  it("carries fromNumber + #tab=sms on phone-only Open full conversation and keeps draft on WEBSITE_LINE_FIRST_CONTACT refusal", async () => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path.includes("/log")) return { messages: [] };
+      if (path === "/admin/communications/sms") {
+        throw new Error("That line is shown only on a Waves website. Use it only for someone who already called or texted it, or pick another line.");
+      }
+      return {};
+    });
+    render(
+      <CustomerSmsPanel
+        customer={{ firstName: "", lastName: "", phone: "+19415550199" }}
+        fromNumber="+19412975749"
+        layout="sheet"
+        open
+        onClose={vi.fn()}
+      />,
+    );
+    await screen.findByText("No messages yet.");
+    expect(screen.getByRole("link", { name: "Open full conversation" })).toHaveAttribute(
+      "href",
+      "/admin/communications?phone=%2B19415550199&fromNumber=%2B19412975749&action=sms#tab=sms",
+    );
+    const box = screen.getByLabelText("Message to Customer");
+    fireEvent.change(box, { target: { value: "Missed your call" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    expect(await screen.findByText(/shown only on a Waves website/)).toBeInTheDocument();
+    expect(box).toHaveValue("Missed your call");
   });
 });
 
