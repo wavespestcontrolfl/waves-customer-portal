@@ -3,7 +3,13 @@
  * fixed sentences chosen from the live restriction policy, or no line. The
  * exact words are owner-approved, so they are pinned here.
  */
-const { wateringTimeLine, MIDNIGHT_LINE, MORNING_LINE, MORNING_LINE_ONE_DAY } = require('../services/lawn-watering-time-line');
+const {
+  wateringTimeLine,
+  afterVisitMorningWindowKind,
+  MIDNIGHT_LINE,
+  MORNING_LINE,
+  MORNING_LINE_ONE_DAY,
+} = require('../services/lawn-watering-time-line');
 
 const ORDER_HOURS = [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }];
 const policy = (over = {}) => ({ maxDaysPerWeek: 1, allowedHours: ORDER_HOURS, noHourRestriction: false, ...over });
@@ -91,5 +97,25 @@ describe('wateringTimeLine: no line', () => {
   test('a policy that states hours in words only (no windows, no noHourRestriction) gives no line', () => {
     expect(wateringTimeLine({ maxDaysPerWeek: 1, allowedHours: null, noHourRestriction: false, hoursNote: 'on your assigned day' })).toBe('');
     expect(wateringTimeLine({ maxDaysPerWeek: 1 })).toBe('');
+  });
+});
+
+describe('afterVisitMorningWindowKind: shared morning classifier', () => {
+  test('classifies Phase III order windows as early_morning_order', () => {
+    expect(afterVisitMorningWindowKind(policy())).toBe('early_morning_order');
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '00:00', end: '04:00' }] }))).toBe('early_morning_order');
+  });
+
+  test('classifies 06:00-07:00 windows or noHourRestriction as morning_6am', () => {
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '09:00' }] }))).toBe('morning_6am');
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '06:00', end: '07:00' }] }))).toBe('morning_6am');
+    expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 2, allowedHours: null, noHourRestriction: true })).toBe('morning_6am');
+  });
+
+  test('evening-only, missing, or partial windows return null', () => {
+    expect(afterVisitMorningWindowKind(null)).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '20:00', end: '23:59' }] }))).toBeNull();
+    expect(afterVisitMorningWindowKind(policy({ allowedHours: [{ start: '05:00', end: '06:30' }] }))).toBeNull();
+    expect(afterVisitMorningWindowKind({ maxDaysPerWeek: 1, allowedHours: null, noHourRestriction: false })).toBeNull();
   });
 });

@@ -805,7 +805,7 @@ describe('short lawn watering text', () => {
   });
 });
 
-describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the evening window', () => {
+describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window and simplifies long timed holds', () => {
   const { loadWateringHome } = require('../services/watering-home');
   const { parseETDateTime } = require('../utils/datetime-et');
   const ENV_KEYS = ['GATE_LAWN_WATERING_SMS', 'GATE_LAWN_WATERING_RULE', 'GATE_LAWN_WATERING_TEXT_HOURS', 'IRRIGATION_RESTRICTION_POLICY'];
@@ -813,7 +813,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the evening window
   const ORDER = {
     maxDaysPerWeek: 1,
     effectiveFrom: '2026-08-27',
-    expiresOn: '2026-12-31',
+    expiresOn: '2027-03-31',
     label: 'Test order',
     hoursNote: 'on your assigned day, during your area\'s allowed hours',
     allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }],
@@ -864,34 +864,54 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the evening window
     // `lines` = the render that was sent (the last one; a body past the segment target renders again).
     return { result, body: deps.sendCustomerMessage.mock.calls[0]?.[0].body, lines: getTemplate.mock.calls.at(-1)?.[1].watering_lines, renders: getTemplate.mock.calls.length, deps };
   }
-  const TODAY = 'Water about 1/4 inch by Fri 12 PM, even on an off day.';
-  const TONIGHT = 'Water about 1/4 inch tonight between 8 PM and midnight, even on an off day.';
+  const LEGACY = 'Water about 1/4 inch by Fri 12 PM, even on an off day.';
+  const PHASE_III_MORNING = 'Water about 1/4 inch Fri morning between 12:01 and 4 AM, even on an off day.';
+  const SIX_AM_MORNING = 'Water about 1/4 inch Fri morning at 6 AM, even on an off day.';
 
-  test('gate on: the text names tonight\'s window', async () => {
+  test('gate on under Phase III: names the 12:01 to 4 AM morning window, never 8 PM to midnight', async () => {
     const out = await send();
     expect(out.result).toEqual({ status: 'sent' });
-    expect(out.body).toBe(`Lawn watering: ${TONIGHT}`);
+    expect(out.body).toBe(`Lawn watering: ${PHASE_III_MORNING}`);
+    expect(out.body).not.toMatch(/8 PM|midnight/i);
     expect(loadWateringHome).toHaveBeenCalledWith({ id: 'cust-h', city: 'Bradenton', zip: '34205' });
   });
 
-  test('gate on, a timed hold first: the window is the evening of the hold end', async () => {
-    const out = await send({ instruction: frozen({
-      state: 'hold_then_water_in',
-      holdUntil: parseETDateTime('2026-11-13T13:00').toISOString(),
-      holdUntilLabel: 'Fri 1 PM',
-      waterInBy: parseETDateTime('2026-11-14T13:00').toISOString(),
-      waterInByLabel: 'Sat 1 PM',
-    }) });
-    expect(out.lines).toBe('Skip lawn watering until Fri 1 PM. Then water about 1/4 inch Fri between 8 PM and midnight, even on an off day.');
+  test('gate on with no hour restriction or 6 AM allowed hours: names 6 AM morning', async () => {
+    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({ ...ORDER, allowedHours: undefined, noHourRestriction: true });
+    expect((await send()).body).toBe(`Lawn watering: ${SIX_AM_MORNING}`);
+    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({ ...ORDER, allowedHours: [{ start: '05:00', end: '09:00' }] });
+    expect((await send()).body).toBe(`Lawn watering: ${SIX_AM_MORNING}`);
   });
 
-  test('gate off: no read of the home and today\'s text, byte for byte', async () => {
+  test('gate on, 24h hold with dry flag: simplifies hold and names the next morning window', async () => {
+    const out = await send({ instruction: frozen({
+      state: 'hold_then_water_in',
+      holdUntil: parseETDateTime('2026-11-13T18:00').toISOString(),
+      holdUntilLabel: 'Fri 6 PM',
+      holdUntilPlanLabel: 'Fri 6 PM and the spray has dried',
+      waterInBy: parseETDateTime('2026-11-14T18:00').toISOString(),
+      waterInByLabel: 'Sat 6 PM',
+    }) });
+    expect(out.lines).toBe('Skip lawn watering until Fri 6 PM. Then water about 1/4 inch Sat morning between 12:01 and 4 AM, even on an off day.');
+    expect(out.lines).not.toContain('and the treatment is dry');
+  });
+
+  test('gate off: no read of the home and legacy text (including dry tail), byte for byte', async () => {
     delete process.env.GATE_LAWN_WATERING_TEXT_HOURS;
     const off = await send();
-    expect(off.lines).toBe(TODAY);
+    expect(off.lines).toBe(LEGACY);
     expect(loadWateringHome).not.toHaveBeenCalled();
+    const heldOff = await send({ instruction: frozen({
+      state: 'hold_then_water_in',
+      holdUntil: parseETDateTime('2026-11-13T18:00').toISOString(),
+      holdUntilLabel: 'Fri 6 PM',
+      holdUntilPlanLabel: 'Fri 6 PM and the spray has dried',
+      waterInBy: parseETDateTime('2026-11-14T18:00').toISOString(),
+      waterInByLabel: 'Sat 6 PM',
+    }) });
+    expect(heldOff.lines).toBe('Skip lawn watering until Fri 6 PM and the treatment is dry. Then water about 1/4 inch by Sat 6 PM, even on an off day.');
     process.env.GATE_LAWN_WATERING_TEXT_HOURS = '1';
-    expect((await send()).lines).toBe(TODAY);
+    expect((await send()).lines).toBe(LEGACY);
     expect(loadWateringHome).not.toHaveBeenCalled();
   });
 
@@ -903,13 +923,13 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the evening window
     expect(loadWateringHome).not.toHaveBeenCalled();
   });
 
-  test('a text that carries the rain sentence keeps today\'s wording', async () => {
+  test('a text that carries the rain sentence keeps deadline wording and reads nothing', async () => {
     process.env.GATE_LAWN_WATERING_FORECAST = 'true';
     process.env.GATE_LAWN_WATERING_TEXT_FORECAST = 'true';
     try {
       const out = await send({ instruction: frozen({ forecast: { line: 'About 1/2 inch of rain is forecast by Fri 6 AM. If at least 1/4 inch has fallen by then, skip the run.', inches: 0.5, checkpointLabel: 'Fri 6 AM', source: 'open_meteo', agreement: { source: 'nws', peakChance: 70, hours: 3 } } }) });
       expect(out.lines).toMatch(/^Water about 1\/4 inch by Fri 12 PM, even on an off day\. Rain forecast/);
-      expect(out.lines).not.toMatch(/between 8 PM/);
+      expect(out.lines).not.toMatch(/12:01|8 PM|6 AM, even/);
       expect(loadWateringHome).not.toHaveBeenCalled();
     } finally {
       delete process.env.GATE_LAWN_WATERING_FORECAST;
@@ -917,21 +937,21 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the evening window
     }
   });
 
-  test('a failed home read keeps today\'s wording, warns once and still sends', async () => {
+  test('a failed home read keeps deadline wording, warns once and still sends', async () => {
     loadWateringHome.mockRejectedValue(new Error('address changed while the watering inputs were being read'));
     const out = await send();
     expect(out.result).toEqual({ status: 'sent' });
-    expect(out.lines).toBe(TODAY);
+    expect(out.lines).toBe(LEGACY);
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn.mock.calls[0][0]).toMatch(/evening window lookup failed/);
+    expect(logger.warn.mock.calls[0][0]).toMatch(/morning window lookup failed/);
   });
 
-  test('a visit stamped at another address keeps today\'s wording', async () => {
+  test('a visit stamped at another address keeps deadline wording', async () => {
     const out = await send({ svc: { service_address_line1: '99 Other Rd', service_address_line2: null, service_address_city: 'Sarasota', service_address_zip: '34236' } });
-    expect(out.lines).toBe(TODAY);
+    expect(out.lines).toBe(LEGACY);
     // The same stamp at the customer's own home still gets the window.
     const home = await send({ svc: { service_address_line1: '1 Test Street', service_address_city: 'Bradenton', service_address_zip: '34205' } });
-    expect(home.lines).toBe(TONIGHT);
+    expect(home.lines).toBe(PHASE_III_MORNING);
   });
 
   test('a row without the stamp columns is read once by id', async () => {
@@ -944,17 +964,17 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the evening window
       isBackfill: false, deliveryMode: 'auto_send', internalOnly: false, completionTextRequested: true,
     }, { db: jest.fn(() => ({ where })), sendCustomerMessage: jest.fn(async () => ({ sent: true })), getTemplate, mergeNotes: jest.fn(async () => {}), throwIfDeliveryUnverified: (r) => r });
     expect(where).toHaveBeenCalledWith({ id: 'svc-h' });
-    expect(getTemplate.mock.calls[0][1].watering_lines).toBe(TODAY);
+    expect(getTemplate.mock.calls[0][1].watering_lines).toBe(LEGACY);
   });
 
   test.each([
     ['no policy in force (expired)', { ...ORDER, expiresOn: '2026-11-01' }],
     ['a county the order does not cover', { ...ORDER, coverage: { counties: ['Sarasota'], partial: [] } }],
-    ['an order with no evening window', { ...ORDER, allowedHours: [{ start: '00:01', end: '04:00' }] }],
-    ['no hour restriction', { ...ORDER, allowedHours: undefined, noHourRestriction: true }],
-  ])('%s keeps today\'s wording', async (_name, policy) => {
+    ['an order with only evening hours', { ...ORDER, allowedHours: [{ start: '20:00', end: '23:59' }] }],
+    ['no allowedHours and noHourRestriction false', { ...ORDER, allowedHours: undefined, noHourRestriction: false }],
+  ])('%s keeps deadline wording', async (_name, policy) => {
     process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify(policy);
-    expect((await send()).lines).toBe(TODAY);
+    expect((await send()).lines).toBe(LEGACY);
   });
 
   // A hold-then-water shape whose length is tuned by padding the hold label (present in both wordings).
@@ -962,48 +982,48 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the evening window
   const { countSegments } = require('../services/messaging/segment-counter');
   const fit = (pad) => frozen({
     state: 'hold_then_water_in',
-    holdUntil: parseETDateTime('2026-11-13T13:00').toISOString(),
-    holdUntilLabel: `Fri 1 PM${'x'.repeat(pad)}`,
-    waterInBy: parseETDateTime('2026-11-14T13:00').toISOString(),
-    waterInByLabel: 'Sat 1 PM',
+    holdUntil: parseETDateTime('2026-11-13T18:00').toISOString(),
+    holdUntilLabel: `Fri 6 PM${'x'.repeat(pad)}`,
+    waterInBy: parseETDateTime('2026-11-14T18:00').toISOString(),
+    waterInByLabel: 'Sat 6 PM',
     amountOnly: false,
     minutes: { spray: 12, rotor: 30 },
   });
-  const segments = (template, instruction, eveningDay) => countSegments(template.replace('{watering_lines}', () => shortWateringText(instruction, { eveningDay }))).segmentCount;
-  // The largest padding at which today's wording still renders in two segments with this template.
+  const segments = (template, instruction, morningWindow) => countSegments(template.replace('{watering_lines}', () => shortWateringText(instruction, { morningWindow, conciseTimedHold: true }))).segmentCount;
+  // The largest padding at which deadline wording still renders in two segments with this template.
   const tightest = (template) => {
     let pad = 0;
     while (segments(template, fit(pad + 1), null) <= 2) pad += 1;
     return fit(pad);
   };
 
-  test('a shape the window would push past two segments keeps today\'s wording', async () => {
+  test('a shape the morning window would push past two segments keeps deadline wording', async () => {
     const instruction = tightest('Lawn watering: {watering_lines}');
-    expect(segments('Lawn watering: {watering_lines}', instruction, 'Fri')).toBe(3);
+    expect(segments('Lawn watering: {watering_lines}', instruction, 'Sat morning between 12:01 and 4 AM')).toBe(3);
     const out = await send({ instruction });
-    expect(out.lines).toBe(lawnWateringSmsPlan(planArgs({ instruction, completedAt: instruction.completedAt })).vars.watering_lines);
-    expect(out.lines).not.toMatch(/between 8 PM/);
-    expect(out.lines).toMatch(/Then water by Sat 1 PM: spray zones/);
+    expect(out.lines).toBe(lawnWateringSmsPlan(planArgs({ instruction, completedAt: instruction.completedAt, conciseTimedHold: true })).vars.watering_lines);
+    expect(out.lines).not.toMatch(/12:01|8 PM/);
+    expect(out.lines).toMatch(/Then water by Sat 6 PM: spray zones/);
     expect(out.body).toBe(`Lawn watering: ${out.lines}`);
     expect(out.renders).toBe(2);
   });
 
   test('the segment check measures the template as rendered, not a fixed lead-in (GH Codex #7889 r1)', async () => {
-    // Staff edited the row to a longer body: the evening wording fits two segments under "Lawn watering: " but not here.
+    // Staff edited the row to a longer body: the morning wording fits two segments under "Lawn watering: " but not here.
     const template = 'Lawn watering from your Waves technician: {watering_lines} Reply with any questions.';
     const instruction = tightest(template);
-    expect(segments('Lawn watering: {watering_lines}', instruction, 'Fri')).toBe(2);
-    expect(segments(template, instruction, 'Fri')).toBe(3);
+    expect(segments('Lawn watering: {watering_lines}', instruction, 'Sat morning between 12:01 and 4 AM')).toBe(2);
+    expect(segments(template, instruction, 'Sat morning between 12:01 and 4 AM')).toBe(3);
     const out = await send({ instruction, template });
     expect(out.result).toEqual({ status: 'sent' });
-    expect(out.lines).toMatch(/Then water by Sat 1 PM: spray zones/);
+    expect(out.lines).toMatch(/Then water by Sat 6 PM: spray zones/);
     expect(out.body).toBe(template.replace('{watering_lines}', () => out.lines));
     expect(out.renders).toBe(2);
   });
 
-  test('an evening body within the target renders once', async () => {
+  test('a morning body within the target renders once', async () => {
     const out = await send();
-    expect(out.body).toBe(`Lawn watering: ${TONIGHT}`);
+    expect(out.body).toBe(`Lawn watering: ${PHASE_III_MORNING}`);
     expect(out.renders).toBe(1);
   });
 });

@@ -30,6 +30,8 @@ const OVERNIGHT_END = '04:00';
 const EVENING_NOT_BEFORE = '18:00';
 
 const coversMorning = (w) => w.start <= '06:00' && w.end >= '08:00';
+const coversSixAmRun = (w) => w.start <= '06:00' && w.end >= '07:00';
+const coversOvernightWindow = (w) => OVERNIGHT_STARTS.includes(w.start) && w.end >= OVERNIGHT_END;
 
 // The order's shape: exactly one overnight window (00:00 or 00:01 to 04:00)
 // and one evening window starting 18:00 or later.
@@ -38,6 +40,18 @@ function isOrderShape(windows) {
   const overnight = windows.filter((w) => OVERNIGHT_STARTS.includes(w.start) && w.end === OVERNIGHT_END);
   const evening = windows.filter((w) => w.start >= EVENING_NOT_BEFORE);
   return overnight.length === 1 && evening.length === 1;
+}
+
+// Shared policy classifier for after-visit morning watering texts (owner 2026-12-03):
+// 'morning_6am' when 6:00-7:00 AM is allowed (via allowedHours, else explicit noHourRestriction);
+// 'early_morning_order' when 6 AM is not allowed but the 12:01-4 AM order window is; else null.
+function afterVisitMorningWindowKind(policy) {
+  if (!policy || typeof policy !== 'object') return null;
+  const windows = Array.isArray(policy.allowedHours) ? policy.allowedHours : null;
+  const sixAmOk = windows ? windows.some(coversSixAmRun) : policy.noHourRestriction === true;
+  if (sixAmOk) return 'morning_6am';
+  if (windows && windows.some(coversOvernightWindow)) return 'early_morning_order';
+  return null;
 }
 
 function wateringTimeLine(policy) {
@@ -50,4 +64,10 @@ function wateringTimeLine(policy) {
   return '';
 }
 
-module.exports = { wateringTimeLine, MIDNIGHT_LINE, MORNING_LINE, MORNING_LINE_ONE_DAY };
+module.exports = {
+  wateringTimeLine,
+  afterVisitMorningWindowKind,
+  MIDNIGHT_LINE,
+  MORNING_LINE,
+  MORNING_LINE_ONE_DAY,
+};
