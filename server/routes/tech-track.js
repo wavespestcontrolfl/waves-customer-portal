@@ -2132,12 +2132,14 @@ function formatNotDoneAlertParts(req, svc) {
   const customerLabel = [firstName, lastInitial ? `${lastInitial[0]}.` : ''].filter(Boolean).join(' ') || 'customer';
   const svcLabel = String(svc.service_type || 'service').replace(/\s+Service$/i, '').trim() || 'service';
   const schedDay = dateOnlyStr(svc.scheduled_date) || '';
+  const windowTag = String(svc.window_start || '').trim().slice(0, 5);
+  const attemptKey = `${schedDay || 'undated'}${windowTag ? `:${windowTag}` : ''}`;
   const link = schedDay
     ? `/admin/dispatch?tab=schedule&date=${schedDay}&appointment=${svc.id}`
     : `/admin/dispatch?tab=schedule&appointment=${svc.id}`;
   const noteSuffix = rawReason ? ` Tech note: ${rawReason}.` : '';
   const detail = `${techFirst} flagged ${svc.service_type || 'service'} as not done today for ${customerLabel}.${noteSuffix} Visit remains open (not cancelled; no customer message sent).`;
-  return { rawReason, link, detail, why: buildNotDoneWhy({ techFirst, svcLabel, customerLabel }) };
+  return { rawReason, link, detail, attemptKey, why: buildNotDoneWhy({ techFirst, svcLabel, customerLabel }) };
 }
 
 // POST /api/tech/services/:id/not-done-alert — tell office an open visit was not done
@@ -2151,7 +2153,7 @@ router.post('/:id/not-done-alert', async (req, res, next) => {
       .where('scheduled_services.id', req.params.id)
       .first(
         'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.technician_id',
-        'scheduled_services.status', 'scheduled_services.scheduled_date', 'scheduled_services.service_type',
+        'scheduled_services.status', 'scheduled_services.scheduled_date', 'scheduled_services.window_start', 'scheduled_services.service_type',
         'customers.first_name as customer_first_name', 'customers.last_name as customer_last_name', 'technicians.name as tech_name',
       );
     if (!svc) return res.status(404).json({ error: 'Service not found' });
@@ -2159,14 +2161,14 @@ router.post('/:id/not-done-alert', async (req, res, next) => {
     if (NOT_DONE_TERMINAL_STATUSES.has(String(svc.status || ''))) {
       return res.status(409).json({ error: `Cannot flag a ${svc.status} visit as not done` });
     }
-    const { rawReason, link, detail, why } = formatNotDoneAlertParts(req, svc);
+    const { rawReason, link, detail, attemptKey, why } = formatNotDoneAlertParts(req, svc);
     const { raiseAdminAlert } = require('../services/admin-alert-compose');
     await raiseAdminAlert('schedule', {
       area: 'Schedule', action: 'follow up on unfinished same-day visit', why,
       severity: 'needs-you', link, subject: { type: 'visit', id: String(svc.id) },
       doneWhen: 'visit_rescheduled_or_resolved', who: 'person',
     }, {
-      bell: true, dedupeKey: `tech_not_done_visit:${svc.id}`, detail,
+      bell: true, dedupeKey: `tech_not_done_visit:${svc.id}:${attemptKey}`, detail,
       metadata: { scheduledServiceId: svc.id, customerId: svc.customer_id || null, technicianId: req.technicianId || svc.technician_id || null, reason: rawReason || null },
     });
     logger.info(`[tech-track] not-done-alert service=${svc.id} tech=${req.technicianId}`);

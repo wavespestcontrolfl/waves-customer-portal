@@ -427,7 +427,7 @@ async function markEnRoute(serviceId, opts = {}) {
   return result;
 }
 
-async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken, timestamp }) {
+async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken }) {
   const fan = await applyVisitFanOut({ row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken });
   if (fan) {
     result.visitFanOut = fan;
@@ -435,7 +435,9 @@ async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, act
     return;
   }
   if (row && !row.visit_id) {
-    const sibSync = await syncSameDrivewaySiblings(row, kind, { actorId, timestamp });
+    const sibSync = await syncSameDrivewaySiblings(row, kind, {
+      actorType, actorId, transition: { markEnRoute, markOnProperty },
+    });
     if (sibSync.siblingIds.length > 0) result.sameDrivewaySiblingsMoved = sibSync.siblingIds.length;
   }
 }

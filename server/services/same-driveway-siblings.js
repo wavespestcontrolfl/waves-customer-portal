@@ -1,22 +1,20 @@
 /**
  * Same-driveway sibling helpers for independent multi-service appointments
  * (owner 2026-12-04, Same-Driveway Tech Flow — zero stored visit groups).
- * Strictly requires non-null (customer_id, property_id, technician_id), same ET day,
- * visit_id IS NULL, and window_start within 120m. Sync writes timestamps/status/history
- * only and never sends SMS (`one-text-per-day.js` owns the 1 En Route + 1 Arrived text).
+ * Strictly requires non-null (customer_id, property_id, technician_id), same day,
+ * visit_id IS NULL, and window_start within 120m. Sync delegates to canonical
+ * track-transitions writers with SMS suppressed so stale-attempt repair, holds,
+ * CAS fences, and job_status_history stay single-source-of-truth.
  */
 const defaultDb = require('../models/db');
 const logger = require('./logger');
-const { transitionJobStatus } = require('./job-status');
-const { buildOnSiteLifecycleUpdates, finiteDate } = require('../utils/service-duration-capture');
 const { awaitingOfficeReview } = require('./tech-unreviewed-booking-alert');
 const visitHold = require('./visit-hold');
-const { isStreetLevelHoldVisit } = require('./street-level-hold');
 
 const MAX_DRIVEWAY_WINDOW_GAP_MIN = 120;
 const MAX_SHARED_ARRIVAL_DIFF_MS = 15 * 60 * 1000;
-const EN_ROUTE_OPEN_STATUSES = ['pending', 'confirmed', 'rescheduled'];
-const ON_SITE_OPEN_STATUSES = ['pending', 'confirmed', 'rescheduled', 'en_route'];
+const EN_ROUTE_OPEN_STATUSES = ['pending', 'confirmed'];
+const ON_SITE_OPEN_STATUSES = ['pending', 'confirmed', 'en_route'];
 const NON_STOP_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
 
 function dateOnlyStr(value) {
@@ -60,7 +58,8 @@ function isSameDrivewayPair(a, b, { maxGapMinutes = MAX_DRIVEWAY_WINDOW_GAP_MIN 
 }
 
 function routeOrderOf(row) {
-  const n = Number(row?.route_order);
+  if (row?.route_order == null || row.route_order === '') return 999;
+  const n = Number(row.route_order);
   return Number.isFinite(n) ? n : 999;
 }
 
@@ -111,24 +110,32 @@ async function loadSameDrivewayCandidates(conn, primaryRow, statuses, { excludeH
   return bucketSiblingsOf(primaryRow, await q.select('*'), statuses);
 }
 
-function buildSiblingPatch(sibling, kind, stamp) {
-  if (kind === 'en_route') {
-    const patch = { updated_at: stamp };
-    if (!sibling.en_route_at) patch.en_route_at = stamp;
-    if (!['en_route', 'on_property', 'complete'].includes(String(sibling.track_state || ''))) patch.track_state = 'en_route';
-    return patch;
-  }
-  const patch = { ...buildOnSiteLifecycleUpdates(sibling, stamp), updated_at: stamp };
-  if (String(sibling.track_state || '') !== 'complete') patch.track_state = 'on_property';
-  return patch;
+function expectScheduledDateOf(row) {
+  const raw = row?.scheduled_date instanceof Date ? row.scheduled_date.toISOString() : String(row?.scheduled_date || '');
+  const day = raw.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : '';
 }
 
-async function syncSameDrivewaySiblings(primaryRow, kind, { actorId = null, timestamp = null, db = defaultDb } = {}) {
-  if (!primaryRow || primaryRow.visit_id || (kind !== 'en_route' && kind !== 'on_site')) return { siblingIds: [] };
-  const statuses = kind === 'en_route' ? EN_ROUTE_OPEN_STATUSES : ON_SITE_OPEN_STATUSES;
-  const toStatus = kind === 'en_route' ? 'en_route' : 'on_site';
-  const stamp = finiteDate(timestamp) || new Date();
+function buildSiblingTransitionOpts(primaryRow, sib, kind, { actorType = 'tech', actorId = null } = {}) {
+  const baseOpts = {
+    actorType,
+    actorId: actorId || null,
+    _visitSibling: true,
+    expect: { visitId: '', scheduledDate: expectScheduledDateOf(sib), status: sib.status },
+  };
+  if (kind === 'en_route') {
+    return { ...baseOpts, syncOperationalStatus: true, suppressCustomerSms: true };
+  }
+  return { ...baseOpts, actingTechId: actorId || null, expectTechnicianId: primaryRow.technician_id, suppressArrivalSms: true };
+}
 
+const OPEN_STATUSES_BY_KIND = { en_route: EN_ROUTE_OPEN_STATUSES, on_site: ON_SITE_OPEN_STATUSES };
+
+async function syncSameDrivewaySiblings(primaryRow, kind, {
+  actorType = 'tech', actorId = null, db = defaultDb, transition = null,
+} = {}) {
+  const statuses = OPEN_STATUSES_BY_KIND[kind];
+  if (!primaryRow || primaryRow.visit_id || !statuses) return { siblingIds: [] };
   let candidates;
   try {
     candidates = await loadSameDrivewayCandidates(db, primaryRow, statuses, { excludeHeld: true });
@@ -136,25 +143,16 @@ async function syncSameDrivewaySiblings(primaryRow, kind, { actorId = null, time
     logger.warn(`[same-driveway] candidate lookup failed for ${primaryRow.id}: ${err.message}`);
     return { siblingIds: [] };
   }
-  if (!candidates.length) return { siblingIds: [] };
+  const eligible = candidates.filter((sib) => !awaitingOfficeReview(sib) && !visitHold.rowIsHeld(sib));
+  if (!eligible.length) return { siblingIds: [] };
 
+  const transitions = transition || require('./track-transitions');
+  const advance = kind === 'en_route' ? transitions.markEnRoute : transitions.markOnProperty;
   const synced = [];
-  for (const sib of candidates) {
-    if (awaitingOfficeReview(sib) || visitHold.rowIsHeld(sib)) continue;
+  for (const sib of eligible) {
     try {
-      await db.transaction(async (trx) => {
-        const fresh = await trx('scheduled_services')
-          .where({ id: sib.id })
-          .whereNull('visit_id')
-          .whereIn('status', statuses)
-          .forUpdate()
-          .first();
-        if (!fresh || !isSameDrivewayPair(primaryRow, fresh) || awaitingOfficeReview(fresh)) return;
-        if (await visitHold.isVisitHeld(fresh.id, trx) || await isStreetLevelHoldVisit(fresh.id, trx)) return;
-        await trx('scheduled_services').where({ id: fresh.id }).update(buildSiblingPatch(fresh, kind, stamp));
-        await transitionJobStatus({ jobId: fresh.id, fromStatus: fresh.status, toStatus, transitionedBy: actorId || null, trx });
-        synced.push(fresh.id);
-      });
+      const res = await advance(sib.id, buildSiblingTransitionOpts(primaryRow, sib, kind, { actorType, actorId }));
+      if (res?.ok) synced.push(sib.id);
     } catch (err) {
       logger.warn(`[same-driveway] ${kind} sync skipped for sibling ${sib.id}: ${err.message}`);
     }
@@ -162,14 +160,34 @@ async function syncSameDrivewaySiblings(primaryRow, kind, { actorId = null, time
   return { siblingIds: synced };
 }
 
-function arrivalMsOf(row) {
-  const dt = finiteDate(row?.actual_start_time) || finiteDate(row?.check_in_time) || finiteDate(row?.arrived_at);
-  return dt ? dt.getTime() : null;
+function finiteMs(value) {
+  if (!value) return null;
+  const dt = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(dt.getTime()) ? null : dt.getTime();
 }
 
-function completionMsOf(row) {
-  const dt = finiteDate(row?.actual_end_time) || finiteDate(row?.check_out_time) || finiteDate(row?.completed_at);
-  return dt ? dt.getTime() : null;
+const arrivalMsOf = (row) => finiteMs(row?.actual_start_time) ?? finiteMs(row?.check_in_time) ?? finiteMs(row?.arrived_at);
+const completionMsOf = (row) => finiteMs(row?.actual_end_time) ?? finiteMs(row?.check_out_time) ?? finiteMs(row?.completed_at);
+
+/**
+ * Partition completed driveway-bucket rows into deterministic shared-arrival
+ * clusters (single-linkage <=15m on arrival-sorted rows) so every member of
+ * the bucket sees the exact same cluster, drive owner, and labor spans.
+ */
+function partitionSharedArrivalGroups(rows) {
+  const timed = rows
+    .filter((row) => arrivalMsOf(row) != null && completionMsOf(row) != null)
+    .sort((a, b) => arrivalMsOf(a) - arrivalMsOf(b) || String(a.id).localeCompare(String(b.id)));
+  const clusters = [];
+  for (const row of timed) {
+    const prevCluster = clusters[clusters.length - 1];
+    if (prevCluster && arrivalMsOf(row) - arrivalMsOf(prevCluster[prevCluster.length - 1]) <= MAX_SHARED_ARRIVAL_DIFF_MS) {
+      prevCluster.push(row);
+    } else {
+      clusters.push([row]);
+    }
+  }
+  return clusters;
 }
 
 async function resolveSameDrivewayCostShare(conn, svc) {
@@ -184,16 +202,13 @@ async function resolveSameDrivewayCostShare(conn, svc) {
   } catch {
     return null;
   }
-  const sharedArrival = siblings.filter((row) => {
-    const aMs = arrivalMsOf(row);
-    const eMs = completionMsOf(row);
-    return aMs != null && eMs != null && Math.abs(aMs - myArrivalMs) <= MAX_SHARED_ARRIVAL_DIFF_MS;
-  });
-  if (!sharedArrival.length) return null;
+  if (!siblings.length) return null;
 
-  const group = [svc, ...sharedArrival].sort((a, b) => (
-    completionMsOf(a) - completionMsOf(b) || String(a.id).localeCompare(String(b.id))
-  ));
+  const cluster = partitionSharedArrivalGroups([svc, ...siblings])
+    .find((g) => g.some((row) => String(row.id) === String(svc.id)));
+  if (!cluster || cluster.length <= 1) return null;
+
+  const group = [...cluster].sort((a, b) => completionMsOf(a) - completionMsOf(b) || String(a.id).localeCompare(String(b.id)));
   const index = group.findIndex((row) => String(row.id) === String(svc.id));
   if (index <= 0) return { ownsDriveCost: true, effectiveStartTime: svc.actual_start_time };
 
@@ -222,5 +237,6 @@ async function applySameDrivewayCostShare(conn, svc, {
 
 module.exports = {
   MAX_DRIVEWAY_WINDOW_GAP_MIN, MAX_SHARED_ARRIVAL_DIFF_MS, dateOnlyStr, parseWindowMinutes,
-  isSameDrivewayPair, partitionSameDrivewayStops, syncSameDrivewaySiblings, resolveSameDrivewayCostShare, applySameDrivewayCostShare,
+  isSameDrivewayPair, partitionSameDrivewayStops, partitionSharedArrivalGroups,
+  syncSameDrivewaySiblings, resolveSameDrivewayCostShare, applySameDrivewayCostShare,
 };
