@@ -10,7 +10,8 @@ const { CALL_EXTRACTION_RETRY_WINDOW_MS } = require('../../utils/estimate-claim-
 const GOOGLE_ADS_BRIDGE_SOURCE_NAME = 'Google Ads - Call Reporting Bridge';
 const GOOGLE_ADS_BRIDGE_LOCATION_ID = 'bradenton';
 const PAID_GOOGLE_PEST_BRIDGE_START_ET = '2026-11-19';
-const PAID_GOOGLE_PEST_BRIDGE_CUTOVER_MS = parseETDateTime(`${PAID_GOOGLE_PEST_BRIDGE_START_ET}T00:00:00`).getTime();
+// Nov 19 ET sits in standard time (-05:00); keep static so partial datetime-et mocks never throw on load.
+const PAID_GOOGLE_PEST_BRIDGE_CUTOVER_MS = Date.parse(`${PAID_GOOGLE_PEST_BRIDGE_START_ET}T00:00:00-05:00`);
 const LEAD_MATCH_WINDOW_HOURS = 6;
 const MIN_AUTO_BRIDGE_CONFIDENCE = 70;
 // Score gap within which a runner-up is "equally plausible" — the ambiguity
