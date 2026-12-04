@@ -317,7 +317,7 @@ function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }
   const gates = require('../../config/feature-gates');
   return Boolean(gates.voiceAiAllowlistBookingLive?.())
     && isBookingGateOn()
-    && !thirdParty
+    && thirdParty === false
     && Boolean(callLogId)
     && Boolean(catalogRow && catalogRow.id)
     && isAllowlistBookingService(catalogRow)
@@ -346,12 +346,18 @@ async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap)
 
 async function enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId, thirdParty }) {
   if (!allowlistDirect) {
-    if (insertRow?.status === 'confirmed' || insertRow?.customer_confirmed === true) return { status: 'requires_office_review' };
-    return null;
+    if (insertRow?.status === 'confirmed' || insertRow?.customer_confirmed === true) return { stop: { status: 'requires_office_review' } };
+    return { stop: null };
   }
-  if (!allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty })) return { status: 'requires_office_review' };
+  const liveRow = catalogRow && catalogRow.id
+    ? await trx('services').where({ id: catalogRow.id, is_active: true, booking_enabled: true }).first()
+    : null;
+  const effectiveCatalog = liveRow || null;
+  if (!allowlistCommitAllowed({ catalogRow: effectiveCatalog, insertRow, callLogId, thirdParty })) {
+    return { stop: { status: 'requires_office_review' } };
+  }
   const capOk = await enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap);
-  return capOk ? null : { status: 'daily_cap_reached' };
+  return capOk ? { stop: null, liveCatalogRow: effectiveCatalog } : { stop: { status: 'daily_cap_reached' } };
 }
 
 function stripPhoneExtension(raw) {
@@ -364,6 +370,22 @@ function extractValidatedUsDigits(rawPhone) {
   if (trimmed.startsWith('+')) return rawDigits.length === 11 && rawDigits.startsWith('1') ? rawDigits.slice(1) : null;
   if (rawDigits.length === 11 && rawDigits.startsWith('1')) return rawDigits.slice(1);
   return rawDigits.length === 10 ? rawDigits : null;
+}
+
+function buildAllowlistCustomerInsertRow(raw, canonicalPhone) {
+  const row = {
+    first_name: String(raw.first_name || '').trim().slice(0, 80),
+    last_name: String(raw.last_name || '').trim().slice(0, 80),
+    phone: canonicalPhone,
+    address_line1: String(raw.address_line1 || '').trim().slice(0, 160),
+    city: String(raw.city || '').trim().slice(0, 80),
+    state: 'FL',
+    zip: String(raw.zip || '').trim().slice(0, 10),
+    active: true,
+  };
+  if (Number.isFinite(Number(raw.latitude))) row.latitude = Number(raw.latitude);
+  if (Number.isFinite(Number(raw.longitude))) row.longitude = Number(raw.longitude);
+  return row;
 }
 
 async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allowlistCustomerData) {
@@ -383,8 +405,7 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
     }
   }).first('id');
   if (existing) return { status: 'requires_office_review' };
-  const { status: _dropStatus, ...safeFields } = allowlistCustomerData;
-  const [inserted] = await trx('customers').insert({ ...safeFields, phone: canonicalPhone, state: 'FL', active: true }).returning('id');
+  const [inserted] = await trx('customers').insert(buildAllowlistCustomerInsertRow(allowlistCustomerData, canonicalPhone)).returning('id');
   return inserted && inserted.id ? { customerId: inserted.id, created: true } : { status: 'missing_customer' };
 }
 
@@ -395,6 +416,7 @@ function stampAllowlistDirectRow(insertRow, { catalogRow, callLogId, dateStr, wi
   insertRow.service_id = catalogRow.id;
   insertRow.service_type = catalogRow.name;
   insertRow.estimated_price = price;
+  insertRow.primary_line_price = price;
   insertRow.create_invoice_on_complete = invoiceOnComplete;
   insertRow.service_address_state = 'FL';
   insertRow.source_call_log_id = callLogId;
@@ -506,7 +528,7 @@ async function commitVoiceBooking({
       // Rung 1 — FIRST statement in the transaction, before every row lock.
       await acquireOccupancyLock(trx, dateStr);
       await lockVoiceBookingRungs(trx, { customerId, techId: insertData.technician_id, dateStr, acquireSelfBookingDayCapLock, lockCustomerComms });
-      const allowlistStop = await enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId, thirdParty });
+      const { stop: allowlistStop, liveCatalogRow } = await enforceAllowlistPreconditions(trx, { allowlistDirect, dailyAllowlistCap, catalogRow, insertRow, callLogId, thirdParty });
       if (allowlistStop) return allowlistStop;
 
       // ⭐ OWNERSHIP RE-PROVEN INSIDE THE WRITE TRANSACTION. The tool-entry
@@ -596,7 +618,7 @@ async function commitVoiceBooking({
       const targetCustomerId = custRes.customerId;
       if (custRes.created) await lockCustomerComms(trx, targetCustomerId);
       insertRow.customer_id = targetCustomerId;
-      if (allowlistDirect) stampAllowlistDirectRow(insertRow, { catalogRow, callLogId, dateStr, windowStart });
+      if (allowlistDirect) stampAllowlistDirectRow(insertRow, { catalogRow: liveCatalogRow || catalogRow, callLogId, dateStr, windowStart });
       const [created] = await trx('scheduled_services').insert(insertRow).returning('*');
       // Surface the pending request in the existing admin confirm queue — the
       // same outbound_booking_review card the office already works. Only

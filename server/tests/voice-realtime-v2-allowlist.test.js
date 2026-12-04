@@ -30,13 +30,22 @@ jest.mock('../services/call-booking-catalog', () => {
 
 const relayBooking = require('../services/voice-agent/relay-booking');
 
-function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = null, priorForCall = null } = {}) {
+function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = null, priorForCall = null, liveServiceRow } = {}) {
   const customerInserts = [];
   const serviceInserts = [];
   const triageInserts = [];
   const phoneSqls = [];
 
   const trx = (table) => {
+    if (table === 'services') {
+      return {
+        where: (cond) => ({
+          first: async () => (liveServiceRow !== undefined
+            ? liveServiceRow
+            : { id: cond?.id || 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: 350 }),
+        }),
+      };
+    }
     if (table === 'scheduled_services') {
       return {
         where: (cond) => {
@@ -143,7 +152,7 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
       insertData: {
         customer_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-10',
         window_start: '09:00:00', window_end: '10:00:00', service_type: 'Rodent Trapping Service',
-        estimated_duration_minutes: 60, status: 'confirmed', customer_confirmed: true,
+        estimated_duration_minutes: 60, status: 'confirmed', customer_confirmed: true, primary_line_price: 99,
         service_address_line1: '8309 Genoa Blvd', service_address_city: 'Lakewood Ranch', service_address_state: 'FL', service_address_zip: '34202',
       },
       callLogId: 'call-1',
@@ -155,7 +164,7 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
       allowlistCustomerData: {
         first_name: 'Randy', last_name: 'M', phone: '+1 (941) 555-0199 ext 42',
         address_line1: '8309 Genoa Blvd', city: 'Lakewood Ranch', state: 'FL', zip: '34202',
-        status: 'active',
+        status: 'active', id: 'forged-cust-id', password_hash: 'forged',
       },
     };
 
@@ -169,9 +178,13 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_line1: '' } })).toEqual({ status: 'requires_office_review' });
 
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, status: 'pending', customer_confirmed: false } })).toEqual({ status: 'requires_office_review' });
-    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: null, service_key: 'rodent_trapping', name: 'Rodent' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, thirdParty: undefined, db: makeCommitDb().db })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ liveServiceRow: null }).db })).toEqual({ status: 'requires_office_review' });
+    const nullIdCat = { id: null, service_key: 'rodent_trapping', name: 'Rodent' };
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ liveServiceRow: nullIdCat }).db, catalogRow: nullIdCat })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, thirdParty: true })).toEqual({ status: 'requires_office_review' });
-    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-x', service_key: 'termite_liquid', name: 'Termite' } })).toEqual({ status: 'requires_office_review' });
+    const badCat = { id: 'svc-x', service_key: 'termite_liquid', name: 'Termite' };
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ liveServiceRow: badCat }).db, catalogRow: badCat })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, callLogId: null })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_zip: '342021' } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_city: 'Miami' } })).toEqual({ status: 'requires_office_review' });
@@ -190,19 +203,23 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: existingPhone.db })).toEqual({ status: 'requires_office_review' });
     expect(existingPhone.serviceInserts).toHaveLength(0);
 
-    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: null } })).toEqual({ status: 'requires_office_review' });
-    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: 450 } })).toEqual({ status: 'requires_office_review' });
+    const nullRodent = { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: null };
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ liveServiceRow: nullRodent }).db, catalogRow: nullRodent })).toEqual({ status: 'requires_office_review' });
+    const rodent450 = { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: 450 };
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb({ liveServiceRow: rodent450 }).db, catalogRow: rodent450 })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_line1: 'Genoa Blvd' } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, allowlistCustomerData: { ...basePayload.allowlistCustomerData, phone: '+449415550199' } })).toEqual({ status: 'missing_customer' });
 
-    const oneTimeVariable = makeCommitDb({ capCount: 1 });
+    const otpRow = { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', billing_type: 'one_time', pricing_type: 'variable' };
+    const oneTimeVariable = makeCommitDb({ capCount: 1, liveServiceRow: otpRow });
     expect(await relayBooking.commitVoiceBooking({
       ...basePayload, db: oneTimeVariable.db,
       insertData: { ...basePayload.insertData, estimated_price: 195, service_address_state: 'Florida' },
       allowlistCustomerData: { ...basePayload.allowlistCustomerData, state: 'Florida' },
-      catalogRow: { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', billing_type: 'one_time', pricing_type: 'variable' },
+      catalogRow: otpRow,
     })).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
     expect(oneTimeVariable.serviceInserts[0].estimated_price).toBeNull();
+    expect(oneTimeVariable.serviceInserts[0].primary_line_price).toBeNull();
     expect(oneTimeVariable.serviceInserts[0].create_invoice_on_complete).toBe(false);
     expect(oneTimeVariable.serviceInserts[0].service_address_state).toBe('FL');
     expect(oneTimeVariable.customerInserts[0].state).toBe('FL');
@@ -217,12 +234,15 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     const res = await relayBooking.commitVoiceBooking({ ...basePayload, db: okRun.db });
     expect(res).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
     expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({ active: true, phone: '+19415550199' }));
+    expect(okRun.customerInserts[0].id).toBeUndefined();
+    expect(okRun.customerInserts[0].password_hash).toBeUndefined();
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('secondary_phone');
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('ext');
     expect(okRun.customerInserts[0].status).toBeUndefined();
     expect(okRun.serviceInserts[0].customer_id).toBe('cust-allow-1');
     expect(okRun.serviceInserts[0].service_id).toBe('svc-rodent');
     expect(okRun.serviceInserts[0].estimated_price).toBe(350);
+    expect(okRun.serviceInserts[0].primary_line_price).toBe(350);
     expect(okRun.serviceInserts[0].create_invoice_on_complete).toBe(true);
     expect(okRun.serviceInserts[0].source_call_log_id).toBe('call-1');
     expect(okRun.serviceInserts[0].source_action).toBe(relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION);
