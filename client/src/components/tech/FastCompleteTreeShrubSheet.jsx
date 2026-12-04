@@ -71,7 +71,7 @@ import {
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
@@ -781,7 +781,8 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
   }
   if (stop) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   return (
-    <StagedSheetBody submission={submission}>
+    <StagedSheetBody submission={submission} driveway={service?.driveway}>
+      <DrivewayProgressStrip driveway={service?.driveway} />
       <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );
@@ -817,7 +818,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     sprayGallons: '',
     // Optional palm facts: counts as typed digits, chips as sets.
     palmCount: '', palmLarge: '', palmTypes: new Set(), palmSymptoms: new Set(),
-    customerHome: DEFAULT_CUSTOMER_HOME,
+    customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
   }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
@@ -963,7 +964,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
             ))}
           </ChoiceSection>
           <LandscapeConditionSlot show={!phase1} condition={form.condition} suggested={suggested} locked={locked} onSelect={(label) => setField('condition', label)} />
-          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => setField('customerHome', value)} />
+          <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CollapsibleExtras enabled={phase1} title="Tip for the customer" summary="Optional tip" activeValues={[form.tipId, form.customTip]} locked={locked} busy={dictationPending}>
             {tipsAvailable && (
               <TipSection

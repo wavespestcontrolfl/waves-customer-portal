@@ -19,7 +19,7 @@ function JobCardButtons({ services, onJobCard }) {
   });
 }
 
-export default function TechFieldVisit({ stop, loading, error, onBack, onRetry, busy, enRouteState, onSiteState, onEnRoute, onSite, onSync, onMove, onJobCard, children }) {
+export default function TechFieldVisit({ stop, loading, error, onBack, onRetry, busy, enRouteState, onSiteState, onEnRoute, onSite, onSync, onMove, onJobCard, backgroundHolds, children }) {
   const back = <button type="button" className="tf-button" onClick={onBack} disabled={busy}><ArrowLeft aria-hidden="true" />Today</button>;
   const routeError = error && <RouteError error={error} busy={busy} onRetry={onRetry} />;
   if (loading) return <>{back}<p role="status">Loading visit…</p></>;
@@ -50,6 +50,7 @@ export default function TechFieldVisit({ stop, loading, error, onBack, onRetry, 
     </div>
     {pending && <p role="status">Updating visit…</p>}
     {feedback && <p role="status" className={`tf-alert ${feedback.isError ? 'tf-error' : ''}`}>{feedback.message}</p>}
+    {backgroundHolds}
     {children}
     </div>
   </>;

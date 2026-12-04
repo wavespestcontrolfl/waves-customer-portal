@@ -380,6 +380,11 @@ export function SavedView({ service, summary, notice, response, onCompleted, chi
         {children}
       </div>
       <div className="tech-visit-actions">
+        {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
+          <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => service.driveway.onOpenNextAfterSave()}>
+            {`Next: ${service.driveway.nextLabel} →`}
+          </Button>
+        )}
         <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => onCompleted?.()}>Next stop</Button>
       </div>
     </div>

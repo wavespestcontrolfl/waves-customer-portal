@@ -6,7 +6,7 @@
 // - FastActivitySection: replaces the 1-5 pest rating with No / Yes + Pest/Zone chips
 // - CollapsibleWrapUp & CollapsibleExtras: fold optional sections to 1 tidy line
 // - quickAmountsForUnit: unit-appropriate 1-tap preset amounts (zero keypad typing)
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatETDateOnly } from '../../lib/timezone';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
@@ -115,7 +115,38 @@ function undoBarState({ staged, secondsLeft, error }) {
   };
 }
 
-export function UndoSendCountdownBar({ staged, onCancel, onFlush, busy = false, error = '' }) {
+export function DrivewayProgressStrip({ driveway }) {
+  if (!driveway || !(driveway.total > 1)) return null;
+  const tail = driveway.nextLabel ? `Next: ${driveway.nextLabel}` : 'Last service at this home';
+  return (
+    <div className="tech-handoff-strip tech-driveway-strip" role="note" aria-label="Same-driveway progress">
+      <span className="tech-handoff-strip-meta">{`Service ${driveway.position} of ${driveway.total}`}</span>
+      {` · ${tail}`}
+    </div>
+  );
+}
+
+function UndoBarActions({ failed, locked, canOpenNext, driveway, staged, onCancel, onFlush }) {
+  return (
+    <div className="tech-undo-bar-actions">
+      {canOpenNext && (
+        <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => driveway.onOpenNext(staged)}>
+          {`Next: ${driveway.nextLabel} →`}
+        </Button>
+      )}
+      <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={onCancel}>
+        {failed ? 'Back to edit' : 'Undo / Edit'}
+      </Button>
+      {!failed && (
+        <Button type="button" variant={canOpenNext ? 'secondary' : 'primary'} className="tech-visit-action" loading={locked} disabled={locked} onClick={onFlush}>
+          Send now
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function UndoSendCountdownBar({ staged, onCancel, onFlush, driveway = null, busy = false, error = '' }) {
   const [secondsLeft, setSecondsLeft] = useState(() => computeSecondsLeft(staged?.sendAfter));
   useEffect(() => {
     setSecondsLeft(computeSecondsLeft(staged?.sendAfter));
@@ -127,41 +158,46 @@ export function UndoSendCountdownBar({ staged, onCancel, onFlush, busy = false, 
   if (!staged) return null;
   const { committing, failed, heading, detail } = undoBarState({ staged, secondsLeft, error });
   const locked = busy || committing;
+  const canOpenNext = !failed && !committing && Boolean(driveway?.nextLabel && driveway?.onOpenNext);
+  const copy = canOpenNext ? `This report sends automatically in ${secondsLeft}s. You can start ${driveway.nextLabel} now.` : detail;
 
   return (
     <section className={cn('tech-undo-bar', failed && 'tech-undo-bar--failed')} role="status" aria-label="Undo send countdown">
       <div className="tech-undo-bar-head">
         <strong className="tech-undo-bar-title">{heading}</strong>
-        {!failed && !committing && (
-          <span className="tech-undo-bar-timer" aria-live="polite">{`${secondsLeft}s`}</span>
-        )}
+        {!failed && !committing && <span className="tech-undo-bar-timer" aria-live="polite">{`${secondsLeft}s`}</span>}
       </div>
-      <p className="tech-visit-muted tech-undo-bar-detail">{detail}</p>
+      <p className="tech-visit-muted tech-undo-bar-detail">{copy}</p>
       {error && !failed && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
-      <div className="tech-undo-bar-actions">
-        <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={onCancel}>
-          {failed ? 'Back to edit' : 'Undo / Edit'}
-        </Button>
-        {!failed && (
-          <Button type="button" variant="primary" className="tech-visit-action" loading={locked} disabled={locked} onClick={onFlush}>
-            Send now
-          </Button>
-        )}
-      </div>
+      <UndoBarActions failed={failed} locked={locked} canOpenNext={canOpenNext} driveway={driveway} staged={staged} onCancel={onCancel} onFlush={onFlush} />
     </section>
   );
 }
 
-export function StagedSheetBody({ submission, children }) {
+export function StagedSheetBody({ submission, driveway = null, children }) {
   const staged = submission?.staged || null;
+  const hadStagedRef = useRef(false);
+  const drivewayRef = useRef(driveway);
+  drivewayRef.current = driveway;
+  useEffect(() => {
+    if (staged) {
+      hadStagedRef.current = true;
+      if (staged.id && (staged.status === 'pending' || staged.status === 'committing')) drivewayRef.current?.onStaged?.(staged);
+    } else if (hadStagedRef.current) {
+      hadStagedRef.current = false;
+      drivewayRef.current?.onUndoCancelled?.();
+    }
+  }, [staged?.id, staged?.status]);
+  const handleCancel = async () => { if (await submission.cancelStaged()) drivewayRef.current?.onUndoCancelled?.(); };
   return (
     <>
       {staged ? (
         <div className="tech-visit-body">
           <UndoSendCountdownBar
             staged={staged}
-            onCancel={submission.cancelStaged}
+            onCancel={handleCancel}
             onFlush={submission.flushStaged}
+            driveway={driveway}
             busy={submission.submitting || submission.stageBusy}
             error={submission.stageError || submission.error}
           />

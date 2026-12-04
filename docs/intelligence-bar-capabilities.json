@@ -6907,6 +6907,30 @@
       }
     },
     {
+      "id": "8abb39a38cf2eeccbef7c2f4",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/sameDrivewayFlow.js",
+        "line": 83,
+        "handler": "pollDue"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/dispatch/:param/stage-complete/status",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "by0p6-njZ8rRaAEGjn-1i4KoFZCk3jXJv76T8rbjk_E",
+      "evidence": [
+        "client/src/pages/tech/sameDrivewayFlow.test.jsx",
+        "client/src/hooks/useUndoSendStage.test.jsx"
+      ],
+      "exception": {
+        "review": "Same-Driveway Tech Flow PR 1B: read-only status poll of existing GET /admin/dispatch/:id/stage-complete/status for a tech-owned staged closeout after zero-wait handoff to Service 2; covered by sameDrivewayFlow.test.jsx and useUndoSendStage.test.jsx.",
+        "reason": "Read-only: polls existing stage-complete status on the tech mobile Today screen to clear or flag a held closeout pill without interrupting the active service sheet. No mutation, no customer send, no IB action capability claimed."
+      }
+    },
+    {
       "id": "b7c3208cbd0caad20a102b01",
       "module": "EstimateSendDialog.jsx",
       "ui": {
