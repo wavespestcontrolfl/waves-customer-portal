@@ -349,18 +349,35 @@ postgres('customer list search PostgreSQL behavior', () => {
       expect(await matchingIds(trx, 'Ann A')).toEqual([
         '00000000-0000-4000-8000-000000000025',
       ]);
-      // Spaced compound surname ("De La Cruz") still finds "Delacruz", and
-      // primary-address token searches ("Oak Rd") still find "202 Synthetic Oak Rd" with homes: false
-      await trx('customers').insert({
-        id: '00000000-0000-4000-8000-000000000027',
-        first_name: 'Elena',
-        last_name: 'Delacruz',
-        email: 'elena@example.invalid',
-        address_line1: '100 Oak Grove Rd',
-        city: 'Fixtureville',
-      });
+      // Spaced compound surnames ("De La Cruz", "Elena De La Cru", "O Neill") still find
+      // unseparated/hyphenated surnames ("Delacruz-Smith", "ONeill"), and primary-address
+      // token searches ("Oak Rd") still find "100 Oak Grove Rd" with homes: false
+      await trx('customers').insert([
+        {
+          id: '00000000-0000-4000-8000-000000000027',
+          first_name: 'Elena',
+          last_name: 'Delacruz-Smith',
+          email: 'elena@example.invalid',
+          address_line1: '100 Oak Grove Rd',
+          city: 'Fixtureville',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000028',
+          first_name: 'Pat',
+          last_name: 'ONeill',
+          email: 'pat@example.invalid',
+          address_line1: '808 Synthetic Spruce Way',
+          city: 'Fixtureville',
+        },
+      ]);
       expect(await matchingIds(trx, 'De La Cruz')).toEqual([
         '00000000-0000-4000-8000-000000000027',
+      ]);
+      expect(await matchingIds(trx, 'Elena De La Cru')).toEqual([
+        '00000000-0000-4000-8000-000000000027',
+      ]);
+      expect(await matchingIds(trx, 'O Neill')).toEqual([
+        '00000000-0000-4000-8000-000000000028',
       ]);
       expect(await matchingIds(trx, 'Oak Rd', { homes: false })).toEqual([
         '00000000-0000-4000-8000-000000000027',

@@ -183,18 +183,23 @@ function applyCustomerSearchFilter(query, value, {
     // Compact name matching treats punctuation and whitespace as separators,
     // so O'Neill/O-Neill/ONeill and Anne-Marie/Anne Marie can find each other.
     // When whitespace separates a short initial/prefix token:
-    // - skip broad substring compact matching so "Ann A" cannot match "Anna Smith",
-    // - keep exact single-field compact match when all tokens are >=2 chars so
-    //   spaced compound surnames ("De La Cruz") still find "Delacruz".
+    // - keep surname compact matching (so "O Neill" finds "ONeill" and "De La Cruz"
+    //   finds "Delacruz-Smith"),
+    // - keep full-name prefix compact matching when no 1-char initial is present
+    //   (so "Elena De La Cru" finds "Elena Delacruz-Smith"),
+    // - skip broad first-name compact matching for 1-char initials so "Ann A"
+    //   cannot falsely match "Anna Smith".
     if (compactContains) {
       if (!(hasShortNameToken && /\s/.test(search))) {
         this.orWhereRaw(`${cols.forward} ILIKE ? ESCAPE '\\'`, [compactContains])
           .orWhereRaw(`${cols.reverse} ILIKE ? ESCAPE '\\'`, [compactContains]);
-      } else if (!hasSingleCharToken) {
-        this.orWhereRaw(`${cols.first} = ?`, [compactName])
-          .orWhereRaw(`${cols.last} = ?`, [compactName])
-          .orWhereRaw(`${cols.forward} = ?`, [compactName])
-          .orWhereRaw(`${cols.reverse} = ?`, [compactName]);
+      } else {
+        this.orWhereRaw(`${cols.last} ILIKE ? ESCAPE '\\'`, [compactContains]);
+        if (!hasSingleCharToken) {
+          const compactPrefix = `${escapeLikePattern(compactName)}%`;
+          this.orWhereRaw(`${cols.forward} LIKE ? ESCAPE '\\'`, [compactPrefix])
+            .orWhereRaw(`${cols.reverse} LIKE ? ESCAPE '\\'`, [compactPrefix]);
+        }
       }
     }
 
