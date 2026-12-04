@@ -1073,8 +1073,17 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     ...over,
   });
 
-  async function sendVoice({ instruction = frozen(), record = {}, svc = {}, reentryRule = 'watered_in_and_dry', db } = {}) {
-    const getTemplate = jest.fn(async (_key, vars) => `Lawn watering: ${vars.watering_lines}`);
+  async function sendVoice({
+    instruction = frozen(),
+    record = {},
+    svc = {},
+    reentryRule = 'watered_in_and_dry',
+    reentryAdjusted = false,
+    completingTechnicianId = 2,
+    getTemplate,
+    db,
+  } = {}) {
+    const defaultGetTemplate = jest.fn(async (_key, vars) => `Lawn watering: ${vars.watering_lines}`);
     const defaultDb = jest.fn(() => ({
       where: jest.fn(() => ({ first: jest.fn(async () => ({ name: 'Matt Schwab' })) })),
     }));
@@ -1083,8 +1092,10 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
       svc: { id: 'svc-v', customer_id: 'cust-v', cust_phone: '+19415550100', city: 'Bradenton', customer_zip: '34205', service_address_line1: null, technician_id: 2, tech_name: 'Matt Schwab', ...svc },
       notes: {
         lawnWateringFreeze: { wateringInstruction: instruction },
-        ...(reentryRule ? { lawnReportFacts: { reentry: { rule: reentryRule } } } : {}),
+        ...(reentryRule ? { lawnReportFacts: { v: 1, reentry: { rule: reentryRule, source: 'facts', products: [{ id: 'p1', rule: reentryRule, source: 'facts' }] } } } : {}),
+        ...(reentryAdjusted ? { reentryAdjusted: true } : {}),
       },
+      completingTechnicianId,
       isBackfill: false,
       deliveryMode: 'auto_send',
       internalOnly: false,
@@ -1093,33 +1104,52 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     const deps = {
       db: db || defaultDb,
       sendCustomerMessage: jest.fn(async () => ({ sent: true })),
-      getTemplate,
+      getTemplate: getTemplate || defaultGetTemplate,
       mergeNotes: jest.fn(async () => {}),
       throwIfDeliveryUnverified: (r) => r,
     };
     const result = await sendLawnWateringSms(state, deps);
-    return { result, body: deps.sendCustomerMessage.mock.calls[0]?.[0].body, getTemplate, db: deps.db };
+    return { result, body: deps.sendCustomerMessage.mock.calls[0]?.[0].body, getTemplate: deps.getTemplate, db: deps.db };
   }
 
-  test('gate on: sends natural tech-voice text with keep-off line FIRST and skips legacy "Lawn watering:" prefix', async () => {
+  test('gate on: sends natural tech-voice text with keep-off line FIRST after verifying active template', async () => {
     const out = await sendVoice();
     expect(out.result).toEqual({ status: 'sent' });
-    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
-    expect(out.getTemplate).not.toHaveBeenCalled();
+    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it dries, is watered in, and dries again (your tech confirms timing). Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+    expect(out.getTemplate).toHaveBeenCalledTimes(1);
   });
 
-  test('cross-tech spillover: uses completing tech (record.technician_id), not assigned svc.tech_name', async () => {
+  test('uses verified completingTechnicianId (never guesses assigned tech when absent)', async () => {
     const first = jest.fn(async () => ({ name: 'Adam Benetti' }));
     const where = jest.fn(() => ({ first }));
     const db = jest.fn(() => ({ where }));
     const out = await sendVoice({
-      record: { technician_id: 1 },
+      completingTechnicianId: 1,
+      record: { technician_id: 2 },
       svc: { technician_id: 2, tech_name: 'Matt Schwab' },
       db,
     });
     expect(db).toHaveBeenCalledWith('technicians');
     expect(where).toHaveBeenCalledWith({ id: 1 });
     expect(out.body.startsWith("Hey, it's Adam with Waves. ")).toBe(true);
+
+    const noActorDb = jest.fn();
+    const noActor = await sendVoice({ completingTechnicianId: null, db: noActorDb });
+    expect(noActorDb).not.toHaveBeenCalled();
+    expect(noActor.body.startsWith("Hey, it's Waves. ")).toBe(true);
+  });
+
+  test('honors admin reentryAdjusted override via frozenReentryForRecord (omits keep-off condition)', async () => {
+    const out = await sendVoice({ reentryAdjusted: true });
+    expect(out.result).toEqual({ status: 'sent' });
+    expect(out.body).not.toMatch(/Keep people and pets off/i);
+    expect(out.body).toBe("Hey, it's Matt with Waves. Run about 1/4 inch Fri morning (12:01-4 AM, ok on an off day).");
+  });
+
+  test('respects disabled SMS templates: skips send when both watering templates are inactive', async () => {
+    const out = await sendVoice({ getTemplate: jest.fn(async () => null) });
+    expect(out.result).toEqual({ status: 'skip_no_template' });
+    expect(out.body).toBeUndefined();
   });
 
   test('rain forecast + morning window: names lawful morning window when it falls AFTER rain checkpoint, else keeps deadline', async () => {

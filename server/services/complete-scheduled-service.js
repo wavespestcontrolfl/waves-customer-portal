@@ -15951,6 +15951,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // still sends the watering text.
       completionTextRequested: effectiveSendCompletionSms === true,
       noClaim: wateringNoClaim,
+      completingTechnicianId: completionInput?.actor?.technicianId || null,
     }, {
       db,
       sendCustomerMessage,

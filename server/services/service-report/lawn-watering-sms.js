@@ -30,6 +30,7 @@ const {
 const { etDateString } = require('../../utils/datetime-et');
 const { textForecastLine } = require('./lawn-watering-forecast');
 const { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText } = require('./lawn-watering-short-text');
+const { frozenReentryForRecord } = require('./lawn-report-facts');
 const { countSegments } = require('../messaging/segment-counter');
 const { PURPOSE_POLICY } = require('../messaging/policy');
 const { sendWateringTechNote } = require('./lawn-watering-tech-note');
@@ -147,20 +148,10 @@ async function morningWindowFor(svc, instruction, nowMs, deps, { minStartMs = nu
 
 const nonEmptyStr = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-async function resolveCompletingTechName(record, svc, deps) {
-  const fromRecord = nonEmptyStr(record?.technician_name);
-  if (fromRecord) return fromRecord;
-  const recTechId = record?.technician_id;
-  const svcTechId = svc?.technician_id;
-  const sameTech = !recTechId || !svcTechId || String(recTechId) === String(svcTechId);
-  if (sameTech) {
-    const fromSvc = nonEmptyStr(svc?.tech_name);
-    if (fromSvc) return fromSvc;
-  }
-  const techId = recTechId || svcTechId;
-  if (!techId || typeof deps?.db !== 'function') return null;
+async function resolveCompletingTechName(completingTechnicianId, svc, deps) {
+  if (!completingTechnicianId || typeof deps?.db !== 'function') return null;
   try {
-    const row = await deps.db('technicians').where({ id: techId }).first('name');
+    const row = await deps.db('technicians').where({ id: completingTechnicianId }).first('name');
     return nonEmptyStr(row?.name);
   } catch (err) {
     logger.warn(`[lawn-watering-sms] tech name lookup failed for scheduled_service ${svc?.id}: ${err.message}`);
@@ -186,14 +177,15 @@ async function resolveMorningWindowForPlan(planInput, planned, svc, deps, voiceO
 
 // The plan, with morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on,
 // and natural tech-voice + keep-off body when GATE_LAWN_WATERING_TEXT_VOICE is on.
-async function planWithMorningWindow(planInput, svc, deps, { record = null, notes = null } = {}) {
+async function planWithMorningWindow(planInput, svc, deps, { notes = null, completingTechnicianId = null } = {}) {
   const planned = lawnWateringSmsPlan(planInput);
   if (!planned.send) return planned;
   const voiceOn = lawnWateringTextVoiceLive();
   const morningWindow = await resolveMorningWindowForPlan(planInput, planned, svc, deps, voiceOn);
   if (voiceOn) {
-    const techFirstName = await resolveCompletingTechName(record, svc, deps);
-    const reentryRule = notes?.lawnReportFacts?.reentry?.rule || null;
+    const techFirstName = await resolveCompletingTechName(completingTechnicianId, svc, deps);
+    const frozenReentry = frozenReentryForRecord({ structured_notes: notes });
+    const reentryRule = frozenReentry ? frozenReentry.rule : null;
     const directBody = humanWateringText(planInput.instruction, {
       morningWindow,
       techFirstName,
@@ -209,13 +201,21 @@ async function planWithMorningWindow(planInput, svc, deps, { record = null, note
 // The text body for a plan. A missing or inactive short row falls back to the
 // full text under the original row. Returns { plan, body } (body null = none).
 async function renderWateringBody(plan, planInput, record, deps) {
-  if (plan.directBody) return { plan, body: plan.directBody };
-  const render = (p) => deps.getTemplate(
-    p.templateKey || TEMPLATE_KEY,
-    p.vars,
+  const probe = (key, vars) => deps.getTemplate(
+    key,
+    vars,
     { service_record_id: record.id, entry_point: 'lawn_watering_sms' },
     { requiredVars: ['watering_lines'] },
   );
+  if (plan.directBody) {
+    // Respect admin template disablement: require at least one active watering template row.
+    const activeShort = await probe(SHORT_TEMPLATE_KEY, { watering_lines: 'ok' });
+    if (activeShort) return { plan: { ...plan, templateKey: SHORT_TEMPLATE_KEY }, body: plan.directBody };
+    const activeFull = await probe(TEMPLATE_KEY, { watering_lines: 'ok' });
+    if (activeFull) return { plan: { ...plan, templateKey: TEMPLATE_KEY }, body: plan.directBody };
+    return { plan, body: null };
+  }
+  const render = (p) => probe(p.templateKey || TEMPLATE_KEY, p.vars);
   const body = await render(plan);
   if (body || plan.templateKey !== SHORT_TEMPLATE_KEY) return { plan, body };
   logger.warn(`[lawn-watering-sms] template ${SHORT_TEMPLATE_KEY} missing or inactive; sending the full text for service_record ${record.id}`);
@@ -317,7 +317,10 @@ async function sendLawnWateringSms(args, deps) {
       forecastLine: lawnWateringTextForecastLive() && lawnWateringForecastLive() ? textForecastLine(instruction) : null,
       nowMs: Date.now(),
     };
-    const planned = await planWithMorningWindow(planInput, svc, deps, { record, notes });
+    const planned = await planWithMorningWindow(planInput, svc, deps, {
+      notes,
+      completingTechnicianId: args.completingTechnicianId || null,
+    });
     if (!planned.send) {
       // GATE_LAWN_WATERING_EVERY_VISIT: the text was due (every earlier skip,
       // such as no phone or a backfill, means it was not) but the visit froze

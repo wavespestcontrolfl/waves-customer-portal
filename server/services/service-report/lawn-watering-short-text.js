@@ -226,8 +226,8 @@ function shortForecastSentence(instruction, fullLine) {
 
 const GSM7_FIRST_NAME_RE = /^[A-Za-z][A-Za-z'-]{0,19}$/;
 const KEEP_OFF_LINES = Object.freeze({
-  dry: "Keep people and pets off the lawn until it's dry.",
-  watered_in_and_dry: "Keep people and pets off the lawn until it's watered in and dry.",
+  dry: "Keep people and pets off the lawn until it's dry (your tech confirms timing).",
+  watered_in_and_dry: "Keep people and pets off the lawn until it dries, is watered in, and dries again (your tech confirms timing).",
 });
 
 function cleanTechFirstName(raw) {
@@ -344,11 +344,6 @@ function assembleHumanBody(instruction, opts) {
   const keepOff = opts.keepOff;
   const actionParts = buildHumanActionParts(instruction, opts);
   if (!actionParts) return null;
-  // Combine dry keep-off + clock hold smoothly when hold-only.
-  if (instruction.state === 'hold' && keepOff === KEEP_OFF_LINES.dry && actionParts.length === 1 && actionParts[0].startsWith('Hold off watering until ')) {
-    const tail = actionParts[0].charAt(0).toLowerCase() + actionParts[0].slice(1);
-    return ascii(`${lead} Keep people and pets off the lawn until it's dry, and ${tail}`);
-  }
   return ascii([lead, keepOff, ...actionParts].filter(Boolean).join(' '));
 }
 
