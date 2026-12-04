@@ -10,12 +10,12 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { recordAuditEvent } = require('./audit-log');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { validDateOnly, dateOnlyString } = require('../utils/date-only');
 const { occupiedRows } = require('./scheduling/visit-capacity');
 const { acquireOccupancyLock } = require('./scheduling/occupancy');
 const { bookedVisitOrLiveHold } = require('./scheduling/reservation-occupancy');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 const CLOSED_VISIT_STATUSES = ['cancelled', 'completed', 'skipped', 'no_show', 'rescheduled'];
 const CLAIM_LIMIT = 50;
@@ -26,16 +26,6 @@ class ScheduleBlockError extends Error {
     this.status = status;
     Object.assign(this, extra);
   }
-}
-
-function isRealDate(ymd) {
-  const m = DATE_RE.exec(String(ymd || ''));
-  if (!m) return false;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const d = Number(m[3]);
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
 
 function parseTimeToMinutes(raw) {
@@ -58,13 +48,6 @@ function formatTime12(raw) {
   const suffix = h24 >= 12 ? 'PM' : 'AM';
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${h12}:${min} ${suffix}`;
-}
-
-function formatDateOnly(val) {
-  if (!val) return null;
-  if (typeof val === 'string') return val.slice(0, 10);
-  if (val instanceof Date) return val.toISOString().slice(0, 10);
-  return String(val).slice(0, 10);
 }
 
 async function countOverlappingVisits(conn, technicianId, date, startMin, endMin) {
@@ -99,7 +82,7 @@ function validateBlockInput({ technicianId, date, startTime, endTime, title, not
   if (!UUID_RE.test(String(technicianId || ''))) {
     throw new ScheduleBlockError(400, 'Please pick a valid staff member.');
   }
-  if (!isRealDate(date)) {
+  if (!validDateOnly(date)) {
     throw new ScheduleBlockError(400, 'Please enter a valid date (YYYY-MM-DD).');
   }
   if (date < etDateString(new Date())) {
@@ -200,14 +183,14 @@ async function createBlock({
 
   return {
     ...inserted,
-    date: formatDateOnly(inserted.date),
+    date: dateOnlyString(inserted.date),
     technician_name: tech.name,
     technician_role: tech.role,
   };
 }
 
 async function listBlocks({ from, to, technicianId } = {}, conn = db) {
-  const fromDate = isRealDate(from) ? from : etDateString(new Date());
+  const fromDate = validDateOnly(from) ? from : etDateString(new Date());
   let q = conn('tech_schedule_blocks as b')
     .join('technicians as t', 'b.technician_id', 't.id')
     .whereNotNull('b.title')
@@ -220,10 +203,10 @@ async function listBlocks({ from, to, technicianId } = {}, conn = db) {
       'b.reminder_at', 'b.reminder_sent_at', 'b.created_at',
       't.name as technician_name', 't.role as technician_role',
     );
-  if (isRealDate(to)) q = q.where('b.date', '<=', to);
+  if (validDateOnly(to)) q = q.where('b.date', '<=', to);
   if (technicianId && UUID_RE.test(String(technicianId))) q = q.where('b.technician_id', technicianId);
   const rows = await q.limit(200);
-  return rows.map((r) => ({ ...r, date: formatDateOnly(r.date) }));
+  return rows.map((r) => ({ ...r, date: dateOnlyString(r.date) }));
 }
 
 async function listActiveStaff(conn = db) {
@@ -251,9 +234,9 @@ async function deleteBlock(id, actorId = null, conn = db) {
     action: 'schedule_block.deleted',
     resource_type: 'tech_schedule_block',
     resource_id: deleted.id,
-    metadata: { technician_id: deleted.technician_id, date: formatDateOnly(deleted.date) },
+    metadata: { technician_id: deleted.technician_id, date: dateOnlyString(deleted.date) },
   });
-  return { ...deleted, date: formatDateOnly(deleted.date) };
+  return { ...deleted, date: dateOnlyString(deleted.date) };
 }
 
 async function claimDueBlocks(conn = db) {
@@ -314,7 +297,7 @@ async function deliverBlockReminder(block, deps = {}) {
       payload: {
         headline: pushTitle,
         block_id: block.id,
-        date: formatDateOnly(block.date),
+        date: dateOnlyString(block.date),
         start_time: block.start_time,
         end_time: block.end_time,
       },
