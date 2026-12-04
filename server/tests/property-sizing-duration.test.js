@@ -1548,4 +1548,105 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(zeroLawnStop.property_sizing.turfSqFt).toBeUndefined();
     expect(plannedWorkMinutes(zeroLawnStop)).toBe(25); // reviewed 0 suppresses 20k estimate restore
   });
+
+  test('partialAddressMatches reuses canonical street/unit/ZIP keys while enforcing unit and locality guards', async () => {
+    const props = [
+      {
+        id: 'prop-st',
+        customer_id: 'cust-1',
+        is_primary: true,
+        address_line1: '100 Pine St',
+        address_line2: null,
+        city: 'Bradenton',
+        state: 'FL',
+        zip: '34205',
+        service_area_measurements: {},
+      },
+      {
+        id: 'prop-ave',
+        customer_id: 'cust-2',
+        is_primary: true,
+        address_line1: '61st Ave E',
+        address_line2: 'Apt A',
+        city: 'Bradenton',
+        state: 'FL',
+        zip: '34203',
+        service_area_measurements: {},
+      },
+      {
+        id: 'prop-ave-b',
+        customer_id: 'cust-2',
+        is_primary: false,
+        address_line1: '61st Ave E',
+        address_line2: 'Apt B',
+        city: 'Bradenton',
+        state: 'FL',
+        zip: '34203',
+        service_area_measurements: {},
+      },
+    ];
+    let updatedId = null;
+    const mockConn = (table) => {
+      const state = { id: null };
+      const chain = {
+        where: (w) => { if (w?.id) state.id = w.id; return chain; },
+        whereIn: () => chain,
+        forUpdate: () => chain,
+        first: async () => (table === 'customer_properties' ? props.find((p) => p.id === state.id) || null : null),
+        select: async () => {
+          if (table === 'customer_properties') return state.id ? props.filter((p) => p.id === state.id) : props;
+          return [];
+        },
+        update: async () => { updatedId = state.id; return 1; },
+      };
+      return chain;
+    };
+    mockConn.fn = { now: () => 'NOW()' };
+    mockConn.transaction = async (fn) => fn(mockConn);
+
+    // Street-only suffix spelling mismatch ("100 Pine Street" vs stored "100 Pine St") now matches
+    const streetVariant = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-1',
+      estimateId: 'est-var-1',
+      estimateData: { inputs: { homeSqFt: 3200 } },
+      estimateAddress: '100 Pine Street',
+    });
+    expect(streetVariant).toMatchObject({ status: 'updated', propertyId: 'prop-st' });
+    expect(updatedId).toBe('prop-st');
+
+    // Directional + unit equivalence ("61st Avenue East Unit A" vs "61st Ave E" + "Apt A") matches Apt A only
+    const unitVariant = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-2',
+      estimateId: 'est-var-2',
+      estimateData: { inputs: { homeSqFt: 3400 } },
+      estimateAddress: '61st Avenue East Unit A',
+    });
+    expect(unitVariant).toMatchObject({ status: 'updated', propertyId: 'prop-ave' });
+
+    // Locality mismatch ("100 Pine Street, Sarasota, FL 34236") & unit conflict still reject
+    const cityConflict = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-1',
+      estimateId: 'est-bad-city',
+      estimateData: { inputs: { homeSqFt: 3200 } },
+      estimateAddress: '100 Pine Street, Sarasota, FL 34236',
+    });
+    expect(cityConflict).toEqual({ status: 'skipped', reason: 'address_mismatch' });
+
+    const unitless = await syncPropertySizingFromEstimate(mockConn, {
+      customerId: 'cust-2',
+      estimateId: 'est-bad-unit',
+      estimateData: { inputs: { homeSqFt: 3400 } },
+      estimateAddress: '61st Avenue East',
+    });
+    expect(unitless).toEqual({ status: 'skipped', reason: 'address_mismatch' });
+
+    // Partial stamped service_address_* in attachPropertySizing also matches suffix variant
+    props[0].service_area_measurements = {
+      addressKey: addressKey(props[0]),
+      estimateSizing: { homeSqFt: 3200 },
+    };
+    const rowStamped = { customer_id: 'cust-1', service_address_line1: '100 Pine Street' };
+    await attachPropertySizing(mockConn, [rowStamped]);
+    expect(rowStamped.property_sizing).toEqual({ homeSqFt: 3200 });
+  });
 });

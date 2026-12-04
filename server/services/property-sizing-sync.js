@@ -12,6 +12,7 @@
 
 const logger = require('./logger');
 const { addressKey } = require('./customer-properties');
+const { normStreet, normalizeZip } = require('./customer-property-address-keys');
 const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
 const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas');
 
@@ -192,15 +193,25 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
   return Object.keys(out).length ? out : null;
 }
 
-const normAddr = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-
 function partialAddressMatches(parsed, property) {
-  if (normAddr(parsed.address_line1) !== normAddr(property.address_line1)) return false;
-  const parsedUnit = normAddr(parsed.address_line2);
-  const propUnit = normAddr(property.address_line2);
-  if (parsedUnit ? parsedUnit !== propUnit : Boolean(propUnit)) return false;
-  if (parsed.city && property.city && normAddr(parsed.city) !== normAddr(property.city)) return false;
-  return !parsed.zip || !property.zip || String(parsed.zip).slice(0, 5) === String(property.zip).slice(0, 5);
+  const parsedBase = addressKey({
+    address_line1: parsed.address_line1,
+    address_line2: parsed.address_line2 || null,
+    city: null,
+    zip: null,
+  });
+  const propBase = addressKey({
+    address_line1: property.address_line1,
+    address_line2: property.address_line2 || null,
+    city: null,
+    zip: null,
+  });
+  if (!parsedBase || parsedBase !== propBase) return false;
+  const pZip = normalizeZip(parsed.zip);
+  const propZip = normalizeZip(property.zip);
+  if (pZip && propZip && pZip !== propZip) return false;
+  if (pZip && propZip) return true;
+  return !parsed.city || !property.city || normStreet(parsed.city) === normStreet(property.city);
 }
 
 function sameEstimateAddress(estimateAddress, property) {
