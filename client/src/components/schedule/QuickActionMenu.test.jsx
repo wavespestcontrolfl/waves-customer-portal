@@ -122,6 +122,17 @@ describe('QuickActionMenu never acts by itself', () => {
     expect(h.onClose.mock.invocationCallOrder[0]).toBeLessThan(h.onMessage.mock.invocationCallOrder[0]);
   });
 
+  it('a press that began before the menu settled does nothing, even when it lifts after', () => {
+    const h = renderMenu({ office: false });
+    const call = screen.getByRole('link', { name: 'Call' });
+    now += MENU_SETTLE_MS - 50;
+    fireEvent.pointerDown(call);
+    now += 100;
+    // false = the click's default was prevented: the phone's dialer never opens.
+    expect(fireEvent.click(call, { detail: 1 })).toBe(false);
+    expect(h.onClose).not.toHaveBeenCalled();
+  });
+
   it('a keyboard press acts at once', () => {
     const h = renderMenu();
     fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));

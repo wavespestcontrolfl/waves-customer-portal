@@ -20,12 +20,12 @@ const iconProps = { size: 18, strokeWidth: 1.5, className: 'text-zinc-500', 'ari
 // the menu never texts, calls or changes a visit. `office` = verified admin login; others get technician rows.
 export default function QuickActionMenu({ service, office, onMessage, onReschedule, onCancel, onClose }) {
   const openedAt = useRef(0);
-  const pressInside = useRef(false);
+  const pressStartedAt = useRef(0);
   const dialogRef = useModalFocus(Boolean(service), onClose);
   useLockBodyScroll(Boolean(service));
   useEffect(() => {
     openedAt.current = Date.now();
-    pressInside.current = false;
+    pressStartedAt.current = 0;
   }, [service]);
   if (!service) return null;
 
@@ -37,7 +37,7 @@ export default function QuickActionMenu({ service, office, onMessage, onReschedu
   const { canCancelVisit } = cancelPermissionsFor(service, office);
 
   const rowAction = (run) => (event) => {
-    const settled = event.detail === 0 || (pressInside.current && Date.now() - openedAt.current >= MENU_SETTLE_MS);
+    const settled = event.detail === 0 || pressStartedAt.current - openedAt.current >= MENU_SETTLE_MS;
     if (!settled) {
       event.preventDefault();
       return;
@@ -47,7 +47,7 @@ export default function QuickActionMenu({ service, office, onMessage, onReschedu
   };
 
   return createPortal(
-    <div onPointerDown={() => { pressInside.current = true; }}>
+    <div onPointerDown={() => { pressStartedAt.current = Date.now(); }}>
       <div
         aria-hidden
         data-testid="stop-menu-backdrop"
@@ -55,7 +55,7 @@ export default function QuickActionMenu({ service, office, onMessage, onReschedu
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (pressInside.current) onClose();
+          if (pressStartedAt.current) onClose();
         }}
       />
       <div
