@@ -370,23 +370,14 @@ router.get('/', async (req, res, next) => {
       logger.warn(`[schedule] reservice tie-in lookup failed for ${req.customerId}: ${err.message}`);
     }
 
-    // Grouped visits (codex #3609 r25 P2): the self-serve reschedule page
-    // refuses a grouped stop (reason 'grouped'), so the payload must not
-    // advertise the link. Same verdict as that page (groupedVisit), per
-    // grouped row only; an unreadable membership fails closed (no link).
-    const { groupedVisit } = require('./reschedule-public');
-    const groupedById = new Map();
-    // Calendar links are group-aware too (local audit r32): the ICS route
-    // 404s a grouped stop whose membership cannot be read, that has a member
-    // awaiting rebook, or that is underway — a row-only calendarUrlFor would
-    // hand out a link that deterministically 404s.
+    // Calendar links remain group-aware for legacy visit_id rows (local audit r32):
+    // the ICS route 404s a grouped stop whose membership cannot be read, that has
+    // a member awaiting rebook, or that is underway — a row-only calendarUrlFor
+    // would hand out a link that deterministically 404s.
     const calendarVerdictById = new Map();
     for (const s of upcoming) {
       if (!s.visit_id) continue;
-      const g = await groupedVisit(s);
-      groupedById.set(String(s.id), g === true || g === 'unknown');
-      calendarVerdictById.set(String(s.id), g === 'unknown' ? { blocked: true, endsAt: null }
-        : g === true ? await groupedCalendarVerdict(s.visit_id) : null);
+      calendarVerdictById.set(String(s.id), await groupedCalendarVerdict(s.visit_id));
     }
 
 
@@ -472,7 +463,7 @@ router.get('/', async (req, res, next) => {
         // to the office. Same-customer row, so exposing the token here adds
         // no reach beyond what the customer's own texts already carry.
         // Null for legacy pre-backfill rows → the button falls back to SMS.
-        rescheduleUrl: s.reschedule_token && !groupedById.get(String(s.id)) ? `/reschedule/${s.reschedule_token}` : null,
+        rescheduleUrl: s.reschedule_token ? `/reschedule/${s.reschedule_token}` : null,
         // Add-to-calendar deep link — the tokenized public appointment page's
         // /calendar.ics (an ICS spanning the customer-quoted 2-hour arrival
         // window). Same-customer token, same posture as rescheduleUrl above;
@@ -1045,11 +1036,8 @@ router.get('/next', async (req, res, next) => {
         },
       });
     }
-    // Same group-aware posture as the list payload (codex #3609 r25 P2).
-    const nextGroupedVerdict = nextService.visit_id ? await require('./reschedule-public').groupedVisit(nextService) : false;
-    const nextGrouped = nextGroupedVerdict !== false;
-    const nextCalVerdict = nextGroupedVerdict === 'unknown' ? { blocked: true, endsAt: null }
-      : nextGroupedVerdict === true ? await groupedCalendarVerdict(nextService.visit_id) : null;
+    // Calendar links remain group-aware for legacy visit_id rows.
+    const nextCalVerdict = nextService.visit_id ? await groupedCalendarVerdict(nextService.visit_id) : null;
 
     const payload = {
       propertyScope: resolvedScopePayload(scope),
@@ -1067,7 +1055,7 @@ router.get('/next', async (req, res, next) => {
         isRecurring: nextService.is_recurring === true,
         isCallback: nextService.is_callback === true,
         // Self-serve deep link — see the list route's note above.
-        rescheduleUrl: nextService.reschedule_token && !nextGrouped ? `/reschedule/${nextService.reschedule_token}` : null,
+        rescheduleUrl: nextService.reschedule_token ? `/reschedule/${nextService.reschedule_token}` : null,
         // Same contract as the list payload above.
         calendarUrl: nextCalVerdict ? groupedCalendarUrl(nextService, nextCalVerdict) : calendarUrlFor(nextService),
         calendarExpiresAt: calendarExpiryFor(hidden, nextService, nextCalVerdict

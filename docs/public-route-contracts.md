@@ -1201,9 +1201,8 @@ clears the picked time and reloads its list). The move's write also pins the
 technician and the length it judged, so a dispatch edit that lands between the
 move's read and its write answers this route's existing concurrent-change 409
 (`{ error, code: null }`) instead of being written over. No new status, field
-or code. A grouped stop (two or more services at one address) is not moved
-from this route, gate on or off: the page answers its `grouped` verdict and the
-mover refuses a customer's move of the stop before any shift check, as before.
+or code. Grouped-stop creation was retired 2026-10-22; `/api/public/reschedule/:token`
+moves rows with `visitPolicy: 'single'` (still subject to the shift check).
 So the stop's own shift check (D4 part 3b-2b: a technician's rain-out,
 auto-dispatch) adds no answer to a public route.
 A public reschedule that shifts a recurring plan is checked too (D4 part
@@ -8718,8 +8717,8 @@ availability in the same shape as the GET and never books or mutates. Same
 commit POST (409 for non-reschedulable visits), its own 15 req/min limiter
 (mirrors the estimate find-slots budget), and no raw query logging (the
 route logs only service id + error message; parse-when logs only failure
-messages). The parse window is clamped on BOTH ends to the booking_config
-reschedule range (`advance_days_min..advance_days_max`) with no
+messages). The parse window is clamped on BOTH ends to the reschedule window
+(`[advance_days_min, max(advance_days_max, 21)]`, owner ruling 2026-12-03) with no
 expandOpenDays, so it can never offer a date or synthetic slot the GET list
 and the POST commit revalidation would not themselves offer.
 Treat the reschedule token and any change to this route family's payload
