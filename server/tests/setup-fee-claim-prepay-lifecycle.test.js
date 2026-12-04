@@ -827,7 +827,7 @@ describe('source contracts — where the lifecycle is wired', () => {
     // The strict probe's verified families reach the authoritative reprice.
     const estimatePublicSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'estimate-public.js'), 'utf8');
     expect(estimatePublicSrc).toMatch(/if \(!setupWaiverStale\) verifiedWaiverKeys = liveKeys;/);
-    expect(estimatePublicSrc).toMatch(/serverRecomputeFromEstimateData\(estData, \{\s+replaySavedPricingKnobs: true,\s+\.\.\.\(verifiedWaiverKeys \? \{ setupWaiverPriorQualifyingServices: verifiedWaiverKeys \} : \{\}\),\s+\}\)/);
+    expect(estimatePublicSrc).toMatch(/serverRecomputeFromEstimateData\(estData, \{\s+replaySavedPricingKnobs: true,\s+recurringCustomer: Boolean\(activeMember\),\s+\.\.\.\(verifiedWaiverKeys \? \{ setupWaiverPriorQualifyingServices: verifiedWaiverKeys \} : \{\}\),\s+\}\)/);
     // The admin no-street qualifying read is waiver evidence: ungated + strict.
     const adminCustomersSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin-customers.js'), 'utf8');
     expect(adminCustomersSrc).toMatch(/loadExistingQualifyingServiceKeys\(db, req\.params\.id, \{ strict: true, planGate: false \}\)/);

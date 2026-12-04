@@ -20,6 +20,7 @@ jest.mock('../services/pricing-engine/trusted-catalog-pricing', () => ({
 const mockStreetScope = { estimateStreet: '100 sample st', customerPrimaryStreet: '100 sample st' };
 jest.mock('../services/waveguard-existing-services', () => ({
   ...jest.requireActual('../services/waveguard-existing-services'),
+  isActivePlanCustomer: jest.fn(async () => true),
   resolveCustomerQualifyingEvidence: jest.fn(async () => ({
     tierKeys: ['pest_control', 'lawn_care'],
     setupWaiverKeys: ['pest_control', 'lawn_care'],
