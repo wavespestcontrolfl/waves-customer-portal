@@ -435,6 +435,7 @@ async function resolvePriorSplitFollowupBilling(conn, sourceServiceId, cols) {
 }
 
 function applyFollowupBilling(insertData, cols, svc, priorBilling) {
+  const { SPLIT_INSTALLMENT_VISIT2_MARKER } = require('./call-booking-catalog');
   const suffix = ' (carries remaining installment)';
   const baseNotes = String(insertData.notes || '').replace(suffix, '');
   if (!priorBilling) {
@@ -443,6 +444,14 @@ function applyFollowupBilling(insertData, cols, svc, priorBilling) {
     if (cols.estimated_price) insertData.estimated_price = 0;
     if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = false;
     if (cols.payer_id) delete insertData.payer_id;
+    if (cols.internal_notes && insertData.internal_notes) {
+      const cleaned = String(insertData.internal_notes)
+        .split('\n')
+        .filter((line) => !line.includes(SPLIT_INSTALLMENT_VISIT2_MARKER))
+        .join('\n')
+        .trim();
+      insertData.internal_notes = cleaned || null;
+    }
     return;
   }
   insertData.followup_included = false;
@@ -450,6 +459,13 @@ function applyFollowupBilling(insertData, cols, svc, priorBilling) {
   if (cols.estimated_price) insertData.estimated_price = priorBilling.estimated_price;
   if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = priorBilling.create_invoice_on_complete;
   if (cols.payer_id) insertData.payer_id = priorBilling.payer_id ?? null;
+  if (cols.internal_notes) {
+    const existing = String(insertData.internal_notes || '').trim();
+    if (!existing.includes(SPLIT_INSTALLMENT_VISIT2_MARKER)) {
+      const markerLine = `${SPLIT_INSTALLMENT_VISIT2_MARKER} ($${Number(priorBilling.estimated_price).toFixed(2)} carried from cancelled follow-up).`;
+      insertData.internal_notes = existing ? `${existing}\n${markerLine}` : markerLine;
+    }
+  }
 }
 
 function buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technicianOverride, priorBilling = null }) {

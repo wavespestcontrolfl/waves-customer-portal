@@ -504,6 +504,28 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       estimated_price: 175,
       create_invoice_on_complete: true,
       payer_id: 'payer-1',
+      internal_notes: expect.stringContaining('Split-installment visit 2'),
+    }));
+
+    // Second cancellation: rebooking that replacement Visit 2 still preserves billing + marker
+    const secondCancel = installSplitRebook({
+      priorChild: {
+        id: 'fu-split',
+        status: 'cancelled',
+        estimated_price: String(writes[0].row.estimated_price),
+        create_invoice_on_complete: writes[0].row.create_invoice_on_complete,
+        payer_id: writes[0].row.payer_id,
+        internal_notes: writes[0].row.internal_notes,
+      },
+    });
+    const out2 = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(out2.status).toBe(200);
+    expect(secondCancel.writes[0].row).toEqual(expect.objectContaining({
+      followup_included: false,
+      estimated_price: 175,
+      create_invoice_on_complete: true,
+      payer_id: 'payer-1',
+      internal_notes: expect.stringContaining('Split-installment visit 2'),
     }));
 
     // Cleared payer override (null) is preserved instead of falling back to parent payer_id
