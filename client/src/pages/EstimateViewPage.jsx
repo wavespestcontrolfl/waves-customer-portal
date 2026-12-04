@@ -2420,17 +2420,22 @@ export function OneTimeBreakdownCard({ breakdown, excludeServices = [], prepayWa
           section renders these rows, so the section's own row never shows).
           Only when the caller opted in — callers skip it when a recurring
           lawn section already carries the row. */}
-      {serviceDetailsRequest && oneTimeLawnGuideOffered({ items }) ? (
-        <ServiceDetailsRequestRow
-          token={serviceDetailsRequest.token}
-          serviceKey="lawn_care"
-          customerEmail={serviceDetailsRequest.customerEmail}
-          customerPhone={serviceDetailsRequest.customerPhone}
-          disabled={serviceDetailsRequest.disabled === true}
-          preview={serviceDetailsRequest.preview === true}
-          scope="one_time"
-        />
-      ) : null}
+      {serviceDetailsRequest && oneTimeLawnGuideOffered({ items }) ? (() => {
+        const oneTimeLawnItems = items.filter((item) => item && ONE_TIME_LAWN_GUIDE_SERVICES.has(item.service));
+        const oneTimeLawnMechanicalOnly = oneTimeLawnItems.length > 0 && oneTimeLawnItems.every((item) => item.service !== 'one_time_lawn');
+        return (
+          <ServiceDetailsRequestRow
+            token={serviceDetailsRequest.token}
+            serviceKey="lawn_care"
+            customerEmail={serviceDetailsRequest.customerEmail}
+            customerPhone={serviceDetailsRequest.customerPhone}
+            disabled={serviceDetailsRequest.disabled === true}
+            preview={serviceDetailsRequest.preview === true}
+            scope="one_time"
+            mechanicalOnly={oneTimeLawnMechanicalOnly}
+          />
+        );
+      })() : null}
     </div>
   );
 }
@@ -5339,6 +5344,16 @@ const SERVICE_DETAILS_GUIDE_META = {
       'Wait 1–2 days after granular or spray applications as noted in your visit report, and water on your county schedule.',
       'Weed control takes 10–14 days to show; stubborn weeds may need a follow-up spot round.',
     ],
+    oneTimeBullets: [
+      'Covers the one-time lawn treatment listed on your quote — mowing is not included and no ongoing visits are billed unless you choose a plan.',
+      'Clear the yard before service, wait 1–2 days to mow after application as noted in your report, and follow your county watering schedule.',
+      'Keep people and pets off treated turf until applications dry — your tech confirms the timing on site.',
+    ],
+    mechanicalOnlyBullets: [
+      'Covers the mechanical turf work listed on your quote only (such as plugging, dethatching, or top-dressing) — no ongoing chemical program.',
+      'Clear toys, furniture, and pet waste before arrival, and flag shallow sprinkler heads, valve boxes, or invisible pet fences.',
+      'Follow the watering and mowing instructions on your visit report so fresh turf work settles cleanly.',
+    ],
   },
   mosquito: {
     label: 'Mosquito Defense',
@@ -5388,21 +5403,24 @@ const DETAILS_ACTION_STYLE = (disabled) => ({
 // for the one-time variant of the guide; the server honors it only when a
 // one-time lawn row is on the estimate, so a lawn toggle estimate in one-time
 // mode never serves the recurring program guide under the one-time row.
-function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview = false, scope = null }) {
+function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview = false, scope = null, mechanicalOnly = false }) {
   if (!SERVICE_DETAILS_KEYS.has(serviceKey)) return null;
   const meta = SERVICE_DETAILS_GUIDE_META[serviceKey] || { label: 'Service', bullets: [] };
+  const bullets = serviceKey === 'lawn_care' && scope === 'one_time'
+    ? (mechanicalOnly ? meta.mechanicalOnlyBullets : meta.oneTimeBullets)
+    : meta.bullets;
   const pdfHref = preview
     ? undefined
     : `${API_BASE}/estimates/${token}/service-details/${serviceKey}/pdf${scope === 'one_time' ? '?scope=one_time' : ''}`;
   return (
     <div style={{ borderTop: `1px solid ${ESTIMATE_BORDER}`, marginTop: 16, paddingTop: 14 }}>
-      {meta.bullets.length > 0 ? (
+      {bullets.length > 0 ? (
         <details style={{ marginBottom: 12, textAlign: 'left', background: '#F8FAFC', borderRadius: 10, padding: '8px 12px', border: `1px solid ${ESTIMATE_BORDER}` }}>
           <summary style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: COLORS.navy }}>
             What to expect &amp; how to prepare
           </summary>
           <ul style={{ margin: '8px 0 2px', paddingLeft: 18, fontSize: 13.5, color: ESTIMATE_BODY, lineHeight: 1.45 }}>
-            {meta.bullets.map((line) => (
+            {bullets.map((line) => (
               <li key={line} style={{ marginBottom: 4 }}>{line}</li>
             ))}
           </ul>

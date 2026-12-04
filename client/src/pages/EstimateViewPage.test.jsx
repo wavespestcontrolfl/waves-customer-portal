@@ -980,6 +980,17 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(screen.queryByRole('button', { name: /Text me the link/ })).not.toBeInTheDocument();
   });
 
+  it('scopes inline lawn summary to mechanical-only work vs one-time lawn treatment', () => {
+    const { rerender } = render(<OneTimeBreakdownCard breakdown={lawnBreakdown('plugging')} serviceDetailsRequest={request} />);
+    expect(screen.getByText(/Covers the mechanical turf work listed on your quote only/i)).toBeInTheDocument();
+    expect(screen.queryByText(/seasonal fertilization/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/weed control/i)).not.toBeInTheDocument();
+
+    rerender(<OneTimeBreakdownCard breakdown={lawnBreakdown('one_time_lawn')} serviceDetailsRequest={request} />);
+    expect(screen.getByText(/Covers the one-time lawn treatment listed on your quote/i)).toBeInTheDocument();
+    expect(screen.queryByText(/seasonal fertilization/i)).not.toBeInTheDocument();
+  });
+
   it('renders no guide row when the caller did not opt in', () => {
     render(<OneTimeBreakdownCard breakdown={lawnBreakdown('plugging')} />);
     expect(screen.queryByRole('link', { name: /Read .* Guide \(PDF\)/i })).not.toBeInTheDocument();
