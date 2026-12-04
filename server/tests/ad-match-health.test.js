@@ -2,6 +2,8 @@
 
 const mockState = {
   googleUploads: [],
+  googleWhereCalls: [],
+  googleWhereRawCalls: [],
   metaUploads: [],
   leads: [],
   upserts: [],
@@ -10,7 +12,15 @@ const mockState = {
 jest.mock('../models/db', () => {
   const builder = (table) => {
     const q = {};
-    for (const m of ['leftJoin', 'where', 'whereIn', 'whereNull', 'whereNotIn', 'whereRaw', 'groupBy']) q[m] = jest.fn(() => q);
+    for (const m of ['leftJoin', 'where', 'whereIn', 'whereNull', 'whereNotIn', 'whereRaw', 'groupBy']) {
+      q[m] = jest.fn((...args) => {
+        if (table === 'google_ads_conversion_uploads') {
+          if (m === 'where') mockState.googleWhereCalls.push(args);
+          if (m === 'whereRaw') mockState.googleWhereRawCalls.push(args);
+        }
+        return q;
+      });
+    }
     q.select = jest.fn(async () => {
       if (table === 'google_ads_conversion_uploads') return mockState.googleUploads;
       if (table === 'meta_conversion_uploads') return mockState.metaUploads;
@@ -92,6 +102,8 @@ function makeLead(over = {}) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockState.googleUploads = [];
+  mockState.googleWhereCalls = [];
+  mockState.googleWhereRawCalls = [];
   mockState.metaUploads = [];
   mockState.leads = [];
   mockState.upserts = [];
@@ -294,4 +306,16 @@ test('resolveDataManagerCustomer uses GOOGLE_ADS_DATA_MANAGER_CUSTOMER_ID when d
     refresh_token: 'ref',
     login_customer_id: '3333333333',
   });
+});
+
+test('readGoogleMatch filters google_ads_conversion_uploads by created_at over settled ET window', async () => {
+  const win = _private.settledGoogleWindow(NOW);
+  await _private.readGoogleMatch(NOW, mockCustomerWith([]));
+
+  expect(mockState.googleWhereRawCalls).toEqual([]);
+  expect(mockState.googleWhereCalls).toEqual([
+    ['validate_only', false],
+    ['created_at', '>=', win.sinceTs],
+    ['created_at', '<', win.untilTs],
+  ]);
 });
