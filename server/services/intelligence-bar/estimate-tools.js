@@ -1458,8 +1458,8 @@ function buildAgentPricingInput(rawEngineInput, accountPricing) {
   const priorQualifyingServices = accountPricing.priorQualifyingServices || [];
   if (priorQualifyingServices.length) engineInput.priorQualifyingServices = priorQualifyingServices;
   const isMember = priorQualifyingServices.length > 0
-    || Boolean(accountPricing.membershipSnapshot)
-    || (Array.isArray(accountPricing.activeServices) && accountPricing.activeServices.length > 0);
+    || accountPricing.isActivePlanMember === true
+    || Boolean(accountPricing.membershipSnapshot);
   require('../estimate-client-identity-fields').applyAuthoritativeRecurringCustomer(engineInput, {
     recurringCustomer: isMember,
     priorQualifyingServices,
@@ -2170,6 +2170,7 @@ async function createPendingEstimate(input) {
     // create_agent_estimate_draft's persisted shape.
     engineResult: priced.raw_engine_result,
     agentDraft: true,
+    noInCartRecurringPerk: true,
     ...(leadId ? { lead_id: leadId } : {}),
     // Operator-stated adjustment spec (and any returning-customer waiver) — the
     // public replay re-injects it as manualDiscount (extractEngineInputs), same
@@ -2991,6 +2992,14 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   };
 }
 
+function storedAgentEngineInputs(engineInputs, accountPricing) {
+  const persistMember = (accountPricing.isActivePlanMember === true || Boolean(accountPricing.membershipSnapshot))
+    && !accountPricing.priorQualifyingServices.length;
+  return persistMember && engineInputs && typeof engineInputs === 'object'
+    ? { ...engineInputs, recurringCustomer: true }
+    : engineInputs;
+}
+
 function agentEstimatePayload(input, preview, existingData = {}, accountPricing = accountPricingFromContext()) {
   const previousEngine = existingData.estimatorEngine || {};
   const priorRevisions = Array.isArray(previousEngine.revisions)
@@ -3029,7 +3038,7 @@ function agentEstimatePayload(input, preview, existingData = {}, accountPricing 
 
   return {
     data: {
-      engineInputs: input.engineInputs,
+      engineInputs: storedAgentEngineInputs(input.engineInputs, accountPricing),
       engineResult: preview.engineResult,
       agentDraft: true,
       noInCartRecurringPerk: true,

@@ -3025,9 +3025,10 @@ async function resolveEstimateWritePayload({
       throw errorWithStatus('Could not confirm this customer\'s existing services. Retry the save.', 503);
     }
     try {
-      recurringCustomer = await isActivePlanCustomer(database, body.customerId);
+      recurringCustomer = await isActivePlanCustomer(database, body.customerId, { strict: true });
     } catch (err) {
-      logger.warn(`[admin-estimate] active-plan lookup skipped: ${err.message}`);
+      logger.warn(`[admin-estimate] active-plan lookup failed — refusing save: ${err.message}`);
+      throw errorWithStatus('Could not confirm this customer\'s membership status. Retry the save.', 503);
     }
     // The returning-customer rule's evidence: the customer's last performed plan visits (null while the gate is
     // off). A failed read refuses the save, like the existing-services read above: pricing without it would

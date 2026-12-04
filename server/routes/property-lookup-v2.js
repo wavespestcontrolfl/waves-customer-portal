@@ -6406,8 +6406,7 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
     const db = require('../models/db');
     const { resolveCustomerQualifyingEvidence, isActivePlanCustomer } = require('../services/waveguard-existing-services');
     const res = await resolveCustomerQualifyingEvidence(db, { customerId: id, ...scope, logger });
-    let recurringCustomer = false;
-    try { recurringCustomer = await isActivePlanCustomer(db, id); } catch { /* fail-closed to false, matching save */ }
+    const recurringCustomer = await isActivePlanCustomer(db, id, { strict: true });
     return { ...res, recurringCustomer };
   });
   const evidence = await resolve(String(customerId), {
