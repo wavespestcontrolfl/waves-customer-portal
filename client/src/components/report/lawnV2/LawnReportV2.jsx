@@ -1682,7 +1682,9 @@ function ProgressionMetaFooter({ view, print }) {
 
 // the other. In print it falls back to a side-by-side pair (no drag in a PDF).
 export function LawnProgressionSlider({ frames = [], note = null }) {
-  const print = usePrint();
+  const printStatic = usePrint();
+  const printRequested = usePrintRequested();
+  const print = printStatic || printRequested;
   const [pos, setPos] = useState(50);
   const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
   const [showLightMatched, setShowLightMatched] = useState(true);

@@ -25,6 +25,7 @@ import LawnLastVisitScores from "./LawnLastVisitScores";
 import CloseUpPrompt, { BLADE_CROWN, closeUpBlocked, useCloseUpPrompt } from "./CloseUpPrompt";
 import { SHOTS as LAWN_SHOTS, SHOT_CAP as LAWN_SHOT_CAP, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads, shotIsFull, shotListHint } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
+import useModalFocus from "../../hooks/useModalFocus";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // The lawn sheet's (compact) shot list: four named slots, one short line each
@@ -205,12 +206,7 @@ function abilities({ disabled, hasResult, confirmed, analyzing, confirming, mode
 function BaselineFrontReference({ photo }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { setOpen(false); }, [photo?.url]);
-  useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  const dialogRef = useModalFocus(open, () => setOpen(false));
   if (!photo?.url) return null;
   return (
     <>
@@ -236,6 +232,7 @@ function BaselineFrontReference({ photo }) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
         >
           <div
+            ref={dialogRef}
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md rounded-[16px] border border-[#E5E5E5] bg-white p-4 text-zinc-900"
           >
