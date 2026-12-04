@@ -54,7 +54,7 @@ describe('the planning table under plan-only mode', () => {
     ['Bi-Monthly Pest Control Service', 30],
     ['Every 6 Weeks Lawn Care Service', 25],
     ['One-Time Pest Control Service', 40],
-    ['Pest Control Re-Service', 20],
+    ['Pest Control Re-Service', 15],
     ['Waves Assessment', 25],
     ['Rodent Trapping Service', 45],
     ['Cockroach Treatment Service', 35],
