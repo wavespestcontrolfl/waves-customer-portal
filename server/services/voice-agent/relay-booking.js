@@ -299,18 +299,27 @@ function isAllowlistAddressValid(insertRow) {
     && !namesSharedZipWithoutCity({ city, zip });
 }
 
-function resolveAllowlistCatalogPrice(catalogRow) {
+function resolveAllowlistCatalogPrice(catalogRow, insertRow) {
   const { resolveCallBookingPrice, callBookingInvoiceOnComplete } = require('../call-booking-catalog');
   const row = catalogRow && catalogRow.service_key === 'rodent_trapping' && catalogRow.pricing_type !== 'fixed'
     ? { ...catalogRow, pricing_type: 'fixed' }
     : catalogRow;
-  const priceInfo = resolveCallBookingPrice({ quotedPrice: null, catalogRow: row });
+  const quoted = insertRow && Number.isFinite(Number(insertRow.estimated_price)) && Number(insertRow.estimated_price) > 0
+    ? Number(insertRow.estimated_price) : null;
+  const priceInfo = resolveCallBookingPrice({ quotedPrice: quoted, catalogRow: row });
   return { price: priceInfo.price, invoiceOnComplete: callBookingInvoiceOnComplete({ price: priceInfo.price, catalogRow: row }) };
+}
+
+function allowlistPriceAllowed(catalogRow, insertRow) {
+  const { price } = resolveAllowlistCatalogPrice(catalogRow, insertRow);
+  if (catalogRow.service_key === 'rodent_trapping') return price === 350;
+  if (catalogRow.service_key === 'one_time_pest_control') return Number.isFinite(price) && price > 0;
+  return true;
 }
 
 function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }) {
   const gates = require('../../config/feature-gates');
-  const allowlistOk = Boolean(gates.voiceAiAllowlistBookingLive?.())
+  return Boolean(gates.voiceAiAllowlistBookingLive?.())
     && isBookingGateOn()
     && !thirdParty
     && Boolean(callLogId)
@@ -318,10 +327,8 @@ function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }
     && isAllowlistBookingService(catalogRow)
     && insertRow?.status === 'confirmed'
     && insertRow?.customer_confirmed === true
-    && isAllowlistAddressValid(insertRow);
-  if (!allowlistOk) return false;
-  if (catalogRow.service_key === 'rodent_trapping' && !(resolveAllowlistCatalogPrice(catalogRow).price > 0)) return false;
-  return true;
+    && isAllowlistAddressValid(insertRow)
+    && allowlistPriceAllowed(catalogRow, insertRow);
 }
 
 async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap) {
@@ -355,11 +362,19 @@ function stripPhoneExtension(raw) {
   return String(raw || '').replace(/\s*(?:ext(?:ension|n)?\.?|x|#)\s*[:=.-]?\s*\d{1,6}\D*$/i, '');
 }
 
+function extractValidatedUsDigits(rawPhone) {
+  const trimmed = stripPhoneExtension(rawPhone).trim();
+  const rawDigits = trimmed.replace(/\D/g, '');
+  if (trimmed.startsWith('+')) return rawDigits.length === 11 && rawDigits.startsWith('1') ? rawDigits.slice(1) : null;
+  if (rawDigits.length === 11 && rawDigits.startsWith('1')) return rawDigits.slice(1);
+  return rawDigits.length === 10 ? rawDigits : null;
+}
+
 async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allowlistCustomerData) {
   if (existingCustomerId) return { customerId: existingCustomerId };
   if (!allowlistCustomerData) return { status: 'missing_customer' };
-  const digits = stripPhoneExtension(allowlistCustomerData.phone).replace(/\D/g, '').slice(-10);
-  if (digits.length !== 10) return { status: 'missing_customer' };
+  const digits = extractValidatedUsDigits(allowlistCustomerData.phone);
+  if (!digits) return { status: 'missing_customer' };
   const { toE164, isLikelyE164 } = require('../../utils/phone');
   const canonicalPhone = toE164(digits);
   if (!isLikelyE164(canonicalPhone)) return { status: 'missing_customer' };
@@ -371,16 +386,17 @@ async function resolveOrInsertAllowlistCustomerTx(trx, existingCustomerId, allow
   }).first('id');
   if (existing) return { status: 'requires_office_review' };
   const { status: _dropStatus, ...safeFields } = allowlistCustomerData;
-  const [inserted] = await trx('customers').insert({ ...safeFields, phone: canonicalPhone, active: true }).returning('id');
+  const [inserted] = await trx('customers').insert({ ...safeFields, phone: canonicalPhone, state: 'FL', active: true }).returning('id');
   return inserted && inserted.id ? { customerId: inserted.id, created: true } : { status: 'missing_customer' };
 }
 
 function stampAllowlistDirectRow(insertRow, { catalogRow, callLogId }) {
-  const { price, invoiceOnComplete } = resolveAllowlistCatalogPrice(catalogRow);
+  const { price, invoiceOnComplete } = resolveAllowlistCatalogPrice(catalogRow, insertRow);
   insertRow.service_id = catalogRow.id;
   insertRow.service_type = catalogRow.name;
   insertRow.estimated_price = price;
   insertRow.create_invoice_on_complete = invoiceOnComplete;
+  insertRow.service_address_state = 'FL';
   insertRow.source_call_log_id = callLogId;
   insertRow.source_action = VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION;
 }

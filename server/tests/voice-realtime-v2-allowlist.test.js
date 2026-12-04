@@ -190,6 +190,20 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(existingPhone.serviceInserts).toHaveLength(0);
 
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: null } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', billing_type: 'one_time', pricing_type: 'variable', base_price: 450 } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', billing_type: 'one_time', pricing_type: 'variable' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, allowlistCustomerData: { ...basePayload.allowlistCustomerData, phone: '+449415550199' } })).toEqual({ status: 'missing_customer' });
+
+    const oneTimeQuoted = makeCommitDb({ capCount: 1 });
+    expect(await relayBooking.commitVoiceBooking({
+      ...basePayload, db: oneTimeQuoted.db,
+      insertData: { ...basePayload.insertData, estimated_price: 195, service_address_state: 'Florida' },
+      allowlistCustomerData: { ...basePayload.allowlistCustomerData, state: 'Florida' },
+      catalogRow: { id: 'svc-otp', service_key: 'one_time_pest_control', name: 'One-Time Pest', billing_type: 'one_time', pricing_type: 'fixed', base_price: 225 },
+    })).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
+    expect(oneTimeQuoted.serviceInserts[0].estimated_price).toBe(195);
+    expect(oneTimeQuoted.serviceInserts[0].service_address_state).toBe('FL');
+    expect(oneTimeQuoted.customerInserts[0].state).toBe('FL');
 
     const sameCallRetry = makeCommitDb({ capCount: 1, existingVisit: null, priorForCall: { id: 'ss-earlier-date' } });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: sameCallRetry.db, dateStr: '2026-12-12' })).toEqual({ status: 'duplicate' });
