@@ -4,7 +4,6 @@
  */
 
 const db = require('../../models/db');
-const internalLinkExecutor = require('./internal-link-pr-executor');
 
 const TABLE = 'content_internal_link_tasks';
 const DEFAULT_LIMIT = 100;
@@ -24,9 +23,7 @@ const ALLOWED_STATUSES = new Set([
   'failed',
   'dismissed',
 ]);
-const RETRYABLE_STATUSES = new Set(['pending', 'queued', 'patch_candidate', 'skipped', 'failed', 'dismissed']);
 const DISMISSABLE_STATUSES = new Set(['pending', 'queued', 'patch_candidate', 'skipped', 'failed']);
-const VERIFYABLE_STATUSES = new Set(['pr_open', 'merged', 'deployed']);
 const ALLOWED_DECISIONS = new Set(['requeue', 'dismiss', 'verify_now']);
 
 async function listTasks({ status = 'all', limit = DEFAULT_LIMIT } = {}) {
@@ -57,39 +54,11 @@ async function decideTask(taskId, { decision, note, reviewer } = {}) {
   const task = await db(TABLE).where({ id: taskId }).first();
   if (!task) return null;
 
-  if (normalizedDecision === 'verify_now') {
-    if (!VERIFYABLE_STATUSES.has(task.status)) {
-      const err = new Error(`Task is ${task.status}, expected pr_open, merged, or deployed`);
-      err.statusCode = 409;
-      err.isOperational = true;
-      throw err;
-    }
-    await internalLinkExecutor.runPostMergeVerification({ taskIds: [taskId], limit: 1 });
-    return getTask(taskId);
-  }
-
-  if (normalizedDecision === 'requeue') {
-    if (!canRequeue(task)) {
-      const err = new Error(`Task is ${task.status} and cannot be requeued`);
-      err.statusCode = 409;
-      err.isOperational = true;
-      throw err;
-    }
-    await db(TABLE).where({ id: taskId }).whereIn('status', Array.from(RETRYABLE_STATUSES)).where((builder) => {
-      builder.whereNull('astro_pr_url').whereNull('pr_branch').whereNull('merged_at');
-    }).update({
-      status: 'queued',
-      skip_reason: null,
-      failure_reason: null,
-      dismissed_reason: null,
-      reviewer_notes: appendReviewerNote(task.reviewer_notes, {
-        decision: normalizedDecision,
-        reviewer: reviewerName,
-        note: cleanNote,
-      }),
-      updated_at: new Date(),
-    });
-    return getTask(taskId);
+  if (normalizedDecision === 'verify_now' || normalizedDecision === 'requeue') {
+    const err = new Error('Autonomous internal-link robot has been retired.');
+    err.statusCode = 410;
+    err.isOperational = true;
+    throw err;
   }
 
   if (normalizedDecision === 'dismiss') {
@@ -196,9 +165,9 @@ function buildTaskItem(row = {}) {
     created_at: row.created_at,
     updated_at: row.updated_at,
     review_actions: {
-      can_requeue: canRequeue(row),
+      can_requeue: false,
       can_dismiss: canDismiss(row),
-      can_verify_now: VERIFYABLE_STATUSES.has(row.status),
+      can_verify_now: false,
     },
   };
 }
@@ -207,8 +176,8 @@ function hasPrLifecycle(row = {}) {
   return Boolean(row.astro_pr_url || row.pr_branch || row.pr_commit_sha || row.merged_at || row.deployed_at || row.verified_at);
 }
 
-function canRequeue(row = {}) {
-  return RETRYABLE_STATUSES.has(row.status) && !hasPrLifecycle(row);
+function canRequeue() {
+  return false;
 }
 
 function canDismiss(row = {}) {

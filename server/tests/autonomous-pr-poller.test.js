@@ -16,8 +16,6 @@
  */
 
 jest.mock('../models/db', () => jest.fn());
-// The internal-link lane rides pollPending's tick; it has its own suite.
-jest.mock('../services/content/internal-link-pr-executor', () => ({ runAutoMerge: jest.fn(async () => ({ status: 'no_open_pr' })) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/content-astro/github-client', () => ({
   getPr: jest.fn(),
@@ -44,9 +42,7 @@ jest.mock('../services/content-astro/astro-publisher', () => ({
   // Default: the astro brand-isolation job is green on the head.
   assertBrandIsolationClear: jest.fn().mockResolvedValue(true),
   assertBodyImagesAtHead: jest.fn().mockResolvedValue({ ok: true, reason: 'gate_off' }),
-  planInternalLinksForTarget: jest.fn(),
   resolveExistingAstroFileForTarget: jest.fn(),
-  internalLinkPlanningDisabled: jest.fn(() => false),
   // REAL routing helpers: deriveBlogRouteUrl must stay bound to the exact
   // slug/category composition the publisher stamps, so the fallback tests
   // exercise the genuine derivation rather than a hand-written copy.
@@ -313,7 +309,6 @@ afterEach(() => {
   jest.clearAllMocks();
   delete process.env.AUTONOMOUS_BLOG_AUTO_MERGE;
   delete process.env.AUTONOMOUS_PR_MAX_AUTO_MERGES_PER_POLL;
-  publisher.internalLinkPlanningDisabled.mockReturnValue(false);
 });
 
 describe('affiliate belt (owner ruling 2026-08-31)', () => {
@@ -463,11 +458,10 @@ describe('helpers', () => {
 });
 
 describe('merged-by-human reconciliation', () => {
-  test('completes the run, submits IndexNow, queues link planning, finishes the queue row', async () => {
+  test('completes the run, submits IndexNow, finishes the queue row', async () => {
     const updates = setupDb({ pending: [makeRun()] });
     gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-11T05:00:00Z' });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue({ url: CANONICAL, queued: 3, candidates: 2 });
 
     const res = await poller.pollPending();
 
@@ -481,12 +475,9 @@ describe('merged-by-human reconciliation', () => {
     expect(claim.updates).toMatchObject({ outcome: 'completed_published', published_url: CANONICAL });
 
     expect(indexNow.submit).toHaveBeenCalledWith(CANONICAL);
-    expect(publisher.planInternalLinksForTarget).toHaveBeenCalledWith(
-      expect.objectContaining({ url: CANONICAL, keyword: 'test keyword', city: 'Venice', title: 'Test Post' }),
-    );
 
     const patch = runUpdates(updates)[1];
-    expect(patch.updates).toMatchObject({ indexnow_status: 'submitted', link_tasks_queued: 3 });
+    expect(patch.updates).toMatchObject({ indexnow_status: 'submitted' });
 
     const queueUpdate = updates.find((u) => u.table === 'opportunity_queue');
     expect(queueUpdate.filters).toMatchObject({
@@ -497,33 +488,6 @@ describe('merged-by-human reconciliation', () => {
     expect(queueUpdate.updates).toMatchObject({ status: 'done' });
   });
 
-  test.each([
-    ['throws (registry/corpus outage)', () => publisher.planInternalLinksForTarget.mockRejectedValue(new Error('protected_registry_unavailable'))],
-    ['could not run (no corpus)', () => publisher.planInternalLinksForTarget.mockResolvedValue(null)],
-  ])('a post-merge plan that %s stamps link_planning_failed_at for the daily retry', async (_label, arrange) => {
-    const updates = setupDb({ pending: [makeRun()] });
-    gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-11T05:00:00Z' });
-    indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    arrange();
-
-    await poller.pollPending();
-
-    const patch = runUpdates(updates)[1];
-    expect(patch.updates).toMatchObject({ link_planning_failed_at: expect.any(Date) });
-    expect(patch.updates.link_tasks_queued).toBeUndefined();
-  });
-
-  test('honors the INTERNAL_LINK_PLAN_ON_BLOG_MERGE kill switch', async () => {
-    setupDb({ pending: [makeRun()] });
-    gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-11T05:00:00Z' });
-    indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.internalLinkPlanningDisabled.mockReturnValue(true);
-
-    await poller.pollPending();
-
-    expect(publisher.planInternalLinksForTarget).not.toHaveBeenCalled();
-  });
-
   test('compare-and-set claim: an already-finalized run gets no side effects', async () => {
     setupDb({ pending: [makeRun()], updateResult: () => 0 });
     gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-11T05:00:00Z' });
@@ -532,7 +496,6 @@ describe('merged-by-human reconciliation', () => {
 
     expect(res.results[0].skipped).toBe(true);
     expect(indexNow.submit).not.toHaveBeenCalled();
-    expect(publisher.planInternalLinksForTarget).not.toHaveBeenCalled();
   });
 
   test('merged but target URL not yet live: run stays parked, nothing finalized or indexed', async () => {
@@ -546,7 +509,6 @@ describe('merged-by-human reconciliation', () => {
     expect(pagesPoll.liveUrlResponds).toHaveBeenCalledWith(CANONICAL);
     expect(runUpdates(updates)).toHaveLength(0);
     expect(indexNow.submit).not.toHaveBeenCalled();
-    expect(publisher.planInternalLinksForTarget).not.toHaveBeenCalled();
     expect(updates.find((u) => u.table === 'opportunity_queue')).toBeUndefined();
   });
 
@@ -589,7 +551,6 @@ describe('merged-by-human reconciliation', () => {
       gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-19T05:04:33Z' });
       pagesPoll.liveUrlResponds.mockImplementation(async (u) => u === DERIVED);
       indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-      publisher.planInternalLinksForTarget.mockResolvedValue({ url: DERIVED, queued: 1, candidates: 1 });
 
       const res = await poller.pollPending();
 
@@ -609,7 +570,6 @@ describe('merged-by-human reconciliation', () => {
       gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-14T19:21:05Z' });
       pagesPoll.liveUrlResponds.mockImplementation(async (u) => u === DERIVED);
       indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-      publisher.planInternalLinksForTarget.mockResolvedValue({ url: DERIVED, queued: 0, candidates: 0 });
 
       const res = await poller.pollPending();
 
@@ -655,7 +615,6 @@ describe('merged-by-human reconciliation', () => {
       gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-19T05:04:33Z' });
       pagesPoll.liveUrlResponds.mockImplementation(async (u) => u === LAWN_DERIVED);
       indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-      publisher.planInternalLinksForTarget.mockResolvedValue({ url: LAWN_DERIVED, queued: 0, candidates: 0 });
 
       const res = await poller.pollPending();
 
@@ -838,7 +797,6 @@ describe('closed-unmerged reconciliation', () => {
     expect(claim.updates.failure_message).toMatch(/closed without merging/);
 
     expect(indexNow.submit).not.toHaveBeenCalled();
-    expect(publisher.planInternalLinksForTarget).not.toHaveBeenCalled();
     expect(gh.mergePr).not.toHaveBeenCalled();
 
     const queueUpdate = updates.find((u) => u.table === 'opportunity_queue');
@@ -1309,7 +1267,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     publisher.assertCodexReviewClear.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
     publisher.assertBodyImagesAtHead.mockResolvedValueOnce({ ok: false, reason: '0 distinct in-article image(s) on content/autonomous-test, minimum 2' });
 
     let res = await poller.pollPending();
@@ -1894,7 +1851,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     publisher.assertCodexReviewClear.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -1988,7 +1944,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
       greenMergePath();
       gh.mergePr.mockResolvedValue({ merged: true });
       indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-      publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
       const res = await poller.pollPending();
 
@@ -2033,7 +1988,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     greenMergePath();
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2057,7 +2011,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     editorialEvidence.verifyEvidenceOnlyAdvance.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2086,7 +2039,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     editorialEvidence.verifyEvidenceOnlyAdvance.mockImplementation(async ({ pinnedSha: anchor }) => anchor === approvedSha);
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2112,7 +2064,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     editorialEvidence.verifyEvidenceOnlyAdvance.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2247,7 +2198,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     greenMergePath();
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
     expect(gh.mergePr).toHaveBeenCalledTimes(1);
@@ -2279,7 +2229,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     greenMergePath();
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2324,7 +2273,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     greenMergePath();
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2376,7 +2324,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     const barSpy = jest.spyOn(rem, 'p2OnlyMergeEligible').mockResolvedValue({ eligible: true, p2Count: 2, rounds: 1 });
     gh.mergePr.mockResolvedValue({ merged: true, sha: 'mergesha' });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2439,7 +2386,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     publisher.assertCodexReviewClear.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true, sha: 'mergesha' });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue({ url: CANONICAL, queued: 1, candidates: 1 });
 
     const res = await poller.pollPending();
 
@@ -2453,7 +2399,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     expect(res.autoMerges).toBe(1);
     expect(runUpdates(updates)[0].updates).toMatchObject({ outcome: 'completed_published', published_url: CANONICAL });
     expect(indexNow.submit).toHaveBeenCalledWith(CANONICAL);
-    expect(publisher.planInternalLinksForTarget).toHaveBeenCalled();
   });
 
   describe('astro brand-isolation gate', () => {
@@ -2526,7 +2471,6 @@ describe('auto-merge gating (each condition individually blocking)', () => {
     publisher.assertCodexReviewClear.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2666,7 +2610,6 @@ describe('review-queue supersession (requeue/dismiss)', () => {
     setupDb({ pending: [makeRun({ opportunity_id: null })], queue: [] });
     gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-11T05:00:00Z' });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2690,7 +2633,6 @@ describe('review-queue supersession (requeue/dismiss)', () => {
     expect(annotate.updates.outcome).toBeUndefined();
     expect(updates.find((u) => u.updates && u.updates.outcome === 'completed_published')).toBeUndefined();
     expect(indexNow.submit).not.toHaveBeenCalled();
-    expect(publisher.planInternalLinksForTarget).not.toHaveBeenCalled();
   });
 
   test('page supersession landing after merge retires the current-claim citability PR and queue park', async () => {
@@ -2872,7 +2814,6 @@ describe('review-queue supersession (requeue/dismiss)', () => {
       merge_commit_sha: 'merge-sha',
     });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -2913,7 +2854,6 @@ describe('metadata_pr_pending_merge lane', () => {
 
     // URL-updated ping yes; blog post-merge chain (link planning) no
     expect(indexNow.submit).toHaveBeenCalledWith(METADATA_PAGE_URL);
-    expect(publisher.planInternalLinksForTarget).not.toHaveBeenCalled();
 
     const queueUpdate = updates.find((u) => u.table === 'opportunity_queue');
     expect(queueUpdate.filters).toMatchObject({
@@ -3055,7 +2995,6 @@ describe('metadata_pr_pending_merge lane', () => {
     publisher.assertCodexReviewClear.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     const res = await poller.pollPending();
 
@@ -3076,7 +3015,6 @@ describe('transient errors', () => {
     expect(res.results[0].transient).toBe(true);
     expect(updates).toHaveLength(0);
     expect(indexNow.submit).not.toHaveBeenCalled();
-    expect(publisher.planInternalLinksForTarget).not.toHaveBeenCalled();
   });
 
   test('a Codex-lookup outage (non-CODEX code) defers instead of merging or failing', async () => {
@@ -3178,7 +3116,6 @@ describe('daily publish cap on auto-merge (audit regression — poller had no da
     publisher.assertCodexReviewClear.mockResolvedValue(true);
     gh.mergePr.mockResolvedValue({ merged: true, sha: 'mergesha' });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'submitted' });
-    publisher.planInternalLinksForTarget.mockResolvedValue({ url: CANONICAL, queued: 1, candidates: 1 });
 
     const res = await poller.pollPending();
 
@@ -3376,7 +3313,6 @@ describe('terminal-write hygiene (claim clears tracker + remediation row retired
     const updates = setupDb({ pending: [makeRun({ poll_pending_reason: 'awaiting_live_deploy', poll_pending_since: new Date() })] });
     gh.getPr.mockResolvedValue({ number: 42, state: 'closed', merged: true, merged_at: '2026-06-11T05:00:00Z' });
     indexNow.submit.mockResolvedValue({ ok: true, status: 'ok' });
-    publisher.planInternalLinksForTarget.mockResolvedValue(null);
 
     await poller.pollPending();
 

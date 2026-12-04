@@ -1125,8 +1125,6 @@ async function retireTopicBlockedPostPr(post) {
       const merged = current && current.astro_pr_number === prNumber
         ? await applyMergeEffect(post.id, current, pr.merged_at ? new Date(pr.merged_at) : new Date(), false, pr.merge_commit_sha || null, { onlyIfPrNumber: prNumber })
         : 0;
-      // The same post-merge side effect both mergeAstro merge paths queue.
-      if (merged) queueInternalLinkPlanning(current);
       if (!merged) logger.warn(`[astro-publisher] post ${post.id} moved on to another PR — merged topic-blocked PR #${prNumber} gets terminal bookkeeping only`);
       if (!await terminal('merged')) return { retired: false, merged: true, reason: 'terminal_stamp_failed' };
       await settle();
@@ -3709,7 +3707,6 @@ async function mergeAstro(postId, { expectHeadSha = null, expectBaseSha = null }
     const pr = await gh.getPr(post.astro_pr_number);
     if (pr.merged) {
       await applyMergeEffect(postId, post, pr.merged_at ? new Date(pr.merged_at) : new Date(), isUnpublish, pr.merge_commit_sha || null);
-      if (!isUnpublish) queueInternalLinkPlanning(post);
       return { already_merged: true, pr_number: pr.number, live_url: isUnpublish ? null : liveUrlForPost(post) };
     }
     if (pr.state !== 'open') {
@@ -3786,7 +3783,6 @@ async function mergeAstro(postId, { expectHeadSha = null, expectBaseSha = null }
       });
 
     await applyMergeEffect(postId, post, new Date(), isUnpublish, result?.sha);
-    if (!isUnpublish) queueInternalLinkPlanning(post);
 
     logger.info(`[astro-publisher] merged PR #${post.astro_pr_number} for post ${postId}${isUnpublish ? ' (unpublish)' : ''}`);
     return { merged: true, pr_number: post.astro_pr_number, sha: result?.sha, unpublished: isUnpublish, live_url: isUnpublish ? null : liveUrlForPost(post) };
@@ -3893,96 +3889,6 @@ function isExplicitHubOnlyDomains(value) {
   const raw = normalizeArray(value);
   const normalized = normalizeSpokeSites(value);
   return raw.length === 1 && normalized.length === 1 && normalized[0] === 'wavespestcontrol.com';
-}
-
-// ── Internal links (post-merge) ────────────────────────────────────
-//
-// Mirror of the autonomous engine's publish-time planning: once a post is
-// live on main, plan contextual internal links from existing hub content to
-// the new URL and dry-run them to patch_candidate so they surface in the
-// admin review queue. Fire-and-forget — a planner or corpus outage must
-// never fail or slow the merge. PR opening stays with the existing gated
-// executor paths; this only produces content_internal_link_tasks rows.
-// Spoke-published posts are excluded by construction: liveUrlForPost returns
-// a spoke-domain URL for them, which the planner's hub-only canonicalization
-// rejects.
-// Kill switch: enabled by default; any conventional falsy value disables it
-// (previously only the literal string 'false' was honored, so '0'/'no'/'off'
-// silently left planning on).
-function internalLinkPlanningDisabled() {
-  return /^(0|false|no|off)$/i.test(String(process.env.INTERNAL_LINK_PLAN_ON_BLOG_MERGE || '').trim());
-}
-
-function queueInternalLinkPlanning(post) {
-  if (internalLinkPlanningDisabled()) return;
-  planInternalLinksForMergedPost(post)
-    .then((result) => {
-      if (result) {
-        logger.info(`[astro-publisher] internal-link planning for ${result.url}: queued=${result.queued} candidates=${result.candidates}`);
-      }
-    })
-    .catch((err) => {
-      logger.warn(`[astro-publisher] internal-link planning failed for post ${post.id}: ${err.message}`);
-    });
-}
-
-async function planInternalLinksForMergedPost(post) {
-  const url = liveUrlForPost(post);
-  if (!url) return null;
-  return planInternalLinksForTarget({
-    url,
-    keyword: post.keyword,
-    city: post.city,
-    title: post.title,
-  });
-}
-
-// Target-shaped core of the post-merge planning above. Autonomous publishes
-// have no blog_posts row (the run's draft_payload is the source of truth), so
-// the PR-lifecycle poller calls this directly with { url, keyword, city,
-// title } once the PR merges — same planner, corpus, dedupe, and dry-run as
-// the blog_posts path.
-async function planInternalLinksForTarget(target = {}) {
-  const planner = require('../content/internal-link-planner');
-  if (!planner?.planForTarget) return null;
-  const url = target.url;
-  if (!url) return null;
-  const corpus = await loadAstroCorpusForPlanning(planner);
-  if (!corpus.length) return null;
-  const excludeSource = await require('../content/protected-pages').protectedSourcePredicate({ db });
-  const tasks = planner.planForTarget(
-    { url, keyword: target.keyword, city: target.city, title: target.title },
-    { corpus, excludeSource }
-  );
-  // Same insert-or-refresh helper as the runner's planning paths — a raw
-  // onConflict().ignore() here discarded the current plan's keyword and
-  // placement fields on duplicates and left retryable skipped rows parked.
-  const { queueInternalLinkTaskForDryRun } = require('../content/autonomous-runner')._internals;
-  const taskIds = [];
-  for (const task of tasks) {
-    // No catch: a DB error (e.g. unapplied migration) must reach the outer
-    // planning rejection handler — swallowing it reported queued=0 as a
-    // successful plan and silently lost every task.
-    const queued = await queueInternalLinkTaskForDryRun(task, target.opportunity_id || null);
-    if (queued?.id) taskIds.push(queued.id);
-  }
-  let candidates = 0;
-  if (taskIds.length) {
-    const executor = require('../content/internal-link-pr-executor');
-    if (executor?.runDryRun) {
-      const dryRun = await executor.runDryRun({ taskIds, limit: taskIds.length });
-      candidates = (dryRun?.results || []).filter((r) => r.status === 'patch_candidate').length;
-      if (executor.requeueTransientDryRunFailures) candidates += await executor.requeueTransientDryRunFailures(dryRun?.results);
-    }
-  }
-  return { url, queued: taskIds.length, candidates };
-}
-
-async function loadAstroCorpusForPlanning(planner) {
-  const astroDir = process.env.ASTRO_REPO_DIR;
-  if (astroDir && planner.loadAstroCorpus) return planner.loadAstroCorpus(astroDir, {});
-  if (planner.loadAstroCorpusFromGitHub) return planner.loadAstroCorpusFromGitHub({});
-  return [];
 }
 
 // Read the hero_image.src that the just-merged post's frontmatter actually
@@ -4954,10 +4860,6 @@ module.exports = {
   unpublishAstro,
   buildFrontmatter,
   liveUrlForPost,
-  // Reused by the autonomous PR-lifecycle poller (no blog_posts row exists
-  // for autonomous publishes, so it drives these directly).
-  planInternalLinksForTarget,
-  internalLinkPlanningDisabled,
   assertCodexReviewClear,
   assertBrandIsolationClear,
   // Merge-time body-image contract for the autonomous PR poller.
@@ -5005,10 +4907,6 @@ module.exports = {
     heroAltForDraft,
     verifiedCommittedHeroSrc,
     applyMergeEffect,
-    queueInternalLinkPlanning,
-    internalLinkPlanningDisabled,
-    planInternalLinksForMergedPost,
-    planInternalLinksForTarget,
     isCommittedHeroUrl,
     absoluteHeroUrl,
     slugPathFromFrontmatter,

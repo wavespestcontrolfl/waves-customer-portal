@@ -49,7 +49,7 @@ const STUB_CORPUS = [{
 function loadRunner({ queue, briefBuilder, dispatcher = {}, contentGuardrails, uniquenessGate, qualityGate, publisher, dbMock = makeDbMock() }) {
   jest.resetModules();
   jest.doMock('../models/db', () => dbMock);
-  jest.doMock('../services/content/internal-link-planner', () => ({
+  jest.doMock('../services/content/astro-corpus-loader', () => ({
     loadAstroCorpusFromGitHub: jest.fn().mockResolvedValue(STUB_CORPUS),
   }));
   jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
