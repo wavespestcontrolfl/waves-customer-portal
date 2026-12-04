@@ -274,6 +274,11 @@ describe('procurement/red-tags', () => {
 
     await expect(redTags.createRedTag({
       conn,
+      input: { tagCode: 'T2-TINY-QTY', technicianId: TECH_A, productId: PROD_1, packQuantity: 0.00001, packUnit: 'gal' },
+    })).rejects.toMatchObject({ statusCode: 400, code: 'invalid_packQuantity' });
+
+    await expect(redTags.createRedTag({
+      conn,
       input: { tagCode: 'T2-INCOMPAT-UNIT', technicianId: TECH_A, productId: PROD_1, packQuantity: 5, packUnit: 'lb' },
     })).rejects.toMatchObject({ statusCode: 400, code: 'invalid_pack_unit' });
 
@@ -388,12 +393,24 @@ describe('procurement/red-tags', () => {
     const sent = [];
     const notify = async (_cat, _title, body, opts) => { sent.push({ body, opts }); return { id: 'notif-retry' }; };
 
-    const count = await redTags.retryOpenRedTagBells({ conn, notify });
-    expect(count).toBe(1);
+    const res = await redTags.retryOpenRedTagBells({ conn, notify });
+    expect(res).toEqual({ retried: 1, errors: [] });
     expect(sent).toHaveLength(1);
     expect(sent[0].opts.dedupeKey).toBe(`red-tag-pull:${REQ_ID}`);
     expect(sent[0].body).toContain('1 gal jug');
     expect(sent[0].body).toContain('SiteOne Sarasota #9');
     expect(sent[0].body).not.toContain('Edited Branch #999');
+
+    // Pack label with alert-disallowed brackets falls back cleanly instead of throwing
+    conn._tables.product_restock_requests[0].metadata.packLabel = '1 gal [jug]';
+    const bracketRes = await redTags.retryOpenRedTagBells({ conn, notify });
+    expect(bracketRes).toEqual({ retried: 1, errors: [] });
+    expect(sent[1].body).toBe('Spare container opened on truck; check the Restock tab to order.');
+    expect(sent[1].opts.detail).toContain('1 gal [jug]');
+
+    // Delivery failures are propagated so scheduled reconciliation goes red
+    const failing = await redTags.retryOpenRedTagBells({ conn, notify: async () => { throw new Error('db timeout'); } });
+    expect(failing.retried).toBe(0);
+    expect(failing.errors).toEqual([`red-tag-pull:${REQ_ID}: db timeout`]);
   });
 });

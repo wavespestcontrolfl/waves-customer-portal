@@ -4,7 +4,7 @@ const logger = require('../logger');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
 const { LIVE_RESTOCK_STATUSES, findLiveRestockRequest } = require('./live-restock-request');
 const { fitAction } = require('../admin-alert-names');
-const { cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
+const { breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { restockMeta } = require('../inventory-restock-queue');
 const { raiseOn } = require('./weekly-buy-alert');
 
@@ -30,10 +30,11 @@ function normalizeTagCode(raw) {
 
 function parsePositiveNumber(raw, field) {
   const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) {
+  const rounded = Number.isFinite(n) ? Number(n.toFixed(4)) : NaN;
+  if (!Number.isFinite(rounded) || rounded <= 0 || rounded >= 1e8) {
     throw opError(400, `invalid_${field}`, `${field} must be a positive number.`);
   }
-  return Number(n.toFixed(4));
+  return rounded;
 }
 
 function parseOptionalCents(raw) {
@@ -299,29 +300,17 @@ async function ringPullBell({ notify, request, productName }) {
   const unitText = String(request.unit || '').replace(/_/g, ' ');
   const pack = (m.packLabel || `${Number(request.requested_quantity)} ${unitText}`).replace(/_/g, ' ');
   const where = (m.branchLabel || request.vendor || 'preferred supplier').replace(/_/g, ' ');
-  const who = m.technicianName || 'truck';
-  const detail = `Red tag ${m.tagCode || request.red_tag_id} pulled for ${who}: reorder 1 x ${pack} of ${productName} from ${where}.`;
-  const rawWhy = `${m.technicianName || 'Tech'} opened the spare (${pack}); order from ${where}.`;
+  const detail = `Red tag ${m.tagCode || request.red_tag_id} pulled for ${m.technicianName || 'truck'}: reorder 1 x ${pack} of ${productName} from ${where}.`;
+  const rawAction = fitAction('Inventory', productName, [(n) => `restock ${n} (red tag)`, (n) => `restock ${n}`]);
+  const action = breaksAlertRules(rawAction) ? 'restock red-tag item' : rawAction;
+  const rawWhy = cutAtWord(`${m.technicianName || 'Tech'} opened the spare (${pack}); order from ${where}.`, MAX_WHY_CHARS);
+  const why = breaksAlertRules(rawWhy) ? 'Spare container opened on truck; check the Restock tab to order.' : rawWhy;
   return raiserFor(notify)('system', {
-    area: 'Inventory',
-    action: fitAction('Inventory', productName, [(n) => `restock ${n} (red tag)`, (n) => `restock ${n}`]),
-    why: cutAtWord(rawWhy, MAX_WHY_CHARS),
-    severity: 'needs-you',
-    link: '/admin/inventory?tab=restock',
-    subject: { type: 'check', id: `red-tag-pull:${request.id}` },
-    doneWhen: 'restock_request_ordered',
-    who: 'person',
+    area: 'Inventory', action, why, severity: 'needs-you', link: '/admin/inventory?tab=restock',
+    subject: { type: 'check', id: `red-tag-pull:${request.id}` }, doneWhen: 'restock_request_ordered', who: 'person',
   }, {
-    bell: true,
-    dedupeKey: `red-tag-pull:${request.id}`,
-    detail,
-    metadata: {
-      restockRequestId: request.id,
-      redTagId: request.red_tag_id || m.redTagId || null,
-      tagCode: m.tagCode || null,
-      productId: request.product_id,
-      technicianId: m.technicianId || null,
-    },
+    bell: true, dedupeKey: `red-tag-pull:${request.id}`, detail,
+    metadata: { restockRequestId: request.id, redTagId: request.red_tag_id || m.redTagId || null, tagCode: m.tagCode || null, productId: request.product_id, technicianId: m.technicianId || null },
   });
 }
 
@@ -450,15 +439,19 @@ async function pullRedTag({ conn = db, tagCode, actor, confirmCooldown = false, 
 }
 
 async function retryOpenRedTagBells({ conn = db, notify = null } = {}) {
-  if (typeof conn?.schema?.hasTable !== 'function' || !(await conn.schema.hasTable('red_tags'))) return 0;
+  if (typeof conn?.schema?.hasTable !== 'function' || !(await conn.schema.hasTable('red_tags'))) return { retried: 0, errors: [] };
   const rows = await conn('product_restock_requests').where({ source: RED_TAG_SOURCE, status: 'open' }).select('id');
   let retried = 0;
+  const errors = [];
   for (const row of rows) {
     try {
       if (await deliverOpenRedTagBell({ conn, requestId: row.id, notify })) retried += 1;
-    } catch (err) { logger.error(`[red-tags] retry bell failed for request ${row.id}: ${err.message}`); }
+    } catch (err) {
+      logger.error(`[red-tags] retry bell failed for request ${row.id}: ${err.message}`);
+      errors.push(`red-tag-pull:${row.id}: ${err.message}`);
+    }
   }
-  return retried;
+  return { retried, errors };
 }
 
 module.exports = { RED_TAG_SOURCE, COOLDOWN_DAYS, normalizeTagCode, listRedTags, getRedTagByCode, createRedTag, updateRedTag, pullRedTag, retryOpenRedTagBells };
