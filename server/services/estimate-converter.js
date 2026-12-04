@@ -7582,16 +7582,25 @@ const EstimateConverter = {
             // every line). Same day, no time: never one slot for two programs. The
             // note is customer-visible, so it says it in plain words.
             if (sameTrip && !combinedCapacity) {
-              const quotedZip = estimate?.address ? (require('../utils/address-normalizer').parseRawAddress(estimate.address).zip || null) : null;
-              const own = await require('./scheduling/promoted-unit-line').ownLineTechnicianForPromotedUnit(database, { row: standaloneRow, unit, unitDate, reservedStart, quotedZip });
-              if (own) {
+              if (opts.singleFirstVisitBilling === true) {
                 delete standaloneRow.window_start;
                 delete standaloneRow.window_end;
                 delete standaloneRow.technician_id;
-                if (own.technicianId) standaloneRow.technician_id = own.technicianId;
-                standaloneRow.notes = `${standaloneRow.notes} ${own.technicianId
-                  ? 'This program has its own technician, so we will set its time separately.'
-                  : 'We will set the time for this program separately.'}`;
+                const ownUnitPrice = reservedPerVisitSplit?.byUnit.get(unit);
+                if (Number(ownUnitPrice) > 0) standaloneRow.estimated_price = ownUnitPrice;
+                standaloneRow.notes = `${standaloneRow.notes} We will set the time for this program separately.`;
+              } else {
+                const quotedZip = estimate?.address ? (require('../utils/address-normalizer').parseRawAddress(estimate.address).zip || null) : null;
+                const own = await require('./scheduling/promoted-unit-line').ownLineTechnicianForPromotedUnit(database, { row: standaloneRow, unit, unitDate, reservedStart, quotedZip });
+                if (own) {
+                  delete standaloneRow.window_start;
+                  delete standaloneRow.window_end;
+                  delete standaloneRow.technician_id;
+                  if (own.technicianId) standaloneRow.technician_id = own.technicianId;
+                  standaloneRow.notes = `${standaloneRow.notes} ${own.technicianId
+                    ? 'This program has its own technician, so we will set its time separately.'
+                    : 'We will set the time for this program separately.'}`;
+                }
               }
             }
             // Promoted lawn/palm parents get the converter FAMILY duration
@@ -7751,7 +7760,7 @@ const EstimateConverter = {
             // recurring and unpriced (a priced unit bills itself and is not
             // covered). A designed off-date member raises one advisory
             // divergence alert the office dismisses once.
-            if (parentRow?.id) combinedInvoiceMemberIds.push(parentRow.id);
+            if (parentRow?.id && opts.singleFirstVisitBilling !== true) combinedInvoiceMemberIds.push(parentRow.id);
             scheduledCount += 1;
             // The reserved row's reminders were registered by the public
             // accept route; this added row needs its own (Codex r2) —

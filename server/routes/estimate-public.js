@@ -4124,6 +4124,41 @@ function sameDayVisitRowAmounts(frequency = {}, opts = {}) {
   return out.length ? out : null;
 }
 
+function resolveSingleFirstVisitBilling({
+  combinedCapacityLive,
+  treatAsOneTime,
+  tierBillsMonthly,
+  billingTerm,
+  firstApplicationRowAmounts,
+  acceptPlanCreditSlice,
+  firstVisitService,
+  reservationRow,
+}) {
+  if (combinedCapacityLive || treatAsOneTime || tierBillsMonthly || billingTerm === 'prepay_annual') return null;
+  if (!Array.isArray(firstApplicationRowAmounts) || firstApplicationRowAmounts.length <= 1) return null;
+  if (reservationRow && require('../services/combined-visit-capacity').capacityFromReservation(reservationRow)) return null;
+  const { serviceKeyFor } = require('../services/recurring-appointment-seeder');
+  const requestedKey = (typeof firstVisitService === 'string' && firstVisitService.trim().toLowerCase())
+    || (reservationRow ? serviceKeyFor({ service_key: reservationRow.service_key_snapshot, service_type: reservationRow.service_type }) : '')
+    || '';
+  let matchedIndex = requestedKey
+    ? firstApplicationRowAmounts.findIndex((r) => serviceKeyFor({ service: r.service, service_type: r.name }) === requestedKey)
+    : -1;
+  if (matchedIndex === -1) {
+    matchedIndex = firstApplicationRowAmounts.findIndex((r) => serviceKeyFor({ service: r.service, service_type: r.name }) === 'pest_control');
+  }
+  if (matchedIndex === -1) matchedIndex = 0;
+  const row = firstApplicationRowAmounts[matchedIndex];
+  if (!row || !(Number(row.amount) > 0)) return null;
+  const rowSlice = acceptPlanCreditSlice ? (Number(acceptPlanCreditSlice.rowSlices?.[matchedIndex]) || 0) : 0;
+  return {
+    serviceKey: serviceKeyFor({ service: row.service, service_type: row.name }) || requestedKey || null,
+    amount: row.amount,
+    rowSlice,
+    row,
+  };
+}
+
 function sameDayVisitTotalForPricingFrequency(frequency = {}, opts = {}) {
   const rowAmounts = sameDayVisitRowAmounts(frequency, opts);
   if (rowAmounts) {
@@ -12189,10 +12224,22 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         409,
       );
     }
+    const singleFirstVisitBilling = resolveSingleFirstVisitBilling({
+      combinedCapacityLive: process.env.GATE_VISIT_COMBINED_CAPACITY === 'true',
+      treatAsOneTime,
+      tierBillsMonthly: selectedServiceTierBillsMonthly,
+      billingTerm,
+      firstApplicationRowAmounts,
+      acceptPlanCreditSlice,
+      firstVisitService: req.body?.firstVisitService,
+      reservationRow: reservationRow || existingAppointmentRow,
+    });
     const firstApplicationInvoiceAmount = !treatAsOneTime && !selectedServiceTierBillsMonthly && billingTerm !== 'prepay_annual'
-      ? (acceptPlanCreditSlice && sameDayVisitTotal
-        ? Math.round((sameDayVisitTotal - acceptPlanCreditSlice.firstVisitSlice) * 100) / 100
-        : (sameDayVisitTotal || recurringFirstVisitAmount || null))
+      ? (singleFirstVisitBilling
+        ? singleFirstVisitBilling.amount
+        : (acceptPlanCreditSlice && sameDayVisitTotal
+          ? Math.round((sameDayVisitTotal - acceptPlanCreditSlice.firstVisitSlice) * 100) / 100
+          : (sameDayVisitTotal || recurringFirstVisitAmount || null)))
       : null;
     // Manual-discount itemization for the accept-generated invoice (owner
     // 2026-07-11: the labeled credit the estimate promised follows onto the
@@ -12216,6 +12263,11 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // ambiguity codex #3128 retired. perApplication carries the FIRST-VISIT
       // slice — the one number the netted amount actually subtracts.
       if (Array.isArray(recurringSvcList) && recurringSvcList.length > 1) {
+        if (singleFirstVisitBilling) {
+          return acceptPlanCreditSlice && singleFirstVisitBilling.rowSlice > 0
+            ? { label: acceptPlanCreditSlice.label, recurringAnnual: 0, perApplication: singleFirstVisitBilling.rowSlice }
+            : null;
+        }
         return acceptPlanCreditSlice
           ? { label: acceptPlanCreditSlice.label, recurringAnnual: 0, perApplication: acceptPlanCreditSlice.firstVisitSlice }
           : null;
@@ -13361,6 +13413,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             serviceMode: treatAsOneTime ? 'one_time' : serviceMode,
             selectedFrequency: acceptedSchedulingFrequencyKey,
             serviceCadences,
+            ...(singleFirstVisitBilling?.serviceKey ? { firstVisitService: singleFirstVisitBilling.serviceKey } : {}),
             // Rung 1 was pre-acquired on this key at the top of this txn —
             // commitReservation re-checks the hold still sits on it.
             preLockedDate: acceptPreLockedDate,
@@ -13433,6 +13486,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               serviceMode: treatAsOneTime ? 'one_time' : serviceMode,
               selectedFrequency: acceptedSchedulingFrequencyKey,
               serviceCadences,
+              ...(singleFirstVisitBilling?.serviceKey ? { firstVisitService: singleFirstVisitBilling.serviceKey } : {}),
               // Rung 1 was pre-acquired on this key at the top of this txn —
               // commitReservation re-checks the hold still sits on it.
               preLockedDate: acceptPreLockedDate,
@@ -14215,6 +14269,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           // still unstamped (see holdsExistingMembership).
           createdCustomerId: customerCreatedThisAccept ? customerId : null,
           firstApplicationRowAmounts: firstApplicationRowAmounts.length ? firstApplicationRowAmounts : null,
+          ...(singleFirstVisitBilling ? { singleFirstVisitBilling: true } : {}),
           // The converter's own STANDARD draft-invoice branch runs on the
           // GLOBAL pool (its internal db.transaction + ledger reads), which
           // cannot see this transaction's uncommitted customer/appointment
@@ -34680,6 +34735,7 @@ module.exports.snapshotTierDiscount = snapshotTierDiscount;
 module.exports.manualDiscountForRecurringBase = manualDiscountForRecurringBase;
 module.exports.applyManualOneTimeDiscountToChoiceRows = applyManualOneTimeDiscountToChoiceRows;
 module.exports.sameDayVisitTotalForPricingFrequency = sameDayVisitTotalForPricingFrequency;
+module.exports.resolveSingleFirstVisitBilling = resolveSingleFirstVisitBilling;
 module.exports.isGeneralPestOneTimeItem = isGeneralPestOneTimeItem;
 module.exports.detectPestOneTime = detectPestOneTime;
 module.exports.isGermanRoachCleanoutOneTimeItem = isGermanRoachCleanoutOneTimeItem;

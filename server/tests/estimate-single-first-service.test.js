@@ -68,3 +68,69 @@ describe('multi-service single-first-visit choice (no double appointments)', () 
     expect(profile.durationMinutes).toBe(60);
   });
 });
+
+describe('resolveSingleFirstVisitBilling (bill when done for pay-per-visit bundles)', () => {
+  const { resolveSingleFirstVisitBilling } = require('../routes/estimate-public');
+  const rows = [
+    { service: 'lawn_care', name: 'Lawn Care', amount: 82.67 },
+    { service: 'pest_control', name: 'Pest Control', amount: 129.00 },
+  ];
+  const planCreditSlice = { label: 'Bundle Credit', firstVisitSlice: 25, rowSlices: [10, 15] };
+
+  it('bills ONLY the chosen first service (and its own plan-credit slice) when combined capacity is off', () => {
+    const lawnFirst = resolveSingleFirstVisitBilling({
+      combinedCapacityLive: false,
+      treatAsOneTime: false,
+      tierBillsMonthly: false,
+      billingTerm: 'per_application',
+      firstApplicationRowAmounts: rows,
+      acceptPlanCreditSlice: planCreditSlice,
+      firstVisitService: 'lawn_care',
+      reservationRow: null,
+    });
+    expect(lawnFirst).toMatchObject({
+      serviceKey: 'lawn_care',
+      amount: 82.67,
+      rowSlice: 10,
+    });
+
+    const pestFromHold = resolveSingleFirstVisitBilling({
+      combinedCapacityLive: false,
+      treatAsOneTime: false,
+      tierBillsMonthly: false,
+      billingTerm: 'per_application',
+      firstApplicationRowAmounts: rows,
+      acceptPlanCreditSlice: planCreditSlice,
+      firstVisitService: '',
+      reservationRow: { service_key_snapshot: 'pest_quarterly', service_type: 'Pest Control' },
+    });
+    expect(pestFromHold).toMatchObject({
+      serviceKey: 'pest_control',
+      amount: 129.00,
+      rowSlice: 15,
+    });
+  });
+
+  it('returns null when combined capacity is live, for one-time/monthly/prepay, or for legacy combined holds', () => {
+    expect(resolveSingleFirstVisitBilling({
+      combinedCapacityLive: true,
+      treatAsOneTime: false,
+      tierBillsMonthly: false,
+      billingTerm: 'per_application',
+      firstApplicationRowAmounts: rows,
+      acceptPlanCreditSlice: planCreditSlice,
+      firstVisitService: 'lawn_care',
+      reservationRow: null,
+    })).toBeNull();
+    expect(resolveSingleFirstVisitBilling({
+      combinedCapacityLive: false,
+      treatAsOneTime: false,
+      tierBillsMonthly: true,
+      billingTerm: 'monthly',
+      firstApplicationRowAmounts: rows,
+      acceptPlanCreditSlice: planCreditSlice,
+      firstVisitService: 'lawn_care',
+      reservationRow: null,
+    })).toBeNull();
+  });
+});
