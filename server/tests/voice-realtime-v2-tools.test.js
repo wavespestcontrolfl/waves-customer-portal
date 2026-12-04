@@ -18,6 +18,8 @@ const mockRowIsHeld = jest.fn(() => false);
 const mockIsUnheldMoveNoticeBlocked = jest.fn((svc) => !mockRowIsHeld(svc) && mockInside24h(svc));
 const mockAssertLockedHoldState = jest.fn(async () => null);
 const mockFindConcurrentHoldReplay = jest.fn(async () => null);
+const mockCadenceChangedSince = jest.fn(() => false);
+const mockWithCatalogCadence = jest.fn(async (locked) => locked);
 const mockClaimOwnedElsewhere = jest.fn(async () => false);
 const mockFindUniqueByAni = jest.fn(async () => null);
 const mockVerifyRelaySession = jest.fn(async () => ({ verified: false, attested: false }));
@@ -85,19 +87,26 @@ jest.mock('../services/voice-agent/relay-transfer', () => {
 });
 jest.mock('../services/voice-agent/relay-tools', () => ({ executeTool: mockRelayExecute }));
 jest.mock('../routes/booking', () => ({
-  _internals: { loadBookingConfig: jest.fn(async () => ({})) },
+  _internals: {
+    loadBookingConfig: jest.fn(async () => ({})),
+    addressMatchesCustomer: (customer, address, zip) => {
+      const { splitStreetLineUnit } = jest.requireActual('../utils/address-normalizer');
+      const sub = splitStreetLineUnit(address);
+      const onFile = splitStreetLineUnit(customer?.address_line1 || '');
+      if (sub.street.toLowerCase() !== onFile.street.toLowerCase()) return false;
+      const acctUnit = String(customer?.address_line2 || onFile.unit || '').toLowerCase();
+      if (sub.unit && acctUnit && sub.unit.toLowerCase() !== acctUnit) return false;
+      return !zip || !customer?.zip || String(zip).slice(0, 5) === String(customer.zip).slice(0, 5);
+    },
+  },
 }));
 jest.mock('../routes/reschedule-public', () => ({
   _internals: {
-    loadById: mockLoadById,
-    pageEligibility: mockPageEligibility,
-    bookingRange: mockBookingRange,
-    buildAvailabilityForService: mockBuildAvailForSvc,
-    shouldReanchor: mockShouldReanchor,
-    dayPromiseMoveIntent: jest.fn(async () => ({})),
-    isUnheldMoveNoticeBlocked: mockIsUnheldMoveNoticeBlocked,
-    assertLockedHoldState: mockAssertLockedHoldState,
-    findConcurrentHoldReplay: mockFindConcurrentHoldReplay,
+    loadById: mockLoadById, pageEligibility: mockPageEligibility, bookingRange: mockBookingRange,
+    buildAvailabilityForService: mockBuildAvailForSvc, shouldReanchor: mockShouldReanchor,
+    dayPromiseMoveIntent: jest.fn(async () => ({})), isUnheldMoveNoticeBlocked: mockIsUnheldMoveNoticeBlocked,
+    assertLockedHoldState: mockAssertLockedHoldState, findConcurrentHoldReplay: mockFindConcurrentHoldReplay,
+    cadenceChangedSince: mockCadenceChangedSince, withCatalogCadence: mockWithCatalogCadence, bookingPlacesInRoute: () => true,
   },
 }));
 jest.mock('../services/call-booking-catalog', () => ({
@@ -241,8 +250,11 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     }, { from: '+19415550199', callerVerified: true, customerTier: 'new_caller', resolveSlotRef: () => offer, bookingRequested: () => false });
     expect(badGeocodeOut).toMatch(/exact building/i);
 
-    // Scheduling conflict (`duplicate`) reports active booking instead of booking success.
-    const prodDb = jest.fn((table) => (table === 'call_log' ? { where: () => ({ first: async () => ({ id: 'call-1', source: 'inbound' }) }) } : {}));
+    // Scheduling conflict (`duplicate`) distinguishes slot clash vs same-call duplicate.
+    let priorCallRow = null;
+    const prodDb = jest.fn((table) => (table === 'call_log'
+      ? { where: () => ({ first: async () => ({ id: 'call-1', source: 'inbound' }) }) }
+      : { where: () => ({ whereNotIn: () => ({ first: async () => priorCallRow }) }) }));
     const markBookingRequested = jest.fn();
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
     commitSpy.mockResolvedValueOnce({ status: 'duplicate' });
@@ -252,13 +264,34 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     expect(dupOut).toMatch(/already an active booking/i);
     expect(markBookingRequested).not.toHaveBeenCalled();
 
-    // Other-property address, unresolved multi-property account, and linked property persistence for full-tier callers.
+    priorCallRow = { scheduled_date: '2026-12-09', service_type: 'Quarterly Pest' };
+    resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
+    commitSpy.mockResolvedValueOnce({ status: 'duplicate' });
+    const sameCallDup = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'Rodent Trapping', first_name: 'Randy', last_name: 'M', zip: '34202', address_line1: '8309 Genoa Blvd', address_confirmed: true,
+    }, { db: prodDb, callSid: 'CA-prod-1', from: '+19415550199', callerVerified: true, customerTier: 'new_caller', sandbox: false, resolveSlotRef: () => offer, bookingRequested: () => false, markBookingRequested });
+    expect(sameCallDup).toMatch(/already booked on this call.*2026-12-09/i);
+    priorCallRow = null;
+
+    // Unattested full-tier caller on book_visit is routed to office review instead of direct confirm.
+    commitSpy.mockClear();
+    resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
+    const unattestedBookOut = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'Rodent Trapping', address_confirmed: true,
+    }, {
+      from: '+19415550101', callerVerified: true, attested: false, customerTier: 'full',
+      customer: { id: 'cust-1' }, resolveSlotRef: () => ({ ...offer, accountCustomerId: 'cust-1' }), bookingRequested: () => false,
+    });
+    expect(unattestedBookOut).toMatch(/Pending review fallback/i);
+    expect(commitSpy).not.toHaveBeenCalled();
+
+    // Other-property, city conflict, multi-property refusal, Babcock 33982 shared ZIP, and inline unit vs line2 match.
     const resolveLocSpy = jest.spyOn(relayBooking, 'resolveAccountBookingLocation').mockResolvedValue({ status: 'multi_property' });
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
     const multiPropOut = await executeRealtimeV2Tool('book_visit', {
       slot_ref: 'S1', service: 'Rodent Trapping', address_confirmed: true,
     }, {
-      from: '+19415550101', callerVerified: true, customerTier: 'full',
+      from: '+19415550101', callerVerified: true, attested: true, customerTier: 'full',
       customer: { id: 'cust-1', address_line1: '100 Main St', address_line2: null, city: 'Bradenton', zip: '34205', latitude: 27.49, longitude: -82.57 },
       resolveSlotRef: () => offer, bookingRequested: () => false,
     });
@@ -270,45 +303,43 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     });
     commitSpy.mockClear();
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
-    const otherPropOut = await executeRealtimeV2Tool('book_visit', {
-      slot_ref: 'S1', service: 'Rodent Trapping', zip: '34202', address_line1: '999 Other House Ln', address_confirmed: true,
+    const badCityOut = await executeRealtimeV2Tool('book_visit', {
+      slot_ref: 'S1', service: 'Rodent Trapping', city: 'Sarasota', address_confirmed: true,
     }, {
-      from: '+19415550101', callerVerified: true, customerTier: 'full',
+      from: '+19415550101', callerVerified: true, attested: true, customerTier: 'full',
       customer: { id: 'cust-1', address_line1: '100 Main St', address_line2: null, city: 'Bradenton', zip: '34205', latitude: null, longitude: null },
-      resolveSlotRef: () => offer, bookingRequested: () => false,
+      resolveSlotRef: () => ({ ...offer, accountCustomerId: 'cust-1' }), bookingRequested: () => false,
     });
-    expect(otherPropOut).toMatch(/does not match your primary account property/i);
+    expect(badCityOut).toMatch(/does not match your primary account property/i);
     expect(commitSpy).not.toHaveBeenCalled();
 
+    // Verified shared-ZIP property (33982 Babcock Ranch) + caller stating inline unit matching line2 persists linked property.
     resolveLocSpy.mockResolvedValueOnce({
-      status: 'ok', coords: { lat: 27.45, lng: -82.45 },
-      propertyLinkage: { propertyId: 'prop-7', address: { line1: '200 Linked Oak Rd', line2: 'Unit B', city: 'Lakewood Ranch', state: 'FL', zip: '34202' } },
+      status: 'ok', coords: { lat: 26.94, lng: -81.77 },
+      propertyLinkage: { propertyId: 'prop-7', address: { line1: '200 Linked Oak Rd', line2: 'Unit B', city: 'Babcock Ranch', state: 'FL', zip: '33982' } },
     });
     commitSpy.mockClear();
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
     commitSpy.mockResolvedValueOnce({ status: 'ok', scheduledServiceId: 'ss-prop', customerId: 'cust-1', callLogId: 'call-1' });
     await executeRealtimeV2Tool('book_visit', {
-      slot_ref: 'S1', service: 'Rodent Trapping', address_confirmed: true,
+      slot_ref: 'S1', service: 'Rodent Trapping', address_line1: '200 Linked Oak Rd Unit B', zip: '33982', address_confirmed: true,
     }, {
-      db: prodDb, callSid: 'CA-prod-1', from: '+19415550101', callerVerified: true, customerTier: 'full', sandbox: false,
+      db: prodDb, callSid: 'CA-prod-1', from: '+19415550101', callerVerified: true, attested: true, customerTier: 'full', sandbox: false,
       customer: { id: 'cust-1', address_line1: '100 Main St', address_line2: null, city: 'Bradenton', zip: '34205', latitude: 27.49, longitude: -82.57 },
       resolveSlotRef: () => ({ ...offer, accountCustomerId: 'cust-1' }), bookingRequested: () => false, markBookingRequested,
     });
     expect(commitSpy).toHaveBeenCalledWith(expect.objectContaining({
-      insertData: expect.objectContaining({ property_id: 'prop-7', service_address_line1: '200 Linked Oak Rd', service_address_line2: 'Unit B' }),
+      insertData: expect.objectContaining({ property_id: 'prop-7', service_address_line1: '200 Linked Oak Rd', service_address_line2: 'Unit B', service_address_city: 'Babcock Ranch', service_address_zip: '33982' }),
     }));
     resolveLocSpy.mockRestore();
 
-    // Production ok commits cleanly, marks call requested, and passes closeReminderWindows: true.
+    // Production new-caller ok commits cleanly and marks call requested (reminder pre-close runs atomically inside commitVoiceBooking tx).
     resolveBookableSpy.mockResolvedValueOnce({ id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' });
     commitSpy.mockResolvedValueOnce({ status: 'ok', scheduledServiceId: 'ss-99', customerId: 'cust-new', callLogId: 'call-1' });
     const okOut = await executeRealtimeV2Tool('book_visit', {
       slot_ref: 'S1', service: 'Rodent Trapping', first_name: 'Randy', last_name: 'M', zip: '34202', address_line1: '8309 Genoa Blvd', address_confirmed: true,
     }, { db: prodDb, callSid: 'CA-prod-1', from: '+19415550199', callerVerified: true, customerTier: 'new_caller', sandbox: false, resolveSlotRef: () => offer, bookingRequested: () => false, markBookingRequested });
     expect(okOut).toMatch(/Confirmed booking saved/i);
-    expect(mockRegisterAppointment).toHaveBeenCalledWith('ss-99', 'cust-new', '2026-12-10T09:00', 'Rodent Trapping Service', 'booking_new', {
-      sendConfirmation: false, closeReminderWindows: true,
-    });
     expect(markBookingRequested).toHaveBeenCalledWith('call-1', { booked: true, confirmed: true });
 
     resolveBookableSpy.mockRestore();
@@ -384,9 +415,11 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     });
     expect(moved).toMatch(/Visit rescheduled to 2026-12-11/i);
     expect(mockAssertLockedHoldState).toHaveBeenCalled();
+    expect(mockWithCatalogCadence).toHaveBeenCalled();
+    expect(mockCadenceChangedSince).toHaveBeenCalled();
     expect(mockClaimOwnedElsewhere).toHaveBeenCalled();
     expect(mockReschedule).toHaveBeenCalledWith('v1', '2026-12-11', { start: '10:00', end: '11:00' }, 'customer_request', 'customer_self_serve', expect.objectContaining({
-      releaseHold: true, expect: expect.objectContaining({ customer_id: 'cust-1' }),
+      releaseHold: true, placeInRoute: true, expect: expect.objectContaining({ customer_id: 'cust-1' }),
     }));
     expect(mockHandleReschedule).toHaveBeenCalledWith('v1', '2026-12-11T10:00', {
       sendNotification: false, expectSchedule: { date: '2026-12-11', windowStart: '10:00' },

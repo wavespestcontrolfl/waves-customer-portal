@@ -634,19 +634,20 @@ async function commitVoiceBooking({
       if (allowlistDirect) stampAllowlistDirectRow(insertRow, { catalogRow: liveCatalogRow || catalogRow, callLogId, dateStr, windowStart });
       const [created] = await trx('scheduled_services').insert(insertRow).returning('*');
       // Surface the pending request in the existing admin confirm queue — the
-      // same outbound_booking_review card the office already works. Only
-      // possible when the live call has a call_log row (the card FKs it).
-      if (!allowlistDirect && created) {
-        await persistVoicePendingReviewCard(trx, {
-          callLogId, created, catalogRow, dateStr, windowStart, slot, customerId: targetCustomerId, leadId, thirdParty, unverifiedNote,
-        });
-      }
-      // Number the pending visit on its technician's
-      // day (stop numbers only: no message, no notification, no Google call), in
-      // this transaction, after the review card (the card can still roll the
-      // insert back). The row is never street-level held: this writer has no
-      // such state. Arrival routing off: touches nothing. Never throws.
+      // same outbound_booking_review card the office already works (skipped for
+      // direct allowlist bookings, which instead pre-close reminder windows in tx).
       if (created) {
+        const { parseETDateTime } = require('../../utils/datetime-et');
+        await (allowlistDirect
+          ? require('../appointment-reminders').insertPreClosedPlaceholderRowInTx(trx, {
+            scheduledServiceId: created.id, customerId: targetCustomerId,
+            apptTime: parseETDateTime(`${dateStr}T${String(windowStart).slice(0, 5)}`),
+            serviceLabel: (liveCatalogRow || catalogRow).name, source: 'booking_new',
+          })
+          : persistVoicePendingReviewCard(trx, {
+            callLogId, created, catalogRow, dateStr, windowStart, slot, customerId: targetCustomerId, leadId, thirdParty, unverifiedNote,
+          }));
+        // Number the visit on its technician's day (stop numbers only; arrival routing off: touches nothing). Never throws.
         await require('../scheduling/staff-save-route-check').placeBookingSavedVisit(trx, { visit: created, source: 'voice_relay' });
       }
       return { status: 'ok', scheduledServiceId: created && created.id, customerId: targetCustomerId, callLogId };

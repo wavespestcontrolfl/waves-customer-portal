@@ -1,19 +1,10 @@
-/**
- * Waves Front Desk V2 — 7 Deterministic Tools for Single-Brain Realtime Voice.
- *
- * Wraps canonical verified relay context, pricing engine, public availability,
- * allowlist commit locks, public reschedule availability, SmartRebooker,
- * lead capture, and office transfer. Zero DB migrations or unasked customer SMS.
- */
-
+/** Waves Front Desk V2 — 7 deterministic voice tools wrapping canonical context, pricing, availability, booking, SmartRebooker, leads, and transfer. Zero DB migrations or unasked SMS. */
 const logger = require('../logger');
 const { toE164, isLikelyE164 } = require('../../utils/phone');
 const { zipToCity, cityAcceptedForZip } = require('../../utils/zip-to-city');
 const { etDateString } = require('../../utils/datetime-et');
 
-const fnTool = (name, description, properties, required) => ({
-  type: 'function', name, description, parameters: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false },
-});
+const fnTool = (name, description, properties, required) => ({ type: 'function', name, description, parameters: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false } });
 const strProp = (d) => (d ? { type: 'string', description: d } : { type: 'string' });
 const trimStr = (v) => String(v || '').trim();
 const normalizeZip = (raw) => (String(raw || '').match(/\b(\d{5})\b/) || [null, null])[1];
@@ -190,28 +181,24 @@ function hasNewCallerIdentity(args, street) {
   return Boolean(trimStr(args.first_name) && trimStr(args.last_name) && /^\d+\s+\S/.test(street));
 }
 
-function normAddr(v) {
-  return String(v || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
 function isFullCustomerPropertyMatch(args, propAddr, offer, customerId) {
   if (String(offer?.accountCustomerId || '') !== String(customerId)) return false;
+  const normProp = { address_line1: propAddr.line1 || propAddr.address_line1, address_line2: propAddr.line2 || propAddr.address_line2, city: propAddr.city, zip: propAddr.zip };
+  if (trimStr(args.city) && trimStr(normProp.city) && trimStr(args.city).toLowerCase() !== trimStr(normProp.city).toLowerCase()) return false;
   const argZip = normalizeZip(args.zip);
-  const propZip = normalizeZip(propAddr.zip);
-  if (argZip && propZip && argZip !== propZip) return false;
-  const argStreet = normAddr(args.address_line1);
-  const propStreet = normAddr(propAddr.line1 || propAddr.address_line1);
-  if (argStreet && propStreet && argStreet !== propStreet) return false;
-  const argUnit = trimStr(args.address_line1) ? require('../../utils/address-normalizer').splitStreetLineUnit(args.address_line1).unit : null;
-  const propHasUnit = Boolean(trimStr(propAddr.line2 || propAddr.address_line2) || require('../../utils/address-normalizer').splitStreetLineUnit(propAddr.line1 || propAddr.address_line1 || '').unit);
-  return !(argUnit && !propHasUnit);
+  if (argZip && normalizeZip(normProp.zip) && argZip !== normalizeZip(normProp.zip)) return false;
+  if (!trimStr(args.address_line1)) return true;
+  const { splitStreetLineUnit } = require('../../utils/address-normalizer');
+  const propHasUnit = Boolean(trimStr(normProp.address_line2) || splitStreetLineUnit(normProp.address_line1 || '').unit);
+  if (splitStreetLineUnit(args.address_line1).unit && !propHasUnit) return false;
+  return require('../../routes/booking')._internals.addressMatchesCustomer(normProp, args.address_line1, args.zip);
 }
 
-function resolveAddressSource(args, src, isFullCustomer) {
+function resolveAddressSource(_args, src) {
   const zip = normalizeZip(src.zip);
   const street = trimStr(src.line1 || src.address_line1);
-  const explicitCity = isFullCustomer ? '' : trimStr(src.city);
-  return { zip, street, line2: trimStr(src.line2 || src.address_line2) || null, explicitCity, city: trimStr(src.city) || trimStr(zipToCity(zip)) };
+  const explicitCity = trimStr(src.city);
+  return { zip, street, line2: trimStr(src.line2 || src.address_line2) || null, explicitCity, city: explicitCity || trimStr(zipToCity(zip)) };
 }
 
 function hasPanInFields(values) {
@@ -280,15 +267,20 @@ function buildAllowlistInsertData({ customerId, offer, slot, catalogRow, duratio
   };
 }
 
-function mapAllowlistCommitError(status, args, ctx, slotRef) {
+async function describeDuplicateBooking(db, callRow) {
+  const prior = callRow?.id ? await db('scheduled_services').where({ source_call_log_id: callRow.id }).whereNotIn('status', ['cancelled', 'rescheduled', 'skipped']).first('scheduled_date', 'service_type').catch(() => null) : null;
+  if (prior) return `An appointment was already booked on this call (${prior.service_type || 'visit'} on ${toIsoDate(prior.scheduled_date)}). Do not book a second one.`;
+  return 'There is already an active booking at that date and time for this account. Check get_caller_context or call find_slots for another open time.';
+}
+
+async function mapAllowlistCommitError(status, args, ctx, slotRef, db, callRow) {
   if (status === 'requires_office_review') {
-    return ctx.customer?.id
-      ? require('./relay-booking').requestBookingText({ slot_ref: slotRef, service: args.service }, ctx)
+    return ctx.customer?.id ? require('./relay-booking').requestBookingText({ slot_ref: slotRef, service: args.service }, ctx)
       : 'This request needs office confirmation; save the caller details with log_callback so the office can follow up.';
   }
   if (status === 'daily_cap_reached') return 'Daily direct AI booking limit reached; fall back to log_callback and tell the caller a team member will confirm.';
   if (status === 'already_requested') return 'An appointment has already been booked on this call — do not book a second one.';
-  if (status === 'duplicate') return 'There is already an active booking at that date and time for this account. Check get_caller_context or call find_slots for another open time.';
+  if (status === 'duplicate') return describeDuplicateBooking(db, callRow);
   if (status === 'slot_taken') return require('./relay-booking').SLOT_NOT_OPEN;
   return 'Could not finalize the booking right now — save details with log_callback and a team member will call.';
 }
@@ -306,9 +298,7 @@ async function commitAllowlistBookingAndRemind({ db, ctx, args, offer, catalogRo
     db, customerId: existingCustId, dateStr: offer.date, windowStart: insertData.window_start, windowEnd: insertData.window_end, insertData, callLogId: callRow.id, catalogRow, slot: recheck.slot, thirdParty: false, unverifiedNote: null,
     leadId: ctx.leadId ? ctx.leadId() : null, callSid: ctx.callSid, sessionKey: ctx.sessionKey || null, coords: validated.coords, allowlistDirect: true, dailyAllowlistCap: relayBooking.allowlistDailyCap(), allowlistCustomerData,
   });
-  if (commit.status !== 'ok' || !commit.scheduledServiceId) return mapAllowlistCommitError(commit.status, args, ctx, slotRef);
-  await require('../appointment-reminders').registerAppointment(commit.scheduledServiceId, commit.customerId, `${offer.date}T${String(insertData.window_start).slice(0, 5)}`, catalogRow.name, 'booking_new', { sendConfirmation: false, closeReminderWindows: true })
-    .catch((err) => logger.warn(`[voice-v2] reminder registration failed for ${commit.scheduledServiceId}: ${safeErrCode(err)}`));
+  if (commit.status !== 'ok' || !commit.scheduledServiceId) return mapAllowlistCommitError(commit.status, args, ctx, slotRef, db, callRow);
   if (typeof ctx.markBookingRequested === 'function') ctx.markBookingRequested(callRow.id, { booked: true, confirmed: true });
   return `Confirmed booking saved for ${catalogRow.name} on ${offer.date}, arrival window ${formatArrivalRange(insertData.window_start, recheck.slot.start_label)}. Tell the caller clearly.`;
 }
@@ -323,6 +313,8 @@ function routeBookingForOfficeReview(args, ctx, slotRef, reason) {
 function checkAllowlistCallerGate(args, ctx, slotRef) {
   if (ctx.callerVerified !== true) return 'Caller identity is not verified on this session; save details with log_callback so our office can confirm.';
   if (['none', 'lookup_failed', 'unverified'].includes(ctx.customerTier)) return 'Account verification is unavailable on this call; save details with log_callback so the office can confirm.';
+  const isAttested = ctx.attested === true || ctx.callerAttested === true;
+  if (ctx.customerTier === 'full' && !isAttested) return routeBookingForOfficeReview(args, ctx, slotRef, 'Direct confirmation on an existing account requires an attested primary phone call; save details with log_callback so our office can confirm.');
   const altPhone = Boolean(trimStr(args.callback_phone)) && last10(args.callback_phone) !== last10(ctx.from);
   if (ctx.customerTier === 'redacted' || altPhone) return routeBookingForOfficeReview(args, ctx, slotRef, 'Because an alternate callback number was provided, save details with log_callback so our office can confirm.');
   if (ctx.customerTier !== 'full' && ctx.customerTier !== 'new_caller') return routeBookingForOfficeReview(args, ctx, slotRef, 'Save details with log_callback so our office can confirm this booking.');
@@ -369,35 +361,25 @@ function toIsoDate(val) {
 async function handleInside24hVisit(svc, ctx) {
   const isToday = toIsoDate(svc.scheduled_date) === etDateString();
   const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '') : '';
-  let alerted = false;
-  if (ctx.sandbox !== true) {
-    alerted = Boolean(await require('./relay-alert').alertOwnerHotLead({
-      first_name: ctx.customer?.first_name || null, phone: ctx.from, lead_quality: 'hot',
-      urgency_reason: 'called inside 24h arrival window',
-      call_summary: `Verified primary caller asked about ${svc.service_type || 'today visit'} inside 24h window.`,
-    }, ctx).catch(() => false));
-  }
-  const alertNote = alerted
-    ? 'Tell the caller you alerted the office (technicians are not auto-notified), and offer transfer_to_office if open.'
-    : 'Automatic office alert could not be confirmed; tell the caller, save details with log_callback, or offer transfer_to_office if open.';
+  const alerted = ctx.sandbox === true ? false : Boolean(await require('./relay-alert').alertOwnerHotLead({
+    first_name: ctx.customer?.first_name || null, phone: ctx.from, lead_quality: 'hot',
+    urgency_reason: 'called inside 24h arrival window', call_summary: `Verified primary caller asked about ${svc.service_type || 'today visit'} inside 24h window.`,
+  }, ctx).catch(() => false));
+  const alertNote = alerted ? 'Tell the caller you alerted the office (technicians are not auto-notified), and offer transfer_to_office if open.' : 'Automatic office alert could not be confirmed; tell the caller, save details with log_callback, or offer transfer_to_office if open.';
   return `Inside 24-hour route lock — CANNOT move automatically. ${eta ? `Estimated status: ${eta}. Label it clearly as an estimate.` : ''} ${alertNote}`.trim();
 }
 
 async function pickUpcomingVisitForReschedule(db, args, ctx) {
   const { customerVisibleBookingWhere } = require('../call-booking-source-actions');
-  const visits = await db('scheduled_services')
-    .where({ customer_id: ctx.customerId })
-    .whereIn('status', ['pending', 'confirmed', 'rescheduled', 'en_route', 'on_site'])
-    .where(customerVisibleBookingWhere)
-    .where('scheduled_date', '>=', etDateString())
-    .orderBy('scheduled_date', 'asc').orderBy('window_start', 'asc').limit(5).select('id', 'service_type', 'scheduled_date');
+  const visits = await db('scheduled_services').where({ customer_id: ctx.customerId })
+    .whereIn('status', ['pending', 'confirmed', 'rescheduled', 'en_route', 'on_site']).where(customerVisibleBookingWhere)
+    .where('scheduled_date', '>=', etDateString()).orderBy('scheduled_date', 'asc').orderBy('window_start', 'asc').limit(5).select('id', 'service_type', 'scheduled_date');
   if (!visits.length) return { reply: 'No open upcoming visit found on this account. Offer to book a new one or call log_callback.' };
   const ref = trimStr(args.visit_ref);
   if (ref) {
     const picked = typeof ctx.resolveVisitRef === 'function' ? ctx.resolveVisitRef(ref) : null;
     const stillOpen = picked && visits.find((v) => v.id === picked.id);
-    if (!stillOpen) return { reply: 'That previously selected visit is no longer open or upcoming. Check get_caller_context or ask which visit they want to change.' };
-    return { pickedId: stillOpen.id };
+    return stillOpen ? { pickedId: stillOpen.id } : { reply: 'That previously selected visit is no longer open or upcoming. Check get_caller_context or ask which visit they want to change.' };
   }
   if (visits.length === 1) return { pickedId: visits[0].id };
   const list = visits.map((v, i) => `${typeof ctx.rememberVisit === 'function' ? ctx.rememberVisit(v) : `V${i + 1}`}: ${v.service_type || 'visit'} on ${toIsoDate(v.scheduled_date)}`).join('; ');
@@ -465,6 +447,7 @@ function buildVoiceMoveGuards(svc, elig, offerDate, newWindow, ctx, reschedulePu
     if (String(locked.technician_id || '') !== String(svc.technician_id || '')) throw guardErr('Technician changed', 'SLOT_TAKEN');
     if (ctx.sessionKey && ctx.callSid && await require('./relay-context').claimOwnedElsewhere(trx, ctx.callSid, ctx.sessionKey)) throw guardErr('Session superseded', 'SLOT_TAKEN');
     if (isLockedScopeChanged(locked, svc, offerDate, reschedulePublic)) throw guardErr('Scope changed', 'MOVE_LIMIT');
+    if (reschedulePublic.cadenceChangedSince(svc, await reschedulePublic.withCatalogCadence(locked, trx))) throw guardErr('Scope changed', 'MOVE_LIMIT');
     if (await moveLimits.dayCapReached(svc, { database: trx })) throw guardErr('Move limit reached', 'MOVE_LIMIT');
     if (!elig.missed && reschedulePublic.isUnheldMoveNoticeBlocked(locked)) throw guardErr('Inside notice window', 'SELF_SERVE_NOTICE');
   };
@@ -502,7 +485,7 @@ async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startCl
   const holdRelease = require('../visit-hold').visitHoldLive() ? { releaseHold: true } : {};
   try {
     await require('../rebooker').reschedule(svc.id, offer.date, newWindow, 'customer_request', 'customer_self_serve', {
-      technicianId: matched.technician_id, travelGap: true, seriesPolicy: 'single', capacityPlacement: true, beforeMove, moveGuard, ...holdRelease,
+      technicianId: matched.technician_id, travelGap: true, seriesPolicy: 'single', capacityPlacement: true, placeInRoute: reschedulePublic.bookingPlacesInRoute(), beforeMove, moveGuard, ...holdRelease,
       expect: { scheduled_date: svc.scheduled_date, window_start: svc.window_start, customer_id: svc.customer_id, visit_id: svc.visit_id ?? null },
       ...(await reschedulePublic.dayPromiseMoveIntent(svc).catch(() => ({}))),
     });
