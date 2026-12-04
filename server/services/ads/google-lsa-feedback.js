@@ -5,6 +5,7 @@ const { lsaLeadFeedbackMode } = require('../../config/feature-gates');
 const { phoneIdentityKey } = require('../../utils/phone');
 const { zipToCity } = require('../../utils/zip-to-city');
 const { etDateString } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { isInternalTestContact } = require('../internal-test-customers');
 const { errorText } = require('./google-ads-config');
 
@@ -22,11 +23,7 @@ const VOIDED_INVOICE_STATUSES = ['void', 'refunded', 'canceled', 'cancelled'];
 const OPEN_ESTIMATE_STATUSES = ['draft', 'pending', 'sent', 'viewed'];
 const CREDIT_PENDING_OR_CREDITED = new Set([2, 3, 'PENDING', 'CREDITED']);
 const CREDIT_ISSUANCE_DECISION = {
-  0: 'UNSPECIFIED',
-  1: 'UNKNOWN',
-  2: 'SUCCESS_NOT_REACHED_THRESHOLD',
-  3: 'SUCCESS_REACHED_THRESHOLD',
-  4: 'FAIL_OVER_THRESHOLD',
+  0: 'UNSPECIFIED', 1: 'UNKNOWN', 2: 'SUCCESS_NOT_REACHED_THRESHOLD', 3: 'SUCCESS_REACHED_THRESHOLD', 4: 'FAIL_OVER_THRESHOLD',
 };
 
 function hashPhoneIdentity(phone) {
@@ -39,8 +36,13 @@ function sandboxLast10() {
   return digits.length >= 10 ? digits.slice(-10) : DEFAULT_SANDBOX_LAST10;
 }
 
-function isSandboxOrTestPhone(lead) {
-  if (isInternalTestContact({ customerId: lead?.customer_id, phone: lead?.consumer_phone })) return true;
+function isSandboxOrTestContact(lead, contacts = []) {
+  const candidates = [{ customerId: lead?.customer_id, phone: lead?.consumer_phone }, ...contacts];
+  if (candidates.some((c) => c && isInternalTestContact(c))) return true;
+  if (lead?.consumer_name) {
+    const parts = String(lead.consumer_name).trim().split(/\s+/);
+    if (isInternalTestContact({ firstName: parts[0], lastName: parts.slice(1).join(' ') })) return true;
+  }
   const digits = String(lead?.consumer_phone || '').replace(/\D/g, '');
   return digits.length >= 10 && digits.slice(-10) === sandboxLast10();
 }
@@ -50,33 +52,31 @@ function normalizeFiveDigitZip(raw) {
   return m ? m[1] : null;
 }
 
-function hasPositiveBooking(b) {
-  return Boolean(b?.scheduledServiceId || b?.acceptedEstimateId || b?.paidInvoiceId);
-}
-
 function buildPositiveEvidence(b) {
   const ev = {};
-  if (b.scheduledServiceId) ev.scheduled_service_id = b.scheduledServiceId;
-  if (b.acceptedEstimateId) ev.estimate_id = b.acceptedEstimateId;
-  if (b.paidInvoiceId) ev.invoice_id = b.paidInvoiceId;
+  if (b?.scheduledServiceId) ev.scheduled_service_id = b.scheduledServiceId;
+  if (b?.acceptedEstimateId) ev.estimate_id = b.acceptedEstimateId;
+  if (b?.paidInvoiceId) ev.invoice_id = b.paidInvoiceId;
   return ev;
 }
 
-function isEligibleBase(lead, now) {
+function isEligibleBase(lead, now, testContacts = []) {
   if (!lead || lead.lead_type !== 'calls' || lead.match_basis !== 'phone_time') return false;
   if (lead.google_feedback_submitted === true || !lead.lead_created_at) return false;
   const ageMs = now.getTime() - new Date(lead.lead_created_at).getTime();
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > MAX_LEAD_AGE_DAYS * DAY_MS) return false;
-  return !isSandboxOrTestPhone(lead);
+  return !isSandboxOrTestContact(lead, testContacts);
 }
 
 function evaluatePositive(ageMs, windowIsClosed, booking) {
-  if (ageMs < POSITIVE_SETTLE_MS || !windowIsClosed || !hasPositiveBooking(booking)) return null;
-  return { survey_answer: 'VERY_SATISFIED', survey_reason: 'BOOKED_CUSTOMER', rule_id: 'booked_customer_v1', rule_version: 1, evidence: buildPositiveEvidence(booking) };
+  const ev = buildPositiveEvidence(booking);
+  if (ageMs < POSITIVE_SETTLE_MS || !windowIsClosed || !Object.keys(ev).length) return null;
+  return { survey_answer: 'VERY_SATISFIED', survey_reason: 'BOOKED_CUSTOMER', rule_id: 'booked_customer_v1', rule_version: 1, evidence: ev };
 }
 
 function evaluateNegative(lead, ageMs, duplicatePrior, serviceZipInfo) {
-  if (lead.charged !== true || Boolean(lead.credit_state)) return null;
+  // Defer negative ratings until customer_id is linked so relationship/booking checks can run.
+  if (!lead.customer_id || lead.charged !== true || Boolean(lead.credit_state)) return null;
   if (ageMs >= DUPLICATE_SETTLE_MS && duplicatePrior?.id) {
     return { survey_answer: 'VERY_DISSATISFIED', survey_reason: 'DUPLICATE', rule_id: 'duplicate_30d_v1', rule_version: 1, evidence: { prior_lsa_lead_id: duplicatePrior.id } };
   }
@@ -91,8 +91,8 @@ function evaluateNegative(lead, ageMs, duplicatePrior, serviceZipInfo) {
  * Pure deterministic decision function for one LSA call lead.
  * Positive booking always wins over negative rules; never uses AI or phone area codes.
  */
-function evaluateLeadFeedback({ lead, now = new Date(), windowIsClosed = true, hasPriorRelationship = false, booking = null, duplicatePrior = null, serviceZipInfo = null }) {
-  if (!isEligibleBase(lead, now) || hasPriorRelationship) return null;
+function evaluateLeadFeedback({ lead, now = new Date(), windowIsClosed = true, hasPriorRelationship = false, booking = null, duplicatePrior = null, serviceZipInfo = null, testContacts = [] }) {
+  if (!isEligibleBase(lead, now, testContacts) || hasPriorRelationship) return null;
   const ageMs = now.getTime() - new Date(lead.lead_created_at).getTime();
   return evaluatePositive(ageMs, windowIsClosed, booking) || evaluateNegative(lead, ageMs, duplicatePrior, serviceZipInfo);
 }
@@ -108,10 +108,24 @@ function formatCreditDecision(value) {
   return CREDIT_ISSUANCE_DECISION[value] || (typeof value === 'string' && value.trim() ? value.trim() : null);
 }
 
+async function fetchTestContacts(lead) {
+  const contacts = [];
+  if (lead.customer_id) {
+    const c = await db('customers').where({ id: lead.customer_id }).first('id', 'first_name', 'last_name', 'email', 'phone');
+    if (c) contacts.push({ customerId: c.id, firstName: c.first_name, lastName: c.last_name, email: c.email, phone: c.phone });
+  }
+  if (lead.lead_id) {
+    const l = await db('leads').where({ id: lead.lead_id }).first('customer_id', 'first_name', 'last_name', 'email', 'phone');
+    if (l) contacts.push({ customerId: l.customer_id, firstName: l.first_name, lastName: l.last_name, email: l.email, phone: l.phone });
+  }
+  return contacts;
+}
+
 async function fetchPriorRelationship(customerId, leadCreatedAt) {
   if (!customerId) return false;
   const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('customer_since', 'pipeline_stage');
-  if (customer?.customer_since && new Date(customer.customer_since) < leadCreatedAt) return true;
+  const sinceDate = dateOnlyString(customer?.customer_since);
+  if (sinceDate && sinceDate < etDateString(leadCreatedAt)) return true;
   if (['active_customer', 'won', 'at_risk', 'churned'].includes(String(customer?.pipeline_stage || '').toLowerCase())) {
     const priorVisit = await db('scheduled_services').where({ customer_id: customerId }).where('created_at', '<', leadCreatedAt).whereNot('status', 'cancelled').first('id');
     if (priorVisit) return true;
@@ -134,36 +148,52 @@ async function fetchPostLeadBooking(customerId, leadCreatedAt) {
   return { scheduledServiceId: visit?.id || null, acceptedEstimateId: estimate?.id || null, paidInvoiceId: invoice?.id || null };
 }
 
+async function backfillMissingPhoneHashes(account, lookbackStart) {
+  const rows = await db('lsa_leads').where({ account_id: String(account) }).whereNull('consumer_phone_hash').whereNotNull('consumer_phone').where('lead_created_at', '>=', lookbackStart).select('id', 'consumer_phone');
+  for (const r of rows) {
+    const hash = hashPhoneIdentity(r.consumer_phone);
+    if (hash) await db('lsa_leads').where({ id: r.id }).whereNull('consumer_phone_hash').update({ consumer_phone_hash: hash });
+  }
+}
+
 async function fetchDuplicatePrior(lead) {
   const hash = lead.consumer_phone_hash || hashPhoneIdentity(lead.consumer_phone);
   if (!hash || !lead.lead_created_at) return null;
   const lookbackStart = new Date(new Date(lead.lead_created_at).getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
-  return db('lsa_leads').where({ account_id: lead.account_id, charged: true, consumer_phone_hash: hash }).whereNot('id', lead.id)
+  const hashedMatch = await db('lsa_leads').where({ account_id: lead.account_id, charged: true, consumer_phone_hash: hash }).whereNot('id', lead.id)
     .where('lead_created_at', '>=', lookbackStart).where('lead_created_at', '<', lead.lead_created_at).orderBy('lead_created_at', 'asc').first('id');
+  if (hashedMatch) return hashedMatch;
+  const unhashed = await db('lsa_leads').where({ account_id: lead.account_id, charged: true }).whereNull('consumer_phone_hash').whereNotNull('consumer_phone').whereNot('id', lead.id)
+    .where('lead_created_at', '>=', lookbackStart).where('lead_created_at', '<', lead.lead_created_at).orderBy('lead_created_at', 'asc').select('id', 'consumer_phone');
+  return unhashed.find((r) => hashPhoneIdentity(r.consumer_phone) === hash) || null;
 }
 
 async function fetchServiceZipInfo(lead) {
-  let zip = null;
-  let hasOpenEstimate = false;
-  if (lead.lead_id) {
-    const l = await db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('zip');
-    zip = normalizeFiveDigitZip(l?.zip);
-  }
-  if (lead.customer_id) {
-    const [prop, cust, openEst] = await Promise.all([
-      db('customer_properties').where({ customer_id: lead.customer_id, active: true }).orderBy('is_primary', 'desc').first('zip'),
-      db('customers').where({ id: lead.customer_id }).whereNull('deleted_at').first('zip'),
-      db('estimates').where({ customer_id: lead.customer_id }).whereNull('archived_at').whereIn('status', OPEN_ESTIMATE_STATUSES).first('id'),
-    ]);
-    zip = zip || normalizeFiveDigitZip(prop?.zip) || normalizeFiveDigitZip(cust?.zip);
-    hasOpenEstimate = Boolean(openEst);
-  }
-  return { zip, hasOpenEstimate };
+  // Require a ZIP tied directly to the requested lead; never infer from primary property/profile.
+  if (!lead.lead_id) return { zip: null, hasOpenEstimate: false };
+  const [l, openEst] = await Promise.all([
+    db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('zip'),
+    lead.customer_id ? db('estimates').where({ customer_id: lead.customer_id }).whereNull('archived_at').whereIn('status', OPEN_ESTIMATE_STATUSES).first('id') : null,
+  ]);
+  return { zip: normalizeFiveDigitZip(l?.zip), hasOpenEstimate: Boolean(openEst) };
+}
+
+async function evaluateLeadRow(lead, now) {
+  const { windowClosed } = require('./google-lsa-leads')._private;
+  const leadAt = new Date(lead.lead_created_at);
+  const [testContacts, hasPriorRelationship, booking, duplicatePrior, serviceZipInfo] = await Promise.all([
+    fetchTestContacts(lead),
+    fetchPriorRelationship(lead.customer_id, leadAt),
+    fetchPostLeadBooking(lead.customer_id, leadAt),
+    fetchDuplicatePrior(lead),
+    fetchServiceZipInfo(lead),
+  ]);
+  return evaluateLeadFeedback({ lead, now, windowIsClosed: windowClosed(lead, now), hasPriorRelationship, booking, duplicatePrior, serviceZipInfo, testContacts });
 }
 
 async function evaluateAndRecordPending(account, now) {
   const since = new Date(now.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
-  const { windowClosed } = require('./google-lsa-leads')._private;
+  await backfillMissingPhoneHashes(account, new Date(since.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS));
   const candidates = await db('lsa_leads as ll')
     .leftJoin('lsa_lead_feedback as fb', 'fb.lsa_lead_id', 'll.id')
     .whereNull('fb.id').where('ll.account_id', String(account)).where({ 'll.lead_type': 'calls', 'll.match_basis': 'phone_time' })
@@ -174,14 +204,7 @@ async function evaluateAndRecordPending(account, now) {
   let skipped = 0;
   const mode = lsaLeadFeedbackMode();
   for (const lead of candidates) {
-    const leadAt = new Date(lead.lead_created_at);
-    const [hasPriorRelationship, booking, duplicatePrior, serviceZipInfo] = await Promise.all([
-      fetchPriorRelationship(lead.customer_id, leadAt),
-      fetchPostLeadBooking(lead.customer_id, leadAt),
-      fetchDuplicatePrior(lead),
-      fetchServiceZipInfo(lead),
-    ]);
-    const decision = evaluateLeadFeedback({ lead, now, windowIsClosed: windowClosed(lead, now), hasPriorRelationship, booking, duplicatePrior, serviceZipInfo });
+    const decision = await evaluateLeadRow(lead, now);
     if (!decision) { skipped += 1; continue; }
     const inserted = await db('lsa_lead_feedback')
       .insert({ lsa_lead_id: lead.id, google_lead_id: lead.google_lead_id, mode, status: 'decided', ...decision, decided_at: now, created_at: now, updated_at: now })
@@ -201,9 +224,11 @@ async function readSingleLeadState(customer, googleLeadId) {
   return rows?.[0]?.local_services_lead || null;
 }
 
-async function reconcileStaleSending(customer, now) {
+async function reconcileStaleSending(customer, now, account) {
   const cutoff = new Date(now.getTime() - STALE_SENDING_MS);
-  const stale = await db('lsa_lead_feedback').where({ status: 'sending' }).where('updated_at', '<', cutoff).select('id', 'lsa_lead_id', 'google_lead_id');
+  const stale = await db('lsa_lead_feedback as fb').join('lsa_leads as ll', 'll.id', 'fb.lsa_lead_id')
+    .where({ 'fb.status': 'sending', 'll.account_id': String(account) }).where('fb.updated_at', '<', cutoff)
+    .select('fb.id', 'fb.lsa_lead_id', 'fb.google_lead_id');
   for (const row of stale) {
     try {
       const fresh = await readSingleLeadState(customer, row.google_lead_id);
@@ -219,27 +244,44 @@ async function reconcileStaleSending(customer, now) {
   }
 }
 
-async function countSentToday(now) {
-  const row = await db('lsa_lead_feedback').where({ status: 'sent' }).whereNotNull('sent_at')
-    .whereRaw("(sent_at AT TIME ZONE 'America/New_York')::date = ?", [etDateString(now)]).count('* as n').first();
-  return Number.parseInt(row?.n, 10) || 0;
-}
-
-async function claimNextDecided(now) {
+async function claimNextDecided(now, account) {
   const cutoff = new Date(now.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
-  const res = await db.raw(`
-    WITH next_row AS (
-      SELECT fb.id FROM lsa_lead_feedback fb JOIN lsa_leads ll ON ll.id = fb.lsa_lead_id
-      WHERE fb.status = 'decided' AND ll.lead_created_at >= ? ORDER BY fb.decided_at ASC LIMIT 1
-    )
-    UPDATE lsa_lead_feedback fb SET status = 'sending', mode = 'live', updated_at = ?
-    FROM next_row WHERE fb.id = next_row.id AND fb.status = 'decided' RETURNING fb.*
-  `, [cutoff, now]);
+  const todayEt = etDateString(now);
+  // Serializes daily-cap checks across workers via an account-scoped advisory lock and reserves a slot atomically.
+  const res = await db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`lsa_lead_feedback_daily:${account}`]);
+    return trx.raw(`
+      WITH cap AS (
+        SELECT COUNT(*) FILTER (WHERE fb.status = 'sending' OR (fb.status = 'sent' AND (fb.sent_at AT TIME ZONE 'America/New_York')::date = ?)) AS used
+        FROM lsa_lead_feedback fb JOIN lsa_leads ll ON ll.id = fb.lsa_lead_id WHERE ll.account_id = ?
+      ), next_row AS (
+        SELECT fb.id FROM lsa_lead_feedback fb JOIN lsa_leads ll ON ll.id = fb.lsa_lead_id, cap
+        WHERE fb.status = 'decided' AND ll.account_id = ? AND ll.lead_created_at >= ? AND cap.used < ?
+        ORDER BY fb.decided_at ASC LIMIT 1
+      )
+      UPDATE lsa_lead_feedback fb SET status = 'sending', mode = 'live', updated_at = ?
+      FROM next_row WHERE fb.id = next_row.id AND fb.status = 'decided' RETURNING fb.*
+    `, [todayEt, String(account), String(account), cutoff, MAX_SENDS_PER_DAY, now]);
+  });
   return res?.rows?.[0] || null;
 }
 
 async function markFeedbackResult(row, fields, now) {
   await db('lsa_lead_feedback').where({ id: row.id }).update({ ...fields, updated_at: now });
+}
+
+async function refreshQueuedDecision(row, fresh, now) {
+  const lsaLead = await db('lsa_leads').where({ id: row.lsa_lead_id }).first('*');
+  if (!lsaLead) return { skipReason: 'lsa_lead_missing' };
+  const hasCredit = CREDIT_PENDING_OR_CREDITED.has(fresh.credit_details?.credit_state);
+  const hydrated = { ...lsaLead, charged: fresh.lead_charged, credit_state: hasCredit ? 'CREDITED' : null, google_feedback_submitted: fresh.lead_feedback_submitted };
+  const decision = await evaluateLeadRow(hydrated, now);
+  if (!decision) return { skipReason: 'evidence_stale' };
+  if (decision.survey_answer !== row.survey_answer || decision.survey_reason !== row.survey_reason) {
+    await markFeedbackResult(row, decision, now);
+    return { row: { ...row, ...decision } };
+  }
+  return { row };
 }
 
 async function verifyAndSendOne(customer, row, now) {
@@ -253,24 +295,29 @@ async function verifyAndSendOne(customer, row, now) {
     await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
     return { outcome: 'skipped', stopRun: false };
   }
-  const hasCredit = CREDIT_PENDING_OR_CREDITED.has(fresh.credit_details?.credit_state);
-  if (row.survey_answer === 'VERY_DISSATISFIED' && (fresh.lead_charged !== true || hasCredit)) {
-    await markFeedbackResult(row, { status: 'failed', error_message: 'charge_state_changed' }, now);
+  const refreshed = await refreshQueuedDecision(row, fresh, now);
+  if (refreshed.skipReason) {
+    await markFeedbackResult(row, { status: 'failed', error_message: refreshed.skipReason }, now);
     return { outcome: 'failed', stopRun: false };
   }
-  const response = await customer.localsLeadServices.provideLeadFeedback(buildProvideLeadFeedbackRequest(row));
-  await markFeedbackResult(row, { status: 'sent', sent_at: now, credit_issuance_decision: formatCreditDecision(response?.credit_issuance_decision) }, now);
-  await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
-  return { outcome: 'sent', stopRun: false };
+  try {
+    const response = await customer.localsLeadServices.provideLeadFeedback(buildProvideLeadFeedbackRequest(refreshed.row));
+    await markFeedbackResult(row, { status: 'sent', sent_at: now, credit_issuance_decision: formatCreditDecision(response?.credit_issuance_decision) }, now);
+    await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
+    return { outcome: 'sent', stopRun: false };
+  } catch (err) {
+    // Keep status='sending' so reconcileStaleSending checks Google before failing an uncertain timeout.
+    await markFeedbackResult(row, { error_message: errorText(err) }, now);
+    return { outcome: 'failed', stopRun: true };
+  }
 }
 
-async function sendPendingLive(customer, now) {
-  if (lsaLeadFeedbackMode() !== 'live' || !customer?.localsLeadServices?.provideLeadFeedback) return { sent: 0, skipped: 0, failed: 0 };
-  await reconcileStaleSending(customer, now);
-  const budget = Math.min(MAX_SENDS_PER_RUN, Math.max(0, MAX_SENDS_PER_DAY - await countSentToday(now)));
+async function sendPendingLive(customer, now, account) {
+  if (lsaLeadFeedbackMode() !== 'live' || !account || !customer?.localsLeadServices?.provideLeadFeedback) return { sent: 0, skipped: 0, failed: 0 };
+  await reconcileStaleSending(customer, now, account);
   const counts = { sent: 0, skipped: 0, failed: 0 };
-  for (let i = 0; i < budget; i += 1) {
-    const row = await claimNextDecided(now);
+  for (let i = 0; i < MAX_SENDS_PER_RUN; i += 1) {
+    const row = await claimNextDecided(now, account);
     if (!row) break;
     try {
       const res = await verifyAndSendOne(customer, row, now);
@@ -294,7 +341,7 @@ async function runLeadFeedback({ account, customer, now = new Date() } = {}) {
   if (mode === 'off' || !account) return { mode, evaluated: 0, decided: 0, sent: 0, skipped: 0, failed: 0 };
   const evalCounts = await evaluateAndRecordPending(account, now);
   if (mode !== 'live') return { mode, ...evalCounts, sent: 0, failed: 0 };
-  const liveCounts = await sendPendingLive(customer, now);
+  const liveCounts = await sendPendingLive(customer, now, account);
   return { mode, evaluated: evalCounts.evaluated, decided: evalCounts.decided, sent: liveCounts.sent, skipped: evalCounts.skipped + liveCounts.skipped, failed: liveCounts.failed };
 }
 
@@ -304,7 +351,7 @@ module.exports = {
   _private: {
     evaluateLeadFeedback,
     buildProvideLeadFeedbackRequest,
-    isSandboxOrTestPhone,
+    isSandboxOrTestContact,
     normalizeFiveDigitZip,
     formatCreditDecision,
     sendPendingLive,
