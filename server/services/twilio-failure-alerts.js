@@ -14,6 +14,21 @@ const FAILURE_STATUSES = new Set([
   'canceled',
 ]);
 
+const CARRIER_FILTER_ERROR_CODE = '30007';
+const CARRIER_FILTER_CLOSE_BY = 'system:twilio-30007-autoclose';
+const CARRIER_FILTER_EMAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
+// Non-invoice post-visit completion texts covered by a delivered service report
+// email. Invoice-bearing completion texts (`*_with_invoice`) stay open so an
+// unpaid visit is never silenced by a report-only email.
+const SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES = Object.freeze([
+  'service_complete',
+  'service_complete_paid_receipt',
+  'service_complete_prepaid',
+  'service_complete_annual_prepay',
+  'service_complete_annual_prepay_after_first_visit',
+  'service_report_v1',
+]);
+
 // One alert per dedupe key per rolling window.
 const DEDUPE_WINDOW_HOURS = 24;
 // A claim whose delivery was never confirmed (process died mid-dispatch)
@@ -481,8 +496,116 @@ async function alertTwilioFailure(input = {}) {
   return task;
 }
 
+function isServiceReportEmailMessage(emailMessage) {
+  if (!emailMessage || emailMessage.recipient_type !== 'customer' || !emailMessage.recipient_id) {
+    return false;
+  }
+  if (String(emailMessage.template_key || '').startsWith('service.report_ready')) {
+    return true;
+  }
+  let categories = emailMessage.categories;
+  if (typeof categories === 'string') {
+    try {
+      categories = JSON.parse(categories);
+    } catch {
+      categories = [];
+    }
+  }
+  return Array.isArray(categories) && categories.includes('service_report_v1');
+}
+
+// Auto-close an open 30007 (carrier filter) bell once a later outbound SMS to
+// the same phone delivers. Guarded by `created_at <= row.created_at` so a
+// delayed delivered callback for an earlier text never closes a newer block.
+async function closeCarrierFilterAlertOnSmsDelivery({ sid, status, to } = {}) {
+  try {
+    if (!sid || String(status || '').toLowerCase() !== 'delivered') return 0;
+    const row = await db('sms_log')
+      .where({ twilio_sid: sid })
+      .first('direction', 'to_phone', 'created_at');
+    if (!row || row.direction !== 'outbound' || !row.created_at) return 0;
+    const partyKey = remotePartyDigits('outbound', null, row.to_phone || to);
+    if (!partyKey) return 0;
+    const dedupeKey = publicDedupeKey(
+      ['twilio', 'sms', 'outbound', `party:${partyKey}`, CARRIER_FILTER_ERROR_CODE].join(':')
+    );
+    const closed = await db('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereNull('done_at')
+      .whereRaw("metadata->>'triggerKey' = 'twilio_failure'")
+      .whereRaw("metadata->'payload'->>'errorCode' = ?", [CARRIER_FILTER_ERROR_CODE])
+      .whereRaw("metadata->'payload'->>'dedupeKey' = ?", [dedupeKey])
+      .where('created_at', '<=', row.created_at)
+      .update({
+        done_at: new Date(),
+        done_by: CARRIER_FILTER_CLOSE_BY,
+        resolution: 'A later text to this number was delivered',
+      });
+    return Number(closed) || 0;
+  } catch (err) {
+    logger.warn(`[twilio-alerts] 30007 SMS-delivery auto-close failed: ${err.message}`);
+    return 0;
+  }
+}
+
+// Auto-close an open 30007 bell when the customer's service report email
+// delivers, ONLY when the blocked SMS (matched by sidMasked) was a non-invoice
+// post-visit completion text within the preceding 24 hours.
+async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage, { deliveredAt = null } = {}) {
+  try {
+    if (!isServiceReportEmailMessage(emailMessage)) return 0;
+    const customerId = String(emailMessage.recipient_id);
+    const emailAt = new Date(deliveredAt || emailMessage.delivered_at || Date.now());
+    if (Number.isNaN(emailAt.getTime())) return 0;
+    const windowStart = new Date(emailAt.getTime() - CARRIER_FILTER_EMAIL_WINDOW_MS);
+
+    const openNotifs = await db('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereNull('done_at')
+      .whereRaw("metadata->>'triggerKey' = 'twilio_failure'")
+      .whereRaw("metadata->'payload'->>'errorCode' = ?", [CARRIER_FILTER_ERROR_CODE])
+      .whereRaw("metadata->'payload'->>'customerId' = ?", [customerId])
+      .where('created_at', '>=', windowStart)
+      .where('created_at', '<=', emailAt)
+      .select('id', 'metadata');
+    if (!Array.isArray(openNotifs) || openNotifs.length === 0) return 0;
+
+    const failedReportSms = await db('sms_log')
+      .where({ customer_id: customerId, direction: 'outbound' })
+      .whereIn('status', ['undelivered', 'failed'])
+      .whereIn('message_type', SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES)
+      .where('created_at', '>=', windowStart)
+      .where('created_at', '<=', emailAt)
+      .select('twilio_sid');
+    const failedMaskedSids = new Set(
+      (failedReportSms || []).map((r) => maskSid(r.twilio_sid)).filter((s) => s && s !== 'none')
+    );
+    if (failedMaskedSids.size === 0) return 0;
+
+    const matchingIds = openNotifs
+      .filter((n) => failedMaskedSids.has(n?.metadata?.payload?.sidMasked))
+      .map((n) => n.id);
+    if (matchingIds.length === 0) return 0;
+
+    const closed = await db('notifications')
+      .whereIn('id', matchingIds)
+      .whereNull('done_at')
+      .update({
+        done_at: new Date(),
+        done_by: CARRIER_FILTER_CLOSE_BY,
+        resolution: 'Service report email delivered to customer',
+      });
+    return Number(closed) || 0;
+  } catch (err) {
+    logger.warn(`[twilio-alerts] 30007 email-delivery auto-close failed: ${err.message}`);
+    return 0;
+  }
+}
+
 module.exports = {
   alertTwilioFailure,
+  closeCarrierFilterAlertOnSmsDelivery,
+  closeCarrierFilterAlertOnServiceReportEmailDelivery,
   isFailureStatus,
   maskSid,
   maskPhone,
@@ -491,5 +614,7 @@ module.exports = {
   _test: {
     lookupMatchDigits,
     resolveRemoteParty,
+    isServiceReportEmailMessage,
+    SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES,
   },
 };

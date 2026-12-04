@@ -11,8 +11,11 @@ const db = require('../models/db');
 const { triggerNotification } = require('../services/notification-triggers');
 const {
   alertTwilioFailure,
+  closeCarrierFilterAlertOnSmsDelivery,
+  closeCarrierFilterAlertOnServiceReportEmailDelivery,
   publicDedupeKey,
   sanitizeFailureText,
+  _test,
 } = require('../services/twilio-failure-alerts');
 
 const CLAIM_SQL_RE = /INSERT INTO twilio_alert_dedupe/i;
@@ -26,8 +29,10 @@ let queries;
 function newQuery() {
   const q = {
     where: jest.fn().mockReturnThis(),
+    whereIn: jest.fn().mockReturnThis(),
     whereRaw: jest.fn().mockReturnThis(),
     whereNull: jest.fn().mockReturnThis(),
+    select: jest.fn().mockResolvedValue([]),
     first: jest.fn().mockResolvedValue(null),
     del: jest.fn().mockResolvedValue(1),
     update: jest.fn().mockResolvedValue(1),
@@ -455,5 +460,105 @@ describe('Twilio failure alerts', () => {
     });
     expect(sent30007).toEqual({ bellWritten: true, push: null });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
+  });
+
+  test('auto-closes open 30007 bell when a later outbound SMS to the same phone delivers', async () => {
+    const deliveredAt = new Date('2026-12-03T20:50:56Z');
+    const smsLogQuery = newQuery();
+    smsLogQuery.first.mockResolvedValue({
+      direction: 'outbound',
+      to_phone: '+12012649311',
+      created_at: deliveredAt,
+    });
+    const notifQuery = newQuery();
+    notifQuery.update.mockResolvedValue(1);
+    db.mockImplementation((table) => (table === 'sms_log' ? smsLogQuery : notifQuery));
+
+    const closed = await closeCarrierFilterAlertOnSmsDelivery({
+      sid: 'SM6eee12739e9662b892ff134ac0c4eaee',
+      status: 'delivered',
+      to: '+12012649311',
+    });
+
+    expect(closed).toBe(1);
+    const expectedKey = publicDedupeKey('twilio:sms:outbound:party:12012649311:30007');
+    expect(notifQuery.whereRaw).toHaveBeenCalledWith("metadata->'payload'->>'errorCode' = ?", ['30007']);
+    expect(notifQuery.whereRaw).toHaveBeenCalledWith("metadata->'payload'->>'dedupeKey' = ?", [expectedKey]);
+    // Timestamp fence prevents an earlier text's delayed callback from closing a newer 30007 alert.
+    expect(notifQuery.where).toHaveBeenCalledWith('created_at', '<=', deliveredAt);
+    expect(notifQuery.update).toHaveBeenCalledWith(expect.objectContaining({
+      done_by: 'system:twilio-30007-autoclose',
+      resolution: 'A later text to this number was delivered',
+    }));
+  });
+
+  test('does not close 30007 bell on non-delivered status or inbound SMS', async () => {
+    expect(await closeCarrierFilterAlertOnSmsDelivery({ sid: 'SM1', status: 'sent', to: '+12012649311' })).toBe(0);
+    expect(db).not.toHaveBeenCalled();
+
+    const smsLogQuery = newQuery();
+    smsLogQuery.first.mockResolvedValue({
+      direction: 'inbound',
+      to_phone: '+19413187612',
+      created_at: new Date('2026-12-03T20:55:05Z'),
+    });
+    db.mockImplementation(() => smsLogQuery);
+    expect(await closeCarrierFilterAlertOnSmsDelivery({ sid: 'SM2', status: 'delivered', to: '+19413187612' })).toBe(0);
+  });
+
+  test('auto-closes open 30007 bell when service report email delivers for a matching non-invoice completion SMS', async () => {
+    const notifSelectQuery = newQuery();
+    notifSelectQuery.select.mockResolvedValue([
+      {
+        id: 'notif-odom-1',
+        metadata: { payload: { sidMasked: 'SM...1fae28', errorCode: '30007', customerId: 'cust-odom' } },
+      },
+      {
+        id: 'notif-unrelated-2',
+        metadata: { payload: { sidMasked: 'SM...999999', errorCode: '30007', customerId: 'cust-odom' } },
+      },
+    ]);
+    const smsLogQuery = newQuery();
+    smsLogQuery.select.mockResolvedValue([
+      { twilio_sid: 'SM5be8c755e34405c5dfc0cdd84d1fae28' },
+    ]);
+    const notifUpdateQuery = newQuery();
+    notifUpdateQuery.update.mockResolvedValue(1);
+
+    let notifCall = 0;
+    db.mockImplementation((table) => {
+      if (table === 'sms_log') return smsLogQuery;
+      notifCall += 1;
+      return notifCall === 1 ? notifSelectQuery : notifUpdateQuery;
+    });
+
+    const closed = await closeCarrierFilterAlertOnServiceReportEmailDelivery({
+      recipient_type: 'customer',
+      recipient_id: 'cust-odom',
+      template_key: 'service.report_ready.legacy',
+      categories: JSON.stringify(['service_report_v1']),
+    }, { deliveredAt: new Date('2026-12-03T20:45:06Z') });
+
+    expect(closed).toBe(1);
+    expect(smsLogQuery.whereIn).toHaveBeenCalledWith('message_type', _test.SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES);
+    // Money-safety guard: invoice-bearing completion texts are never auto-closed by a report email.
+    expect(_test.SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES).not.toContain('service_complete_with_invoice');
+    expect(_test.SERVICE_REPORT_EMAIL_COVERED_SMS_TYPES).not.toContain('service_report_v1_with_invoice');
+    expect(notifUpdateQuery.whereIn).toHaveBeenCalledWith('id', ['notif-odom-1']);
+    expect(notifUpdateQuery.update).toHaveBeenCalledWith(expect.objectContaining({
+      done_by: 'system:twilio-30007-autoclose',
+      resolution: 'Service report email delivered to customer',
+    }));
+  });
+
+  test('ignores non-service-report emails for 30007 email auto-close', async () => {
+    const closed = await closeCarrierFilterAlertOnServiceReportEmailDelivery({
+      recipient_type: 'customer',
+      recipient_id: 'cust-1',
+      template_key: 'estimate.sent',
+      categories: ['estimate'],
+    });
+    expect(closed).toBe(0);
+    expect(db).not.toHaveBeenCalled();
   });
 });

@@ -546,9 +546,16 @@ async function handleEvent(ev) {
             return bounceRescue.rescueBouncedAddress(email, { appliedBy: 'webhook' });
           })
           .catch((err) => logger.error(`[sendgrid-webhook] bounce recovery/rescue failed for ${messageId}: ${err.message}`));
-      } else if (String(ev.event || '').toLowerCase() === 'delivered' && bounceRecovery.isRecoveryMessage(emailMessage)) {
-        bounceRecovery.commitRecoveryOnDelivery(emailMessage)
-          .catch((err) => logger.error(`[sendgrid-webhook] recovery commit failed for ${messageId}: ${err.message}`));
+      } else if (String(ev.event || '').toLowerCase() === 'delivered') {
+        if (bounceRecovery.isRecoveryMessage(emailMessage)) {
+          bounceRecovery.commitRecoveryOnDelivery(emailMessage)
+            .catch((err) => logger.error(`[sendgrid-webhook] recovery commit failed for ${messageId}: ${err.message}`));
+        }
+        Promise.resolve()
+          .then(() => require('../services/twilio-failure-alerts').closeCarrierFilterAlertOnServiceReportEmailDelivery(
+            emailMessage, { deliveredAt: eventOccurredAt(ev) }
+          ))
+          .catch((err) => logger.error(`[sendgrid-webhook] 30007 auto-close failed for ${messageId}: ${err.message}`));
       }
     }
     return;
