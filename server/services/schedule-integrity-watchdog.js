@@ -1161,10 +1161,11 @@ const HELD_SERIES = {
 // Best-effort lookup of payment_pending annual prepay terms for unpriced series
 // rows (so the alert names the unpaid prepay invoice instead of claiming no price).
 async function loadPendingPrepayByEstimateOrCustomer(rows) {
+  const byTerm = new Map();
   const byEstimate = new Map();
   const byCustomer = new Map();
   const customerIds = [...new Set((rows || []).map((r) => r?.customer_id).filter(Boolean).map(String))];
-  if (!customerIds.length) return { byEstimate, byCustomer };
+  if (!customerIds.length) return { byTerm, byEstimate, byCustomer };
   try {
     const renewals = require('./annual-prepay-renewals');
     const collected = renewals?._private?.PREPAY_INVOICE_COLLECTED_STATUSES || ['paid', 'prepaid'];
@@ -1177,11 +1178,12 @@ async function loadPendingPrepayByEstimateOrCustomer(rows) {
       .whereRaw(`lower(COALESCE(inv.status, '')) NOT IN (${cancelled.map(() => '?').join(', ')})`, cancelled)
       .whereRaw(`COALESCE(inv.status, '') NOT IN (${collected.map(() => '?').join(', ')})`, collected)
       .whereNull('inv.paid_at')
-      .select('apt.id as term_id', 'apt.customer_id', 'apt.source_estimate_id', 'inv.invoice_number', 'inv.status as invoice_status', 'inv.total');
+      .select('apt.id as term_id', 'apt.customer_id', 'apt.source_estimate_id', 'apt.coverage_service_type', 'inv.invoice_number', 'inv.status as invoice_status', 'inv.total');
     const custCounts = new Map();
     for (const t of terms || []) {
       const cid = String(t.customer_id);
       custCounts.set(cid, (custCounts.get(cid) || 0) + 1);
+      if (t.term_id) byTerm.set(String(t.term_id), t);
       if (t.source_estimate_id) byEstimate.set(String(t.source_estimate_id), t);
     }
     for (const t of terms || []) {
@@ -1191,7 +1193,7 @@ async function loadPendingPrepayByEstimateOrCustomer(rows) {
   } catch (err) {
     logger.warn(`[schedule-integrity] pending-prepay lookup unavailable: ${err.message}`);
   }
-  return { byEstimate, byCustomer };
+  return { byTerm, byEstimate, byCustomer };
 }
 
 async function buildUnpricedSeriesAlerts(params) {
@@ -1209,10 +1211,17 @@ async function buildUnpricedSeriesAlerts(params) {
 
 function findPendingPrepayForRow(lead, pendingPrepayMap) {
   if (!pendingPrepayMap) return null;
-  if (lead.source_estimate_id && pendingPrepayMap.byEstimate?.has(String(lead.source_estimate_id))) {
-    return pendingPrepayMap.byEstimate.get(String(lead.source_estimate_id));
+  if (lead.annual_prepay_term_id) {
+    return pendingPrepayMap.byTerm?.get(String(lead.annual_prepay_term_id)) || null;
   }
-  return lead.customer_id ? (pendingPrepayMap.byCustomer?.get(String(lead.customer_id)) || null) : null;
+  if (lead.source_estimate_id) {
+    return pendingPrepayMap.byEstimate?.get(String(lead.source_estimate_id)) || null;
+  }
+  const cand = lead.customer_id ? (pendingPrepayMap.byCustomer?.get(String(lead.customer_id)) || null) : null;
+  if (!cand) return null;
+  if (!cand.coverage_service_type) return cand;
+  const { serviceMatchesCoverage } = require('./annual-prepay-renewals');
+  return serviceMatchesCoverage(lead, cand.coverage_service_type) ? cand : null;
 }
 
 function formatUnpricedSeriesCopy({ up, done, late, held, lead, type, customerName, pendingPrepay }) {

@@ -1449,7 +1449,15 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       duration_seconds: 120,
     };
 
-    function makeEmailConn({ emailMsgs = [], estimates = [], callerEmail = 'alex.taylr@acme-builders.invalid', askedCategory = 'termite' } = {}) {
+    function makeEmailConn({
+      emailMsgs = [],
+      estimates = [],
+      webhookEvents = [],
+      leadRows = [],
+      callerEmail = 'alex.taylor@acme-builders.invalid',
+      askedCategory = 'termite',
+      onLeadsQuery = null,
+    } = {}) {
       const conn = jest.fn((table) => {
         let isLeadReusedOrDirect = false;
         let isByEstId = false;
@@ -1474,8 +1482,12 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
           orderByRaw: jest.fn(() => q),
           limit: jest.fn(() => q),
           select: jest.fn(async () => {
-            if (table === 'leads') return [];
+            if (table === 'leads') {
+              if (onLeadsQuery) onLeadsQuery();
+              return leadRows;
+            }
             if (table === 'email_messages') return emailMsgs;
+            if (table === 'sendgrid_webhook_events') return webhookEvents;
             if (table === 'estimates') return isByEstId ? estimates : [];
             return [];
           }),
@@ -1492,8 +1504,9 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
           }),
           then: (res, rej) => Promise.resolve(
             table === 'email_messages' ? emailMsgs
-              : (table === 'estimates' && isByEstId) ? estimates
-                : [],
+              : table === 'sendgrid_webhook_events' ? webhookEvents
+                : (table === 'estimates' && isByEstId) ? estimates
+                  : [],
           ).then(res, rej),
         };
         return q;
@@ -1520,17 +1533,24 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       id: 'em-cc-1',
       estimate_id: 'est-cc-1',
       sent_at: sentAt,
+      provider_message_id: 'sg-cc-1',
       recipient_email_snapshot: 'colleague@acme-builders.invalid',
       cc_email_snapshot: JSON.stringify(['alex.taylor@acme-builders.invalid']),
     };
 
-    // Delivered CC match with 1-char corporate typo -> closes send_estimate!
-    const proof = await resolveFulfillment(
-      makeEmailConn({ emailMsgs: [ccMsg], estimates: [termiteEst] }),
+    const ccDeliveredEvent = {
+      message_id: 'sg-cc-1',
+      email: 'alex.taylor@acme-builders.invalid',
+      event_type: 'delivered',
+    };
+
+    // Exact CC match with delivered SendGrid webhook -> closes send_estimate without hint_only
+    const exactProof = await resolveFulfillment(
+      makeEmailConn({ emailMsgs: [ccMsg], estimates: [termiteEst], webhookEvents: [ccDeliveredEvent] }),
       { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send pre-slab Termidor quote to colleague and CC caller' },
       call,
     );
-    expect(proof).toEqual({
+    expect(exactProof).toEqual({
       kind: 'estimate_sent',
       record_type: 'estimate',
       record_id: 'est-cc-1',
@@ -1539,12 +1559,68 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       basis: 'estimate_email_or_cc_delivered_within_14_days',
     });
 
+    // 1-char corporate typo CC match with delivered webhook -> hint_only: true (surfaces hint, does not auto-close)
+    const fuzzyProof = await resolveFulfillment(
+      makeEmailConn({
+        callerEmail: 'alex.taylr@acme-builders.invalid',
+        emailMsgs: [ccMsg],
+        estimates: [termiteEst],
+        webhookEvents: [ccDeliveredEvent],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send pre-slab Termidor quote to colleague and CC caller' },
+      call,
+    );
+    expect(fuzzyProof).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+      hint_only: true,
+    });
+
+    // CC match without SendGrid delivery webhook -> does not match
+    expect(await resolveFulfillment(
+      makeEmailConn({ emailMsgs: [ccMsg], estimates: [termiteEst], webhookEvents: [] }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+      call,
+    )).toBeNull();
+
+    // CC match with bounce webhook -> rejected
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [ccMsg],
+        estimates: [termiteEst],
+        webhookEvents: [{ message_id: 'sg-cc-1', email: 'alex.taylor@acme-builders.invalid', event_type: 'bounce' }],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+      call,
+    )).toBeNull();
+
+    // Call without twilio_call_sid or call-linked leadIds never queries unrelated customer leads
+    let queriedLeads = false;
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        callerEmail: '',
+        emailMsgs: [ccMsg],
+        estimates: [termiteEst],
+        webhookEvents: [ccDeliveredEvent],
+        leadRows: [{ email: 'alex.taylor@acme-builders.invalid' }],
+        onLeadsQuery: () => { queriedLeads = true; },
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+      { ...call, twilio_call_sid: null },
+    )).toBeNull();
+    expect(queriedLeads).toBe(false);
+
     // Free domain typo does NOT match
     expect(await resolveFulfillment(
       makeEmailConn({
         callerEmail: 'alex.taylr@gmail.com',
         emailMsgs: [{ ...ccMsg, cc_email_snapshot: JSON.stringify(['alex.taylor@gmail.com']) }],
         estimates: [termiteEst],
+        webhookEvents: [{ message_id: 'sg-cc-1', email: 'alex.taylor@gmail.com', event_type: 'delivered' }],
       }),
       { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
       call,
@@ -1555,6 +1631,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       makeEmailConn({
         emailMsgs: [ccMsg],
         estimates: [termiteEst],
+        webhookEvents: [ccDeliveredEvent],
         askedCategory: 'lawn_care',
       }),
       { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send lawn care quote' },
