@@ -13,12 +13,17 @@
  * and stamp its `ad_service_attribution` funnel row.
  *
  * Durability:
- *   - Eligible inbound rows stamp `sms_lead_capture_pending: true` atomically
- *     inside `sms_log.metadata` when the webhook persists the SMS.
- *   - Inline capture runs before Twilio's 200 ack and clears the flag in the
- *     same transaction as the lead insert/reuse.
- *   - Any crash or transient DB failure leaves the flag true for the 5-minute
- *     `retryPendingHubSmsLeads` sweep to recover idempotently.
+ *   - Eligible inbound rows (including ones whose initial customer lookup
+ *     failed transiently) stamp `sms_lead_capture_pending: true` (plus
+ *     `sms_lead_bare_yes_reply` when applicable) atomically inside
+ *     `sms_log.metadata` when the webhook persists the SMS.
+ *   - Inline capture runs before Twilio's 200 ack, records `first_contact_at`
+ *     from `sms_log.created_at`, clears `sms_lead_capture_pending`, and stamps
+ *     `sms_lead_funnel_pending: true` + `sms_lead_id` when a funnel row is due.
+ *   - After commit, `stampLeadFunnelRow` clears `sms_lead_funnel_pending` only
+ *     after succeeding. Any crash or transient DB error on customer lookup,
+ *     lead insert, or funnel stamp is recovered idempotently by the 5-minute
+ *     `retryPendingHubSmsLeads` sweep.
  */
 
 const db = require('../models/db');
@@ -102,6 +107,15 @@ function normalizePhoneForStorage(raw) {
   return full ? `+${full}` : String(raw || '').trim();
 }
 
+function resolveFirstContactAt(receivedAt, smsLogEntry) {
+  const raw = receivedAt || smsLogEntry?.created_at || null;
+  if (raw) {
+    const parsed = raw instanceof Date ? raw : new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date();
+}
+
 /**
  * Identity resolver registered in server/config/lead-writer-registry.js.
  * Preserves country prefixes where domestic and international identities can
@@ -181,11 +195,11 @@ async function resolveSmsLeadSourceId(conn, toPhone) {
 function isKnownSenderOrBlockedFlag({
   customer, knownCallerRecord, knownCallerLookupFailed,
   staffSender, smsReaction, courtesyOnly, isAiNumber, solicitationEnforced,
-}) {
+}, { allowLookupFailure = false } = {}) {
   return Boolean(
     customer?.id
     || knownCallerRecord
-    || knownCallerLookupFailed
+    || (!allowLookupFailure && knownCallerLookupFailed)
     || staffSender
     || smsReaction
     || courtesyOnly
@@ -194,9 +208,9 @@ function isKnownSenderOrBlockedFlag({
   );
 }
 
-function evaluateEligibility(params) {
+function evaluateEligibility(params, opts = {}) {
   const { fromPhone, toPhone, body, mediaCount, database, complianceCommand, bareYesReply } = params;
-  if (isKnownSenderOrBlockedFlag(params)) return { ok: false, skipped: 'not_eligible' };
+  if (isKnownSenderOrBlockedFlag(params, opts)) return { ok: false, skipped: 'not_eligible' };
   if (isStandaloneCarrierCommand(body, { complianceCommand, bareYesReply })) return { ok: false, skipped: 'carrier_command' };
   if (!fromPhone || !toPhone || TWILIO_NUMBERS.isInternalNumber(fromPhone)) return { ok: false, skipped: 'internal_or_missing_phone' };
   if (!isHubSmsLeadLine(toPhone)) return { ok: false, skipped: 'non_hub_line' };
@@ -210,12 +224,18 @@ function evaluateEligibility(params) {
 
 /**
  * Returns durable metadata fields to stamp atomically onto `sms_log.metadata`
- * when the webhook persists an eligible inbound SMS, so a crash or transient
- * DB failure during inline lead capture can be retried idempotently.
+ * when the webhook persists an eligible inbound SMS — including when the
+ * initial customer lookup failed transiently (deferred to the sweep, which
+ * requires a clean customer lookup before creating a lead) and preserving the
+ * webhook's bare-YES reply decision.
  */
 function hubSmsLeadPendingMetadata(params = {}) {
-  const check = evaluateEligibility({ ...params, database: null });
-  return check.ok ? { sms_lead_capture_pending: true } : {};
+  const check = evaluateEligibility({ ...params, database: null }, { allowLookupFailure: true });
+  if (!check.ok) return {};
+  return {
+    sms_lead_capture_pending: true,
+    ...(params.bareYesReply ? { sms_lead_bare_yes_reply: true } : {}),
+  };
 }
 
 function buildSourceEvidence({ sharedLine, sourceType, lineLabel }) {
@@ -237,7 +257,7 @@ function isDedicatedPaidSource(sourceType) {
 }
 
 function buildLeadInsertPayload({
-  storagePhone, leadSourceId, sourceType, messageSid, summary,
+  storagePhone, leadSourceId, sourceType, firstContactAt, messageSid, summary,
   toPhone, lineLabel, sharedLine, sourceChannel, resolvedSmsLogId, mediaCount,
 }) {
   const sourceEvidence = buildSourceEvidence({ sharedLine, sourceType, lineLabel });
@@ -246,7 +266,7 @@ function buildLeadInsertPayload({
     customer_id: null,
     lead_source_id: leadSourceId,
     lead_type: LEAD_TYPE,
-    first_contact_at: new Date(),
+    first_contact_at: firstContactAt,
     first_contact_channel: FIRST_CONTACT_CHANNEL,
     twilio_message_sid: messageSid || null,
     status: 'new',
@@ -267,12 +287,12 @@ function buildLeadInsertPayload({
   };
 }
 
-async function clearPendingSmsLogFlag(conn, smsLogId) {
+async function patchSmsLogMetadata(conn, smsLogId, patch) {
   if (!smsLogId || typeof conn !== 'function') return;
   const q = conn('sms_log');
   if (!q || typeof q.where !== 'function' || typeof q.update !== 'function') return;
   await q.where({ id: smsLogId }).update({
-    metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || '{\"sms_lead_capture_pending\":false}'::jsonb"),
+    metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]),
   });
 }
 
@@ -281,7 +301,7 @@ async function insertOrReuseLeadInTx(trx, ctx) {
 
   const existing = await findOpenSmsLeadByPhone(trx, ctx.storagePhone);
   if (existing?.id) {
-    await clearPendingSmsLogFlag(trx, ctx.resolvedSmsLogId);
+    await patchSmsLogMetadata(trx, ctx.resolvedSmsLogId, { sms_lead_capture_pending: false });
     return { created: false, reused: true, leadId: existing.id };
   }
 
@@ -292,14 +312,18 @@ async function insertOrReuseLeadInTx(trx, ctx) {
     ...ctx, leadSourceId, sourceType,
   })).returning('*');
 
-  await clearPendingSmsLogFlag(trx, ctx.resolvedSmsLogId);
-  return { created: true, lead, leadId: lead?.id || null, leadSourceId, sourceType };
+  const needsFunnel = Boolean(lead?.id && leadSourceId && !ctx.sharedLine);
+  await patchSmsLogMetadata(trx, ctx.resolvedSmsLogId, {
+    sms_lead_capture_pending: false,
+    ...(needsFunnel ? { sms_lead_funnel_pending: true, sms_lead_id: lead.id } : {}),
+  });
+  return { created: true, lead, leadId: lead?.id || null, leadSourceId, sourceType, needsFunnel };
 }
 
 function buildCaptureContext(params, check) {
   const {
     fromPhone, toPhone, mediaCount = 0, messageSid = null,
-    smsLogId = null, smsLogEntry = null, numberConfig = null,
+    smsLogId = null, smsLogEntry = null, receivedAt = null, numberConfig = null,
   } = params;
   const sharedLine = isSharedOfficeOrMainLine(toPhone);
   const lineInfo = numberConfig || TWILIO_NUMBERS.findByNumber(toPhone) || {};
@@ -312,11 +336,27 @@ function buildCaptureContext(params, check) {
     lineLabel,
     sharedLine,
     sourceChannel: registrySource ? registrySource.source : 'unknown',
+    firstContactAt: resolveFirstContactAt(receivedAt, smsLogEntry),
     messageSid,
     resolvedSmsLogId: smsLogId ?? smsLogEntry?.id ?? null,
     mediaCount,
     summary: `Inbound text to ${lineLabel}: "${check.snippet}"`,
   };
+}
+
+async function stampSmsFunnelAndClear(database, { lead, smsLogId, sharedLine, sourceType }) {
+  const { stampLeadFunnelRow } = require('./lead-funnel-bridge');
+  try {
+    await stampLeadFunnelRow(database, lead, {
+      paidEvidence: !sharedLine && isDedicatedPaidSource(sourceType),
+      rethrow: true,
+    });
+    await patchSmsLogMetadata(database, smsLogId, { sms_lead_funnel_pending: false }).catch(() => {});
+    return true;
+  } catch (err) {
+    logger.warn(`[sms-inbound-lead] funnel stamp deferred (code=${err?.code || 'unknown'}, smsLogId=${smsLogId ?? 'none'})`);
+    return false;
+  }
 }
 
 /**
@@ -333,11 +373,12 @@ async function captureHubInboundSmsLead(params = {}) {
   const ctx = buildCaptureContext({ ...params, mediaCount }, check);
   try {
     const txResult = await database.transaction((trx) => insertOrReuseLeadInTx(trx, ctx));
-    if (txResult.created && txResult.lead && txResult.leadSourceId) {
-      const { stampLeadFunnelRow } = require('./lead-funnel-bridge');
-      await stampLeadFunnelRow(database, txResult.lead, {
-        paidEvidence: !ctx.sharedLine && isDedicatedPaidSource(txResult.sourceType),
-        rethrow: false,
+    if (txResult.created && txResult.needsFunnel) {
+      await stampSmsFunnelAndClear(database, {
+        lead: txResult.lead,
+        smsLogId: ctx.resolvedSmsLogId,
+        sharedLine: ctx.sharedLine,
+        sourceType: txResult.sourceType,
       });
     }
     return txResult.created
@@ -349,60 +390,88 @@ async function captureHubInboundSmsLead(params = {}) {
   }
 }
 
-function parsePendingMediaCount(metadata) {
-  let obj = metadata;
-  if (typeof obj === 'string') {
-    try { obj = JSON.parse(obj); } catch { obj = null; }
+function parseJsonMeta(metadata) {
+  if (!metadata) return {};
+  if (typeof metadata === 'object') return metadata;
+  try { return JSON.parse(metadata) || {}; } catch { return {}; }
+}
+
+async function retryFunnelOnlyRow(database, row, meta) {
+  const leadId = meta.sms_lead_id;
+  if (!leadId) {
+    await patchSmsLogMetadata(database, row.id, { sms_lead_funnel_pending: false }).catch(() => {});
+    return 'cleared';
   }
-  return Array.isArray(obj?.media) ? obj.media.length : 0;
+  const lead = await database('leads').where({ id: leadId }).whereNull('deleted_at').first('*');
+  if (!lead || !lead.lead_source_id) {
+    await patchSmsLogMetadata(database, row.id, { sms_lead_funnel_pending: false }).catch(() => {});
+    return 'cleared';
+  }
+  const src = await database('lead_sources').where({ id: lead.lead_source_id }).first('source_type');
+  const ok = await stampSmsFunnelAndClear(database, {
+    lead,
+    smsLogId: row.id,
+    sharedLine: isSharedOfficeOrMainLine(row.to_phone),
+    sourceType: src?.source_type || null,
+  });
+  return ok ? 'funnel_stamped' : 'failed';
+}
+
+async function retrySinglePendingRow(database, row, findKnownCallerCustomer) {
+  const meta = parseJsonMeta(row.metadata);
+  if (meta.sms_lead_capture_pending !== true && meta.sms_lead_funnel_pending === true) {
+    return retryFunnelOnlyRow(database, row, meta);
+  }
+  let knownCallerRecord = null;
+  try {
+    knownCallerRecord = await findKnownCallerCustomer(database, row.from_phone);
+  } catch {
+    return 'failed';
+  }
+  const result = await captureHubInboundSmsLead({
+    knownCallerRecord,
+    bareYesReply: meta.sms_lead_bare_yes_reply === true,
+    fromPhone: row.from_phone,
+    toPhone: row.to_phone,
+    body: row.message_body,
+    mediaCount: Array.isArray(meta.media) ? meta.media.length : 0,
+    messageSid: row.twilio_sid,
+    smsLogId: row.id,
+    receivedAt: row.created_at,
+    database,
+  });
+  if (result.created) return 'created';
+  if (result.reused) return 'reused';
+  if (result.skipped === 'error') return 'failed';
+  await patchSmsLogMetadata(database, row.id, { sms_lead_capture_pending: false }).catch(() => {});
+  return 'cleared';
 }
 
 /**
- * Idempotent recovery sweep for inbound `sms_log` rows stamped with
- * `metadata.sms_lead_capture_pending = true` whose inline webhook capture
- * failed transiently or was interrupted by a deploy/restart.
+ * Idempotent recovery sweep for inbound `sms_log` rows stamped with pending
+ * lead capture OR pending funnel attribution whose inline work failed
+ * transiently or was interrupted by a deploy/restart.
  */
 async function retryPendingHubSmsLeads({ database = db, limit = 25 } = {}) {
-  const stats = { checked: 0, created: 0, reused: 0, cleared: 0, failed: 0 };
+  const stats = { checked: 0, created: 0, reused: 0, funnelStamped: 0, cleared: 0, failed: 0 };
   const rows = await database('sms_log')
     .where({ direction: 'inbound' })
     .whereNull('customer_id')
-    .whereRaw("(metadata->>'sms_lead_capture_pending') = 'true'")
+    .whereRaw("((metadata->>'sms_lead_capture_pending') = 'true' OR (metadata->>'sms_lead_funnel_pending') = 'true')")
     .whereRaw("created_at >= NOW() - INTERVAL '7 days'")
     .orderBy('created_at', 'asc')
     .limit(limit)
-    .select('id', 'from_phone', 'to_phone', 'message_body', 'twilio_sid', 'metadata');
+    .select('id', 'from_phone', 'to_phone', 'message_body', 'twilio_sid', 'created_at', 'metadata');
 
   const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
   for (const row of rows || []) {
     stats.checked += 1;
-    let knownCallerRecord = null;
-    try {
-      knownCallerRecord = await findKnownCallerCustomer(database, row.from_phone);
-    } catch {
-      stats.failed += 1;
-      continue;
-    }
-    const result = await captureHubInboundSmsLead({
-      knownCallerRecord,
-      fromPhone: row.from_phone,
-      toPhone: row.to_phone,
-      body: row.message_body,
-      mediaCount: parsePendingMediaCount(row.metadata),
-      messageSid: row.twilio_sid,
-      smsLogId: row.id,
-      database,
-    });
-    if (result.created) {
-      stats.created += 1;
-    } else if (result.reused) {
-      stats.reused += 1;
-    } else if (result.skipped === 'error') {
-      stats.failed += 1;
-    } else {
-      await clearPendingSmsLogFlag(database, row.id).catch(() => {});
-      stats.cleared += 1;
-    }
+    const outcome = await retrySinglePendingRow(database, row, findKnownCallerCustomer);
+    if (outcome === 'created') stats.created += 1;
+    else if (outcome === 'reused') stats.reused += 1;
+    else if (outcome === 'funnel_stamped') stats.funnelStamped += 1;
+    else if (outcome === 'cleared') stats.cleared += 1;
+    else stats.failed += 1;
   }
   return stats;
 }

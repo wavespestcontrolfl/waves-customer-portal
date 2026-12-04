@@ -44,10 +44,11 @@ function makeFakeDb({
   leadSourceRow = { id: 'src-web-1', source_type: 'main_site' },
   failFunnelInsert = false,
   pendingSmsRows = [],
+  storedLeadById = null,
 } = {}) {
   const insertedLeads = [];
   const insertedFunnelRows = [];
-  const clearedSmsLogIds = [];
+  const smsLogPatches = [];
   const locks = [];
   let inTransaction = false;
   let funnelCalledInsideTx = false;
@@ -71,12 +72,17 @@ function makeFakeDb({
           if (table === 'sms_log') return pendingSmsRows;
           return [];
         },
-        update: async () => {
-          if (table === 'sms_log' && filters.id != null) clearedSmsLogIds.push(filters.id);
+        update: async (patch) => {
+          if (table === 'sms_log' && filters.id != null) {
+            smsLogPatches.push({ id: filters.id, raw: patch?.metadata?.bindings?.[0] || null });
+          }
           return 1;
         },
         first: async () => {
-          if (table === 'leads') return Array.isArray(existingLead) ? existingLead[0] : existingLead;
+          if (table === 'leads') {
+            if (storedLeadById && filters.id) return storedLeadById[filters.id] || null;
+            return Array.isArray(existingLead) ? existingLead[0] : existingLead;
+          }
           if (table === 'lead_sources') return leadSourceRow;
           return null;
         },
@@ -115,9 +121,12 @@ function makeFakeDb({
       return q;
     }
 
-    builder.raw = async (sql, bindings) => {
-      if (String(sql).includes('pg_advisory_xact_lock')) locks.push(bindings);
-      return { rows: [] };
+    builder.raw = (sql, bindings) => {
+      if (String(sql).includes('pg_advisory_xact_lock')) {
+        locks.push(bindings);
+        return Promise.resolve({ rows: [] });
+      }
+      return { sql, bindings };
     };
     builder.isTransaction = isTrx;
     builder.transaction = async (fn) => {
@@ -135,7 +144,7 @@ function makeFakeDb({
     db: makeQueryHandle(false),
     insertedLeads,
     insertedFunnelRows,
-    clearedSmsLogIds,
+    smsLogPatches,
     locks,
     getFunnelCalledInsideTx: () => funnelCalledInsideTx,
   };
@@ -292,8 +301,8 @@ describe('captureHubInboundSmsLead', () => {
     expect(insertedFunnelRows).toHaveLength(0);
   });
 
-  test('commits lead cleanly even if post-commit funnel stamp SQL fails', async () => {
-    const { db, insertedLeads, getFunnelCalledInsideTx } = makeFakeDb({
+  test('commits lead cleanly and keeps funnel_pending true if post-commit funnel stamp SQL fails', async () => {
+    const { db, insertedLeads, smsLogPatches, getFunnelCalledInsideTx } = makeFakeDb({
       leadSourceRow: { id: 'src-main-web', source_type: 'main_site' },
       failFunnelInsert: true,
     });
@@ -302,12 +311,20 @@ describe('captureHubInboundSmsLead', () => {
       toPhone: '+19412542617',
       body: 'Quote for roaches please',
       messageSid: 'SM-funnel-err',
+      smsLogId: 501,
       database: db,
     });
 
     expect(res).toEqual({ created: true, leadId: 'lead-1', leadSourceId: 'src-main-web' });
     expect(insertedLeads).toHaveLength(1);
     expect(getFunnelCalledInsideTx()).toBe(false);
+    // Transaction stamped funnel_pending=true; failed funnel write did NOT clear it.
+    expect(smsLogPatches).toHaveLength(1);
+    expect(JSON.parse(smsLogPatches[0].raw)).toEqual({
+      sms_lead_capture_pending: false,
+      sms_lead_funnel_pending: true,
+      sms_lead_id: 'lead-1',
+    });
   });
 
   test('reuses an existing open lead instead of creating a duplicate', async () => {
@@ -359,12 +376,14 @@ describe('captureHubInboundSmsLead', () => {
     expect(insertedLeads).toHaveLength(0);
   });
 
-  test('stamps durable pending metadata for eligible inbound SMS and recovers via retryPendingHubSmsLeads', async () => {
+  test('stamps durable pending metadata (including lookup failures & bare-YES), preserves sms_log.created_at, and retries both lead capture & funnel attribution', async () => {
     expect(hubSmsLeadPendingMetadata({
+      knownCallerLookupFailed: true,
+      bareYesReply: true,
       fromPhone: '+19415550199',
       toPhone: '+19412542617',
-      body: 'Quote for ants',
-    })).toEqual({ sms_lead_capture_pending: true });
+      body: 'YES',
+    })).toEqual({ sms_lead_capture_pending: true, sms_lead_bare_yes_reply: true });
     expect(hubSmsLeadPendingMetadata({
       solicitationEnforced: true,
       fromPhone: '+19415550199',
@@ -374,22 +393,45 @@ describe('captureHubInboundSmsLead', () => {
 
     const knownCallerMod = require('../utils/known-caller-phone');
     const spy = jest.spyOn(knownCallerMod, 'findKnownCallerCustomer').mockResolvedValue(null);
+    const inboundTs = '2026-12-03T23:58:00.000Z';
     try {
-      const { db, insertedLeads, clearedSmsLogIds } = makeFakeDb({
+      const { db, insertedLeads, insertedFunnelRows, smsLogPatches } = makeFakeDb({
         leadSourceRow: { id: 'src-main-web', source_type: 'main_site' },
-        pendingSmsRows: [{
-          id: 777,
-          from_phone: '+19415550177',
-          to_phone: '+19412542617',
-          message_body: 'Need pest quote in Parrish',
-          twilio_sid: 'SM-retry-777',
-          metadata: { sms_lead_capture_pending: true, media: [] },
-        }],
+        storedLeadById: {
+          'lead-funnel-retry': {
+            id: 'lead-funnel-retry',
+            lead_source_id: 'src-main-web',
+            status: 'new',
+            first_contact_at: new Date(inboundTs),
+          },
+        },
+        pendingSmsRows: [
+          {
+            id: 777,
+            from_phone: '+19415550177',
+            to_phone: '+19412542617',
+            message_body: 'YES',
+            twilio_sid: 'SM-retry-777',
+            created_at: inboundTs,
+            metadata: { sms_lead_capture_pending: true, sms_lead_bare_yes_reply: true, media: [] },
+          },
+          {
+            id: 778,
+            from_phone: '+19415550178',
+            to_phone: '+19412542617',
+            message_body: 'Earlier lead missing funnel',
+            twilio_sid: 'SM-retry-778',
+            created_at: inboundTs,
+            metadata: { sms_lead_capture_pending: false, sms_lead_funnel_pending: true, sms_lead_id: 'lead-funnel-retry' },
+          },
+        ],
       });
       const stats = await retryPendingHubSmsLeads({ database: db });
-      expect(stats).toEqual({ checked: 1, created: 1, reused: 0, cleared: 0, failed: 0 });
+      expect(stats).toEqual({ checked: 2, created: 1, reused: 0, funnelStamped: 1, cleared: 0, failed: 0 });
       expect(insertedLeads).toHaveLength(1);
-      expect(clearedSmsLogIds).toContain(777);
+      expect(insertedLeads[0].first_contact_at.toISOString()).toBe(inboundTs);
+      expect(insertedFunnelRows).toHaveLength(2);
+      expect(smsLogPatches.some((p) => p.id === 778 && JSON.parse(p.raw).sms_lead_funnel_pending === false)).toBe(true);
     } finally {
       spy.mockRestore();
     }
