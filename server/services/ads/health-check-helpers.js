@@ -20,7 +20,7 @@ async function syncEngineeringDigest({
     const retired = await OpsDigest.resolveOpsDigest({ key, source: null, resolvedBy, throwOnError: true });
     return { count: 0, outcome: retired ? 'retired' : 'clear' };
   }
-  if (typeof OpsDigest.inAppEnabled === 'function' && !OpsDigest.inAppEnabled()) {
+  if (!OpsDigest.inAppEnabled()) {
     logger.warn(`[${key}] in-app ops digest disabled; skipping delivery (${count} finding(s))`);
     return { count, outcome: 'in_app_disabled' };
   }
