@@ -17,8 +17,8 @@
  *     span plus RAIN_AFTER_HOURS (movePctForDate: 70% Jun–Oct, 60% Nov–May), shared stops as one physical stop, and the nearest dry open hour on
  *     the same date (DRY_PCT 40, the technician's other stops respected). loadStops, candidateStarts and spanRain come
  *     from the same file.
- *   - ads/rain-mode.js: RAIN_HOURS (the wet-area rule the day grade uses), the score give-up days, and the pattern: 'last' / 'history' / 'days' settings keys, a
- *     decision frozen at the 2 PM cutoff, a later run that rechecks beside it.
+ *   - scheduling/work-hour-rain.js: the work-hour grader (RAIN_HOURS wet hours per area, SCORE_GIVE_UP_DAYS), and the
+ *     pattern of 'last' / 'history' / 'days' settings keys, a decision frozen at the 2 PM cutoff, and a later recheck.
  *   - rain-out.js loadOccupancy / conflictsForTarget (one snapshot, read-only) and scheduling/blackout-dates.js
  *     getBlackoutDates (strict: a failed read stops the run), for a day move.
  *
@@ -61,7 +61,6 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { getNwsHourlyRain, getNwsHourlyRainPatient } = require('../weather-forecast');
 const rainPass = require('../auto-dispatch/rain-pass');
-const rainMode = require('../ads/rain-mode');
 const workHours = require('./work-hour-rain');
 const { withCatalogKeys, RAIN_AFTER_HOURS } = require('./rain-fit');
 const { loadSeriesRows, planMovesOf } = require('./rain-plan-moves');
@@ -84,6 +83,21 @@ const ACTIONS = new Set(['reorder', 'day_move']);
 const RAIN_CALLS = new Set([...ACTIONS, 'call_list']);
 // The next work day is looked for this many days ahead (a Friday cutoff: Saturday; a closure week can push it further).
 const NEXT_WORK_SCAN = 8;
+const RAIN_HOURS = 4;
+const SCORE_MAX = 3;
+const SCORE_GIVE_UP_DAYS = 7;
+
+async function readZoneChances(day, { read = getNwsHourlyRain } = {}) {
+  const zones = Object.keys(ZONE_COORDS);
+  const chances = {};
+  await Promise.all(zones.map(async (zone) => {
+    const hours = await getNwsHourlyRainPatient(ZONE_COORDS[zone].lat, ZONE_COORDS[zone].lng, { read });
+    if (!Array.isArray(hours)) return;
+    const readings = workHours.workHourChances(hours, day);
+    if (readings.some((v) => v != null)) chances[zone] = readings;
+  }));
+  return chances;
+}
 
 const toMin = (hhmm) => {
   const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
@@ -420,9 +434,9 @@ async function planDay({ now, conn, day, today, read, deps }) {
   let problem = null;
   if (unresolved > 0) problem = `no work day within ${NEXT_WORK_SCAN} days of ${day} for ${unresolved} visit(s): nothing is frozen`;
   else if (eligible > 0 && unread === eligible) problem = `forecast unread for all ${unread} outdoor visit(s) on ${day}`;
-  // The forecast numbers per area for the work hours (the ads record's reader, NWS only), kept so the day can be replayed.
-  const forecast = await rainMode.forecastDay(day, { read }).catch(() => null);
-  return { ...decided, problem, chances: forecast?.chances || null };
+  // The forecast numbers per area for the work hours (NWS only), kept so the day can be replayed.
+  const chances = await readZoneChances(day, { read }).catch(() => null);
+  return { ...decided, problem, chances };
 }
 
 // --- scoring ---------------------------------------------------------------------------------------------------
@@ -497,10 +511,10 @@ async function scoreDay(row, now, { fetchObs = workHours.fetchHourlyObs, ...opts
   // A read that failed (IEM refused, timed out) is "not read this run": never a score, never a give-up.
   if (!obs) return null;
   const { measured, gaps } = measureVisits(row, obs);
-  // The day by forecast area, by the one rule the ads record uses (wetDayFrom), to read beside the visits.
+  // The day by forecast area (wetDayFrom), to read beside the visits.
   const zones = Object.keys(ZONE_COORDS);
-  const areas = workHours.measureAreas(obs, zones, rainMode.RAIN_HOURS);
-  const aged = etDateString(now) >= plusDays(row.day, rainMode.SCORE_GIVE_UP_DAYS);
+  const areas = workHours.measureAreas(obs, zones, RAIN_HOURS);
+  const aged = etDateString(now) >= plusDays(row.day, SCORE_GIVE_UP_DAYS);
   const dayVerdict = workHours.wetDayFrom(areas, { final: aged });
   const partial = gaps.length > 0 || dayVerdict.partial;
   if (partial && !aged) return null;
@@ -526,7 +540,7 @@ async function scorePastDays(days, now, opts) {
   const due = Object.keys(days)
     .filter((d) => d < today && days[d].score?.basis !== 'work_hours' && (days[d].cutoff || days[d].recheck))
     .sort((a, b) => tried(a).localeCompare(tried(b)) || a.localeCompare(b))
-    .slice(0, rainMode.SCORE_MAX);
+    .slice(0, SCORE_MAX);
   const scored = [];
   for (const day of due) {
     const score = await scoreDay(days[day], now, opts);
@@ -635,6 +649,9 @@ module.exports = {
   HISTORY_KEY,
   DAYS_KEY,
   MAX_PROPOSALS,
+  RAIN_HOURS,
+  SCORE_MAX,
+  SCORE_GIVE_UP_DAYS,
   targetDay,
   decideDay,
   scoreDay,
