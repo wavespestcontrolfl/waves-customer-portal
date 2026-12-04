@@ -94,11 +94,22 @@ function addRunnerDestructureKinds(idNode, map, rootAliases, mutedAliases) {
   }
 }
 
+function isConditionalTestAlias(node, rootAliases, runnerNs) {
+  if (!node || node.type !== 'ConditionalExpression') return false;
+  const ok = (b) => isTestRootChain(b, rootAliases, runnerNs)
+    || (isMemberLike(b) && isTestRootChain(b.object, rootAliases, runnerNs) && memberPropName(b) === 'skip');
+  return ok(node.consequent) && ok(node.alternate);
+}
+
+function isRunnerInitExpr(init, rootAliases, runnerNs) {
+  return isTestRootChain(init, rootAliases, runnerNs) || isConditionalTestAlias(init, rootAliases, runnerNs);
+}
+
 function addSingleVarDeclKind(d, map, rootAliases, runnerNs, mutedAliases) {
   const isRunnerReq = isRunnerRequireCall(d.init);
   if (d.id?.type === 'Identifier') {
     const isMutedAlias = mutedAliases.has(d.id.name) && Boolean(d.init);
-    const isRootAlias = Boolean(d.init && (isRunnerReq || isTestRootChain(d.init, rootAliases, runnerNs)));
+    const isRootAlias = Boolean(d.init && (isRunnerReq || isRunnerInitExpr(d.init, rootAliases, runnerNs)));
     map.set(d.id.name, isMutedAlias ? 'muted' : (isRootAlias ? 'alias' : 'local'));
   } else if (isRunnerReq && d.id?.type === 'ObjectPattern') {
     addRunnerDestructureKinds(d.id, map, rootAliases, mutedAliases);
@@ -197,7 +208,7 @@ function isTestRootChain(node, rootAliases, runnerNs = new Set(), scopes = null)
     const prop = memberPropName(node);
     const isNsObj = node.object?.type === 'Identifier' && runnerNs.has(node.object.name);
     if ((isGlobalObj(node.object) || isNsObj) && prop && TEST_ROOTS.has(prop)) return true;
-    if (prop && TEST_CHAIN_PROPS.has(prop)) return isTestRootChain(node.object, rootAliases, runnerNs, scopes);
+    if (prop && (TEST_CHAIN_PROPS.has(prop) || COND_MUTED_PROPS.has(prop))) return isTestRootChain(node.object, rootAliases, runnerNs, scopes);
   }
   return false;
 }
@@ -261,7 +272,7 @@ function collectAliasesAndConsts(ast) {
   for (let pass = 0; pass < 4; pass += 1) {
     let grew = false;
     for (const [name, init] of aliasDecls) {
-      if (!rootAliases.has(name) && isTestRootChain(init, rootAliases, runnerNs)) { rootAliases.add(name); grew = true; }
+      if (!rootAliases.has(name) && isRunnerInitExpr(init, rootAliases, runnerNs)) { rootAliases.add(name); grew = true; }
     }
     for (const [name, init] of constDecls) {
       if (!constNames.has(name) && !mutated.has(name) && isConstantExpr(init, constNames)) {

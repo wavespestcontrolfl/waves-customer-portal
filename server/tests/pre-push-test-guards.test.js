@@ -143,6 +143,14 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.stderr).toMatch(/test-guard-baselines\.json is shrink-only/);
 
+    // Owner-approved baseline increase + new brittle test succeeds, and an unrelated follow-up push stays allowed
+    writeAndCommit(work, {
+      'server/tests/new.test.js': "jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));\n",
+    }, 'add approved feature-gates mock matching raised cap');
+    expect(pushResult(work, { ALLOW_GOLDEN_EDIT: '1' }, 'HEAD:refs/heads/grow-baseline').ok).toBe(true);
+    writeAndCommit(work, { 'server/tests/follow-up-ok.test.js': "test('ok', () => expect(1).toBe(1));\n" }, 'unrelated follow-up after approved cap');
+    expect(pushResult(work, {}, 'HEAD:refs/heads/grow-baseline').ok).toBe(true);
+
     resetBranch(work, 'shrink-baseline-mismatch');
     writeAndCommit(work, {
       [BASELINE]: JSON.stringify({

@@ -63,6 +63,9 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
       ['vitest skipIf(const true)', "const OFF = true; it.skipIf(OFF)('a', () => {});"],
       ['explicit @jest/globals fit import', "import { fit } from '@jest/globals'; fit('focused', () => {});"],
       ['aliased @jest/globals xit import', "import { xit as skipCase } from '@jest/globals'; skipCase('muted', () => {});"],
+      ['conditional DB-skip alias + .only()', "const describeDb = process.env.DATABASE_URL ? describe : describe.skip; describeDb.only('focused', () => {});"],
+      ['conditional DB-skip alias + .skip()', "const maybeTest = SKIP ? test.skip : test; maybeTest.skip('muted', () => {});"],
+      ['skipIf() alias + .only()', "const d = describe.skipIf(!process.env.DATABASE_URL); d.only('focused', () => {});"],
       ['unparseable syntax fails closed', "test.skip('broken' => {{{{"],
     ])('flags %s', (_label, src) => {
       const hits = checkMutedTestsInSource(SAMPLE_SERVER_TEST, src);

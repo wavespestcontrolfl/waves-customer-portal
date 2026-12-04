@@ -107,6 +107,11 @@ function checkLockedGoldenDiff(cwd, baseRef, mergeBase, remoteSha, headRef, main
   return hits;
 }
 
+function gitMergeBase(cwd, a, b) {
+  if (!a || !b) return null;
+  return (gitProbe(cwd, ['merge-base', a, b]) || '').trim() || null;
+}
+
 function checkBaselineFileChange(cwd, baseRef, mergeBase, remoteSha, headRef, mainFresh, remoteRef = '') {
   const ffFollowUp = isFastForwardFollowUp(cwd, remoteSha, headRef, remoteRef);
   const diffRefs = ffFollowUp ? [remoteSha] : [mergeBase, remoteSha].filter(Boolean);
@@ -115,8 +120,9 @@ function checkBaselineFileChange(cwd, baseRef, mergeBase, remoteSha, headRef, ma
     gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', ref, headRef, '--', BASELINE_REL]),
   ));
   if (entries.length === 0) return [];
-  const mainMovedBaseline = Boolean(baseRef && mergeBase && gitBlobOid(cwd, baseRef, BASELINE_REL) !== gitBlobOid(cwd, mergeBase, BASELINE_REL));
-  if (mainMovedBaseline && entries.every((e) => entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e))) return [];
+  const prevMergeBase = ffFollowUp ? gitMergeBase(cwd, baseRef, remoteSha) : mergeBase;
+  const mainMoved = Boolean(prevMergeBase && gitBlobOid(cwd, baseRef, BASELINE_REL) !== gitBlobOid(cwd, prevMergeBase, BASELINE_REL));
+  if (mainMoved && entries.every((e) => entryMatchesFreshMain(cwd, mainFresh, baseRef, headRef, e))) return [];
   if (entries.some((e) => e.status === 'D' || e.status.startsWith('R'))) return [`${BASELINE_REL} cannot be deleted or renamed without ALLOW_GOLDEN_EDIT=1`];
   const headParsed = parseJson(gitBlobText(cwd, headRef, BASELINE_REL));
   if (!headParsed) return [`${BASELINE_REL} is not valid JSON`];
@@ -155,17 +161,18 @@ function collectTightenedFiles(baseData, headData) {
   return out;
 }
 
-function effectiveCap(baseVal, headVal, allowGoldenEdit) {
-  if (allowGoldenEdit) return headVal;
-  return Math.min(baseVal, headVal);
+function effectiveCap(baseData, headData, section, relPath, allowGoldenEdit) {
+  const baseVal = baseData[section]?.[relPath] || 0;
+  const headVal = headData[section]?.[relPath] || 0;
+  return allowGoldenEdit ? headVal : Math.min(baseVal, headVal);
 }
 
-function checkChangedTests(cwd, baseRef, mergeBase, remoteSha, headRef, allowGoldenEdit = false) {
-  const baseBaseline = loadBaselineFromRefs(cwd, [baseRef, mergeBase, remoteSha, headRef]);
+function checkChangedTests(cwd, baseRef, mergeBase, remoteSha, headRef, allowGoldenEdit = false, remoteRef = '') {
+  const ffFollowUp = isFastForwardFollowUp(cwd, remoteSha, headRef, remoteRef);
+  const baseBaseline = loadBaselineFromRefs(cwd, ffFollowUp ? [remoteSha, baseRef, mergeBase, headRef] : [baseRef, mergeBase, remoteSha, headRef]);
   const headBaseline = parseJson(gitBlobText(cwd, headRef, BASELINE_REL)) || baseBaseline;
   const fileSet = new Set(listChangedTestFiles(cwd, mergeBase || remoteSha || baseRef, headRef));
-  for (const f of collectTightenedFiles(baseBaseline, headBaseline)) fileSet.add(f);
-  if (fileSet.size === 0) return { muted: [], brittle: [] };
+  collectTightenedFiles(baseBaseline, headBaseline).forEach((f) => fileSet.add(f));
   const muted = [];
   const brittle = [];
   for (const relPath of fileSet) {
@@ -175,10 +182,10 @@ function checkChangedTests(cwd, baseRef, mergeBase, remoteSha, headRef, allowGol
     const ast = parseTestAst(src, absPath);
     for (const h of checkMutedTestsInSource(absPath, src, ast)) muted.push(`${relPath}:${h.line} [no-muted-tests] ${h.reason} — ${h.excerpt}`);
     const fg = checkFeatureGatesMockInSource(absPath, src, ast);
-    const fgCap = effectiveCap(baseBaseline.featureGatesMocks?.[relPath] || 0, headBaseline.featureGatesMocks?.[relPath] || 0, allowGoldenEdit);
+    const fgCap = effectiveCap(baseBaseline, headBaseline, 'featureGatesMocks', relPath, allowGoldenEdit);
     if (fg.length > fgCap) brittle.push(`${relPath}:${fg[0].line} [no-feature-gates-mock] ${fg.length} > baseline ${fgCap}`);
     const sl = checkSourceCharSliceInSource(absPath, src, ast);
-    const slCap = effectiveCap(baseBaseline.sourceCharSlice?.[relPath] || 0, headBaseline.sourceCharSlice?.[relPath] || 0, allowGoldenEdit);
+    const slCap = effectiveCap(baseBaseline, headBaseline, 'sourceCharSlice', relPath, allowGoldenEdit);
     if (sl.length > slCap) brittle.push(`${relPath}:${sl[0].line} [no-source-char-slice-guard] ${sl.length} > baseline ${slCap}`);
   }
   return { muted, brittle };
@@ -196,7 +203,7 @@ function resolveComparisonRefs(cwd, baseRef, remoteSha, headRef) {
     return { error: `[test-guards] BLOCKED — ${baseRef || 'origin/main'} is missing locally in an existing repo. Run git fetch origin main and retry.` };
   }
   const base = hasBase ? baseRef : null;
-  const mergeBase = base ? (gitProbe(cwd, ['merge-base', base, headRef]) || '').trim() || null : null;
+  const mergeBase = gitMergeBase(cwd, base, headRef);
   if (base && !mergeBase) {
     return { error: `[test-guards] BLOCKED — no merge-base between ${base} and ${headRef.slice(0, 9)}. Fetch/sync origin/main and retry.` };
   }
@@ -208,7 +215,7 @@ function runChecks({ cwd, baseRef, headRef, remoteSha = '', remoteRef = '', main
   if (refs.error) return { ok: false, errors: [refs.error], goldenHits: [], baselineHits: [], muted: [], brittle: [] };
   const goldenHits = checkLockedGoldenDiff(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh, remoteRef);
   const baselineHits = checkBaselineFileChange(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh, remoteRef);
-  const { muted, brittle } = checkChangedTests(cwd, refs.base, refs.mergeBase, refs.remote, headRef, allowGoldenEdit);
+  const { muted, brittle } = checkChangedTests(cwd, refs.base, refs.mergeBase, refs.remote, headRef, allowGoldenEdit, remoteRef);
   const errors = [];
   if (muted.length) errors.push('[test-guards] BLOCKED — muted/focused tests are forbidden (zero bypass):', ...muted.map((m) => `    ${m}`));
   if (brittle.length) errors.push('[test-guards] BLOCKED — new brittle test pattern exceeds baseline:', ...brittle.map((b) => `    ${b}`));
