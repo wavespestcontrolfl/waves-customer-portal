@@ -478,6 +478,7 @@ const AdminRecruitingPage = lazyWithRetry(() => import('./pages/admin/Recruiting
 const TechLawnDiagnosticPage = lazyWithRetry(() => import('./pages/tech/TechLawnDiagnosticPage'));
 const TechSocialPostPage = lazyWithRetry(() => import('./pages/tech/TechSocialPostPage'));
 const TechTruckCheckPage = lazyWithRetry(() => import('./pages/tech/TechTruckCheckPage'));
+const TechRedTagsPage = lazyWithRetry(() => import('./pages/tech/TechRedTagsPage'));
 const AdminAdsPage = lazyWithRetry(() => import('./pages/admin/AdsPage'));
 const AdminSEOPage = lazyWithRetry(() => import('./pages/admin/SEOPage'));
 const AdminBlogPage = lazyWithRetry(() => import('./pages/admin/BlogPage'));
@@ -959,6 +960,8 @@ export default function App() {
               <Route path="lawn-diagnostic" element={<Suspense fallback={<RouteFallback label="Loading lawn diagnostic..." />}><TechLawnDiagnosticPage /></Suspense>} />
               <Route path="social-post" element={<Suspense fallback={<RouteFallback label="Loading social post..." />}><TechSocialPostPage /></Suspense>} />
               <Route path="truck-check" element={<Suspense fallback={<RouteFallback label="Loading truck check…" />}><TechTruckCheckPage /></Suspense>} />
+              <Route path="red-tags" element={<Suspense fallback={<RouteFallback label="Loading red tags…" />}><TechRedTagsPage /></Suspense>} />
+              <Route path="red-tag/:code" element={<Suspense fallback={<RouteFallback label="Loading red tag…" />}><TechRedTagsPage /></Suspense>} />
             </Route>
           </Route>
           <Route

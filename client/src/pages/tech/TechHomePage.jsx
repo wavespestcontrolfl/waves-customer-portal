@@ -1158,6 +1158,7 @@ export default function TechHomePage({ section = 'today' }) {
     { label: 'Protocols & SOPs', description: 'Treatment references and field procedures', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
     { label: 'Field Reference', description: 'Approved SOPs, product labels, protocols, and pest ID', icon: 'reference', onClick: () => navigate(`${base}/reference${visitSearch}`) },
     ...truckCheckTool(truckKit.data, () => navigate(`${base}/truck-check${visitSearch}`)),
+    { label: 'Red Tags', description: 'Pull a red tag when you open a sealed spare bottle', icon: 'protocol', onClick: () => navigate(`${base}/red-tags${visitSearch}`) },
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(`${base}/lawn-diagnostic${visitSearch}`) },
     projectReportTool({ saved, projectServices, loading, onClick: handleProjectQuickAction }),
     ...(estimateSetup ? [{ label: 'Estimates', description: 'Quote a customer or a new person, and see your estimates', icon: 'estimate', onClick: () => setEstimateTarget({ service: null }) }] : []),

@@ -1321,6 +1321,26 @@
       }
     },
     {
+      "id": "084579c562dfaade11440ed0",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/TechRedTagsPage.jsx",
+        "line": 104,
+        "handler": "SingleTagCard"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/inventory/red-tags/code/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "XZkqPWZmIF2LEhlqiZfdSNTH61yUMv-KAuFmSSvMrZg",
+      "exception": {
+        "review": "Owner 2026-12-03 Red-Tag Two-Bin Tech Mobile UI (PR 1b): mobile QR scan confirm screen (/admin/today/red-tag/:code) and truck list (/admin/today/red-tags) with strict POST-only pull and 5-day cooldown confirm. Tests: TechRedTagsPage.test.jsx, admin-usage-routes.test.js.",
+        "reason": "Field technician QR bottle-tag scan and confirm screen; not an Intelligence Bar chat command (stays unmapped in the IB denominator)."
+      }
+    },
+    {
       "id": "086c80680e569f0d820ba84c",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -16685,6 +16705,26 @@
       }
     },
     {
+      "id": "63d4ce006b5704b526da86eb",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/TechRedTagsPage.jsx",
+        "line": 173,
+        "handler": "TechRedTagsPage"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/inventory/red-tags",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "zOlJtn0iUFuvIILs7aMGPUbyuYs7OANz1KL9ghH49ak",
+      "exception": {
+        "review": "Owner 2026-12-03 Red-Tag Two-Bin Tech Mobile UI (PR 1b): mobile QR scan confirm screen (/admin/today/red-tag/:code) and truck list (/admin/today/red-tags) with strict POST-only pull and 5-day cooldown confirm. Tests: TechRedTagsPage.test.jsx, admin-usage-routes.test.js.",
+        "reason": "Field technician QR bottle-tag scan and confirm screen; not an Intelligence Bar chat command (stays unmapped in the IB denominator)."
+      }
+    },
+    {
       "id": "63ddfb6f4632aa6280692fa8",
       "module": "CompliancePage.jsx",
       "ui": {
@@ -30403,6 +30443,26 @@
       },
       "baselineFingerprint": "FLV_5j4AFAHcshAVKRpWQzNYKA-HTcT1dypOzhzd5OI",
       "status": "unmapped"
+    },
+    {
+      "id": "b6564bd4a23fd6ca598562f5",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/pages/tech/TechRedTagsPage.jsx",
+        "line": 119,
+        "handler": "submitPull"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/inventory/red-tags/code/:param/pull",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "H9bZMsYqLGzIW5it69dis8Am9xQGYsYBVyX0Tsel5Ww",
+      "exception": {
+        "review": "Owner 2026-12-03 Red-Tag Two-Bin Tech Mobile UI (PR 1b): mobile QR scan confirm screen (/admin/today/red-tag/:code) and truck list (/admin/today/red-tags) with strict POST-only pull and 5-day cooldown confirm. Tests: TechRedTagsPage.test.jsx, admin-usage-routes.test.js.",
+        "reason": "Field technician QR bottle-tag scan and confirm screen; not an Intelligence Bar chat command (stays unmapped in the IB denominator)."
+      }
     },
     {
       "id": "b65a5ea07b07654f11be7c82",
