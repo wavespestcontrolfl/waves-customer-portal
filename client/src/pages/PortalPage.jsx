@@ -10480,7 +10480,7 @@ function PropertyTab({
         }}
       />}
 
-      <ServicePrefsSection />
+      {!isSecondaryProperty && <ServicePrefsSection />}
 
       <PropertySection
         id="access"
