@@ -9,15 +9,21 @@
  *    deduplicated `leads` row (`first_contact_channel: 'sms'`, `customer_id: null`).
  *  - NEVER inserts into `customers` or `customer_accounts`.
  *  - NEVER sends any outbound customer SMS/email/call.
- *  - Skips spoke domains, van wrap, AI chat line, tech lines, known customers,
+ *  - Skips spoke domains, van wrap, AI chat line, tech lines, known primary /
+ *    secondary / service-contact callers (and failed lookups), standalone
+ *    carrier commands (STOP/HELP/START while preserving bare-YES replies),
  *    staff senders, reactions, courtesy-only replies, and internal numbers.
+ *  - Shared office/main lines keep lead_source_id null (never credit website
+ *    without evidence) while retaining to_phone in extracted_data.
+ *  - Dedicated paid ad numbers (Google Ads / Facebook) persist `is_paid: true`
+ *    on `ad_service_attribution`, and funnel stamping runs AFTER the lead
+ *    transaction commits so a funnel SQL error never aborts or rolls back the
+ *    lead row.
  */
 
-const mockStampLeadFunnelRow = jest.fn(async () => ({ stamped: true }));
 const mockSendCustomerMessage = jest.fn(async () => { throw new Error('Must never send customer SMS'); });
 const mockSendSMS = jest.fn(async () => { throw new Error('Must never send Twilio SMS'); });
 
-jest.mock('../services/lead-funnel-bridge', () => ({ stampLeadFunnelRow: mockStampLeadFunnelRow }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: mockSendCustomerMessage }));
 jest.mock('../services/twilio', () => ({ sendSMS: mockSendSMS }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -26,53 +32,100 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const {
   captureHubInboundSmsLead,
   isHubSmsLeadLine,
+  isSharedOfficeOrMainLine,
+  isStandaloneCarrierCommand,
 } = require('../services/sms-inbound-lead');
 
-function makeFakeDb({ existingLead = null, leadSourceRow = { id: 'src-web-1' } } = {}) {
+function makeFakeDb({
+  existingLead = null,
+  leadSourceRow = { id: 'src-web-1', source_type: 'main_site' },
+  failFunnelInsert = false,
+} = {}) {
   const insertedLeads = [];
+  const insertedFunnelRows = [];
   const locks = [];
+  let inTransaction = false;
+  let funnelCalledInsideTx = false;
 
-  function builder(table) {
-    const q = {
-      where: () => q,
-      whereNull: () => q,
-      whereNotNull: () => q,
-      whereIn: () => q,
-      whereRaw: () => q,
-      orderBy: () => q,
-      first: async () => {
-        if (table === 'leads') return existingLead;
-        if (table === 'lead_sources') return leadSourceRow;
-        return null;
-      },
-      insert: (row) => {
-        if (table === 'customers' || table === 'customer_accounts') {
-          throw new Error('Cold SMS lead capture must never mint customer rows');
-        }
-        const stored = { id: `lead-${insertedLeads.length + 1}`, ...row };
-        if (table === 'leads') insertedLeads.push(stored);
-        return {
-          returning: async () => [stored],
-        };
-      },
+  function makeQueryHandle(isTrx) {
+    function builder(table) {
+      const q = {
+        where: () => q,
+        whereNull: () => q,
+        whereNotNull: () => q,
+        whereIn: () => q,
+        whereRaw: () => q,
+        orderBy: () => q,
+        first: async () => {
+          if (table === 'leads') return existingLead;
+          if (table === 'lead_sources') return leadSourceRow;
+          return null;
+        },
+        insert: (row) => {
+          if (table === 'customers' || table === 'customer_accounts') {
+            throw new Error('Cold SMS lead capture must never mint customer rows');
+          }
+          if (table === 'ad_service_attribution') {
+            if (isTrx || inTransaction) funnelCalledInsideTx = true;
+            if (failFunnelInsert) {
+              return {
+                onConflict: () => ({
+                  ignore: () => ({
+                    returning: async () => { throw new Error('simulated funnel SQL error'); },
+                  }),
+                }),
+              };
+            }
+            const stored = { id: `attr-${insertedFunnelRows.length + 1}`, ...row };
+            insertedFunnelRows.push(stored);
+            return {
+              onConflict: () => ({
+                ignore: () => ({
+                  returning: async () => [{ id: stored.id }],
+                }),
+              }),
+            };
+          }
+          const stored = { id: `lead-${insertedLeads.length + 1}`, ...row };
+          if (table === 'leads') insertedLeads.push(stored);
+          return {
+            returning: async () => [stored],
+          };
+        },
+      };
+      return q;
+    }
+
+    builder.raw = async (sql, bindings) => {
+      if (String(sql).includes('pg_advisory_xact_lock')) locks.push(bindings);
+      return { rows: [] };
     };
-    return q;
+    builder.isTransaction = isTrx;
+    builder.transaction = async (fn) => {
+      inTransaction = true;
+      try {
+        return await fn(makeQueryHandle(true));
+      } finally {
+        inTransaction = false;
+      }
+    };
+    return builder;
   }
 
-  builder.raw = async (sql, bindings) => {
-    if (String(sql).includes('pg_advisory_xact_lock')) locks.push(bindings);
-    return { rows: [] };
+  return {
+    db: makeQueryHandle(false),
+    insertedLeads,
+    insertedFunnelRows,
+    locks,
+    getFunnelCalledInsideTx: () => funnelCalledInsideTx,
   };
-  builder.transaction = async (fn) => fn(builder);
-
-  return { db: builder, insertedLeads, locks };
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
 });
 
-describe('isHubSmsLeadLine (spoke isolation & hub line allowlist)', () => {
+describe('isHubSmsLeadLine & isSharedOfficeOrMainLine', () => {
   test('allows hub web-only, main, office, GBP, and paid tracking lines', () => {
     expect(isHubSmsLeadLine('+19412542617')).toBe(true); // main_site_web
     expect(isHubSmsLeadLine(TWILIO_NUMBERS.mainLine.number)).toBe(true);
@@ -90,11 +143,32 @@ describe('isHubSmsLeadLine (spoke isolation & hub line allowlist)', () => {
     expect(isHubSmsLeadLine(TWILIO_NUMBERS.tollFree.number)).toBe(false);
     expect(isHubSmsLeadLine(TWILIO_NUMBERS.fieldTech[0].number)).toBe(false);
   });
+
+  test('identifies shared office/main lines vs dedicated website/ad tracking lines', () => {
+    expect(isSharedOfficeOrMainLine(TWILIO_NUMBERS.mainLine.number)).toBe(true);
+    expect(isSharedOfficeOrMainLine(TWILIO_NUMBERS.locations.sarasota.number)).toBe(true);
+    expect(isSharedOfficeOrMainLine('+19412542617')).toBe(false);
+    expect(isSharedOfficeOrMainLine(TWILIO_NUMBERS.paidTracking.googleAdsPest.number)).toBe(false);
+  });
+});
+
+describe('isStandaloneCarrierCommand', () => {
+  test('blocks STOP, HELP, START, and UNSUBSCRIBE but preserves bare-YES replies', () => {
+    expect(isStandaloneCarrierCommand('STOP')).toBe(true);
+    expect(isStandaloneCarrierCommand('HELP')).toBe(true);
+    expect(isStandaloneCarrierCommand('INFO')).toBe(true);
+    expect(isStandaloneCarrierCommand('START')).toBe(true);
+    expect(isStandaloneCarrierCommand('YES', { bareYesReply: false })).toBe(true);
+    expect(isStandaloneCarrierCommand('YES', { bareYesReply: true })).toBe(false);
+    expect(isStandaloneCarrierCommand('Do you spray for ghost ants?')).toBe(false);
+  });
 });
 
 describe('captureHubInboundSmsLead', () => {
-  test('creates one tracked sms lead for an unknown visitor texting main_site_web with zero customer SMS', async () => {
-    const { db, insertedLeads, locks } = makeFakeDb({ leadSourceRow: { id: 'src-main-web' } });
+  test('creates one tracked organic web sms lead for main_site_web with zero customer SMS and post-commit funnel stamp', async () => {
+    const { db, insertedLeads, insertedFunnelRows, locks, getFunnelCalledInsideTx } = makeFakeDb({
+      leadSourceRow: { id: 'src-main-web', source_type: 'main_site' },
+    });
     const res = await captureHubInboundSmsLead({
       fromPhone: '+19415550199',
       toPhone: '+19412542617',
@@ -117,19 +191,81 @@ describe('captureHubInboundSmsLead', () => {
       status: 'new',
       is_residential: true,
     });
-    expect(insertedLeads[0].transcript_summary).toContain('ghost ants');
-    expect(JSON.parse(insertedLeads[0].extracted_data)).toMatchObject({
-      source: 'sms_inbound',
-      to_phone: '+19412542617',
-      customer_messaged: false,
+    expect(insertedFunnelRows).toHaveLength(1);
+    expect(insertedFunnelRows[0]).toMatchObject({
+      lead_id: 'lead-1',
+      lead_source: 'waves_website',
+      is_paid: false,
+      funnel_stage: 'lead',
     });
-    expect(mockStampLeadFunnelRow).toHaveBeenCalledTimes(1);
+    expect(getFunnelCalledInsideTx()).toBe(false);
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mockSendSMS).not.toHaveBeenCalled();
   });
 
+  test('counts inbound texts to dedicated Google Ads and Facebook tracking numbers as paid leads', async () => {
+    const ga = makeFakeDb({
+      leadSourceRow: { id: 'src-ga-1', source_type: 'google_ads' },
+    });
+    const gaRes = await captureHubInboundSmsLead({
+      fromPhone: '+19415550144',
+      toPhone: TWILIO_NUMBERS.paidTracking.googleAdsPest.number,
+      body: 'Need termite inspection quote',
+      messageSid: 'SM-ga-001',
+      database: ga.db,
+    });
+    expect(gaRes).toEqual({ created: true, leadId: 'lead-1', leadSourceId: 'src-ga-1' });
+    expect(ga.insertedFunnelRows).toHaveLength(1);
+    expect(ga.insertedFunnelRows[0]).toMatchObject({
+      lead_id: 'lead-1',
+      lead_source: 'google_ads',
+      is_paid: true,
+    });
+  });
+
+  test('keeps acquisition source unknown (null) for shared office/main numbers while retaining to_phone evidence', async () => {
+    const { db, insertedLeads, insertedFunnelRows } = makeFakeDb({
+      leadSourceRow: { id: 'src-wrong-website-match', source_type: 'main_site' },
+    });
+    const res = await captureHubInboundSmsLead({
+      fromPhone: '+19415550155',
+      toPhone: TWILIO_NUMBERS.mainLine.number,
+      body: 'Can you spray for ants tomorrow?',
+      messageSid: 'SM-main-001',
+      database: db,
+    });
+
+    expect(res).toEqual({ created: true, leadId: 'lead-1', leadSourceId: null });
+    expect(insertedLeads).toHaveLength(1);
+    expect(insertedLeads[0].lead_source_id).toBeNull();
+    expect(JSON.parse(insertedLeads[0].extracted_data)).toMatchObject({
+      to_phone: TWILIO_NUMBERS.mainLine.number,
+      shared_line: true,
+      source_channel: 'unknown',
+    });
+    expect(insertedFunnelRows).toHaveLength(0);
+  });
+
+  test('commits lead cleanly even if post-commit funnel stamp SQL fails', async () => {
+    const { db, insertedLeads, getFunnelCalledInsideTx } = makeFakeDb({
+      leadSourceRow: { id: 'src-main-web', source_type: 'main_site' },
+      failFunnelInsert: true,
+    });
+    const res = await captureHubInboundSmsLead({
+      fromPhone: '+19415550166',
+      toPhone: '+19412542617',
+      body: 'Quote for roaches please',
+      messageSid: 'SM-funnel-err',
+      database: db,
+    });
+
+    expect(res).toEqual({ created: true, leadId: 'lead-1', leadSourceId: 'src-main-web' });
+    expect(insertedLeads).toHaveLength(1);
+    expect(getFunnelCalledInsideTx()).toBe(false);
+  });
+
   test('reuses an existing open lead instead of creating a duplicate', async () => {
-    const { db, insertedLeads } = makeFakeDb({ existingLead: { id: 'open-lead-77' } });
+    const { db, insertedLeads, insertedFunnelRows } = makeFakeDb({ existingLead: { id: 'open-lead-77' } });
     const res = await captureHubInboundSmsLead({
       fromPhone: '+19415550199',
       toPhone: '+19412542617',
@@ -140,13 +276,18 @@ describe('captureHubInboundSmsLead', () => {
 
     expect(res).toEqual({ created: false, reused: true, leadId: 'open-lead-77' });
     expect(insertedLeads).toHaveLength(0);
-    expect(mockStampLeadFunnelRow).not.toHaveBeenCalled();
+    expect(insertedFunnelRows).toHaveLength(0);
   });
 
-  test('skips spoke tracking lines, known customers, staff, reactions, courtesy replies, and internal numbers', async () => {
+  test('skips known secondary/service-contact callers, lookup failures, carrier commands, spokes, staff, reactions, and courtesy replies', async () => {
     const cases = [
       { label: 'spoke domain', args: { fromPhone: '+19415550199', toPhone: '+19413265011', body: 'Need pest help' } },
       { label: 'known customer', args: { customer: { id: 'cust-1' }, fromPhone: '+19415550199', toPhone: '+19412542617', body: 'Hi' } },
+      { label: 'known secondary/service contact', args: { knownCallerRecord: { id: 'cust-2', matchSlot: 'secondary_phone' }, fromPhone: '+19415550199', toPhone: '+19412542617', body: 'Gate code is 1234' } },
+      { label: 'known caller lookup failed', args: { knownCallerLookupFailed: true, fromPhone: '+19415550199', toPhone: '+19412542617', body: 'Need reschedule' } },
+      { label: 'standalone STOP', args: { fromPhone: '+19415550199', toPhone: '+19412542617', body: 'STOP' } },
+      { label: 'standalone HELP', args: { fromPhone: '+19415550199', toPhone: '+19412542617', body: 'HELP' } },
+      { label: 'complianceCommand flag', args: { complianceCommand: true, fromPhone: '+19415550199', toPhone: '+19412542617', body: 'START' } },
       { label: 'staff sender', args: { staffSender: true, fromPhone: '+19415550199', toPhone: '+19412542617', body: 'Test' } },
       { label: 'reaction', args: { smsReaction: true, fromPhone: '+19415550199', toPhone: '+19412542617', body: 'Liked "Hi"' } },
       { label: 'courtesy only', args: { courtesyOnly: true, fromPhone: '+19415550199', toPhone: '+19412542617', body: 'Thanks!' } },
@@ -165,8 +306,23 @@ describe('captureHubInboundSmsLead', () => {
     expect(mockSendSMS).not.toHaveBeenCalled();
   });
 
-  test('supports photo-only inbound MMS messages without text body', async () => {
+  test('allows bare YES reply when webhook marked bareYesReply=true', async () => {
     const { db, insertedLeads } = makeFakeDb();
+    const res = await captureHubInboundSmsLead({
+      fromPhone: '+19415550188',
+      toPhone: '+19412542617',
+      body: 'YES',
+      bareYesReply: true,
+      complianceCommand: false,
+      messageSid: 'SM-bare-yes',
+      database: db,
+    });
+    expect(res.created).toBe(true);
+    expect(insertedLeads).toHaveLength(1);
+  });
+
+  test('supports photo-only inbound MMS messages without text body', async () => {
+    const { db, insertedLeads } = makeFakeDb({ leadSourceRow: { id: 'src-gbp-srq', source_type: 'gbp' } });
     const res = await captureHubInboundSmsLead({
       fromPhone: '+19415550199',
       toPhone: TWILIO_NUMBERS.gbpTracking.sarasota.number,

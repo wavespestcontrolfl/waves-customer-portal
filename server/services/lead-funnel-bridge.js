@@ -258,7 +258,7 @@ function storedTouch(lead) {
 // lead source's channel with its click ids as the paid evidence (r11 P2).
 // Null when the row should get no funnel row at all (no channel — offline /
 // word-of-mouth / undecided), exactly as its own intake would have decided.
-async function resolveStoredTouch(db, lead) {
+async function resolveStoredTouch(db, lead, { paidEvidence = false } = {}) {
   // Lazy: both modules load the db module at require time.
   const { attributionForSourceType } = require('./ads/call-attribution');
   const touch = storedTouch(lead);
@@ -281,7 +281,7 @@ async function resolveStoredTouch(db, lead) {
     detail: null,
     utmCampaign: null,
     utmTerm: null,
-    isPaid: !!channel.isPaid && PAID_CLICK_ID_COLUMNS.some((col) => !!lead[col]),
+    isPaid: !!channel.isPaid && (paidEvidence === true || PAID_CLICK_ID_COLUMNS.some((col) => !!lead[col])),
   };
 }
 
@@ -314,12 +314,12 @@ async function resolveStoredTouch(db, lead) {
  * like the bridge). `rethrow` (a caller inside its own transaction) throws a
  * write failure instead.
  */
-async function stampLeadFunnelRow(database, lead, { customerId = null, serviceInterest = null, funnelStage = null, rethrow = false } = {}) {
+async function stampLeadFunnelRow(database, lead, { customerId = null, serviceInterest = null, funnelStage = null, paidEvidence = false, rethrow = false } = {}) {
   const db = database || require('../models/db');
   try {
     if (!lead) return null;
     const stage = funnelStage || LEAD_STATUS_TO_FUNNEL_STAGE[lead.status] || 'lead';
-    const touch = await resolveStoredTouch(db, lead);
+    const touch = await resolveStoredTouch(db, lead, { paidEvidence });
     if (!touch) return null;
     const interest = lead.service_interest || serviceInterest;
     const [inserted] = await db('ad_service_attribution').insert({

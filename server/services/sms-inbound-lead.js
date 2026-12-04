@@ -4,27 +4,37 @@
  * Cold website / hub inbound SMS -> tracked lead (owner ruling 2026-12-03,
  * narrowing the 2026-09-08 unknown-sender rule for hub SMS lines).
  *
- * When an unknown number (no matched customer) sends a real inbound text to a
- * hub-owned SMS line (main line, office lines, wavespestcontrol.com web-only
- * or city lines, Waves GBP profile lines, or paid Google/Facebook lines), we
- * record one deduplicated `leads` row (`first_contact_channel: 'sms'`,
- * `customer_id: null`) and stamp its `ad_service_attribution` funnel row.
+ * When an unknown number (no matched primary, secondary, or service-contact
+ * customer) sends a real inbound text to a hub-owned SMS line (main line,
+ * office lines, wavespestcontrol.com web-only or city lines, Waves GBP profile
+ * lines, or paid Google/Facebook lines), we record one deduplicated `leads` row
+ * (`first_contact_channel: 'sms'`, `customer_id: null`) and stamp its
+ * `ad_service_attribution` funnel row when the destination number proves an
+ * acquisition channel.
  *
  * Hard invariants:
  *   - NEVER creates a `customers` or `customer_accounts` row.
  *   - NEVER sends any customer SMS/email/call (nights stay quiet).
- *   - NEVER runs for spoke domains, van wrap, tech lines, AI chat line, staff
+ *   - NEVER runs for known secondary/service-contact phones (or failed caller
+ *     lookups), standalone carrier commands (STOP/HELP/START — bare YES replies
+ *     remain eligible), spoke domains, van wrap, tech lines, AI chat line, staff
  *     numbers, internal Waves lines, reactions, or courtesy-only replies.
- *   - Deduplicates against ANY existing open unconverted lead on the same full
- *     phone identity under a per-phone transaction advisory lock so repeat
- *     texts or concurrent form/call leads never mint duplicate lead rows.
+ *   - Shared office and main numbers (sharedLineNumbers) keep `lead_source_id`
+ *     null so invoices/citations never falsely credit `waves_website`; the
+ *     destination number is retained in `extracted_data.to_phone`.
+ *   - Serializes concurrent inbound SMS webhook deliveries and Twilio retries
+ *     under a per-phone transaction advisory lock and reuses any already-
+ *     committed open unconverted lead on the same full phone identity (cross-
+ *     writer concurrency locking across form/call writers is tracked in #3137).
  */
 
 const db = require('../models/db');
 const logger = require('./logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const { sharedLineNumbers } = require('../config/shared-phone-lines');
 const { hubReplyConversationLines } = require('./home-line');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { detectSmsOptCommand, detectHelp } = require('./messaging/opt-out-detector');
 const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
 
 const LEAD_TYPE = 'sms_inbound';
@@ -35,6 +45,22 @@ function isHubSmsLeadLine(toPhone) {
   const toKey = phoneIdentityKey(toPhone);
   if (!toKey) return false;
   return hubReplyConversationLines(TWILIO_NUMBERS).some((n) => phoneIdentityKey(n) === toKey);
+}
+
+function isSharedOfficeOrMainLine(toPhone) {
+  const toKey = phoneIdentityKey(toPhone);
+  if (!toKey) return false;
+  return sharedLineNumbers(TWILIO_NUMBERS).some((n) => phoneIdentityKey(n) === toKey);
+}
+
+function isStandaloneCarrierCommand(body, { complianceCommand = false, bareYesReply = false } = {}) {
+  if (complianceCommand) return true;
+  if (!body) return false;
+  if (detectHelp(body).help) return true;
+  const parsed = detectSmsOptCommand(body);
+  if (!parsed?.action) return false;
+  if (bareYesReply && parsed.action === 'opt_in' && parsed.sourceKeyword === 'YES') return false;
+  return true;
 }
 
 function cleanSnippet(body, mediaCount = 0) {
@@ -71,10 +97,13 @@ async function findOpenSmsLeadByPhone(conn, fromPhone) {
 }
 
 /**
- * Resolve `lead_sources.id` for the inbound hub Twilio number: exact
- * `twilio_phone_number` match first, then fallback by canonical source key.
+ * Resolve `{ id, sourceType }` from `lead_sources` for a dedicated (non-shared)
+ * inbound hub Twilio number. Shared office/main lines always return null so
+ * they never credit an acquisition channel without evidence.
  */
-async function resolveSmsLeadSourceId(conn, toPhone) {
+async function resolveSmsLeadSource(conn, toPhone) {
+  if (isSharedOfficeOrMainLine(toPhone)) return null;
+
   const last10 = String(toPhone || '').replace(/\D/g, '').slice(-10);
   if (last10.length === 10) {
     const byNumber = await conn('lead_sources')
@@ -82,8 +111,8 @@ async function resolveSmsLeadSourceId(conn, toPhone) {
       .whereRaw("RIGHT(regexp_replace(COALESCE(twilio_phone_number, ''), '[^0-9]', '', 'g'), 10) = ?", [last10])
       .orderBy('is_active', 'desc')
       .orderBy('created_at', 'asc')
-      .first('id');
-    if (byNumber?.id) return byNumber.id;
+      .first('id', 'source_type');
+    if (byNumber?.id) return { id: byNumber.id, sourceType: byNumber.source_type || null };
   }
 
   const info = TWILIO_NUMBERS.getLeadSourceFromNumber(toPhone);
@@ -92,29 +121,50 @@ async function resolveSmsLeadSourceId(conn, toPhone) {
   if (info.source === 'google_business' && info.area) {
     const gbp = await conn('lead_sources')
       .where('name', `GBP — ${info.area}`)
-      .first('id');
-    if (gbp?.id) return gbp.id;
+      .first('id', 'source_type');
+    if (gbp?.id) return { id: gbp.id, sourceType: gbp.source_type || null };
   }
   if (info.source === 'waves_website') {
     const mainSite = await conn('lead_sources')
       .where('name', 'Main Site (wavespestcontrol.com)')
-      .first('id');
-    if (mainSite?.id) return mainSite.id;
+      .first('id', 'source_type');
+    if (mainSite?.id) return { id: mainSite.id, sourceType: mainSite.source_type || null };
   }
   const byType = await conn('lead_sources')
     .where('source_type', info.source)
     .orderBy('is_active', 'desc')
     .orderBy('created_at', 'asc')
-    .first('id');
-  return byType?.id || null;
+    .first('id', 'source_type');
+  return byType?.id ? { id: byType.id, sourceType: byType.source_type || null } : null;
 }
 
-function evaluateEligibility({
-  customer, staffSender, smsReaction, courtesyOnly, isAiNumber,
-  fromPhone, toPhone, body, mediaCount, database,
+async function resolveSmsLeadSourceId(conn, toPhone) {
+  const found = await resolveSmsLeadSource(conn, toPhone);
+  return found?.id || null;
+}
+
+function isKnownSenderOrBlockedFlag({
+  customer, knownCallerRecord, knownCallerLookupFailed,
+  staffSender, smsReaction, courtesyOnly, isAiNumber,
 }) {
-  if (customer?.id || staffSender || smsReaction || courtesyOnly || isAiNumber) {
+  return Boolean(
+    customer?.id
+    || knownCallerRecord
+    || knownCallerLookupFailed
+    || staffSender
+    || smsReaction
+    || courtesyOnly
+    || isAiNumber,
+  );
+}
+
+function evaluateEligibility(params) {
+  const { fromPhone, toPhone, body, mediaCount, database, complianceCommand, bareYesReply } = params;
+  if (isKnownSenderOrBlockedFlag(params)) {
     return { ok: false, skipped: 'not_eligible' };
+  }
+  if (isStandaloneCarrierCommand(body, { complianceCommand, bareYesReply })) {
+    return { ok: false, skipped: 'carrier_command' };
   }
   if (!fromPhone || !toPhone || TWILIO_NUMBERS.isInternalNumber(fromPhone)) {
     return { ok: false, skipped: 'internal_or_missing_phone' };
@@ -132,6 +182,12 @@ function evaluateEligibility({
   return { ok: true, snippet, phoneKey };
 }
 
+function isDedicatedPaidSource(sourceType) {
+  if (!sourceType) return false;
+  const { attributionForSourceType } = require('./ads/call-attribution');
+  return attributionForSourceType(sourceType)?.isPaid === true;
+}
+
 /**
  * Record a tracked `leads` row for an unknown number texting a hub SMS line.
  * Never throws into the webhook caller; never sends any customer message.
@@ -145,14 +201,15 @@ async function captureHubInboundSmsLead(params = {}) {
   const check = evaluateEligibility({ ...params, mediaCount, database });
   if (!check.ok) return { created: false, skipped: check.skipped };
 
+  const sharedLine = isSharedOfficeOrMainLine(toPhone);
   const lineInfo = numberConfig || TWILIO_NUMBERS.findByNumber(toPhone) || {};
-  const sourceInfo = TWILIO_NUMBERS.getLeadSourceFromNumber(toPhone);
+  const sourceInfo = sharedLine ? null : TWILIO_NUMBERS.getLeadSourceFromNumber(toPhone);
   const lineLabel = lineInfo.label || toPhone;
   const storagePhone = normalizePhoneForStorage(fromPhone);
   const summary = `Inbound text to ${lineLabel}: "${check.snippet}"`;
 
   try {
-    return await database.transaction(async (trx) => {
+    const txResult = await database.transaction(async (trx) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`sms_inbound_lead:${check.phoneKey}`]);
 
       const existing = await findOpenSmsLeadByPhone(trx, storagePhone);
@@ -160,7 +217,8 @@ async function captureHubInboundSmsLead(params = {}) {
         return { created: false, reused: true, leadId: existing.id };
       }
 
-      const leadSourceId = await resolveSmsLeadSourceId(trx, toPhone);
+      const resolvedSource = await resolveSmsLeadSource(trx, toPhone);
+      const leadSourceId = resolvedSource?.id || null;
       const [lead] = await trx('leads').insert({
         phone: storagePhone,
         customer_id: null,
@@ -176,6 +234,7 @@ async function captureHubInboundSmsLead(params = {}) {
           source: LEAD_TYPE,
           to_phone: toPhone,
           line_label: lineLabel,
+          shared_line: sharedLine,
           source_channel: sourceInfo?.source || 'unknown',
           twilio_sid: messageSid || null,
           sms_log_id: resolvedSmsLogId,
@@ -184,10 +243,22 @@ async function captureHubInboundSmsLead(params = {}) {
         }),
       }).returning('*');
 
-      const { stampLeadFunnelRow } = require('./lead-funnel-bridge');
-      await stampLeadFunnelRow(trx, lead, { rethrow: false });
-      return { created: true, leadId: lead?.id || null, leadSourceId };
+      return { created: true, lead, leadId: lead?.id || null, leadSourceId, sourceType: resolvedSource?.sourceType || null };
     });
+
+    // Stamp ad_service_attribution AFTER the lead transaction commits so a
+    // best-effort funnel SQL error can never abort or roll back the lead row.
+    if (txResult.created && txResult.lead && txResult.leadSourceId) {
+      const { stampLeadFunnelRow } = require('./lead-funnel-bridge');
+      await stampLeadFunnelRow(database, txResult.lead, {
+        paidEvidence: !sharedLine && isDedicatedPaidSource(txResult.sourceType),
+        rethrow: false,
+      });
+    }
+
+    return txResult.created
+      ? { created: true, leadId: txResult.leadId, leadSourceId: txResult.leadSourceId }
+      : txResult;
   } catch (err) {
     logger.warn(`[sms-inbound-lead] capture failed: ${err.message}`);
     return { created: false, skipped: 'error' };
@@ -198,7 +269,10 @@ module.exports = {
   LEAD_TYPE,
   FIRST_CONTACT_CHANNEL,
   isHubSmsLeadLine,
+  isSharedOfficeOrMainLine,
+  isStandaloneCarrierCommand,
   findOpenSmsLeadByPhone,
+  resolveSmsLeadSource,
   resolveSmsLeadSourceId,
   captureHubInboundSmsLead,
 };

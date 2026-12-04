@@ -1516,7 +1516,8 @@ router.post('/sms', async (req, res) => {
     // texts to hub website/GBP/paid/office lines create one deduplicated lead
     // row (no customer shell, no outbound text). Spokes & van wrap stay untouched.
     await require('../services/sms-inbound-lead').captureHubInboundSmsLead({
-      customer, staffSender, smsReaction, courtesyOnly, isAiNumber,
+      customer, knownCallerRecord, knownCallerLookupFailed, staffSender,
+      smsReaction, courtesyOnly, isAiNumber, complianceCommand, bareYesReply,
       fromPhone: From, toPhone: To, body: Body, mediaCount: inboundMedia.length,
       messageSid: MessageSid, smsLogEntry, numberConfig,
     });
