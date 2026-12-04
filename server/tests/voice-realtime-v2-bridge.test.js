@@ -157,9 +157,11 @@ describe('realtime-v2-bridge & routing wiring', () => {
       db: () => db, now: () => nowMs, openaiSocketFactory: () => oaiWs,
     }).start();
     twilio.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-ok', streamSid: 'ST-ok' } }));
+    twilio.emit('message', JSON.stringify({ event: 'media', media: { track: 'inbound', payload: 'AQID' } })); // buffered pre-ready
     await flushMicrotasks();
     oaiWs.emit('open');
     oaiWs.emit('message', JSON.stringify({ type: 'session.updated' }));
+    expect(oaiWs.sent.some((m) => m.type === 'input_audio_buffer.append' && m.audio === 'AQID')).toBe(true);
 
     // Playback audio + Twilio mark ack + barge-in sends clear AND conversation.item.truncate at played ms.
     const quietSample = Buffer.alloc(160, linearToMulaw(600)); // 20ms at 8kHz
@@ -170,8 +172,12 @@ describe('realtime-v2-bridge & routing wiring', () => {
     expect(mediaMsg.media.payload).not.toBe(quietSample.toString('base64'));
     twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: marks[0].mark.name } }));
     oaiWs.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_started' }));
+    oaiWs.emit('message', JSON.stringify({ type: 'response.created', response: { id: 'resp-late' } }));
     oaiWs.emit('message', JSON.stringify({ type: 'response.output_audio.delta', delta: quietSample.toString('base64'), item_id: 'item-a', content_index: 0 }));
-    expect(twilio.sent.filter((m) => m.event === 'media')).toHaveLength(2); // interrupted item late delta discarded
+    oaiWs.emit('message', JSON.stringify({ type: 'response.output_audio.delta', delta: quietSample.toString('base64'), item_id: 'item-late', content_index: 0 }));
+    expect(twilio.sent.filter((m) => m.event === 'media')).toHaveLength(2); // late response.created while speaking stays suppressed
+    oaiWs.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'resp-late', status: 'cancelled', output: [], usage: { input_tokens: 0, output_tokens: 0 } } }));
+    oaiWs.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_stopped' }));
     expect(twilio.sent.some((m) => m.event === 'clear' && m.streamSid === 'ST-ok')).toBe(true);
     expect(oaiWs.sent.some((m) => m.type === 'conversation.item.truncate' && m.item_id === 'item-a' && m.audio_end_ms === 20)).toBe(true);
     oaiWs.emit('message', JSON.stringify({ type: 'error', error: { code: 'response_cancel_not_active' } }));
@@ -213,6 +219,7 @@ describe('realtime-v2-bridge & routing wiring', () => {
     expect(mockExecuteTool).toHaveBeenCalledWith('log_callback', { call_summary: 'Call back' }, expect.objectContaining({
       attested: true, from: '+19415550101', sandbox: false, practiceLine: false,
     }));
+    oaiWs.emit('message', JSON.stringify({ type: 'response.done', response: { id: 'resp-post', status: 'completed', output: [], usage: { input_tokens: 0, output_tokens: 0 } } }));
 
     // Slot normalization preserves startMinutes + accountCustomerId; revokeAccountSlots strips account ownership.
     const toolCtx = b.buildToolCtx({});

@@ -7,7 +7,7 @@ const { activeRealtimeV2Tools, executeRealtimeV2Tool, preloadCallerContext } = r
 
 const WS_OPEN = 1, MAX_CALL_MS = 480000, SILENCE_TIMEOUT_MS = 45000, STARTUP_DEADLINE_MS = 10000, DISCONNECT_FALLBACK_MS = 3000;
 const TRANSFER_DRAIN_MS = 1200, SUMMARY_WRITE_WAIT_MS = 2500, TOOL_CLOSE_WAIT_MS = 3000, CLOSE_WAIT_MS = 5000, PENDING_MARKS_MAX = 200;
-const MIN_RESPONSE_OUT_TOKENS = 64, MAX_RESPONSE_OUT_TOKENS = 1200, OPENAI_REALTIME_BASE_URL = 'wss://api.openai.com/v1/realtime';
+const MIN_RESPONSE_OUT_TOKENS = 64, MAX_RESPONSE_OUT_TOKENS = 1200, OPENING_AUDIO_MAX_FRAMES = 250, OPENAI_REALTIME_BASE_URL = 'wss://api.openai.com/v1/realtime';
 const FLAGSHIP_RATES = Object.freeze({ textIn: 4.0, textInCached: 0.4, textOut: 24.0, audioIn: 32.0, audioInCached: 0.4, audioOut: 64.0, imageIn: 5.0, imageInCached: 0.5 });
 const MINI_RATES = Object.freeze({ textIn: 0.6, textInCached: 0.06, textOut: 2.4, audioIn: 10.0, audioInCached: 0.3, audioOut: 20.0, imageIn: 0.8, imageInCached: 0.08 });
 const REALTIME_TOKEN_RATES_PER_M = FLAGSHIP_RATES;
@@ -46,15 +46,9 @@ function realtimeResponseCostUsd(usage, model = OPENAI_VOICE_REALTIME) {
 }
 
 function waitAtMost(promise, ms) { let timer; const bound = new Promise((r) => { timer = setTimeout(r, ms); timer.unref?.(); }); return Promise.race([promise, bound]).finally(() => clearTimeout(timer)); }
-class VoiceSessionAdapter {
-  connect() { throw new Error('connect() not implemented'); } sendAudio() { throw new Error('sendAudio() not implemented'); }
-  sendToolOutput() { throw new Error('sendToolOutput() not implemented'); } requestResponse() { throw new Error('requestResponse() not implemented'); }
-  cancelResponse() {} truncateItem() {} triggerGreeting() { throw new Error('triggerGreeting() not implemented'); } close() {}
-}
 
-class OpenAIRealtimeAdapter extends VoiceSessionAdapter {
+class OpenAIRealtimeAdapter {
   constructor({ apiKey, model = OPENAI_VOICE_REALTIME, voice = 'marin', socketFactory, onEvent }) {
-    super();
     this.apiKey = apiKey; this.model = model; this.voice = voice; this.onEvent = onEvent; this.ws = null;
     this.socketFactory = socketFactory || ((url, headers) => new (require('ws'))(url, { headers }));
   }
@@ -123,7 +117,7 @@ class RealtimeV2Bridge {
     this.billedResponseIds = new Set(); this.dispatchedCallIds = new Set(); this.interruptedItemIds = new Set(); this.pendingTools = new Set(); this.pendingMarks = new Map();
     this.markSeq = 0; this.activeItemId = null; this.activeContentIndex = 0; this.itemAudioSentMs = 0; this.itemAudioPlayedMs = 0;
     this.startedAt = this.deps.now(); this.turnIndex = 0; this.outboundGainDb = null; this.callerCtx = null; this.fromPhone = null;
-    this.spokenAgentTurns = []; this.toolResults = []; this.writeOutcomes = { confirmedBookingAtTurn: null, confirmedRescheduleAtTurn: null, bookingPending: false };
+    this.spokenAgentTurns = []; this.toolResults = []; this.openingAudio = []; this.writeOutcomes = { confirmedBookingAtTurn: null, confirmedRescheduleAtTurn: null, bookingPending: false };
     this.slotRefs = new Map(); this.slotRefsByKey = new Map(); this.visitRefs = new Map();
     this.bookedState = false; this.pendingBooked = false; this.rescheduledState = false; this.capturedState = false; this.transferDone = false; this.pendingHandoff = null;
     this.capTimer = null; this.startTimer = null; this.silenceTimer = null; this.disconnectTimer = null; this.transferTimer = null;
@@ -168,8 +162,9 @@ class RealtimeV2Bridge {
     await this.openProviderSession();
   }
   onTwilioMedia(media) {
-    if (this._closing || this._finalizing || !this.ready || typeof media.payload !== 'string') return;
+    if (this._closing || this._finalizing || typeof media.payload !== 'string') return;
     if (media.track && media.track !== 'inbound') return;
+    if (!this.ready) { if (this.openingAudio.length >= OPENING_AUDIO_MAX_FRAMES) this.openingAudio.shift(); this.openingAudio.push(media.payload); return; }
     this.unbilledAudioBytes += Math.floor((media.payload.length * 3) / 4); this.adapter?.sendAudio(media.payload);
   }
 
@@ -272,6 +267,8 @@ class RealtimeV2Bridge {
 
   onSessionReady() {
     this.ready = true; clearTimeout(this.startTimer); this.resetSilenceTimer();
+    for (const f of this.openingAudio) { this.unbilledAudioBytes += Math.floor((f.length * 3) / 4); this.adapter?.sendAudio(f); }
+    this.openingAudio = [];
     const budget = this.nextResponseTokenBudget();
     if (!budget) { this.triggerBudgetCutoff('budget_cap'); return; }
     this.inFlightAudioBytes = this.unbilledAudioBytes; this.unbilledAudioBytes = 0;
@@ -285,7 +282,10 @@ class RealtimeV2Bridge {
       session_ready: () => this.onSessionReady(),
       barge_in: () => this.handleBargeIn(),
       speech_stopped: () => this.handleSpeechStopped(),
-      response_created: () => { this.hasInFlightResponse = true; this.ignoreInterruptedAudio = false; this.activeResponseId = ev.response?.id || this.activeResponseId; },
+      response_created: () => {
+        this.hasInFlightResponse = true; this.activeResponseId = ev.response?.id || this.activeResponseId;
+        if (this.speechActive) { this.ignoreInterruptedAudio = true; this.adapter?.cancelResponse?.(); } else { this.ignoreInterruptedAudio = false; }
+      },
       audio_delta: () => this.forwardModelAudio(ev.delta, ev.itemId, ev.contentIndex),
       agent_transcript: () => { if (ev.text) { this.turnIndex += 1; this.spokenAgentTurns.push(ev.text); this.resetSilenceTimer(); } },
       response_done: () => { void this.onResponseDone(ev.response); },
@@ -449,4 +449,4 @@ class RealtimeV2Bridge {
 }
 
 function runRealtimeV2Bridge(twilioWs, params, deps) { return new RealtimeV2Bridge(twilioWs, params, deps).start(); }
-module.exports = { VoiceSessionAdapter, OpenAIRealtimeAdapter, RealtimeV2Bridge, runRealtimeV2Bridge, realtimeResponseCostUsd, REALTIME_TOKEN_RATES_PER_M, MAX_CALL_MS, SILENCE_TIMEOUT_MS, STARTUP_DEADLINE_MS, DISCONNECT_FALLBACK_MS };
+module.exports = { OpenAIRealtimeAdapter, RealtimeV2Bridge, runRealtimeV2Bridge, realtimeResponseCostUsd, REALTIME_TOKEN_RATES_PER_M, MAX_CALL_MS, SILENCE_TIMEOUT_MS, STARTUP_DEADLINE_MS, DISCONNECT_FALLBACK_MS };
