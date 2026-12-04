@@ -5332,7 +5332,11 @@ const SPECIALTY_GUIDE_META = {
   bora_care: { label: 'Bora-Care Wood Treatment', bullets: ['Applies glycol-borate treatment only to bare, accessible wood framing scoped on your estimate (painted or sealed surfaces cannot absorb borate).', 'Clear boxes and stored items from attic hatches and treatment areas before arrival.', 'Keep people and pets off treated surfaces until dry — carries no retreatment warranty or damage repair unless stated in writing.'] },
   termite_trenching: { label: 'Termite Trenching', bullets: ['Excavates and treats a continuous soil barrier around exterior foundation walls plus scoped slab joints and drill points.', 'Move hoses, planters, and items away from the foundation and disclose buried irrigation, utility, or pool lines before arrival.', 'Confirmed by phone ((941) 297-5749) prior to scheduling; retreatment applies only if a separate written bond is active.'], warrantyBullets: ['Excavates and treats a continuous soil barrier around exterior foundation walls plus scoped slab joints and drill points.', 'Move hoses, planters, and items away from the foundation and disclose buried irrigation, utility, or pool lines before arrival.', 'Confirmed by phone ((941) 297-5749) prior to scheduling; includes the termite retreatment warranty tier on your quote (retreatment only; no damage repair).'] },
   pre_slab_termiticide: { label: 'Pre-Slab Termite', bullets: ['Building pad must be compacted, leveled, dry, and clear of vapor barrier ahead of horizontal soil pretreatment under Florida Rule 5E-14.106.', 'Any heavy rain washout or soil disturbance before concrete pour requires re-evaluation before placing the slab.', 'Governed by your signed New Construction Termite Warranty, F.S. 482.226(5) site posting, and FDACS-13692 (Rule 5E-14.105).'] },
-  commercial_proposal: { label: 'Commercial Service', bullets: ['Covers the exterior barrier, IPM monitoring, and interior sensitive zones outlined in your commercial proposal.', 'Delivers audit-ready digital service logs recording findings, corrective notes, and exact EPA-registered products after every visit.', 'Service cadence, billing terms, and cancellation rules follow your signed Commercial Service Agreement.'] },
+  commercial_proposal: {
+    label: 'Commercial Service',
+    bullets: ['Work covers only the commercial services, scoped areas, and corrective steps outlined in your commercial proposal.', 'Delivers audit-ready digital service logs recording findings, corrective notes, and exact EPA-registered products after every visit.', 'Service cadence, billing terms, and cancellation rules follow your signed Commercial Service Agreement.'],
+    pestRecurringBullets: ['Covers the exterior barrier, IPM monitoring, and interior sensitive zones outlined in your commercial proposal.', 'Delivers audit-ready digital service logs recording findings, corrective notes, and exact EPA-registered products after every visit.', 'Service cadence, billing terms, and cancellation rules follow your signed Commercial Service Agreement.'],
+  },
   termite_foam: { label: 'Termite Foam Treatment', bullets: ['Injects expanding termiticide foam into accessible drywood termite galleries and framing voids without tenting.', 'Move furniture, storage boxes, and wall items away from scoped trim, framing, or walls ahead of arrival.', 'Treats accessible galleries only (no warranty or damage repair; widespread hidden activity refers to a fumigation company).'] },
   rodent: {
     label: 'Rodent Remediation',
@@ -5417,18 +5421,19 @@ const DETAILS_ACTION_STYLE = (disabled) => ({
 // for the one-time variant of the guide; the server honors it only when a
 // one-time lawn row is on the estimate, so a lawn toggle estimate in one-time
 // mode never serves the recurring program guide under the one-time row.
-function guideBulletsFor(serviceKey, meta, { scope, mechanicalOnly, rodentReentry, trenchingWarranty }) {
+function guideBulletsFor(serviceKey, meta, { scope, mechanicalOnly, rodentReentry, trenchingWarranty, pestRecurringOnly }) {
   if (serviceKey === 'lawn_care' && scope === 'one_time') return mechanicalOnly ? meta.mechanicalOnlyBullets : meta.oneTimeBullets;
   if (serviceKey === 'rodent' && rodentReentry) return meta.reentryBullets;
   if (serviceKey === 'termite_trenching' && trenchingWarranty) return meta.warrantyBullets;
+  if (serviceKey === 'commercial_proposal' && pestRecurringOnly) return meta.pestRecurringBullets;
   return meta.bullets;
 }
 
-function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview = false, scope = null, mechanicalOnly = false, rodentReentry = false, trenchingWarranty = false }) {
+function ServiceDetailsRequestRow({ token, serviceKey, disabled = false, preview = false, scope = null, mechanicalOnly = false, rodentReentry = false, trenchingWarranty = false, pestRecurringOnly = false }) {
   const resolvedKey = serviceKey === 'rodent_bait' ? 'rodent' : serviceKey;
   if (!SERVICE_DETAILS_KEYS.has(resolvedKey)) return null;
   const meta = SERVICE_DETAILS_GUIDE_META[resolvedKey] || { label: 'Service', bullets: [] };
-  const bullets = guideBulletsFor(resolvedKey, meta, { scope, mechanicalOnly, rodentReentry, trenchingWarranty });
+  const bullets = guideBulletsFor(resolvedKey, meta, { scope, mechanicalOnly, rodentReentry, trenchingWarranty, pestRecurringOnly });
   const pdfHref = preview
     ? undefined
     : `${API_BASE}/estimates/${token}/service-details/${resolvedKey}/pdf${scope === 'one_time' ? '?scope=one_time' : ''}`;
@@ -5534,7 +5539,8 @@ export function ProposalGuideRows({ proposal, token, terminalState, preview, ena
   for (const r of priced) { const k = guideKeyForOneTimeItem(r); if (k && !seen.has(k)) { seen.add(k); keys.push(k); } }
   const rodentReentry = priced.some((r) => hasIncludedReentryGuarantee(r));
   const trenchingWarranty = priced.some((r) => hasPurchasedTrenchingWarranty(r));
-  return keys.map((key) => <ServiceDetailsRequestRow key={key} token={token} serviceKey={key} disabled={disabled} preview={preview} rodentReentry={key === 'rodent' ? rodentReentry : false} trenchingWarranty={key === 'termite_trenching' ? trenchingWarranty : false} />);
+  const pestRecurringOnly = proposal.pestRecurringOnly === true;
+  return keys.map((key) => <ServiceDetailsRequestRow key={key} token={token} serviceKey={key} disabled={disabled} preview={preview} rodentReentry={key === 'rodent' ? rodentReentry : false} trenchingWarranty={key === 'termite_trenching' ? trenchingWarranty : false} pestRecurringOnly={key === 'commercial_proposal' ? pestRecurringOnly : false} />);
 }
 
 // Customer-facing one-time labels: product names mean nothing to customers —

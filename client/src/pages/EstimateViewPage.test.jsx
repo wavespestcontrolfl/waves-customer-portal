@@ -1049,13 +1049,22 @@ describe('OneTimeBreakdownCard lawn guide row (one-time lawn lines)', () => {
     expect(screen.queryByRole('link', { name: /Read Bora-Care/i })).not.toBeInTheDocument();
 
     rerender(<ProposalGuideRows
-      proposal={{ enabled: true, buildings: [{ lineItems: [{ description: 'Pre-Slab Soil Treatment', quantity: 1, unitPrice: 1800 }] }] }}
+      proposal={{ enabled: true, pestRecurringOnly: false, buildings: [{ lineItems: [{ description: 'Pre-Slab Soil Treatment', quantity: 1, unitPrice: 1800 }] }] }}
       token="tok-prop"
       terminalState="ready"
       enabled
     />);
     expect(screen.getByRole('link', { name: /Read Commercial Service Guide \(PDF\)/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Read Pre-Slab Termite Guide \(PDF\)/i })).toBeInTheDocument();
+    expect(screen.queryByText(/IPM monitoring, and interior sensitive zones/i)).not.toBeInTheDocument();
+
+    rerender(<ProposalGuideRows
+      proposal={{ enabled: true, pestRecurringOnly: true, programs: [{ service: 'pest', label: 'Commercial IPM', pricePerApplication: 185, frequencyPerYear: 12 }] }}
+      token="tok-prop2"
+      terminalState="ready"
+      enabled
+    />);
+    expect(screen.getByText(/IPM monitoring, and interior sensitive zones/i)).toBeInTheDocument();
   });
 });
 
