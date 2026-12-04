@@ -10,6 +10,9 @@ const { isInternalTestContact } = require('../internal-test-customers');
 const { namesExcludedPlace, namesSharedZipWithoutCity } = require('../service-area');
 const { isExcludedZip } = require('../excluded-localities');
 const { errorText } = require('./google-ads-config');
+const { STATUSES: AV_STATUSES } = require('../address-validation');
+
+const RESOLVED_AV_STATUSES = new Set([AV_STATUSES.VALIDATED_ACCEPT, AV_STATUSES.CORRECTED, AV_STATUSES.OUT_OF_SERVICE_AREA]);
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -104,8 +107,8 @@ function evaluateNegative(lead, ageMs, duplicatePrior, geoInfo) {
  * Pure deterministic decision function for one LSA call lead.
  * Positive booking always wins over negative rules; requires affirmative call-owned ZIP proof for GEO_MISMATCH.
  */
-function evaluateLeadFeedback({ lead, now = new Date(), windowIsClosed = true, hasPriorRelationship = false, booking = null, duplicatePrior = null, geoInfo = null, testContacts = [] }) {
-  if (!isEligibleBase(lead, now, testContacts) || hasPriorRelationship) return null;
+function evaluateLeadFeedback({ lead, now = new Date(), windowIsClosed = true, hasPriorRelationship = false, booking = null, bookingAmbiguous = false, duplicatePrior = null, geoInfo = null, testContacts = [] }) {
+  if (!isEligibleBase(lead, now, testContacts) || hasPriorRelationship || bookingAmbiguous) return null;
   const ageMs = now.getTime() - new Date(lead.lead_created_at).getTime();
   return evaluatePositive(ageMs, windowIsClosed, booking) || evaluateNegative(lead, ageMs, duplicatePrior, geoInfo);
 }
@@ -136,31 +139,51 @@ async function fetchTestContacts(lead) {
 
 async function fetchPriorRelationship(customerId, leadCreatedAt) {
   if (!customerId) return false;
-  const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('customer_since', 'member_since', 'pipeline_stage');
+  const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('customer_since', 'member_since');
   const leadEtDate = etDateString(leadCreatedAt);
   const sinceDate = dateOnlyString(customer?.customer_since);
   const memberDate = dateOnlyString(customer?.member_since);
   if ((sinceDate && sinceDate < leadEtDate) || (memberDate && memberDate < leadEtDate)) return true;
-  if (['active_customer', 'won', 'at_risk', 'churned'].includes(String(customer?.pipeline_stage || '').toLowerCase())) {
-    const priorVisit = await db('scheduled_services').where({ customer_id: customerId }).where('created_at', '<', leadCreatedAt).whereNot('status', 'cancelled').first('id');
-    if (priorVisit) return true;
-  }
-  const [priorEst, priorInv] = await Promise.all([
-    db('estimates').where({ customer_id: customerId }).whereNull('archived_at').where('created_at', '<', leadCreatedAt).first('id'),
-    db('invoices').where({ customer_id: customerId }).whereNull('archived_at').where('created_at', '<', leadCreatedAt).first('id'),
+  const [priorVisit, priorEst, priorInv] = await Promise.all([
+    db('scheduled_services').where({ customer_id: customerId }).where('created_at', '<', leadCreatedAt).whereNot('status', 'cancelled').first('id'),
+    db('estimates').where({ customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) < ?', [leadCreatedAt]).first('id'),
+    db('invoices').where({ customer_id: customerId }).whereNull('archived_at').whereNotIn('status', VOIDED_INVOICE_STATUSES).where('created_at', '<', leadCreatedAt).first('id'),
   ]);
-  return Boolean(priorEst || priorInv);
+  return Boolean(priorVisit || priorEst || priorInv);
 }
 
-async function fetchPostLeadBooking(customerId, leadCreatedAt) {
-  if (!customerId) return null;
-  const [visit, estimate, invoice] = await Promise.all([
-    db('scheduled_services').where({ customer_id: customerId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id'),
-    db('estimates').where({ customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id'),
-    db('invoices').where({ customer_id: customerId, status: 'paid' }).whereNull('archived_at').whereNotIn('status', VOIDED_INVOICE_STATUSES).whereRaw('COALESCE(paid_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id'),
+function classifyVisitAttribution(rawVisit, callId) {
+  if (!rawVisit) return { visit: null, explicitVisit: false };
+  if (!rawVisit.source_call_log_id) return { visit: rawVisit, explicitVisit: false };
+  if (!callId || String(rawVisit.source_call_log_id) !== callId) return { visit: null, explicitVisit: false };
+  return { visit: rawVisit, explicitVisit: true };
+}
+
+function resolveBookingAttribution({ lead, callId, rawVisit, estimate, invoice, siblingRow, portalLead }) {
+  const { visit, explicitVisit } = classifyVisitAttribution(rawVisit, callId);
+  if (!visit && !estimate && !invoice) return { booking: null, bookingAmbiguous: false };
+  const siblingExists = Boolean(siblingRow && String(siblingRow.id) !== String(lead.id));
+  const explicitEst = Boolean(estimate?.id && portalLead?.estimate_id && String(estimate.id) === String(portalLead.estimate_id));
+  if (siblingExists && !explicitVisit && !explicitEst) return { booking: null, bookingAmbiguous: true };
+  return {
+    bookingAmbiguous: false,
+    booking: { scheduledServiceId: visit?.id || null, acceptedEstimateId: estimate?.id || null, paidInvoiceId: invoice?.id || null },
+  };
+}
+
+async function fetchPostLeadBooking(lead, leadCreatedAt) {
+  const customerId = lead?.customer_id;
+  if (!customerId) return { booking: null, bookingAmbiguous: false };
+  const lookbackStart = new Date(leadCreatedAt.getTime() - MAX_LEAD_AGE_DAYS * DAY_MS);
+  const [rawVisit, estimate, invoice, siblingRow, portalLead] = await Promise.all([
+    db('scheduled_services').where({ customer_id: customerId }).whereNot('status', 'cancelled').whereNull('cancelled_at').where('created_at', '>=', leadCreatedAt).orderBy('created_at', 'asc').first('id', 'source_call_log_id', 'estimate_id', 'created_at'),
+    db('estimates').where({ customer_id: customerId, status: 'accepted' }).whereNull('archived_at').whereRaw('COALESCE(accepted_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'created_at', 'accepted_at'),
+    db('invoices').where({ customer_id: customerId, status: 'paid' }).whereNull('archived_at').whereNotIn('status', VOIDED_INVOICE_STATUSES).whereRaw('COALESCE(paid_at, created_at) >= ?', [leadCreatedAt]).orderBy('created_at', 'asc').first('id', 'scheduled_service_id', 'created_at'),
+    db('lsa_leads').where({ account_id: lead.account_id, customer_id: customerId }).whereNot('id', lead.id).where('lead_created_at', '>=', lookbackStart).first('id', 'lead_created_at'),
+    lead.lead_id ? db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('id', 'estimate_id') : null,
   ]);
-  if (!visit && !estimate && !invoice) return null;
-  return { scheduledServiceId: visit?.id || null, acceptedEstimateId: estimate?.id || null, paidInvoiceId: invoice?.id || null };
+  const callId = lead.call_log_id ? String(lead.call_log_id) : null;
+  return resolveBookingAttribution({ lead, callId, rawVisit, estimate, invoice, siblingRow, portalLead });
 }
 
 async function backfillMissingPhoneHashes(account, lookbackStart) {
@@ -206,13 +229,15 @@ async function loadCallOwnedLead(lead, twilioCallSid) {
 }
 
 function confirmedAddressValidation(av) {
-  return av && av.status === 'confirmed' && av.hasUnconfirmed !== true ? av : null;
+  return av && RESOLVED_AV_STATUSES.has(av.status) && av.hasUnconfirmed !== true ? av : null;
 }
 
 function placeFromConfirmedAv(confirmedAv) {
   const norm = confirmedAv.normalized || {};
   const zip = normalizeFiveDigitZip(norm.postal_code || confirmedAv.zip);
-  return zip ? { zip, city: norm.city || null, text: norm.formattedAddress || null, inArea: confirmedAv.inServiceArea } : null;
+  if (!zip) return null;
+  const fallbackText = [norm.street_line_1, norm.city, norm.state, zip].filter(Boolean).join(', ');
+  return { zip, city: norm.city || null, text: norm.formattedAddress || fallbackText || null, inArea: confirmedAv.inServiceArea };
 }
 
 function placeFromCallLead(leadData) {
@@ -269,14 +294,24 @@ async function evaluateLeadRow(lead, now) {
   if (!(await hasConsistentCustomerLink(lead))) return null;
   const { windowClosed } = require('./google-lsa-leads')._private;
   const leadAt = new Date(lead.lead_created_at);
-  const [testContacts, hasPriorRelationship, booking, duplicatePrior, geoInfo] = await Promise.all([
+  const [testContacts, hasPriorRelationship, bookingState, duplicatePrior, geoInfo] = await Promise.all([
     fetchTestContacts(lead),
     fetchPriorRelationship(lead.customer_id, leadAt),
-    fetchPostLeadBooking(lead.customer_id, leadAt),
+    fetchPostLeadBooking(lead, leadAt),
     fetchDuplicatePrior(lead),
     fetchCallGeoInfo(lead),
   ]);
-  return evaluateLeadFeedback({ lead, now, windowIsClosed: windowClosed(lead, now), hasPriorRelationship, booking, duplicatePrior, geoInfo, testContacts });
+  return evaluateLeadFeedback({
+    lead,
+    now,
+    windowIsClosed: windowClosed(lead, now),
+    hasPriorRelationship,
+    booking: bookingState.booking,
+    bookingAmbiguous: bookingState.bookingAmbiguous,
+    duplicatePrior,
+    geoInfo,
+    testContacts,
+  });
 }
 
 async function syncRowDecision(row, decision, mode, now) {
@@ -339,12 +374,14 @@ async function reconcileStaleSending(customer, now, account) {
   const cutoff = new Date(now.getTime() - STALE_SENDING_MS);
   const stale = await db('lsa_lead_feedback as fb').join('lsa_leads as ll', 'll.id', 'fb.lsa_lead_id')
     .where({ 'fb.status': 'sending', 'll.account_id': String(account) }).where('fb.updated_at', '<', cutoff)
-    .select('fb.id', 'fb.lsa_lead_id', 'fb.google_lead_id');
+    .select('fb.id', 'fb.lsa_lead_id', 'fb.google_lead_id', 'fb.evidence');
   for (const row of stale) {
     const fresh = await readSingleLeadState(customer, row.google_lead_id);
     if (fresh?.lead_feedback_submitted === true) {
       await db('lsa_lead_feedback').where({ id: row.id }).update({ status: 'sent', sent_at: now, updated_at: now });
       await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
+    } else if (!parseJsonObject(row.evidence).submit_attempted) {
+      await requeuePreSubmitTransient(row, new Error('reconciled_pre_submit_interrupted'), now);
     } else {
       await db('lsa_lead_feedback').where({ id: row.id }).update({ status: 'failed', error_message: 'reconciled_not_submitted', updated_at: now });
     }
@@ -428,13 +465,20 @@ async function verifyAndSendOne(customer, row, now) {
     return { outcome: 'skipped', stopRun: false };
   }
   try {
+    const ev = parseJsonObject(refreshed.row.evidence);
+    await markFeedbackResult(row, { evidence: { ...ev, submit_attempted: true } }, now);
     const response = await customer.localsLeadServices.provideLeadFeedback(buildProvideLeadFeedbackRequest(refreshed.row));
     await markFeedbackResult(row, { status: 'sent', sent_at: now, credit_issuance_decision: formatCreditDecision(response?.credit_issuance_decision) }, now);
     await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
     return { outcome: 'sent', stopRun: false };
   } catch (err) {
-    // Keep status='sending' so reconcileStaleSending checks Google before failing an uncertain timeout.
-    await markFeedbackResult(row, { error_message: errorText(err) }, now);
+    // Pre-send DB error (submit_attempted not set) requeues cleanly; API timeout keeps status='sending' for reconciliation.
+    const ev = parseJsonObject(refreshed.row.evidence);
+    if (!ev.submit_attempted && err && /db|sql|connect/i.test(errorText(err))) {
+      await requeuePreSubmitTransient(refreshed.row, err, now);
+    } else {
+      await markFeedbackResult(row, { error_message: errorText(err) }, now);
+    }
     return { outcome: 'failed', stopRun: true };
   }
 }
@@ -477,6 +521,7 @@ module.exports = {
   _private: {
     evaluateLeadFeedback,
     evaluateLeadRow,
+    fetchPriorRelationship,
     hasConsistentCustomerLink,
     resolveConfirmedOutOfAreaZip,
     syncRowDecision,

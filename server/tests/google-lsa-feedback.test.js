@@ -13,7 +13,9 @@ const mockDbState = {
 
 function makeBuilder(table) {
   const b = {};
+  const ops = [];
   const chain = (op) => (...args) => {
+    ops.push({ op, args });
     if (op === 'update') mockDbState.updates.push({ table, payload: args[0] });
     if (op === 'insert') mockDbState.inserts.push({ table, payload: args[0] });
     return b;
@@ -25,15 +27,17 @@ function makeBuilder(table) {
   b.returning = jest.fn(() => Promise.resolve(mockDbState.insertReturning));
   b.first = jest.fn(() => {
     const val = mockDbState.first?.[table];
-    if (typeof val === 'function') return Promise.resolve(val());
+    if (typeof val === 'function') return Promise.resolve(val(ops));
     return Promise.resolve(val ?? null);
   });
   b.then = (res, rej) => {
-    const rows = typeof mockDbState.rows[table] === 'function' ? mockDbState.rows[table]() : (mockDbState.rows[table] || []);
+    const rows = typeof mockDbState.rows[table] === 'function' ? mockDbState.rows[table](ops) : (mockDbState.rows[table] || []);
     return Promise.resolve(rows).then(res, rej);
   };
   return b;
 }
+
+const postVisit = (row) => (ops) => (ops.some((o) => o.op === 'where' && o.args[0] === 'created_at' && o.args[1] === '>=') ? row : null);
 
 const mockDb = jest.fn((table) => makeBuilder(table));
 mockDb.raw = jest.fn(() => Promise.resolve(mockDbState.rawResult));
@@ -52,6 +56,7 @@ const Feedback = require('../services/ads/google-lsa-feedback');
 const {
   evaluateLeadFeedback,
   evaluateLeadRow,
+  fetchPriorRelationship,
   resolveConfirmedOutOfAreaZip,
   syncRowDecision,
   buildProvideLeadFeedbackRequest,
@@ -112,7 +117,7 @@ describe('GATE_LSA_LEAD_FEEDBACK modes and shadow guard', () => {
   test('shadow mode records decided feedback row and NEVER calls Google provideLeadFeedback', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'shadow';
     mockDbState.rows['lsa_leads as ll'] = [BASE_LEAD];
-    mockDbState.first = { leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { leads: { customer_id: 'cust-1' }, scheduled_services: postVisit({ id: 'visit-1' }) };
     const provideLeadFeedback = jest.fn();
     const query = jest.fn();
 
@@ -219,7 +224,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
       survey_reason: 'BOOKED_CUSTOMER',
       evidence: { scheduled_service_id: 'visit-cancelled' },
     };
-    mockDbState.first = { lsa_leads: BASE_LEAD, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-new' } };
+    mockDbState.first = { lsa_leads: BASE_LEAD, leads: { customer_id: 'cust-1' }, scheduled_services: postVisit({ id: 'visit-new' }) };
     mockDb.raw
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] })
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
@@ -268,7 +273,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
   test('live send re-evaluates queued shadow duplicate -> upgrades to booked_customer if customer later booked', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
     const row = { id: 'fb-1', lsa_lead_id: 'lsa-1', google_lead_id: BASE_LEAD.google_lead_id, survey_answer: 'VERY_DISSATISFIED', survey_reason: 'DUPLICATE' };
-    mockDbState.first = { lsa_leads: { ...BASE_LEAD, lead_created_at: daysAgo(3) }, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-9' } };
+    mockDbState.first = { lsa_leads: { ...BASE_LEAD, lead_created_at: daysAgo(3) }, leads: { customer_id: 'cust-1' }, scheduled_services: postVisit({ id: 'visit-9' }) };
     mockDb.raw
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] })
       .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
@@ -287,7 +292,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
   test('live send keeps status=sending on uncertain API timeout so reconciliation checks Google next run', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
     const row = { id: 'fb-1', lsa_lead_id: 'lsa-1', google_lead_id: BASE_LEAD.google_lead_id, survey_answer: 'VERY_SATISFIED', survey_reason: 'BOOKED_CUSTOMER' };
-    mockDbState.first = { lsa_leads: BASE_LEAD, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { lsa_leads: BASE_LEAD, leads: { customer_id: 'cust-1' }, scheduled_services: postVisit({ id: 'visit-1' }) };
     mockDb.raw.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] });
     const query = jest.fn().mockResolvedValue([{ local_services_lead: { lead_charged: true, lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn().mockRejectedValueOnce(new Error('deadline_exceeded'));
@@ -305,18 +310,27 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     expect(provideLeadFeedback).not.toHaveBeenCalled();
   });
 
-  test('reconciles stale sending rows via Google GAQL without blind resend', async () => {
+  test('reconciles stale sending rows via Google GAQL and separates pre-submit crash recovery from uncertain API timeouts', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
-    mockDbState.rows['lsa_lead_feedback as fb'] = [{ id: 'fb-stale', lsa_lead_id: 'lsa-stale', google_lead_id: 'customers/1/localServicesLeads/999' }];
-    const query = jest.fn().mockResolvedValue([{ local_services_lead: { lead_feedback_submitted: true } }]);
+    mockDbState.rows['lsa_lead_feedback as fb'] = [
+      { id: 'fb-submitted', lsa_lead_id: 'lsa-sub', google_lead_id: 'customers/1/localServicesLeads/999', evidence: { submit_attempted: true } },
+      { id: 'fb-presend', lsa_lead_id: 'lsa-pre', google_lead_id: 'customers/1/localServicesLeads/998', evidence: { scheduled_service_id: 'v-1' } },
+      { id: 'fb-uncertain', lsa_lead_id: 'lsa-unc', google_lead_id: 'customers/1/localServicesLeads/997', evidence: { scheduled_service_id: 'v-2', submit_attempted: true } },
+    ];
+    const query = jest.fn()
+      .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: true } }])
+      .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: false } }])
+      .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn();
     await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(provideLeadFeedback).not.toHaveBeenCalled();
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'sent')).toBe(true);
+    expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'decided' && u.payload.evidence?.pre_submit_retries === 1)).toBe(true);
+    expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'failed' && u.payload.error_message === 'reconciled_not_submitted')).toBe(true);
   });
 
-  test('resolveConfirmedOutOfAreaZip rejects unconfirmed validation statuses and missing callLead zip', () => {
-    for (const status of ['missing_component', 'ambiguous', 'confirm_needed']) {
+  test('resolveConfirmedOutOfAreaZip uses real address-validation statuses for corrected in-area and out_of_service_area', () => {
+    for (const status of ['missing_component', 'ambiguous', 'confirm_needed', 'not_attempted', 'api_unavailable']) {
       expect(resolveConfirmedOutOfAreaZip(
         { invalid_reason: 'out_of_area' },
         { status, hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
@@ -325,22 +339,28 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     }
     expect(resolveConfirmedOutOfAreaZip(
       { invalid_reason: 'out_of_area' },
-      { status: 'confirmed', hasUnconfirmed: true, inServiceArea: false, normalized: { postal_code: '33950' } },
+      { status: 'out_of_service_area', hasUnconfirmed: true, inServiceArea: false, normalized: { postal_code: '33950' } },
       { zip: '33950' },
+    )).toBeNull();
+    // Corrected in-area address is never overridden by a stale out-of-area lead ZIP.
+    expect(resolveConfirmedOutOfAreaZip(
+      { invalid_reason: 'out_of_area' },
+      { status: 'corrected', hasUnconfirmed: false, inServiceArea: true, normalized: { postal_code: '34205', city: 'Bradenton', street_line_1: '100 Main St' } },
+      { zip: '33950', city: 'Punta Gorda', address: 'Punta Gorda, FL' },
     )).toBeNull();
     expect(resolveConfirmedOutOfAreaZip(
       { invalid_reason: 'out_of_area' },
-      { status: 'confirmed', hasUnconfirmed: false, inServiceArea: true, normalized: { postal_code: '34205', city: 'Bradenton', formattedAddress: '100 Main St, Bradenton FL 34205' } },
+      { status: 'validated_accept', hasUnconfirmed: false, inServiceArea: true, normalized: { postal_code: '34205', city: 'Bradenton' } },
       { zip: '34205', city: 'Punta Gorda', address: 'Punta Gorda, FL' },
     )).toBeNull();
     expect(resolveConfirmedOutOfAreaZip(
       { invalid_reason: 'out_of_area' },
-      { status: 'confirmed', hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
+      { status: 'out_of_service_area', hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
       { zip: '34205' },
     )).toBeNull();
     expect(resolveConfirmedOutOfAreaZip(
       { invalid_reason: 'out_of_area' },
-      { status: 'confirmed', hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
+      { status: 'out_of_service_area', hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
       null,
     )).toBe('33950');
     expect(resolveConfirmedOutOfAreaZip(
@@ -350,18 +370,45 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     )).toBe('33950');
   });
 
+  test('fetchPriorRelationship ignores earlier unaccepted quotes and evaluateLeadRow defers ambiguous multi-lead bookings', async () => {
+    mockDbState.first = { customers: { customer_since: null, member_since: null }, scheduled_services: null, estimates: null, invoices: null };
+    await expect(fetchPriorRelationship('cust-1', BASE_NOW)).resolves.toBe(false);
+
+    mockDbState.first = { customers: { customer_since: null, member_since: null }, estimates: { id: 'est-accepted' } };
+    await expect(fetchPriorRelationship('cust-1', BASE_NOW)).resolves.toBe(true);
+
+    // Same customer with two LSA leads and an unattributed booking -> defer both leads (no false BOOKED_CUSTOMER).
+    const leadTwo = { ...BASE_LEAD, id: 'lsa-2', call_log_id: 'call-2', customer_id: 'cust-1', lead_id: 'lead-2', lead_created_at: hoursAgo(4) };
+    mockDbState.first = {
+      call_log: { customer_id: 'cust-1' },
+      leads: { id: 'lead-2', customer_id: 'cust-1' },
+      lsa_leads: { id: 'lsa-1', lead_created_at: hoursAgo(8) },
+      scheduled_services: postVisit({ id: 'visit-1', source_call_log_id: null, estimate_id: null }),
+    };
+    await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toBeNull();
+
+    // Explicit source_call_log_id matching THIS lead's call proves ownership even with a sibling lead.
+    mockDbState.first = {
+      call_log: { customer_id: 'cust-1' },
+      leads: { id: 'lead-2', customer_id: 'cust-1' },
+      lsa_leads: { id: 'lsa-1', lead_created_at: hoursAgo(8) },
+      scheduled_services: postVisit({ id: 'visit-1', source_call_log_id: 'call-2', estimate_id: null }),
+    };
+    await expect(evaluateLeadRow(leadTwo, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER', evidence: { scheduled_service_id: 'visit-1' } });
+  });
+
   test('evaluateLeadRow refuses mismatched or completely unlinked customer links', async () => {
     const lead = { ...BASE_LEAD, call_log_id: 'call-1', lead_id: 'lead-1', customer_id: 'cust-1', lead_created_at: hoursAgo(4) };
-    mockDbState.first = { call_log: { customer_id: null }, leads: { customer_id: null }, scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { call_log: { customer_id: null }, leads: { customer_id: null }, scheduled_services: postVisit({ id: 'visit-1' }) };
     await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toBeNull();
 
-    mockDbState.first = { call_log: { customer_id: 'cust-other' }, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { call_log: { customer_id: 'cust-other' }, leads: { customer_id: 'cust-1' }, scheduled_services: postVisit({ id: 'visit-1' }) };
     await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toBeNull();
 
-    mockDbState.first = { call_log: { customer_id: 'cust-1' }, leads: { customer_id: 'cust-other' }, scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { call_log: { customer_id: 'cust-1' }, leads: { customer_id: 'cust-other' }, scheduled_services: postVisit({ id: 'visit-1' }) };
     await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toBeNull();
 
-    mockDbState.first = { call_log: { customer_id: 'cust-1' }, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
+    mockDbState.first = { call_log: { customer_id: 'cust-1' }, leads: { customer_id: 'cust-1' }, scheduled_services: postVisit({ id: 'visit-1' }) };
     await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER' });
   });
 
