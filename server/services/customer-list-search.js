@@ -192,7 +192,9 @@ function applyCustomerSearchFilter(query, value, {
           .orWhereRaw(`${cols.reverse} ILIKE ? ESCAPE '\\'`, [compactContains]);
       } else if (!hasSingleCharToken) {
         this.orWhereRaw(`${cols.first} = ?`, [compactName])
-          .orWhereRaw(`${cols.last} = ?`, [compactName]);
+          .orWhereRaw(`${cols.last} = ?`, [compactName])
+          .orWhereRaw(`${cols.forward} = ?`, [compactName])
+          .orWhereRaw(`${cols.reverse} = ?`, [compactName]);
       }
     }
 

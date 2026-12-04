@@ -126,13 +126,23 @@ function addDistinctNameWordsClause(builder, groups, anchorToken, shortToken) {
 }
 
 function addSameFieldTokensOrClauses(builder, exprs, units) {
+  const firstAnchor = units.find((u) => !u.phoneDigits && !shortNameTokenText(u.text)) || units[0];
   exprs.forEach((expr, idx) => {
     const fn = idx === 0 ? 'where' : 'orWhere';
     const colSql = `translate(COALESCE(${expr}::text, ''), '${SQL_CURLY_FROM}', '${SQL_CURLY_TO}')`;
     builder[fn](function allUnitsInSingleField() {
       units.forEach((unit) => {
-        const pattern = `\\m${escapeRegex(unit.text)}`;
-        this.whereRaw(`${colSql} ~* ?`, [pattern]);
+        const shortTok = shortNameTokenText(unit.text);
+        if (shortTok && firstAnchor && firstAnchor !== unit && !firstAnchor.phoneDigits) {
+          const a = escapeRegex(shortNameTokenText(firstAnchor.text) || firstAnchor.text);
+          const b = escapeRegex(shortTok);
+          this.where(function distinctInSingleField() {
+            this.whereRaw(`${colSql} ~* ?`, [`\\m${a}[[:alnum:]]*[^[:alnum:]]+.*\\m${b}`])
+              .orWhereRaw(`${colSql} ~* ?`, [`\\m${b}[[:alnum:]]*[^[:alnum:]]+.*\\m${a}`]);
+          });
+        } else {
+          this.whereRaw(`${colSql} ~* ?`, [`\\m${escapeRegex(unit.text)}`]);
+        }
       });
     });
   });
