@@ -199,7 +199,18 @@ describe('procurement/auto-inventory-shadow', () => {
     expect(reuseAttempt.precededPct).toBe(25);
     expect(reuseAttempt.readyForLive).toBe(false);
 
-    // 2 invoices with BOTH products = 2 buys (never 4); 4 distinct buys with 4 matching recs = readyForLive true
+    // 4 covered buys in week 1 ONLY (1 observed week < 4!) -> readyForLive MUST stay false!
+    const week1Only = shadow.scoreShadowAgainstReceipts({
+      shadowRows: [{ technician_id: TECH_1, product_id: TAURUS_ID, run_date: '2026-11-13', recommended_containers: 4, estimated_spend_cents: 4 * 8663 }],
+      actualReceipts: [14, 15, 16, 17].map((d) => ({
+        technicianId: TECH_1, productId: TAURUS_ID, date: `2026-11-${d}`, containers: 1, actualLineCents: 8663, purchaseKey: `siteone:W1-${d}`, isTermiteJob: false,
+      })),
+    });
+    expect(week1Only.observedWeeks).toBe(1);
+    expect(week1Only.precededPct).toBe(100);
+    expect(week1Only.readyForLive).toBe(false);
+
+    // 2 invoices with BOTH products = 2 buys (never 4); 4 distinct buys with 4 matching weekly recs = readyForLive true
     const shadowRows = ['2026-11-13', '2026-11-20', '2026-11-27', '2026-12-03'].map((d) => ({
       technician_id: TECH_1, product_id: TAURUS_ID, run_date: d, recommended_containers: 1, estimated_spend_cents: 8663,
     }));
@@ -384,13 +395,46 @@ describe('procurement/auto-inventory-shadow', () => {
         { id: 'prl-m', movement_id: 'm-mismatch', email_id: 'e-mis', vendor: 'siteone', order_number: 'INV-MIS', shipment_key: 's-m', line_no: 1, raw_title: 'LESCO Crosscheck Plus 1 Gal', quantity: 1 },
       ],
       emails: [{ id: 'e-mis', received_at: '2026-11-25T14:00:00Z' }],
-      email_attachments: [{ email_id: 'e-mis', is_invoice: true, extracted_data: { invoice_number: 'INV-MIS', invoice_date: '2026-11-25', line_items: [{ description: 'Different Product', quantity: 1, total: 999.00 }] } }],
+      email_attachments: [
+        // Wrong invoice attachment first (different invoice_number), plus tampered math on matching invoice -> both must be rejected!
+        { email_id: 'e-mis', is_invoice: true, extracted_data: { invoice_number: 'OTHER-999', invoice_date: '2026-10-01', subtotal: 99, total: 99, line_items: [{ description: 'LESCO Crosscheck Plus 1 Gal', quantity: 1, unit_price: 99, total: 99 }] } },
+        { email_id: 'e-mis', is_invoice: true, extracted_data: { invoice_number: 'INV-MIS', invoice_date: '2026-11-25', subtotal: 30.90, total: 30.90, line_items: [{ description: 'LESCO Crosscheck Plus 1 Gal', quantity: 1, unit_price: 30.90, total: 999.00 }] } },
+      ],
     });
     const res = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:17:00Z'), notify: async () => ({ id: 'a-4' }) });
     // Balance: 1.0 base + 1.0 (aged Oct 1 bottle preserved!) + 1.0 (m-mismatch) = 3.0; 2-gal termite Crosscheck excluded!
     expect(res.recommendations[0].estimatedContainers).toBe(3.0);
-    // Mismatched invoice line total ($999) rejected -> actualSpendCents is null!
+    // Tampered line math ($999 != 1 * $30.90) rejected -> actualSpendCents is null!
     expect(res.scorecard.actualSpendCents).toBeNull();
+  });
+
+  test('credits sole-tech pre-baseline garage transfer and keeps historical unassigned attribution when tech 2 joins', async () => {
+    const conn = createFakeKnex({
+      technicians: [
+        { id: TECH_1, name: 'Adam', active: true, supply_store: 'SiteOne #238' },
+        { id: TECH_2, name: 'Tech 2', active: true, supply_store: 'SiteOne #9' },
+      ],
+      products_catalog: [{ id: TAURUS_ID, name: 'Taurus SC', active: true, inventory_unit: 'fl_oz', best_price: 86.63, unit_size_oz: 78 }],
+      scheduled_services: [
+        // Nov 10: ONLY TECH_1 was active in the 30 days up to Nov 10!
+        { id: 'v-solo', technician_id: TECH_1, scheduled_date: '2026-11-05', status: 'completed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+        // Dec 1: TECH_2 joins later!
+        { id: 'v-t2', technician_id: TECH_2, scheduled_date: '2026-12-05', customer_id: 'c-2', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+        { id: 'v-t1', technician_id: TECH_1, scheduled_date: '2026-12-05', customer_id: 'c-1', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' },
+      ],
+      product_inventory_movements: [
+        // Pre-baseline garage bottle transferred onto TECH_1 on Nov 8 (no unassigned restock in replay yet -> MUST credit +1.0!)
+        { id: 'm-pre-xfer', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'tech_transfer', quantity: 78, unit: 'fl_oz', created_at: '2026-11-08T14:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: null } },
+        // Nov 10 unassigned restock when ONLY TECH_1 was active -> stays credited to TECH_1 even after TECH_2 joins!
+        { id: 'm-nov10', product_id: TAURUS_ID, technician_id: null, movement_type: 'restock', quantity: 78, unit: 'fl_oz', created_at: '2026-11-10T14:00:00Z' },
+        // Nov 11 garage transfer of that same Nov 10 bottle -> deduplicated against m-nov10 (+0 net)!
+        { id: 'm-nov11-xfer', product_id: TAURUS_ID, technician_id: TECH_1, movement_type: 'tech_transfer', quantity: 78, unit: 'fl_oz', created_at: '2026-11-11T14:00:00Z', metadata: { source: 'garage_transfer', fromTechnicianId: null } },
+      ],
+    });
+    const res = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:17:00Z'), notify: async () => ({ id: 'a-5' }) });
+    const t1 = res.recommendations.find((r) => r.technicianId === TECH_1);
+    // 1.0 base - 0.0205 (v-solo) + 1.0 (pre-baseline garage transfer) + 1.0 (Nov 10 unassigned solo buy) + 0 (Nov 11 deduped) = 2.9795
+    expect(t1.estimatedContainers).toBeCloseTo(2.9795, 3);
   });
 
   test('buildObservedIntervalRates merges split same-day receipts and clamp alert passes admin alert rules', async () => {
