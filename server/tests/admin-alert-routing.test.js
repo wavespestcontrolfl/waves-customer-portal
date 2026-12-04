@@ -23,6 +23,7 @@ const CLASS_ROWS = {
   'sms-draft-canary': { category: 'system', metadata: { dedupeKey: 'sms-draft-canary:smsDraftDefault', source: 'sms-draft-canary' } },
   'ops-reminder-broken': { category: 'system', metadata: { dedupeKey: 'ops-reminder-broken:tech-tips:2026-10-26', opsJob: null, opsKind: 'ask' } },
   'siteone-programs-failed': { category: 'system', metadata: { dedupeKey: 'siteone-programs-failed:2026-12', area: 'System', who: 'claude' } },
+  'external-heartbeat': { category: 'system', metadata: { dedupeKey: 'external-heartbeat:appt-sweep:2026-11-27T10:30:38.797Z', area: 'System', who: 'claude' } },
   'gbp-sync-degraded': { category: 'review', metadata: { locationId: 'venice', reason: 'gbp_sync_degraded', cause: 'no_client' } },
   'gbp-sync-health-escalation': { category: 'review', metadata: { opsKey: 'gbp-sync-health', observedAt: '2026-10-26T10:00:00Z' } },
   'typed-decisions-review': { category: 'typed_decisions', metadata: { dedupeKey: 'typed-decisions-review:2026-11-02', lane: 'typed_decisions', severity: 'fyi', who: 'claude' } },
@@ -101,6 +102,18 @@ describe('stampClaudeQueue', () => {
   test('a stamp overrides a stale who / severity the emitter wrote (the canary raises who person, needs-you)', () => {
     const out = stampClaudeQueue({ category: 'system', metadata: { ...canary.metadata, who: 'person', severity: 'needs-you', quiet: false } });
     expect(out).toMatchObject({ who: 'claude', severity: 'broken', feed: 'activity' });
+  });
+
+  test('external-heartbeat routes to Claude queue Activity feed while preserving dedupeKey', () => {
+    const hb = CLASS_ROWS['external-heartbeat'];
+    const out = stampClaudeQueue(hb);
+    expect(out).toMatchObject({
+      feed: 'activity',
+      who: 'claude',
+      severity: 'broken',
+      claudeQueue: 'external-heartbeat',
+      dedupeKey: hb.metadata.dedupeKey,
+    });
   });
 
   test('non-FYI ops-job asks stay in the main bell (no feed activity) unless caller set feed activity; fyi stays Activity-only', () => {

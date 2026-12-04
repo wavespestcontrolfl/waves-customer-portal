@@ -200,6 +200,7 @@ describe('ceo-brief service and route', () => {
     expect(headline).toContain('System');
     expect(why).toContain('Tech #2');
     expect(opts.dedupeKey).toBe('ceo-brief:2026-12-01');
+    expect(opts.bellDefault).toBe(true);
     expect(posted.alert.id).toBe(901);
   });
 
@@ -463,6 +464,37 @@ describe('ceo-brief service and route', () => {
 
     const brief = await buildCeoBrief({ database, now });
     expect(brief.funnelMetrics.netRecurringAdds30d).toEqual({ added: 4, churned: 1, net: 3 });
+  });
+
+  test('postMorningCeoBrief opts into bellDefault so bell policy admits it unless category:system is silenced', async () => {
+    let prefRows = [];
+    const prefChain = () => {
+      const base = makeChain(prefRows);
+      base.join = jest.fn(() => base);
+      return base;
+    };
+    jest.resetModules();
+    jest.doMock('../models/db', () => Object.assign(jest.fn((table) => {
+      if (table === 'notification_preferences') return prefChain();
+      return makeChain([]);
+    }), { raw: jest.fn((sql) => sql) }));
+    const notifyAdmin = jest.fn(async () => ({ id: 902 }));
+    jest.doMock('../services/notification-service', () => ({
+      _private: { excludeActivityOnlyFromBell: (q) => q },
+      notifyAdmin,
+    }));
+    const { postMorningCeoBrief } = require('../services/ceo-brief');
+    const bellPolicy = require('../services/notification-bell-policy');
+
+    const fakeDb = Object.assign(jest.fn(() => makeChain([])), { raw: jest.fn((sql) => sql) });
+    await postMorningCeoBrief({ database: fakeDb, now: new Date('2026-12-02T12:10:00Z') });
+    const [cat, , , opts] = notifyAdmin.mock.calls[0];
+    expect(opts.bellDefault).toBe(true);
+    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bellDefault: opts.bellDefault } })).toBe(true);
+
+    bellPolicy.clearOverrideCache();
+    prefRows = [{ trigger_key: 'category:system', bell_enabled: false }];
+    expect(await bellPolicy.bellAllowed({ category: cat, triggerKey: null, options: { bellDefault: opts.bellDefault } })).toBe(false);
   });
 
   test('includes yesterday phone-bell total and open count in brief and detailText', async () => {

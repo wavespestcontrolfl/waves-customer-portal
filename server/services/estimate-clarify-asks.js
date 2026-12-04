@@ -859,6 +859,8 @@ async function parkClarifyAsk({
           `A quote request is missing ${askable.join(' and ').replace(/_/g, ' ')}. A clarifying text is waiting for your approval in the drafts queue.`,
           {
             link: '/admin/communications',
+            bellDefault: true,
+            dedupeKey: `estimate-clarify:${outcome.draftId}`,
             metadata: { estimate_clarify: true, draftId: outcome.draftId, source, leadId, estimateId },
           },
         );
