@@ -2744,9 +2744,8 @@ function lawnReportClarityLive() {
   return typeof featureGates.lawnReportClarityLive === 'function' && featureGates.lawnReportClarityLive();
 }
 
-// GATE_LAWN_PHOTO_LIGHT_MATCH: read at call time; a partial feature-gates mock means off.
 function lawnPhotoLightMatchLive() {
-  return typeof featureGates.lawnPhotoLightMatchLive === 'function' && featureGates.lawnPhotoLightMatchLive();
+  return Boolean(featureGates.lawnPhotoLightMatchLive());
 }
 
 async function signLawnPhotoS3Key(s3Key) {
@@ -2763,7 +2762,7 @@ async function lawnPhotoUrl(photo) {
   return signLawnPhotoS3Key(preferredPhotoS3Key(photo));
 }
 
-async function loadLawnProgressionFrames({ historyRows, assessment, service, propertyHistoryEnabled, knex }) {
+async function loadLawnProgressionFrames({ historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights }) {
   if (!Array.isArray(historyRows) || historyRows.length < 2) return null;
   const ids = [...new Set(historyRows.map((r) => r?.id).filter(Boolean))];
   if (ids.length < 2) return null;
@@ -2781,10 +2780,9 @@ async function loadLawnProgressionFrames({ historyRows, assessment, service, pro
     photosByAssessment.get(key).push(p);
   }
   let lightsByAssessment = new Map();
-  const visitAssessOn = typeof featureGates.gateEnvValue === 'function' && featureGates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
-  if (visitAssessOn) {
+  if (readVisitLights) {
     try {
-      lightsByAssessment = await require('../lawn-lighting').loadVisitLights(knex, ids, { customerId: service.customer_id });
+      lightsByAssessment = await readVisitLights(ids);
     } catch { /* fail-soft: unknown light falls back to Visit 1 */ }
   }
   const { buildProgressionFrames } = require('../lawn-photo-progression');
@@ -3436,7 +3434,7 @@ async function resolveLawnPhotoAssessmentIds(service, knex = db, options = {}) {
   return ids;
 }
 
-async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, trendOut, preview = false } = {}) {
+async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, trendOut, preview = false, readVisitLights = null } = {}) {
   if (serviceLine !== 'lawn') return null;
   const { assessment, historyRows } = await resolveLawnAssessmentAndHistory(service, knex, { pinnedAssessmentId, propertyHistoryEnabled, lawnHistory });
   if (!assessment) return null;
@@ -3644,7 +3642,7 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
       },
     };
     progressionPart = await loadLawnProgressionFrames({
-      historyRows, assessment, service, propertyHistoryEnabled, knex,
+      historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights,
     })
       // read-failure-exempt: display-only photo progression slider frames
       .catch(() => ({}));
@@ -5298,6 +5296,20 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const visitMemoryLive = serviceLine === 'lawn' && typeof featureGates.lawnVisitMemoryLive === 'function' && featureGates.lawnVisitMemoryLive();
   const visitMemoryOut = {};
   const trendOut = {};
+  // Lawn lighting-aware color & smart progression (owner 2026-10-04 / 2026-12-03;
+  // needs GATE_LAWN_VISIT_ASSESSMENT). Read at most once per render (memoized)
+  // and ONLY when opts.lawnLighting === true (live /data); /ask & PDF read nothing.
+  const lightingGateOn = featureGates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
+  const lightMemo = new Map();
+  const readVisitLights = async (ids) => {
+    if (!lightingGateOn || opts.lawnLighting !== true) return new Map();
+    const missing = ids.filter((id) => id != null && !lightMemo.has(String(id)));
+    if (missing.length) {
+      const loaded = await require('../lawn-lighting').loadVisitLights(knex, missing, { customerId: service.customer_id });
+      for (const [id, light] of loaded) lightMemo.set(id, light);
+    }
+    return lightMemo;
+  };
   const [lawnAssessment, mowingContext, lawnProgramOverview, formulationById] = await Promise.all([
     buildLawnAssessmentReportData(service, serviceLine, knex, {
       propertyHistoryEnabled, lawnHistory,
@@ -5311,6 +5323,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       photoFindings: opts.lawnPhotoFindings === true,
       // Admin preview: the week-weather freeze is skipped (see `preview` above).
       preview,
+      readVisitLights,
     }),
     serviceLine === 'lawn'
       ? loadLawnMowingHeightContext(service, knex, { lawnEligibleVisitIds, readFailures })
@@ -6202,21 +6215,6 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       }
       // GATE_LAWN_REPORT_POLISH: the longer-cycles line, from the decision frozen at completion (lawn-longer-cycles.js).
       attachLongerCycles(reportV2, reportFacts.frozenLongerCycles('lawn', service.structured_notes));
-      // Lawn lighting-aware color (owner 2026-10-04; needs the visit assessment, GATE_LAWN_VISIT_ASSESSMENT). The stored light of
-      // visits is read at most once per render (memoized) and ONLY for a caller that
-      // opted in (opts.lawnLighting, the /data render); /ask and the PDF builder read
-      // nothing and see every light as unknown. A failed read is unknown light.
-      const lightingGateOn = featureGates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
-      const lightMemo = new Map();
-      const readVisitLights = async (ids) => {
-        if (!lightingGateOn || opts.lawnLighting !== true) return new Map();
-        const missing = ids.filter((id) => id != null && !lightMemo.has(String(id)));
-        if (missing.length) {
-          const loaded = await require('../lawn-lighting').loadVisitLights(knex, missing, { customerId: service.customer_id });
-          for (const [id, light] of loaded) lightMemo.set(id, light);
-        }
-        return lightMemo;
-      };
       // The "Color & Vigor" trend states a latest-versus-previous color reading, so
       // it stays only when those two visits are in known, compatible light (the
       // series is never rebuilt or relabeled: it is whole or absent). The overall

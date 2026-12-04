@@ -200,8 +200,9 @@ async function loadBaselineFrontPhotoField(scheduledService, currentAssessmentId
   }
 }
 
-function formatReportV2Progression(rawProgression, beforeAfter, { monthLabel, num, baselineDate = null }) {
-  const expectedFirst = toYmd(baselineDate);
+function formatReportV2Progression(source, beforeAfter, { monthLabel, num, baselineDate = null }) {
+  const rawProgression = Array.isArray(source) ? source : source?.progression;
+  const expectedFirst = toYmd(baselineDate ?? source?.beforeAfter?.before?.date);
   const startsAtBaseline = !expectedFirst || toYmd(rawProgression?.[0]?.date) === expectedFirst;
   if (Array.isArray(rawProgression) && rawProgression.length >= 2 && startsAtBaseline) {
     return rawProgression.map((f) => ({

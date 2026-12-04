@@ -44,7 +44,7 @@ function pickedLabelReader(assessment) {
 async function attachPortalProgression(beforeAfter, { assessments, latest, customerId, calcOverall }) {
   try {
     const gatesMod = require('../config/feature-gates');
-    const lightMatchLive = typeof gatesMod.lawnPhotoLightMatchLive === 'function' && gatesMod.lawnPhotoLightMatchLive();
+    const lightMatchLive = Boolean(gatesMod.lawnPhotoLightMatchLive());
     const ids = assessments.map((a) => a.id);
     const allVis = await db('lawn_assessment_photos')
       .whereIn('assessment_id', ids)
@@ -56,7 +56,7 @@ async function attachPortalProgression(beforeAfter, { assessments, latest, custo
       if (!byAssess.has(k)) byAssess.set(k, []);
       byAssess.get(k).push(p);
     }
-    const visitAssessOn = typeof gatesMod.gateEnvValue === 'function' && gatesMod.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT');
+    const visitAssessOn = Boolean(gatesMod.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'));
     const lights = visitAssessOn
       ? await require('../services/lawn-lighting').loadVisitLights(db, ids, { customerId }).catch(() => new Map())
       : new Map();
