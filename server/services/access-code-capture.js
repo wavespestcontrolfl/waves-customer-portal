@@ -1014,10 +1014,10 @@ async function fileUnlinkedItems(trx, message, items, receipt) {
   const toInsert = items.filter((item) => !filed.has(rowKey(item)));
   let inserted = 0;
   let autoLink = [];
+  const suggested = items.length ? await suggestedHome(trx, message.spoken_text ?? message.message_body) : { customerId: null, propertyId: null };
   if (toInsert.length) {
     // An unlinked row keeps the suggested home in property_id (no customer
     // reads it until the row is linked), so the card shows that home's address.
-    const suggested = await suggestedHome(trx, message.spoken_text ?? message.message_body);
     const rows = await trx('customer_access_codes').insert(toInsert.map((item) => ({
       customer_id: null, ...sender, suggested_customer_id: suggested.customerId,
       property_id: suggested.propertyId,
@@ -1026,9 +1026,15 @@ async function fileUnlinkedItems(trx, message, items, receipt) {
       value_hash: item.value_hash,
     }))).onConflict().ignore().returning(['id', 'life']);
     inserted = rows.length;
-    if (suggested.customerId && suggested.propertyId && rows.length) {
-      autoLink = rows.map((r) => ({ id: r.id, customerId: suggested.customerId, propertyId: suggested.propertyId, life: r.life }));
-    }
+  }
+  if (suggested.customerId && suggested.propertyId) {
+    // Include any previously filed unlinked `found` rows from this source so a retry
+    // after a transient link/accept failure resumes automatic activation.
+    const waiting = await trx('customer_access_codes')
+      .where({ source_type: sourceTypeOf(message), source_id: message.id, status: 'found' })
+      .whereNull('customer_id')
+      .select('id', 'life');
+    autoLink = waiting.map((r) => ({ id: r.id, customerId: suggested.customerId, propertyId: suggested.propertyId, life: r.life }));
   }
   await recordExtractionAttempt({ ...receipt, trx, status: items.length ? 'ok' : 'no_fields', proposal_count: inserted });
   return { inserted, autoLink };
