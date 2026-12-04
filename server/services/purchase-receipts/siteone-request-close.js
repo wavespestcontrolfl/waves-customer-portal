@@ -44,7 +44,7 @@ const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request')
 const { restockMeta } = require('../inventory-restock-queue');
 const { convertInventoryQuantity } = require('../inventory-units');
 
-const ROBOT_SOURCE = 'auto_reorder';
+const ROBOT_SOURCES = new Set(['auto_reorder', 'auto_inventory']);
 const ROBOT_ADAPTER = 'siteone';
 // Postgres lock_not_available: what FOR UPDATE NOWAIT raises on a held row.
 const LOCK_NOT_AVAILABLE = '55P03';
@@ -54,9 +54,9 @@ function round4(value) {
 }
 
 // A live request the robot itself ordered: 'ordered', raised by the
-// auto-reorder sweep. A hand-raised request never matches.
+// auto-reorder or full-auto inventory sweep. A hand-raised request never matches.
 function isRobotOrderedRequest(request) {
-  return Boolean(request) && request.status === 'ordered' && request.source === ROBOT_SOURCE;
+  return Boolean(request) && request.status === 'ordered' && ROBOT_SOURCES.has(request.source);
 }
 
 function revokedAt(evidence) {
