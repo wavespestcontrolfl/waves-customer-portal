@@ -98,10 +98,11 @@ describe('purchase-receipts/vendor-parsers', () => {
       });
     });
 
-    test('holds as empty items when only an unrelated confirmation exists', () => {
+    test('holds as empty items when only an unrelated confirmation exists or shipment is partial', () => {
       const unrelated = { ...matchingConf, id: 'gmp-conf-2', subject: 'Order #666365 confirmed' };
-      const res = parseExtraVendorEmail(shipped, [unrelated]);
-      expect(res.parsed.items).toEqual([]);
+      expect(parseExtraVendorEmail(shipped, [unrelated]).parsed.items).toEqual([]);
+      const partial = { ...shipped, body_html: '<p>Partial shipment for Sales Order #SO5096093 shipped.</p>' };
+      expect(parseExtraVendorEmail(partial, [matchingConf]).parsed.items).toEqual([]);
     });
   });
 
@@ -121,23 +122,30 @@ describe('purchase-receipts/vendor-parsers', () => {
       body_html: '<p>Delivery by: UPS Tracking #: 1Z0888D40301953767 PULMIC 16.4 ft. Telescopic Sprayer Wand SKU #1016068737 Internet #342699520 Qty: 1 $179.99</p>',
     };
 
-    test('pairs Delivered email with single Shipped email and keeps orderNumber as stable shipmentKey', () => {
+    test('pairs Delivered email with single Shipped email including two priced items', () => {
       expect(isExtraVendorReceiptEmail(delivered)).toBe(true);
       expect(isExtraVendorReceiptEmail(shipped)).toBe(false);
-      const res = parseExtraVendorEmail(delivered, [shipped]);
+      const twoItemShipped = {
+        ...shipped,
+        body_html: '<p>Delivery by: UPS Tracking #: 1Z0888D40301953767 PULMIC 16.4 ft. Telescopic Sprayer Wand SKU #1016068737 Internet #342699520 Qty: 1 $179.99 Heavy Duty Hose Nozzle SKU #100222333 Qty: 2 $24.50</p>',
+      };
+      const res = parseExtraVendorEmail(delivered, [twoItemShipped]);
       expect(res.spec.vendor).toBe('homedepot');
       expect(res.parsed).toEqual({
         orderNumber: 'WH41048304',
         shipmentId: '1Z0888D40301953767',
-        shipmentKey: 'WH41048304',
-        items: [{ title: 'PULMIC 16.4 ft. Telescopic Sprayer Wand', quantity: 1 }],
+        shipmentKey: '1Z0888D40301953767',
+        items: [
+          { title: 'PULMIC 16.4 ft. Telescopic Sprayer Wand', quantity: 1 },
+          { title: 'Heavy Duty Hose Nozzle', quantity: 2 },
+        ],
       });
     });
 
-    test('holds split deliveries (2+ shipping notices for same order) as empty items', () => {
+    test('holds split deliveries (2+ shipping notices for same order) under a distinct delivery email key', () => {
       const res = parseExtraVendorEmail(delivered, [shipped, { ...shipped, id: 'hd-ship-2' }]);
       expect(res.parsed.items).toEqual([]);
-      expect(res.parsed.shipmentKey).toBe('WH41048304');
+      expect(res.parsed.shipmentKey).toBe('hd-del-1');
     });
   });
 

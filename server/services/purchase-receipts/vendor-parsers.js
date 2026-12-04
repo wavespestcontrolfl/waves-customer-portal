@@ -121,8 +121,9 @@ function parseGemplersConfirmation(text) {
 function parseGemplers(email, companions = []) {
   const text = extractText(email);
   const orderNumber = text.match(/Sales\s+Order\s*#\s*([A-Z0-9-]+)/i)?.[1] || text.match(/Order\s*#\s*([A-Z0-9-]+)/i)?.[1] || null;
+  const partialOrBackorder = /\b(?:partial|backorder(?:ed)?|remaining items)\b/i.test(text);
   let paired = null;
-  if (orderNumber) {
+  if (orderNumber && !partialOrBackorder) {
     const exactRe = new RegExp(`(?<![A-Z0-9-])${escapeRe(orderNumber)}(?![A-Z0-9-])`, 'i');
     const matches = companions.filter((c) => exactRe.test(normSubject(c)) || exactRe.test(extractText(c)));
     if (matches.length === 1) paired = matches[0];
@@ -132,27 +133,33 @@ function parseGemplers(email, companions = []) {
 }
 
 // --- Home Depot ---
-// Always keys shipmentKey by orderNumber so a no_items manual-entry handoff
-// cannot be bypassed if a late shipping notice arrives in a later sweep.
-// Ambiguous split deliveries (2+ shipping notices for the same order) are
-// held as no_items instead of guessing which package arrived.
+// Verified single-shipment deliveries key by tracking number (fallback
+// orderNumber). Missing or split-shipment deliveries hold as no_items under
+// the delivery email's own id so a second package is never swallowed by an
+// earlier package's key.
 function parseHomeDepotShipped(email) {
   const flat = stripHtml(email?.body_html || email?.body_text).replace(/\n+/g, ' ').replace(/\s+/g, ' ');
   const shipmentId = flat.match(/Tracking\s*#:\s*([A-Z0-9]+)/i)?.[1] || null;
   const items = [];
-  const itemRe = /([A-Za-z0-9][^\n]{4,180}?)\s+SKU\s*#\s*\d+(?:\s+Internet\s*#\s*\d+)?\s+Qty:\s*(\d+)/gi;
+  const itemRe = /([A-Za-z0-9$][^\n]{4,180}?)\s+SKU\s*#\s*\d+(?:\s+Internet\s*#\s*\d+)?\s+Qty:\s*(\d+)/gi;
   let m;
   while ((m = itemRe.exec(flat)) !== null) {
     const title = m[1].trim()
-      .replace(/^.*(?:Tracking\s*#:\s*[A-Z0-9]+|Delivery\s+by:\s*[A-Za-z]+|Estimated\s+Delivery\s+[^$]{3,30})\s+/i, '').trim();
+      .replace(/^.*(?:Tracking\s*#:\s*[A-Z0-9]+|Delivery\s+by:\s*[A-Za-z]+|Estimated\s+Delivery\s+[^$]{3,30})\s+/i, '')
+      .replace(/^\$\d[\d.,]*\s*/, '')
+      .trim();
     const quantity = Number(m[2]);
     if (title && quantity > 0) items.push({ title, quantity });
   }
   return { shipmentId, items };
 }
 
+function homeDepotOrderToken(email) {
+  return normSubject(email).match(/\border\s*#\s*([A-Z0-9-]+)\s+delivered\b/i)?.[1] || null;
+}
+
 function parseHomeDepot(email, companions = []) {
-  const orderNumber = normSubject(email).match(/\border\s*#\s*([A-Z0-9-]+)\s+delivered\b/i)?.[1] || null;
+  const orderNumber = homeDepotOrderToken(email);
   let shipmentId = null;
   let items = [];
   if (orderNumber) {
@@ -160,7 +167,10 @@ function parseHomeDepot(email, companions = []) {
     const matches = companions.filter((c) => orderRe.test(normSubject(c)));
     if (matches.length === 1) ({ shipmentId, items } = parseHomeDepotShipped(matches[0]));
   }
-  return { orderNumber, shipmentId, shipmentKey: fallbackShipmentKey(email, orderNumber, null), items };
+  const shipmentKey = items.length
+    ? fallbackShipmentKey(email, shipmentId, orderNumber)
+    : (email?.gmail_id || email?.id || orderNumber || null);
+  return { orderNumber, shipmentId, shipmentKey, items };
 }
 
 // --- Sticker Mule ---
@@ -231,7 +241,7 @@ const EXTRA_VENDORS = [
   {
     vendor: 'homedepot', noun: 'Home Depot delivery', label: 'Home Depot delivery', triggerFroms: HOMEDEPOT_FROMS,
     isTrigger: (e) => HOMEDEPOT_FROMS.includes(normFrom(e)) && /\border\s*#\s*[A-Z0-9-]+\s+delivered\b/i.test(normSubject(e)),
-    companion: { froms: HOMEDEPOT_FROMS, subjectLike: '%Shipped%', lookbackDays: 30 },
+    companion: { froms: HOMEDEPOT_FROMS, subjectLike: '%Shipped%', lookbackDays: 30, extractOrderToken: homeDepotOrderToken },
     parse: parseHomeDepot,
   },
   {
