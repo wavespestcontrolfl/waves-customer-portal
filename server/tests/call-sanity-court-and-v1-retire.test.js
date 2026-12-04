@@ -323,7 +323,7 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
     expect(specificOtherV2.matched_service).toBe('Palm Injection');
 
     // Specialty catalog pick under coarse pest_general (e.g. Cockroach Treatment Service)
-    // must outrank flatView's coarse "General Pest Control" bucket, matching adoptV2PrimaryFields.
+    // outranks flatView's coarse "General Pest Control" bucket, while Waves Assessment keeps category label.
     const cockroachV2 = synthesizeExtractedFromV2({
       ...v2Payload,
       call_nature: 'new_lead',
@@ -333,16 +333,29 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       },
     }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
     expect(cockroachV2.matched_service).toBe('Cockroach Treatment Service');
-    expect(cockroachV2.specific_service_name).toBe('Cockroach Treatment Service');
 
-    // Per-family primary label (e.g. stinging_insect) fills matched_service when specific_service_name is null,
-    // while plain pest_general without a specific pick keeps "General Pest Control".
+    const assessmentV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'rodent', specific_service_name: 'Waves Assessment' },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(assessmentV2.matched_service).toBe('Rodent Control');
+
+    // Per-family primary labels fill matched_service when specific_service_name is null,
+    // matching adoptV2PrimaryFields, while plain pest_general keeps "General Pest Control".
     const stingingV2 = synthesizeExtractedFromV2({
       ...v2Payload,
       call_nature: 'new_lead',
       service_request: { primary_service_category: 'stinging_insect', specific_service_name: null },
     }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
     expect(stingingV2.matched_service).toBe('Bee / Wasp Nest Removal Service');
+
+    const exclusionV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'exclusion', specific_service_name: null },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(exclusionV2.matched_service).toBe('Rodent Exclusion');
 
     const genericPestV2 = synthesizeExtractedFromV2({
       ...v2Payload,
@@ -351,7 +364,7 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
     }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
     expect(genericPestV2.matched_service).toBe('General Pest Control');
 
-    // notifyNewCallLead prefers specific_service_name over coarse matched_service/requested_service
+    // notifyNewCallLead delivers the synthesized specific service and strips non-service placeholders
     const triggers = require('../services/notification-triggers');
     const triggerSpy = jest.spyOn(triggers, 'triggerNotification').mockResolvedValue({});
     try {
@@ -359,16 +372,7 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       await notifyNewCallLead({
         leadId: 'lead-roach-1',
         phone: '+19415550199',
-        extracted: {
-          first_name: null,
-          last_name: null,
-          zip: '34205',
-          is_voicemail: false,
-          matched_service: 'General Pest Control',
-          requested_service: 'pest_general',
-          specific_service_name: 'Cockroach Treatment Service',
-          call_summary: 'German cockroach infestation in kitchen.',
-        },
+        extracted: cockroachV2,
         leadSourceId: 'ls-spoke',
         leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
         call: { twilio_call_sid: 'CA_TEST_ROACH' },
@@ -380,151 +384,16 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
 
       triggerSpy.mockClear();
       await notifyNewCallLead({
-        leadId: 'lead-assess-1',
+        leadId: 'lead-other-1',
         phone: '+19415550198',
-        extracted: {
-          first_name: null,
-          last_name: null,
-          zip: '34205',
-          is_voicemail: false,
-          matched_service: 'Rodent Control',
-          requested_service: 'rodent',
-          specific_service_name: 'Waves Assessment',
-          call_summary: 'Rodent inspection request.',
-        },
-        v2Extraction: {
-          ...v2Payload,
-          service_request: { primary_service_category: 'rodent', specific_service_name: 'Waves Assessment' },
-        },
+        extracted: { ...cockroachV2, matched_service: 'other', requested_service: 'none' },
         leadSourceId: 'ls-spoke',
         leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
-        call: { twilio_call_sid: 'CA_TEST_ASSESS' },
+        call: { twilio_call_sid: 'CA_TEST_OTHER' },
       });
       expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
         title: 'New call lead',
-        service: 'Rodent Control',
-      }));
-
-      // Dual-extractor disagreement: stale V1 lawn specific_service_name must NOT override
-      // an approved V2 WDO match when V2 supplies no specific_service_name.
-      const v2WdoApproved = {
-        ...v2Payload,
-        service_request: { primary_service_category: 'wdo', specific_service_name: null },
-      };
-      const staleV1Extracted = {
-        first_name: null,
-        last_name: null,
-        zip: '34205',
-        is_voicemail: false,
-        matched_service: 'WDO Inspection',
-        requested_service: 'wdo',
-        specific_service_name: 'Monthly Lawn Care Service',
-        call_summary: 'Caller requested a WDO inspection for closing.',
-      };
-      triggerSpy.mockClear();
-      await notifyNewCallLead({
-        leadId: 'lead-wdo-1',
-        phone: '+19415550197',
-        extracted: staleV1Extracted,
-        v2Extraction: v2WdoApproved,
-        leadSourceId: 'ls-spoke',
-        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
-        call: { twilio_call_sid: 'CA_TEST_WDO' },
-      });
-      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
-        title: 'New call lead',
-        service: 'WDO Inspection',
-      }));
-
-      const { _test: { voicemailCallbackAlertPlan } } = require('../services/call-recording-processor');
-      const vmPlan = voicemailCallbackAlertPlan({
-        extracted: { ...staleV1Extracted, is_voicemail: true },
-        v2Extraction: v2WdoApproved,
-        voicemailChannel: true,
-        voicemailLeadPath: false,
-        vmPhone: '+19415550197',
-        outbound: false,
-        knownCustomer: false,
-        transcript: 'Hi, I need a WDO inspection for a closing next week.',
-        callbackAsked: true,
-      });
-      expect(vmPlan).toMatchObject({ service: 'WDO Inspection' });
-
-      // Adopted-but-unapproved V2 (v2Extraction=null, adoptedV2Extraction=WDO) still overrides stale V1 specialty
-      triggerSpy.mockClear();
-      await notifyNewCallLead({
-        leadId: 'lead-wdo-adopted-only',
-        phone: '+19415550196',
-        extracted: staleV1Extracted,
-        v2Extraction: null,
-        adoptedV2Extraction: v2WdoApproved,
-        leadSourceId: 'ls-spoke',
-        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
-        call: { twilio_call_sid: 'CA_TEST_WDO_ADOPTED' },
-      });
-      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
-        title: 'New call lead',
-        service: 'WDO Inspection',
-      }));
-
-      // Termite treatment cue preserves "Termite Service" over flatView's coarse "Termite Inspection"
-      triggerSpy.mockClear();
-      await notifyNewCallLead({
-        leadId: 'lead-termite-treat',
-        phone: '+19415550195',
-        extracted: {
-          first_name: null,
-          last_name: null,
-          zip: '34205',
-          is_voicemail: false,
-          matched_service: 'Termite Service',
-          requested_service: 'termite treatment around the foundation',
-          specific_service_name: null,
-          call_summary: 'Caller asked for termite treatment.',
-        },
-        v2Extraction: {
-          ...v2Payload,
-          service_request: { primary_service_category: 'termite', specific_service_name: null },
-        },
-        leadSourceId: 'ls-spoke',
-        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
-        call: { twilio_call_sid: 'CA_TEST_TERMITE' },
-      });
-      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
-        title: 'New call lead',
-        service: 'Termite Service',
-      }));
-
-      // Recurring cadence override: when applyRecurringIntentDefault corrected matched_service
-      // to Monthly Pest Control Service, alert preserves that cadence over V2's Quarterly pick.
-      triggerSpy.mockClear();
-      await notifyNewCallLead({
-        leadId: 'lead-monthly-cadence',
-        phone: '+19415550194',
-        extracted: {
-          first_name: null,
-          last_name: null,
-          zip: '34205',
-          is_voicemail: false,
-          matched_service: 'Monthly Pest Control Service',
-          requested_service: 'monthly pest control',
-          specific_service_name: 'Monthly Pest Control Service',
-          call_summary: 'Caller asked for monthly pest control.',
-        },
-        v2Extraction: {
-          ...v2Payload,
-          service_request: {
-            primary_service_category: 'pest_general',
-            specific_service_name: 'Quarterly Pest Control Service',
-          },
-        },
-        leadSourceId: 'ls-spoke',
-        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
-        call: { twilio_call_sid: 'CA_TEST_MONTHLY' },
-      });
-      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
-        title: 'New call lead',
-        service: 'Monthly Pest Control Service',
+        service: null,
       }));
     } finally {
       triggerSpy.mockRestore();

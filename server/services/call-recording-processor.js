@@ -31,7 +31,7 @@ const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
-const { callStartedAt } = require('../utils/call-timeline');
+const { callStartedAt, callEndedAt, callDurationSeconds } = require('../utils/call-timeline');
 const { resolveLocation } = require('../config/locations');
 const { isInDesotoExclusion, isServedSouthHillsboroughTown } = require('./service-area');
 const { isDesotoLocality, isDesotoZip, isPuntaGordaLocality, isPuntaGordaZip, isNotYetServedLocality, isNotYetServedZip, sharedZipNeedsCity } = require('./excluded-localities');
@@ -1725,11 +1725,32 @@ async function reopenParentOnCallbackCorrected(call, { callSid = null, procGener
 // customer just did, so it keeps the send-window hold (Fable review on
 // #5466). No call start = cannot prove freshness = fenced.
 const INBOUND_REPLY_MAX_CALL_AGE_MS = 24 * 60 * 60 * 1000;
+const CARD_ADD_CALL_END_WINDOW_MS = 10 * 60 * 1000;
 function isFreshInboundCall(call = {}, now = Date.now()) {
   if (isOutboundCall(call)) return false;
   const at = callStartedAt(call) || (call.created_at ? new Date(call.created_at) : null);
   const ms = at ? now - new Date(at).getTime() : Number.NaN;
   return Number.isFinite(ms) && ms >= 0 && ms <= INBOUND_REPLY_MAX_CALL_AGE_MS;
+}
+
+// Quiet-hours bypass for after-hours card-add links (owner ruling 2026-12-04 "build 10 min"):
+// only inbound calls whose call end is within 10 minutes bypass 8 AM–8 PM ET quiet hours.
+function isWithinCardAddCallWindow(call = {}, now = Date.now(), maxAgeMs = CARD_ADD_CALL_END_WINDOW_MS) {
+  if (!String(call.direction || '').toLowerCase().startsWith('inbound')) return false;
+  const rawEnd = callMetadataObject(call)?.ended_at;
+  const hasValidEndStamp = typeof rawEnd === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(rawEnd) && Number.isFinite(Date.parse(rawEnd));
+  if (!hasValidEndStamp && callDurationSeconds(call) <= 0) return false;
+  const endedAt = callEndedAt(call);
+  if (!endedAt) return false;
+  const ageMs = now - endedAt.getTime();
+  return Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= maxAgeMs;
+}
+
+function cardAddCustomerInitiated(call = {}, now = Date.now()) {
+  if (require('../config/feature-gates').unifiedCardAddTriggerLive()) {
+    return isWithinCardAddCallWindow(call, now);
+  }
+  return isFreshInboundCall(call, now);
 }
 
 // Single source of truth for whether implied SMS/email consent may apply to
@@ -5127,41 +5148,7 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // voicemail carries no workable service signal, comes from no known customer
 // and asks for no callback. Pure decision core — the caller owns the gate check, the
 // customer lookup, and the dedupe.
-function nonAssessmentService(value) {
-  const text = concreteServiceText(value);
-  return text && !/^waves\s+assessment$/i.test(text) ? text : null;
-}
-
-function callAlertServiceLabel(extracted, v2Extraction = null) {
-  const ext = extracted || {};
-  const fallback = [
-    nonAssessmentService(ext.matched_service),
-    concreteServiceText(ext.requested_service),
-  ];
-  if (!isV2Extraction(v2Extraction)) {
-    return [nonAssessmentService(ext.specific_service_name), ...fallback].find(Boolean) || null;
-  }
-  const v2Flat = flatView(v2Extraction);
-  const v2Category = (v2Extraction.service_request || {}).primary_service_category;
-  const v2Specific = nonAssessmentService(v2Flat.specific_service_name);
-  const resolvedSpecific = v2Specific
-    && RECURRING_PEST_PROGRAMS.has(normalizeServiceKey(v2Specific))
-    && RECURRING_PEST_PROGRAMS.has(normalizeServiceKey(ext.matched_service))
-    ? ext.matched_service
-    : v2Specific;
-  const termiteLabel = v2Category === 'termite'
-    ? (hasTermiteWorkCue([ext.requested_service, ext.matched_service].filter(Boolean).join(' ')) ? 'Termite Service' : 'Termite Inspection')
-    : null;
-  return [
-    resolvedSpecific,
-    concreteServiceText(v2PrimaryLabelForCategory(v2Category)),
-    termiteLabel,
-    concreteServiceText(v2Flat.matched_service),
-    ...fallback,
-  ].find(Boolean) || null;
-}
-
-function voicemailCallbackAlertPlan({ extracted = {}, v2Extraction = null, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
+function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
   if (!voicemailChannel || voicemailLeadPath) return null;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
   // a staff recording that names the service would otherwise satisfy the
@@ -5189,7 +5176,7 @@ function voicemailCallbackAlertPlan({ extracted = {}, v2Extraction = null, voice
     .join(' ');
   return {
     name: name || null,
-    service: callAlertServiceLabel(extracted, v2Extraction),
+    service: concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service) || null,
     phone: vmPhone,
   };
 }
@@ -7229,7 +7216,7 @@ async function reconcileFormerLeadLinkage({
 // CONTRACT: never throws — the race-mint call site sits inside the mint's
 // try/catch, where a thrown notify error would be misread as a mint failure
 // and null out a lead that DID insert.
-async function notifyNewCallLead({ leadId, phone, extracted, v2Extraction = null, adoptedV2Extraction = null, leadSourceId, leadSourceRow, call }) {
+async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadSourceRow, call }) {
   const callerName = [capitalizeName(extracted.first_name), capitalizeName(extracted.last_name || '')]
     .filter(Boolean)
     .join(' ');
@@ -7256,7 +7243,9 @@ async function notifyNewCallLead({ leadId, phone, extracted, v2Extraction = null
         name: callerName || (phone ? maskPhone(phone) : null),
         source: leadSourceRow?.name || null,
         zip: extracted.zip || null,
-        service: callAlertServiceLabel(extracted, v2Extraction || adoptedV2Extraction),
+        service: concreteServiceText(extracted.matched_service)
+          || concreteServiceText(extracted.requested_service)
+          || null,
         phone,
         message: !!extracted.call_summary,
         leadId,
@@ -14074,7 +14063,6 @@ const CallRecordingProcessor = {
             : await findCustomerForCallContact(vmAlertPhone, extracted).catch(() => null);
           const alertPlan = voicemailCallbackAlertPlan({
             extracted,
-            v2Extraction: adoptedV2Extraction,
             voicemailChannel,
             voicemailLeadPath,
             vmPhone: vmAlertPhone,
@@ -18519,7 +18507,7 @@ const CallRecordingProcessor = {
           // branches live in notifyNewCallLead (shared with the claim-race
           // recovery mint below) and never throw — a notify failure must never
           // break call processing.
-          await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, adoptedV2Extraction, leadSourceId, leadSourceRow, call });
+          await notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadSourceRow, call });
 
           // No knownSiblingId here: phoneNameConflictLeadId is the lookup's
           // NEWEST conflicting row, not an exact identification — with 2+
@@ -19541,7 +19529,7 @@ const CallRecordingProcessor = {
                 leadId = conflictFresh.id;
                 current = conflictFresh;
                 raceRecovered = true;
-                await notifyNewCallLead({ leadId, phone, extracted, v2Extraction: v2ApprovedExtraction, adoptedV2Extraction, leadSourceId, leadSourceRow, call });
+                await notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadSourceRow, call });
                 // This mint is the shared-line duplicate case in person — the
                 // conflicting lead is the row the guarded write just bounced
                 // off. Cross-note both timelines like the lookup-miss mint
@@ -19620,7 +19608,7 @@ const CallRecordingProcessor = {
                 // closed, so this lead otherwise landed with no bell or push).
                 // notifyNewCallLead never throws, so a notify failure cannot
                 // be mistaken for a mint failure by the catch below.
-                await notifyNewCallLead({ leadId, phone: null, extracted, v2Extraction: v2ApprovedExtraction, adoptedV2Extraction, leadSourceId, leadSourceRow, call });
+                await notifyNewCallLead({ leadId, phone: null, extracted, leadSourceId, leadSourceRow, call });
                 // The dropped-call suppression above was judged against the
                 // REPLACED candidate's on-file address; the recovery row
                 // carries only this call's extraction, which the detector
@@ -24369,10 +24357,9 @@ const CallRecordingProcessor = {
                 scheduledServiceId,
                 trigger: 'ai_call_pipeline',
                 recipientPhone: smsRecipient || null,
-                // Owner ruling 2026-09-30: the caller just phoned us, so the
-                // card ask answering that call goes out now, not at 8 AM.
-                // Outbound dials and stale reprocessed calls stay fenced.
-                customerInitiated: isFreshInboundCall(call),
+                // Owner ruling 2026-09-30 / 2026-12-04: inbound calls bypass 8 AM quiet hours,
+                // tightened to <= 10 min from call end once GATE_UNIFIED_CARD_ADD_TRIGGER is live.
+                customerInitiated: cardAddCustomerInitiated(call),
               });
             } catch (cardErr) {
               logger.warn(`[call-proc] card-request funnel failed for visit ${scheduledServiceId}: ${cardErr.message}`);
@@ -27721,6 +27708,7 @@ CallRecordingProcessor._test = {
   resolveCallSecondaryContacts,
   withoutAnsweringStaffName,
   isFreshInboundCall,
+  isWithinCardAddCallWindow,
   shouldWarnOwnershipLost,
   resolveCallBillingPayer,
   persistCallSecondaryContact,
@@ -27872,5 +27860,7 @@ CallRecordingProcessor.reconcileCorrectedCallbackVerdicts = reconcileCorrectedCa
 CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
 
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
+CallRecordingProcessor.isWithinCardAddCallWindow = isWithinCardAddCallWindow;
+CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;
 module.exports = CallRecordingProcessor;
 // Pure decision helper, exported for its unit test.
