@@ -689,10 +689,7 @@ async function resolveAvailableServiceGuides(estimate) {
   if (!estimate || normalizeProposal(estimate).enabled) return [];
   if (!String(estimate.customer_email || '').trim()) return [];
   try {
-    const pub = require('./estimate-public');
-    return typeof pub.availableServiceGuidesForEstimate === 'function'
-      ? await pub.availableServiceGuidesForEstimate(estimate)
-      : [];
+    return await require('./estimate-public').availableServiceGuidesForEstimate(estimate);
   } catch (err) {
     logger.warn(`[admin-estimates] available service guides lookup failed for ${estimate?.id}: ${err.message}`);
     return [];
