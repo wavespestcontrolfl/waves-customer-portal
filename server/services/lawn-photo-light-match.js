@@ -9,12 +9,15 @@ const { v4: uuidv4 } = require('uuid');
 const sharp = require('sharp');
 const shotList = require('./lawn-photo-shots');
 const logger = require('./logger');
+const { parseETDateTime } = require('../utils/datetime-et');
 
 const METHOD_A_VERSION = 'method_a_v1';
 const DISPLAY_MAX_EDGE = 2400;
 const DISPLAY_JPEG_QUALITY = 90;
 const ANALYSIS_MAX_EDGE = 1200;
 const DEFAULT_TARGET_LIN_LUM = 0.48;
+const EXPLICIT_TZ_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+const NAIVE_DT_RE = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)$/;
 const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'heim', 'heis']);
 
 const SRGB_TO_LIN = new Float32Array(256);
@@ -79,8 +82,16 @@ function cleanAscii(val, maxLen = 64) {
 }
 
 function sanitizeTakenAt(rawVal) {
-  if (typeof rawVal !== 'string' || !rawVal.trim()) return null;
-  const ms = Date.parse(rawVal);
+  if (typeof rawVal !== 'string') return null;
+  const trimmed = rawVal.trim();
+  if (!trimmed) return null;
+  let ms = NaN;
+  if (EXPLICIT_TZ_RE.test(trimmed)) {
+    ms = Date.parse(trimmed);
+  } else {
+    const naive = NAIVE_DT_RE.exec(trimmed);
+    if (naive) ms = parseETDateTime(`${naive[1]}T${naive[2]}`).getTime();
+  }
   if (!Number.isFinite(ms)) return null;
   return ms >= Date.UTC(2015, 0, 1) && ms <= Date.now() + 86400000 ? new Date(ms).toISOString() : null;
 }
@@ -150,6 +161,7 @@ function medianTurfLightness(data, width, height, step) {
 function analyzeHardscapeAnchor({ data, width, height }) {
   const step = Math.max(2, Math.round(Math.min(width, height) / 220));
   const candidates = [];
+  let uniqueHits = 0;
   let totalSampled = 0;
 
   for (let y = step; y < height - step; y += step) {
@@ -158,13 +170,14 @@ function analyzeHardscapeAnchor({ data, width, height }) {
       totalSampled++;
       const hit = isCandidateAnchorPixel(data, width, x, y, step, yNorm);
       if (!hit) continue;
+      uniqueHits++;
       candidates.push(hit);
       if (yNorm >= 0.35) candidates.push(hit);
     }
   }
 
-  const coveragePct = (candidates.length / Math.max(1, totalSampled * 1.5)) * 100;
-  if (candidates.length < 40 || coveragePct < 2.2) {
+  const coveragePct = (uniqueHits / Math.max(1, totalSampled)) * 100;
+  if (uniqueHits < 40 || coveragePct < 2.2) {
     return { ok: false, reason: 'no_dry_anchor', coveragePct: +coveragePct.toFixed(2) };
   }
 
@@ -295,15 +308,19 @@ async function lightMatchAssessPhoto({ photoRow, buffer, photoService, db }) {
   const result = await applyMethodAToBuffer(buffer);
   let lightMatchedKey = null;
   if (result.applied && result.buffer) {
-    lightMatchedKey = `lawn-light-matched/${photoRow.assessment_id}/${photoRow.id}.jpg`;
+    lightMatchedKey = `lawn-light-matched/${photoRow.assessment_id}/${photoRow.id}_assess.jpg`;
     await photoService.putPhotoBuffer(lightMatchedKey, result.buffer, 'image/jpeg', {
-      assessmentId: String(photoRow.assessment_id), photoId: String(photoRow.id), method: METHOD_A_VERSION,
+      assessmentId: String(photoRow.assessment_id), photoId: String(photoRow.id), method: METHOD_A_VERSION, source: 'assess',
     });
   }
-  await db('lawn_assessment_photos')
+  const updated = await db('lawn_assessment_photos')
     .where({ id: photoRow.id })
     .whereNull('display_s3_key')
     .update({ ...(lightMatchedKey ? { light_matched_s3_key: lightMatchedKey } : {}), light_match_meta: JSON.stringify(result.meta) });
+  if (lightMatchedKey && updated === 0 && typeof photoService.deletePhoto === 'function') {
+    try { await photoService.deletePhoto(lightMatchedKey); } catch { /* best-effort orphan cleanup */ }
+    return { applied: false, superseded: true, lightMatchedKey: null, meta: result.meta };
+  }
   return { applied: result.applied, lightMatchedKey, meta: result.meta };
 }
 
@@ -322,9 +339,9 @@ async function deriveDisplayAndLightMatch({ photoRow, buffer, photoService }) {
     const matched = await applyMethodAToBuffer(display.buffer);
     lightMeta = { ...matched.meta, ...dims };
     if (matched.applied && matched.buffer) {
-      const matchedKey = `lawn-light-matched/${photoRow.assessment_id}/${photoRow.id}.jpg`;
+      const matchedKey = `lawn-light-matched/${photoRow.assessment_id}/${photoRow.id}_display.jpg`;
       await photoService.putPhotoBuffer(matchedKey, matched.buffer, 'image/jpeg', {
-        assessmentId: String(photoRow.assessment_id), photoId: String(photoRow.id), method: METHOD_A_VERSION,
+        assessmentId: String(photoRow.assessment_id), photoId: String(photoRow.id), method: METHOD_A_VERSION, source: 'display',
       });
       updates.light_matched_s3_key = matchedKey;
     }
@@ -335,8 +352,38 @@ async function deriveDisplayAndLightMatch({ photoRow, buffer, photoService }) {
   return { updates, lightMeta, display };
 }
 
+async function runDisplayDerivation({ photoRow, buffer, photoService, db }) {
+  try {
+    const { updates } = await deriveDisplayAndLightMatch({ photoRow, buffer, photoService });
+    await db('lawn_assessment_photos').where({ id: photoRow.id }).update(updates);
+    return { displayDerived: !!updates.display_s3_key, lightMatched: !!updates.light_matched_s3_key };
+  } catch (err) {
+    logger.warn(`[lawn-photo-light-match] Display/light-match skipped for ${photoRow.id} (original archived): ${err.message}`);
+    return { displayDerived: false, lightMatched: false };
+  }
+}
+
+async function resumeUnfinishedDisplay({ photoRow, photoService, db }) {
+  if (typeof photoService.getPhotoBuffer !== 'function') {
+    return { ok: true, alreadyArchived: true, originalKey: photoRow.original_s3_key, displayDerived: false, lightMatched: false };
+  }
+  try {
+    const stored = await photoService.getPhotoBuffer(photoRow.original_s3_key);
+    const derived = await runDisplayDerivation({ photoRow, buffer: stored.buffer, photoService, db });
+    return { ok: true, alreadyArchived: true, resumed: true, originalKey: photoRow.original_s3_key, ...derived };
+  } catch (err) {
+    logger.warn(`[lawn-photo-light-match] Resume read failed for ${photoRow.id}: ${err.message}`);
+    return { ok: true, alreadyArchived: true, originalKey: photoRow.original_s3_key, displayDerived: false, lightMatched: false };
+  }
+}
+
 async function processUploadedOriginal({ photoRow, buffer, detected, photoService, db }) {
-  if (photoRow.original_s3_key) return { ok: true, alreadyArchived: true, originalKey: photoRow.original_s3_key };
+  if (photoRow.original_s3_key) {
+    if (photoRow.display_s3_key) {
+      return { ok: true, alreadyArchived: true, originalKey: photoRow.original_s3_key, displayDerived: true };
+    }
+    return resumeUnfinishedDisplay({ photoRow, photoService, db });
+  }
 
   const originalKey = `lawn-originals/${photoRow.assessment_id}/${photoRow.id}_${uuidv4().slice(0, 8)}.${detected.ext}`;
   await photoService.putPhotoBuffer(originalKey, buffer, detected.mime, {
@@ -354,17 +401,8 @@ async function processUploadedOriginal({ photoRow, buffer, detected, photoServic
     return { ok: true, alreadyArchived: true };
   }
 
-  let displayDerived = false;
-  let lightMatched = false;
-  try {
-    const { updates } = await deriveDisplayAndLightMatch({ photoRow, buffer, photoService });
-    await db('lawn_assessment_photos').where({ id: photoRow.id }).update(updates);
-    displayDerived = !!updates.display_s3_key;
-    lightMatched = !!updates.light_matched_s3_key;
-  } catch (err) {
-    logger.warn(`[lawn-photo-light-match] Display/light-match skipped for ${photoRow.id} (original archived): ${err.message}`);
-  }
-  return { ok: true, alreadyArchived: false, originalKey, displayDerived, lightMatched };
+  const derived = await runDisplayDerivation({ photoRow, buffer, photoService, db });
+  return { ok: true, alreadyArchived: false, originalKey, ...derived };
 }
 
 module.exports = {

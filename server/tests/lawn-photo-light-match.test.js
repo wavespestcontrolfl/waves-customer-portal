@@ -86,6 +86,12 @@ describe('lawn-photo-light-match helpers', () => {
     expect(garbage).toBeNull();
     const fallback = new Date('2026-12-03T12:00:00Z');
     expect(lightMatch.resolveTakenAt(garbage, fallback)).toBe(fallback);
+
+    // Offset-free local capture times parse in America/New_York, never UTC.
+    const naiveEdt = lightMatch.sanitizeCaptureExif({ takenAt: '2026-10-24T16:11:00' });
+    expect(naiveEdt?.takenAt).toBe('2026-10-24T20:11:00.000Z');
+    const naiveEst = lightMatch.sanitizeCaptureExif({ takenAt: '2026-12-03 16:11:00' });
+    expect(naiveEst?.takenAt).toBe('2026-12-03T21:11:00.000Z');
   });
 });
 
@@ -137,6 +143,25 @@ describe('Method A concrete-anchor light match', () => {
     expect(res.applied).toBe(true);
     expect(res.meta.splitDetected).toBe(true);
     expect(res.meta.reason).toBe('split_light_mode_matched');
+  });
+
+  test('counts unique hits (not foreground-weighted duplicates) against the 2.2% anchor threshold', () => {
+    // 200x200 image with a small 1.6% concrete patch in the lower foreground (yNorm >= 0.35).
+    // Weighted count would double it to ~3.2%, but true unique coverage is <2.2% so Method A must abstain.
+    const w = 200, h = 200;
+    const data = Buffer.alloc(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 3;
+        const inPatch = y >= 150 && y < 176 && x >= 80 && x < 104;
+        const [r, g, b] = inPatch ? [185, 185, 185] : [60, 130, 48];
+        data[i] = r; data[i + 1] = g; data[i + 2] = b;
+      }
+    }
+    const anchor = lightMatch.analyzeHardscapeAnchor({ data, width: w, height: h });
+    expect(anchor.ok).toBe(false);
+    expect(anchor.reason).toBe('no_dry_anchor');
+    expect(anchor.coveragePct).toBeLessThan(2.2);
   });
 
   test('buildDisplayBuffer caps long edge at 2400px without enlarging smaller photos', async () => {
@@ -191,7 +216,68 @@ describe('processUploadedOriginal write-once archiving', () => {
     expect(deletePhoto).not.toHaveBeenCalled();
     expect(updates[0].original_s3_key).toMatch(/^lawn-originals\/a-1\/p-1_/);
     expect(updates[1].display_s3_key).toBe('lawn-display/a-1/p-1.jpg');
-    expect(updates[1].light_matched_s3_key).toBe('lawn-light-matched/a-1/p-1.jpg');
+    expect(updates[1].light_matched_s3_key).toBe('lawn-light-matched/a-1/p-1_display.jpg');
+  });
+
+  test('lightMatchAssessPhoto uses distinct _assess.jpg key and cleans up if superseded by display render', async () => {
+    const buf = await makeSyntheticImage(240, 180, (_x, y, _w, h) => (
+      y < h * 0.6 ? [65, 118, 52] : [132, 144, 168]
+    ));
+    const putPhotoBuffer = jest.fn(async (key) => key);
+    const deletePhoto = jest.fn(async () => {});
+    const db = jest.fn(() => {
+      const chain = {
+        where: jest.fn(() => chain),
+        whereNull: jest.fn(() => chain),
+        update: jest.fn(async () => 0), // display_s3_key already populated
+      };
+      return chain;
+    });
+
+    const outcome = await lightMatch.lightMatchAssessPhoto({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front' },
+      buffer: buf,
+      photoService: { putPhotoBuffer, deletePhoto },
+      db,
+    });
+
+    expect(putPhotoBuffer).toHaveBeenCalledWith(
+      'lawn-light-matched/a-1/p-1_assess.jpg',
+      expect.any(Buffer),
+      'image/jpeg',
+      expect.objectContaining({ source: 'assess' }),
+    );
+    expect(deletePhoto).toHaveBeenCalledWith('lawn-light-matched/a-1/p-1_assess.jpg');
+    expect(outcome.superseded).toBe(true);
+  });
+
+  test('resumes unfinished display derivation from stored original on retry when display_s3_key is missing', async () => {
+    const buf = await makeSyntheticImage(240, 180, (_x, y, _w, h) => (
+      y < h * 0.6 ? [65, 118, 52] : [132, 144, 168]
+    ));
+    const getPhotoBuffer = jest.fn(async () => ({ buffer: buf, contentType: 'image/jpeg' }));
+    const putPhotoBuffer = jest.fn(async (key) => key);
+    const updates = [];
+    const db = jest.fn(() => {
+      const chain = {
+        where: jest.fn(() => chain),
+        update: jest.fn(async (payload) => { updates.push(payload); return 1; }),
+      };
+      return chain;
+    });
+
+    const outcome = await lightMatch.processUploadedOriginal({
+      photoRow: { id: 'p-1', assessment_id: 'a-1', zone: 'front', original_s3_key: 'lawn-originals/a-1/p-1_abc.jpg', display_s3_key: null },
+      buffer: null,
+      detected: null,
+      photoService: { getPhotoBuffer, putPhotoBuffer },
+      db,
+    });
+
+    expect(getPhotoBuffer).toHaveBeenCalledWith('lawn-originals/a-1/p-1_abc.jpg');
+    expect(outcome).toMatchObject({ ok: true, alreadyArchived: true, resumed: true, displayDerived: true, lightMatched: true });
+    expect(updates[0].display_s3_key).toBe('lawn-display/a-1/p-1.jpg');
+    expect(updates[0].light_matched_s3_key).toBe('lawn-light-matched/a-1/p-1_display.jpg');
   });
 
   test('deletes orphan S3 object and returns alreadyArchived on concurrent race loss', async () => {
