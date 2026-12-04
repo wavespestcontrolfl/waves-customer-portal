@@ -478,6 +478,10 @@ async function planFollowupStep(status, knex) {
       // The card names this customer; the booking re-checks it on the
       // locked source visit (a merge/repoint refuses).
       customer_id: status.visit?.customerId || null,
+      followup_included: would.followupIncluded !== false,
+      estimated_price: would.estimatedPrice ?? 0,
+      create_invoice_on_complete: would.createInvoiceOnComplete === true,
+      payer_id: would.payerId || null,
       overlap: would.overlap === true,
     },
   };
@@ -585,6 +589,12 @@ const STEP_RUNNERS = {
         // The card showed this technician (null = unassigned) and customer.
         expectedTechnicianId: step.technician_id || null,
         expectedCustomerId: step.customer_id || null,
+        expectedBilling: {
+          followupIncluded: step.followup_included !== false,
+          estimatedPrice: step.estimated_price ?? 0,
+          createInvoiceOnComplete: step.create_invoice_on_complete === true,
+          payerId: step.payer_id || null,
+        },
         sourceAction: 'admin_ib',
       });
     } catch (err) {
@@ -770,11 +780,19 @@ function stepsKey(steps) {
   return JSON.stringify((steps || []).map((s) => [
     s.step, s.service_record_id || null, s.scheduled_service_id || null, s.invoice_id || null, s.depends_on || null, s.recipients_key || null,
     s.amount ?? null, s.total ?? null, s.subtotal ?? null, s.discount ?? null, s.tax ?? null, s.due_date || null,
-    s.date || null, s.window_start || null, s.window_end || null, s.technician_id || null, s.customer_id || null, s.overlap === true,
+    s.date || null, s.window_start || null, s.window_end || null, s.technician_id || null, s.customer_id || null,
+    s.followup_included !== false, s.estimated_price ?? null, s.create_invoice_on_complete === true, s.payer_id || null, s.overlap === true,
   ]));
 }
 
 const money = (n) => `$${Number(n).toFixed(2)}`;
+
+function followupBillingDisclosure(s) {
+  if (s.followup_included !== false || !(Number(s.estimated_price) > 0)) return '';
+  const billed = s.create_invoice_on_complete ? ', billed at completion' : '';
+  const payer = s.payer_id ? `, payer ${s.payer_id}` : '';
+  return ` (${money(s.estimated_price)} remaining installment${billed}${payer})`;
+}
 
 // The card line for one step — server wording, never model text.
 function stepEffect(s) {
@@ -787,7 +805,7 @@ function stepEffect(s) {
   if (s.step === 'book_followup') {
     const window = s.window_start ? ` ${String(s.window_start).slice(0, 5)}–${String(s.window_end || '').slice(0, 5)}` : '';
     const who = s.technician_name || (s.technician_id ? "the source visit's technician" : 'no technician (unassigned)');
-    return `${label} on ${s.date}${window} with ${who}${s.overlap ? ' (overlaps another appointment on the schedule — both are kept)' : ''} — nothing is sent now; it is registered for the usual appointment reminders, which go out per the customer's reminder settings`;
+    return `${label}${followupBillingDisclosure(s)} on ${s.date}${window} with ${who}${s.overlap ? ' (overlaps another appointment on the schedule — both are kept)' : ''} — nothing is sent now; it is registered for the usual appointment reminders, which go out per the customer's reminder settings`;
   }
   if (s.step === 'send_invoice') {
     const legs = [s.recipients.length && `email to ${s.recipients.join(', ')}`, s.text_to && `text the pay link to ${s.text_to}`].filter(Boolean);

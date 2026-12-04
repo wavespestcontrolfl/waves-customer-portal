@@ -197,6 +197,7 @@
  *   GATE_SERIES_MOVE_TEXT_COALESCE=true (when staff move a recurring series from the board or the edit modal, the customer text waits 3 minutes and only the newest move's date is sent; an older move's text is dropped when a newer staff move covers the same visit; reminders and other move effects stay immediate; read at call time via seriesMoveTextCoalesceLive(), dark by default; customer-facing)
  *   GATE_MULTI_TECH_TEXT_TIMES=true (the lead reply agent's next-available check, the text drafter's open-times fallback and the estimate converter's first service day read the website booking engine (per technician, route-aware) instead of the old by-city engine; a lead with only a city is placed at that city's centre; read at call time via multiTechTextTimesLive(), dark by default; customer-facing; off = the old by-city engine, byte-identical)
  *   GATE_PACKAGE_FOLLOWUP_AUTOBOOK=true (booking visit 1 of a two-treatment package — catalog cockroach_control, flea_tick or bed_bug_treatment — also books visit 2 in the same transaction: 14 days later (the catalog row's follow-up interval), same technician and window, confirmed with no office confirm step, $0 included, linked to visit 1 so a date move of visit 1 shifts it by the same days until the customer confirms or moves it (its time of day is kept) and a cancel, skip or no-show of visit 1 always retires it; owner rulings 2026-10-04. Covers admin Schedule create, estimate acceptance, the Leads page, the call pipeline (its visit 2 is written confirmed too); voice-agent and outbound-callback bookings are not covered yet. Off = visit 2 is booked only from the closeout card or a call that discussed it. Read at call time via packageFollowupAutobookLive(), dark by default; kill = unset. No confirmation text for visit 2; reminders arm through the self-heal sweep; the customer can reschedule it.)
+ *   GATE_CALL_SPLIT_INSTALLMENT=true (owner 2026-12-04 "BUILD FIX": when a two-treatment package call agrees to split the package total into two equal installments — e.g. $350 quoted total split into $175 + $175 — the call pipeline bills Visit 1 at the first installment ($175) and Visit 2 at the second installment ($175, invoice on completion, not $0 included), updating Visit 1 atomically inside Visit 2's savepoint so a failed Visit 2 leaves Visit 1 at the full package total. Read at call time via callSplitInstallmentLive(), strict 'true', dark by default; off = existing $350 Visit 1 + $0 included Visit 2; kill = unset.)
  *   GATE_SHORTLINK_LEGACY_EXPIRE=true (retire the legacy 1-7 char short-link code space: /l/<legacy code> answers 410 and resolveShortCode returns null for it, so ~2k guessable codes that front never-expiring bearer-token URLs stop working; read at call time via shortlinkLegacyExpireLive(), dark by default; ungated either way, a re-send never reuses a legacy code)
  *   GATE_KB_SPECIES_QA=true (knowledge Q&A — texting assistant, tech field Q&A, lead agent — also reads the owner-approved species catalog; customer-facing callers get customer copy only, staff also get tech notes; read at call time via kbSpeciesQaLive(), dark by default)
  *   GATE_BILLING_NOTIFICATION_CHANNELS=true (portal Email/Text/App billing-channel arrays; strict opt-in, stored choices remain enforced while dark)
@@ -9251,3 +9252,14 @@ function voiceAiAllowlistBookingLive() {
 }
 // GATE_VOICE_AI_ALLOWLIST_BOOKING reader, on its own line so gate PRs never conflict.
 module.exports.voiceAiAllowlistBookingLive = voiceAiAllowlistBookingLive;
+
+// GATE_CALL_SPLIT_INSTALLMENT read at CALL time (owner 2026-12-04 "BUILD FIX", DARK by default).
+// Strict `=== 'true'`. When a two-treatment package call agrees to split the package total into
+// two equal installments (e.g. $350 -> $175 Visit 1 + $175 Visit 2), bills each visit at its
+// installment instead of $350 on Visit 1 + $0 included on Visit 2. Off = existing $350 + $0
+// included shape. Kill = unset (no redeploy).
+function callSplitInstallmentLive() {
+  return process.env.GATE_CALL_SPLIT_INSTALLMENT === 'true';
+}
+// GATE_CALL_SPLIT_INSTALLMENT reader, on its own line so gate PRs never conflict.
+module.exports.callSplitInstallmentLive = callSplitInstallmentLive;

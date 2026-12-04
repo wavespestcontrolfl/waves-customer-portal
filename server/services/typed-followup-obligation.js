@@ -112,19 +112,23 @@ function typedFollowupVerdict({ scheduledService = {}, profile = {}, findingsTyp
 
   if (suggestion?.required && findingsType === 'cockroach'
     && !GERMAN_ONLY_PACKAGE_KEYS.has(profile?.serviceKey)
-    && String(vals.species || '') !== 'German') {
+    && String(vals.species) !== 'German') {
     suggestion = { ...suggestion, required: false, reason: 'species_not_german' };
   }
   if (suggestion?.required
     && TWO_TREATMENT_PACKAGE_KEYS.has(profile?.serviceKey)
-    && scheduledService.followup_included === true) {
-    suggestion = { ...suggestion, required: false, reason: 'included_followup_visit' };
+    && (scheduledService.followup_included === true || Boolean(scheduledService.followup_source_service_id))) {
+    suggestion = {
+      ...suggestion,
+      required: false,
+      reason: scheduledService.followup_included === true ? 'included_followup_visit' : 'linked_package_followup_visit',
+    };
   }
   if (suggestion?.required && findingsType === 'german_roach_knockdown') {
-    if (String(vals.followup_required || '') === 'No') {
+    if (String(vals.followup_required) === 'No') {
       suggestion = { ...suggestion, required: false, reason: 'tech_marked_not_required' };
     } else {
-      const windowDays = KNOCKDOWN_FOLLOWUP_WINDOW_DAYS[String(vals.followup_window || '')];
+      const windowDays = KNOCKDOWN_FOLLOWUP_WINDOW_DAYS[String(vals.followup_window)];
       if (windowDays && windowDays !== suggestion.days) {
         suggestion = projectFollowupSuggestion({
           scheduledService,
@@ -135,7 +139,7 @@ function typedFollowupVerdict({ scheduledService = {}, profile = {}, findingsTyp
     }
   }
   if (findingsType === 'palmetto_roach_knockdown'
-    && String(vals.followup_needed || '') === 'Yes'
+    && String(vals.followup_needed) === 'Yes'
     && !suggestion?.required) {
     suggestion = {
       ...projectFollowupSuggestion({

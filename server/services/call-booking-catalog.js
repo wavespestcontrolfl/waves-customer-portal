@@ -1323,6 +1323,117 @@ function callBookingInvoiceOnComplete({ price, catalogRow } = {}) {
   return price != null && catalogRow?.billing_type === 'one_time';
 }
 
+/**
+ * Resolve a two-installment split payment for a two-treatment package call
+ * (owner ruling 2026-12-04: e.g. $350 package split into $175 + $175).
+ * Requires an accepted agent-stated pair (one total + one per_application half)
+ * with explicit split wording and zero recurring/after-that escalation cues.
+ * Returns { totalPrice, visit1Price, visit2Price } or null.
+ */
+const SPLIT_INSTALLMENT_NEGATED_RE = /\b(?:can(?:not|'t)|won't|will\s+not|don't|do\s+not|unable\s+to|not\s+able\s+to|no|never)\s+(?:\w+\s+){0,3}(?:split|installments?|two\s+payments?|payment\s+plan)\b/i;
+const SPLIT_INSTALLMENT_CUE_RE = /\b(?:split(?:\s+it)?(?:\s+up)?(?:\s+into\s+(?:two|2))?|two\s+(?:equal\s+)?(?:payments?|installments?)|(?:in|into)\s+(?:two|2)\s+(?:payments?|installments?)|installments?\s+of|payments?\s+of)\b/i;
+const SPLIT_INSTALLMENT_EXCLUDE_RE = /\b(?:after\s+that|additional|follow[- ]?up\s+is)\b|(?<!\bno\s)\bextra\b/i;
+const SPLIT_SAME_DAY_OR_TENDER_RE = /\b(?:(?:two|2|multiple|different|both|separate|each)\s+cards?|(?:between|across|on)\s+(?:two|2|multiple|different|both|separate)\s+(?:cards?|payment\s+methods?)|cash\s+and\s+card|card\s+and\s+cash|split[- ]?tender|up\s*front|all\s+today|both\s+(?:payments?\s+)?today|payments?\s+today|same\s+day)\b/i;
+const SPLIT_VISIT_CADENCE_RE = /\b(?:per\s+(?:visit|treatment|application|time)|each\s+(?:visit|treatment|application|time)|(?:first|1st|today|now)[^.]{0,40}(?:second|2nd|next|follow[- ]?up|back|later|in\s+(?:two|2)\s+weeks|14\s+days)|(?:second|2nd|next|follow[- ]?up)\s+(?:visit|treatment|one))\b/i;
+const SPLIT_TWO_TREATMENT_TOTAL_RE = /\b(?:two|2)\s+(?:treatments?|visits?|applications?)\b/i;
+const SPLIT_PACKAGE_TOTAL_RE = /\b(?:two|2|both|total|package|cleanout|treatments?|visits?)\b/i;
+const MONEY_TOKEN_RE = /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:\s*(?:dollars?|bucks)\b)?|\b(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:dollars?|bucks)\b/gi;
+
+function toExactCents(amount) {
+  const sanitized = sanitizeQuotedCallPrice(amount);
+  return sanitized === null ? null : Math.round(sanitized * 100);
+}
+
+function extractQuoteCents(quote) {
+  if (!quote) return [];
+  const cents = [];
+  for (const m of String(quote).matchAll(MONEY_TOKEN_RE)) {
+    const raw = m[1] || m[2];
+    const parsed = Math.round(Number(raw.replace(/,/g, '')) * 100);
+    if (Number.isInteger(parsed) && parsed > 0) cents.push(parsed);
+  }
+  return cents;
+}
+
+function quoteRepeatsExactCents(quote, expectedCents) {
+  if (!Number.isInteger(expectedCents) || expectedCents <= 0) return false;
+  return extractQuoteCents(quote).filter((c) => c === expectedCents).length >= 2;
+}
+
+function evidenceSupportsSplitAmounts(halfQuote, totalQuote, halfCents, totalCents) {
+  const halfTokens = extractQuoteCents(halfQuote);
+  const totalTokens = extractQuoteCents(totalQuote);
+  return totalTokens.includes(totalCents)
+    && totalTokens.every((c) => c === totalCents || c === halfCents)
+    && halfTokens.includes(halfCents)
+    && halfTokens.every((c) => c === halfCents || c === totalCents);
+}
+
+function hasAffirmativeSplitCue(halfQuote, halfCents, totalQuote = '') {
+  const text = String(halfQuote || '');
+  const totalText = String(totalQuote || '');
+  if (!text || SPLIT_INSTALLMENT_EXCLUDE_RE.test(text) || SPLIT_INSTALLMENT_NEGATED_RE.test(text)) return false;
+  if (SPLIT_SAME_DAY_OR_TENDER_RE.test(text) || SPLIT_SAME_DAY_OR_TENDER_RE.test(totalText)) return false;
+  const hasSplit = SPLIT_INSTALLMENT_CUE_RE.test(text);
+  const repeats = quoteRepeatsExactCents(text, halfCents);
+  return (hasSplit || repeats) && (SPLIT_VISIT_CADENCE_RE.test(text) || (repeats && SPLIT_TWO_TREATMENT_TOTAL_RE.test(totalText)));
+}
+
+function isSinglePackageSplitContext(v2Extraction, catalogRow) {
+  const sr = v2Extraction && v2Extraction.service_request;
+  if (!sr || [sr.price_offered_by_staff, sr.price_accepted_by_caller, sr.price_is_final].includes(false)) return false;
+  if (Array.isArray(sr.secondary_categories) && sr.secondary_categories.length > 0) return false;
+  const extraProps = v2Extraction.property && v2Extraction.property.additional_properties;
+  if (Array.isArray(extraProps) && extraProps.length > 0) return false;
+  if (sr.specific_service_name && normalizeCatalogLookupKey(sr.specific_service_name) !== 'waves assessment') {
+    return priceMatchesBookedCatalogRow(sr, catalogRow);
+  }
+  return true;
+}
+
+function isUsableAgentQuoteEntry(entry) {
+  if (!entry || entry.stated_by !== 'agent' || entry.amount_max_usd != null) return false;
+  if (isPlanRateV2Price(entry) || isRejectedV2Price(entry)) return false;
+  if (entry.caller_response !== 'accepted' && entry.accepted !== true) return false;
+  const quote = String(entry.evidence_quote || '');
+  if (SPLIT_INSTALLMENT_EXCLUDE_RE.test(quote) || SPLIT_INSTALLMENT_NEGATED_RE.test(quote)) return false;
+  return toExactCents(entry.amount_usd) !== null;
+}
+
+function resolveTwoVisitSplitInstallment({
+  totalPrice,
+  priceSource,
+  catalogRow,
+  v2Extraction = null,
+  hasFollowUpPlan = false,
+} = {}) {
+  const bookedCents = toExactCents(totalPrice);
+  const { isPackageFollowUpServiceKey } = require('./package-followup-booking');
+  if (!hasFollowUpPlan || priceSource !== 'transcript' || !bookedCents) return null;
+  if (!catalogRow || catalogRow.billing_type !== 'one_time' || !isPackageFollowUpServiceKey(catalogRow.service_key)) return null;
+  if (!isSinglePackageSplitContext(v2Extraction, catalogRow)) return null;
+
+  const usable = v2StructuredPriceEntries(v2Extraction.service_request).filter(isUsableAgentQuoteEntry);
+  if (usable.length !== 2) return null;
+
+  const halfEntry = usable.find((e) => e.unit === 'per_application');
+  const totalEntry = usable.find((e) => e.unit === 'one_time' || e.unit === 'unknown');
+  if (!halfEntry || !totalEntry || !SPLIT_PACKAGE_TOTAL_RE.test(totalEntry.evidence_quote)) return null;
+
+  const halfCents = toExactCents(halfEntry.amount_usd);
+  const totalCents = toExactCents(totalEntry.amount_usd);
+  if (totalCents !== halfCents * 2) return null;
+  if (bookedCents !== totalCents && bookedCents !== halfCents) return null;
+  if (!hasAffirmativeSplitCue(halfEntry.evidence_quote, halfCents, totalEntry.evidence_quote)) return null;
+  if (!evidenceSupportsSplitAmounts(halfEntry.evidence_quote, totalEntry.evidence_quote, halfCents, totalCents)) return null;
+
+  return {
+    totalPrice: totalCents / 100,
+    visit1Price: halfCents / 100,
+    visit2Price: (totalCents - halfCents) / 100,
+  };
+}
+
 // Visit-2 billing shape, mirroring callBookingInvoiceOnComplete's rule for
 // the primary. A priced booking means a one-time package total that covers
 // both treatments (resolveCallBookingPrice only prices one_time matches), so
@@ -1333,12 +1444,40 @@ function callBookingInvoiceOnComplete({ price, catalogRow } = {}) {
 // it at completion instead of closing real work as a free included visit.
 // create_invoice_on_complete is false for both — an included child must
 // never invoice, and an unpriced child has no price to invoice.
-function callFollowUpBillingShape(price) {
+// When splitInstallmentPrice > 0, the package total was split across Visit 1
+// and Visit 2: Visit 2 bills its installment at completion directly.
+function callFollowUpBillingShape(price, { splitInstallmentPrice = null, splitInstallment = null } = {}) {
+  const rawSplit = splitInstallment ? splitInstallment.visit2Price : splitInstallmentPrice;
+  const split = rawSplit == null ? null : Number(rawSplit);
+  if (split != null && Number.isFinite(split) && split > 0) {
+    return {
+      estimated_price: Math.round(split * 100) / 100,
+      followup_included: false,
+      create_invoice_on_complete: true,
+    };
+  }
   const included = price != null;
   return {
     estimated_price: included ? 0 : null,
     followup_included: included,
     create_invoice_on_complete: false,
+  };
+}
+
+function buildSplitVisit1Patch(primaryRow, splitInstallment) {
+  const splitV1Label = `First $${splitInstallment.visit1Price.toFixed(2)} installment of $${splitInstallment.totalPrice.toFixed(2)} two-treatment package.`;
+  const totalPriceNote = `Price quoted on call: $${splitInstallment.totalPrice.toFixed(2)}.`;
+  const baseNotes = String((primaryRow && primaryRow.notes) || '');
+  const notes = baseNotes.includes(totalPriceNote)
+    ? baseNotes.replace(totalPriceNote, splitV1Label)
+    : [baseNotes, splitV1Label].filter(Boolean).join(' ').trim();
+  const splitInternalNote = `Split-installment two-visit package ($${splitInstallment.visit1Price.toFixed(2)} + $${splitInstallment.visit2Price.toFixed(2)} = $${splitInstallment.totalPrice.toFixed(2)}).`;
+  const internal_notes = [primaryRow && primaryRow.internal_notes, splitInternalNote].filter(Boolean).join(' ').trim();
+  return {
+    estimated_price: splitInstallment.visit1Price,
+    notes,
+    internal_notes,
+    updated_at: new Date(),
   };
 }
 
@@ -1876,6 +2015,8 @@ module.exports = {
   reServiceLaneForPlanRow,
   resolveCallBookingCatalogService,
   resolveCallBookingPrice,
+  resolveTwoVisitSplitInstallment,
+  buildSplitVisit1Patch,
   resolveCallFollowUpPlan,
   callBookingInvoiceOnComplete,
   callFollowUpBillingShape,

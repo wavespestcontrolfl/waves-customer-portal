@@ -63,13 +63,14 @@ function followupOptions(input) {
     expectedTechnicianId = undefined,
     expectedWindow = undefined,
     expectedCustomerId = undefined,
+    expectedBilling = undefined,
     // source_action stamped by the booking contract: the Dispatch CTA is a
     // staff booking; the IB repair passes 'admin_ib'.
     sourceAction = 'admin_manual',
   } = input;
   return {
     serviceId, windowStart, windowEnd, actorId, useSuggestedDate, dryRun,
-    expectedTechnicianId, expectedWindow, expectedCustomerId, sourceAction,
+    expectedTechnicianId, expectedWindow, expectedCustomerId, expectedBilling, sourceAction,
     // technicianId override is admin-only — a tech-authenticated caller
     // could otherwise book the follow-up onto another technician's lane
     // (Codex P2). Techs always inherit the source visit's technician.
@@ -80,7 +81,7 @@ function followupOptions(input) {
 async function bookCompletionFollowup(input = {}) {
   const {
     serviceId, windowStart, windowEnd, technicianOverride, actorId, useSuggestedDate, dryRun,
-    expectedTechnicianId, expectedWindow, expectedCustomerId, sourceAction,
+    expectedTechnicianId, expectedWindow, expectedCustomerId, expectedBilling, sourceAction,
   } = followupOptions(input);
   const early = useSuggestedDate ? null : typedDateRefusal(input.date);
   if (early) return early;
@@ -96,7 +97,7 @@ async function bookCompletionFollowup(input = {}) {
   if (!cols.followup_source_service_id || !cols.followup_included) {
     return reply(503, { error: 'Follow-up booking is not available yet (pending migration).', code: 'followup_columns_missing' });
   }
-  const pins = { expectedWindow, expectedTechnicianId, expectedCustomerId };
+  const pins = { expectedWindow, expectedTechnicianId, expectedCustomerId, expectedBilling };
   const resolveOpenFollowupAlerts = followupAlertResolver(svc, actorId);
 
   const existing = await db('scheduled_services')
@@ -112,14 +113,16 @@ async function bookCompletionFollowup(input = {}) {
     return pinDriftReply(existing, pins) || reply(200, { ...(dryRun ? { dryRun: true } : { success: true }), alreadyScheduled: true, appointment: { id: existing.id, scheduledDate: serviceDateOnly(existing.scheduled_date), status: existing.status } });
   }
 
-  const insertData = buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technicianOverride });
+  const { priorBilling, holdReply } = await resolvePriorSplitFollowupBilling(db, svc.id);
+  if (holdReply) return holdReply;
+  const insertData = buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technicianOverride, priorBilling });
   const badWindow = windowRefusal(insertData, expectedWindow);
   if (badWindow) return badWindow;
   if (dryRun) return followupPreview({ date, insertData, technicianOverride });
 
   let committed;
   try {
-    committed = await commitFollowup({ svc, date, cols, insertData, technicianOverride, expectedTechnicianId, expectedCustomerId, sourceAction });
+    committed = await commitFollowup({ svc, date, cols, insertData, technicianOverride, expectedTechnicianId, expectedCustomerId, expectedBilling, sourceAction });
   } catch (err) {
     // Partial unique index on followup_source_service_id — a concurrent
     // CTA tap lost the race; return the winner's booking idempotently.
@@ -345,21 +348,88 @@ function windowDiffers(row, expectedWindow) {
     || String(row.window_end || '') !== String(expectedWindow?.end || '');
 }
 
+function billingDiffers(row, expectedBilling) {
+  if (!expectedBilling) return false;
+  const wantIncluded = expectedBilling.followupIncluded !== false;
+  const wantCents = Math.round(Number(expectedBilling.estimatedPrice || 0) * 100);
+  const wantInvoice = expectedBilling.createInvoiceOnComplete === true;
+  const wantPayer = String(expectedBilling.payerId || '');
+  const gotCents = Math.round(Number(row.estimated_price || 0) * 100);
+  return (row.followup_included === true) !== wantIncluded
+    || gotCents !== wantCents
+    || (row.create_invoice_on_complete === true) !== wantInvoice
+    || String(row.payer_id || '') !== wantPayer;
+}
+
 // An already-booked child (idempotent retry / 23505 winner) must match every
 // approval pin the caller passed — otherwise it is not the approved booking.
-function pinDriftReply(row, { expectedWindow, expectedTechnicianId, expectedCustomerId }) {
+function pinDriftReply(row, { expectedWindow, expectedTechnicianId, expectedCustomerId, expectedBilling }) {
   const drift = (expectedWindow !== undefined && windowDiffers(row, expectedWindow))
     || (expectedTechnicianId !== undefined && String(row.technician_id || '') !== String(expectedTechnicianId || ''))
-    || (expectedCustomerId !== undefined && String(row.customer_id || '') !== String(expectedCustomerId || ''));
+    || (expectedCustomerId !== undefined && String(row.customer_id || '') !== String(expectedCustomerId || ''))
+    || billingDiffers(row, expectedBilling);
   if (!drift) return null;
   return reply(409, {
-    error: 'A follow-up is already booked, but not the one that was approved (window, technician or customer differ) — check it on Dispatch.',
+    error: 'A follow-up is already booked, but not the one that was approved (window, technician, customer or billing differ) — check it on Dispatch.',
     code: 'followup_exists_differs',
     appointment: { id: row.id, scheduledDate: serviceDateOnly(row.scheduled_date), status: row.status },
   });
 }
 
-function buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technicianOverride }) {
+async function resolvePriorSplitFollowupBilling(conn, sourceServiceId) {
+  const InvoiceService = require('./invoice');
+  let query = conn('scheduled_services').where({ followup_source_service_id: sourceServiceId, followup_included: false });
+  if (typeof query.whereIn === 'function') query = query.whereIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES);
+  if (typeof query.orderBy === 'function') query = query.orderBy('created_at', 'desc');
+  const prior = await query.first('id', 'status', 'estimated_price', 'create_invoice_on_complete', 'payer_id');
+  const priorPrice = Number(prior && prior.estimated_price);
+  if (!prior || !FOLLOWUP_CHILD_INACTIVE_STATUSES.includes(String(prior.status || '').toLowerCase()) || !(priorPrice > 0)) {
+    return { priorBilling: null, holdReply: null };
+  }
+  const activeInvoice = await conn('invoices')
+    .where({ scheduled_service_id: prior.id })
+    .whereNotIn('status', InvoiceService.CANCELLED_SERVICE_RESOLVED_STATUSES)
+    .first('id', 'status');
+  if (activeInvoice) {
+    if (InvoiceService.CANCELLED_SERVICE_VOIDABLE_STATUSES.includes(String(activeInvoice.status || '').toLowerCase())) {
+      return {
+        priorBilling: null,
+        holdReply: reply(409, {
+          error: 'The cancelled follow-up still has an open invoice awaiting void — wait a moment for cancellation to settle and retry.',
+          code: 'followup_prior_invoice_pending_void',
+        }),
+      };
+    }
+    return { priorBilling: null, holdReply: null };
+  }
+  return {
+    priorBilling: {
+      estimated_price: Math.round(priorPrice * 100) / 100,
+      create_invoice_on_complete: prior.create_invoice_on_complete !== false,
+      payer_id: prior.payer_id || null,
+    },
+    holdReply: null,
+  };
+}
+
+function applyFollowupBilling(insertData, cols, svc, priorBilling) {
+  const suffix = ' (carries remaining installment)';
+  const baseNotes = String(insertData.notes || '').replace(suffix, '');
+  if (!priorBilling) {
+    insertData.followup_included = true;
+    insertData.notes = baseNotes;
+    if (cols.estimated_price) insertData.estimated_price = 0;
+    if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = false;
+    return;
+  }
+  insertData.followup_included = false;
+  insertData.notes = `${baseNotes}${suffix}`;
+  if (cols.estimated_price) insertData.estimated_price = priorBilling.estimated_price;
+  if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = priorBilling.create_invoice_on_complete;
+  if (cols.payer_id && (priorBilling.payer_id || svc.payer_id)) insertData.payer_id = priorBilling.payer_id || svc.payer_id;
+}
+
+function buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technicianOverride, priorBilling = null }) {
   const insertData = {
     customer_id: svc.customer_id,
     technician_id: technicianOverride || svc.technician_id || null,
@@ -370,17 +440,15 @@ function buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technici
     status: 'pending',
     notes: `Follow-up to ${serviceDateOnly(svc.scheduled_date)} visit (booked at completion)`,
     is_recurring: false,
-    followup_included: true,
     followup_source_service_id: svc.id,
   };
+  applyFollowupBilling(insertData, cols, svc, priorBilling);
   if (cols.service_id && svc.service_id) insertData.service_id = svc.service_id;
   // Same address as the source visit — carry its property identity (a
   // follow-up has no estimate for property linkage — GH codex #3699 r6 P2).
   if (cols.property_id && svc.property_id) insertData.property_id = svc.property_id;
   if (cols.zone && svc.zone) insertData.zone = svc.zone;
   if (cols.estimated_duration_minutes && svc.estimated_duration_minutes) insertData.estimated_duration_minutes = svc.estimated_duration_minutes;
-  if (cols.estimated_price) insertData.estimated_price = 0;
-  if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = false;
   if (cols.time_window && svc.time_window) insertData.time_window = svc.time_window;
   return insertData;
 }
@@ -432,9 +500,22 @@ async function followupPreview({ date, insertData, technicianOverride }) {
       technicianId: wouldTechnicianId,
       status: 'pending',
       serviceType: insertData.service_type,
+      followupIncluded: insertData.followup_included === true,
+      estimatedPrice: insertData.estimated_price ?? 0,
+      createInvoiceOnComplete: insertData.create_invoice_on_complete === true,
+      payerId: insertData.payer_id || null,
       overlap: overlap.length > 0,
     },
   });
+}
+
+async function recheckCommitFollowupBilling(trx, { svc, cols, insertData, expectedBilling }) {
+  const { priorBilling, holdReply } = await resolvePriorSplitFollowupBilling(trx, svc.id);
+  if (holdReply) throw followupConflict(holdReply.body.error, holdReply.body.code);
+  applyFollowupBilling(insertData, cols, svc, priorBilling);
+  if (billingDiffers(insertData, expectedBilling)) {
+    throw followupConflict('The follow-up billing changed since it was approved — ask again for a fresh card.', 'FOLLOWUP_BILLING_CHANGED');
+  }
 }
 
 function followupConflict(message, code) {
@@ -445,7 +526,7 @@ function followupConflict(message, code) {
   return err;
 }
 
-async function commitFollowup({ svc, date, cols, insertData, technicianOverride, expectedTechnicianId, expectedCustomerId, sourceAction }) {
+async function commitFollowup({ svc, date, cols, insertData, technicianOverride, expectedTechnicianId, expectedCustomerId, expectedBilling, sourceAction }) {
   let overlapWarning = null;
   let probedTechnicianId = null;
   const [appointment] = await db.transaction(async (trx) => {
@@ -488,6 +569,7 @@ async function commitFollowup({ svc, date, cols, insertData, technicianOverride,
     if (expectedCustomerId !== undefined && String(lockedSource.customer_id) !== String(expectedCustomerId || '')) {
       throw followupConflict('The visit belongs to a different customer than the one approved — ask again for a fresh card.', 'FOLLOWUP_CUSTOMER_CHANGED');
     }
+    await recheckCommitFollowupBilling(trx, { svc, cols, insertData, expectedBilling });
     // Follow-up bookings inherit the source visit's tech (or an admin
     // override). Assert on the writing trx: an inherited tech who has
     // since been offboarded/de-listed lands the follow-up unassigned; an

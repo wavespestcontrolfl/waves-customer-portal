@@ -211,7 +211,10 @@ const modelOutputSchema = require('../../schemas/call-extraction.model-output.sc
 // person who gets the appointment texts, whether the caller limited it to the booked visit
 // ("this_visit"), asked for every visit ("ongoing"), or did not say ("unspecified", the default, read
 // as every visit). Same extraction call, no new AI call. New field and instructions: a new cohort.
-const PROMPT_VERSION = 'v36';
+// v37: afterMidnightDayRule now-anchor + morning exception (owner 2026-12-04, call 0ed57c9a):
+// between 12:00 AM and 4:00 AM, "not tonight, tomorrow morning" with an explicit now/tonight anchor
+// and a morning slot (<12:00 PM) resolves to the coming morning on the call date.
+const PROMPT_VERSION = 'v37';
 
 // Cross-call threading (2026-07-11): callers finish one arrangement across
 // several calls — a realtor whose first call cut off mid-dictation of the
