@@ -73,13 +73,14 @@ describe('send price line reads the current quote (F4)', () => {
     expect(priceLine).toBe('$150.00 one-time');
   });
 
-  test('the email price_summary and the SMTP preheader both carry the current amount', async () => {
+  test('the email payload and SMTP preheader omit dollar amounts so customers click through', async () => {
     const estimate = memberPricedOneTime();
     const priceLine = await currentQuoteMoneySummary(estimate);
     const payload = estimateEmailPayload({ estimate, firstName: 'Sam', viewUrl: 'https://example.invalid/e', priceLine });
-    expect(payload.price_summary).toBe('$150.00 one-time');
+    expect(payload).not.toHaveProperty('price_summary');
+    expect(JSON.stringify(payload)).not.toContain('$');
     const smtp = estimateSmtpContent({ firstName: 'Sam', viewUrl: 'https://example.invalid/e', priceLine, proposalMode: false });
-    expect(smtp.html + smtp.text).toContain('$150.00 one-time');
+    expect(smtp.html + smtp.text).not.toContain('$150.00');
     expect(smtp.html + smtp.text).not.toContain('$127.50');
   });
 

@@ -106,8 +106,8 @@ describe('delivery email: monthly average', () => {
       note: 'Averaged over the year. You pay after each application.',
     });
     const payload = estimateEmailPayload({ estimate: pestEstimate, firstName: 'Pat', viewUrl: 'u', priceLine: moneySummary(pestEstimate), average });
-    expect(payload.price_summary).toBe('$94.00 per application · $31.33 a month');
-    expect(payload.next_step_summary).toBe(`Averaged over the year. You pay after each application. ${DEFAULT_NEXT}`);
+    expect(payload).not.toHaveProperty('price_summary');
+    expect(payload.next_step_summary).toBe(DEFAULT_NEXT);
   });
 
   test('multi service: the plan average equals the stored monthly total; setup stays out of it', async () => {
@@ -135,14 +135,14 @@ describe('delivery email: monthly average', () => {
     expect(JSON.stringify(row)).toBe(before);
   });
 
-  test('no average: the payload carries the plain per-application wording', async () => {
+  test('no average: the payload carries no price_summary and standard next step', async () => {
     const priceLine = moneySummary(pestEstimate);
     expect(priceLine).toBe('Priced per application — full breakdown inside');
     expect(estimateEmailPayload({ estimate: pestEstimate, firstName: 'Pat', viewUrl: 'u', priceLine, average: null })).toEqual({
       first_name: 'Pat',
       estimate_url: 'u',
-      price_summary: 'Priced per application — full breakdown inside',
       service_summary: expect.any(String),
+      scope_summary: expect.any(String),
       property_address: '1 Sample St',
       next_step_summary: DEFAULT_NEXT,
       // A home estimate also carries the "no visit needed" line (owner 2026-11-21).
@@ -198,14 +198,14 @@ describe('delivery email: monthly average', () => {
     expect(await emailAverageParts(marked)).toBeNull();
   });
 
-  test('a commercial proposal keeps its own totals line and ignores the average', () => {
+  test('a commercial proposal keeps no price_summary in email payload and ignores the average', () => {
     const proposalLine = moneySummary({ monthly_total: '2361', annual_total: '28332' }, { allowTotals: true, average: { priceLine: 'x' } });
     expect(proposalLine).toBe('$2361.00/mo · $28,332.00/yr');
     const payload = estimateEmailPayload({
       estimate: pestEstimate, firstName: 'Pat', viewUrl: 'u', priceLine: '$2361.00/mo', proposalMode: true,
       average: { priceLine: 'x', note: 'y' },
     });
-    expect(payload.price_summary).toBe('$2361.00/mo');
+    expect(payload).not.toHaveProperty('price_summary');
     expect(payload.next_step_summary).not.toContain('Averaged');
   });
 

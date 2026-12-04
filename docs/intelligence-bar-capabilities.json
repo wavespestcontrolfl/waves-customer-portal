@@ -6886,7 +6886,7 @@
       "module": "EstimateSendDialog.jsx",
       "ui": {
         "file": "client/src/components/admin/EstimateSendDialog.jsx",
-        "line": 125,
+        "line": 199,
         "handler": "EstimateSendDialog"
       },
       "operation": {
@@ -6896,13 +6896,37 @@
       },
       "baselineFingerprint": "UwFYotXXZek_yQCP0-B3-26I9ovH7mcDvxfnPYWR5P8",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6gNl02csdtDkvuMVoEA4f4lis_OyFiz4XpPtDI6t2BU",
+      "reviewedFingerprint": "mwozbUf0G-O-EU1zYygPOhvaAK26UfjFNT-l8RnwTd0",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
       "evidence": [
         "client/src/components/admin/EstimateSendDialog.test.jsx"
       ],
       "exception": {
-        "review": "Estimates send-modals audit PR #8713: GET /admin/estimates/:id/send-preview now uses API_BASE (VITE_API_URL || /api), checks response.ok and JSON parse success, and redirects to admin login on 401.",
+        "review": "Estimate email no-price & opt-in PDF PR: GET /admin/estimates/:id/send-preview accepts optional ?attachPdf=1 query param to preview opt-in delivery PDF copy.",
+        "reason": "Read-only send preview inside the operator review dialog before send; no new endpoint, payload, or IB capability."
+      }
+    },
+    {
+      "id": "b7c3208cbd0caad20a102b01",
+      "module": "EstimateSendDialog.jsx",
+      "ui": {
+        "file": "client/src/components/admin/EstimateSendDialog.jsx",
+        "line": 200,
+        "handler": "EstimateSendDialog"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/estimates/:param/send-preview",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "U1ycTgSqfW3T7gGvc3soqgfOzGDiegROtJ0R9LufQ0w",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "U1ycTgSqfW3T7gGvc3soqgfOzGDiegROtJ0R9LufQ0w",
+      "evidence": [
+        "client/src/components/admin/EstimateSendDialog.test.jsx"
+      ],
+      "exception": {
+        "review": "Estimate email no-price & opt-in PDF PR: default GET /admin/estimates/:id/send-preview without attachPdf=1.",
         "reason": "Read-only send preview inside the operator review dialog before send; no new endpoint, payload, or IB capability."
       }
     },

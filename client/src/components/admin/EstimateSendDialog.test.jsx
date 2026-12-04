@@ -277,4 +277,57 @@ describe('saved estimate send confirmation',()=>{
   expect(bodies[1].ccEmails).toEqual(['fixed@example.com']);
   expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
  });
+
+ it('defaults email sends to link-only, lets operator opt into attaching the PDF copy, and disables submit while refetching preview',async()=>{
+  let resolveSecondPreview;
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{email:{ok:true,real:true}}});
+   if(url.includes('attachPdf=1')) return new Promise(resolve=>{resolveSecondPreview=resolve;});
+   return json({...preview,canAttachPdf:true,attachPdf:false,proposalMode:false});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  const checkbox=screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i});
+  expect(checkbox).not.toBeChecked();
+
+  fireEvent.click(checkbox);
+  expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
+  resolveSecondPreview({ok:true,status:200,json:async()=>({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-v2'})});
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body).toMatchObject({sendMethod:'email',attachPdf:true,messageVersion:'message-v2'});
+ });
+
+ it('shows proposal PDF note instead of opt-in checkbox when proposalMode is true',async()=>{
+  vi.stubGlobal('fetch',vi.fn(()=>json({...preview,canAttachPdf:false,proposalMode:true})));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  expect(screen.queryByRole('checkbox',{name:/Attach estimate PDF copy/i})).not.toBeInTheDocument();
+  expect(screen.getByText('Proposal PDF attaches automatically.')).toBeInTheDocument();
+ });
+
+ it('refreshes preview back to message-v1 when switching from PDF email to SMS and omits attachPdf',async()=>{
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{sms:{ok:true,real:true}}});
+   if(url.includes('attachPdf=1')) return json({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-pdf-v2'});
+   return json({...preview,canAttachPdf:true,attachPdf:false,messageVersion:'message-v1'});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  fireEvent.click(screen.getByRole('checkbox',{name:/Attach estimate PDF copy/i}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([u])=>String(u).includes('attachPdf=1'))).toBe(true));
+
+  fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body).toMatchObject({sendMethod:'sms',messageVersion:'message-v1'});
+  expect(body).not.toHaveProperty('attachPdf');
+ });
 });

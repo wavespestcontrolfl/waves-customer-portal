@@ -384,17 +384,22 @@ async function deliveryPdfFence(freshEstimate, { recipient, validThrough = null 
 
 // ---- What the manual sender does with the delivery fence -------------------
 // Kept here so sendEstimateEmail (admin-estimates.js) gains no branching.
-function vetoMessage(boundaryCheckFailed) {
+function vetoMessage(boundaryCheckFailed, expectedPdf = true) {
+  if (!expectedPdf) {
+    return boundaryCheckFailed
+      ? 'The estimate could not be re-checked before delivery; the email was not sent. Try sending again.'
+      : 'The estimate changed (for example its email address or status) before delivery; the email was not sent. Review the estimate and send again.';
+  }
   return boundaryCheckFailed
     ? 'The estimate could not be re-checked before the PDF copy was attached; the email was not sent. Try sending again.'
     : 'The estimate changed (for example its email address or contents) while the PDF copy was being prepared; the email was not sent. Review the estimate and send again.';
 }
 
 // A sendTemplate result the fence aborted, as a failed result; null otherwise.
-function vetoFromTemplateResult(result) {
+function vetoFromTemplateResult(result, expectedPdf = true) {
   const vetoed = result?.aborted && (result.boundaryBlocked || result.boundaryCheckFailed);
   return vetoed
-    ? { ok: false, providerAttempted: false, vetoedAtHandoff: true, error: vetoMessage(!!result.boundaryCheckFailed) }
+    ? { ok: false, providerAttempted: false, vetoedAtHandoff: true, error: vetoMessage(!!result.boundaryCheckFailed, expectedPdf) }
     : null;
 }
 
@@ -411,6 +416,7 @@ function vetoFromTemplateResult(result) {
 //                    message, which the sender reports as a failed channel
 function deliverySendPieces(pdf) {
   const fence = pdf?.fence || null;
+  const expectedPdf = pdf?.expected !== false;
   return {
     note: pdf?.note || '',
     templateOptions: fence ? { withProviderHandoff: fence.withProviderHandoff } : {},
@@ -420,14 +426,14 @@ function deliverySendPieces(pdf) {
     resultExtras: (result) => ({
       ...(result?.deduped === true ? { deduped: true } : {}),
       ...(typeof result?.message?.has_attachments === 'boolean' ? { messageHasAttachments: result.message.has_attachments } : {}),
-      ...(vetoFromTemplateResult(result) || {}),
+      ...(vetoFromTemplateResult(result, expectedPdf) || {}),
     }),
     assertSmtpFence: async () => {
       if (!fence) return;
       try {
         await fence.boundaryCheck();
       } catch (err) {
-        throw Object.assign(new Error(vetoMessage(!!err.providerBoundaryCheckFailed)), { fenceVetoed: true });
+        throw Object.assign(new Error(vetoMessage(!!err.providerBoundaryCheckFailed, expectedPdf)), { fenceVetoed: true });
       }
     },
   };
@@ -470,67 +476,80 @@ function attachmentOutcome(attachment, sendResult) {
 // this email was meant to carry the file (so the channel result can say
 // whether it did), `warning` the operator-visible text when it did not. Never
 // throws: any failure means no attachment.
-async function prepareDeliveryPdfCopy({ freshEstimate, sendTo, validThrough = null, reviewedMessages = null, proposalMode = false }) {
-  // `annotate(channel)` stamps the operator-visible result on a successful email
-  // channel; `recordDelivered()` records the rate review disclosure once the
-  // provider accepted. Both are plain calls so the sender gains no branching.
-  // `sendResult` is sendEstimateEmail's result (with the facts deliverySendPieces
-  // adds). What went out is read from it, never assumed: a fresh provider-accepted
-  // attempt carried the file; a deduped result reports what the earlier send
-  // persisted (has_attachments), and when that is unknown nothing is claimed.
-  const finish = (copy) => ({
-    ...copy,
+function deliveryPdfAnnotate(copy) {
+  return {
     annotate: (channel, sendResult) => {
       if (!copy.expected || !channel?.ok) return;
       const attached = attachmentOutcome(copy.attachment, sendResult);
       if (attached !== undefined) channel.pdfAttached = attached;
       if (attached === false) channel.warning = NO_FILE_WARNING;
     },
+  };
+}
+
+async function shouldBuildDeliveryPdf(freshEstimate, reviewedMessages, attachPdf) {
+  const requestedPdf = attachPdf === true || reviewedMessages?.email?.pdfCopy === true;
+  if (!requestedPdf) return 'skip';
+  const reviewedAllows = !reviewedMessages || reviewedMessages.email?.pdfCopy === true;
+  if (!reviewedAllows) return 'skip';
+  return (await deliveryPdfCopyDecision(freshEstimate, db, { attachPdf: requestedPdf })) ? 'build' : 'skip';
+}
+
+async function prepareDeliveryPdfCopy({ freshEstimate, sendTo, validThrough = null, reviewedMessages = null, proposalMode = false, attachPdf = false }) {
+  const finish = (copy) => ({
+    ...copy,
+    ...deliveryPdfAnnotate(copy),
     recordDelivered: async (sendResult) => {
       if (copy.attachment && freshAcceptedSend(sendResult)) await require('./pdf/estimate-doc-pdf').recordEmailedPdfDisclosure(copy.attachment, freshEstimate.id);
     },
   });
-  const none = finish({ expected: false, attachment: null, note: '', fence: null, warning: null });
-  if (proposalMode) return none;
+  if (proposalMode) return finish({ expected: false, attachment: null, note: '', fence: null, warning: null });
+  const opts = { validThrough, recipient: sendTo, delivery: true };
+  const noFileFence = freshEstimate?.id && sendTo
+    ? { withProviderHandoff: pdfProviderHandoff(freshEstimate.id, null, opts), boundaryCheck: pdfBoundaryCheck(freshEstimate.id, null, opts) }
+    : null;
+  // Link-only sends keep the recipient, state, and call-side check via noFileFence.
+  const none = finish({ expected: false, attachment: null, note: '', fence: noFileFence, warning: null });
   try {
-    const reviewedAllows = !reviewedMessages || reviewedMessages.email?.pdfCopy === true;
-    if (!reviewedAllows || !(await deliveryPdfCopyDecision(freshEstimate))) return none;
+    if ((await shouldBuildDeliveryPdf(freshEstimate, reviewedMessages, attachPdf)) !== 'build') {
+      return attachPdf === true
+        ? finish({ expected: true, attachment: null, note: '', fence: noFileFence, warning: NO_FILE_WARNING, requiredFailed: true })
+        : none;
+    }
   } catch (e) {
     logger.warn(`[estimate-email-pdf] delivery PDF decision failed for estimate ${freshEstimate?.id}: ${String(e?.message || e).slice(0, 200)}`);
-    return none;
+    return attachPdf === true
+      ? finish({ expected: true, attachment: null, note: '', fence: noFileFence, warning: NO_FILE_WARNING, requiredFailed: true })
+      : none;
   }
-  // A PDF was expected but may not be produced: the render can wait long enough
-  // for an accept, decline or address correction to land, so the email still
-  // carries the delivery fence (claimed state, address, call-side), just
-  // without a document fingerprint.
-  const opts = { validThrough, recipient: sendTo, delivery: true };
-  const noFileFence = { withProviderHandoff: pdfProviderHandoff(freshEstimate.id, null, opts), boundaryCheck: pdfBoundaryCheck(freshEstimate.id, null, opts) };
   const expected = finish({ expected: true, attachment: null, note: '', fence: noFileFence, warning: NO_FILE_WARNING });
   try {
     const fence = await deliveryPdfFence(freshEstimate, { recipient: sendTo, validThrough });
-    if (!fence) return expected;
     const pdf = require('./pdf/estimate-doc-pdf');
-    const attachment = await pdf.buildEstimateEmailPdfAttachment(freshEstimate, { validThrough });
-    if (!attachment) return expected;
+    const attachment = fence ? await pdf.buildEstimateEmailPdfAttachment(freshEstimate, { validThrough }) : null;
+    if (!fence || !attachment) return attachPdf === true ? { ...expected, requiredFailed: true } : expected;
     return finish({ expected: true, attachment, note: pdf.ESTIMATE_EMAIL_PDF_NOTES.delivery, fence, warning: null });
   } catch (e) {
-    // The builder returns null on its own failures; this guards a surprise (or a
-    // failed fence read) so a PDF problem can never fail the email.
     logger.warn(`[estimate-email-pdf] delivery PDF skipped for estimate ${freshEstimate?.id}: ${String(e?.message || e).slice(0, 200)}`);
-    return expected;
+    return attachPdf === true ? { ...expected, requiredFailed: true } : expected;
   }
 }
 
-// Whether THIS delivery email carries the PDF copy: the document gate on, not a
-// commercial proposal (it keeps its own PDF path), and not a multi-property
-// group (the shared link renders the whole group; the document is one
-// property's). The review preview, the schedule and the send all use this one
-// answer, so what was reviewed is what is sent (codex #6343 r6).
-async function deliveryPdfCopyDecision(estimateRow, database = db) {
+// Whether THIS delivery email is allowed to carry an optional PDF copy:
+// browser document gate on, not a commercial proposal (keeps its own PDF path),
+// and not a multi-property group.
+async function canAttachDeliveryPdf(estimateRow, database = db) {
   if (!pdfGatesOn()) return false;
   if (require('./estimate-proposal').normalizeProposal(estimateRow).enabled) return false;
-  // Through module.exports so a test can pin the group answer without a group fixture.
   return !(await module.exports.estimateInMultiPropertyGroup(estimateRow, database));
+}
+
+// First-send / manual delivery defaults to link-only (no PDF) so customers click
+// `View estimate` to see pricing (owner ruling 2026-12-03). Operators can still
+// explicitly opt in with `attachPdf: true`. Automated follow-ups keep automatic PDFs.
+async function deliveryPdfCopyDecision(estimateRow, database = db, { attachPdf = false } = {}) {
+  if (attachPdf !== true) return false;
+  return canAttachDeliveryPdf(estimateRow, database);
 }
 
 // True when a reviewed email's stored PDF decision disagrees with the current
@@ -546,6 +565,7 @@ module.exports = {
   openEstimateEmailPdf,
   deliverySendPieces,
   prepareDeliveryPdfCopy,
+  canAttachDeliveryPdf,
   deliveryPdfCopyDecision,
   reviewedPdfDecisionStale,
   estimateInMultiPropertyGroup,

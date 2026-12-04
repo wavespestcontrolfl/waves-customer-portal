@@ -239,6 +239,8 @@ function getEstimateOnetimeTotal(estimate) {
   return numberOrNull(estimate?.onetimeTotal, estimate?.onetime_total, estimate?.oneTimeTotal);
 }
 
+const SEEN_LINE_ITEMS = new WeakSet();
+
 function addLine(linesByKey, key, amount, amountBasis = 'monthly', metadata = {}) {
   if (!key) return;
   const existing = linesByKey.get(key) || { key, amount: null, amountBasis };
@@ -248,7 +250,20 @@ function addLine(linesByKey, key, amount, amountBasis = 'monthly', metadata = {}
       : Math.round(amount * 100) / 100;
     existing.amountBasis = amountBasis;
   }
-  Object.assign(existing, mergeMeasurementMetadata(existing, metadata));
+  // Preserve specific display label only when every item folded into this key agrees.
+  const seenBefore = SEEN_LINE_ITEMS.has(existing);
+  const { summaryLabel, ...restMeta } = metadata || {};
+  if (summaryLabel !== undefined) {
+    if (seenBefore) {
+      if (existing.summaryLabel !== summaryLabel) delete existing.summaryLabel;
+    } else {
+      existing.summaryLabel = summaryLabel;
+    }
+  } else if (seenBefore) {
+    delete existing.summaryLabel;
+  }
+  SEEN_LINE_ITEMS.add(existing);
+  Object.assign(existing, mergeMeasurementMetadata(existing, restMeta));
   linesByKey.set(key, existing);
 }
 
@@ -303,6 +318,12 @@ function recurringServicesFromData(data) {
   return Array.from(linesByKey.values());
 }
 
+function isPreSlabOneTimeItem(item = {}) {
+  const service = String(item.service || '').toLowerCase();
+  if (service === 'pre_slab_termiticide' || service === 'pre_slab_termidor') return true;
+  return /pre[- ]?slab|preslab/i.test(String(item.name || item.label || ''));
+}
+
 function oneTimeServicesFromData(data) {
   const sources = [
     ...(Array.isArray(data?.result?.oneTime?.items) ? data.result.oneTime.items : []),
@@ -319,6 +340,7 @@ function oneTimeServicesFromData(data) {
   sources.forEach((item) => {
     if (!item || typeof item !== 'object') return;
     if (commercialKeyFromService(item.service)) return;
+    if (item.service === 'area_addon' || item.addOnKey) return;
     if (item.onProg === true || item.includedOnProgram === true) return;
     const detail = item.detail || item.det || item.note || '';
     const identity = [
@@ -338,12 +360,14 @@ function oneTimeServicesFromData(data) {
       item?.label,
       detail,
     );
+    const meta = measurementMetadata(item);
+    if (isPreSlabOneTimeItem(item)) meta.summaryLabel = 'Pre-Slab Termite Treatment';
     addLine(
       linesByKey,
       keys[0] || 'unknown',
       numberOrNull(item?.price, item?.amount, item?.total),
       'one_time',
-      measurementMetadata(item)
+      meta,
     );
   });
   return Array.from(linesByKey.values());
@@ -459,8 +483,87 @@ function inferEstimateServiceLines(estimate = {}) {
   ];
 }
 
-function inferEstimateServiceInterest(estimate = {}) {
+function isPreslabOnlyInput(inputs = {}) {
+  return !!inputs.svcPreslab
+    && !inputs.svcTermiteBait && !inputs.svcTrenching && !inputs.svcBoracare && !inputs.svcFoam;
+}
+
+function mergeOneTimeAndInputLines(estimate, data, oneTimeLines) {
+  const inputs = data.inputs || data.engineInputs || {};
+  const inputKeys = selectedServiceKeysFromInputs(inputs);
+  const preslabOnlyTermite = isPreslabOnlyInput(inputs);
+  const seenKeys = new Set(oneTimeLines.map((l) => l.key).filter((k) => k && k !== 'unknown'));
+  const merged = [...oneTimeLines];
+  for (const key of inputKeys) {
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    merged.push({
+      key,
+      ...(key === 'termite' && preslabOnlyTermite ? { summaryLabel: 'Pre-Slab Termite Treatment' } : {}),
+      amount: fallbackAmountForKey(estimate, key, inputKeys.length),
+      amountBasis: key === 'termite' ? 'one_time' : 'monthly',
+    });
+  }
+  return merged;
+}
+
+function authoritativeStructuredData(data, pricingAuthority) {
+  if (!data?.result && !data?.engineResult) return data;
+  if (!data?.result || !data?.engineResult || data.result === data.engineResult) return data;
+  const { authoritativeEstimateResult, storedEstimateContainer } = require('./estimate-result-container');
+  let chosen;
+  try {
+    chosen = storedEstimateContainer(data, { pricingAuthority });
+  } catch {
+    chosen = authoritativeEstimateResult(data, { pricingAuthority });
+  }
+  return { ...data, result: chosen || {}, engineResult: null };
+}
+
+function structuredServiceLinesFromData(estimate = {}) {
+  const rawData = parseEstimateData(estimate.estimateData ?? estimate.estimate_data);
+  if (!rawData) return [];
+  const pricingAuthority = estimate.pricingAuthority ?? estimate.pricing_authority;
+  const data = authoritativeStructuredData(rawData, pricingAuthority);
+  const commercialManualLines = commercialManualLinesFromData(data);
+  const recurringLines = recurringServicesFromData(data);
+  const recurringKeys = new Set(recurringLines.map((line) => line.key));
+  const commercialPricedLines = commercialPricedLinesFromData(data)
+    .filter((line) => !recurringKeys.has(line.key));
+  const commercialLines = [...commercialPricedLines, ...commercialManualLines];
+  const oneTimeLines = oneTimeServicesFromData(data);
+  if (commercialLines.length) {
+    return [...commercialLines, ...recurringLines, ...oneTimeLines];
+  }
+  if (recurringLines.length) {
+    const recurringLabels = new Set(
+      recurringLines.map((l) => l.summaryLabel || SERVICE_LINE_LABELS[l.key]).filter(Boolean),
+    );
+    const extraOneTime = oneTimeLines.filter((l) => {
+      if (!l.key || l.key === 'unknown') return false;
+      if (!recurringKeys.has(l.key)) return true;
+      const label = l.summaryLabel || SERVICE_LINE_LABELS[l.key];
+      return Boolean(label && !recurringLabels.has(label));
+    });
+    return [...recurringLines, ...extraOneTime];
+  }
+
+  const addOnLines = areaAddOnLinesFromData(rawData, pricingAuthority);
+  return [...mergeOneTimeAndInputLines(estimate, rawData, oneTimeLines), ...addOnLines];
+}
+
+function inferEstimateServiceInterest(estimate = {}, { preferStructured = false } = {}) {
   const explicit = String(estimate.serviceInterest || estimate.service_interest || '').trim();
+  const data = parseEstimateData(estimate.estimateData ?? estimate.estimate_data);
+  const authoredProposal = data?.proposal?.enabled === true && data?.proposal?.synthesized !== true;
+
+  if (preferStructured && !(authoredProposal && explicit)) {
+    const structuredLabels = structuredServiceLinesFromData(estimate)
+      .map((line) => line.summaryLabel || SERVICE_LINE_LABELS[line.key])
+      .filter(Boolean);
+    if (structuredLabels.length) return unique(structuredLabels).join(' + ');
+  }
+
   if (explicit) return explicit;
 
   const labels = inferEstimateServiceLines(estimate)
@@ -477,4 +580,5 @@ module.exports = {
   parseEstimateData,
   recurringServicesFromData,
   serviceKeysFromText,
+  structuredServiceLinesFromData,
 };
