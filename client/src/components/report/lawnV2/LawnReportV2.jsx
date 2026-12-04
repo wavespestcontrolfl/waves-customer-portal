@@ -11,6 +11,8 @@
 //   - Charts hide themselves when their inputs are missing, rather than drawing empty.
 
 import { useRef, useState, useEffect, useContext } from 'react';
+import { formatFrameMeta, resolveProgressionSelection } from '../../../lib/lawn-slider';
+import LawnSliderControls from '../../lawn/LawnSliderControls';
 import { COLORS, FONTS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import { FS, LH } from '../../../theme-doc';
@@ -1648,35 +1650,52 @@ function ScoreBadge({ score, side }) {
 function CornerLabel({ text, side }) {
   return (
     <div style={{
-      position: 'absolute', top: 10, [side]: 10, zIndex: 3,
-      background: 'rgba(0,0,0,0.42)', color: '#fff', borderRadius: 6, padding: '3px 8px',
-      fontSize: 14, fontWeight: 600, lineHeight: 1.2, maxWidth: '46%',
+      position: 'absolute', top: 10, [side]: 10, zIndex: 3, boxSizing: 'border-box',
+      background: 'rgba(0,0,0,0.56)', color: '#fff', borderRadius: 6, padding: '3px 8px',
+      fontSize: 14, fontWeight: 600, lineHeight: 1.25, maxWidth: 'calc(50% - 18px)',
+      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
     }}>{text}</div>
   );
 }
 
 // Same-lawn BEFORE/AFTER wipe slider — drag the divider to reveal the first vs the
 // latest treatment of the same lawn (with each photo's score). One image slides into
+function ProgressionMetaFooter({ view, print }) {
+  const showMetaRow = !print && Boolean(view.before.timeEt || view.before.lightLabel || view.after.timeEt || view.after.lightLabel);
+  const delta = Math.round(toScore(view.after.score)) - Math.round(toScore(view.before.score));
+  return (
+    <>
+      {showMetaRow ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 6, marginTop: 8, fontSize: 14, color: MUTED }}>
+          <span>Left: {formatFrameMeta(view.before, true)}</span>
+          <span>Right: {formatFrameMeta(view.after, true)}</span>
+        </div>
+      ) : null}
+      {Number.isFinite(delta) && delta !== 0 ? (
+        <div style={{ marginTop: 12, fontSize: 14.5, color: BODY }}>
+          <strong style={{ color: COLORS.glassNavy }}>{delta > 0 ? '+' : ''}{delta} points</strong> overall since {view.activeIdx === 0 ? 'your first assessment' : (view.before.label || 'that visit')}.
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 // the other. In print it falls back to a side-by-side pair (no drag in a PDF).
 export function LawnProgressionSlider({ frames = [], note = null }) {
   const print = usePrint();
-  const pics = (frames || []).filter((f) => f && f.url);
   const [pos, setPos] = useState(50);
+  const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
+  const [showLightMatched, setShowLightMatched] = useState(true);
+  useEffect(() => { setSelectedBeforeIdx(null); }, [frames]);
   const ref = useRef(null);
   const dragging = useRef(false);
-  // rAF-throttled position writes: a state set per pointermove re-rendered the
-  // whole card every few ms and read as lag on phones (owner 2026-07-28).
   const pendingPos = useRef(50);
   const rafId = useRef(0);
   useEffect(() => () => cancelAnimationFrame(rafId.current), []);
-  if (pics.length < 2) return null;
 
-  const before = pics[0];
-  const after = pics[pics.length - 1];
-  // difference of the ROUNDED scores, so the delta always agrees with the
-  // ScoreBadge numbers shown beside it (codex P2: rounding the raw delta can
-  // disagree with round(after) - round(before) near .5 boundaries)
-  const delta = Math.round(toScore(after.score)) - Math.round(toScore(before.score));
+  const view = resolveProgressionSelection(frames, { selectedBeforeIdx, showLightMatched, print });
+  if (!view) return null;
+  const beforeTag = view.activeIdx === 0 ? 'First visit' : 'Earlier visit';
   const H = 260;
 
   const setFromX = (clientX) => {
@@ -1694,16 +1713,39 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
   const onDown = (e) => { dragging.current = true; try { ref.current.setPointerCapture(e.pointerId); } catch (err) { /* noop */ } setFromX(e.clientX); };
   const onMove = (e) => { if (dragging.current) setFromX(e.clientX); };
   const onUp = () => { dragging.current = false; };
+  const onKeyDown = (e) => {
+    const map = { ArrowLeft: -5, ArrowRight: 5 };
+    if (e.key in map) { e.preventDefault(); setPos((p) => Math.max(0, Math.min(100, p + map[e.key]))); }
+    else if (e.key === 'Home') { e.preventDefault(); setPos(0); }
+    else if (e.key === 'End') { e.preventDefault(); setPos(100); }
+  };
 
   return (
     <Card>
-      <CardTitle sub={print ? 'The first and latest look at the same lawn.' : 'Drag the slider to compare the first and latest look at the same lawn.'}>Your progress</CardTitle>
+      <CardTitle sub={print ? 'The first and latest look at the same lawn.' : 'Drag the slider to compare your lawn across visits.'}>Your progress</CardTitle>
+
+      {!print ? (
+        <LawnSliderControls
+          priors={view.priors}
+          activeIdx={view.activeIdx}
+          onSelectIdx={setSelectedBeforeIdx}
+          formatLabel={(frame, idx) => (idx === 0 ? `Visit 1${frame.label ? ` · ${frame.label}` : ''}` : (frame.label || `Visit ${idx + 1}`))}
+          hasLightMatch={view.hasLightMatch}
+          showLightMatched={showLightMatched}
+          onToggleLightMatch={() => setShowLightMatched((v) => !v)}
+          accentColor={COLORS.glassNavy}
+          borderColor={BORDER}
+          textColor={TEXT}
+          mutedColor={MUTED}
+          showPrefix
+        />
+      ) : null}
 
       {print ? (
         <div className="report-template-stack report-template-photos" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-          {[['First visit', before], ['Now', after]].map(([lbl, f], i) => (
+          {[['First visit', view.before], ['Now', view.after]].map(([lbl, f], i) => (
             <figure key={i} style={{ margin: 0, position: 'relative' }}>
-              <img src={f.url} alt={lbl} style={{ width: '100%', height: 180, objectFit: 'cover', borderRadius: 10, border: `1px solid ${BORDER}`, display: 'block' }} />
+              <img src={f.originalUrl || f.url} alt={lbl} style={{ width: '100%', height: 180, objectFit: 'cover', borderRadius: 10, border: `1px solid ${BORDER}`, display: 'block' }} />
               <figcaption style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: MUTED, marginTop: 6 }}>
                 <span>{lbl}{f.label ? ` · ${f.label}` : ''}</span>
                 {Number.isFinite(toScore(f.score)) ? <span style={{ fontWeight: 700, color: statusMeta(scoreStatus(f.score)).color }}>{Math.round(toScore(f.score))}</span> : null}
@@ -1716,7 +1758,7 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
           ref={ref}
           role="slider"
           tabIndex={0}
-          aria-label="First-visit vs now photo comparison divider"
+          aria-label="Earlier visit vs now photo comparison divider"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(pos)}
@@ -1725,35 +1767,18 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
           onPointerUp={onUp}
           onPointerCancel={onUp}
           onPointerLeave={onUp}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-              e.preventDefault();
-              setPos((p) => Math.max(0, Math.min(100, p + (e.key === 'ArrowLeft' ? -5 : 5))));
-            } else if (e.key === 'Home') {
-              e.preventDefault(); setPos(0);
-            } else if (e.key === 'End') {
-              e.preventDefault(); setPos(100);
-            }
-          }}
-          /* touchAction pan-y (not none): 'none' hijacked vertical swipes over
-             the full-width photo, so the PAGE stopped scrolling and the whole
-             slider felt broken on phones (owner 2026-07-28). pan-y keeps page
-             scroll; a horizontal drag still drives the divider, and the
-             browser fires pointercancel (handled above) when it claims the
-             gesture for scrolling. */
+          onKeyDown={onKeyDown}
+          /* touchAction pan-y (not none): keeps vertical page scroll on phones */
           style={{ position: 'relative', height: H, borderRadius: 12, overflow: 'hidden', border: `1px solid ${BORDER}`, cursor: 'ew-resize', touchAction: 'pan-y', userSelect: 'none' }}
         >
-          {/* AFTER (latest) is the base layer */}
-          <img src={after.url} alt="Now" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-          {/* BEFORE (first) clipped to the divider position */}
-          <img src={before.url} alt="First visit" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
+          <img src={view.afterSrc} alt="Now" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+          <img src={view.beforeSrc} alt={beforeTag} draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
 
-          <CornerLabel text={`First visit${before.label ? ` · ${before.label}` : ''}`} side="left" />
-          <CornerLabel text={`Now${after.label ? ` · ${after.label}` : ''}`} side="right" />
-          <ScoreBadge score={before.score} side="left" />
-          <ScoreBadge score={after.score} side="right" />
+          <CornerLabel text={view.before.label || beforeTag} side="left" />
+          <CornerLabel text={view.after.label || 'Now'} side="right" />
+          <ScoreBadge score={view.before.score} side="left" />
+          <ScoreBadge score={view.after.score} side="right" />
 
-          {/* Divider + handle */}
           <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${pos}%`, width: 2, background: '#fff', boxShadow: '0 0 4px rgba(0,0,0,0.5)', zIndex: 4 }} />
           <div style={{
             position: 'absolute', top: '50%', left: `${pos}%`, transform: 'translate(-50%,-50%)', zIndex: 5,
@@ -1763,11 +1788,7 @@ export function LawnProgressionSlider({ frames = [], note = null }) {
         </div>
       )}
 
-      {Number.isFinite(delta) && delta !== 0 ? (
-        <div style={{ marginTop: 12, fontSize: 14.5, color: BODY }}>
-          <strong style={{ color: delta > 0 ? COLORS.glassNavy : COLORS.glassNavy }}>{delta > 0 ? '+' : ''}{delta} points</strong> overall since your first assessment.
-        </div>
-      ) : null}
+      <ProgressionMetaFooter view={view} print={print} />
       {note ? (
         <div style={{ marginTop: 10, padding: '9px 12px', background: COLORS.sand, border: `1px solid ${BORDER}`, borderRadius: 8, fontSize: 14, color: BODY, lineHeight: 1.5 }}>{note}</div>
       ) : null}

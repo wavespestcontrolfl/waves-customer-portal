@@ -218,5 +218,23 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.getByRole('button', { name: 'Confirm assessment' })).toBeTruthy();
     vi.unstubAllGlobals();
   });
+
+  it('shows passive monochrome Visit-1 front lawn reference thumbnail when provided and opens peek modal on tap', async () => {
+    const request = vi.fn(async () => ({
+      shotListEnabled: true,
+      assessment: null,
+      baselineFrontPhoto: { url: 'https://signed.example/visit1-front.jpg', date: '2026-08-10' },
+    }));
+    mount({ compact: true, request });
+    const thumbBtn = await screen.findByTestId('lawn-baseline-front-thumb');
+    expect(screen.getByTestId('lawn-shot-front').contains(thumbBtn)).toBe(true);
+    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
+
+    fireEvent.click(thumbBtn);
+    const dialog = screen.getByRole('dialog', { name: 'Visit 1 front lawn reference' });
+    expect(dialog.textContent).toContain('Match Visit 1 angle (2026-08-10)');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });
 
