@@ -40,7 +40,8 @@ function makeCommitDb({ capCount = 0, existingCustomer = null, existingVisit = n
       return {
         where: (cond) => {
           if (cond && cond.source_action === relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION) {
-            return { whereRaw: () => ({ count: () => ({ first: async () => ({ count: String(capCount) }) }) }) };
+            const capChain = { whereRaw: () => capChain, count: () => ({ first: async () => ({ count: String(capCount) }) }) };
+            return capChain;
           }
           const q = { where: () => q, whereIn: () => q, whereNotIn: () => q, whereBetween: () => q, orWhere: () => q, first: async () => existingVisit };
           return q;
@@ -137,7 +138,8 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
       insertData: {
         customer_id: null, technician_id: 'tech-1', scheduled_date: '2026-12-10',
         window_start: '09:00:00', window_end: '10:00:00', service_type: 'Rodent Trapping Service',
-        estimated_duration_minutes: 60, status: 'confirmed', service_address_city: 'Lakewood Ranch', service_address_zip: '34202',
+        estimated_duration_minutes: 60, status: 'confirmed', customer_confirmed: true,
+        service_address_city: 'Lakewood Ranch', service_address_state: 'FL', service_address_zip: '34202',
       },
       callLogId: 'call-1',
       catalogRow: { id: 'svc-rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
@@ -156,11 +158,14 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db })).toEqual({ status: 'requires_office_review' });
     process.env.GATE_VOICE_AI_ALLOWLIST_BOOKING = 'true';
 
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, status: 'pending', customer_confirmed: false } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: null, service_key: 'rodent_trapping', name: 'Rodent' } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, thirdParty: true })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, catalogRow: { id: 'svc-x', service_key: 'termite_liquid', name: 'Termite' } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, callLogId: null })).toEqual({ status: 'requires_office_review' });
-    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_zip: '10001' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_zip: '342021' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_city: 'Miami' } })).toEqual({ status: 'requires_office_review' });
+    expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_state: 'NY' } })).toEqual({ status: 'requires_office_review' });
     expect(await relayBooking.commitVoiceBooking({ ...basePayload, db: makeCommitDb().db, insertData: { ...basePayload.insertData, service_address_city: 'Punta Gorda', service_address_zip: '33982' } })).toEqual({ status: 'requires_office_review' });
 
     process.env.VOICE_AI_ALLOWLIST_DAILY_CAP = '1';
@@ -182,6 +187,7 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('secondary_phone');
     expect(okRun.customerInserts[0].status).toBeUndefined();
     expect(okRun.serviceInserts[0].customer_id).toBe('cust-allow-1');
+    expect(okRun.serviceInserts[0].service_id).toBe('svc-rodent');
     expect(okRun.serviceInserts[0].source_call_log_id).toBe('call-1');
     expect(okRun.serviceInserts[0].source_action).toBe(relayBooking.VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION);
     expect(okRun.triageInserts).toHaveLength(0);

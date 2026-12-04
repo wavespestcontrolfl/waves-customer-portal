@@ -282,33 +282,47 @@ const allowlistDailyCap = () => {
   return Number.isInteger(raw) && raw > 0 ? raw : 4;
 };
 
+function isAllowlistAddressValid(insertRow) {
+  const { zipToCity, cityAcceptedForZip } = require('../../utils/zip-to-city');
+  const { namesExcludedPlace, namesSharedZipWithoutCity } = require('../service-area');
+  const rawZip = String(insertRow?.service_address_zip || '').trim();
+  const zipMatch = rawZip.match(/^(\d{5})(?:-\d{4})?$/);
+  if (!zipMatch) return false;
+  const zip = zipMatch[1];
+  const state = String(insertRow?.service_address_state || 'FL').trim().toUpperCase();
+  const city = String(insertRow?.service_address_city || '').trim();
+  return (state === 'FL' || state === 'FLORIDA')
+    && Boolean(zipToCity(zip))
+    && cityAcceptedForZip(zip, city)
+    && !namesExcludedPlace({ city, zip })
+    && !namesSharedZipWithoutCity({ city, zip });
+}
+
 function allowlistCommitAllowed({ catalogRow, insertRow, callLogId, thirdParty }) {
   const gates = require('../../config/feature-gates');
-  const { zipToCity } = require('../../utils/zip-to-city');
-  const { namesExcludedPlace, namesSharedZipWithoutCity } = require('../service-area');
-  const zip = String(insertRow?.service_address_zip || '').trim().slice(0, 5);
-  const city = String(insertRow?.service_address_city || '').trim();
   return Boolean(gates.voiceAiAllowlistBookingLive?.())
     && isBookingGateOn()
     && !thirdParty
     && Boolean(callLogId)
     && Boolean(catalogRow && catalogRow.id)
     && isAllowlistBookingService(catalogRow)
-    && Boolean(zipToCity(zip))
-    && !namesExcludedPlace({ city, zip })
-    && !namesSharedZipWithoutCity({ city, zip });
+    && insertRow?.status === 'confirmed'
+    && insertRow?.customer_confirmed === true
+    && isAllowlistAddressValid(insertRow);
 }
 
 async function enforceAllowlistDailyCap(trx, allowlistDirect, dailyAllowlistCap) {
   if (!allowlistDirect) return true;
   const configured = allowlistDailyCap();
   const cap = Number.isInteger(dailyAllowlistCap) && dailyAllowlistCap > 0 ? Math.min(dailyAllowlistCap, configured) : configured;
-  const todayEt = require('../../utils/datetime-et').etDateString();
+  const dayRes = await trx.raw("SELECT (now() AT TIME ZONE 'America/New_York')::date::text AS et_day");
+  const todayEt = (dayRes && dayRes.rows && dayRes.rows[0] && dayRes.rows[0].et_day) || require('../../utils/datetime-et').etDateString();
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['voice-ai-allowlist-cap', todayEt]);
   // Count every direct confirmation created this ET day regardless of later status so cancellations never refill the cap.
   const capRow = await trx('scheduled_services')
     .where({ source_action: VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION })
-    .whereRaw("created_at >= (date_trunc('day', now() AT TIME ZONE 'America/New_York') AT TIME ZONE 'America/New_York')")
+    .whereRaw('created_at >= (?::date::timestamp AT TIME ZONE ?)', [todayEt, 'America/New_York'])
+    .whereRaw('created_at < ((?::date + 1)::timestamp AT TIME ZONE ?)', [todayEt, 'America/New_York'])
     .count('* as count')
     .first();
   return parseInt((capRow && capRow.count) || 0, 10) < cap;
@@ -535,6 +549,8 @@ async function commitVoiceBooking({
       if (custRes.created) await lockCustomerComms(trx, targetCustomerId);
       insertRow.customer_id = targetCustomerId;
       if (allowlistDirect) {
+        insertRow.service_id = catalogRow.id;
+        insertRow.service_type = catalogRow.name;
         insertRow.source_call_log_id = callLogId;
         insertRow.source_action = VOICE_ALLOWLIST_BOOKING_SOURCE_ACTION;
       }
