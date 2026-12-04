@@ -68,6 +68,11 @@ function publicDedupeKey(rawKey) {
   return `twilio:${digest}`;
 }
 
+function hashSid(sid) {
+  const value = String(sid || '').trim();
+  return value ? crypto.createHash('sha256').update(value).digest('hex') : null;
+}
+
 function isFailureStatus(status) {
   return FAILURE_STATUSES.has(String(status || '').toLowerCase());
 }
@@ -470,6 +475,7 @@ async function alertTwilioFailure(input = {}) {
       phase,
       status: normalizedStatus,
       sidMasked: maskSid(sid),
+      sidHash: hashSid(sid),
       errorCode: normalizedCode,
       errorMessage: safeErrorMessage,
       fromMasked: maskPhone(from),
@@ -532,13 +538,15 @@ async function isReplayedAutoClosedCarrierFilter({ channel, direction, normalize
   if (channel !== 'sms' || direction !== 'outbound' || normalizedCode !== CARRIER_FILTER_ERROR_CODE || !sid) {
     return false;
   }
+  const sidDigest = hashSid(sid);
+  if (!sidDigest) return false;
   try {
     const cutoff = new Date(Date.now() - DEDUPE_WINDOW_HOURS * 60 * 60 * 1000);
     const prior = await db('notifications')
       .where({ recipient_type: 'admin', done_by: CARRIER_FILTER_CLOSE_BY })
       .whereRaw("metadata->>'triggerKey' = 'twilio_failure'")
       .whereRaw("metadata->'payload'->>'dedupeKey' = ?", [dedupeKey])
-      .whereRaw("metadata->'payload'->>'sidMasked' = ?", [maskSid(sid)])
+      .whereRaw("metadata->'payload'->>'sidHash' = ?", [sidDigest])
       .where('done_at', '>=', cutoff)
       .first('id');
     return Boolean(prior);
@@ -548,19 +556,21 @@ async function isReplayedAutoClosedCarrierFilter({ channel, direction, normalize
   }
 }
 
-async function clearAutoClosedDedupeKeys(dedupeKeys) {
-  const keys = [...new Set((dedupeKeys || []).filter(Boolean))];
-  if (!keys.length) return;
+async function clearAutoClosedDedupeKey(conn, dedupeKey, alertedAtCeiling) {
+  if (!dedupeKey || !alertedAtCeiling) return;
   try {
-    await db('twilio_alert_dedupe').whereIn('dedupe_key', keys).del();
+    await conn('twilio_alert_dedupe')
+      .where({ dedupe_key: dedupeKey })
+      .where('last_alerted_at', '<=', alertedAtCeiling)
+      .del();
   } catch (err) {
     logger.warn(`[twilio-alerts] 30007 dedupe release failed: ${err.message}`);
   }
 }
 
 // Auto-close an open 30007 (carrier filter) bell once a later outbound SMS to
-// the same phone is recorded as delivered/read. Guarded by `created_at <= row.created_at`
-// so a delayed delivered callback for an earlier text never closes a newer block.
+// the same phone is recorded as delivered/read and no newer 30007 failure sits
+// after it in sms_log.
 async function closeCarrierFilterAlertOnSmsDelivery({ sid, status, to } = {}) {
   try {
     if (!sid || !DELIVERED_SMS_TERMINAL_STATUSES.has(String(status || '').toLowerCase())) return 0;
@@ -569,25 +579,46 @@ async function closeCarrierFilterAlertOnSmsDelivery({ sid, status, to } = {}) {
       .first('direction', 'status', 'to_phone', 'created_at');
     if (!row || row.direction !== 'outbound' || !row.created_at) return 0;
     if (!DELIVERED_SMS_TERMINAL_STATUSES.has(String(row.status || '').toLowerCase())) return 0;
-    const partyKey = remotePartyDigits('outbound', null, row.to_phone || to);
+    const targetPhone = row.to_phone || to;
+    const partyKey = remotePartyDigits('outbound', null, targetPhone);
     if (!partyKey) return 0;
+
+    // If a newer 30007 failure for this phone was sent after this delivered SMS,
+    // keep the alert open so the newer failure is never silenced.
+    const newerFailure = await db('sms_log')
+      .where({ direction: 'outbound', to_phone: targetPhone })
+      .whereIn('status', ['undelivered', 'failed'])
+      .whereRaw("metadata->>'twilio_error_code' = ?", [CARRIER_FILTER_ERROR_CODE])
+      .where('created_at', '>', row.created_at)
+      .first('id');
+    if (newerFailure) return 0;
+
     const dedupeKey = publicDedupeKey(
       ['twilio', 'sms', 'outbound', `party:${partyKey}`, CARRIER_FILTER_ERROR_CODE].join(':')
     );
-    const closed = await db('notifications')
+    const openRows = await db('notifications')
       .where({ recipient_type: 'admin' })
       .whereNull('done_at')
       .whereRaw("metadata->>'triggerKey' = 'twilio_failure'")
       .whereRaw("metadata->'payload'->>'errorCode' = ?", [CARRIER_FILTER_ERROR_CODE])
       .whereRaw("metadata->'payload'->>'dedupeKey' = ?", [dedupeKey])
       .where('created_at', '<=', row.created_at)
+      .select('id', 'created_at');
+    if (!Array.isArray(openRows) || openRows.length === 0) return 0;
+
+    const closed = await db('notifications')
+      .whereIn('id', openRows.map((r) => r.id))
+      .whereNull('done_at')
       .update({
         done_at: new Date(),
         done_by: CARRIER_FILTER_CLOSE_BY,
         resolution: 'A later text to this number was delivered',
       });
     const closedCount = Number(closed) || 0;
-    if (closedCount > 0) await clearAutoClosedDedupeKeys([dedupeKey]);
+    if (closedCount > 0) {
+      const latestAlertAt = openRows.reduce((max, r) => (new Date(r.created_at) > max ? new Date(r.created_at) : max), new Date(0));
+      await clearAutoClosedDedupeKey(db, dedupeKey, latestAlertAt);
+    }
     return closedCount;
   } catch (err) {
     logger.warn(`[twilio-alerts] 30007 SMS-delivery auto-close failed: ${err.message}`);
@@ -597,8 +628,8 @@ async function closeCarrierFilterAlertOnSmsDelivery({ sid, status, to } = {}) {
 
 // Auto-close an open 30007 bell when the customer's service report email
 // delivers to the account's primary email, ONLY when the blocked SMS (matched
-// by sidMasked + service_record_id) was a non-invoice, non-receipt completion
-// text within the preceding 24 hours.
+// by full-SID digest + service_record_id) was a non-invoice, non-receipt
+// completion text and no other unresolved 30007 failure sits in the same window.
 async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage, { deliveredAt = null } = {}) {
   try {
     if (!isServiceReportEmailMessage(emailMessage)) return 0;
@@ -619,7 +650,7 @@ async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage,
       .whereRaw("metadata->'payload'->>'customerId' = ?", [customerId])
       .where('created_at', '>=', windowStart)
       .where('created_at', '<=', emailAt)
-      .select('id', 'metadata');
+      .select('id', 'created_at', 'metadata');
     if (!Array.isArray(openNotifs) || openNotifs.length === 0) return 0;
 
     const recipientMatches = openNotifs.filter((n) => {
@@ -635,12 +666,22 @@ async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage,
       .where('created_at', '>=', windowStart)
       .where('created_at', '<=', emailAt)
       .select('provider_message_id');
-    const recordMaskedSids = new Set(
-      (recordSms || []).map((r) => maskSid(r.provider_message_id)).filter((s) => s && s !== 'none')
-    );
-    if (recordMaskedSids.size === 0) return 0;
+    const coveredSids = new Set((recordSms || []).map((r) => r.provider_message_id).filter(Boolean));
+    const coveredHashes = new Set([...coveredSids].map((s) => hashSid(s)).filter(Boolean));
+    if (coveredHashes.size === 0) return 0;
 
-    const matchingNotifs = recipientMatches.filter((n) => recordMaskedSids.has(n?.metadata?.payload?.sidMasked));
+    // Keep the alert open if another 30007 failure for this customer in the
+    // same window is not covered by this delivered service report email.
+    const windowFailures = await db('sms_log')
+      .where({ customer_id: customerId, direction: 'outbound' })
+      .whereIn('status', ['undelivered', 'failed'])
+      .whereRaw("metadata->>'twilio_error_code' = ?", [CARRIER_FILTER_ERROR_CODE])
+      .where('created_at', '>=', windowStart)
+      .where('created_at', '<=', emailAt)
+      .select('twilio_sid');
+    if ((windowFailures || []).some((r) => !coveredSids.has(r.twilio_sid))) return 0;
+
+    const matchingNotifs = recipientMatches.filter((n) => coveredHashes.has(n?.metadata?.payload?.sidHash));
     if (matchingNotifs.length === 0) return 0;
 
     const closed = await db('notifications')
@@ -653,7 +694,9 @@ async function closeCarrierFilterAlertOnServiceReportEmailDelivery(emailMessage,
       });
     const closedCount = Number(closed) || 0;
     if (closedCount > 0) {
-      await clearAutoClosedDedupeKeys(matchingNotifs.map((n) => n?.metadata?.payload?.dedupeKey));
+      for (const n of matchingNotifs) {
+        await clearAutoClosedDedupeKey(db, n?.metadata?.payload?.dedupeKey, new Date(n.created_at));
+      }
     }
     return closedCount;
   } catch (err) {
@@ -666,6 +709,7 @@ module.exports = {
   alertTwilioFailure,
   closeCarrierFilterAlertOnSmsDelivery,
   closeCarrierFilterAlertOnServiceReportEmailDelivery,
+  hashSid,
   isFailureStatus,
   maskSid,
   maskPhone,
