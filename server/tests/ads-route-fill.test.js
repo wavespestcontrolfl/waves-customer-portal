@@ -19,6 +19,8 @@ jest.mock('../services/ads/route-areas', () => ({
 
 const mockGoogle = { readCampaignGeoTargets: jest.fn(), findPostalGeoTargets: jest.fn() };
 jest.mock('../services/ads/google-ads', () => mockGoogle);
+const mockVisitHoldLive = jest.fn(() => false);
+jest.mock('../config/feature-gates', () => ({ visitHoldLive: () => mockVisitHoldLive() }));
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('the tests pass their own connection'); }));
 
 const logger = require('../services/logger');
@@ -61,32 +63,87 @@ function fakeConn({
   settings = {},
   failKey = null,
   spendRows = [],
+  monthlySpendRows = null,
   attrRows = [],
+  claimedAttrRows = [],
   leadRows = [],
   customerRows = [],
   invoiceRows = [],
+  visitRows = [],
+  bridgedCallRows = [],
+  jobHealthRows = [
+    { job_name: 'google-ads-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+    { job_name: 'google-lsa-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+  ],
   failSpend = false,
+  failCpaSpend = false,
+  failMonthlySpend = false,
 } = {}) {
   const store = { ...settings };
-  const state = { tables: [], filters: [] };
+  const state = { tables: [], filters: [], attrFilters: [], monthlyCampaignIds: null, visitStatuses: null };
   const table = (target) => (name) => {
     state.tables.push(name);
     if (name === 'ad_campaigns') {
+      let platformFilter = null;
+      let nameFilter = null;
+      const filterRows = () => campaigns.filter((c) => (
+        (!platformFilter || platformFilter.includes(c.platform))
+        && (!nameFilter || String(c.campaign_name || '').toLowerCase() === String(nameFilter).toLowerCase())
+      ));
       const b = {
-        where: (col, v) => { state.filters.push([col, v]); return b; },
-        then: (resolve, reject) => Promise.resolve(campaigns).then(resolve, reject),
+        where: (col, v) => {
+          state.filters.push([col, v]);
+          if (col === 'platform') platformFilter = [v];
+          return b;
+        },
+        whereIn: (col, vals) => { if (col === 'platform') platformFilter = vals; return b; },
+        whereRaw: (_sql, args) => { if (args?.[0]) nameFilter = args[0]; return b; },
+        select: () => Promise.resolve(filterRows()),
+        then: (resolve, reject) => Promise.resolve(filterRows()).then(resolve, reject),
       };
       return b;
     }
     if (name === 'ad_performance_daily') {
+      let isMonthly = false;
       const b = {
         where: () => b,
-        select: () => (failSpend ? Promise.reject(new Error('spend read failed')) : Promise.resolve(spendRows)),
+        whereIn: (_col, ids) => { isMonthly = true; state.monthlyCampaignIds = ids; return b; },
+        select: () => {
+          if (failSpend || (isMonthly && failMonthlySpend) || (!isMonthly && failCpaSpend)) {
+            return Promise.reject(new Error('spend read failed'));
+          }
+          return Promise.resolve(isMonthly && monthlySpendRows !== null ? monthlySpendRows : spendRows);
+        },
       };
       return b;
     }
     if (name === 'ad_service_attribution') {
-      const b = { where: () => b, select: () => Promise.resolve(attrRows) };
+      let whereInLeadIds = false;
+      const b = {
+        where: (col, val) => {
+          state.attrFilters.push(typeof col === 'function' ? 'callback' : [col, val]);
+          if (typeof col === 'function') {
+            const sub = {
+              where: (c, v) => { state.attrFilters.push(['sub-where', c, v]); return sub; },
+              orWhere: (fn) => {
+                if (typeof fn === 'function') {
+                  const orSub = {
+                    whereNull: (c) => { state.attrFilters.push(['or-null', c]); return orSub; },
+                    where: (c2, v2) => { state.attrFilters.push(['or-where', c2, v2]); return orSub; },
+                    whereRaw: (sql, args) => { state.attrFilters.push(['or-unlinked-detail', sql, ...(args || [])]); return orSub; },
+                  };
+                  fn(orSub);
+                }
+                return sub;
+              },
+            };
+            col(sub);
+          }
+          return b;
+        },
+        whereIn: (col) => { if (col === 'lead_id') whereInLeadIds = true; return b; },
+        select: () => Promise.resolve(whereInLeadIds ? claimedAttrRows : attrRows),
+      };
       return b;
     }
     if (name === 'leads') {
@@ -98,7 +155,40 @@ function fakeConn({
       return b;
     }
     if (name === 'invoices') {
-      const b = { whereIn: () => b, where: () => b, select: () => Promise.resolve(invoiceRows) };
+      const b = { whereIn: () => b, where: () => b, whereNull: () => b, select: () => Promise.resolve(invoiceRows) };
+      return b;
+    }
+    if (name === 'scheduled_services') {
+      const b = {
+        whereIn: (col, vals) => { if (col === 'status') state.visitStatuses = vals; return b; },
+        where: () => b,
+        whereNull: () => b,
+        whereNot: () => b,
+        orWhere: () => b,
+        orWhereNotIn: () => b,
+        whereRaw: () => b,
+        modify: () => b,
+        select: () => Promise.resolve(visitRows),
+      };
+      return b;
+    }
+    if (name === 'call_log') {
+      const b = {
+        modify: () => b,
+        where: () => b,
+        whereNull: () => b,
+        whereNotNull: () => b,
+        whereRaw: () => b,
+        select: () => Promise.resolve(bridgedCallRows),
+      };
+      return b;
+    }
+    if (name === 'job_health') {
+      let requestedJobs = null;
+      const b = {
+        whereIn: (_col, jobs) => { requestedJobs = jobs; return b; },
+        select: () => Promise.resolve(requestedJobs ? jobHealthRows.filter((r) => requestedJobs.includes(r.job_name)) : jobHealthRows),
+      };
       return b;
     }
     if (name === 'system_settings') {
@@ -132,6 +222,7 @@ const entryOf = (out, id) => out.campaigns.find((c) => c.campaign_id === id);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockVisitHoldLive.mockReturnValue(false);
   mockLoadInput.mockResolvedValue({ the: 'input' });
   mockBuild.mockReturnValue(record());
   mockGoogle.readCampaignGeoTargets.mockResolvedValue(shows([]));
@@ -487,7 +578,7 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     });
   });
 
-  test('Phase 2 (38..43 weekly stops) uses 4-workday open_day_zips', () => {
+  test('keeps static Core Corridor ZIPs at 39 stops (< 44 floor) instead of daily ZIP swapping', () => {
     const rec = {
       ...record(),
       core_corridor_zips: ['34201', '34202', '34211'],
@@ -501,10 +592,10 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     expect(routeFill.decideLine(rec, 'pest')).toMatchObject({
       line: 'pest',
       budget_mode: 'base',
-      phase: 'dynamic_zips',
+      phase: 'core_corridor',
       weekly_stops: 39,
-      zips: ['34202', '34211'],
-      areas: ['ranch'],
+      zips: ['34201', '34202', '34211'],
+      areas: ['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university'],
     });
   });
 
@@ -548,6 +639,34 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     expect(entryOf(ok, 'c-pest')).toMatchObject({ budget_mode: 'base', targets: { ok: true } });
   });
 
+  test('CPA guard counts both customer-resolved and customer-less non-deleted qualified leads, excluding junk statuses', async () => {
+    const { conn } = fakeConn({
+      spendRows: [{ cost: '350.00' }],
+      attrRows: [
+        { customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null },
+        { customer_id: null, lead_id: 'lead-unlinked-cust', lead_date: '2026-11-11', self_booked_appointment_id: null },
+        { customer_id: null, lead_id: 'lead-spam-sticky', lead_date: '2026-11-11', self_booked_appointment_id: null },
+      ],
+      customerRows: [{ id: 'cust-1', first_name: 'Ana', last_name: 'Buyer', phone: '+19415550101', email: 'a@example.com', created_at: '2026-11-10T10:00:00Z' }],
+      leadRows: [
+        { id: 'lead-unlinked-cust', customer_id: null, deleted_at: null, first_name: 'Pat', last_name: 'Prospect', phone: '+19415550188', email: 'pat@example.com', status: 'qualified', is_qualified: true },
+        { id: 'lead-spam-sticky', customer_id: null, deleted_at: null, first_name: 'Spam', last_name: 'Sticky', phone: '+19415550189', email: 'spam@example.com', status: 'spam', is_qualified: true },
+      ],
+    });
+    const ok = await routeFill.recordRun({ now: NOW, conn });
+    expect(entryOf(ok, 'c-pest').budget_mode).toBe('base');
+    const guard = await routeFill.evaluateCpaGuard(conn, campaign(), { now: NOW });
+    expect(guard).toMatchObject({ tripped: false, spend: 350, qualifiedLeads: 2, wonCustomers: 0 });
+
+    const onlySpam = fakeConn({
+      spendRows: [{ cost: '350.00' }],
+      attrRows: [{ customer_id: null, lead_id: 'lead-spam-sticky', lead_date: '2026-11-11', self_booked_appointment_id: null }],
+      leadRows: [{ id: 'lead-spam-sticky', customer_id: null, deleted_at: null, first_name: 'Spam', last_name: 'Sticky', phone: '+19415550189', email: 'spam@example.com', status: 'spam', is_qualified: true }],
+    }).conn;
+    const spamGuard = await routeFill.evaluateCpaGuard(onlySpam, campaign(), { now: NOW });
+    expect(spamGuard).toMatchObject({ tripped: true, spend: 350, qualifiedLeads: 0, trigger: 'zero_qualified_leads' });
+  });
+
   test('CPA guard excludes name-only internal test contacts and repeat bookings, and stays silent in shadow mode', async () => {
     const { conn } = fakeConn({
       spendRows: [{ cost: '850.00' }],
@@ -564,9 +683,9 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
         { customer_id: 'cust-old', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: 'appt-2' },
       ],
       leadRows: [
-        { id: 'lead-1', customer_id: 'cust-test', deleted_at: null },
-        { id: 'lead-deleted', customer_id: 'cust-deleted-lead', deleted_at: '2026-11-11T00:00:00Z' },
-        { id: 'lead-reassigned', customer_id: 'cust-reassigned-unpaid', deleted_at: null },
+        { id: 'lead-1', customer_id: 'cust-test', deleted_at: null, status: 'qualified', is_qualified: true },
+        { id: 'lead-deleted', customer_id: 'cust-deleted-lead', deleted_at: '2026-11-11T00:00:00Z', status: 'qualified', is_qualified: true },
+        { id: 'lead-reassigned', customer_id: 'cust-reassigned-unpaid', deleted_at: null, status: 'qualified', is_qualified: true },
       ],
       customerRows: [
         { id: 'cust-test', first_name: 'Adam', last_name: 'Martinez', phone: '+19415550111', email: 'test@example.com', created_at: '2026-11-10T10:00:00Z' },
@@ -588,8 +707,156 @@ describe('two-phase Route Fill 38/44 ruling and guards', () => {
     expect(entryOf(out, 'c-pest')).toMatchObject({
       budget_mode: 'stop',
       zips: [],
-      cpa_guard: { tripped: true, spend: 850, wonCustomers: 0, costPerWon: null },
+      cpa_guard: { tripped: true, spend: 850, qualifiedLeads: 1, wonCustomers: 0, costPerWon: null },
     });
     expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
+  });
+
+  test('CPA guard $300 zero-qualified-lead leading threshold stops early and passes once a real lead arrives', async () => {
+    const zeroLeadConn = fakeConn({ spendRows: [{ cost: '320.00' }], attrRows: [] }).conn;
+    const tripped = await routeFill.recordRun({ now: NOW, conn: zeroLeadConn });
+    expect(entryOf(tripped, 'c-pest')).toMatchObject({
+      budget_mode: 'stop',
+      zips: [],
+      cpa_guard: { tripped: true, spend: 320, qualifiedLeads: 0, trigger: 'zero_qualified_leads' },
+    });
+
+    const withLeadConn = fakeConn({
+      spendRows: [{ cost: '320.00' }],
+      attrRows: [{ customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null }],
+      customerRows: [{ id: 'cust-1', first_name: 'Jane', last_name: 'Prospect', phone: '+19415550199', email: 'jane@example.com', created_at: '2026-11-10T10:00:00Z' }],
+    }).conn;
+    const ok = await routeFill.recordRun({ now: NOW, conn: withLeadConn });
+    expect(entryOf(ok, 'c-pest')).toMatchObject({ budget_mode: 'base' });
+  });
+
+  test('CPA guard counts confirmed+ customer-visible non-held booked visits as won customers', async () => {
+    mockVisitHoldLive.mockReturnValue(true);
+    const { conn } = fakeConn({
+      spendRows: [{ cost: '850.00' }],
+      attrRows: [
+        { customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null },
+        { customer_id: 'cust-2', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: null },
+        { customer_id: 'cust-3', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: null },
+      ],
+      customerRows: [
+        { id: 'cust-1', first_name: 'Ana', last_name: 'Buyer', phone: '+19415550101', email: 'a@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-2', first_name: 'Ben', last_name: 'Buyer', phone: '+19415550102', email: 'b@example.com', created_at: '2026-11-11T10:00:00Z' },
+        { id: 'cust-3', first_name: 'Cam', last_name: 'Buyer', phone: '+19415550103', email: 'c@example.com', created_at: '2026-11-12T10:00:00Z' },
+      ],
+      visitRows: [
+        { customer_id: 'cust-1', created_at: '2026-11-11T10:00:00Z', held_at: null },
+        { customer_id: 'cust-2', created_at: '2026-11-12T10:00:00Z', held_at: null },
+        { customer_id: 'cust-3', created_at: '2026-11-13T10:00:00Z', held_at: '2026-11-13T12:00:00Z' },
+      ],
+    });
+    const guard = await routeFill.evaluateCpaGuard(conn, campaign(), { now: NOW });
+    expect(guard).toMatchObject({ tripped: true, spend: 850, qualifiedLeads: 3, wonCustomers: 2, costPerWon: 425 });
+
+    const { conn: threeWonConn, state: threeWonState } = fakeConn({
+      spendRows: [{ cost: '850.00' }],
+      attrRows: [
+        { customer_id: 'cust-1', lead_id: null, lead_date: '2026-11-10', self_booked_appointment_id: null },
+        { customer_id: 'cust-2', lead_id: null, lead_date: '2026-11-11', self_booked_appointment_id: null },
+        { customer_id: 'cust-3', lead_id: null, lead_date: '2026-11-12', self_booked_appointment_id: null },
+      ],
+      customerRows: [
+        { id: 'cust-1', first_name: 'Ana', last_name: 'Buyer', phone: '+19415550101', email: 'a@example.com', created_at: '2026-11-10T10:00:00Z' },
+        { id: 'cust-2', first_name: 'Ben', last_name: 'Buyer', phone: '+19415550102', email: 'b@example.com', created_at: '2026-11-11T10:00:00Z' },
+        { id: 'cust-3', first_name: 'Cam', last_name: 'Buyer', phone: '+19415550103', email: 'c@example.com', created_at: '2026-11-12T10:00:00Z' },
+      ],
+      visitRows: [
+        { customer_id: 'cust-1', created_at: '2026-11-11T10:00:00Z', held_at: null },
+        { customer_id: 'cust-2', created_at: '2026-11-12T10:00:00Z', held_at: null },
+        { customer_id: 'cust-3', created_at: '2026-11-13T10:00:00Z', held_at: null },
+      ],
+    });
+    const okGuard = await routeFill.evaluateCpaGuard(threeWonConn, campaign(), { now: NOW });
+    expect(okGuard).toMatchObject({ tripped: false, spend: 850, qualifiedLeads: 3, wonCustomers: 3, costPerWon: 283.33 });
+    expect(threeWonState.visitStatuses).toEqual(['confirmed', 'en_route', 'on_site', 'completed']);
+  });
+
+  test('requires unique campaign-name evidence for unlinked rows and validates legacy SID and duplicate bridged calls', async () => {
+    const evidence = fakeConn({ campaigns: [campaign()], spendRows: [{ cost: '350.00' }] });
+    await routeFill.recordRun({ now: NOW, conn: evidence.conn });
+    expect(evidence.state.attrFilters).toContainEqual(['or-null', 'campaign_id']);
+    expect(evidence.state.attrFilters).toContainEqual(['or-where', 'lead_source', 'google_ads']);
+    expect(evidence.state.attrFilters).toContainEqual(['or-unlinked-detail', 'LOWER(lead_source_detail) = LOWER(?)', 'Waves Fill - Pest (route)']);
+
+    const duplicateNamed = fakeConn({
+      campaigns: [campaign(), campaign({ id: 'c-dup-name', metadata: {} })],
+      spendRows: [{ cost: '350.00' }],
+    });
+    await routeFill.recordRun({ now: NOW, conn: duplicateNamed.conn });
+    expect(duplicateNamed.state.attrFilters).not.toContainEqual(['or-unlinked-detail', 'LOWER(lead_source_detail) = LOWER(?)', 'Waves Fill - Pest (route)']);
+
+    const { conn: bridgedConn } = fakeConn({
+      spendRows: [{ cost: '350.00' }],
+      attrRows: [{ customer_id: null, lead_id: 'lead-dup', lead_date: '2026-11-10', self_booked_appointment_id: null }],
+      claimedAttrRows: [{ lead_id: 'lead-other-campaign' }],
+      bridgedCallRows: [
+        { processing_token: null, processing_status: 'processed', twilio_call_sid: 'CA-dup', metadata: { google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-dup' } } } },
+        { processing_token: null, processing_status: 'processed', twilio_call_sid: 'CA-other', metadata: { google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-other-campaign' } } } },
+        { processing_token: null, processing_status: 'processed', twilio_call_sid: 'CA-noattr', metadata: { no_attribution: true, google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-no-attr' } } } },
+        { processing_token: 'tok-live', processing_status: 'processing', twilio_call_sid: 'CA-inflight', metadata: { google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-inflight' } } } },
+        { processing_token: null, processing_status: 'processed', twilio_call_sid: 'CA-stale', metadata: { lead_id: 'lead-repointed-away', google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-stale-joined', strategy: 'joined_lead' } } } },
+        { processing_token: null, processing_status: 'processed', twilio_call_sid: 'CA-stale-phone', metadata: { lead_id: 'lead-repointed-away', google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-stale-phone', strategy: 'phone_last10' } } } },
+        { processing_token: null, processing_status: 'processed', twilio_call_sid: 'CA-stale-first', metadata: { lead_id: 'lead-elsewhere', google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-legacy-sid', strategy: 'joined_lead' } } } },
+        { processing_token: null, processing_status: null, twilio_call_sid: 'CA-legacy-valid', metadata: { google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-legacy-sid', strategy: 'joined_lead' } } } },
+        { processing_token: null, processing_status: 'processed', twilio_call_sid: 'CA-valid', metadata: { google_ads_call_bridge: { campaignId: '24535212382', leadMatch: { leadId: 'lead-bridged-only', strategy: 'phone_last10' } } } },
+      ],
+      leadRows: [
+        { id: 'lead-dup', customer_id: null, deleted_at: null, first_name: 'Dup', last_name: 'Lead', phone: '+19415550171', email: 'd@example.com', status: 'qualified', is_qualified: true },
+        { id: 'lead-other-campaign', customer_id: null, deleted_at: null, first_name: 'Other', last_name: 'Claim', phone: '+19415550172', email: 'o@example.com', status: 'qualified', is_qualified: true },
+        { id: 'lead-no-attr', customer_id: null, deleted_at: null, first_name: 'No', last_name: 'Attr', phone: '+19415550173', email: 'na@example.com', status: 'qualified', is_qualified: true },
+        { id: 'lead-inflight', customer_id: null, deleted_at: null, first_name: 'In', last_name: 'Flight', phone: '+19415550174', email: 'if@example.com', status: 'qualified', is_qualified: true },
+        { id: 'lead-stale-joined', customer_id: null, deleted_at: null, first_name: 'Stale', last_name: 'Join', phone: '+19415550175', email: 'sj@example.com', status: 'qualified', is_qualified: true, twilio_call_sid: 'CA-stale' },
+        { id: 'lead-stale-phone', customer_id: null, deleted_at: null, first_name: 'Stale', last_name: 'Phone', phone: '+19415550178', email: 'sp@example.com', status: 'qualified', is_qualified: true },
+        { id: 'lead-legacy-sid', customer_id: null, deleted_at: null, first_name: 'Legacy', last_name: 'Sid', phone: '+19415550177', email: 'ls@example.com', status: 'qualified', is_qualified: true, twilio_call_sid: 'CA-legacy-valid' },
+        { id: 'lead-bridged-only', customer_id: null, deleted_at: null, first_name: 'New', last_name: 'Call', phone: '+19415550176', email: 'n@example.com', status: 'qualified', is_qualified: true },
+      ],
+    });
+    const guard = await routeFill.evaluateCpaGuard(bridgedConn, campaign(), { now: NOW });
+    expect(guard).toMatchObject({ tripped: false, spend: 350, qualifiedLeads: 3, wonCustomers: 0 });
+  });
+
+  test('monthly $4,500 combined Google Search + LSA ceiling excludes Display/PMax and forces stop mode', async () => {
+    const scoped = fakeConn({
+      campaigns: [
+        campaign(),
+        { id: 'c-lsa', platform: 'google_lsa', campaign_type: null, status: 'active', metadata: {} },
+        { id: 'c-pmax', platform: 'google_ads', campaign_type: 'PERFORMANCE_MAX', status: 'active', metadata: {} },
+        { id: 'c-disp', platform: 'google_ads', campaign_type: 'DISPLAY', status: 'active', metadata: {} },
+      ],
+      spendRows: [{ cost: '100.00' }],
+      monthlySpendRows: [{ cost: '4499.99' }],
+    });
+    const underRun = await routeFill.recordRun({ now: NOW, conn: scoped.conn });
+    expect(entryOf(underRun, 'c-pest').budget_mode).toBe('base');
+    expect(scoped.state.monthlyCampaignIds).toEqual(['c-pest', 'c-lsa']);
+
+    const over = fakeConn({ spendRows: [{ cost: '100.00' }], monthlySpendRows: [{ cost: '2600.00' }, { cost: '1900.00' }] }).conn;
+    const overRun = await routeFill.recordRun({ now: NOW, conn: over });
+    expect(entryOf(overRun, 'c-pest')).toMatchObject({
+      budget_mode: 'stop',
+      zips: [],
+      monthly_cap_guard: { tripped: true, monthSpend: 4500, capDollars: 4500 },
+    });
+  });
+
+  test('preserves a confirmed spend-guard stop even when the other spend guard fails to read', async () => {
+    const cpaStopsMonthlyFails = fakeConn({ spendRows: [{ cost: '350.00' }], attrRows: [], failMonthlySpend: true }).conn;
+    const run1 = await routeFill.recordRun({ now: NOW, conn: cpaStopsMonthlyFails });
+    expect(entryOf(run1, 'c-pest')).toMatchObject({
+      budget_mode: 'stop',
+      cpa_guard: { tripped: true, trigger: 'zero_qualified_leads' },
+    });
+
+    const cpaFailsMonthlyStops = fakeConn({ failCpaSpend: true, monthlySpendRows: [{ cost: '4600.00' }] }).conn;
+    const run2 = await routeFill.recordRun({ now: NOW, conn: cpaFailsMonthlyStops });
+    expect(entryOf(run2, 'c-pest')).toMatchObject({
+      budget_mode: 'stop',
+      monthly_cap_guard: { tripped: true, monthSpend: 4600, capDollars: 4500 },
+    });
   });
 });
