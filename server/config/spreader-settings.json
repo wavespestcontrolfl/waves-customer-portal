@@ -1,18 +1,32 @@
 {
   "spreader": "LESCO rotary",
-  "source": "Owner field test 2026-11-27 and page QVyz36VN v18: the bag's printed number minus 4. Only the 10-0-22 is field tested; the others are start numbers to weigh test at first use.",
+  "source": "Owner field test 2026-11-27, page QVyz36VN v18, and verified EPA/bag labels: LESCO SGN-230/240 fertilizer bags use printed number minus 4; pesticide granules (Heritage G, Pillar G) use the EPA label's Lesco Commercial Plus setting without minus-4. Only 10-0-22 is field tested; all others are start numbers to weigh test at first use.",
   "rateTolerance": 0.03,
+  "handheldRule": "LESCO 5 lb handheld (model 1235445) uses a 1-5 dial that never maps to the 0-24 push-spreader scale. Measure bed or spot square footage, weigh the exact dose (rate x area), and spread evenly in two crossing passes.",
   "rows": [
     { "productMatch": "LESCO 10-0-22", "lbPer1000": 4.5, "setting": 12, "basis": "tested" },
     { "productMatch": "LESCO 24-0-11", "lbPer1000": 3.1, "setting": 9.5, "basis": "start" },
     { "productMatch": "LESCO 24-0-11", "lbPer1000": 4.17, "setting": 11, "basis": "start" },
+    { "productMatch": "LESCO 24-0-10", "lbPer1000": 4.16, "setting": 11, "bagSetting": 15, "basis": "start", "source": "LESCO #511673 bag #15 minus 4 (50 lb / 12,000 sq ft = 4.16 lb/1k = 1.00 lb N/1k, SGN 230)" },
     { "productMatch": "LESCO 44-0-0", "lbPer1000": 2.27, "setting": 8, "basis": "start" },
     { "productMatch": "LESCO Stonewall 0.37% 18-0-10", "lbPer1000": 4.04, "setting": 11, "basis": "start" },
+    { "productMatch": "LESCO Stonewall 0.43% 15-0-15", "lbPer1000": 4.02, "setting": 11, "bagSetting": 15, "basis": "start", "source": "EPA 10404-89 bag #15 minus 4 (SGN 240 fertilizer carrier; never copy onto mini-granular Stonewall 0.43% 0-0-8)" },
     { "productMatch": "LESCO Dimension 0.21% 18-0-10", "lbPer1000": 2.78, "setting": 9, "basis": "start" },
     { "productMatch": "LESCO Black Out 0-0-24", "lbPer1000": 4.125, "setting": 11, "basis": "start" },
     { "productMatch": "Dylox 6.2 G", "lbPer1000": 3, "setting": 10, "basis": "start" },
     { "productMatch": "Topchoice", "lbPer1000": 2, "setting": 8, "basis": "start" },
-    { "productMatch": "LESCO 13-0-13", "lbPer1000": 7.5, "setting": 16, "basis": "start" }
+    { "productMatch": "LESCO 13-0-13", "lbPer1000": 7.5, "setting": 16, "basis": "start" },
+    { "productMatch": "Heritage G", "lbPer1000": 2, "setting": 10.5, "bagSetting": 10.5, "basis": "start", "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)" },
+    { "productMatch": "Heritage G", "lbPer1000": 3, "setting": 13.5, "bagSetting": 13.5, "basis": "start", "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)" },
+    { "productMatch": "Heritage G", "lbPer1000": 4, "setting": 15.5, "bagSetting": 15.5, "basis": "start", "source": "Syngenta EPA 100-1323 Lesco Commercial Plus label setting (pesticide granule: no minus-4)" },
+    { "productMatch": "Pillar G", "lbPer1000": 3, "setting": 12, "bagSetting": 12, "basis": "start", "source": "BASF EPA 7969-304 Lesco Commercial Plus Rotary 80 LB label setting (3 mph, 9 ft swath; pesticide granule: no minus-4)" }
+  ],
+  "weighTestOnly": [
+    { "productMatch": "Snapshot 2.5TG", "reason": "EPA 62719-175 prints no LESCO rotary dial number (1 lb = 0.75 qt = 3 cups). Weigh dose for bed area and spread in two crossing passes." },
+    { "productMatch": "Headway G", "reason": "EPA 100-1378 prints no LESCO rotary dial number. Weigh test at first use." },
+    { "productMatch": "Talstar XTRA", "reason": "EPA 101563-388 omits a spreader setting table. Weigh test at first use." },
+    { "productMatch": "LESCO T-Storm 2G", "reason": "EPA 228-631-10404 prints no LESCO rotary dial number (rate 1.5 to 6 lb/1,000 sq ft) and prohibits hand or bellygrinder application. Push rotary spreader weigh test only." },
+    { "productMatch": "LESCO Stonewall 0.43% 0-0-8", "reason": "Mini-granular carrier differs from SGN-240 Stonewall 0.43% 15-0-15. Weigh test at first use." }
   ],
   "noNumber": [
     { "productMatch": "Advion Insect Granule", "reason": "A bait put down by hand shaker on the tunnel spots, not with the spreader." }
