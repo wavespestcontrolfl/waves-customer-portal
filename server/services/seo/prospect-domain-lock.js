@@ -1,8 +1,7 @@
 /**
  * The ONE per-domain admission mechanism for seo_link_prospects, used by every
  * writer (lost-link recovery insert + reopen, the admin manual add, the
- * strategy agent's create_link_prospects, the local-opportunity promoter, the
- * deep-harvest script).
+ * strategy agent's create_link_prospects, the deep-harvest script).
  *
  * The board's unique key is the textual (target_domain, target_page, location_key) triple, so
  * two rows for one site — another Waves page, another spelling — never
