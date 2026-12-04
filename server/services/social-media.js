@@ -34,6 +34,7 @@ const { dispatchWithFallback } = require('./llm/call');
 const { etParts } = require('../utils/datetime-et');
 const { isTrustedWavesUrl, resolveTrustedWavesUrl } = require('../utils/trusted-waves-url');
 const { linkedinArticleCard } = require('./linkedin-article');
+const { pickWeakNeighborhood, textMentionsNeighborhood } = require('./seo/geo-grid-weak-neighborhoods');
 
 const FACEBOOK_PAGE_ID = process.env.FACEBOOK_PAGE_ID;
 const INSTAGRAM_ACCOUNT_ID = process.env.INSTAGRAM_ACCOUNT_ID;
@@ -880,6 +881,55 @@ function unknownPhoneIssues(text) {
 const maskPhones = (text) => String(text).replace(PHONE_PATTERN, '[phone]');
 const issuesForLog = (issues) => maskPhones(issues.join('; '));
 
+// Hard guard for AI-generated GBP copy: Google rejects GBP posts containing
+// phone numbers (a Learn More button is attached). Preserves paragraph breaks.
+function stripGbpPhones(text) {
+  const raw = String(text || '');
+  if (!new RegExp(PHONE_PATTERN.source, 'g').test(raw)) return raw.trim();
+  return raw
+    .replace(new RegExp(PHONE_PATTERN.source, 'g'), '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([.,!?;:])/g, '$1')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function fitWithinGbpLimit(prefix, rest, limit = PLATFORM_LENGTH_LIMITS.gbp) {
+  const full = `${prefix}${rest}`;
+  if (full.length <= limit) return full;
+  const paras = rest.split(/\n{2,}/);
+  const tail = paras.length > 1 ? `\n\n${paras[paras.length - 1]}` : '';
+  const body = paras.length > 1 ? paras.slice(0, -1).join('\n\n') : rest;
+  const budget = limit - prefix.length - tail.length;
+  if (budget > 40) {
+    const clipped = body.slice(0, budget).replace(/\s+\S*$/, '').trim();
+    if (clipped) return `${prefix}${clipped}${tail}`;
+  }
+  const hardBudget = Math.max(0, limit - prefix.length);
+  return `${prefix}${rest.slice(0, hardBudget).replace(/\s+\S*$/, '').trim()}`;
+}
+
+// Deterministic line-1 weak-neighborhood guard ($0 spend, no extra model calls):
+// if the model omitted the targeted neighborhood from sentence 1, prepend a clean
+// cue while preserving any leading blog-share emoji and trimming cleanly <= 1,500 chars.
+function ensureGbpNeighborhoodLead(text, neighborhood, { preserveLeadingEmoji = false } = {}) {
+  const body = String(text || '').trim();
+  const name = String(neighborhood || '').trim();
+  if (!body || !name) return body;
+  const firstSentence = body.split(/(?<=[.!?])\s+|\n+/)[0] || '';
+  if (textMentionsNeighborhood(firstSentence, name)) return body;
+  const prefix = `${name} homeowners: `;
+  if (preserveLeadingEmoji) {
+    const match = body.match(/^(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s+/u);
+    if (match) {
+      return fitWithinGbpLimit(`${match[1]} ${prefix}`, body.slice(match[0].length));
+    }
+  }
+  return fitWithinGbpLimit(prefix, body);
+}
+
 // LinkedIn also shows an article card under a post with a link: the card
 // createPost sends (linkedin-article.js). A phone number in its title or
 // description gets the same check as the post text. A post with no link has
@@ -1013,17 +1063,17 @@ function stripModelWrapper(raw) {
   // another content word, which real meta lines never do.
   text = text.replace(/^(?:(?:sure(?: thing)?|certainly|of course|absolutely|definitely|gladly|no problem|got it|you got it|happy to help|okay|ok|great|perfect|done|here you go)(?:\s*[,!.:—–-]\s*|\s+))?here(?:'|’)?s?(?: is)? (?:a|an|your|the) [^:\n]{0,90}?(?:post|caption|copy|draft|version)\b(?!-)(?:[,—–-]?\s+(?:for|that|which|you|your|ready|based|within|under|below|about|in|on|to|at)\b[^:\n]{0,60})?:\s*/i, '');
   text = stripFences(text);
-  // Trailing count notes: "*197 characters*", "*(Character count: ~240)*", "(197 characters)".
+  // Trailing count notes: "*197 characters*", "*(Character count: ~240)*", "(182 words)".
   // The lookbehind keeps this pass from biting the tail off a "*Note: … 196
   // characters*" line — that would strand "*Note: This is" and hide the count
   // words from the Note pass below, which strips those lines whole.
-  text = text.replace(/(?<!\bnote:[^\n]*)[\s*_]*\(?\s*(?:character count:?\s*~?\d+|~?\d+\s*characters?)\s*\)?[\s*_.]*$/i, '');
-  // Trailing "Note: …" meta line, only when it talks in character-count terms
+  text = text.replace(/(?<!\bnote:[^\n]*)[\s*_]*\(?\s*(?:(?:character|word) count:?\s*~?\d[\d,]*|~?\d[\d,]*\s*(?:characters?|words?))(?:\s*[,/|·-]\s*(?:(?:character|word) count:?\s*~?\d[\d,]*|~?\d[\d,]*\s*(?:characters?|words?)))?\s*\)?[\s*_.]*$/i, '');
+  // Trailing "Note: …" meta line, only when it talks in character/word-count terms
   // (live example, LinkedIn 06-30: "*Note: This is 196 characters — right at
   // your limit. Want me to trim or adjust the tone?*"). Bare "limit" is NOT
   // enough — care notes like "Note: limit irrigation after treatment." and
   // "Note: keep pets off the lawn for 2 hours." survive.
-  text = text.replace(/\n[\s*_(]*note:[^\n]*(?:\bchar(?:acter)?s?\b|\blength limits?\b)[^\n]*$/i, '');
+  text = text.replace(/\n[\s*_(]*note:[^\n]*(?:\bchar(?:acter)?s?\b|\bword count\b|\b\d[\d,]*\s+words?\b|\blength limits?\b)[^\n]*$/i, '');
   text = stripFences(text);
   return text.replace(/\n{3,}/g, '\n\n').trim();
 }
@@ -1060,7 +1110,7 @@ Rules:
 // prompt for a JSON-returning endpoint, and a "post text only" rule there
 // would tell the model to drop the JSON envelope.
 const POST_PREAMBLE = `${BRAND_PREAMBLE}
-- Output ONLY the post text itself — no preamble ("Here's a post…"), no character counts, no --- separators, no markdown formatting like **bold** (platforms render the asterisks literally)`;
+- Output ONLY the post text itself — no preamble ("Here's a post…"), no character or word counts, no --- separators, no markdown formatting like **bold** (platforms render the asterisks literally)`;
 
 const HOOK_BANK = [
   "Here's what we're seeing in {location} after the rain…",
@@ -1083,10 +1133,23 @@ function getHookSample() {
   return shuffled.slice(0, 3).join('\n  ');
 }
 
-async function generateContent(platform, { title, description, link, locationName, source }) {
+async function resolveGbpNeighborhood(locationName, neighborhood) {
+  if (neighborhood !== undefined) {
+    return String(neighborhood || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80) || null;
+  }
+  if (!locationName) return null;
+  const hit = await pickWeakNeighborhood(locationName, { cityLabel: locationName });
+  return hit?.name ? String(hit.name).replace(/[\r\n]+/g, ' ').trim().slice(0, 80) : null;
+}
+
+async function generateContent(platform, { title, description, link, locationName, source, neighborhood }) {
   const safeTitle = String(title || '').replace(/[\r\n]+/g, ' ').slice(0, 300);
   const safeDesc = String(description || '').replace(/[\r\n]+/g, ' ').slice(0, 1000);
   const safeLocation = String(locationName || '').replace(/[\r\n]+/g, ' ').slice(0, 100);
+  const safeNeighborhood = platform === 'gbp' ? await resolveGbpNeighborhood(safeLocation, neighborhood) : null;
+  const gbpFirstSentenceRule = safeNeighborhood
+    ? `Name ${safeNeighborhood} (in the ${safeLocation || 'local'} area) naturally in the very first sentence`
+    : `Mention ${safeLocation || 'the local area'} naturally in the first sentence`;
   const hooks = getHookSample();
 
   // The emoji-first, article-pointing GBP format is a BLOG directive (owner
@@ -1184,16 +1247,13 @@ This post appears on Google Search and Maps for local customers.
 
 Format:
 - The VERY FIRST character must be a single emoji that matches the topic (🦎 🍄 🐜 🌱 ☔ — pick what fits), then the text
-- Mention ${safeLocation || 'the local area'} naturally in the first sentence
-- Lead with a useful seasonal or practical tip
+- ${gbpFirstSentenceRule}
+- Lead with a useful seasonal or practical tip, then add concrete local detail on what to look for, why it happens here, and what helps
 - Sound like a local expert sharing advice, not an ad — never salesy
 - End by pointing at the article ("Full breakdown on the blog" or "See the full guide") — NEVER "Schedule an inspection", "book", "call us", or any sales pitch; a Learn More button linking to the article is attached automatically
-- 150-250 characters total — tight and scannable
+- 150-220 words total (stay strictly under 1,400 characters) in 2-3 short, scannable paragraphs
 - Do NOT include any URL or phone number — a button will be attached
 - Do NOT use hashtags
-
-GOOD example:
-"🌱 Seeing crispy St. Augustine in Lakewood Ranch? It may not be drought. Chinch bugs feed near the blade base and spread fast in hot spots. Full breakdown on the blog."
 
 BAD ending (do NOT write like this): "...Schedule a lawn inspection before the patch grows."
 
@@ -1205,16 +1265,13 @@ Write a Google Business Profile post for Waves Pest Control ${safeLocation}.
 This post appears on Google Search and Maps for local customers.
 
 Format:
-- Mention ${safeLocation || 'the local area'} naturally in the first sentence
-- Lead with a useful seasonal or practical tip
+- ${gbpFirstSentenceRule}
+- Lead with a useful seasonal or practical tip, then add concrete local detail on what to look for, why it happens here, and what helps
 - Sound like a local expert sharing advice, not an ad
 - End with a clear next step ("Schedule an inspection" or "See the full guide")
-- 150-250 characters total — tight and scannable
+- 150-220 words total (stay strictly under 1,400 characters) in 2-3 short, scannable paragraphs
 - Do NOT include any URL or phone number — a button will be attached
 - Do NOT use hashtags
-
-GOOD example:
-"Seeing crispy St. Augustine in Lakewood Ranch? It may not be drought. Chinch bugs feed near the blade base and spread fast in hot spots. Schedule a lawn inspection before the patch grows."
 
 Article title: ${safeTitle}
 Article summary: ${safeDesc}`,
@@ -1236,19 +1293,28 @@ Article summary: ${safeDesc}`,
     maxTokens: 500,
   });
   if (!response.ok) throw new Error('Social copy providers unavailable');
-  return stripModelWrapper(response.text);
+  const cleaned = stripModelWrapper(response.text);
+  if (platform !== 'gbp') return cleaned;
+  const finalized = ensureGbpNeighborhoodLead(stripGbpPhones(cleaned), safeNeighborhood, { preserveLeadingEmoji: blogShare });
+  const words = finalized.split(/\s+/).filter(Boolean).length;
+  if (words < 100) logger.warn(`[social] GBP generated copy short (${words} words) for ${safeLocation || 'local'}`);
+  return finalized;
 }
 
 // ── AI copy for the Social Content Studio (campaign-framed, context-grounded) ──
 // generateContent above is blog-article-framed ("full breakdown on the blog").
 // The studio posts LOCAL campaigns, so this variant writes in the brand voice
 // from a grounded fact pack + the campaign's own CTA. Per platform, single call.
-async function generateCampaignContent(platform, { topic, facts, cta, city, service }) {
+async function generateCampaignContent(platform, { topic, facts, cta, city, service, neighborhood }) {
   const safeTopic = String(topic || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
   const safeFacts = String(facts || '').replace(/\r/g, '').slice(0, 1600);
   const safeCity = String(city || '').replace(/[\r\n]+/g, ' ').slice(0, 80);
   const safeCta = String(cta || 'Schedule an inspection').replace(/[\r\n]+/g, ' ').slice(0, 80);
   const safeService = String(service || 'pest control').replace(/[\r\n]+/g, ' ').slice(0, 80);
+  const safeNeighborhood = String(neighborhood || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
+  const gbpFirstSentenceRule = safeNeighborhood
+    ? `Name ${safeNeighborhood} (in ${safeCity || 'the local area'}) naturally in the very first sentence — keep ${safeCity || 'the local area'} as the ONLY city or town name`
+    : `Mention ${safeCity} naturally in the first sentence`;
   // Grounding guard: facts are untrusted DB text — wrap them and forbid invention.
   // City exclusivity: the studio scrubs cross-city facts before they get here,
   // but the model must not reintroduce one (live failure 07-03: "around Venice…
@@ -1294,10 +1360,10 @@ Write a Google Business Profile post for Waves Pest Control ${safeCity} about: $
 ${grounding}
 
 Format:
-- Mention ${safeCity} naturally in the first sentence
-- Lead with a practical seasonal tip in a local-expert tone (not an ad)
+- ${gbpFirstSentenceRule}
+- Lead with a practical seasonal tip in a local-expert tone (not an ad), then expand with specific inspection cues and practical takeaways from the facts
 - End with a clear next step: ${safeCta}
-- 150-250 characters total
+- 150-220 words total (stay strictly under 1,400 characters) in 2-3 short, scannable paragraphs
 - Do NOT include any URL, phone number, or hashtags`,
 
     linkedin: `${POST_PREAMBLE}
@@ -1323,15 +1389,16 @@ ${grounding}`,
 // Generate brand-voice copy for the requested channels. Returns a partial map
 // (only channels that produced valid copy); callers fall back to their template
 // for anything missing. Never throws — a failed channel is simply omitted.
-async function generateCampaignDrafts({ topic, facts, cta, city, service, channels } = {}) {
+async function generateCampaignDrafts({ topic, facts, cta, city, service, channels, neighborhood } = {}) {
   const list = Array.isArray(channels) && channels.length ? channels : ['facebook', 'instagram', 'gbp'];
   const out = {};
   await Promise.all(list.map(async (platform) => {
     try {
-      let text = await generateCampaignContent(platform, { topic, facts, cta, city, service });
-      // Hard guard: GBP copy must never carry a phone number (a button is attached).
+      let text = await generateCampaignContent(platform, { topic, facts, cta, city, service, neighborhood });
+      // Hard guard: GBP copy must never carry a phone number and always leads
+      // with the targeted weak neighborhood when one was selected.
       if (platform === 'gbp') {
-        text = String(text || '').replace(/\(?\d{3}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}/g, '').replace(/\s{2,}/g, ' ').trim();
+        text = ensureGbpNeighborhoodLead(stripGbpPhones(text), neighborhood);
       }
       // Run the SAME guard callers apply (pricing claims, safety overclaims,
       // hallucinated phone numbers, length). Omit invalid AI output so the
@@ -3370,7 +3437,9 @@ const SocialMediaService = {
       generateContent('facebook', { title, description, link }),
       generateContent('instagram', { title, description, link }),
       generateContent('linkedin', { title, description, link }),
-      generateContent('gbp', { title, description, link, locationName: 'Lakewood Ranch' }),
+      // Shared admin preview can publish to all 4 GBP profiles — keep it neutral
+      // so a Bradenton weak neighborhood never leaks onto Venice/Sarasota/Parrish.
+      generateContent('gbp', { title, description, link, locationName: 'Lakewood Ranch', neighborhood: null }),
     ]);
     return { facebook, instagram, linkedin, gbp };
   },
