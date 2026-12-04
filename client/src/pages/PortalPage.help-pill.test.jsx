@@ -102,11 +102,14 @@ async function openChat() {
 describe('Waves Chat pill with Messages offered', () => {
   beforeEach(() => { messagesOn(); photoIdOn(); });
 
-  it('opens the thread in a sheet with no menu, and closing returns focus to the pill', async () => {
+  it('opens the thread in a sheet with no menu, hides the compose box, and closing returns focus to the pill', async () => {
     const { pill, sheet } = await openChat();
     expect(await within(sheet).findByText('Your visit is set for Thursday.')).toBeInTheDocument();
     expect(within(sheet).getByRole('heading', { name: 'Waves Chat' })).toBeInTheDocument();
-    expect(within(sheet).getByRole('textbox', { name: 'Message Waves' })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('textbox')).toBeNull();
+    expect(within(sheet).getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
+    expect(within(sheet).getByRole('link', { name: 'Call (941) 297-5749' })).toHaveAttribute('href', 'tel:+19412975749');
+    expect(within(sheet).getByRole('link', { name: 'Email Us' })).toHaveAttribute('href', 'mailto:contact@wavespestcontrol.com');
     // Photo ID is not offered from the pill, and the page behind stays where it was.
     expect(within(sheet).queryByText(/Photo ID/)).toBeNull();
     expect(window.location.search).toBe('');
@@ -116,39 +119,21 @@ describe('Waves Chat pill with Messages offered', () => {
     expect(pill).toHaveFocus();
   });
 
-  it('sends what the customer types and shows it in the thread', async () => {
-    api.sendPortalMessage.mockResolvedValue({
-      message: { id: 'y1', from: 'you', body: 'Can you come Friday?', createdAt: '2026-11-03T16:10:00.000Z' },
-    });
-    const { sheet } = await openChat();
-    const box = await within(sheet).findByRole('textbox', { name: 'Message Waves' });
-    const send = within(sheet).getByRole('button', { name: 'Send message' });
-    expect(send).toBeDisabled();
-    fireEvent.change(box, { target: { value: 'Can you come Friday?' } });
-    fireEvent.click(send);
-    expect(await within(sheet).findByText('Can you come Friday?')).toBeInTheDocument();
-    expect(api.sendPortalMessage).toHaveBeenCalledWith('Can you come Friday?', expect.any(String), []);
-    await waitFor(() => expect(box).toHaveValue(''));
-  });
-
-  it('a new chat offers starters that fill the message box without sending', async () => {
+  it('a new empty chat directs the customer to text, call, or email without a compose box', async () => {
     api.getPortalMessages.mockResolvedValue({ messages: [], hasMore: false, unread: 0 });
     const { sheet } = await openChat();
-    expect(await within(sheet).findByText('Hi Pat, what can we help with?')).toBeInTheDocument();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Pest, lawn or plant problem' }));
-    const box = within(sheet).getByRole('textbox', { name: 'Message Waves' });
-    expect(box).toHaveValue('I have a pest, lawn or plant problem: ');
-    expect(box).toHaveFocus();
+    expect(await within(sheet).findByText('Hi Pat, need anything?')).toBeInTheDocument();
+    expect(within(sheet).queryByRole('textbox')).toBeNull();
+    expect(within(sheet).getByRole('link', { name: 'Text Waves' })).toHaveAttribute('href', 'sms:+19412975749');
     expect(api.sendPortalMessage).not.toHaveBeenCalled();
   });
 
-  it('a session switch while the sheet is open reloads the thread and drops the draft', async () => {
+  it('a session switch while the sheet is open reloads the thread for the new account', async () => {
     const view = render(<BrowserRouter><PortalPage /></BrowserRouter>);
     await screen.findByText(/hello pat/i);
     fireEvent.click(await screen.findByRole('button', { name: /^Waves Chat/ }));
     const before = await screen.findByRole('dialog', { name: 'Waves Chat' });
     await within(before).findByText('Your visit is set for Thursday.');
-    fireEvent.change(within(before).getByRole('textbox', { name: 'Message Waves' }), { target: { value: 'For the first account' } });
 
     api.getPortalMessages.mockResolvedValue({
       messages: [{ id: 'w9', from: 'waves', body: 'Second account thread.', createdAt: '2026-11-03T17:00:00.000Z' }],
@@ -160,7 +145,7 @@ describe('Waves Chat pill with Messages offered', () => {
     const after = await screen.findByRole('dialog', { name: 'Waves Chat' });
     expect(await within(after).findByText('Second account thread.')).toBeInTheDocument();
     expect(within(after).queryByText('Your visit is set for Thursday.')).toBeNull();
-    expect(within(after).getByRole('textbox', { name: 'Message Waves' })).toHaveValue('');
+    expect(within(after).queryByRole('textbox')).toBeNull();
   });
 
   it('shows an unread answer on the pill and clears it once the sheet has shown it', async () => {
