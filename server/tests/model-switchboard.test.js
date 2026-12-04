@@ -549,7 +549,13 @@ describe('model-switchboard', () => {
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // ALERT_CLEAR: its default (Sonnet 5.5) is a requires:'deep' model; its one direct site floors max_tokens and reads the first text block.
     // REVIEW_ASK_COMMS: its default (Sonnet 5.5) is a requires:'deep' model; its site goes through llm/call.js.
-    expect(deepSafe).toEqual(['ADS_ADVISOR', 'ALERT_CLEAR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'LAWN_ASSESSMENT_REFEREE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE']);
+    expect(deepSafe).toEqual(['ADS_ADVISOR', 'ALERT_CLEAR', 'AUTO_DISPATCH_PROOFREADER', 'CONTENT', 'DEEP', 'EMAIL_CLASSIFY', 'EXTREME', 'FAST', 'FLAGSHIP', 'LAWN_ASSESSMENT_REFEREE', 'LAWN_CHALLENGE', 'NEWSLETTER', 'REPORT_ASK', 'REVIEW_ASK_COMMS', 'ROUTINE', 'SMS_OPERATIONAL_ACTIONS', 'SMS_SCHEDULING_DECIDE', 'SMS_SONNET', 'VISION', 'WORKHORSE']);
+    for (const tierKey of ['FLAGSHIP', 'WORKHORSE', 'FAST', 'VISION', 'LAWN_CHALLENGE', 'SMS_SONNET']) {
+      const sel = selectors.find((s) => s.key === tierKey);
+      expect(sel.accepts.catalogOnly).toBe(true);
+      expect(sel.accepts.allowedIds).toContain(MODELS.DEFAULTS[tierKey]);
+      expect(sel.accepts.allowedIds.some((id) => /^claude-(fable|mythos)/.test(id))).toBe(false);
+    }
     // Low effort rides the always-thinking default only; an Opus 4.8 rollback sends none.
     expect(MODELS.ROUTINE_EFFORT).toBe(MODELS.anthropicThinkingAlwaysOn(MODELS.ROUTINE) ? 'low' : undefined);
     const routineLeg = { provider: 'anthropic', model: MODELS.ROUTINE, ...(MODELS.ROUTINE_EFFORT ? { effort: MODELS.ROUTINE_EFFORT } : {}) };
@@ -618,9 +624,12 @@ describe('model-switchboard', () => {
     for (const id of Object.keys(sb.MODEL_CATALOG).filter((k) => /fable|mythos/.test(k))) {
       expect(sb.MODEL_CATALOG[id].requires).toBe('deep');
     }
-    // A pin on a DEEP lane inherits the deep-safe accepts; a FLAGSHIP pin does not.
+    // A pin on a DEEP lane allows Fable; a FLAGSHIP pin keeps Fable/Mythos out via allowedIds while a VOICE selector has no deep access.
     expect(lanes.find((l) => l.id === 'fact_check_gate').primary.accepts.deep).toBe(true);
-    expect(lanes.find((l) => l.id === 'ib_admin').primary.accepts.deep).toBeUndefined();
+    const ibAccepts = lanes.find((l) => l.id === 'ib_admin').primary.accepts;
+    expect(ibAccepts.catalogOnly).toBe(true);
+    expect(ibAccepts.allowedIds.some((id) => /^claude-(fable|mythos)/.test(id))).toBe(false);
+    expect(selectors.find((s) => s.key === 'VOICE').accepts.deep).toBeUndefined();
     // intent_composer: the prompt carries the transcript, SMS thread and
     // customer profile, so a pinned ESTIMATOR_ENGINE_MODEL needs per-lane review.
     for (const id of ['sms_draft', 'call_extraction', 'pest_id', 'ask_waves', 'intent_composer']) {
