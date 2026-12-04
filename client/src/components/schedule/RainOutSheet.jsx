@@ -716,20 +716,7 @@ export default function RainOutSheet({ service, onClose, onDone, allowRouteScope
     // Quick Move can't reassign, so an unassigned visit's all-tech
     // detours would be unactionable — no tech, no hint.
     enabled: !!landingDate && !!(service.technicianId || service.technician_id),
-    // What the chosen hour costs (preset window or the custom field).
-    pickedStart: isCustom ? customStart : selected?.window?.start,
-    // A same-day landing is floored at the next top-of-hour — raised
-    // further by running_late (server enforces target_not_later). The
-    // server applies it while choosing, so no chip ever advertises an
-    // hour that goes customElapsed the moment it's tapped.
     sameDayFloorMin: minTodayStartMin,
-    // The same two best-times rows as New Appointment (owner 2026-10-08):
-    // road-priced chips with the chance of rain for each hour, ranked by
-    // rain fit. The server reads what the visit
-    // books from its own rows (serviceId), add-ons and a shared stop included.
-    bestRows: true,
-    // The open-times box (GATE_OPEN_TIMES_BOX), on the visit's own route.
-    openTimes: true,
     // Edit appointment's route check, on Google road times this week
     // (decided server-side).
     quickMove: true,
@@ -1105,8 +1092,6 @@ export default function RainOutSheet({ service, onClose, onDone, allowRouteScope
                   setCustomDate(slot.date); setCustomStart(slot.start);
                 } : undefined}
                 style={{ marginTop: -8, marginBottom: 18 }}
-                bestRows
-                showRain
               />
             )}
 

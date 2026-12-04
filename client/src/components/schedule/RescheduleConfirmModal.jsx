@@ -152,13 +152,6 @@ export default function RescheduleConfirmModal({
     // all-tech detours would advertise a route the confirm can't take —
     // a tapped time never changes the technician. No tech, no hint.
     enabled: open && technicianId != null,
-    pickedStart: toStart || undefined,
-    pickedEnd: toEnd || undefined,
-    // The same two best-times rows as New Appointment (owner 2026-10-08).
-    // The server reads what the visit books from its own rows (serviceId).
-    bestRows: true,
-    // The open-times box (GATE_OPEN_TIMES_BOX), on the landing route.
-    openTimes: true,
   });
 
   // The modal stays mounted between drags (open just flips), so a previous
@@ -309,9 +302,9 @@ export default function RescheduleConfirmModal({
           )}
 
           <SlotConflictNotice
-            // The strip states the route problem itself; the
+            // The open-times box covers the route warning; the
             // double-booking notice (no `warning`) always stays.
-            conflicts={stripCoversRouteWarning(availability, { currentDate: land.date, currentStart: toStart })
+            conflicts={stripCoversRouteWarning(availability)
               ? (conflicts || []).filter((conflict) => !conflict.warning)
               : conflicts}
             shiftWarning={shiftWarning}
@@ -326,8 +319,6 @@ export default function RescheduleConfirmModal({
             currentStart={toStart}
             currentTechnicianId={technicianId}
             onPick={pickTimes && !busy ? pickTime : undefined}
-            bestRows
-            showRain
           />
         </div>
 

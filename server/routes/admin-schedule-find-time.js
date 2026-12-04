@@ -32,10 +32,6 @@
  *                             // every technician's hours, no picked verdict, no best-times rows);
  *                             // answers `summary.open_times`
  *   }
- *
- * GET /api/admin/schedule/find-time/ui
- *   { openTimes } — whether the staff pickers show the open-times box
- *   (GATE_OPEN_TIMES_BOX, which needs GATE_BEST_TIME_HINTS for an answer).
  */
 
 const express = require('express');
@@ -47,7 +43,6 @@ const logger = require('../services/logger');
 const { findAvailableSlots } = require('../services/scheduling/find-time');
 const {
   validateHintParams, markUnknownDetours, guardHintStarts, scorePickedHour, scorePickedHourByTech, hintSearchPlan, buildHintSummary, loadSummaryDayFacts,
-  openTimesBoxLive,
 } = require('../services/scheduling/find-time-hints');
 const { gateEnvValue } = require('../config/feature-gates');
 const { createPickerBudget } = require('../services/scheduling/hint-road-times');
@@ -298,12 +293,6 @@ async function techsLackingServices(techIds, { serviceType, serviceTypes, servic
   );
   return new Set(inactive.map((row) => String(row.technician_id)));
 }
-
-// The pickers ask once which box to draw, so a search is shaped for it from
-// the start. Read at call time: a flip needs no redeploy.
-router.get('/ui', (req, res) => {
-  res.json({ ok: true, openTimes: openTimesBoxLive() });
-});
 
 function extractBookingServices(body = {}) {
   const { serviceType, serviceTypes, serviceKey, serviceKeys, serviceAddons } = body;

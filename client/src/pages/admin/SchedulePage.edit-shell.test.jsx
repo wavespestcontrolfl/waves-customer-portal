@@ -148,28 +148,6 @@ it('keeps a failed cancellation open for retry and blocks duplicate cancellation
   expect(screen.queryByRole('dialog', { name: 'Cancel appointment' })).not.toBeInTheDocument();
 });
 
-it('a verified route miss relabels both save paths as overrides', () => {
-  render(<Harness />);
-  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
-  expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-  cleanup();
-  bestTimesState.availability = {
-    pickedDate: '2035-01-02',
-    picked: { start: '08:00', fits: false, reason: 'arrival_window', detourMinutes: null },
-    days: [{ date: '2035-01-02', status: 'open', hours: [{ date: '2035-01-02', start: '10:00', end: '11:00', detourMinutes: 3, technicianId: 't1', technicianName: null }] }],
-  };
-  render(<Harness />);
-  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
-  // Untouched slot (a price or notes edit): nothing is being overridden.
-  expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save & take payment' })).toBeInTheDocument();
-  // Moving the visit onto the missed slot is an override.
-  fireEvent.change(screen.getByRole('dialog', { name: 'Edit appointment' }).querySelector('input[type="date"]'), { target: { value: '2035-01-03' } });
-  expect(screen.getByRole('button', { name: 'Save anyway' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save & take payment anyway' })).toBeInTheDocument();
-  expect(writes()).toHaveLength(0);
-});
-
 it('re-entering the stored time (HH:MM:SS vs HH:MM) is not an edit', () => {
   bestTimesState.availability = {
     pickedDate: '2035-01-02',
@@ -259,9 +237,9 @@ it('the slot check is told that this save writes the length only while the form 
   expect(slotCheckState.args).toMatchObject({ durationEdit: false, durationMinutes: 0 });
 });
 
-it('the best-times rows rank for the form\'s services and carry the move choice; the server adds the shared stop', () => {
+it('the open-times list ranks for the form\'s services and carries the move choice; the server adds the shared stop', () => {
   const dialog = openCombo();
-  expect(bestTimesState.args).toMatchObject({ bestRows: true, serviceId: 'fixture-visit', moveScope: 'together', serviceTypes: ['Pest Control'], serviceKeys: [''] });
+  expect(bestTimesState.args).toMatchObject({ serviceId: 'fixture-visit', moveScope: 'together', serviceTypes: ['Pest Control'], serviceKeys: [''] });
   setDate(dialog, '2035-01-03');
   fireEvent.click(screen.getByLabelText('Separate: move only this service'));
   expect(bestTimesState.args).toMatchObject({ moveScope: 'separate', serviceTypes: ['Pest Control'] });
@@ -576,7 +554,7 @@ it('toggling the manual lock before hiding it via "Customer asked for this time"
   expect(savedBody()).toMatchObject({ autoDispatchLocked: false, autoDispatchLockedWas: false, customerAskedTime: true });
 });
 
-// ---- the open-times box (GATE_OPEN_TIMES_BOX, owner 2026-10-25) ----
+// ---- the open-times box (owner 2026-10-25) ----
 
 const openTimesRow = (date, start, detourMinutes, technicianId, technicianName) => ({
   date, start, end: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00`, detourMinutes,
@@ -591,10 +569,10 @@ it('open times: collapsed behind Find open times on open ($0 until tapped), and 
   bestTimesState.availability = openTimesAnswer([openTimesRow('2035-01-03', '10:00', 3, 't1', 'Fixture Tech')]);
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
-  expect(bestTimesState.args).toMatchObject({ enabled: false, openTimes: true, techPick: true });
+  expect(bestTimesState.args).toMatchObject({ enabled: false, techPick: true });
   expect(screen.queryByTestId('open-times-box')).not.toBeInTheDocument();
   fireEvent.click(screen.getByTestId('find-open-times-btn'));
-  expect(bestTimesState.args).toMatchObject({ enabled: true, openTimes: true, techPick: true });
+  expect(bestTimesState.args).toMatchObject({ enabled: true, techPick: true });
   expect(screen.getByTestId('open-times-box')).toBeInTheDocument();
   fireEvent.change(screen.getByRole('dialog', { name: 'Edit appointment' }).querySelector('input[type="date"]'), { target: { value: '2035-01-03' } });
   expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();

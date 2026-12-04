@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import OpenTimesBox, { addsPhrase, openTimesRows, arrivesAtWindowEnd, END_OF_WINDOW_TAG } from './OpenTimesBox';
-import AvailabilityStrip, { availabilityVerdict, stripCoversRouteWarning } from './AvailabilityStrip';
+import AvailabilityStrip, { stripCoversRouteWarning } from './AvailabilityStrip';
 
 afterEach(cleanup);
 
@@ -94,7 +94,6 @@ describe('the box', () => {
     expect(rows[0].dataset.best).toBe('true');
     expect(rows[1].dataset.best).toBeUndefined();
     expect(screen.queryByText(/doesn't fit|fits\.|anyway/i)).toBeNull();
-    expect(availabilityVerdict(answer(), { currentDate: '2035-01-04', currentStart: '09:00' })).toBeNull();
     // A route warning would say what does not fit; the double-booking notice stays.
     expect(stripCoversRouteWarning(answer(), { currentDate: '2035-01-04', currentStart: '09:00' })).toBe(true);
     expect(screen.getByText('~ = straight-line estimate, not a road time.')).toBeTruthy();

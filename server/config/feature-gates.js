@@ -3531,19 +3531,6 @@ const gates = {
   // time. Kill switch: unset — chips show the model's numbers.
   bestTimesRoadTimes: gateEnvValue('GATE_BEST_TIMES_ROAD_TIMES'),
 
-  // Open-times box (owner 2026-10-25, layout A, "all staff" + "start"): the
-  // staff time picker on New Appointment, Edit appointment, Reschedule, the
-  // drag-and-drop confirm and Quick Move lists only open times: 15 dates of
-  // the next four weeks with "adds N min" and the technician, Best / Soonest,
-  // Morning / Afternoon / Evening, a date's own open times when the Date field
-  // changes, and a technician filter where the screen can change the
-  // technician. No "doesn't fit" verdict, and Save never says "anyway". The
-  // find-time route reads it through gateEnvValue() at call time (GET
-  // /find-time/ui tells the pickers). Needs GATE_BEST_TIME_HINTS. Dark in every
-  // environment. Kill switch: unset, and the pickers show the availability
-  // strip as before. This entry is for logGateStatus only.
-  openTimesBox: gateEnvValue('GATE_OPEN_TIMES_BOX'),
-
   // New-caller booking by address (owner 2026-10-25): with no customer
   // selected, the New customer block open, an address picked from the
   // suggestions and no name or phone typed, New Appointment's Book saves ONE

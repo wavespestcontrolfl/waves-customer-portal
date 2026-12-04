@@ -5,6 +5,7 @@ import { cleanup, render, screen, renderHook, waitFor } from '@testing-library/r
 import SlotConflictNotice from './SlotConflictNotice';
 import { useBestTimes } from './useBestTimes';
 import { useSlotConflicts } from './useSlotConflicts';
+import { etDateString } from '../../lib/timezone';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -28,18 +29,18 @@ it('refreshes the live route check with the edited technician and full service d
   });
 });
 
-it('keeps unmigrated availability callers on their existing route contract', async () => {
+it('always asks for open times with the caller\'s arrival-window flag', async () => {
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ slots: [] }) });
   vi.stubGlobal('fetch', fetch);
-  renderHook(() => useBestTimes({ date: '2035-01-01', serviceId: 'fixture', technicianId: 'tech' }));
+  renderHook(() => useBestTimes({ date: etDateString(), serviceId: 'fixture', technicianId: 'tech' }));
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ arrivalWindows: false, hint: true, summary: true });
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ arrivalWindows: false, hint: true, summary: true, openTimes: true });
 });
 
 it('sends the arrival-window flag the picker asked for', async () => {
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ slots: [] }) });
   vi.stubGlobal('fetch', fetch);
-  renderHook(() => useBestTimes({ date: '2035-01-01', serviceId: 'fixture', technicianId: 'tech', arrivalWindows: true }));
+  renderHook(() => useBestTimes({ date: etDateString(), serviceId: 'fixture', technicianId: 'tech', arrivalWindows: true }));
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ arrivalWindows: true, serviceId: 'fixture' });
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ arrivalWindows: true, serviceId: 'fixture', openTimes: true });
 });

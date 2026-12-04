@@ -197,7 +197,7 @@ export default function RescheduleDialogView({
             )}
             {showManual && (
               <SlotConflictNotice
-                conflicts={stripCoversRouteWarning(manualAvailability, { currentDate: manualDate, currentStart: manualTime })
+                conflicts={stripCoversRouteWarning(manualAvailability)
                   ? (manualConflicts || []).filter((conflict) => !conflict.warning)
                   : manualConflicts}
                 shiftWarning={manualShiftWarning}
@@ -206,7 +206,6 @@ export default function RescheduleDialogView({
             )}
             {showManual && (
               <AvailabilityStrip
-                bestRows
                 availability={manualAvailability}
                 currentDate={manualDate}
                 currentStart={manualTime}
