@@ -5,7 +5,7 @@
 // live web report only — simple emailed PDF stays untouched).
 
 const { etCalendarDayOf } = require('../../utils/datetime-et');
-const { dateOnlyString, formatDateOnly } = require('../../utils/date-only');
+const { dateOnlyString, formatDateOnly, validDateOnly } = require('../../utils/date-only');
 const { detectServiceLine } = require('./service-line-configs');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('./visit-property-scope');
 const { PROPERTY_SCOPE_COLUMNS } = require('./same-line-visit');
@@ -54,7 +54,7 @@ function resolveEtMonth(serviceDate) {
   if (!serviceDate) return null;
   let iso = dateOnlyString(serviceDate);
   if (!iso) { try { iso = etCalendarDayOf(serviceDate); } catch { iso = null; } }
-  const m = iso && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? Number(iso.slice(5, 7)) : 0;
+  const m = validDateOnly(iso) ? Number(iso.slice(5, 7)) : 0;
   return m >= 1 && m <= 12 ? m : null;
 }
 
