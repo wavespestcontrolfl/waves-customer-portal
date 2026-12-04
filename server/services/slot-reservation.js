@@ -931,16 +931,20 @@ function makeRoomMovesPayload({ date, techId, shiftMin, moves }) {
   return { v: 1, date, techId: techId || null, shiftMin, moves: moves.map(({ id, from, to, widthMin }) => ({ id, from, to, widthMin })) };
 }
 
-function heldProspectiveService(row) {
+function heldProspectiveService(row, estimate = null) {
   const mix = row?.reservation_service_mix;
   const serviceType = row?.service_type || null;
   // Multi-service recurring plans carry reservation_service_mix; one-time
   // multi-service bundles stamp a "+"-joined service_type without a mix JSON.
   const combined = (Array.isArray(mix?.services) && mix.services.length > 1)
     || /\s+\+\s+/.test(String(serviceType || ''));
+  const sizing = estimate?.estimate_data
+    ? require('./property-sizing-sync').extractEstimateSizing(estimate.estimate_data)
+    : null;
   return {
     ...(serviceType ? { service_type: serviceType } : {}),
     ...(combined ? { combined_services: true } : {}),
+    ...(sizing ? { property_sizing: sizing, is_new_visit: true } : {}),
   };
 }
 
@@ -1050,7 +1054,7 @@ async function extendMakeRoomState(trx, { row, estimate, rowUnderCapacity, sched
   let extendZone = null;
   try { extendZone = await resolveEstimateZone(trx, estimate); } catch { /* the proof reads no zone rule it cannot do without */ }
   const proof = await proveMakeRoomHour(trx, {
-    estimate, serviceMix: row.reservation_service_mix || null, prospectiveService: heldProspectiveService(row), estimateZone: extendZone,
+    estimate, serviceMix: row.reservation_service_mix || null, prospectiveService: heldProspectiveService(row, estimate), estimateZone: extendZone,
     coords: row.lat != null && row.lng != null ? { lat: Number(row.lat), lng: Number(row.lng) } : null,
     date: scheduledDate, windowStart, techId: row.technician_id, durationMinutes: heldMinutes,
     candidateExpectedMinutes: await candidateExpectedMinutesFromRow(trx, row, heldMinutes, { estimate }),

@@ -14,12 +14,10 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 const db = require('../models/db');
+const { CUSTOMER_STAGES } = require('../services/customer-stages');
 const { syncPropertySizingFromEstimate } = require('../services/property-sizing-sync');
 
-function tallyBackfillResult(stats, res, updatedProperties) {
-  if (res.propertyId && (res.status === 'updated' || res.status === 'would_update' || res.reason === 'already_synced')) {
-    updatedProperties.add(String(res.propertyId));
-  }
+function tallyBackfillResult(stats, res) {
   if (res.status === 'updated') stats.updated += 1;
   else if (res.status === 'would_update') stats.wouldUpdate += 1;
   else if (res.reason === 'already_synced') stats.skippedAlreadySynced += 1;
@@ -35,6 +33,7 @@ async function backfillPropertySizing(conn = db, { apply = false, limit = null }
     .whereNotNull('e.estimate_data')
     .where('c.active', true)
     .whereNull('c.deleted_at')
+    .whereIn('c.pipeline_stage', CUSTOMER_STAGES)
     .select('e.id', 'e.customer_id', 'e.property_id', 'e.address', 'e.estimate_data', 'e.created_at')
     .orderBy('e.customer_id', 'asc')
     .orderBy('e.created_at', 'desc');
@@ -50,7 +49,7 @@ async function backfillPropertySizing(conn = db, { apply = false, limit = null }
     skippedMismatchOrMissingProperty: 0,
     errors: 0,
   };
-  const updatedProperties = new Set();
+  const seenFieldsByProperty = new Map();
 
   for (const est of estimates) {
     const res = await syncPropertySizingFromEstimate(conn, {
@@ -60,9 +59,10 @@ async function backfillPropertySizing(conn = db, { apply = false, limit = null }
       estimateData: est.estimate_data,
       estimateAddress: est.address || null,
       dryRun: !apply,
-      skipPropertyIds: updatedProperties,
+      preferExistingFields: true,
+      seenFieldsByProperty,
     });
-    tallyBackfillResult(stats, res, updatedProperties);
+    tallyBackfillResult(stats, res);
   }
   return stats;
 }

@@ -22,6 +22,7 @@ const BOUNDS = Object.freeze({
   atticSqFt: [100, 200000],
   mosquitoSqFt: [100, 1000000],
   palmCount: [1, 500],
+  palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
 });
 
@@ -53,6 +54,26 @@ function firstBoundedInt(candidates, bounds) {
     if (n !== null) return n;
   }
   return null;
+}
+
+function quotedPalmTreatmentCount(data, inp, eng) {
+  const result = parseJsonObject(data.result);
+  const resPalm = result.results?.injection;
+  const lineItems = [result.lineItems, data.engineResult?.lineItems].filter(Array.isArray).flat();
+  const palmLine = lineItems.find(
+    (row) => row && String(row.service || '').toLowerCase() === 'palm_injection' && row.quoteRequired !== true,
+  );
+  const reqSvc = parseJsonObject(data.engineRequest?.services);
+  const inpSvc = parseJsonObject(inp.services);
+  const engSvc = parseJsonObject(eng.services);
+  return firstBoundedInt([
+    resPalm && resPalm.quoteRequired !== true ? (resPalm.palmCount ?? resPalm.palms) : null,
+    palmLine?.palmCount ?? palmLine?.palms,
+    reqSvc.palmInjection?.palmCount ?? reqSvc.palm?.palmCount,
+    inpSvc.palmInjection?.palmCount ?? inpSvc.palm?.palmCount,
+    engSvc.palmInjection?.palmCount ?? engSvc.palm?.palmCount,
+    inp.palmTreatmentCount,
+  ], BOUNDS.palmTreatmentCount);
 }
 
 /**
@@ -111,6 +132,9 @@ function extractEstimateSizing(estimateData) {
   ], BOUNDS.palmCount);
   if (palmCount !== null) out.palmCount = palmCount;
 
+  const palmTreatmentCount = quotedPalmTreatmentCount(data, inp, eng);
+  if (palmTreatmentCount !== null) out.palmTreatmentCount = palmTreatmentCount;
+
   const treeCount = firstBoundedInt([
     inp.treeCount, eng.treeCount, reqProf.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
   ], BOUNDS.treeCount);
@@ -154,6 +178,9 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   const palmCount = firstBoundedInt([propertyRow.palm_count, est.palmCount], BOUNDS.palmCount);
   if (palmCount !== null) out.palmCount = palmCount;
+
+  const palmTreatmentCount = boundedInt(est.palmTreatmentCount, BOUNDS.palmTreatmentCount);
+  if (palmTreatmentCount !== null) out.palmTreatmentCount = palmTreatmentCount;
 
   const treeCount = boundedInt(est.treeCount, BOUNDS.treeCount);
   if (treeCount !== null) out.treeCount = treeCount;
@@ -207,28 +234,64 @@ function resolveTargetProperty(props, { propertyId = null, estimateAddress = nul
   return target ? { reason: null, target } : { reason: 'address_mismatch', target: null };
 }
 
-function buildSyncedMeasurements(target, sizing, estimateId) {
+function mergeSizingFields(prevSizing, nextSizing, preferExisting = false) {
+  const out = {};
+  for (const key of Object.keys(BOUNDS)) {
+    const prevVal = prevSizing?.[key] ?? null;
+    const nextVal = nextSizing?.[key] ?? null;
+    const chosen = preferExisting ? (prevVal ?? nextVal) : (nextVal ?? prevVal);
+    if (chosen !== null) out[key] = chosen;
+  }
+  return out;
+}
+
+function unseenSizingFields(sizing, seenSet) {
+  if (!seenSet || !seenSet.size) return sizing;
+  const out = {};
+  for (const [k, v] of Object.entries(sizing)) {
+    if (!seenSet.has(k)) out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function recordSeenFields(seenFieldsByProperty, propertyId, sizing) {
+  if (!seenFieldsByProperty || propertyId == null || !sizing) return;
+  const pid = String(propertyId);
+  if (!seenFieldsByProperty.has(pid)) seenFieldsByProperty.set(pid, new Set());
+  const set = seenFieldsByProperty.get(pid);
+  for (const k of Object.keys(sizing)) set.add(k);
+}
+
+function buildSyncedMeasurements(target, sizing, estimateId, { preferExistingFields = false } = {}) {
   const key = addressKey(target);
   if (!key) return { skipReason: 'no_address_key' };
   const existing = parseJsonObject(target.service_area_measurements);
   const sameKey = existing.addressKey === key;
-  if (sameKey && isObj(existing.estimateSizing) && sizingValuesEqual(existing.estimateSizing, sizing)) {
+  const prevSizing = sameKey && isObj(existing.estimateSizing) ? existing.estimateSizing : {};
+  const merged = mergeSizingFields(prevSizing, sizing, preferExistingFields);
+  if (sameKey && isObj(existing.estimateSizing) && sizingValuesEqual(prevSizing, merged)) {
     return { skipReason: 'already_synced' };
   }
+  const sourceEstimateId = preferExistingFields
+    ? (prevSizing.sourceEstimateId || estimateId || null)
+    : (estimateId || prevSizing.sourceEstimateId || null);
   return {
+    merged,
     nextMeasurements: {
       ...(sameKey ? existing : {}),
       addressKey: key,
       estimateSizing: {
-        ...sizing,
-        ...(estimateId ? { sourceEstimateId: estimateId } : {}),
+        ...merged,
+        ...(sourceEstimateId ? { sourceEstimateId } : {}),
         syncedAt: new Date().toISOString(),
       },
     },
   };
 }
 
-async function lockAndMergeMeasurements(conn, { targetId, customerId, expectedAddressKey, sizing, estimateId, dryRun }) {
+async function lockAndMergeMeasurements(conn, {
+  targetId, customerId, expectedAddressKey, sizing, estimateId, dryRun, preferExistingFields = false,
+}) {
   const runWrite = async (trx) => {
     let q = trx('customer_properties').where({ id: targetId, customer_id: customerId, active: true });
     if (!dryRun && typeof q.forUpdate === 'function') q = q.forUpdate();
@@ -237,19 +300,42 @@ async function lockAndMergeMeasurements(conn, { targetId, customerId, expectedAd
     if (expectedAddressKey && addressKey(fresh) !== expectedAddressKey) {
       return { status: 'skipped', reason: 'address_mismatch', propertyId: fresh.id };
     }
-    const { skipReason, nextMeasurements } = buildSyncedMeasurements(fresh, sizing, estimateId);
+    const { skipReason, merged, nextMeasurements } = buildSyncedMeasurements(
+      fresh, sizing, estimateId, { preferExistingFields },
+    );
     if (skipReason) return { status: 'skipped', reason: skipReason, propertyId: fresh.id };
     if (!dryRun) {
       await trx('customer_properties')
         .where({ id: fresh.id })
         .update({ service_area_measurements: JSON.stringify(nextMeasurements), updated_at: trx.fn.now() });
     }
-    return { status: dryRun ? 'would_update' : 'updated', propertyId: fresh.id, sizing };
+    return { status: dryRun ? 'would_update' : 'updated', propertyId: fresh.id, sizing: merged };
   };
   if (!dryRun && !conn.isTransaction && typeof conn.transaction === 'function') {
     return conn.transaction(runWrite);
   }
   return runWrite(conn);
+}
+
+async function applyTargetSizing(conn, {
+  target, customerId, sizing, estimateId, dryRun, skipPropertyIds, preferExistingFields, seenFieldsByProperty,
+}) {
+  if (skipPropertyIds && skipPropertyIds.has(String(target.id))) {
+    return { status: 'skipped', reason: 'already_synced', propertyId: target.id };
+  }
+  const sizingToApply = unseenSizingFields(sizing, seenFieldsByProperty?.get(String(target.id)));
+  if (!sizingToApply) return { status: 'skipped', reason: 'already_synced', propertyId: target.id };
+
+  const expectedAddressKey = addressKey(target);
+  if (!expectedAddressKey) return { status: 'skipped', reason: 'no_address_key', propertyId: target.id };
+
+  const res = await lockAndMergeMeasurements(conn, {
+    targetId: target.id, customerId, expectedAddressKey, sizing: sizingToApply, estimateId, dryRun, preferExistingFields,
+  });
+  if (res.status === 'updated' || res.status === 'would_update' || res.reason === 'already_synced') {
+    recordSeenFields(seenFieldsByProperty, target.id, sizingToApply);
+  }
+  return res;
 }
 
 /**
@@ -259,7 +345,7 @@ async function lockAndMergeMeasurements(conn, { targetId, customerId, expectedAd
  */
 async function syncPropertySizingFromEstimate(conn, {
   customerId, propertyId = null, estimateId = null, estimateData, estimateAddress = null,
-  dryRun = false, skipPropertyIds = null,
+  dryRun = false, skipPropertyIds = null, preferExistingFields = false, seenFieldsByProperty = null,
 } = {}) {
   try {
     if (!conn || !customerId) return { status: 'skipped', reason: 'missing_customer' };
@@ -273,14 +359,9 @@ async function syncPropertySizingFromEstimate(conn, {
 
     const { reason, target } = resolveTargetProperty(props, { propertyId, estimateAddress });
     if (!target) return { status: 'skipped', reason };
-    if (skipPropertyIds && skipPropertyIds.has(String(target.id))) {
-      return { status: 'skipped', reason: 'already_synced', propertyId: target.id };
-    }
-    const expectedAddressKey = addressKey(target);
-    if (!expectedAddressKey) return { status: 'skipped', reason: 'no_address_key', propertyId: target.id };
 
-    return await lockAndMergeMeasurements(conn, {
-      targetId: target.id, customerId, expectedAddressKey, sizing, estimateId, dryRun,
+    return await applyTargetSizing(conn, {
+      target, customerId, sizing, estimateId, dryRun, skipPropertyIds, preferExistingFields, seenFieldsByProperty,
     });
   } catch (err) {
     logger.warn(`[property-sizing-sync] sync skipped customer=${customerId} code=${errCode(err)}`);

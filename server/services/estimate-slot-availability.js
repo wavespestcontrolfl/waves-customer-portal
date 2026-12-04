@@ -2369,13 +2369,20 @@ function routeCheckModeFor(userOpts) {
 // to the full 60-min window in live `plan` mode.
 function prospectiveServiceFields(serviceProfile) {
   const services = Array.isArray(serviceProfile?.services) ? serviceProfile.services : [];
+  const sizingFields = serviceProfile?.propertySizing
+    ? { property_sizing: serviceProfile.propertySizing, is_new_visit: true }
+    : {};
   if (!services.length) {
-    return serviceProfile?.serviceLabel ? { service_type: serviceProfile.serviceLabel } : {};
+    return {
+      ...(serviceProfile?.serviceLabel ? { service_type: serviceProfile.serviceLabel } : {}),
+      ...sizingFields,
+    };
   }
   const label = services.map((s) => s.label || s.service).filter(Boolean).join(' ') || serviceProfile?.serviceLabel;
   return {
     ...(label ? { service_type: label } : {}),
     ...(services.length > 1 ? { combined_services: true } : {}),
+    ...sizingFields,
   };
 }
 
@@ -3414,6 +3421,7 @@ module.exports = {
     heldVisitLines,
     clearCaches() { wrapperCacheGeneration += 1; wrapperCache.clear(); geocodeCache.clear(); require('./scheduling/expected-service-minutes').clearExpectedServiceMinutesCache(); },
     stopDatesInRange,
+    prospectiveServiceFields,
     makeRoomAdmit,
     makeRoomPlacement,
     makeRoomOfferSlot,

@@ -169,7 +169,7 @@ function sizedTreeShrubMinutes(measurements) {
 }
 
 function sizedPalmMinutes(measurements) {
-  const palmCount = positiveMeasure(measurements.palmCount);
+  const palmCount = positiveMeasure(measurements.palmTreatmentCount) ?? positiveMeasure(measurements.palmCount);
   return palmCount ? Math.max(15, Math.round(10 + palmCount * 5)) : null;
 }
 

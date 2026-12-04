@@ -416,6 +416,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
         whereNotNull: () => chain,
         where: () => chain,
         whereNull: () => chain,
+        whereIn: () => chain,
         orderBy: () => chain,
         limit: () => chain,
         forUpdate: () => chain,
@@ -915,5 +916,275 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       db.raw = prevRaw;
       db.mockImplementation(prevImpl || (() => undefined));
     }
+  });
+
+  test('occupancy.listOccupiedWindows honors noCustomerReads and skips customer/property sizing queries', async () => {
+    const { listOccupiedWindows } = require('../services/scheduling/occupancy');
+    const queriedTables = [];
+    const dbMock = (table) => {
+      queriedTables.push(table);
+      const chain = {
+        whereBetween: () => chain,
+        where: () => chain,
+        whereIn: () => chain,
+        whereNotIn: () => chain,
+        whereNotNull: () => chain,
+        whereNull: () => chain,
+        andWhere: () => chain,
+        orWhere: () => chain,
+        orWhereNull: () => chain,
+        leftJoin: () => chain,
+        select: () => chain,
+        then: (resolve) => {
+          if (table === 'scheduled_services') {
+            return resolve([{
+              id: 'svc-1',
+              customer_id: 'cust-1',
+              scheduled_date: '2035-03-08',
+              window_start: '09:00:00',
+              window_end: '10:00:00',
+              status: 'confirmed',
+              service_type: 'Pest Control',
+              lat: 27.5,
+              lng: -82.5,
+            }]);
+          }
+          return resolve([]);
+        },
+      };
+      return chain;
+    };
+    dbMock.raw = (sql) => sql;
+
+    const windows = await listOccupiedWindows({
+      db: dbMock,
+      dateFrom: '2035-03-08',
+      dateTo: '2035-03-08',
+      withCoords: true,
+      noCustomerReads: true,
+    });
+
+    expect(windows).toHaveLength(1);
+    expect(queriedTables).not.toContain('customer_properties');
+    expect(queriedTables).not.toContain('customer_turf_profiles');
+    expect(queriedTables).not.toContain('customers');
+  });
+
+  test('prospectiveServiceFields and heldProspectiveService propagate property_sizing into placedVisitMinutes', () => {
+    const { placedVisitMinutes } = require('../services/scheduling/planning-minutes');
+    const { _internals: availInternals } = require('../services/estimate-slot-availability');
+
+    const estData = { inputs: { homeSqFt: 5000, measuredTurfSf: 8000 } };
+    const fields = availInternals.prospectiveServiceFields({
+      services: [{ service: 'pest_control', label: 'Pest Control' }],
+      propertySizing: { homeSqFt: 5000, turfSqFt: 8000 },
+    });
+    expect(fields).toEqual({
+      service_type: 'Pest Control',
+      property_sizing: { homeSqFt: 5000, turfSqFt: 8000 },
+      is_new_visit: true,
+    });
+    expect(placedVisitMinutes(fields, 60)).toBe(48); // 25 + 2.5*5 + 10 = 48m new visit
+
+    const heldLawn = reservationInternals.heldProspectiveService(
+      { service_type: 'Lawn Care', reservation_service_mix: null },
+      { estimate_data: estData },
+    );
+    expect(heldLawn).toEqual({
+      service_type: 'Lawn Care',
+      property_sizing: { homeSqFt: 5000, turfSqFt: 8000 },
+      is_new_visit: true,
+    });
+    expect(placedVisitMinutes(heldLawn, 60)).toBe(37); // 12 + 8*2.5 + 5 = 37m new visit
+  });
+
+  test('find-time queryFindTimeServices sizes neighbors under planningTableLive and honors noCustomerReads', async () => {
+    const db = require('../models/db');
+    const { _internals: findTimeInternals } = require('../services/scheduling/find-time');
+    const prevImpl = db.getMockImplementation();
+    const prevRaw = db.raw;
+    const queriedTables = [];
+    const propRow = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Main St',
+      city: 'Bradenton',
+      zip: '34205',
+      service_area_measurements: {
+        addressKey: addressKey({ address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }),
+        estimateSizing: { homeSqFt: 4500, turfSqFt: 10000 },
+      },
+    };
+    db.raw = (sql) => sql;
+    db.mockImplementation((table) => {
+      queriedTables.push(table);
+      const chain = {
+        where: () => chain,
+        whereBetween: () => chain,
+        whereIn: () => chain,
+        whereNotIn: () => chain,
+        whereNotNull: () => chain,
+        whereNull: () => chain,
+        orWhereRaw: () => chain,
+        leftJoin: () => chain,
+        select: () => chain,
+        then: (resolve) => {
+          if (table === 'scheduled_services') {
+            return resolve([{
+              id: 'ft-1',
+              customer_id: 'cust-1',
+              property_id: 'prop-1',
+              window_start: '09:00:00',
+              window_end: '10:00:00',
+              service_type: 'Pest Control',
+            }]);
+          }
+          if (table === 'customer_properties') return resolve([propRow]);
+          if (table === 'customers') return resolve([{ id: 'cust-1', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }]);
+          return resolve([]);
+        },
+      };
+      return chain;
+    });
+
+    try {
+      const publicRows = await findTimeInternals.queryFindTimeServices({
+        dateFrom: '2035-03-08',
+        dateTo: '2035-03-08',
+        noCustomerReads: true,
+      });
+      expect(publicRows[0].property_sizing).toBeUndefined();
+      expect(queriedTables).not.toContain('customer_properties');
+      expect(queriedTables).not.toContain('customers');
+
+      queriedTables.length = 0;
+      const planRows = await findTimeInternals.queryFindTimeServices({
+        dateFrom: '2035-03-08',
+        dateTo: '2035-03-08',
+        noCustomerReads: false,
+      });
+      expect(planRows[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 10000 });
+      expect(queriedTables).toContain('customer_properties');
+    } finally {
+      db.raw = prevRaw;
+      db.mockImplementation(prevImpl || (() => undefined));
+    }
+  });
+
+  test('quoted palm treatment count takes precedence over property palm inventory for injection duration', () => {
+    const estData = {
+      inputs: { palmCount: 10, services: { palmInjection: { palmCount: 2 } } },
+      result: { results: { injection: { palmCount: 2, quoteRequired: false } } },
+    };
+    const sizing = extractEstimateSizing(estData);
+    expect(sizing).toEqual({ palmCount: 10, palmTreatmentCount: 2 });
+    expect(sizedServiceMinutes('palm', sizing)).toBe(20); // 10 + 2*5 = 20m, not 10 + 10*5 = 60m
+  });
+
+  test('syncPropertySizingFromEstimate and backfill merge missing fields across estimates and filter CUSTOMER_STAGES', async () => {
+    const { CUSTOMER_STAGES } = require('../services/customer-stages');
+    const prop = {
+      id: 'prop-merge',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Pine Ave',
+      city: 'Bradenton',
+      state: 'FL',
+      zip: '34205',
+      service_area_measurements: {
+        addressKey: addressKey({ address_line1: '100 Pine Ave', city: 'Bradenton', zip: '34205' }),
+        estimateSizing: { homeSqFt: 2800, turfSqFt: 9000, atticSqFt: 1800, sourceEstimateId: 'est-old' },
+      },
+    };
+    const conn = (table) => {
+      const chain = {
+        where: () => chain,
+        forUpdate: () => chain,
+        first: async () => (table === 'customer_properties' ? prop : null),
+        select: async () => (table === 'customer_properties' ? [prop] : []),
+        update: async (patch) => {
+          prop.service_area_measurements = JSON.parse(patch.service_area_measurements);
+          return 1;
+        },
+      };
+      return chain;
+    };
+    conn.fn = { now: () => 'NOW()' };
+    conn.transaction = async (fn) => fn(conn);
+
+    // Accepting a later pest-only estimate updates homeSqFt while preserving turfSqFt & atticSqFt
+    const res = await syncPropertySizingFromEstimate(conn, {
+      customerId: 'cust-1',
+      propertyId: 'prop-merge',
+      estimateId: 'est-pest-newer',
+      estimateData: { inputs: { homeSqFt: 3500 } },
+    });
+    expect(res.status).toBe('updated');
+    expect(prop.service_area_measurements.estimateSizing).toMatchObject({
+      homeSqFt: 3500,
+      turfSqFt: 9000,
+      atticSqFt: 1800,
+      sourceEstimateId: 'est-pest-newer',
+    });
+
+    // Backfill filters by CUSTOMER_STAGES and fills turfSqFt from an older lawn estimate without overwriting homeSqFt
+    const freshProp = {
+      id: 'prop-bf',
+      customer_id: 'cust-2',
+      is_primary: true,
+      address_line1: '200 Oak St',
+      city: 'Venice',
+      state: 'FL',
+      zip: '34285',
+      service_area_measurements: {},
+    };
+    const estRows = [
+      {
+        id: 'est-newer-pest',
+        customer_id: 'cust-2',
+        property_id: 'prop-bf',
+        address: '200 Oak St, Venice, FL 34285',
+        estimate_data: { inputs: { homeSqFt: 4200 } },
+      },
+      {
+        id: 'est-older-lawn',
+        customer_id: 'cust-2',
+        property_id: 'prop-bf',
+        address: '200 Oak St, Venice, FL 34285',
+        estimate_data: { inputs: { homeSqFt: 2400, measuredTurfSf: 11000 } },
+      },
+    ];
+    let stageFilter = null;
+    const bfConn = (table) => {
+      const chain = {
+        join: () => chain,
+        whereNotNull: () => chain,
+        where: () => chain,
+        whereNull: () => chain,
+        whereIn: (col, vals) => { if (col === 'c.pipeline_stage') stageFilter = vals; return chain; },
+        orderBy: () => chain,
+        limit: () => chain,
+        forUpdate: () => chain,
+        first: async () => freshProp,
+        select: () => (table.startsWith('estimates') ? chain : Promise.resolve([freshProp])),
+        update: async (patch) => {
+          freshProp.service_area_measurements = JSON.parse(patch.service_area_measurements);
+          return 1;
+        },
+        then: (resolve) => resolve(estRows),
+      };
+      return chain;
+    };
+    bfConn.fn = { now: () => 'NOW()' };
+    bfConn.transaction = async (fn) => fn(bfConn);
+
+    const bfStats = await backfillPropertySizing(bfConn, { apply: true });
+    expect(stageFilter).toEqual(CUSTOMER_STAGES);
+    expect(bfStats.updated).toBe(2);
+    expect(freshProp.service_area_measurements.estimateSizing).toMatchObject({
+      homeSqFt: 4200,
+      turfSqFt: 11000,
+    });
   });
 });

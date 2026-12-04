@@ -223,7 +223,7 @@ function placedVisitMinutes(target, allowanceMinutes, { preserveCapacity = false
   if (!planningTableLive() && !preserveCapacity) return null;
   const allowance = Number(allowanceMinutes);
   if (!(allowance > 0) || allowance > LEGACY_DEFAULT_MINUTES) return null;
-  return tableMinutes(target);
+  return tableMinutes(target, { newVisit: target.is_new_visit === true });
 }
 
 /** Planned minutes for the NEW visit a customer books online (the estimate

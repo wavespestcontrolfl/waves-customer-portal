@@ -1116,7 +1116,9 @@ async function listOccupiedWindows({
   let stopExpectedMinutes = null;
   if (withCoords) {
     await ensureCatalogLoaded(db);
-    await require('../property-sizing-sync').attachPropertySizing(db, rows);
+    if (!noCustomerReads) {
+      await require('../property-sizing-sync').attachPropertySizing(db, rows);
+    }
     rampMap = await loadRowRampMap(db, rows);
     stopExpectedMinutes = stopCreditResolver(rows);
   }
