@@ -13,7 +13,7 @@
 const logger = require('./logger');
 const { addressKey } = require('./customer-properties');
 const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
-const { reviewedAreas } = require('./property-service-areas');
+const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas');
 
 const BOUNDS = Object.freeze({
   homeSqFt: [200, 200000],
@@ -119,6 +119,11 @@ function extractEstimateSizing(estimateData) {
   return Object.keys(out).length ? out : null;
 }
 
+function reviewedOrFallback(reviewedVal, fallbacks, bounds) {
+  if (reviewedVal === 0) return null;
+  return firstBoundedInt([reviewedVal, ...fallbacks], bounds);
+}
+
 /**
  * Resolve highest-trust property measurements for a `customer_properties` row.
  * Reuses `reviewedAreas` so reviewer metadata & column agreement are enforced.
@@ -132,19 +137,13 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
   const est = sameKey && isObj(saved.estimateSizing) ? saved.estimateSizing : {};
 
   const out = {};
-  const turfSqFt = firstBoundedInt([
-    areas.lawn?.sqft, turfProfileSqft, propertyRow.property_sqft, est.turfSqFt,
-  ], BOUNDS.turfSqFt);
+  const turfSqFt = reviewedOrFallback(areas.lawn?.sqft, [turfProfileSqft, propertyRow.property_sqft, est.turfSqFt], BOUNDS.turfSqFt);
   if (turfSqFt !== null) out.turfSqFt = turfSqFt;
 
-  const bedSqFt = firstBoundedInt([
-    areas.beds?.sqft, propertyRow.bed_sqft, est.bedSqFt,
-  ], BOUNDS.bedSqFt);
+  const bedSqFt = reviewedOrFallback(areas.beds?.sqft, [propertyRow.bed_sqft, est.bedSqFt], BOUNDS.bedSqFt);
   if (bedSqFt !== null) out.bedSqFt = bedSqFt;
 
-  const mosquitoSqFt = firstBoundedInt([
-    areas.mosquito?.sqft, est.mosquitoSqFt,
-  ], BOUNDS.mosquitoSqFt);
+  const mosquitoSqFt = reviewedOrFallback(areas.mosquito?.sqft, [est.mosquitoSqFt], BOUNDS.mosquitoSqFt);
   if (mosquitoSqFt !== null) out.mosquitoSqFt = mosquitoSqFt;
 
   const homeSqFt = boundedInt(est.homeSqFt, BOUNDS.homeSqFt);
@@ -204,7 +203,7 @@ function resolveTargetProperty(props, { propertyId = null, estimateAddress = nul
     const matches = props.filter((p) => sameEstimateAddress(estimateAddress, p));
     return matches.length === 1 ? { reason: null, target: matches[0] } : { reason: 'address_mismatch', target: null };
   }
-  const target = props.find((p) => p.is_primary) || (props.length === 1 ? props[0] : null);
+  const target = props.length === 1 ? props[0] : null;
   return target ? { reason: null, target } : { reason: 'address_mismatch', target: null };
 }
 
@@ -229,12 +228,15 @@ function buildSyncedMeasurements(target, sizing, estimateId) {
   };
 }
 
-async function lockAndMergeMeasurements(conn, { targetId, customerId, sizing, estimateId, dryRun }) {
+async function lockAndMergeMeasurements(conn, { targetId, customerId, expectedAddressKey, sizing, estimateId, dryRun }) {
   const runWrite = async (trx) => {
     let q = trx('customer_properties').where({ id: targetId, customer_id: customerId, active: true });
     if (!dryRun && typeof q.forUpdate === 'function') q = q.forUpdate();
     const fresh = (typeof q.first === 'function' ? await q.first('*') : (await q.select('*'))?.[0]) || null;
     if (!fresh) return { status: 'skipped', reason: 'no_active_property' };
+    if (expectedAddressKey && addressKey(fresh) !== expectedAddressKey) {
+      return { status: 'skipped', reason: 'address_mismatch', propertyId: fresh.id };
+    }
     const { skipReason, nextMeasurements } = buildSyncedMeasurements(fresh, sizing, estimateId);
     if (skipReason) return { status: 'skipped', reason: skipReason, propertyId: fresh.id };
     if (!dryRun) {
@@ -274,9 +276,11 @@ async function syncPropertySizingFromEstimate(conn, {
     if (skipPropertyIds && skipPropertyIds.has(String(target.id))) {
       return { status: 'skipped', reason: 'already_synced', propertyId: target.id };
     }
+    const expectedAddressKey = addressKey(target);
+    if (!expectedAddressKey) return { status: 'skipped', reason: 'no_address_key', propertyId: target.id };
 
     return await lockAndMergeMeasurements(conn, {
-      targetId: target.id, customerId, sizing, estimateId, dryRun,
+      targetId: target.id, customerId, expectedAddressKey, sizing, estimateId, dryRun,
     });
   } catch (err) {
     logger.warn(`[property-sizing-sync] sync skipped customer=${customerId} code=${errCode(err)}`);
@@ -296,7 +300,10 @@ async function readSizingTables(conn, customerIds) {
     const turfs = await c('customer_turf_profiles')
       .whereIn('customer_id', customerIds)
       .select('customer_id', 'lawn_sqft');
-    return { props, turfs };
+    const customers = await c('customers')
+      .whereIn('id', customerIds)
+      .select('id', 'address_line1', 'address_line2', 'city', 'zip');
+    return { props, turfs, customers };
   };
   if (conn.isTransaction && typeof conn.transaction === 'function') {
     return conn.transaction((savepoint) => query(savepoint));
@@ -304,10 +311,14 @@ async function readSizingTables(conn, customerIds) {
   return query(conn);
 }
 
-function indexSizingTables({ props, turfs }) {
+function indexSizingTables({ props, turfs, customers }) {
   const turfByCustomer = new Map();
   for (const t of (turfs || [])) {
     if (t?.customer_id != null && t.lawn_sqft != null) turfByCustomer.set(String(t.customer_id), t.lawn_sqft);
+  }
+  const customerById = new Map();
+  for (const c of (customers || [])) {
+    if (c?.id != null) customerById.set(String(c.id), c);
   }
   const propsByCustomer = new Map();
   const propById = new Map();
@@ -318,7 +329,7 @@ function indexSizingTables({ props, turfs }) {
     if (!propsByCustomer.has(cid)) propsByCustomer.set(cid, []);
     propsByCustomer.get(cid).push(p);
   }
-  return { turfByCustomer, propsByCustomer, propById };
+  return { turfByCustomer, customerById, propsByCustomer, propById };
 }
 
 function resolvePropertyForStopRow(row, propsByCustomer, propById) {
@@ -345,28 +356,33 @@ function resolvePropertyForStopRow(row, propsByCustomer, propById) {
   return list.find((p) => p.is_primary) || (list.length === 1 ? list[0] : null);
 }
 
-function attachSizingToRow(row, { turfByCustomer, propsByCustomer, propById }) {
+function attachSizingToRow(row, { turfByCustomer, customerById, propsByCustomer, propById }) {
   if (!row?.customer_id) return;
   const prop = resolvePropertyForStopRow(row, propsByCustomer, propById);
   if (!prop) return;
-  const turfSqft = prop.is_primary ? (turfByCustomer.get(String(row.customer_id)) ?? null) : null;
+  const cid = String(row.customer_id);
+  const turfSqft = prop.is_primary && sameCustomerAddress(customerById.get(cid), prop)
+    ? (turfByCustomer.get(cid) ?? null)
+    : null;
   const sizing = sizingFromPropertyRow(prop, turfSqft);
   if (sizing) row.property_sizing = sizing;
 }
 
 /**
  * Batch-attach `row.property_sizing` onto scheduled_services stop rows (fail-open).
- * Matches `row.property_id` first, else the customer's primary active property.
+ * Matches `row.property_id` first, then stamped `service_address_*`, else primary.
  */
 async function attachPropertySizing(conn, rows) {
   if (!conn || !Array.isArray(rows) || !rows.length) return rows;
+  const pending = rows.filter((r) => r && r.customer_id != null && !r.property_sizing);
+  if (!pending.length) return rows;
   const customerIds = [...new Set(
-    rows.map((r) => r?.customer_id).filter((id) => id != null && String(id).trim() !== ''),
+    pending.map((r) => r.customer_id).filter((id) => String(id).trim() !== ''),
   )];
   if (!customerIds.length) return rows;
   try {
     const indexes = indexSizingTables(await readSizingTables(conn, customerIds));
-    for (const row of rows) attachSizingToRow(row, indexes);
+    for (const row of pending) attachSizingToRow(row, indexes);
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }

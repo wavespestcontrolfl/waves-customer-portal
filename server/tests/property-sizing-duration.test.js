@@ -484,6 +484,7 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
         select: async () => {
           if (table === 'customer_properties') return props;
           if (table === 'customer_turf_profiles') return [{ customer_id: 'cust-1', lawn_sqft: 4000 }];
+          if (table === 'customers') return [{ id: 'cust-1', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }];
           return [];
         },
       };
@@ -675,5 +676,244 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
       180,
     );
     expect(fromHoldMix).toBe(comboByKeys);
+  });
+
+  test('syncPropertySizingFromEstimate skips addressless estimates on multi-property accounts and post-lock address edits', async () => {
+    const estData = { inputs: { homeSqFt: 3600, measuredTurfSf: 7500 } };
+    const propA = {
+      id: 'prop-a', customer_id: 'cust-1', is_primary: true,
+      address_line1: '100 Pine Ave', city: 'Bradenton', state: 'FL', zip: '34205',
+      service_area_measurements: {},
+    };
+    const propB = {
+      id: 'prop-b', customer_id: 'cust-1', is_primary: false,
+      address_line1: '200 Bay Dr', city: 'Sarasota', state: 'FL', zip: '34236',
+      service_area_measurements: {},
+    };
+
+    // Multi-property customer + no address -> skip
+    let props = [propA, propB];
+    let freshProp = propA;
+    let lockUpdates = 0;
+    const conn = (table) => {
+      const chain = {
+        where: () => chain,
+        forUpdate: () => {
+          // Simulate concurrent address edit after target selection when testing lock check
+          return chain;
+        },
+        first: async () => (table === 'customer_properties' ? freshProp : null),
+        select: async () => (table === 'customer_properties' ? props : []),
+        update: async () => { lockUpdates += 1; return 1; },
+      };
+      return chain;
+    };
+    conn.fn = { now: () => 'NOW()' };
+    conn.transaction = async (fn) => fn(conn);
+
+    const multiNoAddr = await syncPropertySizingFromEstimate(conn, {
+      customerId: 'cust-1', estimateId: 'est-1', estimateData: estData, estimateAddress: null,
+    });
+    expect(multiNoAddr).toEqual({ status: 'skipped', reason: 'address_mismatch' });
+    expect(lockUpdates).toBe(0);
+
+    // Single-property customer + no address -> allowed
+    props = [propA];
+    const singleNoAddr = await syncPropertySizingFromEstimate(conn, {
+      customerId: 'cust-1', estimateId: 'est-1', estimateData: estData, estimateAddress: null,
+    });
+    expect(singleNoAddr.status).toBe('updated');
+    expect(lockUpdates).toBe(1);
+
+    // Concurrent address edit between target resolution and FOR UPDATE -> skip
+    freshProp = { ...propA, address_line1: '999 Edited Rd' };
+    const concurrentMove = await syncPropertySizingFromEstimate(conn, {
+      customerId: 'cust-1',
+      propertyId: 'prop-a',
+      estimateId: 'est-2',
+      estimateData: estData,
+      estimateAddress: '100 Pine Ave, Bradenton, FL 34205',
+    });
+    expect(concurrentMove).toEqual({ status: 'skipped', reason: 'address_mismatch', propertyId: 'prop-a' });
+    expect(lockUpdates).toBe(1);
+  });
+
+  test('sizingFromPropertyRow honors reviewed 0 areas and attachPropertySizing verifies account address for turf profiles', async () => {
+    const prop = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Main St',
+      city: 'Bradenton',
+      zip: '34205',
+      property_sqft: 0,
+      bed_sqft: 0,
+      service_area_measurements: {},
+    };
+    prop.service_area_measurements = {
+      addressKey: addressKey(prop),
+      areas: {
+        lawn: { sqft: 0, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 'tech-1' },
+        beds: { sqft: 0, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 'tech-1' },
+        mosquito: { sqft: 0, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 'tech-1' },
+      },
+      estimateSizing: { homeSqFt: 3200, turfSqFt: 5000, bedSqFt: 600, mosquitoSqFt: 9000 },
+    };
+    expect(sizingFromPropertyRow(prop, 7000)).toEqual({ homeSqFt: 3200 });
+
+    // Mismatched customer account address prevents customer_turf_profiles from applying to primary property
+    const row = { customer_id: 'cust-1' };
+    const propNoReviewedZero = {
+      ...prop,
+      property_sqft: null,
+      bed_sqft: null,
+      service_area_measurements: {
+        addressKey: addressKey(prop),
+        estimateSizing: { homeSqFt: 3200 },
+      },
+    };
+    const mockConn = (table) => {
+      const chain = {
+        whereIn: () => chain,
+        where: () => chain,
+        select: async () => {
+          if (table === 'customer_properties') return [propNoReviewedZero];
+          if (table === 'customer_turf_profiles') return [{ customer_id: 'cust-1', lawn_sqft: 9500 }];
+          if (table === 'customers') return [{ id: 'cust-1', address_line1: '555 Mailing Only Ln', city: 'Venice', zip: '34285' }];
+          return [];
+        },
+      };
+      return chain;
+    };
+    await attachPropertySizing(mockConn, [row]);
+    expect(row.property_sizing).toEqual({ homeSqFt: 3200 });
+  });
+
+  test('auto-dispatch loadGroupContext sizes standalone & sibling stops and preserves property_sizing on serviceToRouteStop', async () => {
+    const visitGroups = require('../services/visit-groups');
+    const { _internals: { loadGroupContext, serviceToRouteStop } } = require('../services/auto-dispatch/candidate-slots');
+    const prop = {
+      id: 'prop-1',
+      customer_id: 'cust-1',
+      is_primary: true,
+      address_line1: '100 Main St',
+      city: 'Bradenton',
+      zip: '34205',
+      service_area_measurements: {
+        addressKey: addressKey({ address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }),
+        estimateSizing: { homeSqFt: 4500, turfSqFt: 10000 },
+      },
+    };
+    const siblingRow = {
+      id: 'sib-1',
+      customer_id: 'cust-1',
+      property_id: 'prop-1',
+      scheduled_date: '2035-03-08',
+      technician_id: 'tech-1',
+      window_start: '09:00:00',
+      window_end: '10:00:00',
+      estimated_duration_minutes: 60,
+      service_type: 'Lawn Care',
+      is_recurring: true,
+    };
+    const openMembersSpy = jest.spyOn(visitGroups, 'openMembers').mockResolvedValue([{ id: 'svc-1' }, { id: 'sib-1' }]);
+    const dbMock = (table) => {
+      const chain = {
+        where: () => chain,
+        whereIn: () => chain,
+        first: async () => (table === 'service_visits' ? { window_start: '09:00:00' } : null),
+        select: async () => {
+          if (table === 'scheduled_services') return [{ ...siblingRow }];
+          if (table === 'customer_properties') return [prop];
+          if (table === 'customers') return [{ id: 'cust-1', address_line1: '100 Main St', city: 'Bradenton', zip: '34205' }];
+          return [];
+        },
+      };
+      return chain;
+    };
+    try {
+      const soloSvc = { id: 'solo-1', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Pest Control', is_recurring: true };
+      await loadGroupContext(dbMock, soloSvc);
+      expect(soloSvc.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 10000 });
+      const routeStop = serviceToRouteStop(soloSvc, { lat: 27.5, lng: -82.5 }, 540, []);
+      expect(routeStop.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 10000 });
+
+      const mainSvc = { id: 'svc-1', visit_id: 'visit-1', customer_id: 'cust-1', property_id: 'prop-1', service_type: 'Pest Control', is_recurring: true };
+      const ctx = await loadGroupContext(dbMock, mainSvc);
+      expect(mainSvc.property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 10000 });
+      expect(ctx.siblings[0].property_sizing).toEqual({ homeSqFt: 4500, turfSqFt: 10000 });
+    } finally {
+      openMembersSpy.mockRestore();
+    }
+  });
+
+  test('getAvailableSlots wrapper cache key changes when estimate property sizing changes', async () => {
+    const db = require('../models/db');
+    const avail = require('../services/estimate-slot-availability');
+    let currentEstData = { inputs: { homeSqFt: 2500 }, result: { recurring: { services: [{ service: 'pest_control', label: 'Pest Control' }] } } };
+    const prevImpl = db.getMockImplementation();
+    const prevRaw = db.raw;
+    avail._internals.clearCaches();
+    db.raw = (sql) => sql;
+    db.mockImplementation((table) => {
+      const chain = {
+        where: () => chain,
+        whereIn: () => chain,
+        whereBetween: () => chain,
+        whereNot: () => chain,
+        whereNotIn: () => chain,
+        whereNull: () => chain,
+        whereNotNull: () => chain,
+        andWhere: () => chain,
+        orWhere: () => chain,
+        orWhereNull: () => chain,
+        leftJoin: () => chain,
+        join: () => chain,
+        orderBy: () => chain,
+        limit: () => chain,
+        first: async () => {
+          if (table === 'estimates') {
+            return {
+              id: 'est-cache-1',
+              status: 'sent',
+              expires_at: null,
+              customer_id: 'cust-1',
+              address: '123 Test St, Sarasota, FL 34231',
+              estimate_data: currentEstData,
+              service_interest: 'Pest Control',
+            };
+          }
+          if (table === 'customers') {
+            return {
+              latitude: 27.3364,
+              longitude: -82.5307,
+              address_line1: '123 Test St',
+              city: 'Sarasota',
+              state: 'FL',
+              zip: '34231',
+            };
+          }
+          return null;
+        },
+        select: () => chain,
+        then: (resolve) => resolve(table === 'technicians' ? [{ id: 'tech-1', name: 'Adam Benetti' }] : []),
+      };
+      return chain;
+    });
+    try {
+      const r1 = await avail.getAvailableSlots('est-cache-1', { windowDays: 1 });
+      const r2 = await avail.getAvailableSlots('est-cache-1', { windowDays: 1 });
+      expect(r1.metadata.cacheHit).toBe(false);
+      expect(r2.metadata.cacheHit).toBe(true);
+
+      // Updating homeSqFt on the estimate must miss the 5-minute wrapper cache
+      currentEstData = { inputs: { homeSqFt: 5000 }, result: { recurring: { services: [{ service: 'pest_control', label: 'Pest Control' }] } } };
+      const r3 = await avail.getAvailableSlots('est-cache-1', { windowDays: 1 });
+      expect(r3.metadata.cacheHit).toBe(false);
+    } finally {
+      avail._internals.clearCaches();
+      db.raw = prevRaw;
+      db.mockImplementation(prevImpl || (() => undefined));
+    }
   });
 });

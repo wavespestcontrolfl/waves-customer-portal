@@ -2696,6 +2696,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     serviceProfile.mosquitoCadence || 'noaxis',
     JSON.stringify(serviceProfile.services),
     serviceProfile.durationMinutes,
+    `sizing:${serviceProfile.propertySizing ? JSON.stringify(serviceProfile.propertySizing) : 'none'}`,
     opts.minimumLeadMinutes,
     opts.dateFrom || 'auto',
     opts.dateTo || 'auto',
