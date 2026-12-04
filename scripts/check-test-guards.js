@@ -10,12 +10,11 @@
 const { execFileSync } = require('child_process');
 const path = require('path');
 const {
-  BASELINE_REL, LOCKED_GOLDEN_REL, parseTestAst,
+  BASELINE_REL, LOCKED_GOLDEN_REL, TEST_FILE_PATH_RX, parseTestAst,
   checkMutedTestsInSource, checkFeatureGatesMockInSource,
   checkSourceCharSliceInSource, checkBaselineGrowth,
 } = require('./lib/test-guards');
 
-const TEST_FILE_RX = /^(?:server\/tests|client\/src)\/.*\.test\.jsx?$/;
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 
@@ -84,11 +83,20 @@ function collectGoldenDiffs(cwd, fromRef, headRef, baseRef, mainFresh, locked, s
   }
 }
 
-function checkLockedGoldenDiff(cwd, baseRef, mergeBase, remoteSha, headRef, mainFresh) {
+function isFastForwardFollowUp(cwd, remoteSha, headRef, remoteRef) {
+  if (!remoteSha || remoteRef === 'main' || remoteRef === 'refs/heads/main') return false;
+  return gitProbe(cwd, ['merge-base', '--is-ancestor', remoteSha, headRef]) !== null;
+}
+
+function checkLockedGoldenDiff(cwd, baseRef, mergeBase, remoteSha, headRef, mainFresh, remoteRef = '') {
   const locked = loadLockedSet(cwd, [baseRef, mergeBase, remoteSha], headRef);
   if (locked.size === 0) return [];
   const seen = new Set();
   const hits = [];
+  if (isFastForwardFollowUp(cwd, remoteSha, headRef, remoteRef)) {
+    collectGoldenDiffs(cwd, remoteSha, headRef, baseRef, mainFresh, locked, seen, hits);
+    return hits;
+  }
   collectGoldenDiffs(cwd, mergeBase, headRef, baseRef, mainFresh, locked, seen, hits);
   if (remoteSha && remoteSha !== mergeBase) {
     collectGoldenDiffs(cwd, remoteSha, headRef, baseRef, mainFresh, locked, seen, hits);
@@ -117,26 +125,47 @@ function listChangedTestFiles(cwd, diffBase, headRef) {
   const raw = diffBase
     ? gitStrict(cwd, ['diff', '-z', '--name-only', '--diff-filter=ACMR', diffBase, headRef])
     : gitStrict(cwd, ['ls-tree', '-r', '--name-only', '-z', headRef]);
-  return raw.split('\0').filter((f) => TEST_FILE_RX.test(f));
+  return raw.split('\0').filter((f) => TEST_FILE_PATH_RX.test(f));
+}
+
+function collectTightenedFiles(baseData, headData) {
+  const out = [];
+  if (!baseData || !headData) return out;
+  for (const section of ['featureGatesMocks', 'sourceCharSlice']) {
+    const bMap = baseData[section] || {};
+    const hMap = headData[section] || {};
+    for (const [file, bVal] of Object.entries(bMap)) {
+      const hVal = Object.prototype.hasOwnProperty.call(hMap, file) ? hMap[file] : 0;
+      if (typeof hVal === 'number' && hVal < bVal && TEST_FILE_PATH_RX.test(file)) out.push(file);
+    }
+  }
+  return out;
+}
+
+function effectiveCap(baseVal, headVal, allowGoldenEdit) {
+  if (allowGoldenEdit) return headVal;
+  return Math.min(baseVal, headVal);
 }
 
 function checkChangedTests(cwd, baseRef, mergeBase, remoteSha, headRef, allowGoldenEdit = false) {
-  const files = listChangedTestFiles(cwd, mergeBase || remoteSha || baseRef, headRef);
-  if (files.length === 0) return { muted: [], brittle: [] };
-  const baseline = loadBaselineFromRefs(cwd, allowGoldenEdit ? [headRef, baseRef, mergeBase, remoteSha] : [baseRef, mergeBase, remoteSha, headRef]);
+  const baseBaseline = loadBaselineFromRefs(cwd, [baseRef, mergeBase, remoteSha, headRef]);
+  const headBaseline = parseJson(gitBlobText(cwd, headRef, BASELINE_REL)) || baseBaseline;
+  const fileSet = new Set(listChangedTestFiles(cwd, mergeBase || remoteSha || baseRef, headRef));
+  for (const f of collectTightenedFiles(baseBaseline, headBaseline)) fileSet.add(f);
+  if (fileSet.size === 0) return { muted: [], brittle: [] };
   const muted = [];
   const brittle = [];
-  for (const relPath of files) {
+  for (const relPath of fileSet) {
     const src = gitBlobText(cwd, headRef, relPath);
     if (src === null) continue;
     const absPath = path.join(cwd, relPath);
     const ast = parseTestAst(src, absPath);
     for (const h of checkMutedTestsInSource(absPath, src, ast)) muted.push(`${relPath}:${h.line} [no-muted-tests] ${h.reason} — ${h.excerpt}`);
     const fg = checkFeatureGatesMockInSource(absPath, src, ast);
-    const fgCap = baseline.featureGatesMocks?.[relPath] || 0;
+    const fgCap = effectiveCap(baseBaseline.featureGatesMocks?.[relPath] || 0, headBaseline.featureGatesMocks?.[relPath] || 0, allowGoldenEdit);
     if (fg.length > fgCap) brittle.push(`${relPath}:${fg[0].line} [no-feature-gates-mock] ${fg.length} > baseline ${fgCap}`);
     const sl = checkSourceCharSliceInSource(absPath, src, ast);
-    const slCap = baseline.sourceCharSlice?.[relPath] || 0;
+    const slCap = effectiveCap(baseBaseline.sourceCharSlice?.[relPath] || 0, headBaseline.sourceCharSlice?.[relPath] || 0, allowGoldenEdit);
     if (sl.length > slCap) brittle.push(`${relPath}:${sl[0].line} [no-source-char-slice-guard] ${sl.length} > baseline ${slCap}`);
   }
   return { muted, brittle };
@@ -161,10 +190,10 @@ function resolveComparisonRefs(cwd, baseRef, remoteSha, headRef) {
   return { error: null, base, mergeBase, remote: validRemote ? remoteSha : null };
 }
 
-function runChecks({ cwd, baseRef, headRef, remoteSha = '', mainFresh = false, allowGoldenEdit = false }) {
+function runChecks({ cwd, baseRef, headRef, remoteSha = '', remoteRef = '', mainFresh = false, allowGoldenEdit = false }) {
   const refs = resolveComparisonRefs(cwd, baseRef, remoteSha, headRef);
   if (refs.error) return { ok: false, errors: [refs.error], goldenHits: [], baselineHits: [], muted: [], brittle: [] };
-  const goldenHits = checkLockedGoldenDiff(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh);
+  const goldenHits = checkLockedGoldenDiff(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh, remoteRef);
   const baselineHits = checkBaselineFileChange(cwd, refs.base, refs.mergeBase, refs.remote, headRef, mainFresh);
   const { muted, brittle } = checkChangedTests(cwd, refs.base, refs.mergeBase, refs.remote, headRef, allowGoldenEdit);
   const errors = [];
@@ -180,15 +209,16 @@ function runChecks({ cwd, baseRef, headRef, remoteSha = '', mainFresh = false, a
 }
 
 function main() {
-  const opts = { base: 'origin/main', head: 'HEAD', remote: '', mainFresh: false, allowGoldenEdit: process.env.ALLOW_GOLDEN_EDIT === '1' };
+  const opts = { base: 'origin/main', head: 'HEAD', remote: '', remoteRef: '', mainFresh: false, allowGoldenEdit: process.env.ALLOW_GOLDEN_EDIT === '1' };
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--base') opts.base = argv[++i];
     else if (argv[i] === '--head') opts.head = argv[++i];
     else if (argv[i] === '--remote') opts.remote = argv[++i];
+    else if (argv[i] === '--remote-ref') opts.remoteRef = argv[++i];
     else if (argv[i] === '--main-fresh') opts.mainFresh = argv[++i] === '1';
   }
-  const res = runChecks({ cwd: process.cwd(), baseRef: opts.base, headRef: opts.head, remoteSha: opts.remote, mainFresh: opts.mainFresh, allowGoldenEdit: opts.allowGoldenEdit });
+  const res = runChecks({ cwd: process.cwd(), baseRef: opts.base, headRef: opts.head, remoteSha: opts.remote, remoteRef: opts.remoteRef, mainFresh: opts.mainFresh, allowGoldenEdit: opts.allowGoldenEdit });
   if (!res.ok) { res.errors.forEach((l) => console.error(l)); process.exit(1); }
 }
 

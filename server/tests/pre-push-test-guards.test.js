@@ -110,6 +110,11 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
 
     const allowed = pushResult(work, { ALLOW_GOLDEN_EDIT: '1' }, 'HEAD:refs/heads/edit-golden');
     expect(allowed.ok).toBe(true);
+
+    // Follow-up unrelated commit on the same branch preserves the prior golden approval
+    writeAndCommit(work, { 'server/tests/unrelated-ok.test.js': "test('ok', () => expect(1).toBe(1));\n" }, 'unrelated follow-up');
+    const followUp = pushResult(work, {}, 'HEAD:refs/heads/edit-golden');
+    expect(followUp.ok).toBe(true);
   });
 
   test('blocks deleting a locked golden file or removing it from locked-golden-files.json', () => {
@@ -138,13 +143,26 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.stderr).toMatch(/test-guard-baselines\.json is shrink-only/);
 
+    resetBranch(work, 'shrink-baseline-mismatch');
+    writeAndCommit(work, {
+      [BASELINE]: JSON.stringify({
+        featureGatesMocks: {},
+        sourceCharSlice: { 'server/tests/legacy-slice.test.js': 1 },
+      }, null, 2) + '\n',
+    }, 'shrink baseline without removing mocks');
+    const mismatch = pushResult(work, {}, 'HEAD:refs/heads/shrink-baseline-mismatch');
+    expect(mismatch.ok).toBe(false);
+    expect(mismatch.stderr).toMatch(/no-feature-gates-mock/);
+
     resetBranch(work, 'shrink-baseline');
     writeAndCommit(work, {
       [BASELINE]: JSON.stringify({
         featureGatesMocks: {},
         sourceCharSlice: { 'server/tests/legacy-slice.test.js': 1 },
       }, null, 2) + '\n',
-    }, 'shrink baseline');
+      'server/tests/legacy-fg.test.js': "test('cleaned up', () => expect(1).toBe(1));\n",
+      'server/tests/legacy-slice.test.js': "const s = fs.readFileSync(p, 'utf8'); s.slice(0, 10);\n",
+    }, 'shrink baseline and clean legacy tests');
     const shrunk = pushResult(work, {}, 'HEAD:refs/heads/shrink-baseline');
     expect(shrunk.ok).toBe(true);
   });
@@ -213,13 +231,52 @@ describe('pre-push test guardrails & owner-locked golden answer keys', () => {
     expect(merged.ok).toBe(true);
   });
 
+  test('blocks muted tests in Vitest .spec.jsx and .test.tsx client files', () => {
+    resetBranch(work, 'vitest-spec-muted');
+    writeAndCommit(work, {
+      'client/src/pages/Demo.spec.jsx': "import { test as t } from 'vitest'; t.only('focused', () => {});\n",
+    }, 'add muted spec.jsx');
+    const specBlocked = pushResult(work, {}, 'HEAD:refs/heads/vitest-spec-muted');
+    expect(specBlocked.ok).toBe(false);
+    expect(specBlocked.stderr).toMatch(/no-muted-tests/);
+
+    resetBranch(work, 'vitest-tsx-muted');
+    writeAndCommit(work, {
+      'client/src/pages/Demo.test.tsx': "test.skip('skipped tsx', () => {});\n",
+    }, 'add muted test.tsx');
+    const tsxBlocked = pushResult(work, {}, 'HEAD:refs/heads/vitest-tsx-muted');
+    expect(tsxBlocked.ok).toBe(false);
+    expect(tsxBlocked.stderr).toMatch(/no-muted-tests/);
+  });
+
   test('blocks force-pushing main backward to revert a locked golden file', () => {
-    const prevMain = git(work, ['rev-parse', 'origin/main~1']).trim();
-    git(work, ['checkout', '-q', '-B', 'rewind-main', prevMain]);
-    const blocked = pushResult(work, {}, '+HEAD:refs/heads/main');
-    expect(blocked.ok).toBe(false);
-    expect(blocked.stderr).toMatch(/\[golden-lock\] BLOCKED/);
-    expect(blocked.stderr).toContain(GOLDEN);
+    const rewindRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'test-guards-rewind-'));
+    try {
+      const rRemote = path.join(rewindRoot, 'remote.git');
+      const rWork = path.join(rewindRoot, 'work');
+      git(rewindRoot, ['init', '-q', '--bare', '--initial-branch=main', rRemote]);
+      git(rewindRoot, ['clone', '-q', rRemote, rWork]);
+      git(rWork, ['config', 'core.hooksPath', HOOKS_DIR]);
+      git(rWork, ['checkout', '-q', '-b', 'main']);
+      writeAndCommit(rWork, {
+        [LOCK_MANIFEST]: JSON.stringify({ files: [LOCK_MANIFEST, GOLDEN] }, null, 2) + '\n',
+        [GOLDEN]: JSON.stringify({ pest_quarterly: 120 }, null, 2) + '\n',
+      }, 'initial pricing baseline');
+      git(rWork, ['push', '-q', 'origin', 'HEAD:main']);
+      const firstMain = git(rWork, ['rev-parse', 'HEAD']).trim();
+
+      writeAndCommit(rWork, { [GOLDEN]: JSON.stringify({ pest_quarterly: 130 }, null, 2) + '\n' }, 'approved pricing update');
+      expect(pushResult(rWork, { ALLOW_GOLDEN_EDIT: '1' }, 'HEAD:main').ok).toBe(true);
+      git(rWork, ['fetch', '-q', 'origin']);
+
+      git(rWork, ['checkout', '-q', '-B', 'rewind-main', firstMain]);
+      const blocked = pushResult(rWork, {}, '+HEAD:refs/heads/main');
+      expect(blocked.ok).toBe(false);
+      expect(blocked.stderr).toMatch(/\[golden-lock\] BLOCKED/);
+      expect(blocked.stderr).toContain(GOLDEN);
+    } finally {
+      fs.rmSync(rewindRoot, { recursive: true, force: true });
+    }
   });
 
   test('blocks a branch predating the baseline from adding higher caps vs origin/main', () => {

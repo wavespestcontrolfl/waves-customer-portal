@@ -55,6 +55,9 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
       ['dynamic ternary skipping in both branches', "(SKIP ? describe.skip : describe.skip)('a', () => {});"],
       ['const binding true in ternary', "const ALWAYS = true; (ALWAYS ? describe.skip : describe)('a', () => {});"],
       ['top-level fit() not shadowed by inner helper param', "function helper(fit) { return fit(1); } fit('focused', () => {});"],
+      ['renamed vitest test import + .only()', "import { test as myTest } from 'vitest'; myTest.only('a', () => {});"],
+      ['namespace vitest import + .skip()', "import * as vt from 'vitest'; vt.describe.skip('a', () => {});"],
+      ['require(@jest/globals) alias + .skip()', "const { it: myIt } = require('@jest/globals'); myIt.skip('a', () => {});"],
       ['unparseable syntax fails closed', "test.skip('broken' => {{{{"],
     ])('flags %s', (_label, src) => {
       const hits = checkMutedTestsInSource(SAMPLE_SERVER_TEST, src);
@@ -87,6 +90,8 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
       ['jest.doMock with .js', "jest.doMock('../config/feature-gates.js', () => ({}));"],
       ['jest.unstable_mockModule', "jest.unstable_mockModule('../config/feature-gates', () => ({}));"],
       ['vi.mock', "vi.mock('../config/feature-gates', () => ({}));"],
+      ['renamed vitest vi import', "import { vi as v } from 'vitest'; v.mock('../config/feature-gates', () => ({}));"],
+      ['namespace vitest vi.mock', "import * as vt from 'vitest'; vt.vi.mock('../config/feature-gates', () => ({}));"],
       ['computed jest["mock"]', "jest['mock']('../config/feature-gates', () => ({}));"],
       ['dynamic specifier mentioning feature-gates', "const p = '../config/feature-gates'; jest.mock(p, () => ({}));"],
       ['spread args mentioning feature-gates', "const a = ['../config/feature-gates', () => ({})]; jest.mock(...a);"],

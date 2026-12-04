@@ -351,10 +351,11 @@ if [ "$TG_APPLIES" = "1" ]; then
   for i in "${!GUARD_SHAS[@]}"; do
     tg_sha="${GUARD_SHAS[$i]}"
     tg_remote="${GUARD_REMOTE_SHAS[$i]:-$ZERO_SHA}"
-    tg_key="$tg_sha:$tg_remote"
+    tg_remote_ref="${GUARD_REMOTE_REFS[$i]:-}"
+    tg_key="$tg_sha:$tg_remote:$tg_remote_ref"
     case "$TG_SEEN" in *" $tg_key "*) continue ;; esac
     TG_SEEN="$TG_SEEN$tg_key "
-    node "$TG_SCRIPT_DIR/check-test-guards.js" --base "$GUARD_BASE" --head "$tg_sha" --remote "$tg_remote" --main-fresh "${MAIN_FRESH:-0}" >&2
+    node "$TG_SCRIPT_DIR/check-test-guards.js" --base "$GUARD_BASE" --head "$tg_sha" --remote "$tg_remote" --remote-ref "$tg_remote_ref" --main-fresh "${MAIN_FRESH:-0}" >&2
     tg_rc=$?
     if [ "$tg_rc" -ne 0 ]; then
       exit 1

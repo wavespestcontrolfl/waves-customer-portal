@@ -104,6 +104,7 @@ const fs = require('fs');
 const path = require('path');
 const { parse: babelParse } = require('@babel/parser');
 const {
+  TEST_FILE_NAME_RX,
   checkMutedTestsInSource,
   checkFeatureGatesMockInSource,
   checkSourceCharSliceInSource,
@@ -646,7 +647,7 @@ function walkTests(dir, out) {
     const full = path.join(dir, e.name);
     if (/node_modules|__mocks__/.test(full)) continue;
     if (e.isDirectory()) walkTests(full, out);
-    else if (/\.test\.jsx?$/.test(e.name)) out.push(full);
+    else if (TEST_FILE_NAME_RX.test(e.name)) out.push(full);
   }
   return out;
 }
