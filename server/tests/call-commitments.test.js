@@ -1423,4 +1423,142 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
     ]);
     expect(await resolveFulfillment(connFollowUp, { kind: 'technician_follow_up', party: 'waves', due_at: futureFloor, due_type: 'floor' }, call)).toBeNull();
   });
+
+  test('matchesEmailAddressForQuote allows 1-char corporate local typo and rejects free domains, >=2 typos, or short locals', () => {
+    const { matchesEmailAddressForQuote, parseEmailSnapshotAddresses } = require('../services/call-commitments');
+    expect(matchesEmailAddressForQuote('alex.taylor@acme-builders.invalid', 'alex.taylor@acme-builders.invalid')).toBe(true);
+    expect(matchesEmailAddressForQuote('alex.taylr@acme-builders.invalid', 'alex.taylor@acme-builders.invalid')).toBe(true);
+    expect(matchesEmailAddressForQuote('alex.taylor@acme-builders.invalid', 'alex.taylro@acme-builders.invalid')).toBe(false); // distance 2
+    expect(matchesEmailAddressForQuote('alex.taylr@gmail.com', 'alex.taylor@gmail.com')).toBe(false); // free webmail domain
+    expect(matchesEmailAddressForQuote('alex@acme-builders.invalid', 'alec@acme-builders.invalid')).toBe(false); // local < 5 chars
+    expect(parseEmailSnapshotAddresses('["sam@acme-builders.invalid", "alex.taylor@acme-builders.invalid"]')).toEqual([
+      'sam@acme-builders.invalid',
+      'alex.taylor@acme-builders.invalid',
+    ]);
+  });
+
+  test('send_estimate resolves when a delivered estimate.delivery email CCs the caller (including 1-char corporate typo) and respects service-line vetting', async () => {
+    const sentAt = new Date('2026-12-03T20:54:00.000Z');
+    const call = {
+      id: 'call-cc-1',
+      customer_id: 'cust-cc-1',
+      twilio_call_sid: 'CAcc1',
+      direction: 'inbound',
+      from_phone: '+19415550171',
+      created_at: new Date('2026-12-03T20:49:00.000Z'),
+      duration_seconds: 120,
+    };
+
+    function makeEmailConn({ emailMsgs = [], estimates = [], callerEmail = 'alex.taylr@acme-builders.invalid', askedCategory = 'termite' } = {}) {
+      const conn = jest.fn((table) => {
+        let isLeadReusedOrDirect = false;
+        let isByEstId = false;
+        const q = {
+          where: jest.fn((arg) => {
+            if (arg && typeof arg === 'object' && arg.id === 'call-cc-1') isLeadReusedOrDirect = true;
+            return q;
+          }),
+          whereIn: jest.fn((col) => {
+            if (table === 'estimates' && col === 'id') isByEstId = true;
+            return q;
+          }),
+          whereNull: jest.fn(() => q),
+          whereNotNull: jest.fn(() => q),
+          whereNotIn: jest.fn(() => q),
+          whereRaw: jest.fn(() => q),
+          orWhere: jest.fn(() => q),
+          orWhereIn: jest.fn(() => q),
+          orWhereRaw: jest.fn(() => q),
+          modify: jest.fn((fn) => { if (typeof fn === 'function') fn(q); return q; }),
+          orderBy: jest.fn(() => q),
+          orderByRaw: jest.fn(() => q),
+          limit: jest.fn(() => q),
+          select: jest.fn(async () => {
+            if (table === 'leads') return [];
+            if (table === 'email_messages') return emailMsgs;
+            if (table === 'estimates') return isByEstId ? estimates : [];
+            return [];
+          }),
+          first: jest.fn(async () => {
+            if (table === 'customers') return { email: callerEmail };
+            if (table === 'call_log' && isLeadReusedOrDirect) {
+              return {
+                v2_extraction_status: 'valid',
+                processing_generation: 1,
+                ai_extraction_enriched: { service_request: { primary_service_category: askedCategory } },
+              };
+            }
+            return null;
+          }),
+          then: (res, rej) => Promise.resolve(
+            table === 'email_messages' ? emailMsgs
+              : (table === 'estimates' && isByEstId) ? estimates
+                : [],
+          ).then(res, rej),
+        };
+        return q;
+      });
+      conn.raw = jest.fn((sql) => sql);
+      return conn;
+    }
+
+    const termiteEst = {
+      id: 'est-cc-1',
+      sent_at: sentAt,
+      status: 'sent',
+      accepted_at: null,
+      handed_off_at: sentAt,
+      first_handed_off_at: sentAt,
+      delivered_at_history: [sentAt.toISOString()],
+      anchor_handed_off_at: null,
+      accept_witness_at: null,
+      service_interest: 'Termite Control',
+      estimate_data: { result: { results: { termite: { ann: 1200 } } } },
+    };
+
+    const ccMsg = {
+      id: 'em-cc-1',
+      estimate_id: 'est-cc-1',
+      sent_at: sentAt,
+      recipient_email_snapshot: 'colleague@acme-builders.invalid',
+      cc_email_snapshot: JSON.stringify(['alex.taylor@acme-builders.invalid']),
+    };
+
+    // Delivered CC match with 1-char corporate typo -> closes send_estimate!
+    const proof = await resolveFulfillment(
+      makeEmailConn({ emailMsgs: [ccMsg], estimates: [termiteEst] }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send pre-slab Termidor quote to colleague and CC caller' },
+      call,
+    );
+    expect(proof).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+    });
+
+    // Free domain typo does NOT match
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        callerEmail: 'alex.taylr@gmail.com',
+        emailMsgs: [{ ...ccMsg, cc_email_snapshot: JSON.stringify(['alex.taylor@gmail.com']) }],
+        estimates: [termiteEst],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+      call,
+    )).toBeNull();
+
+    // Service-line mismatch (lawn promise, termite estimate CC'd) is still rejected
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [ccMsg],
+        estimates: [termiteEst],
+        askedCategory: 'lawn_care',
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send lawn care quote' },
+      call,
+    )).toBeNull();
+  });
 });

@@ -690,8 +690,14 @@ async function runInner({ now = new Date() } = {}) {
   const completedUnpricedByRoot = episodes ? await completedUnpricedSince(bellSince) : new Map();
   // Unpriced series ring FIRST: they are same-day money loss (a visit can
   // complete and invoice at $0 today).
-  const alerts = unpricedSeriesAlerts({ upcomingByRoot: unpricedByRoot, overdueByRoot: episodes ? overdueUnpricedByRoot : new Map(),
-    completedByRoot: completedUnpricedByRoot, bellSince, episodes, now });
+  const alerts = await buildUnpricedSeriesAlerts({
+    upcomingByRoot: unpricedByRoot,
+    overdueByRoot: episodes ? overdueUnpricedByRoot : new Map(),
+    completedByRoot: completedUnpricedByRoot,
+    bellSince,
+    episodes,
+    now,
+  });
 
   // Class 2 — recurring-lawn customers invisible to the Monday irrigation
   // email (owner directive 2026-08-05: check daily). The email's audience is
@@ -1152,7 +1158,94 @@ const HELD_SERIES = {
   overdue: { word: 'past due', state: 'overdue_unpriced', action: 'Price the series before it closes at $0.' },
 };
 
-function unpricedSeriesAlerts({ upcomingByRoot, overdueByRoot, completedByRoot, bellSince, episodes, now }) {
+// Best-effort lookup of payment_pending annual prepay terms for unpriced series
+// rows (so the alert names the unpaid prepay invoice instead of claiming no price).
+async function loadPendingPrepayByEstimateOrCustomer(rows) {
+  const byEstimate = new Map();
+  const byCustomer = new Map();
+  const customerIds = [...new Set((rows || []).map((r) => r?.customer_id).filter(Boolean).map(String))];
+  if (!customerIds.length) return { byEstimate, byCustomer };
+  try {
+    const renewals = require('./annual-prepay-renewals');
+    const collected = renewals?._private?.PREPAY_INVOICE_COLLECTED_STATUSES || ['paid', 'prepaid'];
+    const { INVOICE_CANCELLED_STATUSES } = require('./annual-prepay-invoice-statuses');
+    const cancelled = [...(INVOICE_CANCELLED_STATUSES || ['cancelled', 'canceled', 'void'])];
+    const terms = await db('annual_prepay_terms as apt')
+      .join('invoices as inv', 'inv.id', 'apt.prepay_invoice_id')
+      .where('apt.status', 'payment_pending')
+      .whereIn('apt.customer_id', customerIds)
+      .whereRaw(`lower(COALESCE(inv.status, '')) NOT IN (${cancelled.map(() => '?').join(', ')})`, cancelled)
+      .whereRaw(`COALESCE(inv.status, '') NOT IN (${collected.map(() => '?').join(', ')})`, collected)
+      .whereNull('inv.paid_at')
+      .select('apt.id as term_id', 'apt.customer_id', 'apt.source_estimate_id', 'inv.invoice_number', 'inv.status as invoice_status', 'inv.total');
+    const custCounts = new Map();
+    for (const t of terms || []) {
+      const cid = String(t.customer_id);
+      custCounts.set(cid, (custCounts.get(cid) || 0) + 1);
+      if (t.source_estimate_id) byEstimate.set(String(t.source_estimate_id), t);
+    }
+    for (const t of terms || []) {
+      const cid = String(t.customer_id);
+      if (custCounts.get(cid) === 1) byCustomer.set(cid, t);
+    }
+  } catch (err) {
+    logger.warn(`[schedule-integrity] pending-prepay lookup unavailable: ${err.message}`);
+  }
+  return { byEstimate, byCustomer };
+}
+
+async function buildUnpricedSeriesAlerts(params) {
+  const rows = [
+    ...params.upcomingByRoot.values(),
+    ...params.overdueByRoot.values(),
+    ...params.completedByRoot.values(),
+  ];
+  const [customerNames, pendingPrepayMap] = await Promise.all([
+    prepayCustomerNames(rows.map((r) => r.customer_id)),
+    loadPendingPrepayByEstimateOrCustomer(rows),
+  ]);
+  return unpricedSeriesAlerts({ ...params, customerNames, pendingPrepayMap });
+}
+
+function findPendingPrepayForRow(lead, pendingPrepayMap) {
+  if (!pendingPrepayMap) return null;
+  if (lead.source_estimate_id && pendingPrepayMap.byEstimate?.has(String(lead.source_estimate_id))) {
+    return pendingPrepayMap.byEstimate.get(String(lead.source_estimate_id));
+  }
+  return lead.customer_id ? (pendingPrepayMap.byCustomer?.get(String(lead.customer_id)) || null) : null;
+}
+
+function formatUnpricedSeriesCopy({ up, done, late, held, lead, type, customerName, pendingPrepay }) {
+  const prefix = customerName ? `${customerName} — ` : '';
+  if (held) {
+    const facts = [
+      done && `the ${done.service_date} visit completed without a price`,
+      late && `the ${late.service_date} visit is past due`,
+      up && `next visit ${up.service_date}`,
+    ].filter(Boolean).join('; ');
+    return [
+      `${prefix}Recurring ${type} has no price — ${lead.service_date} visit ${held.word}`,
+      `${facts[0].toUpperCase()}${facts.slice(1)}. ${held.action}`,
+    ];
+  }
+  if (pendingPrepay) {
+    const invLabel = pendingPrepay.invoice_number || 'prepay invoice';
+    const invTotal = Number.isFinite(Number(pendingPrepay.total)) ? ` ($${Number(pendingPrepay.total).toFixed(2)})` : '';
+    const invStatus = pendingPrepay.invoice_status || 'unpaid';
+    return [
+      `${prefix}Annual prepay unpaid — ${type} on ${up.service_date}`,
+      `${customerName || 'This customer'} selected Annual Prepay, but prepay invoice ${invLabel}${invTotal} is still ${invStatus}. `
+        + `The ${up.service_date} visit has no prepay stamp and will close at $0 unless the prepay invoice is paid or the visit is priced first.`,
+    ];
+  }
+  return [
+    `${prefix}Recurring ${type} has no price — next visit ${up.service_date}`,
+    `The recurring ${type} series has no price on any row (parent or child). `
+      + `Its next visit is ${up.service_date}; it will complete and invoice at $0 unless the series is priced first.`,
+  ];
+}
+
+function unpricedSeriesAlerts({ upcomingByRoot, overdueByRoot, completedByRoot, bellSince, episodes, now, customerNames = new Map(), pendingPrepayMap = null }) {
   // Killed, overdue and completed are empty: exactly the pre-episode alerts.
   const roots = [...upcomingByRoot.keys()];
   for (const root of [...completedByRoot.keys(), ...overdueByRoot.keys()]) {
@@ -1171,13 +1264,9 @@ function unpricedSeriesAlerts({ upcomingByRoot, overdueByRoot, completedByRoot, 
     const held = done ? HELD_SERIES.completed : late ? HELD_SERIES.overdue : null;
     const lead = done || late || up;
     const type = lead.service_type || 'service';
-    const facts = [done && `the ${done.service_date} visit completed without a price`,
-      late && `the ${late.service_date} visit is past due`, up && `next visit ${up.service_date}`].filter(Boolean).join('; ');
-    const [title, body] = held
-      ? [`Recurring ${type} has no price — ${lead.service_date} visit ${held.word}`, `${facts[0].toUpperCase()}${facts.slice(1)}. ${held.action}`]
-      : [`Recurring ${type} has no price — next visit ${up.service_date}`,
-        `The recurring ${type} series has no price on any row (parent or child). ` +
-        `Its next visit is ${up.service_date}; it will complete and invoice at $0 unless the series is priced first.`];
+    const customerName = lead.customer_id ? (customerNames.get(String(lead.customer_id)) || '') : '';
+    const pendingPrepay = held ? null : findPendingPrepayForRow(lead, pendingPrepayMap);
+    const [title, body] = formatUnpricedSeriesCopy({ up, done, late, held, lead, type, customerName, pendingPrepay });
     return [
       `${UNPRICED_PREFIX}${root}`,
       title,

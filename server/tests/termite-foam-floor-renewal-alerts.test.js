@@ -343,7 +343,7 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
     })).toBe('Estimate expired');
   });
 
-  test('rescue sweep alerts WDO inspections, excludes exact test contacts, and keeps unresolved >14d alerts open while closing truly resolved ones', async () => {
+  test('rescue sweep alerts WDO inspections, excludes exact test contacts, caps stale drafts at 14d, and closes truly resolved or aged-out ones', async () => {
     process.env.ADAM_PHONE = '+19415550198';
     const notifications = [];
     const closedUpdates = [];
@@ -385,12 +385,23 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
         id: prospectDraftId,
         customer_id: null,
         status: 'draft',
-        // Older than 14d + unlinked prospect (no customer_id) -> still alerted with estimate subject
-        created_at: new Date('2026-11-10T09:00:00Z'),
+        // Within 14d + unlinked prospect (no customer_id) -> alerted with estimate subject
+        created_at: new Date('2026-11-29T09:00:00Z'),
         sent_at: null,
         estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1100 }] } } },
         customer_name: 'Sam Prospect',
         customer_phone: '+19415550222',
+      },
+      {
+        id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+        customer_id: null,
+        status: 'draft',
+        // Abandoned 120d-old draft -> ignored by 14d max-age cap
+        created_at: new Date('2026-08-04T09:00:00Z'),
+        sent_at: null,
+        estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1100 }] } } },
+        customer_name: 'Old Abandoned',
+        customer_phone: '+19415550333',
       },
       {
         id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
@@ -584,11 +595,11 @@ describe('Termite PR B: WDO draftQuoteLink, quote rescue alerts, exact test excl
     ]);
     expect(notifications[0].body.link).toBe(`/admin/estimates?editEstimateId=${draftId}`);
     expect(notifications[2].body.subject).toEqual({ type: 'estimate', id: prospectDraftId });
-    // Only the truly sent draft alert was closed; >14d unresolved and send_failed draft alerts stayed open
+    // Truly sent draft and >14d aged-out draft closed; recent send_failed draft stayed open
     expect(closedUpdates).toHaveLength(1);
     const closedKeys = closedUpdates[0].rawArgs.flatMap((a) => a.bindings || []).flat();
     expect(closedKeys).toContain(`${STALE_DRAFT_PREFIX}${resolvedDraftId}`);
-    expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${oldUnresolvedDraftId}`);
+    expect(closedKeys).toContain(`${STALE_DRAFT_PREFIX}${oldUnresolvedDraftId}`);
     expect(closedKeys).not.toContain(`${STALE_DRAFT_PREFIX}${failedSendDraftId}`);
     // Second sweep against already-open alerts counts 0 newly raised when notifyFn returns deduped: true
     const secondSweep = await runTermiteQuoteRescueSweep({

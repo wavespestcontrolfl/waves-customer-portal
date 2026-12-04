@@ -2483,6 +2483,38 @@ describe('customer-contact classes', () => {
           reason: 'Answered by email',
         });
       });
+
+      test('auto_dispatch_needs_person classifies auto-dispatch-needs-person:* and closes mid-day when moved, cancelled, cleared, or gone', async () => {
+        const conflictRow = note({
+          category: 'schedule_conflict',
+          metadata: {
+            dedupeKey: `auto-dispatch-needs-person:${VISIT}:2026-10-05`,
+            scheduledServiceId: VISIT,
+            scheduledDate: '2026-10-05',
+          },
+        });
+        expect(classify(conflictRow)?.key).toBe('auto_dispatch_needs_person');
+
+        // Still confirmed on the conflict date with window -> stays open
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'confirmed', service_date: '2026-10-05', window_start: '09:00:00' })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: null });
+
+        // Customer moved visit to a new date -> closes immediately
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'confirmed', service_date: '2026-10-12', window_start: '09:00:00' })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit moved off the conflict date' });
+
+        // Visit cancelled or completed -> closes
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'cancelled', service_date: '2026-10-05', window_start: '09:00:00' })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit is no longer pending or confirmed' });
+
+        // Arrival window cleared -> closes
+        mockTables['scheduled_services as ss'] = [visit({ id: VISIT, status: 'confirmed', service_date: '2026-10-05', window_start: null })];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit no longer has an arrival window' });
+
+        // Visit deleted -> closes
+        mockTables['scheduled_services as ss'] = [];
+        expect(await reasonFor(conflictRow)).toEqual({ cls: 'auto_dispatch_needs_person', reason: 'Visit is gone' });
+      });
     });
   });
 });

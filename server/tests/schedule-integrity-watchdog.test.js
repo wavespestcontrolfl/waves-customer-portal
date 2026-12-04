@@ -1669,3 +1669,49 @@ describe('lawn-email gap: a replacement key the cap held back keeps the old one 
     expect(closedBy()).toEqual({ superseded: ['lawn-email-gap:cust-z:no_coordinates'] });
   });
 });
+
+describe('unpricedSeriesAlerts customer names and payment_pending annual prepay wording', () => {
+  const { _unpricedSeriesAlerts: unpricedSeriesAlerts } = require('../services/schedule-integrity-watchdog');
+
+  test('prefixes customer name and distinguishes payment_pending annual prepay invoices from missing prices', () => {
+    const row = unpricedChild({
+      id: 'ss-prepay-1',
+      recurring_parent_id: null,
+      customer_id: 'cust-pp-1',
+      source_estimate_id: 'est-pp-1',
+      service_type: 'Quarterly Pest Control Service',
+      service_date: '2026-08-10',
+    });
+    const customerNames = new Map([['cust-pp-1', 'Jordan Example']]);
+    const pendingPrepayMap = {
+      byEstimate: new Map([['est-pp-1', { invoice_number: 'WPC-2026-9901', total: '492.00', invoice_status: 'draft' }]]),
+      byCustomer: new Map(),
+    };
+    const [prepayAlert] = unpricedSeriesAlerts({
+      upcomingByRoot: new Map([['ss-prepay-1', row]]),
+      overdueByRoot: new Map(),
+      completedByRoot: new Map(),
+      bellSince: new Map(),
+      episodes: true,
+      now: NOW,
+      customerNames,
+      pendingPrepayMap,
+    });
+    expect(prepayAlert[0]).toBe('unpriced-series:ss-prepay-1');
+    expect(prepayAlert[1]).toBe('Jordan Example — Annual prepay unpaid — Quarterly Pest Control Service on 2026-08-10');
+    expect(prepayAlert[2]).toContain('Jordan Example selected Annual Prepay, but prepay invoice WPC-2026-9901 ($492.00) is still draft');
+    expect(prepayAlert[2]).toContain('will close at $0 unless the prepay invoice is paid or the visit is priced first');
+
+    const [plainNamedAlert] = unpricedSeriesAlerts({
+      upcomingByRoot: new Map([['ss-prepay-1', row]]),
+      overdueByRoot: new Map(),
+      completedByRoot: new Map(),
+      bellSince: new Map(),
+      episodes: true,
+      now: NOW,
+      customerNames,
+      pendingPrepayMap: null,
+    });
+    expect(plainNamedAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2026-08-10');
+  });
+});
