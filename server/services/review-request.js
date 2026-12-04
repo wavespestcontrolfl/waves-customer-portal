@@ -36,8 +36,8 @@ function heldTouchSkipReason(heldTouch) {
   return heldTouch?.kind === "friction" ? "ask_held_friction" : "ask_held_repeat";
 }
 
-async function precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
-  if (!recipientIsAccountHolder || !techVoice || fixedDay0) return false;
+async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
+  if (actualChannel !== "sms" || noLinkSend || sequenceId == null || !customer?.id) return false;
   const Drafter = require("./review-ask-drafter");
   if (typeof Drafter.holdIfRecentFriction !== "function") return false;
   return Drafter.holdIfRecentFriction({
@@ -5214,6 +5214,12 @@ const ReviewService = {
     // A null draft (gate off, no grounding, model down, failed verification,
     // or a recipient who isn't the account holder) falls through to the
     // template.
+    // Always check recent cancellation / complaint / billing friction right
+    // before ANY automated cadence SMS ask (fixed Day-0, day0Controlled,
+    // follow-up, yearly_ask, or retry) so a cancel text never gets a review
+    // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
+    const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
+
     if (actualChannel === "sms" && !persistedBody && !noLinkSend && sequenceId != null && !day0Controlled && templateId !== "yearly_ask") {
       // Identity guard (Codex P1, r1): the SMS goes to the RESOLVED service
       // contact. The account's call/SMS history only belongs to the account
@@ -5229,10 +5235,7 @@ const ReviewService = {
       // customBody — reuse the draft already persisted for this exact step so
       // one touch can never send two different drafts (Codex P2, r1).
       // Step 0 is the fixed line (never reused) unless GATE_REVIEW_ASK_DAY0_COMMS is on.
-      // Check recent friction BEFORE reusing any saved draft so a complaint or
-      // billing dispute arriving after the initial draft holds the retry.
       const fixedDay0 = isFixedDay0CadenceStep(techVoice, sequenceStep);
-      const frictionChecked = await precheckCommsFriction({ recipientIsAccountHolder, techVoice, fixedDay0, customer, sequenceId, sequenceStep, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
       if (recipientIsAccountHolder && !fixedDay0) {
         try {
           const prior = await db("review_requests")
