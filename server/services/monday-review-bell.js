@@ -212,26 +212,76 @@ function fellOffList(alerts) {
   };
 }
 
-// Unanswered customer texts and emails still open after 3 quiet days (owner 2026-12-04 "fast path":
-// inbound_sms / inbound_email no longer close via quiet-72h, so this list flags any that sat unanswered 3+ days).
+function staleEntryBucket(entry) {
+  if (entry.category === 'inbound_sms' || entry.classKey === 'tracking_text') return 'sms';
+  if (entry.category === 'inbound_email') return 'email';
+  const link = String(entry.link || '');
+  if (link.startsWith('/admin/estimates')) return 'estimates';
+  if (link.startsWith('/admin/email') || link.startsWith('/admin/communications#tab=email')) return 'email';
+  if (link.startsWith('/admin/communications')) return 'sms';
+  return 'lead';
+}
+
+function staleContactsLink({ hasSms, hasEmail, hasEstimates }) {
+  if (hasSms) return '/admin/communications?needsResponse=true';
+  if (hasEmail) return '/admin/communications#tab=email';
+  return hasEstimates ? '/admin/estimates' : '/admin/leads';
+}
+
+function staleContactsCopy(count, capped, buckets) {
+  const { hasSms, hasEmail, hasEstimates, hasLead } = buckets;
+  const link = staleContactsLink(buckets);
+  const pages = [
+    hasSms && '/admin/communications?needsResponse=true (texts)',
+    hasEmail && '/admin/communications#tab=email (emails)',
+    hasEstimates && '/admin/estimates (draft estimates)',
+    hasLead && '/admin/leads (leads)',
+  ].filter(Boolean);
+  const pageNote = pages.length > 1 ? `Pages: ${pages.join(' and ')}` : `Page: ${link}`;
+  const countStr = `${count}${capped ? '+' : ''}`;
+  if (hasLead && !hasSms && !hasEmail && !hasEstimates) {
+    return {
+      link,
+      phrase: `${countStr} ${plural(count, 'unworked lead', 'unworked leads')} open 3+ days`,
+      header: `Unworked leads still open after 3 days: ${countStr}. ${pageNote}`,
+    };
+  }
+  if (hasEstimates && !hasSms && !hasEmail && !hasLead) {
+    return {
+      link,
+      phrase: `${countStr} ${plural(count, 'draft estimate', 'draft estimates')} open 3+ days`,
+      header: `Draft estimates still open after 3 days: ${countStr}. ${pageNote}`,
+    };
+  }
+  const hasLeadOrDraft = hasLead || hasEstimates;
+  const noun = hasLeadOrDraft
+    ? `unanswered ${plural(count, 'contact or lead', 'contacts or leads')}`
+    : `unanswered ${plural(count, 'text or email', 'texts or emails')}`;
+  const label = hasLeadOrDraft ? 'Unanswered customer contacts and leads' : 'Unanswered customer texts and emails';
+  return { link, phrase: `${countStr} ${noun} open 3+ days`, header: `${label} still open after 3 days: ${countStr}. ${pageNote}` };
+}
+
+// Unanswered customer texts, emails, and unworked new leads still open after 3 quiet days
+// (owner 2026-12-04 "fast path" + Dec 4 notification audit "ok go": inbound_sms / inbound_email / new_lead
+// no longer close via quiet-72h, so this list flags any that sat open 3+ days without follow-up).
 function staleContactsList(stale) {
   const { entryLine, ENTRY_SHOWN } = require('./monday-review-fell-off');
   const entries = stale.entries || [];
   const shown = entries.slice(0, ENTRY_SHOWN);
   const more = stale.count - shown.length;
-  const hasSms = entries.some((e) => e.category === 'inbound_sms');
-  const hasEmail = entries.some((e) => e.category === 'inbound_email');
-  const emailOnly = hasEmail && !hasSms;
-  const link = emailOnly ? '/admin/communications#tab=email' : '/admin/communications?needsResponse=true';
-  const pageNote = hasSms && hasEmail
-    ? 'Pages: /admin/communications?needsResponse=true (texts) and /admin/communications#tab=email (emails)'
-    : `Page: ${link}`;
+  const buckets = new Set(entries.map(staleEntryBucket));
+  const { link, phrase, header } = staleContactsCopy(stale.count, stale.capped, {
+    hasSms: buckets.has('sms'),
+    hasEmail: buckets.has('email'),
+    hasEstimates: buckets.has('estimates'),
+    hasLead: buckets.has('lead'),
+  });
   return {
     key: 'staleContacts',
     count: stale.count,
-    phrase: `${stale.count}${stale.capped ? '+' : ''} unanswered ${plural(stale.count, 'text or email', 'texts or emails')} open 3+ days`,
+    phrase,
     detail: [
-      `Unanswered customer texts and emails still open after 3 days: ${stale.count}${stale.capped ? '+' : ''}. ${pageNote}`,
+      header,
       ...uncheckedNote(stale),
       ...shown.map((entry) => entryLine(entry, shortDate)),
       ...(more > 0 ? [`   +${more} more`] : []),

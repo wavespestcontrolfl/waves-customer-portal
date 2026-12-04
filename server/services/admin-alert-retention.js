@@ -115,11 +115,13 @@ const KEEP_UNTIL_SETTLED_CATEGORIES = [
   'payroll', // money at risk: a failed Mercury paycheck (payroll-mercury-alerts.js)
   'llm_cost', // spend: an AI spend spike must reach the owner
 ];
-// Unanswered customer texts and emails stay open past 72 quiet hours (owner ruling 2026-12-04, "fast path"):
-// they clear when answered (admin-alert-relevance.js), marked Done/Handled by a person, or at the 30-day age30 ceiling.
+// Unanswered customer texts, emails, and unworked new leads stay open past 72 quiet hours
+// (owner rulings 2026-12-04 "fast path" + Dec 4 notification audit "ok go"): they clear when
+// answered/worked (admin-alert-relevance.js), marked Done/Handled by a person, or at the 30-day age30 ceiling.
 const KEEP_OPEN_CONTACT_CATEGORIES = [
   'inbound_sms',
   'inbound_email',
+  'new_lead',
 ];
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };

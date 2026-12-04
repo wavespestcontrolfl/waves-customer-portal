@@ -38,6 +38,11 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 // Group 1 isolates the phone itself so the masked suffix ("***1234") is
 // derived from the phone's last four digits, never the extension's.
 const PHONE_CANDIDATE_RE = /(?<![A-Za-z0-9])(\+?\d[\d\s().-]{6,}\d)(?:\s*(?:extension|ext\.?|x)\s*\d{1,6})?(?![A-Za-z0-9])/gi;
+// Calendar ISO dates at the start of a candidate ("2026-12-04 941-555-0142") or
+// directly after "(" ("••6646 (2026-12-04)" / "••6646 (2026-12-04 & 2026-12-04)")
+// must not merge with a 4-digit card suffix into a fake phone number, while
+// formatted phone numbers with date-shaped suffixes ("+55 11 2026-12-04") still mask.
+const ISO_DATE_SPLIT_RE = /((?:^|(?<=\())(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d))/;
 // URL-encoded E.164 ("phone=%2B19415551212") starts its digit run right after
 // the alphanumeric "B", which the identifier lookbehind above would skip —
 // handle the encoded form first, before the boundary logic runs.
@@ -61,6 +66,12 @@ function maskEmail(value) {
 }
 
 function redactPhoneCandidate(match, phonePart) {
+  if (!match.startsWith('+') && ISO_DATE_SPLIT_RE.test(match)) {
+    return match
+      .split(ISO_DATE_SPLIT_RE)
+      .map((part, idx) => (idx % 2 === 1 ? part : part.replace(PHONE_CANDIDATE_RE, redactPhoneCandidate)))
+      .join('');
+  }
   const digits = String(phonePart || '').replace(/\D/g, '');
   return digits.length >= 10 ? maskPhone(phonePart) : match;
 }
