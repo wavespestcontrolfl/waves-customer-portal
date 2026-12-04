@@ -238,10 +238,12 @@ function spanStorm(hourly, date, startMin, endMin, alerts = null, { thunderMinPc
   const { peak, complete } = spanRain(hourly, date, startMin, endMin, { afterHours: safeAfter });
   const wf = require('../weather-forecast');
   const parseThunder = typeof wf.parseHasThunder === 'function' ? wf.parseHasThunder : () => false;
+  const startMs = dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
+  const endBaseMs = dateMinToEpochMs(date, endMin);
+  const endMs = endBaseMs != null ? endBaseMs + safeAfter * HOUR_MS : null;
   const collected = Array.isArray(hourly) ? collectSpanHours(hourly, date, startMin, endMin, safeAfter) : null;
-  const startMs = collected?.startMs ?? dateMinToEpochMs(date, Math.floor(startMin / 60) * 60);
   const hasThunder = spanHasThunder(collected?.slots, thunderMinPct, parseThunder);
-  const { severeAlerts, advisories } = classifySpanAlerts(alerts, wf, startMs, collected?.endMs ?? null);
+  const { severeAlerts, advisories } = classifySpanAlerts(alerts, wf, startMs, endMs);
   const wetByStorm = severeAlerts.length > 0 || hasThunder;
   const stormLabel = severeAlerts.length > 0 ? severeAlerts[0].event : (hasThunder ? 'thunderstorms' : null);
   return { peak, complete, hasThunder, severeAlerts, advisories, wetByStorm, stormLabel };

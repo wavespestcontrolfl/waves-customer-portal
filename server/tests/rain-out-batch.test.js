@@ -3435,6 +3435,7 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
           technicians: [{ id: 'tech-matt', name: 'Matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, work_days: null }],
           technician_absences: [],
           technician_shifts: [],
+          scheduled_services: [preAssignedStop],
           scheduled_service_addons: [],
           technician_capabilities: [{ technician_id: 'tech-matt', service_category: 'lawn', active: true, capability_level: 'qualified' }],
           property_preferences: [{ customer_id: 'cust-1', mowing_days: ['Wed'], preferred_day: null }],
@@ -3446,11 +3447,28 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       guardTrx.isTransaction = true;
       await expect(moveGuard({ trx: guardTrx, technicianId: 'tech-matt', service: preAssignedStop }))
         .rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED', statusCode: 409 });
-      await expect(memberGuard({ trx: guardTrx, members: [preAssignedStop] }))
+      await expect(memberGuard({ trx: guardTrx, members: [{ id: preAssignedStop.id, customer_id: 'cust-1' }] }))
         .rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED', statusCode: 409 });
     } finally {
       if (prevJobChecks === undefined) delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
       else process.env.GATE_TECH_JOB_TYPE_CHECKS = prevJobChecks;
     }
+
+    // 5) Ungrouped stop with unreadable add-ons stays in outdoor flow (not keptIndoor), and name-mode capabilities work when GATE_TECH_JOB_TYPE_CHECKS is off
+    delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    const ungroupedAddonErr = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [makeStop({ id: 'svc-indoor-base', technician_id: 'tech-1', service_type: 'Termite Inspection Service', service_key_snapshot: 'termite_inspection', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+        loadStopAddons: async () => { throw new Error('addons table timeout'); },
+        withCatalogKeys: async () => [{ name: 'Termite Inspection Service', serviceKey: 'termite_inspection', rain_fit: 'prefer' }],
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+      }),
+    });
+    expect(ungroupedAddonErr.keptIndoor).toHaveLength(0);
+    expect(ungroupedAddonErr.movable).toHaveLength(1);
   });
 });

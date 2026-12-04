@@ -37,7 +37,6 @@ const { normalizePreferences } = require('./auto-dispatch/preferences');
 const {
   applyAssignable, assertAssignableTechnician, isOffDay, loadTechShifts, absentTechDays, shiftBounds,
 } = require('./technician-eligibility');
-const { techJobTypeChecksLive } = require('../config/feature-gates');
 const { categoriesForServices, assertCapabilitiesActive } = require('./technician-capabilities');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-outdoor-hold');
@@ -470,14 +469,14 @@ async function stopIsRainOk(stop, { addonsByServiceId, conn, withCatalogKeysFn }
 }
 
 async function classifyStops({
-  stops, block, conn, withCatalogKeysFn, loadStopAddonsFn = defaultLoadStopAddons, groupMembersFailed = false,
+  stops, block, conn, withCatalogKeysFn, loadStopAddonsFn = defaultLoadStopAddons, groupMembersFailed = false, addonsUnreadable: callerAddonsFailed = false,
 }) {
   const keptIndoor = [];
   const keptOutsideBlock = [];
   const outdoorInBlock = [];
   const allMemberIds = stops.flatMap((s) => s.memberIds);
   let addonsByServiceId = new Map();
-  let addonsUnreadable = false;
+  let addonsUnreadable = Boolean(callerAddonsFailed);
   if (allMemberIds.length) {
     try {
       const addonRows = await loadStopAddonsFn(conn, allMemberIds);
@@ -544,7 +543,7 @@ async function defaultLoadMowingPrefs(conn, customerIds) {
 }
 
 async function defaultLoadTechBlockedCategories(conn, technicianIds) {
-  if (!techJobTypeChecksLive() || !Array.isArray(technicianIds) || !technicianIds.length) return new Map();
+  if (!Array.isArray(technicianIds) || !technicianIds.length) return new Map();
   try {
     const rows = await conn('technician_capabilities').whereIn('technician_id', technicianIds).where({ active: false }).select('technician_id', 'service_category');
     const out = new Map();
@@ -780,7 +779,8 @@ async function previewBatchRainOut({
   const { keptIndoor, keptOutsideBlock, outdoorInBlock } = await classifyStops({
     stops, block: resolvedBlock, conn, withCatalogKeysFn: d.withCatalogKeysFn,
     loadStopAddonsFn: async () => [...addonsByServiceId.values()].flat(),
-    groupMembersFailed: expanded.failed || addonsUnreadable,
+    groupMembersFailed: expanded.failed,
+    addonsUnreadable,
   });
 
   // Guard #2: pre-split reminders-off customers into the Office Call List BEFORE packing/writes.
@@ -1573,18 +1573,16 @@ function guardBlockMinutes(newWindow, service) {
 }
 
 async function assertMowingAllowedForRows(trx, rows, targetDateStr) {
-  const lawnRows = (rows || []).filter((r) => mowingDays.isLawnCareService(r?.service_type));
-  const custIds = [...new Set(lawnRows.map((r) => r?.customer_id).filter(Boolean))];
-  if (!custIds.length) return;
-  const prefRows = await trx('property_preferences').whereIn('customer_id', custIds).select('customer_id', 'preferred_day', 'mowing_days');
-  const byCust = new Map((prefRows || []).map((r) => [String(r.customer_id), r]));
-  for (const row of lawnRows) {
-    const pref = byCust.get(String(row.customer_id)) || null;
-    const norm = normalizePreferences(pref, row.service_type);
-    const rule = mowingDays.ruleFor(pref, norm.preferred_day_indexes);
-    if (rule && mowingDays.blocksDay(targetDateStr, rule)) {
-      throw refuseBatchGuard('RAIN_OUT_MOWING_DAY_BLOCKED', `Destination date ${targetDateStr} conflicts with customer mowing day`);
-    }
+  const byCustomer = new Map();
+  for (const r of rows || []) {
+    if (r?.customer_id && !byCustomer.has(String(r.customer_id))) byCustomer.set(String(r.customer_id), r);
+  }
+  const refuse = (rowId, why) => refuseBatchGuard('RAIN_OUT_MOWING_DAY_BLOCKED', `Cannot move stop ${rowId}: ${why}`);
+  for (const row of byCustomer.values()) {
+    const custTypes = (rows || [])
+      .filter((x) => String(x?.customer_id || '') === String(row.customer_id))
+      .map((x) => x.service_type);
+    await mowingDays.assertDestinationClear(trx, row, targetDateStr, refuse, custTypes);
   }
 }
 
@@ -1599,20 +1597,46 @@ async function assertCapabilitiesWithAddons(trx, techId, rows) {
   await assertCapabilitiesActive(trx, techId, items, (rowId, why) => refuseBatchGuard('RAIN_OUT_CAPABILITY_BLOCKED', `Cannot move stop ${rowId}: ${why}`));
 }
 
-function buildBatchMoveGuards({ targetDateStr, newWindow, fallbackTechId }) {
+async function assertExpectedSourceTechInTrx(trx, service, expectedSourceTechId, isAnchor) {
+  if (expectedSourceTechId === undefined || !isAnchor || !service?.id) return service;
+  const live = await trx('scheduled_services').where({ id: service.id }).forShare().first('id', 'technician_id', 'is_recurring', 'recurring_parent_id', 'service_type', 'service_id', 'service_key_snapshot', 'customer_id');
+  const row = live || service;
+  if (normId(row?.technician_id) !== expectedSourceTechId) {
+    throw refuseBatchGuard('SLOT_TAKEN', 'Technician assignment changed since preview');
+  }
+  return row;
+}
+
+async function reloadFullMembersInTrx(trx, members) {
+  const ids = (members || []).map((m) => m?.id).filter(Boolean);
+  if (!ids.length) return [];
+  const loaded = await trx('scheduled_services').whereIn('id', ids).forShare().select(
+    'id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot', 'technician_id', 'is_recurring', 'recurring_parent_id',
+  );
+  return Array.isArray(loaded) && loaded.length ? loaded : members;
+}
+
+function buildBatchMoveGuards({ anchorId, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech }) {
+  const { keepPlanTechnician } = require('./auto-dispatch/apply');
   return {
     moveGuard: async ({ trx, technicianId, service }) => {
-      const destTechId = technicianId ?? fallbackTechId ?? service?.technician_id ?? null;
+      const srcCheck = hasExpectedSourceTech
+        ? await assertExpectedSourceTechInTrx(trx, service, expectedSourceTechId, String(service?.id || '') === String(anchorId))
+        : service;
+      const destTechId = isCrossTech && fallbackTechId ? fallbackTechId : (technicianId ?? fallbackTechId ?? srcCheck?.technician_id ?? null);
       if (destTechId) {
-        await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: guardBlockMinutes(newWindow, service) });
-        await assertCapabilitiesWithAddons(trx, destTechId, [service]);
+        await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: guardBlockMinutes(newWindow, srcCheck) });
+        await assertCapabilitiesWithAddons(trx, destTechId, [srcCheck]);
       }
-      await assertMowingAllowedForRows(trx, [service], targetDateStr);
+      await assertMowingAllowedForRows(trx, [srcCheck], targetDateStr);
+      if (isCrossTech) await keepPlanTechnician(trx, [srcCheck], destTechId);
     },
     memberGuard: async ({ trx, members }) => {
-      const destTechId = fallbackTechId ?? members?.[0]?.technician_id ?? null;
-      if (destTechId) await assertCapabilitiesWithAddons(trx, destTechId, members);
-      await assertMowingAllowedForRows(trx, members, targetDateStr);
+      const fullMembers = await reloadFullMembersInTrx(trx, members);
+      const destTechId = isCrossTech && fallbackTechId ? fallbackTechId : (fallbackTechId ?? fullMembers[0]?.technician_id ?? null);
+      if (destTechId) await assertCapabilitiesWithAddons(trx, destTechId, fullMembers);
+      await assertMowingAllowedForRows(trx, fullMembers, targetDateStr);
+      if (isCrossTech) await keepPlanTechnician(trx, fullMembers, destTechId);
     },
   };
 }
@@ -1622,12 +1646,12 @@ const normId = (v) => (v != null && v !== '' ? String(v) : null);
 function resolveStrictMovePlan(job, target, targetDateStr) {
   const targetTechId = normId(target?.technicianId);
   const origTechId = normId(job?.technician_id);
-  if (target?.sourceTechnicianId !== undefined && origTechId !== normId(target.sourceTechnicianId)) {
-    return { stale: true };
-  }
+  const hasExpectedSourceTech = target?.sourceTechnicianId !== undefined;
+  const expectedSourceTechId = hasExpectedSourceTech ? normId(target.sourceTechnicianId) : undefined;
+  if (hasExpectedSourceTech && origTechId !== expectedSourceTechId) return { stale: true };
   const isCrossTech = Boolean(targetTechId && targetTechId !== origTechId);
   const forceSingle = target?.isCrossTech === true || target?.approvedScope === 'one_visit';
-  return { stale: false, targetTechId, isCrossTech, wantsSeries: !isCrossTech && !forceSingle && willMoveWholePlan(job, targetDateStr) };
+  return { stale: false, targetTechId, hasExpectedSourceTech, expectedSourceTechId, isCrossTech, wantsSeries: !isCrossTech && !forceSingle && willMoveWholePlan(job, targetDateStr) };
 }
 
 async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
@@ -1637,7 +1661,10 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
   if (plan.stale) {
     return { ok: false, error: 'Technician assignment changed since preview', code: 'SLOT_TAKEN' };
   }
-  const { moveGuard, memberGuard } = buildBatchMoveGuards({ targetDateStr, newWindow, fallbackTechId: plan.targetTechId });
+  const { moveGuard, memberGuard } = buildBatchMoveGuards({
+    anchorId: job.id, expectedSourceTechId: plan.expectedSourceTechId, hasExpectedSourceTech: plan.hasExpectedSourceTech,
+    targetDateStr, newWindow, fallbackTechId: plan.targetTechId, isCrossTech: plan.isCrossTech,
+  });
   const baseOpts = {
     allowLive: true,
     overlapAdvisory: false, // Guard #3: strict non-overlap inside the save transaction!
