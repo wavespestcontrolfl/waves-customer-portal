@@ -27,7 +27,8 @@ export default function ScheduleBlockModal({
   technicians = [],
   apiUrl = "/api",
 }) {
-  const activeStaff = technicians.filter((t) => t && t.active !== false);
+  const [roster, setRoster] = useState([]);
+  const activeStaff = (roster.length > 0 ? roster : technicians).filter((t) => t && t.active !== false);
   const [blocks, setBlocks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -57,7 +58,13 @@ export default function ScheduleBlockModal({
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || "Could not load schedule blocks.");
-        if (!cancelled) setBlocks(Array.isArray(data.blocks) ? data.blocks : []);
+        if (!cancelled) {
+          setBlocks(Array.isArray(data.blocks) ? data.blocks : []);
+          if (Array.isArray(data.staff) && data.staff.length > 0) {
+            setRoster(data.staff);
+            setTechnicianId((prev) => prev || data.staff[0].id);
+          }
+        }
       } catch (err) {
         if (!cancelled) setError(err.message);
       } finally {
@@ -264,7 +271,7 @@ export default function ScheduleBlockModal({
               <input
                 id="block-notes"
                 type="text"
-                maxLength={300}
+                maxLength={255}
                 placeholder="Call link, phone number, or prep note"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}

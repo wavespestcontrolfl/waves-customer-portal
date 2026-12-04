@@ -14,6 +14,7 @@ jest.mock('../services/audit-log', () => ({
 const ADMIN_ID = '11111111-1111-4111-8111-111111111111';
 const TECH_ID = '22222222-2222-4222-8222-222222222222';
 const BLOCK_ID = '33333333-3333-4333-8333-333333333333';
+const NEXT_YEAR = new Date().getUTCFullYear() + 1;
 
 function makeMockDb({ tech, visits = [], insertedRow = null, deletedRow = null, claimedRows = [] }) {
   const techNotifs = [];
@@ -68,14 +69,29 @@ describe('schedule-block-reminders unit guards', () => {
 
   test('createBlock rejects impossible dates, past dates, invalid times, and long titles', async () => {
     const db = makeMockDb({ tech: { id: ADMIN_ID, name: 'Adam', role: 'admin' } });
-    await expect(createBlock({ technicianId: ADMIN_ID, date: '2027-02-30', startTime: '14:00', endTime: '14:30', title: 'Bad date' }, db))
+    await expect(createBlock({ technicianId: ADMIN_ID, date: `${NEXT_YEAR}-02-30`, startTime: '14:00', endTime: '14:30', title: 'Bad date' }, db))
       .rejects.toMatchObject({ status: 400 });
     await expect(createBlock({ technicianId: ADMIN_ID, date: '2020-01-01', startTime: '14:00', endTime: '14:30', title: 'Past' }, db))
       .rejects.toMatchObject({ status: 400 });
-    await expect(createBlock({ technicianId: ADMIN_ID, date: '2027-03-01', startTime: '15:00', endTime: '14:30', title: 'Backwards' }, db))
+    await expect(createBlock({ technicianId: ADMIN_ID, date: `${NEXT_YEAR}-03-01`, startTime: '15:00', endTime: '14:30', title: 'Backwards' }, db))
       .rejects.toMatchObject({ status: 400 });
-    await expect(createBlock({ technicianId: ADMIN_ID, date: '2027-03-01', startTime: '14:00', endTime: '14:30', title: 'x'.repeat(81) }, db))
+    await expect(createBlock({ technicianId: ADMIN_ID, date: `${NEXT_YEAR}-03-01`, startTime: '14:00', endTime: '14:30', title: 'x'.repeat(81) }, db))
       .rejects.toMatchObject({ status: 400 });
+  });
+
+  test('createBlock truncates notes to 255 characters to match DB column', async () => {
+    const db = makeMockDb({ tech: { id: ADMIN_ID, name: 'Adam', role: 'admin' } });
+    const created = await createBlock({
+      technicianId: ADMIN_ID,
+      date: `${NEXT_YEAR}-03-01`,
+      startTime: '14:00',
+      endTime: '14:30',
+      title: 'Long Notes Test',
+      notes: 'n'.repeat(280),
+      reminderMinutesBefore: 15,
+      actorId: ADMIN_ID,
+    }, db);
+    expect(created.notes).toHaveLength(255);
   });
 
   test('createBlock returns 409 when overlapping an open scheduled visit', async () => {
@@ -86,7 +102,7 @@ describe('schedule-block-reminders unit guards', () => {
 
     await expect(createBlock({
       technicianId: TECH_ID,
-      date: '2027-03-01',
+      date: `${NEXT_YEAR}-03-01`,
       startTime: '14:00',
       endTime: '14:30',
       title: 'Meeting',

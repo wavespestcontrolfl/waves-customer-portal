@@ -15,10 +15,12 @@ describeDb('schedule-block-reminders (Postgres)', () => {
   let techId;
   let inactiveTechId;
   let customerId;
-  const JWT_SECRET = process.env.JWT_SECRET || 'test-schedule-block-secret';
+  let jwtSecret;
+  const NEXT_YEAR = new Date().getUTCFullYear() + 1;
 
   beforeAll(async () => {
-    process.env.JWT_SECRET = JWT_SECRET;
+    const config = require('../config');
+    jwtSecret = config.jwt.secret;
     db = require('../models/db');
     service = require('../services/schedule-block-reminders');
 
@@ -65,41 +67,44 @@ describeDb('schedule-block-reminders (Postgres)', () => {
   });
 
   function signToken(id, role) {
-    return jwt.sign({ id, role, tv: 1 }, JWT_SECRET, { expiresIn: '1h' });
+    return jwt.sign({ technicianId: id, role, type: 'access', tokenVersion: 1 }, jwtSecret, { expiresIn: '1h' });
   }
 
   test('computes DST-accurate UTC reminder_at for winter (EST) and summer (EDT)', async () => {
+    const winterDate = `${NEXT_YEAR}-01-15`;
     const winter = await service.createBlock({
       technicianId: adminId,
-      date: '2027-01-15',
+      date: winterDate,
       startTime: '14:00',
       endTime: '14:30',
       title: 'Winter Call',
       reminderMinutesBefore: 15,
       actorId: adminId,
     }, db);
-    // 2027-01-15 14:00 EST (UTC-5) = 19:00 UTC; minus 15m = 18:45 UTC
-    expect(new Date(winter.reminder_at).toISOString()).toBe('2027-01-15T18:45:00.000Z');
+    // 14:00 EST (UTC-5) = 19:00 UTC; minus 15m = 18:45 UTC
+    expect(new Date(winter.reminder_at).toISOString()).toBe(`${winterDate}T18:45:00.000Z`);
 
+    const summerDate = `${NEXT_YEAR}-07-15`;
     const summer = await service.createBlock({
       technicianId: adminId,
-      date: '2027-07-15',
+      date: summerDate,
       startTime: '14:00',
       endTime: '14:30',
       title: 'Summer Call',
       reminderMinutesBefore: 15,
       actorId: adminId,
     }, db);
-    // 2027-07-15 14:00 EDT (UTC-4) = 18:00 UTC; minus 15m = 17:45 UTC
-    expect(new Date(summer.reminder_at).toISOString()).toBe('2027-07-15T17:45:00.000Z');
+    // 14:00 EDT (UTC-4) = 18:00 UTC; minus 15m = 17:45 UTC
+    expect(new Date(summer.reminder_at).toISOString()).toBe(`${summerDate}T17:45:00.000Z`);
   });
 
   test('returns 409 when block overlaps an open scheduled visit for that technician', async () => {
+    const overlapDate = `${NEXT_YEAR}-02-10`;
     await db('scheduled_services').insert({
       id: randomUUID(),
       customer_id: customerId,
       technician_id: techId,
-      scheduled_date: '2027-02-10',
+      scheduled_date: overlapDate,
       window_start: '13:30:00',
       estimated_duration_minutes: 60,
       service_type: 'General Pest Control',
@@ -108,7 +113,7 @@ describeDb('schedule-block-reminders (Postgres)', () => {
 
     await expect(service.createBlock({
       technicianId: techId,
-      date: '2027-02-10',
+      date: overlapDate,
       startTime: '14:00',
       endTime: '14:30',
       title: 'Overlapping Meeting',
@@ -157,10 +162,26 @@ describeDb('schedule-block-reminders (Postgres)', () => {
     expect(claimed.map((r) => r.id)).not.toContain(past.id);
   });
 
+  test('claims at-start (0 min) reminders right after start time while block is still active', async () => {
+    const [atStart] = await db('tech_schedule_blocks').insert({
+      technician_id: techId,
+      date: '2099-06-15',
+      start_time: '00:00:00',
+      end_time: '23:59:00',
+      block_type: 'blocked',
+      title: 'At Start Reminder',
+      reminder_minutes_before: 0,
+      reminder_at: new Date(Date.now() - 30_000),
+    }).returning('*');
+
+    const claimed = await service.claimDueBlocks(db);
+    expect(claimed.map((r) => r.id)).toContain(atStart.id);
+  });
+
   test('deleteBlock refuses non-feature rows where title is NULL', async () => {
     const [other] = await db('tech_schedule_blocks').insert({
       technician_id: techId,
-      date: '2027-03-01',
+      date: `${NEXT_YEAR}-03-01`,
       start_time: '12:00:00',
       end_time: '13:00:00',
       block_type: 'lunch',
@@ -242,7 +263,7 @@ describeDb('schedule-block-reminders (Postgres)', () => {
     const postRes = await fetch(`${baseUrl}/api/admin/schedule/blocks`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ technician_id: techId, date: '2027-04-01', start_time: '10:00', end_time: '10:30', title: 'Blocked' }),
+      body: JSON.stringify({ technician_id: techId, date: `${NEXT_YEAR}-04-01`, start_time: '10:00', end_time: '10:30', title: 'Blocked' }),
     });
     expect(postRes.status).toBe(403);
 

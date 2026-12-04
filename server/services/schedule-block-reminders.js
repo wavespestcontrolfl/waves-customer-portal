@@ -68,12 +68,11 @@ async function countOverlappingVisits(conn, technicianId, date, startMin, endMin
   const rows = await conn('scheduled_services')
     .where({ technician_id: technicianId, scheduled_date: date })
     .whereNotIn('status', CLOSED_VISIT_STATUSES)
-    .select('id', 'window_start', 'scheduled_time', 'estimated_duration_minutes');
+    .select('id', 'window_start', 'estimated_duration_minutes');
 
   let conflicts = 0;
   for (const r of rows) {
-    const rawStart = r.window_start || r.scheduled_time;
-    const vStart = parseTimeToMinutes(rawStart);
+    const vStart = parseTimeToMinutes(r.window_start);
     if (vStart === null) continue;
     const dur = Number(r.estimated_duration_minutes) > 0 ? Number(r.estimated_duration_minutes) : 60;
     const vEnd = vStart + dur;
@@ -117,7 +116,7 @@ function validateBlockInput({ technicianId, date, startTime, endTime, title, not
     normStart: normalizeTime(startTime),
     normEnd: normalizeTime(endTime),
     cleanTitle,
-    cleanNotes: trimmedNotes ? trimmedNotes.slice(0, 300) : null,
+    cleanNotes: trimmedNotes ? trimmedNotes.slice(0, 255) : null,
     remMins: parseReminderMinutes(reminderMinutesBefore),
   };
 }
@@ -207,6 +206,13 @@ async function listBlocks({ from, to, technicianId } = {}, conn = db) {
   return rows.map((r) => ({ ...r, date: formatDateOnly(r.date) }));
 }
 
+async function listActiveStaff(conn = db) {
+  return conn('technicians')
+    .where({ active: true })
+    .orderBy('name', 'asc')
+    .select('id', 'name', 'role');
+}
+
 async function deleteBlock(id, actorId = null, conn = db) {
   if (!UUID_RE.test(String(id || ''))) {
     throw new ScheduleBlockError(400, 'Invalid block ID.');
@@ -242,7 +248,11 @@ async function claimDueBlocks(conn = db) {
         AND reminder_at IS NOT NULL
         AND reminder_sent_at IS NULL
         AND reminder_at <= NOW()
-        AND ((date + start_time) AT TIME ZONE 'America/New_York') > NOW()
+        AND ((date + end_time) AT TIME ZONE 'America/New_York') > NOW()
+        AND (
+          ((date + start_time) AT TIME ZONE 'America/New_York') > NOW()
+          OR (reminder_minutes_before = 0 AND reminder_at >= NOW() - interval '15 minutes')
+        )
       ORDER BY reminder_at ASC
       LIMIT ?
       FOR UPDATE SKIP LOCKED
@@ -329,6 +339,7 @@ module.exports = {
   ScheduleBlockError,
   createBlock,
   listBlocks,
+  listActiveStaff,
   deleteBlock,
   claimDueBlocks,
   deliverBlockReminder,

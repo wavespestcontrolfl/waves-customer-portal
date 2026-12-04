@@ -5,6 +5,7 @@ const {
   ScheduleBlockError,
   createBlock,
   listBlocks,
+  listActiveStaff,
   deleteBlock,
 } = require('../services/schedule-block-reminders');
 
@@ -12,12 +13,15 @@ router.use(adminAuthenticate, requireAdmin);
 
 router.get('/', async (req, res, next) => {
   try {
-    const blocks = await listBlocks({
-      from: req.query.from,
-      to: req.query.to,
-      technicianId: req.query.technician_id,
-    });
-    res.json({ blocks });
+    const [blocks, staff] = await Promise.all([
+      listBlocks({
+        from: req.query.from,
+        to: req.query.to,
+        technicianId: req.query.technician_id,
+      }),
+      listActiveStaff(),
+    ]);
+    res.json({ blocks, staff });
   } catch (err) {
     next(err);
   }
