@@ -25,20 +25,21 @@
 //     mechanism rather than switched to this fetch-based one.
 // Today this hook effectively seeds cockroach visits; it applies to any
 // other program the owner later adds a completionDefaultProducts list to.
-const OWNED_ELSEWHERE_PROGRAM_KEYS = new Set(['lawn', 'pest']);
+const OWNED_ELSEWHERE_PROGRAM_KEYS = new Set(['lawn']);
 
-// True when GET /admin/dispatch/:serviceId/default-products returned
-// products this hook should seed — a non-empty list from a program no
-// other client mechanism already owns, AND from the curated protocol
-// visit specifically (source: 'protocol_visit' — the only non-empty
-// source the resolver returns; 'excluded_lawn' and 'none' both answer no
-// products). A program the owner hasn't curated yet (mosquito, termite,
-// tree & shrub, rodent, bed bug, palm) simply seeds nothing until
-// protocols.json gets its own completionDefaultProducts list.
+function isOwnedElsewhereProgram(response) {
+  if (OWNED_ELSEWHERE_PROGRAM_KEYS.has(response?.programKey)) return true;
+  if (response?.programKey === 'pest') {
+    const mv = response.matchedVisit;
+    return !mv || mv.visit === 1 || mv.reason === 'general_pest';
+  }
+  return false;
+}
+
 export function shouldApplyProtocolCompletionDefaults(response) {
   if (!response || typeof response !== 'object') return false;
   if (response.source !== 'protocol_visit') return false;
-  if (OWNED_ELSEWHERE_PROGRAM_KEYS.has(response.programKey)) return false;
+  if (isOwnedElsewhereProgram(response)) return false;
   return Array.isArray(response.products) && response.products.length > 0;
 }
 
@@ -88,7 +89,7 @@ export function labelUseItemFor(response, productId) {
 // The visit card's own tank rate for this product (response.cardRates: the bed bug cards' Antapex at 20 g per gallon, catalog
 // band 10-30), or null. It covers every line of the card, also one the visit does not seed (the bed bug follow-up).
 function cardRateFor(response, productId) {
-  if (!Array.isArray(response?.cardRates) || OWNED_ELSEWHERE_PROGRAM_KEYS.has(response.programKey)) return null;
+  if (!Array.isArray(response?.cardRates) || isOwnedElsewhereProgram(response)) return null;
   return response.cardRates.find((row) => String(row?.id) === String(productId)) || null;
 }
 

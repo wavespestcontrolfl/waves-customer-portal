@@ -432,10 +432,10 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
       expect(result.programKey).toBe('cockroach');
       expect(result.matchedVisit.visit).toBe(2);
       expect(result.source).toBe('protocol_visit');
-      expect(result.names).toEqual(['LESCO Crosscheck Plus', 'Advion WDG Granular']);
+      expect(result.names).toEqual(['LESCO Crosscheck Plus', 'Advion Insect Granule']);
       expect(result.methodsByName).toEqual({
         'lesco crosscheck plus': 'spot_treatment',
-        'advion wdg granular': 'granular_broadcast',
+        'advion insect granule': 'granular_broadcast',
       });
     }
   });

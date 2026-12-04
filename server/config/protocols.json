@@ -3465,14 +3465,14 @@
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Advion WDG Granular"
+              "Advion Insect Granule"
             ],
             "completionApplicationMethod": "granular_broadcast"
           }
         },
         "completionDefaultProducts": [
           "LESCO Crosscheck Plus",
-          "Advion WDG Granular"
+          "Advion Insect Granule"
         ],
         "material_cost": "inventory",
         "labor_cost": "standard",

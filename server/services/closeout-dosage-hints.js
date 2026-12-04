@@ -1,4 +1,4 @@
-const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
+const { isCommercialProperty, normalizePropertyType } = require('./pricing-engine/commercial-helpers');
 const { reviewedAreas, propertyServiceAreasEnabled } = require('./property-service-areas');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
@@ -124,10 +124,29 @@ async function loadLookupDims(address, deps) {
   } catch { return {}; }
 }
 
+const RESIDENTIAL_PROPERTY_TYPES = new Set([
+  'single_family',
+  'townhome_end',
+  'townhome_interior',
+  'duplex',
+  'condo_ground',
+  'condo_upper',
+]);
+
+function classifyPropertyType(raw) {
+  if (!raw) return null;
+  if (isCommercialProperty({ propertyType: raw })) return 'commercial';
+  const norm = normalizePropertyType(raw);
+  return RESIDENTIAL_PROPERTY_TYPES.has(norm) ? 'residential' : null;
+}
+
 function resolvePropertyType({ property, customer, isPrimary, estimateDims }) {
-  const raw = property?.property_type || estimateDims.propertyType || (isPrimary ? customer?.property_type : null) || null;
-  if (!raw) return 'unknown';
-  return isCommercialProperty({ propertyType: raw }) ? 'commercial' : 'residential';
+  const candidates = [property?.property_type, estimateDims.propertyType, isPrimary ? customer?.property_type : null];
+  for (const raw of candidates) {
+    const classified = classifyPropertyType(raw);
+    if (classified) return classified;
+  }
+  return 'unknown';
 }
 
 function resolveStationBait({ profile, propertyType, catalog }) {

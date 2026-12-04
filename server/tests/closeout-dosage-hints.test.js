@@ -128,4 +128,34 @@ describe('loadCloseoutDosageHints', () => {
     const ambTermite = await loadCloseoutDosageHints(multiDb, { id: 's3', customer_id: 'c2' }, { profile: { findingsType: 'termite_bait_station' }, catalog: CATALOG });
     expect(ambTermite.stationBait).toMatchObject({ productId: 'trelona-cart', perStation: 2, unit: 'each' });
   });
+
+  test('preserves unknown propertyType instead of treating it as residential and does not shadow commercial customer', async () => {
+    const unknownDb = fakeDb({
+      customers: [{ id: 'c3', address_line1: '300 Elm St', city: 'Sarasota', zip: '34231', property_type: 'UNKNOWN' }],
+      customer_properties: [{ id: 'p3', customer_id: 'c3', is_primary: true, active: true, address_line1: '300 Elm St', city: 'Sarasota', zip: '34231', property_type: null }],
+      estimates: [{
+        id: 'e3', customer_id: 'c3', status: 'accepted', archived_at: null,
+        address: '300 Elm St, Sarasota, FL 34231',
+        estimate_data: { engineInputs: { propertyType: 'unknown' } },
+      }],
+      customer_turf_profiles: [],
+    });
+    const unk = await loadCloseoutDosageHints(unknownDb, { id: 's4', customer_id: 'c3', property_id: 'p3' }, { profile: { findingsType: 'rodent_bait_station' }, catalog: CATALOG, deps: { getCachedLookup: async () => null } });
+    expect(unk.propertyType).toBe('unknown');
+    expect(unk.stationBait).toBeNull();
+
+    const commDb = fakeDb({
+      customers: [{ id: 'c4', address_line1: '400 Bay Rd', city: 'Sarasota', zip: '34231', property_type: 'commercial' }],
+      customer_properties: [{ id: 'p4', customer_id: 'c4', is_primary: true, active: true, address_line1: '400 Bay Rd', city: 'Sarasota', zip: '34231', property_type: null }],
+      estimates: [{
+        id: 'e4', customer_id: 'c4', status: 'accepted', archived_at: null,
+        address: '400 Bay Rd, Sarasota, FL 34231',
+        estimate_data: { engineInputs: { propertyType: 'unknown' } },
+      }],
+      customer_turf_profiles: [],
+    });
+    const comm = await loadCloseoutDosageHints(commDb, { id: 's5', customer_id: 'c4', property_id: 'p4' }, { profile: { findingsType: 'rodent_bait_station' }, catalog: CATALOG, deps: { getCachedLookup: async () => null } });
+    expect(comm.propertyType).toBe('commercial');
+    expect(comm.stationBait).toMatchObject({ name: 'Contrac Blox' });
+  });
 });
