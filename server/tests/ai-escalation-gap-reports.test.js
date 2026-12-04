@@ -12,8 +12,6 @@ const mockRecordGap = jest.fn(async () => []);
 jest.mock('../services/agent-gap-reports', () => ({ recordGap: (...args) => mockRecordGap(...args) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/context-aggregator', () => jest.fn().mockImplementation(() => ({})));
-jest.mock('../services/ai-assistant/tools-expanded', () => ({ executeToolCall: jest.fn() }));
-jest.mock('../services/ai-assistant/managed-agent-config', () => ({ AGENT_CONFIG: { model: 'assistant-model' } }));
 jest.mock('../services/llm-dispatch-metrics', () => ({ recordSessionUsage: jest.fn() }));
 
 // Both escalate() implementations run the same three queries (insert

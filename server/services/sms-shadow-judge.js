@@ -45,7 +45,7 @@
 const MODELS = require('../config/models');
 const db = require('../models/db');
 const logger = require('./logger');
-const { CUSTOMER_SMS_HOUSE_VOICE } = require('./ai-assistant/managed-agent-config');
+const { CUSTOMER_SMS_HOUSE_VOICE } = require('./sms-house-voice');
 const { createDeepMessage } = require('./llm/deep');
 
 const PROMPT_VERSION = 'shadow_judge_v1';

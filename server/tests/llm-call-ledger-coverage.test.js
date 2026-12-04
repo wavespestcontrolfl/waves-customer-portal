@@ -27,10 +27,9 @@ const SERVER_DIR = path.join(__dirname, '..');
 const SESSION_RUNNERS = {
   agent_bi: 'bi-agent.js',
   agent_lead: 'lead-response-agent.js',
-  agent_content: 'content/content-agent.js',
+  agent_content: 'content/agents/agent-dispatcher.js',
   agent_meta: 'content/agents/agent-dispatcher.js',
   agent_backlink: 'seo/backlink-strategy-agent.js',
-  agent_assistant: 'ai-assistant/managed-assistant.js',
 };
 
 // Call-ledger lanes with NO lane label at their call site — 66 after S2a
@@ -146,7 +145,6 @@ const KNOWN_UNWRAPPED = {
   'services/collections/outbound-voice/collections-conversation.js': [1, 'voice_relay_collections streams; each finished or failed round is recorded through recordStreamedMessage'],
   'services/treatment-zone-suggest.js': [1, 'treatment_zone: Gemini primary is a raw fetch'],
   'services/turf-height-ocr.js': [1, 'turf_ocr: Gemini primary is a raw fetch'],
-  'services/property-lookup/ai-property-lookup.js': [1, 'property_trio: OpenAI and Gemini legs are raw fetches; lookupStoriesEvidenceFromAI wrapped in ledgerCall'],
   'services/seo/llm-mention-prober.js': [1, 'mentions_prober: a measurement probe (search), recorded by design as unrecordable'],
   'services/twilio.js': [1, "Twilio's SMS client — its messages.create is Twilio's API, not Anthropic"],
 };

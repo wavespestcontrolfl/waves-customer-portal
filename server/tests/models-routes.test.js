@@ -21,11 +21,12 @@ describe('models registry — cross-provider routing', () => {
 
   test('cross-provider defaults (env or fallback)', () => {
     const M = require('../config/models');
-    expect(M.OPENAI_BALANCED).toBe(process.env.MODEL_OPENAI_BALANCED || process.env.MODEL_OPENAI_BEST || 'gpt-5.6-terra');
+    expect(M.OPENAI_BALANCED).toBe(process.env.MODEL_OPENAI_BALANCED || process.env.MODEL_OPENAI_BEST || 'gpt-6.2-sol');
     expect(M.OPENAI_BEST).toBe(M.OPENAI_BALANCED);
-    expect(M.OPENAI_FAST).toBe(process.env.MODEL_OPENAI_FAST || 'gpt-5.6-luna');
+    expect(M.OPENAI_FAST).toBe(process.env.MODEL_OPENAI_FAST || 'gpt-6.2-sol');
     expect(M.OPENAI_REPORT_WRITER).toBe(process.env.MODEL_OPENAI_REPORT_WRITER || 'gpt-5.6-sol');
     expect(M.GEMINI_VISION_BEST).toBe(process.env.MODEL_GEMINI_VISION || 'gemini-3.8-flash');
+    expect(M.MODEL_CATALOG['claude-haiku-5-5']).toEqual({ label: 'Claude Haiku 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current' });
   });
 
   test('MODEL_OPENAI_BEST env override flows into OPENAI_BEST + ROUTES', () => {
@@ -125,7 +126,7 @@ describe('models registry — cross-provider routing', () => {
     const M = require('../config/models');
     expect(M.TEXT_POLICIES.lawnVisitAssessment.primary).toEqual({ provider: 'gemini', model: M.GEMINI_LAWN_ASSESSMENT });
     expect(M.TEXT_POLICIES.lawnVisitAssessment.fallback).toEqual({ provider: 'openai', model: M.OPENAI_LAWN_ASSESSMENT });
-    expect(M.OPENAI_LAWN_ASSESSMENT).toBe(process.env.MODEL_OPENAI_LAWN_ASSESSMENT || 'gpt-6-sol');
+    expect(M.OPENAI_LAWN_ASSESSMENT).toBe(process.env.MODEL_OPENAI_LAWN_ASSESSMENT || 'gpt-6.2-sol');
     // The pest identifier's Astra second look is untouched.
     expect(M.TEXT_POLICIES.photoIdVision.fallback).toEqual({ provider: 'openai', model: M.OPENAI_FRONTIER });
   });
