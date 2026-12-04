@@ -460,9 +460,12 @@ async function acquireOccupancyLocks(trx, dateStrs) {
 // Matches createSelfBooking's commit-gate status predicate. See header.
 const DEFAULT_EXCLUDE_STATUSES = NOT_A_ROUTE_STOP_STATUSES;
 
+const SIZING_STOP_COLUMNS = [
+  'property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+];
+
 const CONFLICT_COLUMNS = [
-  'id', 'customer_id', 'property_id', 'technician_id', 'scheduled_date',
-  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+  'id', 'customer_id', 'technician_id', 'scheduled_date',
   'window_start', 'window_end', 'status', 'service_type', 'service_key_snapshot',
   'estimated_duration_minutes', 'reservation_expires_at', 'source_estimate_id',
   'reservation_service_mix',
@@ -990,7 +993,7 @@ async function findConflictingVisitsWithTravel({
     });
   }
   const rows = await query
-    .select(...CONFLICT_COLUMNS.map((c) => `scheduled_services.${c}`), ...guardedCoordSelects(db))
+    .select(...CONFLICT_COLUMNS.map((c) => `scheduled_services.${c}`), ...SIZING_STOP_COLUMNS.map((c) => `scheduled_services.${c}`), ...guardedCoordSelects(db))
     .orderBy('scheduled_services.window_start', 'asc');
   if (!Array.isArray(rows)) return [];
 
@@ -1076,7 +1079,7 @@ async function queryOccupiedWindowRows({
       .whereNotNull('scheduled_services.window_start');
     excludeHeld(query, 'scheduled_services');
     if (excludeIds.length) query.whereNotIn('scheduled_services.id', excludeIds);
-    return query.select(...CONFLICT_COLUMNS.map((c) => `scheduled_services.${c}`), ...guardedCoordSelects(db));
+    return query.select(...CONFLICT_COLUMNS.map((c) => `scheduled_services.${c}`), ...SIZING_STOP_COLUMNS.map((c) => `scheduled_services.${c}`), ...guardedCoordSelects(db));
   }
   const query = db('scheduled_services')
     .whereBetween('scheduled_date', [dateFrom, dateTo])

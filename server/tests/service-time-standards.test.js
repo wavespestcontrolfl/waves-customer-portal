@@ -12,7 +12,7 @@ describe('canonical service time standards', () => {
     expect(SERVICE_TIME_STANDARDS.monthlyLawn).toEqual({ planMinutes: 20, workMinutes: 20 });
     expect(SERVICE_TIME_STANDARDS.oneTimePest).toEqual({ planMinutes: 40, workMinutes: 30 });
     expect(SERVICE_TIME_STANDARDS.semiannualPest).toEqual({ planMinutes: 40, workMinutes: 30 });
-    expect(SERVICE_TIME_STANDARDS.pestReService).toEqual({ planMinutes: 20, workMinutes: 20 });
+    expect(SERVICE_TIME_STANDARDS.pestReService).toEqual({ planMinutes: 15, workMinutes: 15 });
     expect(SERVICE_TIME_STANDARDS.treeShrub).toEqual({ planMinutes: 25, workMinutes: 25 });
     expect(SERVICE_TIME_STANDARDS.mosquito).toEqual({ planMinutes: 30, workMinutes: 30 });
     expect(SERVICE_TIME_STANDARDS.wdoInspection).toEqual({ planMinutes: 40, workMinutes: 35 });
