@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import useStationRegistry from './useStationRegistry';
 
 const TRAP_COUNT_OUT_TYPES = new Set(['rodent_exclusion', 'rodent_trapping']);
 
@@ -12,25 +12,17 @@ export function countTrappingStationsFromPayload(res) {
   return count > 0 ? count : null;
 }
 
-// Loads the property's active trapping roster independently of the visit's
-// station-check program so rodent_exclusion final checks (which carry no
-// stationProgram or traps_checked field) can compare traps_removed against
-// the prior traps set. Fail-soft: never blocks completion if unavailable.
+// Loads the property's active trapping roster via the shared station-registry
+// hook so rodent_exclusion final checks (which carry no stationProgram or
+// traps_checked field) can compare traps_removed against the prior traps set.
 export default function usePriorTrapsSet({ serviceId, request, active, loadedCount = null }) {
-  const [fetchedCount, setFetchedCount] = useState(null);
   const hasLoaded = Number.isInteger(loadedCount) && loadedCount > 0;
-
-  useEffect(() => {
-    if (!active || hasLoaded || !serviceId || typeof request !== 'function') {
-      setFetchedCount(null);
-      return undefined;
-    }
-    let cancelled = false;
-    request(`/admin/dispatch/${serviceId}/property-map`)
-      .then((res) => { if (!cancelled) setFetchedCount(countTrappingStationsFromPayload(res)); })
-      .catch(() => { if (!cancelled) setFetchedCount(null); });
-    return () => { cancelled = true; };
-  }, [active, hasLoaded, serviceId, request]);
-
-  return hasLoaded ? loadedCount : fetchedCount;
+  const { registry } = useStationRegistry({
+    serviceId,
+    request,
+    program: 'trapping',
+    active: Boolean(active && !hasLoaded && serviceId && typeof request === 'function'),
+  });
+  if (hasLoaded) return loadedCount;
+  return registry.state === 'ready' && registry.stations.length > 0 ? registry.stations.length : null;
 }

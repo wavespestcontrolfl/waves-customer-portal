@@ -367,9 +367,14 @@ async function resolveCloseoutRequirementsSnapshotForCompletion({
   try {
     const requirements = await trx.transaction(async (sp) => {
       let resolvedKey = serviceKey || null;
-      if (!resolvedKey && typeof sp?.schema?.hasTable === 'function' && (await sp.schema.hasTable('scheduled_services'))) {
-        const snapRow = await sp('scheduled_services').where({ id: serviceId }).first('service_key_snapshot').catch(() => null);
-        resolvedKey = snapRow?.service_key_snapshot || null;
+      if (!resolvedKey && UUID_RE.test(String(serviceId))
+        && typeof sp?.schema?.hasTable === 'function' && (await sp.schema.hasTable('scheduled_services'))) {
+        try {
+          const snapRow = await sp.transaction((inner) => inner('scheduled_services').where({ id: serviceId }).first('service_key_snapshot'));
+          resolvedKey = snapRow?.service_key_snapshot || null;
+        } catch {
+          resolvedKey = null;
+        }
       }
       const map = await resolveCloseoutRequirementsForJobs(
         [{ id: serviceId, service_id: catalogServiceId, service_type: serviceType, service_key_snapshot: resolvedKey }],

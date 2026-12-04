@@ -101,9 +101,12 @@ describe('the forms, the schema and the prompt', () => {
     expect(voiceFieldsFor('german_roach_knockdown').map((field) => field.key)).not.toContain('rooms_treated');
     expect(voiceFieldsFor('pest_inspection').map((field) => field.key)).not.toContain('pests_identified');
     const wildlife = voiceFieldsFor('wildlife_trapping').map((field) => field.key);
-    expect(wildlife).toEqual(expect.arrayContaining(['traps_checked', 'captures']));
-    // A required internal field (the trap visit) is the technician's to say.
-    expect(voiceFieldsFor('rodent_trapping').map((field) => field.key)).toContain('trap_visit_type');
+    expect(wildlife).toEqual(expect.arrayContaining(['target_animal', 'evidence_observed']));
+    expect(wildlife).not.toContain('traps_checked');
+    // A required internal field (the trap visit) and counts are the technician's to say.
+    expect(voiceFieldsFor('rodent_trapping').map((field) => field.key)).toEqual(
+      expect.arrayContaining(['trap_visit_type', 'traps_checked', 'captures', 'traps_removed']),
+    );
     expect(voiceFieldsFor('termite_bait_station').map((field) => field.key)).not.toContain('active_station_location');
   });
 
