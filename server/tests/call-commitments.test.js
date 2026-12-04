@@ -1451,6 +1451,8 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
 
     function makeEmailConn({
       emailMsgs = [],
+      emailPages = null,
+      emailError = null,
       estimates = [],
       webhookEvents = [],
       leadRows = [],
@@ -1459,6 +1461,12 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       specificServiceName = null,
       onLeadsQuery = null,
     } = {}) {
+      let emailPageIdx = 0;
+      const nextEmailPage = () => {
+        if (emailError) throw emailError;
+        if (Array.isArray(emailPages)) return emailPages[emailPageIdx++] || [];
+        return emailMsgs;
+      };
       const conn = jest.fn((table) => {
         let isLeadReusedOrDirect = false;
         let isByEstId = false;
@@ -1487,7 +1495,7 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
               if (onLeadsQuery) onLeadsQuery();
               return leadRows;
             }
-            if (table === 'email_messages') return emailMsgs;
+            if (table === 'email_messages') return nextEmailPage();
             if (table === 'sendgrid_webhook_events') return webhookEvents;
             if (table === 'estimates') return isByEstId ? estimates : [];
             return [];
@@ -1508,13 +1516,13 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
             }
             return null;
           }),
-          then: (res, rej) => Promise.resolve(
+          then: (res, rej) => Promise.resolve().then(() => (
             table === 'leads' ? leadRows
-              : table === 'email_messages' ? emailMsgs
+              : table === 'email_messages' ? nextEmailPage()
                 : table === 'sendgrid_webhook_events' ? webhookEvents
                   : (table === 'estimates' && isByEstId) ? estimates
-                    : [],
-          ).then(res, rej),
+                    : []
+          )).then(res, rej),
         };
         return q;
       });
@@ -1776,5 +1784,105 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
       { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send lawn care quote' },
       call,
     )).toBeNull();
+
+    // Estimate later edited to add lawn care must NOT retroactively fulfill from an earlier pest-only email snapshot,
+    // whereas a subsequent estimate.updated_delivery snapshot naming both services fulfills the promise
+    const dualEditedEst = {
+      ...termiteEst,
+      id: 'est-edited-1',
+      service_interest: 'Pest Control + Lawn Care',
+      estimate_data: { result: { results: { pest: { ann: 400 }, lawn: { ann: 900 } } } },
+    };
+    const oldPestOnlyMsg = {
+      ...ccMsg,
+      id: 'em-edit-1',
+      estimate_id: 'est-edited-1',
+      payload_snapshot: JSON.stringify({ service_summary: 'Pest Control' }),
+    };
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [oldPestOnlyMsg],
+        estimates: [dualEditedEst],
+        webhookEvents: [ccDeliveredEvent],
+        askedCategory: 'lawn_care',
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send lawn care quote' },
+      call,
+    )).toBeNull();
+
+    const updatedDualMsg = {
+      ...ccMsg,
+      id: 'em-edit-2',
+      estimate_id: 'est-edited-1',
+      sent_at: sentAt2,
+      provider_message_id: 'sg-cc-2',
+      payload_snapshot: JSON.stringify({ service_summary: 'Pest Control + Lawn Care' }),
+    };
+    expect(await resolveFulfillment(
+      makeEmailConn({
+        emailMsgs: [oldPestOnlyMsg, updatedDualMsg],
+        estimates: [dualEditedEst],
+        webhookEvents: [
+          ccDeliveredEvent,
+          { message_id: 'sg-cc-2', email: 'alex.taylor@acme-builders.invalid', event_type: 'delivered' },
+        ],
+        askedCategory: 'lawn_care',
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send lawn care quote' },
+      call,
+    )).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-edited-1',
+      matched_at: sentAt2,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+    });
+
+    // Unverified candidates on page 1 do not stop pagination before a delivered match on page 2
+    const bouncedPage = Array.from({ length: 200 }, (_, i) => ({
+      id: `em-b-${i}`,
+      estimate_id: 'est-other',
+      sent_at: sentAt,
+      status: 'bounced',
+      provider_message_id: `sg-b-${i}`,
+      recipient_email_snapshot: 'colleague@acme-builders.invalid',
+      cc_email_snapshot: JSON.stringify(['alex.taylor@acme-builders.invalid']),
+    }));
+    const page2Hit = await resolveFulfillment(
+      makeEmailConn({
+        emailPages: [bouncedPage, [{ ...ccMsg, id: 'em-page-2', sent_at: sentAt2 }]],
+        estimates: [termiteEst],
+        webhookEvents: [ccDeliveredEvent],
+      }),
+      { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send termite quote' },
+      call,
+    );
+    expect(page2Hit).toEqual({
+      kind: 'estimate_sent',
+      record_type: 'estimate',
+      record_id: 'est-cc-1',
+      matched_at: sentAt2,
+      strength: 'association',
+      basis: 'estimate_email_or_cc_delivered_within_14_days',
+    });
+
+    // DB lookup errors strip Knex SQL bindings / customer emails before propagating
+    let caughtErr = null;
+    try {
+      await resolveFulfillment(
+        makeEmailConn({
+          callerEmail: 'secret.user@gmail.com',
+          emailError: Object.assign(new Error("select * where strpos(..., 'secret.user@gmail.com') > 0"), { code: 'ECONNRESET' }),
+        }),
+        { kind: 'send_estimate', party: 'waves', processing_generation: 1, description: 'Send quote' },
+        call,
+      );
+    } catch (err) {
+      caughtErr = err;
+    }
+    expect(caughtErr).not.toBeNull();
+    expect(caughtErr.message).toContain('ECONNRESET');
+    expect(caughtErr.message).not.toContain('secret.user@gmail.com');
   });
 });

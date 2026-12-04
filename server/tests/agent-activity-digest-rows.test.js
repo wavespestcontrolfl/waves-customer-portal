@@ -149,3 +149,15 @@ test("the pinned predicate checks metadata->>'kind' first, falling back to the l
     expect(isFix).toContain("metadata->>'kind' IS NULL AND title ~* '^FIX:'");
   });
 });
+
+test('loadActivityFeedRows loads non-digest, non-quiet rows stamped feed=activity (excluding claudeQueue)', async () => {
+  const windowed = builder([{ id: 'act-fyi-1', category: 'inventory', title: 'Receipt agent logged a purchase', metadata: { feed: 'activity', severity: 'fyi' } }]);
+  mockQueue.push(windowed);
+  const db = require('../models/db');
+  const rows = await _private.loadActivityFeedRows(db, new Date('2026-12-02T00:00:00Z'));
+  expect(rows.map((r) => r.id)).toEqual(['act-fyi-1']);
+  expect(windowed._ops).toContainEqual(['whereRaw', 'category <> ?', ['ops_digest']]);
+  expect(windowed._ops).toContainEqual(['whereRaw', "COALESCE(metadata->>'claudeQueue', '') = ''"]);
+  expect(windowed._ops).toContainEqual(['whereRaw', "metadata->>'feed' = 'activity'"]);
+  expect(windowed._ops).toContainEqual(['whereRaw', "COALESCE(metadata->>'quiet', '') <> 'true'"]);
+});

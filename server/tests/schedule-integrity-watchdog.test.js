@@ -27,6 +27,10 @@ jest.mock('../services/annual-prepay-renewals', () => ({
     PREPAY_INVOICE_COLLECTED_STATUSES: ['paid', 'prepaid'],
     coverageRowsForTerm: jest.fn(async () => []),
     dateOnly: (d) => (d == null ? null : String(d).slice(0, 10)),
+    effectiveFirstVisitDate: (t) => {
+      const raw = t?.first_visit_date || t?.term_start;
+      return raw == null ? null : String(raw).slice(0, 10);
+    },
   },
 }));
 jest.mock('../services/invoice', () => ({
@@ -1748,6 +1752,22 @@ describe('unpricedSeriesAlerts customer names and payment_pending annual prepay 
       pendingPrepayMap,
     });
     expect(outOfWindowAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2027-09-01');
+
+    // Visit before effective first_visit_date (even if after term_start) keeps generic warning
+    const [beforeFirstVisitAlert] = unpricedSeriesAlerts({
+      upcomingByRoot: new Map([['ss-prepay-1', { ...row, service_date: '2026-08-10' }]]),
+      overdueByRoot: new Map(),
+      completedByRoot: new Map(),
+      bellSince: new Map(),
+      episodes: true,
+      now: NOW,
+      customerNames,
+      pendingPrepayMap: {
+        byTerm: new Map(),
+        byEstimate: new Map([['est-pp-1', { ...termEntry, term_start: '2026-08-01', first_visit_date: '2026-08-20' }]]),
+      },
+    });
+    expect(beforeFirstVisitAlert[1]).toBe('Jordan Example — Recurring Quarterly Pest Control Service has no price — next visit 2026-08-10');
 
     // Coverage service-type mismatch keeps generic warning even with matching estimate link
     const [wrongCovAlert] = unpricedSeriesAlerts({

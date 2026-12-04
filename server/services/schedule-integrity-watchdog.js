@@ -1205,11 +1205,12 @@ async function buildUnpricedSeriesAlerts(params) {
   return unpricedSeriesAlerts({ ...params, customerNames, pendingPrepayMap });
 }
 
-function visitWithinPrepayWindow(lead, cand, toDay) {
+function visitWithinPrepayWindow(lead, cand, _private) {
+  const toDay = _private?.dateOnly || ((d) => (d == null ? null : String(d).slice(0, 10)));
   const visitDay = toDay(lead.service_date);
   if (!visitDay) return true;
-  const starts = [toDay(cand.term_start), toDay(cand.first_visit_date)].filter(Boolean).sort();
-  const start = starts[0] || null;
+  const effectiveStart = _private?.effectiveFirstVisitDate || ((t) => toDay(t?.first_visit_date) || toDay(t?.term_start));
+  const start = effectiveStart(cand);
   const end = toDay(cand.term_end);
   return (!start || visitDay >= start) && (!end || visitDay <= end);
 }
@@ -1224,8 +1225,7 @@ function findPendingPrepayForRow(lead, pendingPrepayMap) {
   if (!cand) return null;
   const { serviceMatchesCoverage, _private } = require('./annual-prepay-renewals');
   if (cand.coverage_service_type && !serviceMatchesCoverage(lead, cand.coverage_service_type)) return null;
-  const toDay = _private?.dateOnly || ((d) => (d == null ? null : String(d).slice(0, 10)));
-  return visitWithinPrepayWindow(lead, cand, toDay) ? cand : null;
+  return visitWithinPrepayWindow(lead, cand, _private) ? cand : null;
 }
 
 function formatUnpricedSeriesCopy({ up, done, late, held, lead, type, customerName, pendingPrepay }) {

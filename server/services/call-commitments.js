@@ -43,7 +43,7 @@ const { levenshtein } = require('./intelligence-bar/name-match');
 const { extractEmailAddresses } = require('./email/email-customer-link');
 const { parseETDateTime, etDateString, etParts, addETDays, etWallClockOccurrences } = require('../utils/datetime-et');
 const { promiseEvidenceCloseLive } = require('../config/feature-gates');
-const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
+const { askedRequiredLinesForPromise, estimatesCoverAskedLines, findCoveringEstimate, linesOfServiceName, ASK_CALL_COLUMNS } = require('./call-estimate-service-match');
 const { STAFF_CALL_SOURCES, STAFF_APPROVED_SMS_TYPES, operatorReply, personCallBack, smsDelivered, operatorSentSql, smsContactSelects, callContactSelects, operatorReplySql, smsDeliveredSql, personCallBackSql } = require('./staff-contact');
 
 // A due time typed by the office arrives either as an ISO instant (the
@@ -2583,6 +2583,12 @@ function matchesEmailAddressForQuote(callerEmail, targetEmail) {
   return levenshtein(aLocal, bLocal) <= 1;
 }
 
+function sanitizeLookupError(label, err) {
+  const safe = new Error(`${label} (${err?.code || err?.name || 'error'})`);
+  if (err?.code) safe.code = err.code;
+  return safe;
+}
+
 function pushCallerEmails(confirmedByEmail, raw, confirmed) {
   for (const email of extractEmailAddresses(raw)) {
     if (confirmed || !confirmedByEmail.has(email)) confirmedByEmail.set(email, confirmed);
@@ -2590,29 +2596,33 @@ function pushCallerEmails(confirmedByEmail, raw, confirmed) {
 }
 
 async function collectCallerEmails(conn, { customerId, call, leadIds = [] }) {
-  const confirmedByEmail = new Map();
-  if (customerId) {
-    const cust = await conn("customers").where({ id: customerId }).whereNull("deleted_at").first("email");
-    if (cust?.email) pushCallerEmails(confirmedByEmail, cust.email, true);
-  }
-  const sid = call?.twilio_call_sid || null;
-  if (sid || leadIds.length) {
-    const leads = await conn("leads")
-      .whereNull("deleted_at")
-      .whereNotNull("email")
-      .where(function scope() {
-        if (sid) this.orWhere("twilio_call_sid", sid);
-        if (leadIds.length) this.orWhereIn("id", leadIds);
-      })
-      .select("email", "twilio_call_sid", "created_at");
-    const callStartedAt = call?.created_at || null;
-    for (const l of leads) {
-      if (!l?.email) continue;
-      const confirmed = Boolean(sid && l.twilio_call_sid === sid && mintedByCall(l, { callStartedAt }));
-      pushCallerEmails(confirmedByEmail, l.email, confirmed);
+  try {
+    const confirmedByEmail = new Map();
+    if (customerId) {
+      const cust = await conn("customers").where({ id: customerId }).whereNull("deleted_at").first("email");
+      if (cust?.email) pushCallerEmails(confirmedByEmail, cust.email, true);
     }
+    const sid = call?.twilio_call_sid || null;
+    if (sid || leadIds.length) {
+      const leads = await conn("leads")
+        .whereNull("deleted_at")
+        .whereNotNull("email")
+        .where(function scope() {
+          if (sid) this.orWhere("twilio_call_sid", sid);
+          if (leadIds.length) this.orWhereIn("id", leadIds);
+        })
+        .select("email", "twilio_call_sid", "created_at");
+      const callStartedAt = call?.created_at || null;
+      for (const l of leads) {
+        if (!l?.email) continue;
+        const confirmed = Boolean(sid && l.twilio_call_sid === sid && mintedByCall(l, { callStartedAt }));
+        pushCallerEmails(confirmedByEmail, l.email, confirmed);
+      }
+    }
+    return [...confirmedByEmail.entries()].map(([email, confirmed]) => ({ email, confirmed }));
+  } catch (err) {
+    throw sanitizeLookupError('caller email lookup failed', err);
   }
-  return [...confirmedByEmail.entries()].map(([email, confirmed]) => ({ email, confirmed }));
 }
 
 function matchMessageRecipients(callerEntries, msg) {
@@ -2665,10 +2675,15 @@ async function filterVerifiedEmailMatches(conn, candidates) {
   const providerIds = [...new Set(candidates.map((c) => c.msg.provider_message_id).filter(Boolean))];
   const eventsByMsgEmail = new Map();
   if (providerIds.length) {
-    const evRows = await conn("sendgrid_webhook_events")
-      .whereIn("message_id", providerIds)
-      .whereIn("event_type", [...WEBHOOK_DELIVERED_EVENTS, ...WEBHOOK_BOUNCED_EVENTS])
-      .select("message_id", "email", "event_type");
+    let evRows;
+    try {
+      evRows = await conn("sendgrid_webhook_events")
+        .whereIn("message_id", providerIds)
+        .whereIn("event_type", [...WEBHOOK_DELIVERED_EVENTS, ...WEBHOOK_BOUNCED_EVENTS])
+        .select("message_id", "email", "event_type");
+    } catch (err) {
+      throw sanitizeLookupError('sendgrid webhook lookup failed', err);
+    }
     for (const ev of evRows || []) {
       const k = `${ev.message_id}|${String(ev.email || '').trim().toLowerCase()}`;
       const cur = eventsByMsgEmail.get(k) || { delivered: false, bounced: false };
@@ -2681,19 +2696,12 @@ async function filterVerifiedEmailMatches(conn, candidates) {
 }
 
 const EMAIL_CANDIDATE_PAGE = 200;
+const MAX_EMAIL_CANDIDATE_PAGES = 25;
 
-async function loadMatchedQuoteEmails(conn, callerEntries, { after, until }) {
-  const prefilterTokens = [...new Set(callerEntries.map(({ email: e }) => {
-    const domain = e.slice(e.lastIndexOf('@') + 1);
-    return FREE_EMAIL_DOMAINS.has(domain) ? e : `@${domain}`;
-  }).filter(Boolean))];
-  if (!prefilterTokens.length) return [];
-  const { DELIVERY_TEMPLATE_KEYS } = require('./estimate-emailed-service-name');
-  const candidates = [];
-  let cursor = null;
-  for (;;) {
-    const page = await conn("email_messages")
-      .whereIn("template_key", DELIVERY_TEMPLATE_KEYS())
+async function fetchQuoteEmailPage(conn, templateKeys, prefilterTokens, { after, until, cursor }) {
+  try {
+    return await conn("email_messages")
+      .whereIn("template_key", templateKeys)
       .whereNotNull("status")
       .whereNotIn("status", [...EMAIL_PRE_SEND_STATUSES])
       .whereNotNull("estimate_id")
@@ -2709,35 +2717,73 @@ async function loadMatchedQuoteEmails(conn, callerEntries, { after, until }) {
       })
       .orderBy([{ column: "sent_at", order: "asc" }, { column: "id", order: "asc" }])
       .limit(EMAIL_CANDIDATE_PAGE)
-      .select("id", "estimate_id", "sent_at", "status", "provider_message_id", "recipient_email_snapshot", "cc_email_snapshot");
+      .select("id", "estimate_id", "sent_at", "status", "provider_message_id", "recipient_email_snapshot", "cc_email_snapshot", "payload_snapshot", "text_snapshot");
+  } catch (err) {
+    throw sanitizeLookupError('quote email lookup failed', err);
+  }
+}
+
+async function loadMatchedQuoteEmails(conn, callerEntries, { after, until }) {
+  const prefilterTokens = [...new Set(callerEntries.map(({ email: e }) => {
+    const domain = e.slice(e.lastIndexOf('@') + 1);
+    return FREE_EMAIL_DOMAINS.has(domain) ? e : `@${domain}`;
+  }).filter(Boolean))];
+  if (!prefilterTokens.length) return [];
+  const templateKeys = require('./estimate-emailed-service-name').DELIVERY_TEMPLATE_KEYS();
+  const verified = [];
+  let cursor = null;
+  for (let p = 0; p < MAX_EMAIL_CANDIDATE_PAGES; p += 1) {
+    const page = await fetchQuoteEmailPage(conn, templateKeys, prefilterTokens, { after, until, cursor });
+    const pageCandidates = [];
     for (const msg of page) {
       const matches = matchMessageRecipients(callerEntries, msg);
-      if (matches.length) candidates.push({ msg, matches });
+      if (matches.length) pageCandidates.push({ msg, matches });
     }
-    if (page.length < EMAIL_CANDIDATE_PAGE || candidates.length >= ASSOCIATION_CANDIDATE_LIMIT) break;
+    if (pageCandidates.length) {
+      verified.push(...(await filterVerifiedEmailMatches(conn, pageCandidates)));
+    }
+    if (page.length < EMAIL_CANDIDATE_PAGE) break;
     const last = page[page.length - 1];
     cursor = { at: new Date(last.sent_at).toISOString(), id: last.id };
   }
-  return filterVerifiedEmailMatches(conn, candidates);
+  return verified;
+}
+
+function emailedServiceSummary(msg) {
+  let payload = msg?.payload_snapshot;
+  if (typeof payload === 'string') {
+    try { payload = JSON.parse(payload); } catch { payload = null; }
+  }
+  const stored = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.service_summary : null;
+  if (typeof stored === 'string' && stored.trim()) return stored.trim();
+  if (typeof msg?.text_snapshot === 'string') {
+    for (const line of msg.text_snapshot.split('\n')) {
+      const m = /^\s*Service:\s*(.+)$/i.exec(line);
+      if (m && m[1].trim()) return m[1].trim();
+    }
+  }
+  return null;
+}
+
+function vetRowForEmailHit(v, est) {
+  const summary = emailedServiceSummary(v.msg);
+  if (summary && linesOfServiceName(summary).length > 0) {
+    return { ...est, _hit: v, service_interest: summary, estimate_data: null };
+  }
+  return { ...est, _hit: v };
 }
 
 function selectCoveringEmailHit(items, estById, accept) {
-  const orderedEsts = [];
-  const firstMatchByEstId = new Map();
+  const orderedRows = [];
   for (const v of items) {
-    const eid = String(v.msg.estimate_id);
-    const est = estById.get(eid);
-    if (!est || firstMatchByEstId.has(eid)) continue;
-    firstMatchByEstId.set(eid, v);
-    orderedEsts.push(est);
+    const est = estById.get(String(v.msg.estimate_id));
+    if (est) orderedRows.push(vetRowForEmailHit(v, est));
   }
-  if (!orderedEsts.length) return null;
+  if (!orderedRows.length) return null;
   const chosen = accept
-    ? (typeof accept === "function" ? orderedEsts.find(accept) : accept.selectCovering(orderedEsts))
-    : orderedEsts[0];
-  if (!chosen) return null;
-  const hit = firstMatchByEstId.get(String(chosen.id));
-  return { id: chosen.id, at: hit.msg.sent_at };
+    ? (typeof accept === "function" ? orderedRows.find(accept) : accept.selectCovering(orderedRows))
+    : orderedRows[0];
+  return chosen ? { id: chosen.id, at: chosen._hit.msg.sent_at } : null;
 }
 
 // Delivered estimate email (To or CC) matching the caller's email on file (including

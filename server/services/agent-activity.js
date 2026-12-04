@@ -393,6 +393,26 @@ function claudeQueueItem(row) {
   };
 }
 
+// A non-digest Activity-feed FYI (or status item) carrying metadata.feed = 'activity'.
+function activityFeedItem(row) {
+  const meta = parseJson(row.metadata, {}) || {};
+  const item = digestItem(row);
+  const done = Boolean(row.done_at);
+  const closed = done || meta.resolved === true;
+  const status = closed ? 'completed' : meta.severity === 'broken' ? 'failed' : meta.severity === 'needs-you' ? 'awaiting_review' : 'completed';
+  const state = done ? 'done' : closed ? 'cleared' : meta.severity === 'broken' ? 'needs a fix' : meta.severity === 'needs-you' ? 'needs review' : 'FYI';
+  const catLabel = row.category ? humanize(row.category) : 'activity';
+  return {
+    ...item,
+    title: String(row.title || ''),
+    agent: meta.area ? String(meta.area) : catLabel,
+    subtitle: [catLabel, state].join(' \u00b7 '),
+    status,
+    finishedAt: closed ? item.finishedAt : status === 'completed' && row.read_at ? iso(row.read_at) : null,
+    stepsDone: status === 'completed' ? 1 : 0,
+  };
+}
+
 function summarize(items, healthyJobs = 0) {
   const summary = { total: items.length, healthyJobs };
   for (const s of STATUSES) summary[s] = 0;
@@ -408,7 +428,7 @@ function jobIsException(job) {
 }
 
 // Pure: rows in → feed out. The route loads the rows; tests feed fixtures.
-function buildActivity({ runs = [], approvals = [], drafts = [], jobs = [], digests = [], claudeQueue = [] }) {
+function buildActivity({ runs = [], approvals = [], drafts = [], jobs = [], digests = [], claudeQueue = [], activityFeed = [] }) {
   // ONE newest approval per run (by created_at, never input order), then
   // classify that row: a run can be re-requested, and only its latest
   // request says whether the owner still owes a reply or already decided.
@@ -437,6 +457,7 @@ function buildActivity({ runs = [], approvals = [], drafts = [], jobs = [], dige
     .concat(drafts.map(smsDraftItem))
     .concat(digests.map(digestItem))
     .concat(claudeQueue.map(claudeQueueItem))
+    .concat(activityFeed.map(activityFeedItem))
     .concat(exceptionJobs.map(jobItem))
     .sort((a, b) => String(b.eventAt || b.startedAt || '').localeCompare(String(a.eventAt || a.startedAt || '')));
   const agents = Array.from(new Set(items.map((i) => i.agent))).sort();
@@ -566,6 +587,33 @@ async function loadClaudeQueueRows(db, since, focusId, fullAccess = false) {
   return rows;
 }
 
+// Non-digest Activity-feed items (metadata.feed = 'activity', excluding quieted bell holds).
+async function loadActivityFeedRows(db, since, focusId) {
+  const base = () => db('notifications')
+    .select(...DIGEST_COLUMNS, 'category', db.raw(`${NOTIFICATION_VERSION_SQL} AS version`))
+    .where({ recipient_type: 'admin' })
+    .whereRaw('category <> ?', [DIGEST_CATEGORY])
+    .whereRaw("COALESCE(metadata->>'claudeQueue', '') = ''")
+    .whereRaw("metadata->>'feed' = 'activity'")
+    .whereRaw("COALESCE(metadata->>'quiet', '') <> 'true'");
+  const windowed = await base()
+    .where((w) => w.where('created_at', '>=', since)
+      .orWhereRaw("NULLIF(metadata->>'resolvedAt', '')::timestamptz >= ?", [since])
+      .orWhere('done_at', '>=', since))
+    .orderByRaw("GREATEST(created_at, NULLIF(metadata->>'resolvedAt', '')::timestamptz, done_at) DESC")
+    .limit(MAX_ITEMS);
+  const focused = focusId ? await base().where('id', focusId).limit(1) : [];
+  const seen = new Set();
+  const rows = [];
+  for (const row of [].concat(windowed || [], focused || [])) {
+    const id = String(row.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push(row);
+  }
+  return rows;
+}
+
 async function loadRows(windowHours, focusId, fullAccess = false) {
   const since = new Date(Date.now() - windowHours * 3600 * 1000);
   // Only a MISSING table (Postgres 42P01 — a ledger not yet migrated on
@@ -597,7 +645,7 @@ async function loadRows(windowHours, focusId, fullAccess = false) {
           'publish_ms', 'index_submit_ms', 'link_plan_ms',
           'uniqueness_gate_result', 'quality_gate_result', 'seo_completion_gate_result',
         );
-  const [runs, drafts, jobs, digests, claudeQueue] = await Promise.all([
+  const [runs, drafts, jobs, digests, claudeQueue, activityFeed] = await Promise.all([
     safe('autonomous_runs', () =>
       runQuery()
         .where('created_at', '>=', since)
@@ -630,6 +678,7 @@ async function loadRows(windowHours, focusId, fullAccess = false) {
         .limit(MAX_ITEMS)),
     safe('notifications', () => loadDigestRows(db, since, focusId)),
     safe('notifications', () => loadClaudeQueueRows(db, since, focusId, fullAccess)),
+    safe('notifications', () => loadActivityFeedRows(db, since, focusId)),
   ]);
   // Approvals (any status — a terminal one tells us a pending-review run
   // was decided): every row on a loaded run, PLUS any still awaiting that
@@ -656,7 +705,7 @@ async function loadRows(windowHours, focusId, fullAccess = false) {
   const stragglers = missingRunIds.length
     ? await safe('autonomous_runs', () => runQuery().whereIn('id', missingRunIds))
     : [];
-  return { runs: runs.concat(stragglers), approvals, drafts, jobs, digests, claudeQueue, unavailable };
+  return { runs: runs.concat(stragglers), approvals, drafts, jobs, digests, claudeQueue, activityFeed, unavailable };
 }
 
 async function getActivity({ windowHours, focus, fullAccess = false } = {}) {
@@ -674,5 +723,5 @@ async function getActivity({ windowHours, focus, fullAccess = false } = {}) {
 }
 
 module.exports = { getActivity, buildActivity, legacyKindFromTitle, runStatus, RUN_STAGES, TERMINAL_APPROVAL, STATUSES, clampWindowHours, MISSING_TABLE_SQLSTATE,
-  _private: { loadDigestRows, loadClaudeQueueRows },
+  _private: { loadDigestRows, loadClaudeQueueRows, loadActivityFeedRows, activityFeedItem },
 };
