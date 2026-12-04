@@ -490,4 +490,35 @@ describe('Pre-Slab naming, stale service_interest recalc, Scope summary, and pri
     expect(EmailTemplateLibrary.sendTemplate).not.toHaveBeenCalled();
     expect(updates).toContainEqual(expect.objectContaining({ status: 'draft' }));
   });
+
+  test('deliveryPdfFence excludes SMS leadServiceHandoffAt/leadServiceHandoffParkId bookkeeping from fingerprint', async () => {
+    const emailPdf = require('../services/estimate-email-pdf');
+    const preSmsRow = {
+      id: 'est-fence-parkid',
+      status: 'sending',
+      archived_at: null,
+      customer_email: 'taylor@example.invalid',
+      estimate_data: { leadServiceHandoffAttempt: { parkId: 'park-9', at: '2026-12-04T00:00:00.000Z' } },
+    };
+    const postSmsRow = {
+      ...preSmsRow,
+      estimate_data: {
+        ...preSmsRow.estimate_data,
+        leadServiceHandoffAt: '2026-12-04T00:00:01.000Z',
+        leadServiceHandoffParkId: 'park-9',
+      },
+    };
+    db.mockImplementation(() => {
+      const b = {};
+      b.where = jest.fn(() => b);
+      b.whereNull = jest.fn(() => b);
+      b.first = jest.fn(async () => postSmsRow);
+      return b;
+    });
+
+    const fence = await emailPdf.deliveryPdfFence(preSmsRow, { recipient: 'taylor@example.invalid' });
+    await expect(
+      fence.withProviderHandoff(async (_d, check) => check()),
+    ).resolves.toEqual({ ok: true });
+  });
 });

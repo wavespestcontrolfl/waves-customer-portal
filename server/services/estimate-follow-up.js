@@ -622,16 +622,6 @@ async function releaseStage(estId, flag) {
 
 
 
-// Open-estimate follow-up emails no longer include prices or monthly averages
-// (owner ruling 2026-12-03: customers click through to view pricing online).
-async function withAverageEmail(email, _est) {
-  return email;
-}
-
-async function withMonthlyAverage(payload, _est, _templateKey) {
-  return payload;
-}
-
 // Provider-boundary check: the one predicate (followupMayStillSend), run inside
 // the handoff, after every other await and right before the provider request.
 // The customer can accept, reserve a visit time or reach the card step while
@@ -1517,11 +1507,11 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "unviewed",
-            email: delivery.unviewed.emailEnabled ? await withAverageEmail({
+            email: delivery.unviewed.emailEnabled ? {
               templateKey: "estimate.unviewed_followup",
               stage: "unviewed",
               payload: estimateEmailPayload(est, firstName, emailUrl),
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -1603,11 +1593,11 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "viewed",
-            email: delivery.viewed.emailEnabled ? await withAverageEmail({
+            email: delivery.viewed.emailEnabled ? {
               templateKey: "estimate.viewed_followup",
               stage: "viewed",
               payload: estimateEmailPayload(est, firstName, emailUrl),
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -1690,11 +1680,11 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "final",
-            email: delivery.final.emailEnabled ? await withAverageEmail({
+            email: delivery.final.emailEnabled ? {
               templateKey: "estimate.followup_final",
               stage: "final",
               payload: estimateEmailPayload(est, firstName, emailUrl),
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -1808,14 +1798,14 @@ const EstimateFollowUp = {
           const ok = await sendDualChannel(est, {
             sms: smsBody,
             stage: "expiring",
-            email: delivery.expiring.emailEnabled ? await withAverageEmail({
+            email: delivery.expiring.emailEnabled ? {
               templateKey: "estimate.expiring_notice",
               stage: "expiring",
               payload: {
                 ...estimateEmailPayload(est, firstName, emailUrl),
                 expires_at: expDate,
               },
-            }, est) : null,
+            } : null,
           });
           if (ok) {
             await db("estimates")
@@ -1872,8 +1862,6 @@ module.exports.hasRepliedSince = hasRepliedSince;
 module.exports._private = {
   sendDualChannel,
   estimateEmailPayload,
-  withMonthlyAverage,
-  withAverageEmail,
   renderTemplate,
   deferredFollowupStillEligible,
   checkPaymentStepAbandoned,

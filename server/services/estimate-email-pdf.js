@@ -70,7 +70,7 @@ const BOOKKEEPING_KEYS = new Set([
   'estimatorEngine', 'viewedMonthlyTotal', 'prepayAutoChargeJob', 'deliveryState', 'sendSnapshot',
   'manualSendAttempts', 'rateReviewTermsServed', 'rateReviewDisclosedAtAccept', 'pricingAuthorityAtLock',
   'acceptedRecurringCardSetupIntentId', 'acceptedRecurringCardSkipEnrollment', 'acceptedSetupFeeAmount',
-  'leadServiceHandoffAttempt', 'leadServiceHandoffAt', 'leadServiceRevertPending', 'reportCtaMint',
+  'leadServiceHandoffAttempt', 'leadServiceHandoffAt', 'leadServiceHandoffParkId', 'leadServiceRevertPending', 'reportCtaMint',
   'retiredBySentEstimate', 'automation', 'assessment_exception', 'scheduled_service_id',
   'addressUnverifiedClearedBy', 'addressUnverifiedFlag',
 ]);

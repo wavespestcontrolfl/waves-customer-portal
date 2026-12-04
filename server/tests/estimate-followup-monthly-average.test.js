@@ -154,25 +154,6 @@ describe.each(STAGES)('%s stage (%s)', (stage, templateKey, mutate) => {
   });
 });
 
-describe('withMonthlyAverage and withAverageEmail passthroughs (price-free follow-ups)', () => {
-  test('withMonthlyAverage returns payload untouched for all estimate types and statuses', async () => {
-    for (const est of [row(), multiRow(), row({ category: 'COMMERCIAL' }), row({ status: 'accepted' })]) {
-      const payload = _private.estimateEmailPayload(est, 'Taylor', 'https://x.test');
-      expect(payload).not.toHaveProperty('price_summary');
-      expect(await _private.withMonthlyAverage(payload, est, 'estimate.unviewed_followup')).toBe(payload);
-    }
-  });
-
-  test('withAverageEmail returns email spec unchanged without versionId or pricing notes', async () => {
-    const plain = { templateKey: 'estimate.unviewed_followup', stage: 'unviewed', payload: _private.estimateEmailPayload(row(), 'Taylor', 'https://x.test') };
-    const out = await _private.withAverageEmail(plain, row());
-    expect(out).toBe(plain);
-    expect(out).not.toHaveProperty('versionId');
-    expect(out.payload).not.toHaveProperty('price_summary');
-    expect(out.payload).not.toHaveProperty('estimate_average_note');
-  });
-});
-
 describe('sendDualChannel PDF handoff and retry rails (price-free follow-ups)', () => {
   const KEY = 'estimate.unviewed_followup';
   const checkOf = async (handoff) => {
@@ -192,7 +173,7 @@ describe('sendDualChannel PDF handoff and retry rails (price-free follow-ups)', 
     const pdfHandoff = jest.fn(async (dispatch) => { await dispatch(undefined, pdfCheck); return { ok: true }; });
     mockPdf.copy = { attachments: [], payload: {}, withProviderHandoff: pdfHandoff };
     const email = { templateKey: KEY, stage: 'unviewed', payload: _private.estimateEmailPayload(row(), 'Taylor', 'https://x.test') };
-    const check = await checkOf(await installedHandoff(await _private.withAverageEmail(email, row())));
+    const check = await checkOf(await installedHandoff(email));
     expect(pdfHandoff).toHaveBeenCalledTimes(1);
     await expect(check()).resolves.toEqual({ ok: true });
     expect(pdfCheck).toHaveBeenCalledTimes(1);
