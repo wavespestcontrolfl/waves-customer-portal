@@ -268,7 +268,7 @@ async function claimDueBlocks(conn = db) {
 async function deliverBlockReminder(block, deps = {}) {
   const conn = deps.db || db;
   const PushService = deps.PushService || require('./push-notifications');
-  const NotificationService = deps.NotificationService || require('./notification-service');
+  const { raiseAdminAlert, breaksAlertRules, cutAtWord } = deps.AdminAlert || require('./admin-alert-compose');
 
   const tech = await conn('technicians')
     .where({ id: block.technician_id, active: true })
@@ -283,11 +283,21 @@ async function deliverBlockReminder(block, deps = {}) {
   const tag = `schedule-block-reminder:${block.id}`;
 
   if (tech.role === 'admin') {
-    await NotificationService.notifyAdmin('system', pushTitle, pushBody, {
+    const safeAction = breaksAlertRules(pushTitle) ? `Reminder at ${startLabel}` : cutAtWord(pushTitle, 48);
+    const safeWhy = breaksAlertRules(pushBody) ? `Blocked ${startLabel} to ${endLabel} ET` : cutAtWord(pushBody, 110);
+    await raiseAdminAlert('system', {
+      area: 'Schedule',
+      severity: 'needs-you',
+      who: 'person',
+      action: safeAction,
+      why: safeWhy,
+      link,
+      doneWhen: 'schedule_block_started',
+      subject: { type: 'visit', id: block.id },
+    }, {
       bell: true,
       dedupeKey: tag,
-      link,
-      metadata: { opsWho: 'person', blockId: block.id },
+      metadata: { blockId: block.id },
     });
   } else {
     await conn('tech_notifications').insert({

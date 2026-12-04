@@ -212,7 +212,11 @@ describeDb('schedule-block-reminders (Postgres)', () => {
     const deps = {
       db,
       PushService: { sendToAdminUser: async (id, payload) => pushCalls.push({ id, payload }) },
-      NotificationService: { notifyAdmin: async (cat, title, body, opts) => adminBells.push({ cat, title, body, opts }) },
+      AdminAlert: {
+        raiseAdminAlert: async (cat, spec, opts) => adminBells.push({ cat, spec, opts }),
+        breaksAlertRules: () => false,
+        cutAtWord: (s) => s,
+      },
     };
 
     const [adminBlock] = await db('tech_schedule_blocks').insert({
@@ -254,7 +258,7 @@ describeDb('schedule-block-reminders (Postgres)', () => {
 
     // Admin received admin bell + push (no tech_notifications row)
     expect(adminBells).toHaveLength(1);
-    expect(adminBells[0].title).toBe('CareerSource OJT at 2:00 PM');
+    expect(adminBells[0].spec.action).toBe('CareerSource OJT at 2:00 PM');
     expect(adminBells[0].opts.dedupeKey).toBe(`schedule-block-reminder:${adminBlock.id}`);
 
     // Tech received tech_notifications row + push

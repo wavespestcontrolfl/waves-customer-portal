@@ -150,7 +150,11 @@ describe('schedule-block-reminders unit guards', () => {
     const pushes = [];
     const bells = [];
     const PushService = { sendToAdminUser: async (id, payload) => pushes.push({ id, payload }) };
-    const NotificationService = { notifyAdmin: async (cat, title, body, opts) => bells.push({ cat, title, body, opts }) };
+    const AdminAlert = {
+      raiseAdminAlert: async (cat, spec, opts) => bells.push({ cat, spec, opts }),
+      breaksAlertRules: () => false,
+      cutAtWord: (s) => s,
+    };
 
     const adminDb = makeMockDb({ tech: { id: ADMIN_ID, name: 'Adam', role: 'admin' } });
     await deliverBlockReminder({
@@ -161,10 +165,10 @@ describe('schedule-block-reminders unit guards', () => {
       end_time: '14:30:00',
       title: 'CareerSource OJT',
       notes: 'Call Janella',
-    }, { db: adminDb, PushService, NotificationService });
+    }, { db: adminDb, PushService, AdminAlert });
 
     expect(bells).toHaveLength(1);
-    expect(bells[0].title).toBe('CareerSource OJT at 2:00 PM');
+    expect(bells[0].spec.action).toBe('CareerSource OJT at 2:00 PM');
     expect(adminDb._techNotifs).toHaveLength(0);
     expect(pushes).toHaveLength(1);
     expect(pushes[0].payload.tag).toBe(`schedule-block-reminder:${BLOCK_ID}`);
@@ -178,7 +182,7 @@ describe('schedule-block-reminders unit guards', () => {
       end_time: '15:30:00',
       title: 'Safety Check',
       notes: null,
-    }, { db: techDb, PushService, NotificationService });
+    }, { db: techDb, PushService, AdminAlert });
 
     expect(techDb._techNotifs).toHaveLength(1);
     expect(techDb._techNotifs[0].type).toBe('schedule_block_reminder');
@@ -195,7 +199,7 @@ describe('schedule-block-reminders unit guards', () => {
     const res = await processDueScheduleBlockReminders({
       db,
       PushService: { sendToAdminUser: async () => pushes.push(1) },
-      NotificationService: { notifyAdmin: async () => {} },
+      AdminAlert: { raiseAdminAlert: async () => {}, breaksAlertRules: () => false, cutAtWord: (s) => s },
     });
     expect(res).toEqual({ claimed: 1, delivered: 0, errors: 0 });
     expect(pushes).toHaveLength(0);
@@ -209,7 +213,7 @@ describe('schedule-block-reminders unit guards', () => {
     const res = await processDueScheduleBlockReminders({
       db,
       PushService: { sendToAdminUser: async () => {} },
-      NotificationService: { notifyAdmin: async () => { throw new Error('db blip'); } },
+      AdminAlert: { raiseAdminAlert: async () => { throw new Error('db blip'); }, breaksAlertRules: () => false, cutAtWord: (s) => s },
     });
     expect(res).toEqual({ claimed: 1, delivered: 0, errors: 1 });
     expect(db._blockUpdates).toEqual([{ cond: { id: BLOCK_ID }, patch: { reminder_sent_at: null } }]);
