@@ -781,6 +781,14 @@ describe('class rules', () => {
       ];
       mockTables.estimates = [{ id: EST, customer_id: null, customer_phone: '+19415550199', sent_at: BEFORE_BELL, handed_off_at: AFTER_BELL }];
       expect((await reasonFor(leadNote())).reason).toBeNull();
+      // Inactive/closed/spam/converted leads on the same phone do NOT block a valid match for the open lead.
+      mockTables.leads = [
+        lead({ id: LEAD, phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new' }),
+        lead({ id: uid(89), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'spam' }),
+        lead({ id: uid(90), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'cancelled' }),
+        lead({ id: uid(91), phone: '+19415550199', estimate_id: null, customer_id: null, status: 'new', converted_at: BEFORE_BELL }),
+      ];
+      expect((await reasonFor(leadNote())).reason).toBe('Estimate was sent');
     });
 
     test('a quote handed off after the call started closes it, even one handed off BEFORE the bell was written; the witness is asked from the call start', async () => {
@@ -799,30 +807,45 @@ describe('class rules', () => {
       }
     });
 
-    test('when the call customer has a phone on file, call-quote close checks whereEstimateOnCustomerRecord only when the phone uniquely identifies that customer', async () => {
+    test('when the call customer has a phone on file, call-quote close checks unlinked phone-matched estimates only when the phone uniquely identifies that customer', async () => {
       const row = callBell();
       mockTables[callTable] = [callRow()];
       mockTables.customers = [{ id: CUST, phone: '+19415550199' }];
       mockTables.estimates = [{ id: uid(534), customer_id: null, customer_phone: '+19415550199' }];
+      const traceWhere = (q) => {
+        const seen = [];
+        const rec = {
+          where: (...a) => { seen.push(['where', ...a]); if (typeof a[0] === 'function') a[0].call(rec); return rec; },
+          whereRaw: (...a) => { seen.push(['whereRaw', ...a]); return rec; },
+          orWhereRaw: (...a) => { seen.push(['orWhereRaw', ...a]); return rec; },
+        };
+        for (const [m, ...a] of q.calls) {
+          seen.push([m, ...a]);
+          if (m === 'where' && typeof a[0] === 'function') a[0].call(rec);
+        }
+        return JSON.stringify(seen);
+      };
+      const lastMovedOnEstimateQuery = () => asked('estimates').filter((q) => q.calls.some(([m]) => m === 'where')).pop();
       const commitments = require('../services/call-commitments');
-      const onRecordSpy = jest.spyOn(commitments, 'whereEstimateOnCustomerRecord');
       const ownedSpy = jest.spyOn(commitments, 'whereEstimateCustomerOwnership');
       try {
         expect((await reasonFor(row)).reason).toBe('Estimate was sent');
-        expect(onRecordSpy).toHaveBeenCalledWith(expect.anything(), { id: CUST, phone: '+19415550199' });
+        const uniqueQuerySql = traceWhere(lastMovedOnEstimateQuery());
+        expect(uniqueQuerySql).toContain(CUST);
+        expect(uniqueQuerySql).toContain('9415550199');
+        expect(uniqueQuerySql).toContain("estimate_data ->> 'lead_id'");
 
         // Two customers sharing the same phone: fall back to explicit ownership only (never phone-only).
-        onRecordSpy.mockClear();
         ownedSpy.mockClear();
         mockTables.customers = [
           { id: CUST, phone: '+19415550199' },
           { id: uid(97), phone: '+19415550199' },
         ];
         await reasonFor(row);
-        expect(onRecordSpy).not.toHaveBeenCalled();
+        const sharedQuerySql = traceWhere(lastMovedOnEstimateQuery());
         expect(ownedSpy).toHaveBeenCalledWith(expect.anything(), CUST);
+        expect(sharedQuerySql).not.toContain('9415550199');
       } finally {
-        onRecordSpy.mockRestore();
         ownedSpy.mockRestore();
       }
     });

@@ -262,6 +262,8 @@ describe('card-spend-alerts runners', () => {
       .toBe('Call ***0142 (2026-12-04)');
     expect(redactSensitiveText('2026-12-04 941-555-0142'))
       .toBe('2026-12-04 ***0142');
+    expect(redactSensitiveText('Call +55 11 2026-12-04'))
+      .toBe('Call ***1204');
     expect(redactSensitiveText('Call +1 (941) 555-0142 ext 4'))
       .toBe('Call ***0142');
   });

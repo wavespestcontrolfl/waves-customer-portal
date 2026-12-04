@@ -170,6 +170,7 @@ async function loadStaleOpenContacts({ now = new Date(), database = db, limit = 
   const entries = kept.filter((row) => !verdicts.get(String(row.id)).handled).map((row) => ({
     category: row.category || null,
     classKey: classify(row)?.key || null,
+    link: row.link || null,
     name: named.get(String(row.id))?.name || '',
     title: String(row.title || '').trim(),
     at: bellEventAt(row) || toDate(row.created_at) || now,

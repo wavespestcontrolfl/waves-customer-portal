@@ -442,6 +442,38 @@ describe('assembly', () => {
     expect(trackingList.detail).toContain('Page: /admin/communications?needsResponse=true');
     expect(trackingList.detail).not.toContain('/admin/leads');
 
+    // Email-origin new_lead alerts preserve their destination (/admin/estimates or /admin/email -> email tab).
+    const emailDraftOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', link: '/admin/estimates?estimateId=e-1', name: 'Prospect Two', title: 'Email follow-up — draft estimate ready', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [draftList] = buildLists({ staleContacts: emailDraftOnly });
+    expect(draftList).toMatchObject({
+      key: 'staleContacts',
+      count: 1,
+      phrase: '1 draft estimate open 3+ days',
+      link: '/admin/estimates',
+    });
+    expect(draftList.detail).toContain('Page: /admin/estimates');
+
+    const emailLeadOnly = {
+      kind: 'stale-open-contacts',
+      count: 1,
+      capped: false,
+      unchecked: false,
+      entries: [
+        { category: 'new_lead', link: '/admin/email', name: 'Prospect Three', title: 'New lead from email: Prospect Three', at: new Date('2026-10-28T15:00:00Z'), unchecked: false },
+      ],
+    };
+    const [emailOriginList] = buildLists({ staleContacts: emailLeadOnly });
+    expect(emailOriginList.link).toBe('/admin/communications#tab=email');
+    expect(emailOriginList.detail).toContain('Page: /admin/communications#tab=email');
+
     episodes.openAdminAlertKeys.mockResolvedValue(['monday-review:2026-11-02']);
     const unknownOut = await review.runMondayReview({
       now: MONDAY,

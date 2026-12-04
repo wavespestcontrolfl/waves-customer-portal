@@ -212,27 +212,52 @@ function fellOffList(alerts) {
   };
 }
 
-function staleContactsCopy(count, capped, { hasSms, hasEmail, hasLead }) {
-  const leadOnly = hasLead && !hasSms && !hasEmail;
-  const link = hasSms ? '/admin/communications?needsResponse=true' : (hasEmail ? '/admin/communications#tab=email' : '/admin/leads');
+function staleEntryBucket(entry) {
+  if (entry.category === 'inbound_sms' || entry.classKey === 'tracking_text') return 'sms';
+  if (entry.category === 'inbound_email') return 'email';
+  const link = String(entry.link || '');
+  if (link.startsWith('/admin/estimates')) return 'estimates';
+  if (link.startsWith('/admin/email') || link.startsWith('/admin/communications#tab=email')) return 'email';
+  if (link.startsWith('/admin/communications')) return 'sms';
+  return 'lead';
+}
+
+function staleContactsLink({ hasSms, hasEmail, hasEstimates }) {
+  if (hasSms) return '/admin/communications?needsResponse=true';
+  if (hasEmail) return '/admin/communications#tab=email';
+  return hasEstimates ? '/admin/estimates' : '/admin/leads';
+}
+
+function staleContactsCopy(count, capped, buckets) {
+  const { hasSms, hasEmail, hasEstimates, hasLead } = buckets;
+  const link = staleContactsLink(buckets);
   const pages = [
     hasSms && '/admin/communications?needsResponse=true (texts)',
     hasEmail && '/admin/communications#tab=email (emails)',
+    hasEstimates && '/admin/estimates (draft estimates)',
     hasLead && '/admin/leads (leads)',
   ].filter(Boolean);
   const pageNote = pages.length > 1 ? `Pages: ${pages.join(' and ')}` : `Page: ${link}`;
   const countStr = `${count}${capped ? '+' : ''}`;
-  if (leadOnly) {
+  if (hasLead && !hasSms && !hasEmail && !hasEstimates) {
     return {
       link,
       phrase: `${countStr} ${plural(count, 'unworked lead', 'unworked leads')} open 3+ days`,
       header: `Unworked leads still open after 3 days: ${countStr}. ${pageNote}`,
     };
   }
-  const noun = hasLead
+  if (hasEstimates && !hasSms && !hasEmail && !hasLead) {
+    return {
+      link,
+      phrase: `${countStr} ${plural(count, 'draft estimate', 'draft estimates')} open 3+ days`,
+      header: `Draft estimates still open after 3 days: ${countStr}. ${pageNote}`,
+    };
+  }
+  const hasLeadOrDraft = hasLead || hasEstimates;
+  const noun = hasLeadOrDraft
     ? `unanswered ${plural(count, 'contact or lead', 'contacts or leads')}`
     : `unanswered ${plural(count, 'text or email', 'texts or emails')}`;
-  const label = hasLead ? 'Unanswered customer contacts and leads' : 'Unanswered customer texts and emails';
+  const label = hasLeadOrDraft ? 'Unanswered customer contacts and leads' : 'Unanswered customer texts and emails';
   return { link, phrase: `${countStr} ${noun} open 3+ days`, header: `${label} still open after 3 days: ${countStr}. ${pageNote}` };
 }
 
@@ -244,11 +269,12 @@ function staleContactsList(stale) {
   const entries = stale.entries || [];
   const shown = entries.slice(0, ENTRY_SHOWN);
   const more = stale.count - shown.length;
-  const isTrackingText = (e) => e.classKey === 'tracking_text';
+  const buckets = new Set(entries.map(staleEntryBucket));
   const { link, phrase, header } = staleContactsCopy(stale.count, stale.capped, {
-    hasSms: entries.some((e) => e.category === 'inbound_sms' || isTrackingText(e)),
-    hasEmail: entries.some((e) => e.category === 'inbound_email'),
-    hasLead: entries.some((e) => e.category === 'new_lead' && !isTrackingText(e)),
+    hasSms: buckets.has('sms'),
+    hasEmail: buckets.has('email'),
+    hasEstimates: buckets.has('estimates'),
+    hasLead: buckets.has('lead'),
   });
   return {
     key: 'staleContacts',

@@ -1272,6 +1272,25 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       await sweep();
       expect(await get(draftBellD1.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
       expect((await get(draftBellD2.id)).done_at).toBeNull();
+
+      // Inactive spam/cancelled/converted lead on phoneF does NOT block an unlinked manual estimate for the open lead,
+      // while an estimate linked to that closed customerless lead must NOT close the newer open lead.
+      const phoneF = '+15555558616';
+      const oldClosedLeadF = await insert('leads', { first_name: 'Old', phone: phoneF, status: 'spam', customer_id: null });
+      const newOpenLeadF = await insert('leads', { first_name: 'New', phone: phoneF, status: 'new', customer_id: null });
+      const leadBellF = await bell({ category: 'new_lead', link: `/admin/leads?lead=${newOpenLeadF.id}`, created_at: bellAt,
+        metadata: { triggerKey: 'new_lead', payload: { leadId: newOpenLeadF.id } } });
+      // Estimate linked via estimate_data.lead_id to the old closed lead -> must NOT close newOpenLeadF.
+      await insert('estimates', {
+        status: 'viewed', customer_id: null, customer_phone: phoneF, sent_at: after,
+        estimate_data: JSON.stringify({ lead_id: oldClosedLeadF.id, deliveryState: { firstDeliveredAt: after.toISOString(), lastDeliveredAt: after.toISOString() } }),
+      });
+      await sweep();
+      expect((await get(leadBellF.id)).done_at).toBeNull();
+      // Truly unlinked manual estimate to phoneF -> closes newOpenLeadF even though oldClosedLeadF shares phoneF.
+      await insert('estimates', { status: 'viewed', customer_id: null, customer_phone: phoneF, sent_at: after, estimate_data: delivered(after) });
+      await sweep();
+      expect(await get(leadBellF.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
     }, 30000);
   });
 });
