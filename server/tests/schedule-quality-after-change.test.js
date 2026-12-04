@@ -275,18 +275,41 @@ test('failed discovery retains original identifiers for a later retry', async ()
   } }), 'failed', now, conn);
 });
 
-test('reconciled schedule-quality refresh retires resolved auto-dispatch overlap notices without failing on error', async () => {
+test('committed schedule changes retire resolved overlap notices even for today or when measurements are off, but never on rollback', async () => {
   const needsPerson = require('../services/auto-dispatch/needs-person-notice');
   const retireSpy = jest.spyOn(needsPerson, 'retireResolvedAfterChange').mockResolvedValue(undefined);
-  refreshScheduleQualityAlerts.mockResolvedValueOnce({ status: 'reconciled', created: 0, resolved: 1 });
   const fnConn = Object.assign(jest.fn(), conn);
   try {
+    // Future date with measurements on.
     expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-10'], now }, fnConn))
       .toMatchObject({ status: 'recorded', dates: ['2040-09-10'] });
-    expect(retireSpy).toHaveBeenCalledWith(expect.objectContaining({ dates: ['2040-09-10'], nowDate: now, conn: fnConn }));
+    expect(retireSpy).toHaveBeenLastCalledWith(expect.objectContaining({ dates: ['2040-09-10'], nowDate: now, conn: fnConn }));
 
+    // Today's date (outside planning horizon for measurements) still retires same-day overlap notices.
+    retireSpy.mockClear();
+    expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-09'], now }, fnConn))
+      .toEqual({ status: 'outside_planning_horizon' });
+    expect(retireSpy).toHaveBeenCalledWith(expect.objectContaining({ dates: ['2040-09-09'], nowDate: now, conn: fnConn }));
+
+    // Measurements gate off still retires overlap notices on real Knex conn after commit.
+    retireSpy.mockClear();
+    delete process.env.GATE_SCHEDULE_QUALITY_MEASUREMENTS;
+    expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-09'], now }, fnConn))
+      .toEqual({ status: 'gate_off' });
+    expect(retireSpy).toHaveBeenCalledWith(expect.objectContaining({ dates: ['2040-09-09'], nowDate: now, conn: fnConn }));
+
+    // Rolled-back transaction never retires notices.
+    retireSpy.mockClear();
+    let rollback;
+    const trx = { executionPromise: new Promise((_, reject) => { rollback = reject; }) };
+    const pending = refreshScheduleQualityAfterChange({ dates: ['2040-09-09'], trx, now }, fnConn);
+    rollback(new Error('rollback'));
+    expect(await pending).toEqual({ status: 'rolled_back' });
+    expect(retireSpy).not.toHaveBeenCalled();
+
+    // Retirement failure never fails the schedule refresh.
+    process.env.GATE_SCHEDULE_QUALITY_MEASUREMENTS = 'true';
     retireSpy.mockRejectedValueOnce(new Error('notice store down'));
-    refreshScheduleQualityAlerts.mockResolvedValueOnce({ status: 'reconciled', created: 0, resolved: 0 });
     expect(await refreshScheduleQualityAfterChange({ dates: ['2040-09-10'], now }, fnConn))
       .toMatchObject({ status: 'recorded', dates: ['2040-09-10'] });
   } finally {

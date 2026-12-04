@@ -2530,18 +2530,19 @@ async function runAutoDispatch(opts = {}) {
   await raiseMissingGeoNotices(run);
   await closeMissingGeoNotices(run);
   const noticesClosed = await moveCheck.closeNotices(run.nowDate, { enabled: config.proofreaderEnabled === true });
-  if (typeof moveCheck.escalateRepeatedHolds === 'function') {
-    await moveCheck.escalateRepeatedHolds(run.proofreader, { enabled: config.proofreaderEnabled === true, nowDate: run.nowDate });
-  }
+  const stuckClosed = await moveCheck.closeStuckNotices(run.nowDate, { enabled: config.proofreaderEnabled === true });
   await settleConflicts(run);
   await needsPerson.raiseNotices(run.needsPerson, {
     nowDate: run.nowDate, clearedIds: run.clearedIds, scanComplete: !runError && run.conflictScanComplete === true,
+  });
+  const holdsUpkeep = await moveCheck.escalateRepeatedHolds(run.proofreader, {
+    enabled: config.proofreaderEnabled === true, nowDate: run.nowDate, retire: false,
   });
   // Every check of the night broke: one notice that the tool is stopped, and
   // why (owner audit 2026-10-22, finding 1). Best-effort; never throws.
   await checkDown.noteRun(run.proofreader, { enabled: config.proofreaderEnabled === true, nowDate: run.nowDate });
   await rainTerm.finish(run.rainTerm, run);
-  runStatus = moveCheck.statusAfterNotices(runStatus, noticesClosed);
+  runStatus = moveCheck.statusAfterNotices(runStatus, noticesClosed, holdsUpkeep, stuckClosed);
   try {
     await audit.completeRun(runId, { status: runStatus, totals, error: runError });
   } finally {

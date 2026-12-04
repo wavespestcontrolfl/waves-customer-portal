@@ -801,32 +801,40 @@ describe('closeNotices', () => {
 });
 
 describe('escalateRepeatedHolds', () => {
-  test('counts distinct ET dates excluding broken checks, raises via raiseAdminAlertWithReopen on 3+ nights, and retires moved/locked/disabled alerts via closeAdminAlertKeys', async () => {
-    const episodes = {
-      closeAdminAlertKeys: jest.fn(async () => 1),
-      raiseAdminAlertWithReopen: jest.fn(async () => ({ id: 'n-stuck', rang: true })),
+  test('rechecks live placement, respects shared bell budget, counts distinct ET dates excluding broken checks, and retires moved/locked/disabled alerts', async () => {
+    const raiseAlert = jest.fn(async () => ({ id: 'n-stuck', deduped: false }));
+    const makeAudit = ({ left = 10, standing = [], rung = [] } = {}) => ({
+      retireResolvedNotices: jest.fn(async () => {}),
+      standingNoticeKeys: jest.fn(async () => new Set(standing)),
+      recentBudgetKeys: jest.fn(async () => new Set(rung)),
+      ringsLeft: jest.fn(async () => left),
+      withinRingBudget: (rows) => rows,
+      noticeRang: (n) => !!(n && n.id) && (n.deduped !== true || n.rung === true),
+    });
+    const service = {
+      id: '11111111-1111-4111-8111-111111111111',
+      customer_id: '22222222-2222-4222-8222-222222222222',
+      scheduled_date: '2026-12-14',
+      window_start: '08:00:00',
+      technician_id: '33333333-3333-4333-8333-333333333333',
     };
-    const makeConn = (nights, staleRows = []) => {
-      const captured = { auditRaw: [], staleSubqueryRaw: [] };
+    const service2 = {
+      id: '44444444-4444-4444-8444-444444444444',
+      customer_id: '22222222-2222-4222-8222-222222222222',
+      scheduled_date: '2026-12-15',
+      window_start: '09:00:00',
+      technician_id: '33333333-3333-4333-8333-333333333333',
+    };
+    const makeConn = (nights, { liveRows = [service] } = {}) => {
+      const captured = { auditRaw: [] };
       const c = (table) => {
         const q = {
+          join: jest.fn(() => q),
           where: jest.fn(() => q),
           whereIn: jest.fn(() => q),
           whereNull: jest.fn(() => q),
           whereRaw: jest.fn((sql, binds) => {
             if (table === 'auto_dispatch_audit_logs') captured.auditRaw.push([sql, binds]);
-            return q;
-          }),
-          whereNotExists: jest.fn((fn) => {
-            const sub = {
-              select: jest.fn(() => sub),
-              from: jest.fn(() => sub),
-              join: jest.fn(() => sub),
-              whereNull: jest.fn(() => sub),
-              whereIn: jest.fn(() => sub),
-              whereRaw: jest.fn((sql) => { captured.staleSubqueryRaw.push(sql); return sub; }),
-            };
-            fn.call(sub);
             return q;
           }),
           select: jest.fn((arg) => {
@@ -836,7 +844,7 @@ describe('escalateRepeatedHolds', () => {
           first: jest.fn(async () => (table === 'auto_dispatch_audit_logs'
             ? { nights: String(nights) }
             : { first_name: 'David', last_name: 'Test' })),
-          then: (resolve) => Promise.resolve(table === 'notifications' ? staleRows : []).then(resolve),
+          then: (resolve) => Promise.resolve(table === 'scheduled_services as s' ? liveRows : []).then(resolve),
         };
         return q;
       };
@@ -844,60 +852,79 @@ describe('escalateRepeatedHolds', () => {
       c.captured = captured;
       return c;
     };
-    const service = {
-      id: '11111111-1111-4111-8111-111111111111',
-      customer_id: '22222222-2222-4222-8222-222222222222',
-      scheduled_date: '2026-12-14',
-      window_start: '08:00:00',
-      technician_id: '33333333-3333-4333-8333-333333333333',
-    };
     const state = nightly.newRunState();
     state.stuckCandidates.push({ service, reasonCode: nightly.REASON_CODE.hold, why: 'kept_hold', entryId: 'E1' });
 
     // 2 distinct ET dates: retires stale alerts (excluding locked/excluded visits), does not escalate yet.
-    const c2 = makeConn(2, [{ dedupe_key: 'auto-dispatch-proofreader-stuck:old:2026-12-01' }]);
-    await expect(nightly.escalateRepeatedHolds(state, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: c2, episodes }))
+    const audit2 = makeAudit();
+    const c2 = makeConn(2);
+    await expect(nightly.escalateRepeatedHolds(state, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: c2, raiseAlert, audit: audit2 }))
       .resolves.toEqual({ escalated: 0 });
-    expect(episodes.raiseAdminAlertWithReopen).not.toHaveBeenCalled();
-    expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
-      c2,
-      ['auto-dispatch-proofreader-stuck:old:2026-12-01'],
-      'hold_resolved',
-      expect.objectContaining({ resolution: expect.stringContaining('locked') }),
-    );
-    expect(c2.captured.staleSubqueryRaw).toEqual(expect.arrayContaining([
+    expect(raiseAlert).not.toHaveBeenCalled();
+    expect(audit2.retireResolvedNotices).toHaveBeenCalledTimes(1);
+    const [retireSpec] = audit2.retireResolvedNotices.mock.calls[0];
+    expect(retireSpec).toMatchObject({ keyPattern: 'auto-dispatch-proofreader-stuck:%', resolvedTitle: nightly.STUCK_HOLD_RESOLVED_TITLE });
+    const subRaw = [];
+    const sub = { whereRaw: (sql) => { subRaw.push(sql); return sub; }, whereIn: () => sub };
+    retireSpec.stillOpen(sub);
+    expect(subRaw).toEqual(expect.arrayContaining([
       's.auto_dispatch_locked IS NOT TRUE',
       's.auto_dispatch_excluded IS NOT TRUE',
     ]));
     expect(c2.captured.auditSelect).toContain("AT TIME ZONE 'America/New_York'");
     expect(c2.captured.auditRaw.some(([sql, binds]) => /NOT IN/.test(sql) && binds.includes('model_failed') && binds.includes('check_failed'))).toBe(true);
 
-    // 3 distinct ET dates: raises via raiseAdminAlertWithReopen with bell: true and reopen support.
-    const c3 = makeConn(3, []);
-    await expect(nightly.escalateRepeatedHolds(state, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: c3, episodes }))
+    // Visit moved/locked before escalation: skipped cleanly (does not reopen retired alert).
+    const cMoved = makeConn(4, { liveRows: [{ ...service, scheduled_date: '2026-12-16' }] });
+    await expect(nightly.escalateRepeatedHolds(state, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: cMoved, raiseAlert, audit: makeAudit() }))
+      .resolves.toEqual({ escalated: 0 });
+    expect(raiseAlert).not.toHaveBeenCalled();
+
+    // 3 distinct ET dates: raises via raiseAdminAlert with bell: true, quiet refresh on open card, re-ring on resolved reopen.
+    const c3 = makeConn(3);
+    await expect(nightly.escalateRepeatedHolds(state, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: c3, raiseAlert, audit: makeAudit({ left: 5 }) }))
       .resolves.toEqual({ escalated: 1 });
-    expect(episodes.raiseAdminAlertWithReopen).toHaveBeenCalledTimes(1);
-    const [category, headline, body, opts] = episodes.raiseAdminAlertWithReopen.mock.calls[0];
+    expect(raiseAlert).toHaveBeenCalledTimes(1);
+    const [category, spec, opts] = raiseAlert.mock.calls[0];
     expect(category).toBe('schedule_conflict');
-    expect(headline).toContain('David Test');
-    expect(body).toContain('3 nights');
+    expect(spec).toMatchObject({ area: 'Schedule', severity: 'needs-you', who: 'person', doneWhen: 'hold_reviewed' });
+    expect(spec.action).toContain('David Test');
+    expect(spec.why).toContain('3 nights');
     expect(opts).toMatchObject({
       dedupeKey: `auto-dispatch-proofreader-stuck:${service.id}:2026-12-14`,
       bell: true,
       refreshOnDedupe: true,
     });
-    expect(opts.metadata).toMatchObject({ area: 'Schedule', severity: 'needs-you', who: 'person', doneWhen: 'hold_reviewed' });
+    expect(opts.ringOnRefresh({ title: 'Schedule — review David Test\'s repeated move hold' })).toBe(false);
+    expect(opts.ringOnRefresh({ title: nightly.STUCK_HOLD_RESOLVED_TITLE })).toBe(true);
 
-    // Disabled (including scheduler no-run path with state=null): closes all standing repeated-hold keys.
-    episodes.closeAdminAlertKeys.mockClear();
-    const cOff = makeConn(5, [{ dedupe_key: `auto-dispatch-proofreader-stuck:${service.id}:2026-12-14` }]);
-    await expect(nightly.escalateRepeatedHolds(null, { enabled: false, nowDate: new Date('2026-12-04T09:10:00Z'), conn: cOff, episodes }))
-      .resolves.toEqual({ escalated: 0 });
-    expect(episodes.closeAdminAlertKeys).toHaveBeenCalledWith(
-      cOff,
-      [`auto-dispatch-proofreader-stuck:${service.id}:2026-12-14`],
-      'check_off',
-      expect.objectContaining({ resolution: 'The move check is turned off' }),
+    // Shared daily bell budget caps escalation at ringsLeft() (1 of 2 qualifying visits).
+    raiseAlert.mockClear();
+    const state2 = nightly.newRunState();
+    state2.stuckCandidates.push(
+      { service, reasonCode: nightly.REASON_CODE.hold, why: 'kept_hold', entryId: 'E1' },
+      { service: service2, reasonCode: nightly.REASON_CODE.hold, why: 'kept_hold', entryId: 'E2' },
     );
+    const cBudget = makeConn(3, { liveRows: [service, service2] });
+    await expect(nightly.escalateRepeatedHolds(state2, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: cBudget, raiseAlert, audit: makeAudit({ left: 1 }) }))
+      .resolves.toEqual({ escalated: 1 });
+    expect(raiseAlert).toHaveBeenCalledTimes(1);
+
+    // Exhausted budget (left: 0) rings nothing.
+    raiseAlert.mockClear();
+    await expect(nightly.escalateRepeatedHolds(state2, { enabled: true, nowDate: new Date('2026-12-04T09:10:00Z'), conn: cBudget, raiseAlert, audit: makeAudit({ left: 0 }) }))
+      .resolves.toEqual({ escalated: 0 });
+    expect(raiseAlert).not.toHaveBeenCalled();
+
+    // Disabled (including scheduler no-run path with state=null): closes all standing repeated-hold notices (1 = 0).
+    const auditOff = makeAudit();
+    await expect(nightly.escalateRepeatedHolds(null, { enabled: false, nowDate: new Date('2026-12-04T09:10:00Z'), conn: makeConn(5), raiseAlert, audit: auditOff }))
+      .resolves.toEqual({ escalated: 0 });
+    const [offSpec] = auditOff.retireResolvedNotices.mock.calls[0];
+    const offSubRaw = [];
+    offSpec.stillOpen({ whereRaw: (sql) => { offSubRaw.push(sql); } });
+    expect(offSubRaw).toEqual(['1 = 0']);
+    expect(nightly.statusAfterNotices('completed', true, { escalated: 0 })).toBe('completed');
+    expect(nightly.statusAfterNotices('completed', true, { escalated: 0, failed: true })).toBe('completed_with_errors');
   });
 });

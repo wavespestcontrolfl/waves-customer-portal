@@ -57,6 +57,9 @@ async function runRefreshOperation(job, now, conn) {
     // inside a measurement snapshot or the original booking transaction.
     const repair = repairEnabled()
       ? await require('../route-reorder').runRouteRepairAfterChange({ dates: affectedDates, now }, conn) : null;
+    if (repair?.applied > 0) {
+      await retireOverlapNoticesAfterCommit({ dates: affectedDates, now: now || new Date() }, conn);
+    }
     if (!enabled()) return { status: 'gate_off' };
     if (!gateEnvValue('GATE_SCHEDULE_QUALITY_MEASUREMENTS')) {
       return { status: 'repair_checked', dates: affectedDates, repair };
@@ -93,11 +96,6 @@ async function runRefreshOperation(job, now, conn) {
     if (alerts.status === 'failed') return { ...recorded, status: 'recorded_with_alert_error', repair, alerts };
     if (alerts.status === 'reconciled') {
       logger.info(`[schedule-quality] refresh ${job.id} reconciled alerts created=${alerts.created} resolved=${alerts.resolved}`);
-      if (typeof conn === 'function') {
-        await require('../auto-dispatch/needs-person-notice')
-          .retireResolvedAfterChange({ dates: affectedDates, nowDate: now || new Date(), conn })
-          .catch(() => {});
-      }
     }
     return repair ? { ...recorded, repair } : recorded;
   } catch (error) {
@@ -125,15 +123,50 @@ async function settleQueueIntent(job, result, now, conn) {
   return reason ? 'retry' : 'completed';
 }
 
+async function datesForOverlapRetirement({ jobId, customerIds = [], dates = [], now }, conn) {
+  const cleanDates = new Set((dates || []).map(toDateStr).filter(validCalendarDate));
+  if (jobId) {
+    const job = await conn('scheduled_services').where('id', jobId).first('scheduled_date');
+    const date = toDateStr(job?.scheduled_date);
+    if (validCalendarDate(date)) cleanDates.add(date);
+  }
+  if (!cleanDates.size && customerIds?.length) {
+    const today = etDateString(now);
+    const lastDate = etDateString(addETDays(now, 30));
+    const rows = await conn('scheduled_services')
+      .whereIn('customer_id', customerIds)
+      .whereBetween('scheduled_date', [today, lastDate])
+      .distinct('scheduled_date');
+    for (const row of rows || []) {
+      const date = toDateStr(row.scheduled_date);
+      if (validCalendarDate(date)) cleanDates.add(date);
+    }
+  }
+  return [...cleanDates];
+}
+
+async function retireOverlapNoticesAfterCommit(change, conn) {
+  if (typeof conn !== 'function') return;
+  try {
+    const dates = await datesForOverlapRetirement(change, conn);
+    await require('../auto-dispatch/needs-person-notice').retireResolvedAfterChange({
+      dates, nowDate: change.now, conn,
+    });
+  } catch (error) {
+    logger.error(`[schedule-quality] overlap notice retirement failed (${error.code || 'notice_retire_failure'})`);
+  }
+}
+
 async function refreshScheduleQualityAfterChange({ jobId, customerIds = [], dates = [], trx = null, now } = {}, conn = db) {
-  if (!enabled()) return { status: 'gate_off' };
+  if (!enabled() && typeof conn !== 'function') return { status: 'gate_off' };
   if (trx) {
     const committed = commitPromiseOf(trx);
     if (!committed) return { status: 'commit_unverified' };
     try { await committed; } catch { return { status: 'rolled_back' }; }
   }
-  if (!enabled()) return { status: 'gate_off' };
   const changedAt = now || new Date();
+  await retireOverlapNoticesAfterCommit({ jobId, customerIds, dates, now: changedAt }, conn);
+  if (!enabled()) return { status: 'gate_off' };
   let job;
   try {
     job = await queue.registerQualityRefresh(requestPayload({ jobId, customerIds, dates }), changedAt, conn);

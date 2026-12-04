@@ -1113,11 +1113,12 @@ async function readPropertyNotes(conn, { customerId, asOf }, unread) {
 // staff-appended timing instruction stays `from: 'staff'`.
 const SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE = /^Treatment 2 of 2\s*[—–-]\s*included in the package price;\s*booked \d+ days? after the initial visit\.?$/i;
 
-// Exact mechanical format written by silent ops cleanup scripts (e.g.
-// "[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00 to keep monthly first-Tuesday cadence (Aug 4, Sep 1, Oct 6, Nov 3). Tree & shrub stays 2026-11-27. No text sent.").
-// Checks raw text before clean() folds newlines and rejects any extra
-// free-form sentences so customer timing instructions always stay `from: 'staff'`.
-const INTERNAL_SILENT_MOVE_NOTE_RE = /^\[20\d\d-\d\d-\d\d\]\s*(?:Owner|Admin|Ops):\s+[a-z0-9 &/-]{1,40}\s+moved\s+from\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\s+to\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?(?:\s+to\s+keep\s+[a-z0-9 -]{1,40}\s+cadence(?:\s*\([A-Za-z0-9, ]{1,60}\))?)?\.(?:\s+[A-Za-z0-9 &/-]{1,40}\s+stays\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\.)?\s+No\s+(?:confirmation\s+)?text\s+sent\.?$/i;
+// Exact mechanical format written by silent ops move scripts (e.g.
+// "[2026-10-05] Owner: lawn moved from 2026-11-27 12:00 to 2026-12-01 14:00. No text sent.").
+// Checks raw text before clean() folds newlines and excludes any extra
+// free-form clauses (including cadence or pinned-sibling notes) so potential
+// customer timing rules always stay `from: 'staff'`.
+const INTERNAL_SILENT_MOVE_NOTE_RE = /^\[20\d\d-\d\d-\d\d\]\s*(?:Owner|Admin|Ops):\s+[a-z0-9 &/-]{1,40}\s+moved\s+from\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\s+to\s+20\d\d-\d\d-\d\d(?:\s+\d{1,2}:\d{2})?\.\s+No\s+(?:confirmation\s+)?text\s+sent\.?$/i;
 
 function isSystemPackageFollowupNote(text) {
   return SYSTEM_PACKAGE_FOLLOWUP_NOTE_RE.test(clean(text));
