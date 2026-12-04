@@ -4,9 +4,8 @@
 // caller falls back to the bare server clause. Copy must stay plain ASCII —
 // an em dash or curly quote flips the SMS to UCS-2 (70-char segments).
 import { describe, expect, it } from "vitest";
-import { appendStaticLinkClause, buildCustomerLinkPrefill, libraryLinkClause } from "../../lib/composerLinks";
+import { appendStaticLinkClause, buildCustomerLinkPrefill, libraryLinkClause, reviewEmailNote } from "../../lib/composerLinks";
 import {
-  reviewEmailNote,
   buildReschedulePrefill,
   buildReservicePrefill,
   buildMovingPrefill,

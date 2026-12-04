@@ -28,14 +28,15 @@ let now;
 function renderMenu(props = {}) {
   const handlers = { onMessage: vi.fn(), onQuickLink: vi.fn(), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
   const parentClick = vi.fn();
-  render(
+  const menu = (more = {}) => (
     <MemoryRouter>
       <div onClick={parentClick}>
-        <QuickActionMenu service={STOP} office {...handlers} {...props} />
+        <QuickActionMenu service={STOP} office {...handlers} {...props} {...more} />
       </div>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
-  return { ...handlers, parentClick };
+  const { rerender } = render(menu());
+  return { ...handlers, parentClick, rerender: (more) => rerender(menu(more)) };
 }
 
 // A finger tap: the press starts on the element, then the click (detail 1, as a pointer click reports).
@@ -45,7 +46,7 @@ function tap(element) {
 }
 
 // The office Quick links rows, in menu order (owner 2026-12-03).
-const QUICK = ['Pay balance link', 'Service report link', 'Visit prep guide', 'All quick links in Communications'];
+const QUICK = ['Pay balance link', 'Review request', 'Service report link', 'Visit prep guide', 'All quick links in Communications'];
 
 function rowNames() {
   const dialog = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
@@ -124,7 +125,7 @@ describe('QuickActionMenu Quick links (office only)', () => {
     const h = renderMenu();
     now += MENU_SETTLE_MS;
     tap(screen.getByRole('button', { name: 'Service report link' }));
-    expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'service_report');
+    expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'service_report', undefined);
     expect(h.onClose).not.toHaveBeenCalled();
   });
 
@@ -155,6 +156,51 @@ describe('QuickActionMenu Quick links (office only)', () => {
     expect(all).toHaveAttribute('href', `/admin/communications?phone=%2B19415550101&customerId=${STOP.customerId}`);
     fireEvent.click(all);
     expect(h.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // Review request asks the channel first (owner ruling 2026-09-03: text, email or both, the person's choice).
+  const EMAIL = 'Email Sends the review email now';
+
+  it('Review request asks Text, Email or Both first, and Email says it sends now', () => {
+    const h = renderMenu();
+    now += MENU_SETTLE_MS;
+    const review = screen.getByRole('button', { name: 'Review request' });
+    expect(review).toHaveAttribute('aria-expanded', 'false');
+    tap(review);
+    expect(review).toHaveAttribute('aria-expanded', 'true');
+    const group = screen.getByRole('group', { name: 'Quick links' });
+    expect(within(group).getByRole('button', { name: 'Text Puts the link in this message' })).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: EMAIL })).toBeInTheDocument();
+    expect(within(group).getByRole('button', { name: 'Both Link here, and the email goes out when you send' })).toBeInTheDocument();
+    expect(h.onQuickLink).not.toHaveBeenCalled();
+  });
+
+  it('a channel pressed before its rows settle does nothing; a settled one asks the page with that channel', () => {
+    const h = renderMenu();
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Review request' }));
+    tap(screen.getByRole('button', { name: EMAIL }));
+    expect(h.onQuickLink).not.toHaveBeenCalled();
+
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: EMAIL }));
+    expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'review_request', 'email');
+    expect(screen.queryByRole('button', { name: EMAIL })).not.toBeInTheDocument();
+    expect(h.onClose).not.toHaveBeenCalled();
+  });
+
+  it('while the review email is sent the row says so, and the menu then reports it', () => {
+    const h = renderMenu();
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Review request' }));
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: EMAIL }));
+    h.rerender({ linkPending: 'review_request' });
+    expect(screen.getByRole('button', { name: 'Sending review email…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Pay balance link' })).toBeDisabled();
+
+    h.rerender({ linkNotice: 'Review request emailed to Avery.' });
+    expect(within(screen.getByRole('group', { name: 'Quick links' })).getByRole('status')).toHaveTextContent('Review request emailed to Avery.');
   });
 });
 

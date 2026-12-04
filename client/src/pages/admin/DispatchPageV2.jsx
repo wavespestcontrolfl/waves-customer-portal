@@ -652,7 +652,7 @@ export default function DispatchPageV2({
     setStopMenuService(null);
     setMessageTarget(target);
   }, []);
-  const { pending: linkPending, error: linkError, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
+  const { pending: linkPending, error: linkError, notice: linkNotice, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
   const closeStopMenu = useCallback(() => {
     resetQuickLinks();
     setStopMenuService(null);
@@ -3193,9 +3193,10 @@ export default function DispatchPageV2({
         service={stopMenuService}
         office={isAdminRole}
         onMessage={openCustomerMessages}
-        onQuickLink={(svc, kind) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind)}
+        onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}
         linkPending={linkPending}
         linkError={linkError}
+        linkNotice={linkNotice}
         onReschedule={setRescheduleService}
         onCancel={(svc) => {
           setCancelPanelFor(svc);
