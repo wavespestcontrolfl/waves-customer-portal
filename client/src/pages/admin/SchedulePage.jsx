@@ -39,12 +39,14 @@ import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 //   chosen slot is taken between modal open and submit?
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useVisitPrepPhotoState } from "../../hooks/useVisitPrepPhotoUrls";
+import usePriorTrapsSet, { needsTrapCountOutRoster } from "../../hooks/usePriorTrapsSet";
 import useIsMobile from "../../hooks/useIsMobile";
 import useLockBodyScroll from "../../hooks/useLockBodyScroll";
 import { formatLabelRate, formatMeasuredAmount, formatMeasuredRange } from "../../lib/mix-amount";
 import { filterRankedProducts } from "../../lib/fast-complete-products";
 import {
-  STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, parseApplicationAreas,
+  STATION_TYPE_PROGRAM, TREATMENT_AREA_FIELD_KEYS, completionAreasForTypedFindings, isNoPesticideCloseoutAllowed, parseApplicationAreas,
+  priorTrapCountFromStations, rodentTrapCountOutWarning,
   termiteRecordFromVisit, trapSetupConflicts, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from "../../lib/typed-findings-rules";
@@ -9907,6 +9909,7 @@ export function TypedFindingsSection({
   // { customerId, serviceId } of the visit: the finding mics send it so server
   // dictation spells this customer's name.
   dictationContext,
+  priorTrapsSet,
 }) {
   // Owner directive 2026-08-27: the desktop closeout mirrors the mobile
   // sheet — same monochrome tokens and Roboto chrome on both variants.
@@ -10105,6 +10108,14 @@ export function TypedFindingsSection({
         </div>
       )}
       {primaryFields.map(renderField)}
+      {(() => {
+        const trapWarning = rodentTrapCountOutWarning(schema?.type, values, { priorTrapsSet });
+        return trapWarning ? (
+          <div role="status" style={{ fontSize: 14, color: "#854d0e", background: "rgba(133, 77, 14, 0.1)", padding: "8px 10px", borderRadius: 6, marginBottom: 12 }}>
+            {trapWarning}
+          </div>
+        ) : null;
+      })()}
       {detailFields.length > 0 && (
         <details style={{ marginBottom: 12 }}>
           <summary
@@ -12801,14 +12812,6 @@ export function CompletionPanel({
   const liveAdjustEligible = panelIsAdmin && !backfillQuietCloseout;
   const [visitOutcome, setVisitOutcome] = useState("completed");
   const [noPesticideApplied, setNoPesticideApplied] = useState(false);
-  const noPesticideEligible = (() => {
-    const key = String(service?.service_key_snapshot || service?.serviceKey || "").trim().toLowerCase();
-    if (key) return key === "bed_bug_treatment" || key === "bee_wasp_removal";
-    return /bed[\s_-]?bug|bee[\s/_-]*wasp|wasp|hornet|yellow[\s_-]?jacket|stinging/i.test(String(service?.service_type || service?.serviceType || ""));
-  })();
-  useEffect(() => {
-    if ((selectedProducts.length > 0 || !noPesticideEligible) && noPesticideApplied) setNoPesticideApplied(false);
-  }, [selectedProducts.length, noPesticideEligible, noPesticideApplied]);
   const [customerRecap, setCustomerRecap] = useState("");
   const [recapSource, setRecapSource] = useState("template");
   const [recapStaleAfterEdit, setRecapStaleAfterEdit] = useState(false);
@@ -12932,6 +12935,12 @@ export function CompletionPanel({
   const [stationStatuses, setStationStatuses] = useState({}); // key → status ('ok' when absent)
   const [stationRetired, setStationRetired] = useState([]); // existing ids retired this session
   const [stationNumberBase, setStationNumberBase] = useState(1); // server's next number (never reuses retired)
+  const priorTrapsSet = usePriorTrapsSet({
+    serviceId: service.id,
+    request: adminFetch,
+    active: needsTrapCountOutRoster(stationTypeSet),
+    loadedCount: priorTrapCountFromStations(stationProgram, stationPreloads),
+  });
   const stationNewSeqRef = useRef(0);
   // Blocks completion (fail closed) while edits exist that the station-less
   // payload below would silently drop — see pendingStationEdits. Pending is
@@ -13346,6 +13355,10 @@ export function CompletionPanel({
   ].some(
     (values) => String(values?.trap_visit_type ?? "").trim() === "Initial setup",
   );
+  const noPesticideEligible = isNoPesticideCloseoutAllowed(service, findingsValues, companionState);
+  useEffect(() => {
+    if ((selectedProducts.length > 0 || !noPesticideEligible) && noPesticideApplied) setNoPesticideApplied(false);
+  }, [selectedProducts.length, noPesticideEligible, noPesticideApplied]);
   const [typedActivityScore, setTypedActivityScore] = useState(null);
   // Pin semantics (contract §4): while untouched, the score recomputes from
   // deriveScores[values[deriveField]]; the FIRST tap on the picker pins
@@ -21446,6 +21459,7 @@ export function CompletionPanel({
                 scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
                 voiceFill={typedVoiceFill}
                 sources={termiteRecord}
+                priorTrapsSet={priorTrapsSet}
               />
             )}
             {/* Companion sections — one typed form per companion schema,
@@ -21473,6 +21487,7 @@ export function CompletionPanel({
                   onActivityTap={(n) =>
                     handleCompanionActivityTap(schema.type, n)
                   }
+                  priorTrapsSet={priorTrapsSet}
                   recommendations=""
                   onRecommendationsChange={null}
                 />
@@ -23964,6 +23979,7 @@ export function CompletionPanel({
               scoreUnclear={typedVoiceFill && typedHeard?.scoreUnclear === true}
               voiceFill={typedVoiceFill}
               sources={termiteRecord}
+              priorTrapsSet={priorTrapsSet}
             />
           )}
           {/* Companion sections — one typed form per companion schema,
@@ -23989,6 +24005,7 @@ export function CompletionPanel({
                 activityScore={entry.score}
                 activityScoreTouched={entry.scoreTouched}
                 onActivityTap={(n) => handleCompanionActivityTap(schema.type, n)}
+                priorTrapsSet={priorTrapsSet}
                 recommendations=""
                 onRecommendationsChange={null}
               />

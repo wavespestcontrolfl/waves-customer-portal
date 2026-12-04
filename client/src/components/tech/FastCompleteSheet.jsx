@@ -69,6 +69,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
+import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
@@ -112,7 +113,7 @@ import { NO_STATION_GATE, NO_STATION_READ, StationCard, useStationChecks } from 
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
 import {
-  completionAreasForTypedFindings, parseApplicationAreas, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
+  completionAreasForTypedFindings, parseApplicationAreas, priorTrapCountFromStationState, rodentBaitMonitoringHold, rodentBaitNoPesticideExtra, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from '../../lib/typed-findings-rules';
 import {
@@ -1260,6 +1261,7 @@ function reportCompletionBody({
     areasServiced: heard?.areas || [],
     ...pestCompletionActivityFields({ phase1, ratingAllowed, form }),
     ...completionExtras,
+    ...rodentBaitNoPesticideExtra(completionExtras?.structuredFindings, rows),
     customerInteraction: form.customerHome,
     // The sweep heard in the note (owner 2026-10-08): the full form's protocol
     // action and its exterior / no-treatment scope, which the report's spider
@@ -1539,6 +1541,7 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
   // An initial setup's own rules (its trap count; no work on traps already
   // out), as the office form holds them before submit.
   const [setupConflict] = trapSetupConflicts(typedSchema.type, values);
+  const baitMonitoringHold = rodentBaitMonitoringHold(typedSchema, values, active);
   const scoreMissing = typedScoreIsTechs(typedSchema) && !Number.isInteger(record.score);
   // The score the completion keeps: the tech's own, or the one its findings
   // derive (a bait visit's consumption), as the office form judges it.
@@ -1569,6 +1572,7 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
     [scoreMissing, `Pick the ${String(typedSchema.activity?.label || 'activity').toLowerCase()} score, 0 to 5.`],
     [scoreConflict, scoreConflict],
     [standardWording, 'Nothing was found on this record, so the customer’s report uses its standard wording, not this one. Use the Full form.'],
+    [baitMonitoringHold, baitMonitoringHold],
     ...ready.trace,
     // No trace is required on any visit (owner 2026-10-22): an untraced perimeter spray holds nothing.
     [shownTrace, 'This visit has a saved trace the customer’s report would show, and this sheet doesn’t check it. Remove the trace, or use the Full form.', null, 'remove_trace'],
@@ -1962,6 +1966,12 @@ function useTypedRecord(service, request, note = '') {
     return withCounts(merged, stations.countsFor(heardMarks), heardMarks.statuses);
   };
   const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.marks.statuses);
+  const priorTrapsSet = usePriorTrapsSet({
+    serviceId: service?.id,
+    request,
+    active: needsTrapCountOutRoster([schema?.type]),
+    loadedCount: priorTrapCountFromStationState(stations),
+  });
   // The card hides the count fields the stations fill.
   const cardSchema = schema && stations.active && stations.counts
     ? { ...schema, fields: schema.fields.filter((field) => !Object.hasOwn(stations.counts, field.key)) }
@@ -2038,6 +2048,7 @@ function useTypedRecord(service, request, note = '') {
               scoreUnclear={draft?.facts?.scoreUnclear === true}
               readFailed={draft?.facts?.status === 'failed'}
               locked={locked || writing}
+              priorTrapsSet={priorTrapsSet}
               onChange={(key, value) => setTypedRecord((prev) => changeTypedRecord(prev, key, value))}
               onScore={(score) => setTypedRecord((prev) => scoreTypedRecord(prev, score))}
             />

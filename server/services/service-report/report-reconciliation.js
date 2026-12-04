@@ -25,7 +25,24 @@ const COUNT_MESSAGES = {
   capture_count_mismatch: (claimed, recorded) => (
     `Your report says ${claimed} capture${claimed === '1' ? '' : 's'}; this visit records ${recorded}.`
   ),
+  trap_removed_count_mismatch: (claimed, recorded) => (
+    `Your report says ${claimed} trap${claimed === '1' ? '' : 's'} removed; this visit records ${recorded}.`
+  ),
 };
+
+function findSectionValues(sections, type) {
+  const match = sections.find((section) => section.type === type && section.values && typeof section.values === 'object');
+  return match ? match.values : null;
+}
+
+function appendCountIssues(issues, body, counts) {
+  for (const found of countContradictions(body, counts)) {
+    const m = /^(\w+):claimed_(\d+)_recorded_(\d+)$/.exec(found);
+    if (m && COUNT_MESSAGES[m[1]]) {
+      issues.push({ kind: m[1], message: COUNT_MESSAGES[m[1]](m[2], m[3]) });
+    }
+  }
+}
 
 /**
  * Contradictions between the parsed technician report body and the
@@ -62,25 +79,25 @@ function reportReconciliationIssues({
     ...(Array.isArray(companionFindings) ? companionFindings : [])
       .map((entry) => ({ type: entry?.type, values: entry?.values })),
   ];
-  const trapValues = sections.find((section) => section.type === 'rodent_trapping'
-    && section.values && typeof section.values === 'object')?.values || null;
-  if (!trapValues) return [];
+  const trapValues = findSectionValues(sections, 'rodent_trapping');
+  const exclusionValues = findSectionValues(sections, 'rodent_exclusion');
+  if (!trapValues && !exclusionValues) return [];
   const issues = [];
-  if (String(trapValues.trap_visit_type || '').trim() === 'Initial setup'
-    && setupContradictions(report.body).length) {
-    issues.push({
-      kind: 'setup_claim',
-      message: 'Your report describes checking existing traps or captures, but this visit is marked "Initial setup" — the traps go out today.',
-    });
-  }
-  for (const found of countContradictions(report.body, {
-    traps_checked: trapValues.traps_checked,
-    captures: trapValues.captures,
-  })) {
-    const m = /^(\w+):claimed_(\d+)_recorded_(\d+)$/.exec(found);
-    if (m && COUNT_MESSAGES[m[1]]) {
-      issues.push({ kind: m[1], message: COUNT_MESSAGES[m[1]](m[2], m[3]) });
+  if (trapValues) {
+    if (String(trapValues.trap_visit_type || '').trim() === 'Initial setup'
+      && setupContradictions(report.body).length) {
+      issues.push({
+        kind: 'setup_claim',
+        message: 'Your report describes checking existing traps or captures, but this visit is marked "Initial setup" — the traps go out today.',
+      });
     }
+    appendCountIssues(issues, report.body, {
+      traps_checked: trapValues.traps_checked,
+      captures: trapValues.captures,
+      traps_removed: trapValues.traps_removed,
+    });
+  } else if (exclusionValues) {
+    appendCountIssues(issues, report.body, { traps_removed: exclusionValues.traps_removed });
   }
   return issues;
 }
