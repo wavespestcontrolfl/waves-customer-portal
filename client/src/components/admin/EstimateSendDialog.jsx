@@ -5,6 +5,7 @@ import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
+import ProductDocsPicker from "./ProductDocsPicker";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SendContext = createContext(null);
@@ -36,10 +37,13 @@ function channelOutcomeLine(channel, result, preview) {
   const baseRecipient = channel === "sms"
     ? preview.customerPhone
     : `${preview.customerEmail}${result.cc?.length ? ` (CC: ${result.cc.join(", ")})` : ""}`;
+  const docNames = Array.isArray(result.attachedProductDocs) && result.attachedProductDocs.length
+    ? ` with ${result.attachedProductDocs.map((d) => `${d.name} ${String(d.docType || "").toUpperCase()}`).join(", ")}`
+    : "";
   const statusText = result.uncertain
     ? "provider outcome uncertain; check delivery records before resending"
     : result.ok && result.real !== false
-      ? "provider accepted; delivery not confirmed"
+      ? `provider accepted${docNames}; delivery not confirmed`
       : result.error || "not sent";
   return `${CHANNEL_LABELS[channel]} to ${baseRecipient}: ${statusText}.`;
 }
@@ -155,7 +159,7 @@ function EstimateSendOutcome({ outcome, preview }) {
   );
 }
 
-function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, acknowledged, attachPdf }) {
+function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount, ccEmails, acknowledged, attachPdf, productDocs }) {
   const canSendEmail = method === "email" || method === "both";
   return {
     sendMethod: method,
@@ -167,6 +171,7 @@ function buildAttemptPayload({ method, scheduledAt, preview, confirmedPalmCount,
     acknowledgeEngineReview: acknowledged,
     acknowledgeUncertainSend: acknowledged,
     ...(attachPdf && canSendEmail && preview.canAttachPdf ? { attachPdf: true } : {}),
+    ...(canSendEmail && productDocs?.length ? { productDocs } : {}),
     ...(confirmedPalmCount != null ? { confirmedPalmCount } : {}),
     ...(ccEmails?.length ? { ccEmails } : {}),
   };
@@ -179,6 +184,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const [previewRetryKey, setPreviewRetryKey] = useState(0);
   const [method, setMethod] = useState("");
   const [attachPdf, setAttachPdf] = useState(false);
+  const [selectedProductDocs, setSelectedProductDocs] = useState([]);
   const effectiveAttachPdf = attachPdf && method !== "sms";
   const [scheduledAt, setScheduledAt] = useState("");
   const [ccInput, setCcInput] = useState("");
@@ -250,6 +256,7 @@ export default function EstimateSendDialog({ request, onClose }) {
       ccEmails: validated.ccEmails,
       acknowledged,
       attachPdf,
+      productDocs: selectedProductDocs,
     });
     try {
       const response = await fetch(`${API_BASE}/admin/estimates/${request.id}/send`, {
@@ -331,6 +338,7 @@ export default function EstimateSendDialog({ request, onClose }) {
           <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} /></Field>
           {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); setError(""); }} /><span>Attach estimate PDF copy (shows pricing in the email)</span></label>}
           {ccOffered && preview.proposalMode && <p className="text-14 text-ink-secondary">Proposal PDF attaches automatically.</p>}
+          {ccOffered && <ProductDocsPicker estimateId={request.id} disabled={locked} selected={selectedProductDocs} onChange={(next) => { setSelectedProductDocs(next); setError(""); }} />}
           {ccOffered && <Field label="CC (optional)" help="Separate multiple addresses with commas. Each person gets a copy of this estimate email for this send only."><Input aria-label="CC (optional)" type="text" inputMode="email" autoComplete="off" disabled={locked} placeholder="name@example.com, second@example.com" value={ccInput} onChange={(e) => { setCcInput(e.target.value); setError(""); }} /></Field>}
           {preview.satellitePalmCount != null && <Field label="Palms you counted on the aerial photo" help="The satellite count can be too high. Count a clump or a multi-trunk palm as one palm." required><Input type="text" inputMode="numeric" autoComplete="off" disabled={locked} value={palmCount} onChange={(e) => { setPalmCount(e.target.value.replace(/\D/g, "").slice(0, 4)); setError(""); }} /></Field>}
           {needsAcknowledgment && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /><span>{notice} I reviewed this warning and authorize this send.</span></label>}

@@ -671,15 +671,32 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
-function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, priorAttempts, scheduledAtIso }) {
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, productDocs = [], priorAttempts, scheduledAtIso }) {
   if (idempotencyKey) return idempotencyKey;
   const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
   const hadPriorSlotPdf = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso
     && (entry.scheduleReview?.attachPdf === true || entry.scheduleReview?.reviewedMessages?.email?.pdfCopy === true));
-  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf) {
+  const hadPriorSlotDocs = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.productDocs?.length > 0);
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || productDocs.length > 0 || hadPriorSlotDocs) {
     return crypto.randomUUID();
   }
   return null;
+}
+
+async function resolveProductDocsForHandler(rawProductDocs, sendMethod, customerEmail) {
+  const hasNonEmptyInput = rawProductDocs != null && !(Array.isArray(rawProductDocs) && rawProductDocs.length === 0);
+  if (!hasNonEmptyInput) return { ok: true, items: [] };
+  const { estimateProductDocsLive } = require('../config/feature-gates');
+  if (!estimateProductDocsLive()) {
+    return { ok: false, status: 403, code: 'PRODUCT_DOCS_DISABLED', error: 'Product label and SDS attachments are currently disabled.' };
+  }
+  if (Array.isArray(rawProductDocs) && (sendMethod === 'sms' || !String(customerEmail || '').trim())) {
+    return { ok: false, status: 400, code: 'PRODUCT_DOCS_REQUIRES_EMAIL', error: 'Product label and SDS attachments require sending an email to a saved customer email address.' };
+  }
+  const { validateProductDocsSelection } = require('../services/estimate-product-docs');
+  const validated = await validateProductDocsSelection(db, rawProductDocs);
+  if (!validated.ok) return { ok: false, status: 400, code: 'INVALID_PRODUCT_DOCS', error: validated.error };
+  return { ok: true, items: validated.items.map(({ productId, docType }) => ({ productId, docType })) };
 }
 
 // The palm options for a row the send pipeline already claimed or scheduled.
@@ -1968,6 +1985,18 @@ router.get('/:id/group', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/estimates/:id/product-docs — catalog product labels & SDS picker
+router.get('/:id/product-docs', productDocsHandler);
+async function productDocsHandler(req, res, next) {
+  try {
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    const { listCatalogProductDocs } = require('../services/estimate-product-docs');
+    const payload = await listCatalogProductDocs(db, estimate);
+    res.set('Cache-Control', 'private, no-store').json(payload);
+  } catch (err) { next(err); }
+}
+
 // POST /api/admin/estimates/:id/send — send via SMS and/or email (immediate or scheduled)
 router.get('/:id/send-preview', sendPreviewHandler);
 async function sendPreviewHandler(req, res, next) {
@@ -2018,7 +2047,12 @@ async function sendEstimateHandler(req, res, next) {
       sendMethod,
       customerEmail: estimate.customer_email,
     });
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...ccBinding]);
+    const productDocsResult = await resolveProductDocsForHandler(req.body?.productDocs, sendMethod, estimate.customer_email);
+    if (!productDocsResult.ok) {
+      return res.status(productDocsResult.status).json({ error: productDocsResult.error, code: productDocsResult.code });
+    }
+    const productDocs = productDocsResult.items;
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(productDocs.length ? [{ productDocs }] : []), ...ccBinding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2129,10 +2163,13 @@ async function sendEstimateHandler(req, res, next) {
           && !(await emailPdfCopy().deliveryPdfCopyDecision(lockedRow, trx, { attachPdf: true }))) {
           return { pdfUnavailable: true };
         }
+        if (productDocs.length > 0 && !String(lockedRow?.customer_email || '').trim()) {
+          return { productDocsRequiresEmail: true };
+        }
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
-          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, productDocs, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
         });
         const receipt = effectiveAttemptKey ? {
           key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
@@ -2144,6 +2181,7 @@ async function sendEstimateHandler(req, res, next) {
             acknowledgedUncertainAttemptKeys,
             confirmedPalmCount: pinnedPalmCount,
             ...(attachPdf ? { attachPdf: true } : {}),
+            ...(productDocs.length ? { productDocs } : {}),
             ...ccField,
           },
         } : null;
@@ -2195,6 +2233,12 @@ async function sendEstimateHandler(req, res, next) {
         return res.status(422).json({
           code: 'ESTIMATE_PDF_FAILED',
           error: 'Could not attach the estimate PDF copy (this estimate may be in a multi-property group or PDF generation is disabled). Uncheck "Attach estimate PDF copy".',
+        });
+      }
+      if (scheduleOutcome.productDocsRequiresEmail) {
+        return res.status(400).json({
+          code: 'PRODUCT_DOCS_REQUIRES_EMAIL',
+          error: 'Product label and SDS attachments require sending an email to a saved customer email address.',
         });
       }
       if (scheduleOutcome.blockingSibling) {
@@ -2305,11 +2349,12 @@ async function sendEstimateHandler(req, res, next) {
           reviewedEditVersion: req.body?.expectedEditVersion || null,
           reviewedGroupVersions: req.body?.groupVersions || null,
           ...(attachPdf ? { attachPdf: true } : {}),
+          ...(productDocs.length ? { productDocs } : {}),
           ...ccField,
         },
       );
     } catch (e) {
-      const preDispatchCleanAbort = e?.code === 'ESTIMATE_PDF_FAILED' || e?.code === 'PDF_REQUIRES_EMAIL';
+      const preDispatchCleanAbort = ['ESTIMATE_PDF_FAILED', 'PDF_REQUIRES_EMAIL', 'ESTIMATE_PRODUCT_DOCS_FAILED', 'PRODUCT_DOCS_DISABLED', 'PRODUCT_DOCS_REQUIRES_EMAIL', 'INVALID_PRODUCT_DOCS'].includes(e?.code);
       await releaseSendClaim(!preDispatchCleanAbort && e?.statusCode !== 422, { restoreUpdatedAt: preDispatchCleanAbort });
       throw e;
     }
@@ -3273,6 +3318,29 @@ async function recordTerminalSiblingDelivery(sibling, snapshot, { delivered, sen
   }
 }
 
+async function prepareProductDocsBeforeSend(estimate, sendMethod, productDocs, claimedGroupSiblings) {
+  if (sendMethod === 'sms' || !Array.isArray(productDocs) || productDocs.length === 0) {
+    return { attachments: [], summary: [] };
+  }
+  const { estimateProductDocsLive } = require('../config/feature-gates');
+  if (!estimateProductDocsLive()) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error('Product label and SDS attachments are currently disabled.'), { statusCode: 403, code: 'PRODUCT_DOCS_DISABLED' });
+  }
+  const freshForDocs = await db('estimates').where({ id: estimate.id }).first() || estimate;
+  if (!String(estimate.customer_email || '').trim() || !String(freshForDocs.customer_email || '').trim()) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error('Product label and SDS attachments require sending an email to a saved customer email address.'), { statusCode: 400, code: 'PRODUCT_DOCS_REQUIRES_EMAIL' });
+  }
+  try {
+    const { fetchProductDocAttachments } = require('../services/estimate-product-docs');
+    return await fetchProductDocAttachments(db, productDocs);
+  } catch (err) {
+    await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
+    throw Object.assign(new Error(err?.message || 'Could not attach selected product documents.'), { statusCode: 422, code: 'ESTIMATE_PRODUCT_DOCS_FAILED' });
+  }
+}
+
 async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaimToken) {
   if (!['sms', 'email', 'both'].includes(sendMethod)) {
     const err = new Error('Invalid sendMethod');
@@ -3418,6 +3486,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       );
     }
   }
+  const preBuiltProductDocs = await prepareProductDocsBeforeSend(estimate, sendMethod, options.productDocs, claimedGroupSiblings);
 
   // FINAL pre-delivery verdict re-read (codex P0, PR #3304): a linkage
   // invalidation can archive the row after this send claimed it — the
@@ -3834,6 +3903,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           const emailUpdated = options.reviewedMessages
             ? options.reviewedMessages.email?.updated === true
             : (updatedSend && !proposalMode && (!sendgrid.isConfigured() || (await deliveryEmailLibrary(proposalMode, true)).updated));
+          const baseAttachments = pdfCopy.attachment ? [pdfCopy.attachment] : proposalAttachments;
           const result = await sendEstimateEmail({
             estimate: proposalMode ? freshEstimate : estimate,
             firstName,
@@ -3841,7 +3911,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             // The reviewed line for a reviewed or scheduled send; else the line of the row read just before this send.
             noVisitLine: noVisit.noVisitLineForSend(options.reviewedMessages, noVisitNow),
             idempotencyKey: options.idempotencyKey || options.emailIdempotencyKey || null,
-            attachments: pdfCopy.attachment ? [pdfCopy.attachment] : proposalAttachments,
+            attachments: [...baseAttachments, ...preBuiltProductDocs.attachments],
             pdf: pdfCopy,
             proposalMode,
             versionId: options.reviewedMessages?.email?.versionId || null,
@@ -3853,7 +3923,14 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
             ...ccSpread(options.ccEmails),
           });
           channels.email = result.ok
-            ? { ok: true, providerAttempted: result.providerAttempted, providerAccepted: result.providerAccepted, provider: result.template || result.provider || 'email', ...ccSpread(result.cc) }
+            ? {
+                ok: true,
+                providerAttempted: result.providerAttempted,
+                providerAccepted: result.providerAccepted,
+                provider: result.template || result.provider || 'email',
+                ...(preBuiltProductDocs.summary.length ? { attachedProductDocs: preBuiltProductDocs.summary } : {}),
+                ...ccSpread(result.cc),
+              }
             : { ok: false, error: result.error || 'Email send failed' };
           pdfCopy.annotate(channels.email, result);
           if (result.ok && result.providerAccepted) {

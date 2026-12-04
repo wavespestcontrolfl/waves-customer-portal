@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ESTIMATE_PRODUCT_DOCS=true (owner 2026-12-03 "also is there a way to attach labels from estimantes?" + "ok do all", $0/mo: instant kill switch, LIVE by default [process.env.GATE_ESTIMATE_PRODUCT_DOCS !== 'false']. Enables the optional Product labels & SDS attachment picker in Admin Estimate Send Dialog + GET /api/admin/estimates/:id/product-docs + SSRF-safe attachment fetch in POST /api/admin/estimates/:id/send [max 4 PDFs]. Read at call time via estimateProductDocsLive(). Off ['false'] = GET returns {enabled:false,maxDocs:4,products:[]}, picker hides, and non-empty productDocs in /send refuses 403 PRODUCT_DOCS_DISABLED. Kill = set GATE_ESTIMATE_PRODUCT_DOCS=false.)
  *   GATE_MEMBER_FREE_TIER1_WASP=true (owner 2026-12-02 "all rec", $0 extra spend, dark by default: honors $0 standalone Tier-1 Paper Wasp / Mud Dauber quotes for existing active recurring pest members [priorQualifyingServices includes pest_control], capped at 2 free visits per Eastern calendar year with fail-closed usage verification; saved quotes preserve quote-time pricing via memberFreeTier1Wasp / legacyMemberFreeTier1Wasp stamps. Read at call time via memberFreeTier1WaspLive(), strict 'true'. Off = existing recurring pest members pay standard 15%-off Tier-1 rate [$127.50] on standalone quotes. Kill = unset.)
  *   GATE_CALL_SCREEN_POP=true (owner 2026-12-02 "ok go, put a gate on this, dark to start", $0/mo extra API spend, 0 customer comms: enables the global admin inbound call screen-pop for office manager Virginia [desktop docked drawer + thin top bar] and Adam in the field [iPhone lock-screen push banner + 390px call sheet]. Puts Priority 1 [customer's open booked visits + best 5 free staff-engine slots] first and Priority 2 [unanswered texts, open call commitments, recent call/text summaries, open quotes, balance due, redacted property notes] second; stays open after hang-up; matches customers, multi-property accounts, and open leads. Admin-only [admins:only socket room + adminOnly APNs push]; never shown to technicians while driving. Read at call time via callScreenPopLive(), strict 'true', dark by default. Off = /api/admin/auth/me omits callScreenPopEnabled, /api/admin/call-screen-pop/active returns {enabled:false,calls:[]} with zero DB queries, /:callId returns 404 {enabled:false}, and voice webhooks emit zero socket/push events. Kill = unset.)
  *   GATE_COMMERCIAL_MANUAL_ONLY=true (owner 2026-12-02 "ok do ... and the rest of your picks", $0/mo: routes all 6 commercial recurring services [pest, lawn, tree_shrub, mosquito, termite_bait, rodent_bait] to Manual Proposal on new quotes instead of auto-pricing below market. Saved auto-priced commercial quotes replay unchanged via hasCommercialAutoPricedRow / legacyCommercialAutoPrice. Read at call time via commercialManualOnlyLive(), strict 'true', dark by default. Off = existing commercial auto-pricers run as before. Kill = unset.)
@@ -9230,4 +9231,11 @@ function lsaLeadFeedbackLive() {
 module.exports.lsaLeadFeedbackMode = lsaLeadFeedbackMode;
 module.exports.lsaLeadFeedbackEnabled = lsaLeadFeedbackEnabled;
 module.exports.lsaLeadFeedbackLive = lsaLeadFeedbackLive;
+// GATE_ESTIMATE_PRODUCT_DOCS read at CALL time (owner 2026-12-03, LIVE by default): instant kill switch.
+// `!== 'false'` so attaching product labels/SDS on estimate emails is enabled immediately; set 'false' to disable with zero redeploy.
+function estimateProductDocsLive() {
+  return process.env.GATE_ESTIMATE_PRODUCT_DOCS !== 'false';
+}
+// GATE_ESTIMATE_PRODUCT_DOCS reader, on its own line so gate PRs never conflict.
+module.exports.estimateProductDocsLive = estimateProductDocsLive;
 module.exports.auditGateEnv = auditGateEnv;

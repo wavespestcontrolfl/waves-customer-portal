@@ -353,4 +353,70 @@ describe('saved estimate send confirmation',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Retry preview'}));
   await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
  });
+
+ it('shows suggested product label/SDS picker for email, caps at 4, and sends selected productDocs',async()=>{
+  const productCatalog={
+   enabled:true,
+   maxDocs:4,
+   products:[
+    {id:'11111111-1111-4111-8111-111111111111',name:'Termidor SC',epaRegNumber:'7969-210',activeIngredient:'Fipronil',hasLabel:true,hasSds:true,suggested:true},
+    {id:'22222222-2222-4222-8222-222222222222',name:'LESCO 0-0-16',epaRegNumber:null,activeIngredient:'Potash',hasLabel:true,hasSds:true,suggested:false},
+    {id:'33333333-3333-4333-8333-333333333333',name:'Snapshot 2.5TG',epaRegNumber:'62719-175',activeIngredient:'Isoxaben',hasLabel:true,hasSds:false,suggested:false},
+   ],
+  };
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){
+    return json({sent:true,channels:{email:{ok:true,real:true,attachedProductDocs:[{name:'Termidor SC',docType:'label'}]}}});
+   }
+   if(String(url).includes('/product-docs')) return json(productCatalog);
+   return json(preview);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  expect(await screen.findByText('Suggested')).toBeInTheDocument();
+  expect(screen.getByText('0/4 selected')).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Filter products by name or EPA #'),{target:{value:'7969'}});
+  expect(screen.getByText('Termidor SC')).toBeInTheDocument();
+  expect(screen.queryByText('LESCO 0-0-16')).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Filter products by name or EPA #'),{target:{value:''}});
+  fireEvent.click(screen.getByLabelText('Attach Termidor SC Label'));
+  fireEvent.click(screen.getByLabelText('Attach Termidor SC SDS'));
+  fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 Label'));
+  fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 SDS'));
+  expect(screen.getByText('4/4 selected')).toBeInTheDocument();
+  expect(screen.getByLabelText('Attach Snapshot 2.5TG Label')).toBeDisabled();
+
+  fireEvent.click(screen.getByLabelText('Remove LESCO 0-0-16 (SDS)'));
+  fireEvent.click(screen.getByLabelText('Attach Termidor SC SDS'));
+  fireEvent.click(screen.getByLabelText('Attach LESCO 0-0-16 Label'));
+  expect(screen.getByText('1/4 selected')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body.productDocs).toEqual([{productId:'11111111-1111-4111-8111-111111111111',docType:'label'}]);
+  expect(await screen.findByText(/with Termidor SC LABEL/)).toBeInTheDocument();
+ });
+
+ it('hides product docs picker when gate is disabled and omits productDocs on SMS-only sends',async()=>{
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST') return json({sent:true,channels:{sms:{ok:true,real:true}}});
+   if(String(url).includes('/product-docs')) return json({enabled:false,maxDocs:4,products:[]});
+   return json(preview);
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('radio',{name:'Email',exact:true}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([u])=>String(u).includes('/product-docs'))).toBe(true));
+  expect(screen.queryByText(/Product labels & SDS/i)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('radio',{name:'Text message',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
+  expect(body).not.toHaveProperty('productDocs');
+ });
 });

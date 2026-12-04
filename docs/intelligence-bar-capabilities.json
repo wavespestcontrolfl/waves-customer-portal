@@ -6931,6 +6931,32 @@
       }
     },
     {
+      "id": "94c97d5d02dea86081e27197",
+      "module": "ProductDocsPicker.jsx",
+      "ui": {
+        "file": "client/src/components/admin/ProductDocsPicker.jsx",
+        "line": 90,
+        "handler": "ProductDocsPicker"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/estimates/:param/product-docs",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "rh13U8tRn9xJ3hUzoLolEVbBN0Nc-Dz8koy7Z-Q5Fk8",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "rh13U8tRn9xJ3hUzoLolEVbBN0Nc-Dz8koy7Z-Q5Fk8",
+      "baselineSource": "daf4abff32e2a6c005dfd766cd9c641e2588cf29",
+      "evidence": [
+        "client/src/components/admin/EstimateSendDialog.test.jsx",
+        "server/tests/estimate-product-docs.test.js"
+      ],
+      "exception": {
+        "review": "Estimate product labels & SDS PR: GET /admin/estimates/:id/product-docs lists active catalog labels and SDS options inside the send dialog.",
+        "reason": "Read-only operator UI picker inside EstimateSendDialog before email delivery; no customer PII returned and no new IB capability."
+      }
+    },
+    {
       "id": "28ff7d28818ec561b45d0d9b",
       "module": "pipeline",
       "ui": {
