@@ -3,7 +3,6 @@ jest.mock('../services/seo/dataforseo', () => {
   const actual = jest.requireActual('../services/seo/dataforseo');
   return {
     ...actual,
-    checkIndexed: jest.fn(),
     checkIndexedDetailed: jest.fn(),
   };
 });

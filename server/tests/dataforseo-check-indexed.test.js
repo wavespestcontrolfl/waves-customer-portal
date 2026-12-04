@@ -5,7 +5,6 @@ describe('DataForSEO checkIndexed / siteSearchVerdict', () => {
     const client = new DataForSEO();
     client.request = jest.fn().mockResolvedValue(null);
 
-    await expect(client.checkIndexed('https://example.com/resource')).resolves.toBe('unknown');
     await expect(client.checkIndexedDetailed('https://example.com/resource')).resolves.toEqual({
       verdict: 'unknown',
       cost: 0,
@@ -87,7 +86,10 @@ describe('DataForSEO checkIndexed / siteSearchVerdict', () => {
       tasks: [{ cost: 0.01, result: [{ items: [{ url: 'https://other.example.com/' }] }] }],
     });
 
-    await expect(client.checkIndexed('https://example.com/resource')).resolves.toBe('unknown');
+    await expect(client.checkIndexedDetailed('https://example.com/resource')).resolves.toEqual({
+      verdict: 'unknown',
+      cost: 0.01,
+    });
   });
 
   test('returns unknown when wrapped goto organic item has no readable breadcrumb host', () => {
@@ -111,7 +113,10 @@ describe('DataForSEO checkIndexed / siteSearchVerdict', () => {
       tasks: [{ cost: 0.01, result: [{ items: [{ url: 'https://example.com/page-2' }] }] }],
     });
 
-    await expect(client.checkIndexed('https://example.com/page')).resolves.toBe('not_indexed');
+    await expect(client.checkIndexedDetailed('https://example.com/page')).resolves.toEqual({
+      verdict: 'not_indexed',
+      cost: 0.01,
+    });
   });
 
   test('allows exact matches and true URL boundaries', () => {

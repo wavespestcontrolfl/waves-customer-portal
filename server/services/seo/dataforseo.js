@@ -376,13 +376,6 @@ class DataForSEO {
       return { verdict: 'unknown', cost: 0 };
     }
   }
-
-  // Is an (external) URL in Google's index? Uses a `site:` SERP lookup.
-  // Returns 'indexed' | 'not_indexed' | 'unknown' (call failed / not configured).
-  async checkIndexed(url) {
-    const { verdict } = await this.checkIndexedDetailed(url);
-    return verdict;
-  }
 }
 
 module.exports = new DataForSEO();
