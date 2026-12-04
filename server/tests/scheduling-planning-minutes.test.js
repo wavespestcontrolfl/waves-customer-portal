@@ -47,8 +47,8 @@ describe('planning minutes table', () => {
     ['Monthly Lawn Care Service', {}, 20],
     ['One-Time Lawn Care Service', {}, 25],
     ['Lawn Care', {}, 25],
-    ['Quarterly Pest Control Service', { is_callback: true }, 20],
-    ['Pest Re-Service', {}, 20],
+    ['Quarterly Pest Control Service', { is_callback: true }, 15],
+    ['Pest Re-Service', {}, 15],
     ['Lawn Care Re-Service', {}, 15],
     ['Fire Ant Yard Treatment', {}, 15],
     ['Lawn Insect Spot Treatment', {}, 15],
@@ -351,7 +351,7 @@ describe('placedVisitMinutes (the visit being placed)', () => {
     // Owner 2026-11-26 / 2026-12-02 per-service table.
     expect(placedVisitMinutes({ service_type: 'Lawn Care Service', is_recurring: true }, 60)).toBe(25);
     expect(placedVisitMinutes({ service_type: 'One-Time Pest Control' }, 60)).toBe(40);
-    expect(placedVisitMinutes({ service_type: 'Pest Re-Service' }, 60)).toBe(20);
+    expect(placedVisitMinutes({ service_type: 'Pest Re-Service' }, 60)).toBe(15);
     expect(placedVisitMinutes({ service_type: 'Rodent Control' }, 60)).toBe(30);
   });
 
@@ -461,32 +461,30 @@ describe('placement fit with the placed visit planned (capacity mode)', () => {
 describe('newVisitMinutes (the visit a customer books online; owner 2026-11-09)', () => {
   const { newVisitMinutes } = require('../services/scheduling/planning-minutes');
 
-  test('every service the table names plans at the one-time 40, whatever its cadence', () => {
+  test('every service the table names uses its own service-specific new-visit planning time', () => {
     expect(newVisitMinutes('Pest Control', 60)).toBe(40);
     expect(newVisitMinutes('Quarterly Pest Control Service', 60)).toBe(40);
     expect(newVisitMinutes('pest_control', 60)).toBe(40);
-    expect(newVisitMinutes('Monthly Lawn Care Service', 60)).toBe(40);
-    expect(newVisitMinutes('Rodent Inspection Service', 60)).toBe(40);
-    expect(newVisitMinutes('termite_bait', 60)).toBe(40);
+    expect(newVisitMinutes('Monthly Lawn Care Service', 60)).toBe(25);
+    expect(newVisitMinutes('Rodent Inspection Service', 60)).toBe(25);
+    expect(newVisitMinutes('termite_bait', 60)).toBe(30);
     expect(newVisitMinutes('Pest Control', 30)).toBe(30);
   });
 
   // The page's label, a combined hold's mix key and a bare row name read
   // alike: a cadence word in one and not the other never splits offer and check.
   test('the family decides, not the cadence words: every lawn name a page or hold can carry reads alike', () => {
-    expect(newVisitMinutes('Lawn Care (Every 6 weeks)', 60)).toBe(40);
-    expect(newVisitMinutes('Lawn Care', 60)).toBe(40);
-    expect(newVisitMinutes('lawn_care', 60)).toBe(40);
-    // Owner 2026-11-26 per-service table: a one-time lawn round is named (25), so it reads like the rest.
-    expect(newVisitMinutes('One-Time Lawn Treatment', 60)).toBe(40);
-    expect(newVisitMinutes('one_time_lawn', 60)).toBe(40);
+    expect(newVisitMinutes('Lawn Care (Every 6 weeks)', 60)).toBe(25);
+    expect(newVisitMinutes('Lawn Care', 60)).toBe(25);
+    expect(newVisitMinutes('lawn_care', 60)).toBe(25);
+    expect(newVisitMinutes('One-Time Lawn Treatment', 60)).toBe(25);
+    expect(newVisitMinutes('one_time_lawn', 60)).toBe(25);
     expect(newVisitMinutes('one_time_pest_control', 60)).toBe(40);
   });
 
   test('null keeps the caller\'s catalog: a service the table does not name, a long allowance, or the table off', () => {
-    // Owner 2026-11-26 / 2026-12-02 per-service table: Mosquito and Tree & Shrub are named now.
-    expect(newVisitMinutes('Mosquito', 60)).toBe(40);
-    expect(newVisitMinutes('tree_shrub', 60)).toBe(40);
+    expect(newVisitMinutes('Mosquito', 60)).toBe(30);
+    expect(newVisitMinutes('tree_shrub', 60)).toBe(25);
     expect(newVisitMinutes('Wildlife Trapping Service', 60)).toBeNull();
     expect(newVisitMinutes('bed_bug', 60)).toBeNull();
     expect(newVisitMinutes('Pest & Lawn', 60)).toBeNull();

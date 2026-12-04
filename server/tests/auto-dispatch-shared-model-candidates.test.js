@@ -889,11 +889,11 @@ test('a grouped visit charges its siblings\' planning minutes on both the curren
   process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = 'true';
   const sibling = { id: 'sib1', window_start: '10:00', window_end: '10:45', estimated_duration_minutes: 45, service_type: 'Lawn', is_recurring: false, is_callback: false };
   let siblingSelect = null;
-  const db = () => {
+  const db = (table) => {
     const c = {};
     ['where', 'whereIn', 'whereNot', 'whereNotIn', 'whereNotNull', 'leftJoin'].forEach((m) => { c[m] = () => c; });
     c.select = async (...cols) => {
-      if (cols[0] === 'id') { siblingSelect = cols; return [sibling]; }
+      if (table === 'scheduled_services' && cols[0] === 'id') { siblingSelect = cols; return [sibling]; }
       return [];
     };
     return c;

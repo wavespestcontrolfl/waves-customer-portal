@@ -17,7 +17,7 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   monthlyPest: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
   semiannualPest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
   oneTimePest: Object.freeze({ planMinutes: 40, workMinutes: 30 }),
-  pestReService: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
+  pestReService: Object.freeze({ planMinutes: 15, workMinutes: 15 }),
 
   recurringLawn: Object.freeze({ planMinutes: 25, workMinutes: 20 }),
   monthlyLawn: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
@@ -122,10 +122,97 @@ function isBigJobDefaultDuration(serviceType, durationMinutes) {
   return BIG_JOB_WARNING_PATTERN.test(name);
 }
 
+function positiveMeasure(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+const PEST_TALK_OFFSET = Object.freeze({
+  quarterlyPest: SERVICE_TIME_STANDARDS.quarterlyPest.planMinutes - SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes,
+  biMonthlyPest: SERVICE_TIME_STANDARDS.biMonthlyPest.planMinutes - SERVICE_TIME_STANDARDS.biMonthlyPest.workMinutes,
+  monthlyPest: SERVICE_TIME_STANDARDS.monthlyPest.planMinutes - SERVICE_TIME_STANDARDS.monthlyPest.workMinutes,
+  semiannualPest: SERVICE_TIME_STANDARDS.semiannualPest.planMinutes - SERVICE_TIME_STANDARDS.semiannualPest.workMinutes,
+  oneTimePest: SERVICE_TIME_STANDARDS.oneTimePest.planMinutes - SERVICE_TIME_STANDARDS.oneTimePest.workMinutes,
+});
+
+function sizedPestMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
+  const homeSqFt = positiveMeasure(measurements.homeSqFt);
+  if (!homeSqFt) return null;
+  const work = 25 + Math.max(0, homeSqFt - 2500) / 1000 * 5;
+  if (newVisit) return Math.round(work + 10);
+  const offset = plan ? (PEST_TALK_OFFSET[kind] ?? PEST_TALK_OFFSET.quarterlyPest) : 0;
+  return Math.round(work + offset);
+}
+
+function sizedLawnMinutes(measurements, { newVisit = false } = {}) {
+  const turfSqFt = positiveMeasure(measurements.turfSqFt);
+  if (!turfSqFt) return null;
+  const under20k = Math.min(20000, turfSqFt);
+  const over20k = Math.max(0, turfSqFt - 20000);
+  const base = 12 + (under20k / 1000) * 2.5 + (over20k / 1000) * 1.25;
+  return Math.max(20, Math.round(base + (newVisit ? 5 : 0)));
+}
+
+function sizedAtticMinutes(kind, measurements) {
+  const atticSqFt = positiveMeasure(measurements.atticSqFt);
+  if (!atticSqFt) return null;
+  const walk = 20 + (atticSqFt / 1000) * 5;
+  if (kind === 'wdoInspection') return Math.round(walk + 10);
+  if (kind === 'rodentTrapping') return Math.max(30, Math.round(walk));
+  return Math.round(walk);
+}
+
+function sizedTreeShrubMinutes(measurements) {
+  const bedSqFt = positiveMeasure(measurements.bedSqFt) || 0;
+  const treeCount = positiveMeasure(measurements.treeCount) || 0;
+  return bedSqFt > 0 || treeCount > 0 ? Math.max(15, Math.round(15 + bedSqFt / 500 + treeCount * 1.5)) : null;
+}
+
+function sizedPalmMinutes(measurements) {
+  const palmCount = positiveMeasure(measurements.palmTreatmentCount) ?? positiveMeasure(measurements.palmCount);
+  return palmCount ? Math.max(15, Math.round(10 + palmCount * 5)) : null;
+}
+
+function sizedMosquitoMinutes(measurements) {
+  const mosquitoSqFt = positiveMeasure(measurements.mosquitoSqFt);
+  return mosquitoSqFt ? Math.max(15, Math.round(15 + (mosquitoSqFt / 1000) * 1.5)) : null;
+}
+
+const SIZED_HANDLERS = Object.freeze({
+  treeShrub: sizedTreeShrubMinutes,
+  palm: sizedPalmMinutes,
+  mosquito: sizedMosquitoMinutes,
+});
+
+const LAWN_KINDS = new Set(['recurringLawn', 'monthlyLawn', 'lawnRound', 'lawn']);
+const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'wdoInspection', 'attic']);
+
+/**
+ * Property-sized route planning minutes for routine services when property
+ * measurements exist. Returns null when no applicable measurement is present
+ * so callers fall back to SERVICE_TIME_STANDARDS / PLANNING_MINUTES.
+ */
+function sizedServiceMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
+  if (!measurements || typeof measurements !== 'object') return null;
+  if (kind === 'reService' || kind === 'pestReService' || kind === 'lawnSpot') return 15;
+  let minutes = null;
+  if (Object.hasOwn(PEST_TALK_OFFSET, kind) || kind === 'pest') {
+    minutes = sizedPestMinutes(kind, measurements, { plan, newVisit });
+  } else if (LAWN_KINDS.has(kind)) {
+    minutes = sizedLawnMinutes(measurements, { newVisit });
+  } else if (ATTIC_KINDS.has(kind)) {
+    minutes = sizedAtticMinutes(kind, measurements);
+  } else if (Object.hasOwn(SIZED_HANDLERS, kind)) {
+    minutes = SIZED_HANDLERS[kind](measurements);
+  }
+  return minutes == null ? null : Math.max(15, Math.min(180, minutes));
+}
+
 module.exports = {
   SERVICE_TIME_STANDARDS,
   PLANNING_MINUTES,
   BIG_JOB_WARNING_PATTERN,
   isSecondStopFollowUp,
   isBigJobDefaultDuration,
+  sizedServiceMinutes,
 };

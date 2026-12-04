@@ -110,6 +110,8 @@ const DAY_STOP_COLUMNS = [
   'scheduled_services.visit_id',
   'scheduled_services.customer_id',
   'scheduled_services.property_id',
+  'scheduled_services.source_estimate_id',
+  'scheduled_services.recurring_parent_id',
   'scheduled_services.route_order',
   'scheduled_services.created_at',
   'scheduled_services.reservation_policy_version',
@@ -198,6 +200,8 @@ function rowToDayStop(r) {
     followup_included: r.followup_included,
     notes: r.notes,
     estimated_duration_minutes: r.estimated_duration_minutes,
+    ...(r.property_sizing ? { property_sizing: r.property_sizing } : {}),
+    ...(r.is_new_visit === true ? { is_new_visit: true } : {}),
   };
 }
 
@@ -222,6 +226,8 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     followup_included: service.followup_included,
     notes: service.notes,
     estimated_duration_minutes: service.estimated_duration_minutes,
+    ...(service.property_sizing ? { property_sizing: service.property_sizing } : {}),
+    ...(service.is_new_visit === true ? { is_new_visit: true } : {}),
     window_start: service.window_start,
     window_end: service.window_end,
     preserveCapacity: preservesCapacity(service),
@@ -287,6 +293,7 @@ async function loadDayStopRows(db, { technicianIds, dates, excludeIds }) {
     .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id');
   if (ids.length) query.whereNotIn('scheduled_services.id', ids);
   const rows = await query.select(...DAY_STOP_COLUMNS, ...DAY_STOP_KEY_COLUMNS);
+  await require('../property-sizing-sync').attachPropertySizing(db, rows);
   return rows
     .map((r) => ({ ...rowToDayStop(r), scheduled_date: r.scheduled_date, dateStr: toDateStr(r.scheduled_date), technician_id: r.technician_id ?? null }))
     .filter(isActiveRouteStop);
@@ -379,25 +386,39 @@ function skipEvaluation(code, message, cause) {
 // the tapped row — so the evaluation is abandoned (GROUP_CONTEXT_UNAVAILABLE,
 // which the orchestrator records as a no-change skip).
 const GROUP_CONTEXT_UNAVAILABLE = 'GROUP_CONTEXT_UNAVAILABLE';
+async function attachUnitSizing(db, service, siblings) {
+  if (!db || !service) return;
+  await require('../property-sizing-sync').attachPropertySizing(db, [service, ...(siblings || [])]);
+}
+
 async function loadGroupContext(db, service) {
   const selfId = String(service.id);
   const standalone = { excludeIds: new Set([selfId]), siblings: [], visitWindowStart: null };
-  if (!service.visit_id) return standalone;
+  if (!service.visit_id) {
+    await attachUnitSizing(db, service, []);
+    return standalone;
+  }
   try {
     const { openMembers } = require('../visit-groups');
     const members = await openMembers(db, service.visit_id);
     const excludeIds = new Set([selfId, ...(members || []).map((m) => String(m.id))]);
     const siblingIds = [...excludeIds].filter((id) => id !== selfId);
-    if (!siblingIds.length) return { ...standalone, excludeIds };
+    if (!siblingIds.length) {
+      await attachUnitSizing(db, service, []);
+      return { ...standalone, excludeIds };
+    }
     const [siblings, visit] = await Promise.all([
       db('scheduled_services')
         .whereIn('id', siblingIds)
         .select(
-          'id', 'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
+          'id', 'customer_id', 'property_id', 'source_estimate_id', 'recurring_parent_id',
+          'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+          'scheduled_date', 'technician_id', 'window_start', 'window_end', 'route_order', 'created_at',
           'estimated_duration_minutes', 'service_type', 'is_recurring', 'is_callback', 'followup_included', 'notes', 'reservation_policy_version',
         ),
       db('service_visits').where({ id: service.visit_id }).first('window_start'),
     ]);
+    await attachUnitSizing(db, service, siblings);
     return {
       excludeIds,
       siblings: siblings.map((sib) => ({ ...sib, preserveCapacity: preservesCapacity(sib) })),

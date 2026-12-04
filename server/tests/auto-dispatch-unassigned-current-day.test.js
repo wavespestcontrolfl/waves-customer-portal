@@ -142,6 +142,8 @@ describe('unassigned visit, one assignable technician (unchanged)', () => {
     });
     const current = await computeCurrentPlacement(UNASSIGNED, PREFS, ctxFor(db));
     expect(current.day_technician_id).toBe('t1');
-    expect(tablesRead(db)).toEqual(['technicians', 'scheduled_services']);
+    const sizingTables = new Set(['customer_properties', 'customer_turf_profiles', 'customers']);
+    expect(tablesRead(db).filter((t) => !sizingTables.has(t))).toEqual(['technicians', 'scheduled_services']);
+    expect(db.reads.filter((r) => r.table === 'technicians').some((r) => r.cols.includes('work_days'))).toBe(false);
   });
 });

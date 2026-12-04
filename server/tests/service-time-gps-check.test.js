@@ -57,11 +57,11 @@ describe('monthly GPS service-time drift check', () => {
     expect(alert.detail).toContain('Quarterly Pest: GPS 48m vs plan 35m (+13m, n=11)');
   });
 
-  test('separates quarterly pest callbacks (20m) from regular quarterly pest (35m) regardless of row order', () => {
+  test('separates quarterly pest callbacks (15m) from regular quarterly pest (35m) regardless of row order', () => {
     const callbacks = Array.from({ length: 10 }, () => ({
       service_type: 'Quarterly Pest Control Service',
       is_callback: true,
-      gps_on_site_minutes: 20,
+      gps_on_site_minutes: 15,
       shared_stop_count: 1,
     }));
     const regulars = Array.from({ length: 10 }, () => ({
@@ -76,7 +76,7 @@ describe('monthly GPS service-time drift check', () => {
     expect(b.drifts).toHaveLength(0);
     expect(a.summaries).toEqual(b.summaries);
     expect(a.summaries.map((s) => `${s.key}:${s.planMinutes}`).sort()).toEqual([
-      'pest_reservice:20',
+      'pest_reservice:15',
       'quarterly_pest:35',
     ]);
   });
