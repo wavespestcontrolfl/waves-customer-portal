@@ -7620,8 +7620,9 @@ router.get('/', async (req, res, next) => {
     const PropertyPrefsStore = require('../services/property-preferences-store');
     const enriched = await Promise.all(services.map(async (s) => {
       let prefs = null;
+      let effectivePrefs = null;
       if (s.property_id) {
-        const effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
+        effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
         prefs = effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null;
       } else {
         prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
@@ -7692,8 +7693,21 @@ router.get('/', async (req, res, next) => {
         || (allowTechVisitWindow && (visitHasDirectPremiseStamp(s) || !s.source_estimate_id || allowTechPrimaryPrefs));
       const rowNeighborhoodGate = allowTechNeighborhood ? (neighborhoodGateByVisit.get(s.id) || null) : null;
       const rowNeighborhoodActions = allowTechNeighborhood && gateActionVisits.has(s.id);
+      let alertPrefs = allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes);
+      if (!allowTechPrimaryPrefs && allowTechVisitWindow && effectivePrefs?.isSecondary && effectivePrefs.explicitOverrides && alertPrefs) {
+        const secondaryAccessFields = [
+          'neighborhood_gate_code', 'property_gate_code', 'garage_code', 'lockbox_code',
+          'side_gate_access', 'parking_notes', 'access_notes', 'special_instructions',
+        ];
+        alertPrefs = { ...alertPrefs };
+        for (const field of secondaryAccessFields) {
+          if (Object.prototype.hasOwnProperty.call(effectivePrefs.explicitOverrides, field)) {
+            alertPrefs[field] = effectivePrefs.explicitOverrides[field];
+          }
+        }
+      }
       const alerts = compilePropertyAlerts({
-        prefs: allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes),
+        prefs: alertPrefs,
         notes: redactTechFeedText(allowTechVisitWindow, cleanedNotes, knownCodes),
         genuinelyNew,
         servicePreferences: s.service_preferences,

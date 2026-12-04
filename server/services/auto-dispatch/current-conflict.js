@@ -197,6 +197,14 @@ async function overlappingStopIds(service, ctx, excludeIds, dateStr) {
   return filterSharedArrivalConflicts(ctx.db, service, conflictRows, dateStr);
 }
 
+async function readVisitConflictPrefs(conn, service, cols) {
+  if (service.property_id) {
+    const effective = await require('../property-preferences-store').readEffectivePreferences(conn, service.customer_id, service.property_id);
+    return effective && !effective.error ? effective.prefs : null;
+  }
+  return conn('property_preferences').where('customer_id', service.customer_id).first(...cols);
+}
+
 // The visit's date is a blocked weekday of its customer's mowing rule and its
 // unit (the visit, else an open group member in `excludeIds`) holds a Lawn
 // Care Service visit.
@@ -206,7 +214,7 @@ async function mowingDayConflict(service, conn, excludeIds, dateStr) {
   const others = [...(excludeIds || [])].map(String).filter((id) => id !== String(service.id));
   // A visit alone that is not a Lawn Care Service visit: nothing to read.
   if (!lawn && !others.length) return null;
-  const row = await conn('property_preferences').where('customer_id', service.customer_id).first('preferred_day', 'mowing_days');
+  const row = await readVisitConflictPrefs(conn, service, ['preferred_day', 'mowing_days']);
   const { normalizePreferences } = require('./preferences');
   const rule = mowingDays.ruleFor(row, normalizePreferences(row, service.service_type).preferred_day_indexes);
   if (!mowingDays.blocksDay(dateStr, rule)) return null;
@@ -219,7 +227,7 @@ async function mowingDayConflict(service, conn, excludeIds, dateStr) {
 // Read here (not from the run's preference snapshot) so the apply-time and
 // run-end re-reads see what is saved now.
 async function preferredDayConflict(service, conn, dateStr) {
-  const row = await conn('property_preferences').where('customer_id', service.customer_id).first('preferred_day');
+  const row = await readVisitConflictPrefs(conn, service, ['preferred_day']);
   const { normalizePreferences } = require('./preferences');
   const days = normalizePreferences(row, service.service_type).preferred_day_indexes || [];
   if (!days.length) return null;
@@ -237,13 +245,7 @@ async function preferredDayConflict(service, conn, dateStr) {
 // for the same reason as the saved day. A person hears about it when no slot
 // fits (index.js standingConflict, needs-person-notice.js).
 async function customerBlackoutConflict(service, conn, dateStr) {
-  let row = null;
-  if (service.property_id) {
-    const effective = await require('../property-preferences-store').readEffectivePreferences(conn, service.customer_id, service.property_id);
-    row = effective && !effective.error ? effective.prefs : null;
-  } else {
-    row = await conn('property_preferences').where('customer_id', service.customer_id).first('blackout_start', 'blackout_end');
-  }
+  const row = await readVisitConflictPrefs(conn, service, ['blackout_start', 'blackout_end']);
   const { normalizePreferences } = require('./preferences');
   const off = normalizePreferences(row, service.service_type).blackout;
   if (!off || !(dateStr >= off.start && dateStr <= off.end)) return null;

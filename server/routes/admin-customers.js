@@ -5819,6 +5819,17 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
         ? { ...updates, irrigation_system: true }
         : { ...updates };
       outcome.timerRejected = settleControllerTimer(row, { fresh: true, stored: effectiveCurrent, seen: timerSeen });
+      const awayRejected = [];
+      for (const col of ['away_watch_from', 'away_watch_until']) {
+        if (col in row) {
+          delete row[col];
+          awayRejected.push({
+            field: col === 'away_watch_from' ? 'awayWatchFrom' : 'awayWatchUntil',
+            message: 'Away Watch is tracked on the primary property only.',
+          });
+        }
+      }
+      if (awayRejected.length) outcome.accessRejected = awayRejected;
       if (SOD_PREFS_INPUT_FIELDS.some((f) => f in updates)) {
         for (const f of SOD_PREFS_INPUT_FIELDS) delete row[f];
         outcome.sodRejected = { field: 'sodLaidOn', message: 'New-sod holds are tracked on the primary property only.' };

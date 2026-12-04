@@ -100,10 +100,11 @@ async function readEffectivePreferences(conn, customerId, propertyId = null, { l
   if (lock) overrideQuery.forShare();
   const overrideRow = await overrideQuery.first('overrides', 'updated_at');
   if (!overrideRow) {
-    return { prefs: primary ? hydrateJsonFields(primary) : null, inherited: true, propertyId: target.propertyId, isSecondary: true };
+    return { prefs: primary ? hydrateJsonFields(primary) : null, inherited: true, propertyId: target.propertyId, isSecondary: true, explicitOverrides: null };
   }
+  const explicitOverrides = hydrateJsonFields(overrideRow.overrides || {});
   const merged = mergeEffectiveSecondary(primary, overrideRow, customerId);
-  return { prefs: merged, inherited: false, propertyId: target.propertyId, isSecondary: true };
+  return { prefs: merged, inherited: false, propertyId: target.propertyId, isSecondary: true, explicitOverrides };
 }
 
 async function readEffectiveSecondaryForUpdate(trx, customerId, propertyId, primaryRow = null) {

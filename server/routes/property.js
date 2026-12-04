@@ -345,6 +345,12 @@ router.put('/preferences', async (req, res, next) => {
         .where({ customer_id: req.customerId })
         .first();
       if (target.isSecondary) {
+        for (const col of ['away_watch_from', 'away_watch_until']) {
+          if (col in updates) {
+            delete updates[col];
+            rejected.push({ field: snakeToCamel(col), message: 'Away Watch is tracked on your primary home only.' });
+          }
+        }
         const effectiveCurrent = await PropertyPrefsStore.readEffectiveSecondaryForUpdate(
           trx,
           req.customerId,
