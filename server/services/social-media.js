@@ -3437,7 +3437,9 @@ const SocialMediaService = {
       generateContent('facebook', { title, description, link }),
       generateContent('instagram', { title, description, link }),
       generateContent('linkedin', { title, description, link }),
-      generateContent('gbp', { title, description, link, locationName: 'Lakewood Ranch' }),
+      // Shared admin preview can publish to all 4 GBP profiles — keep it neutral
+      // so a Bradenton weak neighborhood never leaks onto Venice/Sarasota/Parrish.
+      generateContent('gbp', { title, description, link, locationName: 'Lakewood Ranch', neighborhood: null }),
     ]);
     return { facebook, instagram, linkedin, gbp };
   },

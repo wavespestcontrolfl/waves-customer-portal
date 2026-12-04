@@ -104,6 +104,13 @@ describe('geo-grid-weak-neighborhoods pure helpers', () => {
     expect(selectWeakNeighborhoodFromHistory(ranked, ['Tara post 2', 'Tara post 1', 'Waterside post 2', 'Waterside post 1'])).toMatchObject({ name: 'The Lake Club', recentPosts: 0 });
     expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 3', 'Tara post 2', 'Tara post 1'])).toMatchObject({ name: 'The Lake Club', recentPosts: 1 });
     expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club post 4', 'The Lake Club post 3', 'Tara post 2'])).toMatchObject({ name: 'Waterside', recentPosts: 0 });
+    // 3 consecutive queued posts on The Lake Club still advance (>= 2), never picking a 4th
+    expect(selectWeakNeighborhoodFromHistory(ranked, ['The Lake Club p3', 'The Lake Club p2', 'The Lake Club p1'])).toMatchObject({ name: 'Waterside', recentPosts: 0 });
+    // A Waterside-led post that casually mentions Tara later counts toward Waterside, not Tara
+    expect(selectWeakNeighborhoodFromHistory(ranked, [
+      'Waterside homeowners: check sunny edges. Neighboring Tara yards see this too.',
+      'Waterside homeowners: check irrigation timers.',
+    ])).toMatchObject({ name: 'Tara', recentPosts: 0 });
   });
 
   test('extractGbpTextsForOffice counts successful publishToAll and content_engine GBP rows and skips failed attempts', () => {
@@ -349,5 +356,27 @@ describe('GBP 150-220 word prompts, line-1 weak neighborhood, and phone/word-cou
       if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = prevKey;
     }
+
+    // Explicit foreign or outer-town neighborhood on input is rejected cleanly
+    const northPortCtx = { ...context, location: { id: 'venice', city: 'North Port', name: 'Venice' }, weakNeighborhood: null };
+    const badDrafts = Studio.buildCampaignDrafts({ ...input, city: 'North Port', neighborhood: 'Artistry' }, northPortCtx);
+    expect(badDrafts.gbp.startsWith('North Port homeowners:')).toBe(true);
+    expect(badDrafts.gbp).not.toContain('Artistry');
+
+    const wrongOfficeDrafts = Studio.buildCampaignDrafts({ ...input, neighborhood: 'Artistry' }, { ...context, weakNeighborhood: null });
+    expect(wrongOfficeDrafts.gbp.startsWith('Venice homeowners:')).toBe(true);
+    expect(wrongOfficeDrafts.gbp).not.toContain('Artistry');
+  });
+
+  test('previewContent keeps shared 4-office GBP preview neutral (no Bradenton neighborhood injected)', async () => {
+    dispatchWithFallback.mockResolvedValue({ ok: true, text: 'Lakewood Ranch seasonal update.' });
+    await SocialMediaService.previewContent({
+      title: 'Seasonal Ants',
+      description: 'Ant pressure rises after rain.',
+      link: 'https://www.wavespestcontrol.com/blog/ants/',
+    });
+    const gbpCall = dispatchWithFallback.mock.calls.find(([, opts]) => opts.text.includes('Google Business Profile'));
+    expect(gbpCall[1].text).toContain('Mention Lakewood Ranch naturally in the first sentence');
+    expect(gbpCall[1].text).not.toContain('in the Lakewood Ranch area');
   });
 });

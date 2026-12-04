@@ -98,6 +98,14 @@ function isPrimaryOfficeCity(officeId, cityLabel) {
   return !city || PRIMARY_OFFICE_CITIES[office].has(city);
 }
 
+function isValidOfficeNeighborhood(officeOrCity, cityLabel, neighborhoodName) {
+  const office = normalizeOfficeId(officeOrCity);
+  const needle = String(neighborhoodName || '').trim().toLowerCase();
+  if (!office || !needle) return false;
+  if (cityLabel && !isPrimaryOfficeCity(office, cityLabel)) return false;
+  return OFFICE_NEIGHBORHOODS[office].some((n) => n.name.toLowerCase() === needle);
+}
+
 function haversineMiles(lat1, lng1, lat2, lng2) {
   const toRad = (deg) => (deg * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
@@ -168,20 +176,51 @@ function textMentionsNeighborhood(text, neighborhoodName) {
   return new RegExp(`(^|[^a-z0-9])${escapeRegex(needle)}($|[^a-z0-9])`, 'i').test(hay);
 }
 
+function matchPosition(text, neighborhoodName) {
+  const hay = String(text || '').toLowerCase();
+  const needle = String(neighborhoodName || '').trim().toLowerCase();
+  if (!hay || !needle) return -1;
+  const match = new RegExp(`(^|[^a-z0-9])(${escapeRegex(needle)})($|[^a-z0-9])`, 'i').exec(hay);
+  return match ? match.index + match[1].length : -1;
+}
+
+// Identify the targeted neighborhood from the opening sentence first (earliest
+// match position wins), so a Waterside-led post that casually mentions Tara
+// later in paragraph 2 still counts toward Waterside.
+function findTargetedNeighborhoodIndex(ranked, text) {
+  const raw = String(text || '').trim();
+  if (!raw) return -1;
+  const lead = raw.split(/(?<=[.!?])\s+|\n+/)[0] || raw;
+  const search = (segment) => {
+    let bestIdx = -1;
+    let bestPos = Infinity;
+    for (let i = 0; i < ranked.length; i++) {
+      const pos = matchPosition(segment, ranked[i].name);
+      if (pos !== -1 && pos < bestPos) {
+        bestPos = pos;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+  const inLead = search(lead);
+  return inLead !== -1 ? inLead : search(raw);
+}
+
 // Sequential paired rotation from newest-first GBP history: keep posting on the
-// most recently targeted neighborhood until it has `postsPerNeighborhood` (2)
+// most recently targeted neighborhood until it has >= `postsPerNeighborhood` (2)
 // consecutive posts, then advance to the next weakest neighborhood (wrapping
-// around cleanly so older posts expiring never starve later neighborhoods).
+// cleanly so older posts expiring never starve later neighborhoods).
 function selectWeakNeighborhoodFromHistory(ranked = [], recentTexts = [], { postsPerNeighborhood = DEFAULT_POSTS_PER_NEIGHBORHOOD } = {}) {
   if (!Array.isArray(ranked) || !ranked.length) return null;
   const per = Math.max(1, Number(postsPerNeighborhood) || DEFAULT_POSTS_PER_NEIGHBORHOOD);
   const texts = Array.isArray(recentTexts) ? recentTexts.filter(Boolean) : [];
-  const counts = ranked.map((item) => texts.reduce((n, txt) => n + (textMentionsNeighborhood(txt, item.name) ? 1 : 0), 0));
+  const targeted = texts.map((txt) => findTargetedNeighborhoodIndex(ranked, txt));
+  const counts = ranked.map((_, idx) => targeted.filter((m) => m === idx).length);
 
   let lastIdx = -1;
   let consecutive = 0;
-  for (const txt of texts) {
-    const matchIdx = ranked.findIndex((item) => textMentionsNeighborhood(txt, item.name));
+  for (const matchIdx of targeted) {
     if (matchIdx === -1) continue;
     if (lastIdx === -1) {
       lastIdx = matchIdx;
@@ -195,8 +234,7 @@ function selectWeakNeighborhoodFromHistory(ranked = [], recentTexts = [], { post
 
   let pickIdx = 0;
   if (lastIdx !== -1) {
-    const completedPairs = consecutive % per === 0;
-    pickIdx = completedPairs ? (lastIdx + 1) % ranked.length : lastIdx;
+    pickIdx = consecutive >= per ? (lastIdx + 1) % ranked.length : lastIdx;
   }
   return { ...ranked[pickIdx], recentPosts: counts[pickIdx] };
 }
@@ -300,6 +338,7 @@ module.exports = {
   DEFAULT_POSTS_PER_NEIGHBORHOOD,
   normalizeOfficeId,
   isPrimaryOfficeCity,
+  isValidOfficeNeighborhood,
   haversineMiles,
   nearestNeighborhood,
   rankWeakNeighborhoods,

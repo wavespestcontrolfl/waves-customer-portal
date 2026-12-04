@@ -21,7 +21,7 @@ const logger = require('./logger');
 const { deliverOpsDigest } = require('./ops-digest');
 const { etParts } = require('../utils/datetime-et');
 const { retiredSaleServiceKeys } = require('./pricing-engine/retired-sale-catalog');
-const { pickWeakNeighborhood } = require('./seo/geo-grid-weak-neighborhoods');
+const { pickWeakNeighborhood, isValidOfficeNeighborhood } = require('./seo/geo-grid-weak-neighborhoods');
 
 const FASTEST_RISER_PROFILES = [
   {
@@ -2300,7 +2300,9 @@ function sourceFacts(context, input = {}) {
 
 function buildCampaignDrafts(input, context) {
   const city = context.location.city || cleanText(input.city, 80) || 'SWFL';
-  const neighborhood = cleanText(input.neighborhood || context?.weakNeighborhood?.name, 80);
+  const officeId = context?.location?.id || input.locationId || city;
+  const rawNeighborhood = cleanText(input.neighborhood || context?.weakNeighborhood?.name, 80);
+  const neighborhood = isValidOfficeNeighborhood(officeId, city, rawNeighborhood) ? rawNeighborhood : '';
   const gbpLead = neighborhood ? `${neighborhood} (${city}) homeowners` : `${city} homeowners`;
   const topic = cleanText(input.topic, 120) || 'seasonal pest pressure';
   const matchedService = relevantServices(context, input)[0];
@@ -2387,10 +2389,10 @@ function campaignFactPack(context, input) {
 
 async function resolveStudioWeakNeighborhood(input, context, channels) {
   if (!channels.includes('gbp')) return null;
-  const explicit = cleanText(input.neighborhood || context?.weakNeighborhood?.name, 80);
-  if (explicit) return explicit;
   const officeId = context?.location?.id || input.locationId || input.city;
   const cityLabel = context?.location?.city || input.city;
+  const explicit = cleanText(input.neighborhood || context?.weakNeighborhood?.name, 80);
+  if (explicit && isValidOfficeNeighborhood(officeId, cityLabel, explicit)) return explicit;
   const hit = await pickWeakNeighborhood(officeId, { cityLabel });
   return hit?.name || null;
 }
