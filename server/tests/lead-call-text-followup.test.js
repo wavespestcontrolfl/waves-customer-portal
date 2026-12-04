@@ -8,7 +8,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const db = require('../models/db');
 const {
-  handleLeadReply, parseCallTime, TEXT_REPLY_BODY, NIGHT_CALL_BODY, ENTRY_POINT, _test,
+  handleLeadReply, parseCallTime, TEXT_REPLY_BODY, NIGHT_CALL_BODY, FORM_SERVICE_PHRASES, ENTRY_POINT, _test,
 } = require('../services/lead-call-text-followup');
 
 const at = (h, m = 0) => ({ minutes: h * 60 + m });
@@ -92,4 +92,34 @@ test('a foreign number is never handled', async () => {
   await expect(handleLeadReply({ customer: { id: 'c1' }, body: 'text', fromPhone: '+449415550100' }))
     .resolves.toEqual({ action: 'none', reason: 'bad_phone' });
   expect(db).not.toHaveBeenCalled();
+});
+
+describe('form-aware TEXT reply allowlist and SMS segment guards', () => {
+  const NOW = new Date('2026-12-04T15:00:00Z');
+  const FRESH = new Date('2026-12-04T14:59:00Z');
+
+  test.each(Object.entries(FORM_SERVICE_PHRASES))(
+    'allowlisted label "%s" maps to <=160 ASCII GSM-7 chars with approved wording',
+    (label, phrase) => {
+      const body = _test.formAwareTextBody({ service_interest: label, created_at: FRESH }, NOW);
+      expect(body).toBe(`Great, we can handle it by text! We have your request for ${phrase}. Anything specific you're seeing or want us to know?`);
+      expect(body.length).toBeLessThanOrEqual(160);
+      // Plain printable ASCII only (no curly apostrophes or unicode that force UCS-2 multi-segment billing).
+      expect(/^[\x20-\x7E]+$/.test(body)).toBe(true);
+      expect(body).not.toMatch(/closed/i);
+    },
+  );
+
+  test.each([
+    ['unknown/edited label', { service_interest: 'General Inquiry', created_at: FRESH }],
+    ['internal tag', { service_interest: 'custom_internal_tag', created_at: FRESH }],
+    ['blank label', { service_interest: '   ', created_at: FRESH }],
+    ['null label', { service_interest: null, created_at: FRESH }],
+    ['prototype key', { service_interest: 'toString', created_at: FRESH }],
+    ['stale lead (>14 days)', { service_interest: 'Recurring Pest Control', created_at: new Date('2026-11-19T14:59:59Z') }],
+    ['missing created_at', { service_interest: 'Recurring Pest Control', created_at: null }],
+    ['null lead', null],
+  ])('fails closed to null (fallback to TEXT_REPLY_BODY) for %s', (_desc, lead) => {
+    expect(_test.formAwareTextBody(lead, NOW)).toBeNull();
+  });
 });

@@ -65,10 +65,22 @@ jest.setTimeout(30000);
   });
 
   // A lead who got our "Reply CALL" text an hour before `when`.
-  async function lead(phone, { first = 'Pat', last = 'Sample', when = NIGHT, stage = 'new_lead', intake = 'awaiting_service' } = {}) {
-    const customer = { id: randomUUID(), first_name: first, last_name: last, phone, pipeline_stage: stage, lead_intake_status: intake };
+  async function lead(phone, {
+    first = 'Pat', last = 'Sample', when = NIGHT, stage = 'new_lead', intake = 'awaiting_service',
+    serviceInterest = null, address = null, leadCreatedAt = null,
+  } = {}) {
+    const customer = {
+      id: randomUUID(), first_name: first, last_name: last, phone, pipeline_stage: stage,
+      lead_intake_status: intake, ...(address ? { address_line1: address } : {}),
+    };
+    const leadAt = leadCreatedAt || when;
     await database('customers').insert({ ...customer, created_at: when, updated_at: when });
-    await database('leads').insert({ id: randomUUID(), customer_id: customer.id, created_at: when, updated_at: when });
+    await database('leads').insert({
+      id: randomUUID(), customer_id: customer.id,
+      ...(serviceInterest !== null ? { service_interest: serviceInterest } : {}),
+      ...(address ? { address } : {}),
+      created_at: leadAt, updated_at: leadAt,
+    });
     await database('sms_log').insert({
       id: randomUUID(), customer_id: customer.id, direction: 'outbound', from_phone: '+19412975749', to_phone: phone,
       message_body: "Hello Pat, Waves here. We got your quote request. Reply CALL and we'll call you shortly, or TEXT to handle it right here.",
@@ -350,5 +362,80 @@ jest.setTimeout(30000);
     await reply(c, 'call', NIGHT);
     expect((await database('lead_callback_requests').where({ customer_id: c.id }).first())).toMatchObject({ state: 'cancelled', send_outcome: 'not_sent' });
     expect(bellSpecs()[0].why).toBe('Replied CALL after 8 PM; our text asking for a call time did not send.');
+  });
+
+  test('form-aware gate ON + allowlisted service + address: confirms service and advances intake to estimate_drafted', async () => {
+    const c = await lead('+19415550140', {
+      serviceInterest: 'Recurring Pest Control + Recurring Lawn Care',
+      address: '101 Sample Way, Parrish, FL 34219',
+      intake: 'awaiting_service',
+    });
+    await expect(reply(c, 'TEXT', NIGHT)).resolves.toMatchObject({ action: 'text_reply_sent', outcome: 'sent' });
+    expect(sentBodies()).toEqual([
+      "Great, we can handle it by text! We have your request for pest control and lawn care. Anything specific you're seeing or want us to know?",
+    ]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('estimate_drafted');
+  });
+
+  test('form-aware gate OFF: falls back to service question and keeps awaiting_service', async () => {
+    isEnabled.mockImplementation((key) => key !== 'leadTextFormAwareReply');
+    const c = await lead('+19415550141', {
+      serviceInterest: 'Recurring Pest Control + Recurring Lawn Care',
+      address: '101 Sample Way, Parrish, FL 34219',
+      intake: 'awaiting_service',
+    });
+    await expect(reply(c, 'TEXT', NIGHT)).resolves.toMatchObject({ action: 'text_reply_sent', outcome: 'sent' });
+    expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('awaiting_service');
+  });
+
+  test('form-aware gate ON + unknown or stale (>14d) service: fails closed to service question', async () => {
+    const unknown = await lead('+19415550142', {
+      serviceInterest: 'Custom Internal Note',
+      address: '101 Sample Way, Parrish, FL 34219',
+      intake: null,
+    });
+    const stale = await lead('+19415550143', {
+      serviceInterest: 'Recurring Lawn Care',
+      address: '101 Sample Way, Parrish, FL 34219',
+      intake: null,
+      leadCreatedAt: new Date(NIGHT.getTime() - 15 * 24 * 3600000),
+    });
+    await reply(unknown, 'text', NIGHT);
+    await reply(stale, 'text', NIGHT);
+    expect(sentBodies()).toEqual([TEXT_REPLY_BODY, TEXT_REPLY_BODY]);
+    expect((await database('customers').where({ id: unknown.id }).first()).lead_intake_status).toBe('awaiting_service');
+    expect((await database('customers').where({ id: stale.id }).first()).lead_intake_status).toBe('awaiting_service');
+  });
+
+  test('form-aware gate ON + allowlisted service without address: sends form-aware text and leaves awaiting_address alone', async () => {
+    const c = await lead('+19415550144', {
+      serviceInterest: 'One-Time Pest Control',
+      address: null,
+      intake: 'awaiting_address',
+    });
+    await reply(c, 'text', NIGHT);
+    expect(sentBodies()).toEqual([
+      "Great, we can handle it by text! We have your request for one-time pest control. Anything specific you're seeing or want us to know?",
+    ]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBe('awaiting_address');
+  });
+
+  test('form-aware gate ON + current customer with allowlisted service: sends form-aware text and keeps intake null', async () => {
+    const c = await lead('+19415550145', {
+      stage: 'active_customer',
+      intake: null,
+      serviceInterest: 'Recurring Pest Control',
+      address: '101 Sample Way, Parrish, FL 34219',
+    });
+    await database('current_customer_quote_texts').insert({
+      id: randomUUID(), phone_digits: '9415550145', customer_id: c.id,
+      twilio_sid: `SM${randomUUID().replaceAll('-', '')}`, claimed_at: new Date(NIGHT.getTime() - 3600000),
+    });
+    await reply(c, 'text', NIGHT);
+    expect(sentBodies()).toEqual([
+      "Great, we can handle it by text! We have your request for recurring pest control. Anything specific you're seeing or want us to know?",
+    ]);
+    expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBeNull();
   });
 });
