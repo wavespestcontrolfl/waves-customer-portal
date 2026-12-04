@@ -53,6 +53,7 @@ const {
   evaluateLeadFeedback,
   buildProvideLeadFeedbackRequest,
   isSandboxOrTestContact,
+  formatCreditDecision,
   sendPendingLive,
 } = Feedback._private;
 
@@ -128,13 +129,13 @@ describe('GATE_LSA_LEAD_FEEDBACK modes and shadow guard', () => {
 });
 
 describe('Deterministic evaluation rules, precedence, and settle windows', () => {
-  test('positive booking wins even if duplicatePrior or out-of-area zip exists', () => {
+  test('positive booking wins even if duplicatePrior or out-of-area evidence exists', () => {
     expect(evaluateLeadFeedback({
       lead: { ...BASE_LEAD, lead_created_at: daysAgo(5) },
       now: BASE_NOW,
       booking: { scheduledServiceId: 'visit-1' },
       duplicatePrior: { id: 'lsa-old' },
-      serviceZipInfo: { zip: '33950', hasOpenEstimate: false },
+      geoInfo: { confirmedOutOfArea: true, hasOpenEstimate: false, evidence: { call_log_id: 'call-1', service_zip: '33950' } },
     })).toEqual({
       survey_answer: 'VERY_SATISFIED',
       survey_reason: 'BOOKED_CUSTOMER',
@@ -179,18 +180,17 @@ describe('Deterministic evaluation rules, precedence, and settle windows', () =>
     });
   });
 
-  test('geo mismatch requires >=72h, no open estimate, explicit 5-digit non-served ZIP, and never triggers on served/shared ZIPs', () => {
-    const outZip = { zip: '33950', hasOpenEstimate: false };
-    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(48) }, now: BASE_NOW, serviceZipInfo: outZip })).toBeNull();
-    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(80) }, now: BASE_NOW, serviceZipInfo: { zip: '33950', hasOpenEstimate: true } })).toBeNull();
-    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(80) }, now: BASE_NOW, serviceZipInfo: { zip: '34211', hasOpenEstimate: false } })).toBeNull();
-    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(80) }, now: BASE_NOW, serviceZipInfo: { zip: '33980', hasOpenEstimate: false } })).toBeNull();
-    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(80) }, now: BASE_NOW, serviceZipInfo: outZip })).toEqual({
+  test('geo mismatch requires >=72h, no open estimate, and affirmative call-owned out-of-area proof', () => {
+    const outGeo = { confirmedOutOfArea: true, hasOpenEstimate: false, evidence: { call_log_id: 'call-1', service_zip: '33950' } };
+    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(48) }, now: BASE_NOW, geoInfo: outGeo })).toBeNull();
+    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(80) }, now: BASE_NOW, geoInfo: { ...outGeo, hasOpenEstimate: true } })).toBeNull();
+    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(80) }, now: BASE_NOW, geoInfo: { confirmedOutOfArea: false, hasOpenEstimate: false } })).toBeNull();
+    expect(evaluateLeadFeedback({ lead: { ...BASE_LEAD, lead_created_at: hoursAgo(80) }, now: BASE_NOW, geoInfo: outGeo })).toEqual({
       survey_answer: 'VERY_DISSATISFIED',
       survey_reason: 'GEO_MISMATCH',
       rule_id: 'geo_mismatch_v1',
       rule_version: 1,
-      evidence: { service_zip: '33950' },
+      evidence: { call_log_id: 'call-1', service_zip: '33950' },
     });
   });
 });
@@ -201,6 +201,48 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
       .toEqual({ resource_name: 'customers/1/localServicesLeads/2', survey_answer: 'VERY_SATISFIED', survey_satisfied: { survey_satisfied_reason: 'BOOKED_CUSTOMER' } });
     expect(buildProvideLeadFeedbackRequest({ google_lead_id: 'customers/1/localServicesLeads/3', survey_answer: 'VERY_DISSATISFIED', survey_reason: 'DUPLICATE' }))
       .toEqual({ resource_name: 'customers/1/localServicesLeads/3', survey_answer: 'VERY_DISSATISFIED', survey_dissatisfied: { survey_dissatisfied_reason: 'DUPLICATE' } });
+    expect(formatCreditDecision(5)).toBe('FAIL_NOT_ELIGIBLE');
+  });
+
+  test('live send updates refreshed booking evidence even when rating stays BOOKED_CUSTOMER and retries pre-submit transient reads', async () => {
+    process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
+    const row = {
+      id: 'fb-1',
+      lsa_lead_id: 'lsa-1',
+      google_lead_id: BASE_LEAD.google_lead_id,
+      survey_answer: 'VERY_SATISFIED',
+      survey_reason: 'BOOKED_CUSTOMER',
+      evidence: { scheduled_service_id: 'visit-cancelled' },
+    };
+    mockDbState.first = { lsa_leads: BASE_LEAD, scheduled_services: { id: 'visit-new' } };
+    mockDb.raw
+      .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] })
+      .mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [] });
+    const query = jest.fn().mockResolvedValue([{ local_services_lead: { lead_charged: true, lead_feedback_submitted: false } }]);
+    const provideLeadFeedback = jest.fn().mockResolvedValueOnce({ credit_issuance_decision: 5 });
+
+    const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    expect(out).toEqual({ sent: 1, skipped: 0, failed: 0 });
+    expect(mockDbState.updates.some((u) => u.payload.evidence?.scheduled_service_id === 'visit-new')).toBe(true);
+    expect(mockDbState.updates.some((u) => u.payload.credit_issuance_decision === 'FAIL_NOT_ELIGIBLE')).toBe(true);
+
+    // Pre-submit transient error returns row to decided (up to 3 retries) instead of failing permanently.
+    mockDbState.updates = [];
+    mockDb.raw.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] });
+    const failingQuery = jest.fn().mockRejectedValueOnce(new Error('transient_read_timeout'));
+    const outRetry = await sendPendingLive({ query: failingQuery, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    expect(outRetry).toEqual({ sent: 0, skipped: 0, failed: 1 });
+    expect(mockDbState.updates.some((u) => u.payload.status === 'decided' && u.payload.evidence?.pre_submit_retries === 1)).toBe(true);
+  });
+
+  test('live send stops immediately if stale reconciliation cannot read Google', async () => {
+    process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
+    mockDbState.rows['lsa_lead_feedback as fb'] = [{ id: 'fb-stale', lsa_lead_id: 'lsa-stale', google_lead_id: 'customers/1/localServicesLeads/999' }];
+    const query = jest.fn().mockRejectedValueOnce(new Error('google_down'));
+    const provideLeadFeedback = jest.fn();
+    const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    expect(out).toEqual({ sent: 0, skipped: 0, failed: 1 });
+    expect(provideLeadFeedback).not.toHaveBeenCalled();
   });
 
   test('live send re-reads lead_feedback_submitted and skips if already submitted in Google UI', async () => {

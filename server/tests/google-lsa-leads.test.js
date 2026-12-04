@@ -56,11 +56,17 @@ beforeEach(() => {
 });
 
 describe('Google field names and query shape', () => {
-  test('the lead query selects the v23 lead fields, the whole contact_details message and both edges', () => {
+  test('the lead query omits lead_feedback_submitted when gate is off, and includes it when shadow/live', () => {
+    delete process.env.GATE_LSA_LEAD_FEEDBACK;
+    const offGaql = leadQuery('2026-10-24', '2026-11-23');
+    expect(offGaql).not.toContain('lead_feedback_submitted');
+
+    process.env.GATE_LSA_LEAD_FEEDBACK = 'shadow';
     const gaql = leadQuery('2026-10-24', '2026-11-23');
     for (const f of ['resource_name', 'id', 'lead_type', 'lead_status', 'category_id', 'service_id', 'contact_details', 'creation_date_time', 'lead_charged', 'credit_details.credit_state', 'lead_feedback_submitted']) {
       expect(gaql).toContain(`local_services_lead.${f}`);
     }
+    delete process.env.GATE_LSA_LEAD_FEEDBACK;
     expect(gaql).toContain("creation_date_time >= '2026-10-24 00:00:00'");
     expect(gaql).toContain("creation_date_time <= '2026-11-23 23:59:59'");
     expect(gaql).not.toContain('contact_details.');
@@ -579,7 +585,21 @@ describe('runLeadSync', () => {
     expect(out.leads).toBe(1);
   });
 
-  test('maps consumer_phone_hash when present, omits when wiped, and isolates feedback step errors', async () => {
+  test('maps consumer_phone_hash only when gate is enabled, omits when wiped, and isolates feedback step errors', async () => {
+    delete process.env.GATE_LSA_LEAD_FEEDBACK;
+    const offMapped = mapLead({
+      local_services_lead: {
+        resource_name: 'customers/1/localServicesLeads/9',
+        lead_type: 3,
+        creation_date_time: '2026-11-20 14:05:09',
+        contact_details: { phone_number: '9415550142' },
+        lead_feedback_submitted: true,
+      },
+    }, null, ACCOUNT);
+    expect('consumer_phone_hash' in offMapped).toBe(false);
+    expect('google_feedback_submitted' in offMapped).toBe(false);
+
+    process.env.GATE_LSA_LEAD_FEEDBACK = 'shadow';
     const withPhone = mapLead({
       local_services_lead: {
         resource_name: 'customers/1/localServicesLeads/9',
@@ -611,6 +631,7 @@ describe('runLeadSync', () => {
     expect(out.configured).toBe(true);
     expect(out.feedback).toBeNull();
     spy.mockRestore();
+    delete process.env.GATE_LSA_LEAD_FEEDBACK;
   });
 });
 
