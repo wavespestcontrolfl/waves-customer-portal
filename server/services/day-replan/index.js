@@ -500,7 +500,9 @@ function dryWindowPref(info) {
 /** The stop's time window and its origin ('customer' explicit preference vs soft 'dry_time' rain preference). */
 async function loadPrefWithSource(conn, row) {
   if (row.customer_id == null) return { pref: null, source: null };
-  const prefs = await getCustomerSchedulingPreferences(row.customer_id, row.service_type, conn);
+  const prefs = await getCustomerSchedulingPreferences(row.customer_id, row.service_type, conn, {
+    propertyId: row.property_id || null,
+  });
   const window = prefs && prefs.preferred_time_window;
   if (window) return { pref: { startMin: window.startMin, endMin: window.endMin }, source: 'customer' };
   const dry = dryWindowPref(prefs && prefs.dry_time);

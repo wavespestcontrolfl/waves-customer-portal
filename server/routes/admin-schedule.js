@@ -518,7 +518,7 @@ const BILLING_FEED_ALERT_TYPES = new Set(['no_card_on_file', 'unbilled_visit']);
 
 async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, byTech, unassigned, date = null }) {
   const droppedIds = await recheckTechFeedAccessRows(conn, req, candidates, (c, { lostWindow, lostPrimary }) => {
-    const knownCodes = collectStoredAccessCodes(c.prefs, c.visit);
+    const knownCodes = c.knownCodes || collectStoredAccessCodes(c.prefs, c.visit);
     const preservedBilling = Array.isArray(c.row.propertyAlerts)
       ? c.row.propertyAlerts.filter((a) => a && BILLING_FEED_ALERT_TYPES.has(a.type))
       : [];
@@ -7617,8 +7617,16 @@ router.get('/', async (req, res, next) => {
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
     await require('../services/property-sizing-sync').attachPropertySizing(db, services);
+    const PropertyPrefsStore = require('../services/property-preferences-store');
     const enriched = await Promise.all(services.map(async (s) => {
-      const prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+      let prefs = null;
+      let effectivePrefs = null;
+      if (s.property_id) {
+        effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
+        prefs = effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null;
+      } else {
+        prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+      }
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
       // pest visit never shows the customer's lawn notes (multi-service
@@ -7670,15 +7678,36 @@ router.get('/', async (req, res, next) => {
       // eligibility AND a primary-home match; neighborhoodGateByVisit is
       // already scoped to the visit's own property_id so secondary homes keep
       // their own neighborhood gate entry while inside the visit window.
-      const knownCodes = isTechnicianRequest(req) ? collectStoredAccessCodes(prefs, s) : null;
+      let knownCodes = null;
+      if (isTechnicianRequest(req)) {
+        const redactionSet = new Set(collectStoredAccessCodes(prefs, s));
+        const allCodeSources = await PropertyPrefsStore.readAllCustomerAccessCodeSources(db, s.customer_id);
+        for (const src of allCodeSources) {
+          for (const code of collectStoredAccessCodes(src, null)) redactionSet.add(code);
+        }
+        knownCodes = [...redactionSet];
+      }
       const allowTechVisitWindow = technicianMayReadVisitAccessCodes(req, s);
       const allowTechPrimaryPrefs = !isTechnicianRequest(req) || (allowTechVisitWindow && techPrimaryAllowedIds.has(s.id));
       const allowTechNeighborhood = !isTechnicianRequest(req)
         || (allowTechVisitWindow && (visitHasDirectPremiseStamp(s) || !s.source_estimate_id || allowTechPrimaryPrefs));
       const rowNeighborhoodGate = allowTechNeighborhood ? (neighborhoodGateByVisit.get(s.id) || null) : null;
       const rowNeighborhoodActions = allowTechNeighborhood && gateActionVisits.has(s.id);
+      let alertPrefs = allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes);
+      if (!allowTechPrimaryPrefs && allowTechVisitWindow && effectivePrefs?.isSecondary && effectivePrefs.explicitOverrides && alertPrefs) {
+        const secondaryAccessFields = [
+          'neighborhood_gate_code', 'property_gate_code', 'garage_code', 'lockbox_code',
+          'side_gate_access', 'parking_notes', 'access_notes', 'special_instructions',
+        ];
+        alertPrefs = { ...alertPrefs };
+        for (const field of secondaryAccessFields) {
+          if (Object.prototype.hasOwnProperty.call(effectivePrefs.explicitOverrides, field)) {
+            alertPrefs[field] = effectivePrefs.explicitOverrides[field];
+          }
+        }
+      }
       const alerts = compilePropertyAlerts({
-        prefs: allowTechPrimaryPrefs ? prefs : stripAccessCodePrefs(prefs, knownCodes),
+        prefs: alertPrefs,
         notes: redactTechFeedText(allowTechVisitWindow, cleanedNotes, knownCodes),
         genuinelyNew,
         servicePreferences: s.service_preferences,
@@ -8008,7 +8037,7 @@ router.get('/', async (req, res, next) => {
       };
       if (isTechnicianRequest(req)) {
         techRecheckCandidates.push({
-          visit: s, row, prefs, cleanedNotes, genuinelyNew, normalizedType,
+          visit: s, row, prefs, knownCodes, cleanedNotes, genuinelyNew, normalizedType,
           neighborhoodGate: rowNeighborhoodGate, neighborhoodActions: rowNeighborhoodActions,
           hadWindow: allowTechVisitWindow, hadPrimary: allowTechPrimaryPrefs,
         });

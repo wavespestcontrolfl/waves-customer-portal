@@ -595,7 +595,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     .leftJoin('services as s', 'ss.service_id', 's.id')
     .where('ss.id', serviceId)
     .select(
-      'ss.id', 'ss.customer_id', 'ss.scheduled_date', 'ss.service_type', 'ss.status', 'ss.notes', 'ss.technician_id', 'ss.followup_source_service_id',
+      'ss.id', 'ss.customer_id', 'ss.property_id', 'ss.scheduled_date', 'ss.service_type', 'ss.status', 'ss.notes', 'ss.technician_id', 'ss.followup_source_service_id',
       // A later visit of a package booked up front is linked only by these (protocol-package-stage.js).
       'ss.recurring_parent_id', 'ss.recurring_ongoing',
       // The primary line's catalog identity (booking snapshot, else the live
@@ -618,14 +618,31 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   if (!svc) return null;
 
   const serviceLine = detectServiceLine(svc.service_type);
-  const [prefs, lastVisit, { issues, recentComplaints }, addons] = await Promise.all([
+  const PropertyPrefsStore = require('./property-preferences-store');
+  const loadVisitPrefs = async () => {
+    const allCodeSourcesPromise = PropertyPrefsStore.readAllCustomerAccessCodeSources(dbh, svc.customer_id);
+    if (!svc.property_id) {
+      const [primary, allCodeSources] = await Promise.all([
+        dbh('property_preferences').where({ customer_id: svc.customer_id }).first(),
+        allCodeSourcesPromise,
+      ]);
+      return { prefs: primary || null, effective: null, allCodeSources };
+    }
+    const [effective, allCodeSources] = await Promise.all([
+      PropertyPrefsStore.readEffectivePreferences(dbh, svc.customer_id, svc.property_id),
+      allCodeSourcesPromise,
+    ]);
+    return { prefs: effective && !effective.error ? effective.prefs : null, effective, allCodeSources };
+  };
+  const [prefsBundle, lastVisit, { issues, recentComplaints }, addons] = await Promise.all([
     // A failed preferences read is NOT an empty safety profile: the card
     // fails (503) rather than render without sensitivities, pet plan, codes.
-    dbh('property_preferences').where({ customer_id: svc.customer_id }).first().catch((err) => { throw unavailable('Property preferences unavailable', err); }),
+    loadVisitPrefs().catch((err) => { throw unavailable('Property preferences unavailable', err); }),
     loadLastVisit(dbh, svc.customer_id, serviceLine, etCalendarDayOf(svc.scheduled_date)),
     loadOpenIssues(dbh, svc.customer_id),
     loadAddons(dbh, svc.id),
   ]);
+  const { prefs, effective: effectivePrefs, allCodeSources } = prefsBundle;
   const visitStart = svc.scheduled_date ? serviceStartInstant(etCalendarDayOf(svc.scheduled_date), svc.window_start) : null;
   // Display-only context is for the full card: the dispatch board's
   // readiness poll (every visit, every minute) never reads it.
@@ -638,12 +655,15 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
   ]);
 
   const alternateAddress = Boolean(svc.address_diverges);
-  const propertyPrefs = alternateAddress ? null : prefs;
-  // Every code on file is scrubbed from the facts even when none is shown:
+  const hasSecondaryOverrides = Boolean(effectivePrefs?.isSecondary && effectivePrefs?.explicitOverrides);
+  const propertyPrefs = hasSecondaryOverrides ? effectivePrefs.explicitOverrides : (alternateAddress ? null : prefs);
+  // Every code on file across all homes is scrubbed from the facts even when none is shown:
   // a primary-home code pasted into a visit note must not surface on an
   // alternate-address card.
-  const knownCodes = accessCodes(prefs);
-  const codes = alternateAddress ? [] : knownCodes;
+  const knownCodes = [...new Set(allCodeSources.flatMap((src) => accessCodes(src)))];
+  const codes = hasSecondaryOverrides
+    ? accessCodes(effectivePrefs.explicitOverrides)
+    : (alternateAddress ? [] : accessCodes(prefs));
   const lastVisitFact = lastVisit ? (({ startedAt, ...rest }) => rest)(lastVisit) : null;
   const name = clean(`${svc.first_name || ''} ${svc.last_name || ''}`, 80);
   const program = clean(svc.waveguard_tier ? `${svc.service_type} · WaveGuard ${svc.waveguard_tier}` : svc.service_type, 80);

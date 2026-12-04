@@ -372,7 +372,7 @@ async function assertLockedPreferencesUnchanged(trx, row, config, refuse) {
     row.customer_id,
     row.service_type,
     trx,
-    { serviceId: row.service_id, serviceKey: row.service_key_snapshot, lock: true },
+    { serviceId: row.service_id, serviceKey: row.service_key_snapshot, propertyId: row.property_id || null, lock: true },
   );
   const { preferencesPrint } = require('./proofreader/nightly');
   if (preferencesPrint(livePrefs) !== preferencesPrint(config.prefs)) {

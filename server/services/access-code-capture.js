@@ -2677,24 +2677,57 @@ async function retireLocked(trx, row, { adminUserId = null, action, keepProfile 
     let promoted = false;
     const field = PROFILE_FIELD[row.kind];
     if (!keepProfile && row.life === 'standing' && field && row.code) {
-      const prefs = await trx('property_preferences').where({ customer_id: row.customer_id }).forUpdate().first('id', field);
-      if (prefs && canonicalLower(prefs[field]) === canonicalLower(row.code)) {
-        // Another active standing code of this kind takes the field over (the
-        // newest one), so profile readers never lose a code the customer still has.
-        // Shared profile fields are read at every visit of the customer: only a
-        // one-home account hands the field to another code; otherwise it is cleared.
-        const liveHomes = await trx('customer_properties').where({ customer_id: row.customer_id, active: true }).pluck('id');
-        const heir = liveHomes.length !== 1 ? null : await trx('customer_access_codes')
-          .where({ customer_id: row.customer_id, kind: row.kind, status: 'active', life: 'standing' })
-          .where('property_id', liveHomes[0])
-          .whereNot('id', row.id).whereNotNull('code')
-          .whereRaw(OWNED_SOURCE_SQL.replace(/\ba\./g, 'customer_access_codes.'))
-          .orderBy('decided_at', 'desc').orderBy('created_at', 'desc').orderBy('id').first('code');
-        await trx('property_preferences').where({ id: prefs.id }).update({ [field]: heir ? heir.code : null, updated_at: trx.fn.now() });
-        // A pending text-extraction proposal for this field would now fail its before-value check.
-        await stalePendingExtractionProposals({ trx, scope_id: row.customer_id, field });
-        clearedField = field;
-        promoted = !!heir;
+      let handledSecondaryOverride = false;
+      if (row.property_id) {
+        const overrideRow = await trx('property_preference_overrides')
+          .where({ property_id: row.property_id, customer_id: row.customer_id })
+          .forUpdate()
+          .first('id', 'overrides');
+        if (overrideRow) {
+          handledSecondaryOverride = true;
+          const currentOverrides = overrideRow.overrides && typeof overrideRow.overrides === 'object'
+            ? { ...overrideRow.overrides }
+            : {};
+          if (canonicalLower(currentOverrides[field]) === canonicalLower(row.code)) {
+            const heir = await trx('customer_access_codes')
+              .where({ customer_id: row.customer_id, property_id: row.property_id, kind: row.kind, status: 'active', life: 'standing' })
+              .whereNot('id', row.id).whereNotNull('code')
+              .whereRaw(OWNED_SOURCE_SQL.replace(/\ba\./g, 'customer_access_codes.'))
+              .orderBy('decided_at', 'desc').orderBy('created_at', 'desc').orderBy('id').first('code');
+            currentOverrides[field] = heir ? heir.code : null;
+            await trx('property_preference_overrides')
+              .where({ id: overrideRow.id })
+              .update({ overrides: JSON.stringify(currentOverrides), updated_at: trx.fn.now() });
+            clearedField = field;
+            promoted = !!heir;
+          }
+        }
+      }
+      if (!handledSecondaryOverride) {
+        const liveHomeRows = await trx('customer_properties').where({ customer_id: row.customer_id, active: true }).select('id', 'is_primary');
+        const boundHome = row.property_id ? liveHomeRows.find((h) => h.id === row.property_id) : null;
+        const isSecondaryWithoutOverride = liveHomeRows.length > 1 && boundHome && !boundHome.is_primary;
+        if (!isSecondaryWithoutOverride) {
+          const prefs = await trx('property_preferences').where({ customer_id: row.customer_id }).forUpdate().first('id', field);
+          if (prefs && canonicalLower(prefs[field]) === canonicalLower(row.code)) {
+            // Another active standing code of this kind takes the field over (the
+            // newest one), so profile readers never lose a code the customer still has.
+            // Shared profile fields are read at every visit of the customer: only a
+            // one-home account hands the field to another code; otherwise it is cleared.
+            const liveHomes = liveHomeRows.map((h) => h.id);
+            const heir = liveHomes.length !== 1 ? null : await trx('customer_access_codes')
+              .where({ customer_id: row.customer_id, kind: row.kind, status: 'active', life: 'standing' })
+              .where('property_id', liveHomes[0])
+              .whereNot('id', row.id).whereNotNull('code')
+              .whereRaw(OWNED_SOURCE_SQL.replace(/\ba\./g, 'customer_access_codes.'))
+              .orderBy('decided_at', 'desc').orderBy('created_at', 'desc').orderBy('id').first('code');
+            await trx('property_preferences').where({ id: prefs.id }).update({ [field]: heir ? heir.code : null, updated_at: trx.fn.now() });
+            // A pending text-extraction proposal for this field would now fail its before-value check.
+            await stalePendingExtractionProposals({ trx, scope_id: row.customer_id, field });
+            clearedField = field;
+            promoted = !!heir;
+          }
+        }
       }
     }
     const [updated] = await trx('customer_access_codes').where({ id: row.id }).update({
@@ -2751,6 +2784,24 @@ async function retire(conn, id, { adminUserId = null } = {}) {
 }
 
 // The office adds a code itself: active at once.
+async function retireSecondaryProfileCode(trx, { customerId, propertyId, kind, code, excludeId = null, adminUserId = null }) {
+  const target = canonicalLower(code);
+  if (!target || !propertyId) return 0;
+  const q = trx('customer_access_codes')
+    .where({ customer_id: customerId, property_id: propertyId, kind, life: 'standing', status: 'active' })
+    .whereNotNull('code')
+    .forUpdate();
+  if (excludeId) q.whereNot('id', excludeId);
+  const rows = await q.select('*');
+  let retired = 0;
+  for (const row of rows) {
+    if (canonicalLower(row.code) !== target) continue;
+    await retireLocked(trx, row, { adminUserId, action: 'access_code.profile_superseded', keepProfile: true });
+    retired += 1;
+  }
+  return retired;
+}
+
 async function addByStaff(conn, { customerId, kind, life, code, instructions, scheduledServiceId: chosenId, propertyId, adminUserId = null, now = new Date() } = {}) {
   if (!UUID_RE.test(String(customerId))) return fail(400, 'invalid_customer');
   const checked = validateFields({}, { kind, life, code, instructions });
@@ -2828,5 +2879,6 @@ module.exports = {
   link,
   dismiss,
   retire,
+  retireSecondaryProfileCode,
   addByStaff,
 };
