@@ -196,14 +196,16 @@ async function loadCallOwnedLead(lead, twilioCallSid) {
 }
 
 function resolveConfirmedOutOfAreaZip(call, av, callLead) {
-  const zip = normalizeFiveDigitZip(av.normalized?.postal_code || av.zip || callLead?.zip);
+  const norm = av.normalized || {};
+  const leadData = callLead || {};
+  const zip = normalizeFiveDigitZip(norm.postal_code || av.zip || leadData.zip);
   if (!zip || av.hasUnconfirmed === true) return null;
-  const city = av.normalized?.city || callLead?.city || null;
-  const text = av.normalized?.formattedAddress || callLead?.address || null;
+  const city = norm.city || leadData.city || null;
+  const text = norm.formattedAddress || leadData.address || null;
   if (namesSharedZipWithoutCity({ city, zip, text })) return null;
-  const excluded = isExcludedZip(zip) || namesExcludedPlace({ city, zip, text });
-  const outByGeocode = av.inServiceArea === false && !zipToCity(zip);
-  return excluded || outByGeocode || (call.invalid_reason === 'out_of_area' && !zipToCity(zip)) ? zip : null;
+  if (isExcludedZip(zip) || namesExcludedPlace({ city, zip, text })) return zip;
+  const outSignal = av.inServiceArea === false || call.invalid_reason === 'out_of_area';
+  return outSignal && !zipToCity(zip) ? zip : null;
 }
 
 async function fetchCallGeoInfo(lead) {
