@@ -605,13 +605,11 @@ function normalizePushReason(value) {
   return 'provider_error';
 }
 
-function hashPushDedupeKey(dedupeKey) {
-  if (typeof dedupeKey !== 'string') return {};
-  const trimmed = dedupeKey.trim();
-  if (!trimmed) return {};
-  return {
-    dedupe_key_hash: crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16),
-  };
+function hashPushKey(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16);
 }
 
 function deviceLegOutcome(leg) {
@@ -676,17 +674,20 @@ function resolveAdminPushStatus({ stats, counts, pushFailed, inFlight, enabledCo
 }
 
 function buildAdminPushDeliveryMetadata({
-  triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
+  triggerKey, dedupeKey, messageSid, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
 }) {
   const devices = summarizePushDevices(stats?.results);
   const safeError = normalizePushReason(errorTag || pushFailed);
   const counts = countPushAttemptStats(stats);
+  const dedupeHash = hashPushKey(dedupeKey);
+  const sidHash = hashPushKey(messageSid);
   const resolvedStatus = status || resolveAdminPushStatus({
     stats, counts, pushFailed, inFlight, enabledCount, activeAdminCount,
   });
   return {
     trigger_key: TRIGGER_KEY_RE.test(String(triggerKey || '')) ? String(triggerKey) : 'unknown',
-    ...hashPushDedupeKey(dedupeKey),
+    ...(dedupeHash ? { dedupe_key_hash: dedupeHash } : {}),
+    ...(sidHash ? { message_sid_hash: sidHash } : {}),
     dispatched_at: dispatchedAt || new Date().toISOString(),
     status: resolvedStatus,
     push_only: Boolean(pushOnly),
@@ -706,6 +707,7 @@ async function auditAdminPushDelivery({
   triggerKey,
   notificationId = null,
   dedupeKey = null,
+  messageSid = null,
   dispatchedAt,
   status = null,
   pushOnly = false,
@@ -723,7 +725,7 @@ async function auditAdminPushDelivery({
     resource_type: 'notification',
     resource_id: safeNotificationId,
     metadata: buildAdminPushDeliveryMetadata({
-      triggerKey, dedupeKey, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
+      triggerKey, dedupeKey, messageSid, dispatchedAt, status, pushOnly, stats, pushFailed, inFlight, enabledCount, activeAdminCount, errorTag,
     }),
   });
 }

@@ -147,6 +147,8 @@ test('sendToAdminUsers tags every device result with subscriptionId and platform
     ],
   });
   expect(row.metadata.dispatched_at >= beforeIso && row.metadata.dispatched_at <= afterIso).toBe(true);
+  expect(row.metadata.message_sid_hash).toMatch(/^[0-9a-f]{16}$/);
+  expect(JSON.stringify(row.metadata)).not.toContain('SM-test-1');
 });
 
 test('pushOnly reminder push (null bellRowId) still writes a delivery receipt', async () => {
@@ -371,6 +373,40 @@ test('lost push lease (inFlight) records status push_in_flight instead of supers
     sent: 0,
     skipped: 2,
   });
+});
+
+test('active push lease blocking a retry records push_in_flight while an already-delivered lease stays silent', async () => {
+  const claims = require('../services/sms-send-claims');
+  const spy = jest.spyOn(claims, 'acquirePushDedupeLease');
+
+  spy.mockResolvedValueOnce({ state: 'in_flight', ownerToken: null });
+  const inFlightStats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Concurrent retry',
+    twilioSid: 'SM-lease-busy',
+  }, { dedupeKey: 'sms-thread:fbb9794b-30ef-42ce-af7b-da9291a9915e' });
+
+  expect(inFlightStats.inFlight).toBe(true);
+  expect(mockAuditInserts).toHaveLength(1);
+  expect(mockAuditInserts[0].metadata).toMatchObject({
+    trigger_key: 'sms_reply',
+    status: 'push_in_flight',
+  });
+  expect(mockAuditInserts[0].metadata.message_sid_hash).toMatch(/^[0-9a-f]{16}$/);
+
+  mockAuditInserts.length = 0;
+  spy.mockResolvedValueOnce({ state: 'delivered', ownerToken: null });
+  const deliveredStats = await triggerNotification('sms_reply', {
+    fromName: 'Jordan Sample',
+    fromPhone: '+19415550199',
+    message: 'Already delivered',
+    twilioSid: 'SM-lease-done',
+  }, { dedupeKey: 'sms-thread:fbb9794b-30ef-42ce-af7b-da9291a9915e' });
+  spy.mockRestore();
+
+  expect(deliveredStats.deduped).toBe(true);
+  expect(mockAuditInserts).toHaveLength(0);
 });
 
 test('preferences lookup failure writes an error receipt and still fails closed', async () => {

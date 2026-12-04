@@ -1686,7 +1686,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       logger.error(`[notification-triggers] preferences lookup failed for '${triggerKey}' — delivering to nobody (fail closed): ${e.message}`);
       await recordAdminPushReceipt({
         triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
-        dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'preferences_unavailable',
+        messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'preferences_unavailable',
       });
       return { bellWritten: false, push: null, prefsUnavailable: true };
     }
@@ -1746,7 +1746,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       if (dedupeKey) {
         await recordAdminPushReceipt({
           triggerKey, bellRowId: null, alertRowId: payload.alertRowId, dedupeKey,
-          dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'recipient_lookup',
+          messageSid: payload.twilioSid, dispatchedAt: pushDispatchedAt, pushOnly, pushFailed: 'recipient_lookup',
         });
         return { bellWritten: false, push: null, retryable: true };
       }
@@ -1934,8 +1934,9 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         if (stillWanted === false) {
           stats.push = { sent: 0, skipped: 'superseded_before_push' };
           await recordAdminPushReceipt({
-            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
-            pushOnly, stats: stats.push, enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, stats: stats.push,
+            enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
           });
           return stats;
         }
@@ -1946,7 +1947,13 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
           triggerKey, dedupeKey, payload, refreshOnDedupe, pushOnly, pushOnDedupe, deliveredSubscriptionIds, enabledUserIds,
         });
         const leaseResult = leaseNonAcquiredResult(lease, stats);
-        if (leaseResult) return leaseResult;
+        if (leaseResult) {
+          await recordInFlightLeaseReceipt(leaseResult, {
+            triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+            dispatchedAt: pushDispatchedAt, pushOnly, enabledCount: enabledUserIds.length, activeAdminCount: activeAdmins.length,
+          });
+          return leaseResult;
+        }
         pushLease = lease.key ? lease : null;
         const newlyDeliveredIds = [];
         const confirmedSubIds = new Set();
@@ -2107,9 +2114,9 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       if (dedupeKey) { stats.push = null; stats.retryable = true; stats.error = e.message; }
     }
     await recordAdminPushReceipt({
-      triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, dispatchedAt: pushDispatchedAt,
-      pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed, inFlight: stats.inFlight,
-      enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
+      triggerKey, bellRowId, alertRowId: payload.alertRowId, dedupeKey, messageSid: payload.twilioSid,
+      dispatchedAt: pushDispatchedAt, pushOnly, stats: receiptPushStats, pushFailed: stats.pushFailed,
+      inFlight: stats.inFlight, enabledCount: pushEnabledIds.length, activeAdminCount: activeAdmins.length,
     });
     return stats;
   } catch (err) {
@@ -2262,6 +2269,11 @@ async function markKeyedPushDeliveredSafe(pushLease) {
   } catch (err) {
     logger.warn(`[notification-triggers] failed to mark keyed push delivered: ${err?.code || err?.message || 'error'}`);
   }
+}
+
+async function recordInFlightLeaseReceipt(leaseResult, entry) {
+  if (!leaseResult?.inFlight) return;
+  await recordAdminPushReceipt({ ...entry, status: 'push_in_flight', inFlight: true });
 }
 
 async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
