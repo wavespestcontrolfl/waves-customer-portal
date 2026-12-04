@@ -18,6 +18,11 @@ const {
   customerConvertedSince,
   NON_LIVE_APPOINTMENT_STATUSES,
 } = require('./estimate-conversion-guard');
+const { excludePastOrCompletedAssessments } = require('./assessment-booking');
+const { etDateString } = require('../utils/datetime-et');
+const { estimateFollowupGuardsActiveFor } = require('./estimate-followup-guards-cutoff');
+
+const DELIVERY_PASS_THROUGH_KEYS = ['estimate_data', 'source', 'viewed_at', 'accepted_at', 'sent_at', 'archived_at'];
 
 function last10(phone) {
   const d = String(phone || '').replace(/\D/g, '');
@@ -38,11 +43,15 @@ async function leadConvertedSince(leadId, est) {
       return { converted: true, reason: lead.converted_at ? 'lead-converted' : 'lead-won' };
     }
     if (lead.customer_id) {
-      return await customerConvertedSince({
+      const payload = {
         id: est.id,
         customer_id: lead.customer_id,
         created_at: est.created_at,
-      });
+      };
+      for (const key of DELIVERY_PASS_THROUGH_KEYS) {
+        if (est[key] !== undefined) payload[key] = est[key];
+      }
+      return await customerConvertedSince(payload);
     }
     return { converted: false };
   } catch (e) {
@@ -56,7 +65,7 @@ async function leadConvertedSince(leadId, est) {
 // contact's last-10 phone, counts as converted. Deliberately biased to
 // suppress: a false-positive phone match (shared household number) costs one
 // nudge; emailing someone who already booked costs trust.
-async function phoneConvertedSince(phone, sinceTs) {
+async function phoneConvertedSince(phone, sinceTs, est = null) {
   const ten = last10(phone);
   if (!ten) return { converted: false };
   const since = sinceTs ? new Date(sinceTs) : null;
@@ -68,12 +77,19 @@ async function phoneConvertedSince(phone, sinceTs) {
       .first('id');
     if (cust) return { converted: true, reason: 'phone-customer-created' };
 
-    const booked = await db('scheduled_services as ss')
+    const bookedQuery = db('scheduled_services as ss')
       .join('customers as c', 'ss.customer_id', 'c.id')
       .whereNotIn('ss.status', NON_LIVE_APPOINTMENT_STATUSES)
       .where('ss.created_at', '>=', since)
-      .whereRaw("RIGHT(regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g'), 10) = ?", [ten])
-      .first('ss.id');
+      .whereRaw("RIGHT(regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g'), 10) = ?", [ten]);
+    const booked = est && estimateFollowupGuardsActiveFor(est)
+      ? await excludePastOrCompletedAssessments(
+        bookedQuery.leftJoin('services as s', 's.id', 'ss.service_id'),
+        etDateString(),
+        'ss',
+        's',
+      ).first('ss.id')
+      : await bookedQuery.first('ss.id');
     if (booked) return { converted: true, reason: 'phone-booking' };
 
     return { converted: false };

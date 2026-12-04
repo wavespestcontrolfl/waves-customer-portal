@@ -2211,6 +2211,18 @@ function FirstVisitDiscountControl({
   );
 }
 
+function hydratedDraftServicePrefillFields(d) {
+  if (!d || d.inputs) return {};
+  const out = {};
+  if (d.draftRequestedServices && typeof d.draftRequestedServices === "object") {
+    for (const [k, v] of Object.entries(d.draftRequestedServices)) {
+      if (k.startsWith("svc") && v === true) out[k] = true;
+    }
+  }
+  if (d.serviceInterest) out.leadServiceInterest = d.serviceInterest;
+  return out;
+}
+
 function hydratedTermitePlanFields(d) {
   if (!d?.inputs || d.inputs.termitePlan !== undefined) return {};
   if (!d.inputs.svcTermiteBait && !d.result?.results?.tmBait) return {};
@@ -3137,6 +3149,9 @@ export default function EstimateToolViewV2({
   function formFromEditSource(d) {
     return {
           ...buildDefaultEstimateForm(),
+          // Automated drafts (lead_webhook / quote_wizard / agent) have no saved builder
+          // inputs, so pre-check requested services and seed the Lead interest banner.
+          ...hydratedDraftServicePrefillFields(d),
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
           ...hydratedTermitePlanFields(d),

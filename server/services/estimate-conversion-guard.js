@@ -40,7 +40,9 @@
 const db = require("../models/db");
 const logger = require("./logger");
 const { CUSTOMER_STAGES } = require("./customer-stages");
-const { excludeAssessmentBookings } = require("./assessment-booking");
+const { excludeAssessmentBookings, excludePastOrCompletedAssessments } = require("./assessment-booking");
+const { etDateString } = require("../utils/datetime-et");
+const { estimateFollowupGuardsActiveFor } = require("./estimate-followup-guards-cutoff");
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require("./visit-outcomes");
 const { firstDeliveryEvidenceSql, deliveryStampPresentSql, whereNotUndeliveredSelfServe } = require("./self-serve-estimates");
 
@@ -76,11 +78,22 @@ async function customerConvertedSince(est) {
       .first("id");
     if (paid) return { converted: true, reason: "paid-invoice" };
 
-    const booked = await db("scheduled_services")
-      .where({ customer_id: est.customer_id })
-      .whereNotIn("status", NON_LIVE_APPOINTMENT_STATUSES)
-      .where("created_at", ">=", createdAt)
-      .first("id");
+    const booked = estimateFollowupGuardsActiveFor(est)
+      ? await excludePastOrCompletedAssessments(
+        db("scheduled_services")
+          .leftJoin("services", "services.id", "scheduled_services.service_id")
+          .where({ "scheduled_services.customer_id": est.customer_id })
+          .whereNotIn("scheduled_services.status", NON_LIVE_APPOINTMENT_STATUSES)
+          .where("scheduled_services.created_at", ">=", createdAt),
+        etDateString(),
+        "scheduled_services",
+        "services",
+      ).first("scheduled_services.id")
+      : await db("scheduled_services")
+        .where({ customer_id: est.customer_id })
+        .whereNotIn("status", NON_LIVE_APPOINTMENT_STATUSES)
+        .where("created_at", ">=", createdAt)
+        .first("id");
     if (booked) return { converted: true, reason: "appointment-booked" };
 
     const customer = await db("customers")

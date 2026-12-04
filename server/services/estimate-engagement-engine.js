@@ -713,7 +713,7 @@ async function processDueBatch(now = new Date()) {
         const leadId = await leadIdForEstimate(est);
         if (leadId) conv = await gate.leadConvertedSince(leadId, est);
         if (!conv.converted && est.customer_phone) {
-          conv = await gate.phoneConvertedSince(est.customer_phone, est.created_at);
+          conv = await gate.phoneConvertedSince(est.customer_phone, est.created_at, est);
         }
       }
       if (conv.converted) {

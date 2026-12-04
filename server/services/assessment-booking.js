@@ -81,6 +81,32 @@ function excludeAssessmentBookings(query, bookingAlias = 'scheduled_services', s
   );
 }
 
+// Excludes free Waves Assessments ONLY once they are completed OR their
+// scheduled date is strictly before todayEt (Eastern calendar date).
+// Upcoming/in-progress assessments (status != 'completed' and scheduled_date >= todayEt)
+// stay in the result set so estimate follow-ups pause until the visit passes.
+// Every non-assessment visit (including paid WDO inspections and repointed visits
+// whose catalog row is paid) stays in the result set unconditionally.
+// NULL status or NULL scheduled_date fails closed toward keeping (pausing) via COALESCE.
+function excludePastOrCompletedAssessments(query, todayEt, bookingAlias = 'scheduled_services', serviceAlias = 'services') {
+  return query.whereRaw(
+    `NOT (
+      (CASE WHEN ?? IS NOT NULL
+        THEN (COALESCE(??, '') = ? OR LOWER(TRIM(COALESCE(??, ''))) = ?)
+        ELSE LOWER(TRIM(COALESCE(??, ''))) = ? END)
+      AND (COALESCE(??, '') = 'completed' OR COALESCE(?? < ?, false))
+    )`,
+    [
+      `${serviceAlias}.id`,
+      `${serviceAlias}.service_key`, ASSESSMENT_SERVICE_KEY,
+      `${serviceAlias}.name`, ASSESSMENT_DISPLAY_NAME.toLowerCase(),
+      `${bookingAlias}.service_type`, ASSESSMENT_DISPLAY_NAME.toLowerCase(),
+      `${bookingAlias}.status`,
+      `${bookingAlias}.scheduled_date`, todayEt,
+    ],
+  );
+}
+
 // The paid visit that starts coverage for an estimate: the ONE rule the accept-time overlap check (public and manual)
 // and the converter share, so the date the check guards is the date the term is created on. A visit counts when it is
 // linked to this estimate and to the estimate's own customer, and is paid. A free Waves Assessment, a callback, a
@@ -193,6 +219,7 @@ module.exports = {
   paidEstimateVisitsQuery,
   withoutAssessmentVisits,
   excludeAssessmentBookings,
+  excludePastOrCompletedAssessments,
   scopeToAssessmentBookings,
   isAssessmentBooking,
 };

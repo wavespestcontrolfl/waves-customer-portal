@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE=<ISO-8601 UTC/offset> (owner 2026-12-04 "ok go", ask 41, $0/mo, dark by default: forward-only cutoff for estimate follow-up guard fixes — applies ONLY to estimates whose immutable first delivery timestamp [firstDeliveryEvidenceMs] >= cutoff [missing/invalid fails closed to legacy behavior]: [1] completed/past free Waves Assessments [lawn_inspection / "Waves Assessment"] no longer count as conversions in customerConvertedSince/phoneConvertedSince while upcoming assessments still pause follow-ups and paid WDOs still convert; [2] reply-pause window [GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE] anchors to immutable first delivery time instead of created_at [amending Nov 21 mechanism; never uses mutable sent_at]. Kill = unset.)
  *   GATE_SMS_30007_LINK_FALLBACK=true (owner 2026-12-04 "Yes (build resend):", ~$0.55/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | true. When an outbound tech_en_route SMS carrying a portal link fails with Twilio 30007 [carrier filter], atomically resends ONCE without the link via sendCustomerMessage if sent <=10 min ago, visit is still en_route with no arrival/completion, and phone/prefs still match. Kill = unset or off.)
  *   GATE_LEAD_TEXT_FORM_AWARE_REPLY=true (owner 2026-12-04 "build it", $0/mo extra SMS / ~$0.16/mo AI reply suggestions, dark by default: when a website quote lead replies TEXT within 14 days of a form carrying one of the 7 allowlisted service labels, acknowledges the requested service in plain English [<=160 GSM-7 chars] and asks for extra details instead of re-asking which service they want; for leads with a street address, advances intake to estimate_drafted so diagnostic replies land directly in the normal Inbox. Off = sends the existing "What service(s) are you interested in?" question and keeps awaiting_service. Kill = unset.)
  *   GATE_UNIFIED_CARD_ADD_TRIGGER=true (owner 2026-12-04 "build 10 min, audit blocks", ~$0.40/mo Twilio SMS approved, dark by default [off]. Modes: off | shadow | live. Enables unified 10-min card-add window + daytime 10-min sweep + pre-8 AM alert. Kill: unset or set GATE_UNIFIED_CARD_ADD_TRIGGER=off.)
@@ -9298,3 +9299,22 @@ function sms30007LinkFallbackLive(env = process.env) {
 // GATE_SMS_30007_LINK_FALLBACK readers, on their own lines so gate PRs never conflict.
 module.exports.sms30007LinkFallbackMode = sms30007LinkFallbackMode;
 module.exports.sms30007LinkFallbackLive = sms30007LinkFallbackLive;
+
+// GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE read at CALL time (owner 2026-12-04 "ok go", ask 41, DARK by default).
+// Strict ISO-8601 timestamp with explicit offset/Z; unset or invalid returns null (100% legacy behavior).
+// Applies forward-only ONLY to estimates whose immutable first delivery timestamp (firstDeliveryEvidenceMs) >= cutoff:
+//   1. Completed or past-date free Waves Assessments do not suppress follow-ups/Second-Look (upcoming assessments still pause; paid WDOs still convert).
+//   2. Reply-pause window (when GATE_ESTIMATE_REPLY_PAUSE_SINCE_ESTIMATE is on) anchors to immutable first delivery time instead of created_at.
+// Kill = unset (no redeploy, zero retroactive burst on old quotes).
+function estimateFollowupGuardsSinceDate(env = process.env) {
+  const raw = String(env.GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE || '').trim();
+  if (!STRICT_ISO_WITH_OFFSET_RE.test(raw)) return null;
+  const parsed = new Date(raw);
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const [y, m, d] = raw.slice(0, 10).split('-').map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
+  return parsed;
+}
+// GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE reader, on its own line so gate PRs never conflict.
+module.exports.estimateFollowupGuardsSinceDate = estimateFollowupGuardsSinceDate;

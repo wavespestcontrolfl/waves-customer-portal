@@ -2110,6 +2110,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
       propertyId: estimate.property_id || null,
       estimateGroupId: estimate.estimate_group_id || null,
       inputs,
+      draftRequestedServices: require('../services/estimate-draft-requested-services').draftRequestedServicesFromEstimate(estimate, estData, inputs),
       result: inputs ? estData.result || null : null,
       engineRequest: inputs ? estData.engineRequest || null : null,
       token: estimate.token,
