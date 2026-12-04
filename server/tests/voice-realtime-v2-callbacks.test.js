@@ -48,11 +48,10 @@ describe('realtime-v2-callbacks & canonical 30-business-minute SLA handoff', () 
 
   test('gates card creation & sweep, refuses DNC, and skips notify on DB write failure', async () => {
     process.env.GATE_VOICE_REALTIME_V2 = 'false';
-    const notifyAdmin = jest.fn();
     const { db } = makeMockDb();
-    expect(await createVoiceV2CallbackCard({ db, notificationService: { notifyAdmin }, callSid: 'CA-1' }))
+    expect(await createVoiceV2CallbackCard({ db, callSid: 'CA-1' }))
       .toEqual({ skipped: true, reason: 'gate_off' });
-    expect(await sweepOverdueVoiceV2Callbacks({ db, notificationService: { notifyAdmin } }))
+    expect(await sweepOverdueVoiceV2Callbacks({ db }))
       .toEqual({ skipped: true, checked: 0, reconciled: 0 });
     expect(db).not.toHaveBeenCalled();
 
@@ -60,9 +59,9 @@ describe('realtime-v2-callbacks & canonical 30-business-minute SLA handoff', () 
     expect(await maybeCreateFromLiveComplete({ db, callSid: 'CA-dnc', liveMeta: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: false, contact_restricted: true } }))
       .toEqual({ skipped: true });
     const failDb = makeMockDb([], { failCardUpdate: true }).db;
-    const res = await createVoiceV2CallbackCard({ db: failDb, notificationService: { notifyAdmin }, callSid: 'CA-fail', summary: 'Secret note' });
+    const res = await createVoiceV2CallbackCard({ db: failDb, callSid: 'CA-fail', summary: 'Secret note' });
     expect(res.persisted).toBe(false);
-    expect(notifyAdmin).not.toHaveBeenCalled();
+    expect(mockDefaultNotify).not.toHaveBeenCalled();
   });
 
   test('carries customer_id into new_lead bell, respects callback-cards gate, and stamps suppressed test-customer bells', async () => {
@@ -87,14 +86,14 @@ describe('realtime-v2-callbacks & canonical 30-business-minute SLA handoff', () 
     expect(updates.length).toBeGreaterThanOrEqual(1);
 
     // When webhook row lacked customer_id, resolveCallLogRow fetches customer_id from call_log; suppressed internal-test bell still stamps notified_at
-    const supNotify = jest.fn(async () => ({ id: null, suppressed: true }));
-    const { db: supDb, updates: supUpdates } = makeMockDb([], { callLogRow: { id: 'cl-99', customer_id: 'internal-test-cust' } });
+    mockDefaultNotify.mockResolvedValueOnce({ id: null, suppressed: true });
+    const { db: supDb, updates: supUpdates } = makeMockDb([], { callLogRow: { id: 'cl-99', customer_id: 'internal-test-cust', status: 'completed', duration_seconds: 30 } });
     const supRes = await maybeCreateFromLiveComplete({
-      db: supDb, notificationService: { notifyAdmin: supNotify }, callSid: 'CA-sup',
+      db: supDb, callSid: 'CA-sup',
       liveMeta: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: true },
-      row: { id: 'cl-99', from_phone: '+19415550199', call_summary: 'Internal test', metadata: {} },
+      row: { id: 'cl-99', from_phone: '+19415550199', call_summary: 'Internal test 2026-06-24! [tag]', metadata: {} },
     });
-    expect(supNotify).toHaveBeenCalledWith('new_lead', expect.any(String), expect.any(String), expect.objectContaining({
+    expect(mockDefaultNotify).toHaveBeenLastCalledWith('new_lead', expect.stringMatching(/^Comms — /), expect.not.stringContaining('['), expect.objectContaining({
       metadata: expect.objectContaining({ customer_id: 'internal-test-cust' }),
     }));
     expect(supRes.notified).toBe(false);
@@ -103,21 +102,21 @@ describe('realtime-v2-callbacks & canonical 30-business-minute SLA handoff', () 
     // Gate off callback-cards: never upserts call_commitments
     mockUpsertCommitments.mockClear();
     jest.spyOn(callbackCards, 'enabled').mockReturnValueOnce(false);
-    const gateOffRes = await createVoiceV2CallbackCard({ db: makeMockDb().db, notificationService: { notifyAdmin: jest.fn(async () => ({ id: 'n-off' })) }, callSid: 'CA-no-cards', callLogId: 'cl-off', customerId: 'cust-off', fromPhone: '+19415550199' });
+    const gateOffRes = await createVoiceV2CallbackCard({ db: makeMockDb().db, callSid: 'CA-no-cards', callLogId: 'cl-off', customerId: 'cust-off', fromPhone: '+19415550199' });
     expect(gateOffRes.commitmentSynced).toBe(false);
     expect(mockUpsertCommitments).not.toHaveBeenCalled();
 
     // Defer prepareCallbackCards when call is still in-progress with zero duration, then prepare once completed
     mockPrepareCallbackCards.mockClear();
     const { db: earlyDb } = makeMockDb([], { callLogRow: { id: 'cl-early', customer_id: 'cust-early', status: 'in-progress', duration_seconds: 0, created_at: '2026-06-24T13:00:00Z' } });
-    const earlyRes = await createVoiceV2CallbackCard({ db: earlyDb, notificationService: { notifyAdmin: jest.fn(async () => ({ id: 'n-early' })) }, callSid: 'CA-early', callLogId: 'cl-early', customerId: 'cust-early', fromPhone: '+19415550199', now: new Date('2026-06-24T13:02:00Z') });
+    const earlyRes = await createVoiceV2CallbackCard({ db: earlyDb, callSid: 'CA-early', callLogId: 'cl-early', customerId: 'cust-early', fromPhone: '+19415550199', now: new Date('2026-06-24T13:02:00Z') });
     expect(earlyRes.commitmentSynced).toBe(true);
     expect(earlyRes.prepared).toBe(false);
     expect(earlyRes.card.commitment_synced).toBe(false);
     expect(mockPrepareCallbackCards).not.toHaveBeenCalled();
 
     const { db: laterDb } = makeMockDb([{ id: 'cl-early', twilio_call_sid: 'CA-early', customer_id: 'cust-early', from_phone: '+19415550199', created_at: new Date('2026-06-24T13:00:00Z'), duration_seconds: 480, call_summary: 'Late finish', metadata: { gpt_live: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: true, callback_card: earlyRes.card } } }], { callLogRow: { id: 'cl-early', status: 'completed', duration_seconds: 480, created_at: '2026-06-24T13:00:00Z' } });
-    expect(await sweepOverdueVoiceV2Callbacks({ db: laterDb, notificationService: { notifyAdmin: jest.fn() }, now: new Date('2026-06-24T13:10:00Z') }))
+    expect(await sweepOverdueVoiceV2Callbacks({ db: laterDb, now: new Date('2026-06-24T13:10:00Z') }))
       .toEqual({ skipped: false, checked: 1, reconciled: 1 });
     expect(mockPrepareCallbackCards).toHaveBeenCalledWith(laterDb, { callId: 'cl-early' });
   });
@@ -129,28 +128,27 @@ describe('realtime-v2-callbacks & canonical 30-business-minute SLA handoff', () 
 
     const missedRow = { id: 2, twilio_call_sid: 'CA-miss', customer_id: 'cust-2', from_phone: '+19415550101', created_at: new Date('2026-06-24T12:45:00Z'), call_summary: 'Missed urgent call', metadata: { relay_lead_id: 'lead-2', gpt_live: { mode: 'production', engine: 'realtime_v2', close_state: 'no_action', callback_eligible: true } } };
     const { db } = makeMockDb([missedRow]);
-    const notifyAdmin = jest.fn(async () => ({ id: 'n-2' }));
-    const res = await sweepOverdueVoiceV2Callbacks({ db, notificationService: { notifyAdmin }, now: new Date('2026-06-24T13:30:00Z') });
+    const res = await sweepOverdueVoiceV2Callbacks({ db, now: new Date('2026-06-24T13:30:00Z') });
     expect(res).toEqual({ skipped: false, checked: 1, reconciled: 1 });
-    expect(notifyAdmin).toHaveBeenCalledTimes(1);
-    expect(notifyAdmin).toHaveBeenCalledWith('new_lead', expect.any(String), 'Missed urgent call', expect.objectContaining({
+    expect(mockDefaultNotify).toHaveBeenCalledTimes(1);
+    expect(mockDefaultNotify).toHaveBeenCalledWith('new_lead', expect.any(String), 'Missed urgent call', expect.objectContaining({
       metadata: expect.objectContaining({ customer_id: 'cust-2', triggerKey: 'relay_unbooked_call' }),
     }));
-    expect(notifyAdmin).not.toHaveBeenCalledWith('alert', expect.anything(), expect.anything(), expect.anything());
+    expect(mockDefaultNotify).not.toHaveBeenCalledWith('alert', expect.anything(), expect.anything(), expect.anything());
 
     // Settled or withdrawn (is_stale: true) AI commitments never re-notify and mark metadata card fulfilled
+    mockDefaultNotify.mockClear();
     const pendingCardRow = { id: 3, twilio_call_sid: 'CA-stale', customer_id: 'cust-3', from_phone: '+19415550103', created_at: new Date('2026-06-24T12:45:00Z'), call_summary: 'Replaced call', metadata: { gpt_live: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: true, callback_card: { status: 'pending', priority: 'standard', rank: 1 } } } };
     const { db: staleDb, updates: staleUpdates } = makeMockDb([pendingCardRow], { existingCommits: [{ id: 'c-stale', status: 'open', is_stale: true }] });
-    const notifyStale = jest.fn();
-    expect(await sweepOverdueVoiceV2Callbacks({ db: staleDb, notificationService: { notifyAdmin: notifyStale }, now: new Date('2026-06-24T13:30:00Z') }))
+    expect(await sweepOverdueVoiceV2Callbacks({ db: staleDb, now: new Date('2026-06-24T13:30:00Z') }))
       .toEqual({ skipped: false, checked: 1, reconciled: 0 });
-    expect(notifyStale).not.toHaveBeenCalled();
+    expect(mockDefaultNotify).not.toHaveBeenCalled();
     expect(staleUpdates.some((u) => String(u.patch?.metadata?.params?.[0] || '').includes('"fulfilled"'))).toBe(true);
 
     const { db: doneDb, updates: doneUpdates } = makeMockDb([pendingCardRow], { existingCommits: [{ id: 'c-done', status: 'fulfilled', is_stale: false }] });
-    expect(await sweepOverdueVoiceV2Callbacks({ db: doneDb, notificationService: { notifyAdmin: notifyStale }, now: new Date('2026-06-24T13:30:00Z') }))
+    expect(await sweepOverdueVoiceV2Callbacks({ db: doneDb, now: new Date('2026-06-24T13:30:00Z') }))
       .toEqual({ skipped: false, checked: 1, reconciled: 0 });
-    expect(notifyStale).not.toHaveBeenCalled();
+    expect(mockDefaultNotify).not.toHaveBeenCalled();
     expect(doneUpdates.some((u) => String(u.patch?.metadata?.params?.[0] || '').includes('"fulfilled"'))).toBe(true);
   });
 
