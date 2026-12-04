@@ -260,35 +260,40 @@ describe('pickerMayReanchor — the picker\'s own conservative reanchor check (C
 });
 
 describe('reschedule-public booking window', () => {
-  test('mirrors booking_config advance days', () => {
+  test('expands reschedule window to at least 21 days even when booking_config is 14', () => {
     const range = bookingRange({ advance_days_min: 1, advance_days_max: 14 }, NOW);
-    expect(range).toEqual({ rangeFrom: '2026-07-03', rangeTo: '2026-07-16' });
+    expect(range).toEqual({ rangeFrom: '2026-07-03', rangeTo: '2026-07-23' });
   });
 
-  test('defaults match the public /book funnel defaults', () => {
+  test('defaults to 21 days out when config omits advance_days_max', () => {
     const range = bookingRange({}, NOW);
-    expect(range).toEqual({ rangeFrom: '2026-07-02', rangeTo: '2026-07-16' });
+    expect(range).toEqual({ rangeFrom: '2026-07-02', rangeTo: '2026-07-23' });
+  });
+
+  test('respects booking_config.advance_days_max above 21 days', () => {
+    const range = bookingRange({ advance_days_min: 2, advance_days_max: 28 }, NOW);
+    expect(range).toEqual({ rangeFrom: '2026-07-04', rangeTo: '2026-07-30' });
   });
 });
 
 describe('reschedule-public AI search window', () => {
-  test('parseWhen opts clamp BOTH ends to the reschedule window — no 90-day reach', () => {
+  test('parseWhen opts clamp BOTH ends to the 21-day reschedule window — no 90-day reach', () => {
     const opts = searchParseOpts({ advance_days_min: 1, advance_days_max: 14 }, NOW);
-    expect(opts).toEqual({ now: NOW, minDaysOut: 1, maxDaysOut: 14, defaultWindowDays: 14 });
+    expect(opts).toEqual({ now: NOW, minDaysOut: 1, maxDaysOut: 21, defaultWindowDays: 21 });
   });
 
   test('defaults mirror bookingRange defaults so search never exceeds the slot list', () => {
     const opts = searchParseOpts({}, NOW);
     expect(opts.minDaysOut).toBe(0);
-    expect(opts.maxDaysOut).toBe(14);
-    expect(opts.defaultWindowDays).toBe(14);
-  });
-
-  test('a widened booking_config widens the search window in lockstep', () => {
-    const opts = searchParseOpts({ advance_days_min: 2, advance_days_max: 21 }, NOW);
-    expect(opts.minDaysOut).toBe(2);
     expect(opts.maxDaysOut).toBe(21);
     expect(opts.defaultWindowDays).toBe(21);
+  });
+
+  test('a widened booking_config above 21 widens the search window in lockstep', () => {
+    const opts = searchParseOpts({ advance_days_min: 2, advance_days_max: 28 }, NOW);
+    expect(opts.minDaysOut).toBe(2);
+    expect(opts.maxDaysOut).toBe(28);
+    expect(opts.defaultWindowDays).toBe(28);
   });
 });
 
@@ -855,103 +860,28 @@ describe('codex #3429 r2 P1 — dispatch-owned unreviewed bookings', () => {
   });
 });
 
-describe('grouped visits are refused before slot selection (codex #3609 r4)', () => {
+describe('retired grouped-stop block is removed from self-serve reschedule (owner 2026-12-03)', () => {
   const NOW = new Date('2026-07-01T12:00:00Z');
-  function wireCount(n, { frozenVisit = null } = {}) {
-    mockDb.mockImplementation((table) => {
-      const api = {
-        where: () => api, whereNot: () => api, whereNotIn: () => api, whereIn: () => api, count: () => api,
-        select: async () => [],
-        // scheduled_services ⇒ the live-member count; service_visits ⇒ the
-        // frozen-verdict read (null = no such visit ⇒ not frozen)
-        first: async () => (table === 'scheduled_services' ? { n: String(n) } : table === 'service_visits' ? frozenVisit : null),
-      };
-      return api;
-    });
-  }
-  test('two or more live services at the stop → not reschedulable, reason grouped', async () => {
-    wireCount(2);
-    expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: false, reason: 'grouped' });
-  });
-  test('a single-member visit or an ungrouped row keeps the sync verdict (no query when ungrouped)', async () => {
-    wireCount(1);
-    expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: true });
+  test('eligibilityAsync ignores visit_id with zero DB reads', async () => {
     mockDb.mockClear();
+    expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: true });
     expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: null }, NOW)).toEqual({ ok: true });
     expect(mockDb).not.toHaveBeenCalled();
   });
-  test('one live member on a FROZEN visit (issued link) → reason grouped: self-service is not advertised only to be refused at commit (codex #3609 r26 P2)', async () => {
-    wireCount(1, { frozenVisit: { id: 'v1', status: 'open', summary_token_issued_at: '2026-08-28T12:00:00Z' } });
-    expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: false, reason: 'grouped' });
-  });
-
-  test('an unreadable membership lookup fails CLOSED (not_available), never as ungrouped (local codex audit)', async () => {
-    const api = { where: () => api, whereNotIn: () => api, count: () => api, first: async () => { throw new Error('db down'); } };
-    mockDb.mockImplementation(() => api);
-    expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: false, reason: 'not_available' });
-  });
-  test.each([
-    { code: 'PORTAL_CHAT_DEADLINE' }, { code: 'ABORT_ERR' },
-    { code: '57014' }, { name: 'AbortError' }, { name: 'KnexTimeoutError' },
-  ])('a cancelled scoped membership read propagates instead of refusing reschedule: %j', async (identity) => {
-    const cancelled = Object.assign(new Error('cancelled'), identity);
-    const api = { where: () => api, whereNotIn: () => api, count: () => api, first: async () => { throw cancelled; } };
-    const scopedDatabase = () => api;
-    await expect(eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW, scopedDatabase))
-      .rejects.toBe(cancelled);
-  });
-  test.each([{ code: '57014' }, { name: 'KnexTimeoutError' }])('default database timeouts keep membership fail-closed: %j', async (identity) => {
-    const failure = Object.assign(new Error('database timeout'), identity);
-    const api = { where: () => api, whereNotIn: () => api, count: () => api, first: async () => { throw failure; } };
-    mockDb.mockImplementation(() => api);
-    expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW))
-      .toEqual({ ok: false, reason: 'not_available' });
-  });
-  test.each([{ code: '57014' }, { name: 'KnexTimeoutError' }])('default frozen-visit timeouts keep self-service blocked: %j', async (identity) => {
-    const failure = Object.assign(new Error('database timeout'), identity);
-    mockDb.mockImplementation((table) => {
-      const api = { where: () => api, whereNotIn: () => api, count: () => api,
-        first: async () => { if (table === 'scheduled_services') return { n: '1' }; throw failure; } };
-      return api;
-    });
-    expect(await eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW))
-      .toEqual({ ok: false, reason: 'grouped' });
-  });
-  test('cancellation inside the frozen-visit reader also propagates', async () => {
-    const cancelled = Object.assign(new Error('deadline'), { code: 'PORTAL_CHAT_DEADLINE' });
-    const scopedDatabase = (table) => {
-      const api = {
-        where: () => api, whereNotIn: () => api, count: () => api,
-        first: async () => { if (table === 'scheduled_services') return { n: '1' }; throw cancelled; },
-      };
-      return api;
-    };
-    await expect(eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW, scopedDatabase))
-      .rejects.toBe(cancelled);
-  });
-  test.each(['service_records', 'invoices'])('scoped cancellation in nested %s reads cannot become missing activity', async (failedTable) => {
-    const cancelled = Object.assign(new Error('nested read timed out'), { name: 'KnexTimeoutError' });
-    const scopedDatabase = jest.fn((table) => {
-      const api = {
-        where: () => api, whereNot: () => api, whereIn: () => api, whereNotIn: () => api, count: () => api,
-        first: async () => {
-          if (table === failedTable) throw cancelled;
-          if (table === 'scheduled_services') return { n: '1' };
-          if (table === 'service_visits') return { id: 'v1', status: 'open' };
-          return null;
-        },
-        select: async () => table === 'scheduled_services' ? [{ id: 's1' }] : [],
-      };
-      return api;
-    });
-    await expect(eligibilityAsync({ status: 'confirmed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW, scopedDatabase))
-      .rejects.toBe(cancelled);
-    expect(scopedDatabase).not.toHaveBeenCalledWith('service_completion_attempts');
-  });
-  test('terminal verdicts win without a membership query', async () => {
+  test('terminal and in-progress verdicts still hold when visit_id is present', async () => {
     mockDb.mockClear();
     expect(await eligibilityAsync({ status: 'completed', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: false, reason: 'completed' });
+    expect(await eligibilityAsync({ status: 'en_route', scheduled_date: '2026-07-10', visit_id: 'v1' }, NOW)).toEqual({ ok: false, reason: 'in_progress' });
     expect(mockDb).not.toHaveBeenCalled();
+  });
+  test('POST /:token does not pass visitPolicy: single so SmartRebooker retains locked commit checks', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '../routes/reschedule-public.js'), 'utf8');
+    const singleIdx = src.indexOf('await SmartRebooker.reschedule(');
+    const seriesIdx = src.indexOf('await SmartRebooker.rescheduleSeries(');
+    expect(src.slice(seriesIdx, singleIdx)).not.toMatch(/visitPolicy:\s*'single'/);
+    expect(src.slice(singleIdx, singleIdx + 900)).not.toMatch(/visitPolicy:\s*'single'/);
   });
 });
 
@@ -1182,7 +1112,7 @@ describe('POST commit re-checks the notice window INSIDE the rebooker transactio
     const seriesIdx = src.indexOf('await SmartRebooker.rescheduleSeries(');
     expect(singleIdx).toBeGreaterThan(-1);
     expect(seriesIdx).toBeGreaterThan(-1);
-    const single = src.slice(singleIdx, singleIdx + 900);
+    const single = src.slice(singleIdx, singleIdx + 1050);
     expect(single).toMatch(/expect: \{ scheduled_date: svc\.scheduled_date, window_start: svc\.window_start \}/);
     expect(single).toMatch(/beforeMove: noticeRecheck/);
     const series = src.slice(seriesIdx, singleIdx);
@@ -1249,15 +1179,6 @@ describe('pageEligibility — the ONE verdict the GET page, find-slots and the t
   const NOW = new Date('2026-07-01T12:00:00Z'); // 08:00 ET
   const { pageEligibility } = reschedulePublicRouter._internals;
   const ok = { status: 'confirmed', scheduled_date: '2026-07-10', window_start: '09:00:00', visit_id: null, customer_active: true };
-  function wireCount(n) {
-    mockDb.mockImplementation((table) => {
-      const api = {
-        where: () => api, whereNotIn: () => api, count: () => api,
-        first: async () => (table === 'scheduled_services' ? { n: String(n) } : null),
-      };
-      return api;
-    });
-  }
 
   test('account not explicitly active → account_inactive (before any appointment logic or query)', async () => {
     mockDb.mockClear();
@@ -1266,9 +1187,10 @@ describe('pageEligibility — the ONE verdict the GET page, find-slots and the t
     expect(mockDb).not.toHaveBeenCalled();
   });
 
-  test('grouped visit → grouped', async () => {
-    wireCount(2);
-    expect(await pageEligibility({ ...ok, visit_id: 'v1' }, NOW)).toEqual({ ok: false, reason: 'grouped' });
+  test('legacy visit_id row stays reschedulable without a membership query', async () => {
+    mockDb.mockClear();
+    expect(await pageEligibility({ ...ok, visit_id: 'v1' }, NOW)).toEqual({ ok: true });
+    expect(mockDb).not.toHaveBeenCalled();
   });
 
   test('a MISSED visit stays rebookable and skips the notice rule', async () => {

@@ -1201,9 +1201,10 @@ clears the picked time and reloads its list). The move's write also pins the
 technician and the length it judged, so a dispatch edit that lands between the
 move's read and its write answers this route's existing concurrent-change 409
 (`{ error, code: null }`) instead of being written over. No new status, field
-or code. A grouped stop (two or more services at one address) is not moved
-from this route, gate on or off: the page answers its `grouped` verdict and the
-mover refuses a customer's move of the stop before any shift check, as before.
+or code. Grouped-stop creation was retired 2026-10-22; owner ruling 2026-12-03
+removed the upfront `groupedVisit` eligibility block on `GET /api/public/reschedule/:token`,
+while `POST` does not pass `visitPolicy: 'single'` so `SmartRebooker` retains its
+locked grouped/frozen commit checks before any shift check or write.
 So the stop's own shift check (D4 part 3b-2b: a technician's rain-out,
 auto-dispatch) adds no answer to a public route.
 A public reschedule that shifts a recurring plan is checked too (D4 part
@@ -8370,8 +8371,11 @@ reintroduce it. window_end is never returned — customer surfaces quote
 start + 2h only, and the range is derived server-side with
 `arrivalWindowRange()` so the page cannot drift from the reminders.
 `rescheduleToken` (the "See open times" CTA's destination, `/reschedule/
-:token`) is null — suppressing the card — for a grouped/frozen visit, a
-dispatch-owned unreviewed booking, or an inactive/cancelled account.
+:token`) is null — suppressing the card — for a dispatch-owned unreviewed
+booking or an inactive/cancelled account (grouped-stop creation was retired
+2026-10-22; owner ruling 2026-12-03 removed the upfront grouped-visit block from
+self-serve rescheduling while `SmartRebooker` retains its locked commit checks
+for any legacy `visit_id` row).
 `canMoveOnline` (dead-link guard, C3/C6, 2026-09-28) is an additional
 boolean, false when the visit itself already starts inside the self-serve
 MOVE notice window (`SELF_SERVE_MOVE_NOTICE_HOURS`, `visitInsideMoveNoticeWindow`,
@@ -8718,8 +8722,8 @@ availability in the same shape as the GET and never books or mutates. Same
 commit POST (409 for non-reschedulable visits), its own 15 req/min limiter
 (mirrors the estimate find-slots budget), and no raw query logging (the
 route logs only service id + error message; parse-when logs only failure
-messages). The parse window is clamped on BOTH ends to the booking_config
-reschedule range (`advance_days_min..advance_days_max`) with no
+messages). The parse window is clamped on BOTH ends to the reschedule window
+(`[advance_days_min, max(advance_days_max, 21)]`, owner ruling 2026-12-03) with no
 expandOpenDays, so it can never offer a date or synthetic slot the GET list
 and the POST commit revalidation would not themselves offer.
 Treat the reschedule token and any change to this route family's payload

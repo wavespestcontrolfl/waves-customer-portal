@@ -9,13 +9,14 @@
  *
  * GET  /:token  — appointment summary + live open slots. Slots come from the
  *   same route-aware availability builder the public /book funnel uses
- *   (buildBookingAvailability), over the same booking_config advance-days
- *   window, with the appointment's own row excluded from the occupied-route
- *   set so it doesn't block the slot it is moving out of.
+ *   (buildBookingAvailability), over the reschedule advance-days window
+ *   (at least 21 days from today, widening with booking_config.advance_days_max),
+ *   with the appointment's own row excluded from the occupied-route set so it
+ *   doesn't block the slot it is moving out of.
  *
  * POST /:token/find-slots — Waves AI date/time search. Same natural-language
  *   parser the public /book funnel and the estimate page use (parseWhen),
- *   but clamped to the reschedule window [advance_days_min, advance_days_max]
+ *   but clamped to the reschedule window [advance_days_min, max(advance_days_max, 21)]
  *   — the AI must never surface a date the page's own slot list wouldn't
  *   offer, so there is no 90-day specific-date reach here.
  *
@@ -471,40 +472,11 @@ function label12(t) {
   return `${hour12}:${String(m || 0).padStart(2, '0')} ${suffix}`;
 }
 
-// A grouped visit (two or more live services at one stop) is not customer
-// self-reschedulable while the unit move is staff-only (visit-groups
-// moveVisitAsUnit refuses customer-initiated grouped moves): the surfaces
-// must say so BEFORE the customer picks a slot, not 409 at commit
-// (codex #3609 r4). Reason 'grouped' renders the call/text guidance.
-async function groupedVisit(svc, database = db) {
-  if (!svc || !svc.visit_id) return false;
-  try {
-    const row = await database('scheduled_services').where({ visit_id: svc.visit_id })
-      .whereNotIn('status', ['completed', 'cancelled', 'skipped', 'no_show'])
-      .count({ n: 'id' }).first();
-    if (Number(row?.n || 0) >= 2) return true;
-    // One live member on a FROZEN visit (codex #3609 r26 P2): the unit mover
-    // refuses it before its lone-member exit, so self-service must not be
-    // advertised only to reject the pick at commit. Same verdict.
-    const { frozen } = await require('../services/visit-groups').frozenVisitVerdict(database, svc.visit_id, { propagateCancellation: database !== db });
-    return frozen;
-  } catch (err) {
-    if (database !== db && (['PORTAL_CHAT_DEADLINE', 'ABORT_ERR', '57014'].includes(err?.code)
-      || ['AbortError', 'KnexTimeoutError'].includes(err?.name))) throw err;
-    // Unknown membership is NOT "ungrouped" (local codex audit): the surfaces
-    // would advertise self-service for a possibly grouped visit and the
-    // rebooker would refuse the picked slot at commit. Fail closed.
-    logger.warn(`[reschedule-public] grouped-visit lookup failed for ${svc.id}: ${err.message}`);
-    return 'unknown';
-  }
-}
-
-async function eligibilityAsync(svc, now = new Date(), database = db) {
-  const elig = eligibility(svc, now);
-  if (!elig.ok) return elig;
-  const grouped = await groupedVisit(svc, database);
-  if (grouped === 'unknown') return { ok: false, reason: 'not_available' };
-  return grouped ? { ok: false, reason: 'grouped' } : elig;
+// Grouped-stop creation was retired 2026-10-22; keep the async signature and
+// export for callers (billing-v2, pageEligibility) while delegating straight
+// to the single-row eligibility verdict.
+async function eligibilityAsync(svc, now = new Date()) {
+  return eligibility(svc, now);
 }
 
 // Self-serve MOVE notice window (owner ruling 2026-09-23; split from the
@@ -797,12 +769,22 @@ async function customerPickFields(svc, now = new Date()) {
   };
 }
 
-// The reschedule window mirrors the public /book funnel's config-driven
-// range: [today + advance_days_min, today + advance_days_max].
+// Self-serve reschedule offers at least 21 days out (owner ruling 2026-12-03),
+// widening further if booking_config.advance_days_max is raised above 21.
+const RESCHEDULE_ADVANCE_DAYS_MAX = 21;
+
+function rescheduleMaxDays(config) {
+  const configured = Number(config?.advance_days_max);
+  const base = Number.isFinite(configured) && configured >= 0 ? configured : RESCHEDULE_ADVANCE_DAYS_MAX;
+  return Math.max(base, RESCHEDULE_ADVANCE_DAYS_MAX);
+}
+
+// The reschedule window starts at booking_config.advance_days_min and reaches
+// at least RESCHEDULE_ADVANCE_DAYS_MAX days out: [today + advance_days_min, today + max(advance_days_max, 21)].
 function bookingRange(config, now = new Date()) {
   return {
     rangeFrom: etDateString(addETDays(now, config.advance_days_min ?? 0)),
-    rangeTo: etDateString(addETDays(now, config.advance_days_max ?? 14)),
+    rangeTo: etDateString(addETDays(now, rescheduleMaxDays(config))),
   };
 }
 
@@ -812,11 +794,12 @@ function bookingRange(config, now = new Date()) {
 // a date the page's own slot list wouldn't offer, because POST /:token
 // rejects anything outside bookingRange().
 function searchParseOpts(config, now = new Date()) {
+  const maxDaysOut = rescheduleMaxDays(config);
   return {
     now,
     minDaysOut: config.advance_days_min ?? 0,
-    maxDaysOut: config.advance_days_max ?? 14,
-    defaultWindowDays: config.advance_days_max ?? 14,
+    maxDaysOut,
+    defaultWindowDays: maxDaysOut,
   };
 }
 
@@ -1771,6 +1754,7 @@ router._test = {
   accountInactive,
   bookingRange,
   searchParseOpts,
+  RESCHEDULE_ADVANCE_DAYS_MAX,
   apptDateStr,
   label12,
   pullForwardDays,
@@ -1812,10 +1796,6 @@ module.exports._internals = {
   bookingPlacesInRoute,
   hhmm,
 };
-// Shared with the logged-in schedule payload (codex #3609 r25 P2): the same
-// grouped verdict that makes this page refuse, so the portal never advertises
-// a self-serve link this route will turn away.
-module.exports.groupedVisit = groupedVisit;
 // The portal's card-removal notice (billing-v2) offers a reschedule link only
 // when THIS page would honor it — one eligibility verdict, never a mirror.
 module.exports.eligibilityAsync = eligibilityAsync;
