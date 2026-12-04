@@ -803,7 +803,7 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // fillers alone left a V1 'General Pest Control' canonically mislabeled
   // (codex r9 P2). Cross-family V1 labels and non-concrete Waves Assessment
   // picks are still never overridden.
-  const preciseV2Label = nonAssessmentServiceLabel(flat.specific_service_name) || v2CategoryLabel || null;
+  const preciseV2Label = nonAssessmentServiceLabel(merged.specific_service_name) || v2CategoryLabel || null;
   if (preciseV2Label && coarseAlias) {
     for (const key of ['matched_service', 'requested_service']) {
       if (merged[key] === coarseAlias) adopt(key, preciseV2Label);
