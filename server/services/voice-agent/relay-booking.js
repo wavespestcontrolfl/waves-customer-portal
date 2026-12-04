@@ -374,17 +374,20 @@ function extractValidatedUsDigits(rawPhone) {
 
 function buildAllowlistCustomerInsertRow(raw, canonicalPhone) {
   const row = {
-    first_name: String(raw.first_name || '').trim().slice(0, 80),
-    last_name: String(raw.last_name || '').trim().slice(0, 80),
+    first_name: String(raw.first_name || '').trim().slice(0, 50),
+    last_name: String(raw.last_name || '').trim().slice(0, 50),
     phone: canonicalPhone,
     address_line1: String(raw.address_line1 || '').trim().slice(0, 160),
-    city: String(raw.city || '').trim().slice(0, 80),
+    city: String(raw.city || '').trim().slice(0, 50),
     state: 'FL',
     zip: String(raw.zip || '').trim().slice(0, 10),
     active: true,
   };
-  if (Number.isFinite(Number(raw.latitude))) row.latitude = Number(raw.latitude);
-  if (Number.isFinite(Number(raw.longitude))) row.longitude = Number(raw.longitude);
+  const hasCoord = (v) => v != null && String(v).trim() !== '' && Number.isFinite(Number(v)) && Number(v) !== 0;
+  if (hasCoord(raw.latitude) && hasCoord(raw.longitude)) {
+    row.latitude = Number(raw.latitude);
+    row.longitude = Number(raw.longitude);
+  }
   return row;
 }
 

@@ -162,8 +162,9 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
       allowlistDirect: true,
       dailyAllowlistCap: 4,
       allowlistCustomerData: {
-        first_name: 'Randy', last_name: 'M', phone: '+1 (941) 555-0199 ext 42',
-        address_line1: '8309 Genoa Blvd', city: 'Lakewood Ranch', state: 'FL', zip: '34202',
+        first_name: 'R'.repeat(65), last_name: 'M'.repeat(65), phone: '+1 (941) 555-0199 ext 42',
+        address_line1: '8309 Genoa Blvd', city: 'C'.repeat(65), state: 'FL', zip: '34202',
+        latitude: null, longitude: '',
         status: 'active', id: 'forged-cust-id', password_hash: 'forged',
       },
     };
@@ -233,7 +234,11 @@ describe('realtime-v2 allowlist booking & atomic commit', () => {
     const okRun = makeCommitDb({ capCount: 2 });
     const res = await relayBooking.commitVoiceBooking({ ...basePayload, db: okRun.db });
     expect(res).toEqual({ status: 'ok', scheduledServiceId: 'ss-allow-1', customerId: 'cust-allow-1', callLogId: 'call-1' });
-    expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({ active: true, phone: '+19415550199' }));
+    expect(okRun.customerInserts[0]).toEqual(expect.objectContaining({
+      active: true, phone: '+19415550199', first_name: 'R'.repeat(50), last_name: 'M'.repeat(50), city: 'C'.repeat(50),
+    }));
+    expect(okRun.customerInserts[0].latitude).toBeUndefined();
+    expect(okRun.customerInserts[0].longitude).toBeUndefined();
     expect(okRun.customerInserts[0].id).toBeUndefined();
     expect(okRun.customerInserts[0].password_hash).toBeUndefined();
     expect(okRun.customerInserts[0]._phoneSqls.join(' ')).toContain('secondary_phone');
