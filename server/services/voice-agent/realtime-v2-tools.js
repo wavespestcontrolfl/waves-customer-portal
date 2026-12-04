@@ -3,6 +3,7 @@ const logger = require('../logger');
 const { toE164, isLikelyE164 } = require('../../utils/phone');
 const { zipToCity, cityAcceptedForZip } = require('../../utils/zip-to-city');
 const { etDateString } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 
 const fnTool = (name, description, properties, required) => ({ type: 'function', name, description, parameters: { type: 'object', properties, ...(required ? { required } : {}), additionalProperties: false } });
 const strProp = (d) => (d ? { type: 'string', description: d } : { type: 'string' });
@@ -52,7 +53,7 @@ function formatArrivalRange(windowStart, fallbackLabel) {
 
 async function verifySessionState(relayContext, { verified, attested, callSid, fromPhone, sessionKey, sessionGeneration }) {
   if (verified === true) return { verified: true, attested: Boolean(attested) };
-  if (!callSid || typeof relayContext.verifyRelaySession !== 'function') return { verified: false, attested: false };
+  if (!callSid) return { verified: false, attested: false };
   const res = await relayContext.verifyRelaySession({ callSid, from: fromPhone, sessionKey, sessionGeneration }).catch(() => ({ verified: false, attested: false }));
   return { verified: Boolean(res && res.verified), attested: Boolean(res && res.attested) };
 }
@@ -93,11 +94,9 @@ async function preloadCallerContext(fromPhone, opts = {}) {
   if (!matched) return { officeOpen, officeHours, callerVerified: true, customerTier: 'new_caller', customer: null, nextVisit: null, lines };
   if (matched.tier !== 'full') return { officeOpen, officeHours, callerVerified: true, customerTier: 'redacted', customer: matched, nextVisit: null, lines };
 
-  const safe = (v, max = 160) => (typeof relayContext.systemBlockSafe === 'function' ? relayContext.systemBlockSafe(v, max) : trimStr(v));
+  const safe = (v, max = 160) => relayContext.systemBlockSafe(v, max);
   lines.push(`Verified primary caller: ${safe(matched.first_name, 60) || 'there'} (never recite full street address unprompted).`);
-  const overview = typeof relayContext.accountOverviewText === 'function'
-    ? await relayContext.accountOverviewText(matched.id, { tier: 'full', attested: session.attested }).catch(() => null)
-    : null;
+  const overview = await relayContext.accountOverviewText(matched.id, { tier: 'full', attested: session.attested }).catch(() => null);
   if (overview) {
     for (const part of String(overview).split(/(?<=\.)\s+/)) {
       const s = safe(part, 260);
@@ -269,7 +268,7 @@ function buildAllowlistInsertData({ customerId, offer, slot, catalogRow, duratio
 
 async function describeDuplicateBooking(db, callRow) {
   const prior = callRow?.id ? await db('scheduled_services').where({ source_call_log_id: callRow.id }).whereNotIn('status', ['cancelled', 'rescheduled', 'skipped']).first('scheduled_date', 'service_type').catch(() => null) : null;
-  if (prior) return `An appointment was already booked on this call (${prior.service_type || 'visit'} on ${toIsoDate(prior.scheduled_date)}). Do not book a second one.`;
+  if (prior) return `An appointment was already booked on this call (${prior.service_type || 'visit'} on ${dateOnlyString(prior.scheduled_date)}). Do not book a second one.`;
   return 'There is already an active booking at that date and time for this account. Check get_caller_context or call find_slots for another open time.';
 }
 
@@ -353,13 +352,8 @@ async function handleBookVisit(args, ctx) {
   return routeBookingForOfficeReview(args, ctx, slotRef, 'Direct confirmation is only for allowlisted services; save the caller request with log_callback.');
 }
 
-function toIsoDate(val) {
-  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString().slice(0, 10);
-  return String(val || '').slice(0, 10);
-}
-
 async function handleInside24hVisit(svc, ctx) {
-  const isToday = toIsoDate(svc.scheduled_date) === etDateString();
+  const isToday = dateOnlyString(svc.scheduled_date) === etDateString();
   const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '') : '';
   const alerted = ctx.sandbox === true ? false : Boolean(await require('./relay-alert').alertOwnerHotLead({
     first_name: ctx.customer?.first_name || null, phone: ctx.from, lead_quality: 'hot',
@@ -382,7 +376,7 @@ async function pickUpcomingVisitForReschedule(db, args, ctx) {
     return stillOpen ? { pickedId: stillOpen.id } : { reply: 'That previously selected visit is no longer open or upcoming. Check get_caller_context or ask which visit they want to change.' };
   }
   if (visits.length === 1) return { pickedId: visits[0].id };
-  const list = visits.map((v, i) => `${typeof ctx.rememberVisit === 'function' ? ctx.rememberVisit(v) : `V${i + 1}`}: ${v.service_type || 'visit'} on ${toIsoDate(v.scheduled_date)}`).join('; ');
+  const list = visits.map((v, i) => `${typeof ctx.rememberVisit === 'function' ? ctx.rememberVisit(v) : `V${i + 1}`}: ${v.service_type || 'visit'} on ${dateOnlyString(v.scheduled_date)}`).join('; ');
   return { reply: `Multiple upcoming visits on file (${list}). Ask which visit they want to move, then call reschedule_visit with visit_ref.` };
 }
 
@@ -391,7 +385,7 @@ function replayReplyText(date, startClock) {
 }
 
 async function checkHeldReplayOnLimit(svc, db, offerDate, startClock, reschedulePublic) {
-  if (!require('../visit-hold').rowIsHeld(svc) || typeof reschedulePublic.findConcurrentHoldReplay !== 'function') return null;
+  if (!require('../visit-hold').rowIsHeld(svc)) return null;
   const fresh = await reschedulePublic.loadById(svc.id, db).catch(() => null);
   return fresh && await reschedulePublic.findConcurrentHoldReplay(db, { svc, locked: fresh, date: offerDate, startTime: startClock })
     ? replayReplyText(offerDate, startClock) : null;
@@ -409,7 +403,7 @@ async function checkRescheduleNoticeAndLimits({ svc, elig, offerDate, startClock
     return (await checkHeldReplayOnLimit(svc, db, offerDate, startClock, reschedulePublic))
       || 'This visit has reached its online reschedule limit. Offer log_callback or transfer_to_office.';
   }
-  if (limit?.lastDate && offerDate > limit.lastDate && limit.lastDate >= String(range.rangeFrom).slice(0, 10) && limit.lastDate < String(range.rangeTo).slice(0, 10)) {
+  if (limit?.lastDate && offerDate > limit.lastDate && limit.lastDate >= dateOnlyString(range.rangeFrom) && limit.lastDate < dateOnlyString(range.rangeTo)) {
     const full = await reschedulePublic.buildAvailabilityForService(svc, { ...range, config }).catch(() => null);
     if (!full || moveLimits.lateLimitApplies(limit, full, range.rangeTo)) return 'That requested date is past this visit\'s self-serve reschedule limit. Offer an earlier day or log_callback.';
   }
@@ -512,7 +506,7 @@ async function handleRescheduleVisit(args, ctx) {
   const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
   const startClock = hhmm(offer.startMinutes);
   const visitHold = require('../visit-hold');
-  if (!visitHold.rowIsHeld(loaded.svc) && ['pending', 'confirmed', 'rescheduled'].includes(loaded.svc.status) && toIsoDate(loaded.svc.scheduled_date) === offer.date && String(loaded.svc.window_start || '').slice(0, 5) === startClock) {
+  if (!visitHold.rowIsHeld(loaded.svc) && ['pending', 'confirmed', 'rescheduled'].includes(loaded.svc.status) && dateOnlyString(loaded.svc.scheduled_date) === offer.date && String(loaded.svc.window_start || '').slice(0, 5) === startClock) {
     return replayReplyText(offer.date, startClock);
   }
   const config = await require('../../routes/booking')._internals.loadBookingConfig();
