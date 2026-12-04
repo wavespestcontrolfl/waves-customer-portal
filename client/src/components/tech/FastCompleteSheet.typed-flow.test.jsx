@@ -103,8 +103,8 @@ const SERVICE = {
   traceEligible: false, lat: 27.4, lng: -82.5, technicianName: 'Adam',
 };
 
-async function openSheet(request, service = SERVICE) {
-  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
+async function openSheet(request, service = SERVICE, props = {}) {
+  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
   // The first render pays the sheet's cold import; a slow machine gets time.
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
 }
@@ -660,7 +660,10 @@ describe('counts and the technician\'s rating (step 4)', () => {
       { onFullForm },
     );
     // Always offers 1-tap Full form (for legacy pinned homes) and seeds zero chemicals.
-    expect(screen.getByRole('button', { name: 'Full form' })).toBeTruthy();
+    const fullFormBtn = screen.getByRole('button', { name: 'Full form' });
+    expect(fullFormBtn).toBeTruthy();
+    fireEvent.click(fullFormBtn);
+    expect(onFullForm).toHaveBeenCalledTimes(1);
     expect(screen.getByText('None selected')).toBeTruthy();
 
     await generate('Final check, removed all 8 traps, 1 capture. I\'d call it a 1.');

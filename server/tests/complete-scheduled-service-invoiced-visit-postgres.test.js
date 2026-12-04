@@ -121,6 +121,7 @@ async function cleanup(f) {
   await mockPg('customer_properties').where({ customer_id: f.customerId }).del().catch(() => {});
   await mockPg('technicians').where({ id: f.techId }).del().catch(() => {});
   if (f.ownsCatalog !== false) await mockPg('services').where({ id: f.catalogId }).del().catch(() => {});
+  if (f.ownedProfileKey) await mockPg('service_completion_profiles').where({ service_key: f.ownedProfileKey }).del().catch(() => {});
   await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
 }
 
@@ -316,16 +317,35 @@ postgres('completing a visit that is already invoiced, from a Fast Complete shee
     chargeInvoiceWithSavedCard.mockClear();
     let trapCatalog = await mockPg('services').where({ service_key: 'rodent_trapping' }).first('id', 'name');
     let ownsTrapCatalog = false;
+    let ownedProfileKey = null;
     if (!trapCatalog) {
       const id = randomUUID();
       await mockPg('services').insert({ id, name: 'Rodent Trapping Service', service_key: 'rodent_trapping', is_active: true });
       trapCatalog = { id, name: 'Rodent Trapping Service' };
       ownsTrapCatalog = true;
     }
+    const existingProfile = await mockPg('service_completion_profiles').where({ service_key: 'rodent_trapping' }).first();
+    if (!existingProfile) {
+      await mockPg('service_completion_profiles').insert({
+        service_key: 'rodent_trapping',
+        service_name_snapshot: trapCatalog.name || 'Rodent Trapping Service',
+        category: 'rodent',
+        billing_type: 'one_time',
+        completion_mode: 'service_report',
+        project_type: 'rodent_trapping',
+        creates_service_record: true,
+        portal_visibility: 'customer_portal',
+        portal_attach_policy: 'active_portal_customer',
+        followup_policy: 'none',
+        active: true,
+      });
+      ownedProfileKey = 'rodent_trapping';
+    }
     const f = await seedInvoicedVisit({ invoiceStatus: 'paid' });
     const oldCatalogId = f.catalogId;
     f.catalogId = trapCatalog.id;
     f.ownsCatalog = ownsTrapCatalog;
+    f.ownedProfileKey = ownedProfileKey;
     try {
       await mockPg('scheduled_services').where({ id: f.serviceId }).update({
         service_id: trapCatalog.id,
