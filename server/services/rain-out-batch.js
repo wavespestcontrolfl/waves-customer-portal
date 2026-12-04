@@ -32,6 +32,7 @@ const { DAY_OPEN, DAY_CLOSE } = require('./auto-dispatch/candidate-slots');
 const { loadTechStartPoints, homeFromMap } = require('./scheduling/tech-start-point');
 const { chainDriveMinutes } = require('./auto-dispatch/route-model');
 const { resolveDryHours } = require('./auto-dispatch/dry-time');
+const { shiftBlockMinutes } = require('./scheduling/window-rules');
 const mowingDays = require('./auto-dispatch/mowing-days');
 const { normalizePreferences } = require('./auto-dispatch/preferences');
 const {
@@ -161,14 +162,10 @@ function stopPoint(row) {
 }
 
 function memberEndMin(member, fallbackStartMin) {
-  const mStart = hhmmToMin(member.window_start);
-  const mEnd = hhmmToMin(member.window_end);
-  if (mStart != null && mEnd != null && mEnd > mStart) return mEnd;
-  const est = Number(member.estimated_duration_minutes);
-  if (mStart == null) {
-    return Number.isFinite(est) && est > 0 ? fallbackStartMin + Math.round(est) : fallbackStartMin;
-  }
-  return mStart + (Number.isFinite(est) && est > 0 ? Math.round(est) : 60);
+  const blk = shiftBlockMinutes(member || {});
+  if (blk.startMin != null && blk.endMin != null && blk.endMin > blk.startMin) return blk.endMin;
+  const est = Number(member?.estimated_duration_minutes);
+  return Number.isFinite(est) && est > 0 ? fallbackStartMin + Math.round(est) : fallbackStartMin;
 }
 
 function groupPhysicalStops(rows) {
@@ -1598,14 +1595,23 @@ function normalizeMoveWarnings(res) {
     : [];
 }
 
-async function tryMoveSeriesStrict({ job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
+const STRICT_SERIES_STOP_CODES = new Set([
+  'SLOT_TAKEN', 'SERIES_CHANGED', 'TECH_NOT_ASSIGNABLE',
+  'RAIN_OUT_MOWING_DAY_BLOCKED', 'RAIN_OUT_CAPABILITY_BLOCKED',
+]);
+
+async function tryMoveSeriesStrict({ job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn }) {
   try {
+    const preview = typeof rebooker?.previewSeriesMove === 'function'
+      ? await rebooker.previewSeriesMove(job.id, targetDateStr, newWindow, { conn: conn || db })
+      : null;
     const seriesRes = await rebooker.rescheduleSeries(job.id, targetDateStr, newWindow, reasonCode, 'admin', {
       ...baseOpts,
       sourceSurface: 'rain_out_batch',
       expectScope: 'series',
       notifyRequested: false,
       expectAnchor: { scheduled_date: job.scheduled_date, window_start: job.window_start },
+      ...(Array.isArray(preview?.occurrences) ? { expectOccurrences: preview.occurrences } : {}),
     });
     if (!Array.isArray(seriesRes?.rescheduledOccurrences)) return null;
     await runSeriesEffectsSafely({ seriesRes, jobId: job.id, targetDateStr, newWindow, actorUserId, qualityDates, applySeriesEffectsFn });
@@ -1616,8 +1622,8 @@ async function tryMoveSeriesStrict({ job, targetDateStr, newWindow, reasonCode, 
       ...extractVisitMoveOutcome(seriesRes, job),
     };
   } catch (err) {
-    if (err.code === 'SLOT_TAKEN' || err.statusCode === 409) {
-      return { ok: false, error: err.message, code: err.code || 'SLOT_TAKEN' };
+    if (err.statusCode === 409 || err.statusCode === 422 || STRICT_SERIES_STOP_CODES.has(err.code)) {
+      return { ok: false, error: err.message, code: err.code || (err.statusCode === 422 ? 'TECH_NOT_ASSIGNABLE' : 'SLOT_TAKEN') };
     }
     logger.warn(`[rain-out-batch] series shift failed for ${job.id} (${err.message}) — trying single strict move`);
     return null;
@@ -1629,11 +1635,18 @@ function refuseBatchGuard(code, msg) {
 }
 
 function guardBlockMinutes(newWindow, service) {
-  const startMin = hhmmToMin(newWindow?.start || service?.window_start) ?? DAY_OPEN;
-  const endMin = hhmmToMin(newWindow?.end || service?.window_end);
-  const est = Number(service?.estimated_duration_minutes);
-  const resolvedEnd = endMin != null && endMin > startMin ? endMin : startMin + (Number.isFinite(est) && est > 0 ? Math.round(est) : 60);
-  return { startMin, endMin: resolvedEnd };
+  const winStart = newWindow?.start ?? service?.window_start;
+  if (!winStart) {
+    const est = Number(service?.estimated_duration_minutes);
+    return { startMin: DAY_OPEN, endMin: DAY_OPEN + (Number.isFinite(est) && est > 0 ? Math.round(est) : 60) };
+  }
+  const row = {
+    window_start: winStart,
+    window_end: newWindow?.end !== undefined ? newWindow.end : (newWindow?.start ? null : service?.window_end),
+    estimated_duration_minutes: service?.estimated_duration_minutes,
+  };
+  const blk = shiftBlockMinutes(row);
+  return blk.startMin != null && blk.endMin != null ? blk : { startMin: DAY_OPEN, endMin: DAY_OPEN + 60 };
 }
 
 async function assertMowingAllowedForRows(trx, rows, targetDateStr, preloadedAddons = null) {
@@ -1697,17 +1710,15 @@ async function reloadFullMembersInTrx(trx, members) {
 function memberTargetHours(m, targets) {
   const tg = (targets || []).find((t) => String(t.id) === String(m.id));
   if (!tg?.window && !m.window_start) return null;
-  if (typeof tg?.window === 'string' && tg.window.includes('-')) {
-    const [s, e] = tg.window.split('-');
-    const sm = hhmmToMin(s);
-    const em = hhmmToMin(e);
-    if (sm != null && em != null && em > sm) return { startMin: sm, endMin: em };
-  }
-  return guardBlockMinutes(tg?.window && typeof tg.window === 'object' ? tg.window : null, m);
+  const win = typeof tg?.window === 'string' && tg.window.includes('-')
+    ? { start: tg.window.split('-')[0], end: tg.window.split('-')[1] }
+    : (tg?.window && typeof tg.window === 'object' ? tg.window : null);
+  return guardBlockMinutes(win, m);
 }
 
-function guardMemberHours({ destination, service, anchorId, newWindow }) {
+function guardMemberHours({ destination, service, anchorId, newWindow, nextVisit }) {
   const isAnchor = String(service?.id || '') === String(anchorId);
+  if (nextVisit !== undefined && isAnchor) return guardBlockMinutes(newWindow, service);
   if (destination) {
     if (!destination.windowStart && !isAnchor && !service?.window_start) return null;
     const win = isAnchor
@@ -1738,18 +1749,45 @@ function resolveSeriesOccDate(sib, nextVisit, deltaDays) {
   return rawDate && deltaDays ? addDateOnlyDays(rawDate, deltaDays) : rawDate;
 }
 
-async function assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, fallbackTechId }) {
+async function assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, occWindow = null }) {
   const addons = await defaultLoadStopAddons(trx, [sib.id]);
-  const occTechId = fallbackTechId ?? sib.technician_id ?? null;
-  if (occTechId && sib.window_start) {
-    await assertAssignableTechnician(occTechId, { conn: trx, date: occDate, workDays: true, hours: guardBlockMinutes(null, sib) });
+  const occTechId = sib.technician_id ?? null;
+  if (occTechId && (occWindow?.start || sib.window_start)) {
+    await assertAssignableTechnician(occTechId, {
+      conn: trx,
+      date: occDate,
+      workDays: true,
+      hours: guardBlockMinutes(occWindow, sib),
+    });
   }
   if (occTechId) await assertCapabilitiesWithAddons(trx, occTechId, [sib], addons);
   await assertMowingAllowedForRows(trx, [sib], occDate, addons);
 }
 
-async function assertSeriesOccurrencesInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId }) {
-  if (nextVisit === undefined || !service?.id) return;
+const SERIES_OCCURRENCE_COLS = [
+  'id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot',
+  'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes',
+];
+
+async function assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, newWindow, rebooker }) {
+  const preview = await rebooker.previewSeriesMove(service.id, targetDateStr, newWindow, { conn: trx });
+  const followerOccs = (preview?.occurrences || []).filter((occ) => occ?.id && String(occ.id) !== String(service.id));
+  if (!followerOccs.length) return;
+  const rows = await trx('scheduled_services')
+    .whereIn('id', followerOccs.map((occ) => occ.id))
+    .forShare()
+    .select(...SERIES_OCCURRENCE_COLS);
+  const byId = new Map((rows || []).map((r) => [String(r.id), r]));
+  for (const occ of followerOccs) {
+    const sib = byId.get(String(occ.id));
+    const occDate = dateOnlyString(occ.to_date);
+    if (!sib || !occDate) continue;
+    const occWindow = occ.to_start ? { start: occ.to_start, end: occ.to_end || null } : null;
+    await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, occWindow });
+  }
+}
+
+async function assertLegacySeriesFollowersInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId }) {
   const baseDate = dateOnlyString(origDateStr || service.scheduled_date);
   const fromMs = Date.parse(`${baseDate}T00:00:00Z`);
   const toMs = Date.parse(`${targetDateStr}T00:00:00Z`);
@@ -1761,20 +1799,30 @@ async function assertSeriesOccurrencesInTrx({ trx, service, origDateStr, targetD
     .where('scheduled_date', '>=', baseDate || targetDateStr)
     .whereIn('status', RainOut.MOVABLE_STATUSES)
     .forShare()
-    .select('id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot', 'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes');
+    .select(...SERIES_OCCURRENCE_COLS);
   if (!siblings?.length && nextVisit?.newDate) {
     const addons = await defaultLoadStopAddons(trx, [service.id]);
-    if (fallbackTechId) await assertAssignableTechnician(fallbackTechId, { conn: trx, date: nextVisit.newDate, workDays: true, hours: guardBlockMinutes(newWindow, service) });
+    const ownTechId = service.technician_id ?? fallbackTechId ?? null;
+    if (ownTechId) await assertAssignableTechnician(ownTechId, { conn: trx, date: nextVisit.newDate, workDays: true, hours: guardBlockMinutes(newWindow, service) });
     await assertMowingAllowedForRows(trx, [service], nextVisit.newDate, addons);
     return;
   }
   for (const sib of siblings || []) {
     const occDate = resolveSeriesOccDate(sib, nextVisit, deltaDays);
-    if (occDate) await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, fallbackTechId });
+    if (occDate) await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate });
   }
 }
 
-function buildBatchMoveGuards({ anchorId, origDateStr, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech, isGrouped }) {
+async function assertSeriesOccurrencesInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId, rebooker }) {
+  if (nextVisit === undefined || !service?.id) return;
+  if (typeof rebooker?.previewSeriesMove === 'function') {
+    await assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, newWindow, rebooker });
+    return;
+  }
+  await assertLegacySeriesFollowersInTrx({ trx, service, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId });
+}
+
+function buildBatchMoveGuards({ anchorId, origDateStr, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech, isGrouped, rebooker }) {
   const { keepPlanTechnician } = require('./auto-dispatch/apply');
   return {
     moveGuard: async ({ trx, technicianId, service, destination, nextVisit }) => {
@@ -1787,12 +1835,12 @@ function buildBatchMoveGuards({ anchorId, origDateStr, expectedSourceTechId, has
       });
       const addons = srcCheck?.id ? await defaultLoadStopAddons(trx, [srcCheck.id]) : [];
       if (destTechId) {
-        const hrs = guardMemberHours({ destination, service: srcCheck, anchorId, newWindow });
+        const hrs = guardMemberHours({ destination, service: srcCheck, anchorId, newWindow, nextVisit });
         await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, ...(hrs ? { hours: hrs } : {}) });
         await assertCapabilitiesWithAddons(trx, destTechId, [srcCheck], addons);
       }
       await assertMowingAllowedForRows(trx, [srcCheck], targetDateStr, addons);
-      await assertSeriesOccurrencesInTrx({ trx, service: srcCheck, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId: destTechId });
+      await assertSeriesOccurrencesInTrx({ trx, service: srcCheck, origDateStr, targetDateStr, newWindow, nextVisit, fallbackTechId: destTechId, rebooker });
       if (isCrossTech && isAssignmentTx) await keepPlanTechnician(trx, [srcCheck], destTechId);
     },
     memberGuard: async ({ trx, members, targets }) => {
@@ -1825,7 +1873,7 @@ function resolveStrictMovePlan(job, target, targetDateStr) {
   return { stale: false, targetTechId, hasExpectedSourceTech, expectedSourceTechId, isCrossTech, wantsSeries: !isCrossTech && !forceSingle && willMoveWholePlan(job, targetDateStr) };
 }
 
-async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn }) {
+async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn }) {
   const newWindow = anchorTargetWindow(job, target.window);
   const targetDateStr = dateOnlyString(target.date) || '';
   const plan = resolveStrictMovePlan(job, target, targetDateStr);
@@ -1835,7 +1883,7 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
   const { moveGuard, memberGuard } = buildBatchMoveGuards({
     anchorId: job.id, origDateStr: dateOnlyString(job.scheduled_date), expectedSourceTechId: plan.expectedSourceTechId,
     hasExpectedSourceTech: plan.hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId: plan.targetTechId,
-    isCrossTech: plan.isCrossTech, isGrouped: Boolean(job?.visit_id),
+    isCrossTech: plan.isCrossTech, isGrouped: Boolean(job?.visit_id), rebooker,
   });
   const baseOpts = {
     allowLive: true,
@@ -1848,7 +1896,7 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
   };
   if (plan.wantsSeries) {
     const seriesOutcome = await tryMoveSeriesStrict({
-      job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, qualityDates, applySeriesEffectsFn,
+      job, targetDateStr, newWindow, reasonCode, baseOpts, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn,
     });
     if (seriesOutcome) return seriesOutcome;
   }
@@ -2477,7 +2525,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
     await releaseBatchStopClaim(conn, cleanBatchKey, id, leaseState.raw);
     return { id, ok: false, reason: 'bad_target' };
   }
-  const moved = await moveStopStrict({ job, target: reqMove.target, reasonCode, actorUserId, rebooker, qualityDates, applySeriesEffectsFn });
+  const moved = await moveStopStrict({ job, target: reqMove.target, reasonCode, actorUserId, rebooker, conn, qualityDates, applySeriesEffectsFn });
   if (!moved.ok) {
     await releaseBatchStopClaim(conn, cleanBatchKey, id, leaseState.raw);
     return { id, ok: false, error: moved.error, reason: moved.code || 'move_failed' };

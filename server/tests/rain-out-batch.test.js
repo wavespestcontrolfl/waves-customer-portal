@@ -3630,5 +3630,184 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       service: preAssignedStop,
       nextVisit: { id: 'svc-fut-1', currentDate: '2026-12-08', newDate: '2026-12-09' },
     })).rejects.toMatchObject({ code: 'RAIN_OUT_MOWING_DAY_BLOCKED' });
+
+    // 10) Duration extension (90-min job in 14:00-15:00), strict series 422 stop, and previewSeriesMove follower + anchor hours
+    const prevShift = process.env.GATE_TECH_SHIFT_HOURS;
+    const prevJobCheck = process.env.GATE_TECH_JOB_TYPE_CHECKS;
+    process.env.GATE_TECH_SHIFT_HOURS = 'true';
+    process.env.GATE_TECH_JOB_TYPE_CHECKS = 'true';
+    try {
+      const longJob = makeStop({
+        id: 'svc-long-90', technician_id: 'tech-short', service_type: 'Quarterly Pest Control Service',
+        scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00', estimated_duration_minutes: 90,
+      });
+      const previewLong = await RainOutBatch.previewBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        now: EARLY_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: baseWeatherDeps({
+          loadDayStops: async () => [longJob],
+          loadTechShifts: async () => () => ({ startMin: 8 * 60, endMin: 15 * 60, source: 'roster' }),
+          loadAssignableTechs: async () => [{
+            id: 'tech-short', name: 'ShortShift', role: 'technician', employment_status: 'active',
+            field_dispatchable: true, active: true, work_days: null, shift_start: '08:00:00', shift_end: '15:00:00',
+          }],
+          hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+          rainOut: {
+            loadOccupancy: async () => ({ rows: [], byDate: {} }),
+            conflictsForTarget: (occ, id, d, win) => (d === '2026-12-01' && win.start < '14:00' ? [{ id: 'busy-1300' }] : []),
+            customerPickOffer: async () => ({ available: false }),
+            MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES,
+          },
+        }),
+      });
+      // 13:00 busy, 14:00 + 90m = 15:30 exceeds 15:00 shift end -> cannot land at 14:00 on 2026-12-01
+      expect(previewLong.movable[0].target.date).toBe('2026-12-02');
+
+      // Series 422 TECH_NOT_ASSIGNABLE stays fatal (no single fallback) & previewSeriesMove forwards expectOccurrences
+      const seriesOccurrences = [
+        { id: 'svc-series-anchor', to_date: '2026-12-02', to_start: '14:30:00', to_end: '15:30:00' },
+        { id: 'svc-series-fol', to_date: '2026-12-16', to_start: '10:00:00', to_end: '11:00:00' },
+      ];
+      const seriesRebooker = {
+        previewSeriesMove: jest.fn(async () => ({ collective: true, occurrences: seriesOccurrences })),
+        rescheduleSeries: jest.fn(async () => {
+          throw Object.assign(new Error('Outside shift'), { statusCode: 422, code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+        }),
+        reschedule: jest.fn(async () => ({ ok: true })),
+      };
+      const seriesJob = makeStop({
+        id: 'svc-series-anchor', is_recurring: true, recurring_pattern: 'quarterly', technician_id: 'tech-matt',
+        scheduled_date: '2026-12-01', window_start: '09:00:00', window_end: '10:00:00',
+      });
+      const seriesCommit = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-series-strict-422',
+        moves: [{ serviceId: 'svc-series-anchor', target: { date: '2026-12-02', window: { start: '14:30', end: '15:30' } } }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: { rebooker: seriesRebooker, syncRescheduleReminder: async () => true, loadDayStops: async () => [seriesJob], loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set() },
+      });
+      expect(seriesRebooker.previewSeriesMove).toHaveBeenCalledTimes(1);
+      expect(seriesRebooker.rescheduleSeries.mock.calls[0][5].expectOccurrences).toEqual(seriesOccurrences);
+      expect(seriesRebooker.reschedule).not.toHaveBeenCalled();
+      expect(seriesCommit.results[0]).toMatchObject({ ok: false, reason: 'TECH_NOT_ASSIGNABLE' });
+
+      // moveGuard checks anchor newWindow when destination is omitted AND validates only previewSeriesMove follower's OWN tech
+      const sGuard = seriesRebooker.rescheduleSeries.mock.calls[0][5].moveGuard;
+      const makeSeriesGuardTrx = (techRows, serviceRows) => {
+        const rowsMap = {
+          scheduled_services: serviceRows,
+          technicians: techRows,
+          technician_absences: [],
+          scheduled_service_addons: [],
+          technician_capabilities: [],
+          property_preferences: [],
+        };
+        const fn = (tbl) => {
+          const rows = rowsMap[tbl] || [];
+          let filtered = rows;
+          const q = {
+            where: (cond) => {
+              if (cond && typeof cond === 'object' && cond.id != null) {
+                filtered = rows.filter((r) => String(r.id) === String(cond.id));
+              }
+              return q;
+            },
+            whereIn: (col, vals) => {
+              if (col === 'id' && Array.isArray(vals)) {
+                const set = new Set(vals.map(String));
+                filtered = rows.filter((r) => set.has(String(r.id)));
+              }
+              return q;
+            },
+            whereNot: () => q,
+            whereNull: () => q,
+            whereNotNull: () => q,
+            whereRaw: () => q,
+            orWhereIn: () => q,
+            forShare: () => q,
+            select: async () => filtered,
+            first: async () => filtered[0] || null,
+          };
+          return q;
+        };
+        return fn;
+      };
+      // Anchor moved from 09:00 to 14:30-15:30 on a tech ending 15:00 -> rejected on anchor's newWindow
+      await expect(sGuard({
+        trx: makeSeriesGuardTrx([{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '15:00:00' }], [seriesJob]),
+        technicianId: 'tech-matt',
+        service: seriesJob,
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+
+      // Anchor fits 08:00-17:00, unassigned follower (technician_id: null) is NOT rejected against anchor's tech-matt shift/capability
+      await expect(sGuard({
+        trx: makeSeriesGuardTrx(
+          [{ id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '17:00:00' }],
+          [seriesJob, { ...makeStop({ id: 'svc-series-fol', scheduled_date: '2026-12-15', window_start: '10:00:00', window_end: '11:00:00' }), technician_id: null }],
+        ),
+        technicianId: 'tech-matt',
+        service: seriesJob,
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).resolves.toBeUndefined();
+
+      // Follower with its own distinct tech ('tech-other') checks tech-other's 10:30 shift end against occ 10:00-11:00
+      const distinctFollowerTrx = makeSeriesGuardTrx(
+        [
+          { id: 'tech-other', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '10:30:00' },
+          { id: 'tech-matt', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '17:00:00' },
+        ],
+        [seriesJob, makeStop({ id: 'svc-series-fol', technician_id: 'tech-other', scheduled_date: '2026-12-15', window_start: '10:00:00', window_end: '11:00:00' })],
+      );
+      await expect(sGuard({
+        trx: distinctFollowerTrx,
+        technicianId: 'tech-matt',
+        service: seriesJob,
+        nextVisit: { id: 'svc-series-fol', currentDate: '2026-12-15', newDate: '2026-12-16' },
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+
+      // Long 90m moveGuard checks 14:00 + 90m = 15:30 against 15:00 shift end on single move
+      const singleGuardTrx = makeSeriesGuardTrx(
+        [{ id: 'tech-short', role: 'technician', employment_status: 'active', field_dispatchable: true, active: true, shift_start: '08:00:00', shift_end: '15:00:00' }],
+        [longJob],
+      );
+      const longGuardRebooker = { reschedule: jest.fn(async () => ({ ok: true })), rescheduleSeries: jest.fn() };
+      const longGuardCommit = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-long-90-guard',
+        moves: [{ serviceId: 'svc-long-90', target: { date: '2026-12-02', window: { start: '14:00', end: '15:00' } } }],
+        notifyCustomer: false,
+        now: MID_MORNING_ET,
+        conn: makeFakeConn(),
+        deps: {
+          rebooker: longGuardRebooker,
+          syncRescheduleReminder: async () => true,
+          loadDayStops: async () => [longJob],
+          loadGroupMembers: async () => [],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(longGuardCommit.results[0].ok).toBe(true);
+      const longMoveGuard = longGuardRebooker.reschedule.mock.calls[0][5].moveGuard;
+      await expect(longMoveGuard({
+        trx: singleGuardTrx,
+        technicianId: 'tech-short',
+        service: longJob,
+        destination: { date: '2026-12-02', windowStart: '14:00:00' },
+      })).rejects.toMatchObject({ code: 'TECH_NOT_ASSIGNABLE', outsideShift: true });
+    } finally {
+      if (prevShift === undefined) delete process.env.GATE_TECH_SHIFT_HOURS;
+      else process.env.GATE_TECH_SHIFT_HOURS = prevShift;
+      if (prevJobCheck === undefined) delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
+      else process.env.GATE_TECH_JOB_TYPE_CHECKS = prevJobCheck;
+    }
   });
 });
