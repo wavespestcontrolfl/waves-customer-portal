@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarDays, MessageSquare, Phone, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CalendarDays, ClipboardList, CreditCard, FileText, Link2, MessageSquare, Phone, XCircle } from 'lucide-react';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { callViaBridge } from '../admin/CallBridgeLink';
@@ -14,11 +15,19 @@ export const MENU_SETTLE_MS = 350;
 
 const rowClass = 'flex items-center gap-3 w-full min-h-[48px] text-left px-4 py-3 text-14 text-zinc-900 bg-white border-0 no-underline hover:bg-zinc-50 active:bg-zinc-100 u-focus-ring';
 const iconProps = { size: 18, strokeWidth: 1.5, className: 'text-zinc-500', 'aria-hidden': true };
+// Office Quick links: each one mints a link for this visit's customer and opens the message sheet with it in the
+// draft (useStopQuickLinks). The /customer-link route is office-only.
+const QUICK_LINKS = [
+  { kind: 'pay_balance', label: 'Pay balance link', Icon: CreditCard },
+  { kind: 'service_report', label: 'Service report link', Icon: FileText },
+  { kind: 'prep_guide', label: 'Visit prep guide', Icon: ClipboardList },
+];
 
 // The ⋯ stop menu on phone schedule cards (owner 2026-12-03), open while `service` is set. Each row closes it and
 // opens a screen a person finishes (message sheet, Waves-line call confirm or dialer, move window, cancel panel):
 // the menu never texts, calls or changes a visit. `office` = verified admin login; others get technician rows.
-export default function QuickActionMenu({ service, office, onMessage, onReschedule, onCancel, onClose }) {
+// A Quick link row keeps the menu open while its link is made (`linkPending`, `linkError`); the page closes it.
+export default function QuickActionMenu({ service, office, onMessage, onQuickLink, linkPending, linkError, onReschedule, onCancel, onClose }) {
   const openedAt = useRef(0);
   const pressStartedAt = useRef(0);
   const dialogRef = useModalFocus(Boolean(service), onClose);
@@ -33,12 +42,13 @@ export default function QuickActionMenu({ service, office, onMessage, onReschedu
   const phone = stopPhone(service);
   const subtitle = stopSubtitle(service);
   const showMessage = Boolean(customerMessageHref(service, { requireCustomerId: !office }));
+  const allLinksHref = office ? customerMessageHref(service, { requireCustomerId: true }) : null;
   const showReschedule = Boolean(office && canRescheduleVisit(service));
   const { canCancelVisit } = cancelPermissionsFor(service, office);
 
+  const settled = (event) => event.detail === 0 || pressStartedAt.current - openedAt.current >= MENU_SETTLE_MS;
   const rowAction = (run) => (event) => {
-    const settled = event.detail === 0 || pressStartedAt.current - openedAt.current >= MENU_SETTLE_MS;
-    if (!settled) {
+    if (!settled(event)) {
       event.preventDefault();
       return;
     }
@@ -63,7 +73,7 @@ export default function QuickActionMenu({ service, office, onMessage, onReschedu
         role="dialog"
         aria-modal="true"
         aria-label={name ? `Actions for ${name}` : 'Stop actions'}
-        className="fixed bottom-0 left-0 right-0 bg-white rounded-t-xl z-[9999]"
+        className="fixed bottom-0 left-0 right-0 max-h-[85dvh] overflow-y-auto bg-white rounded-t-xl z-[9999]"
         style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
       >
         <div className="flex justify-center pt-2 pb-1">
@@ -91,6 +101,29 @@ export default function QuickActionMenu({ service, office, onMessage, onReschedu
             Call
           </a>
         ))}
+        {allLinksHref && (
+          <div role="group" aria-labelledby="stop-menu-quick-links" className="border-0 border-t-hairline border-b-hairline border-solid border-zinc-200">
+            <div id="stop-menu-quick-links" className="px-4 pt-3 pb-1 text-14 font-medium text-zinc-500">Quick links</div>
+            {QUICK_LINKS.map(({ kind, label, Icon }) => (
+              <button
+                key={kind}
+                type="button"
+                className={`${rowClass} disabled:text-zinc-500`}
+                disabled={Boolean(linkPending)}
+                onClick={(event) => { if (settled(event)) onQuickLink(service, kind); }}
+              >
+                <Icon {...iconProps} />
+                {linkPending === kind ? `Getting ${label.toLowerCase()}…` : label}
+              </button>
+            ))}
+            <Link to={allLinksHref} className={rowClass} onClick={rowAction()}>
+              <Link2 {...iconProps} />
+              All quick links{' '}
+              <span className="ml-auto text-14 text-zinc-500">in Communications</span>
+            </Link>
+            {linkError && <div role="alert" className="px-4 pb-3 text-14 text-alert-fg">{linkError}</div>}
+          </div>
+        )}
         {showReschedule && (
           <button type="button" className={rowClass} onClick={rowAction(() => onReschedule(service))}>
             <CalendarDays {...iconProps} />

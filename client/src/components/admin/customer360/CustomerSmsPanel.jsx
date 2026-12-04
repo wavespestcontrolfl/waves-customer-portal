@@ -25,7 +25,7 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, stripLinkLines } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
@@ -363,6 +363,7 @@ export default function CustomerSmsPanel({
   isAdmin = true,
   subtitle = "",
   quickReplies = null,
+  link,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
@@ -445,6 +446,25 @@ export default function CustomerSmsPanel({
     }
     appliedAppendDraftRef.current = appendDraft;
   }, [appendDraft, identity]);
+
+  // A schedule stop-menu Quick link joins the draft once (same no-updater pattern as appendDraft): an empty draft
+  // gets the greeted line, typed text is kept and the line goes under it, and the link it replaces comes out.
+  const appliedLinkRef = useRef(null);
+  useEffect(() => {
+    if (!link || !identity) return;
+    if (link !== appliedLinkRef.current) {
+      appliedLinkRef.current = link;
+      const base = link.replaceUrl ? stripLinkLines(draftRef.current, link.replaceUrl) : draftRef.current;
+      const next = base.trim()
+        ? appendStaticLinkClause(base, { url: link.url, clause: link.line })
+        : buildCustomerLinkPrefill({ firstName: link.firstName, clause: link.line }) || link.line;
+      draftRef.current = next;
+      setDraft(next);
+      writeDraft(identity, next);
+    }
+    // Every run: the reset effect above clears the note when StrictMode re-runs mount effects.
+    setSentNote(link.note);
+  }, [link, identity]);
 
   const isNearBottom = () => {
     const el = listRef.current;

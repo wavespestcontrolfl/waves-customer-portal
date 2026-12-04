@@ -71,6 +71,7 @@ import MobileWeekGrid from "../../components/schedule/MobileWeekGrid";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
+import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
@@ -432,6 +433,7 @@ function ScheduleMessageSheet({ target, isAdmin, onClose }) {
       customer={target.customer}
       subtitle={target.subtitle}
       quickReplies={quickReplies}
+      link={target.link}
       layout="sheet"
       isAdmin={isAdmin}
       markReadOnOpen={isAdmin}
@@ -645,6 +647,16 @@ export default function DispatchPageV2({
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
+  // A Quick link from the stop menu opens the message sheet with the link in the draft (useStopQuickLinks).
+  const openLinkedMessage = useCallback((target) => {
+    setStopMenuService(null);
+    setMessageTarget(target);
+  }, []);
+  const { pending: linkPending, error: linkError, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
+  const closeStopMenu = useCallback(() => {
+    resetQuickLinks();
+    setStopMenuService(null);
+  }, [resetQuickLinks]);
   // Its Cancel row opens Details on that row's cancel panel once; closing Details or opening another row drops it.
   const [cancelPanelFor, setCancelPanelFor] = useState(null);
   useEffect(() => {
@@ -3163,12 +3175,15 @@ export default function DispatchPageV2({
         service={stopMenuService}
         office={isAdminRole}
         onMessage={openCustomerMessages}
+        onQuickLink={(svc, kind) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind)}
+        linkPending={linkPending}
+        linkError={linkError}
         onReschedule={setRescheduleService}
         onCancel={(svc) => {
           setCancelPanelFor(svc);
           setDetailService(svc);
         }}
-        onClose={() => setStopMenuService(null)}
+        onClose={closeStopMenu}
       />
     </div>
   );

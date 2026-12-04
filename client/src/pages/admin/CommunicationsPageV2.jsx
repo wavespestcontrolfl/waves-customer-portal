@@ -81,7 +81,7 @@ import React, {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause } from "../../lib/composerLinks";
+import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES } from "../../lib/composerLinks";
 import {
   Bot,
   FileText,
@@ -429,20 +429,6 @@ function smsThreadKey(phone) {
     : `+${digits}`;
 }
 
-// Canonical presence check for tracked customer bearer links: operators edit
-// bodies, and a case-changed hostname or a dropped https:// still carries
-// the SAME live token — an exact `includes` would treat that edit as a
-// deletion, forget the tracking entry, and let a later recipient change
-// send the previous customer's link unguarded. Compare scheme-stripped and
-// lowercased on both sides (a case-mangled token path is a dead link, but
-// the entry then simply lingers tracked until the line is stripped).
-function linkFragment(url) {
-  return String(url || "").replace(/^https?:\/\//i, "").toLowerCase();
-}
-function bodyHasLink(body, url) {
-  const frag = linkFragment(url);
-  return !!frag && String(body || "").toLowerCase().includes(frag);
-}
 // The visit ids of the tracked reschedule / appointment links that are still IN the body. Judged at the
 // synchronous send boundary (the cleanup effects run after render): a link the operator deleted no longer
 // carries its visit id. The server also resolves the body itself; this is the additional input.
@@ -452,16 +438,6 @@ export function trackedVisitIdsInBody(body, resched, customerLinks) {
     resched && bodyHasLink(body, resched.url) ? resched.visitId : null,
     appointment && bodyHasLink(body, appointment.url) ? appointment.visitId : null,
   ].filter(Boolean);
-}
-function stripLinkLines(body, url) {
-  const frag = linkFragment(url);
-  if (!frag) return body;
-  return body
-    .split("\n")
-    .filter((l) => !l.toLowerCase().includes(frag))
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 function smsMessageMatchesLine(message, lineNumber) {
@@ -919,8 +895,7 @@ function ConversationViewV2({
 // copy, so the server's template brand dedupe never sees them: a service
 // name that itself starts with "Waves " (the catalog's "Waves Assessment")
 // drops the prefix, and a clause that already names Waves skips the
-// "it's Waves." intro.
-const SAYS_WAVES_RE = /\bWaves\b/;
+// "it's Waves." intro (buildCustomerLinkPrefill, lib/composerLinks.js).
 function withoutBrandPrefix(value) {
   return String(value || "").replace(/^Waves\s+/, "");
 }
@@ -996,16 +971,6 @@ export const CUSTOMER_COMPOSER_LINKS = [
   ...STATIC_COMPOSER_LINKS,
 ].map((l) => ({ category: "customer", ...l }));
 
-// Personalized empty-composer prefill for the generic minted links (the
-// reschedule/re-service builders above stay specialized). `clause` is the
-// server's ready-made sentence, trimmed of its trailing clause newlines.
-// Same plain-ASCII template rule as the builders above.
-export function buildCustomerLinkPrefill({ firstName, clause }) {
-  const first = String(firstName || "").trim();
-  const line = String(clause || "").trim();
-  if (!first || !line) return null;
-  return SAYS_WAVES_RE.test(line) ? `Hi ${first}! ${line}` : `Hi ${first}, it's Waves. ${line}`;
-}
 
 const ANALYZE_PHOTOS_MAX = 5;
 // Mirrors MESSAGE_PHOTO_ALLOWED_MIME in server/services/photo-assessment-create.js
@@ -2899,32 +2864,6 @@ export function SmsTab({
   // three invariants as the reschedule/re-service handlers above: stale-
   // response guard, replace-don't-stack per kind, and the strip-on-
   // recipient-change effect below.
-  const CUSTOMER_LINK_NOTES = {
-    review_request: (d) => `Review request added — personal link${d.firstName ? ` for ${d.firstName}` : ""}${d.channel === "both" ? "; the email goes out when you send" : ""}.`,
-    pay_balance: (d) =>
-      d.balance
-        ? `Pay link added — $${Number(d.balance.total).toFixed(2)} open across ${d.balance.count === 1 ? "1 invoice" : `${d.balance.count} invoices`}.`
-        : "Pay link added.",
-    estimate: (d) => `Estimate link added${d.estimate?.serviceType ? ` — ${d.estimate.serviceType}` : ""}.`,
-    referral: (d) => `Referral link added${d.firstName ? ` — ${d.firstName}'s personal link` : ""}.`,
-    consultation: (d) => `Consultation link added${d.firstName ? ` for ${d.firstName}` : ""}.`,
-    autopay_setup: () => "Auto Pay setup link added — nothing is charged until they save a payment method.",
-    appointment: (d) => `Appointment page link added${d.appointment?.scheduledDate ? ` — visit on ${d.appointment.scheduledDate}` : ""}.`,
-    card_request: (d) =>
-      `Card request link added${d.appointment?.scheduledDate ? ` for the ${d.appointment.scheduledDate} visit` : ""} — nothing is charged until they save a card.`,
-    prep_guide: (d) =>
-      `Prep guide link added${d.prep?.label ? ` — ${d.prep.label}` : ""}${d.prep?.scheduledDate ? ` on ${d.prep.scheduledDate}` : ""}.`,
-    service_report: (d) => `Service report link added${d.report?.serviceDate ? ` — visit on ${d.report.serviceDate}` : ""}.`,
-    contract: (d) =>
-      `Contract signing link added${d.contract?.title ? ` — ${d.contract.title}` : ""}.`,
-    statement: (d) =>
-      d.statement
-        ? `Statement pay link added — ${d.statement.number}, $${Number(d.statement.total).toFixed(2)} for ${d.statement.payerName}.`
-        : "Statement pay link added.",
-    receipt: (d) => `Receipt link added${d.receipt?.invoiceNumber ? ` — invoice ${d.receipt.invoiceNumber}` : ""}${d.receipt?.paidAt ? `, paid ${d.receipt.paidAt}` : ""}.`,
-    project_report: (d) => `Project report link added${d.projectReport?.title ? ` — ${d.projectReport.title}` : ""}${d.projectReport?.projectDate ? ` (${d.projectReport.projectDate})` : ""}.`,
-  };
-
   // Withdrawal is NON-destructive: the pending review row is SHARED — every
   // composer inserting for the same customer holds the same row (createInline
   // reuse), so canceling it here would 409 another operator's valid in-flight

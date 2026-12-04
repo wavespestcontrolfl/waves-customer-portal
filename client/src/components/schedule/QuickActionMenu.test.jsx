@@ -7,7 +7,8 @@
  */
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import QuickActionMenu, { MENU_SETTLE_MS } from './QuickActionMenu';
 
@@ -25,12 +26,14 @@ const STOP = {
 let now;
 
 function renderMenu(props = {}) {
-  const handlers = { onMessage: vi.fn(), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
+  const handlers = { onMessage: vi.fn(), onQuickLink: vi.fn(), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
   const parentClick = vi.fn();
   render(
-    <div onClick={parentClick}>
-      <QuickActionMenu service={STOP} office {...handlers} {...props} />
-    </div>,
+    <MemoryRouter>
+      <div onClick={parentClick}>
+        <QuickActionMenu service={STOP} office {...handlers} {...props} />
+      </div>
+    </MemoryRouter>,
   );
   return { ...handlers, parentClick };
 }
@@ -40,6 +43,9 @@ function tap(element) {
   fireEvent.pointerDown(element);
   fireEvent.click(element, { detail: 1 });
 }
+
+// The office Quick links rows, in menu order (owner 2026-12-03).
+const QUICK = ['Pay balance link', 'Service report link', 'Visit prep guide', 'All quick links in Communications'];
 
 function rowNames() {
   const dialog = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
@@ -60,9 +66,9 @@ afterEach(() => {
 });
 
 describe('QuickActionMenu rows', () => {
-  it('office login: Message, Call, Reschedule, Cancel appointment and Close; no Mark prepaid row', () => {
+  it('office login: Message, Call, Quick links, Reschedule, Cancel appointment and Close; no Mark prepaid row', () => {
     renderMenu();
-    expect(rowNames()).toEqual(['Message', 'Call', 'Reschedule', 'Cancel appointment', 'Close']);
+    expect(rowNames()).toEqual(['Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment', 'Close']);
     expect(screen.getByText('9:00–10:00 AM · 123 Palm Ave, Bradenton')).toBeInTheDocument();
     // Office calls go through the Waves line: a button, not the phone's dialer.
     expect(screen.queryByRole('link', { name: 'Call' })).not.toBeInTheDocument();
@@ -87,10 +93,10 @@ describe('QuickActionMenu rows', () => {
   });
 
   it.each([
-    ['completed', ['Message', 'Call', 'Close']],
-    ['cancelled', ['Message', 'Call', 'Close']],
-    ['no_show', ['Message', 'Call', 'Close']],
-    ['en_route', ['Message', 'Call', 'Reschedule', 'Cancel appointment', 'Close']],
+    ['completed', ['Message', 'Call', ...QUICK, 'Close']],
+    ['cancelled', ['Message', 'Call', ...QUICK, 'Close']],
+    ['no_show', ['Message', 'Call', ...QUICK, 'Close']],
+    ['en_route', ['Message', 'Call', ...QUICK, 'Reschedule', 'Cancel appointment', 'Close']],
   ])('office login on a %s visit offers only the moves its own screens allow', (status, rows) => {
     renderMenu({ service: { ...STOP, status } });
     expect(rowNames()).toEqual(rows);
@@ -99,6 +105,56 @@ describe('QuickActionMenu rows', () => {
   it('renders nothing while no stop is picked', () => {
     renderMenu({ service: null });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('QuickActionMenu Quick links (office only)', () => {
+  it('a technician never sees Quick links: the link route is office-only', () => {
+    renderMenu({ office: false });
+    expect(screen.queryByRole('group', { name: 'Quick links' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pay balance link' })).not.toBeInTheDocument();
+  });
+
+  it('an office stop with no customer record gets no Quick links', () => {
+    renderMenu({ service: { ...STOP, customerId: '' } });
+    expect(screen.queryByRole('group', { name: 'Quick links' })).not.toBeInTheDocument();
+  });
+
+  it('a Quick link asks the page for that link and keeps the menu open', () => {
+    const h = renderMenu();
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Service report link' }));
+    expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'service_report');
+    expect(h.onClose).not.toHaveBeenCalled();
+  });
+
+  it('a Quick link pressed before the menu settles does nothing', () => {
+    const h = renderMenu();
+    tap(screen.getByRole('button', { name: 'Pay balance link' }));
+    expect(h.onQuickLink).not.toHaveBeenCalled();
+  });
+
+  it('while a link is being made, every Quick link is locked and the tapped one says so', () => {
+    const h = renderMenu({ linkPending: 'prep_guide' });
+    const group = screen.getByRole('group', { name: 'Quick links' });
+    expect(within(group).getByRole('button', { name: 'Getting visit prep guide…' })).toBeDisabled();
+    expect(within(group).getByRole('button', { name: 'Pay balance link' })).toBeDisabled();
+    expect(within(group).getByRole('button', { name: 'Service report link' })).toBeDisabled();
+    fireEvent.click(within(group).getByRole('button', { name: 'Pay balance link' }));
+    expect(h.onQuickLink).not.toHaveBeenCalled();
+  });
+
+  it('a link that could not be made shows why, inside the menu', () => {
+    renderMenu({ linkError: 'This visit has no prep guide to send.' });
+    expect(within(screen.getByRole('group', { name: 'Quick links' })).getByRole('alert')).toHaveTextContent('This visit has no prep guide to send.');
+  });
+
+  it('All quick links opens Communications for this customer and closes the menu', () => {
+    const h = renderMenu();
+    const all = screen.getByRole('link', { name: 'All quick links in Communications' });
+    expect(all).toHaveAttribute('href', `/admin/communications?phone=%2B19415550101&customerId=${STOP.customerId}`);
+    fireEvent.click(all);
+    expect(h.onClose).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -15497,6 +15497,35 @@
       ]
     },
     {
+      "id": "49c729573565cf8c844dfc9f",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/useStopQuickLinks.js",
+        "line": 28,
+        "handler": "useStopQuickLinks"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/customer-link",
+        "resolution": "literal_or_template"
+      },
+      "status": "verified",
+      "reviewedFingerprint": "hbaFOPKbScNVLpvj4_1kOp3ggIOIxrnODfbOoqGp4j4",
+      "tools": [
+        "create_customer_link"
+      ],
+      "permission": "admin; the schedule stop menu shows Quick links only to a verified admin login, the route is requireAdmin, and the IB executor refuses technician tokens.",
+      "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send. IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
+      "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, service_report or prep_guide) and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications.",
+      "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
+        "server/tests/admin-communications-customer-link.test.js",
+        "server/tests/intelligence-bar-customer-link-tools.test.js"
+      ],
+      "review": "Schedule stop menu Quick links (Phase 4 PR 2b, 2026-12-04): the three kinds it mints (pay_balance, service_report, prep_guide) are verified scopes of create_customer_link for the same customer. The serviceId only narrows the prep guide to the tapped visit (a refusal when another visit is next); the IB has no visit context and builds the customer next prep guide."
+    },
+    {
       "id": "5bd6845dbc01590f40ecbc52",
       "module": "CommunicationsPage.jsx",
       "ui": {
