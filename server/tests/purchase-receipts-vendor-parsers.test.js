@@ -1,7 +1,7 @@
 /**
  * Unit tests for server/services/purchase-receipts/vendor-parsers.js
  * Covers real-format email fixtures for DoMyOwn, Gemplers, Home Depot,
- * Sticker Mule, and TIPCO, plus missing-companion and malformed-email guards.
+ * Sticker Mule, and TIPCO, plus split-shipment, dimension, and pairing guards.
  */
 const {
   EXTRA_VENDOR_CUTOFF,
@@ -41,7 +41,7 @@ describe('purchase-receipts/vendor-parsers', () => {
       ].join('\n'),
     };
 
-    test('triggers on shipped email and pairs exact quantity from Order Confirmation', () => {
+    test('triggers on shipped email and pairs exact quantity from single-shipment confirmation', () => {
       expect(isExtraVendorReceiptEmail(shipped)).toBe(true);
       expect(isExtraVendorReceiptEmail(confirmation)).toBe(false);
       const res = parseExtraVendorEmail(shipped, [confirmation]);
@@ -52,6 +52,14 @@ describe('purchase-receipts/vendor-parsers', () => {
         shipmentKey: '57273462',
         items: [{ title: 'Antapex WSG Insecticide - CASE (4 x 200g Jars)', quantity: 2 }],
       });
+    });
+
+    test('holds quantity as null on multi-shipment confirmation so split shipments cannot double-count', () => {
+      const splitConf = { ...confirmation, body_text: confirmation.body_text.replace('Shipment 1 of 1', 'Shipment 1 of 2') };
+      const res = parseExtraVendorEmail(shipped, [splitConf]);
+      expect(res.parsed.items).toEqual([
+        { title: 'Antapex WSG Insecticide - CASE (4 x 200g Jars)', quantity: null },
+      ]);
     });
 
     test('sets quantity to null (held as unverified) when companion confirmation is missing', () => {
@@ -70,28 +78,29 @@ describe('purchase-receipts/vendor-parsers', () => {
       body_text: '',
       body_html: '<p>Your order Sales Order #SO5096093 shipped on 12/05/2026. Please see attachment.</p>',
     };
-    const confirmation = {
+    const matchingConf = {
       id: 'gmp-conf-1',
       from_address: 'customerservice@gemplers.com',
-      subject: 'Order #666365 confirmed',
+      subject: 'Order #SO5096093 confirmed',
       body_text: '',
-      body_html: '<div>Order summary</div><div>Universal Pesticide Application Signs &times; 26</div><div>Item # 127544.</div><div>Subtotal $348.14</div>',
+      body_html: '<div>Order summary</div><div>Universal Pesticide Application Signs 4 x 5 in &times; 26</div><div>Item # 127544.</div><div>Subtotal $348.14</div>',
     };
 
-    test('pairs single recent confirmation when web order and sales order numbers differ', () => {
+    test('pairs exact matching order number and preserves dimensions in title', () => {
       expect(isExtraVendorReceiptEmail(shipped)).toBe(true);
-      const res = parseExtraVendorEmail(shipped, [confirmation]);
+      const res = parseExtraVendorEmail(shipped, [matchingConf]);
       expect(res.spec.vendor).toBe('gemplers');
       expect(res.parsed).toEqual({
         orderNumber: 'SO5096093',
         shipmentId: 'SO5096093',
         shipmentKey: 'SO5096093',
-        items: [{ title: 'Universal Pesticide Application Signs', quantity: 26 }],
+        items: [{ title: 'Universal Pesticide Application Signs 4 x 5 in', quantity: 26 }],
       });
     });
 
-    test('returns empty items (held as no_items) when multiple unrelated confirmations exist', () => {
-      const res = parseExtraVendorEmail(shipped, [confirmation, { ...confirmation, id: 'gmp-conf-2', subject: 'Order #666366 confirmed' }]);
+    test('holds as empty items when only an unrelated confirmation exists', () => {
+      const unrelated = { ...matchingConf, id: 'gmp-conf-2', subject: 'Order #666365 confirmed' };
+      const res = parseExtraVendorEmail(shipped, [unrelated]);
       expect(res.parsed.items).toEqual([]);
     });
   });
@@ -112,7 +121,7 @@ describe('purchase-receipts/vendor-parsers', () => {
       body_html: '<p>Delivery by: UPS Tracking #: 1Z0888D40301953767 PULMIC 16.4 ft. Telescopic Sprayer Wand SKU #1016068737 Internet #342699520 Qty: 1 $179.99</p>',
     };
 
-    test('pairs Delivered email with matching Shipped email by order number', () => {
+    test('pairs Delivered email with single Shipped email and keeps orderNumber as stable shipmentKey', () => {
       expect(isExtraVendorReceiptEmail(delivered)).toBe(true);
       expect(isExtraVendorReceiptEmail(shipped)).toBe(false);
       const res = parseExtraVendorEmail(delivered, [shipped]);
@@ -120,9 +129,15 @@ describe('purchase-receipts/vendor-parsers', () => {
       expect(res.parsed).toEqual({
         orderNumber: 'WH41048304',
         shipmentId: '1Z0888D40301953767',
-        shipmentKey: '1Z0888D40301953767',
+        shipmentKey: 'WH41048304',
         items: [{ title: 'PULMIC 16.4 ft. Telescopic Sprayer Wand', quantity: 1 }],
       });
+    });
+
+    test('holds split deliveries (2+ shipping notices for same order) as empty items', () => {
+      const res = parseExtraVendorEmail(delivered, [shipped, { ...shipped, id: 'hd-ship-2' }]);
+      expect(res.parsed.items).toEqual([]);
+      expect(res.parsed.shipmentKey).toBe('WH41048304');
     });
   });
 
@@ -141,7 +156,7 @@ describe('purchase-receipts/vendor-parsers', () => {
       })}</script>`,
     };
 
-    test('parses ParcelDelivery JSON-LD directly from arrived email', () => {
+    test('parses ParcelDelivery JSON-LD and holds quantity as null when JSON-LD omits pack quantity', () => {
       expect(isExtraVendorReceiptEmail(arrived)).toBe(true);
       const res = parseExtraVendorEmail(arrived);
       expect(res.spec.vendor).toBe('stickermule');
@@ -149,7 +164,7 @@ describe('purchase-receipts/vendor-parsers', () => {
         orderNumber: 'R625853227',
         shipmentId: '1Z800E890329916350',
         shipmentKey: '1Z800E890329916350',
-        items: [{ title: 'Custom 4" x 5" Rounded corner stickers pack of 500', quantity: 1 }],
+        items: [{ title: 'Custom 4" x 5" Rounded corner stickers pack of 500', quantity: null }],
       });
     });
   });

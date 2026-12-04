@@ -630,7 +630,7 @@ describe('processReceiptEmail (extra vendors)', () => {
     subject: 'Order Confirmation',
     received_at: '2026-12-04T15:00:00Z',
     authentication_results: dmoAuth,
-    body_text: 'Order Confirmation #20570287\nAntapex WSG Insecticide - CASE (4 x 200g Jars)\n*2 x case (4 x 200g jars)*\n',
+    body_text: 'Order Confirmation #20570287\nShipment 1 of 1: *Free Standard Shipping*\nAntapex WSG Insecticide - CASE (4 x 200g Jars)\n*2 x case (4 x 200g jars)*\n',
   };
 
   test('skips pre-cutoff extra-vendor emails so older orders are never replayed', async () => {

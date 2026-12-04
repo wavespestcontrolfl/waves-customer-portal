@@ -4,6 +4,11 @@
  * TIPCO). Pure module: caller (sweep.js) enforces hasAlignedAuth on trigger
  * and companion emails. EXTRA_VENDOR_CUTOFF prevents replaying pre-launch
  * orders (e.g. Nov 30 DoMyOwn Antapex already logged manually).
+ *
+ * Note on trigger events: Home Depot, Sticker Mule, and TIPCO send delivery
+ * emails and trigger on delivery. DoMyOwn and Gemplers do not send delivery
+ * emails (confirmed against prod Gmail), so per owner approval they trigger
+ * on shipment confirmation paired with an authenticated order confirmation.
  */
 const EXTRA_VENDOR_CUTOFF = new Date('2026-12-04T12:00:00Z');
 const DOMYOWN_FROM = 'support@domyown.com';
@@ -15,7 +20,8 @@ const TIPCO_FROM = 'info@tipco.green';
 const normFrom = (email) => String(email?.from_address || '').trim().toLowerCase();
 const normSubject = (email) => String(email?.subject || '').trim();
 const normalizeTitleKey = (title) => String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const fallbackShipmentKey = (email, shipmentId, orderNumber) => shipmentId || orderNumber || email?.gmail_id || email?.id || null;
+const escapeRe = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const fallbackShipmentKey = (email, primary, secondary) => primary || secondary || email?.gmail_id || email?.id || null;
 
 function stripHtml(html) {
   if (!html) return '';
@@ -37,8 +43,13 @@ function extractText(email) {
   return body || stripHtml(email?.body_html);
 }
 
+// --- DoMyOwn ---
+// Only auto-applies confirmation quantities when the confirmation explicitly
+// states "Shipment 1 of 1" so split shipments never double-claim order totals.
 function parseDoMyOwnConfirmation(text) {
+  const singleShipment = /\bShipment\s+1\s+of\s+1\b/i.test(text);
   const quantities = new Map();
+  if (!singleShipment) return quantities;
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
   for (let i = 1; i < lines.length; i++) {
     const qtyMatch = lines[i].match(/^\*?(\d+)\s*x\s+(.+?)\*?$/i);
@@ -84,6 +95,10 @@ function parseDoMyOwn(email, companions = []) {
   return { orderNumber, shipmentId, shipmentKey: fallbackShipmentKey(email, shipmentId, orderNumber), items };
 }
 
+// --- Gemplers ---
+// Requires an exact word-boundary match on orderNumber (never guesses an
+// unrelated confirmation) and parses trailing `× N` per line so dimensions
+// like "4 x 5 inches" stay intact in the title.
 function parseGemplersConfirmation(text) {
   const start = text.match(/Order\s+summary/i);
   if (!start) return [];
@@ -92,9 +107,10 @@ function parseGemplersConfirmation(text) {
   if (stop) section = section.slice(0, stop.index);
 
   const items = [];
-  const itemRe = /([^\n]+?)\s*[×x]\s*(\d+)\b/g;
-  let m;
-  while ((m = itemRe.exec(section)) !== null) {
+  for (const rawLine of section.split('\n')) {
+    const line = rawLine.trim();
+    const m = line.match(/^(.+?)\s*×\s*(\d+)\s*$/);
+    if (!m) continue;
     const title = m[1].replace(/^Item\s*#.*?\$\d[\d.,]*\s*/i, '').trim();
     const quantity = Number(m[2]);
     if (title && quantity > 0 && !/^(?:Item\s*#|Availability)/i.test(title)) items.push({ title, quantity });
@@ -105,14 +121,21 @@ function parseGemplersConfirmation(text) {
 function parseGemplers(email, companions = []) {
   const text = extractText(email);
   const orderNumber = text.match(/Sales\s+Order\s*#\s*([A-Z0-9-]+)/i)?.[1] || text.match(/Order\s*#\s*([A-Z0-9-]+)/i)?.[1] || null;
-  const exact = orderNumber
-    ? companions.find((c) => extractText(c).includes(orderNumber) || normSubject(c).includes(orderNumber))
-    : null;
-  const paired = exact || (companions.length === 1 ? companions[0] : null);
+  let paired = null;
+  if (orderNumber) {
+    const exactRe = new RegExp(`(?<![A-Z0-9-])${escapeRe(orderNumber)}(?![A-Z0-9-])`, 'i');
+    const matches = companions.filter((c) => exactRe.test(normSubject(c)) || exactRe.test(extractText(c)));
+    if (matches.length === 1) paired = matches[0];
+  }
   const items = paired ? parseGemplersConfirmation(extractText(paired)) : [];
-  return { orderNumber, shipmentId: orderNumber, shipmentKey: fallbackShipmentKey(email, orderNumber, orderNumber), items };
+  return { orderNumber, shipmentId: orderNumber, shipmentKey: fallbackShipmentKey(email, orderNumber, null), items };
 }
 
+// --- Home Depot ---
+// Always keys shipmentKey by orderNumber so a no_items manual-entry handoff
+// cannot be bypassed if a late shipping notice arrives in a later sweep.
+// Ambiguous split deliveries (2+ shipping notices for the same order) are
+// held as no_items instead of guessing which package arrived.
 function parseHomeDepotShipped(email) {
   const flat = stripHtml(email?.body_html || email?.body_text).replace(/\n+/g, ' ').replace(/\s+/g, ' ');
   const shipmentId = flat.match(/Tracking\s*#:\s*([A-Z0-9]+)/i)?.[1] || null;
@@ -133,13 +156,14 @@ function parseHomeDepot(email, companions = []) {
   let shipmentId = null;
   let items = [];
   if (orderNumber) {
-    const orderRe = new RegExp(`order\\s*#\\s*${orderNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+shipped\\b`, 'i');
-    const shipped = companions.find((c) => orderRe.test(normSubject(c)));
-    if (shipped) ({ shipmentId, items } = parseHomeDepotShipped(shipped));
+    const orderRe = new RegExp(`order\\s*#\\s*${escapeRe(orderNumber)}\\s+shipped\\b`, 'i');
+    const matches = companions.filter((c) => orderRe.test(normSubject(c)));
+    if (matches.length === 1) ({ shipmentId, items } = parseHomeDepotShipped(matches[0]));
   }
-  return { orderNumber, shipmentId, shipmentKey: fallbackShipmentKey(email, shipmentId, orderNumber), items };
+  return { orderNumber, shipmentId, shipmentKey: fallbackShipmentKey(email, orderNumber, null), items };
 }
 
+// --- Sticker Mule ---
 function parseStickerMuleJsonLd(html) {
   const scriptRe = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let m;
@@ -159,10 +183,18 @@ function parseStickerMule(email) {
   const orderNumber = normSubject(email).match(/^your order\s+([A-Z0-9-]+)\s+arrived!?$/i)?.[1] || ld?.partOfOrder?.orderNumber || null;
   const shipmentId = ld?.trackingNumber || null;
   const rawItems = Array.isArray(ld?.itemShipped) ? ld.itemShipped : (ld?.itemShipped ? [ld.itemShipped] : []);
-  const items = rawItems.map((e) => String(e?.name || '').trim()).filter(Boolean).map((title) => ({ title, quantity: 1 }));
+  // Sticker Mule ParcelDelivery JSON-LD omits pack quantity; use an explicit
+  // positive integer when present, else null (held as unverified for review).
+  const items = rawItems.map((e) => {
+    const title = String(e?.name || '').trim();
+    const rawQty = Number(e?.quantity);
+    const quantity = Number.isInteger(rawQty) && rawQty > 0 ? rawQty : null;
+    return title ? { title, quantity } : null;
+  }).filter(Boolean);
   return { orderNumber, shipmentId, shipmentKey: fallbackShipmentKey(email, shipmentId, orderNumber), items };
 }
 
+// --- TIPCO (Shopify delivery format) ---
 function parseTipco(email) {
   const orderNumber = normSubject(email).match(/^a shipment from order\s*#?([A-Z0-9-]+)\s+has been delivered$/i)?.[1] || null;
   const text = extractText(email);
@@ -176,7 +208,7 @@ function parseTipco(email) {
     for (const rawLine of section.split('\n')) {
       const line = rawLine.trim();
       if (!line || /^-+$/.test(line)) continue;
-      const m = line.match(/^(.+?)\s*[×x]\s*(\d+)\s*$/);
+      const m = line.match(/^(.+?)\s*×\s*(\d+)\s*$/);
       if (m && Number(m[2]) > 0) items.push({ title: m[1].trim(), quantity: Number(m[2]) });
     }
   }
