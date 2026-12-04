@@ -159,7 +159,7 @@ export default function ScheduleBlockModal({
 
         <div className="p-4 space-y-5">
           <p className="text-14 text-zinc-600">
-            Blocks auto-dispatch and online booking during this window and sends a phone push banner and portal bell before it starts.
+            Blocks auto-dispatch, day-replan, and capacity-mode scheduling during this window and sends a phone push banner and portal bell before it starts.
           </p>
 
           {error && (

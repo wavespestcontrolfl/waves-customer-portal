@@ -2,8 +2,8 @@
  * Mid-day schedule blocks + phone/bell reminders (owner ruling 2026-12-04).
  *
  * Writes standard `block_type = 'blocked'` rows into `tech_schedule_blocks` so
- * auto-dispatch, day-replan, and online booking respect the blocked window
- * automatically, and fires a native iPhone/Web push banner + portal bell
+ * auto-dispatch, day-replan, and capacity-mode scheduling respect the blocked
+ * window automatically, and fires a native iPhone/Web push banner + portal bell
  * before the block starts for both admins and technicians.
  */
 const db = require('../models/db');
