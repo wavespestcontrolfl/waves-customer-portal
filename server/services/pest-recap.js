@@ -1481,10 +1481,12 @@ async function submitRecap({
           err.statusCode = 400;
           throw err;
         }
-        // Retain the original submitted name before canonical binding so rate
-        // recovery, partial delete, and legacy ledger re-adoption still find
-        // an ID-less historical row submitted under an alias or shorthand.
-        entry.submittedProductName = String(entry.row.product_name || '').trim().toLowerCase();
+        // Retain the original submitted name ONLY for name-only submissions
+        // (verified to resolve to this catalog row) so an ID-backed submission
+        // with a mismatched label can never touch another product's row or rate.
+        entry.submittedProductName = entry.submittedProductId == null
+          ? String(entry.row.product_name || '').trim().toLowerCase()
+          : null;
         // Validate both ID-submitted and name-only entries against active /
         // tech_selectable quarantine (preserving previously recorded visit rows).
         const catalog = await resolveRecapCatalogRow(trx, entry, {
