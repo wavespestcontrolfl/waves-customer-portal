@@ -380,9 +380,7 @@ class RealtimeV2Bridge {
       }
     }
     const state = { confirmed: !['book_visit', 'reschedule_visit', 'transfer_to_office'].includes(item.name), status: 'ok' };
-    if (item.name === 'log_callback' && (args.do_not_contact_request === true || String(args.preferred_contact_method || args.contact_preference || '').trim().toLowerCase() === 'email')) {
-      this.callbackSuppressed = true;
-    }
+    if (item.name === 'log_callback' && require('./realtime-v2-callbacks').isPhoneCallbackSuppressed(args)) this.callbackSuppressed = true;
     const ctx = this.buildToolCtx(state);
     const text = await executeRealtimeV2Tool(item.name, args, ctx), ok = ctx.toolFailed !== true;
     const finalStatus = !ok ? 'error' : (!state.confirmed && state.status !== 'pending' && ['book_visit', 'reschedule_visit', 'transfer_to_office'].includes(item.name) ? 'refused' : state.status);

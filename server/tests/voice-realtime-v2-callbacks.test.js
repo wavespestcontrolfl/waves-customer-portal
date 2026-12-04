@@ -1,9 +1,13 @@
 const mockDefaultNotify = jest.fn(async () => ({ id: 'n-default' }));
+const mockUpsertCommitments = jest.fn(async () => ({ written: 1, ownershipLost: false, keys: ['waves:callback'] }));
+const mockPrepareCallbackCards = jest.fn(async () => 1);
 jest.mock('../services/notification-service', () => ({ notifyAdmin: mockDefaultNotify }));
+jest.mock('../services/call-commitments', () => ({ upsertCommitments: mockUpsertCommitments }));
+jest.mock('../services/callback-cards', () => ({ enabled: () => true, prepareCallbackCards: mockPrepareCallbackCards }));
 
 const retention = require('../services/admin-alert-retention');
 const {
-  OVERDUE_BUSINESS_MINUTES, classifyCallbackPriority, businessMinutesBetween,
+  OVERDUE_BUSINESS_MINUTES, classifyCallbackPriority, businessMinutesBetween, isPhoneCallbackSuppressed,
   resolveStaffRingTimeoutSec, createVoiceV2CallbackCard, maybeCreateFromLiveComplete, sweepOverdueVoiceV2Callbacks,
 } = require('../services/voice-agent/realtime-v2-callbacks');
 
@@ -13,7 +17,7 @@ function makeMockDb(rows = [], { failCardUpdate = false, settledCommits = [], se
     const q = {
       where: () => q, whereRaw: () => q, whereIn: () => q, whereNotNull: () => q, whereNull: () => q, orWhere: () => q,
       select: async () => (table === 'call_log' ? rows : []),
-      first: async () => (table === 'call_commitments' ? settledCommits[0] || null : (table === 'notifications' ? settledBells[0] || null : null)),
+      first: async () => (table === 'call_commitments' ? settledCommits[0] || null : (table === 'notifications' ? settledBells[0] || null : (table === 'call_log' ? { id: 'cl-lookup' } : null))),
       update: async (patch) => {
         if (table === 'call_log' && failCardUpdate) { const e = new Error('bind param leaked'); e.code = '23505'; throw e; }
         updates.push({ table, patch });
@@ -60,17 +64,20 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(notifyAdmin).not.toHaveBeenCalled();
   });
 
-  test('prioritizes urgent > booked_needs_confirm (from booking_pending) and carries relay_lead_id', async () => {
+  test('prioritizes urgent > booked_needs_confirm, carries relay_lead_id, and syncs call_commitments', async () => {
     expect(classifyCallbackPriority({ summary: 'Wasp swarm inside eaves' })).toEqual({ priority: 'urgent', rank: 3 });
     expect(classifyCallbackPriority({ closeState: 'booked', bookedNeedsConfirm: true })).toEqual({ priority: 'booked_needs_confirm', rank: 2 });
 
     const { db, updates } = makeMockDb();
     const res = await maybeCreateFromLiveComplete({
       db, callSid: 'CA-pend', liveMeta: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', booking_pending: true, callback_eligible: true },
-      row: { from_phone: '+19415550199', call_summary: 'Requested Friday visit', metadata: { relay_lead_id: 'lead-42' } },
+      row: { id: 'cl-42', from_phone: '+19415550199', call_summary: 'Requested Friday visit', metadata: { relay_lead_id: 'lead-42' } },
     });
     expect(res.persisted).toBe(true);
     expect(res.notified).toBe(true);
+    expect(res.commitmentSynced).toBe(true);
+    expect(mockUpsertCommitments).toHaveBeenCalledWith(db, 'cl-42', [expect.objectContaining({ party: 'waves', kind: 'callback', channel: 'call' })], { generation: null, extractorVersion: 'realtime-v2' });
+    expect(mockPrepareCallbackCards).toHaveBeenCalledWith(db, { callId: 'cl-42' });
     expect(res.card).toMatchObject({ status: 'pending', priority: 'booked_needs_confirm', rank: 2, lead_id: 'lead-42', outbound_ai_call: false });
     expect(mockDefaultNotify).toHaveBeenCalledWith('lead', expect.any(String), expect.any(String), expect.objectContaining({
       link: '/admin/leads?leadId=lead-42',
@@ -78,9 +85,10 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
     expect(updates.length).toBeGreaterThanOrEqual(1);
   });
 
-  test('sweeper reconciles eligible missing cards, retries notification, settles transactionally, and alerts past 30 biz min', async () => {
+  test('sweeper counts 8 AM-6 PM ET staffed hours, settles call_commitments + bells, and alerts past 30 biz min', async () => {
     expect(OVERDUE_BUSINESS_MINUTES).toBe(30);
-    expect(businessMinutesBetween('2026-06-26T20:50:00Z', '2026-06-29T12:20:00Z')).toBe(30);
+    expect(businessMinutesBetween('2026-06-26T21:00:00Z', '2026-06-26T21:30:00Z')).toBe(30); // Fri 5:00-5:30 PM ET
+    expect(businessMinutesBetween('2026-06-26T21:50:00Z', '2026-06-29T12:20:00Z')).toBe(30); // Fri 5:50 PM-Mon 8:20 AM ET
 
     const rows = [
       { id: 1, twilio_call_sid: 'CA-fresh', created_at: new Date('2026-06-24T13:00:00Z'), metadata: { relay_lead_id: 'lead-1', gpt_live: { mode: 'production', engine: 'realtime_v2', close_state: 'callback_owed', callback_eligible: true, callback_card: { status: 'pending', priority: 'standard', created_at: '2026-06-24T13:05:00Z', summary: 'Wait' } } } },
@@ -100,6 +108,17 @@ describe('realtime-v2-callbacks & 30-business-minute SLA', () => {
       .toEqual({ skipped: false, checked: 1, overdue: 0, alerted: 0 });
     expect(notifySettled).not.toHaveBeenCalled();
     expect(settledUpdates.some((u) => u.table === 'notifications')).toBe(true);
+    expect(settledUpdates.some((u) => u.table === 'call_commitments')).toBe(true);
+  });
+
+  test('isPhoneCallbackSuppressed distinguishes SMS/email opt-outs from phone refusals', () => {
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop texting me; call me instead', preferred_contact_method: 'phone' })).toBe(false);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop emailing me' })).toBe(false);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop calling me', preferred_contact_method: 'phone' })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Take my phone number off your list' })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Do not contact me at all', preferred_contact_method: 'phone' })).toBe(true);
+    expect(isPhoneCallbackSuppressed({ preferred_contact_method: 'email' })).toBe(true);
   });
 
   test('admin-alert-retention RERING and resolveStaffRingTimeoutSec opt-in/non-WS guards', async () => {

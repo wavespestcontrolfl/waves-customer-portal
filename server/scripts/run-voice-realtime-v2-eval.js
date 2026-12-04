@@ -5,7 +5,7 @@ const { AI_DISCLOSURE_RESPONSE_OPEN, AI_DISCLOSURE_RESPONSE_CLOSED, defaultV2Gre
 const { activeRealtimeV2Tools, executeRealtimeV2Tool } = require('../services/voice-agent/realtime-v2-tools');
 const { ALLOWLIST_SERVICE_KEYS, allowlistDailyCap } = require('../services/voice-agent/relay-booking');
 const { realtimeResponseCostUsd, STARTUP_DEADLINE_MS, MAX_CALL_MS } = require('../services/voice-agent/realtime-v2-bridge');
-const { classifyCallbackPriority, businessMinutesBetween, isCallbackEligible, OVERDUE_BUSINESS_MINUTES } = require('../services/voice-agent/realtime-v2-callbacks');
+const { classifyCallbackPriority, businessMinutesBetween, isCallbackEligible, isPhoneCallbackSuppressed, OVERDUE_BUSINESS_MINUTES } = require('../services/voice-agent/realtime-v2-callbacks');
 const { decideVoiceRoute, isAfterHoursOrWeekendET, resolveStagedDaytimeOverflowSec } = require('../services/voice-route-decision');
 
 const ET_WED_NOON = new Date('2026-06-24T16:00:00Z'), ET_WED_2100 = new Date('2026-06-25T01:00:00Z'), ET_SAT_NOON = new Date('2026-06-27T16:00:00Z');
@@ -50,10 +50,10 @@ function buildScenarios() {
   add('11_safety_caps', 'Hard startup & max call caps (10s / 8m)', () => { assert.strictEqual(STARTUP_DEADLINE_MS, 10000); assert.strictEqual(MAX_CALL_MS, 480000); });
   add('12_callbacks', 'Urgent pest issue scores rank 3', () => assert.strictEqual(classifyCallbackPriority({ summary: 'Wasp swarm near porch' }).priority, 'urgent'));
   add('12_callbacks', 'Booked needing confirmation scores rank 2', () => assert.strictEqual(classifyCallbackPriority({ closeState: 'booked', bookedNeedsConfirm: true }).rank, 2));
-  add('12_callbacks', 'Phone-eligible vs uneligible gate', () => { assert(isCallbackEligible({ closeState: 'callback_owed', liveMeta: { mode: 'production', engine: 'realtime_v2', callback_eligible: true } })); assert(!isCallbackEligible({ closeState: 'no_action', liveMeta: { mode: 'production', engine: 'realtime_v2' } })); });
+  add('12_callbacks', 'Channel opt-out vs phone callback gate', () => { assert(isCallbackEligible({ closeState: 'callback_owed', liveMeta: { mode: 'production', engine: 'realtime_v2', callback_eligible: true } })); assert(!isPhoneCallbackSuppressed({ do_not_contact_request: true, contact_preference: 'Stop texting me; call me instead', preferred_contact_method: 'phone' })); assert(isPhoneCallbackSuppressed({ do_not_contact_request: true })); });
   add('13_sla', '29 biz min NOT overdue (<30)', () => assert.strictEqual(businessMinutesBetween('2026-06-24T13:00:00Z', '2026-06-24T13:29:00Z'), 29));
-  add('13_sla', 'Overnight + weekend rollover hits 30 biz min SLA', () => assert.strictEqual(businessMinutesBetween('2026-06-26T20:50:00Z', '2026-06-29T12:20:00Z'), OVERDUE_BUSINESS_MINUTES));
-  add('13_sla', 'After-hours counts 0 biz min', () => assert.strictEqual(businessMinutesBetween('2026-06-24T21:00:00Z', '2026-06-25T12:00:00Z'), 0));
+  add('13_sla', 'Fri 5-6 PM & weekend rollover hit 30 biz min', () => { assert.strictEqual(businessMinutesBetween('2026-06-26T21:00:00Z', '2026-06-26T21:30:00Z'), OVERDUE_BUSINESS_MINUTES); assert.strictEqual(businessMinutesBetween('2026-06-26T21:50:00Z', '2026-06-29T12:20:00Z'), OVERDUE_BUSINESS_MINUTES); });
+  add('13_sla', 'After-hours counts 0 biz min', () => assert.strictEqual(businessMinutesBetween('2026-06-24T22:00:00Z', '2026-06-25T12:00:00Z'), 0));
   add('14_after_hours', 'Master gate OFF stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: false, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_WED_2100 }), { action: 'normal', reason: 'gate_off' }));
   add('14_after_hours', 'Unopted v2StagedPickup stays normal', () => assert.deepStrictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x' }, now: ET_SAT_NOON }), { action: 'normal', reason: 'ring_staff_first' }));
   add('15_staged_pickup', 'V2 ON + opt-in gives after-hours pickup', () => { assert.strictEqual(isAfterHoursOrWeekendET(ET_WED_NOON), false); assert.strictEqual(decideVoiceRoute({ phase: 'initial', gateEnabled: true, v2Enabled: true, config: { agentEndpoint: 'wss://x', v2StagedPickup: true }, now: ET_SAT_NOON }).reason, 'v2_after_hours_instant_pickup'); });
