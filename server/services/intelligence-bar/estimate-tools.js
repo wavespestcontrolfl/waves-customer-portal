@@ -1856,7 +1856,7 @@ async function computeEstimate(rawInput, { includeRawEngineResult = false } = {}
     },
     full_summary: summary,
     ...optionalReturningWaiverField(returningWaiver),
-    ...(includeRawEngineResult ? { raw_engine_result: estimate } : {}),
+    ...(includeRawEngineResult ? { raw_engine_result: estimate, verified_active_plan_member: accountPricing.isActivePlanMember === true } : {}),
   };
 }
 
@@ -2175,8 +2175,13 @@ async function createPendingEstimate(input) {
 
   const estimateData = {
     // The server-validated engine input (bounded, forbidden keys rejected,
-    // identity-free) — the public replay reprices from this.
-    engineInputs: priced.engine_input,
+    // identity-free except for server-verified active membership without
+    // qualifying keys) — the public replay reprices from this.
+    engineInputs: storedAgentEngineInputs(priced.engine_input, {
+      isActivePlanMember: priced.verified_active_plan_member === true,
+      membershipSnapshot,
+      priorQualifyingServices,
+    }),
     // The SERVER-computed RAW engine result (never the model's claim), with
     // its priced line items — acceptance/conversion reads the recurring
     // lines from here (withSupplementedRecurringServices treats a present
