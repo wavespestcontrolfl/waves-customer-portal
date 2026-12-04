@@ -20,6 +20,7 @@ jest.mock('../services/audit-log', () => ({
 }));
 
 const ppeMig = require('../models/migrations/20261203211000_catalog_ppe_and_fertilizer_docs');
+const refineMig = require('../models/migrations/20261203212000_catalog_ppe_respirator_headgear_refinement');
 
 function makeFakeKnex(initial) {
   const tables = JSON.parse(JSON.stringify(initial));
@@ -186,5 +187,48 @@ describe('20261203211000_catalog_ppe_and_fertilizer_docs', () => {
     });
     await expect(ppeMig.up(knex)).rejects.toThrow(/audit_log table is required/i);
     expect(knex.tables.products_catalog[0]).toMatchObject({ label_url: null, sds_url: null, ppe_text: null });
+  });
+});
+
+describe('20261203212000_catalog_ppe_respirator_headgear_refinement', () => {
+  const R = refineMig._CONSTANTS;
+
+  test('refines Distance IGR, Taurus SC, Termidor SC, and Sequestar PPE <=118 chars, preserves owner edits, and reverts cleanly', async () => {
+    for (const step of ['ppe', 'down']) {
+      expect(`${R.ACTION_PREFIX}:${step}`.length).toBeLessThanOrEqual(96);
+    }
+    for (const item of R.REFINEMENTS) {
+      expect(item.newPpe.length).toBeLessThanOrEqual(118);
+      expect(item.newPpe).not.toMatch(/safety glasses|pet-safe|epa-approved/i);
+    }
+    expect(R.REFINEMENTS[0].newPpe).toMatch(/chem-res overhead headgear/i);
+    expect(R.REFINEMENTS[1].newPpe).toMatch(/N\/R\/P\/HE respirator/i);
+    expect(R.REFINEMENTS[2].newPpe).toMatch(/N\/R\/P\/HE respirator/i);
+    expect(R.REFINEMENTS[3].newPpe).toMatch(/respiratory gear if poorly ventilated.*\(per SDS\)/i);
+
+    const knex = makeFakeKnex({
+      products_catalog: [
+        { id: 'dist', name: 'Distance IGR', epa_reg_number: '59639-96', active: true, label_url: null, sds_url: null, ppe_text: null },
+        { id: 'taur', name: 'Taurus SC', epa_reg_number: '53883-279', active: true, label_url: null, sds_url: null, ppe_text: null },
+        { id: 'term', name: 'Termidor SC', epa_reg_number: '7969-210', active: true, label_url: null, sds_url: null, ppe_text: null },
+        { id: 'seq', name: 'Sequestar 6% Fe EDDHA Soluble Micronutrient', epa_reg_number: 'N/A', active: true, label_url: null, sds_url: null, ppe_text: null },
+        { id: 'seq-epa', name: 'Sequestar 6% Fe EDDHA Soluble Micronutrient', epa_reg_number: '99999-2', active: true, label_url: null, sds_url: null, ppe_text: R.REFINEMENTS[3].oldPpe },
+      ],
+      audit_log: [],
+    });
+
+    await ppeMig.up(knex);
+    await refineMig.up(knex);
+    await refineMig.up(knex);
+
+    expect(knex.tables.products_catalog.find((r) => r.id === 'dist').ppe_text).toBe(R.REFINEMENTS[0].newPpe);
+    expect(knex.tables.products_catalog.find((r) => r.id === 'taur').ppe_text).toBe(R.REFINEMENTS[1].newPpe);
+    expect(knex.tables.products_catalog.find((r) => r.id === 'term').ppe_text).toBe(R.REFINEMENTS[2].newPpe);
+    expect(knex.tables.products_catalog.find((r) => r.id === 'seq').ppe_text).toBe(R.REFINEMENTS[3].newPpe);
+    expect(knex.tables.products_catalog.find((r) => r.id === 'seq-epa').ppe_text).toBe(R.REFINEMENTS[3].oldPpe);
+
+    await refineMig.down(knex);
+    expect(knex.tables.products_catalog.find((r) => r.id === 'dist').ppe_text).toBe(R.REFINEMENTS[0].oldPpe);
+    expect(knex.tables.products_catalog.find((r) => r.id === 'seq').ppe_text).toBe(R.REFINEMENTS[3].oldPpe);
   });
 });
