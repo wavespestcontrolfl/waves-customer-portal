@@ -247,5 +247,65 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.queryByText('ignored')).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it('freezes photo controls while Confirm is creating the assessment and uses the new run review after Retake', async () => {
+    class FixtureFileReader { readAsDataURL() { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); } }
+    class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
+    vi.stubGlobal('FileReader', FixtureFileReader);
+    vi.stubGlobal('Image', FixtureImage);
+
+    let releaseAssess;
+    const confirmBodies = [];
+    const request = vi.fn(async (path, opts) => {
+      if (path.endsWith('/service/svc-1')) {
+        return {
+          shotListEnabled: true,
+          assessment: { id: 'la-old', confirmed_by_tech: true, turf_density: 70, weed_suppression: 70, color_health: 70, stress_damage: 70 },
+          visitAssessment: { status: 'complete', findings: [{ finding_id: 'old-f1', name: 'Old finding', keep: true }], photoQuality: [] },
+        };
+      }
+      if (path.endsWith('/assess')) {
+        await new Promise((resolve) => { releaseAssess = resolve; });
+        return {
+          success: true,
+          scoringMode: 'tech',
+          assessment: { id: 'la-new', score_scale: 2 },
+          visitAssessment: { status: 'tech_scored', findings: [], photoQuality: [] },
+        };
+      }
+      if (path.endsWith('/confirm')) {
+        confirmBodies.push(JSON.parse(opts.body));
+        return {
+          confirmed: true,
+          assessment: { id: 'la-new', confirmed_by_tech: true, turf_density: 80, weed_suppression: 80, color_health: 80, stress_damage: 80 },
+          visitAssessment: { status: 'tech_scored', findings: [], photoQuality: [] },
+        };
+      }
+      return {};
+    });
+
+    mount({ compact: true, request });
+    await screen.findByText('Assessment confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
+    await screen.findByTestId('lawn-shot-list');
+
+    fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'new.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByLabelText('Slot for photo 1');
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
+
+    await waitFor(() => expect(releaseAssess).toBeTypeOf('function'));
+    expect(screen.getByRole('button', { name: 'Add turf photos' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add photo for Front' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Remove assessment photo' }).disabled).toBe(true);
+    expect(screen.getByLabelText('Slot for photo 1').disabled).toBe(true);
+
+    await act(async () => { releaseAssess(); });
+    await screen.findByText('Assessment confirmed');
+    expect(confirmBodies).toHaveLength(1);
+    expect(confirmBodies[0].assessmentId).toBe('la-new');
+    expect(confirmBodies[0].reviewedFindings).toEqual([]);
+    vi.unstubAllGlobals();
+  });
 });
 

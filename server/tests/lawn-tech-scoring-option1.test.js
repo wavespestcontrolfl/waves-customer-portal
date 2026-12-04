@@ -10,6 +10,7 @@ let mockGates = {};
 const insertedAssessments = [];
 const insertedRuns = [];
 const updatedRuns = [];
+const updatedPhotos = [];
 const insertedPhotos = [];
 
 function makeChain(table) {
@@ -77,6 +78,17 @@ function makeChain(table) {
             adjusted_scores: {},
           });
         }
+        if (whereObj.id === 'la-legacy-tech') {
+          return Promise.resolve({
+            id: 'la-legacy-tech',
+            customer_id: 'cust-1',
+            service_id: 'svc-1',
+            score_scale: 2,
+            confirmed_by_tech: false,
+            composite_scores: JSON.stringify({ turf_density: null, weed_suppression: null, color_health: null, stress_damage: null, score_source: 'tech' }),
+            adjusted_scores: JSON.stringify({ turf_density: null, weed_suppression: null, color_health: null, stress_damage: null, score_source: 'tech' }),
+          });
+        }
         return Promise.resolve(null);
       }
       if (table === 'lawn_assessment_runs') {
@@ -106,6 +118,9 @@ function makeChain(table) {
       updatePayload = payload;
       if (table === 'lawn_assessment_runs') {
         updatedRuns.push({ whereObj, payload });
+      }
+      if (table === 'lawn_assessment_photos') {
+        updatedPhotos.push({ whereObj, payload });
       }
       const p = Promise.resolve(1);
       p.returning = async () => [{ id: whereObj.id || 'run-tech-1', ...updatePayload }];
@@ -162,6 +177,12 @@ jest.mock('../services/lawn-assessment', () => {
 jest.mock('../services/lawn-intelligence', () => ({
   assessPhotoQuality: jest.fn(),
   attachWeather: jest.fn(),
+  recordTechCalibration: jest.fn(),
+  emitHealthSignal: jest.fn(),
+  sendAssessmentNotification: jest.fn(),
+}));
+jest.mock('../services/knowledge-bridge', () => ({
+  generateAssessmentRecommendations: jest.fn(),
 }));
 jest.mock('../services/lawn-visit-assessment', () => ({
   analyzeVisit: jest.fn(),
@@ -215,6 +236,7 @@ beforeEach(() => {
   insertedAssessments.length = 0;
   insertedRuns.length = 0;
   updatedRuns.length = 0;
+  updatedPhotos.length = 0;
   insertedPhotos.length = 0;
   mockGates = {
     GATE_LAWN_VISIT_ASSESSMENT: true,
@@ -403,12 +425,12 @@ describe('Option 1 confirm provenance on tech_scored runs', () => {
 });
 
 describe('background lighting tagger', () => {
-  test('normalizes valid lighting JSON and persists photo_quality on lawn_assessment_runs', async () => {
+  test('normalizes valid lighting JSON, persists photo_quality on run row, and syncs photo quality rows', async () => {
     const dispatch = jest.fn(async () => ({
       ok: true,
       json: {
         photo_quality: [
-          { photo: 2, quality: 'limited', lighting: 'mixed_sun_shade', hard_shadows: 'yes', issue: 'shadow band' },
+          { photo: 2, quality: 'poor', lighting: 'mixed_sun_shade', hard_shadows: 'yes', issue: 'blurred' },
           { photo: 1, quality: 'adequate', lighting: 'full_sun', hard_shadows: 'no', issue: 'none' },
         ],
       },
@@ -418,6 +440,7 @@ describe('background lighting tagger', () => {
       {
         runId: 'run-tech-1',
         photos: [{ data: 'YQ==', mimeType: 'image/jpeg' }, { data: 'Yg==' }],
+        photoIds: ['photo-1', 'photo-2'],
         zones: ['front', 'back'],
       },
       { knex: mockDb, dispatch },
@@ -426,12 +449,68 @@ describe('background lighting tagger', () => {
     expect(out.ok).toBe(true);
     expect(out.rows).toEqual([
       { photo: 1, quality: 'adequate', lighting: 'full_sun', hard_shadows: 'no', issue: 'none' },
-      { photo: 2, quality: 'limited', lighting: 'mixed_sun_shade', hard_shadows: 'yes', issue: 'shadow band' },
+      { photo: 2, quality: 'poor', lighting: 'mixed_sun_shade', hard_shadows: 'yes', issue: 'blurred' },
     ]);
     expect(updatedRuns).toHaveLength(1);
     expect(JSON.parse(updatedRuns[0].payload.photo_quality)).toEqual(out.rows);
+    expect(updatedPhotos).toEqual([
+      {
+        whereObj: { id: 'photo-1' },
+        payload: {
+          quality_score: 80,
+          quality_gate_passed: true,
+          quality_issues: '[]',
+          customer_visible: true,
+        },
+      },
+      {
+        whereObj: { id: 'photo-2' },
+        payload: {
+          quality_score: 20,
+          quality_gate_passed: false,
+          quality_issues: '["blurred"]',
+          customer_visible: false,
+          is_best_photo: false,
+        },
+      },
+    ]);
     expect(dispatch.mock.calls[0][1].laneId).toBe('lawn_visit_assessment');
     expect(dispatch.mock.calls[0][1].promptVersion).toBe(lightingTagger.LIGHTING_PROMPT_VERSION);
+  });
+
+  test('legacy tech-only assessment skips calibration recording when GATE_LAWN_VISIT_ASSESSMENT is off', async () => {
+    mockGates = { GATE_LAWN_VISIT_ASSESSMENT: false, GATE_LAWN_SHOT_LIST: true, GATE_LAWN_SCORE_SCALE_V2: true };
+    const res = await postAssess({
+      customerId: 'cust-1',
+      serviceId: 'svc-1',
+      scoringMode: 'tech',
+      photos: [{ data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'front' }],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.scoringMode).toBe('tech');
+    expect(res.body.displayScores.score_source).toBe('tech');
+    expect(res.body.displayScores.turf_density).toBeNull();
+
+    // Confirming that legacy tech row must not call recordTechCalibration.
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin/lawn-assessment', router);
+    const server = app.listen(0);
+    try {
+      const confirmRes = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/lawn-assessment/confirm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assessmentId: 'la-legacy-tech',
+          adjustedScores: { turf_density: 80, weed_suppression: 75, color_health: 80, stress_damage: 80 },
+        }),
+      });
+      expect(confirmRes.status).toBe(200);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(lawnIntel.recordTechCalibration).not.toHaveBeenCalled();
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   test('fails cleanly when provider fails or returns mismatched rows', async () => {
@@ -442,5 +521,6 @@ describe('background lighting tagger', () => {
     );
     expect(out).toEqual({ ok: false, reason: 'timeout' });
     expect(updatedRuns).toHaveLength(0);
+    expect(updatedPhotos).toHaveLength(0);
   });
 });

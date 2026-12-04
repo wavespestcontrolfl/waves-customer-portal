@@ -84,15 +84,24 @@ const EMPTY_TECH_DISPLAY_SCORES = Object.freeze({
 
 function resolveTechOrVisitScores({ visitAnalysis, visitAssessmentEnabled, techScoringMode, seasonAdjust }) {
   if (techScoringMode) {
+    const techComposite = visitAssessmentEnabled
+      ? { observations: NO_OBSERVATIONS }
+      : { ...EMPTY_TECH_DISPLAY_SCORES, score_source: 'tech' };
     return {
       mergedComposite: {},
-      displayScores: visitAssessmentEnabled ? null : { ...EMPTY_TECH_DISPLAY_SCORES },
-      adjustedScores: visitAssessmentEnabled ? { observations: NO_OBSERVATIONS } : { ...EMPTY_TECH_DISPLAY_SCORES },
+      displayScores: visitAssessmentEnabled ? null : techComposite,
+      adjustedScores: techComposite,
       overallScore: null,
       analyzedCount: 0,
     };
   }
   return visitScores.scoreVisit(visitAnalysis, { seasonAdjust, calculateOverallScore });
+}
+
+function shouldRecordLegacyCalibration(aiScores) {
+  if (!aiScores || aiScores.score_source === 'tech') return false;
+  return ['turf_density', 'weed_suppression', 'color_health', 'fungus_control', 'thatch_level', 'stress_damage']
+    .some((key) => aiScores[key] != null && aiScores[key] !== '' && Number.isFinite(Number(aiScores[key])));
 }
 
 async function resolveScaleStamp({ db, scale2Live, visitAnalysis, techScoringMode }) {
@@ -113,14 +122,15 @@ async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, 
 
 async function attachRunPhotosAndLighting({ visitRun, photoRowsByIndex, db, techScoringMode, photos, zones }) {
   if (!visitRun) return visitRun;
+  const photoIds = photoRowsByIndex.map((row) => row?.id || null);
   let updated = visitRun;
   try {
-    updated = (await visitRuns.attachRunPhotos(visitRun.id, photoRowsByIndex.map((row) => row?.id || null), db)) || visitRun;
+    updated = (await visitRuns.attachRunPhotos(visitRun.id, photoIds, db)) || visitRun;
   } catch (attachErr) {
     logger.error(`[lawn-assessment] visit run photo ids attach failed: ${attachErr.message}`);
   }
   if (techScoringMode) {
-    lightingTagger.scheduleVisitPhotoLighting({ runId: updated.id, photos, zones: zones || [] });
+    lightingTagger.scheduleVisitPhotoLighting({ runId: updated.id, photos, photoIds, zones: zones || [] });
   }
   return updated;
 }
@@ -1647,7 +1657,9 @@ router.post('/confirm', async (req, res, next) => {
               .map(Number);
             if (parts.length) aiScores.stress_damage = Math.min(...parts, 95);
           }
-          await LawnIntel.recordTechCalibration(assessmentId, aiScores, confirmedScores);
+          if (shouldRecordLegacyCalibration(aiScores)) {
+            await LawnIntel.recordTechCalibration(assessmentId, aiScores, confirmedScores);
+          }
         }
 
         // 4. Lawn health → customer health signal

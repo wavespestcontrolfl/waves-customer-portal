@@ -621,7 +621,9 @@ function LawnAssessmentCompletionBlock({
     setError("");
     try {
       const activeResult = await ensureTechAssessment();
-      const reviewForConfirm = visitReview || activeResult.nextReview;
+      const reviewForConfirm = !result?.assessment?.id && activeResult.nextReview
+        ? activeResult.nextReview
+        : (visitReview || activeResult.nextReview);
       const adjustedScores = Object.fromEntries(
         LAWN_ASSESSMENT_METRICS.map(({ key }) => [key, lawnScores.lawnScoreValue(techScores?.[key]) ?? null]),
       );
@@ -699,7 +701,7 @@ function LawnAssessmentCompletionBlock({
       min="0.5"
       max="8"
       value={gaugeHeightIn ?? ""}
-      disabled={disabled || analyzing}
+      disabled={disabled || confirming}
       placeholder="e.g. 4"
       aria-label="Lawn length in inches"
       onChange={(e) => onGaugeHeight?.(e.target.value === "" ? null : Number(e.target.value))}
@@ -732,7 +734,7 @@ function LawnAssessmentCompletionBlock({
               variant="secondary"
               className={PILL_OUTLINE}
               onClick={openPhotoPicker}
-              disabled={disabled || photos.length >= photoCap || analyzing || !modeKnown}
+              disabled={disabled || photos.length >= photoCap || confirming || !modeKnown}
             >
               Add turf photos
             </Button>
@@ -772,7 +774,7 @@ function LawnAssessmentCompletionBlock({
                       variant="secondary"
                       className={PILL_OUTLINE}
                       aria-label={`Add photo for ${shot.label}`}
-                      disabled={disabled || analyzing || photos.length >= photoCap || shotIsFull(photos, shot.key) || readingShots.includes(shot.key)}
+                      disabled={disabled || confirming || photos.length >= photoCap || shotIsFull(photos, shot.key) || readingShots.includes(shot.key)}
                       onClick={() => { pendingShotRef.current = shot.key; fileRef.current?.click(); }}
                     >
                       Add
@@ -802,9 +804,10 @@ function LawnAssessmentCompletionBlock({
                   />
                   <button
                     type="button"
+                    disabled={disabled || confirming}
                     onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== index))}
                     aria-label="Remove assessment photo"
-                    className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white"
+                    className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white disabled:opacity-50"
                   >
                     x
                   </button>
@@ -812,7 +815,7 @@ function LawnAssessmentCompletionBlock({
                       Only one photo may hold "front" at a time (setPhotoZone). */}
                   <Select
                     value={photo.zone || ""}
-                    disabled={disabled || analyzing}
+                    disabled={disabled || confirming}
                     onChange={(e) => setPhotoZone(index, e.target.value || null)}
                     aria-label={`Slot for photo ${index + 1}`}
                     className={`mt-1 !pl-2 !pr-6 !text-14 ${FIELD}`}
@@ -898,6 +901,7 @@ function LawnAssessmentCompletionBlock({
                 onClick={() => {
                   setPhotos([]);
                   setResult(null);
+                  setVisitReview(null);
                   setTechScores({ ...EMPTY_TECH_SCORES });
                   setTypedKeys(new Set());
                   setConfirmedId(null);

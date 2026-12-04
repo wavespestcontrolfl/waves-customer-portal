@@ -11,6 +11,7 @@ const logger = require('./logger');
 const { dispatchWithFallback } = require('./llm/call');
 const { LIGHTING, HARD_SHADOWS } = require('./lawn-lighting');
 const { photoLabel } = require('./lawn-visit-input');
+const { CUSTOMER_VISIBLE_QUALITY, QUALITY_SCORE } = require('./lawn-visit-result');
 
 const LIGHTING_PROMPT_VERSION = 'lawn-photo-lighting-v1';
 const PHOTO_QUALITY = Object.freeze(['adequate', 'limited', 'poor']);
@@ -68,8 +69,24 @@ function normalizeLightingRows(json, photoCount) {
   return normalized.sort((a, b) => a.photo - b.photo);
 }
 
-/** Tag photo lighting and persist photo_quality on an existing run row. */
-async function tagVisitPhotoLighting({ runId, photos = [], zones = [] }, deps = {}) {
+async function syncPhotoQualityRows(knex, rows, photoIds) {
+  if (!Array.isArray(photoIds) || !photoIds.length) return;
+  for (const row of rows) {
+    const photoId = photoIds[row.photo - 1];
+    if (!photoId) continue;
+    const passed = CUSTOMER_VISIBLE_QUALITY.has(row.quality);
+    await knex('lawn_assessment_photos').where({ id: photoId }).update({
+      quality_score: QUALITY_SCORE[row.quality] ?? 0,
+      quality_gate_passed: passed,
+      quality_issues: JSON.stringify(row.issue && row.issue !== 'none' ? [row.issue] : []),
+      customer_visible: passed,
+      ...(!passed ? { is_best_photo: false } : {}),
+    });
+  }
+}
+
+/** Tag photo lighting and persist photo_quality on run + photo rows. */
+async function tagVisitPhotoLighting({ runId, photos = [], zones = [], photoIds = null }, deps = {}) {
   if (!runId || !Array.isArray(photos) || !photos.length) return { ok: false, reason: 'missing_input' };
   const knex = deps.knex || db;
   const dispatch = deps.dispatch || dispatchWithFallback;
@@ -99,6 +116,7 @@ async function tagVisitPhotoLighting({ runId, photos = [], zones = [] }, deps = 
   const updated = await knex('lawn_assessment_runs')
     .where({ id: runId })
     .update({ photo_quality: JSON.stringify(rows), updated_at: knex.fn.now() });
+  await syncPhotoQualityRows(knex, rows, photoIds);
   return { ok: updated > 0, rows };
 }
 
