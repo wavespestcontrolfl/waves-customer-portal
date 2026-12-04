@@ -240,6 +240,11 @@ async function isVisitExemptBeforeBudget(visit) {
   }
 }
 
+async function isUndeliverableNoPhone(dbh, visit, savedCardCache) {
+  if (String(visit.call_sms_cleared_recipient || visit.customer_phone || '').trim()) return false;
+  return (await hasChargeableSavedCard(dbh, visit.customer_id, savedCardCache)) === false;
+}
+
 async function dispatchShadowVisit({ dbh, visit, savedCardCache, seenCustomers, counts }) {
   const cardState = await hasChargeableSavedCard(dbh, visit.customer_id, savedCardCache);
   if (cardState === null) { counts.skipped += 1; return; }
@@ -313,7 +318,10 @@ async function runUnifiedCardAddSweep(dbh = db, { now = null } = {}) {
     const verdict = evaluateUnifiedCardCandidate({ visit, apptTime, now: sweepNow, sinceDate, openConsentHold, hasSavedCard });
     counts.considered += 1;
     if (verdict.action === 'alert_pre8am') { await handlePre8AmVisit({ mode, visit, counts }); continue; }
-    if (verdict.action !== 'send' || (await isVisitExemptBeforeBudget(visit))) { counts.skipped += 1; continue; }
+    if (verdict.action !== 'send' || (await isVisitExemptBeforeBudget(visit)) || (await isUndeliverableNoPhone(dbh, visit, savedCardCache))) {
+      counts.skipped += 1;
+      continue;
+    }
     if (mode === 'shadow') await dispatchShadowVisit({ dbh, visit, savedCardCache, seenCustomers, counts });
     else await dispatchLiveVisit({ dbh, visit, seenCustomers, counts, nowFn });
   }
@@ -354,7 +362,7 @@ async function runCardAddMissMonitor(dbh = db, { now = new Date() } = {}) {
   const horizonEt = etDateString(new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000));
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
   const rows = await queryUnifiedCardCandidates(dbh, {
-    now: new Date(now.getTime() - 57 * 60 * 1000), sinceDate, todayEt, horizonEt, monitorBefore: oneHourAgo,
+    now, sinceDate, todayEt, horizonEt, monitorBefore: oneHourAgo,
   });
 
   const uncovered = await filterUncoveredMonitorVisits(dbh, rows, now);

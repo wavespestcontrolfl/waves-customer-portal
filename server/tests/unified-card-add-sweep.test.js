@@ -399,19 +399,19 @@ describe('cross-call consent hold & runtime sweep orchestration', () => {
     const { dbh } = makeDb({
       candidates: [
         {
-          id: 'v-day', customer_id: 'cust-day', status: 'confirmed', estimated_price: '200',
+          id: 'v-day', customer_id: 'cust-day', customer_phone: '+19415550101', status: 'confirmed', estimated_price: '200',
           service_type: 'One-Time Pest Control Service', created_at: '2026-12-04T14:00:00.000Z',
         },
         {
-          id: 'v-same-cust-2', customer_id: 'cust-day', status: 'confirmed', estimated_price: '200',
+          id: 'v-same-cust-2', customer_id: 'cust-day', customer_phone: '+19415550101', status: 'confirmed', estimated_price: '200',
           service_type: 'One-Time Pest Control Service', created_at: '2026-12-04T14:01:00.000Z',
         },
         {
-          id: 'v-exempt', customer_id: 'cust-exempt', status: 'confirmed', estimated_price: '200',
+          id: 'v-exempt', customer_id: 'cust-exempt', customer_phone: '+19415550101', status: 'confirmed', estimated_price: '200',
           service_type: 'One-Time Pest Control Service', created_at: '2026-12-04T14:02:00.000Z',
         },
         {
-          id: 'v-carded', customer_id: 'cust-carded', status: 'confirmed', estimated_price: '200',
+          id: 'v-carded', customer_id: 'cust-carded', customer_phone: '+19415550101', status: 'confirmed', estimated_price: '200',
           service_type: 'One-Time Pest Control Service', created_at: '2026-12-04T14:03:00.000Z',
         },
         {
@@ -462,11 +462,11 @@ describe('cross-call consent hold & runtime sweep orchestration', () => {
           service_type: 'Rodent Trapping Service', created_at: '2026-12-04T13:10:00.000Z',
         },
         {
-          id: 'v-1', customer_id: 'c-1', status: 'confirmed', estimated_price: '250',
+          id: 'v-1', customer_id: 'c-1', customer_phone: '+19415550101', status: 'confirmed', estimated_price: '250',
           service_type: 'Rodent Trapping Service', created_at: '2026-12-04T14:00:00.000Z',
         },
         {
-          id: 'v-1-second', customer_id: 'c-1', status: 'confirmed', estimated_price: '250',
+          id: 'v-1-second', customer_id: 'c-1', customer_phone: '+19415550101', status: 'confirmed', estimated_price: '250',
           service_type: 'Rodent Trapping Service', created_at: '2026-12-04T14:00:30.000Z',
         },
         {
@@ -585,21 +585,26 @@ describe('cross-call consent hold & runtime sweep orchestration', () => {
         { id: 'c-1' },
       )).toBe(false);
 
-      // 26 exempt visits ahead of 1 eligible visit must NOT exhaust BATCH_CAP (25)
+      // 26 exempt or phoneless/cardless visits ahead of 1 eligible visit must NOT exhaust BATCH_CAP (25)
+      jest.spyOn(require('../services/payment-method-consents'), 'findConsentedChargeableCard').mockResolvedValue(null);
       reminders.scheduledServiceApptTime.mockResolvedValue(new Date('2026-12-05T15:00:00.000Z'));
       cardReq.resolveExemption.mockImplementation(async ({ customerId }) => (
-        customerId === 'c-final' ? { exempt: false } : { exempt: true, reason: 'existing_autopay' }
+        customerId === 'c-final' || customerId.startsWith('c-nophone') ? { exempt: false } : { exempt: true, reason: 'existing_autopay' }
       ));
-      const exemptFlood = Array.from({ length: 26 }, (_, i) => ({
-        id: `v-ex-${i}`, customer_id: `c-ex-${i}`, status: 'confirmed', estimated_price: '200',
+      const exemptFlood = Array.from({ length: 13 }, (_, i) => ({
+        id: `v-ex-${i}`, customer_id: `c-ex-${i}`, customer_phone: '+19415550101', status: 'confirmed', estimated_price: '200',
+        service_type: 'One-Time Pest Control Service', created_at: '2026-12-04T14:00:00.000Z',
+      }));
+      const noPhoneFlood = Array.from({ length: 13 }, (_, i) => ({
+        id: `v-np-${i}`, customer_id: `c-nophone-${i}`, customer_phone: null, status: 'confirmed', estimated_price: '200',
         service_type: 'One-Time Pest Control Service', created_at: '2026-12-04T14:00:00.000Z',
       }));
       const finalVisit = {
-        id: 'v-final', customer_id: 'c-final', status: 'confirmed', estimated_price: '200',
+        id: 'v-final', customer_id: 'c-final', customer_phone: '+19415550101', status: 'confirmed', estimated_price: '200',
         service_type: 'One-Time Pest Control Service', created_at: '2026-12-04T14:05:00.000Z',
       };
       const starvDb = makeDb({
-        candidates: [...exemptFlood, finalVisit],
+        candidates: [...exemptFlood, ...noPhoneFlood, finalVisit],
         lockCounts: {
           liveCustomer: { id: 'c-final', phone: '+19415550101' },
           liveVisit: finalVisit,

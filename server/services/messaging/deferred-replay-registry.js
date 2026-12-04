@@ -377,6 +377,7 @@ async function deferredCardClaimOrRowBlockReason(svc, meta) {
 
 async function deferredCardCustomerBlockReason(svc, meta) {
   if (!svc.customer_id) return null;
+  if (meta.customer_id && String(meta.customer_id) !== String(svc.customer_id)) return 'customer-changed';
   const exemption = await require('../appointment-card-request').resolveExemption({ customerId: svc.customer_id, scheduledServiceId: meta.scheduled_service_id });
   if (exemption?.exempt) return `exempt:${exemption.reason || 'policy'}`;
   return (await hasDeferredCardCrossCallHold(svc, meta)) ? 'cross-call-consent-hold' : null;

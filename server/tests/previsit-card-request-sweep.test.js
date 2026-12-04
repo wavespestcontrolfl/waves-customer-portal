@@ -256,16 +256,16 @@ describe('sweep gating', () => {
     await expect(runSweep(explodingDb)).resolves.toEqual({ skipped: true, reason: 'gate_off' });
   });
 
-  test('runSweep keeps legacy behavior when unified gate is off and enforces scheduledServiceApptTime fail-closed when enabled', () => {
+  test('runSweep keeps legacy behavior when unified gate is off/shadow and enforces scheduledServiceApptTime fail-closed when live', () => {
     const sweep = require('fs').readFileSync(
       require.resolve('../services/previsit-card-request-sweep'), 'utf8',
     );
-    expect(sweep).toContain('unifiedCardAddTriggerEnabled()');
+    expect(sweep).toContain('unifiedCardAddTriggerLive()');
     expect(sweep).toContain('scheduledServiceApptTime');
     expect(sweep).toContain('visitStarted');
   });
 
-  test('runSweep skips scheduledServiceApptTime with GATE_UNIFIED_CARD_ADD_TRIGGER off and enforces it when shadow', async () => {
+  test('runSweep keeps shadow mode observational and enforces scheduledServiceApptTime fail-closed when live', async () => {
     const prevTrigger = process.env.GATE_UNIFIED_CARD_ADD_TRIGGER;
     const prevSweep = process.env.GATE_PREVISIT_CARD_SWEEP;
     const cardReq = require('../services/appointment-card-request');
@@ -309,6 +309,10 @@ describe('sweep gating', () => {
       expect(apptSpy).not.toHaveBeenCalled();
 
       process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = 'shadow';
+      await runSweep(makeMockDb());
+      expect(apptSpy).not.toHaveBeenCalled();
+
+      process.env.GATE_UNIFIED_CARD_ADD_TRIGGER = 'live';
       apptSpy.mockRejectedValueOnce(new Error('lookup down'));
       await expect(runSweep(makeMockDb())).resolves.toMatchObject({ skipped: 1, attempts: 0 });
       expect(apptSpy).toHaveBeenCalledTimes(1);

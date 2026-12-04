@@ -1253,6 +1253,17 @@ describe('deferred-replay registry', () => {
       expect(held).toEqual({ eligible: false, reason: 'cross-call-consent-hold' });
       expect(holdSpy).toHaveBeenCalledWith(db, { customerId: 'cust-1', phone: '+19415559876', throwOnError: true });
 
+      // Reassignment between enqueue and replay -> reject before checking consent holds of new owner
+      holdSpy.mockClear();
+      db.mockReturnValueOnce(firstChain({ status: 'confirmed', card_link_sent_at: null, customer_id: 'cust-new' }));
+      resolveExemption.mockResolvedValueOnce({ exempt: false });
+      const reassigned = await recheckDeferredReplay('appointment_card_request_deferred', {
+        scheduled_service_id: 'ss-1',
+        customer_id: 'cust-old',
+      });
+      expect(reassigned).toEqual({ eligible: false, reason: 'customer-changed' });
+      expect(holdSpy).not.toHaveBeenCalled();
+
       // DB failure during consent lookup returns retryable fail-closed instead of terminal suppression
       db.mockReturnValueOnce(firstChain({ status: 'confirmed', card_link_sent_at: null, customer_id: 'cust-1' }));
       resolveExemption.mockResolvedValueOnce({ exempt: false });

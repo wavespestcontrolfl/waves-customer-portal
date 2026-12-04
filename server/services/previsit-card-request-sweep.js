@@ -272,7 +272,7 @@ async function runSweep(dbh = db) {
     if (attempts >= BATCH_CAP) break;
     if (seenCustomers.has(visit.customer_id)) continue;
     let visitStarted = false;
-    if (require('../config/feature-gates').unifiedCardAddTriggerEnabled()) {
+    if (require('../config/feature-gates').unifiedCardAddTriggerLive()) {
       let apptTime = null;
       try {
         apptTime = await scheduledServiceApptTime(visit.id, { throwOnError: true });
