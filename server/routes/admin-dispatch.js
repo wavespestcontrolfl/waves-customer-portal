@@ -7635,7 +7635,7 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
       technicianId: techId,
       excludeStatuses: ['cancelled', 'rescheduled', 'skipped', 'no_show'],
       select: [
-        'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.visit_id',
+        'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.visit_id',
         'scheduled_services.status', 'scheduled_services.route_order', 'scheduled_services.window_start',
         'scheduled_services.window_end', 'scheduled_services.estimated_duration_minutes',
         'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.is_callback',
@@ -7650,6 +7650,7 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
       .where(bookedVisitOrLiveHold)
       .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
     if (!rows.length) return out;
+    await require('../services/property-sizing-sync').attachPropertySizing(db, rows);
     const services = rows.map((r) => ({
       id: r.id,
       customerId: r.customer_id,
@@ -7666,6 +7667,8 @@ async function loadPlannedArrivalsForTechDay(techId, dateStr) {
       isCallback: r.is_callback === true,
       followupIncluded: Boolean(r.followup_included),
       notes: r.notes || null,
+      ...(r.property_sizing ? { propertySizing: r.property_sizing } : {}),
+      ...(r.is_new_visit === true ? { isNewVisit: true } : {}),
       lat: r.lat == null ? null : Number(r.lat),
       lng: r.lng == null ? null : Number(r.lng),
       premise: {

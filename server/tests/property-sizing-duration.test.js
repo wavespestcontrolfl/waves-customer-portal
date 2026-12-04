@@ -1311,4 +1311,67 @@ describe('property-sized service times & 15m Pest Re-Service (owner 2026-12-04)'
     expect(res).toEqual({ status: 'skipped', reason: 'address_mismatch' });
     expect(updates).toBe(0);
   });
+
+  test('attachPropertySizing resolves sizing and is_new_visit for customerless live holds via source_estimate_id', async () => {
+    const queriedTables = [];
+    const mockConn = (table) => {
+      queriedTables.push(table);
+      const chain = {
+        whereIn: () => chain,
+        select: () => chain,
+        then: (resolve) => resolve(table === 'estimates'
+          ? [{ id: 'est-hold-20k', estimate_data: { inputs: { measuredTurfSf: 20000 } } }]
+          : []),
+      };
+      return chain;
+    };
+
+    const holdRow = {
+      id: 'hold-20k',
+      customer_id: null,
+      source_estimate_id: 'est-hold-20k',
+      service_type: 'Lawn Care',
+      is_recurring: true,
+      estimated_duration_minutes: 60,
+    };
+    await attachPropertySizing(mockConn, [holdRow]);
+
+    expect(queriedTables).toEqual(['estimates']);
+    expect(holdRow.is_new_visit).toBe(true);
+    expect(holdRow.property_sizing).toEqual({ turfSqFt: 20000 });
+    expect(plannedWorkMinutes(holdRow)).toBe(67); // 12 + 20*2.5 + 5 newVisit, not 25m!
+  });
+
+  test('displayed schedule simulations (stop-drive-legs + planned-blocks) advance next stop arrival by sized minutes', () => {
+    const { attachPlannedBlocks } = require('../services/scheduling/planned-blocks');
+    const lawnStop = {
+      id: 'svc-lawn-20k',
+      windowStart: '09:00',
+      windowEnd: '10:00',
+      status: 'confirmed',
+      lat: 27.3364,
+      lng: -82.5307,
+      estimatedDuration: 60,
+      rawEstimateMinutes: null,
+      serviceTypeRaw: 'Lawn Care',
+      isRecurring: true,
+      propertySizing: { turfSqFt: 20000 },
+    };
+    const nextStop = {
+      id: 'svc-next',
+      windowStart: '09:00',
+      windowEnd: '10:00',
+      status: 'confirmed',
+      lat: 27.3364,
+      lng: -82.5307,
+      estimatedDuration: 60,
+      rawEstimateMinutes: null,
+      serviceTypeRaw: 'Pest Control',
+      isRecurring: true,
+    };
+
+    attachPlannedBlocks([lawnStop, nextStop], { departureMin: 5 * 60 });
+    expect(lawnStop.plannedMinutes).toBe(62); // 12 + 20*2.5, not flat 25m!
+    expect(nextStop.plannedArrivalMin).toBe(9 * 60 + 62);
+  });
 });

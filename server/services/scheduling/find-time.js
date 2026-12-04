@@ -1612,6 +1612,7 @@ async function queryFindTimeServices({ dateFrom, dateTo, noCustomerReads = false
     .select(
       ...FIND_TIME_SERVICE_COLUMNS,
       'scheduled_services.property_id',
+      'scheduled_services.source_estimate_id',
       'scheduled_services.service_address_line1',
       'scheduled_services.service_address_line2',
       'scheduled_services.service_address_city',

@@ -1938,7 +1938,7 @@ async function filterCollidingSlots(slots, {
       // travel-gap check (expected-minutes padding, owner ruling 2026-09-23).
       // Hold identity above also serves the unconditional global overlap check.
       ...(travelGapEnabled()
-        ? [...guardedCoordSelects(conn), 'scheduled_services.property_id',
+        ? [...guardedCoordSelects(conn), 'scheduled_services.property_id', 'scheduled_services.source_estimate_id',
           'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
           'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
           'scheduled_services.service_type', 'scheduled_services.service_key_snapshot',

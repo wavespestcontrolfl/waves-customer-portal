@@ -7605,6 +7605,7 @@ router.get('/', async (req, res, next) => {
     const activeHomesByCustomer = await loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id));
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
+    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
     const enriched = await Promise.all(services.map(async (s) => {
       const prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
       // Any-line latest keeps the "Last:" card + new-customer detection
@@ -7945,6 +7946,8 @@ router.get('/', async (req, res, next) => {
         // The stored estimate before the 60 fill: the drive-line late check
         // sums real estimates only (stop-drive-legs.js).
         rawEstimateMinutes: s.estimated_duration_minutes ?? null,
+        ...(s.property_sizing ? { propertySizing: s.property_sizing } : {}),
+        ...(s.is_new_visit === true ? { isNewVisit: true } : {}),
         ...withRampField(s.tech_ramp_extra_minutes),
         // The effective service premise, for the late check's co-visit
         // rule (premiseStampConflicts reads these canonically).

@@ -452,21 +452,57 @@ function attachSizingToRow(row, { turfByCustomer, customerById, propsByCustomer,
   if (sizing) row.property_sizing = sizing;
 }
 
+async function readHoldEstimates(conn, estimateIds) {
+  const query = (c) => c('estimates').whereIn('id', estimateIds).select('id', 'estimate_data');
+  if (conn.isTransaction && typeof conn.transaction === 'function') {
+    return conn.transaction((savepoint) => query(savepoint));
+  }
+  return query(conn);
+}
+
+async function attachHoldEstimateSizing(conn, holdRows) {
+  const estimateIds = [...new Set(
+    holdRows.map((r) => String(r.source_estimate_id || '').trim()).filter(Boolean),
+  )];
+  if (!estimateIds.length) return;
+  const estimates = await readHoldEstimates(conn, estimateIds);
+  const byId = new Map();
+  for (const est of (estimates || [])) {
+    if (!est || est.id == null) continue;
+    const sizing = extractEstimateSizing(est.estimate_data);
+    if (sizing) byId.set(String(est.id), sizing);
+  }
+  for (const row of holdRows) {
+    row.is_new_visit = true;
+    const sizing = byId.get(String(row.source_estimate_id));
+    if (sizing) row.property_sizing = sizing;
+  }
+}
+
 /**
  * Batch-attach `row.property_sizing` onto scheduled_services stop rows (fail-open).
- * Matches `row.property_id` first, then stamped `service_address_*`, else primary.
+ * Matches `row.property_id` first, then stamped `service_address_*`, else primary;
+ * customerless live holds resolve measurements from `source_estimate_id`.
  */
 async function attachPropertySizing(conn, rows) {
   if (!conn || !Array.isArray(rows) || !rows.length) return rows;
-  const pending = rows.filter((r) => r && r.customer_id != null && !r.property_sizing);
-  if (!pending.length) return rows;
-  const customerIds = [...new Set(
-    pending.map((r) => r.customer_id).filter((id) => String(id).trim() !== ''),
-  )];
-  if (!customerIds.length) return rows;
+  const customerPending = rows.filter(
+    (r) => r && r.customer_id != null && String(r.customer_id).trim() !== '' && !r.property_sizing,
+  );
+  const holdPending = rows.filter(
+    (r) => r && (r.customer_id == null || String(r.customer_id).trim() === '')
+      && r.source_estimate_id != null && String(r.source_estimate_id).trim() !== '' && !r.property_sizing,
+  );
+  if (!customerPending.length && !holdPending.length) return rows;
   try {
-    const indexes = indexSizingTables(await readSizingTables(conn, customerIds));
-    for (const row of pending) attachSizingToRow(row, indexes);
+    if (customerPending.length) {
+      const customerIds = [...new Set(customerPending.map((r) => r.customer_id))];
+      const indexes = indexSizingTables(await readSizingTables(conn, customerIds));
+      for (const row of customerPending) attachSizingToRow(row, indexes);
+    }
+    if (holdPending.length) {
+      await attachHoldEstimateSizing(conn, holdPending);
+    }
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }
