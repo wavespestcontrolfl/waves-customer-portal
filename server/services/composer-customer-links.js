@@ -33,7 +33,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { isDeployedProduction } = require('../utils/railway-deployment');
-const { etCalendarDayOf } = require('../utils/datetime-et');
+const { etCalendarDayOf, formatETDayDate, parseETDateTime } = require('../utils/datetime-et');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('./short-url');
 
 // Estimate statuses that count as "open" for a composer insert: delivered or
@@ -2706,7 +2706,7 @@ function prepGuideLine(label, url) {
   return `Your prep checklist for the upcoming ${label} is here: ${url}\n\n`;
 }
 
-async function buildPrepGuideLink(customerIds) {
+async function buildPrepGuideLink(customerIds, serviceId) {
   const { PREP_CONFIG, nextUpcomingVisit } = require('./prep-guide-sender');
   const { ensureServicePrepToken } = require('./project-email');
   // Soonest across families by date THEN arrival window (two same-day
@@ -2726,6 +2726,12 @@ async function buildPrepGuideLink(customerIds) {
   }
   if (!pick) {
     return { url: null, line: '', reason: 'No upcoming visit of a prep-guide service on this account' };
+  }
+  // The stop menu names ONE visit (owner 2026-12-03): no visit named, or the pick is that visit. Else refuse
+  // before ensureServicePrepToken below writes a token, and name the guide that is next instead.
+  if (![undefined, pick.visit.id].includes(serviceId)) {
+    const day = formatETDayDate(parseETDateTime(`${dateOnly(pick.visit.scheduled_date)}T12:00`));
+    return { url: null, line: '', reason: `This visit has no prep guide to send. The next one is the ${pick.config.label} guide for ${day}.` };
   }
   let { config, pestType } = pick;
   const { visit } = pick;
