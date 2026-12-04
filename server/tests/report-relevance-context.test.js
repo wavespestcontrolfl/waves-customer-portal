@@ -22,7 +22,7 @@ const {
   checkOverpromise,
   checkSafetyClaim,
 } = require('../services/service-report/lawn-copy-guards');
-const { stripLiveOnlyScheduleFields, buildReportWateringInstruction, resolveLawnFallbackBanner } = require('../services/service-report/report-data');
+const { stripLiveOnlyScheduleFields, buildReportWateringInstruction, readFrozenWateringInstruction, resolveLawnFallbackBanner } = require('../services/service-report/report-data');
 
 const BANNED_PALM_RE = /\b(?:ganoderma|conks?|lethal\s+bronzing|fusarium|crown|spear|newest\s+fronds?)\b/i;
 
@@ -205,6 +205,22 @@ describe('report-relevance-context — past-visit continuity', () => {
       currentProvenFindings: [],
     });
     expect(distinctZones.lines).toEqual(['Last visit (Oct 10), ants around the lanai and wasps around the eaves were noted.']);
+
+    // Advisory-only finding ("Monitor the garage for ants") must NOT become a confirmed pest sighting.
+    const advisoryOnly = buildVisitContinuity({
+      serviceLine: 'pest',
+      priorVisit: {
+        serviceDate: '2026-10-10',
+        structuredNotes: {},
+        rawFindings: [],
+        provenFindings: [{ category: 'observation', title: 'Monitor the garage for ants', detail: 'Keep door sweeps sealed' }],
+        products: [],
+      },
+      currentStructured: {},
+      currentRawFindings: [],
+      currentProvenFindings: [],
+    });
+    expect(advisoryOnly).toBeNull();
   });
 
   test('Rodent continuity compares production bait-station consumption and trapping capture snapshots accurately', () => {
@@ -452,6 +468,29 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
       serviceLine: 'pest',
     });
     expect(prior).toBeNull();
+
+    // Even on the SAME calendar day, a newer unresolved visit fails closed before an older match.
+    const sameDayKnex = makeMockKnex({
+      properties: SAMPLE_PROPERTIES,
+      candidates: [
+        {
+          id: 'rec-same-day-unresolved', customer_id: 'cust-1', service_date: '2026-11-25',
+          service_line: 'pest', is_callback: false, status: 'completed',
+          structured_notes: { visitOutcome: 'completed' }, property_id: 'prop-deleted',
+        },
+        {
+          id: 'rec-same-day-older-match', customer_id: 'cust-1', service_date: '2026-11-25',
+          service_line: 'pest', is_callback: false, status: 'completed',
+          structured_notes: { visitOutcome: 'completed' }, property_id: 'prop-A',
+        },
+      ],
+    });
+    expect(await loadPriorSamePropertyVisit({
+      knex: sameDayKnex,
+      service: { id: 'rec-cur', customer_id: 'cust-1', service_date: '2026-12-04' },
+      scheduledService: { property_id: 'prop-A' },
+      serviceLine: 'pest',
+    })).toBeNull();
   });
 
   test('stripLiveOnlyScheduleFields removes lawnFallbackBanner so PDF/static cache stays untouched', () => {
@@ -552,6 +591,45 @@ describe('report-relevance-context — property scoping, freeze & read-time defe
       });
       expect(primaryOut.fallbackInstruction.lines.join(' ')).toMatch(/Run each zone about 40 minutes/i);
       expect(primaryOut.fallbackInstruction.lines.join(' ')).not.toMatch(/spray heads/i);
+      // Secondary home whose reportIdentitySnapshot carries the customer's primary address STILL resolves scheduled_services first and stays generic.
+      const conflictingOut = {};
+      await resolveLawnFallbackBanner({
+        serviceLine: 'lawn', lawnAssessment: null, reportV2: null,
+        products: waterInProducts, productsLoadFailed: false, structured: {},
+        service: {
+          customer_id: 'cust-1', scheduled_service_id: 'ss-secondary',
+          service_data: { reportIdentitySnapshot: { address: { line1: '100 Main St', city: 'Sarasota', zip: '34236' } } },
+        },
+        completionTime: '2026-12-04T15:00:00.000Z', lawnClosedLate: false,
+        opts: { wateringInstructionOut: conflictingOut },
+        knex: makeMultiHomeKnex({ property_id: 'prop-B' }),
+      });
+      expect(conflictingOut.fallbackInstruction.lines.join(' ')).toMatch(/about ¼ inch/i);
+      expect(conflictingOut.fallbackInstruction.lines.join(' ')).not.toMatch(/40 minutes|Run each zone/i);
+
+      // Unfrozen live fallback stays amount-only (no generic spray-head/rotor minutes).
+      const liveUnfrozen = await resolveLawnFallbackBanner({
+        serviceLine: 'lawn', lawnAssessment: null, reportV2: null,
+        products: waterInProducts, productsLoadFailed: false, structured: {},
+        service: { customer_id: 'cust-1' },
+        completionTime: '2026-12-04T15:00:00.000Z', lawnClosedLate: false,
+        opts: { mode: 'live' },
+        knex: makeMultiHomeKnex(null),
+      });
+      expect(liveUnfrozen.lawnFallbackBanner.lines.join(' ')).toMatch(/about ¼ inch/i);
+      expect(liveUnfrozen.lawnFallbackBanner.lines.join(' ')).not.toMatch(/spray heads|rotors about/i);
+
+      // Default readFrozenWateringInstruction (used by PDF cache key helpers) ignores reportRelevance.wateringInstruction; live fallback replays it.
+      const fallbackOnly = { reportRelevance: { v: 1, wateringInstruction: primaryOut.fallbackInstruction } };
+      expect(readFrozenWateringInstruction(fallbackOnly)).toBeNull();
+      const liveReplayed = await resolveLawnFallbackBanner({
+        serviceLine: 'lawn', lawnAssessment: null, reportV2: null,
+        products: [], productsLoadFailed: false, structured: fallbackOnly,
+        service: { customer_id: 'cust-1' },
+        completionTime: '2026-12-04T15:00:00.000Z', lawnClosedLate: false,
+        opts: { mode: 'live' }, knex: makeMultiHomeKnex(null),
+      });
+      expect(liveReplayed.lawnFallbackBanner.lines.join(' ')).toMatch(/Run each zone about 40 minutes/i);
     } finally {
       if (prevGate === undefined) delete process.env.GATE_LAWN_WATERING_RULE;
       else process.env.GATE_LAWN_WATERING_RULE = prevGate;

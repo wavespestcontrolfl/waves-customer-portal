@@ -30,6 +30,8 @@ const MONTHS = Object.freeze(['January', 'February', 'March', 'April', 'May', 'J
 const MONTH_SET = new Set(MONTHS);
 const PRIOR_DATE_LABEL_RE = /^(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(?:[1-9]|[12]\d|3[01])$/;
 const NEGATION_RE = /\b(?:no|none|zero|without|not|absent|clear|negative)\b/i;
+const OBSERVED_ACTIVITY_RE = /\b(?:activity|observed|noted|found|seen|active|trail(?:ing)?|nest|infest\w*|webbing|droppings|swarm\w*|mounds?|live|present|spotted)\b/i;
+const ADVISORY_ONLY_RE = /^\s*(?:monitor|watch|check|inspect|keep|seal|trim|reduce|remove|prevent)\b/i;
 const FAST_ACTIVITY_RE = /^Activity noted:\s+([a-z][a-z ,]*?)(?:\s+at\s+([a-z][a-z ,/]*?))?\.$/i;
 const FAST_PEST_MAP = Object.freeze({ ants: 'ants', 'fire ants': 'fire ants', roaches: 'roaches', wasps: 'wasps', spiders: 'spiders', silverfish: 'silverfish' });
 const FAST_ZONE_MAP = Object.freeze({ 'lanai / patio': 'the lanai and patio', lanai: 'the lanai', patio: 'the patio', foundation: 'the foundation perimeter', 'front entry': 'the front entry', garage: 'the garage', 'eaves / soffits': 'the eaves and soffits', eaves: 'the eaves', soffits: 'the soffits', kitchen: 'the kitchen' });
@@ -152,16 +154,21 @@ function pushPestPairs(pairs, incoming) {
   }
 }
 
+function provenFindingPairs(f) {
+  if (!f || f.category === 'no_activity' || f.category === 'conducive_condition') return [];
+  const text = `${f.title || ''} ${f.detail || ''}`.trim();
+  if (!text || NEGATION_RE.test(text) || ADVISORY_ONLY_RE.test(f.title || '') || !OBSERVED_ACTIVITY_RE.test(text)) return [];
+  const fPests = tokensIn(text, PEST_TOKENS);
+  if (!fPests.length) return [];
+  const zone = tokensIn(text, ZONE_TOKENS)[0] || null;
+  return fPests.map((pest) => ({ pest, zone }));
+}
+
 function collectPestPairs(rawFindings, provenFindings) {
   const pairs = [];
   for (const f of Array.isArray(provenFindings) ? provenFindings : []) {
-    if (pairs.length >= 2 || !f || f.category === 'no_activity') continue;
-    const text = `${f.title || ''} ${f.detail || ''}`.trim();
-    if (!text || NEGATION_RE.test(text)) continue;
-    const fPests = tokensIn(text, PEST_TOKENS);
-    if (!fPests.length) continue;
-    const zone = tokensIn(text, ZONE_TOKENS)[0] || null;
-    pushPestPairs(pairs, fPests.map((pest) => ({ pest, zone })));
+    if (pairs.length >= 2) break;
+    pushPestPairs(pairs, provenFindingPairs(f));
   }
   for (const f of Array.isArray(rawFindings) ? rawFindings : []) {
     if (pairs.length >= 2 || !f || f.category === 'no_activity') continue;
@@ -302,16 +309,6 @@ function isEligiblePriorCandidate(row, serviceLine) {
   return notes.internalOnlyCompletion !== true && isPerformedVisitOutcome(notes.visitOutcome);
 }
 
-async function judgeDayGroup(group, currentScopeKey, knex, caches) {
-  let unplaceable = false;
-  for (const row of group) {
-    const rowScope = await resolveVisitPropertyScope(row, knex, caches);
-    if (!rowScope?.key) { unplaceable = true; continue; }
-    if (sameResolvedProperty(currentScopeKey, rowScope.key)) return { status: 'match', row };
-  }
-  return { status: unplaceable ? 'fail_closed' : 'continue' };
-}
-
 function fetchHistoryPage({ knex, service, currentDate, page }) {
   return knex('service_records as sr')
     .leftJoin('scheduled_services as ss', 'ss.id', 'sr.scheduled_service_id')
@@ -326,25 +323,16 @@ function fetchHistoryPage({ knex, service, currentDate, page }) {
 }
 
 async function scanPriorHistoryPages({ knex, service, currentDate, serviceLine, currentScopeKey, caches }) {
-  let pendingDay = null;
-  let pendingGroup = [];
   for (let page = 0; page < MAX_HISTORY_PAGES; page += 1) {
     const rows = await fetchHistoryPage({ knex, service, currentDate, page });
     const list = Array.isArray(rows) ? rows : [];
     for (const row of list) {
       if (!isEligiblePriorCandidate(row, serviceLine)) continue;
-      const day = dateOnlyString(row.service_date);
-      if (pendingGroup.length && (!day || day !== pendingDay)) {
-        const res = await judgeDayGroup(pendingGroup, currentScopeKey, knex, caches);
-        if (res.status !== 'continue') return res.status === 'match' ? res.row : null;
-        pendingGroup = [];
-      }
-      pendingDay = day;
-      pendingGroup.push(row);
+      const rowScope = await resolveVisitPropertyScope(row, knex, caches);
+      if (!rowScope?.key) return null;
+      if (sameResolvedProperty(currentScopeKey, rowScope.key)) return row;
     }
-    if (list.length < HISTORY_PAGE_SIZE) {
-      return pendingGroup.length ? ((await judgeDayGroup(pendingGroup, currentScopeKey, knex, caches)).row || null) : null;
-    }
+    if (list.length < HISTORY_PAGE_SIZE) return null;
   }
   return null;
 }

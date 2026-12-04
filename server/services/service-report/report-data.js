@@ -4098,9 +4098,7 @@ async function loadLabelTargets(products, knex) {
 // the watering state and freezes with the rest of the record).
 const FROZEN_INSTRUCTION_STATES = ['hold', 'water_in', 'hold_then_water_in', 'none'];
 function readFrozenWateringInstruction(structured) {
-  const frozen = structured?.lawnWateringFreeze?.wateringInstruction
-    || structured?.lawnReportV2?.wateringInstruction
-    || structured?.reportRelevance?.wateringInstruction;
+  const frozen = structured?.lawnWateringFreeze?.wateringInstruction || structured?.lawnReportV2?.wateringInstruction;
   if (!frozen || typeof frozen !== 'object' || Array.isArray(frozen)) return null;
   const stateOk = frozen.state === null || FROZEN_INSTRUCTION_STATES.includes(frozen.state);
   const linesOk = Array.isArray(frozen.lines) && frozen.lines.every((line) => typeof line === 'string');
@@ -4219,11 +4217,13 @@ function bannerSetupExtras(instruction) {
 // watering text. A visit with a mow hold and no watering claim still gets a
 // banner (state null, no lines).
 async function resolveLiveFallbackBanner({ structured, rulesKnown, products, service, completionTime, lawnClosedLate, opts, knex }) {
-  const frozenInstruction = readFrozenWateringInstruction(structured);
+  const fallbackFrozen = structured?.reportRelevance?.wateringInstruction;
+  const frozenInstruction = readFrozenWateringInstruction(structured)
+    || (fallbackFrozen ? readFrozenWateringInstruction({ lawnWateringFreeze: { wateringInstruction: fallbackFrozen } }) : null);
   let instruction = frozenInstruction;
   if (!instruction && rulesKnown) {
     instruction = await buildReportWateringInstruction({
-      products, service, completionTime, lawnAssessment: { waterContext: { scheduleUnconfirmed: true } }, knex, lateClose: lawnClosedLate,
+      products, service, completionTime, lawnAssessment: { waterContext: { scheduleUnconfirmed: true } }, knex, forCompletion: true, lateClose: lawnClosedLate,
     });
   }
   if (instruction && frozenInstruction && opts.lawnWaterInRain === true && featureGates.lawnWaterInRainLive?.()) {
@@ -4233,20 +4233,28 @@ async function resolveLiveFallbackBanner({ structured, rulesKnown, products, ser
   return banner ? { lawnFallbackBanner: banner } : {};
 }
 
+function addressScopeKey(addr, linkage) {
+  if (!addr?.line1) return null;
+  const key = linkage.normalizedStampedStreet(addr.line1, addr.line2, addr.city, addr.zip);
+  return key && !linkage.scopeKeyLacksLocality(key) ? key : null;
+}
+
 async function fallbackWateringUsesPrimaryPrefs(service, knex) {
   if (!knex || !service?.customer_id) return false;
   const linkage = require('../estimate-property-linkage');
   const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./visit-property-scope');
   const customer = await knex('customers').where({ id: service.customer_id }).first('address_line1', 'address_line2', 'city', 'zip', 'has_multi_home');
-  const primaryKey = customer?.address_line1 ? linkage.normalizedStampedStreet(customer.address_line1, customer.address_line2, customer.city, customer.zip) : null;
-  if (!primaryKey || linkage.scopeKeyLacksLocality(primaryKey)) return false;
+  const primaryKey = addressScopeKey(customer && { line1: customer.address_line1, line2: customer.address_line2, city: customer.city, zip: customer.zip }, linkage);
+  if (!primaryKey) return false;
+  const scheduled = service.scheduled_service_id
+    ? await knex('scheduled_services').where({ id: service.scheduled_service_id }).first(...PROPERTY_SCOPE_COLUMNS)
+    : null;
+  const sScope = scheduled ? await resolveVisitPropertyScope(scheduled, knex) : { key: null, hasEvidence: false };
+  if (sScope.hasEvidence && !sameResolvedProperty(sScope.key, primaryKey)) return false;
   const frozen = readReportIdentitySnapshot(service)?.address;
-  const visitRow = frozen?.line1
-    ? { service_address_line1: frozen.line1, service_address_line2: frozen.line2, service_address_city: frozen.city, service_address_zip: frozen.zip }
-    : (service.scheduled_service_id ? await knex('scheduled_services').where({ id: service.scheduled_service_id }).first(...PROPERTY_SCOPE_COLUMNS) : null);
-  const scope = visitRow ? await resolveVisitPropertyScope(visitRow, knex) : { key: null, hasEvidence: false };
-  if (scope.key) return sameResolvedProperty(scope.key, primaryKey);
-  return !scope.hasEvidence && customerHasOnlyPrimaryPremises(knex, service.customer_id, customer, primaryKey, { unresolvedFails: true });
+  if (frozen?.line1 && !sameResolvedProperty(addressScopeKey(frozen, linkage), primaryKey)) return false;
+  if (sScope.key) return true;
+  return customerHasOnlyPrimaryPremises(knex, service.customer_id, customer, primaryKey, { unresolvedFails: true });
 }
 
 // Non-assessment lawn stops: freeze completion-time watering instruction into
@@ -7693,6 +7701,7 @@ module.exports = {
   storedWeekFor,
   LAWN_RENDER_STRATEGY,
   buildReportWateringInstruction,
+  readFrozenWateringInstruction,
   resolveLawnFallbackBanner,
   applyAfterHoldOverlay,
   buildWateringBanner,
