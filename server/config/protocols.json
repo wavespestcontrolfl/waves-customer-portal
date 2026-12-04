@@ -863,7 +863,8 @@
       "After a freeze: no extra palm feeding and no foliar micronutrient spray. Leave brown fronds until the cold season ends. Tug each spear leaf. Spear pulls out: photo, note and call the office; do not drench the bud, because no copper label for a palm bud drench is verified yet. Spear firm: no treatment. Tell the customer the result shows in 4 to 7 months.",
       "Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find.",
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
-      "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review.",
+      "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 8-16 fl oz/gal (6-8 in deep on a 2-3 ft grid).",
+      "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid — never the 110-gal tank). Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) on Tank #2 is for nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
       "Approved same-active generics on the truck (log under the catalog name): Acelepryn Insecticide (or Atticus Asenra SC), Distance IGR (or Atticus Defiance 0.86 EC), Merit 2F (or LESCO Bandit 2F — T&O only), Reliant Systemic Fungicide (or Verdesian Fungi-Phite), TriTek (or SuffOil-X), Avid (or Quali-Pro Abamectin 0.15 EC)."
     ],
     "safety_rules": [
@@ -2563,6 +2564,9 @@
       "No spraying in rain, or when the wind is over 15 mph (PolyZone label). In the wet season, do mosquito stops before about 1 PM.",
       "Keep 25 ft from open water and 10 ft from storm drains. No spray on open blooms, vegetables or open sunny turf.",
       "No fogger and no space spray. The mist blower or the 4-gal backpack does all of it.",
+      "Invatech mist blower (3.7-gal tank): fill to 3 gal working batch for headspace and whole-number mixing. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft.",
+      "Mist blower operation: keep wind at or below 10 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
+      "Wear protective eyewear and hearing protection with the mist blower in addition to product label PPE; keep mist off water, storm drains, pool cages, open windows, and gardens.",
       "Document standing water sources that cannot be corrected.",
       "Post the Florida lawn/ornamental pesticide notice sign (FL s. 482.2265) at a conspicuous point of entry after every lawn or landscape pesticide application."
     ],
@@ -2638,10 +2642,11 @@
               "unit": "fl oz"
             },
             "sprayers": [
+              "mist_blower_3_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray above 15 mph wind",
+            "sprayVolume": "1 gal per 1,500 sq ft (cap 1 gal per 1,000 sq ft on mist blower)",
+            "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
             "epa": "101563-143"
           },
           {
@@ -2652,6 +2657,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
+              "mist_blower_3_gal",
               "flowzone_4_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
@@ -2696,7 +2702,21 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           }
-        }
+        },
+        "mixRates": [
+          {
+            "product": "Summit Mosquito Dunk Tablets",
+            "where": "Private contained standing water that cannot be dumped",
+            "dose": "1 dunk per 100 sq ft of water surface, every 30 days. Dump and drain first; never street drains, outflow ponds, HOA/CDD ponds, or tidal water.",
+            "epa": "6218-87"
+          },
+          {
+            "product": "Altosid 30 Day Briquets",
+            "where": "Private contained standing water when dunks are out",
+            "dose": "1 briquet per 100 sq ft of water surface (up to 30-day residual). Dump and drain first; never street drains, outflow ponds, HOA/CDD ponds, or tidal water.",
+            "epa": "2724-375"
+          }
+        ]
       },
       {
         "visit": 3,
@@ -2769,10 +2789,11 @@
               "unit": "fl oz"
             },
             "sprayers": [
+              "mist_blower_3_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray above 15 mph wind",
+            "sprayVolume": "1 gal per 1,500 sq ft (cap 1 gal per 1,000 sq ft on mist blower)",
+            "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
             "epa": "101563-143"
           },
           {
@@ -2783,6 +2804,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
+              "mist_blower_3_gal",
               "flowzone_4_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
@@ -2845,10 +2867,11 @@
               "unit": "fl oz"
             },
             "sprayers": [
+              "mist_blower_3_gal",
               "flowzone_4_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "7 days between applications at this rate",
+            "limit": "7 days between applications at this rate (10 mph max on mist blower)",
             "epa": "10404-120"
           }
         ]
@@ -3048,7 +3071,50 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Pick the one injection the test or diagnosis supports. Priced per palm, separate from Tree & Shrub tiers."
+        "notes": "Pick the one injection the test or diagnosis supports. Priced per palm, separate from Tree & Shrub tiers.",
+        "mixRates": [
+          {
+            "product": "Arborjet Arbor OTC Fungicide 5 oz",
+            "where": "Lethal bronzing prevention after negative UF test and assessment approval",
+            "dose": "Assessment-only reference: dose by clear trunk height per approved EPA 74578-7 label table after negative test and office approval.",
+            "limit": "Non-food palms only — never inject palms whose fruit or nuts anyone eats, sells, or gives away (including coconut palms). Store below 77°F.",
+            "epa": "74578-7"
+          },
+          {
+            "product": "Arborjet Ima-Jet 10",
+            "where": "Diagnosed royal palm bug, whitefly, mealybug, or soft scale (soil drench impractical)",
+            "dose": "Assessment-only reference: undiluted; dose from EPA 74578-6 label pest, pressure, and DBH table after diagnosis and assessment approval.",
+            "limit": "Max once per year; no open flowers; no palm bearing food within 365 days.",
+            "epa": "74578-6"
+          },
+          {
+            "product": "Arborjet Tree-Age G-4 Injectable Insecticide",
+            "where": "Diagnosed palmetto weevil or leaf skeletonizer before crown damage",
+            "dose": "Assessment-only reference: LOW column of EPA 74578-10 label DBH table after diagnosis and assessment approval (may dilute 1 to 9 with water).",
+            "limit": "Carry Florida FIFRA 2(ee) bulletin; no food-bearing palms.",
+            "epa": "74578-10"
+          },
+          {
+            "product": "Arborjet PHOSPHO-Jet Systemic Fungicide",
+            "where": "Lab-confirmed Phytophthora bud rot only",
+            "dose": "Assessment-only reference: dose from EPA 74578-3 canopy-spread table after lab confirmation and assessment approval.",
+            "limit": "Never for Fusarium wilt; no food-bearing palms.",
+            "epa": "74578-3"
+          },
+          {
+            "product": "Arborjet Palm-Jet Palm Nutrition",
+            "where": "Chronic nutrient deficiency only after soil fertilizer fails (alone, max 3 a year, not above 90°F)",
+            "dose": "Assessment-only reference: dose from manufacturer palm-size table after assessment approval.",
+            "limit": "Inject alone; max 3 a year; not within 2 weeks of another injection; not above 90°F.",
+            "nonPesticide": true
+          },
+          {
+            "product": "ArborJet Mn-Jet Fe Micros",
+            "where": "Diagnosed manganese or iron deficiency after soil feeding fails",
+            "dose": "Assessment-only reference: dose from manufacturer canopy-width table after assessment approval; one hole, late summer or fall.",
+            "nonPesticide": true
+          }
+        ]
       },
       {
         "visit": 3,
@@ -4483,7 +4549,16 @@
           "area": "Bed square feet treated.",
           "limit": "Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.",
           "safety": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up."
-        }
+        },
+        "mixRates": [
+          {
+            "product": "Snapshot 2.5TG",
+            "where": "Sold landscape bed square footage only",
+            "dose": "3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Weigh for bed area, apply in two crossing passes, and water in 1/2 in within 24 hours.",
+            "limit": "Max 600 lb/acre (13.8 lb/1,000 sq ft) in 12 months; wait at least 60 days between applications at 3.45 lb or higher.",
+            "epa": "62719-175"
+          }
+        ]
       },
       {
         "visit": 2,
@@ -4511,7 +4586,16 @@
           "area": "Treated square feet: the damaged area plus the green edge.",
           "limit": "Repeat no sooner than 8 weeks. Season limit 12.8 oz per acre (0.29 oz per 1,000 sq ft): 2 applications.",
           "safety": "Technician instruction: carry the Florida FIFRA 2(ee) sheet when you apply (it expires 2028-12-31 and is on file in Staff documents)."
-        }
+        },
+        "mixRates": [
+          {
+            "product": "Arena 50 WDG",
+            "where": "Damaged St. Augustine turf plus green margin, sprayed into thatch",
+            "dose": "0.147 oz (4.2 g by weight, never tsp) per 1,000 sq ft in 4 gal water per 1,000 sq ft. St. Augustine only.",
+            "limit": "Repeat no sooner than 8 weeks; max 12.8 oz/acre (0.29 oz/1,000 sq ft) per season (2 apps). Carry FL FIFRA 2(ee) (expires 2028-12-31).",
+            "epa": "59639-152"
+          }
+        ]
       },
       {
         "visit": 3,
@@ -4538,7 +4622,16 @@
           "area": "Lawn square feet treated.",
           "limit": "Once per 12 months.",
           "safety": "Restricted-use product: only a certified applicator applies it. Closeout checks the technician's license after the visit."
-        }
+        },
+        "mixRates": [
+          {
+            "product": "Topchoice Granular Insecticide",
+            "where": "Broadcast across sold lawn square footage only (separate pass, never blended)",
+            "dose": "2 lb per 1,000 sq ft (87 lb/acre) broadcast. LESCO #8 start number (weigh test at first use).",
+            "limit": "Restricted-use product: certified applicator only. Max once per 12 months; follow coastal and water setbacks.",
+            "epa": "101563-36"
+          }
+        ]
       },
       {
         "visit": 4,
@@ -4565,7 +4658,16 @@
           "area": "Lawn square feet treated.",
           "limit": "Once in 12 months.",
           "safety": null
-        }
+        },
+        "mixRates": [
+          {
+            "product": "Acelepryn Insecticide",
+            "where": "Preventive turf spray across sold lawn square footage",
+            "dose": "0.184 fl oz per 1,000 sq ft (8 fl oz/acre). At 2 gal/1,000 sq ft: 9.2 fl oz per 100-gal rig or 0.37 fl oz per 4-gal FlowZone.",
+            "limit": "Once in 12 months.",
+            "epa": "100-1489"
+          }
+        ]
       },
       {
         "visit": 5,
@@ -4592,7 +4694,24 @@
           "area": "Hard-surface and bare-ground square feet treated.",
           "limit": "Label limit 32 fl oz per 1,000 sq ft in 12 months: 2 applications.",
           "safety": "Carries indaziflam, up to 6 months of soil residual. Technician instruction: apply to hard surfaces and bare ground only, and keep it off lawn, planted beds and the root zones of trees and shrubs. Do not walk on it until dry."
-        }
+        },
+        "mixRates": [
+          {
+            "product": "Roundup QuikPro SC",
+            "where": "Hard surfaces and bare ground only (keep off lawn, beds, and root zones)",
+            "perGallon": {
+              "amount": 16,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Max 32 fl oz per 1,000 sq ft in 12 months (2 apps). Contains indaziflam (up to 6 months soil residual).",
+            "epa": "432-1532"
+          }
+        ]
       }
     ]
   },

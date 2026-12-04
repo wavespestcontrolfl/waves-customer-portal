@@ -4,6 +4,7 @@
 
 export const SPRAYERS = [
   { key: "bg_1_gal", label: "B&G 1 gal", gallons: 1 },
+  { key: "mist_blower_3_gal", label: "Mist Blower 3 gal", gallons: 3 },
   { key: "flowzone_4_gal", label: "FlowZone 4 gal", gallons: 4 },
   { key: "rig_100_gal", label: "Rig 100 gal", gallons: 100 },
 ];

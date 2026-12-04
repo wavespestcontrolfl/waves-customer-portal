@@ -32,6 +32,22 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide'], lbPer1000: 4.04 }).setting).toBeNull();
     expect(spreaderSetting({ names: ['Dimension 2EW'], lbPer1000: 2.78 }).setting).toBeNull();
   });
+  test('newly verified fertilizer and pesticide-granule rows resolve cleanly without leaking onto weigh-test products', () => {
+    expect(spreaderSetting({ names: ['LESCO 24-0-10 75% PolyPlus OPTI45'], lbPer1000: 4.16 })).toMatchObject({ setting: 11, basis: 'start' });
+    expect(spreaderSetting({ names: ['LESCO Stonewall 0.43% 15-0-15'], lbPer1000: 4.02 })).toMatchObject({ setting: 11, basis: 'start' });
+    // Mini-granular 0-0-8 never copies SGN-240 15-0-15 setting.
+    expect(spreaderSetting({ names: ['LESCO Stonewall 0.43% 0-0-8'], lbPer1000: 4.02 })).toMatchObject({ setting: null, text: NO_PRODUCT_NUMBER });
+    // Pesticide granules use verified EPA Lesco Commercial Plus settings (no minus-4).
+    expect(spreaderSetting({ names: ['Heritage G Granular Fungicide'], lbPer1000: 2 })).toMatchObject({ setting: 10.5, basis: 'start', text: 'Spreader: LESCO #10½, start number. Weigh test at first use.' });
+    expect(spreaderSetting({ names: ['Heritage G Granular Fungicide'], lbPer1000: 3 }).setting).toBe(13.5);
+    expect(spreaderSetting({ names: ['Heritage G Granular Fungicide'], lbPer1000: 4 }).setting).toBe(15.5);
+    expect(spreaderSetting({ names: ['Pillar G Intrinsic Fungicide'], lbPer1000: 3 })).toMatchObject({ setting: 12, basis: 'start' });
+    // Products with no verified LESCO rotary setting stay weigh-test-only.
+    for (const prod of ['Snapshot 2.5TG', 'Headway G', 'Talstar XTRA Granular', 'LESCO T-Storm 2G']) {
+      expect(spreaderSetting({ names: [prod], lbPer1000: 3 })).toMatchObject({ setting: null, text: NO_PRODUCT_NUMBER });
+    }
+    expect(config.handheldRule).toMatch(/1235445.*two crossing passes/i);
+  });
   test('settingText and the line rate', () => {
     expect([settingText(9.5), settingText(11), settingText(16)]).toEqual(['9½', '11', '16']);
     expect(lineLbPer1000('LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader')).toBe(3.1);

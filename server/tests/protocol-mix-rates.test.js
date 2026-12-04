@@ -5,7 +5,7 @@
 // the close-out (lineMeta.labelRatePerGallon / tankRatePerGallon).
 const protocols = require('../config/protocols.json');
 
-const SPRAYERS = new Set(['bg_1_gal', 'flowzone_4_gal', 'rig_100_gal']);
+const SPRAYERS = new Set(['bg_1_gal', 'mist_blower_3_gal', 'flowzone_4_gal', 'rig_100_gal']);
 const UNITS = new Set(['fl oz', 'g', 'oz']);
 
 function cards() {
@@ -21,7 +21,12 @@ function cards() {
 describe('protocol card mix rates', () => {
   test('cards carry mix rates', () => {
     const keys = cards().map(({ program, visit }) => `${program}/${visit.visit}`);
-    expect(keys).toEqual(expect.arrayContaining(['pest/1', 'pest/3', 'cockroach/1', 'flea/1', 'bed_bug/2', 'mosquito/1', 'termite/3']));
+    expect(keys).toEqual(expect.arrayContaining([
+      'pest/1', 'pest/3', 'cockroach/1', 'flea/1', 'bed_bug/2',
+      'mosquito/1', 'mosquito/2', 'mosquito/3', 'mosquito/4',
+      'termite/3', 'area_addon/1', 'area_addon/2', 'area_addon/3', 'area_addon/4', 'area_addon/5',
+      'palm_injection/2',
+    ]));
   });
 
   test('every row is a per-gallon rate with sprayers, or a direct dose', () => {
@@ -42,8 +47,8 @@ describe('protocol card mix rates', () => {
           expect([at, typeof row.dose]).toEqual([at, 'string']);
           expect(row.sprayers).toBeUndefined();
         }
-        // A pesticide row names its registration; the surfactant has none.
-        if (!/surfactant/i.test(row.product)) expect([at, /^\d+-\d+$/.test(row.epa)]).toEqual([at, true]);
+        // A pesticide row names its registration; surfactants and non-EPA nutrient injections have none.
+        if (!/surfactant/i.test(row.product) && !row.nonPesticide) expect([at, /^\d+-\d+$/.test(row.epa)]).toEqual([at, true]);
       }
     }
   });
@@ -77,5 +82,16 @@ describe('protocol card mix rates', () => {
     // Termite trenching is never weaker than 0.06% (0.8 fl oz per gal).
     expect(row('termite', 3, 'Termidor SC').perGallon.amount).toBe(0.8);
     expect(row('termite', 3, 'Taurus SC').perGallon.amount).toBe(0.8);
+    // Mosquito barrier & callback include Invatech 3-gal mist blower at standard dilution only.
+    expect(row('mosquito', 1, 'Suspend Polyzone').sprayers).toEqual(['mist_blower_3_gal', 'flowzone_4_gal']);
+    expect(row('mosquito', 1, 'Tekko Pro IGR').sprayers).toEqual(['mist_blower_3_gal', 'flowzone_4_gal']);
+    expect(row('mosquito', 4, 'LESCO Crosscheck Plus').sprayers).toEqual(['mist_blower_3_gal', 'flowzone_4_gal']);
+    // Area add-on 5 (Roundup QuikPro SC) matches EPA 432-1532 at 16 fl oz/gal.
+    expect(row('area_addon', 5, 'Roundup QuikPro SC')).toMatchObject({ perGallon: { amount: 16, unit: 'fl oz' }, epa: '432-1532' });
+    // Palm injection visit 2 stays assessment-only reference dosing with no food-palm use.
+    const palmRows = protocols.palm_injection.visits.find((v) => v.visit === 2).mixRates;
+    expect(palmRows).toHaveLength(6);
+    expect(palmRows.every((r) => !r.perGallon && /assessment-only reference/i.test(r.dose))).toBe(true);
+    expect(row('palm_injection', 2, 'Arborjet Arbor OTC Fungicide 5 oz').limit).toMatch(/non-food palms only/i);
   });
 });
