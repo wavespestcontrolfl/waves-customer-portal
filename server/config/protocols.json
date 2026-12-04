@@ -3103,9 +3103,9 @@
           },
           {
             "product": "Arborjet Palm-Jet Palm Nutrition",
-            "where": "Chronic nutrient deficiency only after soil fertilizer fails",
+            "where": "Chronic nutrient deficiency only after soil fertilizer fails (alone, max 3 a year, not above 90°F)",
             "dose": "Assessment-only reference: dose from manufacturer palm-size table after assessment approval.",
-            "limit": "Inject alone; max 3 per year; not within 2 weeks of another injection; not above 90°F.",
+            "limit": "Inject alone; max 3 a year; not within 2 weeks of another injection; not above 90°F.",
             "nonPesticide": true
           },
           {
