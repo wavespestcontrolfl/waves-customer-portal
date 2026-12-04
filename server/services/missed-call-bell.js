@@ -884,21 +884,21 @@ function leaseStale(token, now = Date.now()) {
 // cluster on one length). Returns true when the push must be skipped.
 //  - Block wave: stamped missed_call_spam_wave: 'block_quiet'.
 //  - Burst: stamped 'burst_quiet'.
-//  - A repeat silent caller with GATE_MISSED_CALL_SPAM_REPEAT on: stamped 'repeat_quiet'.
+//  - A repeat silent caller: stamped 'repeat_quiet'.
 //  - An unknown caller who failed the press-1 screen (no key; owner 2026-11-16
 //    "build") with GATE_CALL_SCREEN_ALL_UNKNOWN (owner 2026-11-24 "trial") on:
 //    stamped 'screen_quiet'.
 //    Since October 12 of 16 such calls pushed; the screen kept them off the
 //    staff phones but not off the admin app.
-//  - A flagged repeat or screen call whose gate is off rings as before, stamped with the
+//  - A flagged screen call whose gate is off rings as before, stamped with the
 //    rule's shadow key below.
 // The row settles normally after delivery. `fenced` is the caller's lease-fenced update.
-// One row per rule, in precedence order: the flag, its gate (none for a wave or a
-// burst), the quiet stamp, the shadow stamp (only for a rule with a gate).
+// One row per rule, in precedence order: the flag, its gate (none for a wave,
+// burst, or repeat), the quiet stamp, the shadow stamp (only for a rule with a gate).
 const QUIET_RULES = [
   { flag: 'block', quiet: 'block_quiet' },
   { flag: 'burst', quiet: 'burst_quiet' },
-  { flag: 'repeat', gate: 'missedCallSpamRepeat', quiet: 'repeat_quiet', shadow: 'missed_call_spam_repeat_shadow' },
+  { flag: 'repeat', quiet: 'repeat_quiet' },
   { flag: 'screen', gate: 'callScreenAllUnknown', quiet: 'screen_quiet', shadow: 'missed_call_screen_quiet_shadow' },
 ];
 // The stamps one pass writes: the quiet marker and each gated rule's shadow.
