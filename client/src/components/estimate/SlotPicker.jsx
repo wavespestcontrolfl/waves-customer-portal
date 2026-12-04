@@ -162,6 +162,74 @@ async function readJsonBody(res) {
 // The main list's answer when the page took its refusal (onRefusal): nothing to show here.
 const PAGE_TOOK_REFUSAL = Symbol('page took the refusal');
 
+function appendFirstVisitServiceParam(params, serviceMode, firstVisitService) {
+  if (serviceMode !== 'one_time' && firstVisitService) params.set('firstVisitService', firstVisitService);
+  return params;
+}
+
+function findSlotsBody({ query, serviceMode, selectedFrequency, serviceCadences, firstVisitService }) {
+  return JSON.stringify({
+    query,
+    serviceMode,
+    selectedFrequency,
+    ...(serviceCadences ? { serviceCadences } : {}),
+    ...(serviceMode !== 'one_time' && firstVisitService ? { firstVisitService } : {}),
+  });
+}
+
+function FirstVisitServiceChooser({ serviceMode, data, firstVisitService, onChange }) {
+  const profile = data?.metadata?.serviceProfile;
+  const choices = serviceMode !== 'one_time' ? profile?.firstVisitChoices : null;
+  const selected = firstVisitService || profile?.selectedFirstService || null;
+  if (!Array.isArray(choices) || choices.length < 2 || typeof onChange !== 'function') return null;
+  return (
+    <div
+      role="group"
+      aria-label="Choose which service to book first"
+      style={{
+        marginBottom: 16,
+        padding: 14,
+        borderRadius: 10,
+        border: `1px solid ${W.borderCool}`,
+        background: W.offWhite,
+      }}
+    >
+      <div style={{ fontSize: 14, fontWeight: 700, color: W.blueDeeper, marginBottom: 4 }}>
+        Which service would you like first?
+      </div>
+      <div style={{ fontSize: 13, color: W.textCaption, marginBottom: 10 }}>
+        We schedule each service separately so we can get you in sooner.
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {choices.map((choice) => {
+          const active = selected === choice.service;
+          return (
+            <button
+              key={choice.service}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(choice.service)}
+              style={{
+                minHeight: 40,
+                padding: '8px 14px',
+                borderRadius: 999,
+                border: `1.5px solid ${active ? W.blueDeeper : W.borderCool}`,
+                background: active ? W.blueDeeper : W.white,
+                color: active ? W.white : W.blueDeeper,
+                fontSize: 14,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {choice.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function SlotPicker({
   website = false,
   token,
@@ -179,6 +247,8 @@ export default function SlotPicker({
   // the server's seasonal slot filter/horizon while selectedFrequency stays
   // the pest cadence.
   serviceCadences = null,
+  firstVisitService,
+  onFirstVisitServiceChange,
   onFirstSlotDate = null,
   cityLabel = null,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
@@ -338,6 +408,7 @@ export default function SlotPicker({
     if (serviceMode !== 'one_time' && serviceCadences) {
       params.set('serviceCadences', JSON.stringify(serviceCadences));
     }
+    appendFirstVisitServiceParam(params, serviceMode, firstVisitService);
     const query = params.toString();
     fetch(`${API_BASE}/public/estimates/${token}/available-slots${query ? `?${query}` : ''}`)
       .then(async (r) => {
@@ -357,7 +428,7 @@ export default function SlotPicker({
       })
       .catch((err) => { if (!cancelled) { setError(err.message); setLoading(false); } });
     return () => { cancelled = true; };
-  }, [token, preview, refreshSignal, retryCount, serviceMode, selectedFrequency, serviceCadences]);
+  }, [token, preview, refreshSignal, retryCount, serviceMode, selectedFrequency, serviceCadences, firstVisitService]);
 
   if (preview) return <section style={{ padding: 20 }} aria-label="Scheduling preview">
     <p style={{ margin: 0, fontSize: 16 }}>Customers choose from current appointment times here. Scheduling and date searches are disabled in staff preview.</p>
@@ -420,7 +491,7 @@ export default function SlotPicker({
     p.set('serviceMode', serviceMode === 'one_time' ? 'one_time' : 'recurring');
     if (serviceMode !== 'one_time' && selectedFrequency) p.set('selectedFrequency', selectedFrequency);
     if (serviceMode !== 'one_time' && serviceCadences) p.set('serviceCadences', JSON.stringify(serviceCadences));
-    return p;
+    return appendFirstVisitServiceParam(p, serviceMode, firstVisitService);
   };
 
   const runAiSearch = async (query) => {
@@ -441,7 +512,7 @@ export default function SlotPicker({
           'Content-Type': 'application/json',
           ...(askToken ? { 'X-Estimate-Ask-Token': askToken } : {}),
         },
-        body: JSON.stringify({ query, serviceMode, selectedFrequency, ...(serviceCadences ? { serviceCadences } : {}) }),
+        body: findSlotsBody({ query, serviceMode, selectedFrequency, serviceCadences, firstVisitService }),
       });
     } catch (err) {
       if (latestPickedRequestRef.current !== requestId) return { summary: null };
@@ -781,6 +852,12 @@ export default function SlotPicker({
   return (
     <div data-website-card="" className={website ? undefined : 'gc-sched'} style={estimateCard()}>
       {website ? null : heading}
+      <FirstVisitServiceChooser
+        serviceMode={serviceMode}
+        data={data}
+        firstVisitService={firstVisitService}
+        onChange={onFirstVisitServiceChange}
+      />
       {glass && selectedSlot && !glassSlotIsStale(selectedSlot) ? (
         <GlassTechChip slotMeta={glassSlotMeta(selectedSlot)} licenseNumber={licenseNumber} />
       ) : glass && heldSelection && !glassSlotIsStale(heldSelection) ? (

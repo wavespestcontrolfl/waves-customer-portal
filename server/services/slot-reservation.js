@@ -1289,6 +1289,7 @@ async function reserveSlot({
   serviceMode = 'recurring',
   selectedFrequency = '',
   serviceCadences = null,
+  firstVisitService,
   // Optional caller-supplied no-booking revalidation, run on the LOCKED estimate row before any hold is
   // minted - the SAME name and contract as extendReservation's: `(estimateRow, trx, { date }) => null | { status, body }`
   // (may be async; `trx` is the reservation transaction, for reads that must be locked with it; `date` is the selected slot's day). The public /reserve route passes it so a state that appeared after its pre-transaction
@@ -1447,7 +1448,7 @@ async function reserveSlot({
       const estimateForCapacity = await db('estimates').where({ id: estimateId }).first();
       if (!estimateForCapacity || !holdCoords) throw capacityError('missing_coordinates');
       const profile = await estimateSlotAvailability.resolveCatalogSlotProfile(estimateForCapacity, {
-        serviceMode, selectedFrequency, serviceCadences, durationMinutes,
+        serviceMode, selectedFrequency, serviceCadences, firstVisitService, durationMinutes,
       });
       // Authenticate the offered tuple before spending the shared traffic budget.
       // The transaction repeats this check against the locked estimate profile.
@@ -1606,6 +1607,7 @@ async function reserveSlot({
           serviceMode,
           selectedFrequency,
           serviceCadences,
+          firstVisitService,
           durationMinutes,
         }, trx);
       const seasonalSelection = assertSeasonalSelectionInSeason(serviceProfile, date, slotId);
@@ -2211,6 +2213,7 @@ async function commitReservation({
   serviceMode = 'recurring',
   selectedFrequency = '',
   serviceCadences = null,
+  firstVisitService,
   durationMinutes,
   preLockedDate = null,
   preLockedTechId = null,

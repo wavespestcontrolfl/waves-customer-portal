@@ -120,6 +120,11 @@ function parseEstimateData(estimate = {}) {
   }
 }
 
+function parseFirstVisitServiceField(raw) {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return clean ? { firstVisitService: clean } : {};
+}
+
 function resolveSlotServiceMode(estimate = {}, requestedMode = '') {
   if (isStructuralOneTimeOnlyEstimate(parseEstimateData(estimate), estimate)) {
     return 'one_time';
@@ -590,6 +595,7 @@ router.get('/:token/available-slots', async (req, res) => {
     if (typeof req.query.selectedFrequency === 'string' && req.query.selectedFrequency.trim()) {
       opts.selectedFrequency = req.query.selectedFrequency.trim();
     }
+    Object.assign(opts, parseFirstVisitServiceField(req.query.firstVisitService));
     // Bundle combo axes arrive JSON-encoded (?serviceCadences={"mosquito":
     // "seasonal9"}): the mosquito tier changes the seasonal filter/horizon
     // while selectedFrequency stays the pest cadence (codex r14 P1).
@@ -792,6 +798,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res) => {
     });
     if (multiHourFind) return res.status(multiHourFind.status).json(multiHourFind.body);
     const result = await findEstimateSlots(estimate.id, {
+      ...parseFirstVisitServiceField(req.body && req.body.firstVisitService),
       query, serviceMode, selectedFrequency, serviceCadences: findServiceCadences, offer: true,
     });
     stuckAlert.noteSlotAnswer(req, estimate, { search: 'ai' }, result);
@@ -836,7 +843,7 @@ router.post('/:token/reserve', reserveLimiter, async (req, res) => {
   const selectedFrequency = typeof req.body?.selectedFrequency === 'string'
     ? req.body.selectedFrequency.trim()
     : '';
-  const slotOpts = {};
+  const slotOpts = parseFirstVisitServiceField(req.body && req.body.firstVisitService);
   if (selectedFrequency) slotOpts.selectedFrequency = selectedFrequency;
   // Bundle combo axes (codex r14 P1): the mosquito tier can travel as
   // serviceCadences.mosquito while selectedFrequency stays the pest cadence —

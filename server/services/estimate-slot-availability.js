@@ -1016,9 +1016,9 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     }
   }
   const baseSlotDuration = clampDuration(userOpts.durationMinutes || DEFAULT_OPTS.durationMinutes);
-  const primaryBookedService = serviceMode !== 'one_time' && !reservationServiceMix
-    ? (services.find((svc) => svc.service === 'pest_control') || services[0] || null)
-    : null;
+  const { primaryBookedService, fields: firstVisitFields, preferredLabel } = resolveSingleFirstVisitChoice(
+    serviceMode, reservationServiceMix, services, userOpts.firstVisitService,
+  );
   const singleBigJobDuration = primaryBookedService && Number(primaryBookedService.durationMinutes) > 60
     ? Number(primaryBookedService.durationMinutes)
     : 0;
@@ -1030,7 +1030,8 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
       oneTimeVisitDurationMinutes(baseSlotDuration, services, serviceMode, estData, pricingAuthority, showOneTimeOption),
       singleBigJobDuration,
     );
-  const serviceLabel = formatServiceProfileLabel(services)
+  const serviceLabel = preferredLabel
+    || formatServiceProfileLabel(services)
     || estimate.service_interest
     || (serviceMode === 'one_time' ? 'One-time service' : 'Estimate service');
 
@@ -1041,6 +1042,7 @@ function resolveEstimateSlotProfile(estimate = {}, userOpts = {}) {
     durationMinutes,
     serviceLabel,
     services,
+    ...firstVisitFields,
     ...(reservationServiceMix ? { reservationServiceMix } : {}),
   }, estData);
 }
@@ -1064,10 +1066,38 @@ async function estimateMoveInDate(estimate) {
     : require('./plan-offer-estimate').planOfferOf(data)?.firstVisitFrom || null;
 }
 
+function resolveSingleFirstVisitChoice(serviceMode, reservationServiceMix, services = [], requestedFirst = '') {
+  if (serviceMode === 'one_time' || reservationServiceMix || !Array.isArray(services) || services.length === 0) {
+    return { primaryBookedService: null, fields: {}, preferredLabel: '' };
+  }
+  const seen = new Set();
+  const choices = [];
+  for (const svc of services) {
+    if (!svc?.service || seen.has(svc.service)) continue;
+    seen.add(svc.service);
+    choices.push({ service: svc.service, label: svc.label || svc.service });
+  }
+  const normalized = typeof requestedFirst === 'string' ? requestedFirst.trim().toLowerCase() : '';
+  const chosen = (normalized && services.find((svc) => svc.service === normalized))
+    || services.find((svc) => svc.service === 'pest_control')
+    || services[0];
+  if (choices.length <= 1) {
+    return { primaryBookedService: chosen, fields: {}, preferredLabel: '' };
+  }
+  return {
+    primaryBookedService: chosen,
+    fields: { firstVisitChoices: choices, selectedFirstService: chosen.service },
+    preferredLabel: chosen.label || '',
+  };
+}
+
 function appointmentServicesFor(profile = {}) {
   const services = Array.isArray(profile.services) ? profile.services : [];
   if (profile.reservationServiceMix || profile.serviceMode === 'one_time') return services;
-  return [services.find((service) => service.service === 'pest_control') || services[0]].filter(Boolean);
+  const preferred = profile.selectedFirstService
+    ? services.find((service) => service.service === profile.selectedFirstService)
+    : null;
+  return [preferred || services.find((service) => service.service === 'pest_control') || services[0]].filter(Boolean);
 }
 
 // { resolvedServiceKey } for a resolved catalog row; nothing when the lookup

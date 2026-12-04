@@ -6581,6 +6581,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [selected, setSelected] = useState({});
   const [selectedAddOns, setSelectedAddOns] = useState({});
   const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [firstVisitService, setFirstVisitService] = useState(null);
   // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request this tab just sent ({ days, window }). Nothing is stored, so a
   // reopened link shows the normal picker and the request link again.
   const [sentFirstVisitRequest, setSentFirstVisitRequest] = useState(null);
@@ -8392,6 +8393,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       // selectedFrequency) — the server's seasonal redemption check needs it.
       if (serviceModeForAttempt !== 'one_time' && serviceCadences) {
         reservePayload.serviceCadences = serviceCadences;
+      }
+      if (serviceModeForAttempt !== 'one_time' && firstVisitService) {
+        reservePayload.firstVisitService = firstVisitService;
       }
       const r = await fetch(`${API_BASE}/public/estimates/${token}/reserve`, {
         method: 'POST',
@@ -11317,6 +11321,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   serviceMode={serviceMode}
                   selectedFrequency={selectedFrequency}
                   serviceCadences={serviceCadences}
+                  firstVisitService={firstVisitService}
+                  onFirstVisitServiceChange={(svc) => {
+                    if (SLOT_SELECTION_LOCKED_PHASES.has(ctaPhaseRef.current)) return;
+                    setFirstVisitService(svc);
+                    setSelectedSlotId(null);
+                    setSelectedSlotMeta(null);
+                  }}
                   onFirstSlotDate={setFirstSlotDate}
                   cityLabel={estimateCity}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
