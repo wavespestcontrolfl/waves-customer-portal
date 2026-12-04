@@ -57,6 +57,7 @@ import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { customerMessageHref } from "../../components/schedule/customerMessageHref";
 import { formatTimeWindow } from "../../components/schedule/timeWindow";
+import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import {
@@ -410,6 +411,7 @@ export function buildScheduleMessageTarget(svc, isAdminRole) {
   const id = firstTrimmed([svc.customerId, svc.customer_id]) || null;
   const phone = firstTrimmed([svc.customerPhone, svc.customer_phone, svc.phone]);
   const firstName = firstTrimmed([svc.customerName, svc.customer_name]);
+  const greetingFirstName = id ? (firstTrimmed([svc.customerFirstName]) || null) : null;
   const windowLabel = formatTimeWindow(
     svc.windowStart || svc.window_start,
     svc.windowEnd || svc.window_end,
@@ -417,17 +419,23 @@ export function buildScheduleMessageTarget(svc, isAdminRole) {
   const address = String(svc.address || "").trim();
   return {
     customer: { id, firstName, lastName: "", phone },
+    greetingFirstName,
     subtitle: [windowLabel, address].filter(Boolean).join(" · "),
   };
 }
 
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
+  const quickReplies = useMemo(
+    () => (target ? buildScheduleQuickReplies(target.greetingFirstName) : null),
+    [target],
+  );
   if (!target) return null;
   return (
     <CustomerSmsPanel
       key={target.customer.id || target.customer.phone}
       customer={target.customer}
       subtitle={target.subtitle}
+      quickReplies={quickReplies}
       layout="sheet"
       isAdmin={isAdmin}
       markReadOnOpen={isAdmin}

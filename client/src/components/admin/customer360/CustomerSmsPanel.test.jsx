@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CustomerSmsPanel from "./CustomerSmsPanel";
+import { buildScheduleQuickReplies } from "../../../lib/scheduleQuickReplies";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { UNREAD_CHANGED_EVENT } from "../../../hooks/useUnreadConversations";
 
@@ -595,5 +596,81 @@ describe("CustomerSmsPanel", () => {
     expect(desktopSide).toHaveClass("w-[420px]");
     expect(desktopSide).not.toHaveClass("customer-sms-sheet");
     expect(document.querySelector('div[aria-hidden="true"]')).toBeInTheDocument();
+  });
+
+  it("renders no quick-reply chips by default (Leads, Estimates, Customer 360 stay unchanged)", async () => {
+    adminFetch.mockResolvedValue({ comms: [] });
+    render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} />);
+    await screen.findByLabelText(/Message to Avery Sample/);
+    expect(screen.queryByRole("group", { name: "Quick replies" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Running behind" })).not.toBeInTheDocument();
+  });
+
+  it("fills, swaps, appends, persists draft, keeps focus off the textarea, and never sends on quick-reply tap", async () => {
+    adminFetch.mockResolvedValue({ comms: [] });
+    const chips = buildScheduleQuickReplies("Avery");
+    render(
+      <CustomerSmsPanel
+        customer={CUSTOMER_A}
+        quickReplies={chips}
+        layout="sheet"
+        open
+        onClose={vi.fn()}
+      />,
+    );
+    const box = await screen.findByLabelText(/Message to Avery Sample/);
+    expect(screen.getByRole("group", { name: "Quick replies" })).toBeInTheDocument();
+
+    const behindBtn = screen.getByRole("button", { name: "Running behind" });
+    const gateBtn = screen.getByRole("button", { name: "Gate locked" });
+    const dogBtn = screen.getByRole("button", { name: "Dog outside" });
+
+    // Empty box -> full text; textarea does not steal focus (mobile keyboard stays down).
+    fireEvent.click(behindBtn);
+    expect(box).toHaveValue(chips[0].fullText);
+    expect(document.activeElement).not.toBe(box);
+    expect(behindBtn).toHaveAttribute("aria-pressed", "true");
+    expect(sessionStorage.getItem("c360:sms-draft:staff-a:cust-a")).toBe(chips[0].fullText);
+
+    // Untouched chip -> swap cleanly to new chip.
+    fireEvent.click(gateBtn);
+    expect(box).toHaveValue(chips[1].fullText);
+    expect(gateBtn).toHaveAttribute("aria-pressed", "true");
+    expect(behindBtn).toHaveAttribute("aria-pressed", "false");
+    expect(box).toHaveAttribute("rows", "4");
+
+    // Edited / typed text -> append body without greeting on a new line, without wiping edits.
+    const edited = `${chips[1].fullText} Thanks!`;
+    fireEvent.change(box, { target: { value: edited } });
+    fireEvent.click(dogBtn);
+    expect(box).toHaveValue(`${edited}\n${chips[2].body}`);
+    expect(sessionStorage.getItem("c360:sms-draft:staff-a:cust-a")).toBe(`${edited}\n${chips[2].body}`);
+
+    // Re-tapping an already-appended chip does not duplicate it.
+    fireEvent.click(dogBtn);
+    expect(box).toHaveValue(`${edited}\n${chips[2].body}`);
+
+    // Guard assertion: tapping chips never triggers a send request.
+    expect(adminFetch.mock.calls.some(([p]) => p === "/admin/communications/sms")).toBe(false);
+    expect(adminFetch.mock.calls.some(([p]) => p.endsWith("/send-sms"))).toBe(false);
+  });
+
+  it("disables quick-reply chips while a send is in flight", async () => {
+    const pending = deferred();
+    adminFetch.mockImplementation((path) => (path.endsWith("/sms") ? pending.promise : Promise.resolve({ comms: [] })));
+    const chips = buildScheduleQuickReplies("Avery");
+    render(<CustomerSmsPanel customer={CUSTOMER_A} quickReplies={chips} layout="sheet" open onClose={vi.fn()} />);
+    const box = await screen.findByLabelText(/Message to Avery Sample/);
+    fireEvent.click(screen.getByRole("button", { name: "Running behind" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+
+    const gateBtn = screen.getByRole("button", { name: "Gate locked" });
+    expect(gateBtn).toBeDisabled();
+    fireEvent.click(gateBtn);
+    expect(box).toHaveValue(chips[0].fullText);
+
+    await act(async () => pending.resolve({ sent: true, providerMessageId: "SMcccccccccccccccccccccccccccccccc" }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(gateBtn).not.toBeDisabled();
   });
 });
