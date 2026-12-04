@@ -25,7 +25,7 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
@@ -363,6 +363,7 @@ export default function CustomerSmsPanel({
   isAdmin = true,
   subtitle = "",
   quickReplies = null,
+  link,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
@@ -445,6 +446,30 @@ export default function CustomerSmsPanel({
     }
     appliedAppendDraftRef.current = appendDraft;
   }, [appendDraft, identity]);
+
+  // A schedule stop-menu Quick link joins the draft once (same no-updater pattern as appendDraft). A newer link of a
+  // kind the menu put in earlier takes the old one's place and keeps words the person added: the whole line while it
+  // is untouched, else only the address, so picking the same link again changes nothing. Otherwise an empty draft
+  // gets the greeted line, and typed text is kept with the line under it.
+  const appliedLinkRef = useRef(null);
+  useEffect(() => {
+    if (!link || !identity) return;
+    if (link !== appliedLinkRef.current) {
+      appliedLinkRef.current = link;
+      const old = link.replace;
+      const current = draftRef.current;
+      let next;
+      if (old && current.includes(old.line)) next = current.split(old.line).join(link.line);
+      else if (old && current.includes(old.url)) next = current.split(old.url).join(link.url);
+      else if (current.trim()) next = appendStaticLinkClause(current, { url: link.url, clause: link.line });
+      else next = buildCustomerLinkPrefill({ firstName: link.firstName, clause: link.line }) || link.line;
+      draftRef.current = next;
+      setDraft(next);
+      writeDraft(identity, next);
+    }
+    // Every run: the reset effect above clears the note when StrictMode re-runs mount effects.
+    setSentNote(link.note);
+  }, [link, identity]);
 
   const isNearBottom = () => {
     const el = listRef.current;
