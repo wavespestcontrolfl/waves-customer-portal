@@ -16,6 +16,8 @@ const BEE_WASP_RE = /\b(?:bee|bees|wasp|wasps|hornet|hornets|yellow[\s_-]?jacket
 const RODENT_RE = /\b(?:rodent|rat|rats|mouse|mice)\b/i;
 const EXCLUSION_RE = /\b(?:exclusion|proofing|seal(?:ing)?)\b/i;
 const TRAPPING_RE = /\b(?:trap|trapping|traps)\b/i;
+const BAIT_STATION_RE = /\b(?:bait[\s_-]?stations?|stations?|rodent[\s_-]?monitoring)\b/i;
+const SANITATION_RE = /\b(?:sanitation|decontaminat\w*|cleanup)\b/i;
 const TERMITE_RE = /\b(?:termite|sentricon|bait[\s_-]?station.*termite)\b/i;
 const RESERVICE_RE = /\b(?:re[\s_-]?service|callback|follow[\s_-]?up)\b/i;
 const INITIAL_RE = /\b(?:initial|first[\s_-]?visit|start[\s_-]?up|one[\s_-]?time)\b/i;
@@ -58,6 +60,11 @@ function makePrompt(nudgeText, presets) {
   return { showNudge: true, nudgeText, presets: cleanUniquePresets(presets) };
 }
 
+function isActivityFoundValue(value) {
+  if (value === true) return true;
+  return typeof value === 'string' && value.trim().toLowerCase() === 'yes';
+}
+
 function rodentPromptFor(haystack) {
   if (EXCLUSION_RE.test(haystack)) {
     return makePrompt(
@@ -71,9 +78,21 @@ function rodentPromptFor(haystack) {
       ['Trap checked and reset', 'Activity evidence noted', 'Entry gap noted for follow-up', 'Area inspected'],
     );
   }
+  if (BAIT_STATION_RE.test(haystack)) {
+    return makePrompt(
+      'Optional: snap a quick photo of exterior stations or activity for the customer report.',
+      ['Bait station checked', 'Station secured along perimeter', 'Activity evidence noted', 'Area inspected'],
+    );
+  }
+  if (SANITATION_RE.test(haystack)) {
+    return makePrompt(
+      'Optional: snap a quick photo of the sanitized area for the customer report.',
+      ['Sanitation area treated', 'Affected area cleaned and inspected', 'Activity evidence noted', 'Area inspected'],
+    );
+  }
   return makePrompt(
-    'Optional: snap a quick photo of exterior stations or activity for the customer report.',
-    ['Bait station checked', 'Station secured along perimeter', 'Activity evidence noted', 'Area inspected'],
+    'Optional: snap a quick photo of activity signs or entry gaps for the customer report.',
+    ['Activity evidence noted', 'Entry gap noted during inspection', 'Exterior perimeter inspected', 'Area inspected'],
   );
 }
 
@@ -92,7 +111,7 @@ const PROMPT_RULES = [
     ),
   },
   {
-    match: ({ activityFound }) => activityFound === true,
+    match: ({ activityFound }) => isActivityFoundValue(activityFound),
     build: ({ foundPests, foundZones }) => ({
       showNudge: true,
       nudgeText: 'Optional: snap a quick photo of what you found — shows near the top of the report.',
@@ -148,7 +167,7 @@ export function resolveVisitPhotoPrompt(service, ctx, form) {
     typedType: v.typedType || s.typedType || '',
     visitReason: c.visitReason || '',
     isCallback: Boolean(v.isCallback || s.isCallback),
-    activityFound: f.activityFound ?? null,
+    activityFound: isActivityFoundValue(f.activityFound),
     foundPests: f.foundPests,
     foundZones: f.foundZones,
   });
