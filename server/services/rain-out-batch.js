@@ -970,46 +970,41 @@ async function loadExistingClaimIds(conn, cleanBatchKey, requestedIds) {
   return found;
 }
 
-async function claimBatchStop(conn, batchKey, serviceId, now, { claimLeaseMs = DEFAULT_CLAIM_LEASE_MS, hasLiveOnSource = false, allowInsert = true } = {}) {
+async function takeoverExistingStopClaim(conn, key, existingRaw, existing, { batchKey, serviceId, leaseToken, now, claimLeaseMs, hasLiveOnSource, allowInsert, initialValue }) {
+  if (!existing) {
+    if (!allowInsert) return { status: 'missing', existing: null };
+    const won = existingRaw != null && await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
+    return won ? { status: 'claimed', leaseToken, raw: initialValue, priorState: null, existing: null } : { status: 'in_progress', existing: null };
+  }
+  if (existing.state === 'done') return { status: 'done', existing };
+  if (existing.state === 'incomplete') {
+    if (!hasLiveOnSource) return { status: 'incomplete', existing };
+    const won = await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
+    return won ? { status: 'claimed', leaseToken, raw: initialValue, priorState: 'incomplete', existing } : { status: 'in_progress', existing };
+  }
+  if (isClaimLeaseActive(existing, now, claimLeaseMs)) return { status: 'in_progress', existing };
+  const takeoverValue = buildClaimJson({ ...existing, state: existing.state }, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
+  const won = await tryTakeoverClaim(conn, key, existingRaw, takeoverValue, now);
+  return won ? { status: 'recovered', leaseToken, raw: takeoverValue, priorState: existing.state, existing } : { status: 'in_progress', existing };
+}
+
+async function claimBatchStop(conn, batchKey, serviceId, now, { claimLeaseMs = DEFAULT_CLAIM_LEASE_MS, hasLiveOnSource = false, allowInsert = true, plannedMembers = null } = {}) {
   const key = stopClaimKey(batchKey, serviceId);
   const leaseToken = crypto.randomUUID();
-  const initialValue = buildClaimJson({ state: 'in_progress' }, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
+  const baseFields = { state: 'in_progress' };
+  if (Array.isArray(plannedMembers) && plannedMembers.length) baseFields.plannedMembers = plannedMembers;
+  const initialValue = buildClaimJson(baseFields, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
   if (allowInsert) {
-    const inserted = await conn('system_settings')
-      .insert({ key, value: initialValue, updated_at: now })
-      .onConflict('key')
-      .ignore()
-      .returning('key');
+    const inserted = await conn('system_settings').insert({ key, value: initialValue, updated_at: now }).onConflict('key').ignore().returning('key');
     if (Array.isArray(inserted) && inserted.length > 0) {
       return { status: 'claimed', leaseToken, raw: initialValue, priorState: null, existing: null };
     }
   }
   const row = await conn('system_settings').where({ key }).first('value');
   const existingRaw = row?.value;
-  const existing = parseStopClaim(existingRaw);
-  if (!existing) {
-    if (!allowInsert) return { status: 'missing', existing: null };
-    const won = existingRaw != null && await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
-    return won
-      ? { status: 'claimed', leaseToken, raw: initialValue, priorState: null, existing: null }
-      : { status: 'in_progress', existing: null };
-  }
-  if (existing.state === 'done') return { status: 'done', existing };
-  if (existing.state === 'incomplete') {
-    if (!hasLiveOnSource) return { status: 'incomplete', existing };
-    const won = await tryTakeoverClaim(conn, key, existingRaw, initialValue, now);
-    return won
-      ? { status: 'claimed', leaseToken, raw: initialValue, priorState: 'incomplete', existing }
-      : { status: 'in_progress', existing };
-  }
-  if (isClaimLeaseActive(existing, now, claimLeaseMs)) {
-    return { status: 'in_progress', existing };
-  }
-  const takeoverValue = buildClaimJson({ ...existing, state: existing.state }, { batchKey, serviceId, leaseToken, now, claimLeaseMs });
-  const won = await tryTakeoverClaim(conn, key, existingRaw, takeoverValue, now);
-  return won
-    ? { status: 'recovered', leaseToken, raw: takeoverValue, priorState: existing.state, existing }
-    : { status: 'in_progress', existing };
+  return takeoverExistingStopClaim(conn, key, existingRaw, parseStopClaim(existingRaw), {
+    batchKey, serviceId, leaseToken, now, claimLeaseMs, hasLiveOnSource, allowInsert, initialValue,
+  });
 }
 
 async function updateBatchStopRecord(conn, batchKey, serviceId, record, { expectedRaw = null, leaseToken = null, now = new Date(), claimLeaseMs = DEFAULT_CLAIM_LEASE_MS } = {}) {
@@ -1781,17 +1776,17 @@ const SERIES_OCCURRENCE_COLS = [
   'technician_id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes',
 ];
 
-async function loadCarriedPartnersByVisit(trx, rows, seenFollowerIds) {
+async function loadCarriedPartnersByVisit(trx, rows, seenIds) {
   const visitIds = [...new Set((rows || []).map((r) => r?.visit_id).filter(Boolean).map(String))];
   const byVisit = new Map();
   if (!visitIds.length) return byVisit;
   const partners = await trx('scheduled_services')
     .whereIn('visit_id', visitIds)
-    .whereIn('status', RainOut.MOVABLE_STATUSES)
+    .where((q) => q.whereNull('status').orWhereNotIn('status', ['completed', 'cancelled']))
     .forShare()
     .select(...SERIES_OCCURRENCE_COLS);
   for (const p of partners || []) {
-    if (!p?.visit_id || seenFollowerIds.has(String(p.id))) continue;
+    if (!p?.visit_id || seenIds.has(String(p.id))) continue;
     const vk = String(p.visit_id);
     if (!byVisit.has(vk)) byVisit.set(vk, []);
     byVisit.get(vk).push(p);
@@ -1799,17 +1794,34 @@ async function loadCarriedPartnersByVisit(trx, rows, seenFollowerIds) {
   return byVisit;
 }
 
+function partnerShiftWindow(partner, anchor, newWindow) {
+  if (!partner?.window_start) return { start: null, end: null };
+  const origStart = hhmmToMin(anchor?.window_start);
+  const newStart = hhmmToMin(newWindow?.start);
+  const pStart = hhmmToMin(partner.window_start);
+  if (origStart == null || newStart == null || pStart == null || origStart === newStart) return null;
+  const delta = newStart - origStart;
+  const shiftedStart = Math.max(0, Math.min(23 * 60 + 59, pStart + delta));
+  const pEnd = hhmmToMin(partner.window_end);
+  const shiftedEnd = pEnd != null && pEnd > pStart ? Math.min(24 * 60, shiftedStart + (pEnd - pStart)) : null;
+  return { start: minToHHMM(shiftedStart), end: shiftedEnd != null ? minToHHMM(shiftedEnd) : null };
+}
+
 async function assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, newWindow, rebooker }) {
   const preview = await rebooker.previewSeriesMove(service.id, targetDateStr, newWindow, { conn: trx });
-  const followerOccs = (preview?.occurrences || []).filter((occ) => occ?.id && String(occ.id) !== String(service.id));
-  if (!followerOccs.length) return;
-  const rows = await trx('scheduled_services')
-    .whereIn('id', followerOccs.map((occ) => occ.id))
-    .forShare()
-    .select(...SERIES_OCCURRENCE_COLS);
+  const occs = preview?.occurrences || [];
+  const followerOccs = occs.filter((occ) => occ?.id && String(occ.id) !== String(service.id));
+  const rows = followerOccs.length
+    ? await trx('scheduled_services').whereIn('id', followerOccs.map((occ) => occ.id)).forShare().select(...SERIES_OCCURRENCE_COLS)
+    : [];
   const byId = new Map((rows || []).map((r) => [String(r.id), r]));
   const seenIds = new Set([String(service.id), ...byId.keys()]);
-  const partnersByVisit = await loadCarriedPartnersByVisit(trx, rows, seenIds);
+  const partnersByVisit = await loadCarriedPartnersByVisit(trx, [service, ...(rows || [])], seenIds);
+  for (const partner of (service.visit_id ? partnersByVisit.get(String(service.visit_id)) || [] : [])) {
+    await assertOneSeriesOccurrenceInTrx({
+      trx, sib: partner, occDate: targetDateStr, occWindow: partnerShiftWindow(partner, service, newWindow),
+    });
+  }
   for (const occ of followerOccs) {
     const sib = byId.get(String(occ.id));
     const occDate = dateOnlyString(occ.to_date);
@@ -1817,7 +1829,9 @@ async function assertPreviewSeriesFollowersInTrx({ trx, service, targetDateStr, 
     const occWindow = occ.to_start ? { start: occ.to_start, end: occ.to_end || null } : { start: null, end: null };
     await assertOneSeriesOccurrenceInTrx({ trx, sib, occDate, occWindow });
     for (const partner of (sib.visit_id ? partnersByVisit.get(String(sib.visit_id)) || [] : [])) {
-      await assertOneSeriesOccurrenceInTrx({ trx, sib: partner, occDate, occWindow: null });
+      await assertOneSeriesOccurrenceInTrx({
+        trx, sib: partner, occDate, occWindow: partnerShiftWindow(partner, sib, occWindow),
+      });
     }
   }
 }
@@ -2794,20 +2808,75 @@ function isWindowlessPickHandOffRow(row, sourceDate, now) {
   return Boolean(rowDate && rowDate >= sourceDate);
 }
 
-async function allGroupMembersMatchTarget(conn, currentRow, target, loadGroupMembersFn) {
-  if (!currentRow?.visit_id) return true;
-  const members = await loadGroupMembersFn(conn, [currentRow.visit_id]).catch(() => null);
-  if (!Array.isArray(members) || !members.length) return false;
+function buildPlannedMembersMap(requestedIds, liveById, memberIdsByAnchor, expandedRows) {
+  const rowById = new Map((expandedRows || []).map((r) => [String(r.id), r]));
+  const plannedByAnchor = new Map();
+  for (const id of requestedIds) {
+    const anchor = liveById.get(id);
+    const mids = memberIdsByAnchor.get(id) || [];
+    if (!anchor || (!anchor.visit_id && mids.length <= 1)) continue;
+    const anchorStartMin = hhmmToMin(anchor.window_start);
+    const list = [];
+    for (const mid of mids) {
+      const m = rowById.get(String(mid)) || (String(mid) === id ? anchor : null);
+      if (!m) continue;
+      const mStartMin = hhmmToMin(m.window_start);
+      list.push({
+        id: String(mid),
+        offsetMin: mStartMin != null && anchorStartMin != null ? mStartMin - anchorStartMin : null,
+      });
+    }
+    if (list.length) plannedByAnchor.set(id, list);
+  }
+  return plannedByAnchor;
+}
+
+async function loadRecoveryGroupById({ conn, currentRow, plannedMembers, loadGroupMembersFn, loadStopByIdFn }) {
+  const members = currentRow?.visit_id ? await loadGroupMembersFn(conn, [currentRow.visit_id]) : [];
+  const byId = new Map((members || []).map((m) => [String(m.id), m]));
+  if (currentRow?.id && !byId.has(String(currentRow.id))) byId.set(String(currentRow.id), currentRow);
+  for (const pm of plannedMembers || []) {
+    if (!byId.has(String(pm.id))) {
+      const row = await loadStopByIdFn(conn, pm.id);
+      if (row) byId.set(String(pm.id), row);
+    }
+  }
+  return byId;
+}
+
+function plannedMemberMatchesTarget(m, pm, { anchorId, target, targetDate, targetStartMin, targetTech }) {
+  if (!m) return false;
+  if (String(m.id) === String(anchorId)) return rowMatchesTarget(m, target, { matchTech: true });
+  if (dateOnlyString(m.scheduled_date) !== targetDate) return false;
+  if (targetTech && String(m.technician_id || '') !== targetTech) return false;
+  const mStart = hhmmToMin(m.window_start);
+  if (pm && pm.offsetMin !== undefined) {
+    if (pm.offsetMin == null) return m.window_start == null;
+    return targetStartMin == null || mStart === targetStartMin + pm.offsetMin;
+  }
+  return targetStartMin == null || mStart == null || mStart >= targetStartMin;
+}
+
+async function verifyGroupMembersRecovery({ conn, currentRow, target, plannedMembers, loadGroupMembersFn, loadStopByIdFn }) {
+  const hasGroup = Boolean(currentRow?.visit_id) || (Array.isArray(plannedMembers) && plannedMembers.length > 1);
+  if (!hasGroup) return { status: 'ok' };
+  let byId;
+  try {
+    byId = await loadRecoveryGroupById({ conn, currentRow, plannedMembers, loadGroupMembersFn, loadStopByIdFn });
+  } catch (err) {
+    logger.warn(`[rain-out-batch] grouped recovery lookup failed for ${currentRow?.id} (keeping claim retryable): ${err.message}`);
+    return { status: 'recheck_failed' };
+  }
   const targetDate = dateOnlyString(target.date);
   const targetStartMin = hhmmToMin(target.window.start);
   const targetTech = target.technicianId ? String(target.technicianId) : null;
-  return members.every((m) => {
-    if (String(m.id) === String(currentRow.id)) return rowMatchesTarget(m, target, { matchTech: true });
-    if (dateOnlyString(m.scheduled_date) !== targetDate) return false;
-    if (targetTech && String(m.technician_id || '') !== targetTech) return false;
-    const mStart = hhmmToMin(m.window_start);
-    return targetStartMin == null || mStart == null || mStart >= targetStartMin;
-  });
+  const checks = Array.isArray(plannedMembers) && plannedMembers.length
+    ? plannedMembers.map((pm) => ({ row: byId.get(String(pm.id)), pm }))
+    : [...byId.values()].map((row) => ({ row, pm: null }));
+  const ok = checks.length > 0 && checks.every(({ row, pm }) => (
+    plannedMemberMatchesTarget(row, pm, { anchorId: currentRow.id, target, targetDate, targetStartMin, targetTech })
+  ));
+  return { status: ok ? 'ok' : 'incomplete' };
 }
 
 async function resumeInProgressStop(id, claim, ctx) {
@@ -2816,13 +2885,18 @@ async function resumeInProgressStop(id, claim, ctx) {
   const reqMove = moveById.get(id);
   const liveOnSource = liveById.get(id);
   const currentRow = liveOnSource || await loadStopByIdFn(conn, id).catch(() => null);
-  // Check whether the stop (and all grouped visit siblings) ALREADY reached
-  // the requested target BEFORE rerunning source-block checks: a same-day
-  // move still appears on sourceDate, while an incomplete cross-tech group
-  // split must stop rather than send a completion text.
+  // Check whether the stop (and EVERY originally planned grouped sibling)
+  // already reached the exact target BEFORE rerunning source-block checks; on
+  // transient lookup failure, keep the claim retryable rather than dropping notices.
   if (currentRow && reqMove?.target && rowMatchesTarget(currentRow, reqMove.target, { matchTech: true })) {
-    const groupComplete = await allGroupMembersMatchTarget(conn, currentRow, reqMove.target, loadGroupMembersFn);
-    if (!groupComplete) {
+    const groupCheck = await verifyGroupMembersRecovery({
+      conn, currentRow, target: reqMove.target, plannedMembers: claim.existing?.plannedMembers,
+      loadGroupMembersFn, loadStopByIdFn,
+    });
+    if (groupCheck.status === 'recheck_failed') {
+      return { id, ok: false, retryable: true, reason: 'group_recheck_failed' };
+    }
+    if (groupCheck.status !== 'ok') {
       await releaseBatchStopClaim(conn, cleanBatchKey, id, claim.raw);
       return { id, ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' };
     }
@@ -2900,13 +2974,13 @@ function terminalClaimResult(id, claim) {
 }
 
 async function commitOneStop(id, ctx) {
-  const { liveById, cleanBatchKey, now, getNow, conn, claimLeaseMs, recoveryOnly } = ctx;
+  const { liveById, plannedMembersByAnchor, cleanBatchKey, now, getNow, conn, claimLeaseMs, recoveryOnly } = ctx;
   const skipped = preClaimSkipResult(id, ctx);
   if (skipped) return skipped;
   const claimNow = typeof getNow === 'function' ? getNow() : now;
   const hasLiveOnSource = liveById.has(id);
   const claim = await claimBatchStop(conn, cleanBatchKey, id, claimNow, {
-    claimLeaseMs, hasLiveOnSource, allowInsert: !recoveryOnly,
+    claimLeaseMs, hasLiveOnSource, allowInsert: !recoveryOnly, plannedMembers: plannedMembersByAnchor?.get(id) || null,
   });
   const terminal = terminalClaimResult(id, claim);
   if (terminal) return terminal;
@@ -3008,9 +3082,10 @@ async function prepareCommitStopContext({
   const { memberIdsByAnchor, expandedRows } = await expandGroupedReminderRows(requestedIds, liveRows, {
     conn, loadGroupMembersFn: d.loadGroupMembersFn,
   });
+  const plannedMembersByAnchor = buildPlannedMembersMap(requestedIds, liveById, memberIdsByAnchor, expandedRows);
   const reminderState = await loadCommitReminderOffState(expandedRows, { conn, loadReminderOffIdsFn: d.loadReminderOffIdsFn });
   return {
-    liveById, memberIdsByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
+    liveById, memberIdsByAnchor, plannedMembersByAnchor, reminderState, resolvedBlock, pickSet, moveById, callList, qualityDates,
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, now: startNow, getNow, conn,
     rainOut: d.rainOut, rebooker: d.rebooker, loadStopByIdFn: d.loadStopByIdFn, loadGroupMembersFn: d.loadGroupMembersFn,
     applySeriesEffectsFn: d.applySeriesEffectsFn, syncReminderFn: d.syncReminderFn,

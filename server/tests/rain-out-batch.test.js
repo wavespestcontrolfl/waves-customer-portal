@@ -3923,6 +3923,74 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       });
       expect(sendSmsCrashMock).not.toHaveBeenCalled();
       expect(crashedRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
+
+      // Transient lookup error during grouped recovery preserves the claim (does not delete/drop notice)
+      const recheckFailConn = makeFakeConn();
+      const recheckKey = RainOutBatch.stopClaimKey('batch-grp-recheck', 'svc-g-anchor');
+      recheckFailConn._settings.set(recheckKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-grp-recheck',
+        serviceId: 'svc-g-anchor',
+        leaseToken: 'dead-worker-grp2',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+        plannedMembers: [{ id: 'svc-g-anchor', offsetMin: 0 }, { id: 'svc-g-sib', offsetMin: 60 }],
+      }));
+      const recheckFailRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-grp-recheck',
+        moves: [{ serviceId: 'svc-g-anchor', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: recheckFailConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async () => crashedAnchor,
+          loadGroupMembers: async () => { throw new Error('db connection reset'); },
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(sendSmsCrashMock).not.toHaveBeenCalled();
+      expect(recheckFailRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, retryable: true, reason: 'group_recheck_failed' });
+      expect(recheckFailConn._settings.get(recheckKey)).toBeDefined();
+
+      // Detached sibling missing from loadGroupMembers is still caught by plannedMembers
+      const detachedConn = makeFakeConn();
+      const detachedKey = RainOutBatch.stopClaimKey('batch-grp-detached', 'svc-g-anchor');
+      detachedConn._settings.set(detachedKey, JSON.stringify({
+        state: 'in_progress',
+        batchKey: 'batch-grp-detached',
+        serviceId: 'svc-g-anchor',
+        leaseToken: 'dead-worker-grp3',
+        leaseExpiresAt: new Date(MID_MORNING_ET.getTime() - 10_000).toISOString(),
+        at: new Date(MID_MORNING_ET.getTime() - 120_000).toISOString(),
+        plannedMembers: [{ id: 'svc-g-anchor', offsetMin: 0 }, { id: 'svc-g-detached', offsetMin: 60 }],
+      }));
+      const detachedRes = await RainOutBatch.commitBatchRainOut({
+        date: '2026-12-01',
+        block: 'morning',
+        reasonCode: 'weather_rain',
+        batchKey: 'batch-grp-detached',
+        moves: [{ serviceId: 'svc-g-anchor', target: { date: '2026-12-02', window: { start: '10:00', end: '11:00' }, technicianId: 'tech-matt' } }],
+        notifyCustomer: true,
+        now: MID_MORNING_ET,
+        conn: detachedConn,
+        deps: {
+          rebooker: { reschedule: jest.fn(), rescheduleSeries: jest.fn() },
+          rainOut: { sendMovedSms: sendSmsCrashMock, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+          loadDayStops: async () => [],
+          loadStopById: async (_conn, stopId) => (stopId === 'svc-g-detached'
+            ? makeStop({ id: 'svc-g-detached', visit_id: null, technician_id: 'tech-adam', scheduled_date: '2026-12-01', window_start: '09:00:00' })
+            : crashedAnchor),
+          loadGroupMembers: async () => [crashedAnchor],
+          loadReminderOffIds: async () => new Set(),
+        },
+      });
+      expect(detachedRes.results[0]).toMatchObject({ id: 'svc-g-anchor', ok: false, incompleteGroupRecovery: true, reason: 'visit_move_incomplete' });
     } finally {
       if (prevShift === undefined) delete process.env.GATE_TECH_SHIFT_HOURS;
       else process.env.GATE_TECH_SHIFT_HOURS = prevShift;
