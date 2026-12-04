@@ -84,13 +84,17 @@ describe('test-guards AST rules (owner 2026-12-04)', () => {
           maybeTest('runs with db', () => expect(1).toBe(1));
         });
         function fit(minutes) { return minutes <= 60; }
-        test('local fit helper and shadowed test param/const stay allowed', () => {
+        function helper(test) { const t = test; return t.skip; }
+        test('local fit helper and shadowed test param/const/alias stay allowed', () => {
           const obj = { skip: true, only: false, xit: 1 };
           const items = [{ skip: true }];
           const test = { skip: true };
+          const aliasLocal = test;
           expect(items.filter((t) => t.skip)).toHaveLength(1);
           expect(items.filter((test) => test.skip)).toHaveLength(1);
           expect(test.skip).toBe(true);
+          expect(aliasLocal.skip).toBe(true);
+          expect(helper({ skip: true })).toBe(true);
           expect(fit(30)).toBe(true);
           expect(obj.skip).toBe(true);
         });

@@ -94,22 +94,22 @@ function addRunnerDestructureKinds(idNode, map, rootAliases, mutedAliases) {
   }
 }
 
-function isConditionalTestAlias(node, rootAliases, runnerNs) {
+function isConditionalTestAlias(node, rootAliases, runnerNs, scopes = null) {
   if (!node || node.type !== 'ConditionalExpression') return false;
-  const ok = (b) => isTestRootChain(b, rootAliases, runnerNs)
-    || (isMemberLike(b) && isTestRootChain(b.object, rootAliases, runnerNs) && memberPropName(b) === 'skip');
+  const ok = (b) => isTestRootChain(b, rootAliases, runnerNs, scopes)
+    || (isMemberLike(b) && isTestRootChain(b.object, rootAliases, runnerNs, scopes) && memberPropName(b) === 'skip');
   return ok(node.consequent) && ok(node.alternate);
 }
 
-function isRunnerInitExpr(init, rootAliases, runnerNs) {
-  return isTestRootChain(init, rootAliases, runnerNs) || isConditionalTestAlias(init, rootAliases, runnerNs);
+function isRunnerInitExpr(init, rootAliases, runnerNs, scopes = null) {
+  return isTestRootChain(init, rootAliases, runnerNs, scopes) || isConditionalTestAlias(init, rootAliases, runnerNs, scopes);
 }
 
-function addSingleVarDeclKind(d, map, rootAliases, runnerNs, mutedAliases) {
+function addSingleVarDeclKind(d, map, rootAliases, runnerNs, mutedAliases, stack) {
   const isRunnerReq = isRunnerRequireCall(d.init);
   if (d.id?.type === 'Identifier') {
     const isMutedAlias = mutedAliases.has(d.id.name) && Boolean(d.init);
-    const isRootAlias = Boolean(d.init && (isRunnerReq || isRunnerInitExpr(d.init, rootAliases, runnerNs)));
+    const isRootAlias = Boolean(d.init && (isRunnerReq || isRunnerInitExpr(d.init, rootAliases, runnerNs, stack)));
     map.set(d.id.name, isMutedAlias ? 'muted' : (isRootAlias ? 'alias' : 'local'));
   } else if (isRunnerReq && d.id?.type === 'ObjectPattern') {
     addRunnerDestructureKinds(d.id, map, rootAliases, mutedAliases);
@@ -118,12 +118,12 @@ function addSingleVarDeclKind(d, map, rootAliases, runnerNs, mutedAliases) {
   }
 }
 
-function addVarDeclKinds(decl, map, rootAliases, runnerNs, mutedAliases = new Set()) {
+function addVarDeclKinds(decl, map, rootAliases, runnerNs, mutedAliases = new Set(), stack = null) {
   if (decl?.type !== 'VariableDeclaration') return;
-  for (const d of decl.declarations || []) addSingleVarDeclKind(d, map, rootAliases, runnerNs, mutedAliases);
+  for (const d of decl.declarations || []) addSingleVarDeclKind(d, map, rootAliases, runnerNs, mutedAliases, stack);
 }
 
-function addStmtDeclKinds(stmts, map, rootAliases, runnerNs, mutedAliases) {
+function addStmtDeclKinds(stmts, map, rootAliases, runnerNs, mutedAliases, stack) {
   for (const s of stmts || []) {
     if (s.type === 'FunctionDeclaration' || s.type === 'ClassDeclaration') {
       if (s.id?.type === 'Identifier') map.set(s.id.name, 'local');
@@ -137,22 +137,23 @@ function addStmtDeclKinds(stmts, map, rootAliases, runnerNs, mutedAliases) {
         map.set(name, kind);
       }
     } else {
-      addVarDeclKinds(s, map, rootAliases, runnerNs, mutedAliases);
+      addVarDeclKinds(s, map, rootAliases, runnerNs, mutedAliases, stack);
     }
   }
 }
 
-function collectScopeDecls(node, rootAliases = new Set(), runnerNs = new Set(), mutedAliases = new Set()) {
+function collectScopeDecls(node, rootAliases = new Set(), runnerNs = new Set(), mutedAliases = new Set(), parentScopes = []) {
   const map = new Map();
   if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
     if (node.id?.type === 'Identifier') map.set(node.id.name, 'local');
     (node.params || []).forEach((p) => addPatternKind(p, 'local', map));
   }
   if (node.type === 'CatchClause' && node.param) addPatternKind(node.param, 'local', map);
+  const stack = [...parentScopes, map];
   const stmts = Array.isArray(node.body) ? node.body : [];
-  addStmtDeclKinds(stmts, map, rootAliases, runnerNs, mutedAliases);
-  addVarDeclKinds(node.init, map, rootAliases, runnerNs, mutedAliases);
-  addVarDeclKinds(node.left, map, rootAliases, runnerNs, mutedAliases);
+  addStmtDeclKinds(stmts, map, rootAliases, runnerNs, mutedAliases, stack);
+  addVarDeclKinds(node.init, map, rootAliases, runnerNs, mutedAliases, stack);
+  addVarDeclKinds(node.left, map, rootAliases, runnerNs, mutedAliases, stack);
   return map;
 }
 
@@ -391,7 +392,7 @@ function walkScopedAst(node, visit, ctx, parent = null) {
   if (Array.isArray(node)) { for (const c of node) walkScopedAst(c, visit, ctx, parent); return; }
   const pushed = Boolean(node.type && SCOPE_NODES.has(node.type));
   if (pushed) {
-    const decls = collectScopeDecls(node, ctx.rootAliases, ctx.runnerNs, ctx.mutedAliases);
+    const decls = collectScopeDecls(node, ctx.rootAliases, ctx.runnerNs, ctx.mutedAliases, ctx.scopes);
     ctx.scopes.push(decls);
     if (ctx.constNames) ctx.constNames.push(collectScopeConsts(node, ctx.constNames, decls));
   }
