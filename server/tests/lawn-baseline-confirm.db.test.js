@@ -167,4 +167,122 @@ describeDb('confirmed lawn baseline transactions', () => {
     await knex('customer_properties').insert({ customer_id: f.customerId });
     expect((await history.historyBeforeVisit({ ...args, scheduledService: null }, knex)).previous).toBeNull();
   });
+
+  describe('auto-reset pre-tech-scoring AI baseline on first tech-scored visit (owner 2026-12-04)', () => {
+    const confirmTech = (row, updateData = {}) => installConfirmedBaseline(
+      { assessmentId: row.id, updateData, autoResetPreTechBaseline: true },
+      { knex },
+    );
+
+    async function insertRun(assessmentRow, { status = 'complete', reconciliation = {} } = {}) {
+      await knex('lawn_assessment_runs').insert({
+        assessment_id: assessmentRow.id,
+        customer_id: assessmentRow.customer_id,
+        service_id: assessmentRow.service_id,
+        status,
+        reconciliation: JSON.stringify(reconciliation),
+      });
+    }
+
+    test('first tech-scored visit resets prior scale-2 AI baseline, becomes Baseline #1, leaves old report intact, and Visit #2 compares against Visit #1', async () => {
+      const f = await fixture(knex);
+      const aiVisit = await f.visit(-30);
+      const aiRow = await f.assessment(aiVisit, { confirmed_by_tech: false, score_scale: 2, overall_score: 91 });
+      await insertRun(aiRow, { status: 'complete', reconciliation: {} });
+      await confirm(aiRow);
+
+      // Before the next visit confirms, customer keeps their existing AI history visible
+      expect((await history.latestForCustomer(f.customerId, {}, knex)).map((r) => r.id)).toEqual([aiRow.id]);
+
+      const techVisit1 = await f.visit(0);
+      const techRow1 = await f.assessment(techVisit1, { confirmed_by_tech: false, score_scale: 2, overall_score: 68 });
+      await insertRun(techRow1, { status: 'tech_scored', reconciliation: { score_source: 'tech' } });
+      const confirmed1 = await confirmTech(techRow1);
+      expect(confirmed1.is_baseline).toBe(true);
+      expect((await knex('lawn_assessments').where({ id: aiRow.id }).first()).is_baseline).toBe(false);
+
+      const resetsAfter1 = await knex('lawn_baseline_resets').where({ customer_id: f.customerId });
+      expect(resetsAfter1).toHaveLength(1);
+      expect(resetsAfter1[0]).toMatchObject({
+        property_id: f.property.id,
+        old_baseline_id: aiRow.id,
+        new_baseline_id: techRow1.id,
+        reset_by: history.TECH_SCORING_AUTO_RESET_BY,
+      });
+
+      // Tech visit #1 is Baseline #1 with no prior delta; older AI report keeps its own history
+      const h1 = await history.historyForAssessment(confirmed1, { knex });
+      expect(h1.rows.map((r) => r.id)).toEqual([techRow1.id]);
+      expect(h1.previous).toBeNull();
+      expect(h1.isBaseline).toBe(true);
+      const oldReport = await history.historyForAssessment(await knex('lawn_assessments').where({ id: aiRow.id }).first(), { knex });
+      expect(oldReport.rows.map((r) => r.id)).toEqual([aiRow.id]);
+
+      // Idempotency: re-confirming techRow1 never inserts a duplicate reset
+      await confirmTech(techRow1);
+      expect(await knex('lawn_baseline_resets').where({ customer_id: f.customerId })).toHaveLength(1);
+
+      // Visit #2 (tech-scored) must NOT reset again and must compare cleanly against Visit #1
+      const techVisit2 = await f.visit(14);
+      const techRow2 = await f.assessment(techVisit2, { confirmed_by_tech: false, score_scale: 2, overall_score: 76 });
+      await insertRun(techRow2, { status: 'tech_scored', reconciliation: { score_source: 'tech' } });
+      const confirmed2 = await confirmTech(techRow2);
+      expect(confirmed2.is_baseline).toBe(false);
+      expect(await knex('lawn_baseline_resets').where({ customer_id: f.customerId })).toHaveLength(1);
+      const h2 = await history.historyForAssessment(confirmed2, { knex });
+      expect(h2.rows.map((r) => r.id)).toEqual([techRow1.id, techRow2.id]);
+      expect(h2.previous.id).toBe(techRow1.id);
+      expect(h2.baseline.id).toBe(techRow1.id);
+    });
+
+    test('same-day earlier AI visit and next-day tech confirm both start cleanly as Baseline #1', async () => {
+      // Case A: same-day earlier AI visit followed by tech-scored visit
+      const f1 = await fixture(knex);
+      const sameDayAi = await f1.assessment(await f1.visit(0), { confirmed_by_tech: false, score_scale: 2 });
+      await insertRun(sameDayAi, { status: 'complete' });
+      await confirm(sameDayAi);
+      const sameDayTech = await f1.assessment(await f1.visit(0), { confirmed_by_tech: false, score_scale: 2 });
+      await insertRun(sameDayTech, { status: 'tech_scored', reconciliation: { score_source: 'tech' } });
+      const confirmedSameDay = await confirmTech(sameDayTech);
+      expect(confirmedSameDay.is_baseline).toBe(true);
+      expect((await history.historyForAssessment(confirmedSameDay, { knex })).rows.map((r) => r.id)).toEqual([sameDayTech.id]);
+      expect((await history.historyForAssessment(await knex('lawn_assessments').where({ id: sameDayAi.id }).first(), { knex })).rows.map((r) => r.id)).toEqual([sameDayAi.id]);
+
+      // Case B: yesterday's visit confirmed today (next-day confirm)
+      const f2 = await fixture(knex);
+      const oldAi = await f2.assessment(await f2.visit(-25), { confirmed_by_tech: false, score_scale: 2 });
+      await insertRun(oldAi, { status: 'complete' });
+      await confirm(oldAi);
+      const yesterdayTech = await f2.assessment(await f2.visit(-1), { confirmed_by_tech: false, score_scale: 2 });
+      await insertRun(yesterdayTech, { status: 'tech_scored', reconciliation: { score_source: 'tech' } });
+      const confirmedNextDay = await confirmTech(yesterdayTech);
+      expect(confirmedNextDay.is_baseline).toBe(true);
+      const hNextDay = await history.historyForAssessment(confirmedNextDay, { knex });
+      expect(hNextDay.rows.map((r) => r.id)).toEqual([yesterdayTech.id]);
+      expect(hNextDay.previous).toBeNull();
+      expect((await history.latestForCustomer(f2.customerId, {}, knex)).map((r) => r.id)).toEqual([yesterdayTech.id]);
+    });
+
+    test('skips auto-reset for scale-1-only history, empty history, AI-scored confirms, and backdated visits older than a newer confirmed visit', async () => {
+      // Scale-1-only prior baseline: sameScoreScale already isolates scale-2; zero reset rows, scale-1 flag untouched
+      const f1 = await fixture(knex);
+      const scale1 = await f1.assessment(await f1.visit(-40), { confirmed_by_tech: false, score_scale: null });
+      await confirm(scale1);
+      const scale2Tech = await f1.assessment(await f1.visit(0), { confirmed_by_tech: false, score_scale: 2 });
+      await insertRun(scale2Tech, { status: 'tech_scored', reconciliation: { score_source: 'tech' } });
+      expect((await confirmTech(scale2Tech)).is_baseline).toBe(true);
+      expect(await knex('lawn_baseline_resets').where({ customer_id: f1.customerId })).toEqual([]);
+      expect((await knex('lawn_assessments').where({ id: scale1.id }).first()).is_baseline).toBe(true);
+
+      // Backdated visit older than an existing confirmed AI visit: never auto-resets
+      const f2 = await fixture(knex);
+      const newerAi = await f2.assessment(await f2.visit(-5), { confirmed_by_tech: false, score_scale: 2 });
+      await insertRun(newerAi, { status: 'complete' });
+      await confirm(newerAi);
+      const olderBackdated = await f2.assessment(await f2.visit(-20), { confirmed_by_tech: false, score_scale: 2 });
+      await insertRun(olderBackdated, { status: 'tech_scored', reconciliation: { score_source: 'tech' } });
+      await confirmTech(olderBackdated);
+      expect(await knex('lawn_baseline_resets').where({ customer_id: f2.customerId })).toEqual([]);
+    });
+  });
 });
