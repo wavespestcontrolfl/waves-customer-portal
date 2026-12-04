@@ -1335,9 +1335,11 @@ const SPLIT_INSTALLMENT_CUE_RE = /\b(?:split(?:\s+it)?(?:\s+up)?(?:\s+into\s+(?:
 const SPLIT_INSTALLMENT_EXCLUDE_RE = /\b(?:after\s+that|additional|follow[- ]?up\s+is)\b|(?<!\bno\s)\bextra\b/i;
 const SPLIT_SAME_DAY_OR_TENDER_RE = /\b(?:(?:two|2|multiple|different|both|separate|each)\s+cards?|(?:between|across|on)\s+(?:two|2|multiple|different|both|separate)\s+(?:cards?|payment\s+methods?)|cash\s+and\s+card|card\s+and\s+cash|split[- ]?tender|up\s*front|all\s+today|both\s+(?:payments?\s+)?today|payments?\s+today|same\s+day)\b/i;
 const SPLIT_PERSON_SPLIT_RE = /\b(?:from\s+(?:you|me|him|her|them|each\s+person|your\s+(?:roommate|partner|spouse|tenant|landlord|neighbor))|roommates?|between\s+(?:us|you\s+and|people|tenants|roommates)|each\s+(?:person|tenant|roommate|unit))\b/i;
+const SPLIT_EXPLICIT_DATE_RE = /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|\d{1,2}\/\d{1,2})\b/i;
 const SPLIT_VISIT_CADENCE_RE = /\b(?:per\s+(?:visit|treatment|application|time)|each\s+(?:visit|treatment|application|time)|(?:first|1st|today|now)[^.]{0,40}(?:second|2nd|next|follow[- ]?up|back|later|visit\s+(?:2|two)|treatment\s+(?:2|two)|in\s+(?:two|2)\s+weeks|14\s+days)|(?:second|2nd|next|follow[- ]?up)\s+(?:visit|treatment|one)|(?:visit|treatment)\s+(?:2|two))\b/i;
 const SPLIT_TWO_TREATMENT_TOTAL_RE = /\b(?:two|2)\s+(?:treatments?|visits?|applications?)\b/i;
 const SPLIT_PACKAGE_TOTAL_RE = /\b(?:two|2|both|total|package|cleanout|treatments?|visits?)\b/i;
+const SPLIT_INSTALLMENT_VISIT2_MARKER = 'Split-installment visit 2';
 const MONEY_TOKEN_RE = /\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?:\s*(?:dollars?|bucks)\b)?|\b(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:dollars?|bucks)\b/gi;
 
 function toExactCents(amount) {
@@ -1384,7 +1386,7 @@ function hasAffirmativeSplitCue(halfQuote, halfCents, totalQuote = '') {
   const hasSplit = SPLIT_INSTALLMENT_CUE_RE.test(text);
   const repeats = quoteRepeatsExactCents(text, halfCents);
   return (SPLIT_VISIT_CADENCE_RE.test(text) && (hasSplit || repeats))
-    || (hasSplit && repeats && SPLIT_TWO_TREATMENT_TOTAL_RE.test(totalText));
+    || (hasSplit && repeats && !SPLIT_EXPLICIT_DATE_RE.test(text) && SPLIT_TWO_TREATMENT_TOTAL_RE.test(totalText));
 }
 
 function isSinglePackageSplitContext(v2Extraction, catalogRow) {
@@ -2024,6 +2026,7 @@ module.exports = {
   resolveCallBookingPrice,
   resolveTwoVisitSplitInstallment,
   buildSplitVisit1Patch,
+  SPLIT_INSTALLMENT_VISIT2_MARKER,
   resolveCallFollowUpPlan,
   callBookingInvoiceOnComplete,
   callFollowUpBillingShape,

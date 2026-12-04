@@ -3111,6 +3111,7 @@ describe('resolveTwoVisitSplitInstallment & split billing shape (owner 2026-12-0
       'Split the $350 across two cards, $175 on each.',
       '$175 from you and $175 from your roommate.',
       'Split it $175 from you and $175 from your roommate.',
+      'Split it into $175 Friday and $175 Saturday.',
     ]) {
       expect(resolveTwoVisitSplitInstallment({
         totalPrice: 350,

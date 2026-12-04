@@ -389,29 +389,37 @@ function pendingSettlementHold() {
 function summarizePriorInvoices(invoices, priorCents) {
   let paidCents = 0;
   for (const inv of invoices) {
-    if (String(inv.status || '').toLowerCase() !== 'paid') return { hold: true, paidCents: 0 };
+    const status = String(inv.status || '').toLowerCase();
+    if (status !== 'paid' && !(status === 'prepaid' && Boolean(inv.paid_at))) return { hold: true, paidCents: 0 };
     paidCents += Math.round(Number(inv.total ?? inv.amount_paid ?? 0) * 100);
   }
   return { hold: paidCents > 0 && paidCents < priorCents, paidCents };
 }
 
-async function resolvePriorSplitFollowupBilling(conn, sourceServiceId, cols = {}) {
+async function resolvePriorSplitFollowupBilling(conn, sourceServiceId, cols) {
+  const { SPLIT_INSTALLMENT_VISIT2_MARKER } = require('./call-booking-catalog');
+  if (!cols || !cols.internal_notes) return { priorBilling: null, holdReply: null };
   const InvoiceService = require('./invoice');
-  const selectCols = ['id', 'status', 'estimated_price', 'create_invoice_on_complete', 'payer_id'];
+  const selectCols = ['id', 'status', 'estimated_price', 'create_invoice_on_complete', 'payer_id', 'internal_notes'];
   if (cols.prepaid_amount) selectCols.push('prepaid_amount');
   let query = conn('scheduled_services').where({ followup_source_service_id: sourceServiceId, followup_included: false });
   if (typeof query.whereIn === 'function') query = query.whereIn('status', FOLLOWUP_CHILD_INACTIVE_STATUSES);
   if (typeof query.orderBy === 'function') query = query.orderBy('created_at', 'desc');
   const prior = await query.first(...selectCols);
-  const priorCents = Math.round(Number((prior && prior.estimated_price) || 0) * 100);
-  if (!prior || !FOLLOWUP_CHILD_INACTIVE_STATUSES.includes(String(prior.status || '').toLowerCase()) || priorCents <= 0) {
-    return { priorBilling: null, holdReply: null };
-  }
-  const prepaidCents = Math.round(Number(prior.prepaid_amount || 0) * 100);
+  if (!prior || !FOLLOWUP_CHILD_INACTIVE_STATUSES.includes(String(prior.status).toLowerCase())) return { priorBilling: null, holdReply: null };
+  const priorCents = Math.round(Number(prior.estimated_price) * 100);
+  if (!(priorCents > 0) || !String(prior.internal_notes).includes(SPLIT_INSTALLMENT_VISIT2_MARKER)) return { priorBilling: null, holdReply: null };
+  const prepaidCents = Math.round(Number(prior.prepaid_amount) * 100);
   if (prepaidCents >= priorCents) return { priorBilling: null, holdReply: null };
   if (prepaidCents > 0) return pendingSettlementHold();
 
-  const unresolved = await InvoiceService.unresolvedInvoicesForCancelledService(conn, prior.id).select('id', 'status', 'total');
+  const packetItem = await conn('visit_completion_packet_items')
+    .where({ scheduled_service_id: prior.id })
+    .whereNotNull('invoice_id')
+    .first('invoice_id');
+  if (packetItem) return pendingSettlementHold();
+
+  const unresolved = await InvoiceService.unresolvedInvoicesForCancelledService(conn, prior.id).select('id', 'status', 'total', 'paid_at');
   const summary = summarizePriorInvoices(Array.isArray(unresolved) ? unresolved : [], priorCents);
   if (summary.hold) return pendingSettlementHold();
   if (summary.paidCents >= priorCents) return { priorBilling: null, holdReply: null };
@@ -434,13 +442,14 @@ function applyFollowupBilling(insertData, cols, svc, priorBilling) {
     insertData.notes = baseNotes;
     if (cols.estimated_price) insertData.estimated_price = 0;
     if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = false;
+    if (cols.payer_id) delete insertData.payer_id;
     return;
   }
   insertData.followup_included = false;
   insertData.notes = `${baseNotes}${suffix}`;
   if (cols.estimated_price) insertData.estimated_price = priorBilling.estimated_price;
   if (cols.create_invoice_on_complete) insertData.create_invoice_on_complete = priorBilling.create_invoice_on_complete;
-  if (cols.payer_id && (priorBilling.payer_id || svc.payer_id)) insertData.payer_id = priorBilling.payer_id || svc.payer_id;
+  if (cols.payer_id) insertData.payer_id = priorBilling.payer_id ?? null;
 }
 
 function buildFollowupInsert(svc, cols, { date, windowStart, windowEnd, technicianOverride, priorBilling = null }) {

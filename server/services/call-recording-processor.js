@@ -21917,7 +21917,7 @@ const CallRecordingProcessor = {
                               ? 'Treatment 2 of a two-treatment package, booked from the phone call at the same time as visit 1. The customer gets reminders and can reschedule.'
                               : 'Booked from phone call — confirm exact time with the customer before dispatch.',
                             splitInstallment
-                              ? `Split-installment visit 2 ($${splitInstallment.visit2Price.toFixed(2)} of $${splitInstallment.totalPrice.toFixed(2)}).`
+                              ? `${require('./call-booking-catalog').SPLIT_INSTALLMENT_VISIT2_MARKER} ($${splitInstallment.visit2Price.toFixed(2)} of $${splitInstallment.totalPrice.toFixed(2)}).`
                               : null,
                             `Call SID: ${callSid}.`,
                           ].filter(Boolean).join(' '),

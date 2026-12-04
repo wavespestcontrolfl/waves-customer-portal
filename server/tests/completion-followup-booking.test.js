@@ -429,10 +429,12 @@ describe('route check on saves', () => {
 });
 
 describe('cancelled split-installment Visit 2 rebook preservation', () => {
-  function installSplitRebook({ priorChild, priorInvoice = null, priorInvoices = null } = {}) {
+  const SPLIT_NOTE = 'Treatment 2. Split-installment visit 2 ($175.00 of $350.00).';
+
+  function installSplitRebook({ priorChild, priorInvoice = null, priorInvoices = null, packetItem = null } = {}) {
     const writes = [];
     const cols = {
-      ...COLS, estimated_price: {}, create_invoice_on_complete: {}, payer_id: {}, prepaid_amount: {},
+      ...COLS, estimated_price: {}, create_invoice_on_complete: {}, payer_id: {}, prepaid_amount: {}, internal_notes: {},
     };
     const invoiceList = Array.isArray(priorInvoices) ? priorInvoices : (priorInvoice ? [priorInvoice] : []);
     const makeTxOrDb = (isTx) => (table) => {
@@ -457,6 +459,7 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       const chain = {
         where: (w) => { evalWhereArg(w); return chain; },
         whereNull: () => chain,
+        whereNotNull: () => chain,
         whereIn: () => { hasWhereIn = true; return chain; },
         whereNotIn: (_col, vals) => { notInStatuses = Array.isArray(vals) ? vals : []; return chain; },
         orderBy: () => chain,
@@ -470,6 +473,7 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
         then: (onFulfilled, onRejected) => Promise.resolve(table === 'invoices' ? matchingInvoices() : []).then(onFulfilled, onRejected),
         first: async () => {
           if (table === 'service_records') return FROZEN;
+          if (table === 'visit_completion_packet_items') return packetItem;
           if (table === 'invoices') return matchingInvoices()[0] || null;
           if (table === 'scheduled_services') {
             if (hasWhereIn && filter.followup_included === false) return priorChild;
@@ -486,10 +490,10 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
     return { writes };
   }
 
-  test('carries outstanding $175 installment and invoice flag when rebooking a cancelled split Visit 2', async () => {
+  test('carries outstanding $175 installment and exact payer override when rebooking a cancelled split Visit 2', async () => {
     const { writes } = installSplitRebook({
       priorChild: {
-        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: 'payer-1',
+        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: 'payer-1', internal_notes: SPLIT_NOTE,
       },
     });
     const out = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
@@ -501,11 +505,28 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       create_invoice_on_complete: true,
       payer_id: 'payer-1',
     }));
+
+    // Cleared payer override (null) is preserved instead of falling back to parent payer_id
+    const clearedPayer = installSplitRebook({
+      priorChild: {
+        id: 'old-fu-cleared', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE,
+      },
+    });
+    await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(clearedPayer.writes[0].row.payer_id).toBeNull();
   });
 
-  test('does not carry installment if the cancelled child already has an active invoice, but keeps it for canceled (single-L) and holds pending void', async () => {
+  test('enforces split provenance, single-L canceled, settled prepaid, packet holds, unsettled holds, and billing pin drift', async () => {
+    // Legacy/manual priced non-split child (missing Split-installment visit 2 provenance) stays $0 included
+    const legacyChild = installSplitRebook({
+      priorChild: { id: 'old-legacy', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: 'Manual follow-up.' },
+    });
+    const legacyOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(legacyOut.status).toBe(200);
+    expect(legacyChild.writes[0].row).toEqual(expect.objectContaining({ followup_included: true, estimated_price: 0 }));
+
     const canceledPrior = installSplitRebook({
-      priorChild: { id: 'old-fu-1l', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null },
+      priorChild: { id: 'old-fu-1l', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE },
       priorInvoice: { id: 'inv-1l', status: 'canceled' },
     });
     const out1l = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
@@ -519,7 +540,7 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
 
     for (const unsettledStatus of ['sent', 'sending', 'processing']) {
       const pendingSettle = installSplitRebook({
-        priorChild: { id: 'old-fu-void', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null },
+        priorChild: { id: 'old-fu-void', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE },
         priorInvoice: { id: `inv-${unsettledStatus}`, status: unsettledStatus },
       });
       const held = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
@@ -528,9 +549,19 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       expect(pendingSettle.writes).toEqual([]);
     }
 
+    // Packet-billed child holds 409 for settlement reconciliation
+    const packetHeld = installSplitRebook({
+      priorChild: { id: 'old-fu-pkt', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: SPLIT_NOTE },
+      packetItem: { invoice_id: 'pkt-inv-1' },
+    });
+    const pktOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(pktOut.status).toBe(409);
+    expect(pktOut.body.code).toBe('followup_prior_invoice_pending_settlement');
+    expect(packetHeld.writes).toEqual([]);
+
     const paid = installSplitRebook({
       priorChild: {
-        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null,
+        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE,
       },
       priorInvoice: { id: 'inv-1', status: 'paid', total: '175.00', linkVia: 'service_record_id' },
     });
@@ -542,9 +573,18 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       create_invoice_on_complete: false,
     }));
 
+    // Settled credit-covered prepaid invoice (paid_at set) waives charge without blocking
+    const creditPrepaid = installSplitRebook({
+      priorChild: { id: 'old-fu-cr', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: SPLIT_NOTE },
+      priorInvoice: { id: 'inv-cr', status: 'prepaid', paid_at: '2026-10-01T12:00:00Z', total: '175.00' },
+    });
+    const crOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
+    expect(crOut.status).toBe(200);
+    expect(creditPrepaid.writes[0].row).toEqual(expect.objectContaining({ followup_included: true, estimated_price: 0 }));
+
     // Full prepayment on cancelled child -> does not double-charge
     const prepaid = installSplitRebook({
-      priorChild: { id: 'old-fu-pre', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, prepaid_amount: '175.00' },
+      priorChild: { id: 'old-fu-pre', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, prepaid_amount: '175.00', internal_notes: SPLIT_NOTE },
     });
     const prepaidOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
     expect(prepaidOut.status).toBe(200);
@@ -556,7 +596,7 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
       [{ id: 'inv-paid', status: 'paid', total: '175.00' }, { id: 'inv-extra', status: 'sent', total: '175.00' }],
     ]) {
       const heldSettle = installSplitRebook({
-        priorChild: { id: 'old-fu-mix', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true },
+        priorChild: { id: 'old-fu-mix', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, internal_notes: SPLIT_NOTE },
         priorInvoices: invs,
       });
       const heldOut = await bookCompletionFollowup({ serviceId: 'svc-1', useSuggestedDate: true, isAdmin: true });
@@ -569,7 +609,7 @@ describe('cancelled split-installment Visit 2 rebook preservation', () => {
   test('refuses commit if resolved split billing drifts from approved IB card expectation', async () => {
     const { writes } = installSplitRebook({
       priorChild: {
-        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null,
+        id: 'old-fu', status: 'cancelled', estimated_price: '175.00', create_invoice_on_complete: true, payer_id: null, internal_notes: SPLIT_NOTE,
       },
     });
     await expect(bookCompletionFollowup({
