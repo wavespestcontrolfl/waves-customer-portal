@@ -4,7 +4,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, addETDays } = require('../utils/datetime-et');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX, isAlwaysFreeServiceType } = require('./no-cost-visit-types');
 const { TERMINAL_STATUSES, isMembershipCustomerRow, notMembershipCustomerSql } = require('./waveguard-existing-services');
@@ -173,12 +173,17 @@ async function alertOvernightPre8AmVisit(mode, visit) {
     logger.info(`[unified-card-add-sweep] shadow would_alert_pre8am visit=${visit.id} customer=${visit.customer_id}`);
     return 'shadow';
   }
-  await require('./notification-service').notifyAdmin(
-    'billing',
-    'Collect payment at door — overnight pre-8 AM booking',
-    `Visit ${visit.id} (${visit.service_type || 'service'}, $${Number(visit.estimated_price).toFixed(2)}) started before 8:00 AM ET so no card-add link was queued.`,
-    { link: '/admin/dispatch', dedupeKey: `unified-card-add:pre8am:${visit.id}` },
-  );
+  const amt = Number(visit.estimated_price).toFixed(2);
+  await require('./admin-alert-compose').raiseAdminAlert('billing', {
+    area: 'Billing',
+    action: 'Collect payment at door for early visit',
+    why: `Overnight booking ($${amt}) started before 8 AM so no card link went out.`,
+    severity: 'needs-you',
+    link: '/admin/dispatch',
+    subject: { type: 'visit', id: String(visit.id) },
+    doneWhen: 'payment_collected_at_door',
+    who: 'person',
+  }, { dedupeKey: `unified-card-add:pre8am:${visit.id}` });
   return 'live';
 }
 
@@ -359,7 +364,7 @@ async function runCardAddMissMonitor(dbh = db, { now = new Date() } = {}) {
   if (!sinceDate) return { skipped: true, reason: 'since_cutoff_missing' };
 
   const todayEt = etDateString(now);
-  const horizonEt = etDateString(new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000));
+  const horizonEt = etDateString(addETDays(now, 2));
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
   const rows = await queryUnifiedCardCandidates(dbh, {
     now, sinceDate, todayEt, horizonEt, monitorBefore: oneHourAgo,
@@ -368,12 +373,17 @@ async function runCardAddMissMonitor(dbh = db, { now = new Date() } = {}) {
   const uncovered = await filterUncoveredMonitorVisits(dbh, rows, now);
   logger.info(`[unified-card-add-monitor] mode=${mode} uncovered_48h=${uncovered}`);
   if (mode === 'live' && uncovered >= 2) {
-    await require('./notification-service').notifyAdmin(
-      'system',
-      `Card-add check: ${uncovered} priced first-time stops in 48h lack a card link`,
-      `Read-only 48h monitor found ${uncovered} upcoming priced first-time stops without a saved card, hold, or card request link.`,
-      { link: '/admin/dispatch', dedupeKey: `unified-card-add:miss-monitor:${todayEt}`, metadata: { feed: 'activity', severity: 'fyi' } },
-    ).catch((e) => logger.warn(`[unified-card-add-monitor] alert failed: ${e.message}`));
+    await require('./admin-alert-compose').raiseAdminAlert('system', {
+      area: 'Billing',
+      action: `${uncovered} stops in 48 hours lack a card link`,
+      why: 'Upcoming priced first-time visits have no saved card, hold, or card link yet.',
+      severity: 'fyi',
+      link: '/admin/dispatch',
+      subject: { type: 'check', id: `unified-card-add:${todayEt}` },
+      doneWhen: 'missing_card_links_reviewed',
+      who: 'either',
+    }, { fyiRow: true, dedupeKey: `unified-card-add:miss-monitor:${todayEt}`, metadata: { feed: 'activity' } })
+      .catch((e) => logger.warn(`[unified-card-add-monitor] alert failed: ${e.message}`));
   }
   return { mode, uncovered };
 }

@@ -497,8 +497,8 @@ describe('cross-call consent hold & runtime sweep orchestration', () => {
     expect(notifySpy).toHaveBeenCalledTimes(1);
     expect(notifySpy).toHaveBeenCalledWith(
       'billing',
-      'Collect payment at door — overnight pre-8 AM booking',
-      expect.stringContaining('v-pre8'),
+      'Billing — Collect payment at door for early visit',
+      expect.stringContaining('$175.00'),
       expect.objectContaining({ dedupeKey: 'unified-card-add:pre8am:v-pre8' }),
     );
     expect(SETTLE_AGE_MINUTES).toBe(3);
@@ -670,11 +670,11 @@ describe('cross-call consent hold & runtime sweep orchestration', () => {
     expect(out).toEqual({ mode: 'live', uncovered: 2 });
     expect(notifySpy).toHaveBeenCalledWith(
       'system',
-      expect.stringContaining('2 priced first-time stops'),
+      'Billing — 2 stops in 48 hours lack a card link',
       expect.any(String),
       expect.objectContaining({
         dedupeKey: 'unified-card-add:miss-monitor:2026-12-04',
-        metadata: { feed: 'activity', severity: 'fyi' },
+        metadata: expect.objectContaining({ feed: 'activity', severity: 'fyi' }),
       }),
     );
   });
