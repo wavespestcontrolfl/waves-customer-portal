@@ -94,7 +94,11 @@ async function phoneConvertedSince(phone, sinceTs, est = null) {
 
     if (guardsActive) {
       const upcomingAssessment = await scopeToUpcomingAssessments(
-        baseBookingQuery().leftJoin('services as s', 's.id', 'ss.service_id'),
+        db('scheduled_services as ss')
+          .join('customers as c', 'ss.customer_id', 'c.id')
+          .leftJoin('services as s', 's.id', 'ss.service_id')
+          .where((q) => q.whereNull('ss.status').orWhereNotIn('ss.status', NON_LIVE_APPOINTMENT_STATUSES))
+          .whereRaw("RIGHT(regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g'), 10) = ?", [ten]),
         etDateString(),
         'ss',
         's',

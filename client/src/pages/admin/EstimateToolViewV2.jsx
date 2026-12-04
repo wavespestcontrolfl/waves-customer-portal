@@ -2211,7 +2211,12 @@ function FirstVisitDiscountControl({
   );
 }
 
-const ALLOWED_DRAFT_OT_LAWN_TYPES = new Set(["FERT", "WEED", "PEST", "FUNGICIDE"]);
+const DRAFT_ENUM_ALLOWLIST = {
+  otLawnType: new Set(["FERT", "WEED", "PEST", "FUNGICIDE"]),
+  roachType: new Set(["REGULAR", "GERMAN"]),
+  germanRoachSeverity: new Set(["light", "moderate", "heavy"]),
+  roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
+};
 
 function hydratedDraftServicePrefillFields(d) {
   if (!d || d.inputs) return {};
@@ -2219,9 +2224,7 @@ function hydratedDraftServicePrefillFields(d) {
   if (d.draftRequestedServices && typeof d.draftRequestedServices === "object") {
     for (const [k, v] of Object.entries(d.draftRequestedServices)) {
       if (k.startsWith("svc") && v === true) out[k] = true;
-    }
-    if (ALLOWED_DRAFT_OT_LAWN_TYPES.has(d.draftRequestedServices.otLawnType)) {
-      out.otLawnType = d.draftRequestedServices.otLawnType;
+      else if (DRAFT_ENUM_ALLOWLIST[k]?.has(v)) out[k] = v;
     }
   }
   if (d.serviceInterest) out.leadServiceInterest = d.serviceInterest;

@@ -107,8 +107,7 @@ async function customerConvertedSince(est) {
         db("scheduled_services")
           .leftJoin("services", "services.id", "scheduled_services.service_id")
           .where({ "scheduled_services.customer_id": est.customer_id })
-          .whereNotIn("scheduled_services.status", NON_LIVE_APPOINTMENT_STATUSES)
-          .where("scheduled_services.created_at", ">=", createdAt),
+          .where((q) => q.whereNull("scheduled_services.status").orWhereNotIn("scheduled_services.status", NON_LIVE_APPOINTMENT_STATUSES)),
         etDateString(),
         "scheduled_services",
         "services",

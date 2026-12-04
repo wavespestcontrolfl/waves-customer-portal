@@ -3,93 +3,50 @@
 /**
  * Pure mapper from automated/external draft estimate data (where builder `inputs`
  * is null — e.g. lead_webhook, quote_wizard, or estimator_engine drafts) to the
- * Admin Estimate Builder's `svc*` checkboxes, `otLawnType`, and `areaAddOns`.
+ * Admin Estimate Builder's `svc*` checkboxes, treatment subtypes, and `areaAddOns`.
  */
 
-// Canonical alphanumeric-only keys (lowercased, punctuation/underscores stripped).
-const STRUCTURED_SERVICE_KEY_MAP = Object.freeze({
-  pest: 'svcPest',
-  pestcontrol: 'svcPest',
-  commercialpest: 'svcPest',
-  onetimepest: 'svcOnetimePest',
-  lawn: 'svcLawn',
-  lawncare: 'svcLawn',
-  commerciallawn: 'svcLawn',
-  onetimelawn: 'svcOnetimeLawn',
-  lawnpestcontrol: 'svcOnetimeLawn',
-  treeshrub: 'svcTs',
-  commercialtreeshrub: 'svcTs',
-  palm: 'svcInjection',
-  palminjection: 'svcInjection',
-  palmlethalbronzinglabtest: 'svcInjection',
-  mosquito: 'svcMosquito',
-  mosquitocontrol: 'svcMosquito',
-  commercialmosquito: 'svcMosquito',
-  mosquitomisting: 'svcMisting',
-  onetimemosquito: 'svcOnetimeMosquito',
-  termite: 'svcTermiteBait',
-  termitebait: 'svcTermiteBait',
-  termitebaitinstall: 'svcTermiteBait',
-  termitebond: 'svcTermiteBait',
-  termitestationrental: 'svcTermiteBait',
-  commercialtermitebait: 'svcTermiteBait',
-  wdo: 'svcWdo',
-  wdoinspection: 'svcWdo',
-  trenching: 'svcTrenching',
-  onetimetrenching: 'svcTrenching',
-  boracare: 'svcBoracare',
-  preslabtermiticide: 'svcPreslab',
-  preslabtermidor: 'svcPreslab',
-  preslab: 'svcPreslab',
-  foam: 'svcFoam',
-  foamdrill: 'svcFoam',
-  termitefoam: 'svcFoam',
-  foamrecurring: 'svcFoamRecurring',
-  termitefoamrecurring: 'svcFoamRecurring',
-  rodentbait: 'svcRodentBait',
-  rodentbaitsetup: 'svcRodentBait',
-  commercialrodentbait: 'svcRodentBait',
-  rodenttrapping: 'svcRodentTrap',
-  rodenttrappingfollowup: 'svcRodentTrap',
-  rodenttrappingfollowups: 'svcRodentTrap',
-  rodenttrappingemergencysurcharge: 'svcRodentTrap',
-  traponlyretainer: 'svcTrapOnlyRetainer',
-  traponlysetup: 'svcTrapOnlyRetainer',
-  traponlyextracallback: 'svcTrapOnlyRetainer',
-  rodentexclusion: 'svcExclusion',
-  exclusion: 'svcExclusion',
-  exclusionv2: 'svcExclusion',
-  rodentwiremesh: 'svcExclusion',
-  rodentbirdboxes: 'svcExclusion',
-  rodentbirdbox: 'svcExclusion',
-  rodentplugging: 'svcExclusion',
-  rodentguarantee: 'svcRodentGuarantee',
-  rodentguaranteecombo: 'svcRodentGuarantee',
-  sanitation: 'svcRodentSanitation',
-  rodentsanitation: 'svcRodentSanitation',
-  deadanimal: 'svcRodentDeadAnimal',
-  deadanimalremoval: 'svcRodentDeadAnimal',
-  rodentdeadanimalremoval: 'svcRodentDeadAnimal',
-  germanroach: 'svcRoach',
-  germanroachinitial: 'svcRoach',
-  pestinitialroach: 'svcRoach',
-  flea: 'svcFlea',
-  fleapackage: 'svcFlea',
-  fleaelimination: 'svcFlea',
-  fleaexterior: 'svcFleaExterior',
-  fireant: 'svcFireAnt',
-  tickcontrol: 'svcTickControl',
-  bedbug: 'svcBedbug',
-  stinging: 'svcWasp',
-  stingingv2: 'svcWasp',
-  stinginginsect: 'svcWasp',
-  stinginginsectv2: 'svcWasp',
-  wasp: 'svcWasp',
-  plugging: 'svcPlugging',
-  lawnplugging: 'svcPlugging',
-  topdressing: 'svcTopdress',
-  dethatching: 'svcDethatch',
-});
+const { mapServiceInterestToEstimateServices } = require('./lead-estimate-automation');
+
+// Canonical alphanumeric-only keys (lowercased, punctuation/underscores stripped), grouped by checkbox.
+const SERVICE_KEY_GROUPS = Object.freeze([
+  ['svcPest', ['pest', 'pestcontrol', 'commercialpest']],
+  ['svcOnetimePest', ['onetimepest']],
+  ['svcLawn', ['lawn', 'lawncare', 'commerciallawn']],
+  ['svcOnetimeLawn', ['onetimelawn', 'lawnpestcontrol']],
+  ['svcTs', ['treeshrub', 'commercialtreeshrub']],
+  ['svcInjection', ['palm', 'palminjection', 'palmlethalbronzinglabtest']],
+  ['svcMosquito', ['mosquito', 'mosquitocontrol', 'commercialmosquito']],
+  ['svcMisting', ['mosquitomisting']],
+  ['svcOnetimeMosquito', ['onetimemosquito']],
+  ['svcTermiteBait', ['termite', 'termitebait', 'termitebaitinstall', 'termitebond', 'termitestationrental', 'commercialtermitebait']],
+  ['svcWdo', ['wdo', 'wdoinspection']],
+  ['svcTrenching', ['trenching', 'onetimetrenching']],
+  ['svcBoracare', ['boracare']],
+  ['svcPreslab', ['preslabtermiticide', 'preslabtermidor', 'preslab']],
+  ['svcFoam', ['foam', 'foamdrill', 'termitefoam']],
+  ['svcFoamRecurring', ['foamrecurring', 'termitefoamrecurring']],
+  ['svcRodentBait', ['rodentbait', 'rodentbaitsetup', 'commercialrodentbait']],
+  ['svcRodentTrap', ['rodenttrapping', 'rodenttrappingfollowup', 'rodenttrappingfollowups', 'rodenttrappingemergencysurcharge']],
+  ['svcTrapOnlyRetainer', ['traponlyretainer', 'traponlysetup', 'traponlyextracallback']],
+  ['svcExclusion', ['rodentexclusion', 'exclusion', 'exclusionv2', 'rodentwiremesh', 'rodentbirdboxes', 'rodentbirdbox', 'rodentplugging']],
+  ['svcRodentGuarantee', ['rodentguarantee', 'rodentguaranteecombo']],
+  ['svcRodentSanitation', ['sanitation', 'rodentsanitation']],
+  ['svcRodentDeadAnimal', ['deadanimal', 'deadanimalremoval', 'rodentdeadanimalremoval']],
+  ['svcRoach', ['germanroach', 'germanroachinitial']],
+  ['svcFlea', ['flea', 'fleapackage', 'fleaelimination']],
+  ['svcFleaExterior', ['fleaexterior']],
+  ['svcFireAnt', ['fireant']],
+  ['svcTickControl', ['tickcontrol']],
+  ['svcBedbug', ['bedbug']],
+  ['svcWasp', ['stinging', 'stingingv2', 'stinginginsect', 'stinginginsectv2', 'wasp']],
+  ['svcPlugging', ['plugging', 'lawnplugging']],
+  ['svcTopdress', ['topdressing']],
+  ['svcDethatch', ['dethatching']],
+]);
+const STRUCTURED_SERVICE_KEY_MAP = Object.freeze(
+  Object.fromEntries(SERVICE_KEY_GROUPS.flatMap(([cb, keys]) => keys.map((k) => [k, cb]))),
+);
 
 const ONE_TIME_LAWN_TYPE_MAP = Object.freeze({
   fert: 'FERT',
@@ -101,27 +58,12 @@ const ONE_TIME_LAWN_TYPE_MAP = Object.freeze({
   fungicide: 'FUNGICIDE',
 });
 
-const INTEREST_TEXT_RULES = Object.freeze([
-  [/\b(pre[\s-]*slab|pre[\s-]*construction)\b/, () => 'svcPreslab'],
-  [/\bwdo\b/, () => 'svcWdo'],
-  [/\bbora[\s-]*care\b/, () => 'svcBoracare'],
-  [/\btrench(ing)?\b/, () => 'svcTrenching'],
-  [/\btermite\b/, () => 'svcTermiteBait'],
-  [/\b(tree|shrub|ornamental)\b/, () => 'svcTs'],
-  [/\bpalm\b/, () => 'svcInjection'],
-  [/\b(mosquito\s*misting|misting\s*system)\b/, () => 'svcMisting'],
-  [/\bmosquito\b/, (s) => (/\bone[\s-]*time\b/.test(s) ? 'svcOnetimeMosquito' : 'svcMosquito')],
-  [/\b(german\s*roach|roach\s*cleanout)\b/, () => 'svcRoach'],
-  [/\bbed\s*bug\b/, () => 'svcBedbug'],
-  [/\b(wasp|hornet|yellow\s*jacket|stinging)\b/, () => 'svcWasp'],
-  [/\bflea\b/, () => 'svcFlea'],
-  [/\bfire\s*ant\b/, () => 'svcFireAnt'],
-  [/\btick\b/, () => 'svcTickControl'],
-  [/\bexclusion\b/, () => 'svcExclusion'],
-  [/\b(rodent|rat|mice|mouse)\b/, (s) => (/\b(bait|monitor|station)\w*\b/.test(s) ? 'svcRodentBait' : 'svcRodentTrap')],
-  [/\b(lawn|turf|fertiliz|weed|chinch|grass)\b/, (s) => (/\bone[\s-]*time\b/.test(s) ? 'svcOnetimeLawn' : 'svcLawn')],
-  [/\b(pest|ant|spider|roach|cockroach|bug|insect|general)\b/, (s) => (/\bone[\s-]*time\b/.test(s) ? 'svcOnetimePest' : 'svcPest')],
-]);
+const GERMAN_SEVERITY_MAP = Object.freeze({
+  light: 'light',
+  moderate: 'moderate',
+  medium: 'moderate',
+  heavy: 'heavy',
+});
 
 function canonicalKey(raw) {
   return String(raw || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -139,14 +81,45 @@ function addAreaAddOnEntry(flags, entry) {
   flags.areaAddOns.push(item);
 }
 
-function applyOneTimeLawnSubtype(key, val, flags) {
+function normalizedRoachModifier(raw) {
+  const k = canonicalKey(raw);
+  if (k === 'german') return 'GERMAN';
+  if (k === 'regular' || k === 'native') return 'REGULAR';
+  return null;
+}
+
+function applyServiceSubtypes(key, val, flags) {
   if (key === 'lawnpestcontrol') {
     flags.otLawnType = 'PEST';
     return;
   }
-  if (key !== 'onetimelawn' || !val || typeof val !== 'object') return;
-  const mapped = ONE_TIME_LAWN_TYPE_MAP[canonicalKey(val.treatmentType || val.type)];
-  if (mapped && !flags.otLawnType) flags.otLawnType = mapped;
+  if (!val || typeof val !== 'object') return;
+  if (key === 'onetimelawn') {
+    const mapped = ONE_TIME_LAWN_TYPE_MAP[canonicalKey(val.treatmentType || val.type)];
+    if (mapped && !flags.otLawnType) flags.otLawnType = mapped;
+    return;
+  }
+  if (key === 'pest' || key === 'pestcontrol') {
+    const mod = normalizedRoachModifier(val.roachType);
+    if (mod) flags.roachModifier = mod;
+    return;
+  }
+  if (key === 'germanroach' || key === 'germanroachinitial') {
+    flags.roachType = 'GERMAN';
+    const sev = GERMAN_SEVERITY_MAP[canonicalKey(val.severity)];
+    if (sev) flags.germanRoachSeverity = sev;
+  }
+}
+
+function applyPestInitialRoach(val, flags) {
+  const obj = val && typeof val === 'object' ? val : {};
+  const mod = normalizedRoachModifier(obj.roachType) || 'REGULAR';
+  if (obj.standalone === true) {
+    flags.svcRoach = true;
+    flags.roachType = mod;
+  } else {
+    flags.roachModifier = mod;
+  }
 }
 
 function collectFromServiceMap(obj, flags) {
@@ -160,10 +133,14 @@ function collectFromServiceMap(obj, flags) {
   for (const [rawKey, val] of Object.entries(obj)) {
     if (!val || val === false || (typeof val === 'object' && val.enabled === false)) continue;
     const key = canonicalKey(rawKey);
+    if (key === 'pestinitialroach') {
+      applyPestInitialRoach(val, flags);
+      continue;
+    }
     const cb = STRUCTURED_SERVICE_KEY_MAP[key];
     if (cb) {
       flags[cb] = true;
-      applyOneTimeLawnSubtype(key, val, flags);
+      applyServiceSubtypes(key, val, flags);
     }
   }
 }
@@ -185,6 +162,10 @@ function collectFromLineArray(arr, flags) {
     if (!item || typeof item !== 'object') continue;
     if (collectAreaAddOnFromLine(item, flags)) continue;
     const key = canonicalKey(item.service || item.serviceKey || item.key);
+    if (key === 'pestinitialroach') {
+      applyPestInitialRoach(item, flags);
+      continue;
+    }
     if (key === 'areaaddonfireantyard') {
       flags.svcFireAnt = true;
       continue;
@@ -192,27 +173,7 @@ function collectFromLineArray(arr, flags) {
     const cb = STRUCTURED_SERVICE_KEY_MAP[key];
     if (cb) {
       flags[cb] = true;
-      applyOneTimeLawnSubtype(key, item, flags);
-    }
-  }
-}
-
-function applyOneTimeLawnTextSubtype(s, flags) {
-  if (flags.otLawnType) return;
-  if (/\b(pest|chinch|bug|insect|grub|webworm)\b/.test(s)) flags.otLawnType = 'PEST';
-  else if (/\bweed\b/.test(s)) flags.otLawnType = 'WEED';
-  else if (/\bfung/.test(s)) flags.otLawnType = 'FUNGICIDE';
-}
-
-function collectFromInterestSegment(segment, flags) {
-  const s = String(segment || '').trim().toLowerCase();
-  if (!s) return;
-  for (const [pattern, pick] of INTEREST_TEXT_RULES) {
-    if (pattern.test(s)) {
-      const cb = pick(s);
-      flags[cb] = true;
-      if (cb === 'svcOnetimeLawn') applyOneTimeLawnTextSubtype(s, flags);
-      return;
+      applyServiceSubtypes(key, item, flags);
     }
   }
 }
@@ -254,6 +215,23 @@ function fallbackInterestText(estimate, data) {
   return String(raw).trim();
 }
 
+function collectFromInterestFallback(rawInterest, flags) {
+  if (!rawInterest) return;
+  // Mosquito misting system is distinct from recurring mosquito spray;
+  // mapServiceInterestToEstimateServices does not model misting systems.
+  if (/\b(mosquito\s*misting|misting\s*system)\b/i.test(rawInterest)
+    && !/\b(no|not|without|don'?t\s+want|except)\s+(?:a\s+)?(?:mosquito\s*)?misting\b/i.test(rawInterest)) {
+    flags.svcMisting = true;
+    const remainder = rawInterest.replace(/\b(?:mosquito\s*)?misting(?:\s*system)?\b/gi, '').trim();
+    if (!remainder) return;
+    rawInterest = remainder;
+  }
+  const mapped = mapServiceInterestToEstimateServices(rawInterest);
+  if (mapped && mapped.supported === true && mapped.services) {
+    collectFromServiceMap(mapped.services, flags);
+  }
+}
+
 function draftRequestedServicesFromEstimate(estimate, estData, inputs = null) {
   if (inputs) return null;
   const data = estData && typeof estData === 'object' ? estData : {};
@@ -261,12 +239,7 @@ function draftRequestedServicesFromEstimate(estimate, estData, inputs = null) {
   collectStructuredServices(data, flags);
 
   if (Object.keys(flags).length === 0) {
-    const rawInterest = fallbackInterestText(estimate, data);
-    if (rawInterest) {
-      for (const segment of rawInterest.split(/[+,;/]|(?:\band\b)/i)) {
-        collectFromInterestSegment(segment, flags);
-      }
-    }
+    collectFromInterestFallback(fallbackInterestText(estimate, data), flags);
   }
 
   return Object.keys(flags).length > 0 ? flags : null;

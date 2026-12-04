@@ -27,6 +27,7 @@ jest.mock('../models/db', () => {
         const sub = {
           whereNull: (...a) => { rec.groupWheres.push(['whereNull', ...a]); return sub; },
           orWhere: (...a) => { rec.groupWheres.push(['orWhere', ...a]); return sub; },
+          orWhereNotIn: (...a) => { rec.groupWheres.push(['orWhereNotIn', ...a]); return sub; },
           where: (...a) => { rec.groupWheres.push(['where', ...a]); return sub; },
         };
         args[0].call(sub, sub);
@@ -160,6 +161,16 @@ describe('GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE parsing & forward-only cutoff', ()
     };
     expect(immutableFirstDeliveryMs(webBeforeCutoffStaffAfter)).toBe(Date.parse('2026-12-01T12:05:00.000Z'));
     expect(estimateFollowupGuardsActiveFor(webBeforeCutoffStaffAfter, { GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: cutoff })).toBe(false);
+
+    // Legacy quote viewed before cutoff with a later post-cutoff resend writing firstDeliveredAt:
+    // earlier delivery evidence vetoes activation so pre-resend replies are never discarded.
+    const legacyViewedBeforeCutoff = {
+      created_at: '2026-11-20T12:00:00Z',
+      viewed_at: '2026-11-21T15:00:00Z',
+      sent_at: '2026-12-05T12:00:00Z',
+      estimate_data: { deliveryState: { firstDeliveredAt: '2026-12-05T12:00:00.000Z' } },
+    };
+    expect(estimateFollowupGuardsActiveFor(legacyViewedBeforeCutoff, { GATE_ESTIMATE_FOLLOWUP_GUARDS_SINCE: cutoff })).toBe(false);
   });
 });
 
@@ -214,7 +225,11 @@ describe('Bug 1 guard: excludePastOrCompletedAssessments in customerConvertedSin
       expect(schedCalls[0].raws[0][2]).toContain('lawn_inspection');
       expect(schedCalls[0].raws[0][2].join('|').toLowerCase()).not.toContain('wdo');
       // Query 2: upcoming free assessment hold via scopeToUpcomingAssessments
+      // Must NOT filter by created_at >= est.created_at (pre-draft flow books assessment first)
+      // and must include NULL status alongside NOT IN terminal statuses.
       expect(schedCalls[1].joins).toEqual([['leftJoin', 'services', 'services.id', 'scheduled_services.service_id']]);
+      expect(schedCalls[1].wheres.some((w) => w[0] === 'scheduled_services.created_at')).toBe(false);
+      expect(schedCalls[1].groupWheres).toContainEqual(['whereNull', 'scheduled_services.status']);
       expect(schedCalls[1].raws).toHaveLength(1);
       expect(schedCalls[1].raws[0][1]).toContain("!= 'completed'");
       expect(schedCalls[1].raws[0][1]).toContain('NOT COALESCE(?? < ?, false)');
@@ -516,18 +531,52 @@ describe('Bug 3: draftRequestedServicesFromEstimate (automated drafts with null 
         },
       ),
     ).toEqual({ svcFireAnt: true });
+
+    // German roach cleanout restores subtype + severity; attached pest_initial_roach restores plan modifier (not standalone svcRoach)
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'German Roach Cleanout' },
+        { services: { germanRoach: { severity: 'moderate' } } },
+      ),
+    ).toEqual({ svcRoach: true, roachType: 'GERMAN', germanRoachSeverity: 'moderate' });
+
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Pest Control' },
+        {
+          services: { pest: { frequency: 'quarterly' } },
+          engineResult: {
+            lineItems: [
+              { service: 'pest_control' },
+              { service: 'pest_initial_roach', standalone: false, roachType: 'regular' },
+            ],
+          },
+        },
+      ),
+    ).toEqual({ svcPest: true, roachModifier: 'REGULAR' });
+
+    expect(
+      draftRequestedServicesFromEstimate(
+        { service_interest: 'Cockroach Treatment' },
+        {
+          engineResult: {
+            lineItems: [{ service: 'pest_initial_roach', standalone: true, roachType: 'regular' }],
+          },
+        },
+      ),
+    ).toEqual({ svcRoach: true, roachType: 'REGULAR' });
   });
 
-  test('falls back to service_interest text when structured services are absent', () => {
+  test('text fallback reuses negation- and manual-scope-aware intake mapper', () => {
     expect(
       draftRequestedServicesFromEstimate({ service_interest: 'Recurring Lawn Care + Tree & Shrub' }, {}),
     ).toEqual({ svcLawn: true, svcTs: true });
     expect(
       draftRequestedServicesFromEstimate({ service_interest: 'One-Time Lawn Weed Treatment' }, {}),
     ).toEqual({ svcOnetimeLawn: true, otLawnType: 'WEED' });
-    expect(
-      draftRequestedServicesFromEstimate({ service_interest: 'WDO Inspection Service' }, {}),
-    ).toEqual({ svcWdo: true });
+    // Negated or manual-scope requests stay null instead of selecting wrong checkboxes
+    expect(draftRequestedServicesFromEstimate({ service_interest: 'no pest control' }, {})).toBeNull();
+    expect(draftRequestedServicesFromEstimate({ service_interest: 'One-Time Termite Treatment' }, {})).toBeNull();
     expect(draftRequestedServicesFromEstimate({ service_interest: '' }, {})).toBeNull();
   });
 });

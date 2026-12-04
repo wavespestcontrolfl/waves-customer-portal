@@ -18,7 +18,7 @@
  * stay on legacy behavior.
  */
 
-const { firstDeliveredAtMs } = require('./self-serve-estimates');
+const { firstDeliveredAtMs, firstDeliveryEvidenceMs } = require('./self-serve-estimates');
 
 const STRICT_ISO_INSTANT_RE = /^(19|20)\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?(Z|[+-](0\d|1[0-4]):[0-5]\d)$/;
 
@@ -73,8 +73,13 @@ function estimateFollowupGuardsActiveFor(est, env = process.env) {
   const cutoffMs = estimateFollowupGuardsCutoffMs(env);
   if (cutoffMs === null) return false;
   const deliveredMs = immutableFirstDeliveryMs(est);
-  if (deliveredMs === null) return false;
-  return deliveredMs >= cutoffMs;
+  if (deliveredMs === null || deliveredMs < cutoffMs) return false;
+  // A legacy estimate that already had delivery evidence (view/accept/legacy sent_at)
+  // before the cutoff must stay outside the gate even if a later resend writes
+  // firstDeliveredAt after the cutoff.
+  const earliestEvidence = firstDeliveryEvidenceMs(est);
+  if (earliestEvidence !== null && earliestEvidence < cutoffMs) return false;
+  return true;
 }
 
 module.exports = {
