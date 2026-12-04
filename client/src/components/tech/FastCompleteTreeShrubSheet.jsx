@@ -75,6 +75,7 @@ import { ClockHeader, CollapsibleExtras, CollapsibleWrapUp, CustomerRequestStrip
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
+import { suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -911,7 +912,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
             />
           )}
           <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />
-          <ProductsSection ctx={ctx} products={products} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
+          <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {hasLiquidApplication(rows) && (
             <SprayGallonsSection value={form.sprayGallons} locked={locked} showPresets={phase1} onChange={(value) => setField('sprayGallons', value)} />
           )}
@@ -1357,7 +1358,7 @@ function mixRowSummary(row) {
   return hasAmount(row) ? `${row.name} (${amountText(row.totalAmount, row.amountUnit)})` : row.name;
 }
 
-function ProductsSection({ ctx, products, neonicLines, locked, other, popover, inlineSearch }) {
+function ProductsSection({ ctx, products, form, setField, neonicLines, locked, other, popover, inlineSearch }) {
   const { rows, updateRow, removeRow } = products;
   const phase1 = ctx.fastCompletePhase1 === true;
   const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
@@ -1393,6 +1394,14 @@ function ProductsSection({ ctx, products, neonicLines, locked, other, popover, i
         <ProductEditor
           key={row.productId}
           row={row}
+          suggestedDose={suggestedTreeShrubDose(row, {
+            bedSqft: ctx.bedSqft,
+            palmCount: form?.palmCount,
+            palmLarge: form?.palmLarge,
+            lastPalms: ctx.lastPalms,
+          })}
+          form={form}
+          setField={setField}
           warnings={ctx.warnings.filter((warning) => warning.productId != null && String(warning.productId) === String(row.productId))}
           neonicLine={neonicLines[row.productId]}
           heldLine={heldLine(row, ctx.monthProductHolds)}
@@ -1428,9 +1437,48 @@ function ProductTile({ row, locked, onClick }) {
   );
 }
 
+function PalmDoseHelper({ row, form, setField, locked }) {
+  const countId = useId();
+  const largeId = useId();
+  if (!setField || !/\b(8-0-12|palm)\b/i.test(String(row?.name || ''))) return null;
+  const digits = (v) => v.replace(/\D/g, '').slice(0, 4);
+  return (
+    <div className="tech-product-editor-actions">
+      <div>
+        <label htmlFor={countId} className="tech-product-editor-label">Palms</label>
+        <Input
+          id={countId}
+          className="tech-visit-control"
+          type="text"
+          inputMode="numeric"
+          placeholder="Total"
+          aria-label="Palm dose total count"
+          disabled={locked}
+          value={form?.palmCount || ''}
+          onChange={(e) => setField('palmCount', digits(e.target.value))}
+        />
+      </div>
+      <div>
+        <label htmlFor={largeId} className="tech-product-editor-label">Large</label>
+        <Input
+          id={largeId}
+          className="tech-visit-control"
+          type="text"
+          inputMode="numeric"
+          placeholder="Large"
+          aria-label="Palm dose large count"
+          disabled={locked}
+          value={form?.palmLarge || ''}
+          onChange={(e) => setField('palmLarge', digits(e.target.value))}
+        />
+      </div>
+    </div>
+  );
+}
+
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.
-function ProductEditor({ row, warnings, neonicLine, heldLine, locked, quickAmounts = false, onChange, onRemove }) {
+function ProductEditor({ row, suggestedDose = null, form = null, setField = null, warnings, neonicLine, heldLine, locked, quickAmounts = false, onChange, onRemove }) {
   const nameId = useId();
   const amountId = useId();
   const areaId = useId();
@@ -1444,7 +1492,8 @@ function ProductEditor({ row, warnings, neonicLine, heldLine, locked, quickAmoun
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'this month'].filter(Boolean).join(' · ')}</span>
       </div>
-      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
+      <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
+      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       {row.needsArea && (
         <div>
           <label className="tech-product-editor-label" htmlFor={areaId}>Treated square feet</label>

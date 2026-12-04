@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
+vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
+
+import FastCompleteSheet from './FastCompleteSheet';
+
+beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const PRODUCTS = [
+  { id: 'tau', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'Insecticide', default_rate: '0.25-1', default_unit: 'fl_oz/gal' },
+  { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
+  { id: 'poly', name: 'Suspend Polyzone', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
+  { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal' },
+  { id: 'topchoice', name: 'Topchoice Granular Insecticide', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
+  { id: 'delta', name: 'Delta Dust', category: 'Insecticide', formulation: 'dust' },
+  { id: 'antapex', name: 'Atticus Antapex WSG', category: 'Insecticide', default_rate: '10-30', default_unit: 'g/gal' },
+  { id: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', category: 'Termiticide', formulation: 'bait' },
+];
+
+function mockSheetRequest({
+  service, defaultProducts = { source: 'none', products: [] }, dosageHints = null,
+  lane = null, typedType = null, registry = null, eligible = true,
+} = {}) {
+  return vi.fn(async (path) => {
+    const clean = path.split('?')[0];
+    if (clean.endsWith('/pest-recap/context')) {
+      return {
+        ok: true,
+        eligible,
+        reportFlow: !!service?.reportFlow,
+        lane,
+        typedType,
+        service,
+        products: PRODUCTS,
+        dosageHints,
+        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+      };
+    }
+    if (clean.endsWith('/default-products')) return defaultProducts;
+    if (clean.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false };
+    if (clean.endsWith('/tech-tips')) return { available: false };
+    if (clean.endsWith('/promises')) return { available: false, promises: [] };
+    if (clean.endsWith('/blog-posts')) return { available: false, posts: [] };
+    if (clean.endsWith('/photos')) return { photos: [] };
+    if (clean.endsWith('/treatment-zone')) return { enabled: false, treatmentZone: null };
+    if (clean.endsWith('/property-map') && registry) return registry;
+    if (clean.endsWith('/typed-facts')) {
+      return { available: true, status: 'read', type: typedType, heard: {}, unclearFields: [], values: {}, stationRead: 'read', stationExceptions: [] };
+    }
+    if (clean === '/admin/schedule/generate-report') {
+      return { report: 'WHAT WE FOUND\nStations checked.\n\nWHAT WE DID AND WHY\nService complete.' };
+    }
+    return {};
+  });
+}
+
+describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
+  test('Mosquito seeds Polyzone + Tekko Pro with blank amounts and 1-tap estimated dosage chips', async () => {
+    const svc = {
+      id: 'svc-m1', customerName: 'Pat Jones', serviceType: 'Monthly Mosquito Control Service', serviceKey: 'mosquito_monthly',
+      reportFlow: true, laneFlow: true, laneKey: 'mosquito', typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      lane: 'mosquito',
+      eligible: false,
+      defaultProducts: {
+        programKey: 'mosquito',
+        matchedVisit: { visit: 1, reason: 'matched' },
+        source: 'protocol_visit',
+        products: [
+          { id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' },
+          { id: 'tekko', name: 'Tekko Pro IGR', completionApplicationMethod: 'spot_treatment' },
+        ],
+      },
+      dosageHints: { mosquitoAreaSqft: 3000, mosquitoAreaEstimated: true },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    const polyInput = await screen.findByLabelText('Suspend Polyzone');
+    expect(polyInput.value).toBe('');
+    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('');
+
+    const polyChip = screen.getByRole('button', { name: 'Use 2.2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' });
+    fireEvent.click(polyChip);
+    expect(screen.getByLabelText('Suspend Polyzone').value).toBe('2.2');
+    expect(screen.getByLabelText('Unit for Suspend Polyzone').value).toBe('fl_oz');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' }));
+    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('2');
+  });
+
+  test('Fire Ant (pest v5) seeds Topchoice Granular with blank amount and 1-tap lawn dosage chip', async () => {
+    const svc = {
+      id: 'svc-fa', customerName: 'Pat Jones', serviceType: 'Fire Ant Yard Treatment', serviceKey: 'fire_ant',
+      reportFlow: true, laneFlow: true, laneKey: 'fire_ant', typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      lane: 'fire_ant',
+      eligible: false,
+      defaultProducts: {
+        programKey: 'pest',
+        matchedVisit: { visit: 5, reason: 'fire_ant_service' },
+        source: 'protocol_visit',
+        products: [{ id: 'topchoice', name: 'Topchoice Granular Insecticide', completionApplicationMethod: 'granular_broadcast' }],
+      },
+      dosageHints: { lawnSqft: 5000, lawnSqftEstimated: false },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    const topInput = await screen.findByLabelText('Topchoice Granular Insecticide');
+    expect(topInput.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use 10 lb · 2 lb/1k · 5,000 sq ft' }));
+    expect(screen.getByLabelText('Topchoice Granular Insecticide').value).toBe('10');
+    expect(screen.getByLabelText('Unit for Topchoice Granular Insecticide').value).toBe('lb');
+  });
+
+  test('General Pest on >3,500 sq ft home shows 1.5x 6-gal toggle chip and scales house mix cleanly', async () => {
+    const svc = {
+      id: 'svc-gp', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
+      reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      dosageHints: { homeSqft: 3900 },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const toggleBtn = await screen.findByRole('button', { name: 'Scale to 6 gal mix (1.5x · 3,900 sq ft)' });
+    fireEvent.click(toggleBtn);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    expect(screen.getByLabelText('Taurus SC').value).toBe('2.4');
+    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('3.75');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('2.25');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Using 6 gal (1.5x · 3,900 sq ft) — tap for 4 gal' }));
+    expect(screen.getByLabelText('Taurus SC').value).toBe('1.6');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.5');
+  });
+
+  test('Bee/Wasp shows 1-tap protocol picker pills with blank seeded products', async () => {
+    const svc = {
+      id: 'svc-bw', customerName: 'Pat Jones', serviceType: 'Bee / Wasp Nest Removal', serviceKey: 'bee_wasp_removal',
+      reportFlow: true, laneFlow: true, laneKey: 'bee_wasp', typedFlow: false, status: 'confirmed',
+    };
+    const request = mockSheetRequest({
+      service: svc,
+      lane: 'bee_wasp',
+      eligible: false,
+      defaultProducts: {
+        programKey: 'bee_wasp',
+        matchedVisit: { visit: 1, reason: 'bee_wasp' },
+        source: 'none',
+        products: [],
+        pickerProducts: [
+          { id: 'delta', name: 'Delta Dust', completionApplicationMethod: 'spot_treatment' },
+          { id: 'antapex', name: 'Atticus Antapex WSG', completionApplicationMethod: 'spot_treatment', cardStartRate: 30 },
+        ],
+      },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    const deltaPill = await screen.findByRole('button', { name: '+ Delta Dust' });
+    fireEvent.click(deltaPill);
+
+    const dialog = screen.getByRole('group', { name: 'Delta Dust' });
+    expect(within(dialog).getByLabelText('How much?').value).toBe('');
+    expect(within(dialog).getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('Bait station auto-adds stationBait once on serviced/activity and respects manual removal', async () => {
+    const TERMITE_SCHEMA = {
+      type: 'termite_bait_station',
+      label: 'Termite Bait Station Inspection',
+      fields: [
+        { key: 'stations_checked', label: 'Stations checked', type: 'count', required: true },
+        { key: 'termite_activity', label: 'Termite activity', type: 'select', required: true, options: ['None observed', 'Active termites present'] },
+        { key: 'bait_consumption', label: 'Bait consumption', type: 'select', required: true, options: ['None — bait intact', 'Moderate feeding'] },
+      ],
+    };
+    const svc = {
+      id: 'svc-tb', customerName: 'Pat Jones', serviceType: 'Termite Monitoring', serviceKey: 'termite_monitoring',
+      reportFlow: true, typedFlow: true, typedType: 'termite_bait_station', typedSchema: TERMITE_SCHEMA,
+      stationsFlow: true, status: 'confirmed',
+    };
+    const station = (n) => ({ id: `st-${n}`, number: n, program: 'termite', label: null, geometryImage: { type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 }, staleMark: false });
+    const request = mockSheetRequest({
+      service: svc,
+      typedType: 'termite_bait_station',
+      eligible: false,
+      dosageHints: {
+        stationBait: { productId: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', perStation: 2, unit: 'each', label: '2 cartridges / serviced station' },
+      },
+      registry: { available: true, stationsLoaded: true, stations: [station(1), station(2)] },
+    });
+
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+    await screen.findByRole('button', { name: 'Generate AI report' });
+
+    // No bait row seeded while both stations start clean.
+    expect(screen.queryByLabelText('Trelona Compressed Termite Bait Cartridges')).toBeNull();
+
+    // Generate the report so the Bait stations card is shown, then flag Station 1 -> bait auto-adds.
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked stations.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
+    await screen.findByText('Report the customer will see');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Station 1' }));
+
+    const baitRegion = await screen.findByRole('region', { name: 'Bait used' });
+    const baitInput = within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges');
+    expect(baitInput.value).toBe('');
+    fireEvent.click(within(baitRegion).getByRole('button', { name: 'Use 2 each · 1 serviced/active × 2' }));
+    expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').value).toBe('2');
+
+    // Removing the bait row keeps it removed even if Station 2 is also flagged.
+    fireEvent.click(within(baitRegion).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Bait used' })).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Station 2' }));
+    expect(screen.queryByRole('region', { name: 'Bait used' })).toBeNull();
+  });
+});
