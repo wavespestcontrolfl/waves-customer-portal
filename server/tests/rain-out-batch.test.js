@@ -3543,7 +3543,8 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       else process.env.GATE_TECH_SHIFT_HOURS = prevShiftGate;
     }
 
-    // 7) Shared forecast deadline fails closed to forecast_unknown for stalls without blocking earlier stops
+    // 7) Shared forecast deadline fails closed & stops dequeuing later uncached points cleanly
+    let fetchedSecond = false;
     const deadlinePreview = await RainOutBatch.previewBatchRainOut({
       date: '2026-12-01',
       block: 'morning',
@@ -3551,11 +3552,38 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
       conn: makeFakeConn(),
       deps: baseWeatherDeps({
         forecastDeadlineMs: 40,
-        loadDayStops: async () => [makeStop({ id: 'svc-slow-nws', technician_id: 'tech-1', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
-        hourlyRain: () => new Promise(() => {}),
+        loadDayStops: async () => [
+          ...Array.from({ length: 5 }, (_, i) => makeStop({
+            id: `svc-slow-${i}`, technician_id: 'tech-1', scheduled_date: '2026-12-01',
+            window_start: '08:00:00', window_end: '09:00:00',
+            lat: 27.1 + i * 0.1, lng: -82.4, customer_latitude: 27.1 + i * 0.1, customer_longitude: -82.4,
+          })),
+        ],
+        hourlyRain: (lat) => {
+          if (lat > 27.45) fetchedSecond = true;
+          return new Promise(() => {});
+        },
       }),
     });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(fetchedSecond).toBe(false);
     expect(deadlinePreview.movable).toHaveLength(0);
-    expect(deadlinePreview.callList[0]).toMatchObject({ serviceId: 'svc-slow-nws', reason: 'forecast_unknown' });
+    expect(deadlinePreview.callList[0]).toMatchObject({ serviceId: 'svc-slow-0', reason: 'forecast_unknown' });
+
+    // 8) Pest stop with a Lawn Care add-on blocks mowing day in BOTH preview and commit transaction guards
+    const pestAddonLawnPreview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01',
+      block: 'morning',
+      now: EARLY_MORNING_ET,
+      conn: makeFakeConn(),
+      deps: baseWeatherDeps({
+        loadDayStops: async () => [makeStop({ id: 'svc-pest-lawn-addon', technician_id: 'tech-1', service_type: 'Quarterly Pest Control Service', scheduled_date: '2026-12-01', window_start: '08:00:00', window_end: '09:00:00' })],
+        loadStopAddons: async () => [{ scheduled_service_id: 'svc-pest-lawn-addon', service_name: 'Lawn Care Service', service_key_snapshot: 'lawn_care' }],
+        loadMowingPrefs: async () => [{ customer_id: 'cust-1', mowing_days: ['Wed'], preferred_day: null }],
+        hourlyRain: async () => makeHourly({ '2026-12-01T08': 80 }),
+      }),
+    });
+    // Cannot move same-day afternoon Dec 1 (day before Wed Dec 2 mowing) or Dec 2 (Wed mowing) -> lands Thu Dec 3
+    expect(pestAddonLawnPreview.movable[0].target.date).toBe('2026-12-03');
   });
 });

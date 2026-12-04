@@ -298,10 +298,16 @@ function addedDriveMinutesForSlot(stop, techId, candDate, startMin, { occupancyC
   return Math.max(0, Math.round(newDrive - baseDrive));
 }
 
+function groupedOriginBlockedOnDate(stop, tech, candDate, ctx) {
+  const origId = normId(stop.anchor.technician_id);
+  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  return Boolean(isGrouped && origId && normId(tech.id) !== origId && ctx.absentTechDays?.has(`${origId}:${candDate}`));
+}
+
 function techCanTakeStopOnDate({ tech, candDate, startMin, endMin, stop, ctx }) {
+  if (groupedOriginBlockedOnDate(stop, tech, candDate, ctx)) return false;
   if (tech.id != null) {
-    if (isOffDay(tech, candDate)) return false;
-    if (ctx.absentTechDays?.has(`${tech.id}:${candDate}`)) return false;
+    if (isOffDay(tech, candDate) || ctx.absentTechDays?.has(`${tech.id}:${candDate}`)) return false;
     const shift = typeof ctx.techShifts === 'function' ? ctx.techShifts(tech.id, candDate) : null;
     if (shift) {
       const bounds = shiftBounds(shift, startMin, endMin);
@@ -309,8 +315,7 @@ function techCanTakeStopOnDate({ tech, candDate, startMin, endMin, stop, ctx }) 
     }
     if (stop.blockedTechIds?.has(String(tech.id))) return false;
   }
-  if (stop.mowingRule && mowingDays.blocksDay(candDate, stop.mowingRule)) return false;
-  return true;
+  return !(stop.mowingRule && mowingDays.blocksDay(candDate, stop.mowingRule));
 }
 
 function eligibleTechsForStop(stop, ctx) {
@@ -320,7 +325,9 @@ function eligibleTechsForStop(stop, ctx) {
   const ordered = [];
   const own = origId ? pool.find((t) => String(t.id) === origId) : null;
   if (own) ordered.push(own);
-  if (ctx.allowCrossTech !== false) {
+  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  const groupedOrigBlocked = isGrouped && origId && !own;
+  if (ctx.allowCrossTech !== false && !groupedOrigBlocked) {
     for (const tech of pool) {
       if (!own || String(tech.id) !== String(own.id)) ordered.push(tech);
     }
@@ -618,16 +625,21 @@ async function resolveBlockedTechIdsForStop(stop, { addonsByServiceId, conn, blo
   return blocked;
 }
 
+function stopHasLawnCareWork(stop, addonsByServiceId) {
+  if (stop.members.some((m) => mowingDays.isLawnCareService(m.service_type))) return true;
+  return stop.members.some((m) => (addonsByServiceId.get(String(m.id)) || []).some((a) => mowingDays.isLawnCareService(a.service_name)));
+}
+
 async function enrichStopsForPacking(reminderOn, { conn, d, addonsByServiceId, blockedByTech }) {
   if (!reminderOn.length) return;
   const lawnCustIds = [...new Set(
-    reminderOn.filter((s) => s.members.some((m) => mowingDays.isLawnCareService(m.service_type))).map((s) => s.anchor.customer_id).filter(Boolean),
+    reminderOn.filter((s) => stopHasLawnCareWork(s, addonsByServiceId)).map((s) => s.anchor.customer_id).filter(Boolean),
   )];
   const prefRows = lawnCustIds.length ? await d.loadMowingPrefsFn(conn, lawnCustIds) : [];
   const prefByCust = new Map((prefRows || []).map((r) => [String(r.customer_id), r]));
 
   for (const stop of reminderOn) {
-    if (stop.members.some((m) => mowingDays.isLawnCareService(m.service_type))) {
+    if (stopHasLawnCareWork(stop, addonsByServiceId)) {
       const prefRow = prefByCust.get(String(stop.anchor.customer_id)) || null;
       const norm = normalizePreferences(prefRow, stop.anchor.service_type);
       stop.mowingRule = mowingDays.ruleFor(prefRow, norm.preferred_day_indexes);
@@ -662,26 +674,27 @@ async function prefetchForecastsWithDeadline(stops, { readForecast, readAlerts, 
   const entries = [...uniquePoints.entries()];
   if (!entries.length) return out;
   let idx = 0;
+  let expired = false;
   const runWorker = async () => {
-    while (idx < entries.length) {
+    while (!expired && idx < entries.length) {
       const [key, point] = entries[idx];
       idx += 1;
       const [hourly, alerts] = await Promise.all([
         readForecast(point).catch(() => null),
         readAlerts ? readAlerts(point).catch(() => null) : Promise.resolve([]),
       ]);
-      out.set(key, { hourly, alerts });
+      if (!expired) out.set(key, { hourly, alerts });
     }
   };
   const workers = Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, runWorker));
   let timer = null;
   const deadline = new Promise((resolve) => {
-    timer = setTimeout(resolve, Math.max(25, Number(deadlineMs) || FORECAST_DEADLINE_MS));
+    timer = setTimeout(() => { expired = true; resolve(); }, Math.max(25, Number(deadlineMs) || FORECAST_DEADLINE_MS));
     if (typeof timer.unref === 'function') timer.unref();
   });
   await Promise.race([workers, deadline]);
   if (timer) clearTimeout(timer);
-  return out;
+  return new Map(out);
 }
 
 function resolvePreviewDeps(conn, deps) {
@@ -1623,36 +1636,49 @@ function guardBlockMinutes(newWindow, service) {
   return { startMin, endMin: resolvedEnd };
 }
 
-async function assertMowingAllowedForRows(trx, rows, targetDateStr) {
+async function assertMowingAllowedForRows(trx, rows, targetDateStr, preloadedAddons = null) {
+  const rowIds = (rows || []).map((r) => r?.id).filter(Boolean);
+  const addons = preloadedAddons || (rowIds.length ? await defaultLoadStopAddons(trx, rowIds) : []);
+  const addonsBySvc = new Map();
+  for (const a of addons || []) {
+    const sid = String(a.scheduled_service_id);
+    if (!addonsBySvc.has(sid)) addonsBySvc.set(sid, []);
+    addonsBySvc.get(sid).push(a.service_name);
+  }
   const byCustomer = new Map();
   for (const r of rows || []) {
     if (r?.customer_id && !byCustomer.has(String(r.customer_id))) byCustomer.set(String(r.customer_id), r);
   }
   const refuse = (rowId, why) => refuseBatchGuard('RAIN_OUT_MOWING_DAY_BLOCKED', `Cannot move stop ${rowId}: ${why}`);
   for (const row of byCustomer.values()) {
-    const custTypes = (rows || [])
-      .filter((x) => String(x?.customer_id || '') === String(row.customer_id))
-      .map((x) => x.service_type);
+    const custRows = (rows || []).filter((x) => String(x?.customer_id || '') === String(row.customer_id));
+    const custTypes = custRows.flatMap((x) => [x.service_type, ...(addonsBySvc.get(String(x.id)) || [])]);
     await mowingDays.assertDestinationClear(trx, row, targetDateStr, refuse, custTypes);
   }
 }
 
-async function assertCapabilitiesWithAddons(trx, techId, rows) {
-  if (!techId || !rows?.length) return;
-  const ids = rows.map((r) => r?.id).filter(Boolean);
-  const addons = ids.length ? await defaultLoadStopAddons(trx, ids) : [];
+async function assertCapabilitiesWithAddons(trx, techId, rows, addons) {
+  if (!techId || !rows?.length) return [];
   const items = [
     ...rows,
     ...(addons || []).map((a) => ({ service_type: a.service_name, service_key_snapshot: a.service_key_snapshot || null })),
   ];
   await assertCapabilitiesActive(trx, techId, items, (rowId, why) => refuseBatchGuard('RAIN_OUT_CAPABILITY_BLOCKED', `Cannot move stop ${rowId}: ${why}`));
+  return addons;
+}
+
+async function reloadServiceForGuard(trx, service) {
+  if (!service?.id) return service;
+  const live = await trx('scheduled_services').where({ id: service.id }).forShare().first(
+    'id', 'technician_id', 'is_recurring', 'recurring_parent_id', 'service_type', 'service_id', 'service_key_snapshot',
+    'customer_id', 'window_start', 'window_end', 'estimated_duration_minutes',
+  );
+  return live || service;
 }
 
 async function assertExpectedSourceTechInTrx(trx, service, expectedSourceTechId, isAnchor) {
-  if (expectedSourceTechId === undefined || !isAnchor || !service?.id) return service;
-  const live = await trx('scheduled_services').where({ id: service.id }).forShare().first('id', 'technician_id', 'is_recurring', 'recurring_parent_id', 'service_type', 'service_id', 'service_key_snapshot', 'customer_id');
-  const row = live || service;
-  if (normId(row?.technician_id) !== expectedSourceTechId) {
+  const row = await reloadServiceForGuard(trx, service);
+  if (expectedSourceTechId !== undefined && isAnchor && normId(row?.technician_id) !== expectedSourceTechId) {
     throw refuseBatchGuard('SLOT_TAKEN', 'Technician assignment changed since preview');
   }
   return row;
@@ -1662,13 +1688,15 @@ async function reloadFullMembersInTrx(trx, members) {
   const ids = (members || []).map((m) => m?.id).filter(Boolean);
   if (!ids.length) return [];
   const loaded = await trx('scheduled_services').whereIn('id', ids).forShare().select(
-    'id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot', 'technician_id', 'is_recurring', 'recurring_parent_id',
+    'id', 'customer_id', 'service_type', 'service_id', 'service_key_snapshot', 'technician_id',
+    'is_recurring', 'recurring_parent_id', 'window_start', 'window_end', 'estimated_duration_minutes',
   );
   return Array.isArray(loaded) && loaded.length ? loaded : members;
 }
 
 function memberTargetHours(m, targets) {
   const tg = (targets || []).find((t) => String(t.id) === String(m.id));
+  if (!tg?.window && !m.window_start) return null;
   if (typeof tg?.window === 'string' && tg.window.includes('-')) {
     const [s, e] = tg.window.split('-');
     const sm = hhmmToMin(s);
@@ -1678,32 +1706,49 @@ function memberTargetHours(m, targets) {
   return guardBlockMinutes(tg?.window && typeof tg.window === 'object' ? tg.window : null, m);
 }
 
-function buildBatchMoveGuards({ anchorId, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech }) {
+async function resolveMoveGuardService({ trx, service, hasExpectedSourceTech, expectedSourceTechId, anchorId, isCrossTech, isAssignmentTx }) {
+  if (!hasExpectedSourceTech && !(isCrossTech && isAssignmentTx)) return service;
+  const pinExpected = !isAssignmentTx && String(service?.id || '') === String(anchorId);
+  return assertExpectedSourceTechInTrx(trx, service, pinExpected ? expectedSourceTechId : undefined, pinExpected);
+}
+
+function resolveGuardDestTech({ technicianId, fallbackTechId, isCrossTech, fallbackServiceTechId }) {
+  if (isCrossTech && fallbackTechId) return fallbackTechId;
+  return technicianId ?? fallbackTechId ?? fallbackServiceTechId ?? null;
+}
+
+function buildBatchMoveGuards({ anchorId, expectedSourceTechId, hasExpectedSourceTech, targetDateStr, newWindow, fallbackTechId, isCrossTech, isGrouped }) {
   const { keepPlanTechnician } = require('./auto-dispatch/apply');
   return {
     moveGuard: async ({ trx, technicianId, service }) => {
-      const srcCheck = hasExpectedSourceTech
-        ? await assertExpectedSourceTechInTrx(trx, service, expectedSourceTechId, String(service?.id || '') === String(anchorId))
-        : service;
-      const destTechId = isCrossTech && fallbackTechId ? fallbackTechId : (technicianId ?? fallbackTechId ?? srcCheck?.technician_id ?? null);
+      const isAssignmentTx = !isGrouped || (fallbackTechId != null && normId(technicianId) === String(fallbackTechId));
+      const srcCheck = await resolveMoveGuardService({
+        trx, service, hasExpectedSourceTech, expectedSourceTechId, anchorId, isCrossTech, isAssignmentTx,
+      });
+      const destTechId = resolveGuardDestTech({
+        technicianId, fallbackTechId, isCrossTech, fallbackServiceTechId: srcCheck?.technician_id,
+      });
+      const addons = srcCheck?.id ? await defaultLoadStopAddons(trx, [srcCheck.id]) : [];
       if (destTechId) {
         await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: guardBlockMinutes(newWindow, srcCheck) });
-        await assertCapabilitiesWithAddons(trx, destTechId, [srcCheck]);
+        await assertCapabilitiesWithAddons(trx, destTechId, [srcCheck], addons);
       }
-      await assertMowingAllowedForRows(trx, [srcCheck], targetDateStr);
-      if (isCrossTech) await keepPlanTechnician(trx, [srcCheck], destTechId);
+      await assertMowingAllowedForRows(trx, [srcCheck], targetDateStr, addons);
+      if (isCrossTech && isAssignmentTx) await keepPlanTechnician(trx, [srcCheck], destTechId);
     },
     memberGuard: async ({ trx, members, targets }) => {
       const fullMembers = await reloadFullMembersInTrx(trx, members);
+      const ids = fullMembers.map((m) => m?.id).filter(Boolean);
+      const addons = ids.length ? await defaultLoadStopAddons(trx, ids) : [];
       const destTechId = isCrossTech && fallbackTechId ? fallbackTechId : (fallbackTechId ?? fullMembers[0]?.technician_id ?? null);
       if (destTechId) {
         for (const m of fullMembers) {
-          await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: memberTargetHours(m, targets) });
+          const hrs = memberTargetHours(m, targets);
+          if (hrs) await assertAssignableTechnician(destTechId, { conn: trx, date: targetDateStr, workDays: true, hours: hrs });
         }
-        await assertCapabilitiesWithAddons(trx, destTechId, fullMembers);
+        await assertCapabilitiesWithAddons(trx, destTechId, fullMembers, addons);
       }
-      await assertMowingAllowedForRows(trx, fullMembers, targetDateStr);
-      if (isCrossTech) await keepPlanTechnician(trx, fullMembers, destTechId);
+      await assertMowingAllowedForRows(trx, fullMembers, targetDateStr, addons);
     },
   };
 }
@@ -1730,7 +1775,7 @@ async function moveStopStrict({ job, target, reasonCode, actorUserId, rebooker, 
   }
   const { moveGuard, memberGuard } = buildBatchMoveGuards({
     anchorId: job.id, expectedSourceTechId: plan.expectedSourceTechId, hasExpectedSourceTech: plan.hasExpectedSourceTech,
-    targetDateStr, newWindow, fallbackTechId: plan.targetTechId, isCrossTech: plan.isCrossTech,
+    targetDateStr, newWindow, fallbackTechId: plan.targetTechId, isCrossTech: plan.isCrossTech, isGrouped: Boolean(job?.visit_id),
   });
   const baseOpts = {
     allowLive: true,
