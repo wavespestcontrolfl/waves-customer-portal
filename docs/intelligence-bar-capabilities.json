@@ -32967,7 +32967,7 @@
       "module": "customer360",
       "ui": {
         "file": "client/src/components/admin/customer360/CustomerSmsPanel.jsx",
-        "line": 657,
+        "line": 700,
         "handler": "send"
       },
       "operation": {
@@ -32976,15 +32976,15 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "wYnLE204IYchV-tRMepkB_CcE282sf6fpZPr1N3alU0",
+      "reviewedFingerprint": "SLw95-0XJs3gVAJBaCgEhn66EKCSUEJkWdYlltXOVCU",
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
         "client/src/components/admin/customer360/CustomerSmsPanel.test.jsx",
         "server/tests/admin-communications-sms.test.js"
       ],
       "exception": {
-        "review": "Phase 4 PR 2c (2026-12-04): the message panel send now names the inline review row (reviewRequestId) only while the review link the schedule stop menu put in is still in the body, and asks for the review email (reviewRequestEmail) only for Both left on. Stop-menu page tests cover Text, Both, Do not email, a removed link and a reopened sheet; the /sms suite covers the server claim, which fails closed when the link is not in the body.",
-        "reason": "A person pressing Send on one customer text (POST /admin/communications/sms, or a lead send-sms). The IB sends through its own confirmed tools (send_sms, trigger_review_request). This PR adds only the review-row fields, which let the server verify and record the inline review row; mapping this human send to send_sms is outside it."
+        "review": "PR feat/message-in-place-phase3-pr2 (2026-12-04): extracted buildSmsRequestBody helper and added optional fromNumber passthrough to existing POST /admin/communications/sms manual send call for Call Log text-back; leadId route unchanged.",
+        "reason": "Reuses existing manual SMS send route (already mapped via Intelligence Bar send_sms tool); no new endpoint or unmapped write capability added."
       },
       "baselineFingerprint": "Pu73ff_4Qn5VTMxvelIJr1g64UXVDK_qAKCeMdLAePw",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"

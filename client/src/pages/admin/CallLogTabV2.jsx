@@ -50,6 +50,7 @@ import CallTranscriptSync, {
 import CallIntelligencePanel from "../../components/admin/CallIntelligencePanel";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import SourceVisitLinks from "../../components/admin/SourceVisitLinks";
+import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatETDate, formatETDateOnly, formatETDateTime, formatETTime } from "../../lib/timezone";
@@ -561,6 +562,7 @@ export function SandyTransferCard({ handoff }) {
 
 export default function CallLogTabV2() {
   const navigate = useNavigate();
+  const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
   const [currentMonth, setCurrentMonth] = useState(null);
   const [historySort, setHistorySort] = useState(receivedNewest);
@@ -885,10 +887,14 @@ export default function CallLogTabV2() {
   const handleTextBack = (call) => {
     const to = getCallBackTarget(call);
     if (!to) return;
-    const params = new URLSearchParams({ phone: to });
-    const fromNumber = getCallBackFromNumber(call, callFrom);
-    if (fromNumber) params.set("fromNumber", fromNumber);
-    window.location.assign(`/admin/communications?${params.toString()}#tab=sms`);
+    const customerId = getCallbackCustomerId(call, to) || null;
+    const fromNumber = getCallBackFromNumber(call, callFrom) || "";
+    const firstName = customerId ? (call.first_name || "") : "";
+    const lastName = customerId ? (call.last_name || "") : "";
+    openMessages?.(
+      { id: customerId, firstName, lastName, phone: to },
+      { layout: "sheet", fromNumber },
+    );
   };
 
   const handleProcessCall = async (callSid, alreadyProcessed = false) => {

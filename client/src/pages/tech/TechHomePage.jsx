@@ -45,7 +45,9 @@ import { useFieldPortalClass } from '../../components/tech/fieldPortal';
 import { createPortal } from 'react-dom';
 import { io } from 'socket.io-client';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
-import { navigateToCustomerMessages } from '../../components/schedule/customerMessageHref';
+import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
+import { buildScheduleQuickReplies } from '../../lib/scheduleQuickReplies';
+import { useCustomerSms } from '../../components/admin/customer360/CustomerSmsPanel';
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
 import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
@@ -438,9 +440,20 @@ function truckCheckTool(kit, onClick) {
   return [{ label: 'Truck check', description: 'Confirm what is on your truck', icon: 'truck', onClick }];
 }
 
+function openStopMessagesSheet(openMessages, svc, isAdminRole) {
+  const target = buildScheduleMessageTarget(svc, isAdminRole);
+  if (!target) return;
+  openMessages?.(target.customer, {
+    layout: 'sheet',
+    subtitle: target.subtitle,
+    quickReplies: buildScheduleQuickReplies(target.greetingFirstName),
+  });
+}
+
 export default function TechHomePage({ section = 'today' }) {
   const fieldPortalClass = useFieldPortalClass();
   const navigate = useNavigate();
+  const openMessages = useCustomerSms();
   const base = useTechBasePath();
   const { documentsAvailable = false, setNavigationBusy, staffProfile = null, techRole = null } = useOutletContext() || {};
   // Identity comes from the profile the shell verified; the stored copy is
@@ -1614,7 +1627,7 @@ export default function TechHomePage({ section = 'today' }) {
           onEdit={openDispatchDetails}
           onMessage={(svc) => {
             closeFastSheetsBehindDetails();
-            navigateToCustomerMessages(navigate, svc);
+            openStopMessagesSheet(openMessages, svc, (staffProfile?.role || techRole) === 'admin');
           }}
           onReviewCheckout={openDispatchDetails}
           onTreatmentPlan={openDispatchDetails}

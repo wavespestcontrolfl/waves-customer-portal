@@ -168,9 +168,20 @@ const API_BASE = import.meta.env.VITE_API_URL || "/api";
 export function composerAcceptsServerSender(state, requestedLine, replaceableLines = null) {
   if (!state) return false;
   const line = state.line || "";
+  if (state.explicitLine && line === state.explicitLine) return false;
   if (replaceableLines && line && !replaceableLines.includes(line)) return false;
   return !state.loadedDraft && !String(state.body || "").trim() && !state.attachmentCount
     && (line === (requestedLine || "") || (!!state.autoLine && line === state.autoLine));
+}
+
+function explicitLineForPhone(entry, phone) {
+  if (!entry?.fromNumber || phoneKey(entry.phone) !== phoneKey(phone)) return "";
+  return entry.fromNumber;
+}
+
+export function resolveThreadDeepLinkSender(search, fallbackNumber = "") {
+  const explicit = findKnownWavesNumber(new URLSearchParams(search || "").get("fromNumber"));
+  return { explicit, chosen: explicit || fallbackNumber };
 }
 
 function adminFetch(path, options = {}) {
@@ -1485,10 +1496,12 @@ export function SmsTab({
   // main. It answers null while the gate is off or the thread is on a
   // non-customer line (recruiting, tech), leaving the thread-line choice
   // above untouched. Never overrides a draft in progress.
+  const explicitQueryFromRef = useRef(null);
   const composerStateRef = useRef(null);
   composerStateRef.current = {
     line: fromNumber || "", body: msgBody, attachmentCount: attachments.length, loadedDraft: !!loadedMessageDraft,
     autoLine: automaticCustomerSenderRef.current?.number || "",
+    explicitLine: explicitLineForPhone(explicitQueryFromRef.current, toNumber),
   };
   useEffect(() => {
     const phone = toNumber.trim();
@@ -1973,6 +1986,7 @@ export function SmsTab({
       const nextCustomerId = selectedCustomerId || (linkedCustomerId && UUID_PATTERN.test(linkedCustomerId) ? linkedCustomerId : null);
       if (nextCustomerId && !selectedCustomerId) setSelectedCustomerId(nextCustomerId);
       if (queryFromNumber && !loadedMessageDraft) {
+        explicitQueryFromRef.current = { phone, fromNumber: queryFromNumber };
         selectSmsRecipient(phone, queryFromNumber, nextCustomerId);
       }
     }
@@ -3331,12 +3345,14 @@ export function SmsTab({
     setDeepLinkThreadKey(null);
     const openedThread = { ...match };
     const sid = new URLSearchParams(window.location.search).get("message");
+    const sender = resolveThreadDeepLinkSender(window.location.search, match.ourNumber);
+    if (sender.explicit) explicitQueryFromRef.current = { phone: match.contactPhone, fromNumber: sender.explicit };
     const alerted = sid ? openedThread.messages.find((m) => m.twilioSid === sid) : null;
     scrollTargetRef.current = (alerted || openedThread.messages[0])?.id || null;
     if (alerted) setHighlightMessageId(alerted.id);
     setActiveThread(openedThread);
     setSmsView("conversation");
-    selectSmsRecipient(match.contactPhone, match.ourNumber, match.customerId);
+    selectSmsRecipient(match.contactPhone, sender.chosen, match.customerId);
     // Opening reads the thread now, so a waiting list read of it can no longer be undone: send it.
     if (openedThread.messages.some((m) => pendingReadCovers(pendingReadRef.current, m))) void commitPendingReadRef.current();
     markMessagesRead(openedThread);
