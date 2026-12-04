@@ -50,7 +50,7 @@ import { useIsStaffAdmin } from "../../hooks/useStaffRole";
 import useCustomerHistory from "../../hooks/useCustomerHistory";
 import { OfficeLikeButton, SmsLikeBadges } from "./SmsLikeControls";
 import { smsLikeThread } from "../../lib/smsLikes";
-import { Fragment, useState, useEffect, useRef, useId, useCallback, Suspense } from "react";
+import { Fragment, useState, useEffect, useRef, useId, useCallback, useMemo, Suspense } from "react";
 import { lazyPanel } from "../LazyPanel";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { createPortal } from "react-dom";
@@ -8114,13 +8114,18 @@ export function CustomerAccessCodesBlock({ customerId }) {
   );
 }
 
-function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWatchEnabled, refreshToken = 0 }) {
+function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWatchEnabled, properties = [] }) {
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   // Multi-home selector (admin only, shown only when customer has >1 active home).
-  const [activeHomes, setActiveHomes] = useState([]);
+  const activeHomes = useMemo(() => {
+    if (!isAdmin || !Array.isArray(properties)) return [];
+    const rows = properties.filter((p) => p && p.active !== false);
+    rows.sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)));
+    return rows;
+  }, [isAdmin, properties]);
   const [selectedPropertyId, setSelectedPropertyId] = useState(null);
   const [scopedPrefs, setScopedPrefs] = useState(null);
   const [scopedInherited, setScopedInherited] = useState(false);
@@ -8136,26 +8141,12 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   }, [customerId]);
 
   useEffect(() => {
-    if (!isAdmin || !customerId) {
-      setActiveHomes([]);
-      return undefined;
-    }
-    let cancelled = false;
-    adminFetch(`/admin/customers/${customerId}/properties`)
-      .then((data) => {
-        if (cancelled) return;
-        const rows = Array.isArray(data?.properties) ? data.properties.filter((p) => p && p.active !== false) : [];
-        rows.sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)));
-        setActiveHomes(rows);
-        setSelectedPropertyId((prev) => {
-          if (!prev) return null;
-          const match = rows.find((h) => h.id === prev);
-          return match && !match.is_primary && rows.length > 1 ? prev : null;
-        });
-      })
-      .catch(() => { if (!cancelled) setActiveHomes([]); });
-    return () => { cancelled = true; };
-  }, [customerId, isAdmin, refreshToken]);
+    setSelectedPropertyId((prev) => {
+      if (!prev) return null;
+      const match = activeHomes.find((h) => h.id === prev);
+      return match && !match.is_primary && activeHomes.length > 1 ? prev : null;
+    });
+  }, [activeHomes]);
 
   const selectedHome = selectedPropertyId ? activeHomes.find((h) => h.id === selectedPropertyId) : null;
   const isSecondarySelected = Boolean(selectedHome && !selectedHome.is_primary && activeHomes.length > 1);
@@ -8466,6 +8457,10 @@ function CustomerProfileProperty({
   prefs,
   awayWatchEnabled,
 }) {
+  const [loadedProperties, setLoadedProperties] = useState([]);
+  useEffect(() => {
+    setLoadedProperties([]);
+  }, [customerId]);
   const handlePropertyChanged = async () => {
     onCustomerMutation?.({ customerId, action: "update" });
     await reloadCustomer();
@@ -8495,6 +8490,7 @@ function CustomerProfileProperty({
           // — refetch on the reload counter, never on the address tuple.
           refreshToken={profileVersion}
           onChanged={handlePropertyChanged}
+          onPropertiesLoaded={setLoadedProperties}
           canEdit
         />
       )}
@@ -8565,7 +8561,7 @@ function CustomerProfileProperty({
             isAdmin={isAdmin}
             prefs={prefs}
             awayWatchEnabled={awayWatchEnabled}
-            refreshToken={profileVersion}
+            properties={loadedProperties}
             onSaved={handlePropertyChanged}
           />
           {/* Outside the Access & Preferences read/edit switch, so opening or closing that editor keeps a note draft. */}
