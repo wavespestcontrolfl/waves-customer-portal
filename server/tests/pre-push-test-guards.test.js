@@ -1,0 +1,215 @@
+// End-to-end tests for the pre-push test guardrails & owner-locked golden
+// answer keys (scripts/hooks/pre-push + scripts/check-test-guards.js).
+// Runs real git against throwaway repos with SKIP_CODEX_REVIEW=1.
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const HOOKS_DIR = path.resolve(__dirname, '..', '..', 'scripts', 'hooks');
+const GOLDEN = 'server/tests/pricing-engine.baseline.json';
+const LOCK_MANIFEST = 'scripts/locked-golden-files.json';
+const BASELINE = 'server/tests/fixtures/test-guard-baselines.json';
+
+function cleanGitEnv(extra = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!k.startsWith('GIT_')) out[k] = v;
+  }
+  return {
+    ...out,
+    ...extra,
+    GIT_AUTHOR_NAME: 'guard-test',
+    GIT_AUTHOR_EMAIL: 'guard@example.invalid',
+    GIT_COMMITTER_NAME: 'guard-test',
+    GIT_COMMITTER_EMAIL: 'guard@example.invalid',
+    SKIP_CODEX_REVIEW: '1',
+    SKIP_PR_OVERLAP: '1',
+    SKIP_CHANGED_COMPLEXITY: '1',
+    SKIP_RELATED_TESTS: '1',
+    SKIP_PUBLIC_CONTRACT_CHECK: '1',
+    SKIP_SQL_IDENTIFIER_CHECK: '1',
+  };
+}
+
+function git(cwd, args, env = {}) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: cleanGitEnv(env),
+  });
+}
+
+function pushResult(cwd, env = {}, target = 'HEAD:refs/heads/feat-branch') {
+  try {
+    git(cwd, ['push', 'origin', target], env);
+    return { ok: true, stderr: '' };
+  } catch (e) {
+    return { ok: false, stderr: String(e.stderr || '') };
+  }
+}
+
+function writeAndCommit(cwd, files, message) {
+  for (const [rel, body] of Object.entries(files)) {
+    const full = path.join(cwd, rel);
+    if (body === null) {
+      fs.rmSync(full);
+    } else {
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, body);
+    }
+  }
+  git(cwd, ['add', '-A']);
+  git(cwd, ['commit', '-q', '-m', message]);
+}
+
+function resetBranch(cwd, name) {
+  git(cwd, ['checkout', '-q', '-B', name, 'origin/main']);
+}
+
+let root;
+let remote;
+let work;
+
+beforeAll(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'test-guards-hook-'));
+  remote = path.join(root, 'remote.git');
+  work = path.join(root, 'work');
+  git(root, ['init', '-q', '--bare', '--initial-branch=main', remote]);
+  git(root, ['clone', '-q', remote, work]);
+  git(work, ['config', 'core.hooksPath', HOOKS_DIR]);
+  git(work, ['checkout', '-q', '-b', 'main']);
+  writeAndCommit(work, {
+    [LOCK_MANIFEST]: JSON.stringify({ files: [LOCK_MANIFEST, GOLDEN] }, null, 2) + '\n',
+    [GOLDEN]: JSON.stringify({ pest_quarterly: 120 }, null, 2) + '\n',
+    [BASELINE]: JSON.stringify({
+      featureGatesMocks: { 'server/tests/legacy-fg.test.js': 1 },
+      sourceCharSlice: { 'server/tests/legacy-slice.test.js': 2 },
+    }, null, 2) + '\n',
+    'server/tests/legacy-fg.test.js': "jest.mock('../config/feature-gates', () => ({ isEnabled: () => false }));\n",
+    'server/tests/legacy-slice.test.js': "const s = fs.readFileSync(p, 'utf8'); s.slice(0, 10); s.indexOf('a');\n",
+  }, 'seed locked golden & baseline');
+  git(work, ['push', '-q', 'origin', 'HEAD:main']);
+  git(work, ['fetch', '-q', 'origin']);
+});
+
+afterAll(() => {
+  if (root) fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe('pre-push test guardrails & owner-locked golden answer keys', () => {
+  test('blocks modifying a locked golden file without ALLOW_GOLDEN_EDIT=1, and allows with it', () => {
+    resetBranch(work, 'edit-golden');
+    writeAndCommit(work, { [GOLDEN]: JSON.stringify({ pest_quarterly: 99 }, null, 2) + '\n' }, 'rewrite pricing baseline');
+
+    const blocked = pushResult(work, {}, 'HEAD:refs/heads/edit-golden');
+    expect(blocked.ok).toBe(false);
+    expect(blocked.stderr).toMatch(/\[golden-lock\] BLOCKED/);
+    expect(blocked.stderr).toContain(GOLDEN);
+
+    const allowed = pushResult(work, { ALLOW_GOLDEN_EDIT: '1' }, 'HEAD:refs/heads/edit-golden');
+    expect(allowed.ok).toBe(true);
+  });
+
+  test('blocks deleting a locked golden file or removing it from locked-golden-files.json', () => {
+    resetBranch(work, 'bypass-manifest');
+    writeAndCommit(work, {
+      [LOCK_MANIFEST]: JSON.stringify({ files: [] }, null, 2) + '\n',
+      [GOLDEN]: null,
+    }, 'try to unlock and delete golden');
+
+    const blocked = pushResult(work, {}, 'HEAD:refs/heads/bypass-manifest');
+    expect(blocked.ok).toBe(false);
+    expect(blocked.stderr).toMatch(/\[golden-lock\] BLOCKED/);
+    expect(blocked.stderr).toContain(LOCK_MANIFEST);
+    expect(blocked.stderr).toContain(GOLDEN);
+  });
+
+  test('blocks raising or adding caps in test-guard-baselines.json, while allowing shrinking', () => {
+    resetBranch(work, 'grow-baseline');
+    writeAndCommit(work, {
+      [BASELINE]: JSON.stringify({
+        featureGatesMocks: { 'server/tests/legacy-fg.test.js': 1, 'server/tests/new.test.js': 1 },
+        sourceCharSlice: { 'server/tests/legacy-slice.test.js': 2 },
+      }, null, 2) + '\n',
+    }, 'grow baseline');
+    const blocked = pushResult(work, {}, 'HEAD:refs/heads/grow-baseline');
+    expect(blocked.ok).toBe(false);
+    expect(blocked.stderr).toMatch(/test-guard-baselines\.json is shrink-only/);
+
+    resetBranch(work, 'shrink-baseline');
+    writeAndCommit(work, {
+      [BASELINE]: JSON.stringify({
+        featureGatesMocks: {},
+        sourceCharSlice: { 'server/tests/legacy-slice.test.js': 1 },
+      }, null, 2) + '\n',
+    }, 'shrink baseline');
+    const shrunk = pushResult(work, {}, 'HEAD:refs/heads/shrink-baseline');
+    expect(shrunk.ok).toBe(true);
+  });
+
+  test('blocks muted/focused tests with ZERO bypass even when ALLOW_GOLDEN_EDIT=1 is set', () => {
+    resetBranch(work, 'muted-test');
+    writeAndCommit(work, {
+      'server/tests/new-muted.test.js': "test.skip('silently skipped', () => {});\n",
+    }, 'add skipped test');
+
+    const blocked = pushResult(work, { ALLOW_GOLDEN_EDIT: '1' }, 'HEAD:refs/heads/muted-test');
+    expect(blocked.ok).toBe(false);
+    expect(blocked.stderr).toMatch(/\[test-guards\] BLOCKED/);
+    expect(blocked.stderr).toMatch(/no-muted-tests/);
+  });
+
+  test('allows dynamic conditional DB skips and env-var gate tests', () => {
+    resetBranch(work, 'clean-new-test');
+    writeAndCommit(work, {
+      'server/tests/new-clean.test.js': [
+        'const SKIP = !process.env.DATABASE_URL;',
+        "(SKIP ? describe.skip : describe)('pg check', () => {",
+        "  beforeEach(() => { process.env.GATE_DEMO = 'true'; });",
+        "  test('works', () => expect(process.env.GATE_DEMO).toBe('true'));",
+        '});',
+      ].join('\n') + '\n',
+    }, 'add clean test');
+
+    const ok = pushResult(work, {}, 'HEAD:refs/heads/clean-new-test');
+    expect(ok.ok).toBe(true);
+  });
+
+  test('blocks new feature-gates mock and new readFileSync char-slice guard', () => {
+    resetBranch(work, 'new-fg-mock');
+    writeAndCommit(work, {
+      'server/tests/new-fg.test.js': "jest.mock('../config/feature-gates', () => ({ isEnabled: () => true }));\n",
+    }, 'add feature-gates mock');
+    const fgBlocked = pushResult(work, {}, 'HEAD:refs/heads/new-fg-mock');
+    expect(fgBlocked.ok).toBe(false);
+    expect(fgBlocked.stderr).toMatch(/no-feature-gates-mock/);
+
+    resetBranch(work, 'new-slice');
+    writeAndCommit(work, {
+      'server/tests/new-slice.test.js': "const s = fs.readFileSync(require.resolve('../routes/a'), 'utf8'); expect(s.slice(0, 200)).toContain('x');\n",
+    }, 'add source slice guard');
+    const sliceBlocked = pushResult(work, {}, 'HEAD:refs/heads/new-slice');
+    expect(sliceBlocked.ok).toBe(false);
+    expect(sliceBlocked.stderr).toMatch(/no-source-char-slice-guard/);
+  });
+
+  test('allows merging unchanged origin/main edits to a locked golden file', () => {
+    resetBranch(work, 'feature-behind-main');
+    writeAndCommit(work, { 'server/tests/feature-ok.test.js': "test('ok', () => expect(1).toBe(1));\n" }, 'feature commit');
+    const featureHead = git(work, ['rev-parse', 'HEAD']).trim();
+
+    // Owner updates locked golden file on main with ALLOW_GOLDEN_EDIT=1
+    git(work, ['checkout', '-q', 'main']);
+    writeAndCommit(work, { [GOLDEN]: JSON.stringify({ pest_quarterly: 125 }, null, 2) + '\n' }, 'owner pricing update');
+    expect(pushResult(work, { ALLOW_GOLDEN_EDIT: '1' }, 'HEAD:main').ok).toBe(true);
+    git(work, ['fetch', '-q', 'origin']);
+
+    // Feature branch merges main (carrying main's exact golden file) and pushes cleanly
+    git(work, ['checkout', '-q', '-B', 'feature-behind-main', featureHead]);
+    git(work, ['merge', '-q', '--no-edit', 'origin/main']);
+    const merged = pushResult(work, {}, 'HEAD:refs/heads/feature-behind-main');
+    expect(merged.ok).toBe(true);
+  });
+});

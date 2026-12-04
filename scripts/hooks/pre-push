@@ -21,6 +21,10 @@
 #   SKIP_MIGRATION_GUARD=1 git push    — skip the applied-migration guard;
 #                                         ONLY after verifying the file has
 #                                         not run anywhere (see the guard)
+#   ALLOW_GOLDEN_EDIT=1 git push       — allow edits to owner-locked pricing
+#                                         baselines / golden safety files
+#                                         (blocked for agents in guard-bash;
+#                                         owner-only via `!`)
 #   CODEX_REVIEW_BASE=origin/foo       — review against a non-default base
 #                                         (LLM audit only — the migration
 #                                         guard's baseline is always origin/main)
@@ -322,6 +326,24 @@ ${hits}
     echo "[migration-guard] Supersede with a NEW migration file (.claude/skills/waves-db/SKILL.md §4). Only if you have VERIFIED the file never ran (the deploy failed before migrating — no knex_migrations row) or the preview database was cleaned by hand: SKIP_MIGRATION_GUARD=1 git push" >&2
     exit 1
   fi
+fi
+
+# ── Test guardrails & owner-locked golden answer keys (deterministic, no LLM) ─
+# Blocks muted/focused tests (zero bypass), new feature-gates mocks & char-slice
+# source guards (shrink-only baseline), and edits to owner-locked pricing/golden
+# files unless ALLOW_GOLDEN_EDIT=1 (blocked for agents in guard-bash).
+TG_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd || true)"
+if command -v node >/dev/null 2>&1 && [ -n "$TG_SCRIPT_DIR" ] && [ -f "$TG_SCRIPT_DIR/check-test-guards.js" ]; then
+  TG_SEEN=" "
+  for tg_sha in "${GUARD_SHAS[@]}"; do
+    case "$TG_SEEN" in *" $tg_sha "*) continue ;; esac
+    TG_SEEN="$TG_SEEN$tg_sha "
+    node "$TG_SCRIPT_DIR/check-test-guards.js" --base "$GUARD_BASE" --head "$tg_sha" --main-fresh "${MAIN_FRESH:-0}" >&2
+    tg_rc=$?
+    if [ "$tg_rc" -ne 0 ]; then
+      exit 1
+    fi
+  done
 fi
 
 # ── PR file-overlap warning (advisory, no LLM) ───────────────────────────
