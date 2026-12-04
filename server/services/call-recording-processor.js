@@ -5127,6 +5127,14 @@ function voicemailCallbackAsked(v2Result, { v2Primary = callExtractionV2PrimaryE
 // voicemail carries no workable service signal, comes from no known customer
 // and asks for no callback. Pure decision core — the caller owns the gate check, the
 // customer lookup, and the dedupe.
+function callAlertServiceLabel(extracted) {
+  const specific = concreteServiceText(extracted?.specific_service_name);
+  if (specific && !/^waves\s+assessment$/i.test(specific)) return specific;
+  return concreteServiceText(extracted?.matched_service)
+    || concreteServiceText(extracted?.requested_service)
+    || null;
+}
+
 function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, voicemailLeadPath = false, vmPhone = null, outbound = false, knownCustomer = false, transcript = '', callbackAsked = false } = {}) {
   if (!voicemailChannel || voicemailLeadPath) return null;
   // An OUTBOUND call reaching the customer's voicemail records OUR message —
@@ -5155,7 +5163,7 @@ function voicemailCallbackAlertPlan({ extracted = {}, voicemailChannel = false, 
     .join(' ');
   return {
     name: name || null,
-    service: concreteServiceText(extracted.matched_service) || concreteServiceText(extracted.requested_service) || null,
+    service: callAlertServiceLabel(extracted),
     phone: vmPhone,
   };
 }
@@ -7222,7 +7230,7 @@ async function notifyNewCallLead({ leadId, phone, extracted, leadSourceId, leadS
         name: callerName || (phone ? maskPhone(phone) : null),
         source: leadSourceRow?.name || null,
         zip: extracted.zip || null,
-        service: extracted.matched_service || extracted.requested_service || null,
+        service: callAlertServiceLabel(extracted),
         phone,
         message: !!extracted.call_summary,
         leadId,
@@ -27503,6 +27511,7 @@ function legacyDisputeServiceIntent(extracted) {
 }
 
 CallRecordingProcessor._test = {
+  notifyNewCallLead,
   eitherSpellingSuppressed,
   callMakeupStep,
   fileNameSpellingCard,

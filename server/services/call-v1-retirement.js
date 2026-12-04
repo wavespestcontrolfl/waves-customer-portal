@@ -33,26 +33,35 @@ function personalReferralNameFromV2(v2Extraction) {
   return heardAboutFromCallReferral(cleaned) === 'friend_neighbor' ? cleaned : null;
 }
 
-function resolveV2ConcreteRequestedService(v2Extraction, normalized) {
-  const existing = concreteServiceText(normalized.requested_service);
-  if (existing) return existing;
+function v2CategoryPrimaryLabel(v2Extraction) {
   const v2Category = v2Extraction && v2Extraction.service_request
     ? v2Extraction.service_request.primary_service_category
     : null;
-  let v2CategoryLabel = null;
   try {
-    v2CategoryLabel = require('../utils/lead-service-interest').v2PrimaryLabelForCategory(v2Category);
-  } catch { /* coarse matched_service fallback still applies */ }
+    return require('../utils/lead-service-interest').v2PrimaryLabelForCategory(v2Category) || null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveV2ConcreteRequestedService(v2Extraction, normalized, v2CategoryLabel = null) {
+  const existing = concreteServiceText(normalized.requested_service);
+  if (existing) return existing;
   return concreteServiceText(normalized.specific_service_name)
     || concreteServiceText(v2CategoryLabel)
     || concreteServiceText(normalized.matched_service)
     || null;
 }
 
-function preferConcreteSpecificService(normalized) {
+function preferConcreteSpecificService(normalized, v2CategoryLabel = null) {
   const concreteSpecific = concreteServiceText(normalized.specific_service_name);
   if (concreteSpecific && !/^waves\s+assessment$/i.test(concreteSpecific)) {
     normalized.matched_service = concreteSpecific;
+    return;
+  }
+  const familyLabel = concreteServiceText(v2CategoryLabel);
+  if (familyLabel) {
+    normalized.matched_service = familyLabel;
   }
 }
 
@@ -70,13 +79,15 @@ function synthesizeExtractedFromV2(v2Extraction, {
     ? normalizeCallExtraction(legacyFlat)
     : { ...legacyFlat };
   delete normalized._v2;
+  const v2CategoryLabel = v2CategoryPrimaryLabel(v2Extraction);
   // flatView copies V2 `primary_service_category` verbatim into `requested_service`
   // (e.g. "other" when no service was discussed). Match pre-retirement V1/adopt
   // behavior by clearing non-service placeholders unless a concrete service label exists.
-  normalized.requested_service = resolveV2ConcreteRequestedService(v2Extraction, normalized);
-  // Prefer a concrete non-assessment catalog pick over the coarse category fallback
-  // (e.g. "Cockroach Treatment Service" instead of "General Pest Control" for pest_general).
-  preferConcreteSpecificService(normalized);
+  normalized.requested_service = resolveV2ConcreteRequestedService(v2Extraction, normalized, v2CategoryLabel);
+  // Prefer a concrete non-assessment catalog pick (or per-family primary label)
+  // over the coarse category fallback (e.g. "Cockroach Treatment Service" instead
+  // of "General Pest Control" for pest_general).
+  preferConcreteSpecificService(normalized, v2CategoryLabel);
   // Map V2 superset sentiments (`angry`, `urgent_distress`, `confused`) into the
   // 4-value legacy enum expected by call_log.sentiment and CallRecordingsPanel.jsx.
   const mappedSentiment = mapSentimentToLegacy(v2Extraction.sentiment_and_lead?.sentiment ?? normalized.sentiment);

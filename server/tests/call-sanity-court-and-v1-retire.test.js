@@ -320,6 +320,89 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
       service_request: { primary_service_category: 'other', specific_service_name: 'Palm Injection' },
     }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
     expect(specificOtherV2.requested_service).toBe('Palm Injection');
+    expect(specificOtherV2.matched_service).toBe('Palm Injection');
+
+    // Specialty catalog pick under coarse pest_general (e.g. Cockroach Treatment Service)
+    // must outrank flatView's coarse "General Pest Control" bucket, matching adoptV2PrimaryFields.
+    const cockroachV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: {
+        primary_service_category: 'pest_general',
+        specific_service_name: 'Cockroach Treatment Service',
+      },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(cockroachV2.matched_service).toBe('Cockroach Treatment Service');
+    expect(cockroachV2.specific_service_name).toBe('Cockroach Treatment Service');
+
+    // Per-family primary label (e.g. stinging_insect) fills matched_service when specific_service_name is null,
+    // while plain pest_general without a specific pick keeps "General Pest Control".
+    const stingingV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'stinging_insect', specific_service_name: null },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(stingingV2.matched_service).toBe('Bee / Wasp Nest Removal Service');
+
+    const genericPestV2 = synthesizeExtractedFromV2({
+      ...v2Payload,
+      call_nature: 'new_lead',
+      service_request: { primary_service_category: 'pest_general', specific_service_name: null },
+    }, { flatView, normalizeCallExtraction: (x) => x, etWallClock });
+    expect(genericPestV2.matched_service).toBe('General Pest Control');
+
+    // notifyNewCallLead prefers specific_service_name over coarse matched_service/requested_service
+    const triggers = require('../services/notification-triggers');
+    const triggerSpy = jest.spyOn(triggers, 'triggerNotification').mockResolvedValue({});
+    try {
+      const { _test: { notifyNewCallLead } } = require('../services/call-recording-processor');
+      await notifyNewCallLead({
+        leadId: 'lead-roach-1',
+        phone: '+19415550199',
+        extracted: {
+          first_name: null,
+          last_name: null,
+          zip: '34205',
+          is_voicemail: false,
+          matched_service: 'General Pest Control',
+          requested_service: 'pest_general',
+          specific_service_name: 'Cockroach Treatment Service',
+          call_summary: 'German cockroach infestation in kitchen.',
+        },
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_ROACH' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'Cockroach Treatment Service',
+      }));
+
+      triggerSpy.mockClear();
+      await notifyNewCallLead({
+        leadId: 'lead-assess-1',
+        phone: '+19415550198',
+        extracted: {
+          first_name: null,
+          last_name: null,
+          zip: '34205',
+          is_voicemail: false,
+          matched_service: 'Rodent Control',
+          requested_service: 'rodent',
+          specific_service_name: 'Waves Assessment',
+          call_summary: 'Rodent inspection request.',
+        },
+        leadSourceId: 'ls-spoke',
+        leadSourceRow: { name: 'Spoke Pest — bradentonflpestcontrol.com' },
+        call: { twilio_call_sid: 'CA_TEST_ASSESS' },
+      });
+      expect(triggerSpy).toHaveBeenCalledWith('new_lead', expect.objectContaining({
+        title: 'New call lead',
+        service: 'Rodent Control',
+      }));
+    } finally {
+      triggerSpy.mockRestore();
+    }
 
     // Dual-extractor commercial booking guard fails CLOSED when V1 was retired, even if transcript mentions rodent trapping
     const { _test: { commercialQuoteBookableFor } } = require('../services/call-recording-processor');
