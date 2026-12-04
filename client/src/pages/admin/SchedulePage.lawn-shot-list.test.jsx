@@ -78,10 +78,18 @@ beforeEach(async () => {
       assessRequests.push(JSON.parse(options.body));
       data = {
         success: true,
+        scoringMode: 'tech',
         assessment: { id: 'assessment-shot-list' },
-        visitAssessment: { status: 'complete', findings: [], photoQuality: [] },
-        adjustedScores: { turf_density: 80, weed_suppression: 70, color_health: 60, stress_damage: 50 },
-        observations: 'Synthetic observations',
+        visitAssessment: { status: 'tech_scored', findings: [], photoQuality: [] },
+        adjustedScores: {},
+        observations: 'No observations noted.',
+      };
+    }
+    if (url.includes('lawn-assessment/confirm')) {
+      data = {
+        confirmed: true,
+        assessment: { id: 'assessment-shot-list', confirmed_by_tech: true, turf_density: 80, weed_suppression: 80, color_health: 80, stress_damage: 80 },
+        visitAssessment: { status: 'tech_scored', findings: [], photoQuality: [] },
       };
     }
     if (url.includes('treatment-plans')) data = { plan: { protocol: {} } };
@@ -106,45 +114,39 @@ const addFiles = async (names) => {
 describe('gate on', () => {
   beforeEach(() => { shotListEnabled = true; });
 
-  it('lists the eight shots with their instruction, in order, before any photo is added', async () => {
+  it('lists the three quick shots with their instruction, in order, before any photo is added', async () => {
     mount();
     const list = await screen.findByTestId('lawn-shot-list');
     const rows = Array.from(list.querySelectorAll('li'));
     expect(rows.map((row) => row.querySelector('div > div').textContent)).toEqual([
-      'Front overview', 'Back overview', 'Side overview', 'Canopy close-up',
-      'Blade and crown', 'Hot edge', 'Shadiest turf', 'Problem area',
+      'Front', 'Back or side', 'Problem spot',
     ]);
-    expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/mailbox or driveway apron/);
-    expect(screen.getByTestId('lawn-shot-blade_crown').textContent).toMatch(/Part the grass, 4 to 6 inches away/);
-    expect(screen.getByText('0/8')).toBeTruthy();
+    expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/mailbox or driveway/);
+    expect(screen.getByTestId('lawn-shot-trouble').textContent).toMatch(/something looks wrong/);
+    expect(screen.getByText('0/3')).toBeTruthy();
   });
 
-  it('shows the soft-minimum hint, names what is missing, and never blocks Analyze', async () => {
+  it('shows no minimum-photos guide and enables Confirm once 1+ photo and all 4 scores are set', async () => {
     mount();
-    const hint = await screen.findByTestId('lawn-shot-list-hint');
-    expect(hint.textContent).toBe(
-      'Aim for at least 4 photos: front, back or side, canopy close-up, and blade and crown. Still needed: Front overview, Back overview or Side overview, Canopy close-up, Blade and crown. This is a guide only, and Analyze lawn works at any time.',
-    );
+    await screen.findByTestId('lawn-shot-list');
+    expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
     expect(screen.queryByTestId('lawn-photo-nudge')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Analyze lawn' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(true);
     await addFiles(['a']);
     await screen.findByLabelText('Slot for photo 1');
-    // One untagged photo, minimum not met, and Analyze is still enabled.
-    expect(screen.getByRole('button', { name: 'Analyze lawn' }).disabled).toBe(false);
-    fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'front' } });
-    expect(screen.getByTestId('lawn-shot-list-hint').textContent).toMatch(/Still needed: Back overview or Side overview, Canopy close-up, Blade and crown\./);
-    expect(screen.getByRole('button', { name: 'Analyze lawn' }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    expect(screen.getByRole('button', { name: 'Confirm assessment' }).disabled).toBe(false);
   });
 
-  it('drops the hint once the four minimum shots are tagged', async () => {
+  it('marks Front as (added) when tagged front and Back or side as (added) when tagged side', async () => {
     mount();
-    await addFiles(['a', 'b', 'c', 'd']);
-    await screen.findByLabelText('Slot for photo 4');
-    ['front', 'side', 'close_up', 'blade_crown'].forEach((zone, i) => {
-      fireEvent.change(screen.getByLabelText(`Slot for photo ${i + 1}`), { target: { value: zone } });
-    });
-    expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
+    await addFiles(['a', 'b']);
+    await screen.findByLabelText('Slot for photo 2');
+    fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'front' } });
+    fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'side' } });
     expect(screen.getByTestId('lawn-shot-front').textContent).toMatch(/\(added\)/);
-    expect(screen.getByTestId('lawn-shot-back').textContent).not.toMatch(/\(added\)/);
+    expect(screen.getByTestId('lawn-shot-back').textContent).toMatch(/\(added\)/);
   });
 
   it('offers the eight shots in each photo slot picker', async () => {
@@ -157,22 +159,22 @@ describe('gate on', () => {
     ]);
   });
 
-  it('accepts up to 8 photos and then stops adding', async () => {
+  it('accepts up to 3 photos and then stops adding', async () => {
     mount();
-    await addFiles(['a', 'b', 'c', 'd', 'e']);
-    await screen.findByLabelText('Slot for photo 5');
-    expect(screen.getByText('5/8')).toBeTruthy();
-    await addFiles(['f', 'g', 'h', 'i', 'j']);
-    await screen.findByLabelText('Slot for photo 8');
-    expect(screen.queryByLabelText('Slot for photo 9')).toBeNull();
-    expect(screen.getByText('8/8')).toBeTruthy();
+    await addFiles(['a', 'b']);
+    await screen.findByLabelText('Slot for photo 2');
+    expect(screen.getByText('2/3')).toBeTruthy();
+    await addFiles(['c', 'd', 'e']);
+    await screen.findByLabelText('Slot for photo 3');
+    expect(screen.queryByLabelText('Slot for photo 4')).toBeNull();
+    expect(screen.getByText('3/3')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add turf photos' }).disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Add photo for Front overview' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add photo for Front' }).disabled).toBe(true);
   });
 
   it("a shot's Add button brings the photo in already tagged with that shot", async () => {
     mount();
-    const addBack = await screen.findByRole('button', { name: 'Add photo for Back overview' });
+    const addBack = await screen.findByRole('button', { name: 'Add photo for Back or side' });
     const input = screen.getByLabelText('Add turf photos');
     const click = vi.spyOn(input, 'click').mockImplementation(() => {});
     fireEvent.click(addBack);
@@ -180,9 +182,7 @@ describe('gate on', () => {
     fireEvent.change(input, { target: { files: [file('a')] } });
     const select = await screen.findByLabelText('Slot for photo 1');
     expect(select.value).toBe('back');
-    // That shot now holds its photo, so its Add button is done.
-    expect(screen.getByRole('button', { name: 'Add photo for Back overview' }).disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Add photo for Side overview' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Add photo for Back or side' }).disabled).toBe(true);
   });
 
   it('one photo per shot (the newest pick wins) but two for a problem area', async () => {
@@ -201,19 +201,16 @@ describe('gate on', () => {
 
   it('sends every photo with its shot key and omits the zone on untagged photos', async () => {
     mount();
-    await addFiles(['a', 'b', 'c', 'd', 'e']);
-    await screen.findByLabelText('Slot for photo 5');
+    await addFiles(['a', 'b', 'c']);
+    await screen.findByLabelText('Slot for photo 3');
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'front' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'hot_edge' } });
-    fireEvent.change(screen.getByLabelText('Slot for photo 3'), { target: { value: 'blade_crown' } });
-    fireEvent.change(screen.getByLabelText('Slot for photo 4'), { target: { value: 'shade' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'front' },
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'hot_edge' },
-      { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'blade_crown' },
-      { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'shade' },
       { data: 'cGhvdG8=', mimeType: 'image/jpeg' },
     ]);
   });
@@ -227,7 +224,7 @@ describe('gate on', () => {
     answer();
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
     expect(screen.getByRole('button', { name: 'Add turf photos' }).disabled).toBe(false);
-    expect((await screen.findByRole('button', { name: 'Add photo for Front overview' })).disabled).toBe(false);
+    expect((await screen.findByRole('button', { name: 'Add photo for Front' })).disabled).toBe(false);
   });
 
   it('a failed lookup falls back to the original three-photo mode with Add enabled', async () => {
@@ -239,67 +236,58 @@ describe('gate on', () => {
     expect(screen.getByText('0/3')).toBeTruthy();
   });
 
-  it('two overlapping reads near the total limit: the second is told which photo did not fit', async () => {
+  it('names an oversized photo when it would push a 3-photo visit past the total size limit', async () => {
     mount();
     await screen.findByTestId('lawn-shot-list');
-    const big = `data:image/jpeg;base64,${Buffer.alloc(4.5 * 1048576).toString('base64')}`;
-    let release;
-    holdRead = new Promise((resolve) => { release = resolve; });
-    readResult = big;
-    const input = screen.getByLabelText('Add turf photos');
-    // Both picks start before either read finishes: 4 x 4.5 MB and 3 x 4.5 MB.
-    fireEvent.change(input, { target: { files: ['a1', 'a2', 'a3', 'a4'].map(file) } });
-    fireEvent.change(input, { target: { files: ['b1', 'b2', 'b3'].map(file) } });
-    release();
-    // Whichever read finishes last is the one that no longer fits; it is named either way.
-    await screen.findByText(/[ab]\d\.jpg \(4\.5 MB\) was not added: one visit can carry 30\.0 MB of photos and these already total 27\.0 MB/);
-    expect(screen.getByText('6/8')).toBeTruthy();
-    // Six of the seven fit (27.0 MB); exactly one is told it did not.
-  }, 60000);
+    // Still enforces per-photo 5MB rule within the 3-photo cap.
+    readResult = `data:image/jpeg;base64,${Buffer.alloc(6 * 1048576).toString('base64')}`;
+    await addFiles(['huge']);
+    await screen.findByText(/huge\.jpg is 6\.0 MB; each photo must be 5\.0 MB or smaller/);
+  });
 
   it('a problem-area pick of two files tags both photos', async () => {
     mount();
     const input = await screen.findByLabelText('Add turf photos');
     vi.spyOn(input, 'click').mockImplementation(() => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Problem area' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Problem spot' }));
     fireEvent.change(input, { target: { files: [file('wide'), file('close')] } });
     await screen.findByLabelText('Slot for photo 2');
     expect(screen.getByLabelText('Slot for photo 1').value).toBe('trouble');
     expect(screen.getByLabelText('Slot for photo 2').value).toBe('trouble');
-    expect(screen.getByRole('button', { name: 'Add photo for Problem area' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add photo for Problem spot' }).disabled).toBe(true);
   });
 
-  it('bounds a big pick before decoding: 20 files with 3 slots left decode only 3 and the rest are named', async () => {
+  it('bounds a big pick before decoding: 10 files with 1 slot left decodes only 1 and the rest are named', async () => {
     mount();
-    await addFiles(['h1', 'h2', 'h3', 'h4', 'h5']);
-    await screen.findByLabelText('Slot for photo 5');
+    await addFiles(['h1', 'h2']);
+    await screen.findByLabelText('Slot for photo 2');
     readerCount = 0;
-    await addFiles(Array.from({ length: 20 }, (_, i) => `g${i + 1}`));
-    await screen.findByLabelText('Slot for photo 8');
-    expect(readerCount).toBe(3);
-    expect(screen.getByText('8/8')).toBeTruthy();
-    expect(screen.getByText(/g4\.jpg was not read: a visit holds up to 8 photos and 5 are added or being read\. Remove one first\./)).toBeTruthy();
-    expect(screen.getByText(/g20\.jpg was not read/)).toBeTruthy();
+    await addFiles(Array.from({ length: 10 }, (_, i) => `g${i + 1}`));
+    await screen.findByLabelText('Slot for photo 3');
+    expect(readerCount).toBe(1);
+    expect(screen.getByText('3/3')).toBeTruthy();
+    expect(screen.getByText(/g2\.jpg was not read: a visit holds up to 3 photos and 2 are added or being read\. Remove one first\./)).toBeTruthy();
+    expect(screen.getByText(/g10\.jpg was not read/)).toBeTruthy();
   });
 
-  it('two quick picks in a row never decode more files than the visit can hold', async () => {
+  it('two quick picks in a row never decode more files than the 3-photo visit cap', async () => {
     let release;
     holdRead = new Promise((resolve) => { release = resolve; });
     mount();
-    await addFiles(['a1', 'a2', 'a3', 'a4', 'a5', 'a6']);
-    await addFiles(['b1', 'b2', 'b3', 'b4', 'b5', 'b6']);
+    await addFiles(['a1', 'a2']);
+    await addFiles(['b1', 'b2', 'b3']);
     release();
-    await screen.findByLabelText('Slot for photo 8');
-    expect(readerCount).toBe(8);
-    expect(screen.getByText(/b3\.jpg was not read/)).toBeTruthy();
-    expect(screen.queryByLabelText('Slot for photo 9')).toBeNull();
+    await screen.findByLabelText('Slot for photo 3');
+    expect(readerCount).toBe(3);
+    expect(screen.getByText(/b2\.jpg was not read/)).toBeTruthy();
+    expect(screen.queryByLabelText('Slot for photo 4')).toBeNull();
   });
 
   it("a shot's Add button reads only as many files as that shot can still tag", async () => {
     mount();
     const input = await screen.findByLabelText('Add turf photos');
     vi.spyOn(input, 'click').mockImplementation(() => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Back overview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Back or side' }));
     await addFiles(['x1', 'x2', 'x3']);
     await screen.findByLabelText('Slot for photo 1');
     expect(readerCount).toBe(1);
@@ -315,10 +303,10 @@ describe('gate on', () => {
     expect(pending.className).toContain('text-14');
   });
 
-  it('the shot rows, the hint and the Add buttons render at 14px or larger', async () => {
+  it('the shot rows and the Add buttons render at 14px or larger', async () => {
     mount();
     const row = await screen.findByTestId('lawn-shot-front');
-    for (const el of [row.querySelector('div > div'), row.querySelector('div > div + div'), screen.getByTestId('lawn-shot-list-hint'), screen.getByRole('button', { name: 'Add photo for Front overview' })]) {
+    for (const el of [row.querySelector('div > div'), row.querySelector('div > div + div'), screen.getByRole('button', { name: 'Add photo for Front' })]) {
       expect(el.className).not.toMatch(/(^|\s)text-(11|12|13)(\s|$)/);
       expect(el.className).toMatch(/text-14|ui-action/);
     }
@@ -328,14 +316,13 @@ describe('gate on', () => {
     let release;
     holdRead = new Promise((resolve) => { release = resolve; });
     mount();
-    const addBack = await screen.findByRole('button', { name: 'Add photo for Back overview' });
+    const addBack = await screen.findByRole('button', { name: 'Add photo for Back or side' });
     const input = screen.getByLabelText('Add turf photos');
     vi.spyOn(input, 'click').mockImplementation(() => {});
     fireEvent.click(addBack);
     fireEvent.change(input, { target: { files: [file('a')] } });
-    // Read still in flight: that shot is reserved, the others stay open.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add photo for Back overview' }).disabled).toBe(true));
-    expect(screen.getByRole('button', { name: 'Add photo for Side overview' }).disabled).toBe(false);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add photo for Back or side' }).disabled).toBe(true));
+    expect(screen.getByRole('button', { name: 'Add photo for Front' }).disabled).toBe(false);
     release();
     const select = await screen.findByLabelText('Slot for photo 1');
     expect(select.value).toBe('back');
@@ -346,8 +333,7 @@ describe('gate on', () => {
     mount();
     const input = await screen.findByLabelText('Add turf photos');
     vi.spyOn(input, 'click').mockImplementation(() => {});
-    const addBack = screen.getByRole('button', { name: 'Add photo for Back overview' });
-    // Two reads before either lands; the reserved button ignores the second tap (the append-time race itself is pinned in lawn-photo-shots.test.js).
+    const addBack = screen.getByRole('button', { name: 'Add photo for Back or side' });
     let release;
     holdRead = new Promise((resolve) => { release = resolve; });
     fireEvent.click(addBack);
@@ -367,31 +353,21 @@ describe('gate on', () => {
     const alert = await screen.findByText(/huge\.jpg is 6\.0 MB; each photo must be 5\.0 MB or smaller\. Retake it or choose a smaller one\./);
     expect(alert).toBeTruthy();
     expect(screen.queryByLabelText('Slot for photo 1')).toBeNull();
-    expect(screen.getByText('0/8')).toBeTruthy();
+    expect(screen.getByText('0/3')).toBeTruthy();
   });
-
-  it('refuses a photo that would push the visit past the total, naming it', async () => {
-    readResult = `data:image/jpeg;base64,${Buffer.alloc(4.5 * 1048576).toString('base64')}`;
-    mount();
-    await addFiles(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
-    await screen.findByLabelText('Slot for photo 6');
-    await addFiles(['p7']);
-    await screen.findByText(/p7\.jpg \(4\.5 MB\) was not added: one visit can carry 30\.0 MB of photos and these already total 27\.0 MB/);
-    expect(screen.queryByLabelText('Slot for photo 7')).toBeNull();
-  }, 60000);
 });
 
 describe('gate off', () => {
   beforeEach(() => { shotListEnabled = false; });
 
-  it('keeps the original three slots, the 3-photo cap and the old nudge; no shot list', async () => {
+  it('keeps the original three slots and the 3-photo cap; no shot list', async () => {
     mount();
     await addFiles(['a']);
     const select = await screen.findByLabelText('Slot for photo 1');
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['No slot', 'Front', 'Close-up', 'Trouble / watch area']);
     expect(screen.queryByTestId('lawn-shot-list')).toBeNull();
     expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
-    expect(screen.getByTestId('lawn-photo-nudge').textContent).toMatch(/2 or 3 photos work best/);
+    expect(screen.queryByTestId('lawn-photo-nudge')).toBeNull();
     expect(screen.getByText('1/3')).toBeTruthy();
     await addFiles(['b', 'c', 'd', 'e']);
     await screen.findByLabelText('Slot for photo 3');
@@ -404,7 +380,8 @@ describe('gate off', () => {
     mount();
     await addFiles(['a', 'b']);
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'trouble' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'trouble' },
@@ -422,7 +399,8 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'shade' } });
     expect(screen.queryByLabelText(/Shown to the customer as/)).toBeNull();
     expect(screen.queryByText('Customer sees')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'shade' },
@@ -451,7 +429,8 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(await screen.findByLabelText('Slot for photo 1'), { target: { value: 'shade' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'front' } });
     fireEvent.change(await screen.findByLabelText('Shown to the customer as, photo 1'), { target: { value: 'close_up' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([
       { data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'shade', labelKey: 'close_up' },
@@ -471,12 +450,13 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     fireEvent.change(chooser, { target: { value: 'close_up' } });
     fireEvent.change(screen.getByLabelText('Slot for photo 1'), { target: { value: 'hot_edge' } });
     expect((await screen.findByLabelText('Shown to the customer as, photo 1')).value).toBe('hot_edge');
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
     expect(assessRequests[0].photos).toEqual([{ data: 'cGhvdG8=', mimeType: 'image/jpeg', zone: 'hot_edge' }]);
   });
 
-  it('gate on: once Analyze has produced a result the photo tiles, and so the chooser, are gone (a later pick would not reach the saved photo)', async () => {
+  it('gate on: once Confirm has produced a result the photo tiles, and so the chooser, are gone (a later pick would not reach the saved photo)', async () => {
     labelPickEnabled = true;
     mount();
     await addFiles(['a']);
@@ -484,9 +464,10 @@ describe('GATE_LAWN_PHOTO_LABEL_PICK (labelPickEnabled from the lookup)', () => 
     const chooser = await screen.findByLabelText('Shown to the customer as, photo 1');
     expect(chooser.disabled).toBe(false);
     fireEvent.change(chooser, { target: { value: 'close_up' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze lawn' }));
+    fireEvent.click(screen.getByRole('button', { name: /Healthy/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm assessment' }));
     await waitFor(() => expect(assessRequests).toHaveLength(1));
-    await screen.findByRole('button', { name: 'Confirm assessment' });
+    await screen.findByText('Assessment confirmed');
     expect(screen.queryByLabelText(/Shown to the customer as/)).toBeNull();
     // The disabled guard also holds while a result exists (hasResult, confirmed or confirming).
     expect(readFileSync(resolve(process.cwd(), 'src/components/lawn/LawnAssessmentCompletionBlock.jsx'), 'utf8'))
