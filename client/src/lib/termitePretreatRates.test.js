@@ -12,9 +12,20 @@ describe("lookupPretreatProduct", () => {
   });
 
   it("matches LESCO Crosscheck Plus, the house bifenthrin (label pages 29-32: 0.06%)", () => {
-    expect(lookupPretreatProduct("LESCO Crosscheck Plus")).toMatchObject({ label: "LESCO Crosscheck Plus", kind: "soil_liquid", concentrationPct: "0.060" });
+    expect(lookupPretreatProduct("LESCO Crosscheck Plus")).toMatchObject({
+      label: "LESCO Crosscheck Plus",
+      kind: "soil_liquid",
+      concentrationPct: "0.060",
+      concentrateOzPerGal: 1.0,
+    });
     expect(computePretreatChemistry({ productName: "lesco crosscheck plus", squareFootage: "1,800", linearFeet: "220", trenchDepthFt: "0.5" }))
-      .toMatchObject({ status: "ok", concentrationPct: "0.060", gallons: 224 });
+      .toMatchObject({
+        status: "ok",
+        concentrationPct: "0.060",
+        gallons: 224,
+        concentrateOz: 224,
+        concentrateNote: "~224 fl oz concentrate at 1 fl oz/gal",
+      });
   });
 
   it("matches Taurus SC at standard 0.06% pre-construction soil dilution", () => {
@@ -127,8 +138,8 @@ describe("computePretreatChemistry", () => {
         verticalGallons: 22,
         gallons: 112,
         gallonsText: "112",
-        concentrateOz: 179.2,
-        concentrateNote: "~179.2 fl oz concentrate at 1.6 fl oz/gal",
+        concentrateOz: 224,
+        concentrateNote: "~224 fl oz concentrate at 2 fl oz/gal",
       });
       expect(result.note).toBe(
         "90 gal horizontal (0.5 gal / 10 sq ft, the label's 0.12% volume adjustment)"
@@ -147,14 +158,19 @@ describe("computePretreatChemistry", () => {
         concentrationPct: typed,
       })).toMatchObject({ volumeAdjusted: false, verticalGallons: 80, gallons: 80 });
     }
-    for (const productName of ["Talstar P", "Termidor SC", "Premise 2"]) {
+    for (const productName of ["Talstar P", "Termidor SC", "Taurus SC", "Premise 2"]) {
       expect(computePretreatChemistry({
         productName,
         linearFeet: "200",
         trenchDepthFt: "1",
         concentrationPct: "0.12",
-      })).toMatchObject({ volumeAdjusted: false, gallons: 80 });
+      })).toMatchObject({ volumeAdjusted: false, gallons: 80, concentrateOz: null, concentrateNote: null });
     }
+    expect(computePretreatChemistry({
+      productName: "LESCO Crosscheck Plus",
+      squareFootage: "2400",
+      concentrationPct: "0.1",
+    })).toMatchObject({ volumeAdjusted: false, gallons: 240, concentrateOz: null, concentrateNote: null });
   });
 
   it("combines horizontal + vertical and assumes the 0.5 ft label-standard depth when blank", () => {

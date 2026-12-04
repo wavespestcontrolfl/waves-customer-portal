@@ -54,7 +54,7 @@ export const PRETREAT_PRODUCT_RATES = {
     label: 'Talstar P',
     kind: 'soil_liquid',
     concentrationPct: '0.060',
-    concentrateOzPerGal: 0.8,
+    concentrateOzPerGal: 1.0,
   },
   // The house bifenthrin since owner 2026-11-18 (EPA 10404-120). Label pages 29-32: a 0.06% dilution for subterranean
   // termites, 1 gal per 10 sq ft horizontal and 4 gal per 10 linear ft per foot of depth.
@@ -62,11 +62,11 @@ export const PRETREAT_PRODUCT_RATES = {
     label: 'LESCO Crosscheck Plus',
     kind: 'soil_liquid',
     concentrationPct: '0.060',
-    concentrateOzPerGal: 0.8,
+    concentrateOzPerGal: 1.0,
     // Label page 31, Volume Adjustment Chart: the 0.12% dilution goes on at half the labeled volume (0.5 gal per 10 sq ft
     // horizontal, 2 gal per 10 linear ft vertical), the same active ingredient as the 0.06% volume. The pricing engine
     // halves its 0.12% trench the same way (server/services/pricing-engine/constants.js labelHalfVolumeOzPerFinishedGallon).
-    volumeAdjustment: { concentrationPct: 0.12, label: '0.12%', volumeFactor: 0.5, concentrateOzPerGal: 1.6 },
+    volumeAdjustment: { concentrationPct: 0.12, label: '0.12%', volumeFactor: 0.5, concentrateOzPerGal: 2.0 },
   },
   'premise 2': {
     label: 'Premise 2',
@@ -157,8 +157,15 @@ function formatGallons(value) {
  *       Adjustment Chart, `volumeAdjusted` is true and the gallons are the
  *       chart's reduced volume.
  */
-function computeConcentrateInfo(product, gallons, volumeAdjusted) {
-  const ozPerGal = volumeAdjusted ? product.volumeAdjustment?.concentrateOzPerGal : product.concentrateOzPerGal;
+function computeConcentrateInfo(product, gallons, volumeAdjusted, concentrationPct) {
+  const enteredPct = parsePercent(concentrationPct);
+  const standardPct = parsePercent(product.concentrationPct);
+  let ozPerGal = null;
+  if (volumeAdjusted) {
+    ozPerGal = product.volumeAdjustment?.concentrateOzPerGal ?? null;
+  } else if (enteredPct == null || enteredPct === standardPct) {
+    ozPerGal = product.concentrateOzPerGal ?? null;
+  }
   const concentrateOz = gallons != null && ozPerGal > 0 ? roundGallons(gallons * ozPerGal) : null;
   const concentrateNote = concentrateOz != null ? `~${formatGallons(concentrateOz)} fl oz concentrate at ${ozPerGal} fl oz/gal` : null;
   return { concentrateOz, concentrateNote };
@@ -183,7 +190,7 @@ export function computePretreatChemistry({ productName, squareFootage, linearFee
   const horizontalGallons = sqFt ? roundGallons(sqFt * HORIZONTAL_GAL_PER_SQFT * volumeFactor) : 0;
   const verticalGallons = lf ? roundGallons(lf * VERTICAL_GAL_PER_LF_PER_FT_DEPTH * (depth || DEFAULT_TRENCH_DEPTH_FT) * volumeFactor) : 0;
   const gallons = sqFt || lf ? roundGallons(horizontalGallons + verticalGallons) : null;
-  const { concentrateOz, concentrateNote } = computeConcentrateInfo(product, gallons, volumeAdjusted);
+  const { concentrateOz, concentrateNote } = computeConcentrateInfo(product, gallons, volumeAdjusted, concentrationPct);
 
   const noteParts = [];
   if (sqFt) {

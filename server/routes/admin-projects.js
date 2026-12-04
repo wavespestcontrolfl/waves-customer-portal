@@ -1591,6 +1591,27 @@ function extractPreSlabSqftFromEstimate(raw) {
   return val ? Math.round(val) : null;
 }
 
+async function resolveProvenVisitPropertyKey(database, scopeRow) {
+  const { resolveVisitPropertyScope, customerHasOnlyPrimaryPremises } = require('../services/service-report/visit-property-scope');
+  const { normalizedStampedStreet } = require('../services/estimate-property-linkage');
+  const scope = await resolveVisitPropertyScope(scopeRow, database).catch(() => ({ key: null, hasEvidence: false }));
+  if (scope.key) return scope.key;
+  if (scope.hasEvidence) return null;
+  const cust = await database('customers').where({ id: scopeRow.customer_id }).first().catch(() => null);
+  const primary = cust?.address_line1
+    ? normalizedStampedStreet(cust.address_line1, cust.address_line2, cust.city, cust.zip)
+    : null;
+  if (!primary) return null;
+  const provenPrimary = await customerHasOnlyPrimaryPremises(
+    database,
+    scopeRow.customer_id,
+    cust,
+    primary,
+    { unresolvedFails: true },
+  ).catch(() => false);
+  return provenPrimary ? primary : null;
+}
+
 async function resolvePretreatSlabSqft(database, scheduled) {
   try {
     if (!scheduled?.customer_id) return null;
@@ -1609,14 +1630,15 @@ async function resolvePretreatSlabSqft(database, scheduled) {
       const fromLinked = extractPreSlabSqftFromEstimate(est?.estimate_data);
       if (fromLinked) return fromLinked;
     }
-    const { resolveVisitPropertyScope, sameResolvedProperty } = require('../services/service-report/visit-property-scope');
+    const { sameResolvedProperty } = require('../services/service-report/visit-property-scope');
     const { normalizedEstimateStreet } = require('../services/estimate-property-linkage');
-    const scope = await resolveVisitPropertyScope(scopeRow, database).catch(() => ({ key: null, hasEvidence: false }));
-    if (scope.hasEvidence && !scope.key) return null;
+    const effectiveScope = await resolveProvenVisitPropertyKey(database, scopeRow);
+    if (!effectiveScope) return null;
     const rows = await database('estimates').where({ customer_id: scopeRow.customer_id, status: 'accepted' })
       .whereNull('archived_at').orderBy('created_at', 'desc').limit(10).select('address', 'estimate_data').catch(() => []);
     for (const row of rows || []) {
-      if (scope.key && (!row.address || !normalizedEstimateStreet(row.address) || !sameResolvedProperty(scope.key, normalizedEstimateStreet(row.address)))) continue;
+      const rowStreet = row.address ? normalizedEstimateStreet(row.address) : null;
+      if (!rowStreet || !sameResolvedProperty(effectiveScope, rowStreet)) continue;
       const val = extractPreSlabSqftFromEstimate(row.estimate_data);
       if (val) return val;
     }
