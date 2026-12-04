@@ -73,7 +73,12 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
-import { withLabelUseRates } from '../../lib/protocol-completion-defaults';
+import {
+  cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
+} from '../../lib/protocol-completion-defaults';
+import {
+  largeHomePestChip, servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
+} from '../../lib/fast-complete-dosage';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
   amountText, categoryLabel, hasAmount, productUnits, seededAmount, stockHolds,
@@ -492,6 +497,95 @@ const oneTapOf = ({ ctx, mode }) => ctx.oneTap === true && ctx.houseMix === true
 // Typed feet count only as a whole number above 0.
 const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text) > 0 ? Number(text) : null);
 
+function initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType }) {
+  if (houseMix) {
+    return applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+      .map(({ product, totalAmount }) => productRow(product, { serviceType, totalAmount }));
+  }
+  if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
+  const rowLane = typedType ? (typedType === 'mosquito_event' ? 'mosquito' : 'typed') : laneKey;
+  return protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
+    const rated = cardRateRow(cardDefaults, product, opts?.applicationMethodOverride);
+    const baseRow = productRow(rated.product, {
+      serviceType,
+      totalAmount: '',
+      visitMethod: rated.applicationMethodOverride || DEFAULT_METHOD,
+      added: false,
+      lane: rowLane,
+    });
+    return {
+      ...baseRow,
+      ...(rated.applicationMethodOverride && { methodInput: rated.applicationMethodOverride }),
+      ...(rated.startRate != null && { rateInput: String(rated.startRate), rateMethod: null }),
+    };
+  });
+}
+
+function protocolContextFields({ houseMix, initialRows, cardDefaults, data }) {
+  return {
+    protocolSeeded: !houseMix && initialRows.length > 0,
+    programKey: cardDefaults?.programKey || null,
+    visitReason: cardDefaults?.matchedVisit?.reason || null,
+    pickerProducts: Array.isArray(cardDefaults?.pickerProducts) ? cardDefaults.pickerProducts : [],
+    dosageHints: data?.dosageHints || null,
+  };
+}
+
+function commonProductsFrom(data) {
+  return Array.isArray(data?.commonProducts)
+    ? data.commonProducts.filter((common) => common && common.productId != null)
+    : [];
+}
+
+function ratingFromContract(ratingContract, typedType) {
+  const allowed = ratingContract?.allowed === true && !typedType;
+  return {
+    allowed,
+    scaleLabels: ratingContract?.scaleLabels || null,
+    // The report flow opens a first visit's tracker at 5 (owner ruling 2026-09-24).
+    firstVisit: allowed && ratingContract?.firstVisit === true,
+  };
+}
+
+function buildFastCompleteContext(data, ratingContract, cardDefaults, {
+  serviceType, reportFlow, laneKey, typedType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
+}) {
+  const visit = data?.service || {};
+  const products = withLabelUseRates(Array.isArray(data?.products) ? data.products : [], cardDefaults);
+  const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
+  const taurusYearly = taurusYearlyOf(data?.taurusYearly);
+  const initialRows = initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType });
+  return {
+    loading: false,
+    loadError: '',
+    blockedReason: blockedReasonFor(data, {
+      routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, reportFlow, routedServiceType, routedServiceKey,
+      laneFlow: !!laneKey, laneKey, typedFlow: !!typedType, typedType,
+    }),
+    visit,
+    contact: data?.contact || null,
+    products,
+    commonProducts: commonProductsFrom(data),
+    rows: initialRows,
+    ...protocolContextFields({ houseMix, initialRows, cardDefaults, data }),
+    taurusYearly,
+    houseMix,
+    noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
+    visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
+    traceOnReport: data?.traceOnReport !== false,
+    followupBooking: data?.followupBooking === true,
+    wrapUp: wrapUpGateOf(data),
+    oneTap: oneTapGateOf(data),
+    fastCompletePhase1: fastCompletePhase1FromContext(data),
+    stockAdvisory: stockAdvisoryOf(data),
+    lastTechHandoff: handoffFromContext(data),
+    hotspotMemory: hotspotMemoryFromContext(data),
+    customerRequest: customerRequestFromContext(data),
+    undoSend: undoSendFromContext(data),
+    rating: ratingFromContract(ratingContract, typedType),
+  };
+}
+
 // The context + rating contract for this visit. The routed schedule row can
 // be stale: the context is re-checked to still be an open pest re-service
 // before anything can be completed here.
@@ -519,65 +613,9 @@ function useFastCompleteContext({
           request(`${base}/default-products`).catch(() => null),
         ]);
         if (!active) return;
-        const visit = data?.service || {};
-        const products = withLabelUseRates(Array.isArray(data?.products) ? data.products : [], cardDefaults);
-        // This service line's most-used products (newer servers only): the
-        // picker's first list, and each product's usual unit.
-        const commonProducts = Array.isArray(data?.commonProducts)
-          ? data.commonProducts.filter((common) => common && common.productId != null)
-          : [];
-        // A typed visit keeps its own activity (the completion ignores the
-        // 1 to 5 rating on a typed form), so it asks for none.
-        const rates = ratingContract?.allowed === true && !typedType;
-        const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
-        // Taurus SC's yearly label limit at this home, read by the server with this context; null (unknown) leaves it off the mix.
-        const taurusYearly = taurusYearlyOf(data?.taurusYearly);
-        setCtx({
-          loading: false,
-          loadError: '',
-          blockedReason: blockedReasonFor(data, {
-            routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, reportFlow, routedServiceType, routedServiceKey,
-            laneFlow: !!laneKey, laneKey, typedFlow: !!typedType, typedType,
-          }),
-          visit,
-          contact: data?.contact || null,
-          products,
-          commonProducts,
-          // The house totals are in the unit the resolver gives (4 fl oz), so
-          // a house row never takes a usual unit: that is for picked products
-          // (a Taurus usually logged in gal would otherwise open as "4 gal").
-          rows: houseMix
-            ? applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly).map(({ product, totalAmount }) => productRow(product, { serviceType, totalAmount }))
-            : [],
-          taurusYearly,
-          // A visit on the house mix is a regular pest visit or a pest
-          // re-service, never a lane or typed one: the visits the full form
-          // shows the sweep box on (isRegularPestVisit in SchedulePage.jsx).
-          houseMix,
-          // The server's no-card answer (owner pick D18): an empty product list then sends the tech to the Full form.
-          noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
-          visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
-          // A lane visit: whether its saved trace would show on the report
-          // (an older server says nothing, so the trace holds stand).
-          traceOnReport: data?.traceOnReport !== false,
-          // Step 3 "after sending": book the follow-up a completion suggests.
-          followupBooking: data?.followupBooking === true,
-          wrapUp: wrapUpGateOf(data),
-          oneTap: oneTapGateOf(data),
-          fastCompletePhase1: fastCompletePhase1FromContext(data),
-          stockAdvisory: stockAdvisoryOf(data),
-          lastTechHandoff: handoffFromContext(data),
-          hotspotMemory: hotspotMemoryFromContext(data),
-          customerRequest: customerRequestFromContext(data),
-          undoSend: undoSendFromContext(data),
-          rating: {
-            allowed: rates,
-            scaleLabels: ratingContract?.scaleLabels || null,
-            // The report flow opens a first visit's tracker at 5 (owner
-            // ruling 2026-09-24, the full form's prefill).
-            firstVisit: rates && ratingContract?.firstVisit === true,
-          },
-        });
+        setCtx(buildFastCompleteContext(data, ratingContract, cardDefaults, {
+          serviceType, reportFlow, laneKey, typedType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
+        }));
       } catch (err) {
         if (active) setCtx((prev) => ({ ...prev, loading: false, loadError: err?.message || 'Failed to load products' }));
       }
@@ -762,6 +800,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
 function useProductRows(ctx, serviceType, lane = null) {
   const [rows, setRows] = useState(ctx.rows);
   const [editingId, setEditingId] = useState(null);
+  const removedIdsRef = useRef(new Set());
   const commonById = useMemo(
     () => new Map(ctx.commonProducts.map((common) => [String(common.productId), common])),
     [ctx.commonProducts],
@@ -776,7 +815,38 @@ function useProductRows(ctx, serviceType, lane = null) {
     ]));
     setEditingId(product.id);
   }, [serviceType, commonById, lane]);
+  const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
+    const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
+    if (!product) return;
+    const rate = pickerItem?.cardStartRate != null ? String(pickerItem.cardStartRate) : null;
+    const method = pickerItem.completionApplicationMethod || null;
+    setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [
+      ...prev,
+      {
+        ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
+        ...(method && { methodInput: method }),
+        ...(rate != null && { rateInput: rate, rateMethod: null }),
+      },
+    ]));
+    setEditingId(product.id);
+  }, [ctx.products, serviceType, commonById, lane]);
+  const autoAddBaitRow = useCallback((stationBait) => {
+    if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
+    const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
+    if (!product) return false;
+    let inserted = false;
+    setRows((prev) => {
+      if (prev.some((row) => String(row.productId) === String(product.id))) return prev;
+      inserted = true;
+      return [...prev, { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement' }];
+    });
+    return inserted;
+  }, [ctx.products, serviceType, lane]);
+  const scaleRows = useCallback((patches) => {
+    setRows((prev) => prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row)));
+  }, []);
   const removeRow = useCallback((productId) => {
+    removedIdsRef.current.add(String(productId));
     setRows((prev) => prev.filter((row) => row.productId !== productId));
     setEditingId(null);
   }, []);
@@ -797,7 +867,10 @@ function useProductRows(ctx, serviceType, lane = null) {
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => ({ ...row, product: withFreshStock(row.product, fresh) })));
   }, []);
-  return { rows, editingId, setEditingId, updateRow, addProduct, removeRow, clearFollowingRates, applyFill, applyStock };
+  return {
+    rows, editingId, setEditingId, updateRow, addProduct, addProtocolPickerProduct,
+    autoAddBaitRow, scaleRows, removeRow, clearFollowingRates, applyFill, applyStock,
+  };
 }
 
 // The pest sheet's own row rules, handed to the voice-fill plan
@@ -818,7 +891,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   const { rows, addProduct, clearFollowingRates } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [editAmounts, setEditAmounts] = useState(false);
+  const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
   const [form, setForm] = useState(() => ({
     pests: new Set(), otherPest: '', areas: new Set(), method: DEFAULT_METHOD, methodPicked: false, linearFt: '', activity: '', note: '',
     tipId: '', customTip: '', sweptEaves: false,
@@ -950,6 +1023,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             popover={picker.popover}
             taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
+            dosageCtx={{ programKey: ctx.programKey, visitReason: ctx.visitReason, dosageHints: ctx.dosageHints, pickerProducts: ctx.pickerProducts }}
           />
           <PestsSection form={form} setField={setField} locked={formLocked} />
           <ChoiceSection title="Where" columns={3}>
@@ -1991,6 +2065,51 @@ function productLaneOf(service) {
   return routedLaneOf(service);
 }
 
+function stationServicedCountOf(record) {
+  if (!record) return 0;
+  if (Array.isArray(record.stationStatuses)) return servicedOrActiveStationCount(record.stationStatuses);
+  const activity = Number(record.values?.stations_with_activity);
+  if (activity > 0) return activity;
+  const consumption = String(record.values?.bait_consumption || '').trim();
+  return consumption && !/^none/i.test(consumption) ? 1 : 0;
+}
+
+function useStationBaitAutoAdd({ record, ctx, autoAddBaitRow }) {
+  const stationBait = ctx.dosageHints?.stationBait || null;
+  const count = stationServicedCountOf(record);
+  const [autoAdded, setAutoAdded] = useState(false);
+  useEffect(() => {
+    if (count > 0 && stationBait && autoAddBaitRow(stationBait)) setAutoAdded(true);
+  }, [count, stationBait, autoAddBaitRow]);
+  return { stationServicedCount: count, baitAutoAdded: autoAdded, stationBait };
+}
+
+function ReportStationBaitCard({ rows, stationBait, stationServicedCount, locked, quickAmounts, onUpdate, onRemove }) {
+  const titleId = useId();
+  const baitRow = stationBait ? rows.find((r) => r.active && String(r.productId) === String(stationBait.productId)) : null;
+  if (!baitRow) return null;
+  return (
+    <section className="tech-visit-card" aria-labelledby={titleId}>
+      <div className="tech-visit-section-head">
+        <h3 id={titleId} className="tech-visit-section-title">Bait used</h3>
+        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => onRemove(baitRow.productId)}>
+          Remove
+        </Button>
+      </div>
+      <fieldset className="tech-visit-form" disabled={locked}>
+        <AmountRow
+          row={baitRow}
+          rate={rowRate(baitRow, DEFAULT_METHOD)}
+          quickAmounts={quickAmounts}
+          disabled={locked}
+          suggestedDose={suggestedStationBaitDose(baitRow, stationBait, stationServicedCount)}
+          onChange={(patch) => onUpdate(baitRow.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(baitRow, DEFAULT_METHOD) } : patch)}
+        />
+      </fieldset>
+    </section>
+  );
+}
+
 function ReportFlowForm({
   service, request, ctx, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
@@ -2032,6 +2151,9 @@ function ReportFlowForm({
   // A lane or typed visit's own record (or none: a pest visit).
   const recordState = useVisitRecord(service, request, form.note);
   const { lane, mode, record } = recordState;
+  const { stationServicedCount, baitAutoAdded, stationBait } = useStationBaitAutoAdd({
+    record, ctx, autoAddBaitRow: products.autoAddBaitRow,
+  });
   // The one-tap report (GATE_ONE_TAP_REPORT, owner 2026-10-17).
   const oneTap = oneTapOf({ ctx, mode });
   // The server refused the completion because the property's stations changed
@@ -2282,6 +2404,17 @@ function ReportFlowForm({
         pestHeard={!mode}
         productVoice={productVoice}
         laneCard={recordState.card({ draft, locked, writing })}
+        stationBaitCard={(
+          <ReportStationBaitCard
+            rows={rows}
+            stationBait={stationBait}
+            stationServicedCount={stationServicedCount}
+            locked={locked}
+            quickAmounts={ctx.quickAmounts === true}
+            onUpdate={products.updateRow}
+            onRemove={products.removeRow}
+          />
+        )}
         onRetryTrace={trace.failed ? trace.reload : null}
         onRemoveTrace={completeMissing.fix === 'remove_trace' ? removeTrace : null}
         removingTrace={removingTrace}
@@ -2357,6 +2490,8 @@ function ReportFlowForm({
       writing={backgroundWrite.foreground || preReading}
       warn={!!generateMissing.stockRow}
       stockButton={stockButton}
+      stationServicedCount={stationServicedCount}
+      baitAutoAdded={baitAutoAdded}
     />
   );
 }
@@ -2380,7 +2515,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 // prompt, write the report, or complete & send.
 function ReportStep({
   wrapUp, service, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
-  blogPost, pestHeard, productVoice, laneCard, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
+  blogPost, pestHeard, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
   onBackFromPrompt, feetField, stockNotices,
 }) {
   const { draft, writing, writeError } = report;
@@ -2439,6 +2574,7 @@ function ReportStep({
             ✓; a wrong one is changed back on the visit (Products, Edit). */}
         {showDraft && <VoiceFillReview voice={productVoice} locked={locked} />}
         {laneCard}
+        {stationBaitCard}
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} />}
         <FeetSprayedField field={feetField} locked={locked} />
         {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} /></fieldset>}
@@ -2469,10 +2605,17 @@ function VisitStep({
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, onRate, stockNotices, trace, tracer, onTrace,
+  stationServicedCount = 0, baitAutoAdded = false,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
-  const [editAmounts, setEditAmounts] = useState(false);
-  const [productsOpen, setProductsOpen] = useState(false);
+  const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
+  const [productsOpen, setProductsOpen] = useState(() => Boolean(ctx.protocolSeeded || ctx.pickerProducts?.length));
+  useEffect(() => {
+    if (baitAutoAdded) {
+      setProductsOpen(true);
+      setEditAmounts(true);
+    }
+  }, [baitAutoAdded]);
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
   const dictating = useDictationSources(onDictationPending);
   const setCustomTip = useCallback((value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId })), [setForm]);
@@ -2567,6 +2710,13 @@ function VisitStep({
               onCollapse={() => setProductsOpen(false)}
               taurusNote={taurusNoteFor(ctx, active, sprayMethod)}
               quickAmounts={phase1}
+              dosageCtx={{
+                programKey: ctx.programKey,
+                visitReason: ctx.visitReason,
+                dosageHints: ctx.dosageHints,
+                pickerProducts: ctx.pickerProducts,
+                stationServicedCount,
+              }}
             />
           ) : (
             <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} />
@@ -2652,8 +2802,39 @@ function CustomerTextResult({ outcome }) {
 // stickyPicks (the report flow): a way the tech picks for a product stays that
 // way. The visit's way there is the note's read, which can change when the
 // report is written, so a pick never quietly follows it.
-function ProductsSection({ products, heardLines = null, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse, stickyPicks = false, taurusNote = null, quickAmounts = false }) {
-  const { rows, editingId, setEditingId, updateRow, removeRow } = products;
+function LargeHomeMixChip({ rows, homeSqft, locked, onScale }) {
+  const chip = largeHomePestChip(rows, homeSqft);
+  if (!chip) return null;
+  return (
+    <div className="tech-speed-chips" role="group" aria-label="Large home tank mix">
+      <Chip disabled={locked} label={chip.label} pressed={chip.isScaled} onClick={() => onScale(chip.patches)} />
+    </div>
+  );
+}
+
+function PickerProductPills({ pickerProducts = [], rows, locked, onPick }) {
+  const available = pickerProducts.filter((item) => !rows.some((row) => String(row.productId) === String(item.id)));
+  if (!available.length) return null;
+  return (
+    <div className="tech-speed-chips" role="group" aria-label="Protocol product options">
+      {available.map((item) => (
+        <Chip key={item.id} disabled={locked} label={`+ ${item.name}`} onClick={() => onPick(item)} />
+      ))}
+    </div>
+  );
+}
+
+function suggestedDoseForRow(row, dosageCtx) {
+  if (!row || !dosageCtx) return null;
+  return suggestedSpecialtyDose(row, dosageCtx)
+    || suggestedStationBaitDose(row, dosageCtx.dosageHints?.stationBait, dosageCtx.stationServicedCount);
+}
+
+function ProductsSection({
+  products, heardLines = null, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
+  stickyPicks = false, taurusNote = null, quickAmounts = false, dosageCtx = null,
+}) {
+  const { rows, editingId, setEditingId, updateRow, removeRow, addProtocolPickerProduct, scaleRows } = products;
   const editorId = useId();
   const tileRefs = useRef(new Map());
   const editing = rows.find((row) => row.added && row.productId === editingId) || null;
@@ -2688,6 +2869,8 @@ function ProductsSection({ products, heardLines = null, method, editAmounts, loc
           </span>
         ) : editAmountsButton}
       </div>
+      <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
+      <LargeHomeMixChip rows={rows} homeSqft={dosageCtx?.dosageHints?.homeSqft} locked={locked} onScale={scaleRows} />
       <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile
@@ -2714,6 +2897,7 @@ function ProductsSection({ products, heardLines = null, method, editAmounts, loc
           stickyPicks={stickyPicks}
           locked={locked}
           quickAmounts={quickAmounts}
+          suggestedDose={suggestedDoseForRow(editing, dosageCtx)}
           onChange={(patch) => updateRow(editing.productId, patch)}
           onRemove={removeEditing}
           onDone={closeEditor}
@@ -2725,6 +2909,7 @@ function ProductsSection({ products, heardLines = null, method, editAmounts, loc
           row={row}
           rate={rowRate(row, method)}
           quickAmounts={quickAmounts}
+          suggestedDose={suggestedDoseForRow(row, dosageCtx)}
           onChange={(patch) => updateRow(row.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(row, method) } : patch)}
         />
       ))}
@@ -2758,7 +2943,7 @@ function ProductTile({ tileRef, row, editorId, locked, onClick }) {
 
 // An added product: how much, in the units its measure allows, and how it
 // went down. Fresh from the picker, the amount is the next thing to enter.
-function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts = false, onChange, onRemove, onDone }) {
+function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts = false, suggestedDose = null, onChange, onRemove, onDone }) {
   const nameId = useId();
   const amountId = useId();
   const amountRef = useRef(null);
@@ -2772,7 +2957,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>
-      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
+      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
         <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

@@ -463,9 +463,29 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
   );
 }
 
+function SuggestedDoseChip({ suggestedDose, value, amountUnit, disabled, onPick }) {
+  if (!suggestedDose?.amount) return null;
+  const unitText = unitLabel(suggestedDose.unit || amountUnit);
+  const pressed = String(value ?? '').trim() === String(suggestedDose.amount)
+    && (!suggestedDose.unit || amountUnit === suggestedDose.unit);
+  return (
+    <div className="tech-speed-chips" role="group" aria-label="Suggested dosage">
+      <Chip
+        disabled={disabled}
+        label={`Use ${suggestedDose.amount}${unitText ? ` ${unitText}` : ''} · ${suggestedDose.label}`}
+        pressed={pressed}
+        onClick={() => onPick({
+          totalAmount: String(suggestedDose.amount),
+          ...(suggestedDose.unit ? { amountUnit: suggestedDose.unit } : {}),
+        })}
+      />
+    </div>
+  );
+}
+
 // "How much?" and its unit chips: the amount a row records, in the units its
 // measure allows (lib/fast-complete-products.js: never mL).
-export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false }) {
+export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null }) {
   return (
     <div>
       <label htmlFor={id} className="tech-product-editor-label">How much?</label>
@@ -489,6 +509,13 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
         </div>
       </div>
       {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />}
+      <SuggestedDoseChip
+        suggestedDose={suggestedDose}
+        value={row.totalAmount}
+        amountUnit={row.amountUnit}
+        disabled={locked}
+        onPick={onChange}
+      />
     </div>
   );
 }
@@ -496,7 +523,7 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
 // "Edit amounts": every product's amount in its own measure's units, and
 // its rate. A label rate in mL is neither shown nor recorded (owner ruling
 // 2026-09-27): rowRate leaves such a row without a rate unit.
-export function AmountRow({ row, rate, onChange, quickAmounts = false }) {
+export function AmountRow({ row, rate, onChange, quickAmounts = false, suggestedDose = null, disabled = false }) {
   const inputId = useId();
   const rateId = useId();
   const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
@@ -511,6 +538,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false }) {
           inputMode="decimal"
           min="0"
           step="any"
+          disabled={disabled}
           value={row.totalAmount ?? ''}
           // amountPicked: the tech's own entry, even when it equals the seeded amount
           onChange={(e) => onChange({ totalAmount: e.target.value, amountPicked: true })}
@@ -518,13 +546,21 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false }) {
         <select
           className="ui-control tech-visit-control"
           aria-label={`Unit for ${row.name}`}
+          disabled={disabled}
           value={row.amountUnit}
           onChange={(e) => onChange({ amountUnit: e.target.value, amountPicked: true })}
         >
           {UNIT_CHOICES[row.dimension].map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
       </div>
-      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={disabled} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
+      <SuggestedDoseChip
+        suggestedDose={suggestedDose}
+        value={row.totalAmount}
+        amountUnit={row.amountUnit}
+        disabled={disabled}
+        onPick={(patch) => onChange({ ...patch, amountPicked: true })}
+      />
       {rate.rateUnit ? (
         <div className="tech-visit-amount-row">
           <label htmlFor={rateId} className="tech-visit-amount-label">{`${row.name} rate`}</label>
@@ -535,6 +571,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false }) {
             inputMode="decimal"
             min="0"
             step="any"
+            disabled={disabled}
             value={rate.rate ?? ''}
             onChange={(e) => onChange({ rateInput: e.target.value })}
           />
