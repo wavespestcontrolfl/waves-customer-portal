@@ -7,6 +7,7 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import LawnAssessmentCompletionBlock from './LawnAssessmentCompletionBlock';
+import useModalFocus from '../../hooks/useModalFocus';
 
 afterEach(cleanup);
 
@@ -306,6 +307,47 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(confirmBodies[0].assessmentId).toBe('la-new');
     expect(confirmBodies[0].reviewedFindings).toEqual([]);
     vi.unstubAllGlobals();
+  });
+
+  it('shows passive monochrome Visit-1 front lawn reference thumbnail when provided and opens peek modal on tap', async () => {
+    const request = vi.fn(async () => ({
+      shotListEnabled: true,
+      assessment: null,
+      baselineFrontPhoto: { url: 'https://signed.example/visit1-front.jpg', date: '2026-08-10' },
+    }));
+    mount({ compact: true, request });
+    const thumbBtn = await screen.findByTestId('lawn-baseline-front-thumb');
+    expect(screen.getByTestId('lawn-shot-front').contains(thumbBtn)).toBe(true);
+    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
+
+    fireEvent.click(thumbBtn);
+    const dialog = screen.getByRole('dialog', { name: 'Visit 1 front lawn reference' });
+    expect(dialog.textContent).toContain('Match Visit 1 angle (2026-08-10)');
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('registers the Visit-1 peek dialog on the useModalFocus stack so Escape closes only the preview, not the parent sheet', async () => {
+    const parentClose = vi.fn();
+    const request = vi.fn(async () => ({
+      shotListEnabled: true,
+      assessment: null,
+      baselineFrontPhoto: { url: 'https://signed.example/visit1-front.jpg', date: '2026-08-10' },
+    }));
+    function SheetHost() {
+      const sheetRef = useModalFocus(true, parentClose);
+      return (
+        <div ref={sheetRef} role="dialog" aria-label="Parent sheet">
+          <LawnAssessmentCompletionBlock service={{ id: 'svc-nest' }} compact request={request} />
+        </div>
+      );
+    }
+    render(<SheetHost />);
+    fireEvent.click(await screen.findByTestId('lawn-baseline-front-thumb'));
+    expect(screen.getByRole('dialog', { name: 'Visit 1 front lawn reference' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Visit 1 front lawn reference' })).toBeNull());
+    expect(parentClose).not.toHaveBeenCalled();
   });
 });
 

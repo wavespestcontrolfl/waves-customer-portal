@@ -19,6 +19,7 @@ const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
 import LawnLastVisitScores from "./LawnLastVisitScores";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads, shotIsFull } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
+import useModalFocus from "../../hooks/useModalFocus";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // Owner ruling 2026-12-04: trim closeout photo capture to three optional slots
@@ -225,6 +226,61 @@ function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, phot
   };
 }
 
+// Passive monochrome Visit-1 angle reference thumbnail beside the Front shot
+// row (owner 2026-12-03). Zero extra taps to shoot; tapping peeks larger.
+function BaselineFrontReference({ photo }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setOpen(false); }, [photo?.url]);
+  const dialogRef = useModalFocus(open, () => setOpen(false));
+  if (!photo?.url) return null;
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="lawn-baseline-front-thumb"
+        aria-label="Preview Visit 1 front lawn angle"
+        onClick={() => setOpen(true)}
+        className="shrink-0 overflow-hidden rounded-[8px] border border-[#E5E5E5] bg-[#F5F5F5] p-0"
+      >
+        <img
+          src={photo.url}
+          alt="Visit 1 front lawn reference"
+          className="block h-[42px] w-[56px] object-cover"
+        />
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Visit 1 front lawn reference"
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <div
+            ref={dialogRef}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-[16px] border border-[#E5E5E5] bg-white p-4 text-zinc-900"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="text-14 font-semibold text-zinc-900">
+                Match Visit 1 angle{photo.date ? ` (${photo.date})` : ""}
+              </div>
+              <Button variant="secondary" className={PILL_OUTLINE} onClick={() => setOpen(false)}>
+                Close
+              </Button>
+            </div>
+            <img
+              src={photo.url}
+              alt="Visit 1 front lawn reference"
+              className="block max-h-[65vh] w-full rounded-[12px] border border-[#E5E5E5] object-contain"
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 function ScoreBandPicker({ techScores, disabled, onPickBand }) {
   const activeValue = LAWN_SCORE_BANDS.find((band) => (
     LAWN_ASSESSMENT_METRICS.every((metric) => lawnScores.lawnScoreValue(techScores?.[metric.key]) === band.value)
@@ -375,6 +431,8 @@ function LawnAssessmentCompletionBlock({
   const [labelPick, setLabelPickOn] = useState(false);
   // The last confirmed visit's scores, from the same lookup (undefined until it answers; see LawnLastVisitScores).
   const [lastVisit, setLastVisit] = useState(undefined);
+  // Visit-1 front lawn reference photo (owner 2026-12-03), from the same lookup.
+  const [baselineFrontPhoto, setBaselineFrontPhoto] = useState(null);
   // False until the lookup below has answered (or failed): the mode decides the
   // photo cap, so capture waits for it rather than truncating at 3 photos and
   // then switching to 8.
@@ -405,6 +463,7 @@ function LawnAssessmentCompletionBlock({
     setShotList(false);
     setLabelPickOn(false);
     setLastVisit(undefined);
+    setBaselineFrontPhoto(null);
     setModeKnown(false);
     pendingShotRef.current = null;
     setReadingShots([]);
@@ -428,6 +487,7 @@ function LawnAssessmentCompletionBlock({
         if (!cancelled && data?.shotListEnabled === true) setShotList(true);
         if (!cancelled) setLabelPickOn(data?.labelPickEnabled === true);
         if (!cancelled && data && Object.prototype.hasOwnProperty.call(data, "lastVisit")) setLastVisit(data.lastVisit ?? null);
+        if (!cancelled) setBaselineFrontPhoto(data?.baselineFrontPhoto ?? null);
         if (cancelled || !data?.assessment) return;
         const assessment = data.assessment;
         const scores = parseAssessmentScores(assessment);
@@ -766,12 +826,15 @@ function LawnAssessmentCompletionBlock({
                     data-testid={`lawn-shot-${shot.key}`}
                     className={`flex items-start gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
                   >
+                    {shot.key === "front" && <BaselineFrontReference photo={baselineFrontPhoto} />}
                     <div className="min-w-0 flex-1">
                       <div className="text-14 font-medium text-zinc-900">
                         {shot.label}
                         {added ? " (added)" : ""}
                       </div>
-                      <div className="text-14 leading-snug text-zinc-500">{shot.instruction}</div>
+                      <div className="text-14 leading-snug text-zinc-500">
+                        {shot.key === "front" && baselineFrontPhoto?.url ? "Match the Visit 1 angle shown." : shot.instruction}
+                      </div>
                     </div>
                     <Button
                       variant="secondary"

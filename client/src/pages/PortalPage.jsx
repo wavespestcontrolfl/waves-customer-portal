@@ -10,6 +10,8 @@ import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import usePortalRead, { PortalReadProvider, READ_TIMEOUT_MS, usePortalRefresh } from '../hooks/usePortalRead';
 import { homeIdentityKey, readHomeReads } from '../lib/homeSnapshot';
+import { formatFrameMeta, resolveProgressionSelection } from '../lib/lawn-slider';
+import LawnSliderControls from '../components/lawn/LawnSliderControls';
 import PropertySelectionRevalidator from '../components/portal/PropertySelectionRevalidator';
 import { PortalRefreshArea, SavedPortalRead } from '../components/portal/PortalRefresh';
 import { formatAddress } from '../utils/format-address';
@@ -897,8 +899,36 @@ function usePropertyAlerts() {
 // =========================================================================
 // BEFORE / AFTER PHOTO COMPARISON SLIDER — real S3 photos or gradient fallback
 // =========================================================================
+function resolvePortalSliderFrames(beforeAfter, selectedBeforeIdx, showLightMatched) {
+  const sel = resolveProgressionSelection(beforeAfter?.progression, {
+    selectedBeforeIdx,
+    defaultBeforeIndex: beforeAfter?.defaultBeforeIndex ?? null,
+    showLightMatched,
+  });
+  if (sel) {
+    return {
+      priors: sel.priors, activeIdx: sel.activeIdx, hasLightMatch: sel.hasLightMatch,
+      beforePhotoUrl: sel.beforeSrc, afterPhotoUrl: sel.afterSrc,
+      beforeDate: sel.before.date, afterDate: sel.after.date,
+      beforeScore: sel.before.score, afterScore: sel.after.score,
+      beforeMeta: formatFrameMeta(sel.before), afterMeta: formatFrameMeta(sel.after),
+    };
+  }
+  return {
+    priors: [], activeIdx: 0, hasLightMatch: false,
+    beforePhotoUrl: beforeAfter?.before?.photoUrl || null,
+    afterPhotoUrl: beforeAfter?.after?.photoUrl || null,
+    beforeDate: beforeAfter?.before?.date, afterDate: beforeAfter?.after?.date,
+    beforeScore: beforeAfter?.before?.overallScore, afterScore: beforeAfter?.after?.overallScore,
+    beforeMeta: '', afterMeta: '',
+  };
+}
+
 function BeforeAfterSlider({ beforeAfter }) {
   const [position, setPosition] = useState(50);
+  const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
+  const [showLightMatched, setShowLightMatched] = useState(true);
+  useEffect(() => { setSelectedBeforeIdx(null); }, [beforeAfter]);
   const containerRef = useRef(null);
   const dragging = useRef(false);
   // rAF-throttled writes — a state set per pointermove re-rendered the card
@@ -935,20 +965,33 @@ function BeforeAfterSlider({ beforeAfter }) {
     dragging.current = false;
   }, []);
 
-  const hasBeforePhoto = beforeAfter?.before?.photoUrl;
-  const hasAfterPhoto = beforeAfter?.after?.photoUrl;
-  const beforeDate = beforeAfter?.before?.date;
-  const afterDate = beforeAfter?.after?.date;
+  const view = resolvePortalSliderFrames(beforeAfter, selectedBeforeIdx, showLightMatched);
 
-  const beforeStyle = hasBeforePhoto
-    ? { backgroundImage: `url(${beforeAfter.before.photoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+  const beforeStyle = view.beforePhotoUrl
+    ? { backgroundImage: `url(${view.beforePhotoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
     : { background: `linear-gradient(135deg, ${B.grayDark} 0%, ${B.grayMid} 60%, ${B.grayLight} 100%)` };
 
-  const afterStyle = hasAfterPhoto
-    ? { backgroundImage: `url(${beforeAfter.after.photoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+  const afterStyle = view.afterPhotoUrl
+    ? { backgroundImage: `url(${view.afterPhotoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
     : { background: `linear-gradient(135deg, ${B.wavesBlue} 0%, ${B.sky} 100%)` };
 
   return (
+    <>
+    <LawnSliderControls
+      priors={view.priors}
+      activeIdx={view.activeIdx}
+      onSelectIdx={setSelectedBeforeIdx}
+      formatLabel={(frame, idx) => {
+        const lbl = frame.date ? fmtDate(frame.date, { month: 'short', day: 'numeric' }) : `Visit ${idx + 1}`;
+        return idx === 0 ? `Visit 1 · ${lbl}` : lbl;
+      }}
+      hasLightMatch={view.hasLightMatch}
+      showLightMatched={showLightMatched}
+      onToggleLightMatch={() => setShowLightMatched((v) => !v)}
+      accentColor={B.navy}
+      borderColor={B.grayLight}
+      textColor={B.navy}
+    />
     <div
       ref={containerRef}
       onPointerDown={onPointerDown}
@@ -961,7 +1004,7 @@ function BeforeAfterSlider({ beforeAfter }) {
          the divider, and pointercancel resets the drag when the browser
          claims a vertical gesture. */
       style={{
-        position: 'relative', width: '100%', height: 220, borderRadius: 14,
+        position: 'relative', width: '100%', aspectRatio: '4 / 3', minHeight: 220, maxHeight: 380, borderRadius: 14,
         overflow: 'hidden', cursor: 'ew-resize', userSelect: 'none', touchAction: 'pan-y',
       }}
     >
@@ -976,11 +1019,12 @@ function BeforeAfterSlider({ beforeAfter }) {
           borderRadius: 10, padding: '8px 14px', textAlign: 'center',
         }}>
           <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>
-            BEFORE {beforeDate ? `— ${fmtDate(beforeDate, { month: 'short', day: 'numeric' })}` : ''}
+            BEFORE {view.beforeDate ? `— ${fmtDate(view.beforeDate, { month: 'short', day: 'numeric' })}` : ''}
           </div>
-          {beforeAfter?.before?.overallScore != null && (
+          {view.beforeMeta ? <div style={{ color: '#e2e8f0', fontSize: 14, marginTop: 2 }}>{view.beforeMeta}</div> : null}
+          {view.beforeScore != null && (
             <div style={{ color: B.yellow, fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              Score: {beforeAfter.before.overallScore}%
+              Score: {view.beforeScore}%
             </div>
           )}
         </div>
@@ -1000,11 +1044,12 @@ function BeforeAfterSlider({ beforeAfter }) {
           borderRadius: 10, padding: '8px 14px', textAlign: 'center',
         }}>
           <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>
-            AFTER {afterDate ? `— ${fmtDate(afterDate, { month: 'short', day: 'numeric' })}` : ''}
+            AFTER {view.afterDate ? `— ${fmtDate(view.afterDate, { month: 'short', day: 'numeric' })}` : ''}
           </div>
-          {beforeAfter?.after?.overallScore != null && (
+          {view.afterMeta ? <div style={{ color: '#e2e8f0', fontSize: 14, marginTop: 2 }}>{view.afterMeta}</div> : null}
+          {view.afterScore != null && (
             <div style={{ color: B.glassNavy, fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              Score: {beforeAfter.after.overallScore}%
+              Score: {view.afterScore}%
             </div>
           )}
         </div>
@@ -1026,6 +1071,7 @@ function BeforeAfterSlider({ beforeAfter }) {
         }}>⇔</div>
       </div>
     </div>
+    </>
   );
 }
 
