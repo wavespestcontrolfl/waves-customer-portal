@@ -416,8 +416,9 @@ async function standingIdsForDates(db, dateSet) {
   const ids = new Set();
   for (const row of openRows || []) {
     const meta = parseNoticeMeta(row.metadata);
-    if (!meta || !meta.scheduledServiceId || !meta.scheduledDate) continue;
-    if (dateSet.has(String(meta.scheduledDate).slice(0, 10))) ids.add(String(meta.scheduledServiceId));
+    const date = meta && toDateStr(meta.scheduledDate);
+    if (!meta || !meta.scheduledServiceId || !date) continue;
+    if (dateSet.has(date)) ids.add(String(meta.scheduledServiceId));
   }
   return [...ids];
 }
@@ -450,7 +451,7 @@ async function clearedVisitIds(db, visitIds, readConflict) {
 async function retireResolvedAfterChange({ dates = [], nowDate = new Date(), conn = null, readConflict = null } = {}) {
   try {
     const db = conn || require('../../models/db');
-    const dateSet = new Set((dates || []).map((d) => String(d).slice(0, 10)).filter(Boolean));
+    const dateSet = new Set((dates || []).map(toDateStr).filter(Boolean));
     const checkIds = await standingIdsForDates(db, dateSet);
     const clearedIds = await clearedVisitIds(db, checkIds, readConflict);
     await closeResolved(new Map(), { nowDate, clearedIds, conn: db });
