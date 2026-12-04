@@ -33,6 +33,7 @@ const { addDateOnlyDays } = require('../../utils/date-only');
 const { toDateStr } = require('./dates');
 const { HQ, resolveGeo } = require('./geo');
 const flexTier = require('./flex-tier');
+const { neighborMovesRespectPackageHalfDay } = require('./package-followup-guard');
 const routeTiers = require('./route-tiers');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
@@ -680,6 +681,7 @@ async function evaluateDestOption({
   if (!cert.ok) return null;
 
   const neighborMoves = buildNeighborMoves(destWith.groups, destWith.slots);
+  if (!neighborMovesRespectPackageHalfDay(neighborMoves, destBase.allRows)) return null;
   const width = durationMinutesOf(service);
   const targetSlot = {
     date: destDate,

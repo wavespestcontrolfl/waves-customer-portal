@@ -2403,6 +2403,29 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // DAILY 4:25AM (+ 5:15AM catch-up) — Auto-Dispatch Nightly Audit Email
+  // (owner 2026-12-04). Emails a plain-English summary of moves, errors,
+  // overlaps, split visits, and proofreader holds to contact@ once per ET day,
+  // and raises an in-app admin alert on high-severity bugs/failures.
+  // =========================================================================
+  for (const [auditCron, isCatchUpTick] of [['25 4 * * *', false], ['15 5 * * *', true]]) {
+    cron.schedule(auditCron, async () => {
+      if (!isEnabled('cronJobs') || !isEnabled('autoDispatch')) return;
+      try {
+        await runExclusive('auto-dispatch-audit-email', async () => {
+          const { runAutoDispatchAuditEmail } = require('./auto-dispatch/nightly-audit-email');
+          const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
+          if (res && (res.skipped === 'query_failed' || res.error === true)) {
+            throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
+          }
+        });
+      } catch (err) {
+        logger.error(`[auto-dispatch-audit] cron failed: ${err.message}`);
+      }
+    }, { timezone: 'America/New_York' });
+  }
+
+  // =========================================================================
   // DAILY 5:00AM — Auto-Dispatch CATCH-UP (owner 2026-10-26). A deploy that restarts the server during the 4:10 run
   // cuts it off: it moves nothing and nothing re-runs it (2026-09-03,
   // 2026-10-26). If today has no finished night run, this job settles the

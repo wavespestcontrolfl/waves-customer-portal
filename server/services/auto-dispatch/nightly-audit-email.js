@@ -1,0 +1,503 @@
+'use strict';
+
+/**
+ * Nightly Auto-Dispatch Audit Email & Non-Silent Failure Alert (owner 2026-12-04).
+ *
+ * Runs at 4:25 AM ET (with a 5:15 AM ET catch-up tick after the 5:00 AM
+ * auto-dispatch catch-up). Reads today's auto-dispatch run, moves, errors,
+ * 30-day schedule overlaps, split same-customer visits, and proofreader holds,
+ * then emails one plain-English summary directly to the owner (contact@) and
+ * raises an in-app admin notification whenever high-severity issues exist.
+ *
+ * Idempotent per ET calendar day via ops_email_send_state ('auto-dispatch-audit-email').
+ * Kill switch: AUTO_DISPATCH_AUDIT_EMAIL_DISABLED=1. $0 extra API spend.
+ */
+const db = require('../../models/db');
+const logger = require('../logger');
+const sendgrid = require('../sendgrid-mail');
+const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
+const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
+const { toDateStr } = require('./dates');
+const { heldSqlGuard } = require('../visit-hold');
+const {
+  sharedArrivalWindowsLive, isHardConflictRow, canShareHour, MAX_STOPS_PER_SHARED_HOUR,
+} = require('../scheduling/shared-arrival-windows');
+
+const SEND_MARKER_KEY = 'auto-dispatch-audit-email';
+const DRIVE_DOLLARS_PER_MIN = 0.85;
+const FINISHED_STATUSES = ['completed', 'completed_with_errors'];
+const PROOFREADER_HOLD_CODES = ['PROOFREADER_HOLD', 'PROOFREADER_UNSURE'];
+
+const auditDisabled = () => ['1', 'true', 'on']
+  .includes(String(process.env.AUTO_DISPATCH_AUDIT_EMAIL_DISABLED || '').toLowerCase());
+const auditEmail = () => process.env.AUTO_DISPATCH_AUDIT_EMAIL || 'contact@wavespestcontrol.com';
+const fromEmail = () => process.env.SENDGRID_FROM_EMAIL || 'contact@wavespestcontrol.com';
+const FROM_NAME = process.env.SENDGRID_FROM_NAME || 'Waves Pest Control';
+const adminPortalUrl = () => (process.env.ADMIN_PORTAL_URL || 'https://portal.wavespestcontrol.com').replace(/\/+$/, '');
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function fmtDate(val) {
+  return toDateStr(val) || '?';
+}
+
+function fmtTime(val) {
+  if (!val) return '?';
+  const m = String(val).match(/^(\d{2}):(\d{2})/);
+  if (!m) return String(val);
+  const h = Number(m[1]);
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return m[2] === '00' ? `${h12} ${suffix}` : `${h12}:${m[2]} ${suffix}`;
+}
+
+function finiteNum(val) {
+  return val != null && val !== '' && Number.isFinite(Number(val)) ? Number(val) : null;
+}
+
+function pairMoveMeta(row) {
+  const c = row.constraints_checked || {};
+  const swap = c.two_way_swap;
+  if (swap && swap.partner_id) {
+    const roadMin = finiteNum(swap.road_saving_minutes);
+    const estMin = finiteNum(swap.net_saving_minutes) ?? 0;
+    const key = [String(row.scheduled_service_id || ''), String(swap.partner_id)].sort().join(':');
+    return { key: `swap:${key}`, minutes: roadMin != null ? roadMin : estMin, source: roadMin != null ? 'road' : 'est' };
+  }
+  const clear = c.two_stop_pair_clear;
+  if (clear && clear.partner_service_id) {
+    const min = finiteNum(clear.pair_drive_saving_minutes) ?? 0;
+    const key = [String(row.scheduled_service_id || ''), String(clear.partner_service_id)].sort().join(':');
+    const source = clear.road_source ? 'road' : 'est';
+    return { key: `clear:${key}`, minutes: min, source };
+  }
+  return null;
+}
+
+function driveSavedMinutes(row) {
+  const pair = pairMoveMeta(row);
+  if (pair) return { minutes: pair.minutes, source: pair.source, pairKey: pair.key };
+  const snap = row.route_metrics_snapshot || {};
+  const road = snap.road ? finiteNum(snap.road.saving_minutes) : null;
+  if (road != null) return { minutes: road, source: 'road', pairKey: null };
+  const repack = row.constraints_checked?.full_day_repack;
+  const repackRoad = repack ? finiteNum(repack.road_saving_minutes) : null;
+  if (repackRoad != null) return { minutes: repackRoad, source: 'road', pairKey: null };
+  const repackEst = repack ? finiteNum(repack.net_saving_minutes) : null;
+  if (repackEst != null) return { minutes: repackEst, source: 'est', pairKey: null };
+  const model = finiteNum(snap.drive_saving_minutes);
+  return { minutes: model != null ? model : 0, source: 'est', pairKey: null };
+}
+
+function sumNetDriveMinutes(moves) {
+  const seenPairs = new Set();
+  let total = 0;
+  for (const m of moves) {
+    const saved = driveSavedMinutes(m);
+    if (saved.pairKey) {
+      if (seenPairs.has(saved.pairKey)) continue;
+      seenPairs.add(saved.pairKey);
+    }
+    total += saved.minutes;
+  }
+  return total;
+}
+
+function customerLabel(row) {
+  const name = [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || 'Unknown customer';
+  return row.city ? `${name} (${row.city})` : name;
+}
+
+function isApprovedSharedOverlap(row, hourStopCounts = null) {
+  if (!sharedArrivalWindowsLive()) return false;
+  if (!row.start_a || !row.start_b || String(row.start_a) !== String(row.start_b)) return false;
+  const hourKey = `${fmtDate(row.scheduled_date)}|${row.technician_id}|${String(row.start_a).slice(0, 5)}`;
+  const hourCount = hourStopCounts ? (hourStopCounts.get(hourKey)?.size || 2) : Number(row.hour_stop_count || 2);
+  if (hourCount > MAX_STOPS_PER_SHARED_HOUR) return false;
+  const rowA = {
+    id: row.id_a, technician_id: row.technician_id, visit_id: row.visit_id_a, status: row.status_a,
+    window_start: row.start_a, window_end: row.end_a, estimated_duration_minutes: row.dur_a,
+    service_type: row.svc_a, reservation_policy_version: row.rpv_a, held_at: row.held_a,
+  };
+  const rowB = {
+    id: row.id_b, technician_id: row.technician_id, visit_id: row.visit_id_b, status: row.status_b,
+    window_start: row.start_b, window_end: row.end_b, estimated_duration_minutes: row.dur_b,
+    service_type: row.svc_b, reservation_policy_version: row.rpv_b, held_at: row.held_b,
+  };
+  return !isHardConflictRow(rowA, row.technician_id)
+    && !isHardConflictRow(rowB, row.technician_id)
+    && canShareHour(rowA)
+    && canShareHour(rowB);
+}
+
+function buildHourStopCounts(rows) {
+  const counts = new Map();
+  for (const r of rows) {
+    if (!r.start_a || !r.start_b || String(r.start_a) !== String(r.start_b)) continue;
+    const key = `${fmtDate(r.scheduled_date)}|${r.technician_id}|${String(r.start_a).slice(0, 5)}`;
+    if (!counts.has(key)) counts.set(key, new Set());
+    counts.get(key).add(String(r.id_a));
+    counts.get(key).add(String(r.id_b));
+  }
+  return counts;
+}
+
+async function alreadySentToday(conn, todayEt) {
+  try {
+    const row = await conn('ops_email_send_state').where({ email_key: SEND_MARKER_KEY }).first('last_sent_at');
+    if (!row?.last_sent_at) return false;
+    return etDateString(new Date(row.last_sent_at)) === todayEt;
+  } catch (err) {
+    logger.warn(`[auto-dispatch-audit] marker read failed (${err.code || err.name || 'error'})`);
+    return false;
+  }
+}
+
+async function stampSentToday(conn, nowDate) {
+  try {
+    await conn('ops_email_send_state')
+      .insert({ email_key: SEND_MARKER_KEY, last_sent_at: nowDate, updated_at: nowDate })
+      .onConflict('email_key')
+      .merge({ last_sent_at: nowDate, updated_at: nowDate });
+  } catch (err) {
+    logger.warn(`[auto-dispatch-audit] marker write failed (${err.code || err.name || 'error'})`);
+  }
+}
+
+async function loadNightAuditData(conn, nowDate) {
+  const todayEt = etDateString(nowDate);
+  const tomorrowEt = etDateString(addETDays(nowDate, 1));
+  const horizonEnd = etDateString(addETDays(nowDate, 30));
+  const dayStart = parseETDateTime(`${todayEt}T00:00`);
+  const dayEnd = parseETDateTime(`${tomorrowEt}T00:00`);
+
+  const runs = await conn('auto_dispatch_runs')
+    .whereIn('triggered_by', ['cron', 'catch_up'])
+    .where('started_at', '>=', dayStart)
+    .where('started_at', '<', dayEnd)
+    .orderBy('started_at', 'desc');
+  const run = runs[0] || null;
+  const runIds = runs.map((r) => r.id);
+  const earliestStart = runs.length ? runs[runs.length - 1].started_at : null;
+
+  let moves = [];
+  let failures = [];
+  let proofreaderHolds = [];
+  let unexpectedSms = [];
+
+  if (runIds.length > 0) {
+    const auditRows = await conn('auto_dispatch_audit_logs as l')
+      .leftJoin('customers as c', 'c.id', 'l.customer_id')
+      .leftJoin('scheduled_services as ss', 'ss.id', 'l.scheduled_service_id')
+      .whereIn('l.auto_dispatch_run_id', runIds)
+      .where(function () {
+        this.whereIn('l.action', ['changed', 'failed'])
+          .orWhereIn('l.reason_code', PROOFREADER_HOLD_CODES);
+      })
+      .select(
+        'l.scheduled_service_id', 'l.action', 'l.reason_code', 'l.reason_description',
+        'l.old_scheduled_date', 'l.old_window_start', 'l.new_scheduled_date', 'l.new_window_start',
+        'l.route_metrics_snapshot', 'l.constraints_checked', 'l.error_message',
+        'c.first_name', 'c.last_name', 'c.city', 'ss.service_type',
+      )
+      .orderBy('l.created_at', 'asc');
+
+    moves = auditRows.filter((r) => r.action === 'changed');
+    failures = auditRows.filter((r) => r.action === 'failed');
+    proofreaderHolds = auditRows.filter((r) => PROOFREADER_HOLD_CODES.includes(r.reason_code));
+
+    unexpectedSms = await conn('reschedule_log as rl')
+      .leftJoin('customers as c', 'c.id', 'rl.customer_id')
+      .where('rl.created_at', '>=', earliestStart)
+      .whereIn('rl.reason_code', ['auto_dispatch', 'auto_dispatch_repack'])
+      .whereNotNull('rl.sms_sent_at')
+      .select('rl.scheduled_service_id', 'rl.sms_sent_at', 'c.first_name', 'c.last_name');
+  }
+
+  const overlapsRes = await conn.raw(`
+    SELECT a.scheduled_date, a.technician_id, t.name AS tech,
+           a.id AS id_a, a.visit_id AS visit_id_a, a.status AS status_a,
+           a.window_start AS start_a, a.window_end AS end_a, a.estimated_duration_minutes AS dur_a,
+           a.service_type AS svc_a, a.reservation_policy_version AS rpv_a, a.held_at AS held_a,
+           ca.first_name || ' ' || ca.last_name AS cust_a,
+           b.id AS id_b, b.visit_id AS visit_id_b, b.status AS status_b,
+           b.window_start AS start_b, b.window_end AS end_b, b.estimated_duration_minutes AS dur_b,
+           b.service_type AS svc_b, b.reservation_policy_version AS rpv_b, b.held_at AS held_b,
+           cb.first_name || ' ' || cb.last_name AS cust_b
+    FROM scheduled_services a
+    JOIN scheduled_services b
+      ON a.scheduled_date = b.scheduled_date
+     AND a.technician_id = b.technician_id
+     AND a.id < b.id
+     AND a.customer_id <> b.customer_id
+     AND a.window_start IS NOT NULL AND b.window_start IS NOT NULL
+     AND a.window_start < b.window_end AND b.window_start < a.window_end
+    LEFT JOIN customers ca ON ca.id = a.customer_id
+    LEFT JOIN customers cb ON cb.id = b.customer_id
+    LEFT JOIN technicians t ON t.id = a.technician_id
+    WHERE a.scheduled_date BETWEEN ? AND ?
+      AND a.status IN ('pending', 'confirmed')
+      AND b.status IN ('pending', 'confirmed')
+      ${heldSqlGuard('a')}
+      ${heldSqlGuard('b')}
+    ORDER BY a.scheduled_date, a.window_start
+  `, [todayEt, horizonEnd]);
+
+  const splitVisitsRes = await conn.raw(`
+    SELECT a.scheduled_date, t.name AS tech,
+           c.first_name || ' ' || c.last_name AS customer, c.city,
+           a.window_start AS start_a, b.window_start AS start_b
+    FROM scheduled_services a
+    JOIN scheduled_services b
+      ON a.scheduled_date = b.scheduled_date
+     AND a.technician_id = b.technician_id
+     AND a.customer_id = b.customer_id
+     AND a.id < b.id
+     AND a.window_start IS NOT NULL AND b.window_start IS NOT NULL
+     AND ABS(EXTRACT(EPOCH FROM (b.window_start - a.window_start))) >= 7200
+     AND EXISTS (
+       SELECT 1 FROM scheduled_services mid
+       WHERE mid.scheduled_date = a.scheduled_date
+         AND mid.technician_id = a.technician_id
+         AND mid.customer_id <> a.customer_id
+         AND mid.status IN ('pending', 'confirmed')
+         ${heldSqlGuard('mid')}
+         AND mid.window_start > LEAST(a.window_start, b.window_start)
+         AND mid.window_start < GREATEST(a.window_start, b.window_start)
+     )
+    LEFT JOIN customers c ON c.id = a.customer_id
+    LEFT JOIN technicians t ON t.id = a.technician_id
+    WHERE a.scheduled_date BETWEEN ? AND ?
+      AND a.status IN ('pending', 'confirmed')
+      AND b.status IN ('pending', 'confirmed')
+      ${heldSqlGuard('a')}
+      ${heldSqlGuard('b')}
+    ORDER BY a.scheduled_date
+    LIMIT 15
+  `, [todayEt, horizonEnd]);
+
+  const rawOverlaps = overlapsRes.rows || [];
+  const hourStopCounts = buildHourStopCounts(rawOverlaps);
+  const overlaps = rawOverlaps.filter((r) => !isApprovedSharedOverlap(r, hourStopCounts)).slice(0, 20);
+
+  return {
+    todayEt,
+    run,
+    moves,
+    failures,
+    proofreaderHolds,
+    unexpectedSms,
+    overlaps,
+    splitVisits: splitVisitsRes.rows || [],
+  };
+}
+
+function buildIssuesList(data) {
+  const issues = [];
+  if (!data.run) {
+    issues.push({ severity: 'high', text: `No auto-dispatch run recorded for ${data.todayEt}.` });
+  } else if (data.run.status !== 'completed') {
+    issues.push({ severity: 'high', text: `Run finished with status "${data.run.status}" (${data.run.total_failed || 0} failed).` });
+  }
+  for (const f of data.failures) {
+    issues.push({
+      severity: 'high',
+      text: `Move failed for ${customerLabel(f)} (${fmtDate(f.old_scheduled_date)} → ${fmtDate(f.new_scheduled_date)}): ${f.error_message || f.reason_description || 'unknown error'}`,
+    });
+  }
+  for (const s of data.unexpectedSms) {
+    issues.push({ severity: 'high', text: `Unexpected customer SMS sent during auto-dispatch for ${customerLabel(s)}.` });
+  }
+  for (const o of data.overlaps) {
+    issues.push({
+      severity: 'high',
+      text: `Same-tech overlap on ${fmtDate(o.scheduled_date)} (${o.tech || 'Tech'}): ${o.cust_a} (${fmtTime(o.start_a)}) vs ${o.cust_b} (${fmtTime(o.start_b)}).`,
+    });
+  }
+  for (const sp of data.splitVisits) {
+    issues.push({
+      severity: 'medium',
+      text: `Split same-house visits on ${fmtDate(sp.scheduled_date)} (${sp.tech || 'Tech'}): ${sp.customer}${sp.city ? ` (${sp.city})` : ''} at ${fmtTime(sp.start_a)} and ${fmtTime(sp.start_b)} with another stop in between.`,
+    });
+  }
+  for (const h of data.proofreaderHolds) {
+    const label = h.reason_code === 'PROOFREADER_HOLD' ? 'Proofreader held (rule)' : 'Proofreader held (unsure)';
+    issues.push({
+      severity: 'low',
+      text: `${label} ${customerLabel(h)} (${fmtDate(h.old_scheduled_date)}): ${h.constraints_checked?.proofreader?.why || h.reason_description || 'record incomplete'}.`,
+    });
+  }
+  return issues;
+}
+
+function composeNightlyAuditEmail(data) {
+  const issues = buildIssuesList(data);
+  const highCount = issues.filter((i) => i.severity === 'high').length;
+  const netMin = sumNetDriveMinutes(data.moves);
+  const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);
+  const moveCount = data.moves.length;
+
+  const subject = highCount > 0
+    ? `FIX: Auto-Dispatch Audit (${data.todayEt}) — ${highCount} issue${highCount === 1 ? '' : 's'}, ${moveCount} move${moveCount === 1 ? '' : 's'}`
+    : `Auto-Dispatch Audit (${data.todayEt}) — ${moveCount} move${moveCount === 1 ? '' : 's'}, ~${netMin} min (~$${estDollars}) saved`;
+
+  const durationSec = data.run?.started_at && data.run?.completed_at
+    ? Math.round((new Date(data.run.completed_at) - new Date(data.run.started_at)) / 1000)
+    : null;
+
+  const summaryLine = data.run
+    ? `Run status: ${data.run.status}${durationSec != null ? ` (${durationSec}s)` : ''} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount} · Failed: ${data.run.total_failed || 0} · Net drive saved: ~${netMin} min (~$${estDollars}).`
+    : `No auto-dispatch run found for ${data.todayEt}.`;
+
+  const moveLines = data.moves.map((m) => {
+    const saved = driveSavedMinutes(m);
+    const saveText = saved.minutes >= 0 ? `saves ${saved.minutes} ${saved.source} min` : `adds ${Math.abs(saved.minutes)} ${saved.source} min`;
+    return `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(m.new_window_start)} (${saveText}).`;
+  });
+
+  const text = [
+    summaryLine,
+    '',
+    `Bugs & Issues (${issues.length}):`,
+    ...(issues.length ? issues.map((i) => `- [${i.severity.toUpperCase()}] ${i.text}`) : ['- None found.']),
+    '',
+    `Moves Applied (${moveCount}):`,
+    ...(moveLines.length ? moveLines.map((l) => `- ${l}`) : ['- No moves applied.']),
+    '',
+    `Dispatch board: ${adminPortalUrl()}/admin/dispatch`,
+  ].join('\n');
+
+  const html = [
+    `<p><strong>${esc(summaryLine)}</strong></p>`,
+    `<h3>Bugs &amp; Issues (${issues.length})</h3>`,
+    issues.length
+      ? `<ul>${issues.map((i) => `<li style="${i.severity === 'high' ? 'color:#b91c1c;font-weight:600;' : ''}">[${esc(i.severity.toUpperCase())}] ${esc(i.text)}</li>`).join('')}</ul>`
+      : '<p>None found.</p>',
+    `<h3>Moves Applied (${moveCount})</h3>`,
+    moveLines.length
+      ? `<ul>${moveLines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+      : '<p>No moves applied.</p>',
+    `<p><a href="${esc(adminPortalUrl())}/admin/dispatch">Open Dispatch Board</a></p>`,
+  ].join('\n');
+
+  return { subject, text, html, issues, highCount, moveCount, netMin, estDollars };
+}
+
+async function notifyOnHighIssues(composed, todayEt, raiseAlertFn) {
+  if (composed.highCount <= 0) return;
+  const raise = raiseAlertFn || require('../admin-alert-compose').raiseAdminAlert;
+  if (typeof raise !== 'function') return;
+  try {
+    await raise(
+      'ops_digest',
+      {
+        area: 'Schedule',
+        action: 'Auto-dispatch found issues',
+        why: `${composed.highCount} high-severity issue${composed.highCount === 1 ? '' : 's'} found in the nightly dispatch run.`,
+        severity: 'needs-you',
+        who: 'either',
+        subject: { type: 'check', id: `auto-dispatch-audit:${todayEt}` },
+        doneWhen: 'issues_reviewed',
+        link: '/admin/dispatch',
+      },
+      {
+        detail: composed.text,
+        dedupeKey: `auto-dispatch-audit-issues:${todayEt}`,
+      },
+    );
+  } catch (err) {
+    logger.warn(`[auto-dispatch-audit] admin alert failed (${err.code || err.name || 'error'})`);
+  }
+}
+
+async function deliverAuditEmail({ composed, to, mailer }) {
+  if (typeof mailer.isConfigured === 'function' && !mailer.isConfigured()) {
+    logger.warn('[auto-dispatch-audit] mailer not configured — skipping email send');
+    return { skipped: 'unconfigured', ...composed };
+  }
+  if (!isInternalEmailRecipient(to)) {
+    logger.warn('[auto-dispatch-audit] recipient is not an internal address — skipping send');
+    return { skipped: 'recipient', ...composed };
+  }
+  try {
+    await mailer.sendOne({
+      to,
+      fromEmail: fromEmail(),
+      fromName: FROM_NAME,
+      subject: composed.subject,
+      html: composed.html,
+      text: composed.text,
+      categories: ['ops', 'auto-dispatch-audit'],
+      suppressErrorLog: true,
+    });
+    return { sent: true, ...composed };
+  } catch (err) {
+    const status = Number.isInteger(err?.status) ? err.status : 'network';
+    const category = err?.code || err?.name || 'send_error';
+    logger.error(`[auto-dispatch-audit] send failed (status ${status}, ${category})`);
+    return { sent: false, error: true, ...composed };
+  }
+}
+
+async function runAutoDispatchAuditEmail(opts = {}) {
+  const conn = opts.db || db;
+  const nowDate = opts.nowDate || new Date();
+  const todayEt = etDateString(nowDate);
+
+  if (!opts.force && await (opts.alreadySentToday || alreadySentToday)(conn, todayEt)) {
+    return { skipped: 'already_sent', todayEt };
+  }
+
+  let data;
+  try {
+    data = await (opts.loadData || loadNightAuditData)(conn, nowDate);
+  } catch (err) {
+    logger.error(`[auto-dispatch-audit] query failed (${err.code || err.name || 'error'})`);
+    return { skipped: 'query_failed', error: true };
+  }
+
+  // Match catch-up.js FINISHED_STATUSES: if the 4:10 AM run is missing,
+  // still running, or hard-failed, the 5:00 AM catch-up will retry it — defer
+  // the 4:25 AM audit email so the 5:15 AM tick sends the definitive report.
+  if (!opts.isCatchUpTick && (!data.run || !FINISHED_STATUSES.includes(data.run.status))) {
+    logger.info(`[auto-dispatch-audit] deferring to catch-up tick (run ${data.run ? data.run.status : 'missing'})`);
+    return { skipped: 'waiting_for_catchup', todayEt };
+  }
+
+  const composed = composeNightlyAuditEmail(data);
+
+  if (auditDisabled()) {
+    logger.info(`[auto-dispatch-audit] disabled — would send "${composed.subject}"`);
+    return { skipped: 'disabled', ...composed };
+  }
+
+  await notifyOnHighIssues(composed, todayEt, opts.raiseAdminAlert);
+
+  const delivery = await deliverAuditEmail({
+    composed,
+    to: opts.to || auditEmail(),
+    mailer: opts.sendgrid || sendgrid,
+  });
+  if (!delivery.sent) return delivery;
+
+  await (opts.stampSentToday || stampSentToday)(conn, nowDate);
+  logger.info(`[auto-dispatch-audit] sent: ${composed.subject}`);
+  return delivery;
+}
+
+module.exports = {
+  SEND_MARKER_KEY,
+  runAutoDispatchAuditEmail,
+  _private: {
+    composeNightlyAuditEmail,
+    buildIssuesList,
+    driveSavedMinutes,
+    sumNetDriveMinutes,
+    isApprovedSharedOverlap,
+    loadNightAuditData,
+  },
+};

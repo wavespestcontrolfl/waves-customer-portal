@@ -53,6 +53,7 @@ const rainTerm = require('./rain-term');
 const twoStopClear = require('./two-stop-clear');
 const twoWaySwap = require('./two-way-swap');
 const fullDayRepack = require('./full-day-repack');
+const packageFollowupGuard = require('./package-followup-guard');
 const { applyAutoDispatchFullDayRepack } = require('./full-day-repack-apply');
 
 // Self-heal MISSING_GEO: geocode the customer (fills customers.latitude/longitude
@@ -1388,14 +1389,16 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
   return { elig: res.recheck, planCheck };
 }
 
+const SECONDARY_SKIP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
+
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
-  const pairKept = Boolean(noChange && (noChange.reason_code === 'SAME_TECH_CO_VISIT_KEPT' || noChange.reason_code === 'NEARBY_MULTI_PROPERTY_PAIR_KEPT'));
-  const pairOk = !pairKept && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const skipSecondary = Boolean(ctx?.packageFollowup || SECONDARY_SKIP_REASONS.has(noChange?.reason_code));
+  const pairOk = !skipSecondary && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
-  const swapOk = !pairKept && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
-  const repackOk = !pairKept && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
+  const swapOk = !skipSecondary && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
+  const repackOk = !skipSecondary && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
   if (pairOk) run.pairEligible.set(id, { service, prefs, ctx, evalResult, noChange });
   if (rainOk) run.rainTermDeferred.set(id, { service, prefs, ctx, evalResult, noChange });
   if (swapOk) run.swapEligible.set(id, { service, prefs, ctx, evalResult, noChange });
@@ -1404,6 +1407,18 @@ function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   return audit.logDecision(run.runId, {
     action: 'no_change', service, reason_code: noChange.reason_code, reason_description: noChange.reason_description, ...evalResult.audit,
   });
+}
+
+// Reminders-off lock + package follow-up guard (owner 2026-12-04): kept
+// together so evaluateServiceForRun stays within the complexity budget.
+async function checkPreDayMoveGuards(service, run) {
+  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
+  if (offSkip) return { skip: offSkip, packageFollowup: null };
+  const pkgGuard = await packageFollowupGuard.checkPackageFollowupGuard(service, db);
+  const packageFollowup = pkgGuard.dateBounds || pkgGuard.halfDayWindow
+    ? { dateBounds: pkgGuard.dateBounds, halfDayWindow: pkgGuard.halfDayWindow }
+    : null;
+  return { skip: pkgGuard.skip, packageFollowup };
 }
 
 // Pass 1 for one visit: eligibility (with the geo self-heal), the day-move
@@ -1417,9 +1432,8 @@ async function evaluateServiceForRun(service, run) {
   if (gate.skip) return logLapsedPlanSkip(run, service, gate.skip);
   notePinOk(run, service, gate.elig);
   if (!gate.elig.eligible) return logIneligible(run, service, gate.elig, gate.planCheck);
-  // REMINDERS-OFF LOCK: a visit whose 24-hour reminder will not go out never moves (reminder-off.js).
-  const offSkip = reminderOff.skipFor(run.reminderOffIds, service);
-  if (offSkip) return logSkip(run, service, offSkip);
+  const preGuard = await checkPreDayMoveGuards(service, run);
+  if (preGuard.skip) return logSkip(run, service, preGuard.skip);
 
   // ── Day-move guard (only when a guard mode is active) ──
   const guard = dayMoveGuarded(guardMode, service)
@@ -1482,6 +1496,9 @@ async function evaluateServiceForRun(service, run) {
     // ROUTE-TIERS: pre-intersected candidate window (null/absent when the
     // gate is off — candidate-slots then runs its legacy window math).
     ...(guard.window ? { tierWindow: guard.window, tierMeta: guard.meta } : {}),
+    // PACKAGE FOLLOW-UP GUARD: date bounds + half-day lock passed separately
+    // so raw customer prefs stay untouched for preferencesChanged checks.
+    packageFollowup: preGuard.packageFollowup,
   };
   // At most N automatic day moves per visit: decided before any candidate search.
   const limited = await moveLimitGate(service, ctx, run, run.moveCounts);

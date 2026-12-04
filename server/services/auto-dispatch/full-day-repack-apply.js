@@ -29,6 +29,7 @@ const visitHold = require('../visit-hold');
 const { toDateStr } = require('./dates');
 const flexTier = require('./flex-tier');
 const { getCustomerSchedulingPreferences } = require('./preferences');
+const { checkPackageFollowupGuard, isPackageFollowupVisit } = require('./package-followup-guard');
 const autoDispatchApply = require('./apply');
 const dayReplan = require('../day-replan/index');
 const dayReplanApply = require('../day-replan/apply');
@@ -101,6 +102,18 @@ async function verifyLockedRepackDays(trx, deps, { service, techId, origDate, de
   return destRows;
 }
 
+async function enforceNeighborPackageGuard(trx, row, move, explicitWin) {
+  if (!isPackageFollowupVisit(row)) return;
+  const pkgGuard = await checkPackageFollowupGuard(row, trx);
+  if (pkgGuard.skip) {
+    throw coded('CHANGED_SINCE_PLAN', `destination neighbor ${move.id} package follow-up blocked (${pkgGuard.skip.reason_code})`);
+  }
+  const half = !explicitWin && pkgGuard.halfDayWindow;
+  if (half && (move.toStart < half.startMin || move.toStart >= half.endMin)) {
+    throw coded('CHANGED_SINCE_PLAN', `destination neighbor ${move.id} package follow-up would cross half-day boundary`);
+  }
+}
+
 async function recheckNeighborTimePrefs(trx, deps, { destRows, neighborMoves }) {
   if (!neighborMoves || !neighborMoves.length) return;
   const byId = new Map((destRows || []).map((r) => [String(r.id), r]));
@@ -124,6 +137,7 @@ async function recheckNeighborTimePrefs(trx, deps, { destRows, neighborMoves }) 
     if (win && (move.toStart < win.startMin || move.toStart >= win.endMin)) {
       throw coded('CHANGED_SINCE_PLAN', `destination neighbor ${move.id} would move outside saved preferred time window`);
     }
+    await enforceNeighborPackageGuard(trx, row, move, win);
   }
 }
 
@@ -160,7 +174,7 @@ async function tidyOriginRouteOrder(trx, deps, { origDate, techId, runNow }) {
       .update({ route_order: null });
     return;
   }
-  const ordered = effectiveDayOrder(rows).rows;
+  const ordered = effectiveDayOrder(rows);
   for (let i = 0; i < ordered.length; i += 1) {
     await trx('scheduled_services')
       .where({ id: ordered[i].id })
