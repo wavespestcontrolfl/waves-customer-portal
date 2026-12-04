@@ -251,7 +251,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       alreadySentToday: async () => false,
       loadData: async () => cleanData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notificationService: { notifyAdmin(...args) { alerts.push(args); return Promise.resolve(); } },
+      raiseAdminAlert: async (...args) => { alerts.push(args); },
       stampSentToday: async () => { stamped = true; },
     });
 
@@ -264,16 +264,13 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(stamped).toBe(true);
   });
 
-  test('escalates subject to FIX: and calls notificationService.notifyAdmin with positional args + receiver', async () => {
+  test('escalates subject to FIX: and raises a valid composed admin alert via raiseAdminAlert', async () => {
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
     const sent = [];
     const alerts = [];
-    const notifSvc = {
-      tag: 'real-receiver',
-      notifyAdmin(category, title, body, opts) {
-        if (this.tag !== 'real-receiver') throw new Error('lost receiver');
-        alerts.push({ category, title, body, opts });
-        return Promise.resolve();
-      },
+    const raiseAdminAlert = async (category, spec, opts) => {
+      const composedAlert = composeAdminAlert(spec);
+      alerts.push({ category, spec, composedAlert, opts });
     };
     const failedData = {
       ...cleanData,
@@ -301,7 +298,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       alreadySentToday: async () => false,
       loadData: async () => failedData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notificationService: notifSvc,
+      raiseAdminAlert,
       stampSentToday: async () => {},
     });
 
@@ -310,6 +307,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(res.text).toContain('Proofreader held (rule)');
     expect(alerts).toHaveLength(1);
     expect(alerts[0].category).toBe('ops_digest');
+    expect(alerts[0].composedAlert.headline).toBe('Schedule — Auto-dispatch found issues');
     expect(alerts[0].opts.dedupeKey).toBe('auto-dispatch-audit-issues:2026-12-04');
   });
 
@@ -366,7 +364,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       alreadySentToday: async () => false,
       loadData: async () => cleanData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notificationService: { notifyAdmin: async () => {} },
+      raiseAdminAlert: async () => {},
       stampSentToday: async () => {},
     });
 
@@ -384,7 +382,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       alreadySentToday: async () => false,
       loadData: async () => hardFailedData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notificationService: { notifyAdmin: async () => {} },
+      raiseAdminAlert: async () => {},
       stampSentToday: async () => {},
     });
     expect(early.skipped).toBe('waiting_for_catchup');
@@ -396,7 +394,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
       alreadySentToday: async () => false,
       loadData: async () => hardFailedData,
       sendgrid: { isConfigured: () => true, sendOne: async (msg) => { sent.push(msg); } },
-      notificationService: { notifyAdmin: async () => {} },
+      raiseAdminAlert: async () => {},
       stampSentToday: async () => {},
     });
     expect(late.sent).toBe(true);

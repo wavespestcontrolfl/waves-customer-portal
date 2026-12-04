@@ -387,18 +387,25 @@ function composeNightlyAuditEmail(data) {
   return { subject, text, html, issues, highCount, moveCount, netMin, estDollars };
 }
 
-async function notifyOnHighIssues(composed, todayEt, notifSvc) {
+async function notifyOnHighIssues(composed, todayEt, raiseAlertFn) {
   if (composed.highCount <= 0) return;
-  const svc = notifSvc || require('../notification-service');
-  if (!svc || typeof svc.notifyAdmin !== 'function') return;
+  const raise = raiseAlertFn || require('../admin-alert-compose').raiseAdminAlert;
+  if (typeof raise !== 'function') return;
   try {
-    await svc.notifyAdmin(
+    await raise(
       'ops_digest',
-      composed.subject.slice(0, 60),
-      composed.issues.filter((i) => i.severity === 'high').map((i) => i.text).join(' '),
+      {
+        area: 'Schedule',
+        action: 'Auto-dispatch found issues',
+        why: `${composed.highCount} high-severity issue${composed.highCount === 1 ? '' : 's'} found in the nightly dispatch run.`,
+        severity: 'needs-you',
+        who: 'either',
+        subject: { type: 'check', id: `auto-dispatch-audit:${todayEt}` },
+        doneWhen: 'issues_reviewed',
+        link: '/admin/dispatch',
+      },
       {
         detail: composed.text,
-        link: '/admin/dispatch',
         dedupeKey: `auto-dispatch-audit-issues:${todayEt}`,
       },
     );
@@ -468,7 +475,7 @@ async function runAutoDispatchAuditEmail(opts = {}) {
     return { skipped: 'disabled', ...composed };
   }
 
-  await notifyOnHighIssues(composed, todayEt, opts.notificationService);
+  await notifyOnHighIssues(composed, todayEt, opts.raiseAdminAlert);
 
   const delivery = await deliverAuditEmail({
     composed,

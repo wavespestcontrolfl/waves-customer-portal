@@ -15,6 +15,7 @@
  *      change-detection comparisons.
  */
 const { toDateStr, shiftDateStr } = require('./dates');
+const { validDateOnly } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
 const { TWO_TREATMENT_PACKAGE_KEYS } = require('../typed-followup-obligation');
 
@@ -50,7 +51,7 @@ function visitOneAnchorDate(visit1) {
   const doneTs = visit1.actual_end_time || visit1.completed_at;
   if (doneTs) {
     const et = etDateString(new Date(doneTs));
-    if (/^\d{4}-\d{2}-\d{2}$/.test(et)) return et;
+    if (validDateOnly(et)) return et;
   }
   return toDateStr(visit1.scheduled_date);
 }
