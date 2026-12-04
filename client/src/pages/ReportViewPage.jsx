@@ -6,6 +6,7 @@ import { canSaveNative, isNativeApp, saveUrlNative } from '../native/nativeFile'
 import { AccountHomeLink, signedInSafe } from '../components/brand/BackToAccount';
 import MarkedPhotoCard from '../components/report/MarkedPhotoCard';
 import LiveServicePhotosCard, { BottomFieldPhotosCard } from '../components/report/LiveServicePhotosCard';
+import ReportRelevanceSection from '../components/report/ReportRelevanceCards';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import { PrintContext as LawnPrintContext } from '../components/report/lawnV2/lawnPrintContext';
 import { LawnLayoutSwitch, alsoSteps, lawnLayoutActive, lawnLayoutStatusData, lawnTodaysResult, reentryIsTimed, reentryRow, withoutRepeatedAppliedCard } from '../components/report/lawnV2/lawnLayoutRules';
@@ -271,7 +272,7 @@ function PreviewBanner(props) {
 const LIVE_CHUNK_PRELOADERS = [
   [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2), () => LawnReportV2Section.preload()],
   [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2), () => LawnVisitTimeline.preload()],
-  [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2?.banner), () => LawnWateringBanner.preload()],
+  [(d, m) => d.serviceLine === 'lawn' && Boolean(d.reportV2?.banner || (m === 'live' && d.lawnFallbackBanner)), () => LawnWateringBanner.preload()],
   [(d) => d.serviceLine === 'lawn' && Boolean(d.reportV2?.lead), () => LawnLeadCard.preload()],
   [(d, m) => lawnLayoutActive(d, m), () => LawnLayoutBody.preload()],
   [(d, m) => lawnLayoutActive(d, m), () => LawnYourPartCard.preload()],
@@ -4443,6 +4444,18 @@ function visualProofMomentIntro(moments = []) {
   return 'Reviewed service highlights from today\'s visit.';
 }
 
+function LawnWateringBannerSlot({ isLawnReport, data, mode }) {
+  const banner = isLawnReport
+    ? data.reportV2?.banner
+    : (data.serviceLine === 'lawn' && mode === 'live' ? data.lawnFallbackBanner : null);
+  if (!banner) return null;
+  return (
+    <LawnPrintContext.Provider value={mode === 'pdf' || mode === 'static'}>
+      <LawnWateringBanner banner={banner} style={{ marginTop: 16 }} />
+    </LawnPrintContext.Provider>
+  );
+}
+
 function ServiceReportV1({ data, token, mode = 'live' }) {
   const location = useLocation();
   // The live web view takes the shared customer header and the stacked layout (reportTemplate.css).
@@ -4756,12 +4769,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* The lawn watering instruction (GATE_LAWN_WATERING_RULE) sits right
             under the visit status, ahead of everything else the customer
             reads; the lawn section below no longer repeats it. */}
-        {isLawnReport && data.reportV2?.banner && (
-          <LawnPrintContext.Provider value={mode === 'pdf' || mode === 'static'}>
-            {/* The report's 16px section rhythm (.sr-section margin-top). */}
-            <LawnWateringBanner banner={data.reportV2.banner} style={{ marginTop: 16 }} />
-          </LawnPrintContext.Provider>
-        )}
+        <LawnWateringBannerSlot isLawnReport={isLawnReport} data={data} mode={mode} />
 
         {/* The lawn lead is the report's above-the-fold
             summary, so it sits right under the status and watering banner, not
@@ -5078,6 +5086,11 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             attached photos up beside Visit Summary / Findings so they render
             once near the top while leaving PDF/static and V2 galleries untouched. */}
         <LiveServicePhotosCard data={data} mode={mode} isLawnReport={isLawnReport} />
+
+        {/* Live-only SWFL seasonal context & same-home past-visit continuity
+            (owner 2026-12-04 "build core"): frozen at completion, omitted on
+            PDF/static renders and absent on legacy reports. */}
+        <ReportRelevanceSection relevance={data.reportRelevance} mode={mode} />
 
         {/* Technician recommendations (owner 2026-08-27): the completion
             form's recommendation lines finally reach the customer. Sourced

@@ -176,6 +176,11 @@ function noClaimFor(instructionOut, wateringFreeze) {
   return { reason: 'report_not_built', products: [] };
 }
 
+function withFallbackWatering(out, instructionOut) {
+  const fb = instructionOut?.fallbackInstruction;
+  return fb && fb.state && !instructionOut.productsLoadFailed ? { ...out, fallbackWateringInstruction: fb } : out;
+}
+
 /**
  * @param {object} input
  * @param {object} input.service  the service_records row (needs id, service_line/type, customer_id)
@@ -195,7 +200,7 @@ async function finalizeLawnReportSynthesis({ service, knex, coverageFreezeAllowe
   const instructionOut = {};
   let wateringFreeze = null;
   const emptyWithFacts = () => {
-    const out = reportFactsFreeze ? { ...empty, reportFactsFreeze } : empty;
+    const out = withFallbackWatering(reportFactsFreeze ? { ...empty, reportFactsFreeze } : empty, instructionOut);
     const wateringNoClaim = noClaimFor(instructionOut, wateringFreeze);
     return wateringNoClaim ? { ...out, wateringNoClaim } : out;
   };
