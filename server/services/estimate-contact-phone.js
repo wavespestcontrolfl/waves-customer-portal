@@ -7,10 +7,11 @@
  * Points customer texts at the exact Waves office/main line that sent this
  * estimate (matched via messaging_audit_log.estimate_id + provider_message_id
  * -> sms_log.twilio_sid, including grouped estimate siblings and filtered to
- * estimate delivery templates), excludes terminal delivery failures (failed /
- * undelivered / blocked / canceled), never exposes internal/tech/website-only/
- * spoke numbers, and formats a human reference preferring estimate_slug
- * (EST-YYYY-NNNN) with a short legacy EST- fallback (never estimate.token).
+ * estimate delivery templates + eligible office lines before ordering/limiting),
+ * excludes terminal delivery failures (failed / undelivered / blocked /
+ * canceled), never exposes internal/tech/website-only/spoke numbers, and
+ * formats a human reference preferring estimate_slug (EST-YYYY-NNNN) with a
+ * short legacy EST- fallback (never estimate.token).
  */
 
 const db = require('../models/db');
@@ -43,6 +44,21 @@ function allowedOfficeLines(twilioNumbers) {
   ]);
 }
 
+function allowedOfficeDigitVariants(allowed) {
+  const variants = new Set();
+  for (const num of allowed) {
+    const digits = String(num || '').replace(/\D/g, '');
+    if (digits.length === 11 && digits.startsWith('1')) {
+      variants.add(digits);
+      variants.add(digits.slice(1));
+    } else if (digits.length === 10) {
+      variants.add(digits);
+      variants.add(`1${digits}`);
+    }
+  }
+  return Array.from(variants);
+}
+
 function normalizeAllowedLine(num, allowed) {
   const digits = String(num || '').replace(/\D/g, '');
   const e164 = digits.length === 11 && digits.startsWith('1')
@@ -55,6 +71,13 @@ function excludeFailedSms(query, statusColumn) {
   return query.where(function acceptedSms() {
     this.whereNotIn(statusColumn, FAILED_SMS_STATUSES).orWhereNull(statusColumn);
   });
+}
+
+function filterAllowedFromPhone(query, column, allowedDigits) {
+  if (!allowedDigits.length) return query;
+  return query
+    .whereRaw(`regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g') = ANY (?::text[])`, [allowedDigits])
+    .whereRaw(`(BTRIM(COALESCE(${column}, '')) NOT LIKE '+%' OR BTRIM(COALESCE(${column}, '')) LIKE '+1%')`);
 }
 
 async function resolveDeliveryEstimateIds(database, estimate) {
@@ -74,7 +97,7 @@ async function resolveDeliveryEstimateIds(database, estimate) {
   return Array.from(ids);
 }
 
-async function findEstimateAuditSmsPhone(database, estimate) {
+async function findEstimateAuditSmsPhone(database, estimate, allowedDigits) {
   const estimateIds = await resolveDeliveryEstimateIds(database, estimate);
   if (!estimateIds.length) return null;
   const query = database('messaging_audit_log as mal')
@@ -84,18 +107,20 @@ async function findEstimateAuditSmsPhone(database, estimate) {
     .whereIn('sl.message_type', ESTIMATE_SMS_TEMPLATE_TYPES)
     .whereNotNull('mal.provider_message_id');
   excludeFailedSms(query, 'sl.status');
+  filterAllowedFromPhone(query, 'sl.from_phone', allowedDigits);
   const row = await query
     .orderByRaw('COALESCE(mal.sent_at, sl.created_at) DESC')
     .first('sl.from_phone');
   return row?.from_phone || null;
 }
 
-async function findCustomerEstimateSmsPhone(database, customerId) {
+async function findCustomerEstimateSmsPhone(database, customerId, allowedDigits) {
   if (!customerId) return null;
   const query = database('sms_log')
     .where({ direction: 'outbound', customer_id: customerId })
     .whereIn('message_type', ESTIMATE_SMS_TEMPLATE_TYPES);
   excludeFailedSms(query, 'status');
+  filterAllowedFromPhone(query, 'from_phone', allowedDigits);
   const row = await query
     .orderBy('created_at', 'desc')
     .first('from_phone');
@@ -114,15 +139,16 @@ async function resolveEstimateContactPhone(estimate, { database = db } = {}) {
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
   const main = TWILIO_NUMBERS.mainLine.number;
   const allowed = allowedOfficeLines(TWILIO_NUMBERS);
+  const allowedDigits = allowedOfficeDigitVariants(allowed);
   const pick = (candidate) => {
     const matched = normalizeAllowedLine(candidate, allowed);
     return matched ? { smsPhone: matched, smsPhoneDisplay: formatUsPhoneDisplay(matched) } : null;
   };
   try {
-    const byEstimate = pick(await findEstimateAuditSmsPhone(database, estimate));
+    const byEstimate = pick(await findEstimateAuditSmsPhone(database, estimate, allowedDigits));
     if (byEstimate) return byEstimate;
 
-    const byCustomerSms = pick(await findCustomerEstimateSmsPhone(database, estimate?.customer_id));
+    const byCustomerSms = pick(await findCustomerEstimateSmsPhone(database, estimate?.customer_id, allowedDigits));
     if (byCustomerSms) return byCustomerSms;
 
     const byHomeLine = pick(await findCustomerHomeLine(database, estimate?.customer_id));

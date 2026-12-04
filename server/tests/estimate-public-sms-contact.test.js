@@ -18,12 +18,19 @@ function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers
       inFilters: {},
       whereNullCols: new Set(),
       excludedStatuses: new Set(),
+      allowedFromDigits: null,
       allowNullStatus: false,
       requireNotNullProvider: false,
     };
 
     const q = {
       join: () => q,
+      whereRaw: (sql, bindings) => {
+        if (String(sql).includes('from_phone') && Array.isArray(bindings) && Array.isArray(bindings[0])) {
+          state.allowedFromDigits = new Set(bindings[0]);
+        }
+        return q;
+      },
       where: (arg) => {
         if (typeof arg === 'function') {
           const sub = {
@@ -85,6 +92,7 @@ function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers
               if (state.inFilters['sl.message_type'] && !state.inFilters['sl.message_type'].includes(sl.message_type)) return false;
               if (sl.status != null && state.excludedStatuses.has(sl.status)) return false;
               if (sl.status == null && !state.allowNullStatus && state.excludedStatuses.size > 0) return false;
+              if (state.allowedFromDigits && !state.allowedFromDigits.has(String(sl.from_phone || '').replace(/\D/g, ''))) return false;
               return true;
             })
             .sort((a, b) => new Date(b.mal.sent_at || b.sl.created_at) - new Date(a.mal.sent_at || a.sl.created_at));
@@ -98,6 +106,7 @@ function makeMockDb({ auditRows = [], smsLogRows = [], estimates = [], customers
               if (state.inFilters.message_type && !state.inFilters.message_type.includes(sl.message_type)) return false;
               if (sl.status != null && state.excludedStatuses.has(sl.status)) return false;
               if (sl.status == null && !state.allowNullStatus && state.excludedStatuses.size > 0) return false;
+              if (state.allowedFromDigits && !state.allowedFromDigits.has(String(sl.from_phone || '').replace(/\D/g, ''))) return false;
               return true;
             })
             .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
@@ -235,5 +244,31 @@ describe('resolveEstimateContactPhone', () => {
       smsPhone: TWILIO_NUMBERS.mainLine.number,
       smsPhoneDisplay: '(941) 297-5749',
     });
+  });
+
+  test('does not let a newer send from an excluded line hide an earlier eligible office send', async () => {
+    const sarasota = TWILIO_NUMBERS.locations.sarasota.number;
+    const auditDb = makeMockDb({
+      auditRows: [
+        { estimate_id: 'est-mixed', channel: 'sms', provider_message_id: 'SM-office', sent_at: '2026-12-01T10:00:00Z' },
+        { estimate_id: 'est-mixed', channel: 'sms', provider_message_id: 'SM-web-later', sent_at: '2026-12-02T10:00:00Z' },
+      ],
+      smsLogRows: [
+        { twilio_sid: 'SM-office', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T10:00:00Z' },
+        { twilio_sid: 'SM-web-later', customer_id: 'cust-1', direction: 'outbound', message_type: 'estimate_updated', status: 'delivered', from_phone: '+19412542617', created_at: '2026-12-02T10:00:00Z' },
+      ],
+    });
+    const outAudit = await resolveEstimateContactPhone({ id: 'est-mixed', customer_id: 'cust-1' }, { database: auditDb });
+    expect(outAudit).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
+
+    const customerDb = makeMockDb({
+      auditRows: [],
+      smsLogRows: [
+        { twilio_sid: 'SM-c-office', customer_id: 'cust-9', direction: 'outbound', message_type: 'estimate_sent', status: 'delivered', from_phone: sarasota, created_at: '2026-12-01T10:00:00Z' },
+        { twilio_sid: 'SM-c-web', customer_id: 'cust-9', direction: 'outbound', message_type: 'estimate_updated', status: 'delivered', from_phone: '+19412542617', created_at: '2026-12-02T10:00:00Z' },
+      ],
+    });
+    const outCustomer = await resolveEstimateContactPhone({ id: 'est-legacy-2', customer_id: 'cust-9' }, { database: customerDb });
+    expect(outCustomer).toEqual({ smsPhone: sarasota, smsPhoneDisplay: '(941) 297-2606' });
   });
 });
