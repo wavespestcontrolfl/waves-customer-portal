@@ -195,17 +195,31 @@ async function loadCallOwnedLead(lead, twilioCallSid) {
   return l?.twilio_call_sid === twilioCallSid ? l : null;
 }
 
+function confirmedAddressValidation(av) {
+  return av && av.status === 'confirmed' && av.hasUnconfirmed !== true ? av : null;
+}
+
+function extractCallGeoPlace(confirmedAv, leadData) {
+  const norm = (confirmedAv && confirmedAv.normalized) || {};
+  const zip = normalizeFiveDigitZip(norm.postal_code || (confirmedAv && confirmedAv.zip) || leadData.zip);
+  if (!zip) return null;
+  return {
+    zip,
+    city: norm.city || leadData.city || null,
+    text: norm.formattedAddress || leadData.address || null,
+  };
+}
+
 function resolveConfirmedOutOfAreaZip(call, av, callLead) {
-  const norm = av.normalized || {};
+  if (av && av.hasUnconfirmed === true) return null;
+  const confirmedAv = confirmedAddressValidation(av);
   const leadData = callLead || {};
-  const zip = normalizeFiveDigitZip(norm.postal_code || av.zip || leadData.zip);
-  if (!zip || av.hasUnconfirmed === true) return null;
-  const city = norm.city || leadData.city || null;
-  const text = norm.formattedAddress || leadData.address || null;
-  if (namesSharedZipWithoutCity({ city, zip, text })) return null;
-  if (isExcludedZip(zip) || namesExcludedPlace({ city, zip, text })) return zip;
-  const outSignal = av.inServiceArea === false || call.invalid_reason === 'out_of_area';
-  return outSignal && !zipToCity(zip) ? zip : null;
+  const place = extractCallGeoPlace(confirmedAv, leadData);
+  if (!place || namesSharedZipWithoutCity(place)) return null;
+  if (isExcludedZip(place.zip) || namesExcludedPlace(place)) return place.zip;
+  const outSignal = (confirmedAv && confirmedAv.inServiceArea === false)
+    || (call.invalid_reason === 'out_of_area' && Boolean(leadData.zip));
+  return outSignal && !zipToCity(place.zip) ? place.zip : null;
 }
 
 async function fetchCallGeoInfo(lead) {
@@ -224,7 +238,19 @@ async function fetchCallGeoInfo(lead) {
     : { confirmedOutOfArea: false, hasOpenEstimate, evidence: null };
 }
 
+async function hasConsistentCustomerLink(lead) {
+  if (!lead?.customer_id) return true;
+  const expected = String(lead.customer_id);
+  const [call, portalLead] = await Promise.all([
+    lead.call_log_id ? db('call_log').where({ id: lead.call_log_id }).first('customer_id') : null,
+    lead.lead_id ? db('leads').where({ id: lead.lead_id }).whereNull('deleted_at').first('customer_id') : null,
+  ]);
+  if (call?.customer_id && String(call.customer_id) !== expected) return false;
+  return !(portalLead?.customer_id && String(portalLead.customer_id) !== expected);
+}
+
 async function evaluateLeadRow(lead, now) {
+  if (!(await hasConsistentCustomerLink(lead))) return null;
   const { windowClosed } = require('./google-lsa-leads')._private;
   const leadAt = new Date(lead.lead_created_at);
   const [testContacts, hasPriorRelationship, booking, duplicatePrior, geoInfo] = await Promise.all([
@@ -249,10 +275,14 @@ async function syncRowDecision(row, decision, mode, now) {
     await db('lsa_lead_feedback').where({ id: row.existing_fb_id, status: 'decided' }).delete();
     return 'skipped';
   }
+  const oldEv = parseJsonObject(row.existing_evidence);
+  const nextEv = oldEv.pre_submit_retries
+    ? { ...decision.evidence, pre_submit_retries: oldEv.pre_submit_retries }
+    : decision.evidence;
   const same = decision.survey_answer === row.existing_answer && decision.survey_reason === row.existing_reason
-    && JSON.stringify(decision.evidence) === JSON.stringify(parseJsonObject(row.existing_evidence));
+    && JSON.stringify(nextEv) === JSON.stringify(oldEv);
   if (!same) {
-    await db('lsa_lead_feedback').where({ id: row.existing_fb_id, status: 'decided' }).update({ ...decision, mode, decided_at: now, updated_at: now });
+    await db('lsa_lead_feedback').where({ id: row.existing_fb_id, status: 'decided' }).update({ ...decision, evidence: nextEv, mode, decided_at: now, updated_at: now });
   }
   return same ? 'skipped' : 'decided';
 }
@@ -430,6 +460,10 @@ module.exports = {
   hashPhoneIdentity,
   _private: {
     evaluateLeadFeedback,
+    evaluateLeadRow,
+    hasConsistentCustomerLink,
+    resolveConfirmedOutOfAreaZip,
+    syncRowDecision,
     buildProvideLeadFeedbackRequest,
     isSandboxOrTestContact,
     normalizeFiveDigitZip,

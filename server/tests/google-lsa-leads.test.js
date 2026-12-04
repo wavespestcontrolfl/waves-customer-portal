@@ -585,7 +585,7 @@ describe('runLeadSync', () => {
     expect(out.leads).toBe(1);
   });
 
-  test('maps consumer_phone_hash only when gate is enabled, omits when wiped, and isolates feedback step errors', async () => {
+  test('maps consumer_phone_hash and google_feedback_submitted only when gate is enabled, and omits when wiped', () => {
     delete process.env.GATE_LSA_LEAD_FEEDBACK;
     const offMapped = mapLead({
       local_services_lead: {
@@ -620,17 +620,6 @@ describe('runLeadSync', () => {
       },
     }, null, ACCOUNT);
     expect('consumer_phone_hash' in wiped).toBe(false);
-
-    const fbMod = require('../services/ads/google-lsa-feedback');
-    const spy = jest.spyOn(fbMod, 'runLeadFeedback').mockRejectedValueOnce(new Error('feedback_boom'));
-    mockQuery
-      .mockResolvedValueOnce([{ local_services_lead: { resource_name: 'customers/1/localServicesLeads/11', lead_type: 3, creation_date_time: '2026-11-20 14:05:09' } }])
-      .mockResolvedValueOnce([]);
-    mockRows.lsa_leads = [];
-    const out = await Leads.runLeadSync();
-    expect(out.configured).toBe(true);
-    expect(out.feedback).toBeNull();
-    spy.mockRestore();
     delete process.env.GATE_LSA_LEAD_FEEDBACK;
   });
 });

@@ -51,6 +51,9 @@ const Feedback = require('../services/ads/google-lsa-feedback');
 
 const {
   evaluateLeadFeedback,
+  evaluateLeadRow,
+  resolveConfirmedOutOfAreaZip,
+  syncRowDecision,
   buildProvideLeadFeedbackRequest,
   isSandboxOrTestContact,
   formatCreditDecision,
@@ -310,5 +313,69 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(provideLeadFeedback).not.toHaveBeenCalled();
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'sent')).toBe(true);
+  });
+
+  test('resolveConfirmedOutOfAreaZip rejects unconfirmed validation statuses and missing callLead zip', () => {
+    for (const status of ['missing_component', 'ambiguous', 'confirm_needed']) {
+      expect(resolveConfirmedOutOfAreaZip(
+        { invalid_reason: 'out_of_area' },
+        { status, hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
+        null,
+      )).toBeNull();
+    }
+    expect(resolveConfirmedOutOfAreaZip(
+      { invalid_reason: 'out_of_area' },
+      { status: 'confirmed', hasUnconfirmed: true, inServiceArea: false, normalized: { postal_code: '33950' } },
+      { zip: '33950' },
+    )).toBeNull();
+    expect(resolveConfirmedOutOfAreaZip(
+      { invalid_reason: 'out_of_area' },
+      { status: 'confirmed', hasUnconfirmed: false, inServiceArea: false, normalized: { postal_code: '33950', city: 'Punta Gorda' } },
+      null,
+    )).toBe('33950');
+    expect(resolveConfirmedOutOfAreaZip(
+      { invalid_reason: 'out_of_area' },
+      { status: 'missing_component' },
+      { zip: '33950', city: 'Punta Gorda' },
+    )).toBe('33950');
+  });
+
+  test('evaluateLeadRow refuses mismatched call_log.customer_id or leads.customer_id', async () => {
+    const lead = { ...BASE_LEAD, call_log_id: 'call-1', lead_id: 'lead-1', customer_id: 'cust-1', lead_created_at: hoursAgo(4) };
+    mockDbState.first = { call_log: { customer_id: 'cust-other' }, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
+    await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toBeNull();
+
+    mockDbState.first = { call_log: { customer_id: 'cust-1' }, leads: { customer_id: 'cust-other' }, scheduled_services: { id: 'visit-1' } };
+    await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toBeNull();
+
+    mockDbState.first = { call_log: { customer_id: 'cust-1' }, leads: { customer_id: 'cust-1' }, scheduled_services: { id: 'visit-1' } };
+    await expect(evaluateLeadRow(lead, BASE_NOW)).resolves.toMatchObject({ survey_reason: 'BOOKED_CUSTOMER' });
+  });
+
+  test('syncRowDecision preserves pre_submit_retries when updating a re-evaluated decided row', async () => {
+    const row = {
+      id: 'lsa-1',
+      google_lead_id: BASE_LEAD.google_lead_id,
+      existing_fb_id: 'fb-1',
+      existing_answer: 'VERY_SATISFIED',
+      existing_reason: 'BOOKED_CUSTOMER',
+      existing_evidence: { scheduled_service_id: 'visit-1', pre_submit_retries: 2 },
+    };
+    const decision = {
+      survey_answer: 'VERY_SATISFIED',
+      survey_reason: 'BOOKED_CUSTOMER',
+      rule_id: 'booked_customer_v1',
+      rule_version: 1,
+      evidence: { scheduled_service_id: 'visit-2' },
+    };
+    const out = await syncRowDecision(row, decision, 'live', BASE_NOW);
+    expect(out).toBe('decided');
+    expect(mockDbState.updates).toHaveLength(1);
+    expect(mockDbState.updates[0].payload.evidence).toEqual({ scheduled_service_id: 'visit-2', pre_submit_retries: 2 });
+
+    mockDbState.updates = [];
+    const unchanged = await syncRowDecision({ ...row, existing_evidence: { scheduled_service_id: 'visit-2', pre_submit_retries: 2 } }, decision, 'live', BASE_NOW);
+    expect(unchanged).toBe('skipped');
+    expect(mockDbState.updates).toHaveLength(0);
   });
 });

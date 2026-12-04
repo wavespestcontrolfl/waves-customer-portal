@@ -766,19 +766,7 @@ async function runLeadSync() {
   // A lead that failed is retried next run; the throw puts it in job_health.
   if (relabel.failed) throw new Error(`database step relabel, ${relabel.failed} lead(s) failed`);
   if (repoint.failed) throw new Error(`database step repoint, ${repoint.failed} lead(s) failed`);
-  const { lsaLeadFeedbackEnabled } = require('../../config/feature-gates');
-  let feedback = null;
-  if (typeof lsaLeadFeedbackEnabled === 'function' && lsaLeadFeedbackEnabled()) {
-    try {
-      feedback = await require('./google-lsa-feedback').runLeadFeedback({ account, customer });
-      if (feedback && feedback.mode !== 'off') {
-        logger.info(`[google-lsa-leads] Feedback (${feedback.mode}): evaluated ${feedback.evaluated}, decided ${feedback.decided}, sent ${feedback.sent}, skipped ${feedback.skipped}, failed ${feedback.failed}`);
-      }
-    } catch (err) {
-      logger.warn(`[google-lsa-leads] feedback step failed: ${errorText(err)}`);
-    }
-  }
-  return { configured: true, leads: stored, ...counts, refilled, relabel, linked, repoint, feedback };
+  return { configured: true, leads: stored, ...counts, refilled, relabel, linked, repoint };
 }
 
 // ---------------------------------------------------------------------------
