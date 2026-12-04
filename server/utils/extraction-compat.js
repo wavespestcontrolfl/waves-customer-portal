@@ -499,13 +499,15 @@ function mapCallNatureToLegacy(nature) {
 const { concreteServiceText } = require('./workable-lead-signal');
 
 const V2_CATEGORY_COARSE_ALIASES = {
+  pest_general: 'General Pest Control',
+  rodent: 'Rodent Control',
   stinging_insect: 'General Pest Control',
   exclusion: 'Rodent Control',
   palm_injection: 'Tree & Shrub Care',
 };
 
-function coarseAliasForV2Category(v2Category, flatMatchedService) {
-  return V2_CATEGORY_COARSE_ALIASES[v2Category] || flatMatchedService || null;
+function coarseAliasForV2Category(v2Category) {
+  return V2_CATEGORY_COARSE_ALIASES[v2Category] || null;
 }
 
 function nonAssessmentServiceLabel(value) {
@@ -795,7 +797,7 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   try {
     v2CategoryLabel = require('./lead-service-interest').v2PrimaryLabelForCategory(v2Category);
   } catch (_e) { /* coarse map below still applies */ }
-  const v2ServiceLabel = flat.specific_service_name || v2CategoryLabel || flat.matched_service;
+  const v2ServiceLabel = nonAssessmentServiceLabel(flat.specific_service_name) || v2CategoryLabel || flat.matched_service;
   filler('matched_service', v2ServiceLabel);
   filler('requested_service', v2ServiceLabel);
   filler('specific_service_name', flat.specific_service_name);
@@ -804,7 +806,7 @@ function adoptV2PrimaryFields(extracted = {}, v2Extraction = null, { etWallClock
   // outrank the actual wasp-nest family (codex r3 P2). Scoped to the exact
   // coarse alias per category so a cross-family V1 label (or the recurring
   // program from the owner backstop) is never overridden.
-  const coarseAlias = coarseAliasForV2Category(v2Category, flat.matched_service);
+  const coarseAlias = coarseAliasForV2Category(v2Category);
   // An explicit V2 catalog pick outranks the family label, and BOTH replace
   // the category's own coarse alias — with a catalog pick present, the
   // fillers alone left a V1 'General Pest Control' canonically mislabeled

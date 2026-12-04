@@ -478,6 +478,35 @@ describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reu
         },
       );
       expect(assessV1Dual.merged.matched_service).toBe('Wildlife Exclusion');
+
+      // Explicit V1 Termite Inspection is NOT a coarse alias — conflicting V2 termite treatment must not overwrite it
+      const termiteInspectDual = adoptV2PrimaryFields(
+        { matched_service: 'Termite Inspection', requested_service: 'termite inspection' },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'termite', specific_service_name: 'Pre-Slab Termidor' },
+        },
+      );
+      expect(termiteInspectDual.merged.matched_service).toBe('Termite Inspection');
+
+      // Empty V1 fields: Waves Assessment and placeholder specific_service_name never overwrite family/category labels
+      const emptyV1Assess = adoptV2PrimaryFields(
+        { matched_service: null, requested_service: null },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'exclusion', specific_service_name: 'Waves Assessment' },
+        },
+      );
+      expect(emptyV1Assess.merged.matched_service).toBe('Rodent Exclusion');
+
+      const emptyV1Unknown = adoptV2PrimaryFields(
+        { matched_service: null, requested_service: null },
+        {
+          ...v2Payload,
+          service_request: { primary_service_category: 'pest_general', specific_service_name: 'unknown' },
+        },
+      );
+      expect(emptyV1Unknown.merged.matched_service).toBe('General Pest Control');
     } finally {
       triggerSpy.mockRestore();
     }
